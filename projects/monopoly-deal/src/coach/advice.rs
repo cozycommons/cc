@@ -11,6 +11,28 @@ use crate::state::{Action, GameState, PendingDecision};
 const PLAN_STEPS: usize = 3;
 /// A win this likely is what the move is about.
 const WINNING: f64 = 0.7;
+/// Settling a debt with a card that loses this much of the win odds is never safe.
+const COSTLY_GIVE: f64 = -0.06;
+
+/// What a move charges each player it hits.
+pub(super) fn bill(state: &GameState, a: Action) -> Option<u32> {
+    match a {
+        Action::PlayRent { hand_idx, color, double_count, .. } => {
+            let seat = state.decision_player();
+            let base = state.players[seat].rent_for_color(color, state.ruleset, &state.catalog) as u32;
+            let kind = card_for_hand_slot(state, seat, hand_idx).map(|id| state.catalog[id as usize].kind);
+            let doubles = match kind {
+                Some(CardKind::DualDoubleRent(..) | CardKind::WildDoubleRent) => 1,
+                _ => double_count.min(2),
+            };
+            Some(base << doubles)
+        }
+        Action::PlayDebtCollector { .. } => Some(5),
+        Action::PlayYoink { .. } => Some(10),
+        Action::PlayBirthday { .. } => Some(2),
+        _ => None,
+    }
+}
 
 impl Coach<'_> {
     pub(super) fn features(&self, a: Action) -> [f32; ACT_DIM] {
@@ -46,24 +68,17 @@ impl Coach<'_> {
         self.rating.lethal.filter(|&(j, _)| j == self.rating.twin[i]).map(|(_, p)| p)
     }
 
-    pub(super) fn rent_due(&self, a: Action) -> u32 {
-        let Action::PlayRent { hand_idx, color, double_count, .. } = a else { return 0 };
-        let base = self.mine().rent_for_color(color, self.state.ruleset, &self.state.catalog) as u32;
-        let doubles = match self.kind_in_hand(hand_idx) {
-            CardKind::DualDoubleRent(..) | CardKind::WildDoubleRent => 1,
-            _ => double_count.min(2),
-        };
-        base << doubles
+    pub(super) fn bill(&self, a: Action) -> Option<u32> {
+        bill(self.state, a)
     }
 
-    fn bill(&self, a: Action) -> Option<u32> {
-        match a {
-            Action::PlayRent { .. } => Some(self.rent_due(a)),
-            Action::PlayDebtCollector { .. } => Some(5),
-            Action::PlayYoink { .. } => Some(10),
-            Action::PlayBirthday { .. } => Some(2),
-            _ => None,
-        }
+    /// Whether settling with move `i` hands over something worth keeping.
+    pub(super) fn costly_give(&self, i: usize) -> bool {
+        let Action::SettleDebt { hand_idx, .. } = self.legal[i] else { return false };
+        let kind = self.kind_in_hand(hand_idx);
+        self.rating.move_wp[i] - self.rating.win_prob <= COSTLY_GIVE
+            || self.bank_value_of(kind) >= 4
+            || matches!(kind, CardKind::DealBreaker | CardKind::JustSayNo | CardKind::SuperSlyDeal | CardKind::Repossession | CardKind::ToughLuck)
     }
 
     pub(super) fn tag(&self, i: usize) -> &'static str {
@@ -94,12 +109,12 @@ impl Coach<'_> {
             Action::PlayGoAgain { .. } => "Extra Turn",
             Action::PlayHouse { .. } | Action::PlayHotel { .. } | Action::PlayShack { .. } => "Raise Rent",
             Action::SettleDebt { hand_idx, .. } => match self.kind_in_hand(hand_idx) {
-                _ if self.gift(a).is_some_and(|g| g.hits_you) => "Live Bomb",
+                _ if self.gift(a).is_some_and(|g| g.hits_you) => "Attacks You",
                 _ if self.gift(a).is_some_and(|g| g.finishes_set) => "Feeds a Set",
-                CardKind::Money(_) => "Small Gift",
-                k if k.is_property_like() => "Safe Gift",
+                k if k.is_property_like() => "Gives Property",
                 _ if self.gift(a).is_some_and(|g| !g.must_bank) => "Helps Them",
-                _ => "Poison Gift",
+                _ if self.costly_give(i) => "Costly Give",
+                _ => "Safe Give",
             },
             Action::PlayJsn { .. } => match self.pending() {
                 Some((_, defender, stack, effect))
@@ -144,7 +159,7 @@ impl Coach<'_> {
         if taken.is_some_and(stops_leader) || (strips && targets.iter().any(|&t| self.sets_of(t) >= 2)) {
             return "Block Threat";
         }
-        if self.shield(a) >= 0.15 && self.bigger_bomb(a).is_some() {
+        if self.shield(a) >= 0.15 && self.bigger_attack(a).is_some() {
             return "Bait JSN";
         }
         if let Some(bill) = self.bill(a) {
@@ -166,16 +181,16 @@ impl Coach<'_> {
     }
 
     /// The strongest attack still in hand, if `a` could draw out a Just Say No for it.
-    fn bigger_bomb(&self, a: Action) -> Option<CardKind> {
-        let bombs = [CardKind::DealBreaker, CardKind::SuperSlyDeal, CardKind::Repossession, CardKind::MarketCrash];
-        let is_bomb = matches!(
+    fn bigger_attack(&self, a: Action) -> Option<CardKind> {
+        let big = [CardKind::DealBreaker, CardKind::SuperSlyDeal, CardKind::Repossession, CardKind::MarketCrash];
+        let is_big = matches!(
             a,
             Action::PlayDealBreaker { .. }
                 | Action::PlaySuperSlyDeal { .. }
                 | Action::PlayRepossession { .. }
                 | Action::PlayMarketCrash { .. }
         );
-        bombs.into_iter().find(|&b| !is_bomb && self.holds(b) > 0)
+        big.into_iter().find(|&b| !is_big && self.holds(b) > 0)
     }
 
     /// The best move and what follows it this turn, up to the first draw or answer from someone else.
@@ -335,8 +350,8 @@ impl Coach<'_> {
             return format!("a Just Say No stops that about {} of the time", pct(shield));
         }
         if self.shield(a) >= 0.15 {
-            if let Some(bomb) = self.bigger_bomb(a) {
-                return format!("this can draw out a Just Say No before your {}", card_display_name(bomb));
+            if let Some(big) = self.bigger_attack(a) {
+                return format!("this can draw out a Just Say No before your {}", card_display_name(big));
             }
         }
         match (a, b) {
@@ -524,10 +539,10 @@ impl Coach<'_> {
         let Some((_, defender, stack, effect)) = self.pending() else { return "the other answer is safer".into() };
         let name = self.effect_name(effect);
         let what = name.split(" (").next().unwrap();
-        let bomb = defender == self.me && self.state.is_catastrophic_bomb(defender, effect);
+        let wrecks = defender == self.me && self.state.is_catastrophic_bomb(defender, effect);
         match b {
             Action::AcceptEffect if stack % 2 == 1 => format!("a counter still gets you {what}"),
-            Action::AcceptEffect if bomb => format!("{what} would wreck your board"),
+            Action::AcceptEffect if wrecks => format!("{what} would wreck your board"),
             Action::AcceptEffect if Phase::of(self.state, self.me).behind => "you are behind and cannot afford the hit".into(),
             Action::AcceptEffect => format!("{what} costs you more than the shield does"),
             _ if defender != self.me && stack % 2 == 0 => "it is not aimed at you".into(),

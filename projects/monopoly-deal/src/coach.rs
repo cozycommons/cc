@@ -15,6 +15,9 @@ use crate::suphx::{is_steal, is_wild, BELIEF_PER_OPP};
 use crate::suphx_net::{from_logit, Concept, Probe, Rating, SuphxEval};
 
 mod advice;
+mod notes;
+
+pub use notes::{bot_note, BotNote};
 
 const TOP_MOVES: usize = 4;
 /// A driver that moves the odds by less than this is noise.
@@ -239,7 +242,7 @@ fn cues(state: &GameState, me: usize, read: &OpponentRead, known: &[u16], neural
         out.push(if memory.hard_no_jsn[read.seat] {
             format!("Tough Luck stripped every Action card, {since}")
         } else {
-            format!("Declined to JSN a bomb earlier, so JSN odds are lowered ({since})")
+            format!("Let a big attack through earlier, so Just Say No is less likely ({since})")
         });
     }
     let gap = read.jsn - read.jsn_counting;
@@ -839,7 +842,7 @@ impl Coach<'_> {
             }
             Action::PlayRent { hand_idx, target, .. } => {
                 let targets = target.map_or_else(|| self.opponents(), |t| vec![t as usize]);
-                let amount = self.rent_due(action);
+                let amount = self.bill(action).unwrap_or(0);
                 let who = if targets.len() == 1 { self.name(targets[0]).to_string() } else { "every opponent".into() };
                 format!("Charges {who} ${amount}M.{}{}", self.bill_note(amount, &targets), shields(&targets, hand_idx))
             }
@@ -918,7 +921,7 @@ impl Coach<'_> {
                 out + &shields(&[t], hand_idx)
             }
             Action::PlayToughLuck { hand_idx, target, category } => self.strip_note(target as usize, category) + &shields(&[target as usize], hand_idx),
-            Action::SettleDebt { hand_idx, debt_idx } => self.gift_note(action, kind(hand_idx), self.mine().debt_owed_to[debt_idx as usize] as usize),
+            Action::SettleDebt { hand_idx, debt_idx } => self.gift_note(index, kind(hand_idx), self.mine().debt_owed_to[debt_idx as usize] as usize),
             Action::AcceptEffect => self.accept_note(),
             Action::PlayJsn { .. } => self.refuse_note(),
             Action::PayBank { bank_idx } => {
@@ -1105,19 +1108,21 @@ impl Coach<'_> {
         Gift::of(self.state, a)
     }
 
-    fn gift_note(&self, action: Action, kind: Option<CardKind>, creditor: usize) -> String {
+    fn gift_note(&self, index: usize, kind: Option<CardKind>, creditor: usize) -> String {
         let Some(kind) = kind else { return String::new() };
         let who = self.name(creditor);
         let card = card_display_name(kind);
-        let gift = self.gift(action).expect("a settlement");
+        let gift = self.gift(self.legal[index]).expect("a settlement");
         if gift.hits_you {
             return format!("{who} must play {card} at once, and it can hurt you. Settle with something duller.");
         }
         match kind {
             _ if gift.finishes_set => format!("{card} would finish a set for {who}. Settle with something duller."),
-            CardKind::Money(v) => format!("Settles the chip for ${v}M. {who} can only bank it."),
             k if k.is_property_like() => format!("Settles the chip with {card}. Check that it does not finish a set for {who}."),
-            _ if gift.must_bank => format!("Poison gift: {who} has no legal play for {card} but to bank it."),
+            _ if gift.must_bank => {
+                let end = if self.costly_give(index) { "but you lose a card worth keeping" } else { "and you will not miss it" };
+                format!("{who} can only bank it, for ${}M, {end}.", self.bank_value_of(kind))
+            }
             _ => format!("{who} has to play {card} right now. It helps them a little but cannot touch you."),
         }
     }
@@ -1166,13 +1171,13 @@ impl Coach<'_> {
             if p >= 0.15 { format!(" {} can counter about {} of the time.", self.name(attacker), pct(p)) } else { String::new() }
         };
         let stakes = if self.state.is_catastrophic_bomb(defender, effect) {
-            "This is the bomb you were saving it for."
+            "This is the attack you were saving it for."
         } else if matches!(effect, PendingEffect::ToughLuck { category: CardCategory::Action }) {
             "It would take this Just Say No anyway, along with every other Action card."
         } else if Phase::of(self.state, self.me).behind {
             "When you are behind, block more freely: a shield you die holding is worth nothing."
         } else {
-            "Hoarding shields for bombs only loses in every format, so a costly hit is worth a block."
+            "Saving shields only for the biggest steals loses in every format, so a costly hit is worth a block."
         };
         format!("Stops {what}. {stakes}{counter}")
     }
@@ -1203,7 +1208,7 @@ impl Coach<'_> {
         }
         if phase.behind {
             return format!(
-                "{} needs one more set. Break one now if you can, otherwise keep a full hand and your shield: comebacks need a bomb.",
+                "{} needs one more set. Break one now if you can, otherwise keep a full hand and your shield: comebacks need a big steal.",
                 self.name(leader)
             );
         }

@@ -1,5 +1,5 @@
 //! JSON engine for the browser: games against five bot tiers, live coaching, game review, what-if
-//! branches and puzzles.
+//! branches, puzzles and AI games to watch.
 //!
 //! JavaScript writes a UTF-8 request into a buffer from `md_wasm_alloc` and passes it to `md_wasm_call`.
 //! The reply is a new buffer, packed as `pointer << 32 | length` (a `BigInt` in JavaScript). The caller
@@ -9,12 +9,15 @@
 //! a branch or a puzzle is parked: `review` and `branch_from` still refer to it and `resume` returns to it.
 //!
 //! An unfinished rated game or an unsolved puzzle gives no advice of any kind. `resign` ends a rated game early.
+//!
+//! `watch_game` starts an unrated table where the AI also plays seat 0. `watch_step` plays its best move,
+//! or with `until_fork` runs on to the next turning point, and `take_over` hands the seat to the human.
 
 use crate::apex::{ApexBot, ApexProfile};
 use crate::bots::{Bot, GenomeBot, GreedyBot, RandomBot, StrategyGenome};
 use crate::cards::{CardDef, CardKind, Color, Ruleset};
 use crate::coach::{accuracy_pct, action_label, color_name, humanize, radar_json, top_moves_json, verdict};
-use crate::coach::{CoachReport, Gift, Grade, MoveLine, OpponentRead};
+use crate::coach::{bot_note, BotNote, CoachReport, Gift, Grade, MoveLine, OpponentRead};
 use crate::describe::{card_display_name, describe_action, describe_decision, describe_effect};
 use crate::json::{json_f64, json_str, parse_json, JsonVal};
 use crate::puzzles::{Puzzle, PUZZLES};
@@ -40,12 +43,20 @@ struct Tier {
 }
 
 const TIERS: [Tier; 5] = [
-    Tier { name: "Casual", elo: 1000, about: "Plays the obvious card, and often a random one." },
-    Tier { name: "Club", elo: 1250, about: "Builds sets and charges rent sensibly, with regular slips." },
-    Tier { name: "Strategist", elo: 1450, about: "Plans whole turns, but falls for tempting moves." },
-    Tier { name: "Apex Champion", elo: 1600, about: "The planner tuned separately for every ruleset and table size." },
-    Tier { name: "DealFish Neural", elo: 1750, about: "The champion planner steered by a neural network, or with deeper search until one is loaded." },
+    Tier { name: "Beginner", elo: 1000, about: "Greedy picks with frequent random moves" },
+    Tier { name: "Casual", elo: 1250, about: "Basic heuristics with regular slips" },
+    Tier { name: "Intermediate", elo: 1450, about: "1-turn planner with frequent slips" },
+    Tier { name: "Planner", elo: 1600, about: "Tuned 1-turn planner, no neural network" },
+    Tier { name: "Neural AI", elo: 1750, about: "Neural network + 16-future opponent lookahead" },
 ];
+const TOP_TIER: u64 = TIERS.len() as u64 - 1;
+
+/// Bot moves explained at once.
+const NOTES: usize = 6;
+/// A runner-up this much worse than the best move makes the decision a turning point.
+const FORK_WP: f64 = -0.07;
+/// How far `watch_step` runs in search of one.
+const FORK_PLIES: usize = 15;
 
 /// Plays `other` instead of `main` for a share `slip` of its decisions.
 struct Slips {
@@ -94,6 +105,7 @@ enum Mode {
     Game,
     Puzzle,
     Branch,
+    Watch,
 }
 
 impl Mode {
@@ -102,6 +114,7 @@ impl Mode {
             Mode::Game => "game",
             Mode::Puzzle => "puzzle",
             Mode::Branch => "branch",
+            Mode::Watch => "watch",
         }
     }
 }
@@ -146,6 +159,8 @@ struct Session {
     rngs: Vec<Rng>,
     names: Vec<String>,
     events: Vec<String>,
+    /// Why the bots moved as they did since the last turn at seat 0. Only kept with the coach on.
+    notes: Vec<BotNote>,
     /// Human decisions before this position.
     ply: usize,
     decisions: Vec<Decision>,
@@ -168,6 +183,7 @@ impl Session {
             rngs: (0..players as u64).map(|p| Rng::from_seed(seed ^ (p + 1).wrapping_mul(0xA076_1D64_78BD_642F))).collect(),
             names: seat_names(players),
             events: Vec::new(),
+            notes: Vec::new(),
             ply: 0,
             decisions: Vec::new(),
             view: None,
@@ -202,6 +218,10 @@ impl Session {
             self.view = Some(View { legal, rating, report });
         }
         self.view.as_ref().expect("just filled")
+    }
+
+    fn at_fork(&mut self, models: &Models) -> bool {
+        self.look(models).report.top_moves.get(1).is_some_and(|next| next.delta_wp <= FORK_WP)
     }
 
     /// Grades and records the human's choice, plays it, then lets the bots answer.
@@ -261,7 +281,14 @@ impl Session {
             s.players.iter().map(|p| (full(p), p.debt_owed_to.len())).collect()
         };
         let before = table(&self.state);
+        let note = if self.coach && seat != 0 { bot_note(&self.state, action, &self.names) } else { None };
+        let my_turn = self.state.active_player == 0;
         self.state.step(action);
+        if my_turn && self.state.active_player != 0 {
+            self.notes.clear();
+        }
+        self.notes.extend(note);
+        self.notes.drain(..self.notes.len().saturating_sub(NOTES));
         for (seat, (old, new)) in before.iter().zip(table(&self.state)).enumerate() {
             let (who, you) = (&self.names[seat], seat == 0);
             for c in Color::ALL {
@@ -334,6 +361,9 @@ impl Engine {
             "branch_from" => self.branch_from(&req),
             "resume" => self.resume(),
             "resign" => self.resign(),
+            "watch_game" => self.watch_game(&req),
+            "watch_step" => self.watch_step(&req),
+            "take_over" => self.take_over(),
             "start_puzzle" => self.start_puzzle(&req),
             "solve_puzzle" => self.solve_puzzle(&req),
             other => Err(format!("unknown cmd {other}")),
@@ -374,38 +404,64 @@ impl Engine {
     }
 
     fn new_game(&mut self, req: &JsonVal) -> Reply {
-        let ruleset = match req.get_str("ruleset") {
-            Some("classic") => Ruleset::Classic,
-            Some("no_mercy") => Ruleset::NoMercy,
-            _ => return Err("ruleset must be classic or no_mercy".into()),
-        };
-        let players = whole(req, "players")?;
-        if !(2..=4).contains(&players) {
-            return Err("players must be 2, 3 or 4".into());
-        }
-        let tier = whole(req, "bot_tier")?;
-        if tier >= TIERS.len() as u64 {
-            return Err("bot_tier must be 0 to 4".into());
-        }
-        let seed = match req.get("seed") {
-            Some(JsonVal::Str(s)) => s.parse().map_err(|_| "seed must be a whole number")?,
-            _ => whole(req, "seed")?,
-        };
+        let mut game = deal(Mode::Game, req, whole(req, "bot_tier")?)?;
         let (rated, coach) = (flag(req, "rated", false)?, flag(req, "coach", false)?);
         // A rated game never has a coach, whatever the page asks for.
-        let coach = coach && !rated;
-        let mut game = Session::new(Mode::Game, tier as usize, seed, GameState::new(ruleset, players as usize, seed));
-        (game.rated, game.coach) = (rated, coach);
+        (game.rated, game.coach) = (rated, coach && !rated);
+        self.open(game)
+    }
+
+    fn watch_game(&mut self, req: &JsonVal) -> Reply {
+        let tier = if req.get("bot_tier").is_some() { whole(req, "bot_tier")? } else { TOP_TIER };
+        let mut game = deal(Mode::Watch, req, tier)?;
+        game.coach = true;
+        self.open(game)
+    }
+
+    /// Puts a fresh deal on screen. The game before it is gone, so a copy of a rated deal cannot advise on it.
+    fn open(&mut self, mut game: Session) -> Reply {
         game.run_bots(&self.models);
         self.parked = None;
         self.session = Some(game);
         Ok(self.snapshot())
     }
 
+    fn watching(&mut self) -> Result<&mut Session, String> {
+        let session = self.session.as_mut().filter(|s| s.mode == Mode::Watch).ok_or("no AI game on screen")?;
+        if session.state.is_terminal() { Err("the game is over".into()) } else { Ok(session) }
+    }
+
+    /// Plays the coach's best move for seat 0, once or until the next turning point.
+    fn watch_step(&mut self, req: &JsonVal) -> Reply {
+        let plies = if flag(req, "until_fork", false)? { FORK_PLIES } else { 1 };
+        self.watching()?;
+        let Self { models, session: Some(session), .. } = self else { return Err("no AI game on screen".into()) };
+        let mut events = Vec::new();
+        for _ in 0..plies {
+            let best = session.look(models).rating.best;
+            session.play(models, best);
+            events.append(&mut session.events);
+            if session.state.is_terminal() || session.at_fork(models) {
+                break;
+            }
+        }
+        session.events = events;
+        Ok(self.snapshot())
+    }
+
+    fn take_over(&mut self) -> Reply {
+        let session = self.watching()?;
+        session.mode = Mode::Branch;
+        session.decisions.clear();
+        Ok(self.snapshot())
+    }
+
     fn step(&mut self, req: &JsonVal) -> Reply {
         let session = self.session.as_mut().ok_or("no game in progress")?;
-        if session.mode == Mode::Puzzle {
-            return Err("this is a puzzle, answer it with solve_puzzle".into());
+        match session.mode {
+            Mode::Puzzle => return Err("this is a puzzle, answer it with solve_puzzle".into()),
+            Mode::Watch => return Err("the AI is playing, use watch_step or take_over".into()),
+            _ => {}
         }
         if session.resigned {
             return Err("the game is over".into());
@@ -552,6 +608,26 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+fn deal(mode: Mode, req: &JsonVal, tier: u64) -> Result<Session, String> {
+    let ruleset = match req.get_str("ruleset") {
+        Some("classic") => Ruleset::Classic,
+        Some("no_mercy") => Ruleset::NoMercy,
+        _ => return Err("ruleset must be classic or no_mercy".into()),
+    };
+    let players = whole(req, "players")?;
+    if !(2..=4).contains(&players) {
+        return Err("players must be 2, 3 or 4".into());
+    }
+    if tier > TOP_TIER {
+        return Err(format!("bot_tier must be 0 to {TOP_TIER}"));
+    }
+    let seed = match req.get("seed") {
+        Some(JsonVal::Str(s)) => s.parse().map_err(|_| "seed must be a whole number")?,
+        _ => whole(req, "seed")?,
+    };
+    Ok(Session::new(mode, tier as usize, seed, GameState::new(ruleset, players as usize, seed)))
 }
 
 fn whole(req: &JsonVal, key: &str) -> Result<u64, String> {
@@ -780,6 +856,9 @@ impl Engine {
                 json_str(&humanize(p.hint, &session.names))
             )
         });
+        let notes = (session.coach && !session.locked())
+            .then(|| format!(r#","bot_notes":{}"#, list(&session.notes, BotNote::to_json)))
+            .unwrap_or_default();
         let top_discard = state.discard_pile.last().map(|&id| format!("{{{}}}", card_fields(&state.catalog[id as usize])));
         [
             format!(r#"{{"ok":true,"mode":"{}""#, session.mode.name()),
@@ -795,7 +874,7 @@ impl Engine {
             format!(r#""me":{{"seat":0,"hand":[{hand}],{}}}"#, public_fields(state, 0)),
             format!(r#""opponents":[{}]"#, opponents.join(",")),
             format!(r#""legal_actions":{}"#, legal_json(session, &legal)),
-            format!(r#""recent_events":{}"#, list(&session.events, |e| json_str(e))),
+            format!(r#""recent_events":{}{notes}"#, list(&session.events, |e| json_str(e))),
             format!(r#""last_grade":{},"coach":{}"#, or_null(last_grade), or_null(coach)),
             format!(r#""puzzle":{}}}"#, or_null(puzzle)),
         ]
@@ -966,9 +1045,19 @@ mod tests {
     }
 
     fn check_snapshot(s: &JsonVal) {
-        has_fields(s, "ok mode ruleset players bot_tier rated coach_enabled seed turn ply plays_left flips_left \
+        let coached = s.get("coach_enabled").and_then(JsonVal::as_bool).unwrap();
+        let fields = "ok mode ruleset players bot_tier rated coach_enabled seed turn ply plays_left flips_left \
             draw_pile discard_pile top_discard game_over winner decision me opponents legal_actions recent_events \
-            last_grade coach puzzle");
+            last_grade coach puzzle";
+        has_fields(s, &format!("{fields}{}", if coached { " bot_notes" } else { "" }));
+        for note in s.get_array("bot_notes").unwrap_or_default() {
+            has_fields(note, "actor label tag why");
+            assert!(NAMES[1..].contains(&note.get_str("actor").unwrap()));
+            for text in ["label", "tag", "why"].map(|key| note.get_str(key).unwrap()) {
+                assert!(!text.is_empty() && !text.contains("Seat") && !text.contains("DarkBlue"), "{note:?}");
+            }
+        }
+        assert!(s.get_array("bot_notes").unwrap_or_default().len() <= NOTES);
         has_fields(s.get("decision").unwrap(), "kind prompt due amount creditor gift effect");
         let me = s.get("me").unwrap();
         has_fields(me, "seat sets_complete bank_total debt_chips_avail debt_owed_to hand bank sets");
@@ -986,7 +1075,7 @@ mod tests {
             has_fields(a, "idx label group hand_idx target color card_id pay_value gift");
             assert_eq!(num(a, "idx") as usize, i);
         }
-        let coached = s.get("coach_enabled").and_then(JsonVal::as_bool).unwrap() && !over(s);
+        let coached = coached && !over(s);
         match s.get("coach").unwrap() {
             JsonVal::Null => assert!(!coached),
             c => check_coach(c, legal.len()),
@@ -1097,6 +1186,7 @@ mod tests {
             assert_eq!(snap.get("rated"), Some(&JsonVal::Bool(true)));
             assert_eq!(snap.get("coach_enabled"), Some(&JsonVal::Bool(false)));
             assert_eq!((snap.get("coach"), snap.get("last_grade")), (Some(&JsonVal::Null), Some(&JsonVal::Null)));
+            assert_eq!(snap.get("bot_notes"), None);
             for req in [r#"{"cmd":"analyze"}"#, r#"{"cmd":"review"}"#, r#"{"cmd":"branch_from","ply":0,"coach":true}"#] {
                 assert_eq!(engine.handle(req), Err(LOCKED.into()), "{req}");
             }
@@ -1132,7 +1222,7 @@ mod tests {
         let mut engine = Engine::default();
         let puzzle = Puzzle::find("lethal-free-flip").unwrap();
         let snap = ask(&mut engine, r#"{"cmd":"start_puzzle","puzzle_id":"lethal-free-flip"}"#);
-        assert_eq!(snap.get("coach"), Some(&JsonVal::Null));
+        assert_eq!((snap.get("coach"), snap.get("bot_notes")), (Some(&JsonVal::Null), None));
         let legal = puzzle.state().legal_actions();
         let (right, wrong): (Vec<usize>, Vec<usize>) =
             (0..legal.len()).partition(|&i| puzzle.is_solution(&puzzle.state(), legal[i]));
@@ -1208,21 +1298,184 @@ mod tests {
     }
 
     #[test]
-    fn a_gift_that_must_be_banked_is_never_called_a_bomb() {
-        let tag = |bank: &[CardKind]| {
-            let board = Board::new(Ruleset::NoMercy, 2).hand(0, &[CardKind::TaxCollector, CardKind::Money(1)]);
+    fn a_gift_says_whether_it_attacks_you_and_whether_it_costs_you() {
+        let tag = |card: CardKind, name: &str, bank: &[CardKind]| {
+            let board = Board::new(Ruleset::NoMercy, 2).hand(0, &[card, CardKind::Money(2)]);
             let (_, snap) = at(board.bank(0, bank).hidden(1, 5).turn(12, 3).owing(1).done());
             let moves = rows(snap.get("coach").unwrap(), "top_moves");
-            let gift = moves.iter().find(|m| m.get_str("label").unwrap().contains("Tax Collector")).unwrap();
+            let gift = moves.iter().find(|m| m.get_str("label").unwrap().contains(name)).unwrap();
             let risks: Vec<_> = rows(gift, "risk_tags").iter().map(|t| t.as_str().unwrap()).collect();
             (gift.get_str("tag").unwrap().to_string(), risks.contains(&"Dangerous Gift"), gift.get_str("why").unwrap().to_string())
         };
-        let (name, risky, why) = tag(&[CardKind::Money(2)]);
-        assert_eq!((name.as_str(), risky), ("Poison Gift", false));
-        assert!(why.contains("bank it"), "{why}");
-        let (name, risky, why) = tag(&[CardKind::Money(2), CardKind::Money(3)]);
-        assert_eq!((name.as_str(), risky), ("Live Bomb", true));
+        let (name, risky, why) = tag(CardKind::TaxCollector, "Tax Collector", &[CardKind::Money(2)]);
+        assert_eq!((name.as_str(), risky), ("Costly Give", false));
+        assert!(why.contains("can only bank it, for $5M") && why.contains("worth keeping"), "{why}");
+        let (name, risky, why) = tag(CardKind::GoAgain, "Go Again", &[]);
+        assert_eq!((name.as_str(), risky), ("Safe Give", false));
+        assert!(why.contains("can only bank it, for $1M"), "{why}");
+        let (name, risky, why) = tag(CardKind::TaxCollector, "Tax Collector", &[CardKind::Money(2), CardKind::Money(3)]);
+        assert_eq!((name.as_str(), risky), ("Attacks You", true));
         assert!(why.contains("can hurt you"), "{why}");
+    }
+
+    const WATCH: &str = r#"{"cmd":"watch_game","ruleset":"no_mercy","players":2,"seed":21}"#;
+    const WATCH_STEP: &str = r#"{"cmd":"watch_step"}"#;
+    const TO_FORK: &str = r#"{"cmd":"watch_step","until_fork":true}"#;
+
+    #[test]
+    fn bot_notes_explain_moves_without_the_rest_of_the_hand() {
+        let (mut seen, mut swapped) = (0, 0);
+        let mut tags = std::collections::BTreeSet::new();
+        for (ruleset, players, seed) in [(Ruleset::Classic, 2, 1), (Ruleset::Classic, 4, 2), (Ruleset::NoMercy, 2, 3), (Ruleset::NoMercy, 3, 4), (Ruleset::NoMercy, 4, 5)] {
+            let mut rng = Rng::from_seed(seed);
+            let bot = tier_bot(1, ruleset, players, None);
+            let mut session = Session::new(Mode::Watch, 1, seed, GameState::new(ruleset, players, seed));
+            session.coach = true;
+            for _ in 0..500 {
+                if session.state.is_terminal() {
+                    break;
+                }
+                let seat = session.state.decision_player();
+                let action = bot.choose_action(&session.state, &session.state.legal_actions(), &mut rng);
+                let (real, notes) = (session.state.clone(), session.notes.clone());
+                let played = crate::describe::describe_action(&real, action).hand_idx.map(usize::from);
+                if seat != 0 {
+                    for other in 1..players {
+                        for slot in (0..session.state.players[other].hand.len()).filter(|&i| other != seat || Some(i) != played) {
+                            let at = rng.gen_range(session.state.draw_pile.len().max(1));
+                            if let Some(card) = session.state.draw_pile.get_mut(at) {
+                                std::mem::swap(card, &mut session.state.players[other].hand[slot]);
+                                swapped += 1;
+                            }
+                        }
+                    }
+                    session.apply(action);
+                }
+                let blind = std::mem::replace(&mut session.notes, notes);
+                session.state = real;
+                session.apply(action);
+                if seat != 0 {
+                    assert_eq!(list(&blind, BotNote::to_json), list(&session.notes, BotNote::to_json), "{action:?}");
+                    assert!(action != Action::AcceptEffect || !blind.iter().any(|n| n.label.contains("Accept")));
+                }
+                seen += session.notes.len();
+                tags.extend(session.notes.iter().map(|n| n.tag));
+            }
+        }
+        assert!(seen > 500 && swapped > 500 && tags.len() > 12, "{seen} {swapped} {tags:?}");
+    }
+
+    #[test]
+    fn bot_notes_last_until_the_next_bot_turn() {
+        let mut engine = Engine::default();
+        let mut snap = new_game(&mut engine, "no_mercy", 2, 3, 21, true);
+        let mut kept = 0;
+        for _ in 0..60 {
+            if over(&snap) {
+                break;
+            }
+            let before = rows(&snap, "bot_notes").to_vec();
+            let best = num(&rows(snap.get("coach").unwrap(), "top_moves")[0], "action_idx") as usize;
+            let turn = num(&snap, "turn");
+            snap = step(&mut engine, best);
+            check_snapshot(&snap);
+            if num(&snap, "turn") == turn && !before.is_empty() && before.len() < NOTES {
+                assert_eq!(rows(&snap, "bot_notes")[..before.len()], before[..]);
+                kept += 1;
+            }
+        }
+        assert!(kept > 3, "{kept}");
+    }
+
+    #[test]
+    fn a_watched_game_plays_the_best_move_to_the_end_and_is_never_reviewed() {
+        for (ruleset, players) in [("classic", 2), ("no_mercy", 3)] {
+            let mut engine = Engine::default();
+            let mut snap = ask(&mut engine, &WATCH.replace("no_mercy", ruleset).replace(":2,", &format!(":{players},")));
+            assert_eq!((snap.get_str("mode"), num(&snap, "bot_tier")), (Some("watch"), 4.0));
+            assert!(engine.handle(r#"{"cmd":"step","action_idx":0}"#).is_err());
+            let mut plies = 0;
+            while !over(&snap) && plies < 400 {
+                check_snapshot(&snap);
+                assert_eq!((snap.get("rated"), num(&snap, "ply") as usize), (Some(&JsonVal::Bool(false)), plies));
+                let best = rows(snap.get("coach").unwrap(), "top_moves")[0].get_str("label").unwrap().to_string();
+                snap = ask(&mut engine, WATCH_STEP);
+                assert_eq!(rows(&snap, "recent_events")[0].as_str(), Some(format!("You: {best}").as_str()));
+                plies += 1;
+            }
+            assert!(over(&snap));
+            for req in [WATCH_STEP, r#"{"cmd":"take_over"}"#, r#"{"cmd":"review"}"#, r#"{"cmd":"resign"}"#, r#"{"cmd":"resume"}"#] {
+                assert!(engine.handle(req).is_err(), "{req}");
+            }
+        }
+    }
+
+    #[test]
+    fn watching_runs_to_the_next_fork_exactly_as_single_steps_would() {
+        let (mut fast, mut slow) = (Engine::default(), Engine::default());
+        let mut snap = ask(&mut fast, WATCH);
+        assert_eq!(ask(&mut slow, WATCH), snap);
+        let fork = |s: &JsonVal| rows(s.get("coach").unwrap(), "top_moves").get(1).is_some_and(|m| num(m, "delta_wp") <= FORK_WP);
+        let mut forks = 0;
+        while !over(&snap) {
+            let from = num(&snap, "ply");
+            snap = ask(&mut fast, TO_FORK);
+            let plies = (num(&snap, "ply") - from) as usize;
+            assert!((1..=FORK_PLIES).contains(&plies));
+            let mut events = Vec::new();
+            for left in (0..plies).rev() {
+                let one = ask(&mut slow, WATCH_STEP);
+                events.extend(rows(&one, "recent_events").to_vec());
+                assert!(left == 0 || !fork(&one));
+                if left == 0 {
+                    assert_eq!(rows(&snap, "recent_events"), events);
+                    for part in ["me", "opponents", "coach", "bot_notes", "ply"] {
+                        assert_eq!(one.get(part), snap.get(part), "{part}");
+                    }
+                }
+            }
+            assert!(over(&snap) || plies == FORK_PLIES || fork(&snap));
+            forks += (!over(&snap) && fork(&snap)) as usize;
+        }
+        assert!(forks > 0);
+    }
+
+    #[test]
+    fn taking_over_keeps_the_position_and_opens_the_moves() {
+        let mut engine = Engine::default();
+        ask(&mut engine, RATED);
+        step(&mut engine, 0);
+        ask(&mut engine, WATCH);
+        // The rated game is gone, so nothing learned here can be used in it.
+        assert!(engine.handle(r#"{"cmd":"resume"}"#).is_err());
+        ask(&mut engine, WATCH_STEP);
+        let before = ask(&mut engine, WATCH_STEP);
+        let after = ask(&mut engine, r#"{"cmd":"take_over"}"#);
+        assert_eq!((after.get_str("mode"), after.get("rated")), (Some("branch"), Some(&JsonVal::Bool(false))));
+        for part in ["me", "opponents", "legal_actions", "coach", "bot_notes", "draw_pile", "ply"] {
+            assert_eq!(before.get(part), after.get(part), "{part}");
+        }
+        assert_eq!(after.get("last_grade"), Some(&JsonVal::Null));
+        check_snapshot(&step(&mut engine, 0));
+        assert!(engine.handle(WATCH_STEP).is_err());
+    }
+
+    #[test]
+    fn nothing_the_player_reads_uses_engine_jargon() {
+        let mut engine = Engine::default();
+        let jargon = ["dealfish", "apex", "bomb", "poison", "strategist"];
+        let info = engine.handle(r#"{"cmd":"info"}"#).unwrap().replace("debt-poison-gift", "").to_lowercase();
+        assert!(!jargon.iter().any(|word| info.contains(word)), "{info}");
+        for puzzle in &PUZZLES {
+            let text = format!("{} {} {} {}", puzzle.title, puzzle.prompt, puzzle.hint, puzzle.explanation).to_lowercase();
+            assert!(!jargon.iter().any(|word| text.contains(word)), "{text}");
+        }
+        let mut snap = ask(&mut engine, WATCH);
+        while !over(&snap) {
+            let text = engine.snapshot().replace("\"source\":\"apex\"", "").replace("steal_bomb", "").replace("tempo_bomb", "").to_lowercase();
+            assert!(!jargon.iter().any(|word| text.contains(word)), "{text}");
+            snap = ask(&mut engine, WATCH_STEP);
+        }
     }
 
     #[test]
@@ -1549,6 +1802,10 @@ mod tests {
             r#"{"cmd":"solve_puzzle","action_idx":0}"#,
             r#"{"cmd":"start_puzzle","puzzle_id":"nope"}"#,
             r#"{"cmd":"branch_from","ply":0}"#,
+            r#"{"cmd":"watch_step"}"#,
+            r#"{"cmd":"take_over"}"#,
+            r#"{"cmd":"watch_game","ruleset":"classic","players":2}"#,
+            r#"{"cmd":"watch_game","ruleset":"classic","players":2,"seed":1,"bot_tier":5}"#,
             r#"{"cmd":"new_game","ruleset":"classic","players":5,"bot_tier":0,"seed":1}"#,
             r#"{"cmd":"new_game","ruleset":"classic","players":2,"bot_tier":5,"seed":1}"#,
             r#"{"cmd":"new_game","ruleset":"classic","players":2,"bot_tier":0}"#,

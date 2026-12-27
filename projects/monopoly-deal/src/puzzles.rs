@@ -204,7 +204,7 @@ pub static PUZZLES: [Puzzle; 18] = [
         players: 2,
         prompt: "Your opponent is one set from winning and you have one play left. What saves the game?",
         hint: "Finishing your own set does not slow them down.",
-        explanation: "Repossession leaves them one property, so both full sets are gone at once. Finishing Orange looks good but you would still lose to one more set. When you are behind, holding a bomb more than doubles your comeback odds. Use it.",
+        explanation: "Repossession leaves them one property, so both full sets are gone at once. Finishing Orange looks good but you would still lose to one more set. When you are behind, holding a big steal more than doubles your comeback odds. Use it.",
         build: |b| {
             b.props(1, Brown, 2).props(1, DarkBlue, 2).props(1, Red, 2).bank(1, &[Money(5), Money(3)]).hidden(1, 4)
                 .props(0, Orange, 2).bank(0, &[Money(5), Money(2)])
@@ -273,7 +273,7 @@ pub static PUZZLES: [Puzzle; 18] = [
         players: 2,
         prompt: "It is their birthday and they want $2M. You hold one Just Say No. Do you play it?",
         hint: "What does $2M cost you with this Bank, and what does the shield protect?",
-        explanation: "Pay the $2M. Your Bank covers it, and the shield is what keeps Deal Breaker away from your two full sets. Do not hoard shields for bombs alone, but do not swap one for small change either.",
+        explanation: "Pay the $2M. Your Bank covers it, and the shield is what keeps Deal Breaker away from your two full sets. Do not hoard shields for the biggest steals alone, but do not swap one for small change either.",
         build: |b| {
             b.props(0, DarkBlue, 2).props(0, Orange, 3).bank(0, &[Money(5), Money(4), Money(2), Money(2)])
                 .hand(0, &[JustSayNo, Property(Green), Money(1)])
@@ -304,7 +304,7 @@ pub static PUZZLES: [Puzzle; 18] = [
     // Debt Chips
     Puzzle {
         id: "debt-poison-gift",
-        title: "Poison Gift",
+        title: "The Safest Gift",
         category: "debt",
         ruleset: NoMercy,
         players: 2,

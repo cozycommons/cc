@@ -67,10 +67,11 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `cfr_micro.rs` | 2,492 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
 | `web_server.rs` | 4,150 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded Cozy Wabi UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
 | `suphx_net.rs` | 1,270 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
-| `coach.rs` | 1,269 | Move grades, plain-English reasons and opponent hand reads. |
-| `coach/advice.rs` | 537 | Tactical tags, the planned turn and "Why not #2?". |
+| `coach.rs` | 1,274 | Move grades, plain-English reasons and opponent hand reads. |
+| `coach/advice.rs` | 552 | Tactical tags, the planned turn and "Why not #2?". |
+| `coach/notes.rs` | 251 | Why a rival played a card, told from the public table only. |
 | `puzzles.rs` | 547 | Eighteen fixed puzzles, each checked against the engine. |
-| `wasm_api.rs` | 1,566 | JSON API for the browser over a small C ABI: games, coaching, review, branches and puzzles. |
+| `wasm_api.rs` | 1,823 | JSON API for the browser over a small C ABI: games, coaching, review, branches, puzzles and AI games to watch. |
 | `cli_play.rs` | 1,532 | Interactive terminal tabletop & live Apex Coach (`md-arena play <classic\|no_mercy> [players] [bot]`). |
 | `analyzer.rs` | 2,307 | Post-game blunder & bot-disagreement forensic analyzer (`md-arena analyze`) comparing `apex_rl_48`, `ppo_v2`, `grandmaster`, and `greedy` on shared duplicate deals. |
 | `main.rs` | 1,213 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, blunder analyzer, terminal CLI, and live web server. |
