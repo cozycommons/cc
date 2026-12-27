@@ -2,12 +2,12 @@ import React from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 
 export const COZY_WABI_PALETTE = [
-  { name: "Paper Light", token: "--paper-light", hex: "#f2eadb", role: "--background" },
+  { name: "Cream", token: "--surface-canvas", hex: "#f9f4ec", role: "--background" },
   { name: "Paper Bright", token: "--paper-bright", hex: "#faf6ee", role: "--card" },
   { name: "Paper", token: "--paper", hex: "#e7dcc5", role: "--muted / --secondary / --commons-well" },
   { name: "Paper Deep", token: "--paper-deep", hex: "#d6c5a7", role: "--commons-track / decorative rules" },
   { name: "Ink", token: "--ink", hex: "#3d2f29", role: "--foreground" },
-  { name: "Espresso", token: "--espresso", hex: "#2d2422", role: "--commons-heading / dark --background" },
+  { name: "Espresso", token: "--espresso", hex: "#2d2422", role: "--commons-heading" },
   { name: "Moss Dark", token: "--moss-dark", hex: "#465243", role: "--primary / --ring" },
   { name: "Moss", token: "--moss", hex: "#69755a", role: "--chart-1" },
   { name: "Destructive", token: "--destructive", hex: "#923b30", role: "Destructive actions and errors" },
@@ -28,7 +28,7 @@ const TYPE_SCALE = [
   ["xl", "25px"], ["2xl", "31.25px"], ["3xl", "39px"], ["4xl", "49px"],
 ]
 
-export default function Foundations() {
+export default function Foundations({ cozyPreview = false, cozyDark = false }) {
   return (
     <section
       id="foundations"
@@ -45,7 +45,11 @@ export default function Foundations() {
           </h2>
         </div>
         <p className="commons-prose text-base leading-relaxed text-muted-foreground">
-          Paper Light is the light canvas, Paper Bright lifts cards and popovers, and Paper fills wells and secondary controls. The Moss scale supplies the interactive colors.
+          {cozyDark
+            ? "Cream text softens charcoal and graphite surfaces. Moss marks primary actions and selection, blue signals updates, and rose marks destructive actions."
+            : cozyPreview
+              ? "The swatches below show the current preview. The palette lists the original Cozy Wabi colors for reference."
+              : "Paper Light is the light canvas, Paper Bright lifts cards and popovers, and Paper fills wells and secondary controls. The Moss scale supplies the interactive colors."}
         </p>
       </div>
 
@@ -88,11 +92,11 @@ export default function Foundations() {
               <p className="font-mono text-xs uppercase tracking-[var(--tracking-caps)] text-muted-foreground">
                 Type specimens
               </p>
-              <h4 className="max-w-xs font-serif text-2xl">Georgia headings balance across lines</h4>
+              <h4 className="max-w-xs font-serif text-2xl">{cozyPreview ? "Geist headings balance across lines" : "Georgia headings balance across lines"}</h4>
               <p className="commons-prose font-sans">
-                Trebuchet MS sets body copy at 16px with 1.55 line height. Prose wraps at up to 65 characters per line, with pretty wrapping to keep the last line readable.
+                {cozyPreview ? "Geist" : "Trebuchet MS"} sets body copy at 16px with 1.55 line height. Prose wraps at up to 65 characters per line, with pretty wrapping to keep the last line readable.
               </p>
-              <p className="font-mono text-sm">Courier New for code and metadata.</p>
+              <p className="font-mono text-sm">{cozyPreview ? "System monospace" : "Courier New"} for code and metadata.</p>
               <dl className="commons-tabular grid w-fit grid-cols-[auto_auto] gap-x-4 font-sans text-sm">
                 <dt>Morning</dt><dd className="text-right">116.04</dd>
                 <dt>Evening</dt><dd className="text-right">181.90</dd>

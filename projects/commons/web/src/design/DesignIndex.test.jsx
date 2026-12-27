@@ -82,16 +82,18 @@ describe("Cozy Wabi semantic colors", () => {
   it("documents the default light canvas, raised card, and recessed paper", () => {
     const palette = COZY_WABI_PALETTE.map(({ token, role }) => ({ token, role }))
     expect(palette).toEqual(expect.arrayContaining([
-      { token: "--paper-light", role: "--background" },
+      { token: "--surface-canvas", role: "--background" },
       { token: "--paper-bright", role: "--card" },
       { token: "--paper", role: "--muted / --secondary / --commons-well" },
     ]))
-    expect(resolveColor({ ...materials, ...light }, "--background")).toBe("#f2eadb")
+    expect(resolveColor({ ...materials, ...light }, "--background")).toBe("#f9f4ec")
     expect(resolveColor({ ...materials, ...light }, "--card")).toBe("#faf6ee")
   })
 
   it("uses the same declarations for explicit and system dark mode", () => {
     expect(explicitDark).toEqual(systemDark)
+    expect(resolveColor({ ...materials, ...light, ...explicitDark }, "--background")).toBe("#20201f")
+    expect(resolveColor({ ...materials, ...light, ...explicitDark }, "--card")).toBe("#2d2d2b")
     expect(quietDark).toEqual(quietSystemDark)
     expect(quietDark).not.toEqual({})
   })
@@ -246,7 +248,7 @@ describe("Cozy Commons design system", () => {
         : rawCatalog
       expect(catalog.theme).toBe("light")
       expect(catalog.palette).toEqual(expect.arrayContaining([
-        expect.objectContaining({ token: "--paper-light", role: "--background" }),
+        expect.objectContaining({ token: "--surface-canvas", role: "--background" }),
         expect.objectContaining({ token: "--paper-bright", role: "--card" }),
         expect.objectContaining({ token: "--paper" }),
       ]))

@@ -23,6 +23,7 @@ import StreakDetail from './pages/StreakDetail.jsx';
 import Settings from './pages/Settings.jsx';
 import DiceV2App from './v2/DiceV2App.jsx';
 import { useDiceV2Flag } from './v2/flag.js';
+import '../design/commons-theme.css';
 import './dice-theme.css';
 
 export default function DiceApp() {
@@ -43,7 +44,7 @@ export default function DiceApp() {
     return liveGame ? privateRoute(app) : app;
   }
   return (
-    <div className="jk-dice min-h-screen">
+    <div className="commons-theme jk-dice min-h-screen">
       <DiceHeader auth={auth} />
       {/* Keyed by path so each page eases in on navigation (a query-string change such as a Stats tab does not). */}
       <div key={pathname} className="jk-route-enter">

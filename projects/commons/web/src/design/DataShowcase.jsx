@@ -144,7 +144,7 @@ export default function DataShowcase() {
             <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
               03 / loading &amp; freshness
             </span>
-            <Badge variant={loading ? "secondary" : "muted"}>
+            <Badge variant={loading ? "secondary" : "muted"} className={loading ? "design-status-updating" : undefined}>
               {loading ? "Updating" : "Sample"}
             </Badge>
           </CardHeader>
