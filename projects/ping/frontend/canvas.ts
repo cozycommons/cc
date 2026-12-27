@@ -2,6 +2,7 @@ import { defineFixture, defineFlow, defineProject, defineScreen, http, json } fr
 
 const active = defineFixture("ping.active", {
   label: "Active",
+  now: "2026-12-24T22:18:00Z",
   handlers: [
     http.get("/api/ping", () => json({ count: 128, last_ping_at: "2026-12-24T22:15:00Z" })),
     http.post("/api/ping", () => json({ count: 129, last_ping_at: "2026-12-24T22:16:00Z" })),
@@ -10,6 +11,7 @@ const active = defineFixture("ping.active", {
 
 const neverPinged = defineFixture("ping.empty", {
   label: "Never Pinged",
+  now: "2026-12-24T22:18:00Z",
   handlers: [
     http.get("/api/ping", () => json({ count: 0, last_ping_at: null })),
     http.post("/api/ping", () => json({ count: 1, last_ping_at: "2026-12-24T22:16:00Z" })),
@@ -18,6 +20,7 @@ const neverPinged = defineFixture("ping.empty", {
 
 const errorState = defineFixture("ping.error", {
   label: "Error",
+  now: "2026-12-24T22:18:00Z",
   handlers: [
     http.get("/api/ping", () => json({ error: "Service unavailable" }, { status: 503 })),
   ],

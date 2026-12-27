@@ -12,6 +12,7 @@ const week = {
 
 const quietMorning = defineFixture('vital.quiet', {
   label: 'Quiet Morning',
+  now: '2026-12-24T09:18:00-05:00',
   handlers: [
     http.get('/api/vital/now', () => json({ people: 38, at: '2026-12-24T09:15:00-05:00', typical: 65 })),
     http.get('/api/vital/week', () => json(week)),
@@ -20,6 +21,7 @@ const quietMorning = defineFixture('vital.quiet', {
 
 const peakEvening = defineFixture('vital.peak', {
   label: 'Peak Evening',
+  now: '2026-12-24T18:32:00-05:00',
   handlers: [
     http.get('/api/vital/now', () => json({ people: 232, at: '2026-12-24T18:30:00-05:00', typical: 205 })),
     http.get('/api/vital/week', () => json(week)),
@@ -28,6 +30,7 @@ const peakEvening = defineFixture('vital.peak', {
 
 const offline = defineFixture('vital.offline', {
   label: 'Offline / Error',
+  now: '2026-12-24T18:32:00-05:00',
   handlers: [
     http.get('/api/vital/now', () => json({ error: 'Upstream unavailable' }, { status: 503 })),
     http.get('/api/vital/week', () => json(week)),

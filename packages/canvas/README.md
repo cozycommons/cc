@@ -4,11 +4,11 @@ A minimal code-derived screen canvas for viewing and interacting with all your a
 
 ## Core Primitives
 
-1. **`defineFixture(id, { auth, handlers })`** & **`extendFixture(base, id, overrides)`**
-   Named API + auth presets using MSW-shaped `http.get/post/put/delete` handlers. Isolated per iframe with zero cross-talk.
+1. **`defineFixture(id, { auth, handlers, storage, now })`** & **`extendFixture(base, id, overrides)`**
+   Named API + auth presets using MSW-shaped `http.get/post/put/delete` handlers. Isolated per iframe with zero cross-talk. Set `now` (ISO timestamp or epoch ms) to pin `Date.now()` / `new Date()` so live timers and relative timestamps never drift.
 
-2. **`defineScreen(id, { title, route, states, status, spec })`**
-   Declares a screen and its notable states. Multiple states can share the same `route` and differ by `fixture`, `query`, or a `play(doc)` interaction step (e.g. opening a modal/drawer). Set `status: 'planned'` to render a spec placeholder before the screen is built.
+2. **`defineScreen(id, { title, route, states, heightMode, status, spec })`**
+   Declares a screen and its notable states. Multiple states can share the same `route` and differ by `fixture`, `query`, or a `play(doc)` interaction step (e.g. opening a modal/drawer). Set `heightMode: 'viewport'` for fixed-viewport (`100dvh`) app shells, or `status: 'planned'` to render a spec placeholder before the screen is built.
 
 3. **`defineFlow(id, { title, description, steps })`**
    Curates an intended user story (X-axis = progression, Y-axis = branches/alternate states) without auto-crawling nav chrome.

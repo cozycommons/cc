@@ -68,6 +68,7 @@ const clickTab = (label) => (doc) => {
 const WorkoutScreen = defineScreen('workout.app', {
   title: 'Workout',
   route: '/',
+  heightMode: 'viewport',
   states: {
     builder: { fixture: signedIn },
     library: { fixture: signedIn, play: clickTab('Library') },

@@ -68,6 +68,7 @@ export function defineFixture(id, config = {}) {
     auth: config.auth ?? null,
     handlers: Array.isArray(config.handlers) ? [...config.handlers] : [],
     storage: config.storage || null,
+    now: config.now ?? null,
   };
   registry.fixtures.set(id, fixture);
   return fixture;
@@ -82,6 +83,7 @@ export function extendFixture(base, id, overrides = {}) {
     auth: overrides.auth !== undefined ? overrides.auth : base.auth,
     handlers: [...(overrides.handlers || []), ...(base.handlers || [])],
     storage: overrides.storage !== undefined ? { ...base.storage, ...overrides.storage } : base.storage,
+    now: overrides.now !== undefined ? overrides.now : base.now,
   });
 }
 
@@ -97,6 +99,7 @@ export function defineScreen(id, config) {
     status: config.status || 'live', // 'live' | 'planned'
     spec: config.spec || '',
     defaultViewport: config.defaultViewport || null,
+    heightMode: config.heightMode || null, // 'viewport' | 'full' | null (inherit)
     states: config.states || { default: {} },
   };
   registry.screens.set(id, screen);
