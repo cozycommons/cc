@@ -83,6 +83,20 @@ describe('@cozy/canvas SDK & Dice pilot', () => {
     expect(DiceCanvasProject.flows).toHaveLength(3);
   });
 
+  it('loads every Workout artboard from the same-origin synthetic preview', () => {
+    render(<CanvasEntry />);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Project' }), { target: { value: 'workout' } });
+    expect(screen.getByRole('heading', { name: 'Workout Navigation' })).toBeInTheDocument();
+    for (const state of ['builder', 'library', 'calendar', 'profile', 'signedOut']) {
+      const frame = screen.getByTitle(`Workout (${state})`);
+      const src = new URL(frame.src);
+      expect(src.origin).toBe(window.location.origin);
+      expect(src.pathname).toBe('/workout-canvas.html');
+      expect(src.searchParams.get('__canvas_state')).toBe(state);
+      expect(src.searchParams.get('__canvas_fixture')).toBe(state === 'signedOut' ? 'workout.signed-out' : 'workout.signed-in');
+    }
+  });
+
   it('builds stable DOM selectors for element-anchored notes', () => {
     document.body.innerHTML = '<main><section><button data-testid="live-stats">Stats</button></section></main>';
     const btn = document.querySelector('button');

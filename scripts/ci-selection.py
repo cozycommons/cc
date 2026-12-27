@@ -173,6 +173,8 @@ def select(paths, test_files):
             crowdset = True
         elif path.startswith("projects/workout/"):
             workout = True
+            if path.startswith("projects/workout/frontend/src/"):
+                frontend.update(FRONTEND_PROJECTS)
         elif path.startswith(("infra/apps/perf-ingest/", "packages/cozy-cli/")):
             app_edge = True
         elif path.startswith("infra/apps/edge/"):

@@ -434,8 +434,16 @@ class SelectionTests(unittest.TestCase):
         plan = ci.select(paths, files)
         self.assertEqual(
             [job for job in ci.JOBS if plan[job]],
-            ["backend-tests", "backend-container", "apps", "workout", "app-edge"],
+            ["frontend-tests", "frontend-container", "arcade-pages", "backend-tests", "backend-container",
+             "crowdset-container", "apps", "workout", "app-edge"],
         )
+
+    def test_workout_canvas_source_checks_both_frontend_builds(self):
+        plan = ci.select(["projects/workout/frontend/src/workout/App.jsx"], TEST_FILES)
+        self.assertTrue(plan["workout"])
+        self.assertTrue(plan["frontend-container"])
+        self.assertTrue(plan["crowdset-container"])
+        self.assertFalse(plan["backend-tests"])
 
     def test_api_egress_changes_run_only_egress_tests(self):
         plan = ci.select(["infra/api-egress/hosts.txt"], TEST_FILES)
