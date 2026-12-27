@@ -7,6 +7,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from venmo import profiles, venmo_client, photos
+from tests.jwt_helpers import NamedTokenVerifier
 from venmo.routes import router
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'venmo'
@@ -104,7 +105,8 @@ def test_photo_budgets(monkeypatch, content_type, size, ok):
 def test_auth_and_proxy(monkeypatch):
     app = FastAPI()
     app.include_router(router, prefix='/venmo')
-    app.state.venmo_supabase = SimpleNamespace(auth=SimpleNamespace(get_user=Mock(return_value=SimpleNamespace(user=SimpleNamespace(id='qa')))))
+    app.state.venmo_supabase = None
+    app.state.supabase_jwt = NamedTokenVerifier({'synthetic': {'id': 'qa'}}.get)
     profile = {**profiles.parse_profile((FIXTURES / 'next.html').read_text(), 'alex-rivera'), 'found': True}
     monkeypatch.setattr('venmo.routes.lookup.lookup', lambda *args: profile)
     monkeypatch.setattr('venmo.routes.thumbnail', lambda p, db: (b'photo', 'image/png'))

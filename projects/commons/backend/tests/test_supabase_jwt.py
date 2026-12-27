@@ -24,12 +24,11 @@ import pytest
 from arcade.routes import require_package_admin
 from coach.routes import _require_verified_admin
 from commons_account.routes import (
-    AUTH_UNAVAILABLE,
-    SESSION_EXPIRED,
     current_user,
     current_user_live,
     require_live_user,
 )
+from session_auth import AUTH_UNAVAILABLE, SESSION_EXPIRED
 from supabase_jwt import (
     InvalidToken,
     MAX_JWKS_BYTES,

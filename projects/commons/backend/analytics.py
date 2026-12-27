@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from route_usage import mark_verified_user
+from session_auth import local_user
 
 logger = logging.getLogger(__name__)
 
@@ -162,19 +163,11 @@ async def track_event(request: Request):
         scheme, _, token = header.partition(' ')
         if scheme.lower() != 'bearer' or not token or len(token) > 8192:
             raise HTTPException(401, 'Invalid authentication token.')
-        try:
-            result = await run_in_threadpool(client.auth.get_user, token)
-            user = result.user
-            if not user:
-                raise HTTPException(401, 'Invalid authentication token.')
-            if not getattr(user, 'is_anonymous', False):
-                user_id, identity = str(UUID(user.id)), 'verified'
-                mark_verified_user(request, user)
-        except HTTPException:
-            raise
-        except Exception as exc:
-            status = getattr(exc, 'status', getattr(exc, 'status_code', None))
-            raise HTTPException(401 if str(status) in {'400','401','403'} else 503, 'Authentication verification unavailable.')
+        # In a worker thread because a key refresh can wait on the network.
+        user = await run_in_threadpool(local_user, request, token, expired='Invalid authentication token.')
+        if not user.is_anonymous:
+            user_id, identity = user.id, 'verified'
+            mark_verified_user(request, user)
     values = payload.model_dump(mode='json', exclude={'project'})
     values.update(app=payload.project, user_id=user_id, identity_status=identity)
     try:

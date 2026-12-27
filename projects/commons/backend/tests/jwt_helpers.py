@@ -1,6 +1,7 @@
 """Shared helpers for minting real ES256/RS256 Supabase access JWTs in tests."""
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 import time
 from typing import Any
@@ -9,7 +10,7 @@ from uuid import UUID
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 import jwt
 
-from supabase_jwt import SupabaseJwtVerifier
+from supabase_jwt import InvalidToken, SessionUser, SupabaseJwtVerifier
 
 TEST_SUPABASE_URL = "https://example.supabase.co"
 TEST_ISSUER = f"{TEST_SUPABASE_URL}/auth/v1"
@@ -121,3 +122,23 @@ class JwtTestIssuer:
 
     def auth_header(self, sub: str | UUID, **kwargs: Any) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.mint(sub, **kwargs)}"}
+
+
+class NamedTokenVerifier:
+    """A `supabase_jwt` for tests that name their tokens instead of minting them.
+
+    `lookup` maps a token to the user's fields, or None for a token to refuse.
+    """
+
+    def __init__(self, lookup: Callable[[str], dict[str, Any] | None]) -> None:
+        self._lookup = lookup
+
+    def verify(self, token: str) -> SessionUser:
+        info = self._lookup(token)
+        if info is None:
+            raise InvalidToken("Unknown test token")
+        return SessionUser(
+            id=info["id"], email=info.get("email"), user_metadata=info.get("user_metadata", {}),
+            app_metadata={}, is_anonymous=info.get("is_anonymous", False), session_id=None,
+            expires_at=int(time.time()) + 3600,
+        )
