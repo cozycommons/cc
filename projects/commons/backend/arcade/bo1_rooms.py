@@ -495,7 +495,7 @@ class Bo1RoomHub(BaseRoomHub):
     def peer_summary(self, code: str, *, viewer_user_id: str) -> dict[str, Any]:
         room = self._room(code)
         if viewer_user_id not in room.members:
-            raise HTTPException(403, "Join this room to see its players.")
+            raise self._room_not_found()
         connected = sorted(
             (m for m in room.members.values() if m.relay_connected and m.peer_ip is not None),
             key=lambda m: m.peer_ip or 0,

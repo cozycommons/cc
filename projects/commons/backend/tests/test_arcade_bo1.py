@@ -238,32 +238,34 @@ def test_bo1_kicked_player_comes_back_only_by_asking_after_a_cooldown(bo1):
 
 def test_bo1_peers_are_listed_only_to_room_members(bo1):
     env = bo1()
-    room = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "mp"}).json()
-    path = f"/arcade/bo1/rooms/{room['code']}"
-    env.as_user("bob").get(path)
-    env.hub.relay_attach(room["code"], "alice")
-    env.hub.relay_attach(room["code"], "bob")
+    code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "mp"}).json()["code"]
+    path = f"/arcade/bo1/rooms/{code}"
+    for guest in ("bob", "cara"):
+        env.as_user(guest).get(path)
+    for member in ("alice", "bob", "cara"):
+        env.hub.relay_attach(code, member)
 
-    for member in ("alice", "bob"):
+    for member in ("alice", "bob", "cara"):
         listed = env.as_user(member).get(f"{path}/peers")
         assert listed.status_code == 200
-        assert [peer["user_id"] for peer in listed.json()["peers"]] == ["alice", "bob"]
+        assert [peer["user_id"] for peer in listed.json()["peers"]] == ["alice", "bob", "cara"]
 
-    outsider = env.as_user("cara").get(f"{path}/peers")
-    assert outsider.status_code == 403 and "peers" not in outsider.json()
-    assert "cara" not in env.hub.rooms[room["code"]].members
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob"})
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "cara", "ban": True})
+    room = env.hub.rooms[code]
+    assert "bob" in room.kicked and "cara" in room.banned
 
-    env.as_user("cara").get(path)
-    assert env.as_user("cara").get(f"{path}/peers").status_code == 200
+    unused = "mp-000000" if code != "mp-000000" else "mp-000001"
+    missing = env.as_user("alice").get(f"/arcade/bo1/rooms/{unused}/peers")
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": "Black Ops 1 room not found or closed."}
+    for user in ("dan", "bob", "cara"):
+        refused = env.as_user(user).get(f"{path}/peers")
+        assert (refused.status_code, refused.content, refused.headers) == (404, missing.content, missing.headers)
 
-    assert env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob"}).status_code == 200
-    assert env.as_user("bob").get(f"{path}/peers").status_code == 403
-    assert env.as_user("alice").post(f"{path}/kick", json={"user_id": "cara", "ban": True}).status_code == 200
-    assert env.as_user("cara").get(f"{path}/peers").status_code == 403
-    assert env.as_user("alice").get(f"{path}/peers").json()["member_count"] == 1
-
-    missing = "mp-000000" if room["code"] != "mp-000000" else "mp-000001"
-    assert env.as_user("alice").get(f"/arcade/bo1/rooms/{missing}/peers").status_code == 404
+    assert list(room.members) == ["alice"]
+    remaining = env.as_user("alice").get(f"{path}/peers")
+    assert [peer["user_id"] for peer in remaining.json()["peers"]] == ["alice"]
 
 
 def test_bo1_mp_room_18_player_cap_and_mode_filtering(bo1):
