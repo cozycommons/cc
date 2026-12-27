@@ -26,3 +26,4 @@ function calculate(kind, value) {
 
 export const calculatePlan = (query) => calculate('plan', query);
 export const calculateTuning = (payload) => calculate('tune', payload);
+export const calculateForecast = (payload) => calculate('forecast', payload);

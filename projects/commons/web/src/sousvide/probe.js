@@ -34,7 +34,7 @@ export const bridgeHere = () => typeof document !== 'undefined'
   && Boolean(document.querySelector('meta[name="sousvide-bridge"]'));
 
 // status: off, connecting, live (f is the reading), lost (it will say when it is back), error.
-const OFF = { status: 'off', source: null, f: null, message: null };
+const OFF = { status: 'off', source: null, f: null, at: null, message: null };
 let state = OFF;
 const listeners = new Set();
 const set = (next) => { state = { ...state, ...next }; listeners.forEach((l) => l()); };
@@ -47,9 +47,10 @@ let link = null;
 
 // What the cook passes on connect: the °F that means "take it out" (one alarm, once)
 // and where each reading goes.
-function onReading(f, { pullF, onTemp }) {
-  set({ status: 'live', f, message: null });
-  onTemp(f);
+function onReading(f, { pullF, onTemp }, at = null) {
+  set({ status: 'live', f, at, message: null });
+  if (at == null) onTemp(f);
+  else onTemp(f, at);
   if (link && !link.rang && f >= pullF) {
     link.rang = true;
     ring(link.audio);
@@ -147,8 +148,8 @@ export function connectBridge(cook) {
   const mine = begin('bridge', cook);
   const events = new EventSource(`${getUrl()}/sousvide/probe/stream`);
   events.onmessage = (event) => {
-    const { f } = JSON.parse(event.data);
-    if (link === mine && Number.isFinite(f)) onReading(f, cook);
+    const { f, at } = JSON.parse(event.data);
+    if (link === mine && Number.isFinite(f)) onReading(f, cook, Number.isFinite(at) ? at : null);
   };
   events.onerror = () => {
     if (link === mine) set({ status: 'lost', message: 'Lost the home bridge. Trying again…' });

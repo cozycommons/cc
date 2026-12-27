@@ -1,6 +1,7 @@
 import { userId, userObject } from '@cozy/app/http';
 import { sqliteObject } from '@cozy/app/worker';
 import { z } from 'zod';
+import { roastForecast } from './roast.ts';
 
 interface Env {
   ASSETS: Fetcher;
@@ -20,7 +21,7 @@ const cook = z.strictObject({
   readings: z.array(z.tuple([z.number().min(0).max(1440), z.number().min(-20).max(300)])).max(1440),
 });
 
-async function readCook(request: Request) {
+async function readBody(request: Request) {
   const reader = request.body?.getReader();
   if (!reader) return { error: failure('Missing cook.', 422) };
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -36,12 +37,11 @@ async function readCook(request: Request) {
       }
       text += decoder.decode(value, { stream: true });
     }
-    const parsed = cook.safeParse(JSON.parse(text + decoder.decode()));
-    if (parsed.success && new TextEncoder().encode(JSON.stringify(parsed.data.setup)).length <= 4000) return { cook: parsed.data };
+    const payload: unknown = JSON.parse(text + decoder.decode());
+    return { payload };
   } catch {
     return { error: failure('Invalid cook.', 422) };
   }
-  return { error: failure('Invalid cook.', 422) };
 }
 
 export class ChefsDO extends sqliteObject<Env>({ schema: `
@@ -67,9 +67,13 @@ export class ChefsDO extends sqliteObject<Env>({ schema: `
     }
     if (request.method !== 'PUT') return failure('Method not allowed.', 405);
     const key = url.pathname.slice(cooks.length + 1).toLowerCase();
-    const parsed = await readCook(request);
-    if (parsed.error) return parsed.error;
-    const saved = parsed.cook;
+    const body = await readBody(request);
+    if (body.error) return body.error;
+    const parsed = cook.safeParse(body.payload);
+    if (!parsed.success || new TextEncoder().encode(JSON.stringify(parsed.data.setup)).length > 4000) {
+      return failure('Invalid cook.', 422);
+    }
+    const saved = parsed.data;
     if (key !== saved.id.toLowerCase()) return failure('The cook id in the path and the body differ.', 422);
     const started = new Date(saved.started_at);
     if (!Number.isFinite(started.getTime())) return failure('Invalid start time.', 422);
@@ -92,6 +96,16 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === '/health') return Response.json({ ok: true, app: 'chefs' }, { headers: noStore });
+    if (path === '/api/chefs/roast/forecast') {
+      if (request.method !== 'POST') return failure('Method not allowed.', 405);
+      const body = await readBody(request);
+      if (body.error) return body.error;
+      try {
+        return Response.json(roastForecast(body.payload), { headers: noStore });
+      } catch {
+        return failure('Invalid forecast.', 422);
+      }
+    }
     if (path.startsWith('/_admin/')) return failure('Not found.', 404);
     const user = userId(request.headers.get('X-Commons-App-User'));
     const role = request.headers.get('X-Commons-App-Role');

@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from chefs import roast
 from sousvide import model
 from sousvide.model import Body, Finish, Physics, Steak
 
+from . import validate
 from .common import PHYSICS, section, table
 
 TARGET = 54.5
@@ -59,7 +61,7 @@ def sweep() -> None:
                              round(classic.core_peak_c - classic.pulled.core, 1), round(classic.finished.depth_over_mm(model.GRAY_C), 1),
                              round(classic.finished.depth_over_mm(TARGET + 2), 1), round(own.minutes), round(own.pulled.core, 1),
                              round(landed, 1)])
-        section(f'Sear sweep, {name}',
+        section(f'v1 sear sweep, {name}',
                 table(['sear', 'seconds a side', 'heat in, kJ/m2', 'classic carryover C', 'gray band mm', 'past target mm',
                        'pull +3 C at, min', 'pull core C', 'planner\'s pull lands at C'], rows),
                 f'The planner pulls at {planned.minutes:.0f} min (core {planned.pulled.core:.1f} C) expecting {TARGET - 0.5:g} C. '
@@ -77,10 +79,51 @@ def rest() -> None:
             finish = [p for p in trace if p['phase'] == 'finish']
             peak_at = max(finish, key=lambda p: p['core'])['min'] - classic.minutes
             rows.append([label, name, round(classic.core_peak_c - classic.pulled.core, 1), round(peak_at, 1)])
-    section('The rest', table(['air', 'steak', 'classic carryover C', 'core peaks, min after the pull'], rows))
+    section('v1 rest', table(['air', 'steak', 'classic carryover C', 'core peaks, min after the pull'], rows))
+
+
+def ovens() -> None:
+    rib = model.sized(Steak(140, 'cylinder', 4), 3600)
+    rows = []
+    for f in (200, 225, 250, 300, 325, 375, 450):
+        oven = roast.Oven((f - 32) / 1.8, roast.H_OVEN['still'])
+        for version in ('v1', 'v2'):
+            cook = roast.cook(rib, 'roast', oven, (130 - 32) / 1.8, version)
+            states = roast.in_oven(rib, oven, lambda b: b.core >= max(cook.pull_c, (120 - 32) / 1.8), version)
+            pull = states[round(cook.minutes * 60 / roast.OVEN_STEP_S)]
+            reaches = next(i for i, b in enumerate(states) if b.core >= (120 - 32) / 1.8)
+            dry = roast.rested(pull.copy(), 0, version, evaporate=False)[0]
+            rows.append([f, version, cook.minutes, reaches * roast.OVEN_STEP_S / 60, round(pull.T[-1], 2),
+                         round(cook.pull_c, 2), round((cook.peak_c - cook.pull_c) * 1.8, 2),
+                         round((dry - cook.pull_c) * 1.8, 2), round(cook.true_peak_after_min, 2)])
+    section('Oven sanity check', table(
+        ['oven F', 'version', 'pull min', 'min to 120 F if left in', 'surface at pull C', 'pull core C',
+         'carryover F', 'dry rest F', 'peak min after pull'], rows),
+        '140 mm cylindrical rib roast, 3600 g, 4 C start, still air, 130 F peak target, no pan. '
+        'Dry rest disables evaporation alone at the same pull. v2 treats the dry exterior as a thin resistance '
+        'with negligible heat capacity. The temperature at the evaporation front drives conduction. '
+        'The response reports the hotter exterior. The 325 F recipe estimate of about 130 min is an approximate '
+        'check only. The hot-oven rise remains high and needs probe data.')
+
+
+def measured() -> None:
+    datasets = [d for d in validate.load_all() if d.of('sear', 'rest')]
+    for weak in (False, True):
+        rows = []
+        for data, name, scores in validate.finish_scores(datasets, weak):
+            a, b = (s['error'] for s in scores)
+            rows.append([data.slug, name, validate.f(scores[0]['measured_rise']), validate.f(a, 3),
+                         validate.f(b, 3), validate.f(100 * (1 - abs(b / a))) if a else 'n/a'])
+        section('Questionable 34 mm trace, excluded from gates' if weak else 'Measured sear and rest',
+                table(['source', 'solver', 'rise C', 'v1 error C', 'v2 error C', 'absolute error reduction %'], rows),
+                'Signed core rise errors at logged times. Untimed readings use distance to the rest range. '
+                'See [validation](validation.md) for the sealed bath scores and source limitations.')
 
 
 if __name__ == '__main__':
     print('# Sear and rest\n')
+    measured()
+    ovens()
+    validate.protocol()
     sweep()
     rest()

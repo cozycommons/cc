@@ -13,7 +13,7 @@ from dataclasses import replace
 from sousvide import model
 from sousvide.model import Finish, Steak
 
-from .common import PHYSICS, section, table
+from .common import PHYSICS, SHARES, defaults, everywhere, meat_section, section, shares, table
 
 NO_SEAR = Finish(0)
 THICKNESSES = (15, 25, 38, 51, 64, 75)
@@ -26,14 +26,14 @@ def pull(steak: Steak, target: float, boost: float) -> model.Cook:
 
 def free_boost(steak: Steak, target: float) -> float:
     """Largest boost, to 0.1 C, that leaves no layer more than 2 C over the target."""
-    lo, hi = 2.0, 10.0  # a bath 2 C over cannot overcook by more than 2 C
-    while hi - lo > 0.1:
-        mid = (lo + hi) / 2
-        if pull(steak, target, mid).pulled.depth_over_mm(target + model.OVERCOOKED_BY_C) > 0:
-            hi = mid
+    lo, hi = int(10 * model.OVERCOOKED_BY_C), 100
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if pull(steak, target, mid / 10).pulled.depth_over_mm(target + model.OVERCOOKED_BY_C) > 0:
+            hi = mid - 1
         else:
             lo = mid
-    return round(lo, 1)
+    return lo / 10
 
 
 def the_map() -> None:
@@ -50,7 +50,7 @@ def the_map() -> None:
         rows_free.append(free_row)
         rows_saved.append(saved_row)
     heads = ['thickness mm'] + [f'target {t:g} C' for t in TARGETS]
-    section('Largest free boost, C over target', table(heads, rows_free), 'Slabs from 5 C, no sear.')
+    section('Largest free boost, C over target', table(heads, rows_free), 'Slabs, no sear.')
     section('Minutes saved at that boost, of the classic time', table(heads, rows_saved))
 
 
@@ -62,12 +62,12 @@ def by_boost() -> None:
         row = [name, round(classic)]
         for boost in (0, 1, 2, 3, 4, 5, 6, 8, 10):
             cook = pull(steak, 54.5, float(boost))
-            row.append(f'{round(100 * (classic - cook.minutes) / classic)} % / {cook.pulled.depth_over_mm(56.5):.1f}')
+            row.append(f'{round(100 * (classic - cook.minutes) / classic)} % / {cook.pulled.depth_over_mm(54.5 + model.OVERCOOKED_BY_C):.1f}')
         rows.append(row)
     section('Time saved and depth past target, by boost, target 54.5 C',
             table(['steak', 'classic min'] + [f'+{b}' for b in (0, 1, 2, 3, 4, 5, 6, 8, 10)], rows),
-            'Each cell: per cent of the classic time saved / mm a side past 56.5 C out of the bath. '
-            '+0 is the classic bath pulled 0.5 C early because the outside is warmer than the core.')
+            f'Each cell gives percent of classic time saved / mm a side past {54.5 + model.OVERCOOKED_BY_C:g} C at pull. '
+            '+0 allows carryover from the warmer outer layers in a target-temperature bath.')
 
 
 def sensitivity() -> None:
@@ -82,15 +82,32 @@ def sensitivity() -> None:
             boost = free_boost(steak, 54.5)
             cook = pull(steak, 54.5, boost)
             at3 = pull(steak, 54.5, 3.0)
-            row += [boost, round(cook.pulled.T[-1], 2), round(at3.pulled.T[-1] - 54.5, 2), round(at3.pulled.depth_over_mm(56.5), 1)]
+            row += [boost, round(cook.pulled.T[-1], 2), round(at3.pulled.T[-1] - 54.5, 2), round(at3.pulled.depth_over_mm(54.5 + model.OVERCOOKED_BY_C), 1)]
         rows.append(row)
     section('How the boundary moves with h and alpha, target 54.5 C',
             table(['constants', '25 mm: free boost', 'surface at pull C', 'surface over target at +3', 'mm past at +3',
                    '51 mm: free boost', 'surface at pull C', 'surface over target at +3', 'mm past at +3'], rows))
 
 
+def finite_shortcuts() -> None:
+    target = 54.5
+    rows = []
+    for thickness in THICKNESSES:
+        steak = Steak(thickness, width_mm=2 * thickness)
+        for boost in (free_boost(steak, target), 3, 5):
+            cook = pull(steak, target, boost)
+            s = meat_section(thickness, steak.width_mm, steak.start_c)
+            s.run(everywhere(PHYSICS.h_bath, cook.bath_c), cook.minutes * 60, model.BATH_STEP_S, True)
+            rows.append([thickness, boost, round(cook.minutes, 1), *shares(s, s.peak, target)])
+    section('Finite strips at pull, width twice thickness',
+            table(['thickness mm', 'boost C', 'min', *SHARES], rows),
+            'First row per cut uses the centerline free boost. Edges can exceed the limit earlier.')
+
+
 if __name__ == '__main__':
     print('# Hot-bath shortcut map\n')
+    defaults()
     the_map()
+    finite_shortcuts()
     by_boost()
     sensitivity()

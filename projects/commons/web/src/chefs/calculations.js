@@ -15,3 +15,9 @@ export async function calculateTuning(payload) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   }), 'Could not tune to this oven.');
 }
+
+export async function calculateForecast(payload) {
+  return json(await fetch(`${getUrl()}/chefs/roast/forecast`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  }), 'Could not update the estimate.');
+}

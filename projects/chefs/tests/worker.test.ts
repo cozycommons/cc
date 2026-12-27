@@ -1,4 +1,5 @@
 import { build } from 'esbuild';
+import parity from './roast-parity.json';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 
@@ -63,4 +64,19 @@ test('invalid cook writes leave SQLite unchanged', async () => {
   expect((await request(`${endpoint}/${id}`, second, 'PUT', { ...cook, readings: [[0, 301]] })).status).toBe(422);
   expect((await request(`${endpoint}/${id}`, second, 'PUT', { ...cook, id: first })).status).toBe(422);
   expect(await (await request(oven, second)).json()).toEqual([]);
+});
+
+const forecast = '/api/chefs/roast/forecast';
+test.each(parity.forecasts)('public forecast matches Python $name', async ({ payload, expected }) => {
+  const response = await request(forecast, undefined, 'POST', payload);
+  expect(response.headers.get('cache-control')).toBe('private, no-store');
+  expect(await response.json()).toEqual(expected);
+});
+
+test('forecast validates the plan snapshot and limits request size', async () => {
+  expect((await request(forecast)).status).toBe(405);
+  const payload = parity.forecasts[0].payload;
+  expect((await request(forecast, undefined, 'POST', { ...payload, curve: [[0, 5], [0, 6]] })).status).toBe(422);
+  expect((await request(forecast, undefined, 'POST', { ...payload, readings: [[721, 5]] })).status).toBe(422);
+  expect((await request(forecast, undefined, 'POST', 'a'.repeat(100001))).status).toBe(413);
 });

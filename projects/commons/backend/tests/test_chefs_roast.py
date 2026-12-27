@@ -103,3 +103,65 @@ def test_tune_waits_its_turn_behind_another_fit(client):
         assert r.status_code == 503 and r.headers['retry-after'] == '5'
     finally:
         sousvide_routes._fits.release()
+
+
+def test_reverse_sear_trace_ends_five_minutes_after_serving():
+    cook = roast.cook(STEAK_2IN, 'reverse_sear', Oven(121, 35), 54.5)
+    trace = roast.trace(STEAK_2IN, cook)
+    assert trace[-1]['min'] == pytest.approx(cook.minutes + cook.peak_after_min + 5, abs=0.01)
+    assert [p['min'] for p in trace if p['phase'] == 'sear'] == [cook.minutes + roast.SEAR_S / 60]
+    assert 1 <= cook.peak_after_min < cook.true_peak_after_min
+    assert cook.summary(54.5)['true_peak_after_min'] == round(cook.true_peak_after_min, 1)
+
+
+def test_large_roast_converges_after_an_hour_and_flags_a_short_cap(monkeypatch):
+    steak = Steak(200, 'cylinder', 0)
+    cook = roast.cook(steak, 'roast', Oven(80, 4), 63)
+    assert cook.true_peak_after_min > 60
+    assert cook.finished.core < cook.peak_c
+    assert cook.summary(63)['rest_truncated'] is False
+    monkeypatch.setattr(roast, 'REST_MAX_S', 3600)
+    capped = roast.cook(steak, 'roast', Oven(80, 4), 63)
+    assert capped.true_peak_after_min == 60
+    assert capped.summary(63)['rest_truncated'] is True
+
+
+@pytest.mark.parametrize('minutes', [[30, 30, 30], [30, 30.001, 30.002], [0, 0.5, 1], [0, 1, 2]])
+def test_oven_tune_rejects_uninformative_readings(client, minutes):
+    log = {'thickness_mm': 200, 'start_c': 4, 'oven_c': 121, 'readings': list(zip(minutes, [4, 10, 20]))}
+    response = client.post('/chefs/roast/tune', json={'cooks': [log]})
+    assert response.status_code == 422
+    assert 'readings' in response.json()['detail']
+
+
+def test_oven_rejects_large_uncertainty_despite_distinct_times(client):
+    log = {'thickness_mm': 51, 'start_c': 4, 'oven_c': 121, 'readings': [[0, 4], [5, 50], [10, 90]]}
+    response = client.post('/chefs/roast/tune', json={'cooks': [log]})
+    assert response.status_code == 422
+    assert 'uncertain' in response.json()['detail']
+
+
+@pytest.mark.parametrize('version', ['v1', 'v2'])
+def test_roast_forecast_uses_only_oven_trace_and_preserves_plan(client, version):
+    from sousvide.routes import fit_slot
+
+    query = dict(model_version=version, thickness_mm=38, h=32)
+    plan = client.get('/chefs/roast/plan', params=query).json()
+    curve = [(p['min'], p['core']) for p in plan['trace'] if p['phase'] == 'oven']
+    payload = dict(curve=curve, thickness_mm=38, readings=[(t / 0.8, c) for t, c in curve[:len(curve) // 2]],
+                   **{key: plan[key] for key in ('minutes', 'carryover_c', 'peak_c', 'model_version')})
+    out = client.post('/chefs/roast/forecast', json=payload).json()
+    assert out['model_version'] == version and not out['fallback']
+    assert 0.55 <= out['fit_quality']['rate_multiplier'] < 0.9
+    assert out['pull_minutes'] > plan['minutes'] and out['carryover_c'] < plan['carryover_c']
+    assert out['prediction_interval']['level'] == 0.9
+    assert client.get('/chefs/roast/plan', params=query).json() == plan
+    for change in [{'readings': []}, {'reached': False}, {'readings': [(0, 4), (1, 5), (2, 8)]}]:
+        prior = client.post('/chefs/roast/forecast', json={**payload, **change}).json()
+        assert prior['fallback'] and prior['pull_minutes'] == plan['minutes']
+        assert prior['peak_c'] == plan['peak_c'] and prior['carryover_c'] == plan['carryover_c']
+    for invalid in [{'readings': [[721, 5]]}, {'readings': [[1, 4]] * 721}, {'shape': 'puck'}]:
+        assert client.post('/chefs/roast/forecast', json={**payload, **invalid}).status_code == 422
+    with fit_slot():
+        busy = client.post('/chefs/roast/forecast', json=payload)
+        assert busy.status_code == 503 and busy.headers['retry-after'] == '5'

@@ -46,9 +46,45 @@ describe('Oven roast', () => {
     identity.current = { status: 'signed-out', user: null };
   });
 
+  it('updates only on warming, falls back on a failed update and leaves oven tuning alone', async () => {
+    const fetch = stubApi();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 10, 27, 18, 0));
+    await act(async () => { render(<RoastApp />); });
+    await tap('Start cook');
+    const log = async (minute) => {
+      vi.setSystemTime(new Date(2026, 10, 27, 18, minute));
+      await tap('Log this reading');
+    };
+    await log(0);
+    await log(5);
+    await tap('The center reads, °F +5');
+    await log(10);
+    expect(screen.getByText(/Original plan for pull/)).toHaveTextContent('7:00 PM');
+    const forecasts = () => fetch.mock.calls.filter(([url]) => url.endsWith('/roast/forecast'));
+    expect(forecasts()).toHaveLength(0);
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({
+      fallback: false, fit_quality: { status: 'updated' }, pull_minutes: 55, prediction_interval: { remaining_minutes: [35, 45] },
+    }) });
+    await tap('The center reads, °F +5');
+    await log(15);
+    expect(screen.getByText(/Probe estimate/)).toHaveTextContent('6:55 PM. Estimated 90% range 6:50 PM to 7:00 PM');
+    expect(JSON.parse(forecasts()[0][1].body).curve).toEqual([[0, 4], [30, 30], [60, 41]]);
+    await log(16);
+    expect(forecasts()).toHaveLength(1);
+    fetch.mockRejectedValueOnce(new Error('Busy'));
+    await tap('The center reads, °F +5');
+    await log(20);
+    expect(screen.getByText(/Original plan for pull/)).toHaveTextContent('7:00 PM');
+    expect(forecasts()).toHaveLength(2);
+    expect(localStorage.getItem('chefs.roast.oven')).toBeNull();
+    await tap('End without saving');
+  });
+
   it('asks for the oven in °C and the weight in grams', () => {
     const q = new URLSearchParams(queryOf({ method: 'roast', shape: 'cylinder', mm: 127, lb: 6, target: 54.5,
       ovenF: 325, fan: true, start: 4 }, 41.5));
+    expect(q.has('alpha')).toBe(false);
     expect(Object.fromEntries(q)).toMatchObject({ method: 'roast', shape: 'cylinder', thickness_mm: '127',
       oven_c: '163', weight_g: '2722', fan: 'true', h: '41.5' });
   });
@@ -66,7 +102,8 @@ describe('Oven roast', () => {
     expect(screen.getAllByRole('row')).toHaveLength(4);
   });
 
-  it('logs the cook and tunes the oven from it', async () => {
+  it('uses saved diffusivity for planning and tuning the oven', async () => {
+    localStorage.setItem('sousvide.calibration', JSON.stringify({ alpha: 1.34 }));
     const fetch = stubApi();
     await act(async () => { render(<RoastApp />); });
     expect(screen.getByRole('region', { name: 'Plan' })).toBeInTheDocument();
@@ -82,6 +119,8 @@ describe('Oven roast', () => {
     const [, init] = fetch.mock.calls.find(([url]) => url.includes('/chefs/roast/tune'));
     const body = JSON.parse(init.body);
     expect(body.fan).toBe(false);
+    expect(body.alpha).toBe(1.34);
+    expect(fetch.mock.calls[0][0]).toContain('alpha=1.34');
     expect(body.cooks[0].readings.map(([m]) => m)).toEqual([10, 25, 40]);
     expect(await screen.findByText(/Tuned to this oven from 1 cook/)).toHaveTextContent('20% faster');
     expect(await screen.findByText('Personalized')).toBeInTheDocument();

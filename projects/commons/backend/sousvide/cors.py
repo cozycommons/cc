@@ -5,6 +5,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 CHEFS_ORIGIN = 'https://chefs.cozycommons.dev'
 PUBLIC_ROUTES = {
     '/sousvide/plan': 'GET',
+    '/sousvide/forecast': 'POST',
     '/sousvide/calibrate': 'POST',
     '/sousvide/tune': 'POST',
     '/sousvide/alarm.ics': 'GET',

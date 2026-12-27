@@ -379,3 +379,171 @@ def test_validation_loader_reads_assumed_values_and_rejects_a_bad_phase(tmp_path
     bad.write_text('# thickness_mm: 25   start_c: 5   bath_c: 55\nmin,phase,core_c\n0,bath,5\n10,oven,30\n')
     with pytest.raises(ValueError, match='bath_bad.csv.*phase'):
         validate.load(bad)
+
+
+def test_thick_finish_converges_against_three_hours_of_direct_rest(monkeypatch):
+    steak = Steak(100, width_mm=200, length_mm=300)
+    finish = Finish(45)
+    cook = model.hot_and_pull(steak, 54.5, 10, finish)
+    direct = cook.pulled.copy()
+    peak, at, elapsed = direct.core, 0, 0
+    for _, outside, h, side_h, dt in finish.steps(PHYSICS, 3 * 3600):
+        direct.step(outside, h, dt, side_h)
+        elapsed += dt
+        if direct.core > peak:
+            peak, at = direct.core, elapsed / 60
+    assert at > 20 + finish.sear_s / 60
+    assert cook.core_peak_c == pytest.approx(peak, abs=0.1)
+    assert cook.finished.true_peak_after_min == pytest.approx(at, abs=1)
+    assert cook.finished.core < cook.core_peak_c
+    assert cook.summary(54.5)['rest_truncated'] is False
+    monkeypatch.setattr(model, 'REST_MAX_S', 20 * 60)
+    capped = cook.pulled.copy()
+    assert finish.run(capped) < peak
+    assert capped.rest_truncated
+
+
+@pytest.mark.parametrize('count, switch', [(120, 37.5), (360, 42), (600, 65)])
+def test_tune_long_log_preserves_transition_and_endpoints(client, count, switch):
+    steak = Steak(51)
+    truth = replace(steak, physics=replace(PHYSICS, diffusivity=1.35e-7))
+    times = list(range(count))
+    drop = (switch, 54.5)
+    readings = list(zip(times, calibrate.core_curve(truth, 60, times, drop)))
+    sampled = calibrate.downsample_readings(readings, drop)
+    assert len(sampled) == 60
+    assert sampled == calibrate.downsample_readings(readings[::-1], drop)
+    assert sampled[0] == readings[0] and sampled[-1] == readings[-1]
+    assert readings[math.ceil(switch) - 1] in sampled and readings[math.floor(switch) + 1] in sampled
+    if switch in times:
+        assert readings[switch] in sampled
+    cook = {'thickness_mm': 51, 'start_c': 5, 'bath_c': 60, 'drop': drop, 'readings': readings}
+    response = client.post('/sousvide/tune', json={'cooks': [cook]})
+    assert response.status_code == 200
+    assert response.json()['readings'] == 60
+    assert response.json()['alpha'] == pytest.approx(1.35, abs=0.01)
+    readings[1] = (1, 101)
+    assert client.post('/sousvide/tune', json={'cooks': [cook]}).status_code == 422
+
+
+@pytest.mark.parametrize('minutes', [[15, 15, 15], [15, 15.001, 15.002], [0, 0.1, 0.2], [0, 0.5, 1]])
+def test_insufficient_bath_information_returns_422(client, minutes):
+    log = {'thickness_mm': 100, 'start_c': 5, 'bath_c': 57.5, 'readings': list(zip(minutes, [5, 10, 20]))}
+    for path, payload in [('calibrate', log), ('tune', {'cooks': [log]})]:
+        response = client.post('/sousvide/' + path, json=payload)
+        assert response.status_code == 422
+        assert 'readings' in response.json()['detail']
+
+
+def test_measured_bath_baselines_at_shipped_physics():
+    from sousvide.experiments import validate
+    expected = {
+        'bath_akmal_brisket': (5.91, 38.0),
+        'bath_devane_striploin': (7.13, 47.3),
+        'bath_fareh_eye_round': (4.49, 16.7),
+        'bath_ishiwatari_round': (7.68, 17.7),
+        'bath_logsdon_steak': (0.54, 14.0),
+    }
+    assert model.PHYSICS.h_bath == 400
+    baths = {d.slug: d for d in validate.load_all() if len(d.of('bath')) >= 3}
+    assert baths.keys() == expected.keys()
+    for slug, (rmse, time_error) in expected.items():
+        score = validate.bath_score(baths[slug])
+        assert score['rms'] == pytest.approx(rmse, abs=0.02), slug
+        assert score['time_pct'] == pytest.approx(time_error, abs=0.2), slug
+        assert abs(score['bias']) <= score['mae'] <= score['rms']
+
+
+def test_bath_fit_rejects_large_uncertainty_despite_distinct_times(client):
+    readings = [[0, 5], [2, 40], [4, 55]]
+    log = {'thickness_mm': 51, 'start_c': 5, 'bath_c': 57.5, 'readings': readings}
+    response = client.post('/sousvide/calibrate', json=log)
+    assert response.status_code == 422
+    assert 'uncertain' in response.json()['detail']
+
+
+def test_validation_refits_without_each_scored_constant_bath(monkeypatch, capsys):
+    from sousvide.experiments import validate
+    baths = [d for d in validate.load_all() if len(d.of('bath')) >= 3]
+    constant = {d.slug for d in baths if not d.bath_varies}
+    names = {d.steak: d.slug for d in baths}
+    original = calibrate.fit_cooks
+    training = []
+
+    def capture(logs):
+        training.append({names[log.steak] for log in logs})
+        return original(logs)
+
+    monkeypatch.setattr(calibrate, 'fit_cooks', capture)
+    validate.report_fits(baths)
+    assert training == [constant - {d.slug} for d in baths]
+    output = capsys.readouterr().out
+    assert 'Single-source transfer' in output and 'Leave-one-source-out' in output
+
+
+def bath_snapshot():
+    return dict(curve=[(i, 5 + i * 0.8) for i in range(61)], thickness_mm=38, minutes=60,
+                peak_c=54.5, carryover_c=1.5, model_version='v2')
+
+
+@pytest.mark.parametrize('readings', [
+    [], [(0, 5), (1, 9), (2, 11)], [(0, 5), (10, 5), (20, 5.2)],
+    [(10, 5), (10, 10), (10, 20)], [(0, 5), (1, 5), (15, 66)],
+])
+def test_static_forecast_retains_plan_and_prior(client, readings):
+    out = client.post('/sousvide/forecast', json=dict(bath_snapshot(), readings=readings)).json()
+    assert out['model_version'] == 'v2'
+    assert out['fallback'] and out['fit_quality']['fallback'] and out['fit_quality']['rate_multiplier'] == 1
+    assert out['fit_quality']['information_gain'] == 0
+    assert (out['pull_minutes'], out['peak_c'], out['carryover_c']) == (60, 54.5, 1.5)
+    low, high = out['prediction_interval']['remaining_minutes']
+    assert low < out['remaining_minutes'] < high
+
+
+def test_online_rate_is_bounded_robust_and_does_not_change_the_plan(client):
+    from sousvide import routes
+
+    readings = [(i, 5 + i) for i in range(35)]
+    payload = dict(bath_snapshot(), readings=readings)
+    before = routes.cached_plan.cache_info()
+    out = client.post('/sousvide/forecast', json=payload).json()
+    assert not out['fallback'] and out['fit_quality']['information_gain'] > 0.5
+    assert out['fit_quality']['rate_multiplier'] == pytest.approx(1.25, abs=0.05)
+    assert out['remaining_minutes'] == pytest.approx(14, abs=2)
+    interval = out['prediction_interval']
+    assert interval['level'] == 0.9
+    for key in ('peak_c', 'carryover_c', 'remaining_minutes'):
+        assert interval[key][0] <= out[key] <= interval[key][1]
+    readings[15] = (15, 90)
+    noisy = client.post('/sousvide/forecast', json=payload).json()
+    assert abs(noisy['pull_minutes'] - out['pull_minutes']) < 1
+    assert noisy['fit_quality']['residual_rms_c'] > out['fit_quality']['residual_rms_c']
+    assert client.post('/sousvide/forecast', json={**payload, 'switch_minutes': 30}).json()['fallback']
+    assert routes.cached_plan.cache_info() == before
+    with routes.fit_slot():
+        response = client.post('/sousvide/forecast', json=payload)
+        assert response.status_code == 503 and response.headers['retry-after'] == '5'
+
+
+def test_forecast_validates_heating_curve_and_probe_bounds(client):
+    payload = dict(bath_snapshot(), readings=[])
+    for bad in [{'curve': []}, {'curve': [[0, 4], [0, 5]]}, {'minutes': 70}, {'readings': [[-1, 5]]},
+                {'readings': [[0, 101]]}, {'alpha': 0}, {'model_version': 'v3'}]:
+        assert client.post('/sousvide/forecast', json={**payload, **bad}).status_code == 422
+    flat = [(0, 5), (55, 5), (60, 53)]
+    out = calibrate.forecast(**{**payload, 'curve': flat, 'readings': [(0, 5), (10, 11), (20, 16)]})
+    assert out['fallback']
+
+
+def test_partial_log_replay_gates():
+    from sousvide.experiments.calibration import replay_sets, score
+
+    real, sim = replay_sets()
+    assert len(real) == 15 and len(sim) == 360
+    for rows in [real, sim]:
+        assert score([r for r in rows if r['fraction'] == 50]).reduction >= 20
+    for fraction in (25, 50, 75):
+        rows = [r for r in sim if r['fraction'] == fraction]
+        assert 80 <= score(rows).coverage <= 95
+        for lo, hi in [(20, 35), (35, 55), (55, 76)]:
+            assert score([r for r in rows if lo <= r['mm'] < hi]).reduction >= 0

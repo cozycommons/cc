@@ -62,13 +62,14 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Module | Role |
 | --- | --- |
 | `sousvide/model.py` | Heat conduction through the steak (stdlib only) |
+| `sousvide/thermal.py` | Shared v2 surface heat and moisture balance for Chefs, sous vide and the 2-D reference |
 | `sousvide/calibrate.py` | Fits the model's constants to a probe log or many finished cooks |
-| `sousvide/routes.py` | `/sousvide/plan`, `/sousvide/calibrate`, `/sousvide/tune`, and the calendar alarm `/sousvide/alarm.ics` |
+| `sousvide/routes.py` | `/sousvide/plan`, `/sousvide/forecast`, `/sousvide/calibrate`, `/sousvide/tune`, and the calendar alarm `/sousvide/alarm.ics` |
 | `sousvide/bridge.py`, `sousvide/selfhost.py` | Self-hosted home server: page, planner and live probe readings on one port. The public API never mounts it. |
 | `sousvide/experiments/` | Offline 2-D solver and sweeps behind the planner's rules (stdlib only, not imported by the API) |
 | `chefs/roast.py` | Plans reverse sears and oven roasts on the sous vide model, and fits an oven's coefficient to probe logs |
 | `chefs/store.py` | A signed-in cook's logged cooks (`chefs_cooks`, migration 0099) |
-| `chefs/routes.py` | `/chefs/roast/plan`, `/chefs/roast/tune`, `/chefs/cooks` |
+| `chefs/routes.py` | `/chefs/roast/plan`, `/chefs/roast/forecast`, `/chefs/roast/tune`, `/chefs/cooks` |
 
 `/chefs/science` shows the sources and model limits.
 

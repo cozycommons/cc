@@ -1,10 +1,10 @@
 import { Evidence } from './Evidence.jsx';
 import React, { Suspense, use, useDeferredValue, useEffect, useState, useSyncExternalStore } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
-import { calculatePlan, calculateTuning } from './calculations.js';
+import { calculateForecast, calculatePlan, calculateTuning } from './calculations.js';
 import { useCommonsIdentity } from '../components/commonsIdentity.js';
 import { COOKS_KEY, forgetCooks, keepCook, load, ovenKey, save, syncCooks, uploadCook } from './cooks.js';
-import { Segmented, Stepper, fmtDepth, fmtF, fmtMinutes, shade, stepValue, toC, toF } from '../sousvide/SousVideApp.jsx';
+import { CALIBRATION_KEY, LiveForecast, Segmented, Stepper, fmtDepth, fmtF, fmtMinutes, shade, stepValue, toC, toF } from '../sousvide/SousVideApp.jsx';
 import { disconnect, offProbe, readProbe, subscribeProbe, canBluetooth, connectBluetooth, reconnectBluetooth } from '../sousvide/probe.js';
 import '@cozy/design-system/cozy-wabi/components.css';
 import '../sousvide/sousvide.css';
@@ -34,11 +34,12 @@ const DEFAULT = { method: 'reverse_sear', shape: 'slab', mm: 51, lb: 1.3, target
 const SHAPE_DEFAULT = { slab: { mm: 51, lb: 1.3 }, cylinder: { mm: 127, lb: 6 } };
 const tile = (name, sub) => <><b>{name}</b>{sub && <small>{sub}</small>}</>;
 
-export const queryOf = (form, ovenH) => new URLSearchParams({
+export const queryOf = (form, ovenH, alpha) => new URLSearchParams({
   method: form.method, shape: form.shape, thickness_mm: String(Math.round(form.mm)), start_c: String(form.start),
   target_c: String(form.target), oven_c: String(Math.round(toC(form.ovenF))), fan: String(form.fan),
   weight_g: String(Math.round(form.lb * G_PER_LB)),
   ...(ovenH ? { h: String(ovenH) } : {}),
+  ...(alpha != null && { alpha: String(alpha) }),
 }).toString();
 
 // One request per plan, read with use(); see sousvide planFor for why a settled
@@ -192,6 +193,7 @@ function Cooking({ cook, pullF, onEnd }) {
     <section className="sv-answer ch-cooking" aria-label="Cooking">
       <p className="ch-pull"><span className="cc-label">Pull it out at</span><b>{pullF}°F</b>
         <small>{last ? `Last reading ${Math.round(toF(last[1]))}°F at ${fmtMinutes(last[0])}` : 'No readings yet'}</small></p>
+      <LiveForecast key={cook.startedAt} cook={cook} readings={cook.readings} calculate={calculateForecast} />
       {live ? (
         <div className="sv-probe is-live">
           <span><span className="cc-label">Thermometer</span><b key={probe.f}>{probe.f.toFixed(1)}°F</b>
@@ -236,6 +238,10 @@ function OvenTuning({ tuning, onForget, signedOut }) {
 
 export default function RoastApp() {
   const [form, setFormState] = useState(() => ({ ...DEFAULT, ...load(FORM_KEY, {}) }));
+  const [alpha] = useState(() => {
+    const value = load(CALIBRATION_KEY)?.alpha;
+    return Number.isFinite(value) && value >= 0.6 && value <= 2.5 ? value : undefined;
+  });
   const [ovens, setOvens] = useState(() => load(OVEN_KEY, {}));
   const [tuneError, setTuneError] = useState(null);
   const [syncError, setSyncError] = useState(null);
@@ -244,8 +250,8 @@ export default function RoastApp() {
   const cook = useSyncExternalStore(subscribeCook, readCook, noCook);
   const tuning = ovens[ovenKey(form.fan)] ?? null;
   const shown = useDeferredValue(form);
-  const query = queryOf(shown, ovens[ovenKey(shown.fan)]?.h);
-  planFor(queryOf(form, tuning?.h));
+  const query = queryOf(shown, ovens[ovenKey(shown.fan)]?.h, alpha);
+  planFor(queryOf(form, tuning?.h, alpha));
 
   const setForm = (next) => { setFormState(next); save(FORM_KEY, next); };
   const set = (key) => (value) => setForm({ ...form, [key]: value });
@@ -255,8 +261,14 @@ export default function RoastApp() {
   const saveOvens = (next) => { setOvens(next); save(OVEN_KEY, next); };
 
   // The plan is on screen by the time Start can be tapped; a failed one is shown there already.
-  const start = () => planFor(queryOf(form, tuning?.h)).then(
-    (plan) => writeCook({ form, startedAt: Date.now(), pullF: Math.round(toF(plan.pull_c)), readings: [] }),
+  const start = () => planFor(queryOf(form, tuning?.h, alpha)).then(
+    (plan) => writeCook({ form, startedAt: Date.now(), pullF: Math.round(toF(plan.pull_c)), readings: [],
+      forecast: {
+        thickness_mm: form.mm, shape: form.shape, alpha, model_version: plan.model_version, reached: plan.reached,
+        minutes: plan.minutes, peak_c: plan.peak_c, carryover_c: plan.carryover_c,
+        curve: plan.trace.filter(p => p.phase === 'oven').map(p => [p.min, p.core]),
+      },
+    }),
     () => {},
   );
   const retune = async (fan, cooks) => {
@@ -264,7 +276,7 @@ export default function RoastApp() {
     if (!mine.length) return;
     let body;
     try {
-      body = await calculateTuning({ fan, cooks: mine.map((c) => ({
+      body = await calculateTuning({ fan, ...(alpha != null && { alpha }), cooks: mine.map((c) => ({
         shape: c.form.shape, thickness_mm: Math.round(c.form.mm), start_c: c.form.start,
         weight_g: Math.round(c.form.lb * G_PER_LB), oven_c: Math.round(toC(c.form.ovenF)), readings: c.readings,
       })) });

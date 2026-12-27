@@ -17,7 +17,7 @@ def client():
     return TestClient(app)
 
 
-@pytest.mark.parametrize('path', ['/sousvide/calibrate', '/sousvide/tune'])
+@pytest.mark.parametrize('path', ['/sousvide/calibrate', '/sousvide/tune', '/sousvide/forecast'])
 def test_chefs_can_preflight_json_and_read_validation_errors(client, path):
     headers = {'Origin': CHEFS}
     preflight = client.options(path, headers={**headers, 'Access-Control-Request-Method': 'POST',

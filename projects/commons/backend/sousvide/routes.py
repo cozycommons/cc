@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
@@ -29,6 +29,8 @@ def fit_slot():
         raise HTTPException(503, 'Busy fitting another cook; try again shortly.', headers={'Retry-After': '5'})
     try:
         yield
+    except calibrate.FitError as exc:
+        raise HTTPException(422, str(exc)) from exc
     finally:
         _fits.release()
 
@@ -57,10 +59,10 @@ def rounded(value: float | None, step: float) -> float | None:
 @lru_cache(maxsize=256)
 def cached_plan(thickness_mm: float, shape: str, start_c: float, target_c: float, boost_c: float, sear_s: float,
                 width_mm: float | None, length_mm: float | None, weight_g: float | None, bone: str, bone_mm: float,
-                alpha: float | None, h_bath: float | None) -> dict:
+                alpha: float | None, h_bath: float | None, model_version: model.ModelVersion = 'v1') -> dict:
     steak = measured(thickness_mm, shape, start_c, width_mm, length_mm, weight_g, bone, bone_mm, alpha, h_bath)
     sides = [width_mm, length_mm] if shape == 'slab' else [width_mm] if shape == 'puck' else [length_mm]
-    out = model.plan(steak, target_c, boost_c, model.Finish(sear_s))
+    out = model.plan(steak, target_c, boost_c, model.Finish(sear_s), model_version)
     out['steak'] = {
         'width_mm': steak.width_mm and round(steak.width_mm), 'length_mm': steak.length_mm and round(steak.length_mm),
         'heated_width_mm': steak.heated_width_mm and round(steak.heated_width_mm), 'bone': steak.bone,
@@ -85,10 +87,38 @@ def plan(
     bone_mm: float = Query(model.BONE_MM, ge=5, le=60),
     alpha: float | None = Query(None, ge=0.6, le=2.5, description='Diffusivity in 1e-7 m^2/s, from /sousvide/calibrate.'),
     h_bath: float | None = Query(None, ge=20, le=2000),
+    model_version: model.ModelVersion = 'v1',
 ):
     return cached_plan(round(thickness_mm), shape, round(start_c * 2) / 2, round(target_c * 2) / 2,
                        round(boost_c * 2) / 2, round(sear_s / 15) * 15, rounded(width_mm, 5), rounded(length_mm, 5),
-                       rounded(weight_g, 10), bone, round(bone_mm), rounded(alpha, 0.01), rounded(h_bath, 5))
+                       rounded(weight_g, 10), bone, round(bone_mm), rounded(alpha, 0.01), rounded(h_bath, 5), model_version)
+
+
+Minute = Annotated[float, Field(ge=0, le=1440)]
+Core = Annotated[float, Field(ge=-5, le=100)]
+
+
+class ForecastInput(BaseModel):
+    """Compact snapshot of the chosen plan. Only include the heating phase through pull."""
+    curve: list[tuple[Minute, Core]] = Field(min_length=2, max_length=1442)
+    readings: list[tuple[Minute, Core]] = Field(max_length=1440)
+    minutes: float = Field(gt=0, le=1440)
+    peak_c: Core
+    carryover_c: float = Field(ge=0, le=100)
+    thickness_mm: float = Field(ge=5, le=100)
+    shape: Shape = 'slab'
+    alpha: float = Field(1.2, ge=0.6, le=2.5)
+    model_version: model.ModelVersion = 'v1'
+
+
+class BathForecast(ForecastInput):
+    switch_minutes: Minute | None = None
+
+
+@router.post('/forecast')
+def forecast(log: BathForecast):
+    with fit_slot():
+        return calibrate.forecast(**log.model_dump())
 
 
 class ProbeLog(BaseModel):
@@ -172,7 +202,7 @@ class FinishedCook(BaseModel):
     bath_c: float = Field(ge=40, le=90)
     # (minute the bath dropped, bath C after) for hot then cool.
     drop: tuple[float, float] | None = None
-    readings: list[tuple[float, float]] = Field(min_length=1, max_length=60)
+    readings: list[tuple[float, float]] = Field(min_length=1, max_length=600)
 
 
 class CookHistory(BaseModel):
@@ -191,7 +221,8 @@ def tune(history: CookHistory):
             raise HTTPException(422, 'The bath drop must be within 600 minutes and 40 to 90 C.')
         steak = measured(cook.thickness_mm, cook.shape, cook.start_c, cook.width_mm, cook.length_mm, cook.weight_g,
                          cook.bone, cook.bone_mm, None, None)
-        logs.append(calibrate.CookLog(steak, cook.bath_c, cook.readings, cook.drop))
+        readings = calibrate.downsample_readings(cook.readings, cook.drop)
+        logs.append(calibrate.CookLog(steak, cook.bath_c, readings, cook.drop))
     with fit_slot():
         out = calibrate.fit_cooks(logs)
     return {**out, 'alpha': round(out['alpha'] * 1e7, 3)}  # in 1e-7 m^2/s, the unit /plan takes

@@ -15,6 +15,10 @@ The cook measures the steak: thickness, weight, width and length if they have
 calipers, where the bone sits, the starting core temperature and the target.
 A probe log from one cook then fits the model's constants to their kitchen.
 
+During a cook, the [live pull estimate](cozy-chefs.md#live-pull-estimates)
+uses new probe readings for this steak alone. It keeps the original plan
+until the core has warmed enough to estimate a rate.
+
 ## The canonical steak
 
 The page opens on a bone-in ribeye, 51 mm (2″) thick, 1.33 kg (2.94 lb), the
@@ -523,6 +527,7 @@ go through the same server; it is not built, because it depends on the model.
 
 | Parameter | Range | Meaning |
 | --- | --- | --- |
+| `model_version` | `v1` (default), `v2` | Sealed bath with the original or experimental finish |
 | `thickness_mm` | 5 to 100 | Thickness; a roast's diameter |
 | `shape` | `slab`, `puck`, `cylinder` | Steak, round steak, roast |
 | `width_mm`, `length_mm` | 20 to 400, 20 to 600 | Optional. A puck's diameter is its width |
@@ -532,7 +537,13 @@ go through the same server; it is not built, because it depends on the model.
 | `boost_c`, `sear_s` | 0 to 10, 0 to 180 | Bath over target; seconds a side |
 | `alpha`, `h_bath` | 0.6 to 2.5, 20 to 2000 | From a calibration. α in units of 1e-7 m²/s |
 
-It returns `classic`, `hot_and_pull` and `hot_then_drop` (minutes, bath,
+The response includes `model_version`. With `v2`, the sear takes twice
+`sear_s` on the clock. Slabs and pucks flip once. The nine layers show the
+hotter of the two faces at each depth. A cylinder uses an average over its
+circumference. The sealed bath is identical in both versions. See the
+[measured comparisons and validation protocol](../projects/commons/backend/sousvide/experiments/results/validation.md).
+
+The plan returns `classic`, `hot_and_pull` and `hot_then_drop` (minutes, bath,
 `pull_core_c`, core peak and its `core_peak_range_c` across the sear spread, mm
 past target, gray band, minutes saved), `sweep` (hot and pull at 0, 1, 2, 3, 5,
 8 and 10 °C over), `trace` (core, middle, surface and nine `layers` by minute, every 5 s

@@ -19,6 +19,33 @@ When the defaults change, rerun the bath comparisons in
 `projects/commons/backend/sousvide/experiments/validate.py` and update the
 reported errors and source links in the science page and sous vide answer.
 
+## Live pull estimates
+
+`POST /chefs/roast/forecast` and `POST /sousvide/forecast` use the plan selected at
+Start. The standalone app computes roast forecasts in its browser worker. Its
+HTTP Worker also accepts `POST /api/chefs/roast/forecast` without an account.
+
+Send `thickness_mm`, `shape`, `model_version`, optional `alpha` in the planner's
+units, `minutes`, `peak_c`, `carryover_c`, `curve` and `readings`. Both arrays
+hold pairs of minutes since start and degrees Celsius. Build `curve` from the
+plan's `min` and `core` through the last oven or bath point, excluding the
+finish. For a bath use `core_peak_c` and its difference from `pull_core_c`,
+and include `switch_minutes` for hot then drop. For an oven include `reached`.
+
+The response gives `pull_minutes` since start, `remaining_minutes` at the last
+reading, `peak_c`, `carryover_c`, `model_version`, `fallback` and `fit_quality`.
+`prediction_interval` contains `level` (0.9) and low/high pairs for remaining
+minutes, peak and carryover. The fit replays up to 60 observations, estimates
+one heating rate using Huber weights and averages over three probe positions.
+Information gain is the fractional reduction in rate variance from the geometry
+prior. The carryover estimate scales the planned rise by half the fractional
+rate change, an approximation tested in the [replay report](../projects/commons/backend/sousvide/experiments/results/calibration.md).
+
+Weak signals, unreachable targets and scheduled bath drops keep the static
+plan. A time rescaling would shift the bath change. Probe estimates never
+rewrite temperature alarms, calendar times or saved calibration. The bands
+are estimates. Coverage on the five measured bath logs fell below nominal.
+
 ## Oven roast
 
 `/chefs/roast` plans two methods:
@@ -91,6 +118,19 @@ account, so no device refits it. The browser makes each cook's id, so a retried
 save or a second import is harmless. An id that belongs to someone else's cook
 is refused. The table is server-only: RLS on, no grants to `anon` or
 `authenticated`, and the API reaches it with the service role.
+
+## Experimental surface model
+
+Pass `model_version=v2` to the roast planner to try a temperature-dependent
+radiation term, a drying surface and evaporative cooling during rest. The
+response includes `model_version`, which defaults to `v1`. The oven fit still
+uses v1. In v2 the oven and pan coefficients are provisional conversions of
+the legacy inputs. The oven surface is the exterior of a thin drying layer.
+The temperature underneath drives heat into the meat. A reverse sear takes
+60 seconds on each face, or two minutes from pull to rest.
+
+The [sear and oven comparisons](../projects/commons/backend/sousvide/experiments/results/sear.md)
+include a dry-rest control and the probe protocol needed before switching defaults.
 
 ## API
 
