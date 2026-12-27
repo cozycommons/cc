@@ -338,7 +338,7 @@ export default function StationHours({
       if (!current) return;
       if (Array.isArray(body?.arrivals) && Array.isArray(body?.departures)) setState({ station, body });
       else fail('error');
-    }, (error) => { if (current) fail(/^No trip history/.test(error.message) ? 'none' : 'error'); });
+    }, (error) => { if (current) fail(error.message?.startsWith('No trip history') ? 'none' : 'error'); });
     return () => { current = false; };
   }, [station, attempt, stamp]);
 
