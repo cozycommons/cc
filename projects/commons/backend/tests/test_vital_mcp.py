@@ -5,6 +5,7 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
+from gotrue.errors import AuthApiError, AuthRetryableError
 
 from cc_mcp import server
 from cc_mcp.registry import PROVIDERS
@@ -82,6 +83,7 @@ async def test_vital_tools_are_read_only_and_forward_the_verified_bearer(vital):
     ("legacy", "approved before VITAL Brooklyn"),
     ("disabled", "VITAL Brooklyn is not enabled"),
     ("expired", "sign-in expired"),
+    ("outage", "sign-in could not be checked"),
     ("no_secret", "Apps hosting is not configured"),
     ("arguments", "Unexpected VITAL tool arguments"),
 ])
@@ -96,9 +98,11 @@ async def test_vital_rejects_unauthorized_or_invalid_calls_before_egress(vital, 
         token.claims = {"_legacy_grants": {"workout": ["read"]}}
     elif denial == "disabled":
         db.settings[(db.user.id, "vital")]["enabled"] = False
-    elif denial == "expired":
+    elif denial in {"expired", "outage"}:
         def verify_user(_token):
-            raise ValueError("Invalid bearer")
+            if denial == "expired":
+                raise AuthApiError("Invalid bearer", 403, "session_not_found")
+            raise AuthRetryableError("ConnectionTerminated", 0)
 
         db.auth.get_user = verify_user
     elif denial == "no_secret":

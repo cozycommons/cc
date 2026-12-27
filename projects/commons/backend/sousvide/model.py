@@ -2,7 +2,9 @@
 
 Heat moves by conduction, rho*c*dT/dt = div(k grad T), and enters through the
 surface by convection, q = h*(T_outside - T_surface). Properties are constant,
-the meat never freezes or loses water, and a bath or pan change is instant.
+the meat never freezes, and a bath or pan change is instant. The default
+v1 assumes no moisture loss. v2 switches to explicit centre lines and a
+surface water balance on leaving the bag or entering an oven.
 
 The steak is a box (thickness x width x length), a round puck (a filet) or a
 roast (a cylinder with a length). Conduction is linear, so two facts keep the
@@ -35,6 +37,9 @@ import math
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Literal
+
+from . import thermal
+from .thermal import ModelVersion, Stage
 
 Shape = Literal['slab', 'cylinder', 'puck']
 Bone = Literal['none', 'edge', 'middle']
@@ -85,13 +90,10 @@ class Physics:
     steam or builds the crust never enters the meat, so this is not the pan's temperature."""
 
 
+PHYSICS = Physics()
+
 BONE_MIDDLE_FACTOR = 1.5
-"""A bone through the middle of a slab narrows the width the planner heats by this many bone
-widths. Fitted to 2-D solves with a cortical-and-marrow rib (experiments/ribeye.py): the bone
-needs about half the heat of the meat it displaces and conducts faster, so the meat beside it
-is ready sooner than with the bone simply removed (which would be 1.0). Classic times land
-within 5.3 % for bones 15 to 40 mm wide in steaks 25 to 64 mm thick at mid-range marrow
-conductivity, and from 12 % short to 7 % long across the marrow range and solid bone."""
+"""Nominal width reduction for a central rib, before the aspect ratio correction."""
 
 BONE_MM = 28.0
 """Width of a beef rib where it crosses a steak, mm. The canonical case's assumption, for
@@ -117,7 +119,10 @@ SIDE_NODES = 20  # along width and length, where only the centre value is used
 BATH_STEP_S = 10.0
 SEAR_STEP_S = 1.0
 REST_STEP_S = 5.0
-REST_MAX_S = 20 * 60
+LATE_REST_STEP_S = 20.0
+FINE_REST_S = 20 * 60
+REST_MAX_S = 3 * 3600
+FINISH_BLOCK_S = 10 * 60
 
 READY_WITHIN_C = 0.5  # Baldwin's "core within 0.5 C of the bath"
 OVERCOOKED_BY_C = 2.0  # a layer that peaked this far over the target reads as past it
@@ -150,9 +155,10 @@ class Axis:
         self.surface = R ** m
         self.ones = [1.0] * n
         self._factored: dict[tuple[float, float], tuple[list[float], list[float], list[float]]] = {}
+        self._boundary_factors = {}
         self._shared: dict[tuple[int, float, float], tuple[list[float], list[float]]] = {}
 
-    def _factor(self, h: float, dt: float) -> tuple[list[float], list[float], list[float]]:
+    def _factor(self, h: float, dt: float, left_h: float = 0.0) -> tuple[list[float], list[float], list[float]]:
         """Thomas elimination of the step's tridiagonal matrix, which is fixed for a given h and dt."""
         n = len(self.r)
         g = [self.alpha * dt * a / self.dr for a in self.face]  # conductance * dt / (rho c)
@@ -160,6 +166,8 @@ class Axis:
         # Row i: -g[i-1] T_{i-1} + b_i T_i - g[i] T_{i+1} = volume_i * T_i(old).
         b = [self.volume[i] + (g[i - 1] if i else 0.0) + (g[i] if i < n - 1 else 0.0) for i in range(n)]
         b[-1] += surf
+        if left_h:
+            b[0] += left_h * dt * self.alpha / self.k
         w = [0.0] * n
         for i in range(1, n):
             w[i] = -g[i - 1] / b[i - 1]
@@ -193,6 +201,24 @@ class Axis:
             self._shared[(id(field), h, dt)] = (field, out)
         return out
 
+    def conduct(self, field: list[float], dt: float, right_h: float, source: float,
+                left: Stage | None = None, left_source: float = 0.0) -> list[float]:
+        left_h = left.h if left else 0.0
+        key = (right_h, dt, left_h)
+        if key not in self._boundary_factors:
+            self._boundary_factors[key] = self._factor(*key)
+        w, inv, g = self._boundary_factors[key]
+        out = [v * t for v, t in zip(self.volume, field)]
+        scale = dt * self.alpha / self.k
+        out[0] += scale * left_source
+        out[-1] += scale * self.surface * source
+        for i in range(1, len(out)):
+            out[i] -= w[i] * out[i - 1]
+        out[-1] *= inv[-1]
+        for i in range(len(out) - 2, -1, -1):
+            out[i] = (out[i] + g[i] * out[i + 1]) * inv[i]
+        return out
+
     def forget(self) -> None:
         self._shared.clear()
 
@@ -210,9 +236,10 @@ class Steak:
     start_c: float = 5.0
     width_mm: float | None = None  # a slab's shorter side, or a puck's diameter
     length_mm: float | None = None  # a slab's longer side, or a roast's length
-    physics: Physics = Physics()
+    physics: Physics = PHYSICS
     bone: Bone = 'none'  # slabs only; the width is measured across the bone
     bone_mm: float = BONE_MM  # the bone's width
+    fat_cap_mm: float = 0.0  # optional one-face cap included in slab thickness
 
     @property
     def half_m(self) -> float:
@@ -222,14 +249,21 @@ class Steak:
     def heated_width_mm(self) -> float | None:
         """The width of all-meat slab that heats like this one.
 
-        A bone along an edge counts as meat: it shields that edge about as well as
-        more steak would (experiments/bone.py, within 2.5 %). A bone through the
-        middle narrows the steak by BONE_MIDDLE_FACTOR bone widths, but never below
-        one lobe of meat with the bone as good as water.
+        An edge rib counts as meat. For a middle rib the equivalent width
+        depends on how much meat lies between the rib and either open edge.
+        The bounded fit in experiments/ribeye.py assumes mid-range marrow.
         """
         if self.width_mm is None or self.bone != 'middle' or self.shape != 'slab':
             return self.width_mm
-        return max(self.width_mm - BONE_MIDDLE_FACTOR * self.bone_mm, (self.width_mm - self.bone_mm) / 2)
+        meat = self.width_mm - self.bone_mm
+        nominal = self.width_mm - BONE_MIDDLE_FACTOR * self.bone_mm
+        ratio = min(4.2, max(1.1, meat / self.thickness_mm))
+        delta = ratio - 2.2
+        fitted = meat - self.thickness_mm * (0.27 + 0.37 * delta + 0.04 * delta**2)
+        # Retain the nominal rule near the canonical rib, blending over 4-8% of thickness.
+        blend = min(1.0, max(0.0, abs(fitted - nominal) / (0.04 * self.thickness_mm) - 1))
+        width = nominal + blend * (fitted - nominal)
+        return min(self.width_mm, max(meat / 2, self.width_mm - 3.2 * self.bone_mm, width))
 
     @property
     def axes(self) -> tuple[Axis, ...]:
@@ -244,7 +278,13 @@ class Steak:
         else:
             line, sides = 0, [(self.heated_width_mm, 0), (self.length_mm, 0)]
         k, alpha = self.physics.conductivity, self.physics.diffusivity
-        return (axis(self.half_m, line, NODES, k, alpha),
+        through = alpha
+        if self.shape == 'slab' and self.fat_cap_mm > 0:
+            # Equivalent through-thickness diffusivity for classic pulls (experiments/cut_fat.py).
+            # A symmetric profile cannot predict the two different face temperatures.
+            fraction = min(self.fat_cap_mm / self.thickness_mm, 0.21)
+            through /= 1 + fraction * (2.15 - 5 * fraction)
+        return (axis(self.half_m, line, NODES, k, through),
                 *(axis(mm / 2000.0, m, SIDE_NODES, k, alpha) for mm, m in sides if mm))
 
 
@@ -285,14 +325,22 @@ class Body:
         self.parts: list[tuple[float, list[list[float]]]] = []
         self.T = [steak.start_c] * len(self.r)
         self.peak = list(self.T)
+        self.lines: list[list[float]] = []
+        self.water: list[tuple[float, float]] = []
+        self.rest_truncated = False
+        self.true_peak_after_min = 0.0
 
     def copy(self) -> 'Body':
         body = object.__new__(Body)
         body.steak, body.axes, body.r, body.dr, body.volume = self.steak, self.axes, self.r, self.dr, self.volume
         body.outside = self.outside
+        body.lines = self.lines
+        body.water = self.water
         body.parts = list(self.parts)  # fields are replaced each step, never mutated
         body.T = list(self.T)
         body.peak = list(self.peak)
+        body.rest_truncated = self.rest_truncated
+        body.true_peak_after_min = self.true_peak_after_min
         return body
 
     @property
@@ -333,6 +381,98 @@ class Body:
         self.T = T
         self.peak = [max(p, t) for p, t in zip(self.peak, T)]
 
+    def _couple(self) -> None:
+        """Recover all centre lines from the bath product before switching boundaries."""
+        self.lines = [self.T]
+        for i, a in enumerate(self.axes[1:], 1):
+            line = [self.outside] * len(a.r)
+            for coef, fields in self.parts:
+                gain = coef * math.prod(f[0] for j, f in enumerate(fields) if j != i)
+                line = [t + gain * v for t, v in zip(line, fields[i])]
+            self.lines.append(line)
+        self.parts = []
+        self.water = [thermal.inventory(a.half_m) for a in self.axes]
+
+    def advance(self, stage: Stage, dt: float, face: thermal.Face = 'both', exposed: Stage | None = None) -> None:
+        """v2 centre lines share fractional progress toward the boundary equilibrium.
+
+        A slab unfolds at the first flip schedule. Retain both halves through
+        rest and report the hotter half at each depth for the symmetric API.
+        """
+        if not self.lines:
+            self._couple()
+        line = self.axes[0]
+        full = len(self.lines[0]) > NODES
+        if face != 'both' and not full and self.steak.shape != 'cylinder':
+            self.lines = [self.lines[0][:0:-1] + self.lines[0], *self.lines[1:]]
+            self.water = [*self.water, self.water[0]]
+            full = True
+        water = list(self.water)
+        lines = []
+        centre = NODES - 1 if full else 0
+        side = stage.exposed(exposed)
+        for i, (a, field) in enumerate(zip(self.axes, self.lines)):
+            right = side if i or (full and face == 'a') else stage
+            loss = sum(thermal.inventory(a.half_m)) - sum(water[i]) if stage.phase == 'oven' else 0.0
+            source, water[i] = right.flux(field[-1], water[i], dt, loss)
+            if i == 0 and full:
+                a = axis(2 * line.half_m, 0, 2 * NODES - 1, line.k, line.alpha)
+                left = side if face == 'b' else stage
+                q, water[-1] = left.flux(field[0], water[-1], dt)
+                lines.append(a.conduct(field, dt, right.h, source, left, q))
+            else:
+                h = right.h
+                if i == 0 and stage.phase == 'sear' and self.steak.shape == 'cylinder':
+                    # The radial solve sees the circumferential mean of pan and free air.
+                    q, free = side.flux(field[-1], self.water[i], dt)
+                    arc = thermal.PAN_ARC
+                    h = arc * h + (1 - arc) * side.h
+                    source = arc * source + (1 - arc) * q
+                    water[i] = (arc * water[i][0] + (1 - arc) * free[0], water[i][1])
+                lines.append(a.conduct(field, dt, h, source))
+        if len(lines) > 1:
+            if stage.phase == 'oven':
+                loss = sum(thermal.inventory(line.half_m)) - sum(self.water[0])
+                self.outside = stage.equilibrium(self.core, self.water[0], dt, loss)
+            elif stage.phase == 'bath' or (stage.phase == 'sear' and self.outside == self.steak.start_c):
+                self.outside = stage.outside_c
+            centres = [f[0 if i else centre] for i, f in enumerate(lines)]
+            # A short sear changes the faces first. The interior retains the oven or bath gradient.
+            hot = max(self.outside, self.core, *centres)
+            if hot <= max(centres):
+                hot = max(hot, *(max(f) for f in lines))
+            cold = min(side.outside_c if stage.phase == 'bath' else 0, self.core, *centres)
+            core = self.core
+            for value in centres:
+                limit = hot if value > self.core else cold
+                if limit != self.core:
+                    core += (limit - core) * ((value - self.core) / (limit - self.core))
+            for i, field in enumerate(lines):
+                current = centres[i]
+                limit = hot if core > current else cold
+                if core == current or limit == current:
+                    continue
+                fraction = (core - current) / (limit - current)
+                if core > current:
+                    lines[i] = [t + (limit - t) * fraction if t < limit else t for t in field]
+                else:
+                    lines[i] = [t + (limit - t) * fraction if t > limit else t for t in field]
+        self.lines, self.water = lines, water
+        self.T = ([max(x, y) for x, y in zip(lines[0][centre:], lines[0][centre::-1])] if full else lines[0])
+        if stage.phase == 'oven':
+            loss = sum(thermal.inventory(line.half_m)) - sum(water[0])
+            self.T = list(self.T)
+            self.T[-1] += stage.crust(self.T[-1], loss)
+        self.peak = [max(p, t) for p, t in zip(self.peak, self.T)]
+
+    def sear(self, seconds: float):
+        p = self.steak.physics
+        pan, air = thermal.pan(p.h_sear), thermal.air(p.air_c, p.h_air)
+        for face in ('a', 'b'):
+            for dt in thermal.intervals(seconds, SEAR_STEP_S):
+                self.advance(pan, dt, face, air)
+                yield dt
+
     def depth_over_mm(self, limit_c: float) -> float:
         """Depth from the surface of meat whose peak passed limit_c, per side."""
         inside = [r for r, p in zip(self.r, self.peak) if p <= limit_c]
@@ -346,11 +486,44 @@ class Body:
         return over / sum(self.volume)
 
 
+def rest_steps(duration: float, offset: float = 0):
+    fine = min(duration, max(0, FINE_REST_S - offset))
+    yield from thermal.intervals(fine, REST_STEP_S)
+    yield from thermal.intervals(duration - fine, LATE_REST_STEP_S)
+
+
 @dataclass(frozen=True)
 class Finish:
-    sear_s: float = 45.0  # per side; modelled as both faces at once, like flipping every 15 s
+    sear_s: float = 45.0  # per side, simultaneous only in v1
+    model_version: ModelVersion = 'v1'
 
-    def steps(self, physics: Physics) -> list[tuple[bool, float, float, float, float]]:
+    def _coupled(self, body: Body, record) -> float:
+        p = body.steak.physics
+        air = thermal.air(p.air_c, p.h_air)
+        elapsed, top = 0.0, body.core
+        body.rest_truncated = False
+        body.true_peak_after_min = 0.0
+
+        def sample(dt):
+            nonlocal elapsed, top
+            elapsed += dt
+            if body.core > top:
+                top, body.true_peak_after_min = body.core, elapsed / 60
+            if record:
+                record(dt, body)
+
+        for dt in body.sear(self.sear_s):
+            sample(dt)
+        for dt in rest_steps(REST_MAX_S):
+            before = body.core
+            body.advance(air, dt)
+            sample(dt)
+            if elapsed >= self.sear_s * 2 + 60 and body.core < before - 1e-10:
+                return top
+        body.rest_truncated = body.core > before
+        return top
+
+    def steps(self, physics: Physics, rest_s: float | None = None, offset: int = 0) -> list[tuple[bool, float, float, float, float]]:
         """(resting, outside_c, h, side_h, dt) for the sear and then the longest rest.
 
         The pan touches only the surface the reported line ends at. The other
@@ -359,8 +532,9 @@ class Finish:
         keeps the product solution exact.
         """
         sear = (False, physics.sear_surface_c, physics.h_sear, 0.0, SEAR_STEP_S)
-        rest = (True, physics.air_c, physics.h_air, physics.h_air, REST_STEP_S)
-        return [sear] * round(self.sear_s / SEAR_STEP_S) + [rest] * round(REST_MAX_S / REST_STEP_S)
+        rest = (True, physics.air_c, physics.h_air, physics.h_air)
+        duration = REST_MAX_S if rest_s is None else rest_s
+        return [sear] * round(self.sear_s / SEAR_STEP_S) + [(*rest, dt) for dt in rest_steps(duration, offset)]
 
     def run(self, body: Body, record=None) -> float:
         """Sear, then rest until the core stops rising. Returns the core's highest temperature.
@@ -372,32 +546,45 @@ class Finish:
         (_uniform_finish), plus the shortfall relaxing with nothing heating it.
         The body is left readable (T, peak) but must not be stepped again.
         """
+        if self.model_version == 'v2':
+            return self._coupled(body, record)
         physics, bath_c = body.steak.physics, body.outside
-        uniform = _uniform_finish(replace(body.steak, start_c=0.0), self.sear_s)
-        top, rested = body.core, 0.0
-        for (resting, _, h, side_h, dt), (cold, per_degree) in zip(self.steps(physics), uniform):
-            before = body.core
-            body.relax(h, dt, side_h, base=[a + bath_c * b for a, b in zip(cold, per_degree)])
-            top = max(top, body.core)
-            if record:
-                record(dt, body)
-            if resting:
-                rested += dt
-                if body.core < before and rested >= 60:
-                    break
+        steak = replace(body.steak, start_c=0.0)
+        top, before, elapsed = body.core, body.core, 0.0
+        body.rest_truncated = False
+        body.true_peak_after_min = 0.0
+        for offset in range(0, REST_MAX_S, FINISH_BLOCK_S):
+            block = self if offset == 0 else Finish(0)
+            steps = block.steps(physics, min(FINISH_BLOCK_S, REST_MAX_S - offset), offset)
+            uniform, _, _ = _uniform_finish(steak, self.sear_s, offset)
+            for (resting, _, h, side_h, dt), (cold, per_degree) in zip(steps, uniform):
+                before = body.core
+                body.relax(h, dt, side_h, base=[a + bath_c * b for a, b in zip(cold, per_degree)])
+                elapsed += dt
+                if body.core > top:
+                    top, body.true_peak_after_min = body.core, elapsed / 60
+                if record:
+                    record(dt, body)
+                if resting and elapsed >= self.sear_s + 60 and body.core < before - 1e-10:
+                    return top
+        body.rest_truncated = body.core > before
         return top
 
 
-@lru_cache(maxsize=32)
-def _uniform_finish(steak: Steak, sear_s: float) -> list[tuple[list[float], list[float]]]:
-    """After each finish step: a steak that started uniformly at 0 C, and its gain per degree of start."""
-    cold, warm = Body(replace(steak, start_c=0.0)), Body(replace(steak, start_c=1.0))
+@lru_cache(maxsize=64)
+def _uniform_finish(steak: Steak, sear_s: float, offset: int) -> tuple[list[tuple[list[float], list[float]]], Body, Body]:
+    """Cache only reached blocks, copying both boundary states before extending a rest."""
+    if offset:
+        _, cold, warm = _uniform_finish(steak, sear_s, offset - FINISH_BLOCK_S)
+        cold, warm = cold.copy(), warm.copy()
+    else:
+        cold, warm = Body(steak), Body(replace(steak, start_c=1.0))
     out = []
-    for _, outside_c, h, side_h, dt in Finish(sear_s).steps(steak.physics):
+    for _, outside_c, h, side_h, dt in Finish(0 if offset else sear_s).steps(steak.physics, FINISH_BLOCK_S, offset):
         cold.step(outside_c, h, dt, side_h)
         warm.step(outside_c, h, dt, side_h)
         out.append((cold.T, [b - a for a, b in zip(cold.T, warm.T)]))
-    return out
+    return out, cold, warm
 
 
 def bath(body: Body, bath_c: float, until, limit_s: float = 24 * 3600) -> list[Body]:
@@ -439,12 +626,17 @@ class Cook:
     core_peak_c: float
     switch_minutes: float | None = None
 
+    @property
+    def rest_truncated(self) -> bool:
+        return self.finished.rest_truncated
+
     def summary(self, target_c: float) -> dict:
         over = target_c + OVERCOOKED_BY_C
         return {
             'strategy': self.strategy, 'bath_c': round(self.bath_c, 1), 'minutes': round(self.minutes, 1),
             'switch_minutes': None if self.switch_minutes is None else round(self.switch_minutes, 1),
             'pull_core_c': round(self.pulled.core, 1), 'core_peak_c': round(self.core_peak_c, 1),
+            'rest_truncated': self.rest_truncated,
             'bath_overcooked_mm': round(self.pulled.depth_over_mm(over), 1),
             'overcooked_mm': round(self.finished.depth_over_mm(over), 1),
             'overcooked_pct': round(100 * self.finished.share_over(over), 1),
@@ -471,12 +663,24 @@ def classic(steak: Steak, target_c: float, finish: Finish) -> Cook:
 def hot_and_pull(steak: Steak, target_c: float, boost_c: float, finish: Finish) -> Cook:
     """Bath at target + boost; pull at the first moment the sear and rest will carry the core to the target.
 
-    With no boost this is classic sous vide pulled early, letting the sear finish the core.
+    With no boost the sear finishes the core. Bone-in slabs also allow for edge cooling.
     """
     goal = target_c - READY_WITHIN_C
     states = bath(Body(steak), target_c + boost_c, lambda b: b.core >= goal)
     i = earliest(states, finish, goal)
-    return finished('hot_and_pull', target_c + boost_c, states, len(states) - 1 if i is None else i, finish)
+    if i is None:
+        i = len(states) - 1
+    if steak.shape == 'slab' and steak.width_mm and steak.bone != 'none' and finish.sear_s:
+        # In a near-target bath the exposed edge cools before the core peaks.
+        # Bound carryover credit by the ribeye ADI fit (experiments/ribeye.py).
+        factor = 1.5 if steak.bone == 'middle' else 2.0
+        credit = factor * max(0.0, boost_c + READY_WITHIN_C)
+        candidate = i
+        while candidate < len(states) - 1 and states[candidate].core < goal - credit:
+            candidate += 1
+        if candidate > i and finish.run(states[candidate].copy()) <= target_c + READY_WITHIN_C:
+            i = candidate
+    return finished('hot_and_pull', target_c + boost_c, states, i, finish)
 
 
 def hot_then_drop(steak: Steak, target_c: float, boost_c: float, finish: Finish) -> Cook:
@@ -530,7 +734,7 @@ def trace(steak: Steak, target_c: float, cook: Cook, finish: Finish, every_s: fl
     points: list[dict] = []
     clock = [0.0, -every_s]
     mid = NODES // 2
-    sear_end = cook.minutes * 60 + finish.sear_s
+    sear_end = cook.minutes * 60 + finish.sear_s * (2 if finish.model_version == 'v2' else 1)
 
     def record(dt: float, b: Body, phase: str, now: bool = False) -> None:
         clock[0] += dt
@@ -547,7 +751,8 @@ def trace(steak: Steak, target_c: float, cook: Cook, finish: Finish, every_s: fl
         body.step(bath_c, steak.physics.h_bath, BATH_STEP_S, share=True)
         t += BATH_STEP_S
         record(BATH_STEP_S, body, 'bath', now=t >= end - 1e-9)
-    finish.run(body, lambda dt, b: record(dt, b, 'finish'))
+    finish.run(body, lambda dt, b: record(dt, b, 'finish', now=finish.model_version == 'v2' and
+                                          abs(clock[0] + dt - sear_end) < 1e-9))
     return points
 
 
@@ -558,10 +763,10 @@ def profile(body: Body) -> list[dict]:
             for r, p in sorted(zip(body.r, body.peak), key=lambda x: -x[0])]
 
 
-def plan(steak: Steak, target_c: float, boost_c: float, finish: Finish) -> dict:
+def plan(steak: Steak, target_c: float, boost_c: float, finish: Finish, model_version: ModelVersion = 'v1') -> dict:
     """Classic sous vide against both shortcuts, with every boost in BOOSTS_C side by side."""
     try:
-        return _plan(steak, target_c, boost_c, finish)
+        return {'model_version': model_version, **_plan(steak, target_c, boost_c, replace(finish, model_version=model_version))}
     finally:
         for a in steak.axes:  # the baths' shared solves are only worth keeping within one plan
             a.forget()

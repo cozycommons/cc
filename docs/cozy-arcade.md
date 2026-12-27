@@ -101,8 +101,8 @@ change:
   two tabs waking with an expired session refresh it once.
 
 ```sh
-# From projects/commons/web, after the same build as above. Takes about 10 seconds.
-npm run test:cross-tab-auth
+# From projects/commons/web. Builds dist/ automatically if needed (~10 s once built; pass --build after edits).
+npm run test:cross-tab-auth -- --build
 ```
 
 ### Signing in
@@ -950,9 +950,9 @@ the copy was made from and its revision. The game page checks all of that again,
 `exec mp/prestige_reset.cfg` resets most of the rank at any level. It saves only a finished reset that kept the record, and
 otherwise leaves the old rank in place. To put a rank back, write the copy to `web-profiles/bo1` with the game closed.
 
-`progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
-must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
-that changes `progress.mjs` alone must touch the web app as well.
+`progress.mjs` and `parts.mjs` live beside the game page and the web app imports them too, so the web image copies them and both services
+must be redeployed when they change. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
+that changes only those must touch the web app as well.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
@@ -969,6 +969,25 @@ Each pack is fetched once per `shaderPackVersion`, and the page gives up five se
 The engine checks every entry and skips the ones it cannot use. A map without packs builds its own list as it is played.
 Packs come from the player's game files, so they stay in Fridge. Publish shader and pipeline packs together, because a list
 only helps with the shaders it was recorded with, and raise `shaderPackVersion` in `cozy_bo1_shell.html` when you do.
+
+While players wait in a room, the lobby can download the map for them. Each player turns it on with **Get maps ready while I
+wait**, because a desktop browser cannot tell a phone hotspot from a home line, and a map is 300 to 600 MB. The browser
+remembers the choice. The lobby then embeds `/arcade/bo1/web/keep` hidden, because the
+game reads its files from a browser store that belongs to the API address. `keep.mjs` fetches the 1 MB parts listed in
+`parts.mjs` under the names the game uses, checks each against the library's manifest, and tells the lobby how far it
+is. The lobby posts that to `/arcade/bo1/rooms/{code}/files`, and the party list shows it. 100% means that every part was
+found in the store afterwards. Only players in the room see these numbers. The host can always start.
+
+- The lists are recorded from first visits, for every map a room can pick. A new Multiplayer map gets the common parts and
+  its own file, the game loads the rest, and the lobby says "Main files ready" instead of "Map ready". A new Zombies map gets
+  no early download until it has a list. Scenery pictures come last, because Zombies loads most of them during play.
+- Phones, mobile data and data saving are not offered it. After a failure the lobby tries again after 5 seconds, 30
+  seconds and then every 2 minutes. When the browser has no room, or runs out part way, it
+  stops for that map.
+- Safari gives an embedded page a store of its own, so only Chromium browsers do this. Firefox has not been tested.
+- The store is trimmed to 1.5 GB: files of older versions first, then the parts downloaded longest ago, even if that map was played recently. Nothing is dropped while a game is open
+  (the game page holds the `cozy-bo1-playing` lock), and then nothing is downloaded that would pass the limit. One room at a
+  time downloads (`cozy-bo1-keeping`), so two open rooms cannot throw out each other's map. Saves and settings are kept elsewhere and never touched.
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
@@ -1126,8 +1145,35 @@ reports.next();                                                   // the next ma
 - **Never holds:** chat, typed text, player names, room codes or addresses. A field not in the format is refused, and links
   and long tokens are cut out of error texts. The row names the account, so a slow PC can be told from a slow map.
 - **Limits:** 16 KiB, 10 a minute and 200 a day per player. A match's later report replaces its earlier one. A failed one is dropped.
-- **Kept:** 30 days, as `arcade.performance` in `analytics_events`. Old ones are deleted when a new one arrives, at most once an hour.
+- **Kept:** 30 days, as `arcade.performance` in `analytics_events`. Old ones are deleted when a new one arrives, at most once an hour,
+  together with old `arcade.load` rows.
 - **Read by:** admins, on the analytics page or with the agent tool `arcade_performance`.
+- **Checked by:** `scripts/test-perf-platform.sh`, which runs these tests, the Fridge wait tests and the Kids Arcade load run in
+  headless Chrome.
+
+### Loads and photo codes
+
+How long a game takes to open, and what went wrong when it did not, is a second kind of report. `/arcade/kids` sends one per
+shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one per launch, to
+`POST /arcade/telemetry/load`, for signed-in players.
+
+- **One trace per load.** Every request of a load carries `X-Request-ID: cz-<trace>-<n>`, and the report names the trace
+  and the last id, so a report leads to the API's own log lines.
+- **Photo codes.** A load that is stuck or failed shows `CZ-XXXX-XXXX · 14:02 UTC · build 5a7d1c7` next to **Try again**,
+  and so does a page whose code did not download. The page makes the code itself, so it works without a network.
+  `cozy perf code CZ-XXXX-XXXX` ([CLI](../packages/cozy-cli/README.md)) reads it back.
+- **Build.** The web image writes its commit into `<meta name="cozy-build">` in `index.html`. A local build has none, so its
+  stamp shows the bundle hash and its report leaves the build out.
+- **Read by:** admins, at `GET /arcade/telemetry/load` with `game`, `trace`, `build`, `days` and `limit`, or with `cozy perf inbox`.
+
+- **Second copy.** With `VITE_PERF_INGEST_URL` set, the same facts also go to the [perf inbox](../projects/perf/README.md), which groups them
+  into issues and does not need the VPS. It also gets loads of people signed out and pages whose code did not download.
+
+### Compressed package files
+
+The API makes `.gz`, `.zst` and `.br` copies of a package's scripts and wasm after it unpacks one. An archive may bring its own, named after the
+file, such as `files/<digest>.zst`. Each is expanded and compared with its file first. One that differs, or belongs to no file, is dropped, and the
+API makes its own.
 
 ### Find and fix a slow game
 
@@ -1464,7 +1510,13 @@ Restart verification: a local Chromium run played the original Sprint movie to t
 A package manifest (version 3) can also carry asset-free standalone WebGL/WASM bundles (`"kind": "web_bundle"`, `"web_root": "web/<game_id>/"`, `"entry": "web/<game_id>/index.html"`), such as the open-source OpenCE WebGL 2 engine for Halo: Combat Evolved. Players supply their own media locally in browser OPFS storage; no copyrighted game files are stored or served.
 
 - **Kids shelf:** a game in the `Kids` group may set `"age_band"` to `"toddler"` (made for ages 1½ to 3) or `"older"`. The Parent Corner age setting on `/arcade/kids` filters by it; a game without one counts as older. When a web bundle loads, the shelf posts `{type: "cozy-mute", muted}` to it, and the game must follow that setting. The shelf is a meadow: games listed in `PLACES` (`kidsArt.jsx`) get their own spot, and every other Kids game rides the train, with its cover in the wagon unless `TOYS` has art for it. The last game list is kept in `localStorage` so repeat visits show it before the API answers.
-- **No blank kids screen:** `/arcade/kids` covers a game until its page loads. `cozy-perf-auto.mjs`, which the server adds to each web game, then posts `cozy-game-ready` to the shelf. Without a page after 20 seconds, or without that message 8 seconds after one, the shelf offers Try again.
+- **One loading screen for every game:** the game's own picture fills with colour as its files arrive, with its colours, its words, a percentage, a slow message and Try again.
+  - `game_loading.py` puts it first in each web game's page, so it shows before anything of the game has arrived. It lists the files the page starts with, and `cozy-load.js` counts them. A game needs no code for this, and the screen leaves once the game has drawn three frames.
+  - A game that loads more by itself says so: `<meta name="cozy-load" content="14">` (how much comes later, against 1 for its files), then `cozyLoad.plan({engine: 3, world: 6})`, `cozyLoad.step('engine', 0.4, 'Starting the engine')`, `cozyLoad.ready()` or `cozyLoad.fail('Why')`. `cozyLoad.again(...)` brings it back for a second load. Progress never goes back, and a step that cannot count its work moves by how long it took last time.
+  - Colours and words are in `game_web/cozy-load-themes.json`. A game without a line there still gets its picture and plain words.
+  - `/arcade/kids` and the Flash cabinet draw the same screen (`GameLoading.jsx`) from the messages `cozy-game-progress`, `cozy-game-ready` and `cozy-game-failed`. `frame.js` sends them for Flash games.
+  - Halo, Battlefront and Modern Warfare draw their own until their page has that `<meta>`. Black Ops has its own page.
+- **Kids games stay on the device:** their pages load code from `/arcade/v/{digest}/assets/`, which browsers keep, so a second visit downloads almost nothing.
 - **Who can play Kids games:** every signed-in account. Only games that read a player's Fridge files, such as Pokémon, need sharing, on `/fridge?view=sharing`.
 - **Unlisted by default:** `web_bundle` entries are excluded from the Flash/Rstris catalog endpoints (`/arcade/package`, `/arcade/guest/catalog`) and cannot be launched through Ruffle `/arcade/sessions`.
 - **Admin share management (API origin only, verified Commons admins):**

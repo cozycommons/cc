@@ -24,12 +24,11 @@ import pytest
 from arcade.routes import require_package_admin
 from coach.routes import _require_verified_admin
 from commons_account.routes import (
-    AUTH_UNAVAILABLE,
-    SESSION_EXPIRED,
     current_user,
     current_user_live,
     require_live_user,
 )
+from session_auth import AUTH_UNAVAILABLE, SESSION_EXPIRED
 from supabase_jwt import (
     InvalidToken,
     MAX_JWKS_BYTES,
@@ -1032,6 +1031,7 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/arcade/package/prune"),
         ("POST", "/arcade/web-shares"),
         ("GET", "/arcade/web-shares"),
+        ("GET", "/arcade/telemetry/load"),
         ("DELETE", "/arcade/web-shares/{share_id}"),
         ("DELETE", "/arcade/vault/devices/{device_id}"),
         ("POST", "/arcade/vault/devices"),
@@ -1042,6 +1042,10 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/arcade/web-shares/{code}/profile-token"),
     }
     assert live_routes == expected_live_routes
+
+    signed_in_routes = {(method, path) for path, route in _iter_api_routes(app.routes)
+                        if _has_dep(route.dependant, current_user) for method in route.methods}
+    assert {("POST", "/arcade/perf-ticket"), ("POST", "/arcade/telemetry/load")} <= signed_in_routes
 
 
 # ---------------------------------------------------------------------------

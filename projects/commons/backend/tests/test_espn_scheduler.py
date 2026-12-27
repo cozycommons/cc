@@ -395,7 +395,7 @@ def test_main_successful_tick_exits_zero(monkeypatch):
     monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "service-key")
     monkeypatch.setattr(scheduler, "load_dotenv", lambda **kw: None)
-    monkeypatch.setattr(scheduler, "create_client", lambda url, key: object())
+    monkeypatch.setattr(scheduler, "create_resilient_supabase_client", lambda url, key: object())
     monkeypatch.setattr(
         scheduler, "run_tick",
         lambda supabase: {"due_slots": [], "considered": 0, "ran": 0,
@@ -408,7 +408,7 @@ def test_main_systemic_tick_failure_exits_nonzero(monkeypatch):
     monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "service-key")
     monkeypatch.setattr(scheduler, "load_dotenv", lambda **kw: None)
-    monkeypatch.setattr(scheduler, "create_client", lambda url, key: object())
+    monkeypatch.setattr(scheduler, "create_resilient_supabase_client", lambda url, key: object())
 
     def boom(supabase):
         raise RuntimeError("supabase unreachable")

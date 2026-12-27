@@ -36,6 +36,15 @@ import DataShowcase from "./DataShowcase.jsx"
 import DesignForm from "./DesignForm.jsx"
 import Foundations, { COZY_WABI_PALETTE } from "./Foundations.jsx"
 
+const COZY_DARK_PALETTE = [
+  { name: "Graphite", token: "--card", hex: "#2d2d2b", role: "Cards and overlays" },
+  { name: "Recessed graphite", token: "--commons-well", hex: "#252524", role: "Form fields" },
+  { name: "Stone gray", token: "--secondary", hex: "#3d3d3b", role: "Secondary actions" },
+  { name: "Cream", token: "--foreground", hex: "#f9f4ec", role: "Text" },
+  { name: "Moss", token: "--primary", hex: "#b5c39f", role: "Primary actions and focus" },
+  { name: "Rose", token: "--destructive", hex: "#f59ca9", role: "Destructive actions and errors" },
+]
+
 const THEME_KEY = "cc-design-theme"
 
 const DESIGN_THEMES = [
@@ -94,7 +103,7 @@ function CoreDemo() {
               <p className="text-sm text-muted-foreground">Shared workspace</p>
             </div>
             <div className="flex items-center gap-2">
-              <Badge variant="default">
+              <Badge variant="default" className="design-status-ready">
                 <Check className="size-3" aria-hidden="true" /> Ready
               </Badge>
               <Badge variant="secondary">Cozy Wabi</Badge>
@@ -266,9 +275,14 @@ const CATEGORIES = [
 ]
 
 export default function DesignIndex() {
-  const [theme, setTheme] = useState(getInitialTheme)
-  const [style, setStyle] = useState("quiet")
+  const preview = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search)
+  const [theme, setTheme] = useState(() => {
+    const requestedTheme = preview.get("theme")
+    return DESIGN_THEMES.some(({ value }) => value === requestedTheme) ? requestedTheme : getInitialTheme()
+  })
+  const [style, setStyle] = useState(() => preview.get("style") === "wabi" ? "wabi" : "quiet")
   const [toaster] = useState(() => createToaster())
+  const cozyDark = style === "wabi" && theme === "dark"
 
   useEffect(() => {
     try {
@@ -290,22 +304,23 @@ export default function DesignIndex() {
       annotations: { readOnlyHint: true },
       execute: () => ({
         theme,
-        palette: COZY_WABI_PALETTE.map(({ name, token, hex, role }) => ({
-          name,
-          token,
-          hex,
-          role,
-        })),
+        palette: cozyDark ? [
+          { name: "Canvas", token: "--background", hex: "#20201f", role: "Page background" },
+          ...COZY_DARK_PALETTE,
+        ] : COZY_WABI_PALETTE,
         categories: CATEGORIES.map(({ label, components }) => ({ label, components })),
       }),
     }),
-    [theme]
+    [theme, cozyDark]
   )
 
   useWebMCP(catalogTool)
 
   return (
-    <div className={`commons-theme min-h-screen bg-background text-foreground${style === "quiet" ? " commons-quiet" : ""}`} data-theme={theme}>
+    <div
+      className={`commons-theme min-h-screen bg-background text-foreground ${style === "quiet" ? "commons-quiet" : ""}`}
+      data-theme={theme}
+    >
       <SiteHeader />
 
       <main className="mx-auto max-w-5xl space-y-12 px-4 py-8 sm:px-6 md:py-12">
@@ -421,7 +436,7 @@ export default function DesignIndex() {
 
         <DataShowcase />
 
-        <Foundations />
+        <Foundations cozyPreview={style === "wabi"} cozyDark={cozyDark} />
       </main>
 
       <ToastViewport aria-label="Commons design notifications" toaster={toaster} />

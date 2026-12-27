@@ -37,6 +37,10 @@ const MAX_POLLS = 36;
 
 type LessonChoice = { userId: string | null; lessonId: string; done: boolean };
 
+// Shared by every mount, so leaving Courses and coming back keeps a save that is still running.
+const saving = new Map<string, LessonChoice>();
+const failedSaveListeners = new Set<(actual: LessonChoice) => void>();
+
 function withChoice(ids: Iterable<string>, { lessonId, done }: LessonChoice): Set<string> {
   const next = new Set(ids);
   if (done) next.add(lessonId);
@@ -162,18 +166,27 @@ export function FridgeCourseStudio({
   const pdfPollsRef = useRef(0);
   const forceTicketRefreshRef = useRef(false);
   const lastVideoTimeRef = useRef(0);
-  const savingRef = useRef(new Map<string, LessonChoice>());
   const currentUserRef = useRef(userId);
 
   useEffect(() => {
     currentUserRef.current = userId;
     let done = completedLessons !== undefined ? new Set(completedLessons) : loadDoneSet(userId);
-    for (const choice of savingRef.current.values()) {
+    for (const choice of saving.values()) {
       if (choice.userId === userId) done = withChoice(done, choice);
     }
     setDoneIds(done);
     setManualUndone(loadManualUndone(userId));
   }, [userId, completedLessons]);
+
+  useEffect(() => {
+    const putBack = (actual: LessonChoice) => {
+      if (actual.userId === userId) setDoneIds((current) => withChoice(current, actual));
+    };
+    failedSaveListeners.add(putBack);
+    return () => {
+      failedSaveListeners.delete(putBack);
+    };
+  }, [userId]);
 
   const getTicket = useCallback(async (libraryId: string, forceRefresh = false): Promise<string> => {
     const ticket = await getFridgeTicket(libraryId, forceRefresh);
@@ -279,7 +292,6 @@ export function FridgeCourseStudio({
       if (!onToggleLessonDone) return;
       const { userId: owner, lessonId } = first;
       const key = JSON.stringify([owner, lessonId]);
-      const saving = savingRef.current;
       const alreadySaving = saving.has(key);
       saving.set(key, first);
       if (alreadySaving) return;
@@ -301,7 +313,7 @@ export function FridgeCourseStudio({
       if (wanted === saved) return;
       const actual = { ...first, done: saved };
       writeStored(owner, "fridge-done", [...withChoice(loadDoneSet(owner), actual)]);
-      if (currentUserRef.current === owner) setDoneIds((current) => withChoice(current, actual));
+      failedSaveListeners.forEach((putBack) => putBack(actual));
     },
     [onToggleLessonDone],
   );

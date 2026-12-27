@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { perArcadeAccount } from './perArcadeAccount.jsx';
+import { useArcadeLoad } from '../perf/useArcadeLoad.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
@@ -19,6 +20,8 @@ import { canPrestige, points, rankOf, readProgress, withProgress, xpToPrestige }
 import Bo1ZombiesOptions from './Bo1ZombiesOptions.jsx';
 import { withControls } from '../../../backend/arcade/bo1_web/controls.mjs';
 import { appendRulesParam, loadZombiesRules, saveZombiesRules } from '../../../backend/arcade/bo1_web/zombies-options.mjs';
+import { readWantsFiles, saveWantsFiles, useBo1Files, useShareFiles } from './bo1Files.js';
+import { knowsMap } from '../../../backend/arcade/bo1_web/parts.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
 import theater from './assets/bo1-map-theater.webp';
@@ -101,6 +104,14 @@ function snapSettings(meta, settings, patch) {
 }
 
 const playerCountOptions = (cap) => Array.from({ length: cap - 1 }, (_, i) => ({ id: i + 2, label: `${i + 2} players` }));
+
+function playsFrom(gameUrl, api) {
+  try {
+    return new URL(gameUrl, api).origin === new URL(api).origin;
+  } catch {
+    return false;
+  }
+}
 
 export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, prestige = null, players = 1, friends = false, skipIntro = false, rules = [], name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
@@ -276,6 +287,41 @@ function ZombiesNote({ room }) {
   return <p>Everyone presses Play. The game starts when all {room.members.length} of you are in.</p>;
 }
 
+function MapFiles({ room, userId, files, onWant }) {
+  const { percent } = files;
+  const map = room.settings.map_label;
+  const whole = knowsMap(room.settings.map);
+  const behind = room.members.filter((m) => m.user_id !== userId && !m.connected && m.files != null && m.files < 100);
+  return (
+    <>
+      {room.is_host && behind.map((m) => (
+        <p key={m.user_id}>{m.name} is still getting the map ({m.files}%). You can start now, and they join when it has loaded.</p>
+      ))}
+      {percent != null && (
+        <p>
+          {percent === 100 && whole && <span className="halo-dot ok cod-dot" aria-hidden="true" />}
+          {percent < 100 && `Getting ${map} ready on this computer: ${percent}%. You can press Play now, it just takes longer to load.`}
+          {percent === 100 && (whole
+            ? `${map} is ready on this computer.`
+            : `The main files for ${map} are on this computer. The rest loads when you play.`)}
+        </p>
+      )}
+      {files.offered && !files.on && (
+        <div className="halo-lobby-actions">
+          <button type="button" className="halo-btn" onClick={() => onWant(true)}>Get maps ready while I wait</button>
+          <span>300 to 600 MB for each map. Play loads much faster after it.</span>
+        </div>
+      )}
+      {files.full && <p>This browser has no room to get {map} ready. You can still press Play.</p>}
+      {files.on && (
+        <div className="halo-lobby-actions">
+          <button type="button" className="halo-btn" onClick={() => onWant(false)}>Stop getting maps ready</button>
+        </div>
+      )}
+    </>
+  );
+}
+
 function useBestRounds(request, session) {
   const [bestRounds, setBestRounds] = useState({});
   const load = useCallback(async () => {
@@ -296,6 +342,7 @@ function Bo1Lobby({
   const api = getUrl().replace(/\/+$/, '');
   const request = useArcadeRequest(supabase, 'Black Ops 1');
   const mouse = useMouse(request, session, 'bo1');
+  const { begin: beginLoad, stamp } = useArcadeLoad(session, 'shooter');
   const [saved, updateSaved, savedFailed] = useSavedGame(request, 'web-profiles/bo1', session);
   const bestRounds = useBestRounds(request, session);
   const lastSettings = useRef(null);
@@ -422,6 +469,20 @@ function Bo1Lobby({
     return () => { stop(); };
   }, [userId, code, request, loseRoom, rejoins]);
 
+  const me = room?.members.find((m) => m.user_id === session?.user.id);
+  const clientUrl = (mode) => meta.client_urls?.[mode] || meta.client_url;
+  const noWebGpu = typeof navigator !== 'undefined' && !navigator.gpu;
+  const [wantsFiles, setWantsFiles] = useState(readWantsFiles);
+  const files = useBo1Files({
+    api,
+    wants: wantsFiles,
+    enabled: fridgeReady && !noWebGpu && me && !me.connected && !launching && playsFrom(clientUrl(settings.mode), api),
+    token: room?.fridge?.token,
+    mode: settings.mode,
+    map: settings.map,
+  });
+  useShareFiles({ request, room, userId: session?.user.id, percent: wantsFiles ? files.percent : null });
+
   const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
 
   async function run(action) {
@@ -448,7 +509,7 @@ function Bo1Lobby({
     });
   }
 
-  const openRoom = async (wanted) => (room ? room.code : (await hostRoom(request, 'bo1', wanted)).code);
+  const openRoom = async (wanted, ask = request) => (room ? room.code : (await hostRoom(ask, 'bo1', wanted)).code);
 
   const reopenRoom = () => run(async () => {
     const last = lastSettings.current || { mode: code.startsWith('mp') ? 'mp' : 'zm' };
@@ -507,25 +568,25 @@ function Bo1Lobby({
     await play({ prestige: { from, rev } });
   });
 
-  const clientUrl = (mode) => meta.client_urls?.[mode] || meta.client_url;
-
   async function play({ classes = false, prestige = null } = {}) {
     setError(''); setToast('');
     setLaunching(true);
+    const load = beginLoad('bo1');
+    const ask = (path, method, body) => request(path, method, body, load.nextId());
     try {
       const warm = (mode, map) => {
         const key = `${mode}:${map}`;
         if (!fridgeReady || !mode || !map || warmedRef.current === key) return;
         warmedRef.current = key;
-        request('bo1/fridge/warm', 'POST', { mode, map }).catch(() => {
+        ask('bo1/fridge/warm', 'POST', { mode, map }).catch(() => {
           if (warmedRef.current === key) warmedRef.current = '';
         });
       };
-      const profilePromise = request('web-profiles/bo1/token', 'POST').catch(() => null);
+      const profilePromise = ask('web-profiles/bo1/token', 'POST').catch(() => null);
       warm(settings?.mode, settings?.map);
-      const id = await openRoom(settings);
+      const id = await openRoom(settings, ask);
       const [current, profile] = await Promise.all([
-        request(roomPath(id)),
+        ask(roomPath(id)),
         profilePromise,
       ]);
       if (prestige && (!profile?.token || current.settings.mode !== 'mp')) throw new Error('Prestige could not start, so nothing was reset. Try again.');
@@ -549,21 +610,25 @@ function Bo1Lobby({
       });
       if (!target) throw new Error('Black Ops has no game address right now. Try again later.');
       warm(current.settings.mode, current.settings.map);
-      const ready = [request(roomPath(id, '/launch'), 'POST').catch(() => {})];
-      if (current.is_host && !classes && !prestige) ready.push(request(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {}));
+      const ready = [ask(roomPath(id, '/launch'), 'POST').catch(() => {})];
+      if (current.is_host && !classes && !prestige) ready.push(ask(roomPath(id, `/start${alone ? '?alone=1' : ''}`), 'POST').catch(() => {}));
       await Promise.all(ready);
+      load.session();
+      load.left();
       rememberGame('bo1');
       navigateTo(withControls(withMouse(target, 'bo1')));
       setLeaving(true);
     } catch (err) {
       setLaunching(false);
       if (room && ROOM_LOST.has(err.status)) loseRoom(err);
-      else setError(err.message);
+      else {
+        load.fail(err);
+        setError(err.message);
+      }
     }
   }
 
   const modeMaps = mapsForMode(meta, settings.mode);
-  const noWebGpu = typeof navigator !== 'undefined' && !navigator.gpu;
   const noGame = fridgeStatus?.reason === 'no_bo1_library';
   const soloBlocked = Boolean(room?.alone && !room.is_host);
   const modeLocked = !canEdit || busy || launching;
@@ -585,7 +650,7 @@ function Bo1Lobby({
           <h1>Black Ops</h1>
         </header>
 
-        {(error || linkError) && <div className="halo-error" role="alert">{error || linkError}</div>}
+        {(error || linkError) && <div className="halo-error" role="alert">{error || linkError}{stamp(error)}</div>}
         {toast && <p className="halo-toast" role="status">{toast}</p>}
 
         {session === undefined ? (
@@ -653,6 +718,7 @@ function Bo1Lobby({
                     This browser cannot run Black Ops because WebGPU is unavailable. Try Chrome or Edge on a computer.
                   </p>
                 )}
+                {room && <MapFiles room={room} userId={session.user.id} files={files} onWant={(wants) => setWantsFiles(saveWantsFiles(wants))} />}
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
                   : <ZombiesNote room={room} />}
@@ -676,7 +742,7 @@ function Bo1Lobby({
             </TabsPanel>
 
             <TabsPanel value="controls" className="bo1-panel"><Bo1Controls mouse={mouse} /></TabsPanel>
-            <PartyPanel room={room} bots={botsOf(settings)} busy={busy || launching || !liveMeta} onInvite={soloBlocked ? null : invite} onKick={kick} onLeave={leaveRoom}>
+            <PartyPanel room={room} bots={botsOf(settings)} wholeMap={knowsMap(settings.map)} busy={busy || launching || !liveMeta} onInvite={soloBlocked ? null : invite} onKick={kick} onLeave={leaveRoom}>
               {!room && (
                 <OpenRooms
                   base="/arcade/bo1"

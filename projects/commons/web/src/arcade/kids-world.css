@@ -129,6 +129,13 @@
 .kw-space .kw-party, .kw-space .kw-party:nth-child(n) { width: min(92vw, 520px); }
 .kw-party .km-svg { aspect-ratio: 300 / 150; animation: none; }
 .kw-party .km-sign { margin-top: calc(-3.4em - env(safe-area-inset-bottom)); margin-bottom: calc(1.6em + env(safe-area-inset-bottom)); }
+.kw-party .km-sign:has(.kw-faces) { margin-top: calc(-4em - env(safe-area-inset-bottom)); margin-bottom: calc(2.2em + env(safe-area-inset-bottom)); }
+.kw-faces { display: flex; gap: 0.5em; padding: 0.15em 0.1em; }
+.kw-face { width: 2.3em; height: 2.3em; }
+.kw-face svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.kw-face:not(.is-here) svg { filter: brightness(0); opacity: 0.22; }
+.kw-face.is-here svg { animation: kw-face-in 0.5s cubic-bezier(0.3, 1.6, 0.5, 1); }
+@keyframes kw-face-in { from { transform: scale(0.3); } }
 .is-party .kw-guest { transform-box: fill-box; transform-origin: 50% 100%; animation: kw-dance 0.7s ease-in-out infinite alternate; }
 .is-party .kw-guest:nth-of-type(2n) { animation-delay: -0.35s; }
 .kw-star { transform-box: fill-box; transform-origin: center; animation: km-twinkle 3.2s ease-in-out infinite; }

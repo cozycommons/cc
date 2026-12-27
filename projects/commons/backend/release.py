@@ -16,6 +16,8 @@ def main():
     # No access log: request lines carry query strings such as OAuth codes.
     os.execv(sys.executable, [sys.executable, "-m", "uvicorn", "main:app",
                             "--host", "0.0.0.0", "--port", "8000",
+                            "--timeout-keep-alive", "30",
+                            "--backlog", "2048",
                             "--no-access-log"])
 
 

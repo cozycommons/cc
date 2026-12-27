@@ -1,3 +1,4 @@
+import { ORDER, WORLD_FX } from "./replay-layers.js";
 import { mergeArms } from "./csgo-models.js";
 import { boltCycle, drawDuration, verticalFov } from "./source-replay.js";
 import * as THREE from "three";
@@ -93,14 +94,15 @@ function agentAccent(agent, fallbackColor, me) {
 
 const bodyMaterialBase = new THREE.MeshStandardMaterial({
   vertexColors: true,
-  roughness: 0.68,
-  metalness: 0.14,
+  roughness: 0.78,
+  metalness: 0.06,
 });
 
 const weaponMaterial = new THREE.MeshStandardMaterial({
   vertexColors: true,
-  roughness: 0.44,
-  metalness: 0.42,
+  roughness: 0.56,
+  metalness: 0.28,
+  emissive: 0x11161c,
 });
 
 let sharedShadowMat = null;
@@ -118,8 +120,7 @@ function groundShadowMaterial() {
   const tex = new THREE.CanvasTexture(c);
   sharedShadowMat = new THREE.MeshBasicMaterial({
     map: tex,
-    transparent: true,
-    depthWrite: false,
+    ...WORLD_FX,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -149,6 +150,18 @@ function weaponKind(name) {
 }
 
 const weaponCache = new Map();
+let assetUsers = 0;
+
+function releaseAssets() {
+  if (--assetUsers) return;
+  for (const weapon of weaponCache.values()) weapon.geometry.dispose();
+  weaponCache.clear();
+  weaponMaterial.dispose();
+  shadowGeo.dispose();
+  sharedShadowMat?.map.dispose();
+  sharedShadowMat?.dispose();
+  sharedShadowMat = null;
+}
 
 function buildWeapon(kind, withHands) {
   const parts = [];
@@ -582,9 +595,9 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
         #include <skinnormal_vertex>
         #include <begin_vertex>
         #include <skinning_vertex>
-        vec4 eye = modelViewMatrix * vec4(transformed, 1.);
-        facing = dot(normalize(normalMatrix * objectNormal), normalize(-eye.xyz));
-        gl_Position = projectionMatrix * eye;
+        #include <defaultnormal_vertex>
+        #include <project_vertex>
+        facing = dot(normalize(transformedNormal), normalize(-mvPosition.xyz));
       }`,
     fragmentShader: `
       uniform vec3 teamColor;
@@ -596,14 +609,20 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       }`,
   });
   const ownedGeos = [];
-  let gaitPhase = 0;
-  let lastGaitT = null;
+  const eyeDrop = options.eyeDrop ?? 0.36;
   const xrayMeshes = [];
   let xrayOn = false;
 
   const root = new THREE.Group();
   const rig = new THREE.Group();
+  const torso = new THREE.Group();
+  const head = new THREE.Group();
   const gunPivot = new THREE.Group();
+  head.name = "Head pivot";
+  head.position.y = eye;
+  torso.name = "Torso";
+  gunPivot.name = "Shoulders";
+  rig.add(torso, head);
   root.add(rig);
 
   const baseCol = new THREE.Color(color);
@@ -613,17 +632,24 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
   const vestColor = 0x1e252f;
   const trim = agentAccent(options.agent, color, me);
   const helmetColor = baseCol.clone().lerp(new THREE.Color(0x222933), 0.58).getHex();
-  const skin = 0x8f8276;
+  const visor = new THREE.Color(trim).lerp(new THREE.Color(0xeaf6ff), 0.36);
+  const fill = baseCol.clone().multiplyScalar(0.018).add(new THREE.Color(0x10141a));
 
-  function makeMesh(parent, parts) {
+  const instances = [];
+  function makeMesh(parent, parts, paired = false) {
     const geo = mergeGeometries(parts);
     ownedGeos.push(geo);
-    const m = new THREE.Mesh(geo, coat);
-    m.renderOrder = 2;
+    const m = paired ? new THREE.InstancedMesh(geo, coat, 2) : new THREE.Mesh(geo, coat);
+    const xm = paired ? new THREE.InstancedMesh(geo, xrayMat, 2) : new THREE.Mesh(geo, xrayMat);
+    if (paired) {
+      instances.push(m, xm);
+      xm.instanceMatrix = m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      xm.boundingSphere = m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), hip + 0.35);
+    }
+    m.renderOrder = ORDER.actor;
     options.trackMesh?.(m, "actors");
     parent.add(m);
-    const xm = new THREE.Mesh(geo, xrayMat);
-    xm.renderOrder = 1;
+    xm.renderOrder = ORDER.xray;
     options.trackMesh?.(xm, "xray");
     xm.visible = false;
     parent.add(xm);
@@ -631,9 +657,7 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
     return m;
   }
 
-  // Sculpted low-poly tactical torso, plate carrier, high collar, pack, belt, helmet & visor
-  const headY = eye;
-  makeMesh(rig, [
+  makeMesh(torso, [
     // Athletic tapered chest + waist (matte team-tinted ballistic jacket)
     cyl([0, 0.30, 0], 0.18, 0.14, 0.44, jacketColor, "y", 0, 8),
     box([0, 0.43, 0], [0.27, 0.18, 0.42], jacketColor),
@@ -647,81 +671,114 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
     box([0.162, 0.22, 0.0], [0.038, 0.095, 0.058], DARK),
     box([0.162, 0.22, 0.08], [0.038, 0.095, 0.058], DARK),
     box([0.166, 0.38, 0], [0.02, 0.032, 0.24], color),
-    // Faceted armored shoulder pauldrons with team & agent trim
-    box([0.0, 0.475, -0.22], [0.15, 0.12, 0.12], vestColor),
-    box([0.0, 0.475, 0.22], [0.15, 0.12, 0.12], vestColor),
-    box([0.02, 0.485, -0.265], [0.08, 0.03, 0.032], color),
-    box([0.02, 0.485, 0.265], [0.08, 0.03, 0.032], color),
-    // High collar & neck
-    cyl([0, 0.54, 0], 0.092, 0.108, 0.11, DARK, "y", 0, 8),
-    cyl([0, 0.61, 0], 0.062, 0.072, 0.11, skin, "y", 0, 8),
+    cyl([0, 0.54, 0], 0.096, 0.12, 0.11, DARK, "y", 0, 8),
+    cyl([0, 0.585, 0], 0.099, 0.102, 0.022, jacketColor, "y", 0, 8),
+    cyl([0, 0.62, 0], 0.068, 0.074, 0.14, vestColor, "y", 0, 8),
     // Compact tactical backpack / radio pack
     box([-0.152, 0.31, 0], [0.12, 0.31, 0.25], vestColor),
     box([-0.215, 0.39, -0.07], [0.028, 0.068, 0.048], trim),
-    // Faceted low-poly tactical helmet + balaclava jaw + crisp glowing visor slit
-    box([0.0, headY - 0.015, 0], [0.18, 0.19, 0.175], DARK),
-    box([-0.012, headY + 0.052, 0], [0.225, 0.145, 0.215], helmetColor),
-    box([0.105, headY + 0.014, 0], [0.042, 0.052, 0.185], DARK),
-    box([0.124, headY + 0.014, 0], [0.014, 0.024, 0.155], trim),
+  ]);
+  makeMesh(head, [
+    box([0, -0.015, 0], [0.18, 0.19, 0.175], DARK),
+    box([-0.012, 0.052, 0], [0.225, 0.145, 0.215], helmetColor),
+    box([0.089, 0.048, 0], [0.104, 0.025, 0.225], vestColor, -0.08),
+    box([0.105, 0, 0], [0.042, 0.066, 0.195], DARK),
+    box([0.124, 0, 0], [0.014, 0.029, 0.175], visor),
   ]);
 
   // Articulated upper + lower legs with knee pivot so stride & crouch bend naturally
   const thighLen = hip * 0.47;
   const shinLen = hip - thighLen;
-  const legs = [-1, 1].map((side) => {
-    const upper = new THREE.Group();
-    upper.position.set(0, -0.02, side * 0.112);
-    makeMesh(upper, [
-      cyl([0, -thighLen * 0.5, 0], 0.095, 0.078, thighLen, darkUniform, "y", 0, 10),
-      oval([0.015, -thighLen, 0], [0.135, 0.125, 0.13], vestColor, 0, 10),
-    ]);
-    const lower = new THREE.Group();
-    lower.position.set(0, -thighLen, 0);
-    makeMesh(lower, [
-      cyl([0, -shinLen * 0.44, 0], 0.076, 0.064, shinLen * 0.84, GUNMETAL, "y", 0, 10),
-      box([0.045, -shinLen + 0.065, 0], [0.24, 0.13, 0.135], DARK),
-    ]);
-    upper.add(lower);
-    rig.add(upper);
-    return { upper, lower };
-  });
+  const toe = 0.165, sole = 0.24;
+  const kneeToToe = Math.hypot(shinLen, toe);
+  const bootAngle = Math.atan2(toe, shinLen);
+  const soleTilt = 2 * (bootAngle - Math.atan2(toe, hip));
+  const heelX = toe - sole * Math.cos(soleTilt), heelY = shinLen + sole * Math.sin(soleTilt);
+  const kneeToHeel = Math.hypot(heelX, heelY), heelAngle = Math.atan2(heelX, heelY);
+  const thighs = makeMesh(rig, [
+    cyl([0, -thighLen * 0.5, 0], 0.095, 0.078, thighLen, darkUniform, "y", 0, 10),
+    oval([0.015, -thighLen, 0], [0.135, 0.125, 0.13], vestColor, 0, 10),
+  ], true);
+  const shins = makeMesh(rig, [
+    cyl([0, -shinLen * 0.44, 0], 0.076, 0.064, shinLen * 0.84, GUNMETAL, "y", 0, 10),
+    box([-sole / 2, 0.065, 0], [sole, 0.13, 0.135], DARK).rotateZ(soleTilt).translate(toe, -shinLen, 0),
+  ], true);
+  thighs.name = "Thighs";
+  shins.name = "Shins";
+  const upper = new THREE.Matrix4(), lower = new THREE.Matrix4();
 
-  // Articulated two-handed stance + player's round weapon silhouette
-  gunPivot.position.set(0, 0.44, 0.085);
-  rig.add(gunPivot);
-  makeMesh(gunPivot, [
-    // Right upper arm + forearm + faceted tactical glove
-    cyl([0.03, -0.095, 0.14], 0.062, 0.054, 0.25, jacketColor, "y", 0.36, 8),
-    cyl([0.145, -0.155, 0.105], 0.052, 0.046, 0.24, vestColor, "x", 0.30, 8),
-    box([0.23, -0.11, 0.04], [0.086, 0.078, 0.08], GLOVE),
-    // Left upper arm + forearm + support tactical glove
-    cyl([0.10, -0.095, -0.27], 0.062, 0.054, 0.26, jacketColor, "y", -0.52, 8),
-    cyl([0.28, -0.135, -0.16], 0.052, 0.044, 0.28, vestColor, "x", 0.24, 8),
-    box([0.40, -0.09, -0.03], [0.086, 0.078, 0.08], GLOVE),
-  ]);
-
-  let weapon = options.weapon || "vandal", player;
-  let gunMesh;
-  if (!options.models) {
-    gunMesh = new THREE.Mesh(getWeapon(weapon, false).geometry, weaponMaterial);
-    gunMesh.position.set(0.20, -0.045, 0);
-    gunMesh.renderOrder = 2;
-    options.trackMesh?.(gunMesh, "actors");
-    gunPivot.add(gunMesh);
+  function solveLeg(side, dx, dy, length, offset) {
+    const bend = Math.acos(THREE.MathUtils.clamp(
+      (dx * dx + dy * dy - thighLen * thighLen - length * length) / (2 * thighLen * length), -1, 1));
+    const angle = Math.atan2(dx, dy) +
+      Math.atan2(length * Math.sin(bend), thighLen + length * Math.cos(bend));
+    upper.makeRotationZ(angle).setPosition(torso.position.x, torso.position.y, side * 0.112);
+    lower.makeRotationZ(-bend - offset).setPosition(0, -thighLen, 0);
+    return angle - bend - offset + soleTilt;
   }
 
-  // Soft ground contact shadow disc (stays flat on floor regardless of body fall)
+  // Articulated two-handed stance + player's round weapon silhouette
+  gunPivot.position.set(0, 0.46, 0.085);
+  torso.add(gunPivot);
+  makeMesh(gunPivot, [
+    box([0, 0, -0.305], [0.17, 0.135, 0.12], vestColor),
+    box([0, 0, 0.135], [0.17, 0.135, 0.12], vestColor),
+    box([0.02, 0.018, -0.36], [0.115, 0.04, 0.032], color),
+    box([0.02, 0.018, 0.19], [0.115, 0.04, 0.032], color),
+    cyl([0.034, -0.112, 0.14], 0.068, 0.054, 0.255, jacketColor, "y", 0.30, 8),
+    cyl([0, 0, 0], 0.052, 0.046, 0.225, vestColor, "x", 0.47, 8).rotateY(0.57).translate(0.145, -0.17, 0.08),
+    box([0.23, -0.11, 0.02], [0.086, 0.078, 0.08], GLOVE),
+    cyl([0.10, -0.092, -0.29], 0.068, 0.054, 0.29, jacketColor, "y", 0.82, 8),
+    cyl([0, 0, 0], 0.052, 0.044, 0.365, vestColor, "x", 0.25, 8).rotateY(-0.78).translate(0.33, -0.14, -0.155),
+    box([0.46, -0.09, -0.025], [0.086, 0.078, 0.08], GLOVE),
+  ]);
+
+  let weapon = options.weapon || "vandal", player, disposed = false;
+  let shownWeapon = weapon;
+  ++assetUsers;
+  const gunMesh = new THREE.Mesh(getWeapon(weapon, false).geometry, weaponMaterial);
+  gunMesh.position.set(0.20, -0.045, 0);
+  gunMesh.renderOrder = ORDER.actor;
+  options.trackMesh?.(gunMesh, "actors");
+  gunPivot.add(gunMesh);
+
   const shadow = new THREE.Mesh(shadowGeo, groundShadowMaterial());
-  shadow.position.set(0, -hip + 0.025, 0);
+  shadow.name = "Contact shadow";
+  shadow.renderOrder = ORDER.shadow;
   root.add(shadow);
+  const up = new THREE.Vector3(0, 1, 0), normal = up.clone();
+  const sample = new THREE.Vector3(Infinity, Infinity, Infinity);
+  const ground = options.ground;
+  let revision = -1, floor = 0;
+
+  function groundShadow(drop, duck, fall) {
+    shadow.visible = fall < 0.98;
+    if (!shadow.visible) return;
+    const { x, y, z } = root.position;
+    const feet = y - hip + drop;
+    let height = feet;
+    if (ground) {
+      if (revision !== ground.revision || Math.abs(sample.x - x) > 0.05 ||
+          Math.abs(sample.z - z) > 0.05 || Math.abs(sample.y - feet) > 0.025) {
+        sample.set(x, feet, z);
+        revision = ground.revision;
+        floor = ground.sample(x, feet, z, normal);
+        shadow.quaternion.setFromUnitVectors(up, normal);
+      }
+      height = floor - ((x - sample.x) * normal.x + (z - sample.z) * normal.z) / normal.y;
+    }
+    shadow.position.y = height - y + 0.012;
+    const size = (1 + 0.2 * duck) * (1 - 0.35 * fall);
+    shadow.scale.set(size, 1, size);
+  }
 
   scene.add(root);
 
   return {
-    body: root,
+    body: root, shadow,
     setWeapon(name) {
-      weapon = name;
-      if (!gunMesh) return;
+      if (weapon === name) return;
+      weapon = shownWeapon = name;
       const next = getWeapon(name || "vandal", false);
       if (gunMesh.geometry !== next.geometry) gunMesh.geometry = next.geometry;
     },
@@ -732,34 +789,41 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
       for (let i = 0; i < xrayMeshes.length; i++) xrayMeshes[i].visible = next;
     },
     pose(yaw, pitch, speed, t, duck, fall, blind, phaseAt, shotAge = Infinity, abilityAnim = null) {
+      const drop = duck * eyeDrop;
+      groundShadow(drop, duck, fall);
+      const phase = phaseAt ? phaseAt(t) : t * 10;
       if (options.models) {
         if (!player) {
-          player = options.models.player(options.team, xrayMat, options.trackMesh);
+          player = options.models.player(options.team, xrayMat, options.trackMesh, gunMesh);
           if (player) {
             root.add(player.root);
             rig.visible = false;
           }
         }
         if (player) {
-          // The Source actor origin already descends with the eye.
-          shadow.position.y = -hip + 0.025 + duck * 18 * 0.0254;
-          shadow.visible = fall < 0.98;
-          player.pose(weapon, yaw, pitch, speed, phaseAt(t), duck, fall, blind, xrayOn, hip);
+          player.pose(weapon, yaw, pitch, speed, phase, duck, fall, blind, xrayOn, hip);
           return;
         }
       }
-      coat.emissive.setRGB(blind * 0.85, blind * 0.85, blind * 0.78);
+      coat.emissive.setRGB(fill.r + blind * 0.85, fill.g + blind * 0.85, fill.b + blind * 0.78);
       rig.rotation.order = "YXZ";
       rig.rotation.y = -yaw * Math.PI / 180;
       rig.rotation.z = fall * 1.48;
-      rig.position.y = -hip * fall * 0.80 - duck * 0.22;
+      // The root follows the recorded eye. Lean around it, shifting the hips
+      // back without lowering the visor a second time during a crouch.
+      rig.position.y = -(hip - drop) * fall * 0.80;
+      const aim = THREE.MathUtils.degToRad(pitch);
+      head.rotation.z = THREE.MathUtils.clamp(aim, -1.05, 0.87) * (1 - fall);
+      const lean = -0.23 * duck;
+      torso.rotation.z = lean;
+      torso.position.set(eye * Math.sin(lean), eye * (1 - Math.cos(lean)), 0);
 
       // 3rd-person ability throw/cast silhouette & arm wind-up/release telegraphing
       const activeCast = !fall && abilityAnim && abilityAnim.dt >= -0.46 && abilityAnim.dt <= 0.34 ? abilityAnim : null;
-      if (gunMesh) {
-        const wantName = activeCast && activeCast.dt < 0.24 ? activeCast.kind : (weapon || "vandal");
-        const nextGeo = getWeapon(wantName, false).geometry;
-        if (gunMesh.geometry !== nextGeo) gunMesh.geometry = nextGeo;
+      const wantName = activeCast && activeCast.dt < 0.24 ? activeCast.kind : (weapon || "vandal");
+      if (wantName !== shownWeapon) {
+        gunMesh.geometry = getWeapon(wantName, false).geometry;
+        shownWeapon = wantName;
       }
 
       const recoilKick = shotAge >= 0 && shotAge < 0.14 ? (1 - shotAge / 0.14) ** 2 : 0;
@@ -792,35 +856,33 @@ export function soldier(scene, color, eye, hip, me, options = {}) {
         }
       }
       gunPivot.position.x = -0.055 * recoilKick + castFwd;
-      gunPivot.position.y = 0.44 + castLift;
-      gunPivot.rotation.z = pitch * Math.PI / 180 + 0.11 * recoilKick + castPitch;
+      gunPivot.position.y = 0.46 + castLift;
+      gunPivot.rotation.z = aim - lean + 0.11 * recoilKick + castPitch;
 
-      const stride = speed < 0.15 ? 0 : THREE.MathUtils.smoothstep(speed, 0.15, 5.4) * 0.56;
-      const omega = THREE.MathUtils.lerp(7.5, 13.0, THREE.MathUtils.smoothstep(speed, 0.2, 5.4));
-      if (lastGaitT === null || t < lastGaitT - 0.001 || t - lastGaitT > 0.25) {
-        gaitPhase = t * omega;
-      } else if (speed >= 0.15) {
-        gaitPhase += (t - lastGaitT) * omega;
-      }
-      lastGaitT = t;
+      const stride = THREE.MathUtils.smoothstep(speed, 0.15, 5.4) * (1 - 0.65 * duck);
+      const swing = Math.sin(phase) * stride * 0.36;
+      const lift = Math.cos(phase) * stride * 0.14;
       for (let i = 0; i < 2; i++) {
-        const swing = (i ? 1 : -1) * stride * Math.sin(gaitPhase);
-        const leg = legs[i];
-        leg.upper.rotation.z = swing + 0.55 * duck;
-        // Bend knee backward naturally during stride and deep fold during crouch
-        const strideBend = stride > 0 ? Math.max(0, -swing * 0.95) : 0;
-        leg.lower.rotation.z = -strideBend - 1.05 * duck;
+        const side = i ? 1 : -1;
+        const dx = toe - torso.position.x + side * (swing + duck * 0.08);
+        const dy = hip - drop + torso.position.y - Math.max(0, side * lift);
+        // Pivot on the heel instead when a forward stride tips the toe up.
+        if (solveLeg(side, dx, dy, kneeToToe, bootAngle) > 0) {
+          solveLeg(side, dx - sole, dy, kneeToHeel, heelAngle);
+        }
+        thighs.setMatrixAt(i, upper);
+        shins.setMatrixAt(i, lower.premultiply(upper));
       }
-
-      shadow.visible = fall < 0.98;
-      if (shadow.visible) {
-        const s = (1 + 0.25 * duck) * (1 - 0.35 * fall);
-        shadow.scale.set(s, 1, s);
-      }
+      thighs.instanceMatrix.needsUpdate = true;
+      shins.instanceMatrix.needsUpdate = true;
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       scene.remove(root);
+      releaseAssets();
       player?.dispose();
+      for (const mesh of instances) mesh.dispose();
       coat.dispose();
       xrayMat.dispose();
       // Only dispose per-soldier merged geometries (never shared shadowGeo or cached weapon geometries)
@@ -873,8 +935,8 @@ export function gunOverlay(renderer, models) {
 
   const rig = new THREE.Group();
   scene.add(rig);
-  const model = new THREE.Mesh(undefined, weaponMaterial);
-  rig.add(model);
+  ++assetUsers;
+  let model;
   const flash = createMuzzleFlash();
   flash.visible = false;
   rig.add(flash);
@@ -896,12 +958,13 @@ export function gunOverlay(renderer, models) {
   let lastKind = null, activeView = null, activeArms, merged;
   let lastAspect = -1;
 
-  return (aspect, name, age, state = null) => {
+  let disposed = false;
+  function draw(aspect, name, age, state = null) {
+    if (disposed) return;
     const ab = !models ? state?.abilityAnim || null : null;
     const drawName = ab && ab.dt < 0.28 ? ab.kind : name;
     const kind = weaponKind(drawName);
     const view = models?.view(drawName, state?.team);
-    if (models && !view) return;
     if (view !== activeView || activeArms !== view?.arms) {
       merged?.removeFromParent();
       activeArms = view?.arms;
@@ -909,7 +972,7 @@ export function gunOverlay(renderer, models) {
       if (merged) rig.add(merged);
       activeView?.scene.removeFromParent();
       activeView = view;
-      model.visible = !view;
+      if (model) model.visible = !view;
       if (view) {
         rig.add(view.scene);
         flash.position.fromArray(view.muzzle);
@@ -918,7 +981,10 @@ export function gunOverlay(renderer, models) {
     }
     if (!view && kind !== lastKind) {
       const gun = getWeapon(drawName, true);
-      model.geometry = gun.geometry;
+      if (!model) {
+        model = new THREE.Mesh(gun.geometry, weaponMaterial);
+        rig.add(model);
+      } else model.geometry = gun.geometry;
       flash.position.set(gun.tip + 0.01, 0.012, 0);
       lastKind = kind;
     }
@@ -1154,8 +1220,24 @@ export function gunOverlay(renderer, models) {
 
     const clear = renderer.autoClear;
     renderer.autoClear = false;
-    renderer.clearDepth();
-    renderer.render(scene, camera);
-    renderer.autoClear = clear;
+    try {
+      renderer.clearDepth();
+      renderer.render(scene, camera);
+    } finally {
+      renderer.autoClear = clear;
+    }
+  }
+
+  draw.dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    merged?.removeFromParent();
+    activeView?.scene.removeFromParent();
+    flash.lobe.material.map.dispose();
+    for (const sprite of flash.children) sprite.material.dispose();
+    castGlowMat.dispose();
+    releaseAssets();
+    scene.clear();
   };
+  return draw;
 }

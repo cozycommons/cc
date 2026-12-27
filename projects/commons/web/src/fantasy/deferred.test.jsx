@@ -1,6 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import Fantasy from './Fantasy.jsx';
 import { SNAPSHOT_V2 } from './fixture.js';
@@ -11,6 +11,7 @@ vi.mock('../supabase', () => ({ auth: {
   onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
 } }));
 vi.mock('./ClaimChoices.jsx', () => { throw new Error('gone after a deploy'); });
+vi.mock('./ScorePath.jsx', () => { throw new Error('gone after a deploy'); });
 vi.mock('./FantasyAdmin.jsx', () => { throw new Error('gone after a deploy'); });
 
 beforeEach(() => {
@@ -33,4 +34,10 @@ it('keeps the predictions when the team form or admin settings cannot load', asy
   expect(screen.getByRole('heading', { name: 'This week' })).toBeInTheDocument();
   fireEvent.click(entry);
   expect(screen.queryByText(/Admin settings couldn’t load/)).toBeNull();
+});
+
+it('keeps the matchup when the score chart cannot load', async () => {
+  render(<MemoryRouter initialEntries={['/fantasy/1-2']}><Routes><Route path="/fantasy/*" element={<Fantasy />} /></Routes></MemoryRouter>);
+  expect(await screen.findByText(/score chart couldn’t load/)).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Points by day' })).toBeInTheDocument();
 });

@@ -51,7 +51,7 @@ run_source_checks() {
     printf 'Dice transaction tests: skipped; local Supabase is not ready.\n'
   fi
 
-  bash "$repo_dir/scripts/check-dice-migration-contract.sh"
+  python3 "$repo_dir/scripts/migrations.py" check
   if ! backend_output="$("$backend_python" -m pytest "$repo_dir"/projects/commons/backend/tests/test_dice*.py -q 2>&1)"; then
     printf '%s\n' "$backend_output" >&2
     return 1

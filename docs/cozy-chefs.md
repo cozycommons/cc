@@ -19,6 +19,38 @@ When the defaults change, rerun the bath comparisons in
 `projects/commons/backend/sousvide/experiments/validate.py` and update the
 reported errors and source links in the science page and sous vide answer.
 
+## Live pull estimates
+
+`POST /chefs/roast/forecast` and `POST /sousvide/forecast` use the plan selected at
+Start. The standalone app computes roast forecasts in its browser worker. Its
+HTTP Worker also accepts `POST /api/chefs/roast/forecast` without an account.
+
+Send `thickness_mm`, `shape`, `model_version`, optional `alpha` in the planner's
+units, `minutes`, `peak_c`, `carryover_c`, `curve` and `readings`. Both arrays
+hold pairs of minutes since start and degrees Celsius. Build `curve` from the
+plan's `min` and `core` through the last oven or bath point, excluding the
+finish. For a bath use `core_peak_c` and its difference from `pull_core_c`,
+and include `switch_minutes` for hot then drop. For an oven include `reached`.
+
+The response gives `pull_minutes` since start, `remaining_minutes` at the last
+reading, `peak_c`, `carryover_c`, `model_version`, `fallback` and `fit_quality`.
+`prediction_interval` contains `level` (0.9) and low/high pairs for remaining
+minutes, peak and carryover. The fit replays up to 60 observations, estimates
+one heating rate using Huber weights and averages over three probe positions.
+Information gain is the fractional reduction in rate variance from the geometry
+prior. The carryover estimate scales the planned rise by half the fractional
+rate change, an approximation tested in the [replay report](../projects/commons/backend/sousvide/experiments/results/calibration.md).
+
+Both forecasts use unweighted errors across the log and the last ten
+minutes (at least three samples) to flag a poor fit. If either RMS exceeds
+5 °C or the core stalls or cools during expected heating, the forecast
+returns `off_track` and falls back to the original plan. The page asks the
+cook to check the heat and probe. Weak signals, unreachable targets and
+scheduled bath drops keep the static plan. A time rescaling would shift the
+bath change. Probe estimates never
+rewrite temperature alarms, calendar times or saved calibration. The bands
+are estimates. Coverage on the five measured bath logs fell below nominal.
+
 ## Oven roast
 
 `/chefs/roast` plans two methods:
@@ -91,6 +123,39 @@ account, so no device refits it. The browser makes each cook's id, so a retried
 save or a second import is harmless. An id that belongs to someone else's cook
 is refused. The table is server-only: RLS on, no grants to `anon` or
 `authenticated`, and the API reaches it with the service role.
+
+## Model compatibility
+
+The default v1 oven solver follows carryover for up to four hours, correcting
+early cutoffs on thick roasts. `true_peak_after_min` records the maximum and
+`peak_after_min` remains the earlier serving estimate within 0.3 °C of it.
+A rising core at the cap sets `rest_truncated`. The shared bath solver also
+corrects the [effective width of a middle rib](cozy-sous-vide.md) in v1.
+The oven planner takes boneless geometries.
+
+Each oven setting keeps the diffusivity used to fit its heat transfer
+coefficient. Older entries use 1.2 in units of 10⁻⁷ m²/s. When bath calibration
+changes, planning uses the saved pair until the oven logs yield a new fit.
+Without logs the saved pair stays in use.
+
+## Experimental surface model
+
+Pass `model_version=v2` to the roast planner to try a temperature-dependent
+radiation term, a drying surface and evaporative cooling during rest. The
+response includes `model_version`, which defaults to `v1`. The oven fit still
+uses v1. In v2 the oven and pan coefficients are provisional conversions of
+the legacy inputs. The oven surface is the exterior of a thin drying layer.
+The temperature underneath drives heat into the meat. A reverse sear takes
+60 seconds on each face, or two minutes from pull to rest.
+
+Finite axes share fractional changes toward the temperature where the wet
+surface has zero net heat flux. Rest uses 5 W/m²·K of convection plus
+radiation, about 10 W/m²·K total near room temperature. At 200 °F the revised
+140 mm cylinder takes 254 minutes to pull. The full 2D replay at that time
+peaks within 0.1 °C of the reduced model.
+
+The [sear and oven comparisons](../projects/commons/backend/sousvide/experiments/results/sear.md)
+include a dry-rest control and the probe protocol needed before switching defaults.
 
 ## API
 

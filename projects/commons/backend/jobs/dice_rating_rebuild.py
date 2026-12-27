@@ -6,7 +6,7 @@ import logging
 import os
 
 from dotenv import load_dotenv
-from supabase import create_client
+from supabase_http import create_resilient_supabase_client
 
 from dice.rating_replay import build_rating_plan, verify_rating_state
 
@@ -38,5 +38,5 @@ def run_job() -> None:
     key = os.getenv("SUPABASE_SERVICE_KEY")
     if not url or not key:
         raise RuntimeError("Dice rating rebuild requires Supabase service credentials")
-    games = rebuild_canonical_ratings(create_client(url, key))
+    games = rebuild_canonical_ratings(create_resilient_supabase_client(url, key))
     logger.info("Dice canonical rating rebuild replayed %s ranked games", games)

@@ -147,6 +147,20 @@ test("when the newest tap fails too, the lesson goes back to what was saved", as
   expect([...loadDoneSet("ann")]).toEqual(["tea"]);
 });
 
+test("leaving Courses and coming back keeps one save running at a time", async () => {
+  await tap("Mark done");
+  await act(async () => root.render(null));
+  await show("ann");
+  expect(button("Completed")).toBeTruthy();
+
+  await tap("Completed");
+  expect(sent()).toEqual([true]);
+  await act(async () => saves[0].finish());
+  expect(sent()).toEqual([true, false]);
+  await act(async () => saves[1].fail());
+  expect(button("Completed")).toBeTruthy();
+});
+
 test("a save that fails after switching accounts leaves the new account alone", async () => {
   await tap("Mark done");
   await show("ben", ["tea"]);

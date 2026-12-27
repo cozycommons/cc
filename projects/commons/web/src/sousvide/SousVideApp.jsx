@@ -1,5 +1,5 @@
 import { Evidence } from '../chefs/Evidence.jsx';
-import React, { Suspense, use, useDeferredValue, useId, useState, useSyncExternalStore } from 'react';
+import React, { Suspense, use, useDeferredValue, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { getUrl } from '../api.js';
 import PixelKitchen, { pointAt } from './PixelKitchen.jsx';
@@ -37,7 +37,7 @@ const PROBE = {
   cylinder: 'In the center of the roast, halfway along it.',
   none: 'Halfway through the thickness, in the middle of the steak.',
 };
-const CALIBRATION_KEY = 'sousvide.calibration';
+export const CALIBRATION_KEY = 'sousvide.calibration';
 const COOK_KEY = 'sousvide.cook';
 const LOG_KEY = 'sousvide.log';
 const DEFAULT_ALPHA = 1.2; // model.Physics.diffusivity, in 1e-7 m²/s
@@ -108,19 +108,19 @@ function writeLog(next) {
   logListeners.forEach((l) => l());
 }
 // One reading of the running cook, in °F, at the minute it is taken.
-function appendReading(f) {
+function appendReading(f, atMs = Date.now()) {
   const cook = load(COOK_KEY);
   if (!cook) return;
   const log = readLogStore();
-  const min = Math.round((Date.now() - cook.startedAt) / 6000) / 10;
+  const min = Math.round((atMs - cook.startedAt) / 6000) / 10;
   writeLog({ bathF: log.bathF ?? Number(cook.bathF), readings: [...log.readings, [min, f]] });
 }
 // A connected thermometer reports about once a second; the log keeps one a minute,
 // plenty for the fit and inside its 600-reading limit for a ten-hour cook.
-function logLive(f) {
+function logLive(f, atMs = Date.now()) {
   const cook = load(COOK_KEY);
   const last = readLogStore().readings.at(-1);
-  if (cook && (!last || (Date.now() - cook.startedAt) / 60000 - last[0] >= 1)) appendReading(f);
+  if (cook && atMs >= cook.startedAt && (!last || (atMs - cook.startedAt) / 60000 - last[0] >= 1)) appendReading(f, atMs);
 }
 
 // Finished cooks, newest last, each with the readings it ended with (often one: the
@@ -136,11 +136,31 @@ export function cookRecord(cook, readings) {
   };
 }
 // The fit over every saved cook, as the planner's calibration; null with none saved.
+export function downsampleReadings(readings, drop) {
+  if (readings.length <= 60) return readings;
+  const ordered = [...readings].sort(([a], [b]) => a - b);
+  const keep = new Set([0, ordered.length - 1]);
+  if (drop) {
+    const before = ordered.findLastIndex(([minute]) => minute < drop[0]);
+    const at = ordered.findIndex(([minute]) => minute === drop[0]);
+    const after = ordered.findIndex(([minute]) => minute > drop[0]);
+    for (const i of [before, at, after]) if (i >= 0) keep.add(i);
+  }
+  const remaining = ordered.map((_, i) => i).filter((i) => !keep.has(i));
+  const count = 60 - keep.size;
+  for (let j = 0; j < count; j++) {
+    keep.add(remaining[Math.floor((2 * j + 1) * remaining.length / (2 * count))]);
+  }
+  return ordered.filter((_, i) => keep.has(i));
+}
+
 async function tuneFrom(cooks) {
   if (!cooks.length) return null;
   const response = await fetch(`${getUrl()}/sousvide/tune`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ cooks: cooks.map((c) => ({ ...c.steak, bath_c: c.bath_c, ...(c.drop && { drop: c.drop }), readings: c.readings })) }),
+    body: JSON.stringify({ cooks: cooks.map((c) => ({
+      ...c.steak, bath_c: c.bath_c, ...(c.drop && { drop: c.drop }), readings: downsampleReadings(c.readings, c.drop),
+    })) }),
   });
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : 'Could not tune from your cooks.');
@@ -496,7 +516,12 @@ const READING_STEPS = [{ d: 5 }, { d: 1 }];
 // A live thermometer: what it reads, or the ways to connect one here. Connected,
 // it logs a reading a minute and rings once at `pullF`.
 function Probe({ probe, pullF }) {
-  const cook = { pullF, onTemp: logLive };
+  let bridgeOffset;
+  const cook = { pullF, onTemp(f, at) {
+    if (!Number.isFinite(at)) return logLive(f);
+    bridgeOffset ??= Date.now() - at * 1000;
+    logLive(f, at * 1000 + bridgeOffset);
+  } };
   if (probe.status === 'live' || (probe.status === 'lost' && probe.source === 'bridge')) {
     return (
       <div className="sv-probe is-live">
@@ -523,6 +548,56 @@ function Probe({ probe, pullF }) {
         Android or a laptop. Or tap in what yours reads.</p>}
     </div>
   );
+}
+
+async function bathForecast(payload) {
+  const response = await fetch(`${getUrl()}/sousvide/forecast`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error('Forecast unavailable');
+  return response.json();
+}
+
+const recentForecast = new WeakMap();
+
+export function LiveForecast({ cook, readings, calculate = bathForecast }) {
+  const [result, setResult] = useState(null);
+  const base = cook.forecast;
+  const pairs = [];
+  if (base && base.reached !== false && base.switch_minutes == null) {
+    for (const [minute, temp] of readings) {
+      if (!Number.isFinite(minute) || minute < 0 || minute > 600 || !Number.isFinite(temp) || temp < -5 || temp > 100) continue;
+      if (!pairs.length || minute > pairs.at(-1)[0]) pairs.push([minute, temp]);
+    }
+  }
+  const last = pairs.at(-1);
+  const ready = pairs.length >= 3 && last[0] >= 3 && last[0] - pairs[0][0] >= 2;
+  const key = ready ? JSON.stringify(downsampleReadings(pairs)) : null;
+  useEffect(() => {
+    if (!key) return;
+    let current = true;
+    let job = recentForecast.get(base);
+    if (job?.key !== key) {
+      job = { key, promise: calculate({ ...base, readings: JSON.parse(key) }).catch(() => null) };
+      recentForecast.set(base, job);
+    }
+    job.promise.then((data) => { if (current) setResult({ key, data }); });
+    return () => { current = false; };
+  }, [key, base, calculate]);
+  if (!base || !readings.length) return null;
+  const data = key && result?.key === key ? result.data : null;
+  if (data?.fit_quality?.status === 'off_track') {
+    return <p className="cc-notice cc-notice--error" role="alert">Not heating as planned. Check the heat and probe position.</p>;
+  }
+  const band = data?.prediction_interval?.remaining_minutes;
+  const range = Array.isArray(band) && band.length === 2 && band.every(Number.isFinite) ? band : null;
+  const started = new Date(cook.startedAt);
+  const when = (m) => fmtClock(started.getHours() * 60 + started.getMinutes() + m);
+  const updated = range && Number.isFinite(data.pull_minutes) && data.fit_quality?.status === 'updated' && !data.fallback;
+  return <p className="cc-help" role="status">
+    {updated ? 'Probe estimate' : 'Original plan'} for pull at {when(updated ? data.pull_minutes : base.minutes)}.
+    {range && <> Estimated range {when(last[0] + range[0])} to {when(last[0] + range[1])}.</>}
+  </p>;
 }
 
 // When each step happens: counted from now until the cook starts, or back from a
@@ -565,6 +640,7 @@ function Schedule({ id, row, form, plan, cook, readings, party, eatAt, onEatAt, 
               {eatAt != null && <button type="button" className="sv-chip" onClick={() => onEatAt(null)}>As soon as I can</button>}
             </Stepper></>}
       </div>
+      {cook && <LiveForecast key={cook.startedAt} cook={cook} readings={readings.map(([min, f]) => [min, toC(f)])} />}
       <ol className="sv-when__list">
         {marks.map((m) => <li key={m.key}><time>{when(m.at)}</time><span>{m.label}</span></li>)}
       </ol>
@@ -621,7 +697,7 @@ function StartCook({ form, picked, onStart }) {
   const p = use(planFor(queryOf(form)));
   const id = picked ?? recommended(p, form.probe);
   return (
-    <button type="button" className="sv-key sv-key--go sv-nav__next" onClick={() => onStart(id, p[id])}>
+    <button type="button" className="sv-key sv-key--go sv-nav__next" onClick={() => onStart(id, p[id], p)}>
       <Sprite name="flame" scale={2} />Start cook</button>
   );
 }
@@ -1180,12 +1256,18 @@ export default function SousVideApp() {
 
   const setForm = (next) => { setFormState(next); saveForm(next); };
   const setLog = writeLog;
-  const startCook = (method, row) => {
+  const startCook = (method, row, plan) => {
     const now = new Date();
     const next = { method, startedAt: now.getTime(), startMin: now.getHours() * 60 + now.getMinutes(),
       bathF: Math.round(toF(row.bath_c) * 2) / 2,
       // The steak and bath as started, so the saved cook fits what really cooked.
       steak: steakParams(form), label: summary(form),
+      forecast: {
+        thickness_mm: form.mm, shape: form.cut.shape, alpha: form.calibration?.alpha, model_version: plan.model_version,
+        minutes: row.minutes, peak_c: row.core_peak_c, carryover_c: Math.max(0, row.core_peak_c - row.pull_core_c),
+        switch_minutes: row.switch_minutes,
+        curve: plan.trace[method].filter(p => p.phase === 'bath').map(p => [p.min, p.core]),
+      },
       ...(method === 'hot_then_drop' && row.switch_minutes != null && { drop: [row.switch_minutes, form.target] }) };
     setCook(next); save(COOK_KEY, next);
     setLog({ bathF: next.bathF, readings: [] }); // a new cook is a new log

@@ -43,7 +43,7 @@ unauthenticated `/onboard` routes. Use `projects/commons/backend/spotify/`
 5. **SQL migrations (`projects/commons/backend/migrations/`):**
    - Enable RLS (`enable row level security`), `revoke all ... from public, anon, authenticated`, add explicit `service_role` grants, and add a partial unique index on `owner_user_id`.
    - Every SQL function must use `security invoker` and `set search_path = ''`.
-   - Update `beli_schema_contract.sql` and bump `BELI_SCHEMA_CONTRACT_VERSION`.
+   - Take the number from `scripts/migrations.py next beli`, update `beli_schema_contract.sql`, and run `scripts/migrations.py check --base origin/main`.
 
 ## 4. Verify with fast guardrails
 

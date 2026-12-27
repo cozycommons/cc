@@ -18,6 +18,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       frontend-tests: ${{ steps.select.outputs.frontend-tests }}
+      frontend-container: ${{ steps.select.outputs.frontend-container }}
       arcade-pages: ${{ steps.select.outputs.arcade-pages }}
       backend-tests: ${{ steps.select.outputs.backend-tests }}
       backend-container: ${{ steps.select.outputs.backend-container }}
@@ -38,6 +39,7 @@ jobs:
       crowdset: ${{ steps.select.outputs.crowdset }}
       crowdset-container: ${{ steps.select.outputs.crowdset-container }}
       frontend_files: ${{ steps.select.outputs.frontend_files }}
+      frontend_shards: ${{ steps.select.outputs.frontend_shards }}
       backend_files: ${{ steps.select.outputs.backend_files }}
       backend_shards: ${{ steps.select.outputs.backend_shards }}
     steps:
@@ -60,6 +62,11 @@ jobs:
           python3 -m unittest discover -s scripts -p test_crowdset_ci_image.py -v
           python3 -m unittest discover -s scripts -p test_cozy_env.py -v
           python3 -m unittest discover -s scripts -p test_fridge_vod_prep.py -v
+          python3 -m unittest discover -s scripts -p test_migrations.py -v
+      - name: Verify migration files against the base branch
+        run: python3 scripts/migrations.py check --base "$MIGRATION_BASE_REF"
+        env:
+          MIGRATION_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       - id: select
         name: Select affected project suites
         run: python3 scripts/ci-selection.py plan
@@ -451,7 +458,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.app-edge == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -460,7 +467,10 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: infra/apps/edge/package-lock.json
+          cache-dependency-path: |
+            infra/apps/edge/package-lock.json
+            infra/apps/perf-ingest/package-lock.json
+            projects/perf/package-lock.json
       - name: Verify app edge Worker
         working-directory: infra/apps/edge
         run: |
@@ -468,6 +478,17 @@ jobs:
           npm run typecheck
           npm test
           npx wrangler deploy --dry-run
+      - name: Verify perf ingest Worker against the real perf app
+        run: |
+          (cd projects/perf && npm ci --ignore-scripts)
+          cd infra/apps/perf-ingest
+          npm ci --ignore-scripts
+          npm run deploy:check
+          npx wrangler deploy --dry-run
+      - name: Test the perf library and the cozy CLI
+        run: |
+          (cd packages/cozy-perf && npm test)
+          (cd packages/cozy-cli && npm test)
 
   trips:
     needs: changes
@@ -537,9 +558,9 @@ jobs:
       - name: Build Crowdset container
         run: >-
           docker build --tag crowdset-ci -f projects/commons/backend/crowdset/Dockerfile
-          --build-arg VITE_API_URL=http://127.0.0.1:8000
-          --build-arg VITE_SUPABASE_URL=http://127.0.0.1:54321
-          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_ci_placeholder .
+          --build-arg VITE_API_URL=https://api-q7x9m2v4k8.cozycommons.invalid
+          --build-arg VITE_SUPABASE_URL=https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
+          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z .
       - name: Verify hosted container
         run: |
           set -euo pipefail
@@ -561,6 +582,36 @@ jobs:
     needs: changes
     if: needs.changes.outputs.frontend-tests == 'true'
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.frontend_shards) }}
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: projects/commons/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: projects/commons/web/package-lock.json
+      - run: npm ci
+      - name: Test affected frontend projects
+        working-directory: .
+        run: python3 scripts/ci-selection.py run frontend --shard "$CI_SHARD" --shards "$CI_SHARDS"
+        env:
+          CI_SHARD: ${{ matrix.shard }}
+          CI_SHARDS: ${{ strategy.job-total }}
+          CI_TEST_FILES: ${{ needs.changes.outputs.frontend_files }}
+
+  frontend-container:
+    needs: changes
+    if: needs.changes.outputs.frontend-container == 'true'
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -576,16 +627,11 @@ jobs:
           cache-dependency-path: projects/commons/web/package-lock.json
       - run: npm ci
       - run: npm run lint
-      - name: Test affected frontend projects
-        working-directory: .
-        run: python3 scripts/ci-selection.py run frontend
-        env:
-          CI_TEST_FILES: ${{ needs.changes.outputs.frontend_files }}
       - run: npm run build:check
         env:
-          VITE_API_URL: http://127.0.0.1:8000
-          VITE_SUPABASE_URL: http://127.0.0.1:54321
-          VITE_SUPABASE_ANON_KEY: sb_publishable_ci_placeholder
+          VITE_API_URL: https://api-q7x9m2v4k8.cozycommons.invalid
+          VITE_SUPABASE_URL: https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
+          VITE_SUPABASE_ANON_KEY: sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
       - name: Check that open tabs follow sign-in, account switch and sign-out
         run: npm run test:cross-tab-auth
       - run: docker logout >/dev/null 2>&1 || true
@@ -604,9 +650,10 @@ jobs:
           --cache-to=type=gha,scope=commons-web,mode=max
           --tag cozy-commons-frontend-ci
           -f projects/commons/web/Dockerfile
-          --build-arg VITE_API_URL=http://127.0.0.1:8000
-          --build-arg VITE_SUPABASE_URL=http://127.0.0.1:54321
-          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_ci_placeholder
+          --build-arg SOURCE_COMMIT=ci-source-commit-smoke
+          --build-arg VITE_API_URL=https://api-q7x9m2v4k8.cozycommons.invalid
+          --build-arg VITE_SUPABASE_URL=https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
+          --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
           .
       - name: Smoke test frontend container
         run: |
@@ -632,6 +679,8 @@ jobs:
           done
 
           curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8080/ >/dev/null
+          curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8080/version.json \
+            | grep --fixed-strings '"git_sha":"ci-source-commit-smoke"' >/dev/null
           curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8080/dice >/dev/null
           curl --fail --silent --show-error --max-time 2 http://127.0.0.1:8080/trips >/dev/null
           curl --fail --silent --show-error --max-time 2 \
@@ -739,11 +788,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: scripts/check-dice-migration-contract.sh
-      - run: scripts/check-floor-planner-migration-contract.sh
-      - run: scripts/check-cc-mcp-migration-contract.sh
-      - run: scripts/check-fridge-migration-contract.sh
-      - run: scripts/check-commons-migration-contract.sh
       - run: scripts/test-supabase-db-url.sh
       - run: docker logout >/dev/null 2>&1 || true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -758,6 +802,7 @@ jobs:
           docker buildx build --load
           --cache-from=type=gha,scope=commons-backend
           --cache-to=type=gha,scope=commons-backend,mode=max
+          --build-arg SOURCE_COMMIT=ci-source-commit-smoke
           -t commons-backend:ci -f projects/commons/backend/Dockerfile .
       - name: Exercise incoming release and maintenance
         run: |
@@ -791,13 +836,13 @@ jobs:
             commons-backend:ci
 
           curl --fail --silent --show-error --retry 60 --retry-delay 1 --retry-connrefused --retry-all-errors --max-time 5 http://127.0.0.1:8000/ready
-          test "$(psql "$DB_URL" -Atc 'select max(version) from dice_schema_migrations')" = "$(cat projects/commons/backend/migrations/DICE_SCHEMA_CONTRACT_VERSION)"
-          test "$(psql "$DB_URL" -Atc 'select max(version) from commons_schema_migrations')" = 12
-          test "$(psql "$DB_URL" -Atc 'select max(version) from trips_schema_migrations')" = 3
+          test "$(psql "$DB_URL" -Atc 'select max(version) from dice_schema_migrations')" = "$(python3 scripts/migrations.py latest dice)"
+          test "$(psql "$DB_URL" -Atc 'select max(version) from commons_schema_migrations')" = "$(python3 scripts/migrations.py latest commons)"
+          test "$(psql "$DB_URL" -Atc 'select max(version) from trips_schema_migrations')" = "$(python3 scripts/migrations.py latest trips)"
           test "$(psql "$DB_URL" -Atc 'select trips_release_readiness()')" = t
-          test "$(psql "$DB_URL" -Atc 'select max(version) from cc_mcp_schema_migrations')" = "$(cat projects/commons/backend/cc_mcp/migrations/CC_MCP_SCHEMA_CONTRACT_VERSION)"
+          test "$(psql "$DB_URL" -Atc 'select max(version) from cc_mcp_schema_migrations')" = "$(python3 scripts/migrations.py latest cc_mcp)"
           test "$(psql "$DB_URL" -Atc 'select cc_mcp_release_readiness()')" = t
-          test "$(psql "$DB_URL" -Atc 'select max(version) from fridge_schema_migrations')" = "$(cat projects/commons/backend/fridge/migrations/FRIDGE_SCHEMA_CONTRACT_VERSION)"
+          test "$(psql "$DB_URL" -Atc 'select max(version) from fridge_schema_migrations')" = "$(python3 scripts/migrations.py latest fridge)"
           test "$(psql "$DB_URL" -Atc 'select fridge_release_readiness()')" = t
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
             http://127.0.0.1:8000/trips/groups)" = 401
@@ -816,7 +861,8 @@ jobs:
           test "$(docker inspect --format '{{.State.Health.Status}}' "$container")" = healthy
 
           docker stop dice-ci-rest
-          curl --fail --silent http://127.0.0.1:8000/health >/dev/null
+          curl --fail --silent http://127.0.0.1:8000/health \
+            | grep --fixed-strings '"git_sha":"ci-source-commit-smoke"' >/dev/null
           ready_status=$(curl --silent --show-error --max-time 10 --output /tmp/backend-ready.json \
             --write-out '%{http_code}' http://127.0.0.1:8000/ready)
           test "$ready_status" = 503
@@ -841,7 +887,7 @@ jobs:
           command -v psql'
 
   arcade-pages:
-    name: arcade-pages (${{ matrix.visitor }})
+    name: arcade-pages (${{ matrix.label }})
     needs: changes
     if: needs.changes.outputs.arcade-pages == 'true'
     runs-on: ubuntu-latest
@@ -849,7 +895,26 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        visitor: [desktop-signed-out, desktop-signed-in, phone-signed-out, phone-signed-in]
+        include:
+          - label: desktop-signed-out
+            visitor: desktop-signed-out
+          - label: desktop-signed-in 1/3
+            visitor: desktop-signed-in
+            shard: 1/3
+          - label: desktop-signed-in 2/3
+            visitor: desktop-signed-in
+            shard: 2/3
+          - label: desktop-signed-in 3/3
+            visitor: desktop-signed-in
+            shard: 3/3
+          - label: phone-signed-out
+            visitor: phone-signed-out
+          - label: phone-signed-in 1/2
+            visitor: phone-signed-in
+            shard: 1/2
+          - label: phone-signed-in 2/2
+            visitor: phone-signed-in
+            shard: 2/2
     defaults:
       run:
         working-directory: projects/commons/web
@@ -869,12 +934,18 @@ jobs:
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_SUPABASE_ANON_KEY: sb_publishable_ci_placeholder
       - name: Click through every arcade page
-        run: npm run test:arcade-pages -- --visitor "$VISITOR"
+        run: |
+          if [ -n "$SHARD" ]; then
+            npm run test:arcade-pages -- --visitor "$VISITOR" --shard "$SHARD"
+          else
+            npm run test:arcade-pages -- --visitor "$VISITOR"
+          fi
         env:
           VISITOR: ${{ matrix.visitor }}
+          SHARD: ${{ matrix.shard || '' }}
 
   frontend:
-    needs: [changes, frontend-tests, arcade-pages]
+    needs: [changes, frontend-tests, frontend-container, arcade-pages]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -21,9 +21,8 @@ Validate the Cozy Fridge stack: migration contracts, schema consistency,
 local test suites, and optional live service/node checks.
 
 Default (no flags):
-  Runs scripts/check-fridge-migration-contract.sh and verifies
-  FRIDGE_SCHEMA_CONTRACT_VERSION consistency across migrations, the
-  migration runner, readiness probes, and CI.
+  Runs scripts/migrations.py check and verifies that the release and the
+  readiness probe both attest the Fridge schema.
 
 Options:
   --tests     Run local Fridge test suites (Go CLI, backend Fridge + MCP
@@ -124,100 +123,17 @@ run_with_timeout() {
 check_migration_contract() {
   section "Migration contract & schema consistency"
 
-  if bash "$repo_dir/scripts/check-fridge-migration-contract.sh"; then
-    record_pass "scripts/check-fridge-migration-contract.sh"
+  if python3 "$repo_dir/scripts/migrations.py" check; then
+    record_pass "scripts/migrations.py check"
   else
-    record_fail "scripts/check-fridge-migration-contract.sh"
+    record_fail "scripts/migrations.py check"
   fi
 
-  local migration_dir="$repo_dir/projects/commons/backend/fridge/migrations"
-  local version_file="$migration_dir/FRIDGE_SCHEMA_CONTRACT_VERSION"
-  local contract_sql="$migration_dir/fridge_schema_contract.sql"
-  local contract=""
-  local latest=""
-  local latest_file=""
-  local contract_num=0
-  local latest_num=0
-  local consistency_ok=1
-
-  if [[ ! -f "$version_file" ]]; then
-    record_fail "FRIDGE_SCHEMA_CONTRACT_VERSION file is missing"
-    return 0
-  fi
-
-  contract="$(tr -d '[:space:]' < "$version_file")"
-  if ! [[ "$contract" =~ ^[0-9]+$ ]]; then
-    record_fail "FRIDGE_SCHEMA_CONTRACT_VERSION is not a non-negative integer: $contract"
-    return 0
-  fi
-
-  latest="$(find "$migration_dir" -maxdepth 1 -type f \
-    -name '[0-9][0-9][0-9][0-9]_fridge_*.sql' -exec basename {} \; \
-    | sed -E 's/^([0-9]{4}).*/\1/' | sort -n | tail -1)"
-  if ! [[ "$latest" =~ ^[0-9]{4}$ ]]; then
-    record_fail "No numbered Fridge SQL migrations found in $migration_dir"
-    return 0
-  fi
-
-  contract_num="$((10#$contract))"
-  latest_num="$((10#$latest))"
-  if [[ "$contract_num" -ne "$latest_num" ]]; then
-    printf '  FRIDGE_SCHEMA_CONTRACT_VERSION (%s) != latest migration (%s)\n' "$contract" "$latest" >&2
-    consistency_ok=0
-  fi
-
-  if [[ ! -f "$contract_sql" ]] || ! grep -qF 'fridge_release_readiness()' "$contract_sql"; then
-    printf '  fridge_schema_contract.sql missing or does not call fridge_release_readiness()\n' >&2
-    consistency_ok=0
-  fi
-
-  if ! grep -qF 'FRIDGE_SCHEMA_CONTRACT_VERSION' "$repo_dir/projects/commons/backend/migration_runner.py"; then
-    printf '  projects/commons/backend/migration_runner.py does not reference FRIDGE_SCHEMA_CONTRACT_VERSION\n' >&2
-    consistency_ok=0
-  fi
-
-  if ! grep -qF 'fridge_release_readiness' "$repo_dir/projects/commons/backend/service_health.py"; then
-    printf '  projects/commons/backend/service_health.py does not attest fridge_release_readiness\n' >&2
-    consistency_ok=0
-  fi
-
-  if ! grep -qF 'FRIDGE_SCHEMA_CONTRACT_VERSION' "$repo_dir/.github/workflows/ci.yml" \
-    || ! grep -qF 'scripts/check-fridge-migration-contract.sh' "$repo_dir/.github/workflows/ci.yml"; then
-    printf '  .github/workflows/ci.yml does not check FRIDGE_SCHEMA_CONTRACT_VERSION / migration contract\n' >&2
-    consistency_ok=0
-  fi
-
-  latest_file="$(find "$migration_dir" -maxdepth 1 -type f -name "${latest}_fridge_*.sql" | head -n 1)"
-  if [[ -z "$latest_file" ]] || [[ ! -f "$latest_file" ]]; then
-    printf '  Could not locate latest migration file for version %s\n' "$latest" >&2
-    consistency_ok=0
+  if grep -qF 'fridge_release_readiness()' "$repo_dir/projects/commons/backend/fridge/migrations/fridge_schema_contract.sql" \
+    && grep -qF 'fridge_release_readiness' "$repo_dir/projects/commons/backend/service_health.py"; then
+    record_pass "Release and /ready both attest fridge_release_readiness"
   else
-    local tables=""
-    local table=""
-    tables="$(sed -nE 's/^CREATE TABLE public\.([a-z0-9_]+).*/\1/p' \
-      "$migration_dir"/[0-9][0-9][0-9][0-9]_fridge_*.sql | sort -u)"
-    while IFS= read -r table; do
-      [[ -n "$table" ]] || continue
-      if ! grep -qF "ALTER TABLE public.$table ENABLE ROW LEVEL SECURITY" \
-        "$migration_dir"/[0-9][0-9][0-9][0-9]_fridge_*.sql; then
-        printf '  Table public.%s is missing ENABLE ROW LEVEL SECURITY\n' "$table" >&2
-        consistency_ok=0
-      fi
-      if ! grep -qF "'$table'" "$latest_file"; then
-        printf '  Table public.%s is missing from %s release readiness check\n' "$table" "$(basename "$latest_file")" >&2
-        consistency_ok=0
-      fi
-      if ! grep -qF "$table" "$repo_dir/scripts/check-fridge-migration-contract.sh"; then
-        printf '  Table public.%s is missing from scripts/check-fridge-migration-contract.sh\n' "$table" >&2
-        consistency_ok=0
-      fi
-    done <<< "$tables"
-  fi
-
-  if [[ "$consistency_ok" -eq 1 ]]; then
-    record_pass "FRIDGE_SCHEMA_CONTRACT_VERSION=$contract consistent across migrations, runner, readiness, and CI"
-  else
-    record_fail "FRIDGE_SCHEMA_CONTRACT_VERSION consistency check failed"
+    record_fail "fridge_schema_contract.sql and service_health.py must both attest fridge_release_readiness"
   fi
 }
 

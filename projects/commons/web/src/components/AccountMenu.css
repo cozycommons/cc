@@ -13,6 +13,3 @@
 .cc-account-menu a, .cc-account-menu button { display: flex; align-items: center; min-height: 40px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .cc-account-menu a:hover, .cc-account-menu button:hover { background: var(--paper); }
 .cc-account-menu hr { width: 100%; margin: 4px 0; border: 0; border-top: var(--hairline); }
-/* Products restyle bare buttons and links (e.g. `.crowdset button`); keep the menu on the shared look. */
-.crowdset .cc-account-menu button, .crowdset .cc-account-trigger, .crowdset .cc-account-signin { gap: 0; min-height: 40px; font-size: 14px; }
-.crowdset .cc-account-menu a { color: var(--ink); }

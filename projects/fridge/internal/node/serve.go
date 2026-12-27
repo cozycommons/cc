@@ -20,6 +20,7 @@ const (
 	taskLease    = 30 * time.Second
 	taskBeat     = 5 * time.Second
 	taskBeatWait = 20 * time.Second
+	claimHold    = 20 * time.Second
 )
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -33,6 +34,7 @@ type ServeOptions struct {
 	Sync     func(ctx context.Context) (applied int, err error)
 	SyncBeat time.Duration
 	Thaws    int
+	Hold     time.Duration
 	Idle     time.Duration
 	Beat     time.Duration
 	TaskBeat time.Duration
@@ -44,6 +46,9 @@ type ServeOptions struct {
 func (o *ServeOptions) defaults() {
 	if o.Thaws <= 0 {
 		o.Thaws = 4
+	}
+	if o.Hold == 0 {
+		o.Hold = claimHold
 	}
 	if o.Idle == 0 {
 		o.Idle = 5 * time.Second
@@ -196,7 +201,7 @@ func Serve(ctx context.Context, e Env, o ServeOptions) error {
 			continue
 		}
 		asked := time.Now()
-		task, err := c.Claim(ctx, o.Idle, kinds...)
+		task, err := c.Claim(ctx, o.Hold, kinds...)
 		if err != nil || task == nil {
 			<-slots
 			if errors.Is(err, ErrUnauthorized) {

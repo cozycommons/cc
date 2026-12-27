@@ -69,6 +69,44 @@ class Package:
     def practice_player(self) -> practice.PracticePlayer | None:
         return practice.player(self)
 
+    @cached_property
+    def web_blobs(self) -> dict[str, tuple[Path, str]]:
+        """Content-addressed web-bundle blobs (sha256 -> (path, content_type)) for cross-game caching."""
+        files_root = self.root / "files"
+        blobs: dict[str, tuple[Path, str]] = {}
+        for key, entry in self.manifest.get("assets", {}).items():
+            if not isinstance(key, str) or not key.startswith("web/") or not isinstance(entry, dict):
+                continue
+            sha = entry.get("file", "")
+            if not sha or sha in blobs:
+                continue
+            path = (files_root / sha).resolve()
+            if path.is_relative_to(files_root) and path.is_file():
+                blobs[sha] = (path, entry["content_type"])
+        return blobs
+
+    @cached_property
+    def kids_shared_blobs(self) -> list[str]:
+        """Immutable shared JS blob URLs (such as vendor/three.js) used across Kids games for meadow prewarming."""
+        counts: dict[str, int] = {}
+        assets = self.manifest.get("assets", {})
+        for game in self.games.values():
+            if str(game.get("group") or "").strip().lower() != "kids":
+                continue
+            web_root = game.get("web_root")
+            if not isinstance(web_root, str) or not web_root.startswith("web/"):
+                continue
+            for rel in ("vendor/three.js", "stage.js", "words.js"):
+                entry = assets.get(web_root + rel)
+                if isinstance(entry, dict) and entry.get("file") in self.web_blobs:
+                    sha = entry["file"]
+                    counts[sha] = counts.get(sha, 0) + 1
+        shared = sorted((sha for sha, n in counts.items() if n >= 2), key=lambda sha: (-counts[sha], sha))[:4]
+        urls = [f"/arcade/v/{self.digest}/b/{sha}.js" for sha in shared]
+        if any(str(g.get("group") or "").strip().lower() == "kids" and g.get("kind") == "web_bundle" for g in self.games.values()):
+            urls.append(f"/arcade/v/{self.digest}/cozy-kids-boost.js")
+        return urls
+
     def file(self, key: str) -> tuple[Path, str] | None:
         # Keys keep the archive's URL form (a space is %20); routes receive decoded paths.
         entry = self.manifest["assets"].get(key) or self.manifest["assets"].get(quote(key, safe="/"))

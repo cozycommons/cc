@@ -257,7 +257,40 @@ export function startMonitor({ game, token, url, page = window, reports = create
 // Added to a page by the server as `cozy-perf-auto.mjs?game=<id>`. A game may clear its token from the address early.
 const asked = new URL(import.meta.url).searchParams.get('game');
 if (asked && typeof window === 'object') {
-  if (window.parent !== window) window.parent.postMessage({ type: 'cozy-game-ready', game: asked }, '*');
+  // A page with the shared loading screen is ready when that screen says so, and it tells the shell itself.
+  if (window.parent !== window) {
+    const covered = window.cozyLoad && !window.cozyLoad.done;
+    if (!window.cozyLoad) window.parent.postMessage({ type: 'cozy-game-ready', game: asked }, '*');
+    const reportPainted = () => {
+      let transferBytes = 0;
+      let requestCount = 0;
+      let cachedCount = 0;
+      try {
+        for (const entry of performance.getEntriesByType('resource')) {
+          if (typeof entry.transferSize === 'number') {
+            transferBytes += entry.transferSize;
+            if (entry.transferSize === 0 && entry.encodedBodySize > 0) cachedCount += 1;
+            else if (entry.transferSize > 0) requestCount += 1;
+          }
+        }
+      } catch {}
+      const boost = window.__cozyBoostStats;
+      if (boost) cachedCount += boost.cacheHits || 0;
+      window.parent.postMessage({
+        type: 'cozy-game-painted',
+        game: asked,
+        transferBytes,
+        requestCount,
+        cachedCount,
+      }, '*');
+    };
+    const afterPaint = () => {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(reportPainted));
+      else setTimeout(reportPainted, 0);
+    };
+    if (covered) window.addEventListener('cozy-load-ready', afterPaint, { once: true });
+    else afterPaint();
+  }
   const hash = new URLSearchParams((location.hash || new URL(performance.getEntriesByType('navigation')[0]?.name || location.href).hash).slice(1));
   startMonitor({ game: asked, token: hash.get('profile') || hash.get('profile_token') || '' });
 }

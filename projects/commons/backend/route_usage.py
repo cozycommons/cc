@@ -1,26 +1,37 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
+import secrets
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from functools import cached_property
 from threading import Lock
+from time import perf_counter, time
 from typing import Any, Literal
 
 from fastapi.routing import APIRoute, iter_route_contexts
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers, MutableHeaders
 from starlette.routing import Mount, WebSocketRoute
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from cozy_perf.ring import PerfRing
+
 logger = logging.getLogger(__name__)
+SLOW_REQUEST_MS = 1000.0
+_SAFE_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
 
 Surface = Literal["http", "mcp"]
 UNMATCHED_ROUTE = "(unmatched)"
 ANY_METHOD = "*"
 MCP_METHOD = "call"
 SKIPPED_ROUTES = frozenset({"/health", "/ready"})
+# Intentional long-poll routes that hold connections open waiting for work; still record 5xx server_error.
+LONG_POLL_ROUTES = frozenset({"/fridge/node/tasks/claim"})
 HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 MAX_USAGE_KEYS = 5_000
 MAX_USER_KEYS = 20_000
@@ -237,31 +248,57 @@ class RouteTemplates:
 
 
 class RouteUsageMiddleware:
-    def __init__(self, app: ASGIApp, usage: RouteUsage, templates: RouteTemplates):
+    def __init__(self, app: ASGIApp, usage: RouteUsage, templates: RouteTemplates, perf_ring: PerfRing | None = None):
         self.app = app
         self.usage = usage
         self.templates = templates
+        self.perf_ring = perf_ring
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         app_root_path = scope.get("root_path", "")
-        scope.setdefault("state", {})
+        state = scope.setdefault("state", {})
+        incoming_id = Headers(scope=scope).get("x-request-id", "").strip()
+        request_id = incoming_id if _SAFE_REQUEST_ID.fullmatch(incoming_id) else secrets.token_hex(6)
+        state["request_id"] = request_id
+        started = perf_counter()
         status = 500
+        is_event_stream = False
+        error_type: str | None = None
 
         async def send_with_status(message: Message) -> None:
-            nonlocal status
+            nonlocal status, is_event_stream
             if message["type"] == "http.response.start":
                 status = message["status"]
+                elapsed_ms = round((perf_counter() - started) * 1000, 1)
+                headers = MutableHeaders(raw=message.setdefault("headers", []))
+                is_event_stream = headers.get("content-type", "").lower().startswith("text/event-stream")
+                if "x-request-id" not in headers:
+                    headers["x-request-id"] = request_id
+                headers.append("server-timing", f"app;dur={elapsed_ms}")
             await send(message)
 
         try:
             await self.app(scope, receive, send_with_status)
+        except Exception as exc:
+            error_type = type(exc).__name__
+            raise
         finally:
-            self._record(scope, app_root_path, status)
+            duration_ms = round((perf_counter() - started) * 1000, 1)
+            self._record(scope, app_root_path, status, duration_ms, request_id, error_type, is_event_stream)
 
-    def _record(self, scope: Scope, app_root_path: str, status: int) -> None:
+    def _record(
+        self,
+        scope: Scope,
+        app_root_path: str,
+        status: int,
+        duration_ms: float = 0.0,
+        request_id: str | None = None,
+        error_type: str | None = None,
+        is_event_stream: bool = False,
+    ) -> None:
         try:
             route = self.templates.template(scope, app_root_path)
             if route in SKIPPED_ROUTES:
@@ -270,8 +307,30 @@ class RouteUsageMiddleware:
                 self.usage.record("http", UNMATCHED_ROUTE, ANY_METHOD, status)
                 return
             method = scope["method"] if scope["method"] in HTTP_METHODS else ANY_METHOD
+            project = http_project(route)
             user_id = scope.get("state", {}).get("route_usage_user_id")
-            self.usage.record("http", route, method, status, user_id, http_project(route))
+            self.usage.record("http", route, method, status, user_id, project)
+            is_slow = (
+                duration_ms >= SLOW_REQUEST_MS
+                and not is_event_stream
+                and route not in LONG_POLL_ROUTES
+            )
+            if status >= 500 or is_slow:
+                event = "server_error" if status >= 500 else "slow_request"
+                payload: dict[str, Any] = {
+                    "event": event,
+                    "request_id": request_id,
+                    "route": route,
+                    "method": method,
+                    "status": status,
+                    "duration_ms": duration_ms,
+                    "project": project,
+                }
+                if error_type:
+                    payload["error_type"] = error_type
+                logger.warning("%s", json.dumps(payload, separators=(",", ":")))
+                if self.perf_ring is not None:
+                    self.perf_ring.record({"v": 1, "at": round(time() * 1000), **payload})
         except Exception:
             logger.warning("Route usage could not record a request", exc_info=True)
 

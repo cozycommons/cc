@@ -1,31 +1,52 @@
 import { defineFixture, defineFlow, defineProject, defineScreen, http, json } from '@cozy/canvas';
 
+export const workoutCanvasUser = { id: 'canvas-workout-sample', user_metadata: { name: 'Sample Workout User' } };
+const SAMPLE_SETTINGS = { working_time_per_set_seconds: 90 };
 const SAMPLE_EXERCISES = [
-  { id: 'ex-bench', name: 'Incline Dumbbell Press', muscle_group: 'Chest', equipment: 'Dumbbell', is_compound: true, sets_target: 3 },
-  { id: 'ex-row', name: 'Chest-Supported Row', muscle_group: 'Back', equipment: 'Machine', is_compound: true, sets_target: 3 },
-  { id: 'ex-squat', name: 'Bulgarian Split Squat', muscle_group: 'Legs', equipment: 'Dumbbell', is_compound: true, sets_target: 3 },
-];
+  { id: 'ex-bench', name: 'Incline Dumbbell Press', primary: ['chest'], equipment: 'Dumbbell', pattern: 'Horizontal Push' },
+  { id: 'ex-row', name: 'Chest-Supported Row', primary: ['back'], equipment: 'Machine', pattern: 'Horizontal Pull' },
+  { id: 'ex-squat', name: 'Bulgarian Split Squat', primary: ['quads'], equipment: 'Dumbbell', pattern: 'Knee Dominant' },
+].map((exercise) => ({ ...exercise, target_reps: [8, 12] }));
+const exercises = new Map(SAMPLE_EXERCISES.map((exercise) => [exercise.id, exercise]));
+const preferences = new Map();
+let settings = SAMPLE_SETTINGS;
 
 const signedIn = defineFixture('workout.signed-in', {
   label: 'Signed-in User',
   handlers: [
     http.get('/workout/bootstrap', () => json({
-      user_id: 'u-jason',
-      settings: { dark_mode: false, jaycee_mode: false },
-      active_session: null,
-      exercises: SAMPLE_EXERCISES,
-      preferences: {},
+      user_id: workoutCanvasUser.id,
+      settings: SAMPLE_SETTINGS,
+      active: null,
     })),
-    http.get('/workout/health', () => json({ status: 'ok', user_id: 'u-jason' })),
-    http.get('/workout/active-session', () => json(null)),
-    http.get('/workout/settings', () => json({ dark_mode: false, jaycee_mode: false })),
-    http.get('/workout/exercises/detail', () => json(SAMPLE_EXERCISES)),
-    http.get('/workout/exercises/selectable', () => json(SAMPLE_EXERCISES)),
-    http.get('/workout/exercises/preferences', () => json({})),
-    http.get('/workout/exercises/ranked', () => json(SAMPLE_EXERCISES)),
-    http.get('/workout/calendar', () => json({ days: [], summary: { total_sessions: 4 } })),
-    http.get('/workout/activity', () => json([])),
-    http.get('/workout/weekly-summary', () => json({ week_start: '2026-12-20', muscle_groups: {}, total_sets: 24 })),
+    http.get('/workout/health', () => json({ status: 'ok', user_id: workoutCanvasUser.id })),
+    http.get('/workout/session/active', () => json(null)),
+    http.get('/workout/profile/settings', () => json(settings)),
+    http.put('/workout/profile/settings', async ({ request }) => {
+      settings = await request.json();
+      return json(settings);
+    }),
+    http.get('/workout/exercises/detail', () => json([...exercises.values()])),
+    http.patch('/workout/exercises/:id', async ({ params, request }) => {
+      const exercise = exercises.get(params.id);
+      if (!exercise) return json({ detail: 'Exercise not found' }, { status: 404 });
+      const patch = await request.json();
+      const updated = { ...exercise, ...patch };
+      exercises.set(exercise.id, updated);
+      return json(updated);
+    }),
+    http.get('/workout/exercises/preferences', () => json([...preferences.values()])),
+    http.put('/workout/exercises/preferences', async ({ request }) => {
+      const preference = await request.json();
+      preferences.set(preference.exercise_id, preference);
+      return json(preference);
+    }),
+    http.get('/workout/exercises/selectable', () => json([...exercises.values()])),
+    http.get('/workout/exercises/ranked', () => json([...exercises.values()]
+      .filter((exercise) => preferences.get(exercise.id)?.is_enabled !== false))),
+    http.post('/workout/calendar/month', () => json({ days: [] })),
+    http.get('/workout/activity/log', () => json([])),
+    http.post('/workout/calendar/weekly-summary', () => json({ muscle_groups: [] })),
   ],
 });
 

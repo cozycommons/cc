@@ -16,7 +16,7 @@ exact 8 MiB Fridge chunk(s) covering the requested byte window.
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from functools import wraps
 import hashlib
 import hmac
@@ -28,7 +28,7 @@ import re
 import secrets
 import threading
 import time
-from typing import Any, Iterator, Literal
+from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -38,6 +38,7 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import bearer, current_user, current_user_live
+from cozy_perf.limiter import in_fridge_thread
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
 from fridge.store import Store as FridgeStore
@@ -51,6 +52,7 @@ from .fridge_maps import (
     hot_cache_row,
     state_ttl_cache,
 )
+from .origin import frame_parents
 
 logger = logging.getLogger(__name__)
 
@@ -110,10 +112,11 @@ STORE_ERRORS = (httpx.HTTPError, APIError)
 
 BO1_WEB_DIR = Path(__file__).with_name("bo1_web")
 BO1_WEB_SHELL = BO1_WEB_DIR / "cozy_bo1_shell.html"
+BO1_WEB_KEEP = BO1_WEB_DIR / "keep.html"
 BO1_WEB_ASSETS: dict[str, Path] = {
     name: BO1_WEB_DIR / name
     for name in (
-        "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "match.mjs", "pad-menu.mjs", "parts.mjs",
+        "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "keep.mjs", "match.mjs", "pad-menu.mjs", "parts.mjs",
         "perf.mjs", "progress.mjs", "zombies.mjs", "zombies-options.mjs", "controls.mjs",
         "archivo-narrow.woff2", "quantico.woff2",
     )
@@ -192,11 +195,28 @@ def verify_bo1_fridge_token(token: Any) -> dict[str, Any] | None:
     return {"user_id": uid, "expires_at": exp}
 
 
+class IndexThawing(Exception):
+    """Leaves the worker thread, and the lock it holds, so the wait for a library's index holds neither."""
+
+    def __init__(self, fridge: FridgeStore, item_id: str, user_id: str) -> None:
+        super().__init__(item_id)
+        self.fridge, self.item_id, self.user_id = fridge, item_id, user_id
+
+
 def _retry_when_store_fails(endpoint: Callable[..., Any]) -> Callable[..., Any]:
     @wraps(endpoint)
-    def guarded(*args: Any, **kwargs: Any) -> Any:
+    async def guarded(*args: Any, request: Request, **kwargs: Any) -> Any:
+        # The indexes whose wait ended in a refusal, for the endpoint to answer with or look past.
+        request.state.bo1_index_refusals = {}
         try:
-            return endpoint(*args, **kwargs)
+            while True:
+                try:
+                    return await fridge_routes.finished(await in_fridge_thread(endpoint, *args, request=request, **kwargs))
+                except IndexThawing as cold:
+                    try:
+                        await fridge_routes.wait_for(cold.fridge, cold.item_id, 0, cold.user_id)
+                    except fridge_routes.FridgeError as refusal:
+                        request.state.bo1_index_refusals[cold.item_id] = refusal
         except STORE_ERRORS:
             logger.warning("bo1 fridge store call failed", exc_info=True)
             return _refusal_response(StoreRefusal("unavailable"), _base_cors_headers())
@@ -279,11 +299,12 @@ def _load_bo1_index(
     config = fridge_routes.cache_config(request)
     fridge_routes.maybe_sweep(fridge, config)
 
+    owner_user_id = _library_owner(lib, user_id)
     try:
         opened = fridge_routes.open_members(
             fridge,
             config,
-            _library_owner(lib, user_id),
+            owner_user_id,
             library_id,
             [INDEX_MEMBER_PATH],
             endpoint="arcade_map",
@@ -301,14 +322,17 @@ def _load_bo1_index(
             if cached is not None:
                 return cached, None
 
-    try:
-        row = fridge_routes.wait_for(fridge, item_key, 0)
-    except fridge_routes.FridgeError as err:
+    err = request.state.bo1_index_refusals.get(item_key)
+    if err is not None:
         return None, JSONResponse(
             {"error": {"code": err.code}},
             status_code=err.status,
             headers={**base_headers, "X-Content-Type-Options": "nosniff", **err.headers},
         )
+
+    row = fridge.item(item_key)
+    if row is None or (row["state"] != "hot" and not row["bytes_ready"]):
+        raise IndexThawing(fridge, item_key, owner_user_id)
 
     path = config.item_path(row["item_id"])
     if not path.is_file() or (row.get("size", 0) > 0 and path.stat().st_size < row["size"]):
@@ -473,6 +497,20 @@ def bo1_web_shell() -> Response:
     if not BO1_WEB_SHELL.is_file():
         return JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=BO1_WEB_HEADERS)
     return FileResponse(BO1_WEB_SHELL, media_type="text/html; charset=utf-8", headers=BO1_WEB_HEADERS)
+
+
+@web_router.get("/keep")
+def bo1_web_keep(request: Request) -> Response:
+    """The page the lobby embeds hidden, to put the game's files in the game's own browser store."""
+    policy = (
+        "default-src 'none'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors " + " ".join(frame_parents(request))
+    )
+    return FileResponse(
+        BO1_WEB_KEEP,
+        media_type="text/html; charset=utf-8",
+        headers={**BO1_WEB_HEADERS, "Content-Security-Policy": policy},
+    )
 
 
 @web_router.get("/{asset}")
@@ -708,44 +746,46 @@ def bo1_fridge_stream_file(
                 fridge, owner_user_id, ARCADE_APP_SLUG, "arcade_map", library_label, **counters,
             )
 
-    ready_rows: list[tuple[dict[str, Any], int, int]] = []
-    for member_path, s_start, s_end in slices:
-        row = rows[member_path]
-        if row is None:
-            item_id = fridge_cache.item_id(library_id, member_path)
-            try:
-                row = fridge_routes.wait_for_range(fridge, item_id, s_start, s_end)
-            except fridge_routes.FridgeError as error:
-                record()
-                return JSONResponse(
-                    {"error": {"code": error.code}},
-                    status_code=error.status,
-                    headers={**base_headers, **error.headers},
-                )
-            if not config.item_path(item_id).is_file():
-                record()
-                return JSONResponse(
-                    {"error": {"code": "thawing"}},
-                    status_code=503,
-                    headers={**base_headers, "Retry-After": "3"},
-                )
-            if row["state"] == "hot":
-                fridge_routes._hot_cache_put(
-                    fridge, owner_user_id, library_id, member_path, {"label": library_label}, {"size": row["size"]}, item_id,
-                )
-        ready_rows.append((row, s_start, s_end))
-
-    def _stream_chunks() -> Iterator[bytes]:
+    async def _stream_chunks(ready_rows: list[tuple[dict[str, Any], int, int]]) -> AsyncIterator[bytes]:
         sent = 0
         try:
             for row, s_start, s_end in ready_rows:
-                for block in fridge_routes.stream(fridge, config, row, s_start, s_end):
+                async for block in fridge_routes.stream(fridge, config, row, s_start, s_end, owner_user_id):
                     sent += len(block)
                     yield block
         finally:
             record(sent)
 
-    return StreamingResponse(_stream_chunks(), status_code=206 if wanted else 200, headers=headers)
+    async def answer() -> Response:
+        ready_rows: list[tuple[dict[str, Any], int, int]] = []
+        for member_path, s_start, s_end in slices:
+            row = rows[member_path]
+            if row is None:
+                item_id = fridge_cache.item_id(library_id, member_path)
+                try:
+                    row = await fridge_routes.wait_for_range(fridge, item_id, s_start, s_end, owner_user_id)
+                except fridge_routes.FridgeError as error:
+                    record()
+                    return JSONResponse(
+                        {"error": {"code": error.code}},
+                        status_code=error.status,
+                        headers={**base_headers, **error.headers},
+                    )
+                if not await in_fridge_thread(config.item_path(item_id).is_file):
+                    record()
+                    return JSONResponse(
+                        {"error": {"code": "thawing"}},
+                        status_code=503,
+                        headers={**base_headers, "Retry-After": "3"},
+                    )
+                if row["state"] == "hot":
+                    fridge_routes._hot_cache_put(
+                        fridge, owner_user_id, library_id, member_path, {"label": library_label}, {"size": row["size"]}, item_id,
+                    )
+            ready_rows.append((row, s_start, s_end))
+        return StreamingResponse(_stream_chunks(ready_rows), status_code=206 if wanted else 200, headers=headers)
+
+    return answer
 
 
 router.include_router(web_router)

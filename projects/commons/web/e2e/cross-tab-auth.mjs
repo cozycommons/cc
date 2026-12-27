@@ -1,18 +1,20 @@
 // Signs in, switches account and signs out in one Chrome tab, and checks that the other open tabs follow.
-//   npm run build && npm run test:cross-tab-auth
+//   npm run test:cross-tab-auth            (builds dist/ automatically if missing or built for other origins)
+//   npm run test:cross-tab-auth -- --build (rebuilds dist/ first after local edits)
 // The tabs share one browser profile, so supabase-js uses the real storage events, BroadcastChannel and Web Locks.
 import assert from 'node:assert/strict';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {parseArgs} from 'node:util';
-import {listen, openChrome, servePages} from './chrome.mjs';
+import {ensureBuild, listen, openChrome, servePages} from './chrome.mjs';
 import {ANN, BO, authServer} from './cross-tab-auth-api.mjs';
 
-const {values: flags} = parseArgs({options: {chrome: {type: 'string'}}});
+const {values: flags} = parseArgs({options: {chrome: {type: 'string'}, build: {type: 'boolean'}}});
 const PATIENCE = 20_000;
 const SESSION_KEY = 'sb-127-auth-token';
 const LOCK = `lock:${SESSION_KEY}`;
 const OWNED = [ANN.shelf, ANN.cartridge, BO.shelf, BO.cartridge];
 
+ensureBuild({rebuild: Boolean(flags.build)});
 const server = authServer();
 const api = await listen((req, res) => server.handle(req, res).catch(err => res.writeHead(500).end(String(err))));
 const site = await listen(servePages(api.origin));

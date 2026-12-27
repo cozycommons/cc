@@ -31,6 +31,8 @@ fixed-target TCP 5432 relay because libpq/psql do not use HTTP proxies.
 | `gbfs.lyft.com` | `projects/commons/backend/bikes/gbfs.py:15`, `projects/commons/backend/bikes/gbfs.py:30`, Citi Bike's public GBFS station feeds via urllib, cached 60 s (status) and 1 h (locations). |
 | `vital.cozycommons.dev` | `projects/commons/backend/vital_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller through the Apps edge to read the public VITAL Brooklyn headcount and weekly baseline. |
 | `sprout.cozycommons.dev` | `projects/commons/backend/sprout_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller to their Sprout Durable Object through the Apps edge. |
+| `perf.cozycommons.dev` | `projects/commons/backend/perf_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller through the Apps edge to read the Perf inbox. It only sends `GET`. |
+| `perf-ingest.cozycommons.dev` | `projects/commons/backend/cozy_perf/ring.py` uploads slow and failed requests once a minute, signed, only when `PERF_INGEST_URL` is set. That address must stay on this host. |
 | `api.partiful.com` | `projects/commons/backend/partiful/partiful_client.py:39`, `projects/commons/backend/partiful/partiful_client.py:142`. `partiful.com` is only an Origin/Referer header. |
 | `identitytoolkit.googleapis.com`, `securetoken.googleapis.com` | `projects/commons/backend/partiful/partiful_client.py:41`, `projects/commons/backend/partiful/partiful_client.py:45`, Firebase token exchange and refresh via the same urllib transport. |
 | `api.twilio.com` | `projects/commons/backend/dice/notifications.py:70` constructs the default `twilio.rest.Client`; `projects/commons/backend/requirements.in:16` locks Twilio through requirements.txt. Twilio 9.6.5 `twilio/rest/api/ApiBase.py:27` constructs `https://api.twilio.com`; `twilio/http/http_client.py:40` creates a Requests Session. No region/edge override is configured. |
@@ -62,7 +64,7 @@ traffic (`projects/commons/backend/crowdset/r2.py:118`, `projects/commons/backen
 (`projects/commons/backend/crowdset/gpu_updater.py:213`, `:229`) are also outside this API.
 Browser navigation, OAuth callback URLs, image URLs returned to clients, and
 Origin/Referer strings are not API egress. The loopback frontend origins in
-`projects/commons/backend/arcade/routes.py` are player-frame parent allowlist entries used in CSP
+`projects/commons/backend/arcade/origin.py` are player-frame parent allowlist entries used in CSP
 and postMessage checks. They do not initiate API connections and are exempted
 only for that file in the source inventory. `chefs.cozycommons.dev` is an inbound
 CORS origin in `projects/commons/backend/sousvide/cors.py`, not an API

@@ -3,6 +3,7 @@ import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MemoryRouter} from 'react-router-dom';
 import KidsArcade from './KidsArcade.jsx';
+import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
 
 const shared = vi.hoisted(() => ({
   session: {user: {id: 'alice'}, access_token: 'test-token'},
@@ -178,7 +179,9 @@ describe('KidsArcade', () => {
     const [, restore] = withLongShelf(20);
     try {
       const view = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-      expect(await screen.findByText('0 of 1 friends found')).toBeInTheDocument();
+      expect(await screen.findByRole('button', {name: 'Moon party, 0 of 1 friends found'})).toBeInTheDocument();
+      expect(screen.queryByText(/friends found/)).toBeNull();
+      expect(document.querySelectorAll('.kw-face:not(.is-here)')).toHaveLength(1);
       fireEvent.click(screen.getByRole('button', {name: 'Who is hiding?'}));
       expect(screen.getByText('Everyone is here!')).toBeInTheDocument();
       view.unmount();
@@ -231,6 +234,7 @@ describe('KidsArcade', () => {
     expect(document.querySelectorAll('.km-sprinkle')).toHaveLength(1);
     expect(screen.queryByRole('button', {name: /^Play /})).toBeNull();
     expect(localStorage.getItem('arcade.kids.catalog.v1')).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => /telemetry|perf-ticket/.test(url))).toBe(false);
   });
 
   const switchTo = (session) => act(async () => {
@@ -281,17 +285,25 @@ describe('KidsArcade', () => {
     expect(frame.getAttribute('src')).toBe('http://localhost:8000/arcade/frame');
   });
 
+  const cover = () => screen.queryByRole('progressbar', {name: 'Loading Bath Time'});
+  const reports = () => fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/telemetry/load')).map(([, options]) => JSON.parse(options.body));
+  const shownCode = () => decodePhotoCode(screen.getByText(/^CZ-/).textContent.slice(0, 12));
+
   it('covers a game until it opens, and offers another go when it does not', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
     const frame = await screen.findByTitle('Bath Time game');
     vi.useFakeTimers();
     try {
-      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
+      expect(cover()).toBeInTheDocument();
       fireEvent.load(frame);
-      expect(screen.queryByText('Opening Bath Time…')).toBeNull();
+      expect(cover()).toBeInTheDocument();
+      expect(screen.queryByText(/^CZ-/)).toBeNull();
       act(() => { vi.advanceTimersByTime(8000); });
+      expect(cover()).toBeNull();
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
+      expect(shownCode()).toMatchObject({stage: 'warm', errorClass: 'stalled'});
+      expect(reports().filter((sent) => sent.outcome === 'unsure')).toHaveLength(1);
       act(() => {
         window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-ready'}}));
       });
@@ -357,12 +369,19 @@ describe('KidsArcade', () => {
     try {
       fireEvent.click(game);
       act(() => { vi.advanceTimersByTime(1300); });
-      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
-      act(() => { vi.advanceTimersByTime(7000); });
+      expect(cover()).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(9000); });
       expect(screen.getByText(/Still loading/)).toBeInTheDocument();
-      await act(async () => { await vi.advanceTimersByTimeAsync(23000); });
-      expect(screen.queryByText('Opening Bath Time…')).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(21000); });
+      expect(cover()).toBeNull();
       expect(screen.getByText('Bath Time is taking too long. Tap it to try again.')).toBeInTheDocument();
+      expect(shownCode()).toMatchObject({stage: 'connect', errorClass: 'timeout'});
+      const report = reports().find((sent) => sent.outcome === 'session_timeout');
+      expect(screen.getByRole('status')).toHaveTextContent(report.photo_code);
+      expect(report.request_id).toBe(`cz-${report.trace}-2`);
+      fetch.mockImplementation(answer);
+      fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+      expect(await screen.findByTitle('Bath Time game')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -376,9 +395,14 @@ describe('KidsArcade', () => {
       await screen.findByTitle('Bath Time game');
       expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
       act(() => { vi.advanceTimersByTime(20500); });
-      expect(screen.getByText('Opening Bath Time…')).toBeInTheDocument();
-      expect(screen.getByText(/Still loading/)).toBeInTheDocument();
+      expect(screen.getByText(/did not open/)).toBeInTheDocument();
       expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
+      expect(shownCode()).toMatchObject({stage: 'download', errorClass: 'stalled'});
+      const stuck = reports().find((sent) => sent.outcome === 'stuck');
+      expect(stuck.photo_code).toBe(decodePhotoCode(screen.getByText(/^CZ-/).textContent.slice(0, 12)).normalized);
+      expect(stuck.trace.startsWith(decodePhotoCode(stuck.photo_code).tracePrefix)).toBe(true);
+      act(() => { window.dispatchEvent(new Event('pagehide')); });
+      expect(reports().find((sent) => sent.outcome === 'aborted')).toMatchObject({trace: stuck.trace, photo_code: stuck.photo_code});
     } finally {
       vi.useRealTimers();
     }
@@ -447,6 +471,29 @@ describe('KidsArcade', () => {
     }
   });
 
+  it('fills a ring in the middle of the screen while a button is held, and says so when it was let go too soon', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const button = await screen.findByRole('button', {name: 'Hold for Parents'});
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(button);
+      const words = screen.getByText('Keep holding for Parents');
+      expect(button).not.toContainElement(words);
+      act(() => { vi.advanceTimersByTime(600); });
+      fireEvent.pointerUp(button);
+      expect(screen.getByText('Hold a bit longer for Parents')).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(1200); });
+      expect(screen.queryByText(/hold.* for Parents/i, {selector: 'p'})).toBeNull();
+      expect(screen.queryByRole('dialog', {name: 'Parent Corner'})).toBeNull();
+      fireEvent.pointerDown(button);
+      act(() => { vi.advanceTimersByTime(1300); });
+      expect(screen.getByRole('dialog', {name: 'Parent Corner'})).toBeInTheDocument();
+      expect(screen.queryByText('Keep holding for Parents')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('opens Parent Corner via keyboard hold, focuses Close, and dismisses on Escape with focus restored', async () => {
     let now = 0;
     const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
@@ -476,5 +523,214 @@ describe('KidsArcade', () => {
       rafSpy.mockRestore();
       cafSpy.mockRestore();
     }
+  });
+
+  it('retries a transient 503 session launch automatically without failing the tap', async () => {
+    const answer = fetch.getMockImplementation();
+    let sessionCalls = 0;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/sessions') && options?.method === 'POST') {
+        sessionCalls += 1;
+        if (sessionCalls === 1) return {ok: false, status: 503, json: async () => ({detail: 'Busy'})};
+      }
+      return answer(url, options);
+    });
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    expect(await screen.findByTitle('Bath Time game')).toBeInTheDocument();
+    expect(sessionCalls).toBe(2);
+  });
+
+  it('reuses a valid launch ticket on repeat opens and mints a fresh one on Try again', async () => {
+    const answer = fetch.getMockImplementation();
+    let sessionCalls = 0;
+    const futureExp = Math.floor(Date.now() / 1000) + 12 * 3600;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/sessions') && options?.method === 'POST') {
+        sessionCalls += 1;
+        return {
+          ok: true,
+          json: async () => ({
+            id: `sess-${sessionCalls}`,
+            game: 'bath-time',
+            kind: 'web_bundle',
+            launch_url: `http://localhost:8000/arcade/w/wl.ticket${sessionCalls}.sig/`,
+            expires_at: futureExp,
+          }),
+        };
+      }
+      return answer(url, options);
+    });
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const first = await screen.findByTitle('Bath Time game');
+    expect(first.getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.ticket1.sig/');
+    expect(sessionCalls).toBe(1);
+
+    fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
+    await waitFor(() => expect(screen.queryByTitle('Bath Time game')).toBeNull());
+    const firstTrace = reports().find((sent) => sent.outcome === 'aborted').trace;
+
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      fireEvent.click(screen.getByRole('button', {name: 'Play Bath Time'}));
+      const second = await screen.findByTitle('Bath Time game');
+      expect(second.getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.ticket1.sig/');
+      expect(sessionCalls).toBe(1);
+
+      act(() => { vi.advanceTimersByTime(20500); });
+      expect(reports().find((sent) => sent.outcome === 'stuck').trace).not.toBe(firstTrace);
+      fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(screen.getByTitle('Bath Time game').getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.ticket2.sig/'));
+    expect(sessionCalls).toBe(2);
+  });
+
+  it('offers Try again on the shelf when the initial catalog load fails', async () => {
+    const answer = fetch.getMockImplementation();
+    let pkgCalls = 0;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/package')) {
+        pkgCalls += 1;
+        if (pkgCalls <= 2) return {ok: false, status: 503, json: async () => ({detail: 'Shelf temporarily unavailable'})};
+      }
+      return answer(url, options);
+    });
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const retryBtn = await screen.findByRole('button', {name: 'Try again'});
+    expect(screen.getByText('Shelf temporarily unavailable')).toBeInTheDocument();
+    expect(shownCode()).toMatchObject({stage: 'manifest', errorClass: 'overloaded'});
+    const packageIds = fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/package')).map(([, options]) => options.headers['X-Request-ID']);
+    expect(new Set(packageIds).size).toBe(2);
+    expect(reports().find((sent) => sent.outcome === 'shelf_error').request_id).toBe(packageIds[1]);
+    fireEvent.click(retryBtn);
+    expect(await screen.findByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+  });
+
+  it('stamps a crash in the middle of play and lets the game be opened again', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Silly Head'}));
+    const frame = await screen.findByTitle('Silly Head game');
+    const say = (type) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type}}));
+    });
+    vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+    say('arcade-ready');
+    say('arcade-error');
+    expect(screen.getByText(/paused unexpectedly/)).toBeInTheDocument();
+    expect(shownCode()).toMatchObject({stage: 'play', errorClass: 'game_error'});
+    fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+    expect(await screen.findByTitle('Silly Head game')).toBeInTheDocument();
+    expect(screen.queryByText(/^CZ-/)).toBeNull();
+  });
+
+  it('says so when the games themselves take too long', async () => {
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      fetch.mockImplementation(() => new Promise(() => {}));
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      expect(screen.getByText('Loading the games…')).toBeInTheDocument();
+      await act(async () => {});
+      await act(async () => { await vi.advanceTimersByTimeAsync(20500); });
+      expect(screen.getByText('The games are taking a while.')).toBeInTheDocument();
+      expect(shownCode()).toMatchObject({stage: 'manifest', errorClass: 'stalled'});
+      expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('prewarms shared blobs on the meadow, warms tickets on pointerDown, and reports painted load telemetry', async () => {
+    const originalBundle = shared.bundle;
+    shared.bundle = {
+      ...originalBundle,
+      version: 'a'.repeat(64),
+      kids_preload: ['/arcade/v/' + 'a'.repeat(64) + '/b/' + 'b'.repeat(64) + '.js'],
+    };
+    const answer = fetch.getMockImplementation();
+    const telemetryPosts = [];
+    let sessionCalls = 0;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/telemetry/load') && options?.method === 'POST') {
+        telemetryPosts.push(JSON.parse(options.body));
+        return {ok: true, json: async () => ({})};
+      }
+      if (url.endsWith('/arcade/sessions') && options?.method === 'POST') {
+        sessionCalls += 1;
+      }
+      return answer(url, options);
+    });
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      const playBtn = await screen.findByRole('button', {name: 'Play Bath Time'});
+      await waitFor(() => {
+        const prefetch = document.head.querySelector('link[rel="prefetch"]');
+        expect(prefetch?.getAttribute('href')).toBe('http://localhost:8000/arcade/v/' + 'a'.repeat(64) + '/b/' + 'b'.repeat(64) + '.js');
+      });
+
+      // pointerDown warms the session ticket; subsequent click reuses the in-flight/cached ticket (1 POST total).
+      fireEvent.pointerDown(playBtn);
+      fireEvent.click(playBtn);
+      const frame = await screen.findByTitle('Bath Time game');
+      expect(sessionCalls).toBe(1);
+
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          origin: 'http://localhost:8000',
+          source: frame.contentWindow,
+          data: {type: 'cozy-game-painted', game: 'bath-time', transferBytes: 4096, requestCount: 0, cachedCount: 52},
+        }));
+      });
+      await waitFor(() => expect(telemetryPosts.some((p) => p.outcome === 'painted')).toBe(true));
+      const painted = telemetryPosts.find((p) => p.outcome === 'painted');
+      expect(painted.game).toBe('bath-time');
+      expect(painted.surface).toBe('kids');
+      expect(painted.cache).toBe('hit');
+      expect(painted.cached_count).toBe(52);
+      expect(painted.transfer_bytes).toBe(4096);
+      expect(painted.photo_code).toBeUndefined();
+      const ticket = fetch.mock.calls.find(([url]) => url.endsWith('/arcade/sessions'));
+      expect(painted.request_id).toBe(ticket[1].headers['X-Request-ID']);
+      expect(painted.request_id).toBe(`cz-${painted.trace}-1`);
+    } finally {
+      shared.bundle = originalBundle;
+    }
+  });
+
+  it('catches mid-load pagehide aborts and interrupted reloads on the next page open', async () => {
+    const answer = fetch.getMockImplementation();
+    const telemetryPosts = [];
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/telemetry/load') && options?.method === 'POST') {
+        telemetryPosts.push(JSON.parse(options.body));
+        return {ok: true, json: async () => ({})};
+      }
+      return answer(url, options);
+    });
+
+    const firstMount = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    await screen.findByTitle('Bath Time game');
+
+    // User hits browser refresh before the game finishes loading.
+    act(() => { window.dispatchEvent(new Event('pagehide')); });
+    await waitFor(() => expect(telemetryPosts.some((p) => p.game === 'bath-time' && p.outcome === 'aborted')).toBe(true));
+    const aborted = telemetryPosts.find((p) => p.game === 'bath-time' && p.outcome === 'aborted');
+    expect(typeof aborted.abandoned_ms).toBe('number');
+    firstMount.unmount();
+
+    // Next mount after the refresh sees the unfinished breadcrumb and counts the reload.
+    telemetryPosts.length = 0;
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await waitFor(() => expect(telemetryPosts.some((p) => p.game === 'bath-time' && p.outcome === 'reloaded')).toBe(true));
+    const reloaded = telemetryPosts.find((p) => p.game === 'bath-time' && p.outcome === 'reloaded');
+    expect(reloaded.launch_id).toBe(aborted.launch_id);
+    expect(reloaded.trace).toBe(aborted.trace);
+    expect(reloaded.reloads).toBeGreaterThanOrEqual(1);
+    await waitFor(() => expect(telemetryPosts.some((p) => p.game === '_shelf' && p.outcome === 'ready')).toBe(true));
+    const shelfReport = telemetryPosts.find((p) => p.game === '_shelf' && p.outcome === 'ready');
+    expect(shelfReport.reloads).toBeGreaterThanOrEqual(1);
   });
 });

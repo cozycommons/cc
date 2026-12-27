@@ -14,6 +14,9 @@ on:
       - '!projects/fridge/**'
       - '!projects/maple-shipper/**'
       - infra/apps/edge/**
+      - infra/apps/perf-ingest/**
+      - packages/cozy-perf/src/**
+      - packages/cozy-perf/schema.json
       - 'packages/design-system/cozy-wabi/**'
       - 'packages/cozy-app/src/**'
       - packages/cozy-app/package.json
@@ -21,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Target to deploy (all, edge, or a Cozy App slug)
+        description: Target to deploy (all, edge, perf-ingest, or a Cozy App slug)
         type: string
         default: all
 
@@ -69,19 +72,20 @@ jobs:
               slug = app["slug"]
               directory = app["project_dir"]
               if (not re.fullmatch(r"[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}", slug)
-                      or slug in projects or slug in {"all", "edge"}
+                      or slug in projects or slug in {"all", "edge", "perf-ingest"}
                       or directory != f"projects/{slug}"):
                   raise SystemExit(f"Invalid deployment target: {slug!r}")
               projects[slug] = directory
 
           if os.environ["EVENT_NAME"] == "workflow_dispatch":
               target = os.environ["INPUT_TARGET"] or "all"
-              if target not in {"all", "edge"} and target not in projects:
+              if target not in {"all", "edge", "perf-ingest"} and target not in projects:
                   raise SystemExit(f"Unknown deployment target: {target!r}")
               selected = list(projects.values()) if target == "all" else (
-                  [] if target == "edge" else [projects[target]]
+                  [] if target in {"edge", "perf-ingest"} else [projects[target]]
               )
               edge = target in {"all", "edge"}
+              perf_ingest = target in {"all", "perf-ingest"}
           else:
               before, head = os.environ["BEFORE_SHA"], os.environ["HEAD_SHA"]
               diff = subprocess.run(
@@ -112,16 +116,22 @@ jobs:
                   if deploy_all or slug in new_slugs or (slug == "vital" and cozy_wabi_changed)
                   or (sdk_changed and "@cozy/app" in json.loads(Path(directory, "package.json").read_text()).get("dependencies", {}))
                   or any(path.startswith(directory + "/") for path in changed)
+                  or (slug == "perf" and any(path.startswith("packages/cozy-perf/") for path in changed))
               ]
+              perf_ingest = deploy_all or any(
+                  path.startswith("infra/apps/perf-ingest/") or path in {"projects/perf/src/contract.ts", "packages/cozy-perf/schema.json"}
+                  for path in changed
+              )
               edge = deploy_all or any(path.startswith("infra/apps/edge/") for path in changed)
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"projects={json.dumps(selected)}", file=output)
               print(f"edge={str(edge).lower()}", file=output)
+              print(f"perf_ingest={str(perf_ingest).lower()}", file=output)
           PYTHON
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true'
+        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true' || steps.select.outputs.perf_ingest == 'true'
         with:
           node-version: 24
 
@@ -144,6 +154,14 @@ jobs:
             (cd "$project_dir" && npm ci --ignore-scripts && npm run deploy:check)
           done <<< "$directories"
 
+      - name: Build and verify cc-perf-ingest Worker
+        if: steps.select.outputs.perf_ingest == 'true'
+        run: |
+          (cd projects/perf && npm ci --ignore-scripts)
+          cd infra/apps/perf-ingest
+          npm ci --ignore-scripts
+          npm run deploy:check
+
       - name: Deploy Cozy App Workers
         if: steps.select.outputs.projects != '[]'
         env:
@@ -156,6 +174,26 @@ jobs:
           while IFS= read -r project_dir; do
             (cd "$project_dir" && npx wrangler deploy --config wrangler.jsonc)
           done <<< "$directories"
+
+      # After the perf app, because it is bound to an entrypoint of it, and before the edge, whose wait depends on the VPS.
+      - name: Deploy cc-perf-ingest Worker
+        if: steps.select.outputs.perf_ingest == 'true'
+        working-directory: infra/apps/perf-ingest
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PERF_TICKET_SECRET: ${{ secrets.PERF_TICKET_SECRET }}
+          PERF_INGEST_SECRET: ${{ secrets.PERF_INGEST_SECRET }}
+          PERF_CLI_READ_KEY: ${{ secrets.PERF_CLI_READ_KEY }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy
+          for name in PERF_TICKET_SECRET PERF_INGEST_SECRET PERF_CLI_READ_KEY; do
+            value="${!name:-}"
+            if [ -n "$value" ]; then
+              printf '%s' "$value" | npx wrangler secret put "$name"
+            fi
+          done
 
       - name: Wait for Apps Pilot manifest reconciliation
         if: steps.select.outputs.edge == 'true'

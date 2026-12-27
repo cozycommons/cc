@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button } from '@/components/ui/button';
 import ScrubPreview from './ScrubPreview';
 
 const colors = ['#356b85', '#9c5838', '#587444', '#815c91', '#a06b19', '#a34f70', '#387b72', '#5e63a0', '#71752c'];
@@ -31,7 +32,7 @@ export default function MixTimeline({ timeline, clips, currentTime, onSeek, vide
       {video && set && hoverTime !== null && <ScrubPreview set={set} time={hoverTime} left={`${hoverTime / duration * 100}%`} label={timestamp(hoverTime)} loaded={previews} />}
       <svg viewBox="0 0 1000 32" preserveAspectRatio="none" aria-hidden="true">
         <defs><pattern id={patternId} width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#fff" strokeWidth="1.5" /></pattern></defs>
-        <rect width="1000" height="32" fill="#d7d1c5" />
+        <rect width="1000" height="32" fill="var(--commons-track)" />
         {timeline.segments.map((segment, index) => <rect key={index} x={segment.start / duration * 1000} y="0" width={(segment.end - segment.start) / duration * 1000} height="32" fill={recordingColor(segment.clip_id, clips)}><title>{name(segment.clip_id)} · {describe(segment)}</title></rect>)}
         {timeline.segments.filter((segment) => segment.fade_in > 0).map((segment, index) => <rect key={index} x={segment.start / duration * 1000} y="0" width={segment.fade_in / duration * 1000} height="32" fill={`url(#${patternId})`} />)}
         <line x1={position / duration * 1000} x2={position / duration * 1000} y1="0" y2="32" stroke="#fff" strokeWidth="3" />
@@ -46,7 +47,7 @@ export default function MixTimeline({ timeline, clips, currentTime, onSeek, vide
     <p className="cs-timeline-detail">{detail}</p>
     <div className="cs-timeline-legend">{used.map((id) => {
       const start = Math.min(...timeline.segments.filter((segment) => segment.clip_id === id).map((segment) => segment.start));
-      return <button type="button" key={id} title={`Jump to ${timestamp(start)} · ${name(id)}`} onClick={() => { setHoverTime(null); onSeek(start); }}><span style={{ background: recordingColor(id, clips) }} />{name(id)}</button>;
+      return <Button variant="ghost" className="cs-timeline-source" key={id} title={`Jump to ${timestamp(start)} · ${name(id)}`} onClick={() => { setHoverTime(null); onSeek(start); }}><span className="cs-source-swatch" aria-hidden="true" style={{ background: recordingColor(id, clips) }} />{name(id)}</Button>;
     })}
     </div>
   </div>;

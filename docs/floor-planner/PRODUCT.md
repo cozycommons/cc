@@ -35,6 +35,14 @@ a save fails, the editor keeps the local draft available for recovery. Drafts
 are scoped to the signed-in user and plan. Read-only viewing does not save or
 cache a private scene in local storage.
 
+## 3D plan
+
+Anyone who can view a plan can explore a read-only 3D model of its walls,
+openings and furniture. Use Overview, Top, Fit, Rooms or Focus selected to
+navigate. Auto lowers nearby exterior walls as you orbit. Full restores them.
+Return to 2D to edit. The separate 3D scan tab and attached USDZ files remain
+available only to owners and invited editors.
+
 ## Agent editing
 
 1. A user connects an MCP client to the shared Cozy Commons server through browser sign-in with their existing

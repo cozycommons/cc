@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -28,8 +29,8 @@ class Events:
         assert name == "analytics_events"
         return self
 
-    def upsert(self, row, on_conflict):
-        assert on_conflict == "event_id"
+    def upsert(self, row, on_conflict, returning):
+        assert (on_conflict, returning) == ("event_id", "minimal")
         return SimpleNamespace(execute=lambda: self._write(row))
 
     def _write(self, row):
@@ -37,8 +38,13 @@ class Events:
             raise RuntimeError("secret database detail")
         self.rows[row["event_id"]] = row
 
-    def delete(self):
+    def delete(self, returning):
+        assert returning == "minimal"
         self.filters = {}
+        return self
+
+    def in_(self, key, values):
+        self.filters[key] = values
         return self
 
     def eq(self, key, value):
@@ -172,12 +178,104 @@ def test_reports_older_than_thirty_days_are_deleted_once_an_hour(arcade):
     for _ in range(3):
         put(arcade.player, report(), token(), launch())
     [gone] = arcade.events.deleted
-    assert (gone["app"], gone["event_name"]) == ("arcade", "arcade.performance")
+    assert (gone["app"], gone["event_name"]) == ("arcade", ["arcade.performance", "arcade.load"])
     age = datetime.now(timezone.utc) - datetime.fromisoformat(gone["created_at"])
     assert timedelta(days=30) <= age < timedelta(days=30, minutes=1)
+
+
+def test_supabase_is_asked_not_to_send_the_rows_back():
+    from supabase import Client, ClientOptions, create_client
+    sent = []
+
+    def answer(request):
+        sent.append(request)
+        return httpx.Response(201 if request.method == "POST" else 204)
+
+    client: Client = create_client("http://127.0.0.1:1", "sb_publishable_ci_placeholder", ClientOptions(
+        httpx_client=httpx.Client(transport=httpx.MockTransport(answer))))
+    performance.purge(client)
+    performance.store(client, ALICE, uuid4(), performance.Report(**report()), DIGEST)
+    performance.store_load(client, ALICE, performance.LoadReport(launch_id=uuid4(), game="hill-bike", outcome="painted"))
+    assert [request.method for request in sent if "returning" not in str(request.url)][-2:] == ["POST", "POST"]
+    assert all("return=minimal" in request.headers["prefer"] for request in sent)
+    assert sent[0].url.params["event_name"] == "in.(arcade.performance,arcade.load)"
 
 
 def test_a_database_failure_says_nothing_about_it(arcade, caplog):
     arcade.events.fail = True
     reply = put(arcade.player, report(), token(), launch())
     assert reply.status_code == 503 and "secret" not in reply.text + caplog.text
+
+
+def test_load_telemetry_records_and_upserts_per_launch_without_leaking_tokens(arcade, monkeypatch):
+    from commons_account.routes import current_user
+
+    monkeypatch.setattr(performance, "load_limits", performance.Limits(per_minute=30, per_day=1000))
+    arcade.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=ALICE)
+    launch_id = str(uuid4())
+    first = {
+        "launch_id": launch_id,
+        "game": "hill-bike",
+        "surface": "kids",
+        "outcome": "stuck",
+        "session_ms": 180,
+        "retries": 1,
+        "connection": "3g",
+        "error": f"failed https://api.cozycommons.dev/arcade/w/wl.{'A' * 30}.sig/ for a@b.test",
+    }
+    res1 = arcade.api.post("/arcade/telemetry/load", json=first)
+    assert res1.status_code == 204
+    assert len(arcade.events.rows) == 1
+    row = next(iter(arcade.events.rows.values()))
+    assert row["event_name"] == "arcade.load"
+    assert row["label"] == "hill-bike"
+    assert "wl." not in row["metadata"]["error"] and "a@b.test" not in row["metadata"]["error"]
+
+    # Painted update for the same launch_id replaces the earlier stuck row cleanly.
+    second = {
+        "launch_id": launch_id,
+        "game": "hill-bike",
+        "surface": "kids",
+        "outcome": "painted",
+        "session_ms": 180,
+        "html_ms": 620,
+        "ready_ms": 740,
+        "first_frame_ms": 890,
+        "retries": 1,
+        "cache": "hit",
+        "transfer_bytes": 12400,
+        "request_count": 2,
+        "cached_count": 55,
+        "connection": "3g",
+        "package": DIGEST,
+    }
+    res2 = arcade.api.post("/arcade/telemetry/load", json=second)
+    assert res2.status_code == 204
+    assert len(arcade.events.rows) == 1
+    updated = next(iter(arcade.events.rows.values()))
+    assert updated["metadata"]["outcome"] == "painted"
+    assert updated["metadata"]["first_frame_ms"] == 890
+    assert updated["metadata"]["cache"] == "hit"
+
+    # Rejects unknown fields or player-origin calls.
+    assert arcade.api.post("/arcade/telemetry/load", json={**second, "extra": 1}).status_code == 422
+    assert arcade.player.post("/arcade/telemetry/load", json=second).status_code == 404
+
+
+def test_a_load_report_may_carry_its_trace_and_photo_code(arcade, monkeypatch):
+    from commons_account.routes import current_user
+
+    monkeypatch.setattr(performance, "load_limits", performance.Limits(per_minute=30, per_day=1000))
+    arcade.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=ALICE)
+    old = {"launch_id": str(uuid4()), "game": "hill-bike", "outcome": "stuck"}
+    traced = {**old, "launch_id": str(uuid4()), "trace": "4f3a91c07be2d568", "photo_code": "CZ-CJF7-A8W5", "build": "46c7eee",
+              "request_id": "cz-4f3a91c07be2d568-1"}
+    send = lambda body: arcade.api.post("/arcade/telemetry/load", json=body).status_code  # noqa: E731
+    assert (send(old), send(traced)) == (204, 204)
+    without, with_trace = (row["metadata"] for row in arcade.events.rows.values())
+    assert not {"trace", "photo_code", "build"} & without.keys()
+    assert {name: with_trace[name] for name in ("trace", "photo_code", "build")} == {
+        "trace": "4f3a91c07be2d568", "photo_code": "CZ-CJF7-A8W5", "build": "46c7eee"}
+    for wrong in ({"trace": "4F3A91C07BE2D568"}, {"trace": "4f3a"}, {"photo_code": "CZ-CJF7-A8W6"}, {"photo_code": "my name"},
+                  {"photo_code": "cz-cjf7-a8w5"}, {"build": "main"}, {"build": "g" * 7}):
+        assert send({**traced, **wrong}) == 422, wrong

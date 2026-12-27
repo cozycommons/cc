@@ -26,11 +26,10 @@ approved before the second call.
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime, timezone
 
 from mcp_validation import FastMCP
-from supabase import create_client
+from supabase_http import shared_service_client
 
 from . import accounts
 from . import lineup
@@ -46,9 +45,7 @@ mcp = FastMCP("espn")
 
 
 def _account_and_client(api_token: str):
-    supabase = create_client(
-        os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"]
-    )
+    supabase = shared_service_client()
     try:
         account = accounts.get_account_by_token(supabase, api_token)
     except AccountError as e:

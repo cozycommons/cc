@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button } from '@/components/ui/button';
 import { Play, Pause, Volume2, VolumeX, Maximize, Minimize, RectangleHorizontal, X, LoaderCircle } from 'lucide-react';
 import { endpoint } from './api';
 import ScrubPreview from './ScrubPreview';
@@ -111,7 +112,7 @@ export default function CompositionPlayer({ set, playerRef, onTimeUpdate, theate
     const rangeShortcut = target?.matches('input[type="range"]') && container.current.contains(target) && ['k', 'm', 'f', 't', 'j', 'l'].includes(key);
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey
         || (!rangeShortcut && target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])'))
-        || (target?.closest('article, audio, video') && !container.current.contains(target))) return;
+        || (target?.closest('article, audio, video, [role="alertdialog"], [role="listbox"], [role="combobox"]') && !container.current.contains(target))) return;
     const button = target?.closest('button, a');
     if (event.repeat && [' ', 'k', 'm', 'f', 't'].includes(key)) return;
     if ((key === ' ' && !button) || key === 'k') toggle();
@@ -162,10 +163,10 @@ export default function CompositionPlayer({ set, playerRef, onTimeUpdate, theate
       {segments !== '[]' && <video data-playback-companion ref={insert} className="cs-composition-insert" muted playsInline preload="auto"
         disablePictureInPicture aria-label="Friend’s picture" />}
       {segments !== '[]' && <canvas ref={heldPicture} className="cs-composition-still" aria-hidden="true" />}
-      <button className="cs-player-screen" aria-label={playing ? 'Pause video' : 'Play video'} tabIndex={-1}
+      <Button variant="ghost" className="cs-player-screen" aria-label={playing ? 'Pause video' : 'Play video'} tabIndex={-1}
         onClick={toggle} onDoubleClick={toggleFullscreen}>
         {!playing && !buffering && <span className="cs-player-center"><Play size={30} fill="currentColor" aria-hidden="true" /></span>}
-      </button>
+      </Button>
       {buffering && <span className="cs-player-loading" role="status" aria-label="Buffering video"><LoaderCircle size={32} aria-hidden="true" /></span>}
     </div>
     <div className="cs-player-controls">
@@ -179,17 +180,17 @@ export default function CompositionPlayer({ set, playerRef, onTimeUpdate, theate
           onChange={(event) => { const value = Number(event.target.value); seek(value); setPreview({ time: value, left: `${duration ? value / duration * 100 : 0}%` }); }} />
       </div>
       <div className="cs-player-buttons">
-        <button aria-label={playing ? 'Pause' : 'Play'} aria-keyshortcuts="Space K" onClick={toggle}>{playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}<span className="cs-player-tooltip" role="tooltip">{playing ? 'Pause (K)' : 'Play (K)'}</span></button>
+        <Button variant="ghost" aria-label={playing ? 'Pause' : 'Play'} aria-keyshortcuts="Space K" onClick={toggle}>{playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}<span className="cs-player-tooltip" role="tooltip">{playing ? 'Pause (K)' : 'Play (K)'}</span></Button>
         <div className="cs-player-volume">
-          <button aria-label={silent ? 'Unmute' : 'Mute'} aria-keyshortcuts="M" onClick={toggleMute}>{silent ? <VolumeX /> : <Volume2 />}<span className="cs-player-tooltip" role="tooltip">{silent ? 'Unmute (M)' : 'Mute (M)'}</span></button>
+          <Button variant="ghost" aria-label={silent ? 'Unmute' : 'Mute'} aria-keyshortcuts="M" onClick={toggleMute}>{silent ? <VolumeX /> : <Volume2 />}<span className="cs-player-tooltip" role="tooltip">{silent ? 'Unmute (M)' : 'Mute (M)'}</span></Button>
           <input type="range" aria-label="Volume" min="0" max="1" step="0.05" value={silent ? 0 : volume} onChange={(event) => changeVolume(Number(event.target.value))} />
         </div>
         <span className="cs-player-time">{playbackTime(position)} <span>/ {playbackTime(duration)}</span></span>
         <span className="cs-player-spacer" />
-        {onTheaterChange && !full && <button className="cs-theater-toggle" aria-label={theater ? 'Exit theater mode' : 'Theater mode'} aria-pressed={theater} aria-keyshortcuts="T" onClick={() => onTheaterChange(!theater)}><RectangleHorizontal /><span className="cs-player-tooltip" role="tooltip">{theater ? 'Exit theater mode (T)' : 'Theater mode (T)'}</span></button>}
-        <button aria-label={full ? 'Exit fullscreen' : 'Fullscreen'} aria-keyshortcuts="F" onClick={toggleFullscreen}>{full ? <Minimize /> : <Maximize />}<span className="cs-player-tooltip" role="tooltip">{full ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}</span></button>
+        {onTheaterChange && !full && <Button variant="ghost" className="cs-theater-toggle" aria-label={theater ? 'Exit theater mode' : 'Theater mode'} aria-pressed={theater} aria-keyshortcuts="T" onClick={() => onTheaterChange(!theater)}><RectangleHorizontal /><span className="cs-player-tooltip" role="tooltip">{theater ? 'Exit theater mode (T)' : 'Theater mode (T)'}</span></Button>}
+        <Button variant="ghost" aria-label={full ? 'Exit fullscreen' : 'Fullscreen'} aria-keyshortcuts="F" onClick={toggleFullscreen}>{full ? <Minimize /> : <Maximize />}<span className="cs-player-tooltip" role="tooltip">{full ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}</span></Button>
       </div>
     </div>
-    {message && <div className="cs-player-message" role="alert">{message}<button aria-label="Dismiss playback message" onClick={() => setMessage('')}><X size={16} /></button></div>}
+    {message && <div className="cs-player-message" role="alert">{message}<Button variant="ghost" aria-label="Dismiss playback message" onClick={() => setMessage('')}><X size={16} /></Button></div>}
   </div>;
 }

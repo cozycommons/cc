@@ -763,14 +763,14 @@ describe('Black Ops match start', () => {
     const running = [...savedBytes(savedGame({ losses: 1, completed: 3 }))];
     const finished = [...savedBytes(savedGame({ losses: 1, completed: 4 }))];
 
-    async function play({ kind = 'join', finishAt = 8, silentFrom = 20, seconds = 60, hiccup = [] }) {
+    async function play({ kind = 'join', finishAt = 8, silentFrom = 20, seconds = 60, hiccup = [], state = () => 10 }) {
       const heap = new Uint8Array(1 << 20);
       const view = new DataView(heap.buffer);
       view.setUint32(0x82964ea0 - base, client);
       vi.stubGlobal('HEAPU8', heap);
       const game = Object.assign(fakeGame({ size: running.length }), {
         _rex_bo1_guest_ptr: (address) => address - base,
-        _rex_bo1_client_state: () => (game.ran.includes('disconnect') ? 0 : 10),
+        _rex_bo1_client_state: () => (game.ran.includes('disconnect') ? 0 : state(now)),
       });
       const after = fakePanel();
       let now = 0;
@@ -841,6 +841,17 @@ describe('Black Ops match start', () => {
       const { dropped, ends } = await leave({});
       expect(dropped).toBe(false);
       expect(ends).toMatchObject([{ result: 'lost', kills: 2 }]);
+    });
+
+    it('stays in the next match when it stands still for a few seconds', async () => {
+      const state = (now) => {
+        if (now < 20) return 10;
+        if (now < 32) return 0;
+        return now < 41 ? 6 : 10;
+      };
+      const { leaves, seen } = await play({ silentFrom: Infinity, hiccup: [50, 54], state });
+      expect(seen.filter((what) => what === 'open')).toHaveLength(1);
+      expect(leaves).toBe(0);
     });
 
     it('leaves a dropped connection in a running match to the game', async () => {

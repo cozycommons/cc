@@ -8,6 +8,9 @@ on:
       - projects/commons/backend/**
       - projects/commons/web/**
       - packages/design-system/**
+      - packages/canvas/**
+      - packages/cozy-perf/**
+      - projects/workout/frontend/src/**
   workflow_dispatch:
     inputs:
       target:
@@ -57,7 +60,7 @@ jobs:
           else
             echo "backend=false" >> "$GITHUB_OUTPUT"
           fi
-          if printf '%s\n' "$changed" | grep -qE '^(projects/commons/web/|packages/design-system/|\.github/workflows/publish-commons-images\.yml)'; then
+          if printf '%s\n' "$changed" | grep -qE '^(projects/commons/web/|projects/workout/frontend/src/|packages/(canvas|design-system|cozy-perf)/|\.github/workflows/publish-commons-images\.yml)'; then
             echo "web=true" >> "$GITHUB_OUTPUT"
           else
             echo "web=false" >> "$GITHUB_OUTPUT"

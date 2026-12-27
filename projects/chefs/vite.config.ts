@@ -1,9 +1,10 @@
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwind from '@tailwindcss/postcss';
 
-const path = (relative: string) => fileURLToPath(new URL(relative, import.meta.url));
+const path = (relative: string) => normalizePath(fileURLToPath(new URL(relative, import.meta.url)));
 const commons = path('../commons/web/src/');
 
 export default defineConfig({
@@ -14,7 +15,7 @@ export default defineConfig({
     enforce: 'pre',
     resolveId(source, importer) {
       if (!importer || !importer.startsWith(commons) || !source.startsWith('.')) return;
-      const target = fileURLToPath(new URL(source, `file://${importer}`));
+      const target = normalizePath(resolve(dirname(importer), source));
       if (importer === `${commons}sousvide/SousVideApp.jsx` && target === `${commons}api.js`) {
         return path('./frontend/src/sousvideApi.js');
       }

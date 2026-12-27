@@ -1,5 +1,4 @@
-// Remote Cozy App project manifests for the central canvas at /canvas.
-// Each app hosts its own fixtures via @cozy/canvas/mount on its subdomain.
+// Workout artboards use a local fixture-only document; the other apps serve their own artboards.
 
 import { defineFlow, defineProject, defineScreen } from '@cozy/canvas';
 
@@ -73,7 +72,7 @@ export const PingCanvasProject = defineProject('ping', {
 
 const WorkoutScreen = defineScreen('workout.app', {
   title: 'Workout',
-  route: '/',
+  route: '/workout-canvas.html',
   states: {
     builder: { fixture: 'workout.signed-in' },
     library: { fixture: 'workout.signed-in' },
@@ -85,7 +84,6 @@ const WorkoutScreen = defineScreen('workout.app', {
 
 export const WorkoutCanvasProject = defineProject('workout', {
   title: 'Workout',
-  baseUrl: 'https://workout.cozycommons.dev',
   flows: [
     defineFlow('workout.main', {
       title: 'Workout Navigation',

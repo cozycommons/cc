@@ -6,10 +6,11 @@ import re
 import threading
 from time import perf_counter
 from contextlib import asynccontextmanager
+from functools import partial
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
-from supabase import Client, ClientOptions, create_client
+from supabase import Client
 
 from analytics import router as analytics_router
 from admin.routes import router as admin_router
@@ -49,6 +50,8 @@ from arcade.web_profiles import shared_web_profiles
 from arcade.origin import PlayerOriginGuard, player_origin
 from arcade.rooms import RoomHub, match_recorder, rooms_enabled
 from arcade.coop import CoopHub
+from cozy_perf.limiter import BackpressureMiddleware, LoadGauge, env_int
+from cozy_perf.ring import PerfRing, ingest_url, record_thaw, run_perf_flusher
 from runtime_policy import initialize_runtime_policy
 from request_telemetry import dice_live_request_tags
 from route_usage import RouteTemplates, RouteUsage, RouteUsageMiddleware, mcp_inventory, run_route_usage
@@ -58,14 +61,17 @@ from bikes.routes import router as bikes_router
 from sousvide.cors import ChefsComputeCors
 from sousvide.routes import router as sousvide_router
 from chefs.routes import router as chefs_router
+from fridge.metrics import thaw_clock
 from fridge.origin import ContentOriginGuard
 from fridge.routes import STORE_TIMEOUT_SECONDS, env_cache_config, reconcile_cache, router as fridge_router
 from coach.assets import shared_asset_store as shared_coach_assets
 from coach.routes import router as coach_router
 from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
+from supabase_http import create_resilient_supabase_client
 from supabase_jwt import SupabaseJwtVerifier
 import mcp_validation
 import request_validation
+from unhandled_errors import UnhandledErrorMiddleware
 
 RUNTIME_POLICY = initialize_runtime_policy(
     os.environ,
@@ -106,12 +112,16 @@ async def lifespan(_app: FastAPI):
         _app.state.route_usage, _app.state.analytics_supabase,
         lambda: route_templates.inventory() + mcp_inventory(cc_mcp_providers),
     ))
+    perf_tasks = [asyncio.create_task(run_perf_flusher(_app.state.perf_ring, PERF_INGEST_URL, os.getenv("PERF_INGEST_SECRET", "")))]
+    if MAX_LAG_MS:
+        perf_tasks.append(asyncio.create_task(load_gauge.watch()))
     try:
         async with cc_mcp_app.router.lifespan_context(cc_mcp_app):
             yield
     finally:
-        usage_task.cancel()
-        await asyncio.gather(usage_task, return_exceptions=True)
+        for task in (usage_task, *perf_tasks):
+            task.cancel()
+        await asyncio.gather(usage_task, *perf_tasks, return_exceptions=True)
 
 
 app = FastAPI(title="Cozy Commons Dice API", lifespan=lifespan)
@@ -122,17 +132,35 @@ mcp_validation.install_log_filter()
 app.state.runtime_policy = RUNTIME_POLICY
 app.state.route_usage = RouteUsage()
 route_templates = RouteTemplates(app)
-app.add_middleware(RouteUsageMiddleware, usage=app.state.route_usage, templates=route_templates)
+PERF_INGEST_URL = ingest_url()
+app.state.perf_ring = PerfRing(enabled=PERF_INGEST_URL is not None)
+thaw_clock.on_timed = partial(record_thaw, app.state.perf_ring)
+app.add_middleware(RouteUsageMiddleware, usage=app.state.route_usage, templates=route_templates, perf_ring=app.state.perf_ring)
+# Both limits are off until they are set. Inside CORS, so a browser can read the 503.
+load_gauge = LoadGauge()
+MAX_BULK = env_int("BACKPRESSURE_MAX_BULK", 0, 0, 10_000)
+MAX_LAG_MS = env_int("BACKPRESSURE_MAX_LAG_MS", 0, 0, 60_000)
+if MAX_BULK or MAX_LAG_MS:
+    app.add_middleware(BackpressureMiddleware, gauge=load_gauge, max_bulk=MAX_BULK, max_lag_ms=MAX_LAG_MS, ring=app.state.perf_ring)
 app.add_middleware(PublicPredictionsCompression)
+# Directly inside CORS, so a browser can read an unexpected 500 too.
+app.add_middleware(UnhandledErrorMiddleware)
 app.add_middleware(ChefsComputeCors, commons_origins=_cors_origins())
 # The Arcade player host answers only player routes, and carries no credentials.
 app.add_middleware(PlayerOriginGuard, origin=player_origin())
 app.add_middleware(ContentOriginGuard, origin=env_cache_config().content_origin)
 
-# Share one underlying service-role Supabase client (and one httpx pool) across
+# Share one underlying service-role Supabase client (and one HTTP/1.1 pool) across
 # all uncached service handles; cached routes wrap it with SupabaseTTLCacheStore.
+# HTTP/1.1 + read retry prevents concurrent Tape/API thread-pool reads from failing
+# together when Supabase drops a shared HTTP/2 connection.
+SERVICE_DB_TIMEOUT_SECONDS = float(os.getenv("SUPABASE_POSTGREST_TIMEOUT_SECONDS", "15"))
 cache_store = SupabaseTTLCacheStore(ttl_seconds=120)
-_service_supabase: Client = create_client(SUPABASE_URL, SUPABASE_SERVICE_KEY)
+_service_supabase: Client = create_resilient_supabase_client(
+    SUPABASE_URL,
+    SUPABASE_SERVICE_KEY,
+    postgrest_client_timeout=SERVICE_DB_TIMEOUT_SECONDS,
+)
 app.state.supabase_jwt = SupabaseJwtVerifier(SUPABASE_URL)
 _cached_supabase: Client = CachedSupabaseClient(_service_supabase, cache_store=cache_store)
 app.state.supabase: Client = _cached_supabase
@@ -149,7 +177,7 @@ app.state.spotify_supabase: Client = _service_supabase
 app.state.smart_home_supabase: Client = _service_supabase
 
 
-_ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/v/[0-9a-f]{64}/(?:assets|player)/")
+_ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/v/[0-9a-f]{64}/(?:assets/|player/|b/|cozy-kids-boost\.js$)")
 _ARCADE_PUBLIC_PATHS = frozenset({"/arcade/guest/catalog"})
 
 
@@ -201,8 +229,8 @@ app.include_router(trips_router, prefix="/trips")
 app.include_router(bikes_router, prefix="/bikes")
 app.include_router(sousvide_router, prefix="/sousvide")
 app.include_router(chefs_router, prefix="/chefs")
-app.state.fridge_supabase = create_client(
-    SUPABASE_URL, SUPABASE_SERVICE_KEY, ClientOptions(postgrest_client_timeout=STORE_TIMEOUT_SECONDS))
+app.state.fridge_supabase = create_resilient_supabase_client(
+    SUPABASE_URL, SUPABASE_SERVICE_KEY, postgrest_client_timeout=STORE_TIMEOUT_SECONDS)
 app.include_router(fridge_router, prefix="/fridge")
 app.include_router(coach_router, prefix="/coach")
 app.include_router(floor_planner_router, prefix="/floor-planner")

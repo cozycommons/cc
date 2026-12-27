@@ -18,8 +18,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from gotrue.errors import AuthApiError
 from pydantic import BaseModel, ConfigDict, StringConstraints
+
+from session_auth import live_user
 
 from . import logic
 from .logic import HomeAuthError, HomeError
@@ -53,14 +54,10 @@ def _require_owner(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
 ):
+    """Live: requires `email_confirmed_at`, which the JWT does not carry."""
     if not credentials or not credentials.credentials:
         raise HTTPException(401, "Sign in with Google to view Cozy Home.")
-    try:
-        user = _home_db(request).auth.get_user(credentials.credentials).user
-    except AuthApiError:
-        raise HTTPException(401, "Your session expired. Sign in again.")
-    if not user:
-        raise HTTPException(401, "Sign in with Google to view Cozy Home.")
+    user = live_user(_home_db(request), credentials.credentials)
     if not _verified_email(user):
         raise HTTPException(403, "Verify your account email to use Cozy Home.")
     app_metadata = getattr(user, "app_metadata", None)

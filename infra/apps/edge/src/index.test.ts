@@ -650,6 +650,15 @@ describe("build files of a public app", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
   });
 
+  it.each([
+    ["signed out", {}, () => Response.json({ action: "deny", status: 403, detail: "Private" }), 403],
+    ["in maintenance", signedIn, () => new Response("", { status: 500 }), 503],
+  ])("are asked about once when a second answer would be the same (%s)", async (_, init, answer, status) => {
+    managerFetch.mockImplementation(async () => answer());
+    expect((await sprout(file, init)).status).toBe(status);
+    expect(askedCookies()).toEqual([null]);
+  });
+
   it("never keep the page that stands in for a missing file", async () => {
     managerFetch.mockResolvedValue(Response.json(anonymous));
     binding.mockResolvedValue(new Response("<!doctype html>", {

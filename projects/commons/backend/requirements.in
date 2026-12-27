@@ -4,6 +4,7 @@
 # Cooldown: cutoff must be >=7 days before HEAD; security exceptions: docs/supply-chain.md.
 # uv-version: 0.13.7
 # uv-exclude-newer: 2026-11-04T00:00:00Z
+brotli>=1.1.0,<2
 cachetools==5.5.0
 cryptography==50.0.1
 fastapi>=0.162.0,<0.163
@@ -17,6 +18,7 @@ python-dotenv>=1.2.2,<2
 supabase==2.16.0
 twilio==9.6.5
 uvicorn[standard]==0.35.0
+zstandard>=0.23.0,<1
 
 # The current CI job installs this file before running the backend suite.
 pytest>=9.0.3,<10

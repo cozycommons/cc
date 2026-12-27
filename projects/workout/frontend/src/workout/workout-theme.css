@@ -1,4 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,400;0,500;0,600;0,700;0,800;1,600&family=DM+Mono:wght@400;500&family=Karla:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap');
+@import "../../../../commons/web/src/design/commons-theme.css";
 
 :root,
 .jk-workout:where([data-theme='light']) {
@@ -189,7 +190,10 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --duration-fast: 120ms;
   --duration-base: 180ms;
+}
 
+:root:not(.commons-theme),
+.jk-workout:not(.commons-theme) {
   --background: var(--surface-page);
   --foreground: var(--text-primary);
   --card: var(--surface-card);
@@ -261,4 +265,25 @@
     --duration-base: 0ms;
     scroll-behavior: auto;
   }
+}
+
+:root.commons-theme:not([data-palette='jaycee']),
+.jk-workout.commons-theme:not(.jaycee-mode) {
+  --surface-page: var(--background);
+  --surface-card: var(--card);
+  --surface-sunken: var(--muted);
+  --surface-subtle: var(--commons-well);
+  --surface-strong: var(--primary);
+  --surface-strong-hover: var(--commons-primary-hover);
+  --text-on-strong: var(--primary-foreground);
+  --text-primary: var(--foreground);
+  --text-secondary: var(--muted-foreground);
+  --text-tertiary: var(--muted-foreground);
+  --muted-text: var(--muted-foreground);
+  --border-subtle: var(--border);
+  --border-default: var(--border);
+  --control-border: var(--input);
+  --workout-font-display: var(--sans);
+  --workout-font-body: var(--sans);
+  --workout-font-mono: var(--mono);
 }

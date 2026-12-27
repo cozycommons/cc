@@ -8,13 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from postgrest.exceptions import APIError
 from starlette.concurrency import run_in_threadpool
 
-from dice.routes import AuthedUser, require_authenticated_user
+from dice.routes import AuthedUser, confirm_live_session
 
 router = APIRouter()
 _CACHE_SECONDS = 30
 
 
-def require_admin(auth: AuthedUser = Depends(require_authenticated_user)):
+def require_admin(auth: AuthedUser = Depends(confirm_live_session)):
     if not auth.is_admin:
         raise HTTPException(status_code=403, detail="admin_required")
     return auth

@@ -1,5 +1,6 @@
 import React from 'react';
 import '@cozy/design-system/cozy-wabi/components.css';
+import './commons-theme.css';
 import './cozy-home.css';
 import { ArrowRight } from 'lucide-react';
 import SiteHeader from '../components/SiteHeader.jsx';
@@ -8,8 +9,8 @@ import { PROJECT_SHELVES } from '../projects/projectCatalog.js';
 
 export default function CozyWabiLanding() {
   React.useEffect(() => {
-    document.body.classList.add('commons-home-body');
-    return () => document.body.classList.remove('commons-home-body');
+    document.body.classList.add('commons-theme', 'commons-home-body');
+    return () => document.body.classList.remove('commons-theme', 'commons-home-body');
   }, []);
 
   return (

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from admin.query import validate_query, reader_url
 from admin.routes import router
 from analytics import router as tracking, _buckets
+from tests.jwt_helpers import NamedTokenVerifier
 
 
 @pytest.mark.parametrize('query', [
@@ -44,6 +45,7 @@ def api():
     app.state.analytics_supabase = MagicMock()
     user = SimpleNamespace(id=str(uuid4()), email='qa@example.invalid', email_confirmed_at='now', is_anonymous=False, app_metadata={'commons_admin':True})
     app.state.analytics_supabase.auth.get_user.return_value.user = user
+    app.state.supabase_jwt = NamedTokenVerifier({'valid': {'id': user.id}}.get)
     app.state.analytics_supabase.rpc.return_value.execute.return_value.data = "admin"
     _buckets.clear()
     return TestClient(app), app, user
@@ -82,8 +84,9 @@ def test_collector_validation(api):
     for extra in [{'user_id':str(uuid4())}, {'path':'/dice?token=secret'}, {'metadata':{'x':'a'*5000}}, {'project':'unknown'}, {'event_type':'invented'}]:
         assert client.post('/track/events',json={**event(),**extra}).status_code == 422
     assert client.post('/track/events',content='x'*9000).status_code == 413
-    app.state.analytics_supabase.auth.get_user.side_effect = Exception('offline')
-    assert client.post('/track/events',json=event(),headers={'Authorization':'Bearer invalid'}).status_code == 503
+    assert client.post('/track/events',json=event(),headers={'Authorization':'Bearer invalid'}).status_code == 401
+    del app.state.supabase_jwt
+    assert client.post('/track/events',json=event(),headers={'Authorization':'Bearer valid'}).status_code == 503
     app.state.analytics_supabase.table.return_value.upsert.assert_not_called()
 
 

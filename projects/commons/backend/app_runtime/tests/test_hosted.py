@@ -735,7 +735,9 @@ def test_edge_revalidates_route_membership_after_user_lookup(edge, monkeypatch):
 
 def test_requests_that_arrive_together_share_one_live_check(edge, monkeypatch):
     import asyncio
+    import gc
     import threading
+    from fastapi import HTTPException
     from starlette.requests import HTTPConnection
     _, api = edge
     auth = api.hosted_auth
@@ -768,6 +770,25 @@ def test_requests_that_arrive_together_share_one_live_check(edge, monkeypatch):
 
     asyncio.run(page_load())
     assert auth.checks == {}
+
+    def refused(token):
+        raise HTTPException(503, 'Busy')
+
+    async def everyone_leaves():
+        problems = []
+        asyncio.get_running_loop().set_exception_handler(lambda _, context: problems.append(context['message']))
+        monkeypatch.setattr(auth, 'user', refused)
+        with pytest.raises(HTTPException):
+            await ask('owner')
+        left = ask('owner')
+        await asyncio.sleep(0)
+        left.cancel()
+        while auth.checks:
+            await asyncio.sleep(0.01)
+        gc.collect()
+        return problems
+
+    assert asyncio.run(everyone_leaves()) == []
 
 
 def test_edge_relay_requires_trusted_app_host(edge):

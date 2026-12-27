@@ -38,6 +38,30 @@ describe('immutable asset scope', () => {
   });
 });
 
+describe('Fantasy document', () => {
+  const [, pattern, block] = config.match(/location ~\* (\^\/fantasy\S+) \{([^}]+)\}/);
+  it.each(['/fantasy', '/fantasy/', '/Fantasy/1-2', '/fantasy/connect'])('serves %s from its own document', path => expect(new RegExp(pattern, 'i').test(path)).toBe(true));
+  it.each(['/fantasyland', '/', '/dice/fantasy'])('leaves %s to the shared app', path => expect(new RegExp(pattern, 'i').test(path)).toBe(false));
+  it('revalidates the document and never serves it at a path its router does not know', () => {
+    expect(block).toContain('try_files /fantasy.html =404;');
+    expect(block).toContain('"no-cache" always');
+    expect(config).toMatch(/location = \/fantasy\.html \{\s+return 302 \/fantasy;/);
+  });
+});
+
+describe('3D models', () => {
+  const [, pattern, block] = config.match(/location ~ "([^"]+glb\$)" \{([\s\S]+?)\n {4}\}/);
+  it('compresses models and caches hashed ones', () => {
+    expect(new RegExp(pattern).test('/assets/rhinoLyra-BED6v3Da.glb')).toBe(true);
+    expect(new RegExp(pattern).test('/assets/rhinoLyra.glb')).toBe(false);
+    expect(config).toMatch(/gzip_types [^;]*model\/gltf-binary/);
+    expect(block).toContain('types { model/gltf-binary glb; }');
+    expect(block).toContain('try_files $uri =404;');
+    expect(block).toContain('immutable');
+    for (const header of ['Content-Security-Policy $document_csp', 'X-Content-Type-Options nosniff', 'Referrer-Policy strict-origin-when-cross-origin']) expect(block).toContain(`add_header ${header} always;`);
+  });
+});
+
 describe('enforced CSP', () => {
   const policies = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test');
   it('uses the normalized original route and retains headers in caching locations', () => {
@@ -60,21 +84,38 @@ describe('enforced CSP', () => {
         expect(policy).not.toContain('/account/');
         continue;
       }
-      const frameAncestors = name === 'dice' ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
+      const frameAncestors = ['dice', 'workoutCanvas'].includes(name) ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
       for (const directive of ["default-src 'self'", "script-src 'self'", "object-src 'none'", frameAncestors, "form-action 'none'", "base-uri 'none'"]) expect(policy).toContain(directive);
       expect(policy).not.toContain('unsafe-eval');
       expect(policy).not.toMatch(/script-src[^;]*unsafe-inline/);
     }
   });
-  it('permits only the Arcade player frame on general pages and no frames on credentials', () => {
+  it('allows only same-origin embeds of the isolated Workout preview and blocks network connections', () => {
+    expect(policies.workoutCanvas).toContain("frame-ancestors 'self'; frame-src 'none'; form-action 'none'");
+    expect(policies.workoutCanvas).toContain("connect-src 'none';");
+    expect(policies.canvas).not.toContain('workout.cozycommons.dev');
+  });
+  it('permits only the Arcade player frame and the Black Ops file page on general pages and no frames on credentials', () => {
     const frameSources = policy => policy.match(/(?:^|; )frame-src ([^;]+)/)[1];
-    expect(frameSources(policies.general)).toBe('https://api.example.test/arcade/frame');
+    expect(frameSources(policies.general)).toBe('https://api.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep');
     expect(frameSources(policies.credentials)).toBe("'none'");
     const separate = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', 'https://play.example.test/');
-    expect(frameSources(separate.general)).toBe('https://api.example.test/arcade/frame https://play.example.test/arcade/frame');
+    expect(frameSources(separate.general)).toBe('https://api.example.test/arcade/frame https://play.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep');
     expect(frameSources(separate.credentials)).toBe("'none'");
     expect(separate.general).not.toMatch(/connect-src[^;]*play\.example/);
     expect(() => contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', 'http://play.example.test')).toThrow();
+  });
+  it('lets ordinary pages send perf events to one address, and strict pages to none', () => {
+    const ingest = 'https://perf-ingest.example.test/v1/events';
+    const withPerf = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', '', '', ingest);
+    for (const name of ['general', 'arcade', 'canvas', 'dice']) {
+      expect(withPerf[name].match(/connect-src ([^;]+)/)[1].split(' ')).toContain(ingest);
+      expect(withPerf[name].replace(` ${ingest}`, '')).toBe(policies[name]);
+    }
+    for (const name of ['credentials', 'fridge', 'chefsCompat']) expect(withPerf[name]).toBe(policies[name]);
+    for (const wrong of ['http://perf-ingest.example.test/v1/events', `${ingest}; img-src *`, `${ingest}?x=1`]) {
+      expect(() => contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', '', '', wrong)).toThrow();
+    }
   });
   it('allows both Google font artifact paths only on general pages', () => {
     expect(policies.general).toContain("font-src 'self' https://fonts.gstatic.com/s/ https://fonts.gstatic.com/l/font;");
@@ -142,8 +183,18 @@ it('lets only the Arcade document start a same-origin coach worker and frame web
   expect(documentKind('/arcade/kids')).toBe('arcade');
   expect(policies.arcade).toBe(
     policies.general
-      .replace('frame-src https://api.example.test/arcade/frame', 'frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/w/')
+      .replace('frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep', 'frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/w/')
       .replace("worker-src 'none'", "worker-src 'self'"),
   );
   expect(policies.credentials).toContain("worker-src 'none'");
+});
+
+it('copies every backend file the web build reads into both images that build it', () => {
+  const list = /const sharedFiles = \[(.*?)\]/.exec(readFileSync(resolve(process.cwd(), 'vite.config.js'), 'utf8'))[1];
+  const files = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  expect(files.length).toBeGreaterThan(5);
+  for (const image of ['Dockerfile', '../backend/crowdset/Dockerfile']) {
+    const copied = readFileSync(resolve(process.cwd(), image), 'utf8');
+    expect(files.filter((name) => !copied.includes(`/repo/projects/commons/backend/${name}`))).toEqual([]);
+  }
 });

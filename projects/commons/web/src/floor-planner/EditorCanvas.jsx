@@ -53,7 +53,13 @@ export default function EditorCanvas({ scene, setScene, tool, setTool, selectedI
   }, [fitSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (scene.viewport) setViewport(scene.viewport);
-    else requestAnimationFrame(fit);
+    else {
+      const frame = requestAnimationFrame(() => {
+        const bounds = svgRef.current?.getBoundingClientRect();
+        if (bounds) setViewport(fitViewport(scene.elements, bounds.width, bounds.height, 52));
+      });
+      return () => cancelAnimationFrame(frame);
+    }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

@@ -13,6 +13,7 @@ from postgrest.exceptions import APIError
 
 from commons_account.profile import update_profile as update_commons_profile
 from commons_roles import user_role
+from session_auth import confirm_live, local_user
 
 from .ledger import (CREATES, INDEPENDENT, LedgerError, apply_command, balances, claim_invite, deleted_expense, invite_slot,
                      new_group, require_member)
@@ -109,14 +110,15 @@ def client(request):
 def current_user(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
     if not credentials:
         raise HTTPException(401, 'Sign in to use Cozy Trips.')
-    try:
-        user = client(request).auth.get_user(credentials.credentials).user
-    except AuthApiError:
-        raise HTTPException(401, 'Your session expired. Please sign in again.')
-    if not user:
-        raise HTTPException(401, 'Sign in to use Cozy Trips.')
+    user = local_user(request, credentials.credentials)
     mark_verified_user(request, user)
     return user
+
+
+def current_user_live(request: Request, user=Depends(current_user),
+                      credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    """For changes a revoked session must not make: linking accounts, and the handle people pay."""
+    return confirm_live(client(request), credentials.credentials, user.id)
 
 
 def is_admin(request, user):
@@ -242,7 +244,7 @@ def get_my_profile(request: Request, user=Depends(current_user)):
 
 
 @router.put('/me')
-def update_my_profile(payload: AccountVenmo, request: Request, user=Depends(current_user)):
+def update_my_profile(payload: AccountVenmo, request: Request, user=Depends(current_user_live)):
     # Only the caller's own profile is writable. The handle lives in commons_profiles, not Auth metadata.
     if getattr(user, 'is_anonymous', False):
         raise HTTPException(403, 'Sign in with Google to save a Venmo username.')
@@ -365,7 +367,7 @@ def set_member_venmo(trip_id: UUID, member_id: UUID, payload: MemberVenmo, reque
 
 
 @router.post('/groups/{trip_id}/members/{member_id}/link')
-def link_member(trip_id: UUID, member_id: UUID, payload: MemberAccount, request: Request, user=Depends(current_user)):
+def link_member(trip_id: UUID, member_id: UUID, payload: MemberAccount, request: Request, user=Depends(current_user_live)):
     # Admin and creator: an ordinary creator could otherwise enrol any account and read its profile.
     require_admin(request, user)
     # Authorize the trip before looking at any account, so outsiders learn nothing from the answers.
@@ -405,13 +407,13 @@ def link_blocked(request, row, member_id, user_id):
 
 
 @router.post('/groups/{trip_id}/members/{member_id}/unlink')
-def unlink_member(trip_id: UUID, member_id: UUID, payload: MemberAccount, request: Request, user=Depends(current_user)):
+def unlink_member(trip_id: UUID, member_id: UUID, payload: MemberAccount, request: Request, user=Depends(current_user_live)):
     require_admin(request, user)
     return command(request, trip_id, user, 'unlink_member', {**payload.model_dump(mode='json'), 'member_id': str(member_id)})
 
 
 @router.get('/admin/groups/{trip_id}/link-suggestions')
-def link_suggestions(trip_id: UUID, request: Request, response: Response, user=Depends(current_user)):
+def link_suggestions(trip_id: UUID, request: Request, response: Response, user=Depends(current_user_live)):
     """Read-only name-match suggestions for the creator to review one by one. Never stored or cached."""
     require_admin(request, user)
     try:

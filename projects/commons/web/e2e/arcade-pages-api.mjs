@@ -219,6 +219,7 @@ const REPLIES = {
   'GET openbf/daily': {title: 'Classic armies', text: 'The Empire against the Rebels.', map_label: 'Tatooine: Mos Eisley', mode_label: 'Conquest', minutes: 10, ends_at: day(-1), players: 9,
     play: {map: 'tat2', mode: 'con', era: 'gcw', difficulty: 'normal', time_limit: 10, team_size: 100, reinforcements: 100, daily: 20260101},
     scores: [{place: 1, me: false, name: 'Bo Example', score: 212, kills: 1}, {place: 7, me: true, name: 'Ann', score: 64, kills: 18}]},
+  'POST telemetry/load': {ok: true},
 };
 
 export function reply(method, path, query, body, origin) {

@@ -8,7 +8,7 @@ upload control does, and `arcade_publish` without it stores and activates it.
 """
 import hashlib
 import tarfile
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 import httpx
@@ -37,6 +37,7 @@ UploadId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 GitHubRepo = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
 GitHubTag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._/@+-]{1,128}$")]
 GitHubAsset = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,200}$")]
+LoadGameId = Annotated[str, StringConstraints(pattern=r"^(?:_shelf|[a-z0-9][a-z0-9_-]{0,39})$")]
 GameId = Annotated[str, StringConstraints(pattern=controls.GAME_ID.pattern)]
 ShareId = Annotated[str, StringConstraints(pattern=SHARE_ID_RE.pattern)]
 MapId = Annotated[str, StringConstraints(pattern=ID_PATTERN)]
@@ -87,6 +88,13 @@ def performance(client, user, game: str | None = None, map_id: str | None = None
         return report
     return performance_summary.summarize(performance_summary.reports(
         client, game=game, map_id=map_id, user_id=str(user.id) if only_mine else None, days=days))
+
+
+def load_performance(client, user, game: str | None = None, surface: str | None = None, days: int = 7,
+                     only_mine: bool = False):
+    require_admin(client, user)
+    return performance_summary.summarize_loads(performance_summary.load_reports(
+        client, game=game, surface=surface, user_id=str(user.id) if only_mine else None, days=days))
 
 
 def begin_upload(client, user, parts: int = 1):
@@ -264,6 +272,16 @@ def register_tools(mcp, context):
         """
         return await invoke(READ_SCOPE, performance, game, map_id, days, only_mine, report_id)
 
+    @mcp.tool(annotations={"readOnlyHint": True, "openWorldHint": False})
+    async def arcade_load_performance(
+        game: LoadGameId | None = None,
+        surface: Literal["kids", "arcade"] | None = None,
+        days: Annotated[int, Field(ge=1, le=performance_summary.MAX_DAYS)] = 7,
+        only_mine: Annotated[bool, Field(strict=True)] = False,
+    ) -> dict:
+        """Inspect Arcade/Kids load-time telemetry: p50/p95/p99 latency, 10s SLO status, cache hit rate, retries, browser reloads/aborts, and slowest launches."""
+        return await invoke(READ_SCOPE, load_performance, game, surface, days, only_mine)
+
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
     async def arcade_begin_upload(parts: Annotated[int, Field(ge=1, le=MAX_UPLOAD_PARTS)] = 1) -> dict:
         """Get signed URL(s) for one PUT (or multi-part <=36 MB slices) of a package .tar.gz (up to 100 MB total)."""
@@ -346,7 +364,8 @@ def register_tools(mcp, context):
 
 provider = ToolProvider(
     "arcade", register_tools,
-    {"arcade_versions": "read", "arcade_performance": "read", "arcade_begin_upload": "edit", "arcade_publish": "edit",
+    {"arcade_versions": "read", "arcade_performance": "read", "arcade_load_performance": "read",
+     "arcade_begin_upload": "edit", "arcade_publish": "edit",
      "arcade_activate": "edit", "arcade_prune": "edit", "arcade_publish_github": "edit",
      "arcade_create_web_share": "edit", "arcade_list_web_shares": "read", "arcade_revoke_web_share": "edit",
      "arcade_ephemeral_cache_status": "read", "arcade_ephemeral_cache_sweep": "edit"},

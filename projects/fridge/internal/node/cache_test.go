@@ -358,10 +358,10 @@ func TestClaimAsksTheServerToHoldTheRequest(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := &Client{Server: srv.URL, Token: "t"}
-	if task, err := c.Claim(context.Background(), 5*time.Second, "thaw"); task != nil || err != nil {
+	if task, err := c.Claim(context.Background(), claimHold, "thaw"); task != nil || err != nil {
 		t.Fatalf("%v %v", task, err)
 	}
-	if got := <-asked; got != "/fridge/node/tasks/claim?wait_seconds=5" {
+	if got := <-asked; got != "/fridge/node/tasks/claim?wait_seconds=20" {
 		t.Fatalf("asked %s", got)
 	}
 }

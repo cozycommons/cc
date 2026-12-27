@@ -14,6 +14,7 @@ import { Manager, OwnersContext, TeamLogo, WinChart, round, useNarrow, weekday, 
 import { LeagueLinksContext, PlayerLink } from './EspnLink.jsx';
 import { checkAdmin, getLeague, saveLeague } from './admin.js';
 import AdminEntry from './AdminEntry.jsx';
+import Boundary from './Boundary.jsx';
 import Basketball from './Basketball.jsx';
 import { Confetti, MotionLink, GameStatus, OddsBar, Score, sharedName } from './motion.jsx';
 import '@cozy/design-system/cozy-wabi/components.css';
@@ -249,12 +250,6 @@ function Fantasy() {
       </main>
     </div>
   );
-}
-
-class Boundary extends React.Component {
-  state = { failed: false };
-  static getDerivedStateFromError() { return { failed: true }; }
-  render() { return this.state.failed ? <p className="fx-status" role="alert">{this.props.message || 'Predictions unavailable.'}</p> : this.props.children; }
 }
 
 export default function FantasyPage() {

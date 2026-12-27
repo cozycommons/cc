@@ -211,37 +211,26 @@
   max-width: 100%;
 }
 
-.sh-cam-bar {
-  display: inline-flex;
+.sh-3d-fallback {
+  position: absolute;
+  z-index: 6;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  overflow: auto;
+  padding: 10px;
   border-radius: 10px;
-  background: var(--muted);
-  border: 1px solid var(--border);
+  background: rgb(255 255 255 / 96%);
+  color: #202d3f;
+  font: 550 12px/1.3 system-ui, sans-serif;
+  box-shadow: 0 3px 16px #10203224;
 }
-
-.sh-cam-btn {
-  border: none;
-  background: transparent;
-  color: var(--muted-foreground);
-  padding: 5px 9px;
-  border-radius: 7px;
-  font-family: var(--sans);
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.sh-cam-btn:hover {
-  color: var(--foreground);
-}
-
-.sh-cam-btn.is-active {
-  background: var(--card);
-  color: var(--foreground);
-}
+.sh-3d-canvas:focus-visible { outline: 2px solid var(--studio-focus); outline-offset: -3px; }
 
 .sh-viewport-shell {
   position: relative;
@@ -259,7 +248,7 @@
 
 @media (max-width: 720px) {
   .sh-3d-stage {
-    height: 360px;
+    height: 420px;
   }
 }
 
@@ -283,28 +272,31 @@
 .sh-3d-tooltip {
   position: absolute;
   z-index: 5;
+  max-width: min(200px, calc(100% - 16px));
+  overflow-wrap: anywhere;
   pointer-events: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 7px 10px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--card) 94%, transparent);
-  border: 1px solid var(--border);
-  color: var(--foreground);
+  background: var(--studio-panel);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--studio-edge);
+  color: var(--studio-ink);
   font-size: 0.8rem;
   box-shadow: 0 8px 20px rgb(0 0 0 / 24%);
 }
 
 .sh-3d-tooltip-state {
-  color: var(--primary);
+  color: var(--studio-focus);
   font-family: var(--mono);
   font-size: 0.74rem;
   text-transform: uppercase;
 }
 
 .sh-3d-tooltip-hint {
-  color: var(--muted-foreground);
+  color: var(--studio-sub);
   font-size: 0.72rem;
 }
 
@@ -317,17 +309,17 @@
   gap: 5px;
   padding: 3px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--card) 82%, transparent);
+  background: var(--studio-panel);
   backdrop-filter: blur(6px);
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  color: var(--foreground);
+  border: 1px solid var(--studio-edge);
+  color: var(--studio-ink);
   font-size: 0.72rem;
   font-weight: 600;
   white-space: nowrap;
 }
 
 .sh-3d-room-tag strong {
-  color: var(--primary);
+  color: var(--studio-focus);
   font-family: var(--mono);
   font-size: 0.71rem;
 }

@@ -9,13 +9,14 @@ from uuid import uuid4
 
 import pytest
 
+import migration_runner
 from commons_account.profile import default_profile
 from tests.migration_harness import REPO, checkout_release, disposable_migration_database, migration_database  # noqa: F401
 
 PRE_PROFILE_RELEASE = "97a87f08eb018c54a83ea3d3a4e962ede869faaa"  # main at Dice 0086
 PROFILE_RELEASE = "9be51e076ade2c8c75d921a536536df567aaa82f"  # main at Dice 0087 (M4 PR 1)
 CONTRACT = (REPO / "projects/commons/backend/migrations/dice_schema_contract.sql").read_text()
-LATEST_DICE_VERSION = (REPO / "projects/commons/backend/migrations/DICE_SCHEMA_CONTRACT_VERSION").read_text().strip()
+LATEST_DICE_VERSION = str(migration_runner.latest_version("dice"))
 COLUMNS = "display_name,avatar_url,venmo_username,venmo_owner_confirmed,venmo_confirmed_name"
 LONG_AVATAR = "https://example.test/" + "a" * 3000
 

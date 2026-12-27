@@ -22,6 +22,7 @@ from route_usage import (
     RECORD_FUNCTION, REGISTER_FUNCTION, RegisteredRoute, RouteTemplates, RouteUsage, RouteUsageMiddleware,
     UsageKey, UserKey, mark_verified_user, mcp_inventory, register_routes, run_route_usage,
 )
+from tests.jwt_helpers import NamedTokenVerifier
 from trips.routes import current_user
 
 NOW = datetime(2026, 12, 15, 12, 30, tzinfo=timezone.utc)
@@ -42,11 +43,6 @@ class Rpc:
         return SimpleNamespace(execute=lambda: None)
 
 
-class Auth:
-    def get_user(self, token):
-        return SimpleNamespace(user=SimpleNamespace(id=USER_ID) if token == "valid" else None)
-
-
 def text(_request):
     return PlainTextResponse("ok")
 
@@ -54,7 +50,7 @@ def text(_request):
 def build_app():
     usage = RouteUsage(now=lambda: NOW)
     app = FastAPI()
-    app.state.trips_supabase = SimpleNamespace(auth=Auth())
+    app.state.supabase_jwt = NamedTokenVerifier({"valid": {"id": USER_ID}}.get)
     app.add_middleware(RouteUsageMiddleware, usage=usage, templates=RouteTemplates(app))
     router = APIRouter()
 
@@ -299,3 +295,20 @@ def test_migration_keeps_telemetry_tables_server_only():
     views = re.findall(r"CREATE VIEW analytics\.\w+.*?;", sql, re.S)
     sources = {name for view in views for name in re.findall(r"(?:FROM|JOIN) ([\w.]+)", view)}
     assert sources == {f"public.{table}" for table in tables} | {"analytics.users"}
+
+
+def test_middleware_adds_request_id_server_timing_and_logs_5xx(caplog):
+    app, _ = build_app()
+    client = TestClient(app, raise_server_exceptions=False)
+    ok = client.get("/trips/items/7")
+    assert ok.status_code == 200
+    assert ok.headers["x-request-id"]
+    assert ok.headers["server-timing"].startswith("app;dur=")
+
+    echoed = client.get("/trips/items/7", headers={"X-Request-ID": "trace-abc_123"})
+    assert echoed.headers["x-request-id"] == "trace-abc_123"
+
+    with caplog.at_level(logging.WARNING, logger="route_usage"):
+        boom = client.get("/trips/boom?secret=should-not-log")
+    assert boom.status_code == 500
+    assert any('"event":"server_error"' in rec.message and "should-not-log" not in rec.message for rec in caplog.records)

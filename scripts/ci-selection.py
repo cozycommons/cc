@@ -16,17 +16,30 @@ BACKEND_PROJECTS = ("api_egress", "arcade", "beli", "bikes", "cc_mcp", "chefs", 
 DEPENDENTS = {"sousvide": ("chefs",)}  # chefs.roast runs the sous vide heat model and page parts
 BACKEND_DEPENDENTS = {**DEPENDENTS, "fridge": ("arcade", "cc_mcp")}
 INTEGRATIONS = {"beli", "espn", "maple", "partiful", "resy", "spotify"}
-BACKEND_SINGLE_SHARD_LIMIT = 20
-FRONTEND_JOBS = ("frontend-tests", "arcade-pages")
+BACKEND_SHARD_LIMITS = (20, 60, 120)
+FRONTEND_SHARD_LIMITS = (30, 100)
+FRONTEND_JOBS = ("frontend-tests", "frontend-container", "arcade-pages")
 JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "courtside-backend", "courtside-frontend", "chat", "clients", "fridge", "arcade-relay")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
+MIGRATION_TESTS = {
+    "test_migration_convergence.py",
+    "test_migration_runner.py",
+    "test_migration_upgrades.py",
+}
+MIGRATION_INPUTS = {
+    "projects/commons/backend/migration_runner.py",
+    "projects/commons/backend/release.py",
+    "projects/commons/backend/schema_catalog_v1.sql",
+    "projects/commons/backend/tests/migration_harness.py",
+}
 SHARED_BACKEND_INPUTS = {
     "package.json", "package-lock.json", "scripts/bootstrap-dice-test-db.sh",
     "scripts/reset-local-dice-db.sh", "scripts/supabase-test-scaffold.sql",
     "scripts/ci-rest-proxy.py", "scripts/lib/supabase-db-url.sh",
     "scripts/test-supabase-db-url.sh",
     "scripts/test-migration-upgrades.sh",
+    "scripts/migrations.py", "scripts/test_migrations.py",
 }
 
 
@@ -56,9 +69,14 @@ SHARED_WEB_FILES = {
 }
 
 
+def shard_list(count, limits):
+    shards = 1 + sum(count > limit for limit in limits)
+    return list(range(1, shards + 1))
+
+
 def backend_test_project(path):
     name = Path(path).name
-    if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_sprout_mcp", "test_vital_mcp", "test_workout_mcp")):
+    if name.startswith(("test_cc_mcp", "test_chat_mcp", "test_commons_agent_tools", "test_perf_mcp", "test_sprout_mcp", "test_vital_mcp", "test_workout_mcp")):
         return "cc_mcp"
     return next((p for p in BACKEND_PROJECTS if name == f"test_{p}.py" or name.startswith(f"test_{p}_")), None)
 
@@ -80,7 +98,7 @@ def select(paths, test_files):
     apps = False
     workout = app_edge = False
     courtside_backend = courtside_frontend = False
-    clients = trips = mcp_providers = False
+    clients = trips = mcp_providers = migrations = False
     chat = False
     fridge = False
     arcade_relay = False
@@ -107,7 +125,7 @@ def select(paths, test_files):
                     cozy_app_dirs.add(directory)
         if path.startswith("packages/design-system/cozy-wabi/"):
             cozy_app_dirs.update({"projects/sprout", "projects/vital"} & cozy_apps)
-        if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/")) or path in {"LICENSE", ".gitignore"}:
+        if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/", "factory/")) or path in {"LICENSE", ".gitignore"}:
             continue
         if path.startswith(".github/workflows/") and path != ".github/workflows/ci.yml":
             if path == ".github/workflows/ci-images.yml":
@@ -115,10 +133,19 @@ def select(paths, test_files):
             elif path == ".github/workflows/deploy-workers.yml":
                 app_edge = True
             continue
-        if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path):
+        if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path) or path.startswith("projects/perf/"):
             app_edge = True
         if path in TRIPS_SHARED_INPUTS:
             trips = True
+        if (
+            path in MIGRATION_INPUTS
+            or path in SHARED_BACKEND_INPUTS
+            or path.startswith("infra/supabase/")
+            or (path.startswith("projects/commons/backend/") and "/migrations/" in path)
+            or (path.startswith("projects/commons/backend/tests/") and Path(path).name in MIGRATION_TESTS)
+            or (path.startswith("scripts/") and "migration" in Path(path).name)
+        ):
+            migrations = True
         if path.startswith("projects/courtside/"):
             relative = path.removeprefix("projects/courtside/")
             if relative in COURTSIDE_CONTRACT_INPUTS or relative.startswith("tests/fixtures/"):
@@ -146,6 +173,10 @@ def select(paths, test_files):
             crowdset = True
         elif path.startswith("projects/workout/"):
             workout = True
+            if path.startswith("projects/workout/frontend/src/"):
+                frontend.update(FRONTEND_PROJECTS)
+        elif path.startswith(("infra/apps/perf-ingest/", "packages/cozy-cli/")):
+            app_edge = True
         elif path.startswith("infra/apps/edge/"):
             app_edge = True
             if path == COZY_APP_MANIFEST.as_posix():
@@ -173,7 +204,7 @@ def select(paths, test_files):
                 backend.add("cc_mcp")
         elif path.startswith(("infra/api-egress/", "scripts/check-api-egress-", "scripts/test-api-egress", "projects/commons/backend/api_egress_entrypoint.py")):
             backend.add("api_egress")
-        elif path.startswith(("projects/commons/backend/sprout_mcp/", "projects/commons/backend/vital_mcp/", "projects/commons/backend/workout_mcp/")):
+        elif path.startswith(("projects/commons/backend/perf_mcp/", "projects/commons/backend/sprout_mcp/", "projects/commons/backend/vital_mcp/", "projects/commons/backend/workout_mcp/")):
             backend.add("cc_mcp")
         elif path.startswith("projects/commons/backend/ig_logger/"):
             backend.add("beli")
@@ -238,12 +269,14 @@ def select(paths, test_files):
             else:
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
+                migrations = True
                 compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = arcade_relay = True
                 cozy_app_dirs.update(cozy_apps)
         elif not app_dirs:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
+            migrations = True
             compute = bikes = apps = workout = app_edge = courtside_backend = courtside_frontend = chat = clients = trips = fridge = arcade_relay = True
             cozy_app_dirs.update(cozy_apps)
 
@@ -261,7 +294,9 @@ def select(paths, test_files):
         path for path in test_files
         if path.startswith("projects/commons/backend/tests/") and re.search(r"(^test_.*|.*_test)\.py$", Path(path).name)
         and backend and (
-            (shared_backend_tests and backend_test_project(path) is None) or backend_test_project(path) in backend
+            (shared_backend_tests and backend_test_project(path) is None and (migrations or Path(path).name not in MIGRATION_TESTS))
+            or (migrations and Path(path).name in MIGRATION_TESTS)
+            or backend_test_project(path) in backend
             or (mcp_providers and Path(path).name in MCP_PROVIDER_TESTS)
         )
     )
@@ -270,6 +305,7 @@ def select(paths, test_files):
             raise ValueError(f"Selected {label} projects have no test files")
     return {
         "frontend-tests": bool(frontend),
+        "frontend-container": bool(frontend),
         "arcade-pages": "arcade" in frontend,
         "backend-tests": bool(backend),
         "backend-container": bool(backend),
@@ -291,8 +327,9 @@ def select(paths, test_files):
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,
+        "frontend_shards": shard_list(len(frontend_tests), FRONTEND_SHARD_LIMITS),
         "backend_files": backend_tests,
-        "backend_shards": [1] if len(backend_tests) <= BACKEND_SINGLE_SHARD_LIMIT else [1, 2],
+        "backend_shards": shard_list(len(backend_tests), BACKEND_SHARD_LIMITS),
         "frontend_projects": sorted(frontend),
         "backend_projects": sorted(backend),
     }
@@ -338,10 +375,18 @@ def check_gate(needs, jobs, required_jobs=()):
         print(f"{job}: {actual}")
 
 
+def file_weight(root, path):
+    size = root.joinpath(path).stat().st_size
+    name = Path(path).name
+    if name.endswith("_db.py") or (name.endswith(".py") and any(tag in name for tag in ("database", "migration", "harness"))):
+        return size * 4
+    return size
+
+
 def balanced_shard(root, files, shard, shards):
     if not 1 <= shard <= shards:
         raise ValueError(f"Invalid shard {shard} of {shards}")
-    weighted_files = [(root.joinpath(path).stat().st_size, path) for path in files]
+    weighted_files = [(file_weight(root, path), path) for path in files]
     assignments = [[] for _ in range(shards)]
     loads = [0] * shards
     for size, path in sorted(weighted_files, key=lambda item: (-item[0], item[1])):
@@ -370,8 +415,8 @@ def main():
     sharding = args.shard is not None or args.shards is not None
     if sharding and (args.shard is None or args.shards is None):
         parser.error("--shard and --shards must be used together")
-    if sharding and not (args.command == "courtside-shard" or (args.command, args.target) == ("run", "backend")):
-        parser.error("shard options only apply to backend tests")
+    if sharding and not (args.command == "courtside-shard" or (args.command == "run" and args.target in {"frontend", "backend"})):
+        parser.error("shard options only apply to frontend or backend tests")
     if args.command == "plan":
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
         paths = changed_paths(os.environ["GITHUB_EVENT_NAME"], event)
@@ -392,6 +437,11 @@ def main():
         if not isinstance(files, list) or not files or not all(isinstance(p, str) and not p.startswith("-") for p in files):
             raise ValueError("Expected a nonempty list of selected test paths")
         if args.target == "frontend":
+            if sharding:
+                files = balanced_shard(Path("projects/commons/web"), files, args.shard, args.shards)
+                if not files:
+                    print(f"No tests selected for frontend shard {args.shard} of {args.shards}")
+                    return
             subprocess.run(["npm", "test", "--", *files], cwd="projects/commons/web", check=True)
         elif args.target == "backend":
             if sharding:

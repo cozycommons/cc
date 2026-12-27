@@ -1,5 +1,5 @@
 import React, {memo, useEffect, useRef, useState} from 'react';
-import {FriendArt, GameArt, MoonPartyArt, PeekersArt, WORLD_ART} from './kidsArt.jsx';
+import {FriendArt, FriendFace, GameArt, MoonPartyArt, PeekersArt, WORLD_ART} from './kidsArt.jsx';
 import {KIDS_SOUNDS} from './kidsSounds.js';
 import {keepFriends, loadFriends} from './kidsTrain.js';
 import {playerAssetUrl} from './playerOrigin';
@@ -7,11 +7,11 @@ import './kids-world.css';
 
 const ANYTHING_ELSE = 'fair';
 const WORLD = [
-  {id: 'road', friend: 'cow', games: ['fire-truck', 'bus-ride', 'big-dig', 'choo-choo', 'car-wash', 'hill-bike', 'gobble-town']},
+  {id: 'road', friend: 'cow', games: ['element-sandbox', 'fire-truck', 'bus-ride', 'big-dig', 'choo-choo', 'car-wash', 'hill-bike', 'gobble-town']},
   {id: 'garden', friend: 'bear', games: ['pizza-oven', 'cake-party', 'giant-garden', 'squish-slice', 'orchard-drop', 'bear-house', 'fluff-salon']},
   {id: 'pond', friend: 'pig', games: ['splash-pond', 'river-ferry', 'fish-stack', 'duckling-dash', 'brush-brush', 'wash-day']},
   {id: 'fair', friend: 'cat', games: ['balloon-parade', 'toy-claw', 'animal-band', 'bubble-meadow', 'marble-run', 'pin-rescue', 'woodblock-shapes']},
-  {id: 'cave', friend: 'bunny', games: ['dino-eggs', 'element-sandbox', 'animal-walk', 'color-pour', 'pebble-swap', 'snow-friends']},
+  {id: 'cave', friend: 'bunny', games: ['dino-eggs', 'animal-walk', 'color-pour', 'pebble-swap', 'snow-friends']},
   {id: 'space', games: ['rocket-ride']},
 ];
 const HOP = [{transform: 'none'}, {transform: 'translateY(-14%) rotate(-5deg)'}, {transform: 'translateY(0) rotate(5deg)'}, {transform: 'none'}];
@@ -107,7 +107,13 @@ function KidsWorld({cars, day, openingId, onPlay, onOpenFridge}) {
                 <li className="kw-spot kw-party">
                   <button type="button" className={`kw-game${here.length === friends.length ? ' is-party' : ''}`} aria-label={`Moon party, ${here.length} of ${friends.length} friends found`} onClick={(event) => party(event.currentTarget)}>
                     <MoonPartyArt friends={friends} here={here} />
-                    <span className="km-sign">{here.length === friends.length ? 'Everyone is here!' : `${here.length} of ${friends.length} friends found`}</span>
+                    <span className="km-sign">
+                      {here.length === friends.length ? 'Everyone is here!' : (
+                        <span className="kw-faces">
+                          {friends.map((kind) => <span key={kind} className={`kw-face${here.includes(kind) ? ' is-here' : ''}`}><FriendFace kind={kind} /></span>)}
+                        </span>
+                      )}
+                    </span>
                   </button>
                 </li>
               )}
