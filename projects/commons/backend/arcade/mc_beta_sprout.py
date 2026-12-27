@@ -20,6 +20,7 @@ from uuid import uuid4
 import httpx
 
 SPROUT_URL = "https://sprout.cozycommons.dev"
+DECK_CARDS = 60  # The most Sprout's state returns. Without ?cards= it sends fewer.
 EventKind = Literal[
     "bed_enter",
     "low_health",
@@ -296,7 +297,11 @@ class SproutBridgeClient:
 
         try:
             with httpx.Client(timeout=self.timeout, follow_redirects=False) as client:
-                state_resp = client.get(f"{self.base_url}/api/sprout/state", headers=self._headers(bearer_token))
+                state_resp = client.get(
+                    f"{self.base_url}/api/sprout/state",
+                    params={"cards": DECK_CARDS},
+                    headers=self._headers(bearer_token),
+                )
                 if state_resp.status_code >= 300:
                     return {**fallback, "reason": f"Sprout returned HTTP {state_resp.status_code}."}
                 state = state_resp.json()
@@ -363,7 +368,7 @@ class SproutBridgeClient:
                     "mastered_cards": int(stats.get("mastered_cards", 0)),
                 },
                 "due_cards": due_cards[:40],
-                "all_cards": formatted_cards[:60],
+                "all_cards": formatted_cards[:DECK_CARDS],
                 "phrase_packs": packs[:48],
                 "situational": SITUATIONAL_PHRASES,
             }

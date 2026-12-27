@@ -27,6 +27,25 @@ export async function steadyFetch(input: string, init: RequestInit = {}, repeata
   return fetch(input, init);
 }
 
+/** Settles by the time limit even when `run` ignores its signal. */
+export async function within<T>(ms: number, outer: AbortSignal | null | undefined, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  outer?.throwIfAborted();
+  const controller = new AbortController();
+  const { signal } = controller;
+  const stop = () => controller.abort(outer?.reason);
+  const timer = setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+  outer?.addEventListener("abort", stop, { once: true });
+  const stopped = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+  });
+  try {
+    return await Promise.race([run(signal), stopped]);
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener("abort", stop);
+  }
+}
+
 export function reloadForNewVersion(error: unknown): boolean {
   if (!(error instanceof Error) || !chunkFailure.test(error.message)) return false;
   try {

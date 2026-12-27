@@ -15,9 +15,13 @@ import { StudySession } from "./StudySession";
 import { WordLists } from "./WordLists";
 import "./words.css";
 
+export type CardsStatus = "complete" | "loading" | "failed";
+
 export interface WordsViewProps extends ShellProps {
   bridgeVisible: boolean;
   cards: EarCard[];
+  cardsStatus: CardsStatus;
+  onRetryCards: () => void;
   feedLibrary: FridgeLibraryItem | null;
   onDeleteCard: (cardId: string) => Promise<void>;
   onCreateCard: (card: Parameters<typeof sproutApi.createCard>[0]) => Promise<void>;
@@ -44,6 +48,8 @@ export function WordsView({
   prefs,
   bridgeVisible,
   cards,
+  cardsStatus,
+  onRetryCards,
   feedLibrary,
   onDeleteCard,
   onCreateCard,
@@ -105,9 +111,10 @@ export function WordsView({
 
   const due = dueSession(items, data.known, Date.now());
   const fresh = due.filter((item) => item.card.reps === 0).length;
+  const caughtUp = due.length === 0 && cardsStatus === "complete";
   const headline =
     due.length === 0
-      ? "You're all caught up"
+      ? { complete: "You're all caught up", loading: "Checking for words to review", failed: "Your words did not all load" }[cardsStatus]
       : fresh === due.length
         ? `${due.length} new ${due.length === 1 ? "word" : "words"} to study`
         : `${due.length} ${due.length === 1 ? "word" : "words"} to review`;
@@ -164,7 +171,16 @@ export function WordsView({
       <section className="wd-hero" aria-labelledby="words-hero">
         <div>
           <h1 id="words-hero">{headline}</h1>
-          <p>{due.length > 0 ? "About 2 minutes" : "Save words while you watch, then come back."}</p>
+          <p role="status">
+            {cardsStatus === "loading"
+              ? "Loading the rest of your words."
+              : cardsStatus === "failed"
+                ? "Some of your words did not load."
+                : due.length > 0
+                  ? "About 2 minutes"
+                  : "Save words while you watch, then come back."}
+          </p>
+          {cardsStatus === "failed" && <Button className="wd-link" onClick={onRetryCards}>Try again</Button>}
           {due.length > 0 && (
             <Button
               className="wd-study"
@@ -177,7 +193,7 @@ export function WordsView({
             </Button>
           )}
         </div>
-        <Avatar id={companionOf(prefs)} mood={due.length === 0 ? "cheer" : "idle"} size={96} />
+        <Avatar id={companionOf(prefs)} mood={caughtUp ? "cheer" : "idle"} size={96} />
       </section>
 
       <div className="wd-setting">

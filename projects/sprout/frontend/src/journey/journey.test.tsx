@@ -94,6 +94,8 @@ describe("JourneyView", () => {
         onShadow={onShadow}
         onStateChanged={async () => {}}
         feedLibrary={feed ? library : null}
+        fridgeFailed={false}
+        fridgeLive
         courseItems={courseItems}
         screening={null}
         completedLessons={noLessons}

@@ -2,11 +2,12 @@ import type { z } from "zod";
 import openBankData from "./data/open-bank.json";
 import phrasePacksData from "./data/phrase-packs.json";
 import { acceptsDirectSql, directSqlInput, directSqlPath, type DirectSqlRunner } from "./direct-sql";
+import { failureResponse } from "./failures";
 import { parseBody, type RouteContext, type SproutServices } from "./routes/context";
 import { graphRoutes } from "./routes/graph";
 import { speechRoutes } from "./routes/speech";
 import { tableRoutes } from "./routes/table";
-import { reviewWord, wordsRoutes } from "./routes/words";
+import { readUserPrefs, reviewWord, wordsRoutes } from "./routes/words";
 import {
   ApiError,
   CardCreateInput,
@@ -72,16 +73,30 @@ interface CorpusRow extends SqlRow {
   created_at: string;
 }
 
-interface TutorSessionRow extends SqlRow {
+interface TutorSessionSummary extends SqlRow {
   id: string;
   lane: string;
   title: string;
-  raw_notes: string;
   extracted_count: number;
   created_at: string;
 }
 
+interface TutorSessionRow extends TutorSessionSummary {
+  raw_notes: string;
+}
+
 const featureRoutes = [wordsRoutes, tableRoutes, speechRoutes, graphRoutes];
+
+const BOOT_CARDS = 40;
+const MAX_STATE_CARDS = 60;
+const BOOT_CARD_BYTES = 16_000;
+const CARD_PAGE = 200;
+// No searched column holds more than 500 characters. SQLite's LIKE fails on patterns over 50 bytes, so search uses instr.
+const MAX_QUERY_LENGTH = 500;
+const DUE = `due_at <= ? AND NOT EXISTS (
+  SELECT 1 FROM saved_words JOIN known_words USING (lane, word, reading)
+  WHERE saved_words.card_id = ear_cards.id AND known_words.source = 'tap'
+)`;
 
 const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/;
 
@@ -137,16 +152,16 @@ export class SproutApp {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (path.startsWith("/_admin/")) {
-      return migrationRequest(request, path, this.storage, this.migrationToken);
-    }
     try {
+      if (path.startsWith("/_admin/")) {
+        return await migrationRequest(request, path, this.storage, this.migrationToken);
+      }
       return await this.dispatch(request, url, path);
     } catch (error) {
       if (error instanceof ApiError) {
         return json({ detail: error.message }, error.status);
       }
-      return json({ detail: "Internal server error" }, 500);
+      return failureResponse(error, request);
     }
   }
 
@@ -171,7 +186,8 @@ export class SproutApp {
     }
 
     if (method === "GET" && path === "/api/sprout/state") {
-      return json(this.getState());
+      const userId = request.headers.get("X-Commons-App-User")?.toLowerCase() ?? null;
+      return json({ user_id: userId, user_prefs: readUserPrefs(this.storage), ...this.getState(url.searchParams.get("cards")) });
     }
 
     if (method === "PATCH" && path === "/api/sprout/prefs") {
@@ -180,8 +196,8 @@ export class SproutApp {
     }
 
     if (method === "GET" && path === "/api/sprout/open-bank") {
-      const lane = url.searchParams.get("lane");
-      return json(this.getOpenBank(lane === "cantonese" || lane === "mandarin" ? lane : undefined));
+      const { version, license, minimal_pairs, learn_shelf } = openBankData;
+      return json({ version, license, minimal_pairs, learn_shelf });
     }
 
     if (method === "GET" && path === "/api/sprout/phrase-packs") {
@@ -192,6 +208,10 @@ export class SproutApp {
     if (method === "POST" && path === "/api/sprout/phrase-packs/import") {
       const input = await parseBody(request, PackImportInput);
       return json(this.importPhrasePack(input.pack_id, input.item_id));
+    }
+
+    if (method === "GET" && path === "/api/sprout/cards") {
+      return json(this.listCards(url.searchParams.get("after") ?? ""));
     }
 
     if (method === "POST" && path === "/api/sprout/cards") {
@@ -215,7 +235,7 @@ export class SproutApp {
     }
 
     if (method === "GET" && path === "/api/sprout/corpus") {
-      const q = (url.searchParams.get("q") ?? "").trim();
+      const q = (url.searchParams.get("q") ?? "").trim().slice(0, MAX_QUERY_LENGTH);
       const langParam = url.searchParams.get("language");
       const language = langParam === "cantonese" || langParam === "mandarin" ? langParam : undefined;
       const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 60) || 60));
@@ -286,34 +306,40 @@ export class SproutApp {
     };
   }
 
-  private dueCards(cards: EarCardRow[], now: number): EarCardRow[] {
-    const tapped = new Set(
-      this.storage
-        .query<{ card_id: string }>(
-          `SELECT card_id FROM saved_words JOIN known_words USING (lane, word, reading) WHERE source = 'tap'`,
-        )
-        .map((row) => row.card_id),
-    );
-    return cards.filter((card) => card.due_at <= now && !tapped.has(card.id));
+  private count(source: string, ...bindings: number[]): number {
+    return this.storage.query<{ count: number }>(`SELECT COUNT(*) AS count FROM ${source}`, ...bindings)[0]?.count ?? 0;
   }
 
-  private getState() {
+  /** Boot gets a small, size-capped set. A caller that asks for `?cards=` gets that many, up to 60. */
+  private firstCards(asked: string | null): EarCardRow[] {
+    const limit = asked !== null && /^[1-9]\d{0,3}$/.test(asked) ? Math.min(Number(asked), MAX_STATE_CARDS) : null;
+    const cards = this.storage.query<EarCardRow>(
+      "SELECT * FROM ear_cards ORDER BY due_at ASC, created_at DESC, id LIMIT ?",
+      limit ?? BOOT_CARDS,
+    );
+    if (limit !== null) return cards;
+    let bytes = 0;
+    return cards.filter((card) => (bytes += new TextEncoder().encode(JSON.stringify(card)).length) <= BOOT_CARD_BYTES);
+  }
+
+  private listCards(after: string) {
+    const cards = this.storage.query<EarCardRow>(
+      "SELECT * FROM ear_cards WHERE id > ? ORDER BY id LIMIT ?",
+      after,
+      CARD_PAGE + 1,
+    );
+    const page = cards.slice(0, CARD_PAGE);
+    return { cards: page, next: cards.length > CARD_PAGE ? page[page.length - 1].id : null };
+  }
+
+  private getState(cards: string | null = null) {
     const prefs = this.formatPrefs(this.ensurePrefs());
     const levels = this.storage.query<LevelRow>("SELECT * FROM level_profiles ORDER BY lane");
     const levelProfiles: Record<string, LevelRow> = {};
     for (const row of levels) levelProfiles[row.lane] = row;
 
-    const cards = this.storage.query<EarCardRow>("SELECT * FROM ear_cards ORDER BY due_at ASC, created_at DESC");
-    const nowMs = this.now();
-    const dueCards = this.dueCards(cards, nowMs);
-    const masteredCount = cards.filter((c) => c.reps >= 2 && c.stability >= 3).length;
-
-    const corpusCount =
-      this.storage.query<{ count: number }>("SELECT COUNT(*) AS count FROM user_corpus")[0]?.count ?? 0;
-    const reviewCount =
-      this.storage.query<{ count: number }>("SELECT COUNT(*) AS count FROM review_logs")[0]?.count ?? 0;
-    const sessions = this.storage.query<TutorSessionRow>(
-      "SELECT * FROM tutor_sessions ORDER BY created_at DESC LIMIT 12",
+    const sessions = this.storage.query<TutorSessionSummary>(
+      "SELECT id, lane, title, extracted_count, created_at FROM tutor_sessions ORDER BY created_at DESC LIMIT 12",
     );
     const completedLessons = this.storage
       .query<{ lesson_id: string }>(
@@ -324,15 +350,15 @@ export class SproutApp {
     return {
       prefs,
       level_profiles: levelProfiles,
-      ear_cards: cards,
+      ear_cards: this.firstCards(cards),
       tutor_sessions: sessions,
       completed_lessons: completedLessons,
       stats: {
-        total_cards: cards.length,
-        due_cards: dueCards.length,
-        mastered_cards: masteredCount,
-        total_reviews: reviewCount,
-        personal_corpus_count: corpusCount,
+        total_cards: this.count("ear_cards"),
+        due_cards: this.count(`ear_cards WHERE ${DUE}`, this.now()),
+        mastered_cards: this.count("ear_cards WHERE reps >= 2 AND stability >= 3"),
+        total_reviews: this.count("review_logs"),
+        personal_corpus_count: this.count("user_corpus"),
         open_phrase_packs: phrasePacksData.packs.length,
         completed_lessons: completedLessons.length,
       },
@@ -356,17 +382,6 @@ export class SproutApp {
       nowIso,
     );
     return this.formatPrefs(this.ensurePrefs());
-  }
-
-  private getOpenBank(lane?: LaneType) {
-    if (!lane) return openBankData;
-    const shelfLang = lane === "cantonese" ? "yue" : "cmn";
-    return {
-      ...openBankData,
-      ear_ladder: { [lane]: openBankData.ear_ladder[lane] },
-      minimal_pairs: { [lane]: openBankData.minimal_pairs[lane] },
-      learn_shelf: openBankData.learn_shelf.filter((item) => item.lang === shelfLang || item.lang === "both"),
-    };
   }
 
   private getPhrasePacks(levelFilter: string | null) {
@@ -531,9 +546,9 @@ export class SproutApp {
       bindings.push(language);
     }
     if (query) {
-      clauses.push("(text LIKE ? OR reading LIKE ? OR english LIKE ? OR notes LIKE ? OR source_label LIKE ?)");
-      const pattern = `%${query}%`;
-      bindings.push(pattern, pattern, pattern, pattern, pattern);
+      const columns = ["text", "reading", "english", "notes", "source_label"];
+      clauses.push(`(${columns.map((column) => `instr(lower(${column}), lower(?)) > 0`).join(" OR ")})`);
+      bindings.push(...columns.map(() => query));
     }
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.storage.query<CorpusRow>(
@@ -734,12 +749,14 @@ export class SproutApp {
     const state = this.getState();
     const lane = state.prefs.primary_lane;
     const profile = state.level_profiles[lane] ?? null;
-    const nowMs = this.now();
-    const dueCards = this.dueCards(state.ear_cards, nowMs).slice(0, 8);
-    const weakCards = [...state.ear_cards]
-      .filter((c) => c.lapses > 0 || c.difficulty >= 5.5)
-      .sort((a, b) => b.lapses - a.lapses || b.difficulty - a.difficulty)
-      .slice(0, 6);
+    const dueCards = this.storage.query<EarCardRow>(
+      `SELECT * FROM ear_cards WHERE ${DUE} ORDER BY due_at ASC, created_at DESC LIMIT 8`,
+      this.now(),
+    );
+    const weakCards = this.storage.query<EarCardRow>(
+      `SELECT * FROM ear_cards WHERE lapses > 0 OR difficulty >= 5.5
+       ORDER BY lapses DESC, difficulty DESC, due_at ASC, created_at DESC LIMIT 6`,
+    );
     const recentCorpus = this.storage.query<CorpusRow>(
       "SELECT * FROM user_corpus WHERE language = ? ORDER BY created_at DESC LIMIT 8",
       lane,

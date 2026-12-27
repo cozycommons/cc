@@ -1,6 +1,7 @@
 import type { LaneType } from "../../src/contracts/watch.ts";
-import type { ReviewExtras } from "../../src/contracts/words.ts";
-import { SIGNED_OUT_EVENT, steadyFetch } from "./steady";
+import type { ReviewExtras, UserPrefs } from "../../src/contracts/words.ts";
+import { isLibraryList } from "./libraries";
+import { SIGNED_OUT_EVENT, steadyFetch, within } from "./steady";
 
 export type Lane = LaneType;
 
@@ -53,14 +54,16 @@ export interface TutorSession {
   id: string;
   lane: Lane;
   title: string;
-  raw_notes: string;
   extracted_count: number;
   created_at: string;
 }
 
 export interface SproutState {
+  user_id: string | null;
+  user_prefs: UserPrefs;
   prefs: SproutPrefs;
   level_profiles: Record<string, LevelProfile>;
+  /** The cards due first. `stats.total_cards` counts them all and `allCards` loads them. */
   ear_cards: EarCard[];
   tutor_sessions: TutorSession[];
   completed_lessons?: string[];
@@ -203,6 +206,15 @@ export interface ActiveRelease {
 export const sproutApi = {
   health: () => api<SproutHealth>("/api/sprout/health"),
   state: () => api<SproutState>("/api/sprout/state"),
+  allCards: async (): Promise<EarCard[]> => {
+    const cards: EarCard[] = [];
+    for (let after: string | null = ""; after !== null; ) {
+      const page: { cards: EarCard[]; next: string | null } = await api(`/api/sprout/cards?after=${encodeURIComponent(after)}`);
+      cards.push(...page.cards);
+      after = page.next;
+    }
+    return cards.sort((a, b) => a.due_at - b.due_at || b.created_at.localeCompare(a.created_at));
+  },
   openBank: () => api<OpenBank>("/api/sprout/open-bank"),
   phrasePacks: () => api<{ license: string; packs: PhrasePack[] }>("/api/sprout/phrase-packs"),
   release: async (channel = "live"): Promise<ActiveRelease | null> => {
@@ -307,9 +319,15 @@ export interface FridgeTicket {
   content_origin_isolated?: boolean;
 }
 
-async function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers);
-  if (init?.body && !headers.has("Content-Type")) {
+const FRIDGE_REQUEST_MS = 12_000;
+
+function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  return within(FRIDGE_REQUEST_MS, init?.signal, (signal) => sendFridgeRequest<T>(path, { ...init, signal }));
+}
+
+async function sendFridgeRequest<T>(path: string, init: RequestInit): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const response = await steadyFetch(path, { ...init, headers, credentials: "same-origin" }, true);
@@ -338,17 +356,11 @@ function withHttpsBaseUrl(ticket: FridgeTicket): FridgeTicket {
 }
 
 export const fridgeApi = {
+  /** Rejects when the list did not load, so a failure is never mistaken for an empty Fridge. */
   library: async (): Promise<FridgeLibraryItem[]> => {
-    try {
-      const data = await fridgeRequest<{ items?: FridgeLibraryItem[] }>("/_commons/fridge/library");
-      return Array.isArray(data.items) ? data.items : [];
-    } catch {
-      return [];
-    }
-  },
-  libraryStrict: async (): Promise<FridgeLibraryItem[]> => {
-    const data = await fridgeRequest<{ items?: FridgeLibraryItem[] }>("/_commons/fridge/library");
-    return Array.isArray(data.items) ? data.items : [];
+    const data = await fridgeRequest<{ items?: unknown } | null>("/_commons/fridge/library");
+    if (!isLibraryList(data?.items)) throw new Error("Fridge returned an invalid library list");
+    return data.items;
   },
   members: (libraryId: string, cursor?: string) =>
     fridgeRequest<{ members: FridgeMember[]; next: string | null }>(

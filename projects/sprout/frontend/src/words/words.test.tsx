@@ -84,7 +84,7 @@ describe("Words study session", () => {
     act(async () =>
       root.render(
         <WordsView
-          lane="cantonese" userId="u" prefs={defaultUserPrefs} bridgeVisible cards={[card]} feedLibrary={feed}
+          lane="cantonese" userId="u" prefs={defaultUserPrefs} bridgeVisible cards={[card]} cardsStatus="complete" onRetryCards={() => {}} feedLibrary={feed}
           onPrefsChange={async () => {}} onOpenClip={() => {}} onOpenCourseLesson={() => {}} onShadow={onShadow}
           onStateChanged={async () => {}} onDeleteCard={async () => {}}
           onCreateCard={async () => {}} onOpenPractice={() => {}} onOpenOnboarding={() => {}}

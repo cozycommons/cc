@@ -19,7 +19,9 @@ const lostSeat = (error: unknown) => error instanceof Error && "status" in error
 interface TableOptions extends Pick<ShellProps, "lane" | "userId" | "prefs"> {
   companion: AvatarId;
   bites: BiteItem[];
+  /** Bites can be offered. Unless `settled` they may be starter bites, which are not saved before one is played. */
   ready: boolean;
+  settled: boolean;
   prefer: readonly string[];
 }
 
@@ -31,14 +33,15 @@ export interface Playing {
   substituted: boolean;
 }
 
-export function useTable({ lane, userId, prefs, companion, bites, ready, prefer }: TableOptions) {
+export function useTable({ lane, userId, prefs, companion, bites, ready, settled, prefer }: TableOptions) {
   const [tables, setTables] = useState<TableSummary[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [table, setTable] = useState<TableDetail | null>(null);
   const [solo, setSolo] = useState<SoloDay | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const locked = useRef("");
+  const locking = useRef<{ key: string; winner: Promise<TableDetail> } | null>(null);
+  const provisional = useRef<BiteItem[] | null>(null);
   const pollError = useRef<string | null>(null);
   const kids = prefs.audience_preset === "kids";
 
@@ -101,22 +104,33 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, prefer 
   const today = soloDay();
   const dinerFor = (day: string, seed: string) => ({ feed: feedPool(bites), open: openPool, lane, kids, day, seed, prefer });
 
-  useEffect(() => {
-    if (!family || !ready || family.bites.length >= 3) return;
-    const key = `${family.id} ${family.day}`;
-    if (locked.current === key) return;
-    locked.current = key;
-    lockBites(family.id, family.day, proposeDishes(dinerFor(family.day, key))).then(setTable, (error) => {
-      locked.current = "";
-      setProblem(message(error));
+  const dishesFor = (detail: TableDetail) => proposeDishes(dinerFor(detail.day, `${detail.id} ${detail.day}`));
+  const unlocked = family && family.bites.length < 3 ? family : null;
+
+  /** Resolves with the family's bites, which are someone else's when they locked theirs first. */
+  function lock(detail: TableDetail): Promise<TableDetail> {
+    const key = `${detail.id} ${detail.day}`;
+    if (locking.current?.key === key) return locking.current.winner;
+    const winner = lockBites(detail.id, detail.day, dishesFor(detail));
+    locking.current = { key, winner };
+    winner.then(setTable, () => {
+      if (locking.current?.winner === winner) locking.current = null;
+      setProblem("Your family's bites could not be opened. Try again.");
     });
+    return winner;
+  }
+
+  useEffect(() => {
+    if (unlocked && settled) void lock(unlocked).catch(() => undefined);
   });
 
   useEffect(() => {
-    if (!alone || !ready || (solo?.lane === lane && solo.day === today)) return;
+    if (!alone || !ready) return;
+    if (solo?.lane === lane && solo.day === today && !(provisional.current && (settled || provisional.current !== bites))) return;
     const saved = loadSolo(userId, lane, today);
     const next = saved ?? { lane, day: today, bites: proposeDishes(dinerFor(today, `${userId} ${today}`)), done: {} };
-    if (!saved) saveSolo(userId, next);
+    provisional.current = saved || settled ? null : bites;
+    if (!saved && settled) saveSolo(userId, next);
     setSolo(next);
   });
 
@@ -140,7 +154,16 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, prefer 
           })),
         }
       : null;
-  const current = family ?? own;
+  const current = unlocked && ready && !settled ? { ...unlocked, bites: dishesFor(unlocked) } : (family ?? own);
+
+  function serve(detail: TableDetail | null, slot: number, substitute = false): Playing | null {
+    const dish = detail?.bites.find((entry) => entry.slot === slot);
+    if (!dish || !detail) return null;
+    const found = dishFor(substitute ? { ...dish, biteId: "unavailable" } : dish, dinerFor(detail.day, detail.id));
+    return { tableId: detail.id, slot, day: detail.day, ...found };
+  }
+  const serveLatest = useRef(serve);
+  serveLatest.current = serve;
 
   function show(detail: TableDetail) {
     setTable(detail);
@@ -211,11 +234,18 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, prefer 
       setProblem(null);
       await leaveSeat();
     },
-    open(slot: number, substitute = false): Playing | null {
-      const dish = current?.bites.find((entry) => entry.slot === slot);
-      if (!dish || !current) return null;
-      const found = dishFor(substitute ? { ...dish, biteId: "unavailable" } : dish, dinerFor(current.day, current.id));
-      return { tableId: current.id, slot, day: current.day, ...found };
+    open: (slot: number, substitute = false) => serve(current, slot, substitute),
+    /** Makes the day's bites final before one plays, so what is played and what is recorded always match. */
+    async start(slot: number): Promise<Playing | null> {
+      if (unlocked) {
+        const winner = await lock(unlocked).catch(() => null);
+        return serveLatest.current(winner, slot);
+      }
+      if (!family && solo && provisional.current) {
+        provisional.current = null;
+        saveSolo(userId, solo);
+      }
+      return serve(current, slot);
     },
     async finish(slot: number, day: string, score: number | null) {
       if (!family) {

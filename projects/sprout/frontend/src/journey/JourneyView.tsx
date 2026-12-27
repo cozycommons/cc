@@ -35,10 +35,13 @@ const PlayCorner = lazy(() => import("../kids/PlayCorner").then((m) => ({ defaul
 
 export interface JourneyViewProps extends ShellProps {
   feedLibrary: FridgeLibraryItem | null | undefined;
+  fridgeFailed: boolean;
+  /** The list came from Fridge on this visit, not from the copy kept on the device. */
+  fridgeLive: boolean;
   courseItems: FridgeLibraryItem[] | null;
   screening: FridgeLibraryItem | null;
   completedLessons: readonly string[];
-  cards: readonly EarCard[];
+  cards: readonly EarCard[] | null;
   reviews: number;
   onOpenCourse: (courseId: string) => void;
   onOpenLibrary: (section: LibrarySection) => void;
@@ -50,6 +53,9 @@ export interface JourneyViewProps extends ShellProps {
   onOpenGraph: (nodeId: string | null) => void;
 }
 
+// Counted from page load. The minimum lets files that are already loaded settle when Home opens again.
+const BITES_WAIT_MS = 1_200;
+const BITES_MIN_WAIT_MS = 300;
 const views = ["simple", "detailed"] as const;
 type RoadView = (typeof views)[number];
 const viewNames: Record<RoadView, string> = { simple: "Simple", detailed: "Detailed" };
@@ -65,6 +71,8 @@ export function JourneyView({
   onShadow,
   onStateChanged,
   feedLibrary,
+  fridgeFailed,
+  fridgeLive,
   courseItems,
   screening,
   completedLessons,
@@ -79,7 +87,7 @@ export function JourneyView({
   onOpenOnboarding,
   onOpenGraph,
 }: JourneyViewProps) {
-  const { published, ready } = usePublished(feedLibrary === null ? null : feedLibrary?.library_id);
+  const { published, ready, retry } = usePublished(feedLibrary === null ? null : feedLibrary?.library_id);
   const { graph, feed } = published;
   const courses = useCourses(courseItems, userId, completedLessons);
   const progress = useProgress(graph);
@@ -89,13 +97,20 @@ export function JourneyView({
   const active = journey.find((entry) => entry.state === "active") ?? null;
   const travelled = journey.filter(({ state }) => state === "done" || state === "known").length;
   const [companion, kidsOnly] = [companionOf(prefs), prefs.audience_preset === "kids"];
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), Math.max(BITES_MIN_WAIT_MS, BITES_WAIT_MS - performance.now()));
+    return () => clearTimeout(timer);
+  }, []);
+  const loaded = ready && !published.failed && progress.settled;
   const table = useTable({
     lane,
     userId,
     prefs,
     companion,
     bites: published.bites,
-    ready: ready && progress.settled,
+    ready: loaded || waited || fridgeFailed || published.failed,
+    settled: loaded && fridgeLive,
     prefer: (active?.stop[lane].nodes ?? []).flatMap((id) =>
       id.startsWith("pattern:") && masteryOf(id) === 0 ? [id.slice("pattern:".length)] : [],
     ),
@@ -119,9 +134,13 @@ export function JourneyView({
     played.current = playing !== null;
   }, [playing]);
 
-  function play(slot: number) {
+  const [opening, setOpening] = useState(false);
+  async function play(slot: number) {
+    if (opening) return;
     table.clearProblem();
-    setPlaying(table.open(slot));
+    setOpening(true);
+    setPlaying(await table.start(slot));
+    setOpening(false);
   }
 
   async function credit(nodes: readonly string[]) {
@@ -223,10 +242,28 @@ export function JourneyView({
           stop={active}
           companion={companion}
           peek={table.open}
-          onPlay={play}
+          onPlay={(slot) => void play(slot)}
           onOpenStop={setOpened}
           onOpenGraph={() => onOpenGraph(null)}
         />
+      {opening && <p className="sf-offline" role="status">Opening your family's bites.</p>}
+      {published.failed || courses.failed ? (
+        <p className="sf-offline" role="status">
+          Some of your Fridge did not load. You can still start today.{" "}
+          <Button
+            onClick={() => {
+              if (published.failed) retry();
+              if (courses.failed) courses.retry();
+            }}
+          >
+            Try again
+          </Button>
+        </p>
+      ) : (
+        waited && !ready && !fridgeFailed && (
+          <p className="sf-offline" role="status">Your Fridge is slow today. Start with these bites while it catches up.</p>
+        )
+      )}
       {kidsOnly && (
         <LazyBoundary>
           <PlayCorner
@@ -241,7 +278,7 @@ export function JourneyView({
           />
         </LazyBoundary>
       )}
-      <FamilyStrip table={table} userId={userId} companion={companion} onPlay={play} onOpenOnboarding={onOpenOnboarding} />
+      <FamilyStrip table={table} userId={userId} companion={companion} onPlay={(slot) => void play(slot)} onOpenOnboarding={onOpenOnboarding} />
       <CourseRail lane={lane} userId={userId} courses={courses} onOpenLesson={onOpenCourseLesson} onOpenCourse={onOpenCourse} />
       {feed && feedLibrary && (
         <ClipRail

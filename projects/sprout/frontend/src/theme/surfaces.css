@@ -740,7 +740,7 @@ body:has(.sf-app[data-surface="paper"]) {
   color: #7c1f19;
 }
 
-.sf-offline {
+[data-surface] p.sf-offline {
   margin: 0 16px 16px;
   padding: 10px 16px;
   border: 1px solid var(--line);
@@ -749,6 +749,19 @@ body:has(.sf-app[data-surface="paper"]) {
   color: var(--dim);
   font-size: 14px;
   text-align: center;
+}
+
+[data-surface] .sf-offline button {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  cursor: pointer;
 }
 
 .sf-toast {

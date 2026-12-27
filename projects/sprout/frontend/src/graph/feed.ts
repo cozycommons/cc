@@ -13,7 +13,7 @@ export interface Published {
   failed: boolean;
 }
 
-const MAX_ATTEMPTS = 6;
+const LIMITS = { maxAttempts: 6, maxMs: 20_000 };
 const nothing: Published = { graph: coreGraph, feed: null, bites: [], failed: false };
 const loads = new Map<string, Promise<Published>>();
 
@@ -46,10 +46,9 @@ export function graphFromFeed(feed: FeedManifest): Graph {
 }
 
 async function load(libraryId: string): Promise<Published> {
-  const options = { maxAttempts: MAX_ATTEMPTS };
-  const optional = (path: string) => keptJson(libraryId, path, () => fetchOptionalFridgeJson(libraryId, path, options));
+  const optional = (path: string) => keptJson(libraryId, path, () => fetchOptionalFridgeJson(libraryId, path, LIMITS));
   const [feedResult, graphResult, bitesResult] = await Promise.allSettled([
-    keptJson(libraryId, "feed.json", async () => (await fetchFridgeJson<unknown>(libraryId, "feed.json", options)).data).then(
+    keptJson(libraryId, "feed.json", async () => (await fetchFridgeJson<unknown>(libraryId, "feed.json", LIMITS)).data).then(
       (data) => FeedManifest.parse(data),
     ),
     optional("graph.json").then((data) => (data === null ? null : LearningGraph.parse(data))),
@@ -61,7 +60,7 @@ async function load(libraryId: string): Promise<Published> {
     graph: mergeGraphs(coreGraph, ...(feed ? [graphFromFeed(feed)] : []), ...(published ? [published] : [])),
     feed,
     bites: bitesResult.status === "fulfilled" ? bitesResult.value : [],
-    failed: feed === null || graphResult.status === "rejected",
+    failed: feed === null || graphResult.status === "rejected" || bitesResult.status === "rejected",
   };
 }
 

@@ -18,9 +18,11 @@ export function lessonsDoneIn(models: readonly CourseModel[], lane: LaneType): n
   return models.reduce((sum, model) => sum + (courseLane(model.course) === lane ? model.lessonsDone : 0), 0);
 }
 
-export function useCourses(libraries: FridgeLibraryItem[] | null, userId: string | null, completed: readonly string[]): Courses {
+export function useCourses(libraries: FridgeLibraryItem[] | null, userId: string | null, completed: readonly string[]): Courses & { failed: boolean; retry: () => void } {
   const libraryId = findCatalogLibrary(libraries ?? [])?.library_id ?? null;
   const [loaded, setLoaded] = useState<{ libraryId: string; catalog: SproutFridgeCatalog | null } | null>(null);
+
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!libraryId) return;
@@ -30,7 +32,7 @@ export function useCourses(libraries: FridgeLibraryItem[] | null, userId: string
     };
     loadFridgeCatalog(libraryId, { signal: controller.signal }).then(({ catalog }) => settle(catalog), () => settle(null));
     return () => controller.abort();
-  }, [libraryId]);
+  }, [libraryId, attempt]);
 
   const current = loaded?.libraryId === libraryId ? loaded : null;
   return useMemo(() => {
@@ -39,6 +41,11 @@ export function useCourses(libraries: FridgeLibraryItem[] | null, userId: string
     return {
       libraryId,
       loading: libraries === null || (libraryId !== null && current === null),
+      failed: current !== null && current.catalog === null,
+      retry: () => {
+        setLoaded(null);
+        setAttempt((count) => count + 1);
+      },
       models: current?.catalog ? courseModels(current.catalog, completedIds, touched) : [],
       touched,
       completedIds,

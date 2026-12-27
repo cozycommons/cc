@@ -50,7 +50,7 @@ export function countLearnedWords(
   return seen.size;
 }
 
-export function useLearnedWords(lane: LaneType, cards: readonly EarCard[]): number | null {
+export function useLearnedWords(lane: LaneType, cards: readonly EarCard[] | null): number | null {
   const [known, setKnown] = useState<KnownWord[] | null>(null);
   useEffect(() => {
     let active = true;
@@ -64,5 +64,5 @@ export function useLearnedWords(lane: LaneType, cards: readonly EarCard[]): numb
       active = false;
     };
   }, []);
-  return useMemo(() => (known ? countLearnedWords(lane, known, cards) : null), [lane, known, cards]);
+  return useMemo(() => (known && cards ? countLearnedWords(lane, known, cards) : null), [lane, known, cards]);
 }

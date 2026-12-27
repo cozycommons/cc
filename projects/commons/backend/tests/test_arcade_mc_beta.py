@@ -6,10 +6,11 @@ import zipfile
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from arcade import mc_beta
+from arcade import mc_beta, mc_beta_sprout
 from commons_account.routes import current_user
 
 
@@ -452,3 +453,20 @@ def test_sprout_companion_events_sse_and_fsrs_proxy():
     assert len(sprout.saved) == 1
 
 
+def test_sprout_deck_asks_for_and_receives_sixty_cards(monkeypatch):
+    def sprout(request):
+        if request.url.path == "/api/sprout/phrase-packs":
+            return httpx.Response(200, json={"packs": []})
+        assert request.url.path == "/api/sprout/state"
+        limit = min(int(request.url.params.get("cards", 40)), 60)
+        cards = [{"id": f"card-{i}", "english": f"Meaning {i}", "due_at": i} for i in range(limit)]
+        return httpx.Response(200, json={"prefs": {"primary_lane": "mandarin"}, "ear_cards": cards, "stats": {"total_cards": 500, "due_cards": 500}})
+
+    client = httpx.Client
+    monkeypatch.setattr(mc_beta_sprout.httpx, "Client", lambda **kwargs: client(transport=httpx.MockTransport(sprout), **kwargs))
+    deck = mc_beta_sprout.SproutBridgeClient(mc_beta_sprout.SPROUT_URL, "s" * 32).fetch_deck("synthetic-token")
+
+    assert deck["connected"] is True
+    assert [card["id"] for card in deck["all_cards"]] == [f"card-{i}" for i in range(60)]
+    assert len(deck["due_cards"]) == 40
+    assert deck["stats"]["total_cards"] == 500

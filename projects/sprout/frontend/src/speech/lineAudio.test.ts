@@ -3,7 +3,7 @@ import { clearFridgeDataCache } from "../fridgeData";
 import { loadLineAudio } from "./lineAudio";
 
 const ref = { label: "sprout-watch-feed", path: "clips/a/line-l1.m4a" };
-const library = (library_id: string, published_at: string) => ({ library_id, label: ref.label, published_at });
+const library = (library_id: string, published_at: string) => ({ library_id, label: ref.label, kind: "media", published_at });
 let replies: Response[];
 let calls: string[];
 
