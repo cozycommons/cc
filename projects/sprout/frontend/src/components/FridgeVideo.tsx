@@ -12,6 +12,7 @@ import {
   savePlaybackRate,
   type PlaybackRate,
 } from "../library/playbackStore";
+import { useNativePlayback } from "../nativePlayback";
 import "../library/library.css";
 
 const SLOW_LOAD_MS = 6_000;
@@ -28,6 +29,7 @@ export interface NextUpAction {
 export interface FridgeVideoProps {
   src: string;
   testId: string;
+  title?: string;
   onReady: () => void;
   onError: () => void;
   onRetry?: (resumeAtSec: number) => void;
@@ -60,6 +62,7 @@ function isArrowNavControl(target: EventTarget | null): boolean {
 export function FridgeVideo({
   src,
   testId,
+  title = "",
   onReady,
   onError,
   onRetry,
@@ -74,6 +77,12 @@ export function FridgeVideo({
 }: FridgeVideoProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  useNativePlayback(videoRef, {
+    id: mediaKey ?? testId,
+    title: cleanDisplayTitle(title, "Sprout lesson"),
+    artist: "Sprout",
+    kind: "video",
+  });
   const [ready, setReady] = useState(false);
   const [slow, setSlow] = useState(false);
   const [rate, setRate] = useState<PlaybackRate>(() => loadPlaybackRate(userId));

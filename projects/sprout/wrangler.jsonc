@@ -12,7 +12,7 @@
     "directory": "./frontend/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/health", "/api/*", "/_admin/*"]
+    "run_worker_first": ["/health", "/app-manifest.json", "/api/*", "/_admin/*"]
   },
   "durable_objects": {
     "bindings": [

@@ -1,7 +1,7 @@
 import { json } from "./storage";
 
 const ROUTE_WORDS = new Set([
-  "api", "_admin", "sprout", "blobs", "release", "speech", "brief", "cards", "corpus", "course-progress", "graph", "health",
+  "api", "_admin", "app-manifest.json", "sprout", "blobs", "release", "speech", "brief", "cards", "corpus", "course-progress", "graph", "health",
   "known-words", "level-set", "lines", "open-bank", "phrase-packs", "prefs", "review", "saved-lines", "sql", "state",
   "tables", "tutor", "user-prefs", "words", "agent", "bites", "completions", "event", "export", "import", "ingest",
   "invite", "join", "known", "live", "membership", "progress", "reset", "save", "score", "status", "test",

@@ -2,6 +2,7 @@ import { blobRoutes, type BlobEnv } from "@cozy/app/blobs";
 import type { AppUser, UserId } from "@cozy/app";
 import { acceptsDirectSql, directSqlPath } from "./direct-sql";
 import { askObject, unavailable } from "./failures";
+import { appManifestRoute, isAppManifestPath } from "./routes/appManifest";
 import { SPEECH_AGENT, speechAgentPath } from "./routes/speech";
 import { hasMigrationToken, json, matchesFingerprint } from "./storage";
 import { refuseTestReset, testResetPath } from "./testReset";
@@ -39,6 +40,8 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
   if (request.method === "GET" && path === "/health") {
     return json({ status: "ok", app: "sprout" });
   }
+
+  if (isAppManifestPath(path)) return appManifestRoute(request, env.ASSETS);
 
   if (path.startsWith("/_admin/")) {
     if (!hasMigrationToken(request, env.MIGRATION_TOKEN)) {
