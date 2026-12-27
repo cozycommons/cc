@@ -35,6 +35,11 @@ impl GarbageQueue {
         self.batches.iter().map(|b| u32::from(b.lines)).sum()
     }
 
+    /// The last hole column and the generator that draws the next one.
+    pub fn hole_history(&self) -> (Option<u8>, TapRng) {
+        (self.last_hole, self.rng)
+    }
+
     /// Restarts the clock for everything queued. A fully cancelled attack arrives as zero
     /// lines, which queues nothing but still restarts the clock.
     pub(crate) fn receive(&mut self, lines: u16, hole_hint: Option<u8>, grace_ms: u32) {
@@ -68,10 +73,8 @@ impl GarbageQueue {
     /// stays behind waits a new grace.
     pub(crate) fn rise(&mut self, limit: u8, grace_ms: u32) -> Vec<(u8, u8)> {
         let mut rises = Vec::new();
-        if self.batches.front().is_none_or(|batch| batch.grace_ms > 0) {
-            return rises;
-        }
-        let mut left = u16::from(limit);
+        let ready = self.batches.front().is_some_and(|batch| batch.grace_ms == 0);
+        let mut left = if ready { u16::from(limit) } else { 0 };
         while let Some((taken, hole_hint)) = self.take_front(left) {
             left -= taken;
             rises.push((taken as u8, self.next_hole(taken, hole_hint)));
@@ -83,11 +86,8 @@ impl GarbageQueue {
     }
 
     fn take_front(&mut self, limit: u16) -> Option<(u16, Option<u8>)> {
-        let front = self.batches.front_mut()?;
+        let front = self.batches.front_mut().filter(|_| limit > 0)?;
         let taken = front.lines.min(limit);
-        if taken == 0 {
-            return None;
-        }
         let hole_hint = front.hole_hint;
         front.lines -= taken;
         if front.lines == 0 {
@@ -98,16 +98,13 @@ impl GarbageQueue {
 
     fn next_hole(&mut self, rows: u16, hole_hint: Option<u8>) -> u8 {
         let width = WIDTH as u16;
+        let repeat_percent = if rows <= 2 { 28 } else { 15 };
         let hole = match (hole_hint, self.last_hole) {
             (Some(hole), _) => hole,
             (None, None) => (self.rng.draw() % width) as u8,
+            (None, Some(last)) if self.rng.draw() % 100 < repeat_percent => last,
             (None, Some(last)) => {
-                let repeat_percent = if rows <= 2 { 28 } else { 15 };
-                if self.rng.draw() % 100 < repeat_percent {
-                    last
-                } else {
-                    ((u16::from(last) + 1 + self.rng.draw() % (width - 1)) % width) as u8
-                }
+                ((u16::from(last) + 1 + self.rng.draw() % (width - 1)) % width) as u8
             }
         };
         self.last_hole = Some(hole);

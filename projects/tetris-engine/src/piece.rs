@@ -33,19 +33,15 @@ impl Piece {
 
     /// SRS pivot offsets by facing. Kick `i` moves the pivot by `from[i] - to[i]`.
     fn offsets(self, facing: Rotation) -> &'static [(i8, i8)] {
-        const NONE: [(i8, i8); 5] = [(0, 0); 5];
         match (self, facing) {
-            (Self::O, Rotation::North) => &[(0, 0)],
-            (Self::O, Rotation::East) => &[(0, -1)],
-            (Self::O, Rotation::South) => &[(-1, -1)],
-            (Self::O, Rotation::West) => &[(-1, 0)],
+            (Self::O, _) => &[(0, 0)],
             (Self::I, Rotation::North) => &[(0, 0), (-1, 0), (2, 0), (-1, 0), (2, 0)],
             (Self::I, Rotation::East) => &[(-1, 0), (0, 0), (0, 0), (0, 1), (0, -2)],
             (Self::I, Rotation::South) => &[(-1, 1), (1, 1), (-2, 1), (1, 0), (-2, 0)],
             (Self::I, Rotation::West) => &[(0, 1), (0, 1), (0, 1), (0, -1), (0, 2)],
             (_, Rotation::East) => &[(0, 0), (1, 0), (1, -1), (0, 2), (1, 2)],
             (_, Rotation::West) => &[(0, 0), (-1, 0), (-1, -1), (0, 2), (-1, 2)],
-            (_, Rotation::North | Rotation::South) => &NONE,
+            (_, Rotation::North | Rotation::South) => &[(0, 0); 5],
         }
     }
 }
@@ -101,8 +97,9 @@ impl ActivePiece {
     }
 
     pub fn cells(&self) -> [(i8, i8); 4] {
+        let turned = if self.piece == Piece::O { Rotation::North } else { self.rotation };
         self.piece.north().map(|cell| {
-            let (dx, dy) = self.rotation.apply(cell);
+            let (dx, dy) = turned.apply(cell);
             (self.x + dx, self.y + dy)
         })
     }

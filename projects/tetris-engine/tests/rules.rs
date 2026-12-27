@@ -11,7 +11,7 @@ fn game(rows: &[&str]) -> GameState {
         }
     }
     let mut game = GameState::new(Rules::tetris_friends(), 1);
-    game.board = Board::from_columns(columns).unwrap();
+    game.board = Board::from_columns(columns);
     for piece in Piece::ALL {
         game.apply(Action::Reveal(piece)).unwrap();
     }
@@ -51,17 +51,14 @@ fn seeded_pieces_and_holes_match_the_game() {
         let pieces: String = Dealer::new(seed).take(28).map(|p| format!("{p:?}")).collect();
         assert_eq!(pieces, dealt);
     }
-    let mut game = game(&[]);
-    let holes: String = (0..24)
-        .map(|i| {
-            game.active = Some(ActivePiece::new(Piece::O, 0, 5));
-            receive_ready(&mut game, if i % 2 == 0 { 1 } else { 4 });
-            lock(&mut game);
-            let hole = (0..10).find(|&x| !game.board.is_filled(x, 0)).unwrap();
-            (game.board, game.garbage_rows, game.top_out) = (Board::default(), 0, None);
-            hole.to_string()
-        })
-        .collect();
+    let (mut game, mut holes) = (game(&[]), String::new());
+    for i in 0..24 {
+        game.active = Some(ActivePiece::new(Piece::O, 0, 5));
+        receive_ready(&mut game, if i % 2 == 0 { 1 } else { 4 });
+        lock(&mut game);
+        holes += &(0..10).find(|&x| !game.board.is_filled(x, 0)).unwrap().to_string();
+        (game.board, game.garbage_rows, game.top_out) = (Board::default(), 0, None);
+    }
     assert_eq!(holes, "255778874084915126100746");
 }
 
@@ -76,22 +73,6 @@ fn garbage_waits_out_a_speed_adjusted_grace() {
         game.apply(Action::Elapse { ms }).unwrap();
         assert_eq!(lock(&mut game).garbage_risen, risen, "{ms} ms at speed {speed}");
     }
-}
-
-#[test]
-fn any_arrival_or_own_clear_restarts_the_whole_queue() {
-    let mut game = game(&["..########"; 3]);
-    receive(&mut game, 3);
-    game.apply(Action::Elapse { ms: 400 }).unwrap();
-    receive(&mut game, 2);
-    assert_eq!(pending(&game), [(3, 500), (2, 500)]);
-    game.apply(Action::Elapse { ms: 499 }).unwrap();
-    receive_ready(&mut game, 0);
-    assert_eq!(pending(&game), [(3, 0), (2, 0)]);
-    game.active = Some(ActivePiece::new(Piece::O, 0, 5));
-    let clear = lock(&mut game);
-    assert_eq!((clear.lines, clear.attack, clear.sent, clear.garbage_risen), (2, 1, 0, 0));
-    assert_eq!(pending(&game), [(2, 500), (2, 500)]);
 }
 
 #[test]
@@ -113,6 +94,41 @@ fn the_well_holds_twenty_garbage_rows() {
     assert_eq!((lock(&mut game).garbage_risen, game.garbage_rows), (5, 20));
     game.apply(Action::Elapse { ms: 500 }).unwrap();
     assert_eq!((lock(&mut game).garbage_risen, pending(&game)), (0, vec![(4, 0)]));
+    receive(&mut game, 0);
+    assert_eq!(pending(&game), [(4, 500)], "a zero-line arrival restarts the clock");
+}
+
+#[test]
+fn garbage_can_lift_a_stack_past_row_forty() {
+    let mut game = GameState::new(Rules::tetris_friends(), 724);
+    for piece in Dealer::new(723).take(10) {
+        game.apply(Action::Reveal(piece)).unwrap();
+    }
+    let mut placed = String::new();
+    for risen in [0, 0, 0, 0, 0, 0, 8, 8, 4] {
+        receive_ready(&mut game, risen);
+        placed += &format!("{:?}", game.active.unwrap().piece);
+        game.apply(Action::RotateCw).unwrap();
+        let side = if placed.len() <= 7 { Action::Left } else { Action::Right };
+        while game.apply(side) == Ok(Transition::Done) {}
+        assert_eq!(u16::from(lock(&mut game).garbage_risen), risen);
+    }
+    let height = game.board.columns().map(|column| 64 - column.leading_zeros()).into_iter().max();
+    assert_eq!((placed.as_str(), height, game.top_out), ("TZLJOSIJZ", Some(41), None));
+    game.apply(Action::RotateCcw).unwrap();
+    let next = game.active.unwrap();
+    assert_eq!((next.piece, next.cells().map(|cell| cell.0)), (Piece::I, [4; 4]));
+    let clear = lock(&mut game);
+    assert_eq!((clear.lines, clear.attack, game.garbage_rows), (4, 4, 16));
+}
+
+#[test]
+fn only_filled_cells_leaving_row_sixty_three_overflow() {
+    let mut board = Board::from_columns([1 << 62; WIDTH]);
+    assert!(!board.raise(0, 0) && !board.raise(1, 1));
+    assert_eq!((board.columns()[0], board.columns()[1]), (1 << 63, 1 << 63 | 1));
+    assert!(board.clone().raise(1, 1));
+    assert_eq!((board.clear_full_rows(), board.columns()[1]), (1 << 63, 1));
 }
 
 #[test]
@@ -128,8 +144,8 @@ fn only_an_empty_hold_takes_a_preview() {
     game.active = game.active.unwrap().moved(&game.board, 1, -3);
     game.hold = Some(Piece::O);
     game.apply(Action::Hold).unwrap();
-    let fresh = ActivePiece::new(Piece::O, 4, 19);
-    assert_eq!((game.active, game.hold, game.queue.len()), (Some(fresh), Some(Piece::O), 4));
+    assert_eq!(game.active, Some(ActivePiece::new(Piece::O, 4, 19)));
+    assert_eq!((game.hold, game.queue.len()), (Some(Piece::O), 4));
 }
 
 #[test]

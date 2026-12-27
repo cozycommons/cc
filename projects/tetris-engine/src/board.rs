@@ -1,7 +1,7 @@
 pub const WIDTH: usize = 10;
-pub const BOARD_HEIGHT: usize = 40;
+/// The original well height, which is also every bit of a column.
+pub const BOARD_HEIGHT: usize = u64::BITS as usize;
 pub const VISIBLE_HEIGHT: usize = 20;
-const COLUMN_MASK: u64 = u64::MAX >> (64 - BOARD_HEIGHT);
 
 /// One `u64` per column. Bit `y` is row `y`, and row 0 is the floor row.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -10,9 +10,8 @@ pub struct Board {
 }
 
 impl Board {
-    /// `None` when a column has a bit at or above `BOARD_HEIGHT`.
-    pub fn from_columns(columns: [u64; WIDTH]) -> Option<Self> {
-        columns.iter().all(|column| column & !COLUMN_MASK == 0).then_some(Self { columns })
+    pub fn from_columns(columns: [u64; WIDTH]) -> Self {
+        Self { columns }
     }
 
     pub fn columns(&self) -> &[u64; WIDTH] {
@@ -43,7 +42,7 @@ impl Board {
 
     /// Removes every full row at once and returns the mask of rows removed.
     pub fn clear_full_rows(&mut self) -> u64 {
-        let full = self.columns.iter().fold(COLUMN_MASK, |rows, c| rows & c);
+        let full = self.columns.iter().fold(u64::MAX, |rows, c| rows & c);
         // Going from the top down keeps the lower row numbers in `full` valid.
         let mut rows = full;
         while rows != 0 {
@@ -64,9 +63,9 @@ impl Board {
         let fill = (1u64 << rows) - 1;
         let mut overflow = false;
         for (x, column) in self.columns.iter_mut().enumerate() {
-            overflow |= *column >> (BOARD_HEIGHT - rows as usize) != 0;
+            overflow |= column.unbounded_shr(u64::BITS - u32::from(rows)) != 0;
             let garbage = if holes >> x & 1 == 1 { 0 } else { fill };
-            *column = (*column << rows | garbage) & COLUMN_MASK;
+            *column = *column << rows | garbage;
         }
         overflow
     }

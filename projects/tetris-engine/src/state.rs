@@ -23,8 +23,8 @@ pub enum Action {
     Elapse {
         ms: u32,
     },
-    /// An opponent's attack arrives after they cancelled their own queue with it. Deliver it
-    /// even when nothing is left, because a zero-line attack still restarts the grace.
+    /// An opponent's attack arrives after they cancelled their own queue with it. In a local
+    /// battle deliver it even when nothing is left: zero lines still restart the grace.
     Receive {
         lines: u16,
         hole_hint: Option<u8>,
@@ -48,7 +48,7 @@ pub struct LockOutcome {
     /// The clear scored its back-to-back value.
     pub back_to_back: bool,
     pub perfect_clear: bool,
-    /// Lines sent before cancelling. When positive, the opponent must `Receive` `sent`.
+    /// Lines sent before cancelling. When positive, a local opponent must `Receive` `sent`.
     pub attack: u16,
     pub sent: u16,
     pub garbage_risen: u8,
@@ -162,7 +162,6 @@ impl GameState {
     }
 
     fn spawn_next(&mut self) {
-        self.active = None;
         if let Some(piece) = self.queue.pop_front() {
             self.queue_cursor += 1;
             self.spawn(piece);
@@ -231,13 +230,8 @@ impl GameState {
         outcome.back_to_back = difficult && self.b2b > 0;
         self.b2b = if difficult { self.b2b.saturating_add(1) } else { 0 };
         outcome.perfect_clear = self.board.is_empty();
-        outcome.attack = friends_attack(
-            outcome.lines,
-            outcome.spin,
-            outcome.back_to_back,
-            self.combo,
-            outcome.perfect_clear,
-        );
+        let LockOutcome { lines, spin, back_to_back, perfect_clear, .. } = *outcome;
+        outcome.attack = friends_attack(lines, spin, back_to_back, self.combo, perfect_clear);
         outcome.sent = self.garbage.cancel(outcome.attack);
         self.garbage.renew_grace(self.rules.grace_ms());
     }

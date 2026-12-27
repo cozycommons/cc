@@ -54,12 +54,8 @@ impl Iterator for Dealer {
     type Item = Piece;
 
     fn next(&mut self) -> Option<Piece> {
-        loop {
-            let piece = Piece::ALL[self.rng.draw() as usize % Piece::ALL.len()];
-            if self.undealt.reveal(piece).is_ok() {
-                return Some(piece);
-            }
-        }
+        let mut draws = std::iter::repeat_with(|| Piece::ALL[self.rng.draw() as usize % 7]);
+        draws.find(|&piece| self.undealt.reveal(piece).is_ok())
     }
 }
 

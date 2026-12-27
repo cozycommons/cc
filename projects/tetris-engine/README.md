@@ -7,11 +7,10 @@ I/O or UI. A game advances only through `GameState::apply(Action)`.
   fields only: every League action returns `UnsupportedRuleset`.
 - The caller owns time and unrevealed pieces. Pass milliseconds with `Elapse` and pieces with
   `Reveal`. A line clear settles at once, so leave its animation out of `Elapse`.
-- When a lock's `attack` is positive, give the opponent `Receive { lines: sent, .. }` even if
-  `sent` is 0. In Friends a fully cancelled attack still restarts the opponent's 500 ms grace.
+- In local battles a fully cancelled attack still restarts the opponent's 500 ms grace, so when a
+  lock's `attack` is positive deliver `Receive { lines: sent, .. }` even if `sent` is 0. Live rooms
+  suppress zero-line attacks: deliver those only when `sent` is positive.
 - A top-out ends the state. Removing garbage after a knockout is left to the match layer.
-- `BOARD_HEIGHT` is 40 rows, but the original well has 64. They differ only when garbage lifts a
-  stack past row 40, which here ends the game as `PushedOut`.
 
 ```sh
 cargo test --locked

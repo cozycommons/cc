@@ -1,20 +1,19 @@
 //! A slow second implementation of the Friends rules. It shares only the public action and
 //! outcome types with the kernel: rows of booleans, boxed shapes, the guideline kick tables,
-//! one queue entry per garbage line, and timestamps instead of countdowns. The random
-//! generator is shared; `rules.rs` checks it against piece orders from the real game.
+//! one queue entry per garbage line, and time counted up. `rules.rs` checks the shared generator.
 use std::collections::VecDeque;
 
-use tetris_engine::{Action, LockOutcome, Piece, Spin, TapRng, TopOut, Transition};
+use tetris_engine::{Action, LockOutcome, PendingBatch, Piece, Spin, TapRng, TopOut, Transition};
 
 type Cells = Vec<(i32, i32)>;
 
 pub struct Falling {
     pub piece: Piece,
-    turn: usize,
+    pub turn: usize,
     x: i32,
     y: i32,
     pub spin: Spin,
-    fifth: bool,
+    pub fifth: bool,
 }
 
 impl Falling {
@@ -31,6 +30,7 @@ impl Falling {
         for _ in 0..if self.piece == Piece::O { 0 } else { self.turn } {
             cells = cells.iter().map(|&(x, y)| (y, size - 1 - x)).collect();
         }
+        cells.sort_unstable();
         cells.iter().map(|&(x, y)| (x + self.x, y + self.y)).collect()
     }
 }
@@ -52,38 +52,40 @@ fn kicks(piece: Piece, from: usize, to: usize) -> Cells {
 }
 
 pub struct Oracle {
-    pub grid: [[bool; 10]; 40],
-    pub garbage: [bool; 40],
+    pub grid: [[bool; 10]; 64],
+    pub garbage: [bool; 64],
     pub falling: Option<Falling>,
     pub hold: Option<Piece>,
     pub held: bool,
-    pub next: VecDeque<Piece>,
+    /// Every piece revealed so far. The first `taken` have spawned.
+    pub revealed: Vec<Piece>,
+    pub taken: usize,
     /// One entry per line: its attack's number and hole hint.
-    pub pending: VecDeque<(u32, Option<u8>)>,
+    pending: VecDeque<(u32, Option<u8>)>,
     attacks: u32,
-    now: u64,
-    clock_start: u64,
-    speed_milli: u64,
-    random: TapRng,
-    hole: Option<u32>,
+    /// Milliseconds since the grace began, times the speed in thousandths.
+    waited: u64,
+    pub speed_milli: u64,
+    pub random: TapRng,
+    pub hole: Option<u8>,
     pub combo: i16,
     pub b2b: u16,
     pub over: Option<TopOut>,
 }
 
 impl Oracle {
-    pub fn new(grid: [[bool; 10]; 40], speed_milli: u32, seed: u32) -> Self {
+    pub fn new(grid: [[bool; 10]; 64], speed_milli: u32, seed: u32) -> Self {
         Self {
             grid,
-            garbage: [false; 40],
+            garbage: [false; 64],
             falling: None,
             hold: None,
             held: false,
-            next: VecDeque::new(),
+            revealed: vec![],
+            taken: 0,
             pending: VecDeque::new(),
             attacks: 0,
-            now: 0,
-            clock_start: 0,
+            waited: 0,
             speed_milli: speed_milli.into(),
             random: TapRng::new(seed),
             hole: None,
@@ -93,13 +95,21 @@ impl Oracle {
         }
     }
 
-    pub fn grace_left(&self) -> u64 {
-        let served = (self.now - self.clock_start) * self.speed_milli;
-        500_000u64.saturating_sub(served).div_ceil(self.speed_milli)
+    pub fn batches(&self) -> Vec<PendingBatch> {
+        let lines: Vec<_> = self.pending.iter().collect();
+        let grace_ms = self.grace_left();
+        let batches = lines.chunk_by(|a, b| a.0 == b.0);
+        batches
+            .map(|b| PendingBatch { lines: b.len() as u16, grace_ms, hole_hint: b[0].1 })
+            .collect()
+    }
+
+    fn grace_left(&self) -> u32 {
+        500_000u64.saturating_sub(self.waited).div_ceil(self.speed_milli) as u32
     }
 
     fn solid(&self, x: i32, y: i32) -> bool {
-        !(0..10).contains(&x) || !(0..40).contains(&y) || self.grid[y as usize][x as usize]
+        !(0..10).contains(&x) || !(0..64).contains(&y) || self.grid[y as usize][x as usize]
     }
 
     fn free(&self, piece: &Falling) -> bool {
@@ -108,8 +118,7 @@ impl Oracle {
 
     fn shift(&mut self, dx: i32, dy: i32) -> bool {
         let p = self.falling.as_ref().unwrap();
-        let (x, y) = (p.x + dx, p.y + dy);
-        let moved = Falling { x, y, spin: Spin::None, fifth: false, ..*p };
+        let moved = Falling { x: p.x + dx, y: p.y + dy, spin: Spin::None, fifth: false, ..*p };
         let free = self.free(&moved);
         if free {
             self.falling = Some(moved);
@@ -142,7 +151,8 @@ impl Oracle {
     }
 
     fn enter(&mut self, held: Option<Piece>) {
-        let Some(piece) = held.or_else(|| self.next.pop_front()) else { return };
+        let Some(piece) = held.or(self.revealed.get(self.taken).copied()) else { return };
+        self.taken += usize::from(held.is_none());
         let y = if piece == Piece::I { 18 } else { 19 };
         self.falling = Some(Falling { piece, turn: 0, x: 3, y, spin: Spin::None, fifth: false });
         if !self.free(self.falling.as_ref().unwrap()) {
@@ -153,44 +163,35 @@ impl Oracle {
     }
 
     pub fn step(&mut self, action: Action) -> Transition {
-        let moved = match action {
+        let mut moved = true;
+        match action {
             Action::Reveal(piece) => {
-                self.next.push_back(piece);
+                self.revealed.push(piece);
                 if self.falling.is_none() {
                     self.enter(None);
                 }
-                true
             }
-            Action::Elapse { ms } => {
-                self.now += u64::from(ms);
-                true
-            }
+            Action::Elapse { ms } => self.waited += u64::from(ms) * self.speed_milli,
             Action::Receive { lines, hole_hint } => {
                 self.attacks += 1;
                 self.pending.extend((0..lines).map(|_| (self.attacks, hole_hint)));
-                self.clock_start = self.now;
-                true
+                self.waited = 0;
             }
-            Action::Left => self.shift(-1, 0),
-            Action::Right => self.shift(1, 0),
-            Action::SoftDrop => self.shift(0, -1),
-            Action::RotateCw => self.rotate(1),
-            Action::RotateCcw => self.rotate(3),
-            Action::Hold if self.held => false,
+            Action::Left => moved = self.shift(-1, 0),
+            Action::Right => moved = self.shift(1, 0),
+            Action::SoftDrop => moved = self.shift(0, -1),
+            Action::RotateCw => moved = self.rotate(1),
+            Action::RotateCcw => moved = self.rotate(3),
+            Action::Hold if self.held => moved = false,
             Action::Hold => {
                 self.held = true;
                 let out = self.hold.replace(self.falling.take().unwrap().piece);
                 self.enter(out);
-                true
             }
             Action::HardDrop => return Transition::Locked(self.lock()),
             Action::Rotate180 => unreachable!(),
-        };
-        if moved {
-            Transition::Done
-        } else {
-            Transition::Blocked
         }
+        [Transition::Blocked, Transition::Done][usize::from(moved)]
     }
 
     fn lock(&mut self) -> LockOutcome {
@@ -205,8 +206,8 @@ impl Oracle {
             self.over = Some(TopOut::LockOut);
             return outcome;
         }
-        let kept: Vec<usize> = (0..40).filter(|&y| self.grid[y].contains(&false)).collect();
-        outcome.lines = 40 - kept.len() as u8;
+        let kept: Vec<usize> = (0..64).filter(|&y| self.grid[y].contains(&false)).collect();
+        outcome.lines = 64 - kept.len() as u8;
         if outcome.lines > 0 {
             self.grid = std::array::from_fn(|y| kept.get(y).map_or([false; 10], |&k| self.grid[k]));
             self.garbage = std::array::from_fn(|y| kept.get(y).is_some_and(|&k| self.garbage[k]));
@@ -227,7 +228,7 @@ impl Oracle {
         self.b2b = if hard { self.b2b + 1 } else { 0 };
         self.combo += 1;
         outcome.back_to_back = chained;
-        outcome.perfect_clear = self.grid == [[false; 10]; 40];
+        outcome.perfect_clear = self.grid == [[false; 10]; 64];
         outcome.attack = match (outcome.lines, outcome.spin) {
             (1, Spin::None) | (2, Spin::Mini) => 0,
             (2, Spin::None) => 1,
@@ -240,7 +241,7 @@ impl Oracle {
         outcome.attack += if outcome.perfect_clear { 10 } else { 0 };
         let uncancelled = (0..outcome.attack).filter(|_| self.pending.pop_front().is_none());
         outcome.sent = uncancelled.count() as u16;
-        self.clock_start = self.now;
+        self.waited = 0;
     }
 
     fn rise(&mut self, outcome: &mut LockOutcome) {
@@ -252,16 +253,16 @@ impl Oracle {
         while let Some(&(attack, hint)) = rows.first() {
             let count = rows.iter().filter(|row| row.0 == attack).count();
             rows.drain(..count);
-            let mut draw = |below| u32::from(self.random.draw()) % below;
+            let mut draw = |below| (self.random.draw() % below) as u8;
             let hole = match (hint, self.hole) {
-                (Some(hint), _) => hint.into(),
+                (Some(hint), _) => hint,
                 (None, None) => draw(10),
                 (None, Some(last)) if draw(100) < if count > 2 { 15 } else { 28 } => last,
                 (None, Some(last)) => (last + 1 + draw(9)) % 10,
             };
             self.hole = Some(hole);
             for _ in 0..count {
-                if self.grid[39].contains(&true) {
+                if self.grid[63].contains(&true) {
                     self.over = Some(TopOut::PushedOut);
                 }
                 self.grid.rotate_right(1);
@@ -270,7 +271,7 @@ impl Oracle {
                 self.garbage[0] = true;
             }
             outcome.garbage_risen += count as u8;
-            self.clock_start = self.now;
+            self.waited = 0;
         }
     }
 }
