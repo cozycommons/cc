@@ -740,7 +740,7 @@ body:has(.sf-app[data-surface="paper"]) {
   color: #7c1f19;
 }
 
-.sf-offline {
+[data-surface] p.sf-offline {
   margin: 0 16px 16px;
   padding: 10px 16px;
   border: 1px solid var(--line);

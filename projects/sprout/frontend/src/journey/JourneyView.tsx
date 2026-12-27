@@ -51,7 +51,9 @@ export interface JourneyViewProps extends ShellProps {
   onOpenGraph: (nodeId: string | null) => void;
 }
 
+// Counted from page load. The minimum lets files that are already loaded settle when Home opens again.
 const BITES_WAIT_MS = 1_200;
+const BITES_MIN_WAIT_MS = 300;
 const views = ["simple", "detailed"] as const;
 type RoadView = (typeof views)[number];
 const viewNames: Record<RoadView, string> = { simple: "Simple", detailed: "Detailed" };
@@ -94,7 +96,7 @@ export function JourneyView({
   const [companion, kidsOnly] = [companionOf(prefs), prefs.audience_preset === "kids"];
   const [waited, setWaited] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setWaited(true), BITES_WAIT_MS);
+    const timer = setTimeout(() => setWaited(true), Math.max(BITES_MIN_WAIT_MS, BITES_WAIT_MS - performance.now()));
     return () => clearTimeout(timer);
   }, []);
   const settled = ready && progress.settled;
@@ -104,7 +106,7 @@ export function JourneyView({
     prefs,
     companion,
     bites: published.bites,
-    ready: settled || waited,
+    ready: settled || waited || fridgeFailed,
     settled,
     prefer: (active?.stop[lane].nodes ?? []).flatMap((id) =>
       id.startsWith("pattern:") && masteryOf(id) === 0 ? [id.slice("pattern:".length)] : [],
