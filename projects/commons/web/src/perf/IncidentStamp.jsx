@@ -1,5 +1,6 @@
 import React, {useRef, useState} from 'react';
-import {QRCodeSVG} from 'qrcode.react';
+import {generate} from 'lean-qr/nano';
+import {toSvgPath} from 'lean-qr/extras/svg';
 import {stampFor} from './incident.js';
 
 const BUTTON = {
@@ -8,7 +9,13 @@ const BUTTON = {
 };
 
 export function IncidentQR({stamp}) {
-  return <QRCodeSVG value={stamp.compact} size={66} level="L" fgColor="#476e80" bgColor="transparent" marginSize={4} aria-hidden="true" />;
+  const qr = generate(stamp.compact);
+  const size = qr.size + 8;
+  return (
+    <svg width="66" height="66" viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" aria-hidden="true">
+      <path transform="translate(4 4)" fill="#476e80" d={toSvgPath(qr)} />
+    </svg>
+  );
 }
 
 export default function IncidentStamp({code, at}) {
