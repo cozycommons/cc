@@ -33,6 +33,16 @@
     return cachePromise;
   }
 
+  // A newer release may go live while this page is open, and its clips and its marker are not this page's to touch.
+  function ifStillActive(act) {
+    return origFetch(VERSION_ROOT + 'cozy-kids-active', { cache: 'no-store' }).then(function (resp) {
+      return resp.ok ? resp.json() : null;
+    }).then(function (answer) {
+      if (!answer || answer.active !== true) throw new Error('This release is not the active one');
+      return act();
+    });
+  }
+
   // Once per release, drop the clips that no game in it plays. Clips it still plays keep their address and stay.
   function prune() {
     try { if (localStorage.getItem(PRUNED) === digest) return; } catch {}
@@ -45,12 +55,16 @@
       if (!cache || !Array.isArray(kept) || !kept.length) return null;
       var keep = new Set(kept);
       return cache.keys().then(function (keys) {
-        return Promise.all(keys.filter(function (key) {
+        return keys.filter(function (key) {
           var path = new URL(key.url).pathname;
           return path.indexOf(ROOT) !== 0 || !keep.has(path.slice(ROOT.length, ROOT.length + KEEP_CHARS));
-        }).map(function (key) { return cache.delete(key); }));
+        }).reduce(function (before, key) {
+          return before.then(function () { return ifStillActive(function () { return cache.delete(key); }); });
+        }, Promise.resolve());
       }).then(function () {
-        try { localStorage.setItem(PRUNED, digest); } catch {}
+        return ifStillActive(function () {
+          try { localStorage.setItem(PRUNED, digest); } catch {}
+        });
       });
     }).catch(function () {});
   }
@@ -75,8 +89,11 @@
     var match = raw.match(/(?:^|\/)audio\/([A-Za-z0-9_-]+\.mp3)(?:[?#].*)?$/);
     if (!match) return null;
     var file = match[1];
-    if (!map[file]) return null;
-    return { file: file, url: ROOT + map[file] + '.mp3', pinned: VERSION_ROOT + 'b/' + map[file] + '.mp3' };
+    var entry = map[file];
+    if (!entry) return null;
+    // Pages made before clips moved to /arcade/b/ list whole addresses instead of hashes.
+    if (/^(?:\/|https?:\/\/)/.test(entry)) return { file: file, url: entry, pinned: null };
+    return { file: file, url: ROOT + entry + '.mp3', pinned: VERSION_ROOT + 'b/' + entry + '.mp3' };
   }
 
   var highQueue = [];
@@ -133,21 +150,26 @@
     });
   }
 
+  // Settles once the whole clip is here, or has failed.
+  function keepClip(job, copy) {
+    return copy.arrayBuffer().then(function (bytes) {
+      openCache().then(function (cache) {
+        if (cache) return cache.put(job.url, new Response(bytes, { status: copy.status, headers: copy.headers }));
+      }).catch(function () {});
+    }).catch(function () {});
+  }
+
   function runJob(job, high) {
     if (high) highInFlight += 1;
     else lowInFlight += 1;
     stats.networkFetches += 1;
     fetchWithRetry(job.url, job.init, 0).then(function (resp) {
       // A server that has let go of an old version can still load it by its package.
-      return resp.status === 404 ? fetchWithRetry(job.pinned, job.init, 0) : resp;
+      return resp.status === 404 && job.pinned ? fetchWithRetry(job.pinned, job.init, 0) : resp;
     }).then(function (resp) {
-      if (resp && resp.ok) {
-        var copy = resp.clone();
-        openCache().then(function (cache) {
-          if (cache) cache.put(job.url, copy).catch(function () {});
-        });
-      }
+      var kept = resp.ok ? keepClip(job, resp.clone()) : null;
       job.resolve(resp);
+      return kept;
     }).catch(job.reject).finally(function () {
       if (high) highInFlight -= 1;
       else lowInFlight -= 1;

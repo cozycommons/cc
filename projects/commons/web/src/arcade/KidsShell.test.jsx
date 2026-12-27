@@ -22,9 +22,9 @@ let locked;
 let launches;
 let serve;
 
-const ticket = (game) => ({
+const ticket = (game, name = game) => ({
   ok: true,
-  json: async () => ({game, kind: 'web_bundle', launch_url: `http://localhost:8000/arcade/w/wl.${game}.x/`, expires_at: Date.now() / 1000 + 12 * 3600}),
+  json: async () => ({game, kind: 'web_bundle', launch_url: `http://localhost:8000/arcade/w/wl.${name}.x/`, expires_at: Date.now() / 1000 + 12 * 3600}),
 });
 const busy = () => ({ok: false, status: 503, json: async () => ({detail: 'Busy'})});
 
@@ -169,6 +169,72 @@ describe('a launch that hangs or fails', () => {
     await wait();
     expect(launches).toHaveLength(2);
     expect(frames()).toHaveLength(1);
+  });
+
+  it.each([
+    ['Home', () => fireEvent.click(homeButton()), 0],
+    ['Try again', () => fireEvent.click(again()), 1],
+    ['leaving the page', (view) => view.unmount(), 0],
+  ])('calls off a touch-warmed request on %s', async (_name, leave, stillOpen) => {
+    serve = null;
+    const view = await openShelf();
+    fireEvent.pointerDown(play('bath-time'));
+    await wait();
+    fireEvent.click(play('bath-time'));
+    await wait(4500);
+    expect(launches).toHaveLength(1);
+    leave(view);
+    await wait();
+    expect(launches[0].open).toBe(false);
+    expect(launches.filter(({open}) => open)).toHaveLength(stillOpen);
+  });
+
+  it('calls off requests warmed by touching games the child did not open', async () => {
+    serve = null;
+    const view = await openShelf();
+    fireEvent.pointerDown(play('game-1'));
+    fireEvent.pointerDown(play('bath-time'));
+    await wait();
+    fireEvent.click(play('bath-time'));
+    await wait();
+    expect(launches.filter(({open}) => open).map(({game}) => game)).toEqual(['bath-time']);
+    launches[1].answer();
+    await wait();
+    expect(frames().map((frame) => frame.title)).toEqual(['bath-time game']);
+    fireEvent.pointerDown(homeButton());
+    await wait();
+    fireEvent.pointerDown(play('game-2'));
+    await wait();
+    view.unmount();
+    await wait();
+    expect(launches.filter(({open}) => open)).toEqual([]);
+  });
+
+  it.each([[true], [false]])('never lets a late answer replace a newer ticket (touched first: %s)', async (touched) => {
+    // An answer that was already on its way in when the request was called off.
+    let late;
+    serve = null;
+    const usual = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => {
+      if (late || !url.endsWith('/arcade/sessions')) return usual(url, options);
+      return Promise.resolve({ok: true, json: () => new Promise((resolve) => { late = async () => resolve(await ticket('bath-time', 'old').json()); })});
+    });
+    await openShelf();
+    if (touched) fireEvent.pointerDown(play('bath-time'));
+    await wait();
+    fireEvent.click(play('bath-time'));
+    await wait(1300);
+    fireEvent.click(homeButton());
+    await wait();
+    serve = (launch) => launch.answer(ticket('bath-time', 'new'));
+    fireEvent.pointerDown(play('bath-time'));
+    await wait();
+    await act(late);
+    await wait();
+    fireEvent.click(play('bath-time'));
+    await wait();
+    expect(launches).toHaveLength(1);
+    expect(frames()[0].getAttribute('src')).toContain('/wl.new.x/');
   });
 
   it('offers another go on the cover once it is slow, with one request at a time', async () => {

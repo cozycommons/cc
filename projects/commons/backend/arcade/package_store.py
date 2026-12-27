@@ -489,6 +489,11 @@ class PackageStore:
                 current = self.active
             return current
 
+    def confirm_active(self, digest: str) -> bool:
+        """Whether this version is active right now. Asks the database, because the cached answer may be from before a release."""
+        rows = self.client.table("arcade_package").select("digest").eq("singleton", True).limit(1).execute().data
+        return bool(rows) and rows[0]["digest"] == digest
+
     def _refresh_active_in_background(self) -> None:
         try:
             digest = self._refresh_active_digest()

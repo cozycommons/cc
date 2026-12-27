@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +13,7 @@ from arcade import kids_files
 from arcade import routes as arcade_routes
 from arcade.origin import PLAYER_PATH
 from arcade.package import Package
+from arcade.package_store import PackageStore
 from arcade.routes import current_user, router
 from arcade.web_profiles import issue_launch_ticket
 from tests.test_arcade_agent_tools import Client
@@ -63,7 +65,8 @@ def arcade(tmp_path):
         "bath-time": kids_game(b"import './models.js'; // new", **{"audio/zh-cat.mp3": b"zh cat again"}),
         "bus-ride": kids_game(b"import './stage.js';"), "halo-ce": {"index.html": PAGE, "engine.js": b"halo"}})
     loaded = {before.digest: before, after.digest: after}
-    packages = SimpleNamespace(loaded=loaded, active=before.digest, version=loaded.get, current=lambda: loaded.get(packages.active))
+    packages = SimpleNamespace(loaded=loaded, active=before.digest, version=loaded.get, current=lambda: loaded.get(packages.active),
+                               confirm_active=lambda digest: digest == packages.active)
     app = FastAPI()
     app.state.mcp_supabase = Client()
     app.state.arcade_packages = packages
@@ -165,6 +168,37 @@ def test_only_a_page_of_the_active_version_may_clear_out_old_clips(arcade):
     assert "immutable" in kept.headers["cache-control"]
 
 
+def test_a_page_learns_when_a_newer_version_went_live_but_not_which(arcade):
+    ask = lambda digest: arcade.client.get(f"/arcade/v/{digest}/cozy-kids-active")
+    assert ask(arcade.before.digest).json() == {"active": True}
+    arcade.packages.active = arcade.after.digest
+    old = ask(arcade.before.digest)
+    assert old.json() == {"active": False} and old.headers["cache-control"] == "no-store"
+    assert ask(arcade.after.digest).json() == {"active": True}
+
+
+def test_an_unknown_version_is_not_active_and_costs_no_query(arcade):
+    arcade.packages.confirm_active = lambda digest: pytest.fail("asked the database")
+    assert arcade.client.get(f"/arcade/v/{'f' * 64}/cozy-kids-active").json() == {"active": False}
+
+
+def test_the_active_check_does_not_trust_a_cached_answer(tmp_path):
+    client = Client()
+    store = PackageStore(client, cache_dir=tmp_path)
+    store.active, store.checked_at = "a" * 64, time.monotonic()
+    client.tables["arcade_package"] = [{"singleton": True, "digest": "b" * 64}]
+    assert store.active_digest() == "a" * 64
+    assert not store.confirm_active("a" * 64) and store.confirm_active("b" * 64)
+    client.tables["arcade_package"] = []
+    assert not store.confirm_active("a" * 64)
+
+
+def test_a_page_opened_before_the_move_still_gets_the_script_and_its_clips(arcade):
+    root = f"/arcade/v/{arcade.before.digest}"
+    assert arcade.client.get(f"{root}/cozy-kids-boost.js").content == kids_files.BOOST
+    assert arcade.client.get(f"{root}/b/{sha(b'cat')}.mp3").content == b"cat"
+
+
 def test_the_warm_page_runs_only_its_own_script_inside_commons(arcade, monkeypatch):
     monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://commons.example")
     page = arcade.client.get("/arcade/w/kids-warm")
@@ -176,6 +210,7 @@ def test_the_warm_page_runs_only_its_own_script_inside_commons(arcade, monkeypat
 
 
 def test_the_player_origin_serves_the_new_addresses():
-    for path in (f"/arcade/b/{'0' * 64}.js", f"/arcade/v/{'0' * 64}/cozy-kids-voices.json", "/arcade/w/kids-warm"):
+    for path in (f"/arcade/b/{'0' * 64}.js", f"/arcade/v/{'0' * 64}/cozy-kids-voices.json",
+                 f"/arcade/v/{'0' * 64}/cozy-kids-active", "/arcade/w/kids-warm"):
         assert PLAYER_PATH.match(path)
     assert not PLAYER_PATH.match("/arcade/b/secrets.js")

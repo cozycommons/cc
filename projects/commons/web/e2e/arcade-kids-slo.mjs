@@ -330,6 +330,8 @@ async function run() {
     if (url.pathname === '/arcade/w/kids-warm') {
       return send(200, 'text/html; charset=utf-8', `<!doctype html><head><script>${WARM_SCRIPT}</script>`, {'Cache-Control': 'private, no-store'});
     }
+    const asking = url.pathname.match(/^\/arcade\/v\/([0-9a-f]{64})\/cozy-kids-active$/);
+    if (asking) return json({active: asking[1] === release});
     const voices = url.pathname.match(/^\/arcade\/v\/([0-9a-f]{64})\/cozy-kids-voices\.json$/);
     if (voices) return json(Object.values(voicesOf(voices[1])).map((digest) => digest.slice(0, 16)));
     const audioMatch = url.pathname.match(/^\/arcade\/b\/([0-9a-f]{64})\.mp3$/);

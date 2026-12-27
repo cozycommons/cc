@@ -837,6 +837,18 @@ async def pinned_kids_voices(digest: str, request: Request):
     return JSONResponse(await run_in_threadpool(kids_files.kept, bundle), headers=IMMUTABLE_WEB_ENGINE)
 
 
+@router.get("/v/{digest}/cozy-kids-active", include_in_schema=False)
+def kids_version_active(digest: str, request: Request):
+    """Whether this version may still clear out clips. Never names the active one: a digest opens its private files."""
+    local, packages = local_package(), getattr(request.app.state, "arcade_packages", None)
+    if local:
+        active = local.digest == digest
+    else:
+        # A version this server never loaded needs no database query, and its page asks again next time.
+        active = packages is not None and digest in packages.loaded and packages.confirm_active(digest)
+    return JSONResponse({"active": active}, headers={"Cache-Control": "no-store"})
+
+
 @router.get("/b/{blob_sha}.{ext}", include_in_schema=False)
 async def kids_blob(blob_sha: str, ext: str, request: Request):
     """A Kids game file named after its content alone, so it stays in the browser when a new release still has it."""

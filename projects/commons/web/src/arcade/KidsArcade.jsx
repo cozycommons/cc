@@ -554,11 +554,26 @@ function KidsArcade({session}) {
     };
   }, [openingId]);
 
+  // A request that a launch has taken over ends with that launch instead.
+  const cancelWarming = useCallback((keep) => {
+    for (const [cacheKey, entry] of warmingRef.current) {
+      if (entry === keep) continue;
+      if (!entry.taken) entry.controller.abort();
+      warmingRef.current.delete(cacheKey);
+    }
+  }, []);
+
   useEffect(() => {
     launchCacheRef.current.clear();
-    warmingRef.current.clear();
+    cancelWarming();
     warmedRef.current.clear();
-  }, [session?.user?.id, bundle?.version]);
+  }, [cancelWarming, session?.user?.id, bundle?.version]);
+
+  useEffect(() => () => {
+    openingRef.current?.abort();
+    openingRef.current = null;
+    cancelWarming();
+  }, [cancelWarming]);
 
   // Fetches the scripts most games share while the child is still choosing, from a page on the games' own origin.
   const [warmUrl, setWarmUrl] = useState(null);
@@ -841,13 +856,16 @@ function KidsArcade({session}) {
     if (existing && (!existing.expires_at || existing.expires_at * 1000 - Date.now() > TICKET_BUFFER_MS)) return;
     if (warmingRef.current.has(cacheKey)) return;
     const ids = traceIds();
-    const entry = {ids, requestId: null};
+    const entry = {ids, requestId: null, controller: new AbortController()};
     entry.pending = request('sessions', 'POST', {game: game.id}, {
       retries: 1,
       ids,
+      signal: entry.controller.signal,
       onMeta: ({requestId}) => { entry.requestId = requestId; },
     })
       .then((next) => {
+        // A late answer must not replace the ticket of a newer request.
+        if (warmingRef.current.get(cacheKey) !== entry) return next;
         if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
           launchCacheRef.current.set(cacheKey, next);
           warmedRef.current.set(cacheKey, entry);
@@ -869,10 +887,12 @@ function KidsArcade({session}) {
     if (immediateCover) setSlowId(game.id);
     setNotice(null);
     const cacheKey = `${session?.user?.id || 'guest'}:${bundle?.version || ''}:${game.id}`;
-    if (fresh) for (const cache of [launchCacheRef, warmingRef, warmedRef]) cache.current.delete(cacheKey);
-    const warming = guest ? null : warmingRef.current.get(cacheKey);
+    if (fresh) for (const cache of [launchCacheRef, warmedRef]) cache.current.delete(cacheKey);
+    const warming = guest || fresh ? null : warmingRef.current.get(cacheKey);
+    cancelWarming(warming);
     const early = [warming, warmedRef.current.get(cacheKey)].find((entry) => entry && !entry.taken);
     if (early) early.taken = true;
+    if (warming) opening.signal.addEventListener('abort', () => warming.controller.abort());
     const ids = early?.ids || traceIds();
     const tracker = beginLaunch({trace: ids.trace});
     trackerRef.current = tracker;
@@ -937,12 +957,12 @@ function KidsArcade({session}) {
           }),
         ]).finally(() => { if (limitTimer) clearTimeout(limitTimer); });
       const next = await sessionPromise;
+      if (opening.signal.aborted) return;
       record.sessionMs = validCached ? 0 : Math.max(0, performance.now() - sessionStart);
       if (warmed) record.requestId = warmed.requestId;
       if (!guest && next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
         launchCacheRef.current.set(cacheKey, next);
       }
-      if (opening.signal.aborted) return;
       attemptRef.current += 1;
       const attempt = attemptRef.current;
       quietKidsSound(SHELF_SOUND_TAIL_MS);
@@ -961,6 +981,7 @@ function KidsArcade({session}) {
       }
     } catch (err) {
       // A request that never answered must not be waited for again on the next tap.
+      warming?.controller.abort();
       if (warming && warmingRef.current.get(cacheKey) === warming) warmingRef.current.delete(cacheKey);
       if (opening.signal.aborted) return;
       record.completed = true;
@@ -985,7 +1006,7 @@ function KidsArcade({session}) {
         setSlowId(null);
       }
     }
-  }, [bundle?.version, guest, beginLaunch, failLaunch, request, sendLoadTelemetry, session?.user?.id]);
+  }, [bundle?.version, guest, beginLaunch, cancelWarming, failLaunch, request, sendLoadTelemetry, session?.user?.id]);
 
   const retryGame = useCallback((game) => {
     const retries = (telemetryRef.current?.retries || 0) + 1;
@@ -1007,6 +1028,7 @@ function KidsArcade({session}) {
   const exitGame = useCallback(() => {
     openingRef.current?.abort();
     openingRef.current = null;
+    cancelWarming();
     setOpeningId(null);
     setSlowId(null);
     if (telemetryRef.current && !telemetryRef.current.completed && !telemetryRef.current.sentFinal) {
@@ -1017,7 +1039,7 @@ function KidsArcade({session}) {
     endLaunch();
     setLaunch(null);
     setNotice(null);
-  }, [endLaunch, sendLoadTelemetry]);
+  }, [cancelWarming, endLaunch, sendLoadTelemetry]);
 
   useEffect(() => {
     playInSilentMode(!kidsSettings.muted);

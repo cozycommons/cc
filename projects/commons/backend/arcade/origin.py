@@ -22,7 +22,7 @@ PLAYER_PATH = re.compile(
     r"|s/[A-Za-z0-9_-]{8,32}(/.*)?"
     r"|w/wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}(/.*)?"
     r"|w/kids-warm"
-    r"|(v/[0-9a-f]{64}/)?(compat/(api|state)|player/[^/]+|assets/.+|b/[0-9a-f]{64}\.[a-z0-9]+|cozy-kids-(boost\.js|voices\.json)))$"
+    r"|(v/[0-9a-f]{64}/)?(compat/(api|state)|player/[^/]+|assets/.+|b/[0-9a-f]{64}\.[a-z0-9]+|cozy-kids-(boost\.js|voices\.json|active)))$"
 )
 
 
