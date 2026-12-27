@@ -31,7 +31,7 @@ for module in ('audio', 'video', 'progress', 'limits', 'config', 'storage', 'blo
                'worker', 'composition', 'previews', 'timestamps', 'gpu_worker', 'remote_agent', 'youtube', 'compute_jobs'):
     FILES['crowdset/' + module + '.py'] = 'projects/commons/backend/crowdset/' + module + '.py'
 
-for module in ('__init__', 'jobs', 'queue', 'client', 'runner', 'execute', 'worker', 'example', 'process'):
+for module in ('__init__', 'jobs', 'queue', 'client', 'runner', 'execute', 'worker', 'example', 'process', 'media_jobs'):
     FILES['compute/' + module + '.py'] = 'projects/commons/backend/compute/' + module + '.py'
 
 SERVICE = 'crowdset-gpu-worker.service'

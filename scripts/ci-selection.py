@@ -213,7 +213,7 @@ def select(paths, test_files):
             project = next((p for p in BACKEND_PROJECTS if path.startswith(f"projects/commons/backend/{p}/")), None)
             if path.startswith("projects/commons/backend/app_runtime/"):
                 apps = True
-            elif path == "projects/commons/backend/request_validation.py":
+            elif path in {"projects/commons/backend/credential_keys.py", "projects/commons/backend/request_validation.py"}:
                 apps = True
                 backend.update(BACKEND_PROJECTS)
             elif project:
