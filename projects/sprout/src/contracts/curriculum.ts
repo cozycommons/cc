@@ -57,9 +57,7 @@ export const CurriculumManifest = z
     characters: z.array(z.strictObject({ id: Slug, name: Title, about: Prose })).max(60),
     arcs: z.array(z.strictObject({ id: Slug, title: Title, goal: Prose, lessonIds: z.array(Slug).min(1).max(60) })).min(1).max(60),
     lessons: z.array(Lesson).min(1).max(400),
-    phrasePacks: z.array(PhrasePack).max(400),
-    dialogues: z.array(CurriculumDialogue).max(400),
-    roleplays: z.array(CurriculumRoleplay).max(400),
+    phrasePacks: z.array(PhrasePack).max(400), dialogues: z.array(CurriculumDialogue).max(400), roleplays: z.array(CurriculumRoleplay).max(400),
   })
   .superRefine((pack, ctx) => {
     const fail = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
@@ -71,13 +69,8 @@ export const CurriculumManifest = z
     const known = (path: (string | number)[], from: ReadonlySet<string>, id: string, what: string) => {
       if (!from.has(id)) fail(path, `Unknown ${what} ${id}`);
     };
-    const characters = ids(["characters"], pack.characters);
-    const lessons = ids(["lessons"], pack.lessons);
-    const targets = {
-      phrases: ids(["phrasePacks"], pack.phrasePacks),
-      dialogue: ids(["dialogues"], pack.dialogues),
-      roleplay: ids(["roleplays"], pack.roleplays),
-    };
+    const [characters, lessons] = [ids(["characters"], pack.characters), ids(["lessons"], pack.lessons)];
+    const targets = { phrases: ids(["phrasePacks"], pack.phrasePacks), dialogue: ids(["dialogues"], pack.dialogues), roleplay: ids(["roleplays"], pack.roleplays) };
     ids(["arcs"], pack.arcs);
     pack.arcs.forEach((arc, a) => arc.lessonIds.forEach((id, l) => known(["arcs", a, "lessonIds", l], lessons, id, "lesson")));
     pack.lessons.forEach((lesson, l) =>

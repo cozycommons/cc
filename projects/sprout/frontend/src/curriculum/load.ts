@@ -2,7 +2,7 @@ import { z } from "zod";
 import { CURRICULUM_FILE, CurriculumManifest } from "../../../src/contracts/curriculum.ts";
 import type { FridgeLibraryItem } from "../api";
 import { fetchFridgeJson } from "../fridgeData";
-import { heldJson, holdJson, keptJson, lastGoodId } from "../fridgeKeep";
+import { heldJson, holdJson, keepTurn, keptJson, lastGoodId } from "../fridgeKeep";
 
 export interface LoadedCurriculum {
   curriculum: CurriculumManifest;
@@ -21,11 +21,12 @@ export async function loadCurriculum(
   userId: string | null,
 ): Promise<LoadedCurriculum> {
   const lastGood = userId === null ? null : lastGoodId(userId, label);
+  const turn = keepTurn;
   try {
     const kept = await keptJson(libraryId, CURRICULUM_FILE, async () =>
       CurriculumManifest.parse((await fetchFridgeJson<unknown>(libraryId, CURRICULUM_FILE, LIMITS)).data));
     const curriculum = CurriculumManifest.parse(kept);
-    if (lastGood) await holdJson(lastGood, CURRICULUM_FILE, { libraryId, curriculum });
+    if (lastGood) await holdJson(lastGood, CURRICULUM_FILE, { libraryId, curriculum }, turn);
     return { curriculum, libraryId, stale: false };
   } catch (error) {
     const last = LastGood.safeParse(lastGood && (await heldJson(lastGood, CURRICULUM_FILE)));
@@ -43,8 +44,7 @@ export type Screen =
 function screenOf(curriculum: CurriculumManifest, { kind, ref }: Step): Screen[] {
   const find = <T extends { id: string }>(items: readonly T[]) => items.filter((item) => item.id === ref);
   if (kind === "phrases") return find(curriculum.phrasePacks).map((pack) => ({ kind, pack }));
-  if (kind === "dialogue") return find(curriculum.dialogues).map((dialogue) => ({ kind, dialogue }));
-  return find(curriculum.roleplays).map((roleplay) => ({ kind, roleplay }));
+  return kind === "dialogue" ? find(curriculum.dialogues).map((dialogue) => ({ kind, dialogue })) : find(curriculum.roleplays).map((roleplay) => ({ kind, roleplay }));
 }
 
 /** What a lesson shows, in order. Any client can draw a lesson from this. */

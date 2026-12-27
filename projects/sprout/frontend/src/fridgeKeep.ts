@@ -6,12 +6,22 @@ const LIST = "sprout:libraries:";
 const listKey = (userId: string | null) => `${LIST}${userId}`;
 const urlOf = (libraryId: string, path: string) => new URL(`/_kept/${libraryId}/${path}`, window.location.origin).href;
 
+/** Moves on at sign-out and when the account changes. A load that started before then keeps nothing. */
+export let keepTurn = 0;
+let keeper: string | null = null;
+
+export function setKeeper(userId: string | null): void {
+  if (keeper !== userId) keepTurn += 1;
+  keeper = userId;
+}
+
 // A published library never changes, so its files can be reused until the library is gone from the list.
 export async function keptJson(libraryId: string, path: string, load: () => Promise<unknown>): Promise<unknown> {
+  const turn = keepTurn;
   const held = await heldJson(libraryId, path);
   if (held !== undefined) return held;
   const data = await load();
-  await holdJson(libraryId, path, data);
+  await holdJson(libraryId, path, data, turn);
   return data;
 }
 
@@ -22,8 +32,11 @@ export async function heldJson(libraryId: string, path: string): Promise<unknown
   return response?.json().catch(() => undefined);
 }
 
-export async function holdJson(libraryId: string, path: string, data: unknown): Promise<void> {
-  await (await openCache())?.put(urlOf(libraryId, path), Response.json(data)).catch(() => undefined);
+export async function holdJson(libraryId: string, path: string, data: unknown, turn: number): Promise<void> {
+  const cache = await openCache();
+  if (turn !== keepTurn) return;
+  await cache?.put(urlOf(libraryId, path), Response.json(data)).catch(() => undefined);
+  if (turn !== keepTurn) await cache?.delete(urlOf(libraryId, path)).catch(() => undefined);
 }
 
 /** Holds a learner's last working file for a label. It outlives a republish and goes when the label leaves their list or someone else signs in. */
@@ -59,6 +72,7 @@ async function dropFiles(unwanted: (url: string) => boolean): Promise<void> {
 }
 
 export function forgetKept(): void {
+  keepTurn += 1;
   for (const key of Object.keys(window.localStorage)) if (key.startsWith(LIST)) window.localStorage.removeItem(key);
   void globalThis.caches?.delete(CACHE).catch(() => undefined);
 }

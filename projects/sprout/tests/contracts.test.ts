@@ -58,15 +58,12 @@ test("a curriculum names every lesson, character and dialogue step it points at"
 });
 
 test("the longest curriculum and lesson ids fit the saved progress id", () => {
-  const sized = (length: number) => {
-    const value = read("curriculum") as CurriculumManifest;
-    value.id = value.lessons[0].id = value.arcs[0].lessonIds[0] = "a".repeat(length);
-    return problems("curriculum", value).map((problem) => problem.split(":")[0]);
-  };
-  expect(sized(64)).toEqual(["id", "lessons.0.id"]);
-  expect(sized(63)).toEqual([]);
-  const saves = (id: string) => CourseProgressInput.safeParse({ lesson_id: `${id}/${id}`, course_id: id, completed: true }).success;
-  expect([saves("a".repeat(63)), saves("a".repeat(64))]).toEqual([true, false]);
+  for (const [length, wrong] of [[63, []], [64, ["id", "lessons.0.id"]]] as const) {
+    const [value, id] = [read("curriculum") as CurriculumManifest, "a".repeat(length)];
+    value.id = value.lessons[0].id = value.arcs[0].lessonIds[0] = id;
+    expect(problems("curriculum", value).map((problem) => problem.split(":")[0])).toEqual(wrong);
+    expect(CourseProgressInput.safeParse({ lesson_id: `${id}/${id}`, course_id: id, completed: true }).success).toBe(wrong.length === 0);
+  }
 });
 
 describe("clip rules", () => {

@@ -42,7 +42,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
   const [link, setLink] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const locking = useRef<{ key: string; winner: Promise<TableDetail> } | null>(null);
-  const provisional = useRef<BiteItem[] | null>(null);
+  const [provisional, setProvisional] = useState<BiteItem[] | null>(null);
   const soloLock = useRef<{ key: string; winner: Promise<TableBiteSlot[]> | null } | null>(null);
   const pollError = useRef<string | null>(null);
   const kids = prefs.audience_preset === "kids";
@@ -104,10 +104,8 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
   const family = table && table.id === activeId ? table : null;
   const alone = tables !== null && activeId === null;
   const today = soloDay();
-  const dinerFor = (day: string, seed: string) => ({
-    feed: feedPool(bites), open: openPool, lane, kids, day, seed, prefer,
-    seen: new Map(recent.map((bite) => [bite.id, bite.day])),
-  });
+  const seen = new Map(recent.map((bite) => [bite.id, bite.day]));
+  const dinerFor = (day: string, seed: string) => ({ feed: feedPool(bites), open: openPool, lane, kids, day, seed, prefer, seen });
 
   const dishesFor = (detail: TableDetail) => proposeDishes(dinerFor(detail.day, `${detail.id} ${detail.day}`));
   const unlocked = family && family.bites.length < 3 ? family : null;
@@ -131,16 +129,16 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
 
   useEffect(() => {
     if (!alone || !ready) return;
-    if (solo?.lane === lane && solo.day === today && !(provisional.current && (settled || provisional.current !== bites))) return;
+    if (solo?.lane === lane && solo.day === today && !(provisional && (settled || provisional !== bites))) return;
     const saved = loadSolo(userId, lane, today);
     const next = saved ?? { lane, day: today, bites: proposeDishes(dinerFor(today, `${userId} ${today}`)), done: {}, locked: false };
-    provisional.current = saved || settled ? null : bites;
+    setProvisional(saved || settled ? null : bites);
     setSolo(next);
   });
 
   useEffect(() => {
-    if (solo && !provisional.current) saveSolo(userId, solo);
-  }, [solo, userId]);
+    if (solo && !provisional) saveSolo(userId, solo);
+  }, [solo, provisional, userId]);
 
   /** Without an answer the learner still plays, with this device's own bites. The next bite asks again. */
   async function settleSolo(mine: SoloDay): Promise<TableBiteSlot[]> {
@@ -159,7 +157,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
   }
 
   useEffect(() => {
-    if (!alone || !settled || !solo || solo.locked || provisional.current) return;
+    if (!alone || !settled || !solo || solo.locked || provisional) return;
     if (soloLock.current?.key !== `${solo.lane} ${solo.day}`) void settleSolo(solo);
   });
 
@@ -271,8 +269,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
         return serveLatest.current(winner, slot);
       }
       if (!family && solo && own) {
-        provisional.current = null;
-        saveSolo(userId, solo);
+        setProvisional(null);
         return serveLatest.current({ ...own, bites: await settleSolo(solo) }, slot);
       }
       return serve(current, slot);

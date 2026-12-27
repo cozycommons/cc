@@ -19,7 +19,7 @@ import {
 } from "./api";
 import { userPrefsApi } from "./clients/userPrefs";
 import { loadFridgePacks, warmFridgeCatalog, warmFridgePackAudio } from "./fridgeData";
-import { forgetKept, keepLibraries, keptLibraries } from "./fridgeKeep";
+import { forgetKept, keepLibraries, keptLibraries, setKeeper } from "./fridgeKeep";
 import { Bubble, greeting } from "./critters/Bubble";
 import { Critter } from "./critters/Critter";
 import { Scene } from "./critters/Scene";
@@ -232,6 +232,7 @@ export default function SproutApp() {
         if (!active) return;
         setUserId(learner.user_id);
         setAccountScope(learner.user_id);
+        setKeeper(learner.user_id);
         const kept = keptLibraries(learner.user_id);
         if (kept) showLibraries(kept);
         void receiveLibraries(learner.user_id, listing);

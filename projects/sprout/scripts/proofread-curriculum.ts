@@ -120,8 +120,9 @@ export function proofread(sources: readonly Source[]) {
       const spoken = fixed ?? language ?? guess(reading);
       if (!hanOf(text)) continue;
       if (reading) lines.push({ at, text, reading, language: spoken, gloss });
-      // Text with a meaning, or in a named language, is there to be learned. A bare label or an English note is not.
-      const taught = readingKey in value || (textKey !== "label" && !/[a-z] [a-z]/.test(text) && (gloss || (language && readingKey === "reading")));
+      // Text with a meaning, or in a named language, is there to be learned. A bare label or an English note that quotes some is not.
+      const note = (gloss ? /[a-z] [a-z]|[a-z] ?["“‘']\p{Script=Han}|\p{Script=Han}["”’'] ?[a-z]/u : /[a-z]{2}/).test(text);
+      const taught = readingKey in value || (textKey !== "label" && !note && (gloss || (language && readingKey === "reading")));
       const readElsewhere = lineKeys.some(([other, key]) => other === textKey && str(value[key]));
       if (!reading && !readElsewhere && taught && spoken !== "other") unread.add(text);
     }
@@ -214,10 +215,7 @@ export function proofread(sources: readonly Source[]) {
 function main(args: string[]): number {
   const { values: { root, quiet }, positionals: files } =
     parseArgs({ args, allowPositionals: true, options: { root: { type: "string" }, quiet: { type: "boolean" } } });
-  if (files.length === 0) {
-    console.error("Usage: npm run proofread -- [--root <folder with the audio>] [--quiet] <file.json...>");
-    return 2;
-  }
+  if (files.length === 0) throw new Error("Usage: npm run proofread -- [--root <folder with the audio>] [--quiet] <file.json...>");
   const { lines, findings } = proofread(files.map((name) => ({ name, data: JSON.parse(readFileSync(name, "utf8")) as unknown, root })));
   if (!quiet) for (const { severity, rule, at, message } of findings) console.log(`${severity} ${rule} ${at}\n  ${message}`);
   const errors = findings.filter(({ severity }) => severity === "error").length;

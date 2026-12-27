@@ -102,7 +102,6 @@ export type CompleteBiteInput = z.infer<typeof CompleteBiteInput>;
 
 export const BiteFeedback = z.enum(["again", "boring", "too_hard"]);
 export type BiteFeedback = z.infer<typeof BiteFeedback>;
-
 export const RecentBite = z.strictObject({ id: Slug, day: TableDay.describe("The last day it was played.") });
 export type RecentBite = z.infer<typeof RecentBite>;
 

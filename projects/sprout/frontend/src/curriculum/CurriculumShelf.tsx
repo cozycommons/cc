@@ -42,8 +42,7 @@ export function CurriculumShelf({ library, userId, completedLessons, onToggleLes
     return (
       <LessonPlayer
         key={lesson.id} curriculum={curriculum} lesson={lesson} library={{ ...library, library_id: libraryId }} onShadow={onShadow}
-        onDone={() => onToggleLessonDone(doneId(lesson.id), curriculum.id, true)}
-        onClose={() => setLessonId(null)}
+        onDone={() => onToggleLessonDone(doneId(lesson.id), curriculum.id, true)} onClose={() => setLessonId(null)}
       />
     );
   }
@@ -53,8 +52,7 @@ export function CurriculumShelf({ library, userId, completedLessons, onToggleLes
       {stale && <p className="sf-offline" role="status">The newest lessons did not load, so these are the last ones that did.</p>}
       {curriculum.arcs.map((arc) => (
         <section key={arc.id} className="sf-more-card" aria-labelledby={`arc-${arc.id}`}>
-          <h3 id={`arc-${arc.id}`}>{arc.title}</h3>
-          <p>{arc.goal}</p>
+          <h3 id={`arc-${arc.id}`}>{arc.title}</h3><p>{arc.goal}</p>
           <div className="tb-row">
             {curriculum.lessons.filter(({ id }) => arc.lessonIds.includes(id)).map(({ id, title, minutes }) => (
               <Button key={id} className="tb-ghost" onClick={() => setLessonId(id)}>
@@ -69,11 +67,8 @@ export function CurriculumShelf({ library, userId, completedLessons, onToggleLes
 }
 
 interface LessonPlayerProps extends Pick<ShellProps, "onShadow"> {
-  curriculum: CurriculumManifest;
-  lesson: CurriculumManifest["lessons"][number];
-  library: FridgeLibraryItem;
-  onDone: () => Promise<void>;
-  onClose: () => void;
+  curriculum: CurriculumManifest; lesson: CurriculumManifest["lessons"][number]; library: FridgeLibraryItem;
+  onDone: () => Promise<void>; onClose: () => void;
 }
 
 function LessonPlayer({ curriculum, lesson, library, onShadow, onDone, onClose }: LessonPlayerProps) {
@@ -90,10 +85,8 @@ function LessonPlayer({ curriculum, lesson, library, onShadow, onDone, onClose }
   const line: LineView = (phrase, mine = false) => {
     const sound = phrase.audio;
     const request = speech && sayRequest(
-      speech.lane,
-      { ...phrase, simplified: phrase.text, audio: sound && { path: sound.path, ms: sound.durationMs, coach: false } },
-      library.label,
-      () => undefined,
+      speech.lane, { ...phrase, simplified: phrase.text, audio: sound && { path: sound.path, ms: sound.durationMs, coach: false } },
+      library.label, () => undefined,
     );
     const play = () => void audio.play({ label: library.label, path: sound!.path }).catch(() => setProblem("Audio is not available right now."));
     const say = () => request && onShadow({ ...request, audio: request.audio && { ...request.audio, libraryId: library.library_id } });
@@ -132,9 +125,7 @@ function drawScreen(screen: Screen, line: LineView, names: ReadonlyMap<string, s
   if (screen.kind === "dialogue") return <Dialogue dialogue={screen.dialogue} line={line} names={names} />;
   if (screen.kind === "roleplay") return <Roleplay roleplay={screen.roleplay} line={line} names={names} />;
   const { title, note, phrases } = screen.pack;
-  return (
-    <><h3>{title}</h3>{note && <p>{note}</p>}{phrases.map((phrase) => <div key={phrase.id}>{line(phrase)}</div>)}</>
-  );
+  return <><h3>{title}</h3>{note && <p>{note}</p>}{phrases.map((phrase) => <div key={phrase.id}>{line(phrase)}</div>)}</>;
 }
 
 interface TalkProps { line: LineView; names: ReadonlyMap<string, string> }
@@ -150,11 +141,9 @@ function Dialogue({ dialogue, line, names }: TalkProps & { dialogue: CurriculumD
       {choices.length > 0 ? (
         <ul className="tb-options" aria-label="Your answer">
           {choices.map((choice) => (
-            <li key={choice.line.id}>
-              <Button className="tb-option" onClick={() => setAt(choice.next)}>
-                <strong>{choice.line.text}</strong> <span className="tb-gloss">{choice.line.english}</span>
-              </Button>
-            </li>
+            <li key={choice.line.id}><Button className="tb-option" onClick={() => setAt(choice.next)}>
+              <strong>{choice.line.text}</strong> <span className="tb-gloss">{choice.line.english}</span>
+            </Button></li>
           ))}
         </ul>
       ) : (
@@ -168,8 +157,7 @@ function Roleplay({ roleplay, line, names }: TalkProps & { roleplay: CurriculumR
   const [shown, setShown] = useState<ReadonlySet<number>>(new Set());
   return (
     <>
-      <h3>{roleplay.title}</h3>
-      <p>{roleplay.scene}</p>
+      <h3>{roleplay.title}</h3><p>{roleplay.scene}</p>
       {roleplay.turns.map((turn, i) => {
         const mine = turn.speaker === roleplay.learner;
         return (

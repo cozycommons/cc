@@ -5,7 +5,7 @@ import fixture from "../../../tests/fixtures/curriculum.json";
 import { CurriculumManifest } from "../../../src/contracts/curriculum.ts";
 import type { FridgeLibraryItem } from "../api";
 import { clearFridgeDataCache } from "../fridgeData";
-import { keepLibraries } from "../fridgeKeep";
+import { forgetKept, keepLibraries, setKeeper } from "../fridgeKeep";
 import { CurriculumShelf } from "./CurriculumShelf";
 import { loadCurriculum, screensOf } from "./load";
 
@@ -24,6 +24,7 @@ beforeEach(() => {
   files.clear();
   served = { one: fixture };
   vi.stubGlobal("caches", {
+    delete: async () => files.clear(),
     open: async () => ({
       match: async (url: string) => files.get(url)?.clone(),
       put: async (url: string, response: Response) => void files.set(url, response),
@@ -73,6 +74,17 @@ test("a second account on the same browser never gets the first account's lesson
   await expect(loadCurriculum(library("two"), "u1")).rejects.toThrow();
 });
 
+test.each([["sign-out", forgetKept], ["an account switch", () => setKeeper("u2")]])("lessons that arrive after %s are not kept", async (_, leave) => {
+  setKeeper("u1");
+  const online = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input) => {
+    if (String(input).endsWith("curriculum.json")) leave();
+    return online(input);
+  });
+  await loadCurriculum(library("one"), "u1");
+  expect([...files.keys()]).toEqual([]);
+});
+
 const button = (name: string) =>
   [...container.querySelectorAll("button")].find((entry) => (entry.getAttribute("aria-label") ?? entry.textContent ?? "").trim().startsWith(name));
 const click = async (name: string) => {
@@ -83,7 +95,10 @@ const onDone = vi.fn(async () => {});
 const onShadow = vi.fn();
 const show = async (id: string) => {
   await act(async () => root.render(<CurriculumShelf userId="u1" library={library(id)} completedLessons={[]} onToggleLessonDone={onDone} onShadow={onShadow} />));
-  await vi.waitFor(() => act(async () => {}).then(() => expect(container.textContent).not.toContain("Loading your lessons")));
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(container.textContent).not.toContain("Loading your lessons");
+  });
 };
 
 test("a lesson goes from phrases through a branching talk to a roleplay", async () => {

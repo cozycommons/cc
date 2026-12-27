@@ -16,7 +16,6 @@ type Bites = typeof import("../frontend/src/table/bites.ts") & typeof import("..
 interface State { recent_bites: RecentBite[]; ear_cards: { id: string; due_at: number }[]; stats: { total_reviews: number; total_cards: number } }
 interface Progress { nodes: { node_id: string; mastery: 0 | 1 | 2 | 3 }[] }
 interface Scenario { name: string; lane: LaneType; library: boolean; history: boolean; days: number; user: string }
-interface Hit { method: string; path: string; status: number }
 
 async function loadBites(): Promise<Bites> {
   const { outputFiles } = await build({
@@ -27,19 +26,16 @@ async function loadBites(): Promise<Bites> {
 }
 
 async function play(app: Bites, runtime: Miniflare, { name, lane, library, history, days, user }: Scenario) {
-  const hits: Hit[] = [];
+  const statuses: number[] = [];
   const lastShown = new Map<string, number>();
-  const [deadEnds, exercises, shown, repeats] = [[], [], [], []] as string[][];
+  const [deadEnds, exercises, shown] = [[], [], []] as string[][];
   const [newPerDay, gaps] = [[], []] as number[][];
   let [silent, phraseSteps, now, reviews] = [0, 0, START, 0];
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const response = await runtime.dispatchFetch(`https://sprout.test${path}`, {
-      method,
-      headers: { "Content-Type": "application/json", "X-Commons-App-User": user, "X-Playtest-Now": String(now) },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    hits.push({ method, path, status: response.status });
+    const headers = { "Content-Type": "application/json", "X-Commons-App-User": user, "X-Playtest-Now": String(now) };
+    const response = await runtime.dispatchFetch(`https://sprout.test${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    statuses.push(response.status);
     const text = await response.text();
     if (response.ok) return JSON.parse(text) as T;
     deadEnds.push(`${method} ${path}: ${response.status} ${text.slice(0, 200)}`);
@@ -85,12 +81,11 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
         }
       }
       for (const { text } of bite.phrases) {
-        const before = lastShown.get(text);
+        const gap = on - (lastShown.get(text) ?? NaN);
         shown.push(text);
-        if (before === undefined) fresh += 1;
-        else gaps.push(on - before);
-        if (before !== undefined && on - before < WINDOW_DAYS) repeats.push(text);
         lastShown.set(text, on);
+        if (Number.isNaN(gap)) fresh += 1;
+        else gaps.push(gap);
       }
       for (const tag of bite.patternTags) await call("POST", "/api/sprout/graph/node-event", { node_id: `pattern:${tag}`, event: "recognized" });
       const [phrase] = bite.phrases;
@@ -117,21 +112,15 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
   if (end.stats?.total_reviews !== reviews) deadEnds.push(`${reviews} reviews were sent and ${end.stats?.total_reviews} were kept`);
   if (new Set((end.recent_bites ?? []).map(({ day }) => day)).size === 0) deadEnds.push("no bite history was kept");
 
-  let [streak, longest] = [0, 0];
-  exercises.forEach((exercise, i) => {
-    streak = exercise === exercises[i - 1] ? streak + 1 : 1;
-    longest = Math.max(longest, streak);
-  });
-  const percent = (part: number, whole: number) => (whole === 0 ? 0 : Math.round((part / whole) * 1000) / 10);
+  const streaks: number[] = [];
+  exercises.forEach((exercise, i) => streaks.push(exercise === exercises[i - 1] ? streaks[i - 1] + 1 : 1));
   return {
     name, days, phrases_shown: shown.length, distinct_phrases: lastShown.size,
-    repeat_rate_7d_percent: percent(repeats.length, shown.length),
+    repeat_rate_7d_percent: Math.round((gaps.filter((gap) => gap < WINDOW_DAYS).length / shown.length) * 1000) / 10,
     shortest_repeat_gap_days: gaps.length === 0 ? null : Math.min(...gaps),
-    longest_same_exercise_streak: longest,
-    new_phrases_per_day: newPerDay,
-    reviews, requests: hits.length,
-    status_5xx: hits.filter(({ status }) => status >= 500).length,
-    unexpected_4xx: hits.filter(({ status }) => status >= 400 && status < 500).length,
+    longest_same_exercise_streak: Math.max(...streaks), new_phrases_per_day: newPerDay,
+    reviews, requests: statuses.length,
+    status_5xx: statuses.filter((status) => status >= 500).length, unexpected_4xx: statuses.filter((status) => status >= 400 && status < 500).length,
     dead_ends: deadEnds, steps_without_audio: `${silent} of ${phraseSteps}`,
   };
 }

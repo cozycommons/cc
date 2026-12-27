@@ -5,6 +5,7 @@ import { defaultUserPrefs } from "../../../src/contracts/defaults.ts";
 import type { NodeMastery } from "../../../src/contracts/graph.ts";
 import type { RecentBite } from "../../../src/contracts/table.ts";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
+import bitesJson from "../../../tests/fixtures/bites.json";
 import feedJson from "../../../tests/fixtures/feed.json";
 import graphJson from "../../../tests/fixtures/graph.json";
 import type { FridgeLibraryItem } from "../api";
@@ -71,6 +72,7 @@ describe("JourneyView", () => {
   let inviteStatus: number;
   let seated: boolean;
   let saveFeedback = false;
+  let slowBites: Promise<Response> | null = null;
   let [mastered, lockedDay]: [string[], unknown] = [[], null];
   const onOpenClip = vi.fn();
   const onOpenCourseLesson = vi.fn();
@@ -171,6 +173,7 @@ describe("JourneyView", () => {
       }
       if (url.endsWith("/ticket")) return Response.json({ base_url: "https://files.example/t/", expires_at: "2099-01-01T00:00:00Z" });
       if (url.endsWith("/feed.json")) return Response.json(feedJson);
+      if (slowBites && url.endsWith("/bites.json")) return slowBites;
       if (url.endsWith("/catalog.json")) {
         return Response.json({
           version: 2,
@@ -369,6 +372,22 @@ describe("JourneyView", () => {
     expect(container.querySelectorAll('.jn-bite[data-done="true"]')).toHaveLength(3);
     expect(container.querySelector(".jn-today")?.textContent).toContain("Done for today");
     expect(container.querySelector(".jn-traveler .sf-avatar")?.getAttribute("data-mood")).toBe("cheer");
+  });
+
+  test("a slow Fridge locks the day with its own bites, not the starters shown first", async () => {
+    let arrive = (_response: Response) => {};
+    slowBites = new Promise((resolve) => { arrive = resolve; });
+    await render(true);
+    await vi.waitFor(async () => {
+      await settle();
+      expect(container.querySelector(".jn-bites")?.textContent).not.toContain("Loading");
+    }, 3_000);
+    const locks = () => requests.filter(({ url }) => url.endsWith("/bites/day")).map(({ body }) => (body as { bites: { biteId: string }[] }).bites[0].biteId);
+    expect(locks()).toEqual([]);
+    await act(async () => arrive(Response.json(bitesJson)));
+    slowBites = null;
+    await settle();
+    expect(locks()).toEqual(["the-last-egg-waffle"]);
   });
 
   test("a second device shows the same solo bites after the learner's mastery changes", async () => {
