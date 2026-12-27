@@ -102,6 +102,7 @@ const everything = async (path, options) => {
   if (path === '/catalog') return { views: [] };
   if (path === '/test-accounts') return { test_accounts: [] };
   if (path === '/factory') return { grants: [], requests: [], operations: { people_search: { path: '/users', query: [] } } };
+  if (path.startsWith('/cloudflare-usage')) return { configured: false, plan: 'free', status: 'unconfigured', metrics: [] };
   if (path === '/query') return report(options.body.sql);
 };
 
@@ -250,6 +251,7 @@ it('shows one report failing without the others, and retries it', async () => {
   let failed = false;
   adminRequest.mockImplementation(async (path, options) => {
     if (path === '/session') return { id: 'admin' };
+    if (path.startsWith('/cloudflare-usage')) return { configured: false, plan: 'free', status: 'unconfigured', metrics: [] };
     if (options.body.sql.includes('route_users') && !failed) { failed = true; throw new Error('Query timed out.'); }
     return report(options.body.sql);
   });
@@ -267,7 +269,11 @@ it('shows one report failing without the others, and retries it', async () => {
 });
 
 it('counts agents apart from people', async () => {
-  adminRequest.mockImplementation(async (path, options) => path === '/session' ? { id: 'admin' } : report(options.body.sql));
+  adminRequest.mockImplementation(async (path, options) => {
+    if (path === '/session') return { id: 'admin' };
+    if (path.startsWith('/cloudflare-usage')) return { configured: false, plan: 'free', status: 'unconfigured', metrics: [] };
+    return report(options.body.sql);
+  });
   render(<MemoryRouter initialEntries={['/admin?section=analytics']}><Admin /></MemoryRouter>);
   expect((await screen.findByText('Agent visits')).nextSibling).toHaveTextContent('17');
   const agents = within(await screen.findByRole('region', { name: 'Agents' }));
