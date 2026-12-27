@@ -678,6 +678,47 @@
 .arcade-classic-coop-status p{margin:0;font-size:12px;font-weight:700;color:#9cf2d6}
 .arcade[data-shell-cabinet][data-theme=light] .arcade-classic-coop-status p{color:#155e49}
 #arcade-classic-controls .arcade-check{grid-column:1 / -1;padding-bottom:0;text-transform:none;letter-spacing:0;font-size:.84rem;color:var(--text)}
+.arcade-touch[data-layout=shooter]{
+  grid-template-columns:repeat(2,minmax(0,1fr));align-items:end;
+  padding-bottom:max(6px,env(safe-area-inset-bottom));
+}
+.arcade-touch[data-layout=shooter] .arcade-pad{grid-template-columns:repeat(2,minmax(0,1fr))}
+.arcade-touch[data-layout=shooter] [data-action=adrenaline]{grid-column:1 / -1}
+.arcade .arcade-touch[data-layout=shooter] button{
+  min-height:clamp(44px,7dvh,60px);font:700 clamp(12px,3.4vw,14px)/1.1 Arial,sans-serif;letter-spacing:0;
+}
+.arcade-layout[data-centered] .arcade-stage[data-shooter]{width:100%}
+.arcade-stage[data-shooter]:is(:fullscreen,[data-immersive]){
+  grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;
+  padding-top:calc(60px + env(safe-area-inset-top));padding-bottom:max(12px,env(safe-area-inset-bottom));
+}
+.arcade-stage[data-shooter]:is(:fullscreen,[data-immersive]) .arcade-shell-pad-toggle{display:none}
+.arcade-stage[data-shooter]:is(:fullscreen,[data-immersive]) .arcade-immersive-actions button{min-height:44px}
+@media (orientation:landscape) and (max-height:620px){
+  .arcade[data-shell-cabinet]:has([data-shooter]){padding-bottom:0}
+  .arcade:has([data-shooter]) .arcade-bar{min-height:52px;padding:4px 14px}
+  .arcade:has([data-shooter]) .arcade-bar h1{font-size:24px}
+  .arcade:has([data-shooter]) .portal-stick{width:40px}
+  .arcade:has([data-shooter]) .arcade-shell-subbar button{padding-inline:7px}
+  .arcade-layout[data-centered]:has([data-shooter]){
+    gap:10px;padding:8px max(10px,env(safe-area-inset-right)) max(6px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left));
+  }
+  .arcade-layout[data-centered] .arcade-stage[data-shooter]{
+    --play-height:max(170px,calc(100dvh - 166px - env(safe-area-inset-bottom)));
+    grid-template-columns:1fr min(calc(100% - 248px),calc(var(--play-height) * var(--stage-ratio))) 1fr;
+    grid-template-rows:auto;justify-items:stretch;
+  }
+  .arcade-layout[data-centered] .arcade-stage[data-shooter]:is(:fullscreen,[data-immersive]){
+    --play-height:calc(100dvh - 76px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  }
+  .arcade-layout[data-centered] .arcade-stage[data-shooter] .arcade-board{width:100%}
+  .arcade-stage[data-shooter] .arcade-touch button{font-size:12px}
+  .arcade-stage[data-shooter]:not(:fullscreen,[data-immersive]) .arcade-shell-pad-toggle{
+    grid-area:1 / 1;align-self:start;padding:0;
+  }
+  .arcade-stage[data-shooter]:not(:fullscreen,[data-immersive]) .arcade-pad--movement{margin-top:50px}
+  .arcade-stage[data-shooter] + .arcade-shell-strip{width:auto}
+}
 .arcade-touch[data-layout=boxhead] .arcade-pad--stick{display:grid;place-items:center}
 .arcade-touch[data-layout=boxhead] .arcade-pad--aim{display:flex;flex-direction:column;align-items:center;gap:8px}
 .arcade-aim-tools{display:flex;align-items:center;justify-content:center;gap:6px;width:100%}

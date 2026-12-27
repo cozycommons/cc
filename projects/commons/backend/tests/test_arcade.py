@@ -952,7 +952,7 @@ def test_leaderboards_and_head_to_head_are_per_signed_in_player():
     assert client.get("/arcade/head-to-head").json()["rivals"][0]["avatar"] == "12.gif"
 
 
-def test_boxhead_controls_and_classic_launch_input_isolation(tmp_path):
+def test_classic_controls_and_launch_input_isolation(tmp_path):
     import hashlib
     from arcade.controls import BOXHEAD, BOXHEAD_DEFAULT_KEYS, BOXHEAD_GAME_KEYS
     from arcade.package import Package
@@ -972,11 +972,16 @@ def test_boxhead_controls_and_classic_launch_input_isolation(tmp_path):
         "assets": {
             "boxhead.swf": {"file": bh_sha, "content_type": "application/x-shockwave-flash"},
             "armor.swf": {"file": am_sha, "content_type": "application/x-shockwave-flash"},
+            "heroes.swf": {"file": am_sha, "content_type": "application/x-shockwave-flash"},
         },
         "games": {
             BOXHEAD: {
                 "title": "Boxhead 2Play Rooms", "entry": "boxhead.swf", "frame_rates": [0],
                 "callbacks": {}, "kind": "flash", "aspect": "640/480", "coop": True,
+            },
+            "strike-force-heroes-2": {
+                "title": "Strike Force Heroes 2", "entry": "heroes.swf", "frame_rates": [0],
+                "callbacks": {}, "kind": "flash", "aspect": "800/600", "coop": False,
             },
             "armor-mayhem": {
                 "title": "Armor Mayhem", "entry": "armor.swf", "frame_rates": [0],
@@ -1006,8 +1011,23 @@ def test_boxhead_controls_and_classic_launch_input_isolation(tmp_path):
     assert bh_launch["input"]["keys"]["Space"] == "fire"
     assert bh_launch["input"]["buttons"]["0"] == "fire"
 
-    am_launch = client.post("/arcade/sessions", json={"game": "armor-mayhem"}).json()
-    assert am_launch["input"] == {"targets": {}, "keys": {}, "buttons": {}}
+    movement = {"left": 65, "right": 68, "jump": 87, "swap": 81}
+    for game, expected in {
+        "armor-mayhem": {**movement, "pickup": 83, "orders": 69, "scoreboard": 82, "adrenaline": 32, "pause": 27},
+        "strike-force-heroes-2": {**movement, "crouch": 83, "reload": 82, "killstreak": 69, "pause": 80},
+    }.items():
+        description = client.get(f"/arcade/controls?game={game}").json()
+        assert description["binding"] == {"keys": {}, "pad": {}}
+        launch = client.post("/arcade/sessions", json={"game": game}).json()
+        targets = launch["input"]["targets"]
+        assert {action: key["key_code"] for action, key in targets.items()} == expected
+        assert {a["id"]: a["game_key"] for a in description["actions"]} == {
+            action: key["code"] for action, key in targets.items()
+        }
+        assert targets["jump"] == {"code": "KeyW", "key": "w", "key_code": 87}
+        if game == "armor-mayhem":
+            assert targets["adrenaline"]["key"] == " "
+            assert targets["pause"]["key"] == "Escape"
 
     zw_desc = client.get("/arcade/controls?game=boxhead-zombie-wars").json()
     assert {a["id"]: a["game_key"] for a in zw_desc["actions"]}["fire"] == "Space"
