@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from project_access import NO_STORE, managed_project, project_rpc, verified_caller
 from commons_roles import role_rpc, user_role
 from route_usage import mark_verified_user
+from session_auth import live_user
 
 from .query import execute_query, reader_url
 
@@ -22,18 +23,15 @@ PROJECTS = ['commons', 'dice', 'trips', 'crowdset', 'fantasy']
 
 
 def require_admin(request: Request, response: Response, credentials: HTTPAuthorizationCredentials | None = Depends(security)):
+    """Live: a revoked admin session stops at once, and the email must be confirmed."""
     response.headers['Cache-Control'] = 'private, no-store'
     if not credentials:
         raise HTTPException(401, 'Sign in to continue.')
-    try:
-        user = request.app.state.analytics_supabase.auth.get_user(credentials.credentials).user
-    except Exception:
-        raise HTTPException(401, 'Invalid authentication token.')
-    if user:
-        mark_verified_user(request, user)
+    user = live_user(request.app.state.analytics_supabase, credentials.credentials,
+                     expired='Invalid authentication token.')
+    mark_verified_user(request, user)
     if (
-        not user
-        or not user.email_confirmed_at
+        not user.email_confirmed_at
         or getattr(user, 'is_anonymous', False)
         or (isinstance(getattr(user, 'app_metadata', None), dict) and user.app_metadata.get('commons_test_account') is True)
         or (isinstance(getattr(user, 'email', None), str) and user.email.strip().lower().endswith('@testers.cozycommons.invalid'))

@@ -34,7 +34,7 @@ function ServerLiveRoute({ auth }) {
 export default function DiceV2App({ auth }) {
   const authScope = auth.user?.id || 'anonymous';
   return (
-    <div className="dice-v2">
+    <div className="commons-theme dice-v2">
       <Routes key={authScope}>
         <Route path="live/:matchId" element={<ServerLiveRoute auth={auth} />} />
         <Route path="demo" element={<DemoLiveRoute />} />

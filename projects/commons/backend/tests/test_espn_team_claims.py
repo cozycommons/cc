@@ -12,6 +12,7 @@ from postgrest.exceptions import APIError
 from espn import routes
 from espn import team_claims
 from espn.team_claims import _similarity
+from tests.jwt_helpers import NamedTokenVerifier
 
 REAL_FALLBACK = team_claims._fallback_snapshot
 
@@ -128,6 +129,12 @@ class FakeSupabase:
         user_id, email, metadata = self.users[token]
         return SimpleNamespace(user=SimpleNamespace(id=user_id, email=email, user_metadata=metadata))
 
+    def session(self, token):
+        if token not in self.users:
+            return None
+        user_id, email, metadata = self.users[token]
+        return {"id": user_id, "email": email, "user_metadata": metadata}
+
     def table(self, name):
         return Query(self, name)
 
@@ -177,6 +184,7 @@ def client():
     app = FastAPI()
     app.include_router(routes.router, prefix="/espn")
     app.state.supabase = FakeSupabase()
+    app.state.supabase_jwt = NamedTokenVerifier(app.state.supabase.session)
     with TestClient(app) as client:
         yield client
 

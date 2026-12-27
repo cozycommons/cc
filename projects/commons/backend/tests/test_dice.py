@@ -9,6 +9,7 @@ import pytest
 from dice import notifications
 from dice.rating_replay import build_rating_plan
 from dice.routes import router
+from tests.jwt_helpers import NamedTokenVerifier
 from dice.schemas import DiceGame
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -511,6 +512,7 @@ def _build_client(
     supabase.auth = _FakeAuth(auth_users or {})
     app.state.supabase = supabase
     app.state.supabase_admin = supabase
+    app.state.supabase_jwt = NamedTokenVerifier((auth_users or {}).get)
     return TestClient(app, raise_server_exceptions=raise_server_exceptions), supabase
 
 

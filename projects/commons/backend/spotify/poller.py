@@ -34,7 +34,7 @@ import os
 from datetime import date, datetime, timedelta, timezone
 
 from dotenv import load_dotenv
-from supabase import create_client
+from supabase_http import create_resilient_supabase_client
 
 from . import accounts, logic
 from .spotify_client import SpotifyAuthError, SpotifyError, TIME_RANGES, get_client
@@ -156,7 +156,7 @@ def main() -> int:
     except SpotifyError as e:
         logger.error("%s", e)
         return 1
-    supabase = create_client(url, key)
+    supabase = create_resilient_supabase_client(url, key)
     run_tick(supabase, client)
     return 0
 

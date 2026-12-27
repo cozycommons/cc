@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from dice.routes import router as dice_router
 from espn import routes as espn_routes, team_claims
 from runtime_policy import initialize_runtime_policy
+from tests.jwt_helpers import NamedTokenVerifier
 from tests.test_dice import (ADMIN_TOKEN, AUTH_USERS, HOST_TOKEN, OTHER_TOKEN, ROSTER, _FakeAuth, _FakeSupabase,
                              _anonymous_roster, _headers, _log_game, _seed)
 from trips.ledger import new_group
@@ -74,6 +75,7 @@ def commons(monkeypatch):
         app.include_router(espn_routes.router, prefix="/espn")
         app.state.runtime_policy = initialize_runtime_policy({"DICE_LOCAL_HARNESS": "true"}, lambda: None)
         app.state.supabase = app.state.supabase_admin = db
+        app.state.supabase_jwt = NamedTokenVerifier(AUTH_USERS.get)
         return TestClient(app), db
 
     return build

@@ -1,3 +1,11 @@
+@font-face {
+  font-family: "Geist Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./geist-latin.woff2") format("woff2-variations");
+}
+
 :root {
   --neutral-50: #faf6ee;
   --neutral-100: #f2eadb;
@@ -26,7 +34,7 @@
   --paper-light: var(--neutral-100);
   --paper: var(--neutral-200);
   --paper-deep: var(--neutral-300);
-  --surface-canvas: var(--paper-light);
+  --surface-canvas: #f9f4ec;
   --surface-raised: var(--paper-bright);
   --surface-recessed: var(--paper);
   --surface-track: var(--paper-deep);
@@ -54,9 +62,9 @@
   --radius-card: 22px 17px 25px 15px / 18px 23px 15px 25px;
   --radius-small: 11px 8px 13px 7px;
   --radius-button: 9px 7px 10px 6px;
-  --serif: Georgia, 'Times New Roman', serif;
-  --sans: 'Trebuchet MS', 'Segoe UI', sans-serif;
-  --mono: 'Courier New', Courier, monospace;
+  --serif: var(--sans);
+  --sans: "Geist Variable", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -70,7 +78,7 @@
   --leading-ui: 1.4;
   --leading-body: 1.55;
   --tracking-display: -0.02em;
-  --tracking-heading: -0.015em;
+  --tracking-heading: -0.02em;
   --tracking-caps: 0.08em;
   --measure-prose: 65ch;
   --focus-ring: 3px solid var(--moss-dark);
