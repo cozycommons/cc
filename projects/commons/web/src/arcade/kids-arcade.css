@@ -215,27 +215,23 @@
 
 .kids-stage .cozy-load-more { text-wrap: balance; }
 
-.kids-help {
+.kids-incident {
   position: relative;
-  max-width: 100%;
-  white-space: normal;
-  text-align: center;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.kids-help summary {
-  list-style: none;
-  padding: 12px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: white;
+  color: #3B322B;
   cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
-
-.kids-help summary::-webkit-details-marker { display: none; }
-.kids-help[open] { overflow-y: auto; max-height: 42dvh; touch-action: pan-y; }
+.kids-incident svg { display: block; }
+.kids-incident span { display: block; padding-bottom: 6px; }
 .kids-stage .cozy-load.is-failed { touch-action: pan-y; overflow-y: auto; justify-content: safe center; }
-.kids-stage .cozy-load:has(.kids-help[open]) .cozy-load-art { display: none; }
+@container (max-height: 480px) and (min-width: 620px) {
+  .cozy-load .kids-incident { position: absolute; right: 18px; bottom: 18px; }
+}
 
 .kids-exit-btn {
   position: fixed;

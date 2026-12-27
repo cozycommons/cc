@@ -16,8 +16,8 @@ import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
 import {useGameEntry} from './kidsHistory.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
-import IncidentStamp from '../perf/IncidentStamp.jsx';
-import {errorClassOf, isIncident, traceIds} from '../perf/incident.js';
+import {QRCodeSVG} from 'qrcode.react';
+import {deviceLine, errorClassOf, isIncident, stampFor, traceIds} from '../perf/incident.js';
 import {makeLaunchId, navigationType, packageDigest, postLoadReport} from '../perf/loadFacts.js';
 import {useCozyLoad} from '../perf/useCozyLoad.js';
 import './kids-arcade.css';
@@ -1173,14 +1173,14 @@ function KidsArcade({session}) {
           />
           {!['ready', 'unsure'].includes(loading.stage) && (
             <GameLoading game={launch.source} loading={gameLoading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
-              {!reopening && failure && <GrownUpDetails key={failure.code} {...failure} />}
+              {!reopening && failure && <IncidentQR key={failure.code} {...failure} />}
             </GameLoading>
           )}
           {loading.stage === 'unsure' && (
             <div className="kids-retry" role="status">
               <span>Is the game still loading?</span>
               <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={retryLaunch}>Try again</button>
-              {failure && <GrownUpDetails key={failure.code} {...failure} />}
+              {failure && <IncidentQR key={failure.code} {...failure} />}
             </div>
           )}
           <HoldButton
@@ -1252,7 +1252,7 @@ function KidsArcade({session}) {
             <div className="kids-notice" role="status">
               <span>{message}</span>
               {trouble?.retry && <button type="button" className="kids-pill" onClick={trouble.retry}>Try again</button>}
-              {trouble?.incident && <GrownUpDetails key={trouble.incident.code} {...trouble.incident} />}
+              {trouble?.incident && <IncidentQR key={trouble.incident.code} {...trouble.incident} />}
             </div>
           )}
         </main>
@@ -1369,11 +1369,22 @@ function KidsArcade({session}) {
 
 export default perArcadeAccount(KidsArcade);
 
-function GrownUpDetails({code, at, details}) {
+function IncidentQR({code, at, details = []}) {
+  const [device] = useState(deviceLine);
+  const [copied, setCopied] = useState(false);
+  const text = [stampFor({code, at}), ...details, device].join('\n');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      // A screenshot still carries the same report when clipboard access is unavailable.
+    }
+  };
   return (
-    <details className="kids-help">
-      <summary>Help for grown-ups</summary>
-      <IncidentStamp code={code} at={at} details={details} />
-    </details>
+    <button type="button" className="kids-incident" onClick={copy} aria-label={`Copy game report ${code}`}>
+      <QRCodeSVG value={text} size={130} minVersion={10} level="L" marginSize={4} aria-hidden="true" />
+      {copied && <span role="status">Copied</span>}
+    </button>
   );
 }
