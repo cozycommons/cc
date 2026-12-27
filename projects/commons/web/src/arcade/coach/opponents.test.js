@@ -1,6 +1,5 @@
 import {expect, it} from 'vitest';
 import {Board} from './board.js';
-import {OPPONENTS} from './opponent-roster.js';
 import {battleResult, chooseOpponentMove} from './opponents.js';
 import {ACTIONS, tSpin} from './search.js';
 import {PIECES, cellsKey, cellsOf, kicks, spawnState} from './srs.js';
@@ -179,7 +178,9 @@ function match(a, b) {
 
 const stats = () => ({times: [], locks: 0, tetrises: 0, spins: 0, cancelled: 0, received: 0});
 const pairings = [['sprinter', 'architect'], ['sprinter', 'scrapper'], ['architect', 'scrapper']];
-const seeds = process.env.COACH_MATCH_SEEDS === '100' ? 100 : 1;
+const rawSeeds = process.env.COACH_MATCH_SEEDS;
+const seeds = rawSeeds === undefined ? 1 : Number(rawSeeds);
+if (!Number.isInteger(seeds) || seeds < 1) throw Error(`Invalid COACH_MATCH_SEEDS: ${rawSeeds}`);
 
 it.each(pairings)('seeded sparring %s vs %s', {timeout: 1200000}, (a, b) => {
   const totals = {[a]: stats(), [b]: stats()};
@@ -198,7 +199,7 @@ it.each(pairings)('seeded sparring %s vs %s', {timeout: 1200000}, (a, b) => {
       tetrisRate: s.tetrises / s.locks, spinRate: s.spins / s.locks,
       cancellation: s.cancelled / Math.max(1, s.received)});
     expect(p95).toBeLessThan(100);
-    if (seeds === 100) {
+    if (seeds >= 50) {
       const share = (wins[id] + wins.draw / 2) / (2 * seeds);
       expect.soft(share).toBeGreaterThanOrEqual(0.4);
       expect.soft(share).toBeLessThanOrEqual(0.6);
