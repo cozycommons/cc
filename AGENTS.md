@@ -140,7 +140,7 @@ follow [connectors](docs/connectors.md).
   preferences in [Crowdset design](docs/crowdset/DESIGN.md), which also records
   Crowdset's current scope. Use Commons for new and shared UI.
   Cozy Wabi and Quiet are retired and banned. Preserve the distinct identities of
-  Dice, Bikes, Fridge, Arcade, Workout and Perf. Use `.commons-theme` and its semantic tokens from
+  the Cozy Commons home page, Dice, Bikes, Fridge, Arcade, Workout and Perf. Use `.commons-theme` and its semantic tokens from
   `projects/commons/web/src/design/commons-theme.css`.
 - Import interactive controls from `@/components/ui/*`. Keep one-off widgets they do not
   cover in the project's directory, styled with semantic tokens.
