@@ -277,11 +277,12 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["arcade-relay"])
 
     def test_bikes_offline_and_api_suites(self):
-        for path in ["projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py", "projects/commons/backend/bikes/tests/test_ingest.py", "projects/commons/backend/requirements-bikes.txt"]:
+        for path in ["projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py", *(f"projects/commons/backend/bikes/{name}.py" for name in ("status_history", "backtest", "metrics", "synthetic", "benchmark")), "projects/commons/backend/bikes/tests/test_ingest.py", "projects/commons/backend/requirements-bikes.txt"]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["bikes"])
-        for path, jobs in [("projects/commons/backend/bikes/wait.py", ["backend-tests", "backend-container"]), ("projects/commons/backend/bikes/model.py", ["backend-tests", "backend-container", "bikes"])]:
+        shared = ["backend-tests", "backend-container", "bikes"]
+        for path, jobs in [("projects/commons/backend/bikes/routes.py", ["backend-tests", "backend-container"]), *((f"projects/commons/backend/bikes/{name}.py", shared) for name in ("features", "forecast", "calibration", "conditions", "gbfs", "model", "plan", "recorder", "wait")), ("projects/commons/backend/bikes/wait_model.json", shared)]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)

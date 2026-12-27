@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import BikesApp from './BikesApp.jsx';
@@ -58,6 +58,13 @@ const PLAN = {
 // A search result's pick button.
 const result = async (name) => (await screen.findByText(name, { selector: '.bk-search__name' })).closest('button');
 
+// One leg of the trip timeline, as text.
+const tripLeg = async (end) => (await waitFor(() => {
+  const node = document.querySelector(`.bk-step--${end} .bk-step__btn`);
+  if (!node) throw new Error(`no ${end} leg`);
+  return node;
+})).textContent;
+
 const HERE = station({ station: 'W 37 St & Broadway', station_id: '6364.07', how: 'here', travel_min: 0, walk_back_min: 0,
   wait_min: 13, expected_min: 13, chance: 0, lat: 40.7546, lng: -73.9876 });
 const OPTIONS = {
@@ -79,16 +86,27 @@ const PLACES = {
   ],
 };
 
+const EXPLORE = {
+  window: ['2025-11', '2026-10'],
+  stations: { id: ['6364.07', '5492.05'], name: ['W 37 St & Broadway', 'Washington Pl & Greene St'], lat: [40.7546, 40.7318],
+    lng: [-73.9876, -73.9963], rates: [Array(48).fill(400), Array(48).fill(200)] },
+  history: { month: ['2026-02'], nyc: [1200000], jc: [60000] },
+};
+const HOURS = { station_id: '6364.07', model_window: ['2025-11', '2026-10'], departures: Array(48).fill(4), arrivals: Array(48).fill(4) };
+HOURS.departures[8] = 14;
+
 function api() {
   const calls = [];
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     calls.push(url);
-    const path = new URL(url).pathname;
+    const path = new URL(url, 'https://site.test').pathname;
     const body = {
       '/bikes/live': LIVE,
       '/bikes/wait': WAIT,
       '/bikes/plan': PLAN,
       '/bikes/places': PLACES,
+      '/bikes/explore.json': EXPLORE,
+      '/bikes/stations/6364.07/hours': HOURS,
       '/bikes/options': { ...OPTIONS, answer: OPTIONS.message },
       '/bikes/resolve-map-link': {
         kind: 'route',
@@ -133,10 +151,15 @@ describe('Cozy Bikes', () => {
     fireEvent.click((await screen.findAllByText('Use my location'))[0].closest('button'));
     expect(await screen.findByText(WAIT.message)).toBeTruthy();
     const rows = [...document.querySelectorAll('.bk-sheet2 .bk-station')];
-    expect(rows.map((r) => r.querySelector('b').textContent)).toEqual(['W 31 St & 7 Ave', 'Best · W 37 St & Broadway']);
-    expect(within(rows[1]).getByText('Go: it will be there')).toBeTruthy();
-    expect(within(rows[1]).getByText('7 min walk · 2 classic, 4 e-bikes, 2 docks')).toBeTruthy();
-    expect(within(rows[0]).getByText('1 min walk · 0 classic, 0 e-bikes, 40 docks · about 2 in 10 it refills in time')).toBeTruthy();
+    expect(rows.map((r) => r.querySelector('b').textContent)).toEqual(['W 31 St & 7 Ave']);
+    const hero = screen.getByRole('article', { name: 'Best pick: W 37 St & Broadway' });
+    expect(within(hero).getByText('Go')).toBeTruthy();
+    expect(within(hero).getByText('Very likely a bike lasts')).toBeTruthy();
+    expect(hero.querySelector('.bk-hero__time').textContent).toBe('7 minwalk');
+    expect(within(hero).getByText('Mostly e-bikes')).toBeTruthy();
+    expect([...hero.querySelectorAll('.bk-stat')].map((n) => n.textContent)).toEqual(['2Classic', '4E-bikes', '2Docks']);
+    expect(within(hero).getByText(/^The nearest, W 31 St & 7 Ave, is empty/)).toBeTruthy();
+    expect(within(rows[0]).getByText('1 min walk · 0 classic, 0 e-bikes, 40 docks · about 2 in 10 a bike is back in time')).toBeTruthy();
     await waitFor(() => expect(document.querySelectorAll('.bk-route')).toHaveLength(2));
     expect(document.querySelectorAll('.bk-route.is-best')).toHaveLength(1);
     expect(document.querySelectorAll('.bk-local__unknown')).toHaveLength(1);
@@ -174,8 +197,10 @@ describe('Cozy Bikes', () => {
     fireEvent.click(await result('W 37 St & Broadway'));
 
     await waitFor(() => expect(calls.some((u) => u.startsWith('https://api.example.test/bikes/plan?from_lat=40.75021&from_lng=-73.99161&to_lat=40.7546&to_lng=-73.9876'))).toBe(true));
-    expect(await screen.findByText('6 bikes now · odds on arrival very likely')).toBeTruthy();
-    expect(screen.getByText('9 docks now · odds on arrival about 8 in 10')).toBeTruthy();
+    expect(await tripLeg('start')).toBe('W 37 St & Broadway6 bikes now, mostly e-bikes Very likely on arrival');
+    expect(await tripLeg('end')).toBe('Washington Pl & Greene St9 docks now About 8 in 10 on arrival');
+    expect(document.querySelector('.bk-compare__line').textContent).toBe('21 min by bike saves 17 min vs walking');
+    expect(screen.getByRole('link', { name: 'Maps directions to W 37 St & Broadway' }).getAttribute('href')).toContain('travelmode=walking&origin=40.75021%2C-73.99161');
     // Route legs and local NYC one-way riding tips render cleanly.
     await waitFor(() => expect(document.querySelector('.bk-trip-lines')).toBeTruthy());
     expect(document.querySelector('.bk-route--trip')).toBeTruthy();
@@ -183,12 +208,16 @@ describe('Cozy Bikes', () => {
 
     // Selecting an alternative dock pair updates the timeline.
     fireEvent.click(screen.getByText('W 31 St & 7 Ave → Washington Pl & Greene St').closest('button'));
-    expect(await screen.findByText('5 bikes now · odds on arrival about 9 in 10')).toBeTruthy();
+    await waitFor(async () => expect(await tripLeg('start')).toBe('W 31 St & 7 Ave5 bikes now About 9 in 10 on arrival'));
 
-    // Inline "Nearby docks" on the dropoff leg hands off to live Dock mode around the destination.
-    fireEvent.click(screen.getByRole('button', { name: /Nearby docks/ }));
+    // "Watch docks" on the dropoff leg hands off to live Dock mode around the destination.
+    fireEvent.click(screen.getByRole('button', { name: 'Watch docks at your destination' }));
     expect(document.querySelector('.bk-page').dataset.mode).toBe('dock');
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.7546&lng=-73.9876&need=dock&limit=5'));
+    // Only for this visit: tomorrow still opens on bikes.
+    expect(window.localStorage.getItem('cozy-bikes.need')).toBeNull();
+    fireEvent.click(document.querySelector('.bk-mode__pill--ebike'));
+    expect(window.localStorage.getItem('cozy-bikes.need')).toBe('ebike');
   });
 
   it('deduplicates OSM Citi Bike search results and renders action-first station sheets', async () => {
@@ -204,24 +233,23 @@ describe('Cozy Bikes', () => {
     expect(await screen.findByText('350 5th Avenue', { selector: '.bk-searchbar__picked span' })).toBeTruthy();
 
     // Tapping a station opens its sheet with counts, Maps link, Plan buttons, and tappable fallback options.
-    fireEvent.click(await screen.findByText('W 37 St & Broadway', { selector: '.bk-station b' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect' }));
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/options?station=6364.07&need=bike'));
     const sheet = await waitFor(() => {
       const node = document.querySelector('.bk-sheet__station');
       if (!node) throw new Error('no station sheet');
       return node;
     });
-    expect(within(sheet).getByText('Walk to W 31 St & 7 Ave')).toBeTruthy();
-    expect(within(sheet).getByText('About 6 min in all, vs about 13 min waiting here.')).toBeTruthy();
-    expect(within(sheet).getByRole('link', { name: /Maps/ }).getAttribute('href')).toContain('40.7546%2C-73.9876');
-    const rows = sheet.querySelectorAll('.bk-option');
-    expect([...rows].map((r) => r.textContent)).toEqual([
-      'Wait here0 bikes now · next in about 13 min13 min',
-      'W 31 St & 7 AveWalk 4 min · 6 bikes now · about 8 in 10 one is left6 min',
+    const decide = within(sheet).getByRole('region', { name: 'Wait or move' });
+    expect(within(decide).getByRole('heading', { name: 'Walk to W 31 St & 7 Ave' })).toBeTruthy();
+    expect(within(decide).getByText('About 6 min in all, vs about 13 min waiting here.')).toBeTruthy();
+    const sides = [...decide.querySelectorAll('.bk-decide__side')].map((n) => n.textContent);
+    expect(sides).toEqual([
+      'Best moveFaster6 min totalWalk 4 min → W 31 St & 7 AveAbout 8 in 10 a bike lasts',
+      'Wait here~13 minNext one in about 13 min Usual time at this hour',
     ]);
-    expect(rows[1].classList.contains('is-best')).toBe(true);
-    // Nearby alternative row is tappable to jump straight to that station.
-    expect(rows[1].querySelector('button.bk-option__body')).toBeTruthy();
+    expect(within(decide).getByRole('link', { name: 'Directions to W 31 St & 7 Ave' }).getAttribute('href')).toContain('40.74916%2C-73.9916');
+    expect(within(sheet).getByRole('link', { name: 'Directions to W 37 St & Broadway' }).getAttribute('href')).toContain('40.7546%2C-73.9876');
     expect(document.querySelector('.bk-dot__name').textContent).toBe('W 37 St & Broadway');
 
     fireEvent.click(within(sheet).getByRole('button', { name: /Nearby/ }));
@@ -252,10 +280,9 @@ describe('Cozy Bikes', () => {
     });
     view();
     await waitFor(() => expect(calls).toContain('https://api.example.test/bikes/wait?lat=40.75021&lng=-73.99161&need=bike&limit=5'));
-    fireEvent.click(await screen.findByText('W 37 St & Broadway', { selector: '.bk-station b' }));
-    const homeBtn = await screen.findByRole('button', { name: /Set Home/ });
-    fireEvent.click(homeBtn);
-    expect(await screen.findByRole('button', { name: /Pinned Home/ })).toBeTruthy();
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save as Home' }));
+    expect(await screen.findByRole('button', { name: 'Saved as Home' })).toBeTruthy();
     expect(JSON.parse(window.localStorage.getItem('cozy-bikes.saved')).home.name).toBe('W 37 St & Broadway');
   });
 
@@ -271,7 +298,7 @@ describe('Cozy Bikes', () => {
     const search = await screen.findByLabelText('Search an address, place or station');
     fireEvent.paste(search, { clipboardData: { getData: () => 'https://maps.app.goo.gl/short123' } });
     await waitFor(() => expect(calls.some((u) => u.startsWith('https://api.example.test/bikes/resolve-map-link?url='))).toBe(true));
-    expect(await screen.findByText('6 bikes now · odds on arrival very likely')).toBeTruthy();
+    expect(await tripLeg('start')).toContain('6 bikes now');
   });
 
   it('explains a blocked location', async () => {
@@ -280,6 +307,348 @@ describe('Cozy Bikes', () => {
     view();
     fireEvent.click((await screen.findAllByText('Use my location'))[0].closest('button'));
     expect((await screen.findAllByRole('alert'))[0].textContent).toBe('Allow location to find stations near you.');
+  });
+});
+
+const HOME = { name: 'W 37 St & Broadway', lat: 40.7546, lng: -73.9876, station: '6364.07' };
+const START = { latitude: 40.735, longitude: -73.991 };
+
+// Each story counts the taps it needs from a page that already knows where you are.
+describe('rider stories in three taps or fewer', () => {
+  let taps;
+  const tap = (node) => { taps += 1; fireEvent.click(node); };
+  const open = () => {
+    taps = 0;
+    vi.stubGlobal('navigator', {
+      geolocation: { getCurrentPosition: (ok) => ok({ coords: START }), watchPosition: (ok) => { ok({ coords: START }); return 1; }, clearWatch: () => {} },
+      permissions: { query: async () => ({ state: 'granted' }) },
+    });
+    view();
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+    window.history.replaceState({}, '', '/bikes');
+  });
+
+  it('shows the best pick with directions in no taps, and keeps it in the lowered panel', async () => {
+    api();
+    open();
+    const hero = await screen.findByRole('article', { name: 'Best pick: W 37 St & Broadway' });
+    expect(within(hero).getByRole('link', { name: 'Directions' }).getAttribute('href')).toContain('40.7546%2C-73.9876');
+    expect(taps).toBe(0);
+    const handle = screen.getByRole('button', { name: 'Raise the panel' });
+    fireEvent.click(handle, { detail: 0 });
+    fireEvent.click(handle, { detail: 0 });
+    expect(document.querySelector('.bk-sheet2__peek').textContent).toBe('GoBest: W 37 St & Broadway7 min6 bikes · mostly e-bikes · very likely a bike lasts');
+  });
+
+  it('answers wait or move at an empty station in one tap', async () => {
+    api();
+    open();
+    tap(await screen.findByRole('button', { name: 'Inspect' }));
+    expect(await screen.findByRole('link', { name: 'Directions to W 31 St & 7 Ave' })).toBeTruthy();
+    expect(taps).toBe(1);
+  });
+
+  it('points to a safer station when this one will likely run out before you arrive', async () => {
+    const calls = api();
+    const base = globalThis.fetch;
+    const risky = station({ walk_min: 5, bikes: 1, status: 'available', chance: 0.45, expected_min: 9, docks_disabled: 2,
+      verdict: { tone: 'risky', text: 'Risky' } });
+    const bodies = {
+      '/bikes/wait': { ...WAIT, stations: [risky, WAIT.best] },
+      '/bikes/options': { need: 'bike', station: { ...risky, how: 'here' }, best: { ...risky, how: 'here' }, options: [{ ...risky, how: 'here' }], message: '' },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const body = bodies[new URL(url).pathname];
+      return body ? { ok: true, status: 200, json: async () => body } : base(url);
+    }));
+    open();
+    tap(await screen.findByText('W 31 St & 7 Ave', { selector: '.bk-station b' }));
+    const card = await screen.findByRole('region', { name: 'This station or a better bet' });
+    expect(within(card).getByRole('heading', { name: 'Safer: W 37 St & Broadway' })).toBeTruthy();
+    expect(screen.getByText('2 broken')).toBeTruthy();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(taps).toBe(1);
+  });
+
+  it('plans a trip home in one tap, with the start already set', async () => {
+    const calls = api();
+    window.localStorage.setItem('cozy-bikes.saved', JSON.stringify({ home: HOME }));
+    open();
+    await screen.findByRole('article');
+    tap(screen.getByRole('button', { name: 'Trip to Home' }));
+    await waitFor(() => expect(calls.some((u) => u.includes('/bikes/plan?from_lat=40.735&from_lng=-73.991&to_lat=40.7546&to_lng=-73.9876'))).toBe(true));
+    expect(await tripLeg('end')).toContain('9 docks now');
+    expect(taps).toBe(1);
+  });
+
+  it('sets Home from the strip by picking a place', async () => {
+    api();
+    open();
+    await screen.findByRole('article');
+    tap(screen.getByRole('button', { name: 'Set Home / Work' }));
+    const search = await screen.findByLabelText('Home address or station');
+    fireEvent.change(search, { target: { value: '37 broad' } });
+    tap(await result('W 37 St & Broadway'));
+    expect(await screen.findByRole('button', { name: 'Trip to Home' })).toBeTruthy();
+    expect(JSON.parse(window.localStorage.getItem('cozy-bikes.saved')).home.name).toBe('W 37 St & Broadway');
+    expect(taps).toBe(2);
+  });
+
+  it('never saves a station as Home from the panel, only from search or the map', async () => {
+    api();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url) => (url.includes('/bikes/options?station=6331.01')
+      ? { ok: true, status: 200, json: async () => ({ ...OPTIONS, station: OPTIONS.options[1] }) } : base(url))));
+    open();
+    await screen.findByRole('article');
+    const saved = () => window.localStorage.getItem('cozy-bikes.saved');
+    const start = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Set Home / Work' }));
+      expect(await screen.findByText('Setting Home')).toBeTruthy();
+    };
+    const back = async () => fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
+
+    await start();
+    fireEvent.click(screen.getByRole('button', { name: 'Inspect' }));
+    expect(await screen.findByRole('region', { name: 'At W 37 St & Broadway' })).toBeTruthy();
+    expect([saved(), screen.queryByText('Setting Home')]).toEqual([null, null]);
+    await back();
+
+    await start();
+    fireEvent.click(screen.getByText('W 31 St & 7 Ave', { selector: '.bk-station b' }));
+    expect([saved(), screen.queryByText('Setting Home')]).toEqual([null, null]);
+    await back();
+
+    await start();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByText('Setting Home')).toBeNull();
+
+    // Tapping away gives it up; tapping the map keeps it, and a station there is the answer.
+    await start();
+    fireEvent.pointerDown(document.querySelector('.bk-sheet2'));
+    expect(screen.queryByText('Setting Home')).toBeNull();
+    await start();
+    const svg = screen.getByRole('img', { name: /^Map of Citi Bike stations/ });
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 360, height: 420, right: 360, bottom: 420 });
+    const dot = document.querySelector('.bk-dot circle');
+    const spot = { pointerId: 1, clientX: Number(dot.getAttribute('cx')), clientY: Number(dot.getAttribute('cy')) };
+    fireEvent.pointerDown(svg, spot);
+    expect(screen.getByText('Setting Home')).toBeTruthy();
+    fireEvent.pointerUp(svg, spot);
+    expect(JSON.parse(saved()).home.name).toBe('W 31 St & 7 Ave');
+    expect(screen.queryByText('Setting Home')).toBeNull();
+  });
+
+  it('shows the new mode loading or failing, never the old mode\'s answer', async () => {
+    api();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url) => (new URL(url).searchParams.get('need') === 'dock'
+      ? { ok: false, status: 503, json: async () => ({ detail: 'Live Citi Bike dock data is unavailable.' }) } : base(url))));
+    open();
+    await screen.findByRole('article');
+    tap(document.querySelector('.bk-mode__pill--dock'));
+    expect(screen.queryByRole('article')).toBeNull();
+    expect((await screen.findByRole('alert')).textContent).toBe('Live Citi Bike dock data is unavailable.');
+    expect(screen.queryByRole('article')).toBeNull();
+  });
+
+  it('offers My location at one end only', async () => {
+    api();
+    open();
+    await screen.findByRole('article');
+    fireEvent.click(screen.getByRole('button', { name: 'Plan a trip' }));
+    fireEvent.focus(await screen.findByLabelText('To'));
+    expect(await screen.findByRole('region', { name: 'To suggestions' })).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'To suggestions' })).queryByText('My location')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Swap start and destination' }));
+    fireEvent.focus(await screen.findByLabelText('From'));
+    expect(within(await screen.findByRole('region', { name: 'From suggestions' })).queryByText('My location')).toBeNull();
+  });
+
+  it('says a tie is a tie, and why a leg has no odds', async () => {
+    api();
+    const base = globalThis.fetch;
+    let body;
+    vi.stubGlobal('fetch', vi.fn(async (url) => (new URL(url, 'https://site.test').pathname === '/bikes/plan'
+      ? { ok: true, status: 200, json: async () => body } : base(url))));
+    const late = { ...PLAN.best, end: { ...PLAN.best.end, chance: null } };
+    body = { ...PLAN, live: true, walk_only_min: 21, best: late, alternatives: [] };
+    window.localStorage.setItem('cozy-bikes.saved', JSON.stringify({ home: HOME }));
+    open();
+    await screen.findByRole('article');
+    tap(screen.getByRole('button', { name: 'Trip to Home' }));
+    expect(await screen.findByText('About the same as walking')).toBeTruthy();
+    expect(screen.queryByText('Walking is faster')).toBeNull();
+    expect(screen.getByText('Too far ahead for live odds at the dropoff dock — timing only.')).toBeTruthy();
+    body = { ...body, best: { ...late, start: { ...late.start, chance: null } } };
+    tap(screen.getByRole('tab', { name: '1h' }));
+    expect(await screen.findByText('Too far ahead for live odds — timing only.')).toBeTruthy();
+  });
+
+  it('switches to e-bikes in one tap and keeps the trip toggle and mode in step', async () => {
+    const calls = api();
+    open();
+    await screen.findByRole('article');
+    tap(document.querySelector('.bk-mode__pill--ebike'));
+    await waitFor(() => expect(calls.some((u) => u.includes('need=ebike'))).toBe(true));
+    expect(taps).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Plan a trip' }));
+    const toggle = await screen.findByRole('switch', { name: 'E-bike' });
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Close trip planner' }));
+    expect(document.querySelector('.bk-mode__pill--bike').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('offers the other kind of bike beside the pick', async () => {
+    const calls = api();
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = new URL(url);
+      if (u.pathname !== '/bikes/wait' || u.searchParams.get('need') !== 'ebike') return base(url);
+      calls.push(url);
+      return { ok: true, status: 200, json: async () => ({ ...WAIT, need: 'ebike' }) };
+    }));
+    open();
+    const other = await screen.findByRole('button', { name: /E-bike instead/ });
+    expect(other.textContent).toBe('E-bike instead4 at W 37 St & Broadway · very likely an e-bike lasts7 min');
+    tap(other);
+    expect(document.querySelector('.bk-mode__pill--ebike').getAttribute('aria-checked')).toBe('true');
+    expect(taps).toBe(1);
+  });
+
+  it('opens a station\'s typical hours in two taps and comes back to it', async () => {
+    api();
+    open();
+    tap(await screen.findByRole('button', { name: 'Inspect' }));
+    tap(await screen.findByRole('button', { name: 'Typical hours' }));
+    expect(await screen.findByRole('heading', { name: 'W 37 St & Broadway' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: 'Weekday' }));
+    expect(await screen.findByText('Usually loses bikes 8 AM–9 AM (about 10 bikes).')).toBeTruthy();
+    expect(taps).toBe(2);
+    fireEvent.click(screen.getByRole('button', { name: /Back to map/ }));
+    expect(await screen.findByRole('region', { name: 'At W 37 St & Broadway' })).toBeTruthy();
+  });
+
+  it('stops setting Home when a Maps link is pasted', async () => {
+    api();
+    open();
+    await screen.findByRole('article');
+    tap(screen.getByRole('button', { name: 'Set Home / Work' }));
+    fireEvent.paste(await screen.findByLabelText('Home address or station'), { clipboardData: { getData: () => 'https://maps.app.goo.gl/short123' } });
+    expect(await tripLeg('start')).toContain('W 37 St & Broadway');
+    fireEvent.click(screen.getByRole('button', { name: 'Close trip planner' }));
+    expect(await screen.findByLabelText('Search an address, place or station')).toBeTruthy();
+    expect(screen.queryByText('Setting Home')).toBeNull();
+    expect(window.localStorage.getItem('cozy-bikes.saved')).toBeNull();
+  });
+
+  it('says what a lowered trip panel is waiting for', async () => {
+    api();
+    const base = globalThis.fetch;
+    let settle;
+    vi.stubGlobal('fetch', vi.fn((url) => (new URL(url, 'https://site.test').pathname === '/bikes/plan'
+      ? new Promise((resolve) => { settle = resolve; }) : base(url))));
+    window.localStorage.setItem('cozy-bikes.saved', JSON.stringify({ home: HOME }));
+    open();
+    await screen.findByRole('article');
+    tap(screen.getByRole('button', { name: 'Trip to Home' }));
+    const handle = screen.getByRole('button', { name: 'Raise the panel' });
+    fireEvent.click(handle, { detail: 0 });
+    fireEvent.click(handle, { detail: 0 });
+    const peek = () => document.querySelector('.bk-sheet2__peek').textContent;
+    expect(peek()).toBe('Plan a tripFinding route…');
+    settle({ ok: false, status: 503, json: async () => ({ detail: 'Live Citi Bike dock data is unavailable.' }) });
+    await waitFor(() => expect(peek()).toBe('Plan a tripLive Citi Bike dock data is unavailable.'));
+  });
+
+  it('turns a pasted Maps link into a trip', async () => {
+    api();
+    open();
+    await screen.findByRole('article');
+    fireEvent.paste(screen.getByLabelText('Search an address, place or station'), { clipboardData: { getData: () => 'https://maps.app.goo.gl/short123' } });
+    expect(await tripLeg('start')).toContain('W 37 St & Broadway');
+    expect(taps).toBe(0);
+  });
+});
+
+describe('live location', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.localStorage.clear();
+    window.history.replaceState({}, '', '/bikes');
+  });
+
+  // The API answers only when told to, and the watch reports a step only when told to.
+  const walkAbout = () => {
+    api();
+    const base = globalThis.fetch;
+    const held = [];
+    let hold = false;
+    vi.stubGlobal('fetch', vi.fn((url) => (hold && /\/bikes\/(wait|plan)/.test(url)
+      ? new Promise((resolve) => { held.push({ url, answer: () => base(url).then(resolve) }); }) : base(url))));
+    let step;
+    vi.stubGlobal('navigator', {
+      geolocation: { getCurrentPosition: (ok) => ok({ coords: START }), watchPosition: (ok) => { step = ok; return 1; }, clearWatch: () => {} },
+      permissions: { query: async () => ({ state: 'granted' }) },
+    });
+    window.localStorage.setItem('cozy-bikes.saved', JSON.stringify({ home: HOME }));
+    view();
+    return {
+      held,
+      watch: async () => {
+        fireEvent.click(document.querySelector('.bk-map2__controls .bk-locate'));
+        await waitFor(() => expect(step).toBeTruthy());
+        hold = true;
+      },
+      // About a meter north each time.
+      move: (n) => act(() => step({ coords: { latitude: START.latitude + n * 1e-5, longitude: START.longitude } })),
+    };
+  };
+
+  it('keeps the best pick on screen through every GPS fix, and drops it for a new place', async () => {
+    const { held, watch, move } = walkAbout();
+    const pick = () => screen.queryByRole('article', { name: 'Best pick: W 37 St & Broadway' });
+    await waitFor(() => expect(pick()).toBeTruthy());
+    await watch();
+    for (let n = 1; n <= 8; n += 1) {
+      move(n);
+      expect(pick()).toBeTruthy();
+      expect(screen.queryByText('Checking stations…')).toBeNull();
+      expect(held.some(({ url }) => url.includes(`lat=${(START.latitude + n * 1e-5).toFixed(5)}&`))).toBe(true);
+      if (n % 3 === 0) await act(async () => { await held[n - 1].answer(); });
+      expect(pick()).toBeTruthy();
+    }
+    fireEvent.click(document.querySelector('.bk-mode__pill--dock'));
+    expect(pick()).toBeNull();
+    fireEvent.click(document.querySelector('.bk-mode__pill--bike'));
+    await act(async () => { await Promise.all(held.map((h) => h.answer())); });
+    await waitFor(() => expect(pick()).toBeTruthy());
+    const search = screen.getByLabelText('Search an address, place or station');
+    fireEvent.change(search, { target: { value: '37 broad' } });
+    fireEvent.click(await result('W 37 St & Broadway'));
+    expect(pick()).toBeNull();
+  });
+
+  it('keeps the trip and the chosen dock pair through GPS fixes', async () => {
+    const { held, watch, move } = walkAbout();
+    await screen.findByRole('article');
+    await watch();
+    fireEvent.click(screen.getByRole('button', { name: 'Trip to Home' }));
+    // With no start picked, the trip starts from wherever you are now.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear From' }));
+    await act(async () => { await Promise.all(held.map((h) => h.answer())); });
+    const pair = () => screen.queryByText('W 31 St & 7 Ave → Washington Pl & Greene St')?.closest('button');
+    await waitFor(() => expect(pair()).toBeTruthy());
+    fireEvent.click(pair());
+    for (let n = 1; n <= 3; n += 1) {
+      move(n);
+      expect(held.at(-1).url).toContain(`/plan?from_lat=${(START.latitude + n * 1e-5).toFixed(5)}&`);
+      expect(pair().getAttribute('aria-pressed')).toBe('true');
+    }
   });
 });
 

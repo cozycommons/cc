@@ -3,7 +3,9 @@ import random
 from collections import defaultdict
 from statistics import mean
 
-MODELS = ('persistence', 'v1', 'v2', 'calibrated')
+# `v1` is the refitted v1 with its original forecast, `v1_deployed` the same artifact served by
+# today's code: a gap between them is a serving regression in production.
+MODELS = ('persistence', 'v1', 'v1_deployed', 'v2', 'calibrated')
 
 
 def slope(points):

@@ -138,47 +138,51 @@ fifth day held out:
 
 Linked from the home shelf. Mobile first and map first: the Map tab fills the
 viewport and unifies dock browsing, station inspection, and door-to-door trip
-planning on one live map. A compact search bar (with a one-tap **Trip** toggle
-and overlay autocomplete that deduplicates OSM station entries and remembers
-recent places) and a single-row **Bikes / E-bikes / Docks** mode strip float at
-the top; zoom and locate controls sit in the bottom-right thumb zone above a
-3-state draggable bottom sheet (collapsed peek, half, and full). Explore sits in
-the header. The mode is remembered on the device, and `?need=bike|ebike|dock`
-sets it in a link; the page takes the mode's accent, moss for bikes/e-bikes and
-clay for docks.
+planning on one live map. A search bar (with a one-tap **Trip** toggle and
+overlay autocomplete that deduplicates OSM station entries and remembers recent
+places), a three-way **Any bike / E-bikes / Docks** switch and a quick-trip strip
+float at the top; zoom and locate controls sit in the bottom-right thumb zone
+above a 3-state draggable bottom sheet (collapsed peek, half, and full). Explore
+sits in the header. A tap on the switch is remembered on the device, and
+`?need=bike|ebike|dock` sets it in a link.
+
+The page has its own look instead of the site's paper: white cards on `#f8fafc`,
+thin gray lines, and one accent per mode (emerald bikes, indigo e-bikes, amber
+docks). `bikes.css` re-values the shared design tokens under `.bk-page`, so the
+header and shared buttons follow. Accents used behind white text or as small text
+are the darker `--bk-solid` step, for contrast.
 
 - **Map & nearby docks**: starts collapsed on mobile so most of the screen is
   live map immediately. Start from your location, a searched place, a station,
-  or a pin dropped by tapping an empty spot ("Check from here" or "Plan to
-  here"). Lines run from there to the five nearest stations with collision-free
-  time pills, the best one bold; the sheet lists them with a verdict and one
-  line of data:
+  or a pin dropped by tapping an empty spot (**Check nearby** or **Plan trip
+  here**). Lines run from there to the five nearest stations with collision-free
+  time pills, the best one bold. The sheet opens on the **best pick**: total
+  minutes, a verdict pill (Go, Likely, Risky, Unlikely, or the station's state; Wait
+  only where waiting is the advice), the odds, a cue when few classic bikes are left,
+  live counts, **Directions** and **Inspect**. The lowered sheet keeps its name,
+  verdict, time and odds. Below it, one tap switches to the other kind of bike
+  (`need=ebike` or `bike` from the same spot), then the other stations follow.
 
-      Probably gone by the time you arrive
-      2 min walk · 1 classic, 0 e-bikes, 97 docks · about 4 in 10 it lasts
-
-  Tap a station on the map or in the list to open an action-first station card:
-  live classic/e-bike/dock counts and **Plan to**, **Plan from**, **Maps**
-  directions, and **Nearby** actions sit above the fold. When a station is
-  empty, full, closed, or risky, the sheet leads with the wait-vs-move
-  comparison and tappable nearby alternatives; when it is available, nearby
-  alternatives tuck into a collapsible disclosure. Verdicts come from the API
+  The station card shows live classic, e-bike and dock counts, broken docks and a
+  silent station's age. When a station is empty, full or closed, it leads with
+  **wait or move**: both times side by side and directions to the better one.
+  When it will likely run out before you arrive, it names a safer or faster one.
+  **Typical hours** opens Explore on that station. Verdicts come from the API
   (`verdict`), and odds are said as "about N in 10", never percents.
   `?lat=&lng=` sets the starting point and `&station=` selects a station.
 - **Trip planning on the map**: tap **Trip**, **Plan from**, **Plan to**, or
   open `?tab=plan` (optionally with `&from=lat,lng,name&to=lat,lng,name&ebike=1`)
   to switch the top card into a compact From/To bar with a swap button,
-  departure offset (`Now`, `15m`, `30m`, `1h`), and `E-bike` toggle right over
-  the map. The map draws the full walk → pickup dock → ride → dropoff dock →
-  walk route with live counts and arrival odds, lets you switch between
-  alternative dock pairs in the sheet or on the map, shows concise NYC
-  one-way/corridor/bridge riding tips for the ride leg, offers a header Share
-  action, inline pickup Maps directions, and an inline **Nearby docks** handoff
-  on the dropoff leg that switches the live map to Docks mode centered on your
-  destination with live GPS tracking (`watchPosition`).
-- **Commute shortcuts & auto-locate**: revisiting `/bikes` silently locates you
-  when geolocation permission is already granted; you can pin **Home** and
-  **Work** on the device for one-tap access from search and trip fields.
+  departure offset (`Now`, `15m`, `30m`, `1h`), and an `E-bike` toggle that is the
+  same choice as the mode switch. The sheet compares riding with walking, gives
+  each leg's count and arrival odds, and offers pickup Maps directions, **Share**,
+  alternative dock pairs and riding tips. **Watch docks** on the dropoff leg
+  switches the live map to Docks mode (this visit only) centered on your destination with live GPS
+  tracking (`watchPosition`).
+- **Home and Work**: the strip under the mode switch plans a trip to either in one
+  tap, from the place on screen or your location. Set them there (search, or tap a
+  station on the map) or on a station card; they stay on the device. Revisiting `/bikes` locates you silently when
+  geolocation permission is already granted.
 - **Import from Google Maps & Apple Maps**: paste any Google Maps or Apple Maps
   route/place link directly into the search bar or Trip `From`/`To` fields, open
   `/bikes?import=<url>` (via Android's installed PWA Share Sheet from
@@ -187,10 +191,11 @@ clay for docks.
   links expand via `GET /bikes/resolve-map-link` using strict allowlisted HTTPS
   `Location` headers only (`maps.app.goo.gl` and `goo.gl` in
   `infra/api-egress/hosts.txt`).
-- **Explore**: every dock by hour and trips per month (below).
+- **Explore**: every dock by hour, a station's typical hours, and trips per month (below).
 
 On a wide screen the search/trip bar and sheet form a 400 px column on the left.
-`?tab=plan` opens the map directly in Trip mode; `?tab=explore` opens Explore.
+`?tab=plan` opens the map directly in Trip mode; `?tab=explore` opens Explore, and
+`&station=` opens it on that station's typical hours.
 
 ### Live dock status and freshness
 
@@ -213,9 +218,8 @@ has not updated since then; if a refresh fails, the last results stay, dimmed,
 with "Couldn't refresh. Showing Citi Bike data from 10:39 PM, 3 min ago" and
 Retry.
 
-The locate button (lucide `LocateFixed` on the Cozy Wabi key) sits beside the
-Bike/E-bike/Dock toggle and in the Plan tab's From row, so a moved phone can
-re-center without reloading.
+The locate button (lucide `LocateFixed`) sits with the map controls above the
+sheet, so a moved phone can re-center without reloading.
 
 ### Interactive map
 
@@ -320,25 +324,51 @@ compares walking. Live odds cover departures up to an hour ahead.
 
 ### Arrival odds
 
-The bounded birth-death chain tracks total bikes and the e-bike subset against
-the same working capacity. The e-bike forecast indexes feasible inventory pairs
-once per call and sums over possible numbers of arrivals and departures. V2 uses
-Poisson event counts. The unversioned model retains discrete ticks through a
-binomial mixture. The chain starts at the station's report time and adjusts
-rates for recent 5/15-minute changes and nearby occupancy. GBFS keeps up to
-31 snapshots over 30 minutes in memory. Reports older than 15 minutes are
-ineligible. For live plans the destination clock includes expected pickup delay.
-Past 60 minutes the odds are null and the live plan charges half a refill wait.
-History-only plans still give travel time.
+How odds are computed depends on the artifact's `schema_version`:
+
+- **v1** (the committed `wait_model.json`, no version) keeps its original
+  forecast: one bounded birth-death chain per need, one move at most per
+  10-second tick, counted from now. E-bikes run their own chain on the e-bike
+  share of all trips. The tick loop itself is kept (walks round to whole ticks,
+  each direction is capped at one trip every other tick), and tests compare it
+  with a separate copy of the original. Its refill wait is the original too: 60
+  over the hourly rate when you arrive. Live trends and report age do not touch
+  either. One deliberate difference: a station closed to returns gets no arrivals,
+  and one closed to rentals no departures.
+- **v2** tracks total bikes and the e-bike subset against the same working
+  capacity, with Poisson event counts from the station's report time. The exact
+  chain sums over feasible inventory pairs while that takes under `MAX_WORK`
+  state updates. Past that (busy stations, long horizons) it follows the chance of
+  0, 1, 2 and 3 e-bikes one by one at each total, and only the mean and variance
+  of larger counts. That stayed within 0.2 points of the exact chain on 1,000
+  random stations (the tests allow 0.5), and takes tens of milliseconds instead of
+  hundreds at 60 to 120 docks.
+- **Live trend** (recent 5/15-minute change, nearby occupancy) is off. Its weights
+  default to 0 and apply only to a v2 artifact that carries `trend_weights`
+  fitted on recorder data.
+
+GBFS keeps up to 31 snapshots over 30 minutes in memory, stamped with the feed's
+own `last_updated`, which travels with the counts it came with. A repeated copy
+is not recorded, and an older one from a lagging CDN node is dropped, even when a
+copy without a time came in between. A copy more
+than 15 minutes older is dropped too, unless the next far-back fetch is newer than
+it: that is Citi Bike resetting its clock, and the history starts over. Reports
+older than 15 minutes are ineligible.
+
+For live plans the destination clock includes the expected pickup delay, at most
+30 minutes and never past the live hour. If any candidate for an end lands past
+60 minutes, every candidate for that end has null odds and adds no waiting time,
+so they are compared on timing alone. A station with no odds would otherwise beat
+one known to be empty.
 
 `chance` measures availability on arrival. A bike might return and leave before
-then. The separate first-refill distribution integrates changing rates in
-intervals split at hour boundaries, with steps of at most five minutes when rates
-vary within the hour. Full stations must
-free space before an e-bike can return. Quantiles beyond 60 minutes are null.
-Expected waits extend survival at the final hazard, using the first hour's
-average hazard if the final one is zero. With no modeled refill the wait is null
-and ranking charges 60 minutes if missing.
+then. V2's separate first-refill distribution integrates changing rates over the
+next hour in five-minute clock cells. Full stations must free space before an
+e-bike can return. Quantiles beyond 60 minutes are null. Past the hour, expected
+waits hold the last rate or the hour's average, whichever is higher. Under a 10%
+chance of a refill within the hour the wait is null ("rarely any at this hour"),
+which keeps every v2 wait under half a day. Ranking charges a null wait 60
+minutes; the page shows a dash, not that hour.
 
 ## Recording live status
 
@@ -360,6 +390,7 @@ From `projects/commons/backend` with the Bikes lockfile installed, run
 python -m bikes.backtest --synthetic-benchmark
 python -m bikes.backtest --db /path/to/bikes.duckdb --recorder-dir /path/to/status
 python -m bikes.benchmark
+python -m bikes.model --promote /path/to/evaluated.json
 ```
 
 The first command creates temporary trips, weather and four weeks of synthetic
@@ -375,14 +406,22 @@ The default is two folds, up to 40 stations every 120 minutes. Set `--folds`,
 `--stations` and `--stride-min` to change coverage. With both real inputs,
 `--artifact-out` can write the last calibrated model to a new file.
 
-JSON compares persistence, a refitted v1, v2 and calibrated v2. It reports
+JSON compares persistence, a refitted v1 with its original forecast (`v1`), the
+same artifact served by today's code (`v1_deployed`), v2 and calibrated v2. A gap
+between `v1` and `v1_deployed` is a regression in what production serves. It reports
 inverse censoring weighted 60-minute restricted wait errors, refill calibration,
 availability by need and horizon, Brier slices and paired whole-day bootstrap
 intervals. PR-AUC uses average precision for failure. Recommendations compare
 the same nearby choices at standardized 5/10/15-minute trips. Excess minutes
 include up to an hour waiting after arrival. Only fully observable choice sets
-count. False go is the fraction of chosen go verdicts that fail. The last command
-times warm calls with committed station locations and simulated counts.
+count. False go is the fraction of chosen go verdicts that fail. `bikes.benchmark`
+times warm calls with committed station locations and simulated counts, then 60,
+90 and 120 dock stations at rush hour an hour ahead on both schemas, and exits
+nonzero if any median passes 100 ms.
+
+`--promote` checks an artifact's tables, scores and forecasts before it replaces
+`wait_model.json` (the full gate is at the end of [Wait or ride](#wait-or-ride)). Neither `--out` nor
+`--explore-out` can write that file.
 
 ## Wait at the nearest stations
 
@@ -436,15 +475,19 @@ with the chance on arrival and the expected minutes in all, best first after
 "here". The page's station panel and agents use it; `/bikes/wait-or-ride` stays
 for the Siri shortcut.
 
-`python -m bikes.model` builds a v2 artifact from the last 12 published months.
-The loader still accepts unversioned v1. Both retain 48 weekday/weekend slots
+`python -m bikes.model` builds a v2 candidate from the last 12 published months
+into `wait_model.v2.json` (gitignored). It never writes the served
+`wait_model.json`, which is still v1. Both schemas retain 48 weekday/weekend slots
 in hundredths for Explore, monthly seasonality and median riding speed.
 V2 fits hourly profiles for Monday to Thursday, Friday and weekends including
 observed holidays. Counts and exposure use a 90-day half-life. Exposure includes
 the monthly and weather factors applied at prediction time. Each station borrows
 the hourly pattern of nearby peers scaled to its own observed traffic, with the
-system as fallback. E-bike shares shrink toward peer and system shares. Capacity
-matching uses recorder data when available. A monotone cubic through cumulative
+system as fallback. E-bike shares shrink toward peer and system shares. Peers are
+matched on distance, and on dock capacity only where the build is given
+capacities: `bikes.backtest --recorder-dir` estimates them from the recorder week
+before calibration. A plain `python -m bikes.model` build has none, so its peers
+are matched on distance alone. A monotone cubic through cumulative
 trips gives continuous rates that integrate to the fitted counts for each hour.
 Weather interpolates temperature and precipitation with a 72-hour elapsed snow
 window.
@@ -458,8 +501,17 @@ if the later validation window has fewer than 80 labels or the curve worsens
 Brier, log loss or ten-bin calibration error. Calibration leaves conditional
 wait distributions unchanged.
 
-Rebuild and commit it after a monthly ingest. `--source s3` builds the same
-model without the Parquet store: it streams the latest monthly archives through an
+To replace the served model, build a calibrated candidate on real data with
+`bikes.backtest --db ... --recorder-dir ... --artifact-out candidate.json`, read its
+scores, then run `python -m bikes.model --promote candidate.json` and commit. It
+refuses a candidate unless all of these hold: it is a v2 artifact whose rate
+tables, profiles, system priors, weather factors, calibration curve and trend
+weights are complete and finite (rates of zero or more, factors above zero, a
+calibration slope that is not negative); the backtest scored it with real support;
+it is no worse than `v1_deployed` on Brier score, `false_go` and `failed_arrival`;
+and a smoke check gets sane odds and waits from known stations and an unseen one,
+in average and in live weather. Add `--explore-out` to a build to refresh the explorer's
+`explore.json` as well. `--source s3` builds the same candidate without the Parquet store: it streams the latest monthly archives through an
 in-memory DuckDB, one archive on disk at a time, keeping only departures per
 station, day and hour and a speed histogram.
 
@@ -477,13 +529,18 @@ shortcuts that already use it.
 
 ## Explorer
 
-`/bikes` also loads `projects/commons/web/public/bikes/explore.json`, written by the same
-`bikes.model` run (559 KB, 203 KB gzipped by nginx): every station's name, mean
+`/bikes` also loads `projects/commons/web/public/bikes/explore.json`, written by a
+`bikes.model` run with `--explore-out` (559 KB, 203 KB gzipped by nginx): every station's name, mean
 departure location and 48-slot profile from the model window, plus trips per month
 for every ingested year. It draws each dock as a dot colored by departures per hour,
 with an hour scrubber, a weekday/weekend toggle, a station's 24-hour profile and a
 busiest-docks table, then trips per month since 2013. The last year feeds the map
 and waits; every year feeds only trips per month, which the S3 build carries over.
+
+A station opened there also reads `GET /bikes/stations/{id}/hours`: the served model's
+mean departures and arrivals per hour (24 weekday hours, then 24 weekend hours). The
+page draws arrivals minus departures and says when the station usually gains and loses
+bikes. It needs no live feed, so it works while Citi Bike's is down.
 
 Stations whose mean location falls outside `SERVICE_AREA` in `bikes/model.py` are
 dropped: the trip files include Lyft test stations in Los Angeles. The API

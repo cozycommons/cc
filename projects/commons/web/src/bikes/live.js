@@ -15,6 +15,10 @@ export async function getJson(path, params = {}) {
   return body;
 }
 
+// Where a question is asked from. You are one place however far you walk, so a live GPS fix
+// refreshes the answer instead of clearing it.
+export const spotKey = (place) => (!place ? null : place.kind === 'you' ? 'you' : `${place.lat},${place.lng}`);
+
 // Compact URL encoding for shareable trip endpoints: "40.74964,-73.98805,6 Ave & W 34 St".
 export function encodePlaceParam(place) {
   if (!place || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)) return null;
@@ -104,21 +108,28 @@ export function useGeo() {
 
 // Fetch with `params`, then again every minute while the page is visible.
 // `refresh()` fetches now. A failed fetch keeps the last data, marked status 'error'.
-export function usePolling(path, params, enabled = true) {
+// Data only ever answers the question it was fetched for: once `question` (by default
+// `params`) changes, the old answer is gone, not stale. Pass a narrower `question` for
+// params that change without changing what is asked. Those can change faster than answers
+// come back (live GPS), so each answer shows as it lands unless a later one already has.
+export function usePolling(path, params, enabled = true, question = params) {
   const [state, setState] = useState({ status: 'idle' });
   const [nonce, setNonce] = useState(0);
   const key = JSON.stringify(params);
-  const latest = useRef(0);
+  const asked = JSON.stringify(question);
+  const sent = useRef(0);
   useEffect(() => {
     if (!enabled) return undefined;
     const load = async () => {
-      const call = ++latest.current;
-      setState((s) => ({ ...s, status: s.data ? 'refreshing' : 'loading' }));
+      const call = ++sent.current;
+      setState((s) => (s.asked === asked && s.data ? { ...s, status: 'refreshing' } : { asked, status: 'loading' }));
       try {
         const data = await getJson(path, JSON.parse(key));
-        if (call === latest.current) setState({ status: 'ready', data, at: Date.now() });
+        const newest = call === sent.current;
+        setState((s) => (s.asked !== asked || call < (s.call ?? 0) ? s
+          : { asked, status: newest || s.status === 'error' ? 'ready' : 'refreshing', data, at: Date.now(), call }));
       } catch (error) {
-        if (call === latest.current) setState((s) => ({ ...s, status: 'error', message: error.message }));
+        if (call === sent.current) setState((s) => (s.asked === asked ? { ...s, status: 'error', message: error.message } : s));
       }
     };
     const tick = () => { if (document.visibilityState !== 'hidden') load(); };
@@ -126,9 +137,9 @@ export function usePolling(path, params, enabled = true) {
     const timer = setInterval(tick, REFRESH_MS);
     document.addEventListener('visibilitychange', tick);
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', tick); };
-  }, [path, key, enabled, nonce]);
+  }, [path, key, asked, enabled, nonce]);
   const refresh = useCallback(() => setNonce((n) => n + 1), []);
-  return { ...state, refresh };
+  return { ...(state.asked === asked ? state : { status: enabled ? 'loading' : 'idle' }), refresh };
 }
 
 // The current time, re-read every `ms`, so "checked 20 s ago" keeps counting.
@@ -218,9 +229,25 @@ export function mapsDirectionsUrl(to, { from = null, mode = 'walking' } = {}) {
 }
 
 // A chance as people say it, matching the API's wording: "about 7 in 10".
-export const odds = (p) => (p == null ? null : p >= 0.95 ? 'very likely' : p < 0.05 ? 'very unlikely'
-  : `about ${Math.min(9, Math.max(1, Math.round(p * 10)))} in 10`);
-export const mins = (m) => (m == null ? '—' : `${Math.max(1, Math.round(m))} min`);
+const tenths = (p) => (p >= 0.95 ? 10 : p < 0.05 ? 0 : Math.min(9, Math.max(1, Math.round(p * 10))));
+export const odds = (p) => {
+  if (p == null) return null;
+  const n = tenths(p);
+  return n === 10 ? 'very likely' : n === 0 ? 'very unlikely' : `about ${n} in 10`;
+};
+// Minutes up to an hour and a half, then hours to the nearest half: "12 min", "3.5 hr".
+export const mins = (m) => (m == null ? '—' : m > 90 ? `${Math.round(m / 30) / 2} hr` : `${Math.max(1, Math.round(m))} min`);
+
+// Minutes until you have a bike or dock at a station, or null when nobody can say. The API ranks
+// an empty station that rarely refills as if it took an hour; that is a cost, not an estimate.
+export function totalMin(station) {
+  const gone = station.status === 'empty' || station.status === 'full';
+  return gone && station.wait_min == null ? null : station.expected_min ?? null;
+}
+
+// Whether `a` beats `b` as shown on screen; an unknown time never wins or loses.
+export const isFaster = (a, b) => a != null && b != null && Math.max(1, Math.round(a)) < Math.max(1, Math.round(b));
+export const isSafer = (a, b) => a?.chance != null && b?.chance != null && tenths(a.chance) > tenths(b.chance);
 
 // Some stations send report times near 1970, so long silences read as "over a day".
 export function reportedLabel(s) {

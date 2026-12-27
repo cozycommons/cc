@@ -101,4 +101,9 @@ def test_temporal_backtest_reproducible_and_future_trips_excluded(tmp_path):
         updated = run(con, tmp_path, stride=1440, folds=1)
         assert result['folds'][0]['digest'] == updated['folds'][0]['digest']
         assert result['models'] == updated['models']
+        # Today's code serves a v1 artifact exactly as v1 did.
+        old, deployed = (result['models'][name]['overall'] for name in ('v1', 'v1_deployed'))
+        assert deployed['n'] > 0
+        for score in ('brier', 'log_loss', 'ece'):
+            assert deployed[score] == pytest.approx(old[score], abs=1e-6)
         json.dumps(result, allow_nan=False)

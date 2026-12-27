@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Briefcase, Clock, Home, Link2, MapPin, Navigation, Route, Search, X } from 'lucide-react';
+import { Briefcase, ClipboardPaste, Clock, Home, Link2, LocateFixed, MapPin, Navigation, Route, Search, X } from 'lucide-react';
 import { getJson } from './live.js';
 import { isMapLink } from './mapLink.js';
 
@@ -68,11 +68,39 @@ export function usePlaceResults(text, stations, near = null, need = 'bike') {
   return [...found, ...filteredPlaces];
 }
 
+// One tap to bring in a link copied from Google or Apple Maps, and the hint that it works.
+export function PasteLinkRow({ onImport }) {
+  const [hint, setHint] = useState(null);
+  const paste = async () => {
+    let text;
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      setHint('Press and hold the search box, then Paste.');
+      return;
+    }
+    if (isMapLink(text)) onImport(text);
+    else setHint('Copy a Google or Apple Maps link first, then tap here.');
+  };
+  return (
+    <li className="bk-search__item">
+      <button type="button" className="bk-search__pick" onClick={paste}>
+        <ClipboardPaste size={14} aria-hidden="true" />
+        <span className="bk-search__name">Paste a Maps link</span>
+        <small role={hint ? 'status' : undefined}>{hint ?? 'Google or Apple'}</small>
+      </button>
+    </li>
+  );
+}
+
+const SLOT_NAMES = { home: 'Home', work: 'Work' };
+
 // Floating map search bar with overlay autocomplete, pinned Home/Work shortcuts,
 // recent places, and one-tap Trip mode.
 export default function PlaceSearch({
   stations, origin, near = origin, need = 'bike', recents = [], saved = {},
   onPick, onPlanTo, onOpenPlan, onClear, onClearSaved, onImportLink,
+  pinning = null, you = null, onPinSlot, onPinPick, onPinCancel,
 }) {
   const [text, setText] = useState('');
   const [focused, setFocused] = useState(false);
@@ -81,17 +109,30 @@ export default function PlaceSearch({
   const linkDetected = Boolean(onImportLink && isMapLink(text));
   const results = usePlaceResults(linkDetected ? '' : text, stations, near, need);
 
+  // Tapping anywhere else closes the search. While setting Home or Work it also gives that up,
+  // except on the map, where the next tap may be the place itself.
   useEffect(() => {
-    if (!focused) return undefined;
+    if (!focused && !pinning) return undefined;
     const onDown = (event) => {
-      if (wrap.current && !wrap.current.contains(event.target)) setFocused(false);
+      if (!wrap.current || wrap.current.contains(event.target)) return;
+      setFocused(false);
+      if (pinning && !event.target.closest?.('.bk-map2')) onPinCancel();
     };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
-  }, [focused]);
+  }, [focused, pinning, onPinCancel]);
+
+  // Setting Home or Work borrows this box: the next place picked is saved, not searched from.
+  useEffect(() => {
+    if (!pinning) return;
+    setText('');
+    setFocused(true);
+    input.current?.focus();
+  }, [pinning]);
 
   const pick = (place) => {
-    onPick(place);
+    if (pinning) onPinPick(place);
+    else onPick(place);
     setText('');
     setFocused(false);
   };
@@ -115,11 +156,12 @@ export default function PlaceSearch({
     input.current?.blur();
   };
 
-  const showPicked = !focused && origin && origin.kind !== 'you';
+  const showPicked = !focused && !pinning && origin && origin.kind !== 'you';
   const isIdleEmpty = focused && text.trim().length === 0;
-  const showSaved = isIdleEmpty && savedEntries.length > 0;
+  const showSaved = isIdleEmpty && !pinning && savedEntries.length > 0;
   const showRecents = isIdleEmpty && recents.length > 0;
   const showResults = focused && results.length > 0;
+  const showPaste = isIdleEmpty && !pinning && Boolean(onImportLink);
 
   return (
     <div className="bk-search bk-search--overlay" ref={wrap}>
@@ -145,8 +187,8 @@ export default function PlaceSearch({
         <div className="bk-searchbar">
           <Search size={17} className="bk-searchbar__lead" aria-hidden="true" />
           <input ref={input} className="bk-searchbar__input" type="search" autoComplete="off"
-            aria-label="Search an address, place or station"
-            placeholder="Place, station, or Maps link" value={text}
+            aria-label={pinning ? `${SLOT_NAMES[pinning]} address or station` : 'Search an address, place or station'}
+            placeholder={pinning ? `Your ${pinning} address or station` : 'Search or paste a Maps link'} value={text}
             onFocus={() => setFocused(true)}
             onChange={(e) => { setText(e.target.value); setFocused(true); }}
             onPaste={(e) => {
@@ -157,7 +199,7 @@ export default function PlaceSearch({
               }
             }}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') { setFocused(false); input.current?.blur(); }
+              if (e.key === 'Escape') { setFocused(false); input.current?.blur(); if (pinning) onPinCancel(); }
               else if (e.key === 'Enter' && linkDetected) { e.preventDefault(); importText(text); }
             }} />
           {text && (
@@ -166,7 +208,9 @@ export default function PlaceSearch({
               <X size={16} aria-hidden="true" />
             </button>
           )}
-          {onOpenPlan && (
+          {pinning ? (
+            <button type="button" className="bk-searchbar__plan" onClick={() => { setFocused(false); onPinCancel(); }}>Cancel</button>
+          ) : onOpenPlan && (
             <button type="button" className="bk-searchbar__plan" onClick={onOpenPlan} aria-label="Plan a trip">
               <Route size={16} aria-hidden="true" />
               <span>Trip</span>
@@ -175,8 +219,31 @@ export default function PlaceSearch({
         </div>
       )}
 
-      {(linkDetected || showResults || showSaved || showRecents) && (
+      {(linkDetected || showResults || showSaved || showRecents || showPaste || pinning) && (
         <div className="bk-dropdown" role="region" aria-label="Search suggestions">
+          {pinning && (
+            <div className="bk-pinning">
+              <b role="status">Setting {SLOT_NAMES[pinning]}</b>
+              <div className="bk-pill-group" role="radiogroup" aria-label="Save as">
+                {Object.entries(SLOT_NAMES).map(([slot, label]) => (
+                  <button key={slot} type="button" role="radio" aria-checked={pinning === slot} className="bk-pill-opt"
+                    onClick={() => onPinSlot(slot)}>{label}</button>
+                ))}
+              </div>
+              <span>Search above, or tap a station on the map. Kept on this device.</span>
+            </div>
+          )}
+          {pinning && you && isIdleEmpty && (
+            <ul className="bk-search__results">
+              <li className="bk-search__item">
+                <button type="button" className="bk-search__pick" onClick={() => pick({ name: `${SLOT_NAMES[pinning]} (saved location)`, lat: you.lat, lng: you.lng })}>
+                  <LocateFixed size={14} aria-hidden="true" />
+                  <span className="bk-search__name">Where I am now</span>
+                </button>
+              </li>
+            </ul>
+          )}
+          {showPaste && <ul className="bk-search__results"><PasteLinkRow onImport={importText} /></ul>}
           {linkDetected && (
             <ul className="bk-search__results">
               <li className="bk-search__item">
@@ -225,7 +292,7 @@ export default function PlaceSearch({
                     <span className="bk-search__name">{r.name}</span>
                     {r.detail && <small className={r.station ? 'is-station' : undefined}>{r.detail}</small>}
                   </button>
-                  {onPlanTo && (
+                  {onPlanTo && !pinning && (
                     <button type="button" className="bk-search__go" onClick={(e) => planTo(e, r)}
                       aria-label={`Plan trip to ${r.name}`} title={`Plan trip to ${r.name}`}>
                       <Navigation size={14} aria-hidden="true" />

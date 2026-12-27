@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Briefcase, ChevronDown, ChevronUp, Home } from 'lucide-react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import BikeMap, { LEVELS } from './BikeMap.jsx';
 import Conditions from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
+import HeroPick, { OtherBike } from './HeroPick.jsx';
 import LocateButton from './LocateButton.jsx';
 import ModeSwitch from './Mode.jsx';
 import PlaceSearch from './PlaceSearch.jsx';
+import QuickTrips from './QuickTrips.jsx';
+import { arrivalOdds, classicCue, VerdictPill } from './StationParts.jsx';
 import StationSheet from './StationSheet.jsx';
 import { TripBar, TripSheet } from './TripPlanner.jsx';
-import { encodePlaceParam, mins, odds, reportedLabel, usePolling, useRecents, useSavedPlaces } from './live.js';
+import { encodePlaceParam, mins, reportedLabel, spotKey, totalMin, usePolling, useRecents, useSavedPlaces } from './live.js';
 import { importMapLink } from './mapLink.js';
 
 export { reportedLabel };
@@ -26,37 +29,47 @@ export function dataLine(station, need, fromStation) {
     : [`${classic} classic`, `${station.ebikes} ${plural(station.ebikes, 'e-bike')}`, `${station.open_docks} ${plural(station.open_docks, 'dock')}`];
   const parts = [fromStation && station.walk_min < 0.5 ? 'Here' : `${mins(station.walk_min)} walk`, counts.join(', ')];
   if (station.docks_disabled > 0) parts.push(`${station.docks_disabled} broken`);
-  if (station.chance != null && station.status === 'available' && station.chance < 0.95) parts.push(`${odds(station.chance)} it lasts`);
-  if (station.chance != null && (station.status === 'empty' || station.status === 'full') && station.chance >= 0.05) {
-    parts.push(`${odds(station.chance)} it refills in time`);
+  const gone = station.status === 'empty' || station.status === 'full';
+  if (station.chance != null && (gone ? station.chance >= 0.05 : station.status === 'available' && station.chance < 0.95)) {
+    parts.push(arrivalOdds(station, need).toLowerCase());
   }
   return parts.join(' · ');
 }
 
-function StationRow({ station, need, best, fromStation, onSelect }) {
+function StationRow({ station, need, fromStation, onSelect }) {
   const verdict = station.verdict ?? { tone: 'unknown', text: 'No live answer' };
   return (
-    <li className={`bk-option bk-station${best ? ' is-best' : ''}`}>
-      <i className={`bk-option__dot bk-verdict--${verdict.tone}`} aria-hidden="true" />
+    <li className="bk-option bk-station">
+      <i className={`bk-option__dot bk-tone--${verdict.tone}`} aria-hidden="true" />
       <button type="button" className="bk-option__body" onClick={() => onSelect(station.station_id)}>
-        <b>{best && <span className="bk-station__tag">Best · </span>}{station.station}</b>
-        <span className={`bk-verdict--${verdict.tone}`}>{verdict.text}</span>
+        <b>{station.station}</b>
+        <span className={`bk-station__verdict bk-tone--${verdict.tone}`}>{verdict.text}</span>
         <span>{dataLine(station, need, fromStation)}</span>
         {station.status === 'unknown' && station.reported_s != null && (
           <span className="bk-station__age is-stale">{reportedLabel(station.reported_s)}</span>
         )}
       </button>
-      <span className="bk-option__total">{station.expected_min == null ? '—' : mins(station.expected_min)}</span>
+      <span className="bk-option__total">{mins(totalMin(station))}</span>
     </li>
   );
+}
+
+// Why the best pick is not simply the nearest station; the API's answer ends with it.
+export function nearestReason(result) {
+  const text = result.answer ?? result.message ?? '';
+  const at = text.indexOf(' The nearest, ');
+  return at < 0 ? null : text.slice(at + 1);
 }
 
 function Legend({ need }) {
   const noun = need === 'dock' ? 'open docks' : need === 'ebike' ? 'e-bikes' : 'bikes';
   return (
     <ul className="bk-legend bk-legend--ramp" aria-label={`Map colors: ${noun}`}>
-      {LEVELS.filter((l) => l.key !== 'unknown').map((l) => (
-        <li key={l.key}><i style={{ background: l.color }} />{l.key === 'closed' ? l.label : `${l.label} ${noun}`}</li>
+      {LEVELS.map((l) => (
+        <li key={l.key}>
+          {l.key === 'unknown' ? <i className="is-hollow" /> : <i style={{ background: l.color, boxShadow: l.edge && `inset 0 0 0 1px ${l.edge}` }} />}
+          {l.key === 'closed' || l.key === 'unknown' ? l.label : `${l.label} ${noun}`}
+        </li>
       ))}
     </ul>
   );
@@ -70,8 +83,8 @@ function stationRoutes(result, need) {
     to: result.options.map((o) => ({
       id: o.station_id, lat: o.lat, lng: o.lng, tone: o.verdict?.tone, ride: need === 'dock',
       best: o.station_id === result.best?.station_id,
-      label: o.station_id !== here.station_id ? mins(o.expected_min)
-        : o.status === 'available' ? 'Here' : `Wait ${mins(o.expected_min ?? o.wait_min)}`,
+      label: o.station_id !== here.station_id ? mins(totalMin(o))
+        : o.status === 'available' ? 'Here' : totalMin(o) == null ? 'Unknown wait' : `Wait ${mins(totalMin(o))}`,
     })),
   };
 }
@@ -81,7 +94,7 @@ function nearbyRoutes(result, origin) {
     from: origin,
     to: result.stations.map((s) => ({
       id: s.station_id, lat: s.lat, lng: s.lng, tone: s.verdict?.tone, best: s.station_id === result.best?.station_id,
-      label: mins(s.expected_min ?? s.walk_min),
+      label: mins(totalMin(s)),
     })),
   };
 }
@@ -89,7 +102,7 @@ function nearbyRoutes(result, origin) {
 // Unified mobile-first map: browse live docks, inspect stations, and plan door-to-door
 // trips on one full-bleed map with a 3-state draggable bottom sheet.
 export default function NearMe({
-  origin, you, geo, watching = false, locate, onStartWatch, onOrigin, need, setNeed, live, focus,
+  origin, you, geo, watching = false, locate, onStartWatch, onOrigin, need, setNeed, live, focus, active = true, onTypicalHours,
   initialTrip = false, initialTripFrom = null, initialTripTo = null, initialEbike = false, initialImport = null,
 }) {
   const [selected, setSelected] = useState(() => focus?.station ?? origin?.station ?? null);
@@ -103,9 +116,24 @@ export default function NearMe({
   const [importState, setImportState] = useState({ status: 'idle', message: null });
   const [recents, addRecent] = useRecents();
   const [saved, savePlace] = useSavedPlaces();
+  // 'home' or 'work' while the next place picked is to be saved there.
+  const [pinning, setPinning] = useState(null);
   const drag = useRef(null);
+  // The mode switch and a trip's e-bike toggle are one choice, but only the switch is remembered.
+  const chooseNeed = (next, options) => {
+    setPinning(null);
+    setNeed(next, options);
+    if (next !== 'dock') setEbike(next === 'ebike');
+  };
+  const chooseEbike = (next) => {
+    setEbike(next);
+    setNeed(next ? 'ebike' : 'bike', { persist: false });
+  };
+  const cancelPinning = useCallback(() => setPinning(null), []);
 
-  const effectiveFrom = tripFrom ?? you;
+  // You are where a trip starts, unless you are where it ends; keep a live "you" origin tracking GPS.
+  const effectiveFrom = tripFrom?.kind === 'you' ? (you ?? tripFrom) : (tripFrom ?? (tripTo?.kind === 'you' ? null : you));
+  const fromKey = spotKey(effectiveFrom), toKey = spotKey(tripTo);
   const depart = leave ? new Date(Date.now() + leave * 60000).toISOString().slice(0, 16) + 'Z' : null;
   const planParams = tripMode && effectiveFrom && tripTo ? {
     from_lat: effectiveFrom.lat, from_lng: effectiveFrom.lng,
@@ -113,12 +141,24 @@ export default function NearMe({
     ebike: ebike ? 'true' : null, depart,
   } : null;
 
-  const wait = usePolling('wait', origin ? { lat: origin.lat, lng: origin.lng, need, limit: 5 } : null, Boolean(origin) && !tripMode);
-  const options = usePolling('options', { station: selected, need }, Boolean(selected) && !tripMode);
-  const plan = usePolling('plan', planParams, Boolean(planParams));
+  const browsing = active && !tripMode;
+  const near = (kind) => (origin ? { lat: origin.lat, lng: origin.lng, need: kind, limit: 5 } : null);
+  // `include` answers for the open station from where you start, however far it is. It adds to
+  // the answer for this spot and mode without changing the rest.
+  const wait = usePolling('wait', origin ? { ...near(need), include: selected } : null, Boolean(origin) && browsing,
+    { from: spotKey(origin), need });
+  const otherNeed = need === 'bike' ? 'ebike' : need === 'ebike' ? 'bike' : null;
+  const other = usePolling('wait', near(otherNeed), Boolean(origin && otherNeed) && browsing && !selected,
+    { from: spotKey(origin), need: otherNeed });
+  const options = usePolling('options', { station: selected, need }, Boolean(selected) && browsing);
+  // `depart` moves with the clock; "in 30 minutes" stays the same question.
+  const plan = usePolling('plan', planParams, active && Boolean(planParams),
+    planParams && { from: fromKey, to: toKey, ebike, leave });
 
   const result = !tripMode && origin ? wait.data : null;
   const atStation = !tripMode && selected && options.data?.station?.station_id === selected ? options.data : null;
+  const arrival = !result || !selected ? null
+    : [result.selected, ...result.stations].find((s) => s?.station_id === selected) ?? null;
   const planResult = tripMode ? plan.data : null;
   const allTripOptions = useMemo(
     () => (planResult?.best ? [planResult.best, ...(planResult.alternatives ?? [])] : []),
@@ -128,7 +168,7 @@ export default function NearMe({
   const activeTripOption = allTripOptions[safeAltIndex] ?? null;
 
   // Reset selected alternative when route endpoints change.
-  useEffect(() => { setAltIndex(0); }, [effectiveFrom?.lat, effectiveFrom?.lng, tripTo?.lat, tripTo?.lng, ebike, leave]);
+  useEffect(() => { setAltIndex(0); }, [fromKey, toKey, ebike, leave]);
 
   // Keep shareable trip URL in sync when a trip is active.
   const shareUrl = useMemo(() => {
@@ -171,6 +211,7 @@ export default function NearMe({
 
   const openTrip = useCallback((overrides = {}) => {
     setSelected(null);
+    setPinning(null);
     setTripMode(true);
     if ('from' in overrides) setTripFrom(overrides.from);
     else if (!tripFrom && origin) setTripFrom(origin);
@@ -179,14 +220,28 @@ export default function NearMe({
     setSnap('half');
   }, [need, origin, tripFrom]);
 
+  // One tap to a trip home or to work, from the place on screen or from wherever you are.
+  const quickTrip = (place) => {
+    if (!origin) locate();
+    openTrip({ from: tripMode ? tripFrom : origin, to: place });
+  };
+
+  const savePin = (place) => {
+    savePlace(pinning, place);
+    setPinning(null);
+  };
+
   const closeTrip = useCallback(() => {
     setTripMode(false);
     setImportState({ status: 'idle', message: null });
+    if (ebike && need === 'bike') setNeed('ebike', { persist: false });
     setSnap(origin ? 'half' : 'collapsed');
-  }, [origin]);
+  }, [ebike, need, origin, setNeed]);
 
-  const handleImportLink = useCallback(async (rawText, targetField = null) => {
+  const handleImportLink = useCallback(async (rawText, targetField = null, askLocation = true) => {
+    setPinning(null);
     setImportState({ status: 'loading', message: 'Importing Maps link…' });
+    if (askLocation && !origin && !tripFrom) locate();
     setSelected(null);
     setTripMode(true);
     setSnap('half');
@@ -216,14 +271,15 @@ export default function NearMe({
     } catch (error) {
       setImportState({ status: 'error', message: error.message || 'Could not import that Maps link.' });
     }
-  }, [addRecent, origin, tripFrom]);
+  }, [addRecent, locate, origin, tripFrom]);
 
   // Run one-shot ?import= from PWA Share Target or iOS Share Sheet Shortcut.
   const importedOnMount = useRef(false);
   useEffect(() => {
     if (!initialImport || importedOnMount.current) return;
     importedOnMount.current = true;
-    handleImportLink(initialImport);
+    // A shared link opens the page without a tap, so it never asks for your location by itself.
+    handleImportLink(initialImport, null, false);
   }, [initialImport, handleImportLink]);
 
   const pickPlace = (place) => {
@@ -245,14 +301,28 @@ export default function NearMe({
   const watchDestinationDocks = (dest) => {
     setTripMode(false);
     setSelected(null);
-    setNeed('dock');
+    setNeed('dock', { persist: false });
     onOrigin({ kind: 'place', name: dest.name, lat: dest.lat, lng: dest.lng });
     if (you) onStartWatch?.();
     setSnap('half');
   };
 
-  const handleSelectStation = (id) => {
+  // From a list or a card: look at that station. Never a choice of Home or Work.
+  const openStation = (id) => {
+    setPinning(null);
+    setSelected(id);
+    setSnap('half');
+  };
+
+  const handleMapSelect = (id) => {
     const stations = live.data?.stations;
+    if (pinning && stations) {
+      const idx = stations.id.indexOf(id);
+      if (idx >= 0) {
+        savePin({ name: stations.name[idx], lat: stations.lat[idx], lng: stations.lng[idx], station: id });
+        return;
+      }
+    }
     if (tripMode && stations) {
       const idx = stations.id.indexOf(id);
       if (idx >= 0) {
@@ -264,8 +334,7 @@ export default function NearMe({
       }
       setTripMode(false);
     }
-    setSelected(id);
-    setSnap('half');
+    openStation(id);
   };
 
   const mapTrip = useMemo(() => {
@@ -293,15 +362,15 @@ export default function NearMe({
 
   const mapInsets = useMemo(() => {
     if (wide()) return { top: 16, left: 432 };
-    const top = tripMode ? 156 : 108;
-    const bottom = snap === 'collapsed' ? 0.14 : 0.42;
+    const top = tripMode ? 164 : 170;
+    const bottom = snap === 'collapsed' ? 0.16 : 0.46;
     return { top, bottom };
   }, [snap, tripMode]);
 
   const fit = useMemo(() => {
     if (mapTrip) {
       return {
-        key: `trip:${effectiveFrom.lat},${effectiveFrom.lng}:${tripTo.lat},${tripTo.lng}:${safeAltIndex}:${ebike}`,
+        key: `trip:${fromKey}:${toKey}:${safeAltIndex}:${ebike}`,
         points: [mapTrip.origin, mapTrip.start, mapTrip.end, mapTrip.destination],
       };
     }
@@ -312,7 +381,7 @@ export default function NearMe({
       return { key: `near:${origin.lat},${origin.lng}:${need}`, points: [origin, ...result.stations] };
     }
     return null;
-  }, [atStation, ebike, effectiveFrom, mapTrip, need, origin, result, safeAltIndex, selected, tripTo]);
+  }, [atStation, ebike, fromKey, mapTrip, need, origin, result, safeAltIndex, selected, toKey]);
 
   // Drag-to-snap on mobile bottom sheet handle.
   const onHandleDown = (event) => {
@@ -345,30 +414,43 @@ export default function NearMe({
           sub: `${activeTripOption.start.station} → ${activeTripOption.end.station}`,
         };
       }
-      return { title: 'Plan a trip', sub: !effectiveFrom ? 'Pick a starting point above' : 'Pick a destination above' };
+      return {
+        title: 'Plan a trip',
+        sub: !effectiveFrom ? 'Pick a starting point above' : !tripTo ? 'Pick a destination above'
+          : planResult ? planResult.answer ?? planResult.message : plan.status === 'error' ? plan.message : 'Finding route…',
+      };
     }
     if (atStation) {
       const h = atStation.station;
       return {
+        station: h.status === 'available' ? arrival ?? h : h,
+        waitHere: atStation.best?.station_id === h.station_id,
         title: h.station,
         sub: `${h.bikes} ${plural(h.bikes, 'bike')} · ${h.open_docks} ${plural(h.open_docks, 'dock')}`,
       };
     }
     if (result?.best) {
       const b = result.best;
+      const shown = result.need ?? need;
+      const count = shown === 'dock' ? b.open_docks : shown === 'ebike' ? b.ebikes : b.bikes;
       return {
+        station: b,
+        waitHere: true,
         title: `Best: ${b.station}`,
-        sub: `${mins(b.expected_min ?? b.walk_min)} · ${need === 'dock' ? `${b.open_docks} docks` : need === 'ebike' ? `${b.ebikes} e-bikes` : `${b.bikes} bikes`}`,
+        time: mins(totalMin(b)),
+        sub: [`${count} ${plural(count, shown === 'dock' ? 'dock' : shown === 'ebike' ? 'e-bike' : 'bike')}`, classicCue(b, shown)?.toLowerCase(),
+          arrivalOdds(b, shown).toLowerCase()].filter(Boolean).join(' · '),
       };
     }
     return null;
-  }, [activeTripOption, atStation, ebike, effectiveFrom, need, result, tripMode]);
+  }, [activeTripOption, arrival, atStation, ebike, effectiveFrom, need, plan.message, plan.status, planResult, result, tripMode, tripTo]);
 
   const sheetClass = `bk-sheet2 is-${snap}`;
-  const sheetHeightVar = snap === 'collapsed' ? '92px' : snap === 'full' ? '78%' : '42%';
+  const sheetHeightVar = snap === 'collapsed' ? '104px' : snap === 'full' ? '78%' : '46%';
 
   return (
-    <section className={`bk-mapview${tripMode ? ' is-trip' : ''}`} aria-label="Near me"
+    <section className={`bk-mapview${tripMode ? ' is-trip' : ''}`} aria-label="Near me" hidden={!active}
+      data-mode={tripMode ? (ebike ? 'ebike' : 'bike') : need}
       style={{ '--bk-sheet-h': sheetHeightVar }}>
       {live.data ? (
         <BikeMap
@@ -387,10 +469,10 @@ export default function NearMe({
           geo={geo}
           watching={watching}
           onLocate={locate}
-          onSelect={handleSelectStation}
+          onSelect={handleMapSelect}
           onClearSelect={() => setSelected(null)}
           onPanStart={() => { if (!wide() && snap !== 'collapsed') setSnap('collapsed'); }}
-          onPin={(p) => { onOrigin({ kind: 'pin', name: 'Dropped pin', ...p }); setSelected(null); setTripMode(false); setSnap('half'); }}
+          onPin={(p) => { setPinning(null); onOrigin({ kind: 'pin', name: 'Dropped pin', ...p }); setSelected(null); setTripMode(false); setSnap('half'); }}
           onPlanPin={(p) => openTrip({ from: tripFrom ?? origin ?? you, to: p })}
         />
       ) : (
@@ -414,7 +496,7 @@ export default function NearMe({
             onSwap={() => { setTripFrom(tripTo); setTripTo(effectiveFrom); }}
             onLocate={locate}
             onLeave={setLeave}
-            onEbike={setEbike}
+            onEbike={chooseEbike}
             onClose={closeTrip}
             onImportLink={handleImportLink}
           />
@@ -432,8 +514,14 @@ export default function NearMe({
               onClear={origin && origin.kind !== 'you' ? () => { onOrigin(null); setSelected(null); } : null}
               onClearSaved={(slot) => savePlace(slot, null)}
               onImportLink={(raw) => handleImportLink(raw)}
+              pinning={pinning}
+              you={you}
+              onPinSlot={setPinning}
+              onPinPick={savePin}
+              onPinCancel={cancelPinning}
             />
-            <ModeSwitch need={need} setNeed={setNeed} />
+            <ModeSwitch need={need} setNeed={chooseNeed} />
+            <QuickTrips saved={saved} from={origin} onGo={quickTrip} onSet={setPinning} />
           </>
         )}
       </div>
@@ -452,7 +540,11 @@ export default function NearMe({
           <div className="bk-sheet2__peek">
             {collapsedSummary ? (
               <button type="button" className="bk-sheet2__peek-btn" onClick={() => setSnap('half')}>
-                <b>{collapsedSummary.title}</b>
+                <span className="bk-sheet2__peek-top">
+                  {collapsedSummary.station && <VerdictPill station={collapsedSummary.station} waitHere={collapsedSummary.waitHere} />}
+                  <b>{collapsedSummary.title}</b>
+                  {collapsedSummary.time && <strong>{collapsedSummary.time}</strong>}
+                </span>
                 <span>{collapsedSummary.sub}</span>
               </button>
             ) : (
@@ -481,19 +573,23 @@ export default function NearMe({
               altIndex={safeAltIndex}
               ebike={ebike}
               shareUrl={shareUrl}
+              quickTrips={(saved.home || saved.work) && <QuickTrips saved={saved} from={effectiveFrom} onGo={quickTrip} />}
               onSelectAlt={setAltIndex}
-              onInspectStation={(id) => { setTripMode(false); setSelected(id); setSnap('half'); }}
+              onInspectStation={(id) => { setTripMode(false); openStation(id); }}
               onWatchDestinationDocks={watchDestinationDocks}
             />
           ) : selected ? (
             atStation ? (
               <StationSheet
                 result={atStation}
-                need={need}
+                need={atStation.need ?? need}
+                arrival={arrival}
+                nearBest={result?.best ?? null}
+                onTypicalHours={onTypicalHours}
                 saved={saved}
                 onSavePlace={savePlace}
                 onClose={() => setSelected(null)}
-                onSelectStation={(id) => { setSelected(id); setSnap('half'); }}
+                onSelectStation={openStation}
                 onPlan={planFromStation}
                 onStartHere={(place) => { onOrigin({ kind: 'station', ...place }); setSelected(null); }}
               />
@@ -507,16 +603,6 @@ export default function NearMe({
               {geo.status === 'error' && <p className="cc-notice cc-notice--error" role="alert">{geo.message}</p>}
               <div className="bk-action-row">
                 <LocateButton geo={geo} locate={locate} label="Use my location" variant="primary" />
-                {saved.home && (
-                  <button type="button" className="bk-chip-btn" onClick={() => pickPlace(saved.home)}>
-                    <Home size={14} aria-hidden="true" /> Home
-                  </button>
-                )}
-                {saved.work && (
-                  <button type="button" className="bk-chip-btn" onClick={() => pickPlace(saved.work)}>
-                    <Briefcase size={14} aria-hidden="true" /> Work
-                  </button>
-                )}
               </div>
             </div>
           ) : (
@@ -525,14 +611,24 @@ export default function NearMe({
               {!result && wait.status === 'loading' && <p className="cc-caption">Checking stations…</p>}
               {result && (
                 <div className={`bk-results${wait.status === 'error' ? ' is-stale' : ''}`}>
-                  <p className="bk-answer-line" aria-live="polite">{result.answer ?? result.message}</p>
+                  <p className="sr-only" aria-live="polite">{result.answer ?? result.message}</p>
+                  {result.best ? (
+                    <HeroPick station={result.best} need={result.need ?? need} why={nearestReason(result)}
+                      here={origin.kind === 'station' && result.best.walk_min < 0.5} onInspect={openStation} />
+                  ) : <p className="bk-verdict">{result.answer ?? result.message}</p>}
                   <Conditions conditions={result.conditions} />
-                  <ol className="bk-options">
-                    {result.stations.map((s) => (
-                      <StationRow key={s.station_id} station={s} need={need} fromStation={origin.kind === 'station'}
-                        best={result.best?.station_id === s.station_id} onSelect={handleSelectStation} />
-                    ))}
-                  </ol>
+                  {other.data?.need === otherNeed && otherNeed && <OtherBike result={other.data} onSwitch={(kind) => chooseNeed(kind, { persist: false })} />}
+                  {result.stations.some((s) => s.station_id !== result.best?.station_id) && (
+                    <>
+                      <p className="bk-sheet__kicker">Also nearby</p>
+                      <ol className="bk-options">
+                        {result.stations.filter((s) => s.station_id !== result.best?.station_id).map((s) => (
+                          <StationRow key={s.station_id} station={s} need={result.need ?? need} fromStation={origin.kind === 'station'}
+                            onSelect={openStation} />
+                        ))}
+                      </ol>
+                    </>
+                  )}
                   <Freshness state={wait} />
                 </div>
               )}

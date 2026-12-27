@@ -16,18 +16,20 @@ const clampR = (r) => Math.min(MAX_R, Math.max(MIN_R, r));
 const NAMES_BELOW_R = 1300;
 const STATION_NAMES_BELOW_R = 600;
 
-// Status colors with a text label in the legend, never color alone.
+// Status colors with a text label in the legend, never color alone. Each holds the count drawn
+// on it (white, or its `ink`) at 4.5:1 or better. Amber is light and red is dark, so the two
+// stay apart without red-green vision.
 export const LEVELS = [
-  { key: 'ok', label: '3+', color: '#0ca30c' },
-  { key: 'low', label: '1–2', color: '#fab219' },
-  { key: 'out', label: 'No', color: '#d03b3b' },
-  { key: 'closed', label: 'Closed', color: '#9a8f82' },
+  { key: 'ok', label: '3+', color: '#047857' },
+  { key: 'low', label: '1–2', color: '#fbbf24', ink: '#451a03', edge: '#92400e' },
+  { key: 'out', label: 'No', color: '#b91c1c' },
+  { key: 'closed', label: 'Closed', color: '#64748b' },
   // Drawn hollow: its counts are at least 15 minutes old.
-  { key: 'unknown', label: 'No recent report', color: '#9a8f82' },
+  { key: 'unknown', label: 'Not reporting', color: '#64748b' },
 ];
-const COLOR = Object.fromEntries(LEVELS.map((l) => [l.key, l.color]));
+const STYLE = Object.fromEntries(LEVELS.map((l) => [l.key, l]));
 const COUNT = { dock: 'docks', ebike: 'ebikes', bike: 'bikes' };
-const TONE = { go: '#2f6b2f', likely: '#4d6a2a', risky: '#b07a00', skip: '#a3302f', unknown: '#9a8f82' };
+const TONE = { go: '#047857', likely: '#0f766e', risky: '#b45309', skip: '#b91c1c', unknown: '#64748b' };
 
 export function level(stations, i, need) {
   if (stations.flags[i] & 4) return 'unknown';
@@ -126,19 +128,26 @@ function placeAnnotations(pills, labels, reserved, w, h) {
     const half = l.text.length * 3.3 + 4;
     const candidates = [
       { x: l.x, y: l.y + 23 },
-      { x: l.x, y: l.y - 21 },
+      { x: l.x, y: l.y - 22 },
     ];
-    for (const c of candidates) {
-      const box = { x1: c.x - half, y1: c.y - 7, x2: c.x + half, y2: c.y + 7 };
-      if (box.x1 < 6 || box.x2 > w - 6 || box.y1 < 6 || box.y2 > h - 6) continue;
-      if (l.force || !occupied.some((o) => overlaps(box, o, 2))) {
-        occupied.push(box);
-        placedLabels.push({ ...l, lx: c.x, ly: c.y });
-        break;
-      }
+    const fits = candidates
+      .map((c) => ({ ...c, box: { x1: c.x - half, y1: c.y - 7, x2: c.x + half, y2: c.y + 7 } }))
+      .filter(({ box }) => box.x1 >= 6 && box.x2 <= w - 6 && box.y1 >= 6 && box.y2 <= h - 6);
+    const spot = fits.find(({ box }) => !occupied.some((o) => overlaps(box, o, 2))) ?? (l.force ? fits[0] : null);
+    if (spot) {
+      occupied.push(spot.box);
+      placedLabels.push({ ...l, lx: spot.x, ly: spot.y });
     }
   }
-  return { placedPills, placedLabels };
+  return { placedPills, placedLabels, occupied };
+}
+
+// A street name's box on screen, as turned to follow its street.
+function nameBox({ x, y, half, deg }) {
+  const turn = (deg * Math.PI) / 180;
+  const dx = Math.abs(half * Math.cos(turn)) + Math.abs(6 * Math.sin(turn));
+  const dy = Math.abs(half * Math.sin(turn)) + Math.abs(6 * Math.cos(turn));
+  return { x1: x - dx, y1: y - dy, x2: x + dx, y2: y + dy };
 }
 
 const sameSpot = (a, b) => a && b && Math.abs(a.lat - b.lat) < 0.00025 && Math.abs(a.lng - b.lng) < 0.00025;
@@ -426,7 +435,7 @@ export default function BikeMap({
   const [fx, fy] = routes ? project(v, routes.from.lng, routes.from.lat) : [null, null];
 
   // Build collision-free pills and station name labels.
-  const { placedPills, placedLabels, tripGeometry } = useMemo(() => {
+  const { placedPills, placedLabels, occupied, tripGeometry } = useMemo(() => {
     const reserved = [];
     const pills = [];
     const labels = [];
@@ -465,12 +474,11 @@ export default function BikeMap({
         const s = byId.get(selected);
         labels.push({ id: selected, x: s.x, y: s.y, text: stations.name[s.i], force: true });
       }
-      if (view.r <= STATION_NAMES_BELOW_R) {
-        for (const t of ordered) {
-          if (t.id === selected || !byId.has(t.id)) continue;
-          const s = byId.get(t.id);
-          labels.push({ id: t.id, x: s.x, y: s.y, text: stations.name[s.i], force: false });
-        }
+      // The best pick is always named; the others once there is room.
+      for (const t of ordered) {
+        if (t.id === selected || !byId.has(t.id) || (!t.best && view.r > STATION_NAMES_BELOW_R)) continue;
+        const s = byId.get(t.id);
+        labels.push({ id: t.id, x: s.x, y: s.y, text: stations.name[s.i], force: Boolean(t.best) });
       }
     } else if (selected && byId.has(selected)) {
       const s = byId.get(selected);
@@ -481,6 +489,11 @@ export default function BikeMap({
     const placed = placeAnnotations(pills, labels, reserved, w, h);
     return { ...placed, tripGeometry: geometry };
   }, [near, routes, selected, stations, trip, v, view.r, w, h]);
+  // Street names give way to what the rider asked about.
+  const streetNames = useMemo(
+    () => names.filter((n) => { const box = nameBox(n); return !occupied.some((o) => overlaps(box, o)); }),
+    [names, occupied],
+  );
 
   return (
     <figure className="bk-map2">
@@ -493,7 +506,7 @@ export default function BikeMap({
             {paths.map(([layer, className, d]) => (
               <path key={layer} className={`bk-street ${className}`} d={d} />
             ))}
-            {names.map((n) => (
+            {streetNames.map((n) => (
               <text key={`${n.text}${n.x.toFixed(0)}${n.y.toFixed(0)}`} className="bk-street-name" x={n.x} y={n.y}
                 transform={`rotate(${n.deg} ${n.x} ${n.y})`} textAnchor="middle" dominantBaseline="central">{n.text}</text>
             ))}
@@ -522,9 +535,10 @@ export default function BikeMap({
               const stationNeed = isTripEnd ? 'dock' : isTripStart ? (trip?.ebike ? 'ebike' : 'bike') : need;
               const lvl = level(stations, i, stationNeed);
               const inRoute = routeIds.has(id) || id === selected || isTripStart || isTripEnd || isTripAlt;
-              const labeled = tripGeometry
+              const dim = hasFocusOverlay && !inRoute;
+              const labeled = !dim && (tripGeometry
                 ? (isTripStart || isTripEnd || (isTripAlt && view.r <= 400))
-                : (marked.has(id) || inRoute || view.r <= 520);
+                : (marked.has(id) || inRoute || view.r <= 520));
               const r = isTripStart || isTripEnd || id === selected ? 13 : labeled ? 11 : isTripAlt ? Math.max(dot, 6) : dot;
               const classes = [
                 'bk-dot',
@@ -532,7 +546,8 @@ export default function BikeMap({
                 marked.has(id) ? 'is-marked' : '',
                 isTripStart ? 'is-trip-start' : '',
                 isTripEnd ? 'is-trip-end' : '',
-                hasFocusOverlay && !inRoute ? 'is-dim' : '',
+                dim ? 'is-dim' : '',
+                lvl === 'low' ? 'is-low' : '',
               ].filter(Boolean).join(' ');
               return (
                 <g key={id} className={classes}>
@@ -541,8 +556,8 @@ export default function BikeMap({
                   )}
                   {lvl === 'unknown'
                     ? <circle className="bk-local__unknown" cx={x} cy={y} r={r - 1} />
-                    : <circle cx={x} cy={y} r={r} fill={COLOR[lvl]} />}
-                  {labeled && <text x={x} y={y + 4} textAnchor="middle">{stations[COUNT[stationNeed]][i]}</text>}
+                    : <circle cx={x} cy={y} r={r} fill={STYLE[lvl].color} />}
+                  {labeled && <text className={lvl === 'unknown' ? 'is-hollow' : undefined} style={{ fill: STYLE[lvl].ink }} x={x} y={y + 4} textAnchor="middle">{stations[COUNT[stationNeed]][i]}</text>}
                 </g>
               );
             })}
@@ -605,14 +620,14 @@ export default function BikeMap({
               left: `${(Math.min(w - 110, Math.max(110, transform.s * px + transform.tx)) / w) * 100}%`,
               top: `${((transform.s * py + transform.ty) / h) * 100}%`,
             }}>
-            <button type="button" className="cc-button cc-button--small"
+            <button type="button" className="bk-chip-btn"
               onClick={() => { onPin({ lat: Number(pin.lat.toFixed(5)), lng: Number(pin.lng.toFixed(5)) }); setPin(null); }}>
-              <MapPin size={15} aria-hidden="true" /> Check from here
+              <MapPin size={15} aria-hidden="true" /> Check nearby
             </button>
             {onPlanPin && (
-              <button type="button" className="cc-button cc-button--small cc-button--secondary"
+              <button type="button" className="bk-chip-btn bk-chip-btn--primary"
                 onClick={() => { onPlanPin({ name: 'Dropped pin', lat: Number(pin.lat.toFixed(5)), lng: Number(pin.lng.toFixed(5)) }); setPin(null); }}>
-                <Navigation size={15} aria-hidden="true" /> Plan to here
+                <Navigation size={15} aria-hidden="true" /> Plan trip here
               </button>
             )}
           </div>

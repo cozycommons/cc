@@ -15,12 +15,16 @@ Two sources feed the same aggregates:
     python -m bikes.model                 # local Parquet from bikes.ingest
     python -m bikes.model --source s3     # stream monthly CSVs into in-memory DuckDB
 
+A build writes a v2 candidate to wait_model.v2.json, never the wait_model.json the API
+serves. `python -m bikes.model --promote CANDIDATE` installs a candidate that
+bikes.backtest has evaluated.
+
 Both keep only departures per station, day and hour plus a histogram of ride
 speeds, so the S3 build's memory stays small; its disk holds one archive at a time.
 
-Both also write projects/commons/web/public/bikes/explore.json for the /bikes explorer: station
-names, places and hourly profiles from the same window, plus trips per month. The
-last year is what the wait model and map need; trips per month covers every
+With --explore-out both also write projects/commons/web/public/bikes/explore.json for the
+/bikes explorer: station names, places and hourly profiles from the same window, plus
+trips per month. The last year is what the wait model and map need; trips per month covers every
 ingested year, so only the Parquet build writes it and the S3 build keeps it.
 """
 import argparse
@@ -37,6 +41,7 @@ import urllib.request
 from .features import FEATURE_VERSION, SNOW_AFTER_CM, calendar_group, heat, multiplier, recency, sky, snow_history
 
 MODEL_PATH = Path(__file__).with_name('wait_model.json')
+CANDIDATE_PATH = Path(__file__).with_name('wait_model.v2.json')
 # (south, north, west, east): New York and Jersey City. The trip files also carry
 # Lyft's test stations, such as "LA Metro Demo 2" in Los Angeles.
 SERVICE_AREA = (40.45, 40.95, -74.30, -73.70)
@@ -416,13 +421,27 @@ def main(argv=None):
     parser.add_argument('--memory-limit', default='1GB')
     parser.add_argument('--threads', type=int, default=2)
     parser.add_argument('--workdir', type=Path, help='scratch for one archive at a time (s3 source)')
-    parser.add_argument('--out', type=Path, default=MODEL_PATH)
-    parser.add_argument('--explore-out', type=Path, default=EXPLORE_PATH)
+    parser.add_argument('--out', type=Path, default=CANDIDATE_PATH)
+    parser.add_argument('--explore-out', type=Path, nargs='?', const=EXPLORE_PATH,
+                        help='also write the explorer payload (default path: the committed explore.json)')
+    parser.add_argument('--promote', type=Path, metavar='CANDIDATE',
+                        help='install an evaluated candidate as the served wait_model.json, without building')
     args = parser.parse_args(argv)
+    if args.promote:
+        try:
+            promote(args.promote)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        print(f'{args.promote} -> {MODEL_PATH}')
+        return
+    if args.out.resolve() == MODEL_PATH.resolve():
+        parser.error('A build is not evaluated yet. Write a candidate, run bikes.backtest, then use --promote')
+    if args.explore_out and args.explore_out.resolve() in (MODEL_PATH.resolve(), args.out.resolve()):
+        parser.error('--explore-out writes the explorer page data, so it cannot replace a wait model')
     if args.source == 's3':
         model, places = build_from_source(args.months, args.memory_limit, args.threads, args.workdir,
                                           weather=weather_history)
-        monthly = json.loads(args.explore_out.read_text())['history'] if args.explore_out.exists() else None
+        monthly = json.loads(EXPLORE_PATH.read_text())['history'] if EXPLORE_PATH.exists() else None
     else:
         with duckdb.connect(str(Path(args.data_dir) / 'bikes.duckdb'), read_only=True) as con:
             con.execute(f'SET threads = {min(args.threads, 2)}')
@@ -430,9 +449,162 @@ def main(argv=None):
             weather = (lambda first, last: observed_weather(con, first, last)) if stored else weather_history
             model, places, monthly = build(con, args.months, weather=weather)
     write_json(args.out, model)
-    write_json(args.explore_out, explore(model, places, monthly))
+    if args.explore_out:
+        write_json(args.explore_out, explore(model, places, monthly))
     print(f"{len(model['stations'])} stations, {model['window'][0]} to {model['window'][1]}, "
           f"ride {model['ride_mps']} m/s crow-flies -> {args.out}")
+
+
+def finite(values, count, low=0.0):
+    """`count` real numbers, each at least `low`. JSON lets NaN and Infinity through, and True is an int."""
+    return (isinstance(values, list) and len(values) == count
+            and all(type(v) in (int, float) and math.isfinite(v) and v >= low for v in values))
+
+
+def check_tables(model):
+    """Raise ValueError unless every rate the forecast reads is there and usable."""
+    if not isinstance(model, dict):
+        raise ValueError('not a wait model')
+    missing = {'stations', 'arrivals', 'month_factor', 'ride_mps', 'window'} - set(model)
+    if missing:
+        raise ValueError(f'not a wait model: no {", ".join(sorted(missing))}')
+    if model.get('schema_version') != 2:
+        raise ValueError('not a v2 artifact (schema_version)')
+    stations, arrivals = model['stations'], model['arrivals']
+    if not (isinstance(stations, dict) and isinstance(arrivals, dict) and stations and set(stations) == set(arrivals)):
+        raise ValueError('stations and arrivals must list the same stations, at least one')
+    tables = [('stations', stations, 48), ('arrivals', arrivals, 48)]
+    profiles = model.get('profiles', {})
+    if not isinstance(profiles, dict) or not all(isinstance(p, dict) for p in profiles.values()):
+        raise ValueError('profiles must be a table per station')
+    tables += [(f'profiles {key}', {s: p.get(key) for s, p in profiles.items()}, 72) for key in ('stations', 'arrivals')]
+    for name, table, count in tables:
+        bad = next((s for s, slots in table.items() if not finite(slots, count)), None)
+        if bad is not None:
+            raise ValueError(f'{name}: {bad} needs {count} finite rates of zero or more')
+    shares = [model.get('ebike_share', 0.0), *(p.get('ebike_share', 0.0) for p in profiles.values())]
+    if not finite(shares, len(shares)) or max(shares) > 1:
+        raise ValueError('ebike_share must be between 0 and 1')
+    if not finite([model['ride_mps']], 1, 1e-6):
+        raise ValueError('ride_mps must be a positive speed')
+    if not finite(model['month_factor'], 12, 1e-6):
+        raise ValueError('month_factor needs 12 positive factors')
+    check_priors(model)
+    check_weather(model)
+    check_corrections(model)
+
+
+def check_priors(model):
+    """The rates every station without a profile of its own is forecast from."""
+    priors = model.get('priors')
+    system = priors.get('system') if isinstance(priors, dict) else None
+    if not isinstance(system, dict):
+        raise ValueError('priors.system is missing')
+    for key in ('stations', 'arrivals'):
+        if not finite(system.get(key), 72):
+            raise ValueError(f'priors.system {key} needs 72 finite rates of zero or more')
+    share = system.get('ebike_share', 0.0)
+    if not finite([share], 1) or share > 1:
+        raise ValueError('priors.system ebike_share must be between 0 and 1')
+
+
+def check_weather(model):
+    """Both weather tables, where the build had weather: a build without it leaves them out or empty."""
+    for name in ('weather', 'profile_weather'):
+        table = model.get(name)
+        if not table:
+            continue
+        for key in ('by_sky', 'by_sky_heat'):
+            factors = table.get(key) if isinstance(table, dict) else None
+            if not isinstance(factors, dict) or not finite([*factors.values()], len(factors), 1e-6):
+                raise ValueError(f'{name} {key} needs positive finite factors')
+        if table.get('after_snow') is not None and not finite([table['after_snow']], 1, 1e-6):
+            raise ValueError(f'{name} after_snow must be a positive finite factor')
+
+
+def check_corrections(model):
+    """The calibration curve and live trend weights, both optional."""
+    table = model.get('calibration') or {}
+    if not isinstance(table, dict) or set(table) - {'pooled'}:
+        raise ValueError('calibration is not the one pooled curve this version reads')
+    if table:
+        curve = table['pooled'] if isinstance(table['pooled'], dict) else {}
+        # A negative slope would call the safest stations the riskiest.
+        if not finite([curve.get('a')], 1) or not finite([curve.get('b')], 1, -math.inf):
+            raise ValueError('calibration needs a finite slope of zero or more and a finite intercept')
+        if not isinstance(curve.get('needs'), list) or not all(n in ('bike', 'ebike', 'dock') for n in curve['needs']):
+            raise ValueError('calibration needs must list bike, ebike or dock')
+    weights = model.get('trend_weights') or {}
+    if (not isinstance(weights, dict) or not set(weights) <= {'delta_5m', 'delta_15m', 'pressure'}
+            or not finite([*weights.values()], len(weights), -math.inf)):
+        raise ValueError('trend_weights must be finite')
+
+
+# Lower is better, and a candidate may not be worse than what is deployed on any of them.
+PROMOTION_METRICS = ('brier', 'false_go', 'failed_arrival')
+
+
+def check_scores(model):
+    """Raise ValueError unless the backtest measured the candidate and it is no worse than deployed v1."""
+    summary = model.get('eval_summary')
+    results = summary.get('models') if isinstance(summary, dict) else None
+    if not isinstance(results, dict) or not results:
+        raise ValueError('no backtest results; build it with bikes.backtest --artifact-out')
+    scores = {}
+    for name in ('calibrated', 'v1_deployed'):
+        entry = results.get(name)
+        overall = entry.get('overall') if isinstance(entry, dict) else None
+        scores[name] = overall if isinstance(overall, dict) else {}
+    for name, overall in scores.items():
+        # n counts scored odds, recommendations and go the choices behind the other two metrics.
+        for key, low in (*((metric, 0.0) for metric in PROMOTION_METRICS), ('n', 1), ('recommendations', 1), ('go', 1)):
+            if not finite([overall.get(key)], 1, low):
+                raise ValueError(f'the backtest has no usable {key} for {name}')
+    for metric in PROMOTION_METRICS:
+        new, old = (scores[name][metric] for name in ('calibrated', 'v1_deployed'))
+        if new > old:
+            raise ValueError(f'worse than v1 on {metric} ({new:.4f} against {old:.4f})')
+
+
+def smoke_check(model):
+    """Raise ValueError unless a few stations, and one it has never seen, answer odds and waits
+    on each kind of day, in average and in live weather."""
+    from .conditions import Forecast, with_conditions
+    from .features import NEW_YORK
+    from .forecast import HORIZON_MIN, availability, refill
+    from .wait import Dock
+
+    unseen = 'a station the model has never seen'
+    # (temperature C, rain mm, snow cm): every sky, in turn through the day.
+    skies = ((-3, 0, 1), (5, 1, 0), (20, 0, 0), (31, 4, 0), (12, 0.2, 0))
+    for station in [*list(model['stations'])[:3], unseen]:
+        dock = Dock(station, station, 40.75, -73.99, 8, True, bikes=6, ebikes=3)
+        # A Wednesday, a Friday and a Saturday.
+        for day, hour in ((15, 3), (17, 8), (18, 17)):
+            now = dt.datetime(2026, 7, day, hour, 55, tzinfo=NEW_YORK)
+            weather = Forecast({f'2026-07-{day}T{h:02}': skies[h % len(skies)] for h in range(24)})
+            for live in (False, True):
+                for need in ('bike', 'ebike', 'dock'):
+                    try:
+                        served = with_conditions(model, now, lambda: weather)[0] if live else model
+                        odds = availability(served, dock, need, now, (5, HORIZON_MIN))
+                        wait = refill(served, station, need, now, dock)['expected']
+                    except (ArithmeticError, AttributeError, LookupError, TypeError, ValueError) as error:
+                        raise ValueError(f'cannot forecast {need} at {station}: {type(error).__name__}') from error
+                    if not all(0 <= p <= 1 for p in odds.values()) or not (wait is None or 0 <= wait < math.inf):
+                        raise ValueError(f'forecasts nonsense for {need} at {station}')
+
+
+def promote(candidate):
+    """Install `candidate` as the model the API serves, once its tables, backtest and forecasts hold up."""
+    try:
+        model = json.loads(candidate.read_text())
+        check_tables(model)
+        check_scores(model)
+        smoke_check(model)
+    except ValueError as error:
+        raise ValueError(f'{candidate}: {error}') from error
+    write_json(MODEL_PATH, model)
 
 
 def write_json(path, value):

@@ -249,7 +249,7 @@ def verdict(entry, need):
     if wait is None:
         return {'tone': 'skip', 'text': f'{status.capitalize()}, and rarely refills at this hour'}
     tone = 'risky' if wait <= 10 else 'skip'
-    return {'tone': tone, 'text': f'{status.capitalize()}: {article} {noun} in about {minutes(wait)}'}
+    return {'tone': tone, 'text': f'{status.capitalize()}: {article} {noun} in {duration(wait)}'}
 
 
 def nearby_message(stations, best, need, live, when):
@@ -324,7 +324,7 @@ def decide(model, docks, lat, lng, when: datetime):
                                  'open_docks': best.dock.docks, 'ride_min': round(best.ride_min, 1),
                                  'walk_min': round(best.walk_min, 1)}
     usual = 'Nobody usually takes a bike out here at this hour' if wait is None else \
-        f'A dock here usually opens in about {minutes(wait)}'
+        f'A dock here usually opens in {duration(wait)}'
     if silent or not here.returning:
         usual = f'{here.name} is not reporting' if silent else f'{here.name} is closed for returns'
         if not best:
@@ -406,4 +406,4 @@ def options_message(here, best, need):
     if not count and best['wait_min'] is None:
         return f"{move}. No reliable refill estimate at {best['station']}. {stay}"
     return (f"{move}: {count} {noun}{'' if count == 1 else 's'} there now, {chance_words} one is left. "
-            f"About {minutes(best['expected_min'])} in all. {stay}")
+            f"{duration(best['expected_min']).capitalize()} in all. {stay}")

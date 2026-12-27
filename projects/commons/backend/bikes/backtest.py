@@ -121,10 +121,10 @@ def recommend(card, day, stamp, now, lines, candidates, need, v1, v2):
                 actual = travel + (60 if arrived.wait is None else arrived.wait)
         when = advance(now, travel)
         hazard = old_rate(v1, dock, need, when)
-        wait = refill(v2, dock.short_name, need, when, dock, travel)['expected']
+        deployed, wait = (refill(m, dock.short_name, need, when, dock, travel)['expected'] for m in (v1, v2))
         costs = {}
         go = {}
-        for name, minutes in zip(MODELS, (60, 1 / hazard if hazard else 60, wait, wait)):
+        for name, minutes in zip(MODELS, (60, 1 / hazard if hazard else 60, deployed, wait, wait)):
             p = chances[name][travel]
             costs[name] = travel + (1 - p) * (minutes if minutes is not None else 60)
             go[name] = getattr(dock, NEEDS[need][0]) > 0 and round(p, 3) >= 0.9
@@ -161,7 +161,8 @@ def evaluate(directory, start, end, until, models, weather, card=None, stride=12
                     calibration_rows.extend((need, h, count, raw[h], y) for h, y in label.availability.items())
                     continue
                 chances = {'persistence': dict.fromkeys(HORIZONS, float(count > 0)),
-                           'v1': incumbent(v1, dock, need, now), 'v2': raw,
+                           'v1': incumbent(v1, dock, need, now),
+                           'v1_deployed': availability(v1, dock, need, now, HORIZONS), 'v2': raw,
                            'calibrated': {h: calibration.calibrate(v2['calibration_fit'], need, h, count, p)
                                           for h, p in raw.items()}}
                 tags = tags_for(v2, dock, count, now, weather, system)
@@ -172,6 +173,7 @@ def evaluate(directory, start, end, until, models, weather, card=None, stride=12
                     predicted = refill(v2, station, need, now, dock)
                     card.waits.append((day, label, {'persistence': constant_wait(0),
                                        'v1': constant_wait(old_rate(v1, dock, need, now)),
+                                       'v1_deployed': refill(v1, station, need, now, dock),
                                        'v2': predicted, 'calibrated': predicted}))
                 if station in places:
                     groups[system, need].append((dock, chances))

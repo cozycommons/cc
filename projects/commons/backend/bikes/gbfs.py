@@ -28,6 +28,9 @@ TTL_S = {'station_information': 3600.0, 'station_status': 60.0, 'system_alerts':
 MAX_STALE_S = {'station_information': 86400.0, 'station_status': 300.0, 'system_alerts': 3600.0}
 TIMEOUT_S = 10
 FAIL_COOLDOWN_S = 30.0
+# An older copy within this is a lagging CDN node. Further back, Citi Bike may have reset its
+# clock: believed only once a second fetch is also that far back and newer than the first.
+OLDER_COPY_S = 900
 MAX_BYTES = 8_000_000
 
 _lock = threading.Lock()
@@ -35,12 +38,21 @@ _cache = {}  # feed -> (fetched at, stations)
 _refreshing = set()
 _fetching = {feed: threading.Lock() for feed in TTL_S}
 _failed = {}  # feed -> when its last inline fetch failed
-_updated = {}  # feed -> Citi Bike's own last_updated (epoch seconds) for the copy fetched last
+_behind = {}  # feed -> last_updated of the last copy refused for being far behind the one we hold
+_trusted = {}  # feed -> last_updated of the last stamped copy, while the one we hold has none
 _joined = (None, None, None)  # (info, status, docks): rebuilt only when a feed changes
 
 
 class GbfsError(Exception):
     pass
+
+
+class Feed(list):
+    """Rows with Citi Bike's own time for them (epoch seconds, or None), so one is never read without the other."""
+
+    def __init__(self, rows, updated=None):
+        super().__init__(rows)
+        self.updated = updated
 
 
 def _fetch(feed):
@@ -55,18 +67,47 @@ def _fetch(feed):
         payload = json.loads(body)
         # Alerts (suspensions, closures for storms or events) come as data.alerts.
         stations = payload['data']['alerts' if feed == 'system_alerts' else 'stations']
+        stamp = payload.get('last_updated')
+        return Feed(stations, int(stamp) if isinstance(stamp, (int, float)) else None)
     except (ValueError, KeyError, TypeError):
         raise GbfsError(f'{feed}: unexpected response') from None
-    if isinstance(payload.get('last_updated'), (int, float)):
-        _updated[feed] = int(payload['last_updated'])
-    return stations
+
+
+def feed_updated_at(rows):
+    """When Citi Bike built these rows (epoch seconds), or None."""
+    return getattr(rows, 'updated', None)
+
+
+def _goes_back(feed, rows):
+    """Whether this copy is out of order: accepting it would replace newer counts with older ones."""
+    stamp, held = feed_updated_at(rows), feed_updated_at(_cache[feed][1]) if feed in _cache else None
+    held = _trusted.get(feed) if held is None else held
+    if stamp is None:
+        # Taken as it is, but the next stamped copy still has to be newer than the last stamped one.
+        if held is not None:
+            _trusted[feed] = held
+        return False
+    if held is None or stamp > held:
+        _behind.pop(feed, None)
+        _trusted.pop(feed, None)
+        return False
+    if held - stamp <= OLDER_COPY_S:
+        return True
+    earlier, _behind[feed] = _behind.get(feed), stamp
+    if earlier is None or not earlier < stamp:
+        return True
+    _behind.pop(feed)
+    _trusted.pop(feed, None)
+    return False
 
 
 def _store(feed):
-    stations = _fetch(feed)
+    rows = _fetch(feed)
     with _lock:
-        _cache[feed] = (time.monotonic(), stations)
-    return stations
+        if _goes_back(feed, rows):
+            rows = _cache[feed][1]
+        _cache[feed] = (time.monotonic(), rows)
+    return rows
 
 
 def _refresh(feed):
@@ -136,11 +177,6 @@ def alerts(now):
     return active
 
 
-def feed_updated_at():
-    """When Citi Bike built the station_status copy we hold (epoch seconds), or None."""
-    return _updated.get('station_status')
-
-
 def status_age_s():
     """Seconds since station_status was fetched (0 before the first fetch)."""
     with _lock:
@@ -148,12 +184,15 @@ def status_age_s():
     return time.monotonic() - cached[0] if cached else 0.0
 
 
-
 class SnapshotHistory:
+    """Half an hour of counts by the feed's own time, for each station's recent change."""
+
     def __init__(self):
         self.snapshots = deque(maxlen=31)
 
     def update(self, stamp, docks):
+        if self.snapshots and self.snapshots[-1][0] - stamp > OLDER_COPY_S:
+            self.snapshots.clear()  # the feed's clock was reset
         while self.snapshots and stamp - self.snapshots[0][0] > 1800:
             self.snapshots.popleft()
         past = [next((row for t, row in reversed(self.snapshots) if delay <= stamp - t <= delay + 120), {})
@@ -170,6 +209,7 @@ class SnapshotHistory:
             local = totals[cell(d)]
             local[0] += d.bikes
             local[1] += d.bikes + d.docks
+        # A repeated or older feed is answered but not recorded: it is not a new observation.
         if not self.snapshots or stamp > self.snapshots[-1][0]:
             self.snapshots.append((stamp, current))
         result = []
@@ -195,11 +235,13 @@ def reset_cache():
     _cache.clear()
     _refreshing.clear()
     _failed.clear()
-    _updated.clear()
+    _behind.clear()
+    _trusted.clear()
     _joined = (None, None, None)
 
 
 def docks():
+    """Every station in service, as a Feed carrying the time of the status copy it came from."""
     global _joined
     info_feed, status_feed = _feed('station_information'), _feed('station_status')
     if _joined[0] is info_feed and _joined[1] is status_feed:
@@ -207,7 +249,8 @@ def docks():
     with _join_lock:
         if _joined[0] is info_feed and _joined[1] is status_feed:
             return _joined[2]
-        found = _history.update(time.time(), join_feeds(info_feed, status_feed))
+        updated = feed_updated_at(status_feed)
+        found = Feed(_history.update(updated or time.time(), join_feeds(info_feed, status_feed)), updated)
         _joined = (info_feed, status_feed, found)
         return found
 
