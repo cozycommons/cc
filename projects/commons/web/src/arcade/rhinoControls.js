@@ -21,6 +21,7 @@ function pointerControl(move, reset) {
       },
       onPointerMove(e) {
         if (e.pointerId !== id) return;
+        if (e.currentTarget !== element) return release();
         move(e, e.clientX - x, e.clientY - y);
         x = e.clientX;
         y = e.clientY;
@@ -61,7 +62,12 @@ export function rhinoControls(game) {
   );
   return {
     look: look.handlers,
-    stick: stick.handlers,
+    stick: {
+      ...stick.handlers,
+      ref(node) {
+        if (!node) stick.release();
+      },
+    },
     release() {
       look.release();
       stick.release();

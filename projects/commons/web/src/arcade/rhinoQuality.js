@@ -8,7 +8,7 @@ const levels = [
 
 export function rhinoQuality(renderer, sun, dpr = window.devicePixelRatio) {
   const started = performance.now();
-  const frames = new Float32Array(600);
+  const frames = new Float32Array(1200);
   const { info } = renderer;
   info.autoReset = false;
   const tiers = levels.filter(([ratio, size], i) => {
@@ -21,6 +21,10 @@ export function rhinoQuality(renderer, sun, dpr = window.devicePixelRatio) {
   let stable = 0;
   let slow = 0;
   let last;
+  let dropped = null;
+  let capped = null;
+  let promoted = null;
+  const backoff = new Map();
   const previous = globalThis.__cozyPerf;
   const perf = {
     game: 'cousin-game',
@@ -32,6 +36,7 @@ export function rhinoQuality(renderer, sun, dpr = window.devicePixelRatio) {
     frames: 0,
     drawCalls: 0,
     triangles: 0,
+    errors: 0,
     resetWindow() {
       last = undefined;
       perf.frames = 0;
@@ -43,7 +48,20 @@ export function rhinoQuality(renderer, sun, dpr = window.devicePixelRatio) {
       const total = sorted.reduce((sum, ms) => sum + ms, 0);
       const tail = sorted.subarray(n - Math.floor(n / 100));
       const lowMs = tail.length ? tail.reduce((sum, ms) => sum + ms, 0) / tail.length : null;
-      const { game, source, engine, ready, bootMs, playableMs, drawCalls, triangles } = perf;
+      const tail01 = n >= 1000 ? sorted.subarray(n - Math.floor(n / 1000)) : [];
+      const low01Ms = tail01.length ? tail01.reduce((sum, ms) => sum + ms, 0) / tail01.length : null;
+      let hitchesOver16 = 0;
+      let hitchesOver33 = 0;
+      let hitchesOver50 = 0;
+      let freezesOver100 = 0;
+      for (let i = 0; i < n; i++) {
+        const ms = sorted[i];
+        if (ms > 16.7) hitchesOver16++;
+        if (ms > 33.4) hitchesOver33++;
+        if (ms > 50) hitchesOver50++;
+        if (ms > 100) freezesOver100++;
+      }
+      const { game, source, engine, ready, bootMs, playableMs, drawCalls, triangles, errors } = perf;
       return {
         game,
         source,
@@ -53,6 +71,7 @@ export function rhinoQuality(renderer, sun, dpr = window.devicePixelRatio) {
         playableMs,
         drawCalls,
         triangles,
+        errors,
         frames: perf.frames,
         windowFrames: n,
         windowMs: total || null,
@@ -62,7 +81,13 @@ export function rhinoQuality(renderer, sun, dpr = window.devicePixelRatio) {
         p95Ms: n >= 20 ? sorted[Math.floor(n * 0.95)] : null,
         p99Ms: n >= 100 ? sorted[Math.floor(n * 0.99)] : null,
         maxMs: sorted[n - 1] ?? null,
+        onePctLowMs: lowMs,
         onePctLowFps: lowMs ? 1000 / lowMs : null,
+        pointOnePctLowFps: low01Ms ? 1000 / low01Ms : null,
+        hitchesOver16,
+        hitchesOver33,
+        hitchesOver50,
+        freezesOver100,
         pixelRatio: renderer.getPixelRatio(),
         shadowSize: sun.shadow.mapSize.x,
       };
@@ -81,6 +106,7 @@ export function rhinoQuality(renderer, sun, dpr = window.devicePixelRatio) {
   function pause() {
     last = undefined;
     elapsed = samples = stable = slow = 0;
+    dropped = capped = promoted = null;
   }
   document.addEventListener('visibilitychange', pause);
 
@@ -93,12 +119,44 @@ export function rhinoQuality(renderer, sun, dpr = window.devicePixelRatio) {
     if (elapsed < 1000 && slow < 5) return;
     const average = elapsed / samples;
     elapsed = samples = slow = 0;
-    stable = average <= 17.4 ? stable + 1 : 0;
-    if (average > 19 && tier > 0) tier--;
-    else if (stable >= 5 && tier < tiers.length - 1) tier++;
-    else return;
+    if (dropped) {
+      const prev = dropped;
+      dropped = null;
+      if (average >= prev.avg * 0.95) {
+        tier = prev.tier;
+        capped = Math.max(prev.avg, average);
+        stable = 0;
+        apply();
+        return;
+      }
+    }
+    if (average <= 17.4) {
+      capped = null;
+      stable++;
+      if (promoted && ++promoted.windows >= 5) promoted = null;
+      const need = backoff.get(tier + 1) ?? 5;
+      if (stable >= need && tier < tiers.length - 1) {
+        tier++;
+        promoted = { tier, windows: 0 };
+        stable = 0;
+        apply();
+      }
+      return;
+    }
     stable = 0;
-    apply();
+    if (capped !== null) {
+      if (average <= capped * 1.15) return;
+      capped = null;
+    }
+    if (average > 19 && tier > 0) {
+      if (promoted && promoted.tier === tier) {
+        backoff.set(tier, Math.min(300, (backoff.get(tier) ?? 5) * 2));
+        promoted = null;
+      }
+      dropped = { tier, avg: average };
+      tier--;
+      apply();
+    }
   }
 
   return {

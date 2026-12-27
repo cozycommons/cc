@@ -38,16 +38,16 @@ describe('Rhino rendering', () => {
     };
     try {
       tick(0);
-      advance(125, 32);
+      advance(32, 34);
+      advance(40, 28);
+      advance(50, 22);
       expect(perf.snapshot()).toMatchObject({
         ready: true,
         drawCalls: 6,
         triangles: 80,
-        frames: 125,
-        avgMs: 32,
-        p95Ms: 32,
-        maxMs: 32,
-        onePctLowFps: 31.25,
+        frames: 122,
+        onePctLowMs: 34,
+        hitchesOver16: 122,
         shadowSize: 512,
         pixelRatio: 0.7,
       });
@@ -56,9 +56,9 @@ describe('Rhino rendering', () => {
       advance(240, 1000 / 60);
       expect(ratio).toBe(0.7);
       advance(1200, 1000 / 60);
-      expect(perf.snapshot()).toMatchObject({ windowFrames: 600, shadowSize: 1536, pixelRatio: 1.5 });
+      expect(perf.snapshot()).toMatchObject({ windowFrames: 1200, shadowSize: 1536, pixelRatio: 1.5 });
       advance(5, 1100);
-      expect(perf.snapshot()).toMatchObject({ pixelRatio: 1.25, maxMs: 1100 });
+      expect(perf.snapshot()).toMatchObject({ pixelRatio: 1.25, maxMs: 1100, freezesOver100: 5 });
       perf.resetWindow();
       expect(perf.snapshot()).toMatchObject({ frames: 0, avgMs: null });
     } finally {
@@ -66,6 +66,64 @@ describe('Rhino rendering', () => {
     }
     expect(tick).toBeNull();
     expect(globalThis.__cozyPerf).toBe(old);
+  });
+
+  it('restores the previous tier on 50 Hz and 30 fps refresh-capped displays', () => {
+    for (const frameMs of [20, 1000 / 30]) {
+      const sun = new T.DirectionalLight();
+      let ratio = 1;
+      let tick;
+      const info = { render: { calls: 1, triangles: 10 }, reset() {} };
+      const renderer = {
+        info,
+        setAnimationLoop: (fn) => (tick = fn),
+        getPixelRatio: () => ratio,
+        setPixelRatio: (value) => (ratio = value),
+      };
+      const quality = rhinoQuality(renderer, sun, 2);
+      quality.loop(() => {});
+      let now = 0;
+      try {
+        tick(0);
+        for (let i = 0; i < Math.ceil(10000 / frameMs); i++) tick((now += frameMs));
+        expect(ratio).toBe(1.25);
+        expect(sun.shadow.mapSize.x).toBe(1024);
+      } finally {
+        quality.dispose();
+      }
+    }
+  });
+
+  it('backs off instead of oscillating when a higher tier is too heavy', () => {
+    const sun = new T.DirectionalLight();
+    let ratio = 1;
+    let changes = 0;
+    let tick;
+    const info = { render: { calls: 1, triangles: 10 }, reset() {} };
+    const renderer = {
+      info,
+      setAnimationLoop: (fn) => (tick = fn),
+      getPixelRatio: () => ratio,
+      setPixelRatio: (value) => {
+        if (value !== ratio) changes++;
+        ratio = value;
+      },
+    };
+    const quality = rhinoQuality(renderer, sun, 2);
+    quality.loop(() => {});
+    let now = 0;
+    try {
+      changes = 0;
+      tick(0);
+      while (now < 60000) {
+        const ms = ratio >= 1.5 ? 24 : 16.5;
+        tick((now += ms));
+      }
+      expect(changes).toBeLessThanOrEqual(6);
+      expect(ratio).toBe(1.25);
+    } finally {
+      quality.dispose();
+    }
   });
 
   it('keeps the light stable across sub-texel motion in every palette', () => {
@@ -177,4 +235,28 @@ it('tracks simultaneous fingers, rejects stick drift and releases only the cance
   look.onTouchCancel({ targetTouches: [] });
   look.onPointerMove(event(2, 112));
   expect(current.look).toHaveBeenCalledTimes(2);
+});
+
+it('releases stale stick capture if the button unmounts or remounts mid-hold', () => {
+  const current = { stick: { x: 0, y: 0 }, look: vi.fn() };
+  const { stick } = rhinoControls({ current });
+  const makeButton = () => ({
+    firstChild: { style: {} },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    setPointerCapture: vi.fn(),
+  });
+  const first = makeButton();
+  const second = makeButton();
+  stick.ref(first);
+  stick.onPointerDown({ currentTarget: first, pointerId: 1, clientX: 90, clientY: 50 });
+  expect(current.stick.x).toBe(1);
+  stick.onPointerMove({ currentTarget: second, pointerId: 1, clientX: 95, clientY: 50 });
+  expect(current.stick.x).toBe(0);
+  expect(first.firstChild.style.transform).toBe('');
+  expect(second.firstChild.style.transform).toBeUndefined();
+  stick.onPointerDown({ currentTarget: second, pointerId: 1, clientX: 90, clientY: 50 });
+  expect(current.stick.x).toBe(1);
+  stick.ref(null);
+  expect(current.stick.x).toBe(0);
+  expect(second.firstChild.style.transform).toBe('');
 });
