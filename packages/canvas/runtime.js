@@ -186,7 +186,7 @@ export function createFixtureFetch(fixture, fallbackFetch = globalThis.fetch?.bi
  * Bootstrap the canvas runtime inside an artboard iframe before React mounts.
  * Returns true if running inside a canvas artboard.
  */
-export function initCanvasFrameRuntime() {
+export function initCanvasFrameRuntime({ fixtureOnly = false } = {}) {
   if (typeof window === 'undefined') return false;
   const params = parseCanvasParams(window.location.search);
   if (!params) return false;
@@ -212,7 +212,8 @@ export function initCanvasFrameRuntime() {
 
   // Install isolated per-iframe fetch interceptor
   const nativeFetch = window.fetch.bind(window);
-  window.fetch = createFixtureFetch(fixture, nativeFetch);
+  const blockedFetch = () => json({ detail: 'Request unavailable in Canvas preview' }, { status: 404 });
+  window.fetch = createFixtureFetch(fixture, fixtureOnly ? blockedFetch : nativeFetch);
 
   const parentOrigin = resolveParentOrigin();
 
