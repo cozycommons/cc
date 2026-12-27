@@ -183,14 +183,18 @@ function planCards(storage: SproutStorage, tables: Row): Map<unknown, string> {
   const taken = new Set<unknown>(ids.values());
   for (const id of cards.keys()) if (!ids.has(id)) ids.set(id, taken.has(id) ? crypto.randomUUID() : String(id));
 
+  const planned = new Map<string, Row>();
+  for (const card of rowsOf(tables, "ear_cards")) planned.set(ids.get(card.id)!, { ...planned.get(ids.get(card.id)!), ...card });
+  const texts = new Map<string, string>();
   for (const { card_id, lang, text } of rowsOf(tables, "card_texts")) {
     if (typeof card_id !== "string" || !isSupportedLanguage(lang) || typeof text !== "string" || !text) throw new Error("Invalid card_texts row");
-    const field = getLanguage(lang).bundled?.text;
-    const card = cards.get(card_id);
-    if (card && (!field || card[field] === text)) continue;
-    const [stored] = storage.query("SELECT * FROM ear_cards WHERE id = ?", ids.get(card_id) ?? card_id);
-    if (!card && !stored) throw new Error("card_texts has no card");
-    if (field && (card?.[field] ?? stored?.[field]) !== text) throw new Error("card_texts contradicts its card");
+    const id = ids.get(card_id) ?? card_id;
+    const field = getLanguage(lang).bundled?.text ?? "id";
+    const value = planned.get(id)?.[field] ?? storage.query("SELECT * FROM ear_cards WHERE id = ?", id)[0]?.[field];
+    if (value === undefined) throw new Error("card_texts has no card");
+    if (field !== "id" && value !== text) throw new Error("card_texts contradicts its card");
+    if ((texts.get(`${lang} ${id}`) ?? text) !== text) throw new Error("card_texts has two texts for one card and language");
+    texts.set(`${lang} ${id}`, text);
   }
   return ids;
 }

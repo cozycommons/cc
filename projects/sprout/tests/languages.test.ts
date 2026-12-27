@@ -96,8 +96,7 @@ describe("a third language", () => {
     expect(first.map(({ slot }) => slot)).toEqual([1, 2, 3]);
     expect(new Set(first.map(({ biteId }) => biteId)).size).toBe(3);
     const reply = first[2].biteId;
-    const seen = new Map([[reply, "2026-12-26"]]);
-    expect(proposeDishes({ ...diner, seen })[2].biteId).toBe(reply === "pay" ? "order" : "pay");
+    expect(proposeDishes({ ...diner, seen: new Map([[reply, "2026-12-26"]]) })[2].biteId).toBe(reply === "pay" ? "order" : "pay");
     expect(proposeDishes({ ...diner, feed: [[], [], []] })).toEqual([]);
   });
 

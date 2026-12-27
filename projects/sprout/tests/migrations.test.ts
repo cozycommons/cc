@@ -110,10 +110,7 @@ describe("card_texts", () => {
     const at = "2026-12-01T00:00:00.000Z";
     const cards = [["both", "其實", "kei4 sat6", "其實", "qí shí", 3, 9.5], ["canto", "唔該", "m4 goi1", "", "", 1, 2.5], ["mando", "", "", "謝謝", "xiè xie", 0, 1], ["none", "", "", "", "", 0, 1]];
     for (const [id, canto, jyutping, mando, pinyin, reps, stability] of cards) {
-      storage.query(
-        `INSERT INTO ear_cards VALUES (?, 'custom', '', '', ?, ?, ?, ?, 'meaning', 'note', ?, 5.5, ?, 1, 0, NULL, ?)`,
-        id, canto, jyutping, mando, pinyin, stability, reps, at,
-      );
+      storage.query("INSERT INTO ear_cards VALUES (?, 'custom', '', '', ?, ?, ?, ?, 'meaning', 'note', ?, 5.5, ?, 1, 0, NULL, ?)", id, canto, jyutping, mando, pinyin, stability, reps, at);
     }
     storage.query("INSERT INTO review_logs VALUES ('log', 'both', 3, ?, 0, 'speak')", at);
     storage.query("INSERT INTO known_words VALUES ('cantonese', '唔該', 'm4 goi1', 'tap', ?)", at);
@@ -175,22 +172,28 @@ describe("card_texts", () => {
     const kept = texts(storage);
     expect(await load({ ear_cards: [card("a", "s")] })).toBe(200);
     expect(texts(storage)).toEqual(kept);
-    const review_logs = [{ id: "log", card_id: "b", rating: 3, reviewed_at: "" }];
-    expect(await load({ ear_cards: [card("b", "s"), card("a", "t", "乙")], review_logs, card_texts: [{ card_id: "b", lang: "cantonese", text: "甲" }] })).toBe(200);
+    expect(await load({ ear_cards: [card("b", "s"), card("a", "t", "乙")], review_logs: [{ id: "log", card_id: "b", rating: 3, reviewed_at: "" }], card_texts: [{ card_id: "b", lang: "cantonese", text: "甲" }] })).toBe(200);
     expect(storage.query("SELECT source_id, canto_trad FROM ear_cards ORDER BY source_id")).toEqual([{ source_id: "s", canto_trad: "甲" }, { source_id: "t", canto_trad: "乙" }]);
     expect(texts(storage)).toEqual(expect.arrayContaining(kept));
     expect(storage.query("SELECT card_id FROM review_logs")).toEqual([{ card_id: "a" }]);
     expect(storage.query("SELECT card_id FROM card_texts WHERE card_id NOT IN (SELECT id FROM ear_cards)")).toEqual([]);
   });
 
-  test("an import with an unknown language, no card or text its card contradicts changes nothing", async () => {
-    const { load, call } = database();
-    await load({ ear_cards: [card("old")] });
+  test("an import with an unknown language, no card or text its card contradicts changes nothing, whichever ID a text names", async () => {
+    const { storage, load, call } = database();
+    await load({ ear_cards: [card("old"), card("stored", "s")] });
     const before = await call("GET", "/_admin/export");
-    for (const bad of [row("new", "klingon", "nuqneH"), row("missing", "spanish", "hola"), row("new", "cantonese", "乙"), row("old", "mandarin", "乙")]) {
-      expect(await load({ ear_cards: [card("new")], card_texts: [row("new", "spanish", "hola"), bad] }), bad.text).toBe(422);
+    const again = (text: SqlRow) => load({ ear_cards: [card("new"), card("moved", "s", "乙")], card_texts: [row("new", "spanish", "hola"), row("stored", "spanish", "sí"), text] });
+    for (const bad of [
+      row("new", "klingon", "nuqneH"), row("missing", "spanish", "hola"), row("new", "cantonese", "乙"), row("old", "mandarin", "乙"),
+      row("stored", "cantonese", "甲"), row("moved", "cantonese", "甲"), row("moved", "spanish", "no"),
+    ]) {
+      expect(await again(bad), `${bad.card_id} ${bad.text}`).toBe(422);
       expect(await call("GET", "/_admin/export")).toEqual(before);
     }
+    expect(await again(row("stored", "cantonese", "乙"))).toBe(200);
+    expect(storage.query("SELECT id, canto_trad, lang, text FROM ear_cards JOIN card_texts ON card_id = id WHERE source_id = 's' ORDER BY lang"))
+      .toEqual([{ id: "stored", canto_trad: "乙", lang: "cantonese", text: "乙" }, { id: "stored", canto_trad: "乙", lang: "spanish", text: "sí" }]);
   });
 
   test("a third language is saved, reviewed, exported and deleted like the others", async () => {
