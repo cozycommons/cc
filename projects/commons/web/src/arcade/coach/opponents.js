@@ -38,29 +38,74 @@ function attack(option, spawn) {
   return base + chain + (option.board.isEmpty() ? 10 : 0);
 }
 
-// Evaluate the real, shifted Battle well. Its full solid rows are not ordinary
-// blocks: attacks remove them, and a quiet lock can let queued garbage rise.
+export function battleResult(option, spawn) {
+  const power = attack(option, spawn);
+  const cancelled = Math.min(spawn.incoming, power);
+  const removed = Math.min(spawn.solid, power - cancelled);
+  const pending = spawn.incoming - cancelled;
+  return {
+    solid: Math.min(20, spawn.solid - removed + (option.lines ? 0 : pending)),
+    incoming: option.lines ? pending : 0,
+    cancelled, removed, sent: power - cancelled - removed,
+    combo: option.lines ? spawn.combo + 1 : -1,
+    b2b: option.lines ? option.lines === 4 || option.spin !== 'none' : spawn.b2b,
+  };
+}
+
+function recovering(shape, spawn, style) {
+  return shape.holes >= style.holeLimit || shape.maxHeight + spawn.solid + spawn.incoming >= 14;
+}
+
 function measure(option, spawn, style, recovery) {
   const shape = features(option.board);
-  const sent = attack(option, spawn);
-  const pressure = spawn.incoming + spawn.solid;
-  const rise = option.lines ? 0 : Math.min(spawn.incoming, 20 - spawn.solid);
-  const top = shape.maxHeight + spawn.solid + rise - Math.min(spawn.solid, Math.max(0, sent - spawn.incoming));
-  // The Sprinter leaves a clean right-edge well and resists cashing it in for a single.
-  const rimWell = Math.min(4, Math.min(...shape.heights.slice(0, -1)) - shape.heights.at(-1));
-  // The Architect likes a narrow valley with an asymmetric ledge for a later twist.
+  const result = battleResult(option, spawn);
+  const {solid, incoming, sent, cancelled, removed} = result;
+  const top = shape.maxHeight + solid;
+  const heights = shape.heights;
+  const rimWell = Math.min(4, Math.min(...heights.slice(0, -1)) - heights.at(-1));
   let ledge = 0;
   if (style.spin) for (let x = 1; x < WIDTH - 1; x++) {
-    const [l, h, r] = shape.heights.slice(x - 1, x + 2);
-    if (Math.min(l, r) === h + 1 && Math.max(l, r) === h + 2) ledge = 1;
+    const h = heights[x];
+    const left = heights[x - 1], right = heights[x + 1];
+    if (Math.min(left, right) === h + 1 && Math.max(left, right) === h + 2) ledge = Math.max(ledge, 1);
+    if (!option.board.filled(x - 1, h) || !option.board.filled(x + 1, h)) continue;
+    if (option.board.filled(x - 1, h + 1) || option.board.filled(x + 1, h + 1)) continue;
+    if (option.board.filled(x - 1, h + 2) || option.board.filled(x + 1, h + 2)) ledge = 3;
   }
-  const dead = option.cells.every(([, y]) => y + spawn.solid >= 20);
-  const basics = sent * 2 - shape.holes * (recovery ? 12 : 6) - shape.height * 0.21
+  const dead = solid >= 20 || option.cells.every(([, y]) => y + spawn.solid >= 20);
+  const basics = (sent + cancelled + removed) * 2 - shape.holes * (recovery ? 12 : 6) - shape.height * 0.21
     - shape.bumpiness * 0.55 - Math.max(0, top - 10) ** 2 * 1.5 - (dead ? 1000 : 0);
   const chains = option.lines ? 1 + Math.max(0, spawn.combo + 1) : 0;
-  const personality = recovery ? option.lines * 2 : style.tetris * (option.lines === 4 ? 2 : Math.max(0, rimWell) - option.lines * 0.65)
-    + style.spin * (option.spin === 'full' ? option.lines * 2 : ledge * (spawn.next.slice(0, 3).includes('T') ? 0.65 : 0.2)) + style.chain * Math.min(5, chains);
-  return {score: basics + personality + Math.min(sent, pressure) * (recovery ? 5 : style.counter), shape, dead, ledge};
+  const stacking = style.tetris * (option.lines === 4 ? 2 : Math.max(0, rimWell) - option.lines * 0.65);
+  const twist = option.spin === 'full' ? option.lines * 3 : ledge * (spawn.next.slice(0, 3).includes('T') ? 1 : 0.2);
+  const personality = recovery ? option.lines * 2 : stacking + style.spin * twist + style.chain * Math.min(5, chains);
+  const defense = (cancelled + removed + Math.min(incoming, 4) * 0.4) * (recovery ? 5 : style.counter);
+  return {score: basics + personality + defense, shape, dead, ledge, result};
+}
+
+function followUp(move, spawn, style) {
+  const usedPreview = move.choice.hold && !spawn.hold;
+  const [piece, ...next] = spawn.next.slice(usedPreview ? 1 : 0);
+  if (!piece || move.dead) return 0;
+  const {result, shape, option} = move;
+  const start = spawnState(piece);
+  start.y -= result.solid;
+  const recovery = recovering(shape, result, style);
+  const state = {...result, next};
+  let best = -1000;
+  for (const reply of placements(option.board, piece, start)) {
+    if (playable(reply.path)) best = Math.max(best, measure(reply, state, style, recovery).score);
+  }
+  return best;
+}
+
+function ticks(path) {
+  return path.reduce((sum, key) => sum + (key === 'SD' ? 8 : key === 'DL' || key === 'DR' ? 4 : 1), 0);
+}
+
+function playable(path, hold = false) {
+  const extra = Number(hold) + 1;
+  return path.length + extra <= 32 && (ticks(path) + extra) * 20 <= 1350;
 }
 
 export function chooseOpponentMove(id, spawn, random = Math.random) {
@@ -70,7 +115,7 @@ export function chooseOpponentMove(id, spawn, random = Math.random) {
   const start = actualStart(spawn);
   if (!start || spawn.after_hold) return null;
   const before = features(board);
-  const recovery = before.holes >= (id === 'architect' ? 4 : 2) || before.maxHeight + spawn.solid + spawn.incoming >= 14;
+  const recovery = recovering(before, spawn, style);
   const held = spawn.hold ?? spawn.next[0];
   const options = [{piece: spawn.piece, start, hold: false}];
   if (held && held !== spawn.piece) {
@@ -78,14 +123,15 @@ export function chooseOpponentMove(id, spawn, random = Math.random) {
     options.push({piece: held, start: {x: swapped.x + start.x - base.x, y: swapped.y + start.y - base.y, r: 0}, hold: true});
   }
   const reachable = options.flatMap(choice => placements(board, choice.piece, choice.start)
-    .filter(option => option.path.length + Number(choice.hold) < 31)
+    .filter(option => playable(option.path, choice.hold))
     .map(option => ({choice, option, ...measure(option, spawn, style, recovery)})));
   reachable.sort((a, b) => b.score - a.score);
-  const finalists = reachable.slice(0, 6);
+  const finalists = reachable.slice(0, 3);
   if (!recovery && style.spin) {
     for (const candidate of finalists) if (tSlot(candidate.option.board)) candidate.score += 10;
-    finalists.sort((a, b) => b.score - a.score);
   }
+  for (const move of finalists) move.total = move.score + 0.55 * followUp(move, spawn, style);
+  finalists.sort((a, b) => b.total - a.total);
   const best = finalists[0];
   if (!best) return null;
 
@@ -103,8 +149,10 @@ export function chooseOpponentMove(id, spawn, random = Math.random) {
     if (slip) {picked = slip; mistake = true;}
   }
   const actions = [...(picked.choice.hold ? ['HOLD'] : []), ...picked.option.path, 'HD'];
-  const ticks = actions.reduce((sum, action) => sum + (action === 'SD' ? 8 : action === 'DL' || action === 'DR' ? 4 : 1), 0);
+  const duration = ticks(actions);
   const target = 1000 / style.pps * (1 + style.jitter * (random() * 2 - 1));
-  return {actions, delay: Math.round(Math.max(recovery ? 260 : 130, target - ticks * style.pace)),
-    pace: style.pace, recovery, mistake, option: picked.option};
+  const pace = Math.min(style.pace, Math.floor(1350 / duration));
+  const urgent = recovery || (spawn.incoming && picked.option.lines);
+  return {actions, delay: Math.round(Math.max(130, target * (urgent ? 0.9 : 1) - duration * pace)),
+    pace, recovery, mistake, option: picked.option};
 }
