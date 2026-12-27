@@ -29,12 +29,14 @@ function ScreeningPlayer({
   libraryId,
   showId,
   file,
+  title,
   userId,
   nextUp,
 }: {
   libraryId: string;
   showId: string;
   file: string;
+  title: string;
   userId: string | null;
   nextUp: NextUpAction | null;
 }) {
@@ -93,6 +95,7 @@ function ScreeningPlayer({
         key={`${showId}#${attempt}`}
         src={src}
         testId="screening-player"
+        title={title}
         userId={userId}
         mediaKey={showMediaKey(showId)}
         initialTimeSec={resumeSeekSec}
@@ -211,6 +214,7 @@ export function ScreeningLibrary({
           libraryId={libraryId}
           showId={selected.id}
           file={selected.file}
+          title={cleanDisplayTitle(selected.title, "Show")}
           userId={userId}
           nextUp={
             nextEpisode

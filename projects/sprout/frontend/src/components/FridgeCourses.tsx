@@ -11,6 +11,7 @@ import {
   SLOW_MEDIA_NOTICE,
 } from "../library/displayText";
 import { extraMediaKey } from "../library/playbackStore";
+import { FridgeAudio } from "./FridgeAudio";
 import { FridgeVideo } from "./FridgeVideo";
 import "../journey/journey.css";
 import "../library/library.css";
@@ -74,6 +75,7 @@ export function FridgeCourses({ items, userId = null }: FridgeCoursesProps) {
   const mediaErrorsRef = useRef(0);
   const forceRefreshRef = useRef(false);
   const lastTimeRef = useRef(0);
+  const startNowRef = useRef(false);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -170,7 +172,8 @@ export function FridgeCourses({ items, userId = null }: FridgeCoursesProps) {
     ? matchingSubtitle(members, activeMember.path)
     : undefined;
 
-  const openLesson = useCallback((member: FridgeMember) => {
+  const openLesson = useCallback((member: FridgeMember, startNow = false) => {
+    startNowRef.current = startNow;
     pollsRef.current = 0;
     mediaErrorsRef.current = 0;
     forceRefreshRef.current = false;
@@ -367,6 +370,12 @@ export function FridgeCourses({ items, userId = null }: FridgeCoursesProps) {
   const lessonIdx = activeMember ? playableLessons.findIndex((m) => m.path === activeMember.path) : -1;
   const activeKind = activeMember ? mediaKind(activeMember.content_type) : "other";
   const nextMember = lessonIdx >= 0 ? playableLessons[lessonIdx + 1] : undefined;
+  const openAudioBeside = (command: "next" | "previous") => {
+    const audio = playableLessons.filter((member) => mediaKind(member.content_type) === "audio");
+    const member = audio[audio.findIndex(({ path }) => path === activePath) + (command === "next" ? 1 : -1)];
+    if (member) openLesson(member, true);
+    return member !== undefined;
+  };
   const activeTitle = activeMember ? cleanMediaFileName(activeMember.path, `Lesson ${lessonIdx + 1}`) : "";
 
   return (
@@ -426,6 +435,7 @@ export function FridgeCourses({ items, userId = null }: FridgeCoursesProps) {
                   key={`${activeMember.path}#${attempt}`}
                   src={src}
                   testId="sprout-fridge-video"
+                  title={activeTitle}
                   userId={userId}
                   mediaKey={extraMediaKey(activeCourse.library_id, activeMember.path)}
                   initialTimeSec={resumeSeekSec}
@@ -448,15 +458,15 @@ export function FridgeCourses({ items, userId = null }: FridgeCoursesProps) {
                   {subtitleSrc && <track kind="subtitles" src={subtitleSrc} label="Subtitles" default />}
                 </FridgeVideo>
               ) : activeKind === "audio" ? (
-                <audio
+                <FridgeAudio
                   key={`${activeMember.path}#${attempt}`}
-                  className="sp-fridge-audio"
                   src={src}
-                  controls
-                  crossOrigin="anonymous"
-                  preload="metadata"
+                  id={extraMediaKey(activeCourse.library_id, activeMember.path)}
+                  title={activeTitle}
+                  artist={cleanLibraryLabel(activeCourse.label, "Sprout")}
+                  startNow={startNowRef.current}
+                  onRemote={openAudioBeside}
                   onError={handleMediaError}
-                  data-testid="sprout-fridge-audio"
                 />
               ) : (
                 <iframe

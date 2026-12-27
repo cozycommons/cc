@@ -9,6 +9,9 @@ export interface SeatChoice {
   avatarId: AvatarId;
 }
 
+const DEFAULT_TABLE_NAME = "Our family";
+const typed = (value: string, initial: string) => value.trim() !== "" && value !== initial;
+
 interface SeatFormProps {
   action: string;
   askTableName: boolean;
@@ -18,10 +21,12 @@ interface SeatFormProps {
 }
 
 export function SeatForm({ action, askTableName, initialName, initialAvatar, onSubmit }: SeatFormProps) {
-  const [tableName, setTableName] = useState("Our family");
+  const [tableName, setTableName] = useState(DEFAULT_TABLE_NAME);
   const [displayName, setDisplayName] = useState(initialName);
   const [avatarId, setAvatarId] = useState(initialAvatar);
   const [busy, setBusy] = useState(false);
+
+  const unsaved = busy || avatarId !== initialAvatar || typed(displayName, initialName) || typed(tableName, DEFAULT_TABLE_NAME);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -32,7 +37,7 @@ export function SeatForm({ action, askTableName, initialName, initialAvatar, onS
   }
 
   return (
-    <form className="tb-form" onSubmit={(event) => void submit(event)}>
+    <form className="tb-form" data-unsaved={unsaved} onSubmit={(event) => void submit(event)}>
       {askTableName && (
         <label>
           Family name

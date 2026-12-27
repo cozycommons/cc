@@ -28,6 +28,8 @@ import { lazyView } from "./lazyView";
 import { courseLibraries, CURRICULUM_LABEL, newestPerLabel, SCREENING_LABEL, WATCH_FEED_LABEL } from "./libraries";
 import { sectionNames } from "./library/sections";
 import { forgetJoin, librarySections, loadPlace, openedPlace, placeOf, savePlace, tabKeys, type Place, type TabKey } from "./navigation";
+import { nativeBridge } from "./nativeBridge";
+import { watchNativeUpdates } from "./nativeUpdates";
 import { findCatalogLibrary } from "./roadmapModel";
 import type { ClipFocus, CourseTarget, ShadowRequest, ShellProps } from "./shell";
 import { BOOT_RETRY_MS, SIGNED_OUT_EVENT, useOnline } from "./steady";
@@ -303,6 +305,9 @@ export default function SproutApp() {
   }, []);
 
   const sheetOpen = shadow !== null || displayOpen || onboarding === "open";
+  const canReload = useRef(false);
+  canReload.current = place.tab === "journey" && !sheetOpen && !loading;
+  useEffect(() => watchNativeUpdates(nativeBridge, () => canReload.current), []);
   useEffect(() => {
     const moved = (event: PopStateEvent) => {
       const next = placeOf(event.state);

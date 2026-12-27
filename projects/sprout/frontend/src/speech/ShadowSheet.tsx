@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
@@ -6,6 +6,7 @@ import { Ear, Mic, RotateCcw, Square, Volume2, X } from "lucide-react";
 import { Strictness } from "../../../src/contracts/speech.ts";
 import { Avatar, companionOf } from "../Avatar";
 import type { CritterMood } from "../critters/Critter";
+import { nativeBridge } from "../nativeBridge";
 import type { ShadowRequest, ShellProps } from "../shell";
 import { Surface } from "../theme/Surface";
 import type { SurfaceName } from "../tone/palette";
@@ -68,6 +69,9 @@ function SpeechStage({ request, prefs, onPrefsChange, onOpenCourseLesson, onClos
   const loop = useSpeechLoop(request, prefs, canSpeak, stage, onClose);
   const { state, online, sent } = loop;
   const { phase, outcome } = state;
+  useEffect(() => {
+    if (phase === "pass") nativeBridge.haptic("success");
+  }, [phase]);
   const visible = answerVisible(state);
   const shown = visible ? outcome : null;
   const finished = phase === "pass" || phase === "retry";

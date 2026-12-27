@@ -1008,6 +1008,7 @@ function LessonPage({
             key={`${player.video?.id}#${player.attempt}`}
             src={player.src}
             testId="sprout-studio-video"
+            title={lessonTitle}
             userId={userId}
             mediaKey={mediaKey}
             initialTimeSec={player.initialTimeSec}
