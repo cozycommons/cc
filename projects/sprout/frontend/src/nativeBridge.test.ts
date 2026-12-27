@@ -145,9 +145,31 @@ test.each([
   [`other:${user}:journey-view`, false],
 ])("hosted key %j is kept: %s", (key, kept) => {
   const { bridge, sent } = nativeShell();
+  bridge.records?.setLearner(user);
   expect(bridge.records?.setItem(key, "x")).toBe(kept);
   expect(bridge.records?.getItem(key)).toBe(kept ? "x" : null);
   expect(sent()).toEqual(kept ? [{ type: "storage.set", key, value: "x" }] : []);
+});
+
+test("one learner's records are never read by another, and leave the shell when the account changes", () => {
+  const other = "7d2c9a10-3b4e-4f5a-8c6d-1e2f3a4b5c6d";
+  const mine = `sprout:${user}:journey-view`;
+  const theirs = `sprout:${other}:journey-view`;
+  const shared = { "sprout-review-v1": "{}", "sprout:local:playback-rate": "1" };
+  const { bridge: { records }, sent } = nativeShell({ storage: { [mine]: "detailed", ...shared } });
+  expect(records?.getItem(mine)).toBeNull();
+  records?.setLearner(user);
+  expect(records?.getItem(mine)).toBe("detailed");
+  expect(records?.setItem(theirs, "simple")).toBe(false);
+  expect(sent()).toEqual([]);
+  records?.setLearner(other);
+  expect(sent()).toEqual([{ type: "storage.remove", key: mine }]);
+  expect(records?.getItem(mine)).toBeNull();
+  records?.setItem(theirs, "simple");
+  records?.setLearner(null);
+  expect(sent().at(-1)).toEqual({ type: "storage.remove", key: theirs });
+  expect(records?.getItem(theirs)).toBeNull();
+  expect(records?.keys()).toEqual(Object.keys(shared));
 });
 
 test("one asset check per version: repeats join it, and only its own version answers it", async () => {

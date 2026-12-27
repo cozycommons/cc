@@ -1,4 +1,5 @@
 import type { FridgeLibraryItem } from "./api";
+import { pageStorage } from "./learnerStorage";
 import { isLibraryList } from "./libraries";
 
 const CACHE = "sprout-fridge-1";
@@ -53,11 +54,7 @@ export function keptLibraries(userId: string | null): FridgeLibraryItem[] | null
 
 export function keepLibraries(userId: string | null, libraries: FridgeLibraryItem[]): void {
   if (!isLibraryList(libraries)) return;
-  try {
-    window.localStorage.setItem(listKey(userId), JSON.stringify(libraries));
-  } catch {
-    window.localStorage.removeItem(listKey(userId));
-  }
+  if (!pageStorage.set(listKey(userId), JSON.stringify(libraries))) pageStorage.remove(listKey(userId));
   const wanted = libraries.flatMap(({ library_id, label }) => [library_id, ...(userId === null ? [] : [lastGoodId(userId, label)])]);
   void dropFiles((url) => !wanted.some((id) => url.includes(`/_kept/${id}/`)));
 }
@@ -73,6 +70,6 @@ async function dropFiles(unwanted: (url: string) => boolean): Promise<void> {
 
 export function forgetKept(): void {
   keepTurn += 1;
-  for (const key of Object.keys(window.localStorage)) if (key.startsWith(LIST)) window.localStorage.removeItem(key);
+  for (const key of pageStorage.keys()) if (key.startsWith(LIST)) pageStorage.remove(key);
   void globalThis.caches?.delete(CACHE).catch(() => undefined);
 }

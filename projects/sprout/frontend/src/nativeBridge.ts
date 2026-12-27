@@ -71,6 +71,13 @@ const HOSTED_KEY =
 const MAX_HOSTED_KEY = 200;
 const isDurable = (key: string) => DURABLE_KEY.test(key) || (key.length <= MAX_HOSTED_KEY && HOSTED_KEY.test(key));
 
+const NOT_LEARNERS = ["local", "null", "libraries"];
+/** The user id in a `sprout:<user id>:<name>` key, or null for a key that belongs to no one account. */
+export function learnerOf(key: string): string | null {
+  const owner = /^sprout:([^:]+):/.exec(key)?.[1];
+  return owner === undefined || NOT_LEARNERS.includes(owner) ? null : owner;
+}
+
 function readBoot(value: unknown) {
   if (!isRecord(value) || value.version !== CONTRACT_VERSION) return null;
   const entries = (field: unknown) => (isRecord(field) ? Object.entries(field) : []);
@@ -175,20 +182,28 @@ export function createNativeBridge(scope: NativeScope) {
   }
 
   function createRecords(saved: Map<string, string>) {
+    let learner: string | null = null;
+    const readable = (key: string) => [null, learner].includes(learnerOf(key));
+    const removeItem = (key: string) => {
+      if (saved.delete(key)) post("storage.remove", { key });
+    };
     return {
-      getItem: (key: string) => saved.get(key) ?? null,
+      /** Until this is called no learner's values can be read. Every other learner's are removed from the shell. */
+      setLearner(userId: string | null) {
+        learner = userId;
+        for (const key of saved.keys()) if (!readable(key)) removeItem(key);
+      },
+      getItem: (key: string) => (readable(key) ? (saved.get(key) ?? null) : null),
       /** False when the shell would not keep it. The caller still owns the value. */
       setItem(key: string, value: string): boolean {
-        if (!isDurable(key)) return false;
+        if (!isDurable(key) || !readable(key)) return false;
         if (saved.get(key) === value) return true;
         if (!post("storage.set", { key, value })) return false;
         saved.set(key, value);
         return true;
       },
-      removeItem(key: string) {
-        if (saved.delete(key)) post("storage.remove", { key });
-      },
-      keys: () => [...saved.keys()],
+      removeItem,
+      keys: () => [...saved.keys()].filter(readable),
     };
   }
 

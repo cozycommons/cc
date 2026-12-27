@@ -26,6 +26,7 @@ import { Critter } from "./critters/Critter";
 import { Scene } from "./critters/Scene";
 import { LazyBoundary } from "./LazyBoundary";
 import { lazyView } from "./lazyView";
+import { learnerStorage } from "./learnerStorage";
 import { courseLibraries, CURRICULUM_LABEL, newestPerLabel, SCREENING_LABEL, WATCH_FEED_LABEL } from "./libraries";
 import { sectionNames } from "./library/sections";
 import { forgetJoin, librarySections, loadPlace, openedPlace, placeOf, savePlace, tabKeys, type Place, type TabKey } from "./navigation";
@@ -236,6 +237,7 @@ export default function SproutApp() {
         setUserId(learner.user_id);
         setAccountScope(learner.user_id);
         setKeeper(learner.user_id);
+        learnerStorage.setLearner(learner.user_id);
         const kept = keptLibraries(learner.user_id);
         if (kept) showLibraries(kept);
         void receiveLibraries(learner.user_id, listing);
@@ -249,6 +251,7 @@ export default function SproutApp() {
         if (!active) return;
         if (statusOf(err) === 401) {
           forgetKept();
+          learnerStorage.setLearner(null);
           setNeedsSignIn(true);
         } else {
           setBoot((current) => ({ ...current, failed: true }));
@@ -299,6 +302,7 @@ export default function SproutApp() {
     const signedOut = () => {
       fridgeTurn.current += 1;
       forgetKept();
+      learnerStorage.setLearner(null);
       setNeedsSignIn(true);
     };
     window.addEventListener(SIGNED_OUT_EVENT, signedOut);

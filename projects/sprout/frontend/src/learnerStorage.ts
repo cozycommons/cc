@@ -1,37 +1,91 @@
-import { nativeBridge, type NativeBridge } from "./nativeBridge";
+import { learnerOf, nativeBridge, type NativeBridge } from "./nativeBridge";
+
+/** `localStorage` that never throws. It can be blocked, full or absent, and then it holds nothing. */
+export const pageStorage = {
+  get(key: string): string | null {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string): boolean {
+    try {
+      window.localStorage.setItem(key, value);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  remove(key: string): void {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      return;
+    }
+  },
+  keys(): string[] {
+    try {
+      return Object.keys(window.localStorage);
+    } catch {
+      return [];
+    }
+  },
+};
+
+/** Marks a removed value, because a reload can bring it back in the shell's boot data. */
+const removedKey = (key: string) => `${key}:removed`;
 
 /**
  * A learner's `sprout:<user>:<name>` values. In a browser this is `localStorage`. The native iOS shell also keeps a
- * durable copy, which is read first because iOS can clear a web view's `localStorage`.
+ * durable copy, because iOS can clear a web view's `localStorage`. The shell can hand back an old copy after a reload
+ * or a failed write, so `localStorage` is read first and the shell's copy is used only when it has nothing.
  */
 export function createLearnerStorage(records: NativeBridge["records"]) {
-  function keep(key: string, value: string): boolean {
-    if (!records) return false;
-    if (records.setItem(key, value)) return true;
-    // An older copy left behind would hide the new value.
-    records.removeItem(key);
-    return false;
-  }
+  /** Undefined until the account is known. */
+  let learner: string | null | undefined;
+  const readable = (key: string) => {
+    const owner = learnerOf(key);
+    return owner === null || owner === learner || (learner === undefined && !records);
+  };
 
   return {
+    /** Call at sign-in and, with null, at sign-out. Every other learner's values are removed. */
+    setLearner(userId: string | null): void {
+      learner = userId;
+      records?.setLearner(userId);
+      for (const key of pageStorage.keys()) if (!readable(key)) pageStorage.remove(key);
+    },
     getItem(key: string): string | null {
-      const kept = records?.getItem(key) ?? null;
-      if (kept !== null) return kept;
-      const saved = window.localStorage.getItem(key);
-      if (saved !== null) keep(key, saved);
-      return saved;
+      if (!readable(key)) return null;
+      const saved = pageStorage.get(key);
+      if (saved !== null) {
+        records?.setItem(key, saved);
+        return saved;
+      }
+      if (!records) return null;
+      if (pageStorage.get(removedKey(key)) !== null) {
+        records.removeItem(key);
+        return null;
+      }
+      const kept = records.getItem(key);
+      if (kept !== null) pageStorage.set(key, kept);
+      return kept;
     },
     setItem(key: string, value: string): void {
-      const kept = keep(key, value);
-      try {
-        window.localStorage.setItem(key, value);
-      } catch (error) {
-        if (!kept) throw error;
-      }
+      if (!readable(key)) return;
+      const kept = records?.setItem(key, value) ?? false;
+      const saved = pageStorage.set(key, value);
+      if (!saved && !kept) return;
+      // An older value left here would be read before the shell's new one.
+      if (!saved) pageStorage.remove(key);
+      if (records) pageStorage.remove(removedKey(key));
     },
     removeItem(key: string): void {
+      if (!readable(key)) return;
       records?.removeItem(key);
-      window.localStorage.removeItem(key);
+      pageStorage.remove(key);
+      if (records) pageStorage.set(removedKey(key), "1");
     },
   };
 }

@@ -85,14 +85,17 @@ test("the next visit starts from the kept list, and survives a list that does no
   expect(start()?.disabled).toBe(false);
 });
 
-test("signing out forgets the kept list and files", async () => {
+test("signing out forgets the learner's values and the kept list and files", async () => {
   listing = async () => Response.json({ items: [library("sprout-corpus", "lib-1")] });
   await open();
   await keptJson("lib-1", "feed.json", async () => ({ clips: [] }));
   expect(keptLibraries(user)).toHaveLength(1);
   expect(files.size).toBe(1);
+  const preference = `sprout:${user}:journey-view`;
+  window.localStorage.setItem(preference, "detailed");
 
   await act(async () => void window.dispatchEvent(new Event(SIGNED_OUT_EVENT)));
+  expect(window.localStorage.getItem(preference)).toBeNull();
   expect(keptLibraries(user)).toBeNull();
   expect(files.size).toBe(0);
 });
