@@ -35,6 +35,7 @@ use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::rng::Rng;
 use crate::state::{Action, GameState, PendingDecision, MAX_PLAYERS};
 use crate::suphx::{encode_belief_targets, encode_oracle_obs, opponents, BELIEF_DIM, ORACLE_DIM};
+use crate::suphx_net::{DealFishBot, SuphxNet};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
@@ -42,7 +43,7 @@ use std::mem::discriminant;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::sync_channel;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Indices of at most `cap` legal actions, in order. When some must go, the most numerous action
@@ -361,7 +362,7 @@ fn put(bytes: &mut Vec<u8>, floats: &[f32]) {
 }
 
 /// Plays game number `game` and returns its records with their count.
-fn record_game(cfg: &ExportConfig, bot: &ApexBot, game: usize) -> (u64, Vec<u8>) {
+fn record_game(cfg: &ExportConfig, bot: &ApexBot, teacher: Option<&DealFishBot>, game: usize) -> (u64, Vec<u8>) {
     let seed = mix_seed(cfg.seed, 1, game as u64);
     let mut explorer = Rng::from_seed(mix_seed(cfg.seed, 2, game as u64));
     let mut state = GameState::new(cfg.ruleset, cfg.players, seed);
@@ -379,11 +380,17 @@ fn record_game(cfg: &ExportConfig, bot: &ApexBot, game: usize) -> (u64, Vec<u8>)
             continue;
         }
         let seat = state.decision_player();
-        let decision = bot.decide(&state, &legal, &mut rngs[seat]);
-        let pick = legal.iter().position(|&a| a == decision.action).expect("the bot plays a legal action");
+        let (pick, has_lethal) = if let Some(df) = teacher {
+            let rated = df.rate(&state, &legal, &[]);
+            (rated.best, rated.lethal.is_some())
+        } else {
+            let decision = bot.decide(&state, &legal, &mut rngs[seat]);
+            let idx = legal.iter().position(|&a| a == decision.action).expect("the bot plays a legal action");
+            (idx, decision.lethal.is_some())
+        };
         let explore = matches!(state.decision, PendingDecision::MainTurn)
             && explorer.next_f64() < cfg.eps
-            && decision.lethal.is_none()
+            && !has_lethal
             && state.winning_flip().is_none();
         let played = if explore { explorer.gen_range(legal.len()) } else { pick };
         let flags = if played == pick { 0 } else { EXPLORED };
@@ -419,6 +426,15 @@ fn record_game(cfg: &ExportConfig, bot: &ApexBot, game: usize) -> (u64, Vec<u8>)
 /// Writes an `MDSX1` file of self-play decisions by `bot` and returns the number of samples. The
 /// file depends only on the bot and `cfg`, not on the number of threads.
 pub fn export_suphx(cfg: &ExportConfig, bot: &ApexBot, out: &Path) -> io::Result<u64> {
+    export_suphx_with_teacher(cfg, bot, None, out)
+}
+
+pub fn export_suphx_with_teacher(
+    cfg: &ExportConfig,
+    bot: &ApexBot,
+    teacher: Option<&DealFishBot>,
+    out: &Path,
+) -> io::Result<u64> {
     let mut file = File::create(out)?;
     let mut header = Vec::with_capacity(32);
     header.extend(MAGIC);
@@ -438,7 +454,7 @@ pub fn export_suphx(cfg: &ExportConfig, bot: &ApexBot, out: &Path) -> io::Result
             let (sender, next) = (sender.clone(), &next);
             scope.spawn(move || loop {
                 let game = next.fetch_add(1, Ordering::Relaxed);
-                if game >= cfg.games || sender.send((game, record_game(cfg, bot, game))).is_err() {
+                if game >= cfg.games || sender.send((game, record_game(cfg, bot, teacher, game))).is_err() {
                     break;
                 }
             });
@@ -462,7 +478,7 @@ pub fn export_suphx(cfg: &ExportConfig, bot: &ApexBot, out: &Path) -> io::Result
 }
 
 pub fn run_export_cli(args: &[String]) -> Result<(), String> {
-    let usage = "export-suphx <classic|no_mercy> <2..5> <games> <threads> <out.suphx> [--profile p.json] [--budget 40] [--rollouts 0] [--seed 20261226] [--eps 0.05] [--max-actions 64]";
+    let usage = "export-suphx <classic|no_mercy> <2..5> <games> <threads> <out.suphx> [--profile p.json] [--model m.mdsw] [--budget 40] [--rollouts 0] [--seed 20261226] [--eps 0.05] [--max-actions 64]";
     let [ruleset, players, games, threads, out, flags @ ..] = args else {
         return Err(usage.into());
     };
@@ -478,13 +494,14 @@ pub fn run_export_cli(args: &[String]) -> Result<(), String> {
         eps: 0.05,
         max_actions: 64,
     };
-    let (mut budget, mut rollouts, mut profile) = (40, 0, None);
+    let (mut budget, mut rollouts, mut profile, mut model_path) = (40, 0, None, None);
     for pair in flags.chunks(2) {
         let [flag, value] = pair else {
             return Err(usage.into());
         };
         match flag.as_str() {
             "--profile" => profile = Some(value),
+            "--model" => model_path = Some(value),
             "--budget" => budget = number(value)?,
             "--rollouts" => rollouts = number(value)?,
             "--seed" => cfg.seed = number(value)?,
@@ -500,12 +517,27 @@ pub fn run_export_cli(args: &[String]) -> Result<(), String> {
     {
         return Err(usage.into());
     }
-    let mut bot = ApexBot::new("apex", rollouts).with_plan_budget(budget);
-    if let Some(path) = profile {
-        bot = bot.with_profile_file(Path::new(path)).map_err(|e| format!("{path}: {e}"))?;
-    }
+    let make_bot = || -> Result<ApexBot, String> {
+        let mut b = ApexBot::new("apex", rollouts).with_plan_budget(budget);
+        if let Some(path) = profile {
+            b = b.with_profile_file(Path::new(path)).map_err(|e| format!("{path}: {e}"))?;
+        }
+        Ok(b)
+    };
+    let bot = make_bot()?;
+    let teacher = if let Some(path) = model_path {
+        let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+        let net = SuphxNet::from_bytes(&bytes).map_err(|e| format!("{path}: {e}"))?;
+        if net.ruleset != cfg.ruleset || net.num_players != cfg.players {
+            return Err(format!("{path}: model does not match {:?} {}p", cfg.ruleset, cfg.players));
+        }
+        Some(DealFishBot::new("teacher", Some(Arc::new(net)), make_bot()?))
+    } else {
+        None
+    };
     let start = Instant::now();
-    let samples = export_suphx(&cfg, &bot, Path::new(out)).map_err(|e| format!("{out}: {e}"))?;
+    let samples = export_suphx_with_teacher(&cfg, &bot, teacher.as_ref(), Path::new(out))
+        .map_err(|e| format!("{out}: {e}"))?;
     let elapsed = start.elapsed().as_secs_f64();
     println!(
         "{{\"games\":{},\"samples\":{samples},\"elapsed_s\":{elapsed:.3},\"samples_per_s\":{:.1}}}",
