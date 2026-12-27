@@ -19,10 +19,10 @@ function matchesLayer(device, layer) {
 
 function pinTone(device, layer) {
   if (layer === 'cutover') {
-    return device.hardware_status === 'live' ? 'var(--moss-600)' : 'var(--walnut)';
+    return device.hardware_status === 'live' ? 'var(--success)' : 'var(--walnut)';
   }
   if (device.category === 'leak') {
-    return device.state === 'wet' ? 'var(--destructive)' : 'var(--moss-600)';
+    return device.state === 'wet' ? 'var(--destructive)' : 'var(--success)';
   }
   if (device.category === 'climate') {
     if (device.state === 'heating') return 'var(--clay)';
@@ -34,7 +34,7 @@ function pinTone(device, layer) {
     return device.state === 'on' ? 'var(--chart-5)' : 'var(--muted-foreground)';
   }
   if (device.category === 'vacuum') {
-    return device.state === 'cleaning' ? 'var(--moss-600)' : 'var(--muted-foreground)';
+    return device.state === 'cleaning' ? 'var(--success)' : 'var(--muted-foreground)';
   }
   if (device.category === 'air_quality') {
     return device.state === 'alert' ? 'var(--destructive)' : 'var(--blue-dusk)';
@@ -43,7 +43,7 @@ function pinTone(device, layer) {
     return device.state === 'open' ? 'var(--clay)' : 'var(--muted-foreground)';
   }
   if (device.category === 'presence') {
-    return device.state === 'occupied' ? 'var(--moss-600)' : 'var(--muted-foreground)';
+    return device.state === 'occupied' ? 'var(--success)' : 'var(--muted-foreground)';
   }
   return 'var(--walnut)';
 }

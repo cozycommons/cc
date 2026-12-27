@@ -70,7 +70,7 @@ const hideBroken = event => { event.currentTarget.style.visibility = 'hidden'; }
 
 function Read({ read }) {
   return (
-    <p className="fx-read fx-chips" style={{ '--fx-side': read.side == null ? '#5c4a3d' : COLORS[read.side] }}>
+    <p className="fx-read fx-chips" style={{ '--fx-side': read.side == null ? 'var(--muted-foreground)' : COLORS[read.side] }}>
       <b>{read.headline}</b>{read.facts.map(fact => <span key={fact} className="fx-chip">{fact}</span>)}
     </p>
   );

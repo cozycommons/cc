@@ -269,20 +269,33 @@
 
 :root.commons-theme:not([data-palette='jaycee']),
 .jk-workout.commons-theme:not(.jaycee-mode) {
-  --surface-page: var(--background);
-  --surface-card: var(--card);
-  --surface-sunken: var(--muted);
-  --surface-subtle: var(--commons-well);
-  --surface-strong: var(--primary);
-  --surface-strong-hover: var(--commons-primary-hover);
-  --text-on-strong: var(--primary-foreground);
-  --text-primary: var(--foreground);
-  --text-secondary: var(--muted-foreground);
-  --text-tertiary: var(--muted-foreground);
-  --muted-text: var(--muted-foreground);
-  --border-subtle: var(--border);
-  --border-default: var(--border);
-  --control-border: var(--input);
+  --ds-canvas: var(--surface-page);
+  --ds-surface: var(--surface-card);
+  --ds-muted: var(--surface-sunken);
+  --ds-hover: var(--status-success-bg);
+  --ds-track: var(--border-subtle);
+  --ds-line: var(--border-default);
+  --ds-control: var(--control-border);
+  --ds-ink: var(--text-primary);
+  --ds-ink-soft: var(--muted-text);
+  --ds-action: var(--surface-strong);
+  --ds-action-hover: var(--surface-strong-hover);
+  --ds-action-active: var(--surface-strong-hover);
+  --ds-on-action: var(--text-on-strong);
+  --ds-link: var(--info-text);
+  --ds-link-soft: var(--status-info-bg);
+  --ds-on-link-soft: var(--info-text);
+  --ds-success: var(--accent-text);
+  --ds-success-soft: var(--status-success-bg);
+  --ds-warning: var(--warning-text);
+  --ds-warning-soft: var(--status-warning-bg);
+  --ds-danger: var(--danger-text);
+  --ds-danger-soft: var(--status-danger-bg);
+  --ds-on-danger: var(--text-on-strong);
+  --ds-chart-2: var(--accent-moss);
+  --ds-chart-3: var(--accent-clay);
+  --ds-chart-4: var(--accent-blossom-deep);
+  --ds-chart-5: var(--accent-gold);
   --workout-font-display: var(--sans);
   --workout-font-body: var(--sans);
   --workout-font-mono: var(--mono);

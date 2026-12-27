@@ -30,7 +30,7 @@ describe('top-level routes', () => {
 
   afterEach(cleanup);
 
-  it('serves the Wabi project picker home page with a Dice project card', async () => {
+  it('serves the Commons project picker home page with a Dice project card', async () => {
     const { container } = render(<App />);
 
     expect(await screen.findByRole('main')).toBeInTheDocument();
@@ -114,14 +114,14 @@ describe('top-level routes', () => {
     expect(screen.getByTestId('supabase-provider')).toBeInTheDocument();
   });
 
-  it('serves the chosen Wabi component library at /design', async () => {
+  it('serves the Commons component library at /design', async () => {
     window.history.replaceState({}, '', '/design');
 
     render(<App />);
 
     await waitFor(() => expect(screen.getByRole('heading', { name: /Cozy Commons Design System/i })).toBeInTheDocument());
     expect(screen.getByRole('link', { name: 'Back to Commons' })).toHaveAttribute('href', '/');
-    expect(screen.getByRole('heading', { name: /Cozy Wabi palette/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Commons palette/i })).toBeInTheDocument();
   });
 
   it('serves the Dice design system at /design/dice', async () => {

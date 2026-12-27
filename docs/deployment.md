@@ -169,7 +169,7 @@ smoke test succeed. When enabled, use Coolify watch paths for each service and i
   - `projects/commons/web/src/mcp-app/**`, `projects/commons/web/src/json-render/**`
   - `projects/commons/web/src/components/ui/**`, `projects/commons/web/src/lib/**`
   - `projects/commons/web/src/design/commons-theme.css`, `projects/commons/web/src/design/shadcn-theme.css`
-  - `packages/design-system/cozy-wabi/**`
+  - `packages/design-system/commons/**`
 - Frontend: `projects/commons/web/**`, `packages/design-system/**`, `packages/cozy-perf/**`
 
 ## GitHub Actions

@@ -38,7 +38,7 @@ function loadArcadeWithCatalog() {
   import('./arcade/guestCatalog.js').then(catalog => catalog.prefetchGuestCatalog()).catch(() => {});
   return loadArcade();
 }
-const CozyWabiLanding = lazyWithRecovery(() => import('./design/CozyWabiLanding.jsx'));
+const CommonsHome = lazyWithRecovery(() => import('./design/CommonsHome.jsx'));
 const Admin = React.lazy(() => import('./admin/Admin.jsx'));
 const DiceApp = lazyWithRecovery(loadDiceApp);
 
@@ -111,11 +111,8 @@ function ChefsExternalRedirect({ target }) {
   return <main><a href={target}>Open Cozy Chefs</a></main>;
 }
 
-// Shown before the Trips bundle (and its stylesheet) arrives, so it carries its own paper colours.
-const TripsSplash = () => <p role="status" style={{ boxSizing: 'border-box', minHeight: '100svh', margin: 0, padding: '28px 24px',
-  background: '#e7dcc5', color: '#6f6256', font: '15px/1.5 system-ui, -apple-system, sans-serif' }}>Opening Cozy Trips…</p>;
-const TapeSplash = () => <p role="status" style={{ boxSizing: 'border-box', minHeight: '100svh', margin: 0, padding: '28px 24px',
-  background: '#f2eadb', color: '#6d5e52', font: '15px/1.5 "Trebuchet MS", system-ui, sans-serif' }}>Opening Tape…</p>;
+const TripsSplash = () => <p role="status" className="commons-theme min-h-svh bg-background px-6 py-7 text-muted-foreground">Opening Cozy Trips…</p>;
+const TapeSplash = () => <p role="status" className="commons-theme min-h-svh bg-background px-6 py-7 text-muted-foreground">Opening Tape…</p>;
 
 function FallbackRedirect() {
   const { pathname, search, hash } = useLocation();
@@ -145,7 +142,7 @@ export default function App() {
           <Route path="/arcade/minecraft" element={<React.Suspense fallback={<p>Opening Beta Minecraft…</p>}><PreloadedSupabaseRoute load={loadMinecraftLobby}><MinecraftLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/s/:code" element={<React.Suspense fallback={null}><SupabaseProvider><ArcadeShareBridge /></SupabaseProvider></React.Suspense>} />
           <Route path="/admin/*" element={<React.Suspense fallback={<p>Loading…</p>}><Admin /></React.Suspense>} />
-          <Route path="/" element={<React.Suspense fallback={null}><CozyWabiLanding /></React.Suspense>} />
+          <Route path="/" element={<React.Suspense fallback={null}><CommonsHome /></React.Suspense>} />
           <Route path="/trips/*" element={<React.Suspense fallback={<TripsSplash />}><PreloadedSupabaseRoute load={loadTripsApp}><TripsApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/floor-planner/*" element={<React.Suspense fallback={<p>Opening Floor Planner…</p>}><PreloadedSupabaseRoute load={loadFloorPlannerApp}><FloorPlannerApp /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/smart-home/simulator" element={<React.Suspense fallback={<p>Opening simulator…</p>}><PreloadedSupabaseRoute load={loadSmartHomeSimulator}><SmartHomeSimulator /></PreloadedSupabaseRoute></React.Suspense>} />

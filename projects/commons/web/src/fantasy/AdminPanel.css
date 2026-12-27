@@ -1,5 +1,5 @@
 /* Panel: opens under the site header from the admin icon; same paper card as the other fantasy panels. */
-.fx-admin{box-sizing:border-box;min-width:0;max-width:100%;margin:16px 0 0;padding:6px 18px 16px;background:#fffaf2;border:1px solid #e4d6bd;border-radius:14px;box-shadow:0 6px 18px rgba(106,69,47,.08);color:var(--ink)}
+.fx-admin{box-sizing:border-box;min-width:0;max-width:100%;margin:16px 0 0;padding:6px 18px 16px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius-card);color:var(--ink)}
 .fx-admin :focus-visible{outline:var(--focus-ring);outline-offset:2px}
 .fx-admin-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .fx-admin-head h2{margin:0;font-family:var(--sans);font-size:16px;font-weight:600;letter-spacing:-.02em;color:var(--espresso);outline:none}
@@ -15,8 +15,8 @@
 .fx-admin-fields{display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px}
 .fx-admin-field{display:flex;flex-direction:column;gap:6px;min-width:0;font-size:13px}
 .fx-admin-field > span{font-weight:600;color:var(--ink)}
-.fx-admin-field input,.fx-admin-field select{box-sizing:border-box;display:block;width:100%;min-width:0;min-height:46px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:#fbf6ec;color:var(--ink);font:16px/1.4 var(--sans);font-variant-numeric:tabular-nums}
-.fx-admin-field input[aria-invalid=true]{border-color:#963f34}
+.fx-admin-field input,.fx-admin-field select{box-sizing:border-box;display:block;width:100%;min-width:0;min-height:46px;padding:10px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--card);color:var(--ink);font:16px/1.4 var(--sans);font-variant-numeric:tabular-nums}
+.fx-admin-field input[aria-invalid=true]{border-color:var(--destructive)}
 .fx-admin-group:disabled{opacity:.6}
 
 .fx-admin-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px}
@@ -27,10 +27,10 @@
 /* State line: neutral for loading/saving, moss for saved, rust for errors. */
 .fx-admin-status{display:flex;align-items:center;gap:6px;min-height:20px;margin:12px 0 0;font-size:13px;color:var(--ink-soft)}
 .fx-admin-status:empty{min-height:0;margin:0}
-.fx-admin-status--ok{color:var(--moss-dark)}
-.fx-admin-status--ok::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--moss-dark)}
+.fx-admin-status--ok{color:var(--success)}
+.fx-admin-status--ok::before{content:'';width:8px;height:8px;border-radius:50%;background:var(--success)}
 .fx-admin[aria-busy=true] .fx-admin-status::before{content:'';width:10px;height:10px;border:2px solid var(--line);border-top-color:var(--clay);border-radius:50%;animation:fx-admin-spin .8s linear infinite}
-.fx-admin-error{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:#f6e3dc;color:#963f34;font-size:13px;overflow-wrap:anywhere}
+.fx-admin-error{margin:12px 0 0;padding:10px 12px;border-radius:10px;background:var(--danger-soft);color:var(--destructive);font-size:13px;overflow-wrap:anywhere}
 @keyframes fx-admin-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.fx-admin[aria-busy=true] .fx-admin-status::before{animation:none}}
 
@@ -41,3 +41,4 @@
   .fx-admin-actions > :only-child{grid-column:1/-1}
   .fx-admin-actions .cc-button{width:100%}
 }
+.fx-page .cc-button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--cc-tap-target);padding:var(--cc-space-2) 14px;border-radius:8px;box-shadow:none;font:13px var(--sans);text-transform:none;letter-spacing:0}

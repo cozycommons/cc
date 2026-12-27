@@ -1,7 +1,6 @@
 import React from "react"
 import { parse } from "postcss"
-import tokensCss from "@cozy/design-system/cozy-wabi/tokens.css?raw"
-import quietCss from "@cozy/design-system/cozy-wabi/quiet.css?raw"
+import tokensCss from "@cozy/design-system/commons/tokens.css?raw"
 import themeCss from "./commons-theme.css?raw"
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -9,11 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 
 import DesignIndex from "./DesignIndex.jsx"
-import { COZY_WABI_PALETTE } from "./Foundations.jsx"
 
 function declarations(css, selector, media) {
   const values = {}
-  parse(css).walkRules(selector, (rule) => {
+  parse(css).walkRules((rule) => {
+    if (!rule.selectors.includes(selector)) return
     if (media === undefined ? rule.parent.type !== "root" : rule.parent.params !== media) return
     rule.walkDecls((declaration) => {
       values[declaration.prop] = declaration.value
@@ -46,7 +45,7 @@ const contrastPairs = [
   ["--muted-foreground", "--background", 4.5],
   ["--muted-foreground", "--card", 4.5],
   ["--muted-foreground", "--muted", 4.5],
-  ["--primary-foreground", "--primary", 4.5],
+  ["--primary-foreground", "--primary", 17],
   ["--primary-foreground", "--commons-primary-hover", 4.5],
   ["--primary-foreground", "--commons-primary-active", 4.5],
   ["--secondary-foreground", "--secondary", 4.5],
@@ -56,53 +55,57 @@ const contrastPairs = [
   ["--destructive", "--card", 4.5],
   ["--ring", "--background", 3],
   ["--ring", "--card", 3],
-  ["--input", "--background", 3],
+  ["--link", "--card", 4.5],
+  ["--link", "--background", 4.5],
+  ["--on-link-soft", "--link-soft", 4.5],
+  ["--success", "--success-soft", 4.5],
+  ["--warning", "--warning-soft", 4.5],
+  ["--destructive", "--danger-soft", 4.5],
+  ["--input", "--card", 3.2],
+  ["--input", "--background", 3.2],
   ["--input", "--commons-well", 3],
 ]
 
-const materials = declarations(tokensCss, ":root")
-const light = declarations(themeCss, ".commons-theme")
-const explicitDark = declarations(themeCss, '.commons-theme[data-theme="dark"]')
+const light = declarations(tokensCss, ":root")
+const explicitDark = declarations(tokensCss, '.commons-theme[data-theme="dark"]')
 const systemDark = declarations(
-  themeCss,
+  tokensCss,
   '.commons-theme:not([data-theme="light"])',
   "(prefers-color-scheme: dark)"
 )
 
-const quietSelector = ".commons-theme.commons-quiet.commons-quiet"
-const quietLight = declarations(quietCss, quietSelector)
-const quietDark = declarations(quietCss, `${quietSelector}[data-theme="dark"]`)
-const quietSystemDark = declarations(
-  quietCss,
-  `${quietSelector}:not([data-theme="light"])`,
-  "(prefers-color-scheme: dark)"
-)
-
-describe("Cozy Wabi semantic colors", () => {
-  it("documents the default light canvas, raised card, and recessed paper", () => {
-    const palette = COZY_WABI_PALETTE.map(({ token, role }) => ({ token, role }))
-    expect(palette).toEqual(expect.arrayContaining([
-      { token: "--surface-canvas", role: "--background" },
-      { token: "--paper-bright", role: "--card" },
-      { token: "--paper", role: "--muted / --secondary / --commons-well" },
-    ]))
-    expect(resolveColor({ ...materials, ...light }, "--background")).toBe("#f9f4ec")
-    expect(resolveColor({ ...materials, ...light }, "--card")).toBe("#faf6ee")
+describe("Commons semantic colors", () => {
+  it("keeps interaction, action and hover roles distinct", () => {
+    expect(explicitDark).toEqual(systemDark)
+    expect(resolveColor(light, "--background")).toBe("#F7F8FA")
+    expect(resolveColor(light, "--card")).toBe("#FFFFFF")
+    const dark = { ...light, ...explicitDark }
+    expect(resolveColor(dark, "--background")).toBe("#0B0D12")
+    expect(resolveColor(dark, "--card")).toBe("#131720")
+    for (const palette of [light, dark]) {
+      expect(resolveColor(palette, "--accent")).toBe(palette["--ds-hover"])
+      expect(resolveColor(palette, "--ring")).toBe(palette["--ds-link"])
+      expect(resolveColor(palette, "--primary")).toBe(palette["--ds-action"])
+      expect(resolveColor(palette, "--paper-bright")).toBe(palette["--ds-surface"])
+      expect(resolveColor(palette, "--clay")).toBe(palette["--ds-chart-3"])
+      expect(resolveColor(palette, "--clay-light")).toBe(palette["--ds-chart-3"])
+    }
   })
 
-  it("uses the same declarations for explicit and system dark mode", () => {
-    expect(explicitDark).toEqual(systemDark)
-    expect(resolveColor({ ...materials, ...light, ...explicitDark }, "--background")).toBe("#20201f")
-    expect(resolveColor({ ...materials, ...light, ...explicitDark }, "--card")).toBe("#2d2d2b")
-    expect(quietDark).toEqual(quietSystemDark)
-    expect(quietDark).not.toEqual({})
+  it("keeps the Dice palette local and leaves clay to Dice", () => {
+    const dice = ".commons-theme:is(.jk-dice, .dice-v2)"
+    const day = declarations(themeCss, dice)
+    const night = declarations(themeCss, `${dice}[data-theme="dark"]`)
+    expect(night).toEqual(declarations(themeCss, `${dice}:not([data-theme="light"])`, "(prefers-color-scheme: dark)"))
+    expect(day["--ds-action"]).not.toBe(light["--ds-action"])
+    expect(night["--ds-action"]).not.toBe(explicitDark["--ds-action"])
+    expect(day).not.toHaveProperty("--clay")
+    expect(night).not.toHaveProperty("--clay")
   })
 
   it.each([
-    ["light", { ...materials, ...light }],
-    ["dark", { ...materials, ...light, ...explicitDark }],
-    ["Quiet light", { ...materials, ...light, ...quietLight }],
-    ["Quiet dark", { ...materials, ...light, ...explicitDark, ...quietLight, ...quietDark }],
+    ["light", light],
+    ["dark", { ...light, ...explicitDark }],
   ])("meets WCAG AA contrast in %s mode", (_, values) => {
     for (const [front, back, minimum] of contrastPairs) {
       const first = luminance(resolveColor(values, front))
@@ -119,9 +122,9 @@ describe("Cozy Commons design system", () => {
     window.localStorage.removeItem("cc-design-theme")
   })
 
-  const renderPage = () =>
+  const renderPage = (url = "/design") =>
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <DesignIndex />
       </MemoryRouter>
     )
@@ -138,17 +141,13 @@ describe("Cozy Commons design system", () => {
       "aria-selected",
       "true"
     )
-    expect(screen.getByText(/Monospace counts and concise labels/)).toBeVisible()
+    expect(screen.getByText(/Tabular numbers and concise labels/)).toBeVisible()
   })
 
-  it("opens in Quiet and can show Cozy Wabi", async () => {
-    const user = userEvent.setup()
-    const { container } = renderPage()
-
-    expect(container.firstChild).toHaveClass("commons-theme", "commons-quiet")
-    await user.click(screen.getByRole("radio", { name: "Cozy Wabi" }))
-    expect(container.firstChild).toHaveClass("commons-theme")
-    expect(container.firstChild).not.toHaveClass("commons-quiet")
+  it("honors the theme parameter and ignores obsolete style parameters", () => {
+    const { container } = renderPage("/design?theme=dark&style=legacy")
+    expect(container.firstChild).toHaveAttribute("data-theme", "dark")
+    expect(screen.queryByLabelText("Commons style")).toBeNull()
   })
 
   it("changes the comparison with native keyboard selection", async () => {
@@ -200,7 +199,7 @@ describe("Cozy Commons design system", () => {
     await user.click(screen.getByRole("button", { name: "Confirm locally" }))
 
     expect(
-      screen.getByText("Confirmed locally — demo record ready; nothing was sent.")
+      screen.getByText("Demo record saved locally.")
     ).toBeInTheDocument()
   })
 
@@ -230,6 +229,10 @@ describe("Cozy Commons design system", () => {
       },
     })
 
+    const styles = document.createElement("style")
+    styles.textContent = `.commons-theme { --background: ${light["--ds-canvas"]}; }
+      .commons-theme[data-theme=dark] { --background: ${explicitDark["--ds-canvas"]}; }`
+    document.head.append(styles)
     const { unmount } = renderPage()
 
     try {
@@ -242,16 +245,14 @@ describe("Cozy Commons design system", () => {
         ])
       })
 
-      const rawCatalog = await tools.get("list_commons_design_components").execute({})
-      const catalog = rawCatalog?.content?.[0]?.text
-        ? JSON.parse(rawCatalog.content[0].text)
-        : rawCatalog
+      async function readCatalog() {
+        const raw = await tools.get("list_commons_design_components").execute({})
+        return raw?.content?.[0]?.text ? JSON.parse(raw.content[0].text) : raw
+      }
+      const catalog = await readCatalog()
       expect(catalog.theme).toBe("light")
-      expect(catalog.palette).toEqual(expect.arrayContaining([
-        expect.objectContaining({ token: "--surface-canvas", role: "--background" }),
-        expect.objectContaining({ token: "--paper-bright", role: "--card" }),
-        expect.objectContaining({ token: "--paper" }),
-      ]))
+      expect(catalog.palette).toContainEqual(expect.objectContaining({ token: "--background", hex: "#F7F8FA" }))
+      expect(screen.getByText("--background").parentElement).toHaveTextContent("#F7F8FA")
       expect(catalog.categories.map((cat) => cat.label)).toEqual([
         "Core",
         "Forms",
@@ -281,6 +282,11 @@ describe("Cozy Commons design system", () => {
       })
       expect((await themeChange).ok).toBe(true)
       expect(screen.getByRole("radio", { name: "Dark" })).toBeChecked()
+
+      const night = await readCatalog()
+      expect(night.theme).toBe("dark")
+      expect(night.palette).toContainEqual(expect.objectContaining({ token: "--background", hex: "#0B0D12" }))
+      expect(screen.getByText("--background").parentElement).toHaveTextContent("#0B0D12")
 
       let formSteps
       await act(async () => {
@@ -312,6 +318,7 @@ describe("Cozy Commons design system", () => {
       })
       expect((await confirmSteps).ok).toBe(false)
     } finally {
+      styles.remove()
       unmount()
       if (original) Object.defineProperty(document, "modelContext", original)
       else delete document.modelContext

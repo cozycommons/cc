@@ -464,7 +464,7 @@ export default function PixelKitchen({ plan, target, sear, cut }) {
         <output className="sv-pixel__readout">{fmtMinutes(t)}</output>
       </div>
       <p className="sv-pixel__key">
-        <span><i className="sv-pixel__swatch sv-pixel__swatch--center" />Center {fmtF(point.core)}</span>
+        <span><i className="sv-pixel__swatch" style={{ background: C.moss }} />Center {fmtF(point.core)}</span>
         <span><i className="sv-pixel__swatch sv-pixel__swatch--crust" />Crust {fmtF(point.surface)}</span>
         <span>The cut shows the color each layer has cooked to; the bars beside it, how hot each layer is now, with the dotted line at your target.</span>
       </p>

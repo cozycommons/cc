@@ -7,7 +7,7 @@ import { Burst, Sprite } from './Sprites.jsx';
 import {
   bridgeHere, canBluetooth, connectBluetooth, connectBridge, disconnect, offProbe, readProbe, reconnectBluetooth, subscribeProbe,
 } from './probe.js';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
 import './sousvide.css';
 
 // A cut is a starting point: the shape the model heats, where the bone sits and a typical
@@ -317,7 +317,7 @@ class PlanError extends React.Component {
   }
 }
 
-// Native radios drawn as cozy-wabi segments, so arrow keys move the choice.
+// Native radios drawn as commons segments, so arrow keys move the choice.
 // An item may carry its own accessible `label` when its content is more than text.
 export function Segmented({ label, items, value, onChange, showLabel = true, className = 'sv-seg' }) {
   const name = useId();

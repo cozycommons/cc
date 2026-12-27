@@ -69,7 +69,7 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/web/src/lib/utils.js", "projects/commons/web/src/design/commons-theme.css", "projects/commons/web/src/design/shadcn-theme.css",
             "projects/commons/web/postcss.config.js", "projects/commons/web/chat.html",
             "projects/commons/web/vite.chat.config.js", "projects/commons/web/package-lock.json",
-            "packages/design-system/cozy-wabi/tokens.css",
+            "packages/design-system/commons/tokens.css",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(ci.select([path], TEST_FILES)["chat"])
@@ -89,8 +89,8 @@ class SelectionTests(unittest.TestCase):
                 if relative.startswith("src/json-render/"):
                     self.assertTrue(plan["chat"])
 
-    def test_cozy_wabi_selects_frontend_chat_and_vital(self):
-        plan = ci.select(["packages/design-system/cozy-wabi/tokens.css"], TEST_FILES)
+    def test_commons_design_selects_frontend_chat_and_vital(self):
+        plan = ci.select(["packages/design-system/commons/tokens.css"], TEST_FILES)
         self.assertTrue(plan["frontend-tests"] and plan["chat"] and plan["backend-container"])
         self.assertTrue(plan["cozy-apps"])
         themed = [directory for directory in APP_DIRS if directory in {"projects/sprout", "projects/vital"}
@@ -368,6 +368,7 @@ class SelectionTests(unittest.TestCase):
         for path in [
             "projects/commons/backend/.env.example", "projects/commons/web/.env.example",
             ".oxlintrc.json", ".hadolint.yaml", "pyproject.toml", "requirements-ci.in", "requirements-ci.txt",
+            "scripts/check-design-drift.mjs", "scripts/test_check_design_drift.mjs",
         ]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)

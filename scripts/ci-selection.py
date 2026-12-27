@@ -60,7 +60,10 @@ TRIPS_SHARED_INPUTS = SHARED_BACKEND_INPUTS | {
     "projects/commons/backend/migration_runner.py", "projects/commons/backend/schema_catalog_v1.sql",
 }
 ENV_EXAMPLES = {"projects/commons/backend/.env.example", "projects/commons/web/.env.example"}
-LINT_INPUTS = {".hadolint.yaml", ".oxlintrc.json", "pyproject.toml", "requirements-ci.in", "requirements-ci.txt"}
+LINT_INPUTS = {
+    ".hadolint.yaml", ".oxlintrc.json", "pyproject.toml", "requirements-ci.in", "requirements-ci.txt",
+    "scripts/check-design-drift.mjs", "scripts/test_check_design_drift.mjs",
+}
 MCP_PROVIDER_TESTS = {
     "test_arcade_agent_tools.py", "test_beli_agent_tools.py", "test_espn_agent_tools.py",
     "test_floor_planner_agent_integration.py", "test_fridge_mcp.py", "test_maple_mcp.py",
@@ -125,12 +128,12 @@ def select(paths, test_files):
                 mcp_providers = True
                 backend.add("cc_mcp")
             continue
-        if path.startswith("packages/design-system/cozy-wabi/") or path == "projects/commons/web/src/design/commons-theme.css":
+        if path.startswith("packages/design-system/commons/") or path == "projects/commons/web/src/design/commons-theme.css":
             for directory in cozy_apps:
                 pkg = Path(__file__).resolve().parents[1] / directory / "package.json"
                 if pkg.exists() and "@cozy/app" in json.loads(pkg.read_text()).get("dependencies", {}):
                     cozy_app_dirs.add(directory)
-        if path.startswith("packages/design-system/cozy-wabi/"):
+        if path.startswith("packages/design-system/commons/"):
             cozy_app_dirs.update({"projects/sprout", "projects/vital"} & cozy_apps)
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/", "factory/")) or path in {"LICENSE", ".gitignore"}:
             continue
@@ -199,7 +202,7 @@ def select(paths, test_files):
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
         elif path.startswith("packages/design-system/"):
             frontend.update(FRONTEND_PROJECTS)
-            if path.startswith("packages/design-system/cozy-wabi/"):
+            if path.startswith("packages/design-system/commons/"):
                 chat = True
                 backend.add("cc_mcp")
         elif path.startswith(("infra/api-egress/", "scripts/check-api-egress-", "scripts/test-api-egress", "projects/commons/backend/api_egress_entrypoint.py")):

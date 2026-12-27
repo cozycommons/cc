@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { resolveRuntimeServiceUrl } from '../runtimeConfig.js';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
+import '../design/commons-theme.css';
 import './connect.css';
 
 const PUBLIC_CONNECTOR = 'https://api.cozycommons.dev/mcp';
@@ -23,10 +24,10 @@ export default function Connect() {
   const input = useRef(null);
   const [copyState, setCopyState] = useState('');
   useEffect(() => {
-    document.body.classList.add('cc-connect-body');
+    document.body.classList.add('commons-theme', 'cc-connect-body');
     const previous = document.title;
     document.title = 'Connect your agent · Cozy Commons';
-    return () => { document.body.classList.remove('cc-connect-body'); document.title = previous; };
+    return () => { document.body.classList.remove('commons-theme', 'cc-connect-body'); document.title = previous; };
   }, []);
   const copy = async () => {
     try {

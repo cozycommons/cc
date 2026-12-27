@@ -22,13 +22,13 @@ function Radio({ className, children, ...props }) {
     <SdkRadio
       data-slot="radio"
       className={cn(
-        "inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] data-checked:border-primary data-checked:bg-accent data-checked:text-accent-foreground",
+        "inline-flex min-h-9 [@media(pointer:coarse)]:min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-checked:border-primary data-checked:bg-accent data-checked:text-accent-foreground",
         className
       )}
       {...props}
     >
-      <span className="grid size-4 shrink-0 place-items-center rounded-full border border-input bg-background">
-        <SdkRadioIndicator className="size-2 rounded-full bg-primary" />
+      <span className="grid size-[18px] shrink-0 place-items-center rounded-full border border-input bg-card">
+        <SdkRadioIndicator className="size-2 rounded-full bg-[var(--link)]" />
       </span>
       {children}
     </SdkRadio>

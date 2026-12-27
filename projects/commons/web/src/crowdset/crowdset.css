@@ -50,7 +50,7 @@
 .cs-youtube .cs-error button { display: flex; margin-top: 8px; }
 .cs-recordings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .cs-source-swatch { display: inline-block; flex: 0 0 8px; width: 8px; height: 8px; }
-.cs-original { background: var(--neutral-950); color: var(--paper-light); }
+.cs-original { background: #0e1117; color: #fff; }
 .cs-original video { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; display: block; }
 .cs-original-audio { padding: 12px; background: var(--muted); color: var(--foreground); }
 .cs-original audio { width: 100%; min-width: 0; }

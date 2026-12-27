@@ -9,7 +9,6 @@ import ApartmentView from './ApartmentView.jsx';
 import { readHome } from './homeStatus.js';
 import { fetchHomeState, resetHomeApiCache, rotateHomeToken } from './smartHomeApi';
 import '../design/commons-theme.css';
-import '@cozy/design-system/cozy-wabi/quiet.css';
 import './smart-home.css';
 
 const REFRESH_MS = 15_000;
@@ -22,7 +21,7 @@ async function loadSample() {
 
 function Page({ children }) {
   return (
-    <div className="commons-theme commons-quiet sh-home">
+    <div className="commons-theme sh-home">
       <SiteHeader product="Smart Home" to="/smart-home" icon={<SmartHomeIcon />} />
       <main>{children}</main>
     </div>

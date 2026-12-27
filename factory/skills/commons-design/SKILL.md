@@ -1,10 +1,10 @@
 ---
-name: cozy-wabi-design
-description: Design, implement, and review Cozy Commons interfaces using Cozy Wabi, the shared shadcn visual components, and UI SDK behavior.
+name: commons-design
+description: Design, implement, and review Cozy Commons interfaces using Commons, the shared shadcn visual components, and UI SDK behavior.
 user-invocable: false
 ---
 
-# Cozy Wabi design
+# Commons design
 
 Start with the route, the user's task, and the patterns already on that surface.
 Order content around what people need to read or do first, keep main content
@@ -12,18 +12,26 @@ above the fold on a 14-inch laptop, and carry that hierarchy through to a 360px
 viewport. Apply every shared improvement across all sibling pages. See also the
 [Crowdset copy guidance](../../../docs/crowdset/DESIGN.md).
 
-## Choose the style
+## Commons
 
-- **New apps and pages use Quiet:** add `commons-quiet` beside `commons-theme`
-  and import [quiet.css](../../../packages/design-system/cozy-wabi/quiet.css)
-  after `commons-theme.css`. `npm run cozy:create` sets this up. Quiet uses
-  near-neutral surfaces, one sans font (Geist), 12px corners, one soft card
-  shadow, and green for interaction. Separate content with space and surface
-  shifts, and let the content bring the color.
-- **Existing apps keep Cozy Wabi** (`commons-theme` alone). Do not restyle one as
-  a side effect of other work. Move a whole app to Quiet in its own PR.
-- Everything below applies to both, except the paper colors and the Georgia,
-  Trebuchet MS and Courier New fonts, which are Cozy Wabi only.
+Use `.commons-theme` and the [Commons tokens](../../../packages/design-system/commons/tokens.css).
+Keep the distinct identities of Dice, Bikes, Fridge, Arcade, Workout and Perf.
+Use neutral canvases, raised surfaces and muted wells. Use ink primary buttons
+in light mode and chalk in dark mode. Reserve cobalt for links, focus, selected
+indicators and the first chart series. Keep hover fills neutral. Use semantic
+success, warning and destructive colors for status.
+
+Use Geist Variable throughout, 600 weight headings with tight tracking, 650 or
+700 page titles, and tabular numerals for comparable values. Reserve system
+monospace for code. Space on a 4px grid. Use symmetric 8px controls, 12px cards
+and 6px badges. Keep resting cards and buttons flat with thin borders where
+needed. Only menus, dialogs and toasts use `--shadow-overlay`.
+
+## Banned Patterns
+
+Reject Cozy Wabi and Quiet styling. No beige, cream or tan canvases, olive or
+moss primaries, Georgia, Trebuchet or Courier UI fonts, uneven four-value or
+slash radii, tilted cards, 3D key shadows, inset wells or walnut shelves.
 
 ## Text and copy
 
@@ -49,15 +57,6 @@ viewport. Apply every shared improvement across all sibling pages. See also the
   dominant element per view.
 - Delete low-value data—unnecessary counts or timestamps, KPI tiles, and share
   bars—unless the user can act on them.
-- Use the warm paper-to-espresso neutral scale and Moss as the single brand and
-  interaction color family. Use color only for meaning (other earthy pigments
-  for charts and artwork, red for destructive actions and errors). Read the
-  [Cozy Wabi tokens](../../../packages/design-system/cozy-wabi/tokens.css) and
-  use semantic role colors from
-  [commons-theme.css](../../../projects/commons/web/src/design/commons-theme.css).
-- In light mode use `--paper-light` for the canvas, `--paper-bright` for raised
-  cards, popovers and sidebars, `--paper` for recessed, muted and secondary
-  fills, and `--paper-deep` for tracks and rules.
 - Use the fewest borders possible, and never nest them. Never use a colored left
   border as an accent.
 - Use a badge only for an exception the user must notice, never for the default
@@ -68,13 +67,6 @@ viewport. Apply every shared improvement across all sibling pages. See also the
   and integrations.
 - Hide a section that does not apply. Show an empty state with a CTA only when
   the user can add the missing data.
-- Use Georgia for headings and Trebuchet MS for interface copy, dropdowns, and
-  menu options. Use Courier New (monospace) only for literal machine text (code,
-  commands, IDs) and the existing button and badge themes. Start at 16px with
-  1.55 body leading and a 1.25 scale ratio, 1.1 display and 1.18 heading
-  leading, balanced headings, and tabular numbers for changing or comparable
-  values. Keep uppercase tracking at `0.08em` where uppercase badges or display
-  labels are used.
 - Draw charts with straight lines and square marks, and always show isolated
   points.
 
@@ -126,7 +118,7 @@ viewport. Apply every shared improvement across all sibling pages. See also the
   pending, error and retry states, long unbroken text, and repeated actions.
   Announce meaningful asynchronous changes and keep controls reachable as
   content grows.
-- Use solid Moss focus rings and meet WCAG AA contrast in light and dark themes
+- Use solid 2px cobalt focus rings and meet WCAG AA contrast in light and dark themes
   (at least 4.5:1 for text and 3:1 for focus indicators and control boundaries).
   Check explicit and system themes, keyboard-only operation, 360px and 14-inch
   laptop layouts (above the fold), 44px targets for coarse pointers, zero layout

@@ -278,7 +278,7 @@ to collaborators and are not exposed by the MCP tools.
 
 ## Interactive views
 
-Call `render_view(spec)` with a Cozy Wabi presentation spec to display cards,
+Call `render_view(spec)` with a Commons presentation spec to display cards,
 metrics, tables, tabs, or bar charts. The tool schema lists the components and
 their props. The tool returns the spec as structured content and a plain-text
 summary for text-only clients. Views accept supplied data and provide local

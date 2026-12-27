@@ -1105,9 +1105,10 @@
 .home .home-search::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none}
 .arcade .home .home-search-clear{position:absolute;right:6px;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;min-height:28px;padding:0;border:0;border-radius:999px;background:transparent;box-shadow:none;color:#526574;text-shadow:none}
 .arcade .home .home-search-clear:hover{background:#e4edf4;color:#14314b}
-.home .home-filters{flex-wrap:wrap;gap:6px;padding:0;border:0;background:none}
+.home .home-filters{height:auto;flex-wrap:wrap;gap:6px;padding:0;border:0;background:none}
 .home .home-filters [data-slot=segmented-control-item]{min-height:40px;border:1px solid #9db9d0;border-radius:999px;background:#f7fbff;color:#075496;font:bold 13px/1.2 Arial,sans-serif}
 .home .home-filters [data-slot=segmented-control-item][data-checked]{border-color:#bd770f;background:#ffc53a;color:#2b1c00}
+@media(pointer:coarse){.home .home-filters [data-slot=segmented-control-item]{min-height:44px}}
 @media(max-width:760px){
   .home-grid,.home .home-grid--series{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 }

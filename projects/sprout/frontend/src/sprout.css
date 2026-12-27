@@ -818,7 +818,9 @@ button {
   padding: var(--space-2) var(--space-3);
   border-left: 3px solid var(--color-accent);
   background: var(--color-accent-soft);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: var(--radius-sm);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
   font-size: var(--text-sm);
   color: var(--color-text);
 }

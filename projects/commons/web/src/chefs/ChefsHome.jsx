@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import SiteHeader from '../components/SiteHeader.jsx';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
 import '../sousvide/sousvide.css';
 import './chefs.css';
 

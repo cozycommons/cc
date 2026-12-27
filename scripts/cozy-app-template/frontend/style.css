@@ -1,6 +1,5 @@
 @layer ui-sdk;
 @import "../../commons/web/src/design/commons-theme.css";
-@import "../../../packages/design-system/cozy-wabi/quiet.css";
 
 body {
   margin: 0;
@@ -16,22 +15,24 @@ main {
   padding: clamp(1.25rem, 5vw, 2rem);
   background: var(--card);
   border-radius: var(--radius-card);
-  box-shadow: var(--commons-paper-shadow);
+  border: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
 
-h1 { margin: 0; font: 600 2rem/1.18 var(--sans); }
+h1 { margin: 0; font: 650 1.75rem/1.18 var(--sans); }
 output { display: block; margin: 1.5rem 0; font: 600 3rem/1.1 var(--sans); font-variant-numeric: tabular-nums; }
 button {
   background: var(--primary);
   color: var(--primary-foreground);
   border: 0;
   border-radius: var(--radius-button);
-  min-height: 2.75rem;
+  min-height: 2.25rem;
   padding: 0.5rem 1.25rem;
-  font: inherit;
+  font: 500 .875rem/1.25 var(--sans);
   cursor: pointer;
 }
+@media (pointer: coarse) { button { min-height: 44px; } }
+button:hover { background: var(--commons-primary-hover); }
 button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
 button:is(:disabled, [data-pending]) { opacity: 0.65; cursor: wait; }
 [role="alert"] { color: var(--destructive); }

@@ -22,7 +22,7 @@ function CollapsibleTrigger({ className, ...props }) {
     <SdkCollapsibleTrigger
       data-slot="collapsible-trigger"
       className={cn(
-        "flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-ring focus-visible:ring-[3px]",
+        "flex w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
         className
       )}
       {...props}

@@ -3,7 +3,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import { scorePath } from './paths.js';
 import { COLORS, longDay, round, weekday } from './parts.jsx';
 
-const tooltipStyle = { background: '#fffaf2', border: '1px solid #d6c5a7', borderRadius: 8, fontSize: 12 };
+const tooltipStyle = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: 8, fontSize: 12 };
 
 export default function ScorePath({ matchup, height = 150 }) {
   const rows = scorePath(matchup).map(row => ({
@@ -14,9 +14,9 @@ export default function ScorePath({ matchup, height = 150 }) {
     <div className="fx-chart" style={{ height }} role="img" aria-label={`Cumulative score by day for ${names.join(' and ')}; dashed lines are projections`}>
       <ResponsiveContainer>
         <LineChart data={rows} margin={{ top: 6, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke="#3d2f2914" vertical={false} />
-          <XAxis dataKey="date" tickFormatter={weekday} tick={{ fill: 'var(--fx-text)', fontSize: 11 }} tickLine={false} axisLine={false} />
-          <YAxis width={38} tick={{ fill: 'var(--fx-text)', fontSize: 11 }} tickLine={false} axisLine={false} />
+          <CartesianGrid stroke="var(--border)" vertical={false} />
+          <XAxis dataKey="date" tickFormatter={weekday} tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }} tickLine={false} axisLine={false} />
+          <YAxis width={38} tick={{ fill: 'var(--muted-foreground)', fontSize: 11 }} tickLine={false} axisLine={false} />
           <Tooltip labelFormatter={longDay} contentStyle={tooltipStyle}
             formatter={(value, key) => [round(value), `${names[Number(key[1])]} ${key[0] === 'a' ? 'actual' : 'projected'}`]} />
           {[0, 1].map(side => (

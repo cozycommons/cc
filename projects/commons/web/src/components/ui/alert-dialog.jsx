@@ -32,7 +32,7 @@ function AlertDialogBackdrop({ className, ...props }) {
   return (
     <SdkAlertDialogBackdrop
       data-slot="dialog-backdrop"
-      className={cn("fixed inset-0 z-50 bg-black/45", className)}
+      className={cn("fixed inset-0 z-50 bg-[rgb(11_13_18_/_50%)]", className)}
       {...props}
     />
   )
@@ -44,7 +44,7 @@ function AlertDialogContent({ className, ...props }) {
       data-slot="dialog-content"
       // Use flex-col instead of grid: WebKit stretches fixed grid + h-fit popovers with inset-0 to max-height.
       className={cn(
-        "fixed inset-0 z-50 m-auto flex flex-col h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md gap-4 overflow-auto rounded-xl border border-border bg-card p-6 text-card-foreground shadow-lg",
+        "fixed inset-0 z-50 m-auto flex flex-col h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md gap-4 overflow-auto rounded-[14px] border border-border bg-card p-6 text-card-foreground shadow-[var(--shadow-overlay)]",
         className
       )}
       {...props}

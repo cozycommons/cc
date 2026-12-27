@@ -79,7 +79,7 @@ function FloorPlanLibrary({ supabase, user, signIn, navigate }) {
     finally { setBusy(false); }
   };
 
-  return <main className="fp-library">
+  return <main className="commons-theme fp-library">
     <div className="fp-library-head"><PlannerHeader /></div>
     <div className="fp-content">
       <div className="fp-title-row"><div><p className="fp-eyebrow">COZY COMMONS · FLOOR PLANNER</p><h1>Floor plans</h1></div><div className="fp-create-actions"><button disabled={busy} onClick={() => create('blank')}>New blank plan</button><button className="fp-button-primary" disabled={busy} onClick={() => create('apartment')}>Start from apartment</button></div></div>
@@ -172,7 +172,7 @@ function FloorPlanEditor({ planId, supabase, user, signIn, navigate }) {
   if (status === 'loading') return <AuthGate message="Loading plan…" />;
   if (status === 'load-error' || status === 'access-error') return <AuthGate message={message} onHome={navigateHome} onSignIn={!user ? signIn : null} recoveryScene={draftAvailable ? scene : null} />;
 
-  return <main className="floor-editor fp-workspace">
+  return <main className="commons-theme floor-editor fp-workspace">
     <header className="editor-header"><div className="editor-heading"><button className="fp-back" onClick={navigateHome}>← Plans</button><div><p className="editor-kicker">{document?.visibility === 'public' ? 'Public plan' : 'Private plan'} · inches</p><h1>{document?.title || 'FLOOR PLAN EDITOR'}</h1></div></div><div className="editor-header-actions"><span className={`save-status status-${status}`}><Cloud size={14} />{message}</span>{status === 'conflict' && <button className="text-button" onClick={() => window.location.reload()}>Reload latest</button>}{draftAvailable && status === 'saved' && <button className="text-button" onClick={restoreDraft}>Recover local draft</button>}{isOwner && <button type="button" className="icon-text-button" aria-label="Share" onClick={() => setShareOpen(true)}><Users size={15} /><span>Share</span></button>}<button type="button" className="history-button" aria-label="Undo" title="Undo (⌘Z)" disabled={!canEdit || view !== 'plan' || !history.past.length} onClick={undo}><Undo2 size={16} /></button><button type="button" className="history-button" aria-label="Redo" title="Redo (⌘⇧Z)" disabled={!canEdit || view !== 'plan' || !history.future.length} onClick={redo}><Redo2 size={16} /></button>{view !== 'model' && <button type="button" className="icon-text-button" aria-label="Fit" disabled={view === 'scan'} onClick={() => setFitSignal((value) => value + 1)}><Scan size={16} /><span>Fit</span></button>}<button type="button" className="icon-text-button editor-reset" disabled={!canEdit || view !== 'plan'} onClick={reset}><RotateCcw size={16} /> Reset</button><AccountMenu /></div></header>
     {['error','conflict','revoked'].includes(status) && <div className="fp-save-warning" role="status"><CloudOff size={15} /><span>{message}</span>{draftAvailable && canEdit && <button onClick={restoreDraft}>Recover local draft</button>}{draftAvailable && <button onClick={discardDraft}>Discard draft</button>}</div>}
     <div className="fp-view-tabs" role="tablist" aria-label="Plan view">
@@ -192,7 +192,7 @@ function AuthGate({ message, onSignIn, onHome, recoveryScene }) {
     link.href = URL.createObjectURL(new Blob([JSON.stringify(recoveryScene, null, 2)], { type: 'application/json' }));
     link.download = 'floor-plan-recovery.json'; link.click(); URL.revokeObjectURL(link.href);
   };
-  return <main className="floor-editor floor-editor-gate"><div className="fp-library-head"><PlannerHeader /></div><div className="gate-card"><p className="editor-kicker">Cozy Commons · Floor Planner</p><h1>FLOOR PLANNER</h1><p className="gate-message">{message}</p>{onSignIn && <button type="button" className="icon-text-button" onClick={onSignIn}>Sign in to view plan</button>}{onHome && <button type="button" className="icon-text-button" onClick={onHome}>Back to plans</button>}{recoveryScene && <button type="button" className="icon-text-button" onClick={download}>Download local draft</button>}</div></main>;
+  return <main className="commons-theme floor-editor floor-editor-gate"><div className="fp-library-head"><PlannerHeader /></div><div className="gate-card"><p className="editor-kicker">Cozy Commons · Floor Planner</p><h1>FLOOR PLANNER</h1><p className="gate-message">{message}</p>{onSignIn && <button type="button" className="icon-text-button" onClick={onSignIn}>Sign in to view plan</button>}{onHome && <button type="button" className="icon-text-button" onClick={onHome}>Back to plans</button>}{recoveryScene && <button type="button" className="icon-text-button" onClick={download}>Download local draft</button>}</div></main>;
 }
 
 function Inspector({ element, onChange, onRemove, readOnly = false }) {

@@ -9,7 +9,8 @@ import Fridge from './Fridge.jsx';
 import {
   accountRequest, commonsSupabase, returnToFromReferrer, safeReturnTo, showCommonsProfile, signInToCommons, signOutOfCommons, useCommonsIdentity,
 } from '../components/commonsIdentity.js';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
+import '../design/commons-theme.css';
 import './account.css';
 
 // Avatars share Dice's bucket and `<uid>/` policy, so a photo set here is the Dice photo too.
@@ -512,10 +513,10 @@ export default function Account({ navigate = defaultNavigate } = {}) {
   const explicitReturn = safeReturnTo(new URLSearchParams(search).get('next'));
   const returnTo = explicitReturn || returnToFromReferrer();
   useEffect(() => {
-    document.body.classList.add('cc-account-body');
+    document.body.classList.add('commons-theme', 'cc-account-body');
     const previous = document.title;
     document.title = 'Account · Cozy Commons';
-    return () => { document.body.classList.remove('cc-account-body'); document.title = previous; };
+    return () => { document.body.classList.remove('commons-theme', 'cc-account-body'); document.title = previous; };
   }, []);
   useEffect(() => {
     if (status !== 'signed-in' || !explicitReturn || redirected.current) return;

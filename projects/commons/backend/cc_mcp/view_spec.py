@@ -1,4 +1,4 @@
-"""The Cozy Wabi presentation contract shared with the web renderer."""
+"""The Commons presentation contract shared with the web renderer."""
 
 import json
 import math
@@ -9,7 +9,7 @@ MAX_BYTES = 16_384
 MAX_ELEMENTS = 128
 MAX_DEPTH = 12
 MAX_SAFE_INTEGER = 9_007_199_254_740_991
-INVALID_SPEC = "Invalid Cozy Wabi view spec."
+INVALID_SPEC = "Invalid Commons view spec."
 KEY_PATTERN = r"^(?!\$)(?!(?:__proto__|constructor|prototype)$)"
 
 
@@ -82,7 +82,7 @@ VIEW_SPEC_JSON_SCHEMA = {
         },
     }, "root", "elements"),
     "description": (
-        "A presentation-only Cozy Wabi spec, limited to 16,384 UTF-8 bytes and 12 levels of JSON and tree depth. "
+        "A presentation-only Commons spec, limited to 16,384 UTF-8 bytes and 12 levels of JSON and tree depth. "
         "Elements form one rooted tree with every element referenced once. Tabs need unique IDs and one child "
         "per tab, in order. defaultTab must name a tab. Table column keys must be unique. "
         "Strings are plain text. Numbers must stay within JavaScript safe-integer bounds "

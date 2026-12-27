@@ -31,7 +31,7 @@ function ToastViewport({ toaster, className, ...props }) {
       {(item) => (
         <SdkToast
           data-slot="card"
-          className="flex items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-card-foreground shadow-lg"
+          className="flex items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-card-foreground shadow-[var(--shadow-overlay)]"
         >
           <div className="min-w-0 flex-1">
             <SdkToastTitle className="text-sm font-semibold" />

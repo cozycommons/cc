@@ -1,6 +1,6 @@
 import React from 'react';
 
-export const COLORS = ['#b75f41', '#2a78d6'];
+export const COLORS = ['var(--chart-1)', 'var(--chart-2)'];
 export const round = value => (Number.isFinite(value) ? Math.round(value) : '—');
 export const pct = value => (Number.isFinite(value) ? `${value > 0 && value < 1 ? '<1' : value > 99 && value < 100 ? '>99' : Math.round(value)}%` : '—');
 // A matchup's win chance never reads 0% or 100% before the last game: upsets still happen.

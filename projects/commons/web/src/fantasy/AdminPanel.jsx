@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import '@cozy/design-system/commons/components.css';
 import './AdminPanel.css';
 
 const seasonOption = entry => (typeof entry === 'object' ? entry : { value: entry, label: String(entry) });
