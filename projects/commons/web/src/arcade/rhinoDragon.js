@@ -1,3 +1,4 @@
+import { followCamera } from './rhinoCamera';
 import { dress, rigDragon } from './rhinoModels';
 import * as T from 'three';
 
@@ -403,7 +404,9 @@ export function rescue(scene, hero, camera, sound) {
   const m = new T.Matrix4();
   bake();
   let t, unlock, vy;
+  const follow = followCamera();
   function reset() {
+    follow.reset();
     t = vy = 0;
     unlock = -1;
     hero.position.set(0, 0, 2);
@@ -475,15 +478,16 @@ export function rescue(scene, hero, camera, sound) {
     spark.instanceMatrix.needsUpdate = true;
     const zoom = smooth(u, 0, 1.46);
     const far = narrow ? 10 : 7.4;
+    const focus = follow.track(pos, dt);
     camera.position.set(
-      pos.x * (1 - zoom) - 3.7 * zoom,
-      4.17 + 0.52 * pos.y + 1.73 * flight,
-      pos.z + far - zoom * 3.8 + flight * 4,
+      focus.x * (1 - zoom) - 3.7 * zoom,
+      4.17 + 0.52 * focus.y + 1.73 * flight,
+      focus.z + far - zoom * 3.8 + flight * 4,
     );
     camera.lookAt(
-      pos.x * 0.52 * (1 - zoom) + dragonPos.x * zoom,
+      focus.x * 0.52 * (1 - zoom) + dragonPos.x * zoom,
       1.73 + flight * 3.68,
-      pos.z - 4.34 + zoom * (dragonPos.z - pos.z + 4.34),
+      focus.z - 4.34 + zoom * (dragonPos.z - focus.z + 4.34),
     );
     const hint =
       unlock < 0

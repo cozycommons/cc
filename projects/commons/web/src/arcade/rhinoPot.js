@@ -1,3 +1,4 @@
+import { followCamera } from './rhinoCamera';
 import * as T from 'three';
 
 const { PI, sin, cos } = Math;
@@ -201,7 +202,9 @@ export function cauldron(scene, hero, camera, sound) {
   );
   const pos = hero.position;
   let time, checkpoint, ground, vy, grace, buffer, retry, won;
+  const follow = followCamera();
   function place() {
+    follow.reset();
     ground = pads[checkpoint];
     pos.copy(ground.node.position);
     hero.rotation.set(0, 0, 0);
@@ -293,10 +296,11 @@ export function cauldron(scene, hero, camera, sound) {
     target.visible = ring.visible = !won;
     shadow.visible = !!ground;
     shadow.position.set(pos.x, pos.y + 0.16, pos.z);
+    const focus = follow.track(pos, dt);
     const far = Math.max(7.1, 4.65 / camera.aspect);
-    const camY = pads[checkpoint].y + Math.max(0, pos.y - pads[checkpoint].y) * 0.48;
-    camera.position.set(pos.x * 0.72, camY + far * 0.99, pos.z + far);
-    camera.lookAt(pos.x * 0.71, camY + 1.18, pos.z - 2.85);
+    const camY = pads[checkpoint].y + Math.max(0, focus.y - pads[checkpoint].y) * 0.48;
+    camera.position.set(focus.x * 0.72, camY + far * 0.99, focus.z + far);
+    camera.lookAt(focus.x * 0.71, camY + 1.18, focus.z - 2.85);
     return {
       won,
       progress: Math.round((100 * checkpoint) / (pads.length - 1)),

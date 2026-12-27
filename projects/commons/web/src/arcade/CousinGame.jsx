@@ -1,3 +1,4 @@
+import { rhinoControls } from './rhinoControls';
 import { quests } from './rhinoStory';
 import RidgeRhythm from './RidgeRhythm';
 import { takeSnapshot, watchPreview } from './rhinoPreview';
@@ -34,7 +35,7 @@ export default function CousinGame() {
   const canvas = useRef(null);
   const game = useRef(null);
   const resume = useRef(null);
-  const drag = useRef(null);
+  const [controls] = useState(() => rhinoControls(game));
   const [muted, setMuted] = useState(false);
   const muteRef = useRef(false);
   const [hud, setHud] = useState({ level: 1, broken: 0 });
@@ -42,6 +43,7 @@ export default function CousinGame() {
   useEffect(() => {
     let stop;
     function restart() {
+      controls.release();
       stop?.();
       const saved = import.meta.hot ? (game.current?.snapshot?.() ?? resume.current ?? takeSnapshot()) : null;
       game.current?.dispose();
@@ -49,16 +51,19 @@ export default function CousinGame() {
       game.current.sound.mute(muteRef.current);
       if (import.meta.hot) stop = watchPreview(game);
     }
+    window.addEventListener('blur', controls.release);
     restart();
     if (import.meta.hot) previews.add(restart);
     return () => {
       stop?.();
+      window.removeEventListener('blur', controls.release);
+      controls.release();
       previews.delete(restart);
       if (import.meta.hot) resume.current = game.current.snapshot();
       game.current.dispose();
       game.current = null;
     };
-  }, []);
+  }, [controls]);
   function toggleSound() {
     muteRef.current = !muteRef.current;
     game.current.sound.mute(muteRef.current);
@@ -72,17 +77,6 @@ export default function CousinGame() {
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, []);
-  function steer(e) {
-    const el = e.currentTarget;
-    if (!el.hasPointerCapture(e.pointerId)) return;
-    const box = el.getBoundingClientRect();
-    const x = e.clientX - box.left - box.width / 2;
-    const y = e.clientY - box.top - box.height / 2;
-    const radius = Math.max(34, Math.hypot(x, y));
-    game.current.stick.x = x / radius;
-    game.current.stick.y = y / radius;
-    el.firstChild.style.transform = `translate(${(34 * x) / radius}px,${(34 * y) / radius}px)`;
-  }
   return (
     <main className="rhino">
       {import.meta.env.DEV && (
@@ -154,16 +148,7 @@ export default function CousinGame() {
       <canvas
         ref={canvas}
         aria-label="Rhino and unicorn parkour course"
-        onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
-          drag.current = [e.clientX, e.clientY];
-        }}
-        onPointerMove={(e) => {
-          if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
-          game.current.look(e.clientX - drag.current[0], e.clientY - drag.current[1]);
-          drag.current = [e.clientX, e.clientY];
-        }}
-        onLostPointerCapture={() => (drag.current = null)}
+        {...controls.look}
       />
       <button
         className="sound-control"
@@ -333,19 +318,7 @@ export default function CousinGame() {
               <div>{hud.hint}</div>
             </section>
           )}
-          <button
-            className="rhino-stick"
-            aria-label="Move"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              steer(e);
-            }}
-            onPointerMove={steer}
-            onLostPointerCapture={(e) => {
-              game.current.stick.x = game.current.stick.y = 0;
-              e.currentTarget.firstChild.style.transform = '';
-            }}
-          >
+          <button className="rhino-stick" aria-label="Move" {...controls.stick}>
             <span />
           </button>
           <aside>{hud.maze || hud.haunt ? 'WASD to move' : 'WASD to move　Drag to look'}</aside>

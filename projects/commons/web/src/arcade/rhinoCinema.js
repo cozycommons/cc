@@ -1,3 +1,4 @@
+import { batchScenery } from './rhinoBatches';
 import * as T from 'three';
 import { village } from './rhinoStory';
 
@@ -78,6 +79,7 @@ export function captureScene({ exit, world, shape, landscape, sound, report, her
     for (const side of [-1, 1]) landscape.tree(world, side * (side > 0 ? 23 : 7 + (i % 5)), 0, 12 - i * 5);
     shape(world, 'box', 0xe3c57a, 0, 0.01, 9 - i * 5, 0.17, 0.02, 2);
   }
+  batchScenery(world);
   const entry = new T.Group();
   entry.position.z = -53;
   world.add(entry);

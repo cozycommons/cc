@@ -1,3 +1,4 @@
+import { followCamera } from './rhinoCamera';
 import * as T from 'three';
 
 const { PI, sin, cos } = Math;
@@ -150,7 +151,9 @@ export function keyRoom(scene, hero, camera, sound) {
     mesh(pointer, cube, fire, side * 0.36, 0, 0, 0.29, 0.2, 1.04).rotation.y = side * 0.84;
   const pos = hero.position;
   let time, vy, won, best;
+  const follow = followCamera();
   function reset() {
+    follow.reset();
     pos.set(0, 0.08, 11);
     hero.rotation.set(0, 0, 0);
     time = vy = best = 0;
@@ -206,9 +209,10 @@ export function keyRoom(scene, hero, camera, sound) {
       key.visible = halo.visible = pointer.visible = false;
     }
     best = Math.max(best, row * 25 + (aligned ? 14 : 0));
+    const focus = follow.track(pos, dt);
     const far = Math.max(8.8, 6.7 / camera.aspect);
-    const focusX = T.MathUtils.clamp(pos.x, -7, 7);
-    const focusZ = T.MathUtils.clamp(pos.z, -9, camera.aspect < 0.8 ? 6.5 : 10);
+    const focusX = T.MathUtils.clamp(focus.x, -7, 7);
+    const focusZ = T.MathUtils.clamp(focus.z, -9, camera.aspect < 0.8 ? 6.5 : 10);
     camera.position.set(focusX, far * 1.43, focusZ + far * 0.68);
     camera.lookAt(focusX, 0, focusZ - 1.32);
     const hint = won

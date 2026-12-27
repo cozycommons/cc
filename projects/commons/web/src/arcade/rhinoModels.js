@@ -37,7 +37,7 @@ export function unpackPositions(root) {
 
 // Keep a playable lightweight representation on slow connections and handle
 // scene changes during decoding without reattaching a disposed model.
-export function dress(parent, name, rig, fallback) {
+export function dress(parent, name, rig, fallback, environment) {
   const host = new T.Group();
   parent.add(host);
   let gone = false,
@@ -52,7 +52,13 @@ export function dress(parent, name, rig, fallback) {
       node.receiveShadow = true;
       for (const mat of [node.material].flat()) {
         owned.add(mat);
-        for (const texture of Object.values(mat)) if (texture?.isTexture) owned.add(texture);
+        if (environment && mat.isMeshStandardMaterial && mat.envMap !== environment) {
+          mat.envMap = environment;
+          mat.envMapIntensity = 0.27;
+          mat.roughness = Math.max(0.55, mat.roughness * 0.84);
+        }
+        for (const texture of Object.values(mat))
+          if (texture?.isTexture && texture !== environment) owned.add(texture);
       }
     });
   }

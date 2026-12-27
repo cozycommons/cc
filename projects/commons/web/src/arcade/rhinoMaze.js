@@ -25,7 +25,7 @@ const tile = (x, z) => new T.Vector3((x - 5) * 3, 0, (z - 5) * 3);
 
 // A periodic, jittered Voronoi coat. Both halves of every seam sample the same cells.
 function coatMap() {
-  const size = 512,
+  const size = 384,
     cells = 10;
   let seed = 292;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
