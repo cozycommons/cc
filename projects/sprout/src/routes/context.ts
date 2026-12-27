@@ -37,6 +37,16 @@ export async function parseBody<T extends z.ZodType>(request: Request, schema: T
   return parsed.data;
 }
 
+export function parseJson<T>(schema: z.ZodType<T>, raw: string | null, fallback: T): T {
+  if (raw === null) return fallback;
+  try {
+    const parsed = schema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export function under(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}/`);
 }

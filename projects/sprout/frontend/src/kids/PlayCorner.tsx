@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ArrowRight, AudioWaveform, Blocks, Check, Image, RotateCcw } from "lucide-react";
 import type { AvatarId } from "../../../src/contracts/table.ts";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import { langTag, type StarterLanguage } from "../languages";
 import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
 import { companionOf } from "../Avatar";
 import { Critter, type CritterMood } from "../critters/Critter";
@@ -93,7 +93,7 @@ function PictureGame({
   readingMode,
   rounds,
 }: {
-  lane: LaneType;
+  lane: StarterLanguage;
   companion: AvatarId;
   opts: DisplayOpts;
   readingMode: ReadingMode;
@@ -173,7 +173,7 @@ function ToneGame({
   companion,
   rounds,
 }: {
-  lane: LaneType;
+  lane: StarterLanguage;
   companion: AvatarId;
   rounds: readonly ToneRound[];
 }) {
@@ -182,7 +182,7 @@ function ToneGame({
   const [tried, setTried] = useState<number[]>([]);
   const round = rounds[index];
   const mood: CritterMood = solved ? "cheer" : tried.length > 0 ? "check" : "idle";
-  const lang = lane === "cantonese" ? "zh-HK" : "zh-TW";
+  const lang = langTag(lane);
 
   function pick(tone: number) {
     if (solved) return;
@@ -285,7 +285,7 @@ function OrderGame({
   readingMode,
   rounds,
 }: {
-  lane: LaneType;
+  lane: StarterLanguage;
   companion: AvatarId;
   opts: DisplayOpts;
   readingMode: ReadingMode;

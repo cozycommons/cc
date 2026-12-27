@@ -1,6 +1,7 @@
 import { Button } from "@ui-sdk/react/button";
 import { BookOpen, Check, ChevronRight, Mic, Network, Play, SkipForward, Undo2 } from "lucide-react";
-import type { CourseRef, LaneType } from "../../../src/contracts/watch.ts";
+import type { CourseRef } from "../../../src/contracts/watch.ts";
+import type { StarterLanguage } from "../languages";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
 import type { ClipFocus, ShadowRequest } from "../shell";
 import { RubyText, RubyWord } from "../tone/RubyText";
@@ -10,7 +11,7 @@ import { phrasesOf, type Phrase, type Stop, type StopProgress } from "./stops";
 import "./road.css";
 
 export interface StopActions {
-  lane: LaneType;
+  lane: StarterLanguage;
   prefs: UserPrefs;
   masteryOf: (id: string) => number;
   linksFor: (stop: Stop) => StopLinks;
@@ -36,7 +37,7 @@ function PhraseText({ lane, prefs, phrase }: Pick<StopActions, "lane" | "prefs">
   );
 }
 
-function sayRequest(lane: LaneType, phrase: Phrase, courses: readonly StopCourseLink[]): ShadowRequest {
+function sayRequest(lane: StarterLanguage, phrase: Phrase, courses: readonly StopCourseLink[]): ShadowRequest {
   const refs = courses.map((entry) => entry.ref);
   return {
     lane,

@@ -10,6 +10,7 @@ import {
   type WatchWordV3,
 } from "../../../src/contracts/watch.ts";
 import type { ReadingMode } from "../../../src/contracts/words.ts";
+import { isScored, labelOf } from "../languages";
 import { fetchFridgeJson, fetchOptionalFridgeJson, peekFridgeTicket, prefetchFridgeFiles, safeFridgeMemberUrl } from "../fridgeData";
 import { spokenNodeIds } from "../graph/core";
 import { usePublished } from "../graph/feed";
@@ -387,6 +388,7 @@ export function WatchFeed({
   }
 
   function openShadow(clip: WatchClipV3, line: WatchLineV3) {
+    if (!isScored(clip.lane)) return;
     currentVideo()?.pause();
     snippet.stop();
     setPaused(true);
@@ -429,7 +431,7 @@ export function WatchFeed({
   if (!card) {
     return (
       <section className="sf-empty" aria-labelledby="watch-heading">
-        <h1 id="watch-heading">No {kidsOnly && "kids "}clips in {lane === "cantonese" ? "Cantonese" : "Mandarin"} yet</h1>
+        <h1 id="watch-heading">No {kidsOnly && "kids "}clips in {labelOf(lane)} yet</h1>
         <Button className="sf-btn" onClick={onOpenCourses}>Open your courses</Button>
       </section>
     );

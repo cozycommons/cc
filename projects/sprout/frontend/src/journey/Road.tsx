@@ -2,7 +2,7 @@ import { useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
 import { Button } from "@ui-sdk/react/button";
 import { Check, SkipForward } from "lucide-react";
 import type { AvatarId } from "../../../src/contracts/table.ts";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import { langTag, type StarterLanguage } from "../languages";
 import { Avatar } from "../Avatar";
 import { chapters, type StopProgress, type StopState } from "./stops";
 
@@ -85,7 +85,7 @@ function segment(from: Place, to: Place): string {
   return `M${from.x} ${from.y} C${from.x} ${from.y + reach} ${to.x} ${to.y - reach} ${to.x} ${to.y}`;
 }
 
-export function StopStone({ progress, lane, children }: { progress: StopProgress; lane: LaneType; children?: ReactNode }) {
+export function StopStone({ progress, lane, children }: { progress: StopProgress; lane: StarterLanguage; children?: ReactNode }) {
   const { stop, state, share } = progress;
   const { mark } = stop[lane];
   return (
@@ -94,7 +94,7 @@ export function StopStone({ progress, lane, children }: { progress: StopProgress
         <circle className="jn-ring" cx="40" cy="40" r="37" />
         {share > 0 && <circle className="jn-ring-fill" cx="40" cy="40" r="37" pathLength="1" strokeDasharray={`${share} 1`} />}
       </svg>
-      <span className="jn-mark" data-length={Array.from(mark).length} lang={lane === "cantonese" ? "zh-HK" : "zh-TW"}>{mark}</span>
+      <span className="jn-mark" data-length={Array.from(mark).length} lang={langTag(lane)}>{mark}</span>
       {(state === "done" || state === "known") && <span className="jn-badge"><Check size={14} strokeWidth={3} /></span>}
       {state === "skipped" && <span className="jn-badge"><SkipForward size={12} /></span>}
       {children}
@@ -103,7 +103,7 @@ export function StopStone({ progress, lane, children }: { progress: StopProgress
 }
 
 interface RoadProps {
-  lane: LaneType;
+  lane: StarterLanguage;
   journey: readonly StopProgress[];
   companion: AvatarId;
   cheering: boolean;
@@ -129,7 +129,7 @@ export function Road({ lane, journey, companion, cheering, onOpen }: RoadProps) 
             <h3 id={`jn-chapter-${c}`}>
               <small>Chapter {c + 1}</small> {chapter.title}
             </h3>
-            <p lang={lane === "cantonese" ? "zh-HK" : "zh-TW"}>{chapter[lane]}</p>
+            <p lang={langTag(lane)}>{chapter[lane]}</p>
           </header>
           <ol>
             {chapter.stops.map((stop) => {

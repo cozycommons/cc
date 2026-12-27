@@ -1,9 +1,9 @@
 import type { AvatarId } from "../../../src/contracts/table.ts";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import { starterLanguages, type StarterLanguage } from "../languages";
 import type { AudiencePreset, ReadingMode, UserPrefsPatch, VoiceRef } from "../../../src/contracts/words.ts";
 import type { LevelProfile, sproutApi } from "../api";
 
-export type LaneChoice = LaneType | "both";
+export type LaneChoice = StarterLanguage | "both";
 export type LevelInput = Parameters<typeof sproutApi.saveLevelSet>[0];
 
 export const presetNames: Record<AudiencePreset, string> = {
@@ -45,7 +45,7 @@ export function voiceRefOf(samples: readonly number[]): VoiceRef | null {
 }
 
 export function calibrate(answers: Answers, current: Record<string, LevelProfile | undefined>) {
-  const lanes: LaneType[] = answers.lane === "both" ? ["cantonese", "mandarin"] : [answers.lane];
+  const lanes: StarterLanguage[] = answers.lane === "both" ? starterLanguages : [answers.lane];
   const levels: LevelInput[] = lanes.map((lane) => {
     const before = current[lane];
     return {

@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { languageIds } from "./languages.ts";
 
 export const sproutSchemaStatements = [
   `CREATE TABLE IF NOT EXISTS learner_prefs (
@@ -121,6 +122,7 @@ const EXPORT_TABLES = [
   "graph_progress",
   "bite_history",
   "solo_days",
+  "card_texts",
 ] as const;
 
 type ExportTable = (typeof EXPORT_TABLES)[number];
@@ -225,6 +227,7 @@ export async function migrationRequest(
     graph_progress: ["node_id", "mastery", "updated_at"],
     bite_history: ["bite_id", "day", "lane", "feedback", "seen_at"],
     solo_days: ["lane", "day", "bites"],
+    card_texts: ["card_id", "lang", "text", "reading", "notes", "audio_ref"],
   };
 
   try {
@@ -236,7 +239,7 @@ export async function migrationRequest(
         const rows = tableRecord[table];
         if (rows === undefined) continue;
         if (!Array.isArray(rows)) throw new Error("Expected array for table");
-        if (rows.length > MAX_IMPORT_ROWS) throw new Error("Too many rows");
+        if (rows.length > MAX_IMPORT_ROWS * (table === "card_texts" ? languageIds.length : 1)) throw new Error("Too many rows");
         for (const row of rows) {
           if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Invalid row");
           const rec = row as Record<string, unknown>;

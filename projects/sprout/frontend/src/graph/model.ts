@@ -1,5 +1,6 @@
 import type { GraphEdge, GraphFocusSuggestion, GraphNode, NodeMastery } from "../../../src/contracts/graph.ts";
 import type { CourseRef, LaneType } from "../../../src/contracts/watch.ts";
+import { toneOfReading } from "../../../src/languages.ts";
 
 export interface Graph {
   nodes: readonly GraphNode[];
@@ -222,16 +223,12 @@ export function recommend(graph: Graph, { lane, mastery, focus, due }: Recommend
   ];
 }
 
-const mandarinMarks = ["\u0304", "\u0301", "\u030c", "\u0300"];
-
 export function syllablesOf(lane: LaneType, label: string, reading: string) {
   const chars = Array.from(label).filter((char) => /\p{Script=Han}/u.test(char));
   const readings = reading.split(/\s+/);
   if (chars.length !== readings.length) return null;
   return chars.map((char, index) => {
     const syllable = readings[index];
-    const mark = mandarinMarks.findIndex((accent) => syllable.normalize("NFD").includes(accent));
-    const tone = lane === "cantonese" ? Number(syllable.at(-1)) : mark === -1 ? 5 : mark + 1;
-    return { char, reading: syllable, tone };
+    return { char, reading: syllable, tone: toneOfReading(lane, syllable) };
   });
 }

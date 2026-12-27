@@ -1,6 +1,6 @@
 import { minimal_pairs as minimalPairs } from "../../../src/data/open-bank.json";
 import phrasePacks from "../../../src/data/phrase-packs.json";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import { bundledText, type StarterLanguage } from "../languages";
 import { coreGraph } from "../graph/core";
 import { familyWeek } from "../table/openBites";
 import { tones } from "../tone/palette";
@@ -51,7 +51,7 @@ export interface OrderRound {
   bank: readonly OrderTile[];
 }
 
-function allBites(lane: LaneType) {
+function allBites(lane: StarterLanguage) {
   return familyWeek[lane].flat();
 }
 
@@ -59,17 +59,15 @@ function allPackItems() {
   return phrasePacks.packs.flatMap((pack) => pack.items);
 }
 
-function bitePhrase(lane: LaneType, biteId: string, phraseIndex: number) {
+function bitePhrase(lane: StarterLanguage, biteId: string, phraseIndex: number) {
   const bite = allBites(lane).find((entry) => entry.id === biteId);
   const phrase = bite && "phrases" in bite ? bite.phrases[phraseIndex] : undefined;
   if (!phrase) throw new Error(`Missing bite ${biteId}[${phraseIndex}]`);
   return phrase;
 }
 
-function packItem(lane: LaneType, text: string) {
-  const item = allPackItems().find((entry) =>
-    lane === "cantonese" ? entry.canto_trad === text : entry.mando_trad === text,
-  );
+function packItem(lane: StarterLanguage, text: string) {
+  const item = allPackItems().find((entry) => bundledText(entry, lane).text === text);
   if (!item) throw new Error(`Missing phrase pack item ${text}`);
   const raw = lane === "cantonese" ? item.canto_tones : item.mando_tones;
   const syllables: Syllable[] = raw.map(({ char, reading, tone }) => ({ char, reading, tone }));
@@ -86,7 +84,7 @@ function sliceWord(syllables: readonly Syllable[], target: string): Syllable[] {
   throw new Error(`Could not find ${target} in syllables`);
 }
 
-function coreWord(lane: LaneType, label: string): KidWord {
+function coreWord(lane: StarterLanguage, label: string): KidWord {
   const node = coreGraph.nodes.find((entry) => entry.kind === "word" && entry.lane === lane && entry.label === label);
   if (!node || node.kind !== "word") throw new Error(`Missing core word ${lane}:${label}`);
   const syllables = syllablesOf(lane, node.label, node.reading);
@@ -97,7 +95,7 @@ function coreWord(lane: LaneType, label: string): KidWord {
 interface PictureSpec {
   id: PictureId;
   english: string;
-  from: (lane: LaneType) => { text: string; syllables: readonly Syllable[]; english?: string };
+  from: (lane: StarterLanguage) => { text: string; syllables: readonly Syllable[]; english?: string };
 }
 
 const pictureSpecs: readonly PictureSpec[] = [
@@ -228,7 +226,7 @@ const pictureSpecs: readonly PictureSpec[] = [
   },
 ];
 
-export function pictureRounds(lane: LaneType): PictureRound[] {
+export function pictureRounds(lane: StarterLanguage): PictureRound[] {
   const words: { id: PictureId; word: KidWord }[] = pictureSpecs.map((spec) => {
     const resolved = spec.from(lane);
     return {
@@ -252,7 +250,7 @@ export function pictureRounds(lane: LaneType): PictureRound[] {
   });
 }
 
-function toneChoices(lane: LaneType, targetTone: number, partnerTone: number, seed: number): number[] {
+function toneChoices(lane: StarterLanguage, targetTone: number, partnerTone: number, seed: number): number[] {
   const pool = tones[lane]
     .map((entry) => entry.tone)
     .filter((tone) => tone !== targetTone && tone !== partnerTone && (lane === "cantonese" || tone <= 4));
@@ -260,7 +258,7 @@ function toneChoices(lane: LaneType, targetTone: number, partnerTone: number, se
   return [targetTone, partnerTone, third].sort((a, b) => a - b);
 }
 
-export function toneRounds(lane: LaneType): ToneRound[] {
+export function toneRounds(lane: StarterLanguage): ToneRound[] {
   const pairs = minimalPairs[lane];
   const rounds: ToneRound[] = [];
   for (let index = 0; index < pairs.length; index += 1) {
@@ -337,7 +335,7 @@ function shuffleTiles(tiles: readonly OrderTile[], seed: number): OrderTile[] {
   return rotated;
 }
 
-const orderSpecs: Record<LaneType, readonly OrderSpec[]> = {
+const orderSpecs: Record<StarterLanguage, readonly OrderSpec[]> = {
   cantonese: [
     {
       id: "yue-cat",
@@ -410,7 +408,7 @@ const orderSpecs: Record<LaneType, readonly OrderSpec[]> = {
   ],
 };
 
-export function orderRounds(lane: LaneType): OrderRound[] {
+export function orderRounds(lane: StarterLanguage): OrderRound[] {
   return orderSpecs[lane].map((spec, index) => {
     const phrase = spec.source();
     const answer = chunkTiles(spec.id, phrase.syllables, spec.chunks);

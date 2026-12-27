@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Lane, WatchSyllableV3 } from "./watch.ts";
+import { ScoredLane, WatchSyllableV3 } from "./watch.ts";
 
 export const Strictness = z.enum(["gentle", "normal", "strict"]);
 export type Strictness = z.infer<typeof Strictness>;
@@ -8,7 +8,7 @@ export const TurnId = z.uuid().describe("New for every attempt. Drop any result 
 
 export const SpeechTarget = z.strictObject({
   turnId: TurnId,
-  lane: Lane,
+  lane: ScoredLane,
   text: z.string().min(1).max(300),
   syllables: z
     .array(WatchSyllableV3.pick({ char: true, reading: true, tone: true, asrOk: true }))

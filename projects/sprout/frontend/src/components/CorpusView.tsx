@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { bridgeNames, bundledText, getLanguage, phraseNames, type LanguageText } from "../languages";
 import { Button } from "@ui-sdk/react/button";
 import { Copy, ExternalLink, Search, Trash2, Upload } from "lucide-react";
 import {
@@ -12,6 +13,11 @@ import {
 } from "../api";
 import { parseChatGptExportClientSide, type ExportedLanguageChat } from "../exportParser";
 import { loadFridgeCorpusLane, searchFridgeCorpus, type FridgeCorpusHit } from "../fridgeData";
+
+const examples: Record<Lane, LanguageText> = {
+  cantonese: { text: "慢慢嚟，唔使急", reading: "maan6 maan2 lai4, m4 sai2 gap1" },
+  mandarin: { text: "慢慢來，不用急", reading: "màn màn lái, bú yòng jí" },
+};
 
 interface CorpusViewProps {
   lane: Lane;
@@ -239,7 +245,7 @@ export function CorpusView({
     }
   }
 
-  const shelfLang = lane === "cantonese" ? "yue" : "cmn";
+  const [shelfLang] = getLanguage(lane).contentTags;
   const filteredShelf = learnShelf.filter((item) => item.lang === shelfLang || item.lang === "both");
 
   return (
@@ -258,13 +264,13 @@ export function CorpusView({
         <form className="sp-phrase-row sp-stack" onSubmit={handleDumpSubmit}>
           <div className="sp-grid-2">
             <div className="sp-field">
-              <label htmlFor="dump-text">Phrase to save ({lane === "cantonese" ? "Cantonese" : "Taiwan Mandarin"})</label>
+              <label htmlFor="dump-text">Phrase to save ({phraseNames[lane]})</label>
               <input
                 id="dump-text"
                 className="sp-input"
                 value={dumpText}
                 onChange={(e) => setDumpText(e.target.value)}
-                placeholder={lane === "cantonese" ? "慢慢嚟，唔使急" : "慢慢來，不用急"}
+                placeholder={examples[lane].text}
                 required
               />
             </div>
@@ -275,7 +281,7 @@ export function CorpusView({
                 className="sp-input"
                 value={dumpReading}
                 onChange={(e) => setDumpReading(e.target.value)}
-                placeholder={lane === "cantonese" ? "maan6 maan2 lai4, m4 sai2 gap1" : "màn màn lái, bú yòng jí"}
+                placeholder={examples[lane].reading}
               />
             </div>
           </div>
@@ -400,16 +406,16 @@ export function CorpusView({
                     <div key={bp.id} className="sp-phrase-row">
                       <div className="sp-row sp-row--between">
                         <strong>
-                          {lane === "cantonese" ? bp.canto_trad : bp.mando_trad}
+                          {bundledText(bp, lane).text}
                         </strong>
                         <span className="sp-pill">CC-BY 2.0</span>
                       </div>
                       <div className="sp-reading">
-                        {lane === "cantonese" ? bp.canto_jyutping : bp.mando_pinyin}
+                        {bundledText(bp, lane).reading}
                       </div>
                       <div className="sp-muted">
                         {bp.english} ·{" "}
-                        {lane === "cantonese" ? bp.mando_trad : bp.canto_trad}
+                        {bundledText(bp, bridgeNames[lane].to).text}
                       </div>
                     </div>
                   ))}

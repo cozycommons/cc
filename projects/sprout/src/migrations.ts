@@ -6,6 +6,14 @@ export interface SproutMigration {
   statements: readonly string[];
 }
 
+const copyCardTexts = `
+  DELETE FROM card_texts WHERE card_id = NEW.id
+    AND ((lang = 'cantonese' AND NEW.canto_trad = '') OR (lang = 'mandarin' AND NEW.mando_trad = ''));
+  INSERT INTO card_texts (card_id, lang, text, reading)
+    SELECT NEW.id, 'cantonese', NEW.canto_trad, NEW.canto_jyutping WHERE NEW.canto_trad != ''
+    UNION ALL SELECT NEW.id, 'mandarin', NEW.mando_trad, NEW.mando_pinyin WHERE NEW.mando_trad != ''
+    ON CONFLICT (card_id, lang) DO UPDATE SET text = excluded.text, reading = excluded.reading;`;
+
 export const sproutMigrations: readonly SproutMigration[] = [
   {
     id: 1,
@@ -93,6 +101,31 @@ export const sproutMigrations: readonly SproutMigration[] = [
         feedback TEXT CHECK (feedback IN ('again', 'boring', 'too_hard')), PRIMARY KEY (bite_id, day)
       )`,
       "CREATE TABLE IF NOT EXISTS solo_days (lane TEXT NOT NULL, day TEXT NOT NULL, bites TEXT NOT NULL, PRIMARY KEY (lane, day))",
+    ],
+  },
+  {
+    // Cantonese and Mandarin stay in ear_cards. The triggers keep card_texts in step with them, whoever writes: this Worker, an older one after a rollback, or direct SQL.
+    id: 5,
+    name: "card_texts",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS card_texts (
+        card_id TEXT NOT NULL,
+        lang TEXT NOT NULL,
+        text TEXT NOT NULL,
+        reading TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        audio_ref TEXT,
+        PRIMARY KEY (card_id, lang)
+      ) WITHOUT ROWID`,
+      `INSERT OR IGNORE INTO card_texts (card_id, lang, text, reading)
+       SELECT id, 'cantonese', canto_trad, canto_jyutping FROM ear_cards WHERE canto_trad != ''
+       UNION ALL SELECT id, 'mandarin', mando_trad, mando_pinyin FROM ear_cards WHERE mando_trad != ''`,
+      `CREATE TRIGGER IF NOT EXISTS ear_cards_text_insert AFTER INSERT ON ear_cards BEGIN${copyCardTexts} END`,
+      `CREATE TRIGGER IF NOT EXISTS ear_cards_text_update
+       AFTER UPDATE OF canto_trad, canto_jyutping, mando_trad, mando_pinyin ON ear_cards BEGIN${copyCardTexts} END`,
+      `CREATE TRIGGER IF NOT EXISTS ear_cards_text_delete AFTER DELETE ON ear_cards BEGIN
+        DELETE FROM card_texts WHERE card_id = OLD.id;
+      END`,
     ],
   },
 ];

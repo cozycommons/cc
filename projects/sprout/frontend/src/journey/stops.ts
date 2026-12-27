@@ -1,4 +1,4 @@
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import type { StarterLanguage } from "../languages";
 import type { NodeMastery } from "../../../src/contracts/graph.ts";
 import type { JourneyMarks } from "../../../src/contracts/words.ts";
 import { coreNode, patternNotes } from "../graph/core";
@@ -12,7 +12,7 @@ interface LaneStop {
   lines?: Line[];
 }
 
-export interface Stop extends Record<LaneType, LaneStop> {
+export interface Stop extends Record<StarterLanguage, LaneStop> {
   id: string;
   title: string;
   blurb: string;
@@ -20,7 +20,7 @@ export interface Stop extends Record<LaneType, LaneStop> {
   minutes: number;
 }
 
-export interface Chapter extends Record<LaneType, string> {
+export interface Chapter extends Record<StarterLanguage, string> {
   title: string;
   stops: Stop[];
 }
@@ -227,7 +227,7 @@ export interface Phrase {
   nodes: string[];
 }
 
-export function phrasesOf(stop: Stop, lane: LaneType): Phrase[] {
+export function phrasesOf(stop: Stop, lane: StarterLanguage): Phrase[] {
   const { nodes, lines = [] } = stop[lane];
   const examples = nodes.flatMap((id): Line[] => {
     const example = patternNotes.get(id)?.example;
@@ -252,10 +252,10 @@ export interface StopProgress {
   share: number;
 }
 
-export const markKey = (stop: Stop, lane: LaneType) => `${lane}-${stop.id}`;
+export const markKey = (stop: Stop, lane: StarterLanguage) => `${lane}-${stop.id}`;
 
 export function journeyOf(
-  lane: LaneType,
+  lane: StarterLanguage,
   marks: JourneyMarks,
   masteryOf: (id: string) => NodeMastery,
 ): StopProgress[] {

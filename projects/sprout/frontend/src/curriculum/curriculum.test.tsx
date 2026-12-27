@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import fixture from "../../../tests/fixtures/curriculum.json";
+import spanish from "../../../tests/fixtures/curriculum-spanish.json";
 import { CurriculumManifest } from "../../../src/contracts/curriculum.ts";
 import type { FridgeLibraryItem } from "../api";
 import { clearFridgeDataCache } from "../fridgeData";
@@ -62,6 +63,17 @@ test("a broken package is refused, is never kept, and leaves the last working on
   keepLibraries("u1", []);
   await vi.waitFor(() => expect(files.size).toBe(0));
   await expect(loadCurriculum(library("link"), "u1")).rejects.toThrow();
+});
+
+test("a Spanish package loads and plays with its own language and no speaking check", async () => {
+  served.cafe = spanish;
+  expect(await loadCurriculum(library("cafe"), "u1")).toMatchObject({ stale: false, curriculum: { id: "starter-cafe", language: { code: "es-MX" } } });
+  await act(async () => root.render(<CurriculumShelf library={library("cafe")} userId="u1" completedLessons={[]} onToggleLessonDone={async () => {}} onShadow={() => {}} />));
+  await vi.waitFor(() => expect(container.textContent).toContain("Order a coffee"));
+  await act(async () => [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Order a coffee"))!.click());
+  const line = container.querySelector("strong[lang='es-MX']")!;
+  expect([line.textContent, line.getAttribute("dir")]).toEqual(["Un café, por favor.", "ltr"]);
+  expect(container.textContent).not.toContain("Say it");
 });
 
 test("a second account on the same browser never gets the first account's lessons", async () => {

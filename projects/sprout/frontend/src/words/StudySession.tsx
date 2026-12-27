@@ -5,6 +5,7 @@ import type { CourseRef } from "../../../src/contracts/watch.ts";
 import type { ReadingMode, SavedWord } from "../../../src/contracts/words.ts";
 import { lexKeyOf } from "../../../src/contracts/watch.ts";
 import type { AvatarId } from "../../../src/contracts/table.ts";
+import { isScored } from "../languages";
 import type { EarCard } from "../api";
 import { Avatar } from "../Avatar";
 import type { ShellProps } from "../shell";
@@ -75,11 +76,12 @@ export function StudySession({
   }
 
   function say(item: StudyItem) {
-    const syllables = syllablesOf(item.lane, item.text, item.reading);
-    if (!syllables) return null;
+    const { lane } = item;
+    const syllables = syllablesOf(lane, item.text, item.reading);
+    if (!syllables || !isScored(lane)) return null;
     return (recall: boolean) =>
       onShadow({
-        lane: item.lane,
+        lane,
         text: item.text,
         english: item.card.english,
         syllables: syllables.map((syllable) => ({ ...syllable, asrOk: true })),

@@ -1,8 +1,10 @@
+import type { StarterLanguage } from "./languages";
+
 export type ExportedLanguageChat = {
   id: string;
   title: string;
   updatedAt: string;
-  detectedLane: "cantonese" | "mandarin";
+  detectedLane: StarterLanguage;
   chineseLineCount: number;
   previewLines: string[];
   rawNotes: string;
@@ -113,7 +115,7 @@ export function parseChatGptExportClientSide(rawJson: string): ExportedLanguageC
     const cantoHits = (joined.match(new RegExp(CANTO_MARKERS_RE.source, "g")) ?? []).length;
     const title = String(conv.title || `ChatGPT Session ${idx + 1}`).trim();
     const titleCanto = /canton|jyutping|hk|hong kong|廣東|粵語/i.test(title);
-    const detectedLane: "cantonese" | "mandarin" =
+    const detectedLane: StarterLanguage =
       titleCanto || cantoHits >= 2 ? "cantonese" : "mandarin";
     const updatedAt = formatEpochDate(conv.update_time ?? conv.create_time);
 

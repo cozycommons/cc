@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import type { StarterLanguage } from "../languages";
 import { timeOfDayOf, type TimeOfDay } from "./timeOfDay";
 import "./scene.css";
 
@@ -444,10 +444,10 @@ function taipei(ids: SceneIds): ReactNode {
   );
 }
 
-const scenes: Record<LaneType, (ids: SceneIds) => ReactNode> = { cantonese: hongKong, mandarin: taipei };
+const scenes: Record<StarterLanguage, (ids: SceneIds) => ReactNode> = { cantonese: hongKong, mandarin: taipei };
 
 export interface SceneProps {
-  lane: LaneType;
+  lane: StarterLanguage;
   time?: TimeOfDay;
 }
 

@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { BookOpen, ChevronLeft, Mic, Volume2, VolumeX, X } from "lucide-react";
 import type { AvatarId, BiteFeedback } from "../../../src/contracts/table.ts";
 import type { BiteAudio, BiteItem } from "../../../src/contracts/watch.ts";
+import { isScored, scriptTag } from "../languages";
 import type { FridgeLibraryItem } from "../api";
 import type { ShellProps } from "../shell";
 import { patternIdsIn, spokenNodeIds } from "../graph/core";
@@ -97,7 +98,7 @@ export function BitePlayer({
 
   const script = (text: string, reading: string) => (
     <>
-      {prefs.reading_mode !== "reading" && <strong lang="zh-Hant">{text}</strong>}
+      {prefs.reading_mode !== "reading" && <strong lang={scriptTag(bite.lane)}>{text}</strong>}
       {prefs.reading_mode !== "hanzi" && <span className="tb-reading">{reading}</span>}
     </>
   );
@@ -107,12 +108,13 @@ export function BitePlayer({
     ...coursesOf(graph, bite.patternTags.map((id) => `pattern:${id}`)),
   ]);
 
-  const say = (phrase: Phrase, recall = false) => (
+  const scoredLane = isScored(bite.lane) ? bite.lane : null;
+  const say = (phrase: Phrase, recall = false) => scoredLane && (
     <Button
       className="tb-ghost"
       onClick={() =>
         onShadow({
-          lane: bite.lane,
+          lane: scoredLane,
           text: phrase.text,
           english: phrase.english,
           syllables: phrase.syllables.map((syllable) => ({ ...syllable, asrOk: true })),

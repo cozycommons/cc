@@ -1,16 +1,10 @@
 import { useState, type ReactNode } from "react";
 import type { LaneType } from "../../../src/contracts/watch.ts";
+import { getLanguage, hasStarterContent, labelOf, type StarterLanguage } from "../languages";
 import { cleanDisplayTitle } from "./displayText";
 
-const LANE_TAG: Record<LaneType, string> = {
-  cantonese: "Cantonese",
-  mandarin: "Mandarin",
-};
-
-const LANE_SEAL: Record<LaneType, string> = {
-  cantonese: "粵",
-  mandarin: "華",
-};
+const LANE_SEAL: Record<StarterLanguage, string> = { cantonese: "粵", mandarin: "華" };
+const sealOf = (lane: LaneType) => (hasStarterContent(lane) ? LANE_SEAL[lane] : getLanguage(lane).nativeLabel.slice(0, 2));
 
 function stableVariant(seed: string, fallbackIndex: number): number {
   if (Number.isInteger(fallbackIndex) && fallbackIndex >= 0) return fallbackIndex % 4;
@@ -154,8 +148,8 @@ export function CourseCover({
         />
       )}
       <div className="cl-cover-top" aria-hidden="true">
-        <span className="cl-cover-tag">{badge ?? LANE_TAG[lane]}</span>
-        <span className="cl-cover-seal" lang="zh-Hant">{LANE_SEAL[lane]}</span>
+        <span className="cl-cover-tag">{badge ?? labelOf(lane)}</span>
+        <span className="cl-cover-seal" lang="zh-Hant">{sealOf(lane)}</span>
       </div>
       {!(compact && showImage) && <span className="cl-cover-title" aria-hidden="true">{label}</span>}
       {children}

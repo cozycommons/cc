@@ -3,7 +3,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from 
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
 import { X } from "lucide-react";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import { readingName, type StarterLanguage } from "../languages";
 import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
 import { Surface } from "../theme/Surface";
 import type { SurfaceName } from "./palette";
@@ -13,7 +13,7 @@ import { ToneLegend } from "./ToneLegend";
 export interface DisplaySheetProps {
   open: boolean;
   surface: SurfaceName;
-  lane: LaneType;
+  lane: StarterLanguage;
   opts: DisplayOpts;
   readingMode: ReadingMode;
   onOpenChange: (open: boolean) => void;
@@ -21,7 +21,7 @@ export interface DisplaySheetProps {
   onReadingModeChange: (mode: ReadingMode) => void;
 }
 
-const samples: Record<LaneType, readonly RubyWordData[]> = {
+const samples: Record<StarterLanguage, readonly RubyWordData[]> = {
   cantonese: [
     { id: "actually", text: "其實", syllables: [{ char: "其", reading: "kei4", tone: 4 }, { char: "實", reading: "sat6", tone: 6 }] },
     { id: "i", text: "我", syllables: [{ char: "我", reading: "ngo5", tone: 5 }] },
@@ -68,7 +68,7 @@ export function DisplaySheet({
   onOptsChange,
   onReadingModeChange,
 }: DisplaySheetProps) {
-  const romanization = lane === "cantonese" ? "Jyutping" : "Pinyin";
+  const romanization = readingName(lane);
   const readingNames: Record<ReadingMode, string> = { both: "Both", reading: romanization, hanzi: "Characters" };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

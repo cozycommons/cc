@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Lane } from "./contracts/watch.ts";
-import { ReviewExtras } from "./contracts/words.ts";
+import { CardText, ReviewExtras } from "./contracts/words.ts";
+import { DEFAULT_LANGUAGE, starterLanguages } from "./languages.ts";
 
 export { Lane, type LaneType } from "./contracts/watch.ts";
 
@@ -35,7 +36,8 @@ function isAllowedPluginUrl(raw: string): boolean {
 }
 
 export const PrefsPatch = z.strictObject({
-  primary_lane: Lane.optional(),
+  /** The app draws a road, a scene and starter bites in this language, so it must have them. */
+  primary_lane: z.enum(starterLanguages).optional(),
   bridge_visible: z.boolean().optional(),
   script_mode: ScriptMode.optional(),
   local_plugin_url: z
@@ -69,6 +71,8 @@ export const CardCreateInput = z.strictObject({
   canto_jyutping: z.string().trim().max(400).default(""),
   mando_trad: z.string().trim().max(240).default(""),
   mando_pinyin: z.string().trim().max(400).default(""),
+  /** Any language, including the two above. An entry here wins over its older field. */
+  texts: z.partialRecord(Lane, CardText).default({}),
   english: z.string().trim().min(1).max(300),
   bridge_note: z.string().trim().max(400).default(""),
 });
@@ -79,7 +83,7 @@ export const PackImportInput = z.strictObject({
 });
 
 export const CorpusItemInput = z.strictObject({
-  language: Lane.default("cantonese"),
+  language: Lane.default(DEFAULT_LANGUAGE),
   text: z.string().trim().min(1).max(300),
   reading: z.string().trim().max(400).default(""),
   english: z.string().trim().max(300).default(""),

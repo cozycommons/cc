@@ -4,15 +4,18 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { hanOf, toneless } from "../src/contracts/watch.ts";
+import { getLanguage, languageFromTag, toneOfReading, usesScript, type LanguageId } from "../src/languages.ts";
 import { problems } from "./contracts.ts";
 
 export type Rule =
-  | "schema" | "count" | "missing-reading" | "syllable" | "tone-mark" | "yi" | "bu" | "de" | "word-reading" | "reading-conflict" | "gloss-conflict"
+  | "schema" | "script" | "count" | "missing-reading" | "syllable" | "tone-mark" | "yi" | "bu" | "de" | "word-reading" | "reading-conflict" | "gloss-conflict"
   | "missing-audio" | "dialogue-link" | "dialogue-unreachable";
 export interface Finding { rule: Rule; severity: "error" | "warning"; at: string; message: string }
 export interface Source { name: string; data: unknown; root?: string }
 
-type Language = "cmn" | "yue" | "other";
+/** "other" is a language the registry does not have, which is left alone. */
+type Language = LanguageId | "other";
+const [cmn, yue] = ["mandarin", "cantonese"] as const;
 interface Line { at: string; language: Language; text: string; reading: string; gloss: string }
 type Fields = Record<string, unknown>;
 
@@ -36,10 +39,7 @@ const pinyin = new Set(Object.entries(finals).flatMap(([initial, ends]) => ends.
 const jyutping =
   /^(?:(?:ng|gw|kw|[bpmfdtnlgkhwzcsj])?(?:a(?:a?[iumnptk]|a?ng|a)?|e(?:[iumnptk]|ng)?|i(?:[umnptk]|ng)?|o(?:[iunt]|ng|k)?|oe(?:ng|k|t)?|eo[int]|u(?:[int]|ng|k)?|yu[nt]?)|m|ng)[1-6]$/;
 
-const toneOf = (reading: string) => {
-  const mark = reading.normalize("NFD").match(/[\u0304\u0301\u030c\u0300]/)?.[0];
-  return mark ? "\u0304\u0301\u030c\u0300".indexOf(mark) + 1 : 5;
-};
+const toneOf = (reading: string) => toneOfReading(cmn, reading);
 
 function pinyinProblem(syllable: string): [Rule, string] | null {
   const plain = toneless(syllable);
@@ -55,31 +55,31 @@ function pinyinProblem(syllable: string): [Rule, string] | null {
 
 /** Words whose reading is often picked from the wrong entry. `at` is the character in question. */
 const words: { language: Language; pattern: RegExp; at: number; readings: string[]; rule: Rule }[] = [
-  { language: "cmn", pattern: /[聽听覺觉吃喝看說说講讲做寫写走跑記记認认懂捨舍曉晓來来顯显懶懒拿買买睡過过]得/g, at: 1, readings: ["de"], rule: "de" },
-  { language: "cmn", pattern: /(?<![聽听吃喝看說说講讲做寫写走跑記记認认懂來来拿買买睡過过])得到|獲得|获得|取得/g, at: -1, readings: ["dé"], rule: "de" },
-  { language: "cmn", pattern: /看家人/g, at: 0, readings: ["kàn"], rule: "word-reading" },
-  { language: "yue", pattern: /看家人/g, at: 0, readings: ["hon3"], rule: "word-reading" },
-  { language: "cmn", pattern: /看(?:家(?!人)|守|護|护|管)/g, at: 0, readings: ["kān"], rule: "word-reading" },
-  { language: "cmn", pattern: /[還还](?=[有是沒没])/g, at: 0, readings: ["hái"], rule: "word-reading" },
-  { language: "cmn", pattern: /銀行|银行/g, at: 1, readings: ["háng"], rule: "word-reading" },
-  { language: "cmn", pattern: /睡覺|睡觉/g, at: 1, readings: ["jiào"], rule: "word-reading" },
-  { language: "cmn", pattern: /覺得|觉得/g, at: 0, readings: ["jué"], rule: "word-reading" },
+  { language: cmn, pattern: /[聽听覺觉吃喝看說说講讲做寫写走跑記记認认懂捨舍曉晓來来顯显懶懒拿買买睡過过]得/g, at: 1, readings: ["de"], rule: "de" },
+  { language: cmn, pattern: /(?<![聽听吃喝看說说講讲做寫写走跑記记認认懂來来拿買买睡過过])得到|獲得|获得|取得/g, at: -1, readings: ["dé"], rule: "de" },
+  { language: cmn, pattern: /看家人/g, at: 0, readings: ["kàn"], rule: "word-reading" },
+  { language: yue, pattern: /看家人/g, at: 0, readings: ["hon3"], rule: "word-reading" },
+  { language: cmn, pattern: /看(?:家(?!人)|守|護|护|管)/g, at: 0, readings: ["kān"], rule: "word-reading" },
+  { language: cmn, pattern: /[還还](?=[有是沒没])/g, at: 0, readings: ["hái"], rule: "word-reading" },
+  { language: cmn, pattern: /銀行|银行/g, at: 1, readings: ["háng"], rule: "word-reading" },
+  { language: cmn, pattern: /睡覺|睡觉/g, at: 1, readings: ["jiào"], rule: "word-reading" },
+  { language: cmn, pattern: /覺得|觉得/g, at: 0, readings: ["jué"], rule: "word-reading" },
 ];
 
 const lineKeys = [
-  ["canto_trad", "canto_jyutping", "yue"], ["canto", "canto_jyutping", "yue"], ["mando_trad", "mando_pinyin", "cmn"],
-  ["mando", "mando_pinyin", "cmn"], ["h", "p", "cmn"], ["h", "j", "yue"], ["text", "reading", null], ["hanzi", "reading", null],
+  ["canto_trad", "canto_jyutping", yue], ["canto", "canto_jyutping", yue], ["mando_trad", "mando_pinyin", cmn],
+  ["mando", "mando_pinyin", cmn], ["h", "p", cmn], ["h", "j", yue], ["text", "reading", null], ["hanzi", "reading", null],
   ["word", "reading", null], ["label", "reading", null],
 ] as const;
 
 function languageOf(value: unknown): Language | null {
   const code = str(isFields(value) ? value.code : value).toLowerCase();
-  if (!code) return null;
-  if (/^(?:cantonese|yue|zh-(?:.*-)?hk)/.test(code)) return "yue";
-  return /^(?:mandarin|cmn|zh)/.test(code) ? "cmn" : "other";
+  return code ? (languageFromTag(code) ?? "other") : null;
 }
 
-const guess = (reading: string): Language => (/[a-z][1-6]\b/.test(reading) ? "yue" : "cmn");
+/** Its readings are syllables, one per character. */
+const isChinese = (language: Language) => language !== "other" && getLanguage(language).script === "Hant";
+const guess = (reading: string): Language => (/[a-z][1-6]\b/.test(reading) ? yue : cmn);
 
 export function proofread(sources: readonly Source[]) {
   const findings: Finding[] = [];
@@ -118,6 +118,12 @@ export function proofread(sources: readonly Source[]) {
     for (const [textKey, readingKey, fixed] of lineKeys) {
       const [text, reading] = [str(value[textKey]), str(value[readingKey]) || (textKey === "text" ? syllables : "")];
       const spoken = fixed ?? language ?? guess(reading);
+      if (language && language !== "other" && !isChinese(language) && !fixed && textKey !== "label" && text && gloss) {
+        if (!usesScript(language, text) || hanOf(text)) report("script", at, `${text} is not written in ${getLanguage(language).label}`);
+        else if (!reading && getLanguage(language).readingSystem !== "none") unread.add(text);
+        lines.push({ at, text, reading, language, gloss });
+        continue;
+      }
       if (!hanOf(text)) continue;
       if (reading) lines.push({ at, text, reading, language: spoken, gloss });
       // Text with a meaning, or in a named language, is there to be learned. A bare label or an English note that quotes some is not.
@@ -165,13 +171,13 @@ export function proofread(sources: readonly Source[]) {
 
   for (const line of lines) {
     const { at, language, text, reading } = line;
-    if (language === "other") continue;
+    if (!isChinese(language)) continue;
     const latin = new Set(text.toLowerCase().match(/[a-z]+/g) ?? []);
     const readings = reading.normalize("NFC").toLowerCase().split(/[^\p{L}\p{M}\d]+/u).filter((part) => part && !latin.has(part));
     let chars = Array.from(hanOf(text));
     if (chars.length > readings.length) chars = chars.filter((char, i) => !(/[兒儿]/.test(char) && i > 0 && !/^[eéěè]r$/.test(readings[i] ?? "")));
     for (const syllable of readings) {
-      const problem = language === "cmn" ? pinyinProblem(syllable) : jyutping.test(syllable) ? null : (["syllable", `${syllable} is not a jyutping syllable`] as const);
+      const problem = language === cmn ? pinyinProblem(syllable) : jyutping.test(syllable) ? null : (["syllable", `${syllable} is not a jyutping syllable`] as const);
       if (problem) report(problem[0], at, `${problem[1]} (${text})`);
     }
     if (chars.length !== readings.length) {
@@ -188,7 +194,7 @@ export function proofread(sources: readonly Source[]) {
         }
       }
     }
-    if (language === "cmn") readSandhi(line, chars, readings);
+    if (language === cmn) readSandhi(line, chars, readings);
   }
 
   for (const [rule, found] of Object.entries(sandhi) as ["yi" | "bu", { at: string; spoken: boolean }[]][]) {
@@ -200,7 +206,7 @@ export function proofread(sources: readonly Source[]) {
   }
 
   const plain = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{M}\d]+/gu, " ").trim();
-  const sameText = Map.groupBy(lines.filter((line) => hanOf(line.text).length > 1), (line) => `${line.language} ${hanOf(line.text)}`);
+  const sameText = Map.groupBy(lines.filter((line) => hanOf(line.text).length > 1 || (line.language !== "other" && !isChinese(line.language))), (line) => `${line.language} ${hanOf(line.text) || plain(line.text)}`);
   for (const group of sameText.values()) {
     for (const [rule, key, severity] of [["reading-conflict", "reading", "error"], ["gloss-conflict", "gloss", "warning"]] as const) {
       const seen = new Map<string, Line>();

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { Lane, MemberPath, Slug } from "./watch.ts";
+import { readingSystems } from "../languages.ts";
+import { MemberPath, ScoredLane, Slug } from "./watch.ts";
 
 export const CURRICULUM_FILE = "curriculum.json";
 
@@ -11,8 +12,8 @@ const Prose = z.string().trim().max(1000);
 export const CurriculumLanguage = z.strictObject({
   code: z.string().regex(/^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/).describe("BCP 47, such as yue-Hant-HK, ja or es-MX."),
   name: Title,
-  reading: z.enum(["jyutping", "pinyin", "kana", "romaji", "romaja", "none"]),
-  speech: z.strictObject({ lane: Lane }).optional().describe("The scorer to speak with. Leave out when Sprout cannot score the language, and lessons hide speaking checks."),
+  reading: z.enum(readingSystems),
+  speech: z.strictObject({ lane: ScoredLane }).optional().describe("The scorer to speak with. Leave out when Sprout cannot score the language, and lessons hide speaking checks."),
 });
 
 export const CurriculumPhrase = z.strictObject({

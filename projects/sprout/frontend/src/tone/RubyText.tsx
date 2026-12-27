@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { LaneType, WatchSyllableV3 } from "../../../src/contracts/watch.ts";
 import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
+import { langTag } from "../languages";
 import { ContourSvg } from "./ContourSvg";
 import { toneColor } from "./palette";
 
@@ -50,7 +51,7 @@ export function RubyWord({ lane, word }: { lane: LaneType; word: RubyWordData })
             <span className="tn-mark">
               <ContourSvg lane={lane} tone={syllable.tone} />
             </span>
-            <span className="tn-char" lang={lane === "cantonese" ? "zh-HK" : "zh-TW"}>{syllable.char}</span>
+            <span className="tn-char" lang={langTag(lane)}>{syllable.char}</span>
           </span>
         ))
       )}

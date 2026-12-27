@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import type { KnownWord, SavedLine, SavedWord } from "../../../src/contracts/words.ts";
+import { phraseNames, readingName } from "../languages";
 import type { EarCard, FridgeLibraryItem, sproutApi } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { wordsApi } from "../clients/words";
@@ -273,7 +274,7 @@ function AddPhrase({
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const system = lane === "cantonese" ? "Jyutping" : "Pinyin";
+  const system = readingName(lane);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -282,11 +283,7 @@ function AddPhrase({
     const [text, reading, english] = [field("text"), field("reading"), field("english")];
     if (!text || !english) return;
     setBusy(true);
-    const added = await onCreate(
-      lane === "cantonese"
-        ? { canto_trad: text, canto_jyutping: reading, english }
-        : { mando_trad: text, mando_pinyin: reading, english },
-    );
+    const added = await onCreate({ texts: { [lane]: { text, reading } }, english });
     setBusy(false);
     if (added) setOpen(false);
   }
@@ -299,7 +296,7 @@ function AddPhrase({
       {open && (
         <form onSubmit={(event) => void submit(event)}>
           <label>
-            {lane === "cantonese" ? "Cantonese phrase" : "Taiwan Mandarin phrase"}
+            {phraseNames[lane]} phrase
             <input name="text" required maxLength={240} />
           </label>
           <label>

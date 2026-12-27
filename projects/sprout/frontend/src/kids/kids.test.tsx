@@ -2,14 +2,14 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defaultUserPrefs } from "../../../src/contracts/defaults.ts";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import type { StarterLanguage } from "../languages";
 import type { ShellProps } from "../shell";
 import { orderRounds, pictureRounds, toneRounds } from "./data";
 import { PlayCorner } from "./PlayCorner";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-function shellProps(lane: LaneType): ShellProps {
+function shellProps(lane: StarterLanguage): ShellProps {
   return {
     lane,
     userId: "user-kid",

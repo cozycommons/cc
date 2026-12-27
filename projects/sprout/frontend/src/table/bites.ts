@@ -1,5 +1,6 @@
 import { hanOf, type BiteAudio, type BiteItem, type LaneType } from "../../../src/contracts/watch.ts";
 import type { TableBiteSlot, TableDetail } from "../../../src/contracts/table.ts";
+import { hasStarterContent, isScored, type StarterLanguage } from "../languages";
 import { shuffled } from "../words/session";
 import { dishesFrom, dishOfDay, type Pool } from "./openBites";
 
@@ -31,7 +32,7 @@ interface Diner {
 }
 
 /** Unseen bites first, then the ones played longest ago. Today's own plays do not count, so another device picks the same bites. */
-function pick(slot: number, diner: Diner, taken: readonly BiteItem[]): BiteItem {
+function pick(slot: number, diner: Diner, taken: readonly BiteItem[]): BiteItem | undefined {
   const { feed, lane, kids, day, seed, prefer = [], seen } = diner;
   const free = (bite: BiteItem) => bite.lane === lane && (!kids || bite.kidSafe) && !taken.some(({ id }) => id === bite.id);
   const lastPlayed = (bite: BiteItem) => {
@@ -51,20 +52,22 @@ function pick(slot: number, diner: Diner, taken: readonly BiteItem[]): BiteItem 
     choices.find((bite) => bite.patternTags.some((tag) => prefer.includes(tag))) ??
     choices.find((bite) => bite.kind !== before) ??
     choices[0] ??
-    dishOfDay(slot, lane, day)
+    (hasStarterContent(lane) ? dishOfDay(slot, lane, day) : undefined)
   );
 }
 
+/** Three bites, or fewer when the feed lacks a kind and the language has no starter bites. */
 export function proposeDishes(diner: Diner): TableBiteSlot[] {
   const taken: BiteItem[] = [];
-  return [1, 2, 3].map((slot) => {
+  return [1, 2, 3].flatMap((slot) => {
     const bite = pick(slot, diner, taken);
+    if (!bite) return [];
     taken.push(bite);
-    return { slot, biteId: bite.id, title: bite.title };
+    return [{ slot, biteId: bite.id, title: bite.title }];
   });
 }
 
-export function dishFor(dish: TableBiteSlot, diner: Diner): { bite: BiteItem; substituted: boolean } {
+export function dishFor(dish: TableBiteSlot, diner: Diner & { lane: StarterLanguage }): { bite: BiteItem; substituted: boolean } {
   const found = [...diner.feed, ...diner.open].flat().find((bite) => bite.id === dish.biteId);
   if (found && (!diner.kids || found.kidSafe)) return { bite: found, substituted: false };
   return { bite: dishOfDay(dish.slot, diner.lane, diner.day), substituted: true };
@@ -181,7 +184,7 @@ export function stepsFor(bite: BiteItem, lines: readonly Phrase[], pool: Pool): 
     ...blankStep(answer, distractors, bite.id),
     choose("recall", recallPrompt(answer)),
     ...(cue ? [choose("reply", "Pick your reply")] : []),
-    { type: "say", phrase: answer, cue },
+    ...(isScored(bite.lane) ? [{ type: "say" as const, phrase: answer, cue }] : []),
   ];
 }
 

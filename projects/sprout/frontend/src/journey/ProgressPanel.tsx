@@ -1,8 +1,8 @@
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import { labelOf, type StarterLanguage } from "../languages";
 import "./road.css";
 
 interface ProgressPanelProps {
-  lane: LaneType;
+  lane: StarterLanguage;
   lessons: number;
   words: number | null;
   reviews: number;
@@ -11,7 +11,7 @@ interface ProgressPanelProps {
 export function ProgressPanel({ lane, lessons, words, reviews }: ProgressPanelProps) {
   const numbers: [number, string][] = [
     [lessons, lessons === 1 ? "lesson finished" : "lessons finished"],
-    [words ?? 0, `${lane === "cantonese" ? "Cantonese" : "Mandarin"} ${words === 1 ? "word" : "words"} learned`],
+    [words ?? 0, `${labelOf(lane)} ${words === 1 ? "word" : "words"} learned`],
     [reviews, reviews === 1 ? "review done" : "reviews done"],
   ];
   const earned = numbers.filter(([count]) => count > 0);

@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Maximize, Minus, Plus } from "lucide-react";
 import { masteryNames, type GraphNode, type NodeMastery } from "../../../src/contracts/graph.ts";
 import type { ReadingMode } from "../../../src/contracts/words.ts";
+import type { LanguageId } from "../languages";
 import { toneColor } from "../tone/palette";
 import type { Layout, Point } from "./layout";
 import { neighbors, syllablesOf, type ViewGraph } from "./model";
@@ -57,7 +58,7 @@ function NodeArt({ node, mastery, focused, selected, readingMode, toneColors }: 
   const media = node.kind === "clip" || node.kind === "course_lesson";
   const hanzi = node.label.replace(" / ", "/");
   const size = [radius * 0.95, radius * 0.66, radius * 0.5, radius * 0.4][Math.min(3, Array.from(hanzi).length - 1)];
-  const colored = (lane: "cantonese" | "mandarin") =>
+  const colored = (lane: LanguageId) =>
     syllables?.map((syllable, index) => (
       <tspan key={index} fill={toneColors ? toneColor(lane, syllable.tone) : undefined}>
         {index > 0 ? " " : ""}

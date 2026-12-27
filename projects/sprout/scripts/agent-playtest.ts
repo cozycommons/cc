@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
-import type { LaneType } from "../src/contracts/watch.ts";
+import { starterLanguages, type StarterLanguage } from "../src/languages.ts";
 import type { BiteFeedback, RecentBite } from "../src/contracts/table.ts";
 import { bundleWorker, sproutWorker } from "../tests/runtime.ts";
 
@@ -15,7 +15,7 @@ type Bites = typeof import("../frontend/src/table/bites.ts") & typeof import("..
   typeof import("../frontend/src/journey/stops.ts");
 interface State { recent_bites: RecentBite[]; ear_cards: { id: string; due_at: number }[]; stats: { total_reviews: number; total_cards: number } }
 interface Progress { nodes: { node_id: string; mastery: 0 | 1 | 2 | 3 }[] }
-interface Scenario { name: string; lane: LaneType; library: boolean; history: boolean; days: number; user: string }
+interface Scenario { name: string; lane: StarterLanguage; library: boolean; history: boolean; days: number; user: string }
 
 async function loadBites(): Promise<Bites> {
   const { outputFiles } = await build({
@@ -127,11 +127,11 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
 
 export async function playtest(days = 14) {
   const [app, worker] = await Promise.all([loadBites(), bundleWorker("scripts/playtest-worker.ts")]);
-  const scenarios = (["cantonese", "mandarin"] as const).flatMap((lane) =>
+  const scenarios = starterLanguages.flatMap((lane, l) =>
     [false, true].flatMap((library) =>
       [true, false].map((history): Scenario => ({
         name: `${lane}, ${library ? "shuffled library" : "starter bites"}, ${history ? "with" : "without"} history`, lane, library, history, days,
-        user: `10000000-0000-4000-8000-0000000000${lane === "cantonese" ? "c" : "d"}${Number(library) * 2 + Number(history)}`,
+        user: `10000000-0000-4000-8000-0000000000${(12 + l).toString(16)}${Number(library) * 2 + Number(history)}`,
       }))));
   const runtime = new Miniflare({ cf: false, workers: [sproutWorker(worker, {})] });
   const reports = await runtime.ready

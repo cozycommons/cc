@@ -10,7 +10,8 @@ import {
 import { Button } from "@ui-sdk/react/button";
 import { ChevronLeft, ChevronRight, Play } from "lucide-react";
 import type { FridgeLibraryItem } from "../api";
-import type { FeedManifest, LaneType } from "../../../src/contracts/watch.ts";
+import type { FeedManifest } from "../../../src/contracts/watch.ts";
+import { labelOf, type StarterLanguage } from "../languages";
 import { courseLane, currentCourse, loadSelectedCourse } from "../courseProgress";
 import { getFridgeTicket, prefetchFridgeFiles, safeFridgeMemberUrl } from "../fridgeData";
 import { minutes, shortCourse, type CourseModel } from "../original/courses";
@@ -261,7 +262,7 @@ function Card({ name, detail, tag, shape = "wide", first = false, progress, onOp
 }
 
 interface CourseRailProps {
-  lane: LaneType;
+  lane: StarterLanguage;
   userId: string | null;
   courses: Courses;
   onOpenLesson: (target: CourseTarget) => void;
@@ -390,7 +391,7 @@ export function CourseRail({ lane, userId, courses, onOpenLesson, onOpenCourse }
 }
 
 interface ClipRailProps {
-  lane: LaneType;
+  lane: StarterLanguage;
   libraryId: string;
   feed: FeedManifest;
   kidsOnly: boolean;
@@ -405,7 +406,7 @@ export function ClipRail({ lane, libraryId, feed, kidsOnly, onOpenClip, onOpenWa
   return (
     <Rail
       id="rl-clips"
-      title={lane === "cantonese" ? "Short clips in Cantonese" : "Short clips in Mandarin"}
+      title={`Short clips in ${labelOf(lane)}`}
       itemCount={shown.length}
       shape="tall"
       action={{ name: "Watch all", onClick: onOpenWatch }}

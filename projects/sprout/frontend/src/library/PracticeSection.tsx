@@ -6,6 +6,7 @@ import { SlidersHorizontal } from "lucide-react";
 import type { Lane, MinimalPair, PhrasePack } from "../api";
 import { SpeakView } from "../components/SpeakView";
 import { ToneMirrorView } from "../components/ToneMirrorView";
+import { phraseIn } from "../languages";
 
 interface TonePhrase {
   hanzi: string;
@@ -54,9 +55,8 @@ export function PracticeSection({
   const defaultPhrase = useMemo<TonePhrase>(() => {
     const first = packs[0]?.items[0];
     if (!first) return fallbackPhrases[lane];
-    return lane === "cantonese"
-      ? { hanzi: first.canto_trad, reading: first.canto_jyutping, units: first.canto_units }
-      : { hanzi: first.mando_trad, reading: first.mando_pinyin, units: first.mando_units };
+    const { text: hanzi, reading, units } = phraseIn(first, lane);
+    return { hanzi, reading, units };
   }, [packs, lane]);
 
   return (

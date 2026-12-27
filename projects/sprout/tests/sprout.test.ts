@@ -100,6 +100,41 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     expect(await pick("laptop", "mandarin", "2026-12-27", "10000000-0000-4000-8000-0000000000b3")).toEqual(bites("laptop"));
   });
 
+  test("a third language goes through words, phrases, tutor notes, levels and bites, and unknown ones are refused", async () => {
+    const user = "10000000-0000-4000-8000-0000000000b4";
+    const send = async (path: string, body: unknown, method = "POST") => {
+      const response = await req(`/api/sprout/${path}`, { method, user, body });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    const word = { lane: "spanish", word: "café", reading: "", clip_id: "", line_id: "", word_id: "", line_text: "", line_english: "", clip_audio_ref: null, english: "coffee" };
+    const bites = [1, 2, 3].map((slot) => ({ slot, biteId: `cafe-${slot}`, title: "Café" }));
+    const requests: [string, Record<string, unknown>, string?][] = [
+      ["cards", { english: "hello", texts: { spanish: { text: "hola" } } }],
+      ["words", word],
+      ["corpus/ingest", { items: [{ language: "spanish", text: "¿Cuánto cuesta?", english: "How much is it?" }], add_to_review: true }],
+      ["tutor", { lane: "spanish", title: "Class", raw_notes: "- Buenos días\n- 123", add_to_review: true }],
+      ["level-set", { lane: "spanish", ear_band: 2, tone_score: 0, read_band: 1, speak_band: 1 }],
+      ["bites/day", { lane: "spanish", day: "2026-12-27", bites }],
+      ["bites/seen", { lane: "spanish", day: "2026-12-27", bite_id: "cafe-1" }],
+    ];
+    for (const [path, body] of requests) {
+      const refused = JSON.parse(JSON.stringify(body).replaceAll("spanish", "klingon")) as unknown;
+      expect((await send(path, refused)).status, path).toBe(422);
+      expect((await send(path, body)).status, path).toBeLessThan(300);
+    }
+    expect((await send("prefs", { primary_lane: "spanish" }, "PATCH")).status).toBe(422);
+
+    const state = (await (await req("/api/sprout/state", { user })).json()) as { ear_cards: { id: string; canto_trad: string; mando_trad: string; texts: { spanish: { text: string } } }[]; level_profiles: object };
+    expect(state.ear_cards.map(({ texts }) => texts.spanish.text).sort()).toEqual(["Buenos días", "café", "hola", "¿Cuánto cuesta?"]);
+    expect(new Set(state.ear_cards.flatMap(({ canto_trad, mando_trad }) => [canto_trad, mando_trad]))).toEqual(new Set([""]));
+    expect(state.level_profiles).toMatchObject({ spanish: { ear_band: 2 } });
+    const found = (await (await req("/api/sprout/corpus?language=spanish", { user })).json()) as { total: number };
+    expect(found.total).toBe(2);
+    expect((await req(`/api/sprout/cards/${state.ear_cards[0].id}`, { method: "DELETE", user })).status).toBe(200);
+    const { cards } = (await (await req("/api/sprout/cards", { user })).json()) as { cards: unknown[] };
+    expect(cards).toHaveLength(3);
+  });
+
   test("serves /health and fails closed on missing or invalid X-Commons-App-User", async () => {
     const health = await req("/health");
     expect(health.status).toBe(200);

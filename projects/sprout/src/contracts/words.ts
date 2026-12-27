@@ -27,6 +27,14 @@ export const SavedWord = z.strictObject({
 });
 export type SavedWord = z.infer<typeof SavedWord>;
 
+export const CardText = z.strictObject({
+  text: z.string().trim().min(1).max(240),
+  reading: z.string().trim().max(400).default(""),
+  notes: z.string().trim().max(400).default(""),
+  audio_ref: MediaRef.nullable().default(null),
+});
+export type CardText = z.infer<typeof CardText>;
+
 export const SaveWordInput = SavedWord.omit({ card_id: true, created_at: true, memory_trick: true }).extend({
   english: z.string().trim().min(1).max(300),
   memory_trick: MemoryTrick.default(""),

@@ -3,6 +3,7 @@ import { coreGraph } from "../../frontend/src/graph/core.ts";
 import { FOCUS_LIMIT, raise, recommend, spread, type Evidence } from "../../frontend/src/graph/model.ts";
 import { NodeId, NodeMastery, type GraphProgress } from "../contracts/graph.ts";
 import { Lane, lexKeyOf, type LaneType } from "../contracts/watch.ts";
+import { DEFAULT_LANGUAGE } from "../languages.ts";
 import { ApiError } from "../schemas";
 import { json, type SproutStorage, type SqlRow } from "../storage";
 import { parseBody, under, type RouteContext, type RouteHandler } from "./context";
@@ -74,7 +75,7 @@ function readEvidence(storage: SproutStorage, now: number) {
 
 function primaryLane(storage: SproutStorage, requested: string | null): LaneType {
   const stored = storage.query<{ primary_lane: string }>("SELECT primary_lane FROM learner_prefs WHERE id = 1")[0];
-  return Lane.safeParse(requested ?? stored?.primary_lane).data ?? "cantonese";
+  return Lane.safeParse(requested ?? stored?.primary_lane).data ?? DEFAULT_LANGUAGE;
 }
 
 function snapshot({ storage, url, now }: RouteContext) {

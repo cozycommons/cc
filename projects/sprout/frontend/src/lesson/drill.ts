@@ -1,5 +1,6 @@
 import type { LaneType } from "../../../src/contracts/watch.ts";
 import { hanOf } from "../../../src/contracts/watch.ts";
+import { isScored, isSupportedLanguage } from "../languages";
 import { fetchFridgeJson, isSafeFridgeMemberPath } from "../fridgeData";
 import type { ShadowRequest } from "../shell";
 import { syllablesOf } from "../words/syllables";
@@ -40,11 +41,11 @@ function parseLine(raw: unknown): DrillLine | null {
 
 export function parseDrill(raw: unknown): Drill {
   if (isRecord(raw)) {
-    const lane: LaneType = raw.lane === "cantonese" ? "cantonese" : "mandarin";
+    const lane: LaneType = isSupportedLanguage(raw.lane) ? raw.lane : "mandarin";
     if (raw.kind === "write" && typeof raw.prompt === "string" && raw.prompt.trim()) {
       return { kind: "write", lane, prompt: raw.prompt.trim() };
     }
-    if ((raw.kind === "listen" || raw.kind === "say") && Array.isArray(raw.lines)) {
+    if ((raw.kind === "listen" || raw.kind === "say") && isScored(lane) && Array.isArray(raw.lines)) {
       const parsed = raw.lines.map(parseLine).filter((line): line is DrillLine => line !== null);
       const lines = raw.kind === "listen" ? parsed.filter((line) => line.audio) : parsed;
       if (lines.length > 0) return { kind: raw.kind, lane, lines };
@@ -106,7 +107,7 @@ export function heardSyllables(line: Pick<DrillLine, "text" | "simplified" | "re
 
 export function sayRequest(lane: LaneType, line: DrillLine, label: string, onPass: () => void): ShadowRequest | null {
   const syllables = syllablesOf(lane, line.text, line.reading);
-  if (!syllables) return null;
+  if (!syllables || !isScored(lane)) return null;
   return {
     lane,
     text: line.text,

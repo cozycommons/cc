@@ -13,6 +13,7 @@ import {
 } from "./courses";
 import type { CourseModel, Lesson, Stop } from "./courses";
 import type { LaneType } from "../../../src/contracts/watch.ts";
+import { labelOf, languageIds } from "../languages";
 import { EmptyShelf } from "../components/EmptyShelf";
 import { courseLane } from "../courseProgress";
 import { safeFridgeMemberUrl } from "../fridgeData";
@@ -33,7 +34,6 @@ function BackLink({ href, children }: { href: string; children: string }) {
   );
 }
 
-const laneNames: Record<LaneType, string> = { cantonese: "Cantonese", mandarin: "Mandarin" };
 
 type CourseFilter = "all" | "in_progress" | "not_started" | "finished";
 
@@ -86,7 +86,7 @@ export function CourseLibrary({
 }: CourseLibraryProps) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<CourseFilter>("all");
-  const lanes: LaneType[] = lane === "cantonese" ? ["cantonese", "mandarin"] : ["mandarin", "cantonese"];
+  const lanes: LaneType[] = [lane, ...languageIds.filter((id) => id !== lane)];
   const playbackEntries = useMemo(() => loadAllPlaybackEntries(userId), [userId]);
 
   const continueItems = useMemo(() => {
@@ -168,7 +168,7 @@ export function CourseLibrary({
   return (
     <>
       <div className="desk-head">
-        <h1 tabIndex={-1}>{laneNames[lane]} courses</h1>
+        <h1 tabIndex={-1}>{labelOf(lane)} courses</h1>
         <p className="desk-lead">Pick up where you stopped, or open a course to see its whole map.</p>
       </div>
 
@@ -251,14 +251,14 @@ export function CourseLibrary({
               if (spoken.length === 0) {
                 return language === lane && filter === "all" ? (
                   <p key={language} className="desk-notice">
-                    No {laneNames[language]} course yet.
+                    No {labelOf(language)} course yet.
                   </p>
                 ) : null;
               }
               return (
-                <section key={language} aria-label={laneNames[language] + " courses"}>
+                <section key={language} aria-label={labelOf(language) + " courses"}>
                   {language !== lane && (
-                    <h2 className="desk-library-other">Also in your library: {laneNames[language]}</h2>
+                    <h2 className="desk-library-other">Also in your library: {labelOf(language)}</h2>
                   )}
                   <div
                     className={

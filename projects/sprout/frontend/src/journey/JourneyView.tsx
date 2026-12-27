@@ -4,6 +4,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { X } from "lucide-react";
 import type { BiteFeedback, RecentBite } from "../../../src/contracts/table.ts";
+import { labelOf, langTag } from "../languages";
 import type { EarCard, FridgeLibraryItem } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { Critter } from "../critters/Critter";
@@ -315,7 +316,7 @@ export function JourneyView({
       <section className="jn-main" aria-labelledby="jn-road">
         <header className="jn-road-head">
           <div>
-            <h2 id="jn-road">{lane === "cantonese" ? "Your Cantonese road" : "Your Mandarin road"}</h2>
+            <h2 id="jn-road">{`Your ${labelOf(lane)} road`}</h2>
             <p>
               <progress max={journey.length} value={travelled} aria-label="Stops done" />
               {travelled} of {journey.length} stops
@@ -364,7 +365,7 @@ export function JourneyView({
             <section key={chapter.title} className="jn-chapter" aria-labelledby={`jn-detail-${c}`}>
               <header>
                 <h3 id={`jn-detail-${c}`}><small>Chapter {c + 1}</small> {chapter.title}</h3>
-                <p lang={lane === "cantonese" ? "zh-HK" : "zh-TW"}>{chapter[lane]}</p>
+                <p lang={langTag(lane)}>{chapter[lane]}</p>
               </header>
               {journey.filter(({ stop }) => chapter.stops.includes(stop)).map((entry) => (
                 <article key={entry.stop.id} className="jn-card" data-state={entry.state} aria-labelledby={`jn-${entry.stop.id}`}>

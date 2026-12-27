@@ -1,5 +1,5 @@
 import type { AsrScore, SpeechTarget } from "../../../src/contracts/speech.ts";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import type { ScoredLanguage } from "../languages";
 import type { F0Track, Span } from "../pitch";
 import { toneInfo } from "../tone/palette";
 
@@ -21,7 +21,7 @@ function resample(track: F0Track): (number | null)[] {
 
 export function segmentSyllables(
   track: F0Track,
-  lane: LaneType,
+  lane: ScoredLanguage,
   syllables: readonly { tone: number }[],
   pacedLike?: readonly (Span | null)[],
 ): (Span | null)[] {
