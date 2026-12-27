@@ -422,9 +422,33 @@ describe('HaloLobby', () => {
 
   it('stops saying it is dropping you in when the join fails', async () => {
     const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, needs_relaunch: true });
-    openAt('/arcade/halo/blood-abc123?play=1', { replies: { 'GET rooms/blood-abc123': live } });
+    const replies = { 'GET rooms/blood-abc123': live };
+    const { navigateTo } = openAt('/arcade/halo/blood-abc123?play=1', { replies });
     expect(await screen.findByText('Unexpected POST rooms/blood-abc123/join')).toBeTruthy();
     expect(screen.queryByText('Dropping you into the match…')).toBeNull();
+    replies['GET rooms/blood-abc123'] = { ...live, total_human_players: 3 };
+    await screen.findByText('Party · 3 players', {}, { timeout: 4000 });
+    expect(screen.getByRole('alert').textContent).toContain('Unexpected POST');
+    replies['POST rooms/blood-abc123/join'] = { ...live, launch_url: launchUrl('d') };
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(launchUrl('d')));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('restores the previous split-screen count when reserving seats fails', async () => {
+    openAt('/arcade/halo/blood-abc123', { replies: { 'GET rooms/blood-abc123': makeRoom() } });
+    const screens = await screen.findByLabelText('On this screen');
+    fireEvent.change(screens, { target: { value: '3' } });
+    expect((await screen.findByRole('alert')).textContent).toContain('Unexpected POST rooms/blood-abc123/ready');
+    expect(screens.value).toBe('1');
+  });
+
+  it('keeps a selectable invite in the party panel when clipboard access fails', async () => {
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
+    openAt('/arcade/halo/blood-abc123', { replies: { 'GET rooms/blood-abc123': makeRoom() } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }));
+    const link = await screen.findByText(`${window.location.origin}/arcade/halo/blood-abc123?play=1`);
+    expect(screen.getByRole('region', { name: 'Party' }).contains(link)).toBe(true);
   });
 
   it('says so when the arcade has no launch link for the game', async () => {

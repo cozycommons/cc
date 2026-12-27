@@ -276,3 +276,23 @@
 .halo-lobby-page :is(a, button, input, select, summary, [role="tab"], [role="radio"]) {
   scroll-margin-top: 76px;
 }
+
+.halo-ce-page .halo-card :is(code, .halo-toast),
+.halo-ce-page .halo-error {
+  overflow-wrap: anywhere;
+}
+
+.halo-ce-page .halo-card .halo-toast {
+  color: var(--cod-accent);
+  user-select: all;
+}
+
+.halo-ce-page.cod-lobby-page .cod-play {
+  white-space: normal;
+}
+
+@media (pointer: coarse) {
+  .halo-ce-page.cod-lobby-page :is(.halo-lobby-bar .halo-btn, .halo-btn, .halo-select) {
+    min-height: 44px;
+  }
+}

@@ -45,36 +45,38 @@ export function useCouchGamepads({ onStart, onBack }) {
   }, []);
 
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function' || typeof window.requestAnimationFrame !== 'function') {
       return undefined;
     }
     let rafId = 0;
-    let lastSig = '';
+    let firstIndex = -1;
     let lastMoveAt = 0;
     const prevButtons = new Map();
 
     const syncPads = (pulseIndex = -1) => {
       const current = readConnectedPads();
-      const sig = current.map((p) => `${p.index}:${p.id}`).join('|');
-      if (sig !== lastSig) {
-        lastSig = sig;
-        setPads(current.map((p, idx) => ({ index: p.index, slot: idx + 1, name: shortGamepadName(p.id) })));
-      }
+      const nextIndex = current[0]?.index ?? -1;
+      if (nextIndex !== firstIndex) prevButtons.clear();
+      firstIndex = nextIndex;
+      setPads(current.map((p, idx) => ({ index: p.index, slot: idx + 1, name: shortGamepadName(p.id) })));
       if (pulseIndex >= 0) {
         const hit = current.find((p) => p.index === pulseIndex);
         if (hit) pulsePad(hit, 95);
       }
-      return current;
     };
 
-    const onConnected = (e) => syncPads(e.gamepad ? e.gamepad.index : -1);
+    const onConnected = (e) => {
+      syncPads(e.gamepad ? e.gamepad.index : -1);
+      if (!rafId) rafId = window.requestAnimationFrame(poll);
+    };
     const onDisconnected = () => syncPads(-1);
     window.addEventListener('gamepadconnected', onConnected);
     window.addEventListener('gamepaddisconnected', onDisconnected);
 
     const poll = () => {
-      const current = syncPads(-1);
-      const p1 = current[0];
+      rafId = 0;
+      let p1;
+      try { p1 = navigator.getGamepads()[firstIndex]; } catch { return; }
       if (p1) {
         const now = performance.now();
         const pressed = (idx) => Boolean(p1.buttons?.[idx]?.pressed);
@@ -123,13 +125,13 @@ export function useCouchGamepads({ onStart, onBack }) {
       } else {
         prevButtons.clear();
       }
-      if (typeof window.requestAnimationFrame === 'function') {
+      if (firstIndex >= 0) {
         rafId = window.requestAnimationFrame(poll);
       }
     };
 
     syncPads(-1);
-    if (typeof window.requestAnimationFrame === 'function') {
+    if (firstIndex >= 0) {
       rafId = window.requestAnimationFrame(poll);
     }
     return () => {

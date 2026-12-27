@@ -690,3 +690,28 @@
     flex-direction: column;
   }
 }
+
+.mc-copy-fallback {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mc-copy-fallback code {
+  display: block;
+  user-select: all;
+}
+
+.mc-lobby :is(.mc-banner, .mc-address-row code, .mc-roster, .mc-linked-pill) {
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .mc-lobby :is(.mc-btn, .mc-icon-btn, .mc-link-remove, .mc-link-form input, .mc-nav > a, .mc-minimal-link) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  .mc-link-form input { font-size: 16px; }
+  .mc-minimal-link { display: inline-flex; align-items: center; }
+}

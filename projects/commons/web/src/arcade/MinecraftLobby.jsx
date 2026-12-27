@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Copy, Download, Power, RefreshCw, ShieldCheck, Trash2, Users } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { perArcadeAccount } from './perArcadeAccount.jsx';
@@ -12,12 +14,21 @@ import './minecraft-lobby.css';
 
 const DEFAULT_ADDRESS = 'cozycommons.dev:25565';
 
-function statusCopy(server) {
-  if (!server || server.state === 'unconfigured') {
-    return { label: 'Not configured', tone: 'muted', detail: 'Wake hook is not configured yet.' };
+function statusCopy(server, session, failed) {
+  if (session === null) {
+    return { label: 'Server status', tone: 'muted', detail: 'Sign in to check whether the server is online.' };
+  }
+  if (failed) {
+    return { label: 'Status unavailable', tone: 'warn', detail: 'Refresh the status before joining.' };
+  }
+  if (!server) {
+    return { label: 'Checking server…', tone: 'muted', detail: 'Checking whether the world is ready to join.' };
+  }
+  if (server.state === 'unconfigured') {
+    return { label: 'Not configured', tone: 'muted', detail: 'Server startup is unavailable.' };
   }
   if (server.state === 'unreachable') {
-    return { label: 'Unreachable', tone: 'warn', detail: 'Could not reach the VPS wake helper.' };
+    return { label: 'Unreachable', tone: 'warn', detail: 'Check your connection and refresh the server status.' };
   }
   if (server.state === 'online' || server.ready) {
     const count = Number(server.players_online || 0);
@@ -30,12 +41,12 @@ function statusCopy(server) {
     };
   }
   if (server.state === 'starting' || server.running) {
-    return { label: 'Waking up…', tone: 'starting', detail: 'Booting Beta 1.7.3 world (~3.5 seconds)…' };
+    return { label: 'Waking up…', tone: 'starting', detail: 'We’ll check automatically and let you know when you can join.' };
   }
   return {
     label: 'Asleep · 0 MB RAM',
     tone: 'asleep',
-    detail: 'Hibernating to save VPS resources. Click Wake Server to boot in ~3.5 seconds.',
+    detail: 'Choose Wake Server before joining from Prism Launcher.',
   };
 }
 
@@ -44,18 +55,20 @@ function MinecraftLobby({ session }) {
   const api = getUrl().replace(/\/$/, '');
 
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [username, setUsername] = useState('');
+  const pendingStatus = useRef(null);
+  const [statusFailed, setStatusFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [username, setUsername] = useState(null);
   const [saving, setSaving] = useState(false);
   const [waking, setWaking] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [copiedPackUrl, setCopiedPackUrl] = useState(false);
+  const [slowStart, setSlowStart] = useState(false);
+  const [copyResult, setCopyResult] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
   useEffect(() => registerPageAgent(), []);
 
-  const request = useCallback(async (path, method = 'GET', body) => {
+  const request = useCallback(async (path, method = 'GET', body, signal) => {
     const { data: res } = await supabase.auth.getSession();
     const token = res?.session?.access_token;
     if (!token) throw new Error('Sign in with Cozy Commons to manage your Minecraft access.');
@@ -64,54 +77,82 @@ function MinecraftLobby({ session }) {
     const resp = await fetch(`${api}/arcade/minecraft/${path}`, {
       method,
       headers,
+      signal,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     const payload = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      throw new Error(payload.detail || payload.error || `Request failed (${resp.status})`);
+      const message = payload.detail || payload.error;
+      throw new Error(typeof message === 'string' ? message : message?.message || `Request failed (${resp.status})`);
     }
     return payload;
   }, [api, supabase]);
 
-  const loadStatus = useCallback(async ({ silent = false } = {}) => {
-    if (!session) {
-      setLoading(false);
-      return;
-    }
-    if (!silent) setError('');
+  const loadStatus = useCallback(async () => {
+    if (!session || pendingStatus.current) return;
+    const controller = new AbortController();
+    pendingStatus.current = controller;
+    setRefreshing(true);
+    const timeout = setTimeout(() => controller.abort(), 12_000);
     try {
-      const payload = await request('status');
+      const payload = await request('status', 'GET', undefined, controller.signal);
+      if (pendingStatus.current !== controller) return;
+      if (!payload.server?.state) throw new Error('Missing server status');
+      setStatusFailed(false);
       setData(payload);
-      if (payload?.me?.username) {
-        setUsername((prev) => prev || payload.me.username);
-      }
-    } catch (err) {
-      if (!silent) setError(err.message);
+      setUsername((prev) => prev ?? payload.me?.username ?? '');
+    } catch {
+      if (pendingStatus.current === controller) setStatusFailed(true);
     } finally {
-      setLoading(false);
+      clearTimeout(timeout);
+      if (pendingStatus.current === controller) {
+        pendingStatus.current = null;
+        setRefreshing(false);
+      }
     }
   }, [request, session]);
 
-  useEffect(() => {
-    if (session === undefined) return;
-    loadStatus();
-  }, [session, loadStatus]);
+  function cancelStatus() {
+    pendingStatus.current?.abort();
+    pendingStatus.current = null;
+    setRefreshing(false);
+  }
 
   useEffect(() => {
-    if (!session || !data?.server) return undefined;
-    const state = data.server.state;
+    loadStatus();
+    return cancelStatus;
+  }, [loadStatus]);
+
+  const server = data?.server;
+  const state = server?.state;
+  useEffect(() => {
+    if (!session || saving || waking) return undefined;
     const ms = state === 'starting' ? 2000 : state === 'online' ? 15000 : 0;
     if (!ms) return undefined;
-    const id = setInterval(() => {
-      loadStatus({ silent: true });
-    }, ms);
+    const id = setInterval(loadStatus, ms);
     return () => clearInterval(id);
-  }, [session, data?.server?.state, loadStatus]);
+  }, [session, state, loadStatus, saving, waking]);
+
+  useEffect(() => {
+    if (state !== 'starting') return undefined;
+    const id = setTimeout(() => setSlowStart(true), 30_000);
+    return () => {
+      clearTimeout(id);
+      setSlowStart(false);
+    };
+  }, [state]);
+
+  useEffect(() => {
+    if (!copyResult?.copied) return undefined;
+    const id = setTimeout(() => setCopyResult(null), 1800);
+    return () => clearTimeout(id);
+  }, [copyResult]);
 
   async function handleLink(event) {
     event.preventDefault();
-    const trimmed = username.trim();
+    const trimmed = username?.trim();
     if (!trimmed) return;
+    cancelStatus();
     setSaving(true);
     setError('');
     setNotice('');
@@ -136,6 +177,7 @@ function MinecraftLobby({ session }) {
   }
 
   async function handleUnlink() {
+    cancelStatus();
     setSaving(true);
     setError('');
     setNotice('');
@@ -156,17 +198,19 @@ function MinecraftLobby({ session }) {
   }
 
   async function handleWake() {
+    cancelStatus();
     setWaking(true);
     setError('');
     setNotice('');
     try {
       const res = await request('wake', 'POST');
+      if (!res.server?.state) throw new Error('Could not confirm startup. Refresh the server status.');
       rememberGame('minecraft-beta');
       setData((prev) => ({
         ...(prev || { me: { linked: false }, allowlist: [] }),
         server: res.server,
       }));
-      setNotice(res.server?.ready ? 'Server is online and ready to join!' : 'Waking server (~3.5s)…');
+      setStatusFailed(false);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -174,14 +218,12 @@ function MinecraftLobby({ session }) {
     }
   }
 
-  async function handleCopyAddress() {
-    const addr = data?.server?.address || DEFAULT_ADDRESS;
+  async function copy(value) {
     try {
-      await navigator.clipboard.writeText(addr);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
+      await navigator.clipboard.writeText(value);
+      setCopyResult({ value, copied: true });
     } catch {
-      setNotice(`Server address: ${addr}`);
+      setCopyResult({ value, copied: false });
     }
   }
 
@@ -189,18 +231,8 @@ function MinecraftLobby({ session }) {
   const shadersPackUrl = `${api}/arcade/minecraft/prism-pack.zip?preset=shaders`;
   const minimalPackUrl = `${api}/arcade/minecraft/prism-pack.zip?preset=minimal`;
 
-  async function handleCopyPackUrl() {
-    try {
-      await navigator.clipboard.writeText(packUrl);
-      setCopiedPackUrl(true);
-      setTimeout(() => setCopiedPackUrl(false), 1800);
-    } catch {
-      setNotice(`Prism import URL: ${packUrl}`);
-    }
-  }
-
-  const server = data?.server;
-  const status = statusCopy(server);
+  const status = statusCopy(server, session, statusFailed);
+  const copied = copyResult?.copied && copyResult.value;
   const address = server?.address || DEFAULT_ADDRESS;
   const allowlist = data?.allowlist || [];
   const me = data?.me;
@@ -218,47 +250,53 @@ function MinecraftLobby({ session }) {
 
         <header className="mc-hero">
           <div className="mc-hero-copy">
-            <p className="mc-eyebrow">Cozy Survival · Scale-to-Zero</p>
             <h1>Beta Minecraft Server</h1>
             <p className="mc-lead">
               Classic Beta 1.7.3 survival with real Mojang sign-in and a Cozy Commons allowlist.
-              Sleeps at 0 MB RAM when nobody is online and wakes in ~3.5 seconds.
+              Play on Windows or an Apple Silicon Mac with Prism Launcher.
             </p>
           </div>
           <div className="mc-status-card" data-tone={status.tone}>
             <div className="mc-status-top">
               <span className="mc-dot" aria-hidden="true" />
-              <strong>{status.label}</strong>
+              <strong role="status">{status.label}</strong>
               {session && (
-                <button
+                <Button
                   type="button"
                   className="mc-icon-btn"
-                  onClick={() => loadStatus()}
+                  size="icon" variant="ghost"
+                  onClick={loadStatus}
+                  disabled={refreshing || waking || saving}
                   aria-label="Refresh server status"
                   title="Refresh status"
                 >
                   <RefreshCw size={14} aria-hidden="true" />
-                </button>
+                </Button>
               )}
             </div>
-            <p className="mc-status-detail">{status.detail}</p>
+            <p className="mc-status-detail">
+              {slowStart && !statusFailed ? 'Startup is taking longer than usual. We’re still checking the server.' : status.detail}
+            </p>
             <div className="mc-address-row">
               <code>{address}</code>
-              <button type="button" className="mc-btn mc-btn-secondary" onClick={handleCopyAddress}>
-                {copied ? <><Check size={14} aria-hidden="true" /> Copied</> : <><Copy size={14} aria-hidden="true" /> Copy</>}
-              </button>
+              <Button type="button" className="mc-btn mc-btn-secondary" onClick={() => copy(address)}>
+                {copied === address ? <><Check size={14} aria-hidden="true" /> Copied</> : <><Copy size={14} aria-hidden="true" /> Copy</>}
+              </Button>
             </div>
-            {session && (
+            {copyResult?.value === address && !copyResult.copied && (
+              <p className="mc-status-detail" role="status">Select the address above and copy it manually.</p>
+            )}
+            {session && state && state !== 'unconfigured' && !statusFailed && (
               <div className="mc-status-actions">
-                <button
+                <Button
                   type="button"
                   className="mc-btn mc-btn-primary"
-                  disabled={waking || server?.state === 'online' || server?.state === 'starting' || server?.state === 'unconfigured'}
+                  disabled={waking || !['asleep', 'unreachable'].includes(state)}
                   onClick={handleWake}
                 >
                   <Power size={15} aria-hidden="true" />
-                  {waking ? 'Waking…' : server?.state === 'online' ? 'Server Online' : server?.state === 'starting' ? 'Waking up…' : 'Wake Server'}
-                </button>
+                  {waking ? 'Waking…' : state === 'online' ? 'Server Online' : state === 'starting' ? 'Waking up…' : 'Wake Server'}
+                </Button>
               </div>
             )}
           </div>
@@ -271,7 +309,7 @@ function MinecraftLobby({ session }) {
           <SignInGate title="Sign in to play Beta Minecraft">
             The server only lets in Cozy Commons members. Sign in to link your Minecraft Java username and wake it.
           </SignInGate>
-        ) : (
+        ) : data && (
           <div className="mc-grid">
             <section className="mc-card" aria-labelledby="mc-link-heading">
               <h2 id="mc-link-heading"><ShieldCheck size={18} aria-hidden="true" /> Your Minecraft Account</h2>
@@ -281,21 +319,21 @@ function MinecraftLobby({ session }) {
               </p>
               <form className="mc-link-form" onSubmit={handleLink}>
                 <label className="mc-sr-only" htmlFor="mc-username-input">Minecraft Java username</label>
-                <input
+                <Input
                   id="mc-username-input"
                   type="text"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  value={username ?? ''}
+                  onValueChange={setUsername}
                   placeholder="Minecraft Java username"
                   minLength={3}
                   maxLength={16}
                   pattern="[A-Za-z0-9_]{3,16}"
-                  disabled={saving || loading}
+                  disabled={saving}
                   required
                 />
-                <button type="submit" className="mc-btn mc-btn-primary" disabled={saving || loading}>
+                <Button type="submit" className="mc-btn mc-btn-primary" disabled={saving}>
                   {saving ? 'Verifying…' : me?.linked ? 'Update name' : 'Verify & Allowlist'}
-                </button>
+                </Button>
               </form>
               {me?.linked && (
                 <div className="mc-linked-pill">
@@ -303,14 +341,16 @@ function MinecraftLobby({ session }) {
                     Allowlisted as <strong>{me.username}</strong>
                     {me.verified ? ' · Mojang verified' : ''}
                   </span>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
+                    data-agent-confirm="Remove your Minecraft account from the server allowlist"
                     className="mc-link-remove"
                     onClick={handleUnlink}
                     disabled={saving}
                   >
                     <Trash2 size={14} aria-hidden="true" /> Unlink
-                  </button>
+                  </Button>
                 </div>
               )}
             </section>
@@ -320,9 +360,7 @@ function MinecraftLobby({ session }) {
                 <Users size={18} aria-hidden="true" /> Cozy Allowlist
                 <span className="mc-count">{allowlist.length}</span>
               </h2>
-              {loading ? (
-                <p className="mc-muted">Loading allowlist…</p>
-              ) : allowlist.length === 0 ? (
+              {allowlist.length === 0 ? (
                 <p className="mc-muted">No Cozy members have linked a Minecraft username yet.</p>
               ) : (
                 <ul className="mc-roster">
@@ -379,9 +417,15 @@ function MinecraftLobby({ session }) {
               <a className="mc-btn mc-btn-secondary" href={shadersPackUrl} download="cozy-beta-1.7.3-shaders-prism.zip">
                 <Download size={14} aria-hidden="true" /> + Shaders Pack
               </a>
-              <button type="button" className="mc-btn mc-btn-secondary" onClick={handleCopyPackUrl}>
-                {copiedPackUrl ? <><Check size={14} aria-hidden="true" /> Copied URL</> : <><Copy size={14} aria-hidden="true" /> Copy Import URL</>}
-              </button>
+              <Button type="button" className="mc-btn mc-btn-secondary" onClick={() => copy(packUrl)}>
+                {copied === packUrl ? <><Check size={14} aria-hidden="true" /> Copied URL</> : <><Copy size={14} aria-hidden="true" /> Copy Import URL</>}
+              </Button>
+              {copyResult?.value === packUrl && !copyResult.copied && (
+                <div className="mc-copy-fallback" role="status">
+                  Copy this URL into Prism Launcher
+                  <code>{packUrl}</code>
+                </div>
+              )}
               <a className="mc-minimal-link" href={minimalPackUrl} download="cozy-beta-1.7.3-minimal-prism.zip">
                 Minimal vanilla pack
               </a>

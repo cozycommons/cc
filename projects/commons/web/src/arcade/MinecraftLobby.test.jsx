@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import MinecraftLobby from './MinecraftLobby';
 
@@ -16,7 +16,7 @@ vi.mock('../contexts/SupabaseContext', () => ({
 }));
 
 vi.mock('../api', () => ({
-  getUrl: () => 'https://api.cozycommons.dev',
+  getUrl: () => 'https://api.invalid',
 }));
 
 describe('MinecraftLobby', () => {
@@ -27,6 +27,65 @@ describe('MinecraftLobby', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  function openLobby() {
+    render(<MemoryRouter initialEntries={['/arcade/minecraft']}><MinecraftLobby /></MemoryRouter>);
+  }
+
+  const status = (state) => ({
+    ok: true,
+    json: async () => ({ server: { state }, me: { linked: false }, allowlist: [] }),
+  });
+
+  it('shows guests the sign-in gate without claiming the server is unconfigured', async () => {
+    mockSupabase.auth.getSession.mockResolvedValueOnce({ data: { session: null } });
+    openLobby();
+    await screen.findByText('Sign in to play Beta Minecraft');
+    expect(screen.queryByText('Not configured')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Wake Server' })).toBeNull();
+  });
+
+  it('recovers from a failed status request without showing a fake empty allowlist', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(status('asleep')));
+    openLobby();
+    await screen.findByText('Status unavailable');
+    expect(screen.queryByText(/No Cozy members/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh server status' }));
+    await screen.findByRole('button', { name: 'Wake Server' });
+    expect(screen.queryByText('Status unavailable')).toBeNull();
+  });
+
+  it('ignores an old refresh after waking and clears startup feedback when the server is online', async () => {
+    let answer;
+    const delayed = new Promise((resolve) => { answer = resolve; });
+    const fetch = vi.fn().mockResolvedValueOnce(status('asleep')).mockReturnValueOnce(delayed)
+      .mockResolvedValueOnce(status('starting')).mockResolvedValue(status('online'));
+    vi.stubGlobal('fetch', fetch);
+    openLobby();
+    const wake = await screen.findByRole('button', { name: 'Wake Server' });
+    const refresh = screen.getByRole('button', { name: 'Refresh server status' });
+    fireEvent.click(refresh);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    fireEvent.click(wake);
+    await screen.findByText(/check automatically/);
+    expect(fetch.mock.calls[1][1].signal.aborted).toBe(true);
+    await act(async () => answer(status('asleep')));
+    expect(screen.queryByRole('button', { name: 'Wake Server' })).toBeNull();
+    fireEvent.click(refresh);
+    await screen.findByText('Online · Ready');
+    expect(screen.queryByText(/Waking/)).toBeNull();
+  });
+
+  it('puts the manual import URL beside the pack controls when copying fails', async () => {
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
+
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(status('online')));
+    openLobby();
+    await screen.findByText('Online · Ready');
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Import URL' }));
+    const url = await screen.findByText('https://api.invalid/arcade/minecraft/prism-pack.zip');
+    expect(url.closest('section').getAttribute('aria-labelledby')).toBe('mc-guide-heading');
   });
 
   it('shows hibernating status, links a Minecraft username, and wakes the server', async () => {
@@ -93,13 +152,13 @@ describe('MinecraftLobby', () => {
 
     expect(await screen.findByText(/Asleep · 0 MB RAM/i)).toBeTruthy();
     const packLink = screen.getByRole('link', { name: /Download Cozy QoL Pack/i });
-    expect(packLink.getAttribute('href')).toBe('https://api.cozycommons.dev/arcade/minecraft/prism-pack.zip');
+    expect(packLink.getAttribute('href')).toBe('https://api.invalid/arcade/minecraft/prism-pack.zip');
     const shadersLink = screen.getByRole('link', { name: /\+ Shaders Pack/i });
-    expect(shadersLink.getAttribute('href')).toBe('https://api.cozycommons.dev/arcade/minecraft/prism-pack.zip?preset=shaders');
+    expect(shadersLink.getAttribute('href')).toBe('https://api.invalid/arcade/minecraft/prism-pack.zip?preset=shaders');
     const minimalLink = screen.getByRole('link', { name: /Minimal vanilla pack/i });
-    expect(minimalLink.getAttribute('href')).toBe('https://api.cozycommons.dev/arcade/minecraft/prism-pack.zip?preset=minimal');
+    expect(minimalLink.getAttribute('href')).toBe('https://api.invalid/arcade/minecraft/prism-pack.zip?preset=minimal');
 
-    fireEvent.change(screen.getByPlaceholderText('Minecraft Java username'), { target: { value: 'notch' } });
+    fireEvent.input(screen.getByPlaceholderText('Minecraft Java username'), { target: { value: 'notch' } });
     fireEvent.click(screen.getByRole('button', { name: /Verify & Allowlist/i }));
 
     expect(await screen.findByText(/Allowlisted as/i)).toBeTruthy();
