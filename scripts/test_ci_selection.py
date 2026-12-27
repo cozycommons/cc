@@ -880,9 +880,12 @@ class FrontendBuildParityTests(unittest.TestCase):
     def test_bundle_budget_error_prefix_matches_arcade_staging_patch(self):
         bundle_script = (ROOT / "projects/commons/web/scripts/check-bundle-size.js").read_text()
         staging_script = (ROOT / "scripts/arcade-staging/stack.py").read_text()
-        match = re.search(r'PRODUCTION_PAGE_BUDGET_FAILURE\s*=\s*"([^"]+)"', staging_script)
-        self.assertIsNotNone(match)
-        self.assertIn(match.group(1), bundle_script)
+        block = re.search(r"PRODUCTION_PAGE_BUDGET_FAILURES = \(\n(.*?)\n\)", staging_script, re.S)
+        self.assertIsNotNone(block)
+        failures = re.findall(r'"([^"]+)"', block.group(1))
+        self.assertEqual(len(failures), bundle_script.count("gzip budget exceeded"))
+        for failure in failures:
+            self.assertIn(failure, bundle_script)
 
 
 if __name__ == "__main__":

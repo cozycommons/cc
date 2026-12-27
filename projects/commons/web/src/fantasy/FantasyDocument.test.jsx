@@ -33,3 +33,24 @@ it('reloads when browser history returns to another project', async () => {
   });
   await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
 });
+
+// nginx decodes the path and merges slashes before it picks this document, so it also arrives at
+// addresses the router does not match. Reloading one of those would fetch this document again, forever.
+it.each([
+  ['/fantasy%2F1-2', '/fantasy/1-2'],
+  ['/fantasy%2f1-2?tab=days#top', '/fantasy/1-2?tab=days#top'],
+  ['//fantasy', '/fantasy'],
+  ['//fantasy//1-2', '/fantasy/1-2'],
+  ['/x%2F..%2Ffantasy', '/fantasy'],
+  ['/fantasy%2F%FF', '/fantasy'],
+])('opens %s at %s without reloading', async (address, canonical) => {
+  window.history.replaceState({}, '', window.location.origin + address);
+  const reload = vi.fn();
+  render(<React.StrictMode><FantasyDocument reload={reload} /></React.StrictMode>);
+  expect(await screen.findByText('Fantasy page')).toBeInTheDocument();
+  expect(window.location.href).toBe(window.location.origin + canonical);
+  expect(reload).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('link', { name: 'Dice' }));
+  await waitFor(() => expect(reload).toHaveBeenCalled());
+  expect(window.location.pathname).toBe('/dice');
+});
