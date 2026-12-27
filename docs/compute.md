@@ -158,6 +158,15 @@ packages to your derived image if declarations need them. The same image can run
 `python -m compute.worker --root /data/worker` with worker configuration. This change
 does not provision Coolify, deploy a service, or modify the PC's live configuration.
 
+## External media GPU jobs (`compute.media_jobs`)
+
+`projects/commons/backend/compute/media_jobs.py` provides storage-agnostic FFmpeg jobs for external producers (such as `jasonkeung` Media):
+
+- `media.render_edit@1` (`cpu=4`, `memory_mb=8192`, `gpu=1`, 3600s timeout): downloads presigned source URLs, renders clip segments + concatenates, and uploads the output MP4 via presigned `PUT`.
+- `media.generate_proxy@1` (`cpu=2`, `memory_mb=4096`, `gpu=1`, 1800s timeout): downloads a presigned source video, transcodes a 720p H.264 proxy, and uploads it via presigned `PUT`.
+
+Both jobs auto-probe `h264_nvenc` (overridable via `CC_MEDIA_VIDEO_ENCODER=auto|h264_nvenc|libx264`) and fall back to `libx264` if NVENC is unavailable. Enable by adding `compute.media_jobs` to `CC_JOB_MODULES` on both the API and GPU worker, and granting a `"media"` token in `CC_COMPUTE_PROJECT_TOKENS`.
+
 ## Validation
 
 ```sh
