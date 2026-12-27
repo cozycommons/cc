@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TABLE_JOIN_PATH } from "../../../src/contracts/limits.ts";
-import type { AvatarId, TableDetail, TableSummary } from "../../../src/contracts/table.ts";
+import type { AvatarId, RecentBite, TableDetail, TableSummary } from "../../../src/contracts/table.ts";
 import type { BiteItem } from "../../../src/contracts/watch.ts";
 import type { ShellProps } from "../shell";
 import { tablesApi } from "../clients/tables";
@@ -23,6 +23,7 @@ interface TableOptions extends Pick<ShellProps, "lane" | "userId" | "prefs"> {
   ready: boolean;
   settled: boolean;
   prefer: readonly string[];
+  recent: readonly RecentBite[];
 }
 
 export interface Playing {
@@ -33,7 +34,7 @@ export interface Playing {
   substituted: boolean;
 }
 
-export function useTable({ lane, userId, prefs, companion, bites, ready, settled, prefer }: TableOptions) {
+export function useTable({ lane, userId, prefs, companion, bites, ready, settled, prefer, recent }: TableOptions) {
   const [tables, setTables] = useState<TableSummary[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [table, setTable] = useState<TableDetail | null>(null);
@@ -102,7 +103,10 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
   const family = table && table.id === activeId ? table : null;
   const alone = tables !== null && activeId === null;
   const today = soloDay();
-  const dinerFor = (day: string, seed: string) => ({ feed: feedPool(bites), open: openPool, lane, kids, day, seed, prefer });
+  const dinerFor = (day: string, seed: string) => ({
+    feed: feedPool(bites), open: openPool, lane, kids, day, seed, prefer,
+    seen: new Map(recent.map((bite) => [bite.id, bite.day])),
+  });
 
   const dishesFor = (detail: TableDetail) => proposeDishes(dinerFor(detail.day, `${detail.id} ${detail.day}`));
   const unlocked = family && family.bites.length < 3 ? family : null;

@@ -4,6 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { ALargeSmall, ArrowLeft, House, Library, NotebookText, Play, X, type LucideIcon } from "lucide-react";
 import { defaultUserPrefs } from "../../src/contracts/defaults.ts";
+import type { RecentBite } from "../../src/contracts/table.ts";
 import type { UserPrefs, UserPrefsPatch } from "../../src/contracts/words.ts";
 import {
   fridgeApi,
@@ -24,7 +25,7 @@ import { Critter } from "./critters/Critter";
 import { Scene } from "./critters/Scene";
 import { LazyBoundary } from "./LazyBoundary";
 import { lazyView } from "./lazyView";
-import { courseLibraries, newestPerLabel, SCREENING_LABEL, WATCH_FEED_LABEL } from "./libraries";
+import { courseLibraries, CURRICULUM_LABEL, newestPerLabel, SCREENING_LABEL, WATCH_FEED_LABEL } from "./libraries";
 import { sectionNames } from "./library/sections";
 import { forgetJoin, librarySections, loadPlace, openedPlace, placeOf, savePlace, tabKeys, type Place, type TabKey } from "./navigation";
 import { findCatalogLibrary } from "./roadmapModel";
@@ -49,6 +50,7 @@ const warmViews = [WatchView, JourneyView, WordsView, GraphView, LibraryHub, Pra
 const WARM_CHUNKS_MS = 2_500;
 const noLibraries: FridgeLibraryItem[] = [];
 const noCards: EarCard[] = [];
+const noBites: RecentBite[] = [];
 
 type PackSource = "open" | "fridge";
 type FridgeStatus = "loading" | "ready" | "absent" | "failed" | "retrying";
@@ -388,6 +390,12 @@ export default function SproutApp() {
     }
   }
 
+  function handleBitePlayed(bite: RecentBite) {
+    setState((prev) =>
+      prev ? { ...prev, recent_bites: [bite, ...(prev.recent_bites ?? []).filter(({ id }) => id !== bite.id)] } : prev,
+    );
+  }
+
   async function handleBridgeToggle(checked: boolean) {
     try {
       const nextPrefs = await sproutApi.updatePrefs({ bridge_visible: checked });
@@ -623,6 +631,8 @@ export default function SproutApp() {
                   completedLessons={state.completed_lessons ?? []}
                   cards={allCards}
                   reviews={state.stats.total_reviews}
+                  recentBites={state.recent_bites ?? noBites}
+                  onBitePlayed={handleBitePlayed}
                   onOpenCourse={(courseId) => go({ tab: "library", section: "courses" }, { course: { courseId } })}
                   onOpenLibrary={(section) => go({ tab: "library", section })}
                   onOpenShow={(id) => go({ tab: "library", section: "movies" }, { show: id })}
@@ -683,6 +693,7 @@ export default function SproutApp() {
                   userId={userId}
                   openBank={openBank}
                   courseItems={courseItems}
+                  curriculum={libraryFor(CURRICULUM_LABEL)}
                   screening={libraryFor(SCREENING_LABEL)}
                   corpusLibrary={libraryFor("sprout-corpus")}
                   courseTarget={courseTarget}

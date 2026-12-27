@@ -1,3 +1,4 @@
+import type { RecentBite } from "../../src/contracts/table.ts";
 import type { LaneType } from "../../src/contracts/watch.ts";
 import type { ReviewExtras, UserPrefs } from "../../src/contracts/words.ts";
 import { isLibraryList } from "./libraries";
@@ -67,6 +68,7 @@ export interface SproutState {
   ear_cards: EarCard[];
   tutor_sessions: TutorSession[];
   completed_lessons?: string[];
+  recent_bites?: RecentBite[];
   stats: {
     total_cards: number;
     due_cards: number;

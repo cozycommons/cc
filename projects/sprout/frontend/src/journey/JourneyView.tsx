@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { X } from "lucide-react";
+import type { BiteFeedback, RecentBite } from "../../../src/contracts/table.ts";
 import type { EarCard, FridgeLibraryItem } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { Critter } from "../critters/Critter";
@@ -13,6 +14,7 @@ import type { LibrarySection } from "../navigation";
 import type { ShadowRequest, ShellProps } from "../shell";
 import { BitePlayer } from "../table/BitePlayer";
 import { receipt } from "../table/bites";
+import { recordBite } from "../table/client";
 import { openPool } from "../table/openBites";
 import { SeatForm } from "../table/SeatForm";
 import { useTable, type Playing } from "../table/useTable";
@@ -43,6 +45,8 @@ export interface JourneyViewProps extends ShellProps {
   completedLessons: readonly string[];
   cards: readonly EarCard[] | null;
   reviews: number;
+  recentBites: readonly RecentBite[];
+  onBitePlayed: (bite: RecentBite) => void;
   onOpenCourse: (courseId: string) => void;
   onOpenLibrary: (section: LibrarySection) => void;
   onOpenShow: (id: string) => void;
@@ -78,6 +82,8 @@ export function JourneyView({
   completedLessons,
   cards,
   reviews,
+  recentBites,
+  onBitePlayed,
   onOpenCourse,
   onOpenLibrary,
   onOpenShow,
@@ -114,6 +120,7 @@ export function JourneyView({
     prefer: (active?.stop[lane].nodes ?? []).flatMap((id) =>
       id.startsWith("pattern:") && masteryOf(id) === 0 ? [id.slice("pattern:".length)] : [],
     ),
+    recent: recentBites,
   });
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
@@ -133,6 +140,16 @@ export function JourneyView({
     if (!playing && played.current) heading.current?.focus({ preventScroll: true });
     played.current = playing !== null;
   }, [playing]);
+
+  const record = ({ bite, day: on }: Playing, feedback?: BiteFeedback) =>
+    recordBite({ bite_id: bite.id, lane: bite.lane, day: on, ...(feedback ? { feedback } : {}) });
+
+  const playingKey = playing && `${playing.day} ${playing.bite.id}`;
+  useEffect(() => {
+    if (!playing) return;
+    onBitePlayed({ id: playing.bite.id, day: playing.day });
+    void record(playing).catch(() => undefined);
+  }, [playingKey]);
 
   const [opening, setOpening] = useState(false);
   async function play(slot: number) {
@@ -224,6 +241,7 @@ export function JourneyView({
           onOpenCourseLesson={onOpenCourseLesson}
           onProgress={() => void progress.refresh()}
           onFinish={(score) => finish(playing, score)}
+          onFeedback={(feedback) => record(playing, feedback)}
           onUnavailable={() => setPlaying(table.open(playing.slot, true))}
           onClose={() => setPlaying(null)}
         />

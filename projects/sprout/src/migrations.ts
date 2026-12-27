@@ -84,6 +84,20 @@ export const sproutMigrations: readonly SproutMigration[] = [
       "ALTER TABLE user_prefs ADD COLUMN journey_marks TEXT NOT NULL DEFAULT '{}'",
     ],
   },
+  {
+    id: 4,
+    name: "bite_history",
+    statements: [
+      `CREATE TABLE IF NOT EXISTS bite_history (
+        bite_id TEXT NOT NULL,
+        day TEXT NOT NULL,
+        lane TEXT NOT NULL,
+        feedback TEXT CHECK (feedback IN ('again', 'boring', 'too_hard')),
+        seen_at TEXT NOT NULL,
+        PRIMARY KEY (bite_id, day)
+      )`,
+    ],
+  },
 ];
 
 export function runSproutMigrations(

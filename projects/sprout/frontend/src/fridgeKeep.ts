@@ -8,14 +8,26 @@ const urlOf = (libraryId: string, path: string) => new URL(`/_kept/${libraryId}/
 
 // A published library never changes, so its files can be reused until the library is gone from the list.
 export async function keptJson(libraryId: string, path: string, load: () => Promise<unknown>): Promise<unknown> {
-  const cache = await globalThis.caches?.open(CACHE).catch(() => undefined);
-  const url = urlOf(libraryId, path);
-  const held = await cache?.match(url).then((response) => response?.json(), () => undefined);
+  const held = await heldJson(libraryId, path);
   if (held !== undefined) return held;
   const data = await load();
-  await cache?.put(url, Response.json(data)).catch(() => undefined);
+  await holdJson(libraryId, path, data);
   return data;
 }
+
+const openCache = () => globalThis.caches?.open(CACHE).catch(() => undefined);
+
+export async function heldJson(libraryId: string, path: string): Promise<unknown> {
+  const response = await (await openCache())?.match(urlOf(libraryId, path)).catch(() => undefined);
+  return response?.json().catch(() => undefined);
+}
+
+export async function holdJson(libraryId: string, path: string, data: unknown): Promise<void> {
+  await (await openCache())?.put(urlOf(libraryId, path), Response.json(data)).catch(() => undefined);
+}
+
+/** Holds a label's last working file. It outlives a republish and goes when the label leaves the list. */
+export const lastGoodId = (label: string) => `last-good-${encodeURIComponent(label)}`;
 
 export function keptLibraries(userId: string | null): FridgeLibraryItem[] | null {
   try {
@@ -33,7 +45,8 @@ export function keepLibraries(userId: string | null, libraries: FridgeLibraryIte
   } catch {
     window.localStorage.removeItem(listKey(userId));
   }
-  void dropFiles((url) => !libraries.some(({ library_id }) => url.includes(`/_kept/${library_id}/`)));
+  const wanted = libraries.flatMap(({ library_id, label }) => [library_id, lastGoodId(label)]);
+  void dropFiles((url) => !wanted.some((id) => url.includes(`/_kept/${id}/`)));
 }
 
 async function dropFiles(unwanted: (url: string) => boolean): Promise<void> {

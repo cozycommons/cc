@@ -74,6 +74,22 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     });
   }
 
+  test("bite history keeps the last day and the feedback, and travels with an export", async () => {
+    const user = "10000000-0000-4000-8000-0000000000b1";
+    const seen = (body: Record<string, unknown>) => req("/api/sprout/bites/seen", { method: "POST", user, body: { lane: "mandarin", ...body } });
+    for (const day of ["2026-12-20", "2026-12-24"]) expect((await seen({ bite_id: "noodles", day })).status).toBe(200);
+    await seen({ bite_id: "noodles", day: "2026-12-24", feedback: "too_hard" });
+    await seen({ bite_id: "noodles", day: "2026-12-24" });
+    await seen({ bite_id: "tea", day: "2026-12-22", feedback: "again" });
+    expect((await seen({ bite_id: "tea", day: "2026-12-22", feedback: "meh" })).status).toBe(422);
+    expect((await seen({ bite_id: "tea", day: "today" })).status).toBe(422);
+    const state = (await (await req("/api/sprout/state", { user })).json()) as { recent_bites: unknown };
+    expect(state.recent_bites).toEqual([{ id: "noodles", day: "2026-12-24" }, { id: "tea", day: "2026-12-22" }]);
+    const headers = { Authorization: `Bearer ${MIGRATION_TOKEN}`, "X-Migration-User": user };
+    const { tables } = (await (await req("/_admin/export", { headers })).json()) as { tables: { bite_history: { feedback: string | null }[] } };
+    expect(tables.bite_history.map(({ feedback }) => feedback).sort()).toEqual(["again", "too_hard", null].sort());
+  });
+
   test("serves /health and fails closed on missing or invalid X-Commons-App-User", async () => {
     const health = await req("/health");
     expect(health.status).toBe(200);

@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defaultUserPrefs } from "../../../src/contracts/defaults.ts";
 import type { NodeMastery } from "../../../src/contracts/graph.ts";
+import type { RecentBite } from "../../../src/contracts/table.ts";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
 import feedJson from "../../../tests/fixtures/feed.json";
 import graphJson from "../../../tests/fixtures/graph.json";
@@ -69,12 +70,15 @@ describe("JourneyView", () => {
   let requests: { url: string; method: string; body: unknown }[];
   let inviteStatus: number;
   let seated: boolean;
+  let saveFeedback = false;
   const onOpenClip = vi.fn();
   const onOpenCourseLesson = vi.fn();
   const onOpenGraph = vi.fn();
   const onOpenCourse = vi.fn();
   const onPrefsChange = vi.fn();
   const noLessons: string[] = [];
+  const noBites: RecentBite[] = [];
+  const onBitePlayed = vi.fn();
   let courseItems: FridgeLibraryItem[];
   const onShadow = vi.fn<(request: ShadowRequest) => void>();
 
@@ -101,6 +105,8 @@ describe("JourneyView", () => {
         completedLessons={noLessons}
         cards={[]}
         reviews={0}
+        recentBites={noBites}
+        onBitePlayed={onBitePlayed}
         onOpenCourse={onOpenCourse}
         onOpenLibrary={() => {}}
         onOpenShow={() => {}}
@@ -154,6 +160,7 @@ describe("JourneyView", () => {
         return Response.json({ detail: "You are not at this table" }, { status: 403 });
       }
       if (url.endsWith(`/tables/${TABLE}`)) return Response.json(table);
+      if (saveFeedback && url.endsWith("/bites/seen")) return Response.json({});
       if (url.endsWith("/invite")) {
         return inviteStatus === 200
           ? Response.json({ token: `${TABLE}.${"A".repeat(43)}` })
@@ -327,6 +334,25 @@ describe("JourneyView", () => {
     await click(button("I know this"));
     expect(onPrefsChange).toHaveBeenLastCalledWith({ journey_marks: { "cantonese-aha-moments": "known" } });
     expect(requests.some(({ method, body }) => method === "POST" && JSON.stringify(body).includes("pattern:jyun4-loi4"))).toBe(true);
+  });
+
+  test("playing a bite records it, and one tap says how it was", async () => {
+    await render();
+    await click(container.querySelector<HTMLElement>("button.jn-bite"));
+    const seen = () => requests.filter(({ url }) => url.endsWith("/bites/seen")).map(({ body }) => body as Record<string, string>);
+    expect(seen()).toEqual([{ bite_id: expect.stringMatching(/^family-/), lane: "cantonese", day: soloDay() }]);
+    expect(onBitePlayed).toHaveBeenCalledWith({ id: seen()[0].bite_id, day: soloDay() });
+    for (let step = 0; step < 12 && !button("Too hard"); step += 1) {
+      const option = container.querySelector<HTMLElement>(".tb-option:not([disabled])");
+      if (option) await click(option);
+      await click(button("Continue") ?? button("Finish bite"));
+    }
+    await click(button("Too hard"));
+    expect(container.textContent).toContain("That did not save");
+    saveFeedback = true;
+    await click(button("Too hard"));
+    expect(seen().at(-1)).toEqual({ ...seen()[0], feedback: "too_hard" });
+    expect(container.textContent).toContain("Thanks, noted.");
   });
 
   test("a solo learner's finished bites come back after a reload", async () => {

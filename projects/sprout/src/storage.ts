@@ -119,6 +119,7 @@ const EXPORT_TABLES = [
   "user_prefs",
   "my_tables",
   "graph_progress",
+  "bite_history",
 ] as const;
 
 type ExportTable = (typeof EXPORT_TABLES)[number];
@@ -221,6 +222,7 @@ export async function migrationRequest(
     ],
     my_tables: ["table_id", "name", "joined_at"],
     graph_progress: ["node_id", "mastery", "updated_at"],
+    bite_history: ["bite_id", "day", "lane", "feedback", "seen_at"],
   };
 
   try {
