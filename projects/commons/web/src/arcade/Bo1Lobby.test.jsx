@@ -1149,7 +1149,13 @@ describe('Black Ops files in a room', () => {
   const webGpu = (value) => Object.defineProperty(navigator, 'gpu', { configurable: true, value });
   const chromium = (brands) => Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: brands });
 
-  beforeEach(() => { localStorage.clear(); localStorage.setItem('cozy-bo1-early-files', '1'); chromium({ brands: [] }); webGpu({}); });
+  beforeEach(() => {
+    mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+    localStorage.clear();
+    localStorage.setItem('cozy-bo1-early-files', '1');
+    chromium({ brands: [] });
+    webGpu({});
+  });
   afterEach(() => { cleanup(); delete navigator.userAgentData; delete navigator.connection; delete navigator.gpu; });
 
   it('gets the map in the background, and tells the room how far it is', async () => {
@@ -1243,6 +1249,7 @@ describe('Black Ops files in a room', () => {
     serve(roomFor(false, 100, { map: 'mp_later', map_label: 'Later' }));
     renderAt('/arcade/bo1/mp-1a2b3c');
     expect((await screen.findByText('Main files ready')).className).not.toContain('ready');
+    await waitFor(() => expect(frame()).toBeTruthy());
     tell({ type: 'bo1-kept', map: 'mp_later', percent: 100 });
     expect(await screen.findByText('The main files for Later are on this computer. The rest loads when you play.')).toBeTruthy();
     expect(screen.queryByText(/Map ready|is ready on this computer/)).toBeNull();
