@@ -1,3 +1,4 @@
+import { batchScenery } from './rhinoBatches';
 import * as T from 'three';
 
 const { sin, cos, max } = Math;
@@ -87,6 +88,7 @@ export function orchard(world, landscape, shape) {
     shape(world, 'ball', 0x838278, x + 0.8, 0.19, z, 0.9, 0.62, 0.89);
     if (i < 14) landscape.grass(world, x * 0.75, 0, z * 0.75, 5, 5);
   }
+  batchScenery(world);
   for (let i = 0; i < required + 8; i++) {
     const angle = i * 2.39996 + 3;
     const radius = 4 + 15 * Math.sqrt(i / (required + 8));

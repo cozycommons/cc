@@ -64,7 +64,7 @@ function surface(ice) {
   return texture;
 }
 
-export function createEffects(scene, mouth, tip) {
+export function createEffects(scene, mouth, tip, environment) {
   const masonry = surface(false),
     frost = surface(true);
   const brick = new T.MeshStandardMaterial({
@@ -78,6 +78,9 @@ export function createEffects(scene, mouth, tip) {
     bumpMap: frost,
     bumpScale: 0.032,
     roughness: 0.22,
+    envMap: environment,
+    envMapIntensity: 0.58,
+    metalness: 0.08,
     transparent: true,
     opacity: 0.85,
   });

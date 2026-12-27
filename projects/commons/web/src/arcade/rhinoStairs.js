@@ -1,3 +1,4 @@
+import { followCamera } from './rhinoCamera';
 import * as T from 'three';
 
 // All four halls run toward -Z. Distances below are measured up the flight.
@@ -181,6 +182,7 @@ export function stairs(scene, hero, camera, sound, witch, level) {
       mesh.setMatrixAt(i, matrix);
       mesh.setColorAt(i, new T.Color(color));
     });
+    mesh.receiveShadow = mat === satin;
     root.add(mesh);
   }
   const glow = new T.PointLight(0xffc192, 18, 17);
@@ -262,7 +264,10 @@ export function stairs(scene, hero, camera, sound, witch, level) {
     note,
     noteTime,
     facing;
+  const follow = followCamera();
+  const target = new T.Vector3();
   function recover() {
+    follow.reset();
     flying = false;
     distance = checkpoint;
     lateral = center(distance);
@@ -296,11 +301,9 @@ export function stairs(scene, hero, camera, sound, witch, level) {
     const radius = portrait ? 10.5 : 8.7;
     const xTarget = lateral * 0.62 + center(distance + 4) * 0.38;
     const yTarget = distance * slope + 5.65 + min(1.3, max(0, feet - height(distance)) * 0.53);
-    const mix = dt ? 1 - Math.exp(-dt * 13) : 1;
-    camera.position.x += (xTarget - camera.position.x) * mix;
-    camera.position.y += (yTarget - camera.position.y) * mix;
-    camera.position.z = radius - distance;
-    camera.lookAt(xTarget, distance * slope + (descending ? 0.1 : 1.28), -distance - 3.25);
+    const focus = follow.track(target.set(xTarget, yTarget, -distance), dt);
+    camera.position.set(focus.x, focus.y, radius + focus.z);
+    camera.lookAt(focus.x, -focus.z * slope + (descending ? 0.1 : 1.28), focus.z - 3.25);
   }
   function miss(text, kind) {
     if (delay) return;

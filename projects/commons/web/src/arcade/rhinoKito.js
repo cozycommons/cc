@@ -26,19 +26,23 @@ export function rigKito(gltf) {
       float neck = smoothstep(2.27, 2.7, p.y);
       float edge = (1.0-smoothstep(.17,.36,abs(p.x))) * smoothstep(1.15,1.64,p.y) * (1.-smoothstep(3.45,3.72,p.y));
       edge *= max(smoothstep(.49,.91,p.z), max(neck,smoothstep(1.95,2.18,p.y)));
-      vec2 uvCoat=vec2(p.x, p.z*.9-p.y*.94)*mix(4.7,6.4,neck);
-      vec2 f=fract(uvCoat);
-      vec2 nearPair=vec2(9.);
-      for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
-        vec2 d=vec2(float(i),float(j));
-        vec2 id=floor(uvCoat)+d;
-        vec2 jitter=fract(sin(vec2(dot(id,vec2(13.,83.)),dot(id,vec2(173.,37.))))*1481.3);
-        float r=length(d+.22+.56*jitter-f);
-        nearPair=vec2(min(nearPair.x,r),min(nearPair.y,max(nearPair.x,r)));
+      if (edge > 0.) {
+        vec2 uvCoat=vec2(p.x, p.z*.9-p.y*.94)*mix(4.7,6.4,neck);
+        vec2 f=fract(uvCoat);
+        vec2 nearPair=vec2(9.);
+        for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+          vec2 d=vec2(float(i),float(j));
+          vec2 id=floor(uvCoat)+d;
+          vec2 jitter=fract(sin(vec2(dot(id,vec2(13.,83.)),dot(id,vec2(173.,37.))))*1481.3);
+          vec2 delta=d+.22+.56*jitter-f;
+          float r=dot(delta,delta);
+          nearPair=vec2(min(nearPair.x,r),min(nearPair.y,max(nearPair.x,r)));
+        }
+        nearPair=sqrt(nearPair);
+        float cream=1.-smoothstep(.022,.155,nearPair.y-nearPair.x);
+        vec3 pigment=mix(diffuseColor.rgb*vec3(.61,.39,.32),vec3(.85,.6,.37),cream);
+        diffuseColor.rgb=mix(diffuseColor.rgb,pigment,edge*.87);
       }
-      float cream=1.-smoothstep(.022,.155,nearPair.y-nearPair.x);
-      vec3 pigment=mix(diffuseColor.rgb*vec3(.61,.39,.32),vec3(.85,.6,.37),cream);
-      diffuseColor.rgb=mix(diffuseColor.rgb,pigment,edge*.87);
     `,
       );
   };

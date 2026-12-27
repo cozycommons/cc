@@ -16,6 +16,7 @@ export function haunt(
     shape,
     camera,
     renderer,
+    quality,
     canvas,
     report,
     shapes,
@@ -30,20 +31,21 @@ export function haunt(
     sound = sharedSound ?? gameSound();
   sound.music(false);
   landscape.overhead(true, true);
-  scene.background = new T.Color(0x1a1333);
-  scene.fog = new T.FogExp2(0x261736, 0.032);
+  landscape.light('manor');
+  scene.fog.density = 0.032;
   const house = new T.Group();
   scene.add(house);
   const mansion = manor(house);
-  const kito = giraffe(hero, shape);
-  const drake = dragon(hero);
-  drake.model.visible = false;
-  kito.position.x = -2.4;
-  landscape.together();
+  let kito, drake;
   let stage =
     route === 'manor' || route === 'crash' ? 0 : route === 'pot' ? 1 : route === '12' ? 2 : Number(route);
   let hasKey = stage === 2,
     freed = stage >= 13;
+  if (!stage) {
+    kito = giraffe(hero, shape);
+    kito.position.x = -2.4;
+    landscape.together();
+  }
   let movie = stage ? null : crossing(scene, house, mansion, hero, landscape, camera, sound);
   let started = route === 'crash',
     elapsed = 0,
@@ -57,10 +59,14 @@ export function haunt(
     air = 0;
   function select() {
     landscape.select(character === 1);
-    kito.visible = character === 2;
-    drake.model.visible = character === 3;
-    if (kito.visible || drake.model.visible) landscape.hide();
-    kito.position.x = 0;
+    if (character === 2) kito ??= giraffe(hero, shape);
+    if (character === 3) drake ??= dragon(hero);
+    if (kito) {
+      kito.visible = character === 2;
+      kito.position.x = 0;
+    }
+    if (drake) drake.model.visible = character === 3;
+    if (character >= 2) landscape.hide();
   }
   function begin(n) {
     active?.dispose();
@@ -69,6 +75,8 @@ export function haunt(
     sound.silence();
     sound.music('night');
     stage = n;
+    landscape.light(n === 13 ? 'flight' : 'manor');
+    scene.fog.density = n === 13 ? 0.021 : 0.032;
     house.visible = false;
     hero.position.set(0, 0, 0);
     hero.rotation.set(0, 0, 0);
@@ -193,7 +201,7 @@ export function haunt(
     if (character === 3) drake.animate(elapsed, state.flying || air > 0, Math.hypot(x, forward) > 0.1);
     jump = false;
     landscape.animate(elapsed, Math.hypot(x, forward) > 0.1, air > 0, false, false, dt, 7, 0, false);
-    if (kito.visible) kito.userData.flail(Math.hypot(x, forward) > 0.1 ? elapsed * 0.55 : 0);
+    if (kito?.visible) kito.userData.flail(Math.hypot(x, forward) > 0.1 ? elapsed * 0.55 : 0);
     if (state.won) {
       sound.play('finish');
       if (stage === 11) {
@@ -235,7 +243,7 @@ export function haunt(
   window.addEventListener('keydown', down);
   window.addEventListener('keyup', up);
   window.addEventListener('blur', blur);
-  if (!sharedSound) renderer.setAnimationLoop(frame);
+  if (!sharedSound) quality.loop(frame);
   return {
     step,
     cinematic() {
@@ -249,14 +257,14 @@ export function haunt(
       return null;
     },
     dispose() {
-      renderer.setAnimationLoop(null);
+      if (!sharedSound) quality.dispose();
       ob.disconnect();
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
       window.removeEventListener('blur', blur);
       active?.dispose();
       movie?.dispose();
-      drake.dispose();
+      drake?.dispose();
       mansion.dispose();
       if (sharedSound) return;
       landscape.dispose();
