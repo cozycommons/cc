@@ -182,6 +182,7 @@ it('keeps the finished game available for retry when a restart fails',async()=>{
  fireEvent.click(replay);
  expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
  expect(replay).toBeEnabled();
+ expect(screen.getByRole('alert').querySelector('.cozy-stamp svg')).toHaveAttribute('viewBox','0 0 33 33');
  expect(screen.getByRole('alert')).toHaveTextContent(/Connection lost CZ-[0-9A-Z]{4}-[0-9A-Z]{4} · \d\d:\d\d UTC/);
  const reports=fetch.mock.calls.filter(([url])=>url.endsWith('/arcade/telemetry/load')).map(([,options])=>JSON.parse(options.body));
  expect(reports).toHaveLength(1);

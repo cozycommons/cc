@@ -16,7 +16,7 @@ import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
 import {useGameEntry} from './kidsHistory.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
-import {QRCodeSVG} from 'qrcode.react';
+import {IncidentQR} from '../perf/IncidentStamp.jsx';
 import {deviceLine, errorClassOf, isIncident, stampFor, traceIds} from '../perf/incident.js';
 import {makeLaunchId, navigationType, packageDigest, postLoadReport} from '../perf/loadFacts.js';
 import {useCozyLoad} from '../perf/useCozyLoad.js';
@@ -1182,14 +1182,14 @@ function KidsArcade({session}) {
           />
           {!['ready', 'unsure'].includes(loading.stage) && (
             <GameLoading game={launch.source} loading={gameLoading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
-              {!reopening && failure && <IncidentQR key={failure.code} {...failure} />}
+              {!reopening && failure && <KidsReport key={failure.code} {...failure} />}
             </GameLoading>
           )}
           {loading.stage === 'unsure' && (
             <div className="kids-retry" role="status">
               <span>Is the game still loading?</span>
               <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={retryLaunch}>Try again</button>
-              {failure && <IncidentQR key={failure.code} {...failure} />}
+              {failure && <KidsReport key={failure.code} {...failure} />}
             </div>
           )}
           <HoldButton
@@ -1261,7 +1261,7 @@ function KidsArcade({session}) {
             <div className="kids-notice" role="status">
               <span>{message}</span>
               {trouble?.retry && <button type="button" className="kids-pill" onClick={trouble.retry}>Try again</button>}
-              {trouble?.incident && <IncidentQR key={trouble.incident.code} {...trouble.incident} />}
+              {trouble?.incident && <KidsReport key={trouble.incident.code} {...trouble.incident} />}
             </div>
           )}
         </main>
@@ -1378,12 +1378,11 @@ function KidsArcade({session}) {
 
 export default perArcadeAccount(KidsArcade);
 
-function IncidentQR({code, at, details = []}) {
+function KidsReport({code, at, details = []}) {
   const [device] = useState(deviceLine);
   const [copied, setCopied] = useState(false);
   const stamp = stampFor({code, at});
-  const text = [stamp, ...details, device].join('\n');
-  const compact = stamp.replace(' · ', ' ').replace(' UTC · build ', 'Z ');
+  const text = [stamp.text, ...details, device].join('\n');
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
@@ -1394,7 +1393,7 @@ function IncidentQR({code, at, details = []}) {
   };
   return (
     <button type="button" className="kids-incident" onClick={copy} aria-label={`Copy game report ${code}`}>
-      <QRCodeSVG value={compact} size={66} level="L" fgColor="#476e80" bgColor="transparent" marginSize={4} aria-hidden="true" />
+      <IncidentQR stamp={stamp} />
       {copied && <span role="status">Copied</span>}
     </button>
   );

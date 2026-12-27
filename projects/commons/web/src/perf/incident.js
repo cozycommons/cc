@@ -7,7 +7,13 @@ export function buildSha() {
   return /^[0-9a-f]{7,40}$/.test(sha || '') ? sha : null;
 }
 
-export const stampFor = ({code, at}) => formatIncidentStamp({code, at, build: buildSha() || __APP_BUILD_ID__});
+export function stampFor({code, at}) {
+  const build = buildSha() || __APP_BUILD_ID__;
+  return {
+    text: formatIncidentStamp({code, at, build}),
+    compact: `${code} ${new Date(at).toISOString().slice(11, 16)}Z ${build.slice(0, 7)}`,
+  };
+}
 
 // Pages turn a failed fetch into a sentence for the player, and keep the real error as its cause.
 export function errorClassOf(error) {
