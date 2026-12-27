@@ -159,6 +159,7 @@ describe('Mw3Lobby', () => {
     serve(room);
     open('/arcade/mw3/mw3-rust-a1b2c3');
     expect(await screen.findByText(/not in your Cozy Fridge/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled();
   });
 
   it('calls an abandoned match unfinished', async () => {
@@ -234,6 +235,26 @@ describe('Mw3Lobby', () => {
     await waitFor(() => expect(profile.rev).toBe(6));
     expect(JSON.parse(atob(profile.files['save/profile.json']))).toEqual({ version: 1, xp: 1400, primary: 'iw5_ak47_mp' });
     expect(profile.files['save/other']).toBe('eA==');
+  });
+
+  it('keeps a newer profile if a refocus request finishes late', async () => {
+    serve(makeRoom(true));
+    const respond = fetch;
+    let finish;
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      const response = await respond(url, options);
+      if (url.endsWith('/web-profiles/mw2') && !finish) {
+        await new Promise((resolve) => { finish = resolve; });
+      }
+      return response;
+    }));
+    open('/arcade/mw3');
+    await waitFor(() => expect(finish).toBeTruthy());
+    profile = { rev: 2, files: { 'save/profile.json': btoa(JSON.stringify({ version: 1, xp: 1200 })) } };
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    await screen.findByText('Level 2');
+    await act(async () => finish());
+    expect(screen.getByText('Level 2')).toBeTruthy();
   });
 
   it('starts the match for the host with the room settings, and keeps tokens out of the query', async () => {
@@ -334,6 +355,77 @@ describe('Mw3Lobby', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('never overlaps room lists or repeatedly fetches map metadata while idle', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      serve(makeRoom(true));
+      const respond = fetch;
+      let release;
+      let lists = 0;
+      vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+        if (url.endsWith('/mw3/rooms') && ++lists === 1) {
+          await new Promise((resolve) => { release = resolve; });
+          return Response.json({ detail: 'Rooms unavailable' }, { status: 503 });
+        }
+        return respond(url, options);
+      }));
+      open('/arcade/mw3');
+      await waitFor(() => expect(lists).toBe(1));
+      await act(() => vi.advanceTimersByTimeAsync(12000));
+      expect(lists).toBe(1);
+      await act(async () => release());
+      expect(screen.getByRole('alert')).toHaveTextContent('Rooms unavailable');
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(calls.filter(([, path]) => path === 'mw3/meta')).toHaveLength(1);
+      await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+      expect(calls.filter(([, path]) => path === 'mw3/meta')).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels the launch if the page closes while the session is being issued', async () => {
+    serve(makeRoom(true));
+    let finish;
+    let signal;
+    const respond = fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (url.endsWith('/sessions')) {
+        signal = options.signal;
+        await new Promise((resolve) => { finish = resolve; });
+      }
+      return respond(url, options);
+    }));
+    const navigateTo = vi.fn();
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/arcade/mw3/mw3-dome-a1b2c3']}>
+        <Routes><Route path="/arcade/mw3/:code" element={<Mw3Lobby navigateTo={navigateTo} />} /></Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(finish).toBeTruthy());
+    unmount();
+    expect(signal.aborted).toBe(true);
+    await act(async () => finish());
+    expect(navigateTo).not.toHaveBeenCalled();
+    expect(calls.some(([, path]) => path.endsWith('/start'))).toBe(false);
+  });
+
+  it('leaves the party usable when metadata fails on an invite', async () => {
+    serve(makeRoom(false));
+    const respond = fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => url.endsWith('/mw3/meta')
+      ? Response.json({ detail: 'Maps unavailable' }, { status: 503 })
+      : respond(url, options)));
+    open('/arcade/mw3/mw3-dome-a1b2c3');
+    const leave = await screen.findByRole('button', { name: 'Leave room' });
+    expect(leave).toBeEnabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Maps unavailable');
+    fireEvent.click(leave);
+    await screen.findByRole('button', { name: 'Invite friends' });
   });
 
   it('says when the room has closed', async () => {
