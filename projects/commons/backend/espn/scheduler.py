@@ -60,7 +60,7 @@ from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
-from supabase import create_client
+from supabase_http import create_resilient_supabase_client
 
 from . import accounts, lineup
 from .espn_client import EspnError, RequestCooldown
@@ -269,7 +269,7 @@ def main() -> int:
             "not set; cannot run"
         )
         return 1
-    supabase = create_client(url, key)
+    supabase = create_resilient_supabase_client(url, key)
     try:
         run_tick(supabase)
     except Exception:

@@ -22,6 +22,7 @@ from route_usage import (
     RECORD_FUNCTION, REGISTER_FUNCTION, RegisteredRoute, RouteTemplates, RouteUsage, RouteUsageMiddleware,
     UsageKey, UserKey, mark_verified_user, mcp_inventory, register_routes, run_route_usage,
 )
+from tests.jwt_helpers import NamedTokenVerifier
 from trips.routes import current_user
 
 NOW = datetime(2026, 12, 15, 12, 30, tzinfo=timezone.utc)
@@ -42,11 +43,6 @@ class Rpc:
         return SimpleNamespace(execute=lambda: None)
 
 
-class Auth:
-    def get_user(self, token):
-        return SimpleNamespace(user=SimpleNamespace(id=USER_ID) if token == "valid" else None)
-
-
 def text(_request):
     return PlainTextResponse("ok")
 
@@ -54,7 +50,7 @@ def text(_request):
 def build_app():
     usage = RouteUsage(now=lambda: NOW)
     app = FastAPI()
-    app.state.trips_supabase = SimpleNamespace(auth=Auth())
+    app.state.supabase_jwt = NamedTokenVerifier({"valid": {"id": USER_ID}}.get)
     app.add_middleware(RouteUsageMiddleware, usage=usage, templates=RouteTemplates(app))
     router = APIRouter()
 

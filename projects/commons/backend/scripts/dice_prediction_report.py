@@ -7,7 +7,7 @@ import json
 import os
 import hashlib
 
-from supabase import create_client
+from supabase_http import create_resilient_supabase_client
 
 from dice.prediction_dataset import build_prediction_dataset, ranked_matches_from_rows
 from dice.prediction_model import evaluate_prediction_baselines, fit_prediction_model
@@ -31,7 +31,7 @@ def main() -> None:
     key = os.environ.get("SUPABASE_SERVICE_KEY") or os.environ.get("SUPABASE_ANON_KEY")
     if not url or not key:
         raise SystemExit("SUPABASE_URL and SUPABASE_SERVICE_KEY or SUPABASE_ANON_KEY are required")
-    client = create_client(url, key)
+    client = create_resilient_supabase_client(url, key)
     snapshot = client.rpc("dice_rating_analytics_snapshot").execute().data or {}
     if snapshot.get("snapshot_version") != "dice-rating-analytics/v1":
         raise SystemExit("unsupported or unavailable rating analytics snapshot")

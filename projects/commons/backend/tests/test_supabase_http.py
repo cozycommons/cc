@@ -1,3 +1,4 @@
+import ast
 import threading
 
 import httpx
@@ -6,7 +7,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from coach.routes import router as coach_router
-from supabase_http import RetryingReadTransport, create_resilient_supabase_client
+from supabase_http import RetryingReadTransport, create_resilient_supabase_client, shared_service_client
+from tests.backend_sources import production_modules
 
 
 class _FlakyTransport(httpx.BaseTransport):
@@ -179,3 +181,70 @@ def test_tape_public_bootstrap_recovers_from_transient_postgrest_disconnect():
     finally:
         client.postgrest.session.close()
         client.storage.session.close()
+
+
+def test_shared_service_client_is_built_once_per_project(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:54321")
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "sb_publishable_ci_placeholder")
+    client = shared_service_client()
+    assert shared_service_client() is client
+    assert isinstance(client.postgrest.session._transport, RetryingReadTransport)
+    monkeypatch.setenv("SUPABASE_URL", "http://127.0.0.1:55321")
+    assert shared_service_client() is not client
+
+
+RAW_FACTORIES = {"create_client", "create_async_client", "acreate_client"}
+RAW_CLASSES = {"Client", "SyncClient", "AsyncClient", "AClient"}
+
+
+def _raw_supabase_clients(tree):
+    """Lines that import a raw factory, or build a client through the module or class."""
+    modules, classes, lines = set(), set(), []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules |= {(alias.asname or alias.name).split(".")[0] for alias in node.names
+                        if alias.name.split(".")[0] == "supabase"}
+        elif isinstance(node, ast.ImportFrom) and not node.level and (node.module or "").split(".")[0] == "supabase":
+            lines += [node.lineno for alias in node.names if alias.name in RAW_FACTORIES | {"*"}]
+            classes |= {alias.asname or alias.name for alias in node.names if alias.name in RAW_CLASSES}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in RAW_FACTORIES:
+            root = node.value
+            while isinstance(root, ast.Attribute):
+                root = root.value
+            if isinstance(root, ast.Name) and root.id in modules:
+                lines.append(node.lineno)
+        elif isinstance(node, ast.Call):
+            target = node.func.value if isinstance(node.func, ast.Attribute) and node.func.attr == "create" else node.func
+            if isinstance(target, ast.Name) and target.id in classes:
+                lines.append(node.lineno)
+    return sorted(lines)
+
+
+@pytest.mark.parametrize("source", [
+    "from supabase import create_client",
+    "from supabase import Client, create_client as make",
+    "def main():\n    from supabase import create_client",
+    "from supabase.client import create_client",
+    "from supabase import acreate_client",
+    "import supabase\nsupabase.create_client('u', 'k')",
+    "import supabase as sb\nsb.client.create_client('u', 'k')",
+    "from supabase import Client\nClient('u', 'k')",
+    "from supabase import Client\nClient.create('u', 'k')",
+])
+def test_raw_client_check_catches_each_way_to_build_one(source):
+    assert _raw_supabase_clients(ast.parse(source))
+
+
+def test_raw_client_check_allows_type_hints_and_the_wrapper():
+    assert not _raw_supabase_clients(ast.parse(
+        "from supabase import Client\nfrom supabase_http import create_resilient_supabase_client\n"
+        "client: Client = create_resilient_supabase_client('u', 'k')"))
+
+
+def test_only_supabase_http_builds_raw_clients():
+    modules = dict(production_modules("supabase"))
+    assert {"main.py", "espn/scheduler.py", "spotify/poller.py", "jobs/espn_lineup.py"} <= set(modules)
+    raw = {f"{name}:{line}" for name, tree in modules.items() if name != "supabase_http.py"
+           for line in _raw_supabase_clients(tree)}
+    assert not raw, f"Use create_resilient_supabase_client from supabase_http.py instead: {sorted(raw)}"

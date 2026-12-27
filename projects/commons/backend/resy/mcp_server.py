@@ -14,11 +14,10 @@ with the user before calling. The backend enforces per-user scoping.
 from __future__ import annotations
 
 import json
-import os
 from datetime import date
 
 from mcp_validation import FastMCP
-from supabase import create_client
+from supabase_http import shared_service_client
 
 from . import accounts, logic
 from .accounts import AccountError
@@ -27,9 +26,7 @@ mcp = FastMCP("resy")
 
 
 def _client_for_token(api_token: str):
-    supabase = create_client(
-        os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"]
-    )
+    supabase = shared_service_client()
     try:
         account = accounts.get_account_by_token(supabase, api_token)
     except AccountError as e:

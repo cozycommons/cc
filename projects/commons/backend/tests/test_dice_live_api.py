@@ -14,6 +14,7 @@ from dice.live_types import DiceLiveError, DiceLiveErrorCode
 from dice.prediction_model import ACCEPTED_MODEL, predict_features
 from dice.throw_odds import count_throws
 from runtime_policy import initialize_runtime_policy
+from tests.jwt_helpers import NamedTokenVerifier
 
 
 TOKEN = "live-token"
@@ -32,17 +33,7 @@ def _prediction_snapshot(captured_at, prior1=0.65, prior2=0.35):
     }
 
 
-class _Auth:
-    def get_user(self, token):
-        if token != TOKEN:
-            raise ValueError("bad token")
-        user = type("User", (), {"id": USER, "email": "referee@example.com", "user_metadata": {}})()
-        return type("Response", (), {"user": user})()
-
-
 class _Supabase:
-    auth = _Auth()
-
     def rpc(self, name, params):
         assert name == "commons_get_role"
         return SimpleNamespace(execute=lambda: SimpleNamespace(data="member"))
@@ -83,6 +74,7 @@ def _client(monkeypatch, supabase=None):
     app.include_router(router, prefix="/dice")
     app.state.supabase = supabase or _Supabase()
     app.state.supabase_admin = supabase or _Supabase()
+    app.state.supabase_jwt = NamedTokenVerifier({TOKEN: {"id": USER, "email": "referee@example.com"}}.get)
     app.state.runtime_policy = initialize_runtime_policy({}, lambda: None)
     monkeypatch.setattr(routes, "get_profile", lambda *_args: object())
     return TestClient(app)

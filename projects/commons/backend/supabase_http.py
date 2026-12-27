@@ -1,6 +1,11 @@
+"""The only module that builds Supabase clients; `test_supabase_http.py` fails any other."""
 from __future__ import annotations
 
+from functools import lru_cache
+import os
+
 import httpx
+from postgrest.constants import DEFAULT_POSTGREST_CLIENT_TIMEOUT
 from supabase import Client, ClientOptions, create_client
 
 _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD"})
@@ -50,7 +55,7 @@ def create_resilient_supabase_client(
     url: str,
     key: str,
     *,
-    postgrest_client_timeout: float,
+    postgrest_client_timeout: float = DEFAULT_POSTGREST_CLIENT_TIMEOUT,
     storage_client_timeout: float | None = None,
 ) -> Client:
     options_kwargs: dict[str, float] = {"postgrest_client_timeout": postgrest_client_timeout}
@@ -66,3 +71,16 @@ def create_resilient_supabase_client(
     client.auth._http_client = auth_session
     client.auth.admin._http_client = auth_session
     return client
+
+
+@lru_cache(maxsize=2)
+def _shared_client(url: str, key: str) -> Client:
+    return create_resilient_supabase_client(url, key)
+
+
+def shared_service_client() -> Client:
+    """One service-role client per process, for code that cannot reach `app.state`.
+
+    Building one opens several connection pools, too slow to repeat on every tool call.
+    """
+    return _shared_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SERVICE_KEY"])
