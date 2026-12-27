@@ -90,3 +90,33 @@ The token itself can change more in Coolify than this command does, and anyone w
    - Activate: `arcade_publish_github(..., dry_run=False)`
    - Stores only a ~250-byte `cozy-github-v1` pointer in Supabase Storage; the Commons API fetches and SHA-256-verifies the asset from GitHub on demand into its bounded local cache (`ARCADE_CACHE_DIR` if mounted, else `/tmp`, capped at `CACHED_VERSIONS = 3`).
 3. **Token hygiene:** `ARCADE_GITHUB_TOKEN` is a fine-grained GitHub PAT scoped strictly to `Contents: Read` on `cozycommons/arcade-games`. Record its expiration date on a calendar so rotation happens cleanly before expiry.
+
+## Keep release metadata out of dependency layers
+
+Use the reviewed `cozy-env` from main after the frontend with startup version
+stamping has deployed. Check the active release first. For each of `frontend`,
+`backend`, `Crowdset` and `Compute`, preview the profile and review the variable
+names and watch paths before applying it.
+
+```bash
+ssh cozy-vps sudo cozy-env configure-build frontend
+ssh cozy-vps sudo cozy-env configure-build frontend --apply
+```
+
+The profile recognizes the four root-context Dockerfiles. It adds missing
+build inputs to watch paths, preserves custom paths, disables automatic ARG
+injection and supplies the commit at runtime. It clears build access on
+live runtime settings except `VITE_*` and `BUILD_MODE`. It leaves preview
+settings alone and never sends a replacement value. Review preview settings
+separately before enabling previews. A partial update can be retried.
+
+Check the next automatic release against its commit at the web `/version.json`,
+both HTML `cozy-build` tags and the API health endpoint. Compare each service
+with its own deployment. An unrelated merge need not advance every service.
+Check for cached dependency installs on the next source-only change. A rollback
+to the old frontend needs the build-time commit setting restored first.
+
+The GHCR workflow already publishes API and web images. Before switching a
+service to pull by digest, match production browser configuration, verify
+the candidate digest and its predecessor, and preserve release commands,
+health probes and mounts. A registry cutover is a separate deployment change.

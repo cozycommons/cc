@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1.7
 FROM node:22-bookworm-slim AS build
+ENV SOURCE_COMMIT=
 WORKDIR /repo/projects/commons/web
 
 # The build context is the repository root so shared design styles are available.
@@ -55,18 +56,17 @@ RUN npm run build -- --mode ${BUILD_MODE} \
     && node scripts/check-bundle-size.js
 
 FROM nginx:stable-alpine AS production
-ARG GIT_SHA=
-ARG SOURCE_COMMIT=
 ENV PORT=80
 COPY --from=build /repo/projects/commons/web/dist /usr/share/nginx/html
 COPY --from=build /repo/projects/commons/web/dist/nginx.conf /etc/nginx/templates/default.conf.template
-RUN rm /usr/share/nginx/html/nginx.conf \
-    && sha="${GIT_SHA:-${SOURCE_COMMIT:-unknown}}" \
-    && printf '{"status":"ok","git_sha":"%s"}\n' "$sha" > /usr/share/nginx/html/version.json \
-    && sed -i "s|name=\"cozy-build\" content=\"\"|name=\"cozy-build\" content=\"$sha\"|" /usr/share/nginx/html/index.html /usr/share/nginx/html/fantasy.html \
-    && grep -Fq "name=\"cozy-build\" content=\"$sha\"" /usr/share/nginx/html/index.html \
-    && grep -Fq "name=\"cozy-build\" content=\"$sha\"" /usr/share/nginx/html/fantasy.html
+COPY projects/commons/web/stamp-version.sh /usr/local/bin/stamp-version
+WORKDIR /usr/share/nginx/html
+RUN rm nginx.conf
+ARG GIT_SHA=
+ARG SOURCE_COMMIT=
+ENV IMAGE_SHA=${GIT_SHA:-${SOURCE_COMMIT:-unknown}}
+RUN sh /usr/local/bin/stamp-version
 EXPOSE ${PORT}
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD ["sh", "-c", "wget -q -O /dev/null \"http://127.0.0.1:${PORT}/healthz\""]
-CMD ["sh", "-c", "envsubst '$PORT' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
+CMD ["sh", "-c", "sh /usr/local/bin/stamp-version && envsubst '$PORT' < /etc/nginx/templates/default.conf.template > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
