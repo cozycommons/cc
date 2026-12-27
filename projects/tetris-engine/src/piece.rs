@@ -19,7 +19,7 @@ impl Piece {
     };
 
     /// Cells around the pivot when facing north, with y pointing up.
-    fn north(self) -> [(i8, i8); 4] {
+    const fn north(self) -> [(i8, i8); 4] {
         match self {
             Self::Z => [(-1, 1), (0, 1), (0, 0), (1, 0)],
             Self::L => [(-1, 0), (0, 0), (1, 0), (1, 1)],
@@ -55,12 +55,13 @@ pub enum Rotation {
 }
 
 impl Rotation {
+    const ALL: [Self; 4] = [Self::North, Self::East, Self::South, Self::West];
+
     pub fn turned(self, clockwise: bool) -> Self {
-        use Rotation::*;
-        [North, East, South, West][(self as usize + if clockwise { 1 } else { 3 }) % 4]
+        Self::ALL[(self as usize + if clockwise { 1 } else { 3 }) % 4]
     }
 
-    fn apply(self, (x, y): (i8, i8)) -> (i8, i8) {
+    const fn apply(self, (x, y): (i8, i8)) -> (i8, i8) {
         match self {
             Self::North => (x, y),
             Self::East => (y, -x),
@@ -69,6 +70,19 @@ impl Rotation {
         }
     }
 }
+
+/// Every piece in every rotation, relative to its pivot. The O never turns.
+const SHAPES: [[[(i8, i8); 4]; 4]; 7] = {
+    let mut shapes = [[[(0, 0); 4]; 4]; 7];
+    let mut i = 0;
+    while i < 7 * 4 * 4 {
+        let (piece, turn, cell) = (Piece::ALL[i / 16], i / 4 % 4, i % 4);
+        let turned = if matches!(piece, Piece::O) { Rotation::North } else { Rotation::ALL[turn] };
+        shapes[i / 16][turn][cell] = turned.apply(piece.north()[cell]);
+        i += 1;
+    }
+    shapes
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Spin {
@@ -97,11 +111,8 @@ impl ActivePiece {
     }
 
     pub fn cells(&self) -> [(i8, i8); 4] {
-        let turned = if self.piece == Piece::O { Rotation::North } else { self.rotation };
-        self.piece.north().map(|cell| {
-            let (dx, dy) = turned.apply(cell);
-            (self.x + dx, self.y + dy)
-        })
+        SHAPES[self.piece as usize][self.rotation as usize]
+            .map(|(dx, dy)| (self.x + dx, self.y + dy))
     }
 
     #[must_use]

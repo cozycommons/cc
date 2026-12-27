@@ -40,6 +40,11 @@ impl GarbageQueue {
         (self.last_hole, self.rng)
     }
 
+    /// Swaps the hidden hole generator for a made-up one, so a search cannot see real holes.
+    pub(crate) fn conceal(&mut self, sample: u32) {
+        self.rng = TapRng::new(sample);
+    }
+
     /// Restarts the clock for everything queued. A fully cancelled attack arrives as zero
     /// lines, which queues nothing but still restarts the clock.
     pub(crate) fn receive(&mut self, lines: u16, hole_hint: Option<u8>, grace_ms: u32) {
