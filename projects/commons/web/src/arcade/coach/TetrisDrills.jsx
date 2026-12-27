@@ -31,10 +31,21 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
   const [game, setGame] = useState(null);
   const client = useRef(null);
   const busy = useRef(false);
+  // Goes up whenever the game on screen is replaced, so a late judgment can tell it is not wanted.
+  const session = useRef(0);
   const well = useRef(null);
-  useEffect(() => () => {client.current?.close(); client.current = null;}, []);
+  useEffect(() => () => {session.current += 1; client.current?.close(); client.current = null;}, []);
 
+  function renew() {
+    session.current += 1;
+    busy.current = false;
+  }
+  function chooseRank(next) {
+    renew();
+    onRank(next); setDrill(null); setGame(null);
+  }
   function begin(next, unaided = test) {
+    renew();
     try {
       client.current ??= connect();
     } catch {
@@ -42,7 +53,6 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
       return;
     }
     const position = startPosition(next);
-    busy.current = false;
     setDrill(next); setTest(unaided);
     setGame({position, piece: spawned(position.active), fade: createGhostFade(), tries: 0, good: 0, report: null, best: null});
     well.current?.focus();
@@ -52,23 +62,25 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
     if (!position?.active) return;
     let current = true;
     client.current.search({state: position, top: 1}, 'ghost').then(({moves: [best]}) => {
-      if (current && best) setGame(now => ({...now, best: best.placement.choice}));
+      if (current && best) setGame(now => now?.position === position ? {...now, best: best.placement.choice} : now);
     }, error => {if (current && error.code === 'Unavailable') setGame({failed: true});});
     return () => {current = false;};
   }, [position]);
 
   async function drop() {
     const {piece, fade} = game;
+    const asked = session.current;
     const board = boardOf(position);
     const state = slide(board, piece.piece, piece.state, 0, -1);
     const spins = piece.piece === 'T' && piece.spun && state.y === piece.state.y ? SPUN : ['none'];
     busy.current = true;
     try {
       const report = await client.current.explainMove({state: position, played: toMove(piece.piece, state, piece.hold), spins, rank});
+      if (asked !== session.current) return;
       const good = report.estimated_advantage.about_equal;
       fade.record(report);
       setGame(now => {
-        if (now.position !== position) return now;
+        if (now?.position !== position) return now;
         const scored = {...now, report, tries: now.tries + 1, good: now.good + good};
         // Outside a test the piece comes back until it is placed well.
         if (!good && !test) return {...scored, piece: spawned(position.active)};
@@ -79,8 +91,10 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
         return {...scored, position: next, best: null, piece: next.active && spawned(next.active)};
       });
     } catch (error) {
-      if (error.code === 'Unavailable') setGame({failed: true});
-    } finally {busy.current = false;}
+      if (asked === session.current && error.code === 'Unavailable') setGame({failed: true});
+    } finally {
+      if (asked === session.current) busy.current = false;
+    }
   }
   function act(action) {
     if (busy.current || !game?.piece) return;
@@ -96,7 +110,7 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
   ];
   return <section className="arcade-runs coach-panel coach-drills" aria-label="Drills">
     <h3>Drills</h3>
-    <RankPicker rank={rank} onRank={next => {onRank(next); setDrill(null); setGame(null);}} />
+    <RankPicker rank={rank} onRank={chooseRank} />
     <div className="arcade-actions arcade-focus" role="group" aria-label="Drill">
       {DRILLS.filter(each => each.rank === rank).map(each => <button type="button" key={each.id}
         aria-pressed={drill?.id === each.id} onClick={() => begin(each)}>{each.title}</button>)}

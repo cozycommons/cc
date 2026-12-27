@@ -17,7 +17,13 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
     onChange(view);
   };
   const failed = error => {
-    if (error.code === 'Unavailable') show({unavailable: true, hint: null, guide: null, reviewing: false});
+    if (error.code === 'Unavailable') show({unavailable: true, hint: null, guide: null});
+  };
+  // The engine loads again after a failure, so any answer means it is back.
+  const answered = async request => {
+    const answer = await request;
+    if (view.unavailable) show({unavailable: false});
+    return answer;
   };
   function reset() {
     locks = [];
@@ -28,7 +34,7 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
     show({...IDLE, unavailable: view.unavailable});
   }
   const explain = ({state, played, spins}, lane, preset) =>
-    client.explainMove({state, played, spins, rank, preset}, lane);
+    answered(client.explainMove({state, played, spins, rank, preset}, lane));
 
   // A move the engine cannot judge is left out. Only a lost worker ends a review.
   const judged = (lock, preset) => explain(lock, 'review', preset).catch(error => {
@@ -42,8 +48,9 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
       if (asked !== round) return;
       lock.report = report;
       fade.record(report);
-      // The rank may have changed since, and a lower one must not hear the old wording.
-      const hint = report.rank === rank && gate.offer(lock.number, report);
+      // The rank may have changed since, and a lower one must not hear the old wording. The pause
+      // runs from the lock on screen now, which can be later than the one this judges.
+      const hint = report.rank === rank && gate.offer(locks.length, report);
       if (hint) show({hint});
     }, failed);
   }
@@ -56,7 +63,7 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
       show({guide: null});
       if (unaided) return;
     }
-    client.search({state: position, top: 1}, 'ghost').then(({moves: [best]}) => {
+    answered(client.search({state: position, top: 1}, 'ghost')).then(({moves: [best]}) => {
       if (live?.serial !== serial || !best || !fade.opacity(unaided)) return;
       showGhosts(serial, best.line.slice(0, 2).map((move, index) =>
         ({kind: 'ghost', piece: move.piece, cells: moveCells(move), n: index + 1})));
@@ -92,7 +99,8 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
     setRank(next) {
       rank = next;
       show({hint: null, why: null});
-      if (view.review) this.review();
+      // Starting over also drops the answers a running review still waits for.
+      if (view.reviewing || view.review) this.review();
     },
     setUnaided(next) {
       unaided = next;

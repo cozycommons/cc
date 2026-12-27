@@ -258,6 +258,9 @@
 .arcade-mode-card[data-mode=battle-practice] .arcade-illustration{background:#453779}
 
 .arcade-focus{flex-wrap:wrap;margin-block:8px}
+/* The panel stays dark on the light portal, whose own ink is dark too. */
+.coach-panel{color:var(--text)}
+.arcade .coach-panel .arcade-note{color:var(--muted)}
 .coach-panel :is(h3,h4){margin:0}
 .coach-panel h4{margin-top:16px;font-size:.9rem}
 .coach-panel h4 span{color:var(--muted);font-weight:500}

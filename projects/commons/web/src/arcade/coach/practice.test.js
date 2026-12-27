@@ -157,6 +157,108 @@ it('reviews the costly moves of a game with the deep search and replayed facts',
   for (const row of rows) expect(row.delta).toBe(row.played - row.best);
 }, 15000);
 
+describe('answers that come late', () => {
+  const failure = code => Object.assign(new Error(code), {code});
+  const verdict = (rank, text = 'Poor.') => ({rank, live_hint: 'Dig.', headline: {text}, bullets: [],
+    estimated_advantage: {grade: 'blunder', about_equal: false, score_delta: 900}});
+
+  /** A game against a scripted client. `lock` drops one more O beside or on top of the last ones. */
+  function scripted(rank, client) {
+    const views = [];
+    const coach = createPracticeCoach({rank, showGhosts() {}, onChange: view => views.push(view),
+      client: {search: async () => ({moves: []}), close() {}, ...client}});
+    let locks = 0;
+    const spawn = () => {
+      const rows = Array.from({length: 2 * Math.ceil(locks / 4)}, (_, y) =>
+        '##'.repeat(Math.min(4, locks - 4 * Math.floor(y / 2))).padEnd(10, '.'));
+      coach.spawn({serial: locks + 1, board: rows, current: 'O', hold: null, queue: Array(5).fill('O'), canHold: true});
+    };
+    const settle = () => new Promise(done => setTimeout(done));
+    spawn();
+    return {coach, views, view: () => views.at(-1), settle, async lock() {locks += 1; spawn(); await settle();}};
+  }
+
+  it('counts the ten locks from when a delayed hint was shown', async () => {
+    let answerFirst;
+    const explainMove = vi.fn(async ({rank}) => verdict(rank))
+      .mockImplementationOnce(({rank}) => new Promise(done => {answerFirst = () => done(verdict(rank));}));
+    const game = scripted('BA', {explainMove});
+    await game.lock();
+    // The second judgment is still out when the first one lands.
+    explainMove.mockImplementationOnce(() => new Promise(() => {}));
+    await game.lock();
+    expect(game.view().hint).toBeNull();
+    answerFirst();
+    await game.settle();
+    for (let lock = 3; lock <= 12; lock++) await game.lock();
+    expect(game.view().locks).toBe(12);
+    const shown = game.views.filter(({hint}, i, all) => hint && !all[i - 1]?.hint).map(({locks}) => locks);
+    expect(shown).toEqual([2, 12]);
+  });
+
+  it('starts a review over when the rank changes before it ends', async () => {
+    const deep = [];
+    const explainMove = vi.fn(({rank, preset}) => preset !== 'deep' ? Promise.resolve(verdict(rank)) :
+      new Promise(done => deep.push({rank, answer: text => done(verdict(rank, text))})));
+    const game = scripted('S', {explainMove});
+    await game.lock();
+    game.coach.review();
+    await vi.waitFor(() => expect(deep).toHaveLength(1));
+    game.coach.setRank('DC');
+    await game.settle();
+    deep[0].answer('This is a T-Spin Double.');
+    await game.settle();
+    expect(game.view()).toMatchObject({reviewing: true, review: null});
+    expect(deep.map(({rank}) => rank)).toEqual(['S', 'DC']);
+    deep[1].answer('This buries a hole.');
+    await game.settle();
+    expect(game.view().reviewing).toBe(false);
+    expect(game.view().review.map(({report}) => [report.rank, report.headline.text])).toEqual([['DC', 'This buries a hole.']]);
+    expect(JSON.stringify(game.views)).not.toMatch(/t.?spin/i);
+  });
+
+  it('starts that review over even if a live judgment failed meanwhile', async () => {
+    const deep = [];
+    const explainMove = vi.fn(async ({rank, preset}) => {
+      if (preset === 'deep') return new Promise(done => deep.push({rank, answer: text => done(verdict(rank, text))}));
+      return verdict(rank);
+    });
+    const game = scripted('S', {explainMove});
+    await game.lock();
+    game.coach.review();
+    await vi.waitFor(() => expect(deep).toHaveLength(1));
+    explainMove.mockRejectedValueOnce(failure('Unavailable'));
+    await game.lock();
+    expect(game.view()).toMatchObject({unavailable: true, reviewing: true});
+    game.coach.setRank('DC');
+    deep[0].answer('This is a T-Spin Double.');
+    await vi.waitFor(() => expect(deep.length).toBeGreaterThan(1));
+    expect(JSON.stringify(game.views)).not.toMatch(/t.?spin/i);
+  });
+
+  it('is available again once the engine answers', async () => {
+    const {moves} = await createCoachClient(engineWorker()).search({state: startPosition({board: [], queue: 'OOOOOO'}), top: 1});
+    const search = vi.fn(async () => ({moves})).mockRejectedValueOnce(failure('Unavailable'));
+    const explainMove = vi.fn(async ({rank}) => verdict(rank)).mockRejectedValueOnce(failure('Unavailable'));
+    const game = scripted('BA', {search, explainMove});
+    await game.settle();
+    expect(game.view().unavailable).toBe(true);
+    game.coach.setUnaided(false);
+    await game.settle();
+    expect(game.view()).toMatchObject({unavailable: false, guide: expect.stringMatching(/on ghost 1\.$/)});
+    search.mockRejectedValue(failure('Superseded'));
+    await game.lock();
+    expect(game.view().unavailable).toBe(true);
+    await game.lock();
+    expect(game.view()).toMatchObject({unavailable: false, hint: 'Dig.'});
+    explainMove.mockRejectedValueOnce(failure('Unavailable'));
+    await game.coach.why();
+    expect(game.view().unavailable).toBe(true);
+    await game.coach.review();
+    expect(game.view()).toMatchObject({unavailable: false, review: [expect.anything(), expect.anything()]});
+  });
+});
+
 it('survives a move the engine refuses and says when the worker is gone', async () => {
   const explainMove = vi.fn().mockRejectedValueOnce(Object.assign(new Error(), {code: 'IllegalMove'}))
     .mockRejectedValue(Object.assign(new Error(), {code: 'Unavailable'}));
