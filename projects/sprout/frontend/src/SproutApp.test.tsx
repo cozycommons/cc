@@ -116,9 +116,13 @@ describe("Sprout frontend", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
+        }
         if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
         if (url.endsWith("/_commons/fridge/library")) return Response.json({ items: [] });
         if (url.endsWith("/api/sprout/brief")) return Response.json({ lane: "cantonese", profile: null, markdown: "# Brief" });
         if (url.includes("/api/sprout/corpus")) return Response.json({ items: [], total: 0, open_matches: [] });
@@ -167,7 +171,7 @@ describe("Sprout frontend", () => {
       const url = String(input);
       calls.push(url);
       if (url.endsWith("/_commons/fridge/library")) {
-        return Response.json({ items: [{ library_id: "media", label: "sprout-movies-tv", kind: "media" }] });
+        return Response.json({ items: [{ library_id: "media", label: "sprout-movies-tv", kind: "media", published_at: "2026-12-20T00:00:00Z" }] });
       }
       if (url.endsWith("/media/ticket")) {
         return Response.json({ base_url: base, expires_at: "2099-01-01T00:00:00Z" });
@@ -248,10 +252,14 @@ describe("Sprout frontend", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
+        }
         if (url.endsWith("/api/sprout/cards")) cards.push(JSON.parse(String(init?.body)));
         if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
         if (url.endsWith("/_commons/fridge/library")) {
           return Response.json({
             items: [
@@ -355,9 +363,13 @@ describe("Sprout frontend", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000b", role: "owner" });
+        }
         if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, user_id: "10000000-0000-4000-8000-00000000000b" });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
         if (url.endsWith("/_commons/fridge/library")) {
           return Response.json({
             items: [
@@ -427,9 +439,13 @@ describe("Sprout frontend", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
+        }
         if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
         if (url.endsWith("/api/sprout/brief")) return Response.json({ lane: "cantonese", profile: null, markdown: "# Brief" });
         if (url.includes("/api/sprout/corpus")) return Response.json({ items: [], total: 0, open_matches: [] });
         if (url.endsWith("/_commons/fridge/library")) {
@@ -512,9 +528,13 @@ describe("Sprout frontend", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "u1", role: "owner" });
+        }
         if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, user_id: "u1" });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
         if (url.endsWith("/_commons/fridge/library")) {
           return Response.json({
             items: [
@@ -621,9 +641,13 @@ describe("Sprout frontend", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "u1", role: "owner" });
+        }
         if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, user_id: "u1" });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
         if (url.endsWith("/_commons/fridge/library")) {
           return Response.json({
             items: [
@@ -869,9 +893,13 @@ describe("Sprout frontend", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/api/sprout/health")) {
+          return Response.json({ status: "ok", app: "sprout", user_id: "u-studio", role: "owner" });
+        }
         if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, user_id: "u-studio", prefs: { ...MOCK_STATE.prefs, primary_lane: "mandarin" }, completed_lessons: [] });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
+        if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
         if (url.endsWith("/api/sprout/course-progress")) {
           const body = JSON.parse(String(init?.body || "{}")) as {
             lesson_id: string;

@@ -1,8 +1,16 @@
 import type { LaneType } from "../../src/contracts/watch.ts";
 import type { ReviewExtras, UserPrefs } from "../../src/contracts/words.ts";
+import { isLibraryList } from "./libraries";
 import { SIGNED_OUT_EVENT, steadyFetch, within } from "./steady";
 
 export type Lane = LaneType;
+
+export interface SproutHealth {
+  status: string;
+  app: string;
+  user_id: string | null;
+  role: string;
+}
 
 export interface SproutPrefs {
   primary_lane: Lane;
@@ -188,7 +196,15 @@ export async function api<T>(path: string, init?: RequestInit, repeatable?: bool
   return payload as T;
 }
 
+export interface ActiveRelease {
+  release: string;
+  channel: string;
+  source?: string;
+  manifest: import("@cozy/app/release").ReleaseManifest;
+}
+
 export const sproutApi = {
+  health: () => api<SproutHealth>("/api/sprout/health"),
   state: () => api<SproutState>("/api/sprout/state"),
   allCards: async (): Promise<EarCard[]> => {
     const cards: EarCard[] = [];
@@ -201,6 +217,14 @@ export const sproutApi = {
   },
   openBank: () => api<OpenBank>("/api/sprout/open-bank"),
   phrasePacks: () => api<{ license: string; packs: PhrasePack[] }>("/api/sprout/phrase-packs"),
+  release: async (channel = "live"): Promise<ActiveRelease | null> => {
+    const headers = new Headers();
+    if (accountHeader) headers.set("X-Sprout-Account", accountHeader);
+    const response = await fetch(`/api/release/${encodeURIComponent(channel)}`, { headers });
+    if (response.status === 404) return null;
+    if (!response.ok) return null;
+    return (await response.json()) as ActiveRelease;
+  },
   updatePrefs: (patch: Partial<Pick<SproutPrefs, "primary_lane" | "bridge_visible" | "script_mode" | "local_plugin_url">>) =>
     api<SproutPrefs>("/api/sprout/prefs", { method: "PATCH", body: JSON.stringify(patch) }),
   importPack: (pack_id: string, item_id?: string) =>
@@ -334,8 +358,8 @@ function withHttpsBaseUrl(ticket: FridgeTicket): FridgeTicket {
 export const fridgeApi = {
   /** Rejects when the list did not load, so a failure is never mistaken for an empty Fridge. */
   library: async (): Promise<FridgeLibraryItem[]> => {
-    const data = await fridgeRequest<{ items?: FridgeLibraryItem[] } | null>("/_commons/fridge/library");
-    if (!Array.isArray(data?.items)) throw new Error("Fridge returned an invalid library list");
+    const data = await fridgeRequest<{ items?: unknown } | null>("/_commons/fridge/library");
+    if (!isLibraryList(data?.items)) throw new Error("Fridge returned an invalid library list");
     return data.items;
   },
   members: (libraryId: string, cursor?: string) =>

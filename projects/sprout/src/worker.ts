@@ -48,7 +48,7 @@ export class SproutAppDO extends DurableObject<Env> {
     try {
       this.app ??= startTwice(() => this.start());
     } catch (error) {
-      logFailure("startup", error, request);
+      logFailure("startup", error, { status: 503 }, request);
       return unavailable();
     }
     return this.app.fetch(request);

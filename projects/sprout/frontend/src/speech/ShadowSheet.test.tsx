@@ -314,7 +314,7 @@ describe("ShadowSheet", () => {
     const live = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = String(input);
-      if (url.endsWith("/fridge/library")) return Response.json({ items: [{ library_id: "lib-1", label: "feed", published_at: "2026-12-20" }] });
+      if (url.endsWith("/fridge/library")) return Response.json({ items: [{ library_id: "lib-1", label: "feed", kind: "media", published_at: "2026-12-20" }] });
       if (url.endsWith("/ticket")) return Response.json({ base_url: "https://files.example/t/", expires_at: "2099-01-01T00:00:00Z" });
       if (url.endsWith("/line.m4a")) return new Response(new Uint8Array([1, 2, 3, 4]));
       return live(input, init);

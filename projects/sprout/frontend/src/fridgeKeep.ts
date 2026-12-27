@@ -1,4 +1,5 @@
 import type { FridgeLibraryItem } from "./api";
+import { isLibraryList } from "./libraries";
 
 const CACHE = "sprout-fridge-1";
 const LIST = "sprout:libraries:";
@@ -19,13 +20,14 @@ export async function keptJson(libraryId: string, path: string, load: () => Prom
 export function keptLibraries(userId: string | null): FridgeLibraryItem[] | null {
   try {
     const list: unknown = JSON.parse(window.localStorage.getItem(listKey(userId)) ?? "null");
-    return Array.isArray(list) ? list : null;
+    return isLibraryList(list) ? list : null;
   } catch {
     return null;
   }
 }
 
 export function keepLibraries(userId: string | null, libraries: FridgeLibraryItem[]): void {
+  if (!isLibraryList(libraries)) return;
   try {
     window.localStorage.setItem(listKey(userId), JSON.stringify(libraries));
   } catch {

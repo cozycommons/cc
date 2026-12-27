@@ -60,7 +60,7 @@ async function load(libraryId: string): Promise<Published> {
     graph: mergeGraphs(coreGraph, ...(feed ? [graphFromFeed(feed)] : []), ...(published ? [published] : [])),
     feed,
     bites: bitesResult.status === "fulfilled" ? bitesResult.value : [],
-    failed: feed === null || graphResult.status === "rejected",
+    failed: feed === null || graphResult.status === "rejected" || bitesResult.status === "rejected",
   };
 }
 

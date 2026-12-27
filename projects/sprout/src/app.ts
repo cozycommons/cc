@@ -88,6 +88,7 @@ interface TutorSessionRow extends TutorSessionSummary {
 const featureRoutes = [wordsRoutes, tableRoutes, speechRoutes, graphRoutes];
 
 const BOOT_CARDS = 40;
+const MAX_STATE_CARDS = 60;
 const BOOT_CARD_BYTES = 16_000;
 const CARD_PAGE = 200;
 // No searched column holds more than 500 characters. SQLite's LIKE fails on patterns over 50 bytes, so search uses instr.
@@ -186,7 +187,7 @@ export class SproutApp {
 
     if (method === "GET" && path === "/api/sprout/state") {
       const userId = request.headers.get("X-Commons-App-User")?.toLowerCase() ?? null;
-      return json({ user_id: userId, user_prefs: readUserPrefs(this.storage), ...this.getState() });
+      return json({ user_id: userId, user_prefs: readUserPrefs(this.storage), ...this.getState(url.searchParams.get("cards")) });
     }
 
     if (method === "PATCH" && path === "/api/sprout/prefs") {
@@ -309,11 +310,14 @@ export class SproutApp {
     return this.storage.query<{ count: number }>(`SELECT COUNT(*) AS count FROM ${source}`, ...bindings)[0]?.count ?? 0;
   }
 
-  private bootCards(): EarCardRow[] {
+  /** Boot gets a small, size-capped set. A caller that asks for `?cards=` gets that many, up to 60. */
+  private firstCards(asked: string | null): EarCardRow[] {
+    const limit = asked !== null && /^[1-9]\d{0,3}$/.test(asked) ? Math.min(Number(asked), MAX_STATE_CARDS) : null;
     const cards = this.storage.query<EarCardRow>(
       "SELECT * FROM ear_cards ORDER BY due_at ASC, created_at DESC, id LIMIT ?",
-      BOOT_CARDS,
+      limit ?? BOOT_CARDS,
     );
+    if (limit !== null) return cards;
     let bytes = 0;
     return cards.filter((card) => (bytes += new TextEncoder().encode(JSON.stringify(card)).length) <= BOOT_CARD_BYTES);
   }
@@ -328,7 +332,7 @@ export class SproutApp {
     return { cards: page, next: cards.length > CARD_PAGE ? page[page.length - 1].id : null };
   }
 
-  private getState() {
+  private getState(cards: string | null = null) {
     const prefs = this.formatPrefs(this.ensurePrefs());
     const levels = this.storage.query<LevelRow>("SELECT * FROM level_profiles ORDER BY lane");
     const levelProfiles: Record<string, LevelRow> = {};
@@ -346,7 +350,7 @@ export class SproutApp {
     return {
       prefs,
       level_profiles: levelProfiles,
-      ear_cards: this.bootCards(),
+      ear_cards: this.firstCards(cards),
       tutor_sessions: sessions,
       completed_lessons: completedLessons,
       stats: {

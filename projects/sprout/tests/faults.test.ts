@@ -1,7 +1,7 @@
 import { Miniflare } from "miniflare";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { SproutApp } from "../src/app";
-import { askObject, routeOf, safeMessage, startTwice } from "../src/failures";
+import { askObject, kindOf, routeOf, startTwice } from "../src/failures";
 import { runSproutMigrations } from "../src/migrations";
 import type { SproutStorage } from "../src/storage";
 import { bundleWorker, sproutWorker } from "./runtime";
@@ -68,6 +68,16 @@ describe("boot and search on the real Worker", () => {
     expect(bytes(await (await send("/api/sprout/state", { user: NEW_USER })).text())).toBeLessThan(2_000);
   });
 
+  test("a caller can ask for up to 60 cards, and boot keeps its small default", async () => {
+    const count = async (query: string) => (await read<{ ear_cards: object[] }>(`/api/sprout/state${query}`)).ear_cards.length;
+    expect(await count("?cards=60")).toBe(60);
+    expect(await count("?cards=500")).toBe(60);
+    expect(await count("?cards=5")).toBe(5);
+    const boot = await count("");
+    expect(boot).toBeLessThanOrEqual(40);
+    for (const odd of ["?cards=", "?cards=0", "?cards=-1", "?cards=all"]) expect(await count(odd)).toBe(boot);
+  });
+
   test("pages of cards add up to every card exactly once", async () => {
     const ids: string[] = [];
     for (let after: string | null = ""; after !== null; ) {
@@ -95,7 +105,7 @@ describe("failures", () => {
     query: () => { throw error; },
     transaction: (callback) => callback(),
   });
-  const stubs = (...answers: (Response | Error)[]) => {
+  const stubs = (...answers: unknown[]) => {
     const fetch = vi.fn(async () => {
       const answer = answers.shift();
       if (answer instanceof Response) return answer;
@@ -104,28 +114,44 @@ describe("failures", () => {
     return { fetch, stub: () => ({ fetch }) as unknown as Pick<Fetcher, "fetch"> };
   };
 
-  test("an unhandled error is logged with its route and code, and without private text", async () => {
-    const error = Object.assign(new Error('near "唔該晒": syntax error for me@example.com token abcdefghijklmnopqrstuvwxyz0123'), {
-      code: "SQLITE_ERROR",
-    });
+  test("an unhandled error is logged with its route, status and kind", async () => {
+    const error = new Error("LIKE or GLOB pattern too complex: SQLITE_ERROR");
     const response = await new SproutApp(broken(error)).fetch(get(`/api/sprout/corpus?q=${encodeURIComponent("私人句子")}`));
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ detail: "Internal server error" });
     expect(lines()).toEqual([
       {
-        event: "sprout_request_failed", method: "GET", route: "/api/sprout/corpus", error: "Error",
-        message: "near [text]: syntax error for [text] token [id]", code: "SQLITE_ERROR", transient: false,
+        event: "sprout_request_failed", method: "GET", route: "/api/sprout/corpus", status: 500,
+        kind: "sql_pattern", error: "Error", transient: false,
       },
     ]);
+  });
+
+  test("names, paths, short invite tokens and custom error fields never reach the log", async () => {
+    const secrets = ["Auntie", "Mei", "/home/mei/notes.txt", "Kx9_q", "唔該晒", "mei@example.com", "MeiError", "MEI_CODE"];
+    const named = Object.assign(new Error(`Auntie Mei could not read /home/mei/notes.txt with Kx9_q 唔該晒 mei@example.com SQLITE_MEI_CODE`), {
+      name: "MeiError", code: "MEI_CODE", cause: "Auntie Mei", stack: "/home/mei/notes.txt",
+    });
+    for (const error of [named, "Auntie Mei Kx9_q", { name: "Mei", message: "Auntie Mei", code: "Kx9_q" }, null]) {
+      await new SproutApp(broken(error)).fetch(get("/api/sprout/corpus?q=Auntie%20Mei"));
+      const { stub } = stubs();
+      const failing = () => ({ fetch: async () => { throw error; } }) as unknown as ReturnType<typeof stub>;
+      await askObject(failing, get("/api/sprout/tables/Kx9_q/join", { method: "MEI" }));
+      expect(() => startTwice(() => { throw error; })).toThrow();
+    }
+    const logged = JSON.stringify(log.mock.calls);
+    for (const secret of secrets) expect(logged).not.toContain(secret);
+    const allowed = ["event", "method", "route", "status", "retrying", "kind", "error", "transient"];
+    for (const line of lines()) expect(allowed).toEqual(expect.arrayContaining(Object.keys(line)));
+    expect(lines()[0]).toMatchObject({ kind: "sql", error: "Other" });
+    expect(lines()[1]).toMatchObject({ method: "OTHER", route: "/api/sprout/tables/:id/join", status: 503 });
   });
 
   test("routes keep their shape but lose ids, invite tokens and words", () => {
     expect(routeOf(`/api/sprout/cards/${USER}`)).toBe("/api/sprout/cards/:id");
     expect(routeOf("/api/sprout/saved-lines/tea-house/l1")).toBe("/api/sprout/saved-lines/:id/:id");
-    expect(routeOf("/table/join/secret")).toBe("/:id/join/:id");
-    expect(safeMessage(new Error("UNIQUE constraint failed: ear_cards.source_id: SQLITE_CONSTRAINT_UNIQUE"))).toBe(
-      "UNIQUE constraint failed: ear_cards.source_id: SQLITE_CONSTRAINT_UNIQUE",
-    );
+    expect(routeOf("/table/join/Kx9_q")).toBe("/:id/join/:id");
+    expect(kindOf(new Error("UNIQUE constraint failed: ear_cards.source_id"))).toBe("sql_constraint");
   });
 
   test("a storage reset inside the app answers 503 so the browser retries its read", async () => {
@@ -152,6 +178,8 @@ describe("failures", () => {
       [get("/api/sprout/review", { method: "POST", body: "{}" }), new Error("reset")],
       [get("/api/speech/agent", { headers: { Upgrade: "websocket" } }), new Error("reset")],
       [get(), overloaded],
+      [get(), new Error("Durable Object is overloaded. Too many requests queued.")],
+      [get(), { message: "Durable Object is OVERLOADED" }],
     ] as const) {
       const { fetch, stub } = stubs(error, Response.json({}));
       expect((await askObject(stub, request)).status).toBe(503);
@@ -167,7 +195,7 @@ describe("failures", () => {
       return [];
     };
     startTwice(() => runSproutMigrations({ query, transaction: (callback) => callback() }));
-    expect(lines()).toEqual([expect.objectContaining({ event: "sprout_startup_failed", message: "storage reset" })]);
+    expect(lines()).toEqual([expect.objectContaining({ event: "sprout_startup_failed", retrying: true, kind: "unknown" })]);
     expect(() => startTwice(() => { throw new Error("still down"); })).toThrow("still down");
   });
 });

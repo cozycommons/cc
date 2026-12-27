@@ -5,12 +5,13 @@ import feedFixture from "../../tests/fixtures/feed.json";
 import bitesFixture from "../../tests/fixtures/bites.json";
 import graphFixture from "../../tests/fixtures/graph.json";
 import { defaultUserPrefs } from "../../src/contracts/defaults.ts";
-import { fridgeApi, type EarCard, type FridgeLibraryItem } from "./api";
+import { type EarCard, type FridgeLibraryItem } from "./api";
 import { clearFridgeDataCache, fetchFridgeJson, loadFridgeCatalog } from "./fridgeData";
 import { keepLibraries, keptJson, keptLibraries } from "./fridgeKeep";
 import { clearPublished } from "./graph/feed";
 import { WATCH_FEED_LABEL } from "./libraries";
 import { savePlace, type Place } from "./navigation";
+import { familyWeek } from "./table/openBites";
 import SproutApp from "./SproutApp";
 import { SIGNED_OUT_EVENT } from "./steady";
 
@@ -23,9 +24,9 @@ const hang = () => new Promise<Response>(() => undefined);
 const library = (label: string, library_id = label): FridgeLibraryItem => ({
   library_id, label, kind: "media", entry: "", app: "sprout", member_count: 1, bytes: 1, published_at: "2026-12-20T00:00:00Z",
 });
-const card = (id: string, canto_trad: string): EarCard => ({
-  id, source_kind: "custom", source_id: "", pack_id: "", canto_trad, canto_jyutping: "", mando_trad: "", mando_pinyin: "",
-  english: `Meaning ${id}`, bridge_note: "", stability: 1, difficulty: 5, reps: 0, lapses: 0, due_at: 0, last_reviewed_at: null,
+const card = (canto_trad: string): EarCard => ({
+  id: "a", source_kind: "custom", source_id: "", pack_id: "", canto_trad, canto_jyutping: "", mando_trad: "", mando_pinyin: "",
+  english: "Meaning", bridge_note: "", stability: 1, difficulty: 5, reps: 0, lapses: 0, due_at: 0, last_reviewed_at: null,
   created_at: "2026-12-20T00:00:00Z",
 });
 
@@ -105,6 +106,10 @@ describe("a Fridge list that fails", () => {
     ["403", () => Response.json({}, { status: 403 })],
     ["404", () => Response.json({}, { status: 404 })],
     ["a page that is not a list", () => Response.json({ ok: true })],
+    ["an empty item", () => Response.json({ items: [{}] })],
+    ["a missing item", () => Response.json({ items: [null] })],
+    ["one bad item among good ones", () => Response.json({ items: [library("canto-101"), { ...library("x"), library_id: " " }] })],
+    ["an item with no date", () => Response.json({ items: [{ ...library("canto-101"), published_at: null }] })],
     ["no answer at all", hang],
     ["a dropped connection", () => Promise.reject(new TypeError("Failed to fetch"))],
   ])("%s never wipes the kept list or files", async (_, answer) => {
@@ -134,6 +139,17 @@ describe("a Fridge list that fails", () => {
     expect(keptLibraries(USER)).toHaveLength(1);
   });
 
+  test("a malformed list cannot be saved or prune files, and a malformed saved one is ignored", async () => {
+    await keptJson("lib-1", "feed.json", async () => feedFixture);
+    keepLibraries(USER, [library("canto-101", "lib-1")]);
+    keepLibraries(USER, [{} as FridgeLibraryItem]);
+    await pass(0);
+    expect(keptLibraries(USER)).toHaveLength(1);
+    expect(kept.size).toBe(1);
+    window.localStorage.setItem(`sprout:libraries:${USER}`, "[{}]");
+    expect(keptLibraries(USER)).toBeNull();
+  });
+
   test("a list that arrives after signing out is not kept", async () => {
     let arrive: (response: Response) => void = () => undefined;
     answers["/_commons/fridge/library"] = () => new Promise((resolve) => { arrive = resolve; });
@@ -142,11 +158,6 @@ describe("a Fridge list that fails", () => {
     arrive(Response.json({ items: [library("canto-101")] }));
     await pass(50);
     expect(keptLibraries(USER)).toBeNull();
-  });
-
-  test("the list request itself rejects instead of looking empty", async () => {
-    answers["/_commons/fridge/library"] = () => Response.json({}, { status: 403 });
-    await expect(fridgeApi.library()).rejects.toMatchObject({ status: 403 });
   });
 });
 
@@ -197,21 +208,76 @@ describe("Start today", () => {
     expect(ids.some((id: string) => bitesFixture.bites.some((bite) => bite.id === id))).toBe(true);
   });
 
-  test("a slow Fridge does not lock starter bites for the whole family until one is played", async () => {
-    const family = {
-      id: TABLE, name: "Sunday", tz: "UTC", createdBy: USER, createdAt: "2026-12-20T00:00:00Z", day: "2026-12-27", bites: [], completions: [],
-      members: [{ userId: USER, seat: 1, displayName: "Me", avatarId: "red-panda", joinedAt: "2026-12-20T00:00:00Z" }],
-    };
+});
+
+describe("a family's bites", () => {
+  const bitesPath = `/api/sprout/tables/${TABLE}/bites`;
+  const family = {
+    id: TABLE, name: "Sunday", tz: "UTC", createdBy: USER, createdAt: "2026-12-20T00:00:00Z", day: "2026-12-27",
+    bites: [] as { slot: number; biteId: string; title: string }[], completions: [],
+    members: [{ userId: USER, seat: 1, displayName: "Me", avatarId: "red-panda", joinedAt: "2026-12-20T00:00:00Z" }],
+  };
+  const locks = () => requests.filter((path) => path === bitesPath).length;
+  const offered = () => [...container.querySelectorAll(".jn-bite")].map((entry) => entry.textContent ?? "");
+
+  beforeEach(() => {
     answers["/api/sprout/tables"] = () => Response.json({ tables: [{ id: TABLE, name: "Sunday", tz: "UTC", joinedAt: "2026-12-20T00:00:00Z" }] });
     answers[`/api/sprout/tables/${TABLE}`] = () => Response.json(family);
-    answers[`/api/sprout/tables/${TABLE}/bites`] = () => Response.json(family);
     answers["/_commons/fridge/library"] = hang;
+  });
+
+  test("play only after the lock is confirmed, and play the bite that won", async () => {
+    let confirm: (response: Response) => void = () => undefined;
+    answers[bitesPath] = () => new Promise((resolve) => { confirm = resolve; });
     await open();
     await pass(1_500);
-    expect(button("Start today")?.disabled).toBe(false);
-    expect(requests).not.toContain(`/api/sprout/tables/${TABLE}/bites`);
+    expect(locks()).toBe(0);
+    const winner = familyWeek.cantonese[0].find((bite) => !offered()[0].includes(bite.title))!;
+    const won = [winner, familyWeek.cantonese[1][0], familyWeek.cantonese[2][0]].map(({ id, title }, i) => ({ slot: i + 1, biteId: id, title }));
+
     await act(async () => button("Start today")?.click());
-    expect(requests.filter((path) => path === `/api/sprout/tables/${TABLE}/bites`)).toHaveLength(1);
+    expect(container.querySelector(".tb")).toBeNull();
+    expect(container.textContent).toContain("Opening your family's bites");
+    await act(async () => button("Start today")?.click());
+    expect(locks()).toBe(1);
+
+    confirm(Response.json({ ...family, bites: won }));
+    await pass(50);
+    expect(container.querySelector(".tb")?.textContent).toContain(winner.title);
+  });
+
+  test.each([
+    ["fails", () => Response.json({ detail: "Busy" }, { status: 503 })],
+    ["never answers", hang],
+  ])("do not play when the lock %s, and can be tried again", async (_, answer) => {
+    answers[bitesPath] = answer;
+    await open();
+    await pass(1_500);
+    await act(async () => button("Start today")?.click());
+    await pass(10_100);
+    expect(container.querySelector(".tb")).toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("could not be opened");
+    const before = locks();
+    await act(async () => button("Start today")?.click());
+    expect(locks()).toBe(before + 1);
+  });
+
+  test.each([
+    ["feed.json", `${FILES}feed.json`, 500],
+    ["bites.json", `${FILES}bites.json`, 500],
+    ["graph.json", `${FILES}graph.json`, 500],
+    ["a failing list", "/_commons/fridge/library", 503],
+    ["a missing list", "/_commons/fridge/library", 404],
+  ])("are not locked to starter bites by %s until one is played", async (_, path, status) => {
+    answers["/_commons/fridge/library"] = () => Response.json({ items: [library(WATCH_FEED_LABEL)] });
+    answers[path] = () => new Response("", { status });
+    answers[bitesPath] = () => Response.json(family);
+    await open();
+    await pass(30_000);
+    expect(button("Start today")?.disabled).toBe(false);
+    expect(locks()).toBe(0);
+    await act(async () => button("Start today")?.click());
+    expect(locks()).toBe(1);
   });
 });
 
@@ -252,16 +318,26 @@ describe("boot", () => {
     expect(container.textContent).not.toContain("Some of this page did not load");
   });
 
-  test("Words shows the first cards at once and the rest when they load", async () => {
-    state.ear_cards = [card("a", "早晨")];
+  test("Words never says you are caught up while cards are missing", async () => {
+    let arrive: (response: Response) => void = () => undefined;
+    const later = { ...card("早晨"), due_at: Date.now() + 86_400_000 };
+    state.ear_cards = [later];
     state.stats.total_cards = 2;
+    answers["/api/sprout/cards"] = () => new Promise((resolve) => { arrive = resolve; });
     await open({ tab: "words", section: "courses" });
     expect(container.textContent).toContain("早晨");
+    expect(container.textContent).toContain("Loading the rest of your words");
+    expect(container.textContent).not.toContain("all caught up");
+
+    arrive(Response.json({}, { status: 500 }));
+    await pass(50);
     expect(container.textContent).toContain("Some of your words did not load");
-    answers["/api/sprout/cards"] = () => Response.json({ cards: [card("a", "早晨"), card("b", "唔該")], next: null });
+    expect(container.textContent).not.toContain("all caught up");
+
+    answers["/api/sprout/cards"] = () => Response.json({ cards: [later, { ...later, id: "b", canto_trad: "唔該" }], next: null });
     await act(async () => button("Try again")?.click());
-    await pass(0);
+    await pass(50);
+    expect(container.textContent).toContain("You're all caught up");
     expect(container.textContent).toContain("唔該");
-    expect(container.textContent).not.toContain("Some of your words did not load");
   });
 });

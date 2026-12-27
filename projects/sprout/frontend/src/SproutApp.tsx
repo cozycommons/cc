@@ -32,6 +32,7 @@ import type { ClipFocus, CourseTarget, ShadowRequest, ShellProps } from "./shell
 import { BOOT_RETRY_MS, SIGNED_OUT_EVENT, useOnline } from "./steady";
 import { Surface } from "./theme/Surface";
 import { Unavailable } from "./Unavailable";
+import type { CardsStatus } from "./words/WordsView";
 
 const WatchView = lazyView(() => import("./watch/WatchView").then((module) => module.WatchView));
 const JourneyView = lazyView(() => import("./journey/JourneyView").then((module) => module.JourneyView));
@@ -50,7 +51,7 @@ const noLibraries: FridgeLibraryItem[] = [];
 const noCards: EarCard[] = [];
 
 type PackSource = "open" | "fridge";
-type FridgeStatus = "loading" | "ready" | "failed" | "retrying";
+type FridgeStatus = "loading" | "ready" | "absent" | "failed" | "retrying";
 
 const tabNames: Record<TabKey, { name: string; Icon: LucideIcon }> = {
   journey: { name: "Home", Icon: House },
@@ -82,7 +83,7 @@ export default function SproutApp() {
   const [prefs, setPrefs] = useState<UserPrefs>(defaultUserPrefs);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
   const [allCards, setAllCards] = useState<EarCard[] | null>(null);
-  const [cardsFailed, setCardsFailed] = useState(false);
+  const [cardsStatus, setCardsStatus] = useState<CardsStatus>("loading");
   const learnerTurn = useRef(0);
   const [openPacks, setOpenPacks] = useState<PhrasePack[] | null>(null);
   const [fridgePacks, setFridgePacks] = useState<PhrasePack[] | null>(null);
@@ -169,14 +170,15 @@ export default function SproutApp() {
     if (turn !== learnerTurn.current) return next;
     setState(next);
     const complete = next.ear_cards.length >= next.stats.total_cards;
+    if (!complete) setCardsStatus("loading");
     void (complete ? Promise.resolve(next.ear_cards) : sproutApi.allCards()).then(
       (loaded) => {
         if (turn !== learnerTurn.current) return;
         setAllCards(loaded);
-        setCardsFailed(false);
+        setCardsStatus("complete");
       },
       () => {
-        if (turn === learnerTurn.current) setCardsFailed(true);
+        if (turn === learnerTurn.current) setCardsStatus("failed");
       },
     );
     return next;
@@ -203,10 +205,7 @@ export default function SproutApp() {
       setFridge("ready");
     } catch (error) {
       if (turn !== fridgeTurn.current) return;
-      if (statusOf(error) === 404) {
-        setFridgeList((shown) => shown ?? noLibraries);
-        setFridge("ready");
-      } else setFridge("failed");
+      setFridge(statusOf(error) === 404 ? "absent" : "failed");
     }
   }, [showLibraries]);
 
@@ -499,7 +498,7 @@ export default function SproutApp() {
   const surface = place.tab === "watch" && state ? "theater" : "paper";
   const waiting = <p className="sf-loading" role="status">Loading Sprout</p>;
   const fridgeTroubled = fridge === "failed" || fridge === "retrying";
-  const fridgeSettled = fridgeList !== null || fridgeTroubled;
+  const fridgeSettled = fridgeList !== null || fridge !== "loading";
   const openPractice = () => go({ tab: "library", section: "practice" });
   const openOnboarding = () => setOnboarding("open");
   const onboardingOpen =
@@ -617,7 +616,7 @@ export default function SproutApp() {
                 <JourneyView
                   {...shell}
                   feedLibrary={fridgeList ? feedLibrary : undefined}
-                  fridgeFailed={fridgeTroubled}
+                  fridgeFailed={fridgeTroubled || fridge === "absent"}
                   courseItems={fridgeSettled ? courseItems : null}
                   screening={libraryFor(SCREENING_LABEL)}
                   completedLessons={state.completed_lessons ?? []}
@@ -651,16 +650,12 @@ export default function SproutApp() {
                     <TabsTab value="graph">Graph</TabsTab>
                   </TabsList>
                   <TabsPanel value="words">
-                    {(cardsFailed || !allCards) && (
-                      <p className="sf-offline" role="status">
-                        {cardsFailed ? "Some of your words did not load. " : "Loading the rest of your words."}
-                        {cardsFailed && <Button onClick={() => void refreshState().catch(() => undefined)}>Try again</Button>}
-                      </p>
-                    )}
                     <WordsView
                       {...shell}
                       bridgeVisible={bridgeVisible}
                       cards={cards ?? noCards}
+                      cardsStatus={cardsStatus}
+                      onRetryCards={() => void refreshState().catch(() => undefined)}
                       feedLibrary={feedLibrary}
                       onDeleteCard={handleDeleteCard}
                       onCreateCard={handleCreateCard}

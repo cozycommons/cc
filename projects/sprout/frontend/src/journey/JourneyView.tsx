@@ -99,14 +99,14 @@ export function JourneyView({
     const timer = setTimeout(() => setWaited(true), Math.max(BITES_MIN_WAIT_MS, BITES_WAIT_MS - performance.now()));
     return () => clearTimeout(timer);
   }, []);
-  const settled = ready && progress.settled;
+  const settled = ready && !published.failed && progress.settled;
   const table = useTable({
     lane,
     userId,
     prefs,
     companion,
     bites: published.bites,
-    ready: settled || waited || fridgeFailed,
+    ready: settled || waited || fridgeFailed || published.failed,
     settled,
     prefer: (active?.stop[lane].nodes ?? []).flatMap((id) =>
       id.startsWith("pattern:") && masteryOf(id) === 0 ? [id.slice("pattern:".length)] : [],
@@ -131,10 +131,13 @@ export function JourneyView({
     played.current = playing !== null;
   }, [playing]);
 
-  function play(slot: number) {
+  const [opening, setOpening] = useState(false);
+  async function play(slot: number) {
+    if (opening) return;
     table.clearProblem();
-    table.keep();
-    setPlaying(table.open(slot));
+    setOpening(true);
+    setPlaying(await table.start(slot));
+    setOpening(false);
   }
 
   async function credit(nodes: readonly string[]) {
@@ -236,10 +239,11 @@ export function JourneyView({
           stop={active}
           companion={companion}
           peek={table.open}
-          onPlay={play}
+          onPlay={(slot) => void play(slot)}
           onOpenStop={setOpened}
           onOpenGraph={() => onOpenGraph(null)}
         />
+      {opening && <p className="sf-offline" role="status">Opening your family's bites.</p>}
       {published.failed || courses.failed ? (
         <p className="sf-offline" role="status">
           Some of your Fridge did not load. You can still start today.{" "}
@@ -271,7 +275,7 @@ export function JourneyView({
           />
         </LazyBoundary>
       )}
-      <FamilyStrip table={table} userId={userId} companion={companion} onPlay={play} onOpenOnboarding={onOpenOnboarding} />
+      <FamilyStrip table={table} userId={userId} companion={companion} onPlay={(slot) => void play(slot)} onOpenOnboarding={onOpenOnboarding} />
       <CourseRail lane={lane} userId={userId} courses={courses} onOpenLesson={onOpenCourseLesson} onOpenCourse={onOpenCourse} />
       {feed && feedLibrary && (
         <ClipRail

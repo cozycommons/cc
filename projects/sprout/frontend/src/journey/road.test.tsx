@@ -21,8 +21,6 @@ import { StopDetails } from "./StopDetails";
 import { clipsForNodes, coursesForNodes, formatTimestamp, stopLinksFor } from "./stopLinks";
 import { journeyOf, phrasesOf, stops } from "./stops";
 import { lessonsDoneIn, type Courses } from "./useCourses";
-
-type RailCourses = Omit<Courses, "failed" | "retry">;
 import { countLearnedWords } from "./useProgress";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -292,7 +290,7 @@ describe("Road, ProgressPanel, StopDetails and Rails UI", () => {
   test("CourseRail shows resume position, finished course state, skeleton, arrow buttons and keyboard navigation", async () => {
     const onOpenLesson = vi.fn();
     const onOpenCourse = vi.fn();
-    const loadingCourses: RailCourses = {
+    const loadingCourses: Courses = {
       libraryId: "catalog",
       loading: true,
       models: [],
@@ -313,7 +311,7 @@ describe("Road, ProgressPanel, StopDetails and Rails UI", () => {
 
     const touched = new Map([["ck-2", "2026-12-24T12:00:00Z"]]);
     const doneIds = new Set(["ck-1"]);
-    const halfCourses: RailCourses = {
+    const halfCourses: Courses = {
       libraryId: "catalog",
       loading: false,
       models: courseModels(sampleCatalog, doneIds, touched),
@@ -360,7 +358,7 @@ describe("Road, ProgressPanel, StopDetails and Rails UI", () => {
     expect(document.activeElement).toBe(cards[0]);
 
     const allDoneIds = new Set(["ck-1", "ck-2", "ck-3"]);
-    const doneCourses: RailCourses = {
+    const doneCourses: Courses = {
       libraryId: "catalog",
       loading: false,
       models: courseModels(sampleCatalog, allDoneIds, touched),

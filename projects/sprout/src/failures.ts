@@ -6,41 +6,59 @@ const ROUTE_WORDS = new Set([
   "tables", "tutor", "user-prefs", "words", "agent", "bites", "completions", "event", "export", "import", "ingest",
   "invite", "join", "known", "live", "membership", "progress", "save", "score", "status",
 ]);
-const TRANSIENT = /durable object (?:reset|storage)|code was updated|network connection lost|storage caused object to be reset|internal error; reference|overloaded/i;
+const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+const ERROR_NAMES = new Set([
+  "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "URIError", "AggregateError", "ZodError", "AbortError", "TimeoutError",
+]);
+// Messages are only matched to pick one of these names. Their text is never logged.
+const KINDS = [
+  ["overloaded", /overloaded/i],
+  ["object_reset", /durable object (?:reset|storage)|code was updated|storage caused object to be reset|internal error; reference/i],
+  ["network", /network connection lost/i],
+  ["sql_pattern", /pattern too complex/i],
+  ["sql_constraint", /constraint failed|SQLITE_CONSTRAINT/],
+  ["sql_schema", /no such (?:table|column)|has no column named|duplicate column name/i],
+  ["sql", /SQLITE_|syntax error/],
+  ["migration", /^Sprout migration \d+ was applied as/],
+] as const;
+const TRANSIENT_KINDS = new Set<string>(["overloaded", "object_reset", "network"]);
 
-const has = (error: unknown, key: string) =>
-  typeof error === "object" && error !== null && (error as Record<string, unknown>)[key] === true;
+const field = (error: unknown, key: string): unknown =>
+  typeof error === "object" && error !== null ? (error as Record<string, unknown>)[key] : undefined;
 
-export const isOverloaded = (error: unknown) => has(error, "overloaded");
+export function kindOf(error: unknown) {
+  if (field(error, "overloaded") === true) return "overloaded";
+  const message = typeof error === "string" ? error : field(error, "message");
+  if (typeof message !== "string") return "unknown";
+  return KINDS.find(([, pattern]) => pattern.test(message))?.[0] ?? "unknown";
+}
 
-export const isTransient = (error: unknown) =>
-  has(error, "retryable") || isOverloaded(error) || (error instanceof Error && TRANSIENT.test(error.message));
+export const isOverloaded = (error: unknown) => kindOf(error) === "overloaded";
+
+export const isTransient = (error: unknown) => field(error, "retryable") === true || TRANSIENT_KINDS.has(kindOf(error));
 
 export function routeOf(path: string): string {
   return path.split("/").map((part) => (part === "" || ROUTE_WORDS.has(part) ? part : ":id")).join("/");
 }
 
-// SQLite and JSON errors can quote what the learner typed, so quoted, non-ASCII and token-like text is dropped.
-export function safeMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : typeof error;
-  return raw
-    .replace(/"[^"]*"|'[^']*'|`[^`]*`/g, "[text]")
-    .replace(/[^\x20-\x7e]+/g, "[text]")
-    .replace(/\S+@\S+/g, "[text]")
-    .replace(/https?:\/\/\S+/gi, "[url]")
-    .replace(/[\w-]{25,}/g, (word) => (/^[A-Z_]+$/.test(word) ? word : "[id]"))
-    .slice(0, 240);
+function errorName(error: unknown): string {
+  const name = field(error, "name");
+  return typeof name === "string" && ERROR_NAMES.has(name) ? name : "Other";
 }
 
-export function logFailure(event: "request" | "startup" | "object", error: unknown, request?: Request): void {
-  const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+type Outcome = { status: number } | { retrying: true };
+
+/** Every value logged is a fixed word, a number or a flag, so nothing a learner wrote can reach the log. */
+export function logFailure(event: "request" | "startup" | "object", error: unknown, outcome: Outcome, request?: Request): void {
   console.error(
     JSON.stringify({
       event: `sprout_${event}_failed`,
-      ...(request ? { method: request.method, route: routeOf(new URL(request.url).pathname) } : {}),
-      error: error instanceof Error ? error.name : typeof error,
-      message: safeMessage(error),
-      ...(typeof code === "string" || typeof code === "number" ? { code: String(code).slice(0, 60) } : {}),
+      ...(request
+        ? { method: METHODS.has(request.method) ? request.method : "OTHER", route: routeOf(new URL(request.url).pathname) }
+        : {}),
+      ...outcome,
+      kind: kindOf(error),
+      error: errorName(error),
       transient: isTransient(error),
     }),
   );
@@ -53,8 +71,9 @@ export function unavailable(): Response {
 }
 
 export function failureResponse(error: unknown, request: Request): Response {
-  logFailure("request", error, request);
-  return isTransient(error) ? unavailable() : json({ detail: "Internal server error" }, 500);
+  const response = isTransient(error) ? unavailable() : json({ detail: "Internal server error" }, 500);
+  logFailure("request", error, { status: response.status }, request);
+  return response;
 }
 
 /** Opening storage only creates tables and applies each migration in a transaction, so a second try is safe. */
@@ -62,24 +81,25 @@ export function startTwice<T>(start: () => T): T {
   try {
     return start();
   } catch (error) {
-    logFailure("startup", error);
+    logFailure("startup", error, { retrying: true });
     return start();
   }
 }
 
 /** A read gets one more try on a new stub. A write might have been saved already, so it never does. */
 export async function askObject(stub: () => Pick<Fetcher, "fetch">, request: Request): Promise<Response> {
-  const repeatable = request.method === "GET" && !request.headers.has("Upgrade");
+  const readOnly = request.method === "GET" && !request.headers.has("Upgrade");
   try {
     return await stub().fetch(request);
   } catch (error) {
-    logFailure("object", error, request);
-    if (!repeatable || isOverloaded(error)) return unavailable();
+    const repeat = readOnly && !isOverloaded(error);
+    logFailure("object", error, repeat ? { retrying: true } : { status: 503 }, request);
+    if (!repeat) return unavailable();
   }
   try {
     return await stub().fetch(request);
   } catch (error) {
-    logFailure("object", error, request);
+    logFailure("object", error, { status: 503 }, request);
     return unavailable();
   }
 }

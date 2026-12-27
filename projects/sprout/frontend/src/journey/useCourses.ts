@@ -9,8 +9,6 @@ import { findCatalogLibrary, type SproutFridgeCatalog } from "../roadmapModel";
 export interface Courses {
   libraryId: string | null;
   loading: boolean;
-  failed: boolean;
-  retry: () => void;
   models: CourseModel[];
   touched: ReadonlyMap<string, string>;
   completedIds: ReadonlySet<string>;
@@ -20,7 +18,7 @@ export function lessonsDoneIn(models: readonly CourseModel[], lane: LaneType): n
   return models.reduce((sum, model) => sum + (courseLane(model.course) === lane ? model.lessonsDone : 0), 0);
 }
 
-export function useCourses(libraries: FridgeLibraryItem[] | null, userId: string | null, completed: readonly string[]): Courses {
+export function useCourses(libraries: FridgeLibraryItem[] | null, userId: string | null, completed: readonly string[]): Courses & { failed: boolean; retry: () => void } {
   const libraryId = findCatalogLibrary(libraries ?? [])?.library_id ?? null;
   const [loaded, setLoaded] = useState<{ libraryId: string; catalog: SproutFridgeCatalog | null } | null>(null);
 
