@@ -187,6 +187,46 @@ test("inspect boosts paused DPR only and preserves the adaptive playback resolut
   expect(stats.qualityTier).toBe("120fps");
 });
 
+test("100 Hz displays recover DPR after a GPU stall without weakening 120 Hz stall detection", () => {
+  const { monitor, stats } = setup();
+  let now = 0;
+  function play(seconds, intervalMs, work) {
+    const end = now + seconds * 1000;
+    while (now < end) {
+      now += intervalMs;
+      monitor.target(true, 1.5);
+      monitor.present(now, 0, 1, 2, work, true, 1.5);
+    }
+  }
+  play(1, 10, 4);
+  expect(stats.targetFps).toBe(120);
+  expect(stats.targetDpr).toBe(1.5);
+  play(2.5, 25, 4);
+  expect(stats.targetDpr).toBe(1);
+  play(3.5, 10, 4);
+  expect(stats.targetFps).toBe(120);
+  expect(stats.targetDpr).toBe(1.25);
+  play(3.5, 10, 4);
+  expect(stats.targetDpr).toBe(1.5);
+
+  // On a 120 Hz panel, 10 ms frames are still a slowdown and must not falsely recover.
+  const panel120 = setup();
+  now = 0;
+  function play120(seconds, intervalMs, work) {
+    const end = now + seconds * 1000;
+    while (now < end) {
+      now += intervalMs;
+      panel120.monitor.target(true, 1.5);
+      panel120.monitor.present(now, 0, 1, 2, work, true, 1.5);
+    }
+  }
+  play120(1, 1000 / 120, 4);
+  play120(1.1, 13, 4);
+  expect(panel120.stats.targetDpr).toBe(1.25);
+  play120(4, 10, 4);
+  expect(panel120.stats.targetDpr).toBe(1.25);
+});
+
 test("frozen gaps leave cadence intact and a sustained refresh change resets the budget", () => {
   const { monitor, stats } = setup();
   for (let i = 0; i <= 30; i++) monitor.present(i * 8, 0, 1, 2, 6, true, 1);

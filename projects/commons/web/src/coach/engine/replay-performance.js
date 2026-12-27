@@ -6,7 +6,7 @@ function qualityTier(value) {
 
 export function replayPerformance(stats, scene, info, initialDpr, preference) {
   let fixed, deadline = null;
-  let cadence = 0, lowRefreshMs = 0, highRefreshSeen = false;
+  let cadence = 0, minHighCadence = Infinity, lowRefreshMs = 0, highRefreshSeen = false;
   const intervals = new Float32Array(180);
   let length = 0, cursor = 0, sorted = null, previous = null;
   let adaptive = initialDpr, slow = 0, fast = 0;
@@ -45,6 +45,7 @@ export function replayPerformance(stats, scene, info, initialDpr, preference) {
     stats.qualityTier = tier;
     stats.targetFps = tier === "low" ? 30 : tier === "60fps" ? 60 : 120;
     cadence = lowRefreshMs = slow = fast = intervalAvg = workAvg = 0;
+    minHighCadence = Infinity;
     recoveryMs = 3000;
     sinceStepUp = Infinity;
     highRefreshSeen = false;
@@ -98,6 +99,7 @@ export function replayPerformance(stats, scene, info, initialDpr, preference) {
       lowRefreshMs = cadence >= 11 ? lowRefreshMs + interval : 0;
       if (cadence < 11) {
         highRefreshSeen = true;
+        if (cadence < minHighCadence) minHighCadence = cadence;
         if (stats.targetFps !== 120) {
           stats.targetFps = 120;
           slow = fast = intervalAvg = workAvg = 0;
@@ -109,8 +111,10 @@ export function replayPerformance(stats, scene, info, initialDpr, preference) {
     }
 
     if (max > 1 && stats.qualityTier !== "low") {
-      const period = 1000 / stats.targetFps;
       const highRefresh = stats.targetFps === 120;
+      const period = highRefresh && !fixed && minHighCadence < 11
+        ? Math.max(1000 / 120, minHighCadence)
+        : 1000 / stats.targetFps;
       intervalAvg = intervalAvg ? 0.9 * intervalAvg + 0.1 * interval : interval;
       workAvg = workAvg ? 0.9 * workAvg + 0.1 * stats.frameMs : stats.frameMs;
       if (sinceStepUp < Infinity) {
