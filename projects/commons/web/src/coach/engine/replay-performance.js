@@ -1,6 +1,12 @@
-export function replayPerformance(stats, scene, info, initialDpr, targetFps) {
-  const fixed = targetFps === 60 || targetFps === 120;
-  let cadence = 0, lowRefreshMs = 0;
+function qualityTier(value) {
+  if (value === 60 || value === "balanced" || value === "60fps") return "60fps";
+  if (value === "30fps" || value === "low") return "low";
+  return value === "inspect" ? value : "120fps";
+}
+
+export function replayPerformance(stats, scene, info, initialDpr, preference) {
+  let fixed, deadline = null;
+  let cadence = 0, lowRefreshMs = 0, highRefreshSeen = false;
   const intervals = new Float32Array(180);
   let length = 0, cursor = 0, sorted = null, previous = null;
   let adaptive = initialDpr, slow = 0, fast = 0, average = 0;
@@ -13,7 +19,7 @@ export function replayPerformance(stats, scene, info, initialDpr, targetFps) {
 
   Object.assign(stats, {
     frameMs: 0, simMs: 0, hudMs: 0, renderMs: 0,
-    dpr: initialDpr, targetDpr: initialDpr, targetFps: fixed ? targetFps : 60,
+    dpr: initialDpr, targetDpr: initialDpr,
     memory: { geometries: 0, textures: 0, programs: 0 },
   });
   Object.defineProperties(stats, {
@@ -31,15 +37,40 @@ export function replayPerformance(stats, scene, info, initialDpr, targetFps) {
     } },
   });
 
-  function target(playing, max) {
+  function setQualityTier(value) {
+    const tier = qualityTier(value);
+    fixed = value === 120 || tier === "60fps" || tier === "low";
+    stats.qualityTier = tier;
+    stats.targetFps = tier === "low" ? 30 : tier === "60fps" ? 60 : 120;
+    cadence = lowRefreshMs = slow = fast = average = 0;
+    highRefreshSeen = false;
+    previous = deadline = sorted = null;
+    length = cursor = 0;
+  }
+  setQualityTier(preference);
+
+  function due(now, playing) {
+    if (!playing || stats.targetFps === 120 || !fixed) {
+      deadline = null;
+      return true;
+    }
+    const period = 1000 / stats.targetFps;
+    if (deadline != null && now < deadline - 0.75) return false;
+    deadline = deadline == null || now - deadline >= period ? now + period : deadline + period;
+    return true;
+  }
+
+  function target(playing, max, deviceDpr = max) {
     adaptive = Math.min(adaptive, max);
     if (!playing || max <= 1) slow = fast = average = 0;
-    stats.targetDpr = playing ? adaptive : max;
+    if (stats.qualityTier === "low") stats.targetDpr = 1;
+    else if (!playing && stats.qualityTier === "inspect") stats.targetDpr = Math.min(deviceDpr, 2);
+    else stats.targetDpr = playing ? adaptive : max;
     return stats.targetDpr;
   }
 
   function skip() {
-    previous = null;
+    previous = deadline = null;
   }
 
   function present(now, start, hudStart, renderStart, end, playing, max) {
@@ -60,12 +91,14 @@ export function replayPerformance(stats, scene, info, initialDpr, targetFps) {
     if (!playing || interval >= 200) return;
     if (!fixed) {
       cadence = cadence ? 0.92 * cadence + 0.08 * interval : interval;
-      // Give DPR time to respond to dropped refreshes before relaxing the budget.
       lowRefreshMs = cadence >= 11 ? lowRefreshMs + interval : 0;
-      if (cadence < 11) stats.targetFps = 120;
-      else if (lowRefreshMs >= 1200) stats.targetFps = 60;
+      // On a known fast display give DPR time to recover dropped refreshes.
+      if (cadence < 11) {
+        highRefreshSeen = true;
+        stats.targetFps = 120;
+      } else if (lowRefreshMs >= (highRefreshSeen ? 1200 : 500)) stats.targetFps = 60;
     }
-    if (max <= 1) return;
+    if (max <= 1 || stats.qualityTier === "low") return;
 
     const highRefresh = stats.targetFps === 120;
     average = average ? 0.9 * average + 0.1 * stats.frameMs : stats.frameMs;
@@ -78,5 +111,5 @@ export function replayPerformance(stats, scene, info, initialDpr, targetFps) {
     }
   }
 
-  return { target, skip, present };
+  return { target, skip, present, due, setQualityTier };
 }

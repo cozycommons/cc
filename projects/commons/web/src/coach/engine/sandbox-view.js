@@ -31,6 +31,10 @@ export function sandboxView({ camera, controls, map, stage, gestures, cut, eyeHe
   let mode;
 
   function change(next) {
+    if (mode === "free") {
+      controls.enableDamping = false;
+      controls.update();
+    }
     mode = next;
     stage.classList.toggle("sandbox-aim", next === "aim");
     if (next === "pick") {
@@ -46,7 +50,7 @@ export function sandboxView({ camera, controls, map, stage, gestures, cut, eyeHe
     controls.enableRotate = next !== "pick";
     controls.rotateSpeed = next === "aim" ? 0.45 : 1;
     controls.maxPolarAngle = Math.PI - 0.01;
-    controls.enableDamping = false;
+    controls.enableDamping = next === "free";
     camera.fov = next === "aim" ? fov() : 50;
     camera.near = next === "aim" ? 0.05 : 0.1;
     camera.updateProjectionMatrix();

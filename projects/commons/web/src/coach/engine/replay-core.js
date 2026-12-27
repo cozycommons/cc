@@ -1,6 +1,7 @@
 import { fadeBarrier, HUD_FX, HYPOTHETICAL, ORDER, RECORDED, WORLD_FX } from "./replay-layers.js";
 import { CAST_RING_LIFE, castWindow, shotWindow, utilityWindow } from "./replay-events.js";
 import { replayPerformance } from "./replay-performance.js";
+import { followCamera, observerMotion } from "./replay-camera.js";
 import { disposeObjects } from "./replay-resources.js";
 import { labelOcclusion, withCameraActors } from "./replay-visibility.js";
 import { coachFetch } from "./coachBridge.js";
@@ -233,7 +234,8 @@ export function runViewer(game, opening = null, options = {}) {
   const small = matchMedia("(pointer: coarse)").matches || Math.min(screen.width, screen.height) < 700;
   let stageW = Math.max(1, stage.clientWidth || 1);
   let stageH = Math.max(1, stage.clientHeight || 1);
-  const baseDpr = () => (reference || small || stageW < 700) ? 1 : Math.min(devicePixelRatio || 1, 1.5);
+  const deviceDpr = () => reference ? 1 : Math.max(1, window.devicePixelRatio || 1);
+  const baseDpr = () => (small || stageW < 700) ? 1 : Math.min(deviceDpr(), 1.5);
   let currentDpr = baseDpr();
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, stencil: !reference, powerPreference: "high-performance" });
@@ -268,11 +270,30 @@ export function runViewer(game, opening = null, options = {}) {
   renderer.toneMappingExposure = 1.06;
   stage.prepend(renderer.domElement);
   const scene = new THREE.Scene();
-  const performanceStats = replayPerformance(stats, scene, renderer.info, currentDpr, options.targetFps);
+  const quality = $("quality-tier");
+  const qualityKey = "tape.replay.quality";
+  let preference = options.qualityTier ?? options.targetFps;
+  if (preference == null && !reference) {
+    try { preference = localStorage.getItem(qualityKey); } catch {}
+  }
+  const performanceStats = replayPerformance(stats, scene, renderer.info, currentDpr, preference);
+  const targetDpr = () => performanceStats.target(playing, baseDpr(), deviceDpr());
+  function setQualityTier(value) {
+    if (disposed || reference) return;
+    performanceStats.setQualityTier(value);
+    if (quality) quality.value = stats.qualityTier;
+    try { localStorage.setItem(qualityKey, stats.qualityTier); } catch {}
+    applyDpr(targetDpr());
+    frozenFrame = "";
+  }
+  if (quality) {
+    quality.value = stats.qualityTier;
+    quality.addEventListener("change", () => setQualityTier(quality.value), { signal: lifecycle.signal });
+  }
   scene.background = new THREE.Color(0x0b0d11);
   const camera = new THREE.PerspectiveCamera(FOV_OVERVIEW, 1, 0.1, 2000);
   const controls = new OrbitControls(camera, renderer.domElement);
-  controls.enableDamping = true;
+  const observer = observerMotion(controls);
   controls.maxPolarAngle = Math.PI * 0.49;
   const beforeCamera = [], overlays = [];
   const gestures = viewerGestures(controls, camera, ray => {
@@ -342,13 +363,8 @@ export function runViewer(game, opening = null, options = {}) {
   }
 
   let composer = null;
-  // While following someone through real walls, draw from just in front of the first wall between them and the
-  // camera. Only the drawn position moves; the orbit the user set is kept.
-  // Raycast is cached and only rerun when camera or target actually moves.
-  const ray = new THREE.Raycaster(), saved = new THREE.Vector3(), toCamera = new THREE.Vector3();
-  const prevCamPos = new THREE.Vector3(NaN, NaN, NaN), prevTargetPos = new THREE.Vector3(NaN, NaN, NaN);
-  const cachedHitPoint = new THREE.Vector3(), cachedHitDir = new THREE.Vector3();
-  let hasCachedHit = false, prevWallCount = -1;
+  const chase = followCamera(), saved = new THREE.Vector3(), resolved = new THREE.Vector3();
+  let cameraDt = 0;
 
   const gunState = { t: 0, speed: 0, duck: 0 };
 
@@ -469,45 +485,21 @@ export function runViewer(game, opening = null, options = {}) {
     }
   }
 
-  function draw(skyOnly = false) {
+  function draw(skyOnly = false, trial = false) {
     renderer.info.reset();
     stats.total.calls = stats.total.triangles = 0;
     stats.actors.calls = stats.actors.triangles = 0;
     stats.xray.calls = stats.xray.triangles = 0;
     let moved = false;
     const vp = viewpoint();
-    if (!vp && !overview && !study?.tracking && (study || follow) && map.solid && map.walls.length) {
-      const camMoved =
-        camera.position.distanceToSquared(prevCamPos) > 1e-6 ||
-        controls.target.distanceToSquared(prevTargetPos) > 1e-6 ||
-        prevWallCount !== map.walls.length;
-      if (camMoved) {
-        prevCamPos.copy(camera.position);
-        prevTargetPos.copy(controls.target);
-        prevWallCount = map.walls.length;
-        toCamera.subVectors(camera.position, controls.target);
-        const reach = toCamera.length();
-        if (reach > 1e-4) {
-          toCamera.divideScalar(reach);
-          ray.set(controls.target, toCamera);
-          ray.far = reach;
-          const hit = ray.intersectObjects(map.walls, false)[0];
-          hasCachedHit = !!hit;
-          if (hit) {
-            cachedHitPoint.copy(hit.point);
-            cachedHitDir.copy(toCamera);
-          }
-        } else {
-          hasCachedHit = false;
-        }
-      }
-      if (hasCachedHit) {
+    if (!trial && !reference && !vp && !overview && !study?.tracking && (study || follow) && map.solid && map.ground) {
+      moved = chase.resolve(camera, controls.target, map.ground, follow, cameraDt, resolved);
+      if (moved) {
         saved.copy(camera.position);
-        const margin = study ? Math.min(0.3, controls.target.distanceTo(cachedHitPoint) * 0.3) : 0.3;
-        camera.position.copy(cachedHitPoint).addScaledVector(cachedHitDir, -margin);
-        moved = true;
+        camera.position.copy(resolved);
       }
-    }
+      if (chase.releasing) frozenFrame = "";
+    } else if (!trial) chase.reset();
     // Pulled in close behind someone, their own body would fill the view.
     const body = moved && camera.position.distanceTo(controls.target) < 2 ? actors.get(follow)?.body : null;
     const shown = body?.visible;
@@ -571,6 +563,7 @@ export function runViewer(game, opening = null, options = {}) {
 
   window.kayo3d = {
     loadSourceRound,
+    setQualityTier,
     get followName() { return follow ? name(follow) : ""; },
     get round() { return R; },
     scene, camera, controls, renderer, sun, sky, stats,
@@ -619,7 +612,7 @@ export function runViewer(game, opening = null, options = {}) {
     observerHud.invalidate();
     stageW = Math.max(1, r.width);
     stageH = Math.max(1, r.height);
-    stats.dpr = currentDpr = performanceStats.target(playing, baseDpr());
+    stats.dpr = currentDpr = targetDpr();
     renderer.setPixelRatio(currentDpr);
     renderer.setSize(stageW, stageH, false);
     composer?.setPixelRatio?.(currentDpr);
@@ -1872,6 +1865,9 @@ export function runViewer(game, opening = null, options = {}) {
 
   function seek(t) {
     if (!R) return;
+    performanceStats.skip();
+    chase.reset();
+    if (controls.enabled && !viewpoint()) observer.cut();
     T = Math.min(Math.max(t, R.start), R.end);
     observerHud.invalidate();
     frozenFrame = "";
@@ -1893,6 +1889,8 @@ export function runViewer(game, opening = null, options = {}) {
     const rows = follow ? R.tracks[follow] : null;
     const s = rows && (sampleAt(rows, T) || rows.reduce((b, r) => Math.abs(r[0] - T) < Math.abs(b[0] - T) ? r : b));
     const target = s ? W(s[1], s[2], s[3]) : map.center.clone();
+    hasFollowPos = !!s;
+    if (s) eyeInto(s, lastFollowPos);
     controls.target.copy(target);
     // A map opened with nobody on it has its own overview.
     if (!s && map.view) { camera.position.copy(map.view); controls.update(); return; }
@@ -2644,7 +2642,7 @@ export function runViewer(game, opening = null, options = {}) {
         camera.lookAt(endScratch.copy(camera.position).add(setDir(dirScratch,pose[4],pose[5])));
       }
       positionFlashes(trial);
-      draw();
+      draw(false, true);
       const sample = !playing && sampleInto(trial.padded, T, scratchFlashSample);
       const marker = sample && setW(projVec, sample[1], sample[2], sample[3]).project(camera);
       trial.capture(renderer.domElement,T,marker);
@@ -2681,9 +2679,11 @@ export function runViewer(game, opening = null, options = {}) {
   function frame(now) {
     if (disposed) return;
     animId = requestAnimationFrame(frame);
+    if (!performanceStats.due(now, playing)) return;
     const start = performance.now();
     const elapsed = (now - last) / 1000;
-    const dt = Math.min(elapsed, 0.1);
+    const dt = Math.max(0, Math.min(elapsed, 0.1));
+    cameraDt = dt;
     last = now;
     const flashAnimActive = flashLab?.tick(dt);
     const inActionSlow = !!(moment && playing && Math.abs(T - moment.t) <= 0.75);
@@ -2781,9 +2781,9 @@ export function runViewer(game, opening = null, options = {}) {
         lastClipProgVal = frac;
       }
     }
-    applyDpr(performanceStats.target(playing, baseDpr()));
+    applyDpr(targetDpr());
     if (!R) {
-      controls.update();
+      observer.update(dt);
       if (sandbox && !flashAnimActive && frozenFrame === "sandbox") return skipFrame();
       present(now, start, performance.now());
       frozenFrame = sandbox && !flashAnimActive ? "sandbox" : "";
@@ -2791,6 +2791,8 @@ export function runViewer(game, opening = null, options = {}) {
     }
     const idle = !playing && !flashInspectMode && !flashAnimActive && !guide && !$("naming")?.checked;
     const key = idle ? `${index}/${T.toFixed(3)}/${eyes}/${pov}/${customPov || ""}/${xrayOn}/${pipOn}/${elNames.checked}/${elCalls.checked}/${observerHud.radarOn}/${observerHud.intelOn}/${window.kayo3d.fullView || 0}` : "";
+    const idleObserver = idle && controls.enabled && !viewpoint();
+    if (idleObserver) observer.update(dt);
     if (key && key === frozenFrame) return skipFrame();
     frozenFrame = key;
 
@@ -2962,6 +2964,7 @@ export function runViewer(game, opening = null, options = {}) {
       if (p === follow && !overview) {
         if (hasFollowPos) {
           followDelta.subVectors(eyeScratch, lastFollowPos);
+          if (!vp && followDelta.lengthSq() >= 4.5 ** 2) observer.cut();
           controls.target.add(followDelta);
           camera.position.add(followDelta);
         }
@@ -3515,7 +3518,7 @@ export function runViewer(game, opening = null, options = {}) {
       activePipTarget = null;
       syncObserverButtons();
       for (const update of beforeCamera) update();
-      controls.update();
+      if (!idleObserver) observer.update(dt);
       if (moment && !flashInspectMode) drawDiagram();
     }
 
@@ -4308,6 +4311,9 @@ export function runViewer(game, opening = null, options = {}) {
     return 2 * Math.atan(Math.tan(FOV_EYES * Math.PI / 360) * (16 / 9) / camera.aspect) * 180 / Math.PI;
   }
   function applyEyes() {
+    performanceStats.skip();
+    chase.reset();
+    if (controls.enabled) observer.cut();
     const vp = viewpoint();
     const on = !!vp;
     if (follow) lastFollow = follow;
@@ -5021,7 +5027,7 @@ export function runViewer(game, opening = null, options = {}) {
     studyInstance = createStudy({
       qs, stage, hostEl, signal: lifecycle.signal, onBack: options.onBack, onToggleFullTools: options.onToggleFullTools, onShare: options.onShare,
       playlist: options.playlist, initialClip: options.initialClip,
-      visual: createStudyScene({scene, camera, W, controls, walls: () => map.walls}),
+      visual: createStudyScene({scene, camera, W, controls, ground: map.ground}),
       async load(n) {
         await loadRound(n);
         if (qs.has("trial")) opening?.advance(4,"Preparing the flash comparison","Checking the flight and player viewpoints");
@@ -5486,6 +5492,8 @@ export function runViewer(game, opening = null, options = {}) {
   dispose.reviewClip = () => study?.reviewClip();
   dispose.dispose = dispose;
   dispose.setViewerMode = setViewerMode;
+  dispose.getQualityTier = () => stats.qualityTier;
+  dispose.setQualityTier = setQualityTier;
   dispose.getShareState = () => {
     if (study && studying) return study.getShareState();
     return {

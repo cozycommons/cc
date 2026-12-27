@@ -83,6 +83,38 @@ test("the optional quality override takes precedence over cadence", () => {
   expect(stats).toMatchObject({ targetFps: 120, targetDpr: 1.25 });
 });
 
+test.each([60, 120, 144])("tiers pace playback on %i Hz without throttling paused interaction", hz => {
+  const { monitor, stats } = setup();
+  expect(stats).toMatchObject({ qualityTier: "120fps", targetFps: 120 });
+  for (const [tier, fps] of [["low", 30], ["60fps", 60], ["120fps", 120]]) {
+    monitor.setQualityTier(tier);
+    expect(stats.targetFps).toBe(fps);
+    let frames = 0;
+    for (let i = 0; i < hz; i++) {
+      if (monitor.due(i * 1000 / hz, true)) frames++;
+    }
+    expect(frames).toBe(tier === "120fps" ? hz : fps);
+    expect(monitor.target(true, 1.5)).toBe(tier === "low" ? 1 : 1.5);
+    expect(monitor.target(false, 1.5)).toBe(tier === "low" ? 1 : 1.5);
+    expect(monitor.due(999, false)).toBe(true);
+  }
+});
+
+test("inspect boosts paused DPR only and preserves the adaptive playback resolution", () => {
+  const { monitor, stats } = setup("auto");
+  for (let i = 0; i <= 120; i++) monitor.present(i * 1000 / 120, 0, 1, 2, 8.6, true, 1.5);
+  expect(monitor.target(true, 1.5)).toBe(1.25);
+  monitor.setQualityTier("inspect");
+  expect(monitor.target(false, 1.5, 3)).toBe(2);
+  expect(monitor.target(false, 1.5, 1.75)).toBe(1.75);
+  expect(monitor.target(true, 1.5, 3)).toBe(1.25);
+  monitor.setQualityTier("balanced");
+  for (let i = 0; i <= 120; i++) monitor.present(i * 1000 / 120, 0, 1, 2, 16.6, true, 1.5);
+  expect(stats).toMatchObject({ targetFps: 60, qualityTier: "60fps", targetDpr: 1.25 });
+  monitor.setQualityTier("unknown");
+  expect(stats.qualityTier).toBe("120fps");
+});
+
 test("frozen gaps leave cadence intact and a sustained refresh change resets the budget", () => {
   const { monitor, stats } = setup();
   for (let i = 0; i <= 30; i++) monitor.present(i * 8, 0, 1, 2, 6, true, 1);

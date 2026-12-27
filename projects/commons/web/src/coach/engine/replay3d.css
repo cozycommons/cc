@@ -85,7 +85,7 @@
   flex: none;
   min-height: 50px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
   gap: 10px;
   padding: 6px 14px;
@@ -187,6 +187,16 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
+}
+
+.coach-engine-root #quality-tier {
+  min-height: 32px;
+  padding: 4px 6px;
+  background: var(--panel);
+  color: var(--text);
+  color-scheme: dark;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .coach-engine-root #coach-share-btn {
@@ -2726,7 +2736,7 @@
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   .coach-engine-root #tape-hdr,
   .coach-engine-root #tape-hdr:has(#coach-mode-seg[hidden]) {
     display: flex;
@@ -2746,6 +2756,9 @@
   .coach-engine-root #tape-hdr:not(:has(#coach-mode-seg[hidden])) .tape-hdr-left { flex: 1 0 148px; }
   .coach-engine-root #tape-hdr:has(#browse-rounds:not([hidden])) .tape-hdr-left { flex: 1 0 230px; }
   .coach-engine-root #tape-hdr :is(button, select, summary) { min-height: 36px; }
+}
+
+@media (max-width: 640px) {
   .coach-engine-root .transport-row { grid-template-columns: auto 1fr auto; gap: 4px; }
   .coach-engine-root .transport-right, .coach-engine-root .transport-center { gap: 2px; }
   .coach-engine-root .transport-center { justify-content: center; }

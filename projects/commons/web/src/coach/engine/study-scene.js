@@ -1,4 +1,5 @@
 import { HYPOTHETICAL, ORDER, RECORDED, WORLD_FX } from "./replay-layers.js";
+import { createGroundProbe } from "./replay-ground.js";
 import * as THREE from "three";
 
 const APPROACH_SECONDS = 2.5;
@@ -119,7 +120,7 @@ function trail(name, points, color, radius, height = 0) {
   return mesh;
 }
 
-export function createStudyScene({ scene, camera, W, controls, walls = () => [] }) {
+export function createStudyScene({ scene, camera, W, controls, walls, ground = createGroundProbe() }) {
   let overlay = null;
   let prior = null;
   let comparison = null;
@@ -131,8 +132,8 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
   const ahead = new THREE.Vector3();
   const arm = new THREE.Vector3();
   const candidate = new THREE.Vector3();
-  const cameraRay = new THREE.Raycaster();
-  const cameraHits = [];
+  const cameraRay = new THREE.Ray(target, arm);
+  let shoulder = null, lastTime = -Infinity;
 
   function clear() {
     if (overlay) {
@@ -147,6 +148,7 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
     prior = null;
     comparison = null;
     animate = null;
+    shoulder = null;
   }
 
   function add(item) {
@@ -157,45 +159,49 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
     return item;
   }
 
-  function cameraReach(back, side, height, blockers) {
+  function cameraReach(back, side, height) {
     arm.copy(forward).multiplyScalar(-back);
     arm.x += forward.z * side;
     arm.z -= forward.x * side;
     arm.y = height;
     let reach = arm.length();
     arm.divideScalar(reach);
-    if (blockers.length) {
-      cameraRay.set(target, arm);
-      cameraRay.far = reach + 0.18;
-      cameraRay.intersectObjects(blockers, false, cameraHits);
-      const hit = cameraHits[0];
-      if (hit) reach = Math.min(reach, Math.max(0.025, hit.distance - 0.18));
-      cameraHits.length = 0;
-    }
+    reach = Math.max(0.025, ground.rayDistance(cameraRay, reach + 0.18) - 0.18);
     candidate.copy(target).addScaledVector(arm, reach);
     return reach;
   }
 
   function placeCamera(back, side, height) {
-    const blockers = walls();
-    let reach = cameraReach(back, side, height, blockers);
+    if (walls) ground.indexWalls(walls());
+    let reach = cameraReach(back, side, height);
     camera.position.copy(candidate);
-    // Try the other shoulder or look back from ahead when a wall makes the
-    // default view too tight. Keep the same subject and choose by clear reach.
-    if (reach < 1.3) {
-      const other = cameraReach(back, -side, height, blockers);
-      if (other > reach) {
+    let next = "default";
+    // Hold the current shoulder down to 1.2 m. Reclaim a preferred one at 1.4 m.
+    if (reach < threshold("default")) {
+      const other = cameraReach(back, -side, height);
+      if (other >= threshold("other") || other > reach + bias("default", "other")) {
         camera.position.copy(candidate);
         reach = other;
+        next = "other";
       }
-      if (reach < 1.3 && cameraReach(-back, side, height, blockers) > reach) {
+      if (reach < threshold(next) && cameraReach(-back, side, height) > reach + bias(next, "front")) {
         camera.position.copy(candidate);
+        next = "front";
       }
     }
+    shoulder = next;
     camera.up.set(0, 1, 0);
     camera.lookAt(target);
     camera.updateMatrixWorld();
     controls?.target.copy(target);
+  }
+
+  function threshold(side) {
+    return shoulder == null ? 1.3 : shoulder === side ? 1.2 : 1.4;
+  }
+
+  function bias(current, alternative) {
+    return shoulder === current ? 0.1 : shoulder === alternative ? -0.1 : 0;
   }
 
   function face(a, b) {
@@ -315,7 +321,11 @@ export function createStudyScene({ scene, camera, W, controls, walls = () => [] 
         utility(flash, preview, alternative);
       if (animate) scene.add(overlay);
     }
-    if (Number.isFinite(t)) animate?.(t);
+    if (Number.isFinite(t)) {
+      if (t < lastTime || t - lastTime > TRACK_GAP) shoulder = null;
+      lastTime = t;
+      animate?.(t);
+    }
   }
 
   return { update, clear, get tracking() { return !!animate; }, get comparison() { return comparison; } };

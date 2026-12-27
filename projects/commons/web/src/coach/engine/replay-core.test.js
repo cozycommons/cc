@@ -6,6 +6,7 @@ import * as THREE from "three";
 import CoachViewer3D from "../CoachViewer3D.jsx";
 import { cs2 } from "./cs2-viewer.js";
 import { runViewer } from "./replay-core.js";
+import { createGroundProbe } from "./replay-ground.js";
 
 vi.mock("./replay-core.js", async original => ({ runViewer: vi.fn((await original()).runViewer) }));
 vi.mock("three", async original => ({
@@ -115,6 +116,110 @@ test("a settled replay skips draws and unmount cancels the scheduled frame", asy
   expect(cancelAnimationFrame).toHaveBeenCalledWith(123);
   frame(now + 51);
   expect(viewer.renderer.render).toHaveBeenCalledTimes(1);
+});
+
+test("toolbar and controller switch tiers in place, preserve time and persist the selection", async () => {
+  vi.stubGlobal("devicePixelRatio", 3);
+  const { viewer, controller, unmount } = mount("replay=sample&view=round");
+  const renderer = viewer.renderer;
+  try {
+    await vi.waitFor(() => expect(viewer.round?.map).toBe("sample"));
+    const select = document.getElementById("quality-tier");
+    const frame = requestAnimationFrame.mock.calls.at(-1)[0];
+    const now = performance.now();
+    expect(controller.getQualityTier()).toBe("120fps");
+    controller.seek(4);
+    frame(now);
+    select.value = "inspect";
+    select.dispatchEvent(new Event("change"));
+    expect(viewer.stats).toMatchObject({ qualityTier: "inspect", dpr: 2 });
+    expect(viewer.time).toBe(4);
+    controller.play(true);
+    controller.setQualityTier("low");
+    frame(now + 10);
+    const renders = viewer.stats.renders;
+    frame(now + 20);
+    frame(now + 30);
+    expect(viewer.stats).toMatchObject({ renders, targetFps: 30, dpr: 1 });
+    frame(now + 44);
+    expect(viewer.time).toBeCloseTo(4.044);
+    expect(viewer.stats.renders).toBe(renders + 1);
+    controller.seek(2);
+    frame(now + 50);
+    expect(viewer.stats.renders).toBe(renders + 2);
+    const time = viewer.time;
+    viewer.setQualityTier("60fps");
+    expect(controller.getQualityTier()).toBe("60fps");
+    expect(select.value).toBe("60fps");
+    expect(viewer.time).toBe(time);
+    expect(window.kayo3d.renderer).toBe(renderer);
+    expect(renderer.dispose).not.toHaveBeenCalled();
+    unmount();
+    const next = mount("replay=sample&view=round");
+    expect(next.controller.getQualityTier()).toBe("60fps");
+    next.unmount();
+  } finally {
+    unmount();
+    localStorage.removeItem("tape.replay.quality");
+  }
+});
+
+test("denied preference storage leaves quality switching available", () => {
+  vi.stubGlobal("localStorage", {
+    getItem() { throw new Error("denied"); },
+    setItem() { throw new Error("denied"); },
+  });
+  const { controller, unmount } = mount("replay=sample&view=round");
+  try {
+    expect(controller.getQualityTier()).toBe("120fps");
+    controller.setQualityTier("low");
+    expect(controller.getQualityTier()).toBe("low");
+  } finally {
+    unmount();
+  }
+});
+
+test("follow renders a collision-safe pose, restores the orbit, and cuts on backward seeks and switches", async () => {
+  const { viewer, map, controller, unmount } = mount("replay=sample&view=round&eyes=0", undefined, {
+    players: { me: { name: "Player", team: "CT", me: true }, them: { name: "Opponent", team: "T" } },
+    tracks: {
+      me: [[0, 0, 2, 1, 0, 0], [0.5, 0, 0, 1, 0, 0]],
+      them: [[0, 0, 3, 1, 0, 0], [0.5, 0, 3, 1, 0, 0]],
+    },
+  });
+  try {
+    map.solid = true;
+    map.ground = createGroundProbe();
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(0.1, 6, 1));
+    wall.position.set(-2, 1, 0);
+    map.walls.push(wall);
+    map.ground.indexWalls(map.walls);
+    await vi.waitFor(() => expect(viewer.round?.map).toBe("sample"));
+    const frame = requestAnimationFrame.mock.calls.at(-1)[0];
+    const now = performance.now();
+    let eyeX;
+    viewer.renderer.render.mockImplementation((scene, camera) => {
+      if (camera === viewer.camera) eyeX = camera.position.x;
+    });
+    controller.seek(0.5);
+    frame(now);
+    expect(eyeX).toBeGreaterThan(-2);
+    expect(viewer.camera.position.x).toBeCloseTo(-4);
+    controller.seek(0);
+    frame(now + 10);
+    expect(eyeX).toBeCloseTo(-4);
+    controller.seek(0.5);
+    frame(now + 20);
+    expect(eyeX).toBeGreaterThan(-2);
+    const follow = document.getElementById("follow");
+    follow.value = "them";
+    follow.dispatchEvent(new Event("change"));
+    frame(now + 30);
+    expect(eyeX).toBeCloseTo(-4);
+    expect(viewer.controls.target.z).toBeCloseTo(3);
+  } finally {
+    unmount();
+  }
 });
 
 test("first-person playback clears marks once when leaving a shot and keeps analytics samples independent", async () => {
