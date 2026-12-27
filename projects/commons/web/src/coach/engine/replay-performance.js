@@ -9,7 +9,9 @@ export function replayPerformance(stats, scene, info, initialDpr, preference) {
   let cadence = 0, lowRefreshMs = 0, highRefreshSeen = false;
   const intervals = new Float32Array(180);
   let length = 0, cursor = 0, sorted = null, previous = null;
-  let adaptive = initialDpr, slow = 0, fast = 0, average = 0;
+  let adaptive = initialDpr, slow = 0, fast = 0;
+  let intervalAvg = 0, workAvg = 0;
+  let recoveryMs = 3000, sinceStepUp = Infinity;
 
   function percentile(p) {
     if (!length) return 0;
@@ -42,7 +44,9 @@ export function replayPerformance(stats, scene, info, initialDpr, preference) {
     fixed = value === 120 || tier === "60fps" || tier === "low";
     stats.qualityTier = tier;
     stats.targetFps = tier === "low" ? 30 : tier === "60fps" ? 60 : 120;
-    cadence = lowRefreshMs = slow = fast = average = 0;
+    cadence = lowRefreshMs = slow = fast = intervalAvg = workAvg = 0;
+    recoveryMs = 3000;
+    sinceStepUp = Infinity;
     highRefreshSeen = false;
     previous = deadline = sorted = null;
     length = cursor = 0;
@@ -62,7 +66,7 @@ export function replayPerformance(stats, scene, info, initialDpr, preference) {
 
   function target(playing, max, deviceDpr = max) {
     adaptive = Math.min(adaptive, max);
-    if (!playing || max <= 1) slow = fast = average = 0;
+    if (!playing || max <= 1) slow = fast = intervalAvg = workAvg = 0;
     if (stats.qualityTier === "low") stats.targetDpr = 1;
     else if (!playing && stats.qualityTier === "inspect") stats.targetDpr = Math.min(deviceDpr, 2);
     else stats.targetDpr = playing ? adaptive : max;
@@ -92,22 +96,58 @@ export function replayPerformance(stats, scene, info, initialDpr, preference) {
     if (!fixed) {
       cadence = cadence ? 0.92 * cadence + 0.08 * interval : interval;
       lowRefreshMs = cadence >= 11 ? lowRefreshMs + interval : 0;
-      // On a known fast display give DPR time to recover dropped refreshes.
       if (cadence < 11) {
         highRefreshSeen = true;
-        stats.targetFps = 120;
-      } else if (lowRefreshMs >= (highRefreshSeen ? 1200 : 500)) stats.targetFps = 60;
+        if (stats.targetFps !== 120) {
+          stats.targetFps = 120;
+          slow = fast = intervalAvg = workAvg = 0;
+        }
+      } else if (!highRefreshSeen && lowRefreshMs >= 500 && stats.targetFps !== 60) {
+        stats.targetFps = 60;
+        slow = fast = intervalAvg = workAvg = 0;
+      }
     }
-    if (max <= 1 || stats.qualityTier === "low") return;
 
-    const highRefresh = stats.targetFps === 120;
-    average = average ? 0.9 * average + 0.1 * stats.frameMs : stats.frameMs;
-    slow = average > (highRefresh ? 8.5 : 1000 / 60) ? slow + interval : 0;
-    fast = average < (highRefresh ? 6.2 : 12.5) ? fast + interval : 0;
-    if (slow >= 800 || fast >= 3000) {
-      adaptive = Math.max(1, Math.min(max, adaptive + (slow >= 800 ? -0.25 : 0.25)));
-      stats.targetDpr = adaptive;
-      slow = fast = average = 0;
+    if (max > 1 && stats.qualityTier !== "low") {
+      const period = 1000 / stats.targetFps;
+      const highRefresh = stats.targetFps === 120;
+      intervalAvg = intervalAvg ? 0.9 * intervalAvg + 0.1 * interval : interval;
+      workAvg = workAvg ? 0.9 * workAvg + 0.1 * stats.frameMs : stats.frameMs;
+      if (sinceStepUp < Infinity) {
+        sinceStepUp += interval;
+        if (sinceStepUp >= 6000) {
+          recoveryMs = 3000;
+          sinceStepUp = Infinity;
+        }
+      }
+      // Presented frame intervals capture both GPU stalls and CPU misses.
+      slow = intervalAvg > period * 1.3 ? slow + interval : 0;
+      fast = intervalAvg <= period * 1.1 && workAvg < (highRefresh ? 6.2 : 12.5) ? fast + interval : 0;
+      if (slow >= 800) {
+        const next = Math.max(1, adaptive - 0.25);
+        if (next < adaptive) {
+          if (sinceStepUp < 4000) recoveryMs = Math.min(24000, recoveryMs * 2);
+          sinceStepUp = Infinity;
+          adaptive = next;
+          stats.targetDpr = adaptive;
+          lowRefreshMs = 0;
+        }
+        slow = fast = intervalAvg = workAvg = 0;
+      } else if (fast >= recoveryMs) {
+        const next = Math.min(max, adaptive + 0.25);
+        if (next > adaptive) {
+          adaptive = next;
+          stats.targetDpr = adaptive;
+          sinceStepUp = 0;
+        }
+        slow = fast = intervalAvg = workAvg = 0;
+      }
+    }
+
+    // Evaluate DPR before dropping a known 120 Hz display down to 60 fps.
+    if (!fixed && highRefreshSeen && lowRefreshMs >= 1200 && stats.targetFps !== 60) {
+      stats.targetFps = 60;
+      slow = fast = intervalAvg = workAvg = 0;
     }
   }
 

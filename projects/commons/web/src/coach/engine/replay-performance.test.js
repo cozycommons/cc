@@ -11,27 +11,84 @@ function setup(targetFps) {
   return { stats, monitor };
 }
 
-test.each([30, 60, 120])("adaptive DPR responds to work at %i Hz and restores the playback setting", hz => {
+test.each([60, 120])("adaptive DPR steps down under GPU stalls at %i Hz and recovers with headroom", hz => {
   const { monitor, stats } = setup();
   let now = 0;
-  function play(seconds, work) {
-    for (let i = 0; i < hz * seconds; i++) {
-      now += 1000 / hz;
+  function play(seconds, intervalMs, work) {
+    const end = now + seconds * 1000;
+    while (now < end) {
+      now += intervalMs;
       stats.dpr = monitor.target(true, 1.5);
       monitor.present(now, 0, 2, 3, work, true, 1.5);
     }
   }
-  play(2, 24);
+  play(1, 1000 / hz, 4);
+  expect(stats.dpr).toBe(1.5);
+  play(3, 40, 5);
   expect(stats.dpr).toBe(1);
   expect(monitor.target(false, 1.5)).toBe(1.5);
   monitor.skip();
   now += 60000;
   expect(monitor.target(true, 1.5)).toBe(1);
-  play(4, 6);
+  play(3.5, 1000 / hz, 5);
   expect(stats.dpr).toBe(1.25);
-  play(3, 6);
+  play(3.5, 1000 / hz, 5);
   expect(stats.dpr).toBe(1.5);
   expect(stats.p99).toBeCloseTo(1000 / hz);
+});
+
+test("GPU-bound 40 ms and 30 Hz frames drop to DPR 1 and stay there despite low JS work", () => {
+  for (const intervalMs of [40, 1000 / 30]) {
+    const { monitor, stats } = setup();
+    let now = 0;
+    for (let i = 0; i < 500; i++) {
+      now += intervalMs;
+      stats.dpr = monitor.target(true, 1.5);
+      monitor.present(now, 0, 1, 2, 5, true, 1.5);
+    }
+    expect(stats.targetDpr).toBe(1);
+    expect(stats.dpr).toBe(1);
+  }
+});
+
+test("CPU-bound 10 ms JS that still hits cadence does not blur DPR unnecessarily", () => {
+  const { monitor, stats } = setup();
+  let now = 0;
+  for (let i = 0; i < 360; i++) {
+    now += 1000 / 120;
+    monitor.target(true, 1.5);
+    monitor.present(now, 0, 4, 6, 10, true, 1.5);
+  }
+  expect(stats.targetFps).toBe(120);
+  expect(stats.targetDpr).toBe(1.5);
+});
+
+test("120 Hz display tries stepping DPR down before falling back to 60 fps and backs off oscillation", () => {
+  const { monitor, stats } = setup();
+  let now = 0;
+  function play(seconds, intervalMs, work) {
+    const end = now + seconds * 1000;
+    while (now < end) {
+      now += intervalMs;
+      monitor.target(true, 1.5);
+      monitor.present(now, 0, 1, 2, work, true, 1.5);
+    }
+  }
+  play(1, 1000 / 120, 4);
+  expect(stats.targetFps).toBe(120);
+  // GPU stall to 13 ms: DPR drops before the 1200 ms fallback to 60 fps.
+  play(0.95, 13, 4);
+  expect(stats.targetFps).toBe(120);
+  expect(stats.targetDpr).toBe(1.25);
+  // Stepping up fails immediately -> recovery backoff doubles from 3 s to 6 s.
+  play(3.2, 1000 / 120, 4);
+  expect(stats.targetDpr).toBe(1.5);
+  play(0.95, 13, 4);
+  expect(stats.targetDpr).toBe(1.25);
+  play(4, 1000 / 120, 4);
+  expect(stats.targetDpr).toBe(1.25);
+  play(2.5, 1000 / 120, 4);
+  expect(stats.targetDpr).toBe(1.5);
 });
 
 test("percentiles exclude skipped gaps and retain pass counters and CPU, scene and memory data", () => {
@@ -55,25 +112,28 @@ test("percentiles exclude skipped gaps and retain pass counters and CPU, scene a
 });
 
 test.each([
-  [120, 120, 9, 6.3, 6],
-  [60, 60, 17, 12.6, 12],
-  [144, 120, 9, 6.3, 6],
-])("%i Hz selects a sustained work budget and recovers only with headroom", (hz, target, slow, middle, fast) => {
+  [120, 120, 12, 6.3, 6],
+  [60, 60, 24, 12.6, 12],
+  [144, 120, 12, 6.3, 6],
+])("%i Hz steps down on missed cadence and recovers only with work headroom", (hz, target, slowInterval, middleWork, fastWork) => {
   const { monitor, stats } = setup();
   let now = 0;
-  function play(work, seconds) {
-    for (let i = 0; i < hz * seconds; i++) {
+  function play(intervalMs, work, seconds) {
+    const end = now + seconds * 1000;
+    while (now < end) {
       monitor.target(true, 1.5);
       monitor.present(now, 0, 1, 2, work, true, 1.5);
-      now += 1000 / hz;
+      now += intervalMs;
     }
   }
-  play(slow, 1);
+  play(1000 / hz, fastWork, 1);
+  expect(stats.targetFps).toBe(target);
+  play(slowInterval, fastWork, 1.1);
   expect(stats.targetFps).toBe(target);
   expect(stats.targetDpr).toBe(1.25);
-  play(middle, 4);
+  play(1000 / hz, middleWork, 4);
   expect(stats.targetDpr).toBe(1.25);
-  play(fast, 4);
+  play(1000 / hz, fastWork, 3.5);
   expect(stats.targetDpr).toBe(1.5);
 });
 
@@ -102,15 +162,27 @@ test.each([60, 120, 144])("tiers pace playback on %i Hz without throttling pause
 
 test("inspect boosts paused DPR only and preserves the adaptive playback resolution", () => {
   const { monitor, stats } = setup("auto");
-  for (let i = 0; i <= 120; i++) monitor.present(i * 1000 / 120, 0, 1, 2, 8.6, true, 1.5);
+  let now = 0;
+  for (let i = 0; i <= 120; i++) {
+    now += 1000 / 120;
+    monitor.present(now, 0, 1, 2, 4, true, 1.5);
+  }
+  for (let i = 0; i <= 80; i++) {
+    now += 12;
+    monitor.present(now, 0, 1, 2, 4, true, 1.5);
+  }
   expect(monitor.target(true, 1.5)).toBe(1.25);
   monitor.setQualityTier("inspect");
   expect(monitor.target(false, 1.5, 3)).toBe(2);
   expect(monitor.target(false, 1.5, 1.75)).toBe(1.75);
   expect(monitor.target(true, 1.5, 3)).toBe(1.25);
   monitor.setQualityTier("balanced");
-  for (let i = 0; i <= 120; i++) monitor.present(i * 1000 / 120, 0, 1, 2, 16.6, true, 1.5);
-  expect(stats).toMatchObject({ targetFps: 60, qualityTier: "60fps", targetDpr: 1.25 });
+  now = 0;
+  for (let i = 0; i <= 40; i++) {
+    now += 24;
+    monitor.present(now, 0, 1, 2, 5, true, 1.5);
+  }
+  expect(stats).toMatchObject({ targetFps: 60, qualityTier: "60fps", targetDpr: 1 });
   monitor.setQualityTier("unknown");
   expect(stats.qualityTier).toBe("120fps");
 });

@@ -207,7 +207,10 @@ function createPlayer(model, xray, track, fallback, world) {
   grip.rotation.x = Math.PI / 2;
   bones.weapon_hand_R.add(grip);
   fallback.position.set(0, 0, 0);
-  grip.add(fallback);
+  const fallbackTwin = new THREE.Mesh(fallback.geometry, xray);
+  fallbackTwin.renderOrder = ORDER.xray;
+  track(fallbackTwin, "xray");
+  grip.add(fallback, fallbackTwin);
   const arms = [], legs = [];
   for (const side of [-1, 1]) {
     const suffix = side === 1 ? "R" : "L";
@@ -299,6 +302,8 @@ function createPlayer(model, xray, track, fallback, world) {
       }
       for (const m of twins) m.visible = showXray;
       for (const m of heldTwins) m.visible = showXray;
+      if (fallbackTwin.geometry !== fallback.geometry) fallbackTwin.geometry = fallback.geometry;
+      fallbackTwin.visible = fallback.visible && showXray;
       for (const m of meshes) m.material.emissive.setRGB(blind * 0.85, blind * 0.85, blind * 0.78);
       const crouch = duck * (1 - fall);
       const moving = Math.min(1, speed / 4.5) * (1 - fall) * (1 - 0.65 * crouch);
