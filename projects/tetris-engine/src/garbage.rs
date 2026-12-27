@@ -1,10 +1,13 @@
 use std::collections::VecDeque;
 
+use serde::Deserialize;
+
 use crate::board::WIDTH;
 use crate::queue::TapRng;
 
 /// One attack waiting to rise, or what is left of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PendingBatch {
     pub lines: u16,
     /// Zero once the batch can rise. Friends keeps one clock, so all its batches agree.
@@ -25,6 +28,11 @@ impl GarbageQueue {
     /// Friends seeds player `n`'s holes with the game seed plus `n + 1`.
     pub fn new(seed: u32) -> Self {
         Self { batches: VecDeque::new(), last_hole: None, rng: TapRng::new(seed) }
+    }
+
+    /// A queue as an onlooker sees it, without the generator that draws the holes.
+    pub fn seen(batches: impl IntoIterator<Item = PendingBatch>, last_hole: Option<u8>) -> Self {
+        Self { batches: batches.into_iter().collect(), last_hole, rng: TapRng::new(0) }
     }
 
     pub fn batches(&self) -> impl ExactSizeIterator<Item = &PendingBatch> {

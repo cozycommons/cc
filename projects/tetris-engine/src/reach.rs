@@ -1,11 +1,15 @@
+use serde::{Deserialize, Serialize};
+
 use crate::board::{Board, WIDTH};
 use crate::piece::{ActivePiece, Piece, Spin};
 use crate::state::{Action, GameState, LockOutcome, Transition};
 
 /// One choice: hold first or not, then lock this pose.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Move {
+    #[serde(default)]
     pub hold: bool,
+    #[serde(flatten)]
     pub piece: ActivePiece,
 }
 
@@ -37,7 +41,7 @@ pub(crate) fn lock(state: &mut GameState, piece: ActivePiece, ms: u32) -> Option
 }
 
 /// A move and the shortest inputs that make it, `Hold` first if used and `HardDrop` last.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Placement {
     pub choice: Move,
     pub path: Vec<Action>,

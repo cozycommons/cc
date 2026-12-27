@@ -1,12 +1,15 @@
 use std::collections::VecDeque;
 
+use serde::Serialize;
+
 use crate::board::{Board, VISIBLE_HEIGHT, WIDTH};
 use crate::garbage::GarbageQueue;
 use crate::piece::{ActivePiece, Piece, Spin};
 use crate::queue::BagBelief;
 use crate::ruleset::{friends_attack, RuleError, Rules};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Action {
     /// Appends one known piece to the preview, and spawns it if the well is waiting for one.
     Reveal(Piece),
@@ -41,7 +44,7 @@ pub enum TopOut {
     PushedOut,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct LockOutcome {
     pub lines: u8,
     pub spin: Spin,
@@ -169,7 +172,7 @@ impl GameState {
     }
 
     /// Pieces appear on the row above the visible well, then step down one row if they can.
-    fn spawn(&mut self, piece: Piece) {
+    pub(crate) fn spawn(&mut self, piece: Piece) {
         let spawned = ActivePiece::new(piece, WIDTH as i8 / 2 - 1, VISIBLE_HEIGHT as i8);
         self.active = Some(spawned);
         if !self.board.fits(&spawned.cells()) {

@@ -1,7 +1,8 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 pub mod board;
 pub mod eval;
+pub mod explain;
 pub mod garbage;
 pub mod piece;
 pub mod queue;
@@ -9,9 +10,14 @@ pub mod reach;
 pub mod ruleset;
 pub mod search;
 pub mod state;
+pub mod wasm;
 
 pub use board::{Board, BOARD_HEIGHT, VISIBLE_HEIGHT, WIDTH};
 pub use eval::{evaluate, Earned, EvalBreakdown, Features, WEIGHTS};
+pub use explain::{
+    explain_move, CoachingReport, Continuation, ContinuationKind, ExplainError, FactKind, Grade,
+    ProvenFact, RankTier, Side, Step, Topic,
+};
 pub use garbage::{GarbageQueue, PendingBatch};
 pub use piece::{ActivePiece, Piece, Rotation, Spin};
 pub use queue::{BagBelief, Dealer, TapRng};

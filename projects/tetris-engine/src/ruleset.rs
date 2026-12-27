@@ -1,8 +1,11 @@
 use std::num::NonZeroU32;
 
+use serde::Deserialize;
+
 use crate::piece::{Piece, Spin};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Ruleset {
     TetrisFriends,
     TetrioLeague,

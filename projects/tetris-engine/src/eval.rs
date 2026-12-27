@@ -1,5 +1,7 @@
 use std::ops::AddAssign;
 
+use serde::Serialize;
+
 use crate::board::{Board, VISIBLE_HEIGHT, WIDTH};
 use crate::ruleset::Rules;
 use crate::state::{GameState, LockOutcome};
@@ -7,7 +9,7 @@ use crate::state::{GameState, LockOutcome};
 macro_rules! features {
     ($($(#[$doc:meta])* $name:ident: $weight:literal,)+) => {
         /// One number for each thing the evaluator looks at.
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
         pub struct Features {
             $($(#[$doc])* pub $name: i32,)+
         }
@@ -103,7 +105,7 @@ impl Earned {
 }
 
 /// `score` is always exactly `points.total()`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct EvalBreakdown {
     pub counts: Features,
     pub points: Features,
@@ -141,7 +143,7 @@ const WELL_LIMIT: i32 = 4;
 const SAFE_HEIGHT: i32 = 12;
 const SAFE_SPAWN_HEIGHT: i32 = 9;
 /// Where pieces appear: columns 4 to 7 counting from one.
-const SPAWN_COLUMNS: std::ops::RangeInclusive<usize> = 3..=6;
+pub(crate) const SPAWN_COLUMNS: std::ops::RangeInclusive<usize> = 3..=6;
 
 pub fn evaluate(state: &GameState, earned: Earned) -> EvalBreakdown {
     let columns = state.board.columns();
