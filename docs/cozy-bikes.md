@@ -167,8 +167,29 @@ are the darker `--bk-solid` step, for contrast.
   silent station's age. When a station is empty, full or closed, it leads with
   **wait or move**: both times side by side and directions to the better one.
   When it will likely run out before you arrive, it names a safer or faster one.
-  **Typical hours** opens Explore on that station. Verdicts come from the API
-  (`verdict`), and odds are said as "about N in 10", never percents.
+  Verdicts come from the API (`verdict`), and odds are said as "about N in 10",
+  never percents.
+
+  Under the buttons the same card shows when the station usually empties and fills
+  (**Typical hours** scrolls there; **Citywide Explore** opens Explore on it):
+  - Monday to Sunday tabs, opened on today in New York, and bikes gained or lost by
+    the hour with a net for night, morning, afternoon and evening. The current hour is
+    marked. The arrows, a tap, a sideways drag or the arrow keys pick an hour and
+    give its trips in and out and the usual waits if empty or full.
+  - A Monday to Sunday by hour heatmap. A row picks that day, a cell that hour too.
+  - **Weather impact**: each fitted condition with its share of normal trips. Tapping
+    one rescales the chart, waits and heatmap for this station and says what changed;
+    **Live** is this hour's weather, highlighted when it moves trips over 10%. The
+    factors are citywide, not fitted per station, and the card says so. In dock mode it
+    gives the wait at a full station, else the wait at an empty one.
+
+  Rates are scaled to the current month, as the live waits are. When a station's days
+  are averaged together the card says which. A federal holiday gets its own **Today**
+  button with the weekend average, which is what the live waits use, and leaves the
+  seven tabs as ordinary days. The day, hour and weather picked survive a change of
+  mode. At an empty, full, closed or silent station the other options come first. When
+  Citi Bike's live feed is down, the typical hours still show. "Now" is the clock in New
+  York; if an hourly refresh fails, the averages stay and the live weather is dropped.
   `?lat=&lng=` sets the starting point and `&station=` selects a station.
 - **Trip planning on the map**: tap **Trip**, **Plan from**, **Plan to**, or
   open `?tab=plan` (optionally with `&from=lat,lng,name&to=lat,lng,name&ebike=1`)
@@ -537,10 +558,42 @@ with an hour scrubber, a weekday/weekend toggle, a station's 24-hour profile and
 busiest-docks table, then trips per month since 2013. The last year feeds the map
 and waits; every year feeds only trips per month, which the S3 build carries over.
 
-A station opened there also reads `GET /bikes/stations/{id}/hours`: the served model's
-mean departures and arrivals per hour (24 weekday hours, then 24 weekend hours). The
-page draws arrivals minus departures and says when the station usually gains and loses
-bikes. It needs no live feed, so it works while Citi Bike's is down.
+A station opened there, or on the map, also reads `GET /bikes/stations/{id}/hours`. It
+needs no live docks, so it works while Citi Bike's feed is down:
+
+| Field | Meaning |
+| --- | --- |
+| `departures`, `arrivals` | Mean trips per hour: 24 weekday hours, then 24 weekend hours |
+| `days` | Monday to Sunday, each with 24 `departures` and `arrivals` and the `group` it is averaged with |
+| `granularity` | `dow`: seven distinct days. `fri_split`: v2's Mon–Thu, Friday, Sat–Sun. `weekday_weekend`: v1, or a new station |
+| `now` | New York `day` (Monday 0), `hour` and `holiday` name |
+| `season` | This month's factor. The rates above are yearly averages; the page multiplies by it |
+| `weather` | `scenarios`: the model's fitted factors, with `pct` and `wait_multiplier` (1 / factor). `live`: this hour's, or null when no forecast is in hand |
+
+It never waits for Open-Meteo: it uses the cached forecast, and starts one background
+refresh when that is missing or over 30 minutes old.
+
+`days` comes from `bikes/day_profiles.json.gz` (1 MB), built from the same year of trips as
+`wait_model.json` and for display only; forecasts do not read it. Each station has 168
+slots each way:
+
+- Counts are divided by the summed `month_factor` of the days they cover, not the number
+  of days. The page multiplies by this month's factor, so a station opened in June would
+  otherwise count its summer twice.
+- Federal holidays count toward no weekday. Each day starts from four days of its group's
+  average (Mon–Thu, Friday, Sat–Sun).
+- A station with fewer than four of any weekday (10 of 2,610) gets 48 slots instead, its
+  own weekday and weekend averages, and answers `weekday_weekend`.
+
+Rebuild it after promoting a model (about 6 minutes, 8 GB streamed one archive at a time;
+drop `--source s3` to use the local Parquet):
+
+    python -m bikes.model --source s3 --days-out
+
+It covers the served model's window and stations. The API ignores it when the windows
+differ, and falls back to the model's `dow` (a v2 candidate carries the same table), then
+`profiles`, then the weekday and weekend averages. `--promote` warns when a model would
+leave the page without seven days.
 
 Stations whose mean location falls outside `SERVICE_AREA` in `bikes/model.py` are
 dropped: the trip files include Lyft test stations in Los Angeles. The API

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import BikeMap, { LEVELS } from './BikeMap.jsx';
 import Conditions from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
@@ -9,6 +9,7 @@ import ModeSwitch from './Mode.jsx';
 import PlaceSearch from './PlaceSearch.jsx';
 import QuickTrips from './QuickTrips.jsx';
 import { arrivalOdds, classicCue, VerdictPill } from './StationParts.jsx';
+import StationHours from './StationHours.jsx';
 import StationSheet from './StationSheet.jsx';
 import { TripBar, TripSheet } from './TripPlanner.jsx';
 import { encodePlaceParam, mins, reportedLabel, spotKey, totalMin, usePolling, useRecents, useSavedPlaces } from './live.js';
@@ -102,7 +103,7 @@ function nearbyRoutes(result, origin) {
 // Unified mobile-first map: browse live docks, inspect stations, and plan door-to-door
 // trips on one full-bleed map with a 3-state draggable bottom sheet.
 export default function NearMe({
-  origin, you, geo, watching = false, locate, onStartWatch, onOrigin, need, setNeed, live, focus, active = true, onTypicalHours,
+  origin, you, geo, watching = false, locate, onStartWatch, onOrigin, need, setNeed, live, focus, active = true, onExplore,
   initialTrip = false, initialTripFrom = null, initialTripTo = null, initialEbike = false, initialImport = null,
 }) {
   const [selected, setSelected] = useState(() => focus?.station ?? origin?.station ?? null);
@@ -118,6 +119,10 @@ export default function NearMe({
   const [saved, savePlace] = useSavedPlaces();
   // 'home' or 'work' while the next place picked is to be saved there.
   const [pinning, setPinning] = useState(null);
+  // The day, hour and weather chosen for the open station's typical hours: they outlast a mode switch, not the station.
+  const [hoursView, setHoursView] = useState({ station: null, picks: {} });
+  const hoursPicks = hoursView.station === selected ? hoursView.picks : {};
+  const pickHours = (change) => setHoursView((v) => ({ station: selected, picks: { ...(v.station === selected ? v.picks : {}), ...change } }));
   const drag = useRef(null);
   // The mode switch and a trip's e-bike toggle are one choice, but only the switch is remembered.
   const chooseNeed = (next, options) => {
@@ -157,6 +162,7 @@ export default function NearMe({
 
   const result = !tripMode && origin ? wait.data : null;
   const atStation = !tripMode && selected && options.data?.station?.station_id === selected ? options.data : null;
+  const selectedName = selected ? live.data?.stations.name[live.data.stations.id.indexOf(selected)] : null;
   const arrival = !result || !selected ? null
     : [result.selected, ...result.stations].find((s) => s?.station_id === selected) ?? null;
   const planResult = tripMode ? plan.data : null;
@@ -585,7 +591,10 @@ export default function NearMe({
                 need={atStation.need ?? need}
                 arrival={arrival}
                 nearBest={result?.best ?? null}
-                onTypicalHours={onTypicalHours}
+                onShowHours={() => setSnap('full')}
+                onExplore={onExplore}
+                picks={hoursPicks}
+                onPicks={pickHours}
                 saved={saved}
                 onSavePlace={savePlace}
                 onClose={() => setSelected(null)}
@@ -594,7 +603,17 @@ export default function NearMe({
                 onStartHere={(place) => { onOrigin({ kind: 'station', ...place }); setSelected(null); }}
               />
             ) : options.status === 'error' ? (
-              <p className="cc-notice cc-notice--error" role="alert">{options.message}</p>
+              <div className="bk-sheet__station" role="region" aria-label={selectedName ? `At ${selectedName}` : 'Station'}>
+                <div className="bk-sheet__head">
+                  <div className="bk-sheet__title"><h2>{selectedName ?? 'This station'}</h2></div>
+                  <button type="button" className="bk-from__clear" onClick={() => setSelected(null)} aria-label="Close"><X size={18} aria-hidden="true" /></button>
+                </div>
+                <p className="cc-notice cc-notice--error" role="alert">{options.message}</p>
+                {/* The averages need no live docks. */}
+                <section className="bk-sheet__hours" aria-label="Typical hours and weather">
+                  <StationHours station={selected} need={need} picks={hoursPicks} onPicks={pickHours} />
+                </section>
+              </div>
             ) : <p className="cc-caption">Checking the station…</p>
           ) : !origin ? (
             <div className="bk-sheet2__intro">

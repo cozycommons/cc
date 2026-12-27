@@ -94,6 +94,12 @@ const EXPLORE = {
 };
 const HOURS = { station_id: '6364.07', model_window: ['2025-11', '2026-10'], departures: Array(48).fill(4), arrivals: Array(48).fill(4) };
 HOURS.departures[8] = 14;
+// Mondays empty at 8 AM, Fridays at 6 PM.
+HOURS.granularity = 'dow';
+HOURS.days = Array.from({ length: 7 }, (_, d) => ({
+  departures: Array.from({ length: 24 }, (_h, h) => (h === (d === 4 ? 18 : 8) ? (d === 4 ? 9 : 14) : 4)), arrivals: Array(24).fill(4),
+}));
+HOURS.weather = { live: null, scenarios: [{ key: 'rain', label: 'Rain', factor: 0.426, pct: 43, wait_multiplier: 2.35 }] };
 
 function api() {
   const calls = [];
@@ -520,14 +526,79 @@ describe('rider stories in three taps or fewer', () => {
     expect(taps).toBe(1);
   });
 
-  it('opens a station\'s typical hours in two taps and comes back to it', async () => {
+  it('shows a station\'s day by hour, Monday against Friday and rain in one to three taps, on the map', async () => {
     api();
     open();
     tap(await screen.findByRole('button', { name: 'Inspect' }));
-    tap(await screen.findByRole('button', { name: 'Typical hours' }));
+    const card = within(await screen.findByRole('region', { name: 'At W 37 St & Broadway' }));
+    // One tap: today by the hour, the week and the weather.
+    expect(await card.findByRole('slider', { name: /^Hour of/ })).toBeTruthy();
+    expect(card.getAllByRole('tab')).toHaveLength(7);
+    expect(card.getByRole('region', { name: 'Typical week' })).toBeTruthy();
+    expect(taps).toBe(1);
+    tap(card.getByRole('tab', { name: /^Monday/ }));
+    expect(card.getByText('Usually loses bikes 8 AM–9 AM (about 10 bikes).')).toBeTruthy();
+    expect(taps).toBe(2);
+    fireEvent.click(card.getByTitle('Mon 8 AM: loses 10.0/hr'));
+    const readout = () => document.querySelector('.bk-tod__readout p').textContent;
+    expect(readout()).toContain('Loses 10.0/hr');
+    fireEvent.click(card.getByRole('tab', { name: /^Friday/ }));
+    expect(card.getByText('Usually loses bikes 6 PM–7 PM (about 5 bikes).')).toBeTruthy();
+    expect(card.queryByText(/8 AM–9 AM/)).toBeNull();
+    expect(readout()).toContain('Fri 8 AM');
+    expect(readout()).toContain('Balanced');
+    tap(card.getByRole('button', { name: 'Rain 43%' }));
+    expect(card.getByText(/^Rain cuts trips to 43% of normal/)).toBeTruthy();
+    expect(taps).toBe(3);
+    expect(screen.getByRole('tab', { name: 'Map' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('keeps the day, hour and weather for a station while the mode changes', async () => {
+    api();
+    open();
+    tap(await screen.findByRole('button', { name: 'Inspect' }));
+    fireEvent.click(await screen.findByTitle('Mon 8 AM: loses 10.0/hr'));
+    fireEvent.click(screen.getByRole('button', { name: 'Rain 43%' }));
+    const shown = () => [document.querySelector('.bk-tod__readout p').textContent, document.querySelector('.bk-hours__badge')?.textContent];
+    const before = shown();
+    expect(before[0]).toContain('Mon 8 AM');
+    for (const mode of ['ebike', 'dock', 'bike']) {
+      const asked = fetch.mock.calls.length;
+      fireEvent.click(document.querySelector(`.bk-mode__pill--${mode}`));
+      await waitFor(() => expect(fetch.mock.calls.slice(asked).some(([url]) => url.includes('/hours'))).toBe(true));
+      await waitFor(() => expect(shown()).toEqual(before));
+    }
+    fireEvent.click(within(screen.getByRole('region', { name: 'At W 37 St & Broadway' })).getByRole('button', { name: 'Close' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect' }));
+    await screen.findByRole('slider', { name: /^Hour of/ });
+    expect(shown()).toEqual(before);
+  });
+
+  it('still shows typical hours when Citi Bike\'s live feed is down', async () => {
+    api();
+    const up = fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url) => (url.includes('/bikes/options')
+      ? { ok: false, status: 503, json: async () => ({ detail: 'Live Citi Bike dock data is unavailable. Try again in a minute.' }) } : up(url))));
+    open();
+    tap(await screen.findByRole('button', { name: 'Inspect' }));
+    const card = within(await screen.findByRole('region', { name: 'At W 37 St & Broadway' }));
+    expect(card.getByRole('alert').textContent).toContain('Live Citi Bike dock data is unavailable');
+    expect(await card.findByRole('slider', { name: /^Hour of/ })).toBeTruthy();
+    fireEvent.click(card.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('region', { name: 'At W 37 St & Broadway' })).toBeNull();
+  });
+
+  it('opens a station in citywide Explore in two taps and comes back to it', async () => {
+    api();
+    open();
+    tap(await screen.findByRole('button', { name: 'Inspect' }));
+    tap(await screen.findByRole('button', { name: 'Citywide Explore' }));
     expect(await screen.findByRole('heading', { name: 'W 37 St & Broadway' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('tab', { name: 'Weekday' }));
-    expect(await screen.findByText('Usually loses bikes 8 AM–9 AM (about 10 bikes).')).toBeTruthy();
+    fireEvent.click(await screen.findByRole('tab', { name: /^Monday/ }));
+    // The map keeps the same station open behind Explore.
+    const panel = within(screen.getByRole('heading', { name: 'W 37 St & Broadway' }).closest('section'));
+    expect(panel.getByText('Usually loses bikes 8 AM–9 AM (about 10 bikes).')).toBeTruthy();
+    expect(screen.getByRole('tab', { name: 'Weekday' }).getAttribute('aria-selected')).toBe('true');
     expect(taps).toBe(2);
     fireEvent.click(screen.getByRole('button', { name: /Back to map/ }));
     expect(await screen.findByRole('region', { name: 'At W 37 St & Broadway' })).toBeTruthy();

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import LineChart from './LineChart.jsx';
-import StationHours from './StationHours.jsx';
+import StationHours, { newYorkNow } from './StationHours.jsx';
 
 // Ordinal blue steps 250-700, validated against the card surface; bins are departures per hour.
 const RAMP = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#0d366b'];
@@ -18,13 +18,6 @@ const waitLabel = (rate) => {
   if (rate <= 0) return 'no departures';
   return rate > 60 ? `${Math.round(3600 / rate)} s` : `${Math.round(60 / rate)} min`;
 };
-// The hour and day type now where the docks are, wherever this device's clock is set.
-function newYorkNow() {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', hourCycle: 'h23' })
-    .formatToParts(new Date());
-  const part = (type) => parts.find((p) => p.type === type).value;
-  return { hour: Number(part('hour')), weekend: ['Sat', 'Sun'].includes(part('weekday')) ? 1 : 0 };
-}
 const compact = (v) => (v >= 1e6 ? `${(v / 1e6).toFixed(v % 1e6 ? 1 : 0)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}k` : `${v}`);
 
 function project({ lat, lng }) {
@@ -82,17 +75,14 @@ function StationMap({ stations, map, hour, weekend, selected, onSelect }) {
   );
 }
 
-function StationDetail({ stations, index, hour, weekend }) {
+function StationDetail({ stations, index, hour, weekend, onHour, onWeekend }) {
   const rates = stations.rates[index];
   const hours = Array.from({ length: 24 }, (_, h) => h);
   return (
-    <section className="cc-card bk-panel" aria-live="polite">
-      <h3 className="cc-h3">{stations.name[index]}</h3>
-      <StationHours station={stations.id[index]} weekend={weekend} hour={hour} />
-      <p className="cc-body">
-        Full at {hourLabel(hour)} on a {weekend ? 'weekend' : 'weekday'}: a dock usually opens
-        in {waitLabel(perHour(rates, weekend, hour))}.
-      </p>
+    <section className="cc-card bk-panel">
+      <h3 className="cc-h3" aria-live="polite">{stations.name[index]}</h3>
+      <StationHours station={stations.id[index]} weekend={weekend} hour={hour} onHour={onHour}
+        onDay={(day) => onWeekend(day >= 5 ? 1 : 0)} />
       <LineChart label={`Departures per hour at ${stations.name[index]}, weekday and weekend`}
         series={[
           { key: 'weekday', label: 'Weekday', color: WEEKDAY, values: hours.map((h) => perHour(rates, 0, h)) },
@@ -143,7 +133,7 @@ export default function Explore({ initialStation = null, onBack = null }) {
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
   const [hour, setHour] = useState(() => newYorkNow().hour);
-  const [weekend, setWeekend] = useState(() => newYorkNow().weekend);
+  const [weekend, setWeekend] = useState(() => (newYorkNow().day >= 5 ? 1 : 0));
   const [picked, setSelected] = useState(null);
   useEffect(() => {
     let live = true;
@@ -157,7 +147,9 @@ export default function Explore({ initialStation = null, onBack = null }) {
   const { stations } = data;
   const asked = initialStation ? stations.id.indexOf(initialStation) : -1;
   const selected = picked ?? (asked >= 0 ? asked : null);
-  const detail = selected != null && <StationDetail stations={stations} index={selected} hour={hour} weekend={weekend} />;
+  const detail = selected != null && (
+    <StationDetail stations={stations} index={selected} hour={hour} weekend={weekend} onHour={setHour} onWeekend={setWeekend} />
+  );
   return (
     <>
       <section className="bk-section">

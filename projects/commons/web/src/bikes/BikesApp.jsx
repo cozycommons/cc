@@ -85,7 +85,7 @@ export default function BikesApp() {
       </SiteHeader>
       <main className="bk-main">
         {mapSeen && (
-          <NearMe active={tab === 'near'} onTypicalHours={(place) => { setTypical(place.station); setTab('explore'); }} origin={origin} you={you} geo={geo} watching={gps.watching}
+          <NearMe active={tab === 'near'} onExplore={(place) => { setTypical(place.station); setTab('explore'); }} origin={origin} you={you} geo={geo} watching={gps.watching}
             locate={locateHere} onStartWatch={gps.startWatch} onOrigin={setPlace}
             need={need} setNeed={setNeed} live={live} focus={focus}
             initialTrip={start.trip} initialTripFrom={start.from} initialTripTo={start.to}

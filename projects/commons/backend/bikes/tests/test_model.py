@@ -71,6 +71,68 @@ def test_arrivals_count_trip_ends_by_end_hour():
     assert model['stations']['b'][18] == 100
 
 
+def test_a_build_tells_mondays_from_fridays():
+    con = duckdb.connect()
+    days = [dt.date(2026, 6, 1) + dt.timedelta(days=i) for i in range(61)]
+    # At 17:00: one trip on Mondays, two on other weekdays, four on Fridays, three on Saturdays.
+    volume = (1, 2, 2, 2, 4, 3, 0)
+    rows = [(day, m) for day in days for m in range(volume[day.weekday()])]
+    # Juneteenth and Independence Day (observed) are Fridays, and wild ones.
+    rows += [(dt.date(2026, 6, 19), m) for m in range(4, 40)] + [(dt.date(2026, 7, 3), m) for m in range(4, 40)]
+    # 'new' opens for the last week only: too few of each day to tell them apart.
+    trips(con, [('r', f'{day} 17:{m:02d}:00', f'{day} 17:{m + 10:02d}:00', s, s.upper(), 'a', 40.70, -74.0, 40.7162, -74.0,
+                 'member', 'nyc', 2026, day.month) for day, m in rows
+                for s in ('a', *(['new'] if day >= dt.date(2026, 7, 25) else []))])
+    model, _, _ = build(con, months=2)
+    assert set(model['stations']) == {'a', 'new'}
+    assert {s: len(slots) for s, slots in model['dow']['stations'].items()} == {'a': 168, 'new': 48}
+    at_five = model['dow']['stations']['a'][17::24]
+    # Tuesday to Thursday sit just under two, pulled a little toward Monday; Friday has no holidays in it.
+    assert at_five[0] < 130 and at_five[4] == pytest.approx(400, rel=0.02) and at_five[5] > 220 and at_five[6] < 90
+    assert all(185 <= n < 200 for n in at_five[1:4])
+    assert sum(model['dow']['stations']['a']) == sum(at_five)
+    # Every trip ends at 'a', the new station's too.
+    assert model['dow']['arrivals']['a'][24 * 5 + 17] > at_five[5]
+
+    for station, granularity in (('a', 'dow'), ('new', 'fri_split')):
+        found, departures, arrivals = model_module.day_profiles(model, station)
+        assert found == granularity and [len(d) for d in departures + arrivals] == [24] * 14
+        assert departures[0] != departures[4]
+    old = {key: model[key] for key in ('stations', 'arrivals')}
+    found, departures, _ = model_module.day_profiles(old, 'a')
+    assert found == 'weekday_weekend' and departures[0] == departures[4] != departures[5]
+
+
+def test_day_rates_count_the_season_once(tmp_path, monkeypatch, capsys):
+    # The system makes 20 trips a day in January and 60 in July. 'summer' opens on July 1.
+    factor = [0.5] * 6 + [1.5] * 6
+    days = [dt.date(2026, 1, 1) + dt.timedelta(days=i) for i in range(212)]
+    rows = [(s, day) for day in days for s, n in (('year', 2 if day.month < 7 else 6), ('summer', 6 if day.month >= 7 else 0))
+            for _ in range(n)]
+    data = tmp_path / 'bikes.duckdb'
+    with duckdb.connect(str(data)) as con:
+        trips(con, [('r', f'{day} 08:00:00', f'{day} 08:10:00', s, s.upper(), s, 40.70, -74.0, 40.7162, -74.0,
+                     'member', 'nyc', 2026, day.month) for s, day in rows])
+    served, out = tmp_path / 'wait_model.json', tmp_path / 'day_profiles.json.gz'
+    served.write_text(json.dumps({'window': ['2026-01', '2026-07'], 'month_factor': factor,
+                                  'stations': {'year': [0] * 48, 'summer': [0] * 48}}))
+    before = served.read_bytes()
+    monkeypatch.setattr(model_module, 'MODEL_PATH', served)
+    main(['--data-dir', str(tmp_path), '--days-out', str(out)])
+    found = model_module.read_days(out)
+    assert found['window'] == ['2026-01', '2026-07']
+    # Four trips a day at a typical time of year, whenever it opened: July's factor gives its six back.
+    for station in ('year', 'summer'):
+        assert found['stations'][station][8::24] == found['arrivals'][station][8::24] == [400] * 7
+    assert served.read_bytes() == before and list(tmp_path.glob('*.part')) == []
+    first = out.read_bytes()
+    main(['--data-dir', str(tmp_path), '--days-out', str(out)])
+    assert out.read_bytes() == first
+    with pytest.raises(SystemExit):
+        main(['--data-dir', str(tmp_path), '--days-out', str(served)])
+    assert 'gzipped' in capsys.readouterr().err and served.read_bytes() == before
+
+
 def test_weather_table_finds_fewer_trips_in_rain(monkeypatch):
     monkeypatch.setattr(model_module, 'WEATHER_MIN_EXPECTED', 0)
     monkeypatch.setattr(model_module, 'WEATHER_MIN_HOURS', 1)
@@ -145,6 +207,7 @@ def curve(**change):
 @pytest.mark.parametrize('extra', [
     {}, {'weather': {}, 'profile_weather': {}}, {'weather': WEATHER, 'profile_weather': {**WEATHER, 'after_snow': None}},
     curve(), system(ebike_share=0.6), {'trend_weights': {'pressure': -0.1}},
+    {'dow': {'stations': {'a': [120] * 168, 'b': [1] * 48}, 'arrivals': {'a': [110] * 168, 'b': [1] * 48}}}, {'dow': {'stations': {}, 'arrivals': {}}},
 ])
 def test_an_evaluated_candidate_is_promoted(tmp_path, monkeypatch, extra):
     served, candidate = tmp_path / 'wait_model.json', tmp_path / 'candidate.json'
@@ -152,6 +215,21 @@ def test_an_evaluated_candidate_is_promoted(tmp_path, monkeypatch, extra):
     candidate.write_text(json.dumps({**CANDIDATE, **extra}))
     main(['--promote', str(candidate)])
     assert json.loads(served.read_text()) == {**CANDIDATE, **extra}
+
+
+def test_promotion_says_when_the_page_loses_its_weekdays(tmp_path, monkeypatch, capsys):
+    candidate, days = tmp_path / 'candidate.json', tmp_path / 'day_profiles.json.gz'
+    monkeypatch.setattr(model_module, 'MODEL_PATH', tmp_path / 'wait_model.json')
+    monkeypatch.setattr(model_module, 'DAYS_PATH', days)
+    dow = {'dow': {'stations': {'a': [1] * 168}, 'arrivals': {'a': [1] * 168}}}
+    for window, extra, warns in ((None, {}, True), (['2025-01', '2025-12'], {}, True), (CANDIDATE['window'], {}, False),
+                                 (None, dow, False)):
+        days.unlink(missing_ok=True)
+        if window:
+            model_module.write_days(days, {'window': window})
+        candidate.write_text(json.dumps({**CANDIDATE, **extra}))
+        main(['--promote', str(candidate)])
+        assert ('--days-out' in capsys.readouterr().err) == warns
 
 
 def test_the_smoke_check_covers_an_unseen_station_and_live_weather(monkeypatch):
@@ -204,6 +282,12 @@ def test_the_smoke_check_covers_an_unseen_station_and_live_weather(monkeypatch):
     (curve(needs=None), 'calibration needs must list'),
     ({'calibration': {'version': 2, 'isotonic': []}}, 'pooled curve'),
     ({'trend_weights': {'pressure': math.nan}}, 'trend_weights'),
+    ({'dow': []}, 'dow must list'),
+    ({'dow': {'stations': {'a': [1] * 168}, 'arrivals': {}}}, 'dow must list'),
+    ({'dow': {'stations': {'z': [1] * 168}, 'arrivals': {'z': [1] * 168}}}, 'dow must list'),
+    ({'dow': {'stations': {'a': [1] * 167}, 'arrivals': {'a': [1] * 168}}}, 'dow stations: a needs 168'),
+    ({'dow': {'stations': {'a': [1] * 168}, 'arrivals': {'a': [-1] * 168}}}, 'dow arrivals: a needs 168'),
+    ({'dow': {'stations': {'a': [1] * 168}, 'arrivals': {'a': [1] * 48}}}, 'dow arrivals: a needs 168'),
 ])
 def test_a_bad_candidate_is_refused(tmp_path, monkeypatch, capsys, change, reason):
     served, candidate = tmp_path / 'wait_model.json', tmp_path / 'candidate.json'

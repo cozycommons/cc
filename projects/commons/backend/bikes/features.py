@@ -75,16 +75,36 @@ def hour_key(when):
     return when.strftime('%Y-%m-%dT%H')
 
 
+def weather_factors(model):
+    """The fitted weather table to use: the profiles' own, else the one for the averages, else None."""
+    return model.get('profile_weather') or model.get('weather') or None
+
+
+def on_snow(table, precip_mm, snow_cm, snow_72h_cm):
+    """Whether the after-snow factor applies: a recent storm on the ground, and at most drizzle falling."""
+    return bool(table.get('after_snow') and snow_72h_cm >= SNOW_AFTER_CM and sky(precip_mm, snow_cm) in ('dry', 'drizzle'))
+
+
+def condition(model, temp_c, precip_mm, snow_cm, snow_72h_cm):
+    """What an hour's weather is called, by the factor `multiplier` gives it."""
+    if on_snow(weather_factors(model) or {}, precip_mm, snow_cm, snow_72h_cm):
+        return 'after_snow'
+    kind = sky(precip_mm, snow_cm)
+    if temp_c < 0 and kind in ('dry', 'snow'):
+        return 'freezing' if kind == 'dry' else 'freezing_snow'
+    return 'clear' if kind == 'dry' else kind.replace(' ', '_')
+
+
 def multiplier(model, temp_c, precip_mm, snow_cm, snow_72h_cm):
     """The fitted trip multiplier for an hour's weather, 1.0 without a fitted table."""
-    table = model.get('profile_weather', model.get('weather'))
+    table = weather_factors(model)
     if not table or None in (temp_c, precip_mm, snow_cm):
         return 1.0
     if model.get('schema_version', 1) >= 2:
         return smooth_weather(table, temp_c, precip_mm, snow_cm, snow_72h_cm)
-    s, h = sky(precip_mm, snow_cm), heat(temp_c)
-    if s in ('dry', 'drizzle') and snow_72h_cm >= SNOW_AFTER_CM and table.get('after_snow'):
+    if on_snow(table, precip_mm, snow_cm, snow_72h_cm):
         return table['after_snow']
+    s, h = sky(precip_mm, snow_cm), heat(temp_c)
     return table['by_sky_heat'].get(f'{s}|{h}', table['by_sky'].get(s, 1.0))
 
 

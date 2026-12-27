@@ -8,17 +8,21 @@ its next arrival, so waits integrate the refill rate over the next hour.
 `decide` answers the narrower full-dock case with a bike in hand: wait, or ride
 on and walk back.
 """
+from array import array
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cache
 import json
+import logging
 import math
+import zlib
 
 from .conditions import holiday
 from .features import advance
 from .forecast import chance, refill
-from .model import MODEL_PATH
+from .model import MODEL_PATH, read_days
 
+logger = logging.getLogger(__name__)
 # Crow-flies walking speed: about 1.3 m/s on the street grid with a 1.3x detour.
 WALK_MPS = 1.0
 SEARCH_M = 1500
@@ -77,6 +81,19 @@ class Option:
 @cache
 def load_model():
     return json.loads(MODEL_PATH.read_text())
+
+
+@cache
+def load_days():
+    """The page's Monday to Sunday rates, or {} when they cannot be read: it then shows the model's averages."""
+    try:
+        days = read_days()
+        # 16 bits a rate: as lists the week would take several times the memory.
+        return {'window': days['window'],
+                **{key: {s: array('H', slots) for s, slots in days[key].items()} for key in ('stations', 'arrivals')}}
+    except (OSError, EOFError, ValueError, KeyError, OverflowError, zlib.error) as error:
+        logger.warning('Day of week profiles unavailable: %s', type(error).__name__)
+        return {}
 
 
 def distance_m(a_lat, a_lng, b_lat, b_lng):
