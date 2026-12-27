@@ -25,7 +25,7 @@ Choose the runtime that matches the app's data model and workload (see also [Pro
 | --- | --- | --- |
 | Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App (`projects/<slug>/`)** — Cloudflare Worker + SQLite DO | Workout (`1 DO/user`), VITAL (`1 singleton DO`), Trips (`1 DO/trip`), Floor Planner documents (`1 DO/plan`), Arcade live rooms (`1 DO/room`) |
 | Cross-user relational queries across all users (global leaderboards, atomic ELO/ratings), or Commons Account credential linking / OAuth fan-out | **Shared Commons (`projects/commons/`)** | Dice, Beli/IG Logger, Partiful, Resy, Spotify, Venmo |
-| >10 ms CPU compute, Python ML/scientific libraries, large media/native binaries (FFmpeg/GPU), or an upstream non-Worker server | **Separate VPS / Compute (`projects/<slug>/` on Coolify or GPU)** | Crowdset + Compute, Courtside, Sous Vide thermal solver, Cozy Chat |
+| >10 ms CPU compute, Python ML/scientific libraries, large media/native binaries (FFmpeg/GPU), or an upstream non-Worker server | **Separate VPS / Compute (`projects/<slug>/` on Coolify or GPU)** | Crowdset + Compute, [Courtside](../cozy-courtside.md) (standalone repository), Sous Vide thermal solver, Cozy Chat |
 
 ### Choosing a Durable Object sharding key
 

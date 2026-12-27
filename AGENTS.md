@@ -53,8 +53,8 @@ shared app through Coolify ([deployment](docs/deployment.md)). Read
 - `projects/commons/web/`: shared Vite + React app. Add new apps to
   `src/projects/projectCatalog.js`, which feeds the home shelves and projects menu.
 - `projects/commons/backend/`: shared FastAPI API, one package per feature.
-- `projects/<slug>/`: standalone apps and clients. `projects/courtside/` has its
-  own [AGENTS.md](projects/courtside/AGENTS.md).
+- `projects/<slug>/`: standalone apps and clients. Courtside is not here; it lives
+  in a standalone repository ([pointer](docs/cozy-courtside.md)).
 - `packages/`: design system and Cozy App SDK. `infra/`: edge Worker, apps hosting,
   API egress and local Supabase. `scripts/`: development and verification tooling.
 
