@@ -211,7 +211,7 @@ const REPLIES = {
   'GET player': PLAYER, 'GET players': PLAYERS_ROSTER,
   'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
   'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},
-  'POST minecraft/wake': {ok: true}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
+  'POST minecraft/wake': {ok: true, server: {configured: true, running: true, ready: false, state: 'starting', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
   'GET vault': VAULT, 'POST vault/devices': {...DEVICE, token: 'cozysave_made-up'},
   'GET vault/games/7/saves': {saves: [save(3, {held: true}), save(2, {current: true}), save(1)], more: false}, 'GET vault/games/8/saves': {saves: [], more: false},
   'GET vault/games/9/saves': {saves: [save(1, {source: 'play', current: true, save_count: null, info: {}, bytes: 524288})], more: false},

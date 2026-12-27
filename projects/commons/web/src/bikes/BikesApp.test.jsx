@@ -1061,3 +1061,38 @@ describe('report age', () => {
       ['Reported just now', 'Reported 2 min ago', 'Reported 3 hours ago', 'No report in over a day']);
   });
 });
+
+describe('home screen app icon and manifest', () => {
+  it('uses the home-page bike logo for apple-touch-icon, favicon, title, and manifest, then restores on unmount', () => {
+    const icon = document.createElement('link');
+    icon.rel = 'apple-touch-icon';
+    icon.setAttribute('href', '/apple-touch-icon.png');
+    const favicon = document.createElement('link');
+    favicon.rel = 'icon';
+    favicon.type = 'image/svg+xml';
+    favicon.setAttribute('href', '/favicon.svg');
+    const titleMeta = document.createElement('meta');
+    titleMeta.name = 'apple-mobile-web-app-title';
+    titleMeta.setAttribute('content', 'Cozy Commons');
+    document.head.append(icon, favicon, titleMeta);
+    const prevTitle = document.title;
+    try {
+      const { unmount } = view();
+      expect(document.head.querySelectorAll('link[rel="apple-touch-icon"]')).toHaveLength(1);
+      expect(icon.getAttribute('href')).toBe('/bikes-icon-180.png');
+      expect(favicon.getAttribute('href')).toBe('/bikes-icon.svg');
+      expect(document.head.querySelector('link[rel="manifest"]')?.getAttribute('href')).toBe('/bikes.webmanifest');
+      expect(titleMeta.getAttribute('content')).toBe('Bikes');
+      expect(document.title).toBe('Cozy Bikes');
+      unmount();
+      expect(icon.getAttribute('href')).toBe('/apple-touch-icon.png');
+      expect(favicon.getAttribute('href')).toBe('/favicon.svg');
+      expect(titleMeta.getAttribute('content')).toBe('Cozy Commons');
+      expect(document.title).toBe(prevTitle);
+    } finally {
+      icon.remove();
+      favicon.remove();
+      titleMeta.remove();
+    }
+  });
+});

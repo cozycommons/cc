@@ -183,7 +183,26 @@ def app_fixture(app, actions):
     return Fixture(args=lambda db: examples, foreign=denied, foreign_error="do not have access")
 
 
+HOME_SET = {'entity_ids': ['light.other'], 'state': 'on', 'idempotency_key': 'test'}
+
+
+def home_foreign(db, monkeypatch):
+    from tests.test_smart_home_commands import HomeDB
+
+    homes = HomeDB()
+    homes.pair(str(uuid4()), entity='light.other')
+    homes.pair(db.user.id)
+    original = db.table
+    monkeypatch.setattr(db, 'table', lambda name: homes.table(name) if name in homes.tables else original(name))
+    return {'set_home_devices': HOME_SET}
+
+
 FIXTURES = {
+    'smart-home': Fixture(
+        args=lambda db: {'get_home': {}, 'set_home_devices': HOME_SET},
+        foreign=home_foreign, foreign_error='not in your home',
+        no_resource={'get_home': 'The signed-in user selects the only readable home. No arguments.'},
+    ),
     'factory-admin': Fixture(
         args=lambda db: {'factory_admin_connection': {}, 'factory_admin_result': {'request_id': PLAN_ID},
                          'factory_admin_prepare': {'operation': 'people_search', 'arguments': {}}},

@@ -239,6 +239,15 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], [job])
 
+    def test_home_bridge_runs_client_and_backend_contract_tests(self):
+        contracts = {f"projects/commons/backend/tests/test_smart_home_{suite}.py" for suite in ("agent_tools", "commands")}
+        for path in ("projects/home-bridge/bridge.py", "projects/home-bridge/test_bridge.py"):
+            with self.subTest(path=path):
+                plan = ci.select([path], [*TEST_FILES, *contracts])
+                self.assertTrue(plan["clients"] and plan["backend-tests"])
+                self.assertEqual(plan["backend_projects"], ["cc_mcp"])
+                self.assertTrue(contracts <= set(plan["backend_files"]))
+
     def test_compute_dependencies_and_test_only_changes(self):
         for path in ["projects/commons/backend/compute/worker.py", "projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"]:
             with self.subTest(path=path):

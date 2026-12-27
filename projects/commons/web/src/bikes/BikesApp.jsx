@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { registerPageAgent } from '../components/ui/agent.js';
+import { BikesIcon } from '../projects/ProjectIcons.jsx';
 import Explore from './Explore.jsx';
 import NearMe from './NearMe.jsx';
 import { useNeed } from './Mode.jsx';
@@ -34,18 +35,32 @@ function initialRoute() {
 export default function BikesApp() {
   useEffect(() => registerPageAgent(), []);
   useEffect(() => {
-    let link = document.querySelector('link[rel="manifest"]');
-    const created = !link;
-    const prevHref = link?.getAttribute('href') ?? null;
-    if (!link) {
-      link = document.createElement('link');
-      link.rel = 'manifest';
-      document.head.appendChild(link);
-    }
-    link.href = '/bikes.webmanifest';
+    const prevTitle = document.title;
+    document.title = 'Cozy Bikes';
+    // iOS reads the first matching tag in <head> and ignores duplicates.
+    const restore = [
+      ['link', 'link[rel="manifest"]', { rel: 'manifest' }, 'href', '/bikes.webmanifest'],
+      ['link', 'link[rel="apple-touch-icon"]', { rel: 'apple-touch-icon', sizes: '180x180' }, 'href', '/bikes-icon-180.png'],
+      ['link', 'link[rel="icon"][type="image/svg+xml"]', { rel: 'icon', type: 'image/svg+xml' }, 'href', '/bikes-icon.svg'],
+      ['meta', 'meta[name="apple-mobile-web-app-capable"]', { name: 'apple-mobile-web-app-capable' }, 'content', 'yes'],
+      ['meta', 'meta[name="apple-mobile-web-app-title"]', { name: 'apple-mobile-web-app-title' }, 'content', 'Bikes'],
+      ['meta', 'meta[name="theme-color"]', { name: 'theme-color' }, 'content', '#f8fafc'],
+    ].map(([tag, selector, attrs, attribute, value]) => {
+      const existing = document.head.querySelector(selector);
+      const element = existing || document.createElement(tag);
+      const previous = element.getAttribute(attribute);
+      if (!existing) Object.entries(attrs).forEach(([k, v]) => element.setAttribute(k, v));
+      element.setAttribute(attribute, value);
+      if (!existing) document.head.append(element);
+      return () => {
+        if (!existing) element.remove();
+        else if (previous === null) element.removeAttribute(attribute);
+        else element.setAttribute(attribute, previous);
+      };
+    });
     return () => {
-      if (created) link.remove();
-      else if (prevHref) link.href = prevHref;
+      document.title = prevTitle;
+      restore.forEach((undo) => undo());
     };
   }, []);
   const [start] = useState(initialRoute);
@@ -75,7 +90,7 @@ export default function BikesApp() {
   const live = usePolling('live', {}, tab !== 'explore');
   return (
     <div className={`bk-page${tab === 'near' ? ' is-map' : ''}`} data-mode={need}>
-      <SiteHeader product="Bikes" to="/bikes" icon="🚲">
+      <SiteHeader product="Bikes" to="/bikes" icon={<BikesIcon />}>
         <nav className="bk-tabs" role="tablist" aria-label="Cozy Bikes">
           {TABS.map((t) => (
             <button key={t.key} type="button" role="tab" className="bk-tab"

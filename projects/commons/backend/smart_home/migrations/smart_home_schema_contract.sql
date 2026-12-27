@@ -4,7 +4,7 @@ declare
   object_name text;
   column_spec text;
 begin
-  foreach object_name in array array['smart_home_profiles', 'smart_home_snapshots'] loop
+  foreach object_name in array array['smart_home_profiles', 'smart_home_snapshots', 'smart_home_commands'] loop
     if to_regclass('public.' || object_name) is null then
       raise exception 'Home schema contract: missing table public.%', object_name;
     end if;
@@ -14,7 +14,11 @@ begin
     ) then
       raise exception 'Home schema contract: RLS disabled on public.%', object_name;
     end if;
-    if pg_catalog.has_any_column_privilege('anon', 'public.' || object_name, 'SELECT,INSERT,UPDATE,REFERENCES')
+    if exists (
+      select 1 from pg_catalog.pg_class c, lateral pg_catalog.aclexplode(c.relacl) acl
+      where c.oid = to_regclass('public.' || object_name)
+        and acl.grantee in (0, 'anon'::regrole, 'authenticated'::regrole)
+    ) or pg_catalog.has_any_column_privilege('anon', 'public.' || object_name, 'SELECT,INSERT,UPDATE,REFERENCES')
         or pg_catalog.has_any_column_privilege('authenticated', 'public.' || object_name, 'SELECT,INSERT,UPDATE,REFERENCES')
         or pg_catalog.has_table_privilege('anon', 'public.' || object_name, 'DELETE,TRUNCATE,TRIGGER')
         or pg_catalog.has_table_privilege('authenticated', 'public.' || object_name, 'DELETE,TRUNCATE,TRIGGER') then
@@ -47,7 +51,21 @@ begin
     'smart_home_snapshots.devices',
     'smart_home_snapshots.history',
     'smart_home_snapshots.events',
-    'smart_home_snapshots.received_at'
+    'smart_home_snapshots.received_at',
+    'smart_home_commands.id',
+    'smart_home_commands.home_id',
+    'smart_home_commands.idempotency_key',
+    'smart_home_commands.source_mode',
+    'smart_home_commands.entity_ids',
+    'smart_home_commands.desired',
+    'smart_home_commands.brightness_pct',
+    'smart_home_commands.client_id',
+    'smart_home_commands.state',
+    'smart_home_commands.outcomes',
+    'smart_home_commands.created_at',
+    'smart_home_commands.expires_at',
+    'smart_home_commands.claimed_at',
+    'smart_home_commands.finished_at'
   ] loop
     perform from information_schema.columns
       where table_schema = 'public'
@@ -57,5 +75,14 @@ begin
       raise exception 'Home schema contract: missing column %', column_spec;
     end if;
   end loop;
+
+  if not exists (
+    select 1 from pg_catalog.pg_constraint
+    where conrelid = 'public.smart_home_commands'::regclass
+      and contype = 'u'
+      and pg_catalog.pg_get_constraintdef(oid) = 'UNIQUE (home_id, idempotency_key)'
+  ) then
+    raise exception 'Home schema contract: missing unique (home_id, idempotency_key) on public.smart_home_commands';
+  end if;
 end
 $$;
