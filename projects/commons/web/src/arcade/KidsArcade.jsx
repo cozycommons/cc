@@ -1136,9 +1136,14 @@ function KidsArcade({session}) {
   }
 
   const waiting = !launch && slowId && allKidsGames.find(({id}) => id === slowId);
-  // On 2026-12-27 every new frame in a tab stayed blank, and loading the page again fixed it.
-  const reopen = useCallback((byItself) => Boolean(launch && loading.blank)
-    && reopenPage(launch.source.id, {who: session?.user?.id || null, byItself, retries: (telemetryRef.current?.retries || 0) + 1}), [launch, loading.blank, session?.user?.id]);
+  const reopen = useCallback((byItself) => {
+    if (!launch) return false;
+    const retries = telemetryRef.current?.retries || 0;
+    // A silent frame may be playable. Only escalate on a tap after trying a fresh ticket.
+    const silentRetry = !byItself && loading.stage === 'unsure' && retries > 0;
+    if (!loading.blank && !silentRetry) return false;
+    return reopenPage(launch.source.id, {who: session?.user?.id || null, byItself, retries: retries + 1});
+  }, [launch, loading.blank, loading.stage, session?.user?.id]);
   const [reopening, setReopening] = useState(false);
   // After the effect that reports the failure, so the report is on its way before the page goes.
   useEffect(() => {

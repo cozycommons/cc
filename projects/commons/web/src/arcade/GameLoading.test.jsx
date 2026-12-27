@@ -81,6 +81,24 @@ describe('the loading screen of a game', () => {
     expect(bar()).toBeInTheDocument();
   });
 
+  it('keeps the game open when first paint and the blank deadline arrive together', () => {
+    render(<Stage />);
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: ORIGIN, source: screen.getByTitle('game').contentWindow, data: {type: 'cozy-game-painted'},
+      }));
+      vi.advanceTimersByTime(20000);
+    });
+    expect(bar()).toBeNull();
+  });
+
+  it('keeps a reported game failure visible if a queued paint arrives late', () => {
+    render(<Stage onRetry={() => {}} />);
+    tell({type: 'cozy-game-failed', text: 'Could not start.'});
+    tell({type: 'cozy-game-painted'});
+    expect(screen.getByRole('status')).toHaveTextContent('Could not start.');
+  });
+
   it('starts over for the next launch', () => {
     const {rerender} = render(<Stage />);
     tell({type: 'cozy-game-ready'});

@@ -417,6 +417,48 @@ describe('KidsArcade', () => {
     }
   });
 
+  it('offers a page reload only on request after a fresh frame also loads silently', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const first = await screen.findByTitle('Bath Time game');
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    try {
+      fireEvent.load(first);
+      act(() => { vi.advanceTimersByTime(8500); });
+      fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+      const second = await screen.findByTitle('Bath Time game');
+      expect(second).not.toBe(first);
+      fireEvent.load(second);
+      act(() => { vi.advanceTimersByTime(30000); });
+      expect(page.reload).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+      expect(page.reload).toHaveBeenCalledOnce();
+      expect(JSON.parse(sessionStorage.getItem('cozy.kids.resume.v1'))).toMatchObject({game: 'bath-time', retries: 2});
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uncovers a painted frame even when its ready message was missed', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const frame = await screen.findByTitle('Bath Time game');
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', {
+          origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-painted'},
+        }));
+      });
+      expect(cover()).toBeNull();
+      act(() => { vi.advanceTimersByTime(20500); });
+      expect(page.reload).not.toHaveBeenCalled();
+      expect(reports().some((sent) => sent.outcome === 'stuck')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('never loads the page again without a network', async () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);

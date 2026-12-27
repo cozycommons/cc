@@ -23,8 +23,13 @@ export function useGameLoading(launch, frameRef, frameOrigin) {
     if (!launch) return undefined;
     const receive = ({origin, source, data}) => {
       if (origin !== frameOrigin || source !== frameRef.current?.contentWindow) return;
-      if (data?.type === 'cozy-game-ready') setLoading((now) => ({...now, stage: 'ready', at: 1}));
-      if (data?.type === 'cozy-game-failed') setLoading((now) => ({...now, stage: 'stuck', more: String(data.text || ''), again: true}));
+      if (data?.type === 'cozy-game-ready' || data?.type === 'cozy-game-painted') {
+        setLoading((now) => {
+          if (data.type === 'cozy-game-painted' && (now.stage === 'ready' || (now.stage === 'stuck' && !now.blank))) return now;
+          return {...now, stage: 'ready', at: 1, blank: false};
+        });
+      }
+      if (data?.type === 'cozy-game-failed') setLoading((now) => ({...now, stage: 'stuck', blank: false, more: String(data.text || ''), again: true}));
       if (data?.type === 'cozy-game-progress' && Number.isFinite(data.at)) {
         setLoading((now) => (now.stage === 'ready' ? now : {
           stage: data.failed ? 'stuck' : 'loading',
@@ -44,7 +49,9 @@ export function useGameLoading(launch, frameRef, frameOrigin) {
     if (!limits[stage]) return undefined;
     const [wait, next] = limits[stage];
     // `blank`: not even the page of the game came, which another frame in this tab may not get either.
-    const timer = setTimeout(() => setLoading((now) => ({...now, stage: next, again: true, blank: stage === 'opening'})), wait);
+    const timer = setTimeout(() => setLoading((now) => (
+      now.stage === stage ? {...now, stage: next, again: true, blank: stage === 'opening'} : now
+    )), wait);
     return () => clearTimeout(timer);
   }, [launch, stage, loading.at]);
   const loaded = useCallback(() => setLoading((now) => (now.stage === 'opening' ? {...now, stage: 'loaded'} : now)), []);
