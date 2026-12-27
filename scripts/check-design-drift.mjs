@@ -8,6 +8,7 @@ const retired = 'cozy-wabi|commons-quiet|quiet[.]css'
 const names = new RegExp(retired, 'i')
 const preserved = /^(?:projects\/(?:commons\/web\/src\/)?|packages\/design-system\/)(?:dice|workout|bikes|fridge|arcade|perf)\//
 const artwork = new Set([
+  'projects/commons/web/src/design/cozy-home.css',
   'projects/commons/web/src/components/CozyMascot.jsx',
   'projects/commons/web/src/projects/ProjectIcons.jsx',
   'projects/commons/web/src/sousvide/PixelKitchen.jsx',

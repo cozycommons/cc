@@ -15,7 +15,7 @@ viewport. Apply every shared improvement across all sibling pages. See also the
 ## Commons
 
 Use `.commons-theme` and the [Commons tokens](../../../packages/design-system/commons/tokens.css).
-Keep the distinct identities of Dice, Bikes, Fridge, Arcade, Workout and Perf.
+Keep the distinct identities of the Cozy Commons home page, Dice, Bikes, Fridge, Arcade, Workout and Perf.
 Use neutral canvases, raised surfaces and muted wells. Use ink primary buttons
 in light mode and chalk in dark mode. Reserve cobalt for links, focus, selected
 indicators and the first chart series. Keep hover fills neutral. Use semantic
