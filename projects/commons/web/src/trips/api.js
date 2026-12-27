@@ -33,6 +33,13 @@ export async function tripRequest(supabase, path, method = 'GET', payload, expec
     }
     result = {};
   }
+  if (response.status === 500 && method !== 'GET') {
+    // An unexpected server error can follow a committed write.
+    const uncertain = new Error('Could not confirm this saved. Try saving again — it won’t be duplicated.');
+    uncertain.uncertain = true;
+    uncertain.status = 500;
+    throw uncertain;
+  }
   if (!response.ok) {
     const detail = result.detail;
     const message = typeof detail === 'string' ? detail

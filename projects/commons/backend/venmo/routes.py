@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from route_usage import mark_verified_user
-from gotrue.errors import AuthApiError
+from gotrue.errors import AuthApiError, AuthError
 from .profiles import lookup
 from .photos import thumbnail
 from .photo_auth import signed_path, authorized, version
@@ -18,6 +18,8 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
         user = request.app.state.venmo_supabase.auth.get_user(credentials.credentials).user
     except AuthApiError:
         raise HTTPException(401, 'Please sign in again.')
+    except AuthError as error:
+        raise HTTPException(503, 'Sign-in could not be checked. Try again.') from error
     if not user:
         raise HTTPException(401, 'Please sign in again.')
     mark_verified_user(request, user)
