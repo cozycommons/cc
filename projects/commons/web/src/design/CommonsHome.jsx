@@ -15,7 +15,7 @@ export default function CommonsHome() {
 
   return (
     <div className="cc-page commons-home">
-      <SiteHeader />
+      <SiteHeader projects={false} />
       <main>
         <h1 className="cc-home-sr-only">Cozy Commons</h1>
         {PROJECT_SHELVES.map((shelf) => (

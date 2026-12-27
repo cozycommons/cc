@@ -59,7 +59,7 @@ function BackButton({ home, fallback, disabled }) {
 // in-app page, defaulting to the product home. It is disabled with the product link.
 export default function SiteHeader({
   product, to, icon, children, onProductClick, productDisabled = false, back = true, backFallback,
-  accountItems, onSignIn, returnTo, reloadHome = false,
+  projects = true, accountItems, onSignIn, returnTo, reloadHome = false,
 }) {
   const chefsApp = window.location.hostname === 'chefs.cozycommons.dev';
   const HomeLink = chefsApp ? 'a' : Link;
@@ -81,7 +81,7 @@ export default function SiteHeader({
         )}
       </div>
       <div className="cc-sitebar-end">{children}
-        <ProjectsMenu disabled={productDisabled} />
+        {projects && <ProjectsMenu disabled={productDisabled} />}
         <AccountMenu items={accountItems} onSignIn={onSignIn} returnTo={returnTo} />
       </div>
     </header>

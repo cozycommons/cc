@@ -1,4 +1,10 @@
-body.commons-home-body {
+:root:has(body.commons-home-body) {
+  color-scheme: light;
+}
+
+body.commons-theme.commons-home-body,
+body.commons-theme.commons-home-body[data-theme="dark"] {
+  color-scheme: light;
   --background: #f9f4ec;
   --foreground: #3d2f29;
   --card: #faf6ee;
@@ -13,6 +19,8 @@ body.commons-home-body {
   --muted-foreground: #635346;
   --accent: #d8dec9;
   --accent-foreground: #394535;
+  --destructive: #923b30;
+  --destructive-foreground: #f2eadb;
   --border: rgba(61, 47, 41, 0.24);
   --input: #8a765e;
   --ring: #465243;
@@ -30,6 +38,7 @@ body.commons-home-body {
   --hairline: 1px solid rgba(61, 47, 41, 0.24);
   --commons-heading: #2d2422;
   --commons-paper-shadow: 0 12px 25px rgba(70, 47, 32, 0.12), 0 2px 3px rgba(70, 47, 32, 0.09);
+  --shadow-overlay: 0 4px 12px rgb(70 47 32 / 10%), 0 16px 40px rgb(70 47 32 / 12%);
 
   min-width: 320px;
   margin: 0;
@@ -37,76 +46,6 @@ body.commons-home-body {
   color: var(--ink);
   font-family: var(--sans);
   -webkit-font-smoothing: antialiased;
-}
-
-body.commons-home-body[data-theme="dark"] {
-  --background: #20201f;
-  --foreground: #f9f4ec;
-  --card: #2d2d2b;
-  --card-foreground: #f9f4ec;
-  --popover: #2d2d2b;
-  --popover-foreground: #f9f4ec;
-  --primary: #b5c39f;
-  --primary-foreground: #292f24;
-  --secondary: #3d3d3b;
-  --secondary-foreground: #f9f4ec;
-  --muted: #333332;
-  --muted-foreground: #cbc7be;
-  --accent: #394c3d;
-  --accent-foreground: #e5efdc;
-  --border: #434341;
-  --input: #85857f;
-  --ring: #b5c39f;
-  --surface-canvas: #20201f;
-  --surface-raised: #2d2d2b;
-  --paper-light: #2d2d2b;
-  --paper-bright: #2d2d2b;
-  --paper: #3d3d3b;
-  --ink: #f9f4ec;
-  --ink-soft: #cbc7be;
-  --espresso: #f9f4ec;
-  --walnut: #3d3d3b;
-  --moss-dark: #b5c39f;
-  --line: #434341;
-  --hairline: 1px solid #434341;
-  --commons-heading: #f9f4ec;
-  --commons-paper-shadow: 0 12px 25px rgb(0 0 0 / 24%), 0 2px 3px rgb(0 0 0 / 16%);
-}
-
-@media (prefers-color-scheme: dark) {
-  body.commons-home-body:not([data-theme="light"]) {
-    --background: #20201f;
-    --foreground: #f9f4ec;
-    --card: #2d2d2b;
-    --card-foreground: #f9f4ec;
-    --popover: #2d2d2b;
-    --popover-foreground: #f9f4ec;
-    --primary: #b5c39f;
-    --primary-foreground: #292f24;
-    --secondary: #3d3d3b;
-    --secondary-foreground: #f9f4ec;
-    --muted: #333332;
-    --muted-foreground: #cbc7be;
-    --accent: #394c3d;
-    --accent-foreground: #e5efdc;
-    --border: #434341;
-    --input: #85857f;
-    --ring: #b5c39f;
-    --surface-canvas: #20201f;
-    --surface-raised: #2d2d2b;
-    --paper-light: #2d2d2b;
-    --paper-bright: #2d2d2b;
-    --paper: #3d3d3b;
-    --ink: #f9f4ec;
-    --ink-soft: #cbc7be;
-    --espresso: #f9f4ec;
-    --walnut: #3d3d3b;
-    --moss-dark: #b5c39f;
-    --line: #434341;
-    --hairline: 1px solid #434341;
-    --commons-heading: #f9f4ec;
-    --commons-paper-shadow: 0 12px 25px rgb(0 0 0 / 24%), 0 2px 3px rgb(0 0 0 / 16%);
-  }
 }
 
 .commons-home.cc-page {
@@ -124,7 +63,7 @@ body.commons-home-body[data-theme="dark"] {
   color: var(--espresso);
 }
 
-.commons-home :is(.cc-projects .cc-projects-trigger, .cc-account-signin) {
+.commons-home .cc-account-signin {
   border-radius: 999px;
 }
 
