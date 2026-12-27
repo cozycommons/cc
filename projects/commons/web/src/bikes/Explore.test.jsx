@@ -73,7 +73,7 @@ describe('explore', () => {
     const { unmount } = render(<Explore initialStation="6230.04" onBack={onBack} />);
     expect(await screen.findByRole('heading', { name: 'W 33 St & 7 Ave' })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Weekday' }));
-    expect(await screen.findByText('Usually gains bikes 5 PM–6 PM (about 10 bikes).')).toBeTruthy();
+    expect(await screen.findByText('Busiest 5–6 PM (~14 rides/hr) · fills evenings')).toBeTruthy();
     // The day tabs and Explore's own controls stay in step, both ways.
     fireEvent.click(screen.getByRole('tab', { name: /^Saturday/ }));
     expect(screen.getByRole('tab', { name: 'Weekend' }).getAttribute('aria-selected')).toBe('true');

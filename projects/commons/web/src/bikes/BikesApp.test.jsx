@@ -537,18 +537,18 @@ describe('rider stories in three taps or fewer', () => {
     expect(card.getByRole('region', { name: 'Typical week' })).toBeTruthy();
     expect(taps).toBe(1);
     tap(card.getByRole('tab', { name: /^Monday/ }));
-    expect(card.getByText('Usually loses bikes 8 AM–9 AM (about 10 bikes).')).toBeTruthy();
+    expect(card.getByText('Busiest 8–9 AM (~18 rides/hr) · drains mornings')).toBeTruthy();
     expect(taps).toBe(2);
-    fireEvent.click(card.getByTitle('Mon 8 AM: loses 10.0/hr'));
+    fireEvent.click(card.getByTitle('Mon 8 AM: 18 rides/hr, draining'));
     const readout = () => document.querySelector('.bk-tod__readout p').textContent;
-    expect(readout()).toContain('Loses 10.0/hr');
+    expect(readout()).toContain('draining (4 in, 14 out)');
     fireEvent.click(card.getByRole('tab', { name: /^Friday/ }));
-    expect(card.getByText('Usually loses bikes 6 PM–7 PM (about 5 bikes).')).toBeTruthy();
-    expect(card.queryByText(/8 AM–9 AM/)).toBeNull();
+    expect(card.getByText('Busiest 6–7 PM (~13 rides/hr) · drains evenings')).toBeTruthy();
+    expect(card.queryByText(/8–9 AM/)).toBeNull();
     expect(readout()).toContain('Fri 8 AM');
-    expect(readout()).toContain('Balanced');
-    tap(card.getByRole('button', { name: 'Rain 43%' }));
-    expect(card.getByText(/^Rain cuts trips to 43% of normal/)).toBeTruthy();
+    expect(readout()).toContain('steady (4 in, 4 out)');
+    tap(card.getByRole('button', { name: 'Rain' }));
+    expect(card.getByText('Rain · 57% fewer rides (~2.3× waits)')).toBeTruthy();
     expect(taps).toBe(3);
     expect(screen.getByRole('tab', { name: 'Map' }).getAttribute('aria-selected')).toBe('true');
   });
@@ -557,8 +557,8 @@ describe('rider stories in three taps or fewer', () => {
     api();
     open();
     tap(await screen.findByRole('button', { name: 'Inspect' }));
-    fireEvent.click(await screen.findByTitle('Mon 8 AM: loses 10.0/hr'));
-    fireEvent.click(screen.getByRole('button', { name: 'Rain 43%' }));
+    fireEvent.click(await screen.findByTitle('Mon 8 AM: 18 rides/hr, draining'));
+    fireEvent.click(screen.getByRole('button', { name: 'Rain' }));
     const shown = () => [document.querySelector('.bk-tod__readout p').textContent, document.querySelector('.bk-hours__badge')?.textContent];
     const before = shown();
     expect(before[0]).toContain('Mon 8 AM');
@@ -597,7 +597,7 @@ describe('rider stories in three taps or fewer', () => {
     fireEvent.click(await screen.findByRole('tab', { name: /^Monday/ }));
     // The map keeps the same station open behind Explore.
     const panel = within(screen.getByRole('heading', { name: 'W 37 St & Broadway' }).closest('section'));
-    expect(panel.getByText('Usually loses bikes 8 AM–9 AM (about 10 bikes).')).toBeTruthy();
+    expect(panel.getByText('Busiest 8–9 AM (~18 rides/hr) · drains mornings')).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Weekday' }).getAttribute('aria-selected')).toBe('true');
     expect(taps).toBe(2);
     fireEvent.click(screen.getByRole('button', { name: /Back to map/ }));

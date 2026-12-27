@@ -1,10 +1,11 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { ArrowRight, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import {
+  ArrowRight, ChevronLeft, ChevronRight, Cloud, CloudDrizzle, CloudRain, CloudRainWind, RefreshCw, Snowflake, Sun, ThermometerSnowflake,
+} from 'lucide-react';
 import { getJson, mins, useNow } from './live.js';
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h);
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-const PARTS = ['Night', 'Morning', 'Afternoon', 'Evening'];
 const TICKS = [[0, '12a'], [6, '6a'], [12, '12p'], [18, '6p'], [23, '11p']];
 const hourName = (h) => `${h % 12 || 12} ${h % 24 < 12 ? 'AM' : 'PM'}`;
 // Longer than this and the API stops giving a wait: a refill within the hour is under 10% likely.
@@ -18,51 +19,80 @@ export function newYorkNow(at = Date.now()) {
   return { day: DAY_NAMES.indexOf(parts.weekday), hour: Number(parts.hour) };
 }
 
-// Whole bikes, the same distance from zero both ways.
-const whole = (n) => (Math.round(Math.abs(n)) ? Math.sign(n) * Math.round(Math.abs(n)) : 0);
-const partTotals = (net) => PARTS.map((_, i) => whole(net.slice(i * 6, i * 6 + 6).reduce((a, b) => a + b, 0)));
-
-// The strongest run of hours moving one way, at a quarter of its peak or more: [first hour, hour after the last, bikes in all].
-export function strongestRun(net, sign) {
-  const floor = Math.max(0.05, 0.25 * Math.max(...net.map((n) => n * sign)));
-  let best = null, run = null;
-  net.forEach((n, h) => {
-    if (n * sign >= floor) {
-      run = run ? [run[0], h + 1, run[2] + n * sign] : [h, h + 1, n * sign];
-      if (!best || run[2] > best[2]) best = run;
-    } else run = null;
-  });
-  return best;
+// What an hour does to the station. A small or lopsided-by-chance difference is steady.
+export function flowOf(into, out) {
+  const net = into - out;
+  if (Math.abs(net) < 1.5 || Math.abs(net) < 0.2 * (into + out)) return 'steady';
+  return net > 0 ? 'filling' : 'draining';
 }
 
-const bikes = (n) => `about ${n} bike${n === 1 ? '' : 's'}`;
-const PART_TIMES = ['at night', 'in the morning', 'in the afternoon', 'in the evening'];
+const PARTS = [['nights', 0, 5], ['mornings', 5, 12], ['afternoons', 12, 17], ['evenings', 17, 24]];
 
-// One day in a sentence, from its trips at the weather `factor` shown. It rounds as the totals
-// over the chart do, so it never calls a day quiet that they show gaining or losing a bike.
-export function habit(trips, factor = 1) {
-  const net = HOURS.map((h) => (trips.into[h] - trips.out[h]) * factor);
-  const runs = [[-1, 'loses'], [1, 'gains']].map(([sign, word]) => [word, strongestRun(net, sign)]).filter(([, run]) => run && whole(run[2]));
-  const most = Math.max(...runs.map(([, run]) => run[2]));
+function hourSpan(from, to) {
+  const [a, b] = [hourName(from), hourName(to)];
+  return a.slice(-2) === b.slice(-2) ? `${a.slice(0, -3)}–${b}` : `${a}–${b}`;
+}
+
+// The part of the day a station fills or drains most, and by how many bikes. A few bikes gone
+// before 7 AM are not a morning that drains.
+function strongestPart(trips, flow) {
+  const sums = PARTS.map(([name, from, to]) => {
+    const hours = HOURS.slice(from, to).filter((h) => flowOf(trips.into[h], trips.out[h]) === flow);
+    const early = name === 'mornings' && hours.every((h) => h < 7);
+    return { name: early ? 'early mornings' : name, from: hours[0] ?? from, flow, bikes: hours.reduce((sum, h) => sum + Math.abs(trips.into[h] - trips.out[h]), 0) };
+  });
+  return sums.reduce((a, b) => (b.bikes > a.bikes ? b : a));
+}
+
+// A normal day in one line: when it is busiest and how busy, then which way the bikes go.
+export function habit(trips, day = 'today') {
+  const total = HOURS.map((h) => trips.into[h] + trips.out[h]);
+  const peak = Math.max(...total);
+  if (peak < 2) return `Quiet ${day} · under 2 rides/hr`;
+  const top = total.indexOf(peak);
+  let from = top, to = top + 1;
+  while (from > 0 && total[from - 1] >= peak * 0.75) from -= 1;
+  while (to < 24 && total[to] >= peak * 0.75) to += 1;
+  const busiest = `${to - from > 18 ? 'Busy around the clock' : `Busiest ${hourSpan(from, to)}`} (~${activity(trips.into[top], trips.out[top]).rate})`;
+  const [strong, weak] = ['draining', 'filling'].map((flow) => strongestPart(trips, flow)).sort((a, b) => b.bikes - a.bikes);
+  if (!strong.bikes) return `${busiest} · steady all day`;
   // A trickle back beside a rush out is not worth a clause.
-  const said = runs.filter(([, run]) => run[2] >= most / 10)
-    .map(([word, run]) => `${word} bikes ${hourName(run[0])}–${hourName(run[1])} (${bikes(whole(run[2]))})`);
-  if (said.length) return `Usually ${said.join(' and ')}.`;
-  const drifts = partTotals(net).map((n, i) => n && `${n > 0 ? 'gains' : 'loses'} ${bikes(Math.abs(n))} ${PART_TIMES[i]}`).filter(Boolean);
-  if (drifts.length) return `Usually ${drifts.join(' and ')}.`;
-  const busiest = Math.max(...HOURS.map((h) => Math.max(trips.into[h], trips.out[h]) * factor));
-  return `${busiest < 2 ? 'Quiet station' : 'As many bikes come as go'}: changes by under 1 bike an hour.`;
+  const said = weak.bikes >= strong.bikes / 4 && weak.name !== strong.name ? [strong, weak].sort((a, b) => a.from - b.from) : [strong];
+  return `${busiest} · ${said.map((part) => `${part.flow === 'filling' ? 'fills' : 'drains'} ${part.name}`).join(', ')}`;
 }
 
 // The usual wait for the next bike or dock at an hourly rate, as people say it.
-export const usualWait = (rate, rare = 'rarely refills') => (!(rate > 0) ? 'no usual wait' : 60 / rate <= RARE_MIN ? `~${mins(60 / rate)}` : rare);
+export const usualWait = (rate, rare = 'rarely refills') => (rate > 0 && 60 / rate <= RARE_MIN ? `~${mins(60 / rate)}` : rare);
+const waitFor = (into, out, need) => (need === 'dock' ? usualWait(out, 'rarely opens') : usualWait(into));
+const isTime = (wait) => wait.startsWith('~');
 
-const tone = (n) => (Math.abs(n) < 0.05 ? '' : n > 0 ? 'is-in' : 'is-out');
-const flow = (n) => (tone(n) ? `${n > 0 ? 'Gains' : 'Loses'} ${Math.abs(n).toFixed(1)}/hr` : 'Balanced');
+// A wait only happens at an empty station, or a full one for a dock, so no time goes without its "if".
+const waitIf = (wait, need) => (isTime(wait) ? `${wait} ${need === 'dock' ? 'if full' : 'if empty'}` : wait);
+
+// One wait when a bike and a dock take about as long, else both. An e-bike rider gets the one for a
+// bike, marked as any bike: rides are not split by kind.
+export function waits(into, out, need) {
+  const bike = usualWait(into), dock = usualWait(out), wait = waitIf(waitFor(into, out, need), need);
+  if (need === 'ebike') return [isTime(wait) ? `${wait} (any bike)` : wait];
+  const apart = isTime(bike) && isTime(dock) && Math.max(into, out) >= 1.5 * Math.min(into, out);
+  return apart ? [waitIf(bike, 'bike'), waitIf(dock, 'dock')] : [wait];
+}
+
+const short = (wait) => wait.replace(' min', 'm').replace(' hr', 'h');
+export const waitLine = (list) => (list.length > 1 ? list.map(short).join(' · ') : list[0]);
+
+// The parts are rounded first, so they always add up to the total beside them.
+function activity(into, out) {
+  const round = (n) => (into + out < 10 ? Math.round(n * 10) / 10 : Math.round(n));
+  const [ins, outs] = [round(into), round(out)];
+  const total = Math.round((ins + outs) * 10) / 10;
+  return { ins, outs, rate: `${total} ${total === 1 ? 'ride' : 'rides'}/hr` };
+}
 
 // Not a day of the week: today, when a holiday rides like a weekend. It follows Sunday in the week.
 const HOLIDAY = 7;
 const dayName = (day) => DAY_NAMES[day] ?? 'Today';
+const shortDay = (day) => DAY_NAMES[day]?.slice(0, 3) ?? 'Today';
 
 // Seven days of trips in and out at this month's pace, whatever shape the API answered in, then a holiday's.
 export function typicalWeek(body) {
@@ -103,24 +133,38 @@ function DayTabs({ day, today, onDay, panel }) {
   );
 }
 
-const W = 360, H = 186, LEFT = 28, STEP = (W - LEFT - 4) / 24, MID = 100, HALF = 60;
-const TOP = MID - HALF, BOTTOM = MID + HALF;
+const W = 360, H = 196, LEFT = 26, STEP = (W - LEFT - 2) / 24, TOP = 20, BOTTOM = 168;
+// Easy numbers to halve. Half of all stations never reach 2 an hour on a Sunday, so the scale starts low.
+const TOPS = [1, 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 30, 40, 50, 60, 80, 100, 120, 160, 200, 240, 300, 400];
+const scaleTop = (peak) => TOPS.find((t) => t >= peak) ?? Math.ceil(peak / 100) * 100;
 
 function bar(x, n, top) {
-  const height = (Math.abs(n) / top) * HALF;
+  const height = (n / top) * (BOTTOM - TOP);
   if (height < 0.3) return '';
-  const w = STEP - 3, r = Math.min(3, height), d = n > 0 ? 1 : -1, edge = MID - d * height;
-  return `M${x} ${MID}V${edge + d * r}Q${x} ${edge} ${x + r} ${edge}H${x + w - r}Q${x + w} ${edge} ${x + w} ${edge + d * r}V${MID}Z`;
+  const w = STEP - 3, r = Math.min(3.5, height), edge = BOTTOM - height;
+  return `M${x} ${BOTTOM}V${edge + r}Q${x} ${edge} ${x + r} ${edge}H${x + w - r}Q${x + w} ${edge} ${x + w} ${edge + r}V${BOTTOM}Z`;
 }
 
-// One day, hour by hour: bars up for bikes gained and down for bikes lost, with a readout to step through.
-function DayChart({ day, trips, factor, top, hour, nowHour, onHour }) {
+// One day, hour by hour: a bar for the bikes coming and going, colored by which way they go. Colors
+// follow the normal day, so weather shrinks a bar without repainting it.
+function DayChart({ day, trips, flows, factor, need, hour, nowHour, onHour }) {
   const [hover, setHover] = useState(null);
   const touch = useRef(null);
-  const net = HOURS.map((h) => (trips.into[h] - trips.out[h]) * factor);
-  const totals = partTotals(net);
+  const total = HOURS.map((h) => trips.into[h] + trips.out[h]);
+  // The day's own scale, so a quiet Sunday still fills it. Bad weather leaves it alone.
+  const top = scaleTop(Math.max(...total) * Math.max(1, factor));
   const shown = hover ?? hour;
-  const into = trips.into[shown] * factor, out = trips.out[shown] * factor;
+  const about = (h) => {
+    const into = trips.into[h] * factor, out = trips.out[h] * factor;
+    const { ins, outs, rate } = activity(into, out);
+    return {
+      when: `${shortDay(day)} ${hourName(h)}${h === nowHour ? ' (now)' : ''}`, list: waits(into, out, need),
+      moves: ins + outs ? `${rate} · ${flows[h]} (${ins} in, ${outs} out)` : 'Almost no rides',
+    };
+  };
+  const { when, list, moves } = about(shown);
+  const wait = waitLine(list);
+  const chosen = about(hour);
   const hourAt = (event) => {
     const box = event.currentTarget.getBoundingClientRect();
     if (!box.width) return hour;
@@ -141,44 +185,29 @@ function DayChart({ day, trips, factor, top, hour, nowHour, onHour }) {
     pick(next);
   };
   const x = (h) => LEFT + h * STEP;
+  const y = (v) => BOTTOM - (v / top) * (BOTTOM - TOP);
   return (
     <figure className="bk-tod">
       <div className="bk-tod__plot" role="slider" tabIndex={0} aria-label={`Hour of ${dayName(day).replace('Today', 'today')}`}
-        aria-valuemin={0} aria-valuemax={23} aria-valuenow={hour} aria-valuetext={hourName(hour)} onKeyDown={onKey}
+        aria-valuemin={0} aria-valuemax={23} aria-valuenow={hour} aria-valuetext={[chosen.when, chosen.moves.replace(' · ', ', '), ...chosen.list].join(', ')} onKeyDown={onKey}
         onPointerDown={(e) => { touch.current = { x: e.clientX, y: e.clientY }; }} onPointerMove={onMove}
         onPointerLeave={() => { touch.current = null; setHover(null); }} onClick={(e) => pick(hourAt(e))}>
         <svg viewBox={`0 0 ${W} ${H}`} aria-hidden="true">
-          {PARTS.map((part, i) => {
-            const total = totals[i];
-            return (
-              <g key={part}>
-                <rect className={`bk-tod__part${i % 2 ? ' is-alt' : ''}`} x={x(i * 6)} y={0} width={STEP * 6} height={BOTTOM} />
-                <text className="bk-tod__label" x={x(i * 6 + 3)} y={13} textAnchor="middle">{part}</text>
-                <text className={`bk-tod__total${total > 0 ? ' is-in' : total < 0 ? ' is-out' : ''}`} x={x(i * 6 + 3)} y={28} textAnchor="middle">
-                  {total ? `${total > 0 ? '+' : '−'}${Math.abs(total)}` : 'even'}
-                </text>
-              </g>
-            );
-          })}
-          <rect className="bk-tod__pick" x={x(shown)} y={TOP - 4} width={STEP} height={BOTTOM - TOP + 8} rx="3" />
-          {[top, 0, -top].map((v) => (
+          <rect className="bk-tod__pick" x={x(shown)} y={TOP - 6} width={STEP} height={BOTTOM - TOP + 6} rx="4" />
+          {[top, top / 2, 0].map((v) => (
             <g key={v}>
-              <line className="bk-grid" x1={LEFT} x2={W - 4} y1={MID - (v / top) * HALF} y2={MID - (v / top) * HALF} />
-              <text className="bk-tod__axis" x={LEFT - 5} y={MID - (v / top) * HALF + 4} textAnchor="end">{v > 0 ? `+${v}` : v < 0 ? `−${-v}` : 0}</text>
+              <line className="bk-grid" x1={LEFT} x2={W - 2} y1={y(v)} y2={y(v)} />
+              <text className="bk-tod__axis" x={LEFT - 6} y={y(v) + 4} textAnchor="end">{v}</text>
             </g>
           ))}
+          <text className="bk-tod__axis" x={LEFT} y={9}>rides/hr</text>
           {HOURS.map((h) => (
             <g key={h}>
-              {factor !== 1 && <path className="bk-tod__usual" d={bar(x(h) + 1.5, net[h] / factor, top)} />}
-              <path className={`bk-tod__bar ${net[h] > 0 ? 'is-in' : 'is-out'}${h === nowHour ? ' is-now' : ''}`} d={bar(x(h) + 1.5, net[h], top)} />
+              {factor < 1 && <path className="bk-tod__usual" d={bar(x(h) + 1.5, total[h], top)} />}
+              <path className={`bk-tod__bar is-${flows[h]}${h === shown ? ' is-shown' : ''}`} d={bar(x(h) + 1.5, total[h] * factor, top)} />
             </g>
           ))}
-          {nowHour != null && (
-            <g className="bk-tod__now">
-              <line x1={x(nowHour + 0.5)} x2={x(nowHour + 0.5)} y1={TOP - 4} y2={BOTTOM + 4} />
-              <circle cx={x(nowHour + 0.5)} cy={BOTTOM + 4} r="3.5" />
-            </g>
-          )}
+          {nowHour != null && <circle className="bk-tod__now" cx={x(nowHour + 0.5)} cy={BOTTOM + 7} r="2.75" />}
           {TICKS.map(([h, label]) => (
             <text key={h} className="bk-tod__axis" x={x(h + 0.5)} y={H - 4} textAnchor="middle">{label}</text>
           ))}
@@ -189,9 +218,8 @@ function DayChart({ day, trips, factor, top, hour, nowHour, onHour }) {
           <ChevronLeft size={18} aria-hidden="true" />
         </button>
         <p aria-live="polite" aria-atomic="true">
-          <span><b>{DAY_NAMES[day]?.slice(0, 3) ?? 'Today'} {hourName(shown)}{shown === nowHour ? ' · now' : ''}</b></span>
-          <span><b className={tone(net[shown])}>{flow(net[shown])}</b> · {into.toFixed(1)} in, {out.toFixed(1)} out</span>
-          <span><span>If empty: <b>{usualWait(into)}</b></span> · <span>If full: <b>{usualWait(out, 'rarely opens')}</b></span></span>
+          <span className={`bk-tod__lead${wait.length > 16 ? ' is-long' : ''}`}><b>{when}</b><i> · </i><b>{wait}</b></span>
+          <span>{moves}</span>
         </p>
         <button type="button" className="bk-tod__step" aria-label="Next hour" disabled={hour === 23} onClick={() => pick(hour + 1)}>
           <ChevronRight size={18} aria-hidden="true" />
@@ -201,7 +229,9 @@ function DayChart({ day, trips, factor, top, hour, nowHour, onHour }) {
   );
 }
 
-function WeekHeatmap({ week, factor, top, day, hour, today, nowHour, note, onPick }) {
+// Monday to Sunday by hour, darker where more bikes come and go.
+function WeekHeatmap({ week, factor, day, hour, today, nowHour, note, onPick }) {
+  const peak = Math.max(1, ...week.slice(0, 7).flatMap((d) => HOURS.map((h) => d.into[h] + d.out[h])));
   return (
     <section className="bk-week" aria-label="Typical week">
       <div className="bk-hours__head"><h3>Typical week</h3>{note && <span>{note}</span>}</div>
@@ -219,91 +249,112 @@ function WeekHeatmap({ week, factor, top, day, hour, today, nowHour, note, onPic
                 <button type="button" aria-label={`Show ${DAY_NAMES[d]} by hour`} aria-pressed={d === day} onClick={() => onPick(d)}>{DAY_NAMES[d].slice(0, 3)}</button>
               </th>
               {HOURS.map((h) => {
-                const net = (trips.into[h] - trips.out[h]) * factor;
-                const label = `${DAY_NAMES[d].slice(0, 3)} ${hourName(h)}: ${flow(net).toLowerCase()}`;
+                const into = trips.into[h] * factor, out = trips.out[h] * factor;
+                const label = `${shortDay(d)} ${hourName(h)}: ${activity(into, out).rate}, ${flowOf(trips.into[h], trips.out[h])}`;
                 const mark = d === day && h === hour ? ' is-pick' : d === today && h === nowHour ? ' is-now' : '';
                 return (
-                  <td key={h} className={`bk-week__cell ${tone(net)}${mark}`} title={label} aria-label={label}
-                    style={{ '--level': `${Math.min(100, Math.round((Math.abs(net) / top) * 100))}%` }} onClick={() => onPick(d, h)} />
+                  <td key={h} className={`bk-week__cell${mark}`} title={label} aria-label={label}
+                    style={{ '--level': `${Math.min(100, Math.round(((into + out) / peak) * 100))}%` }} onClick={() => onPick(d, h)} />
                 );
               })}
             </tr>
           ))}
         </tbody>
       </table>
-      <p className="bk-week__scale"><span>Loses {top}/hr</span><i aria-hidden="true" /><span>Gains {top}/hr</span></p>
+      <p className="bk-week__scale"><span>Quiet</span><i aria-hidden="true" /><span>Busy ({Math.round(peak)}/hr)</span></p>
     </section>
   );
 }
 
-const SUBJECTS = {
-  freezing: 'Dry weather below 32°F', after_snow: 'Snow on the ground', clear: 'Clear weather',
-  snow: 'Snow above 32°F', freezing_snow: 'Snow below 32°F',
+const TITLES = {
+  freezing: 'Dry, below 32°F', snow: 'Snow above 32°F', freezing_snow: 'Snow below 32°F', after_snow: 'Snow on the ground',
 };
+const ICONS = {
+  clear: Sun, drizzle: CloudDrizzle, rain: CloudRain, heavy_rain: CloudRainWind, freezing: ThermometerSnowflake,
+  snow: Snowflake, freezing_snow: Snowflake, after_snow: Snowflake,
+};
+const NORMAL = { key: 'typical', name: 'Normal', factor: 1, Icon: Sun };
 const midSentence = (label) => label.toLowerCase().replace('°f', '°F');
+const cut = (factor) => 100 - Math.round(factor * 100);
+const change = (factor) => (cut(factor) ? `${cut(factor) > 0 ? '−' : '+'}${Math.abs(cut(factor))}%` : '0%');
+const slower = (factor) => `~${(1 / factor).toFixed(1)}× waits`;
 
-// What a condition does to trips, and so to waits, in a sentence.
-export function impact(condition, need = 'bike') {
-  const { key, label, factor } = condition;
-  const pct = `${Math.round(factor * 100)}% of normal`;
-  const wait = `~${(1 / factor).toFixed(1)}×`;
-  const kind = need === 'dock' ? 'waits' : 'refill waits';
-  const change = factor < 0.95 ? `cuts trips to ${pct}, so ${kind} take ${wait} as long`
-    : factor > 1.05 ? `lifts trips to ${pct}, so ${kind} take ${wait} as long`
-      : `leaves trips at about ${pct}, so waits barely change`;
-  return key === 'live' ? `Right now (${midSentence(label)}) the weather ${change}.` : `${SUBJECTS[key] ?? label} ${change}.`;
+// The few conditions worth a button. Live joins them only when this hour's weather is unusual.
+export function weatherChoices({ live, scenarios }) {
+  const find = (...keys) => keys.map((key) => scenarios.find((s) => s.key === key)).find(Boolean);
+  const pills = [['Rain', find('rain')], ['Heavy', find('heavy_rain')], ['<32°F', find('freezing')], ['Snow', find('freezing_snow', 'snow')]];
+  return [
+    NORMAL,
+    ...(live?.unusual ? [{ ...live, key: 'live', name: 'Live', Icon: ICONS[scenarios.find((s) => s.label === live.label)?.key] ?? Cloud }] : []),
+    ...pills.filter(([, s]) => s).map(([name, s]) => ({ ...s, name, Icon: ICONS[s.key] })),
+  ];
 }
 
-function Weather({ weather, picked, onPick, trips, hour, need, stale, onRetry }) {
-  const { live, scenarios } = weather;
-  const choices = [
-    { key: 'typical', label: 'Typical', factor: 1 },
-    ...(live ? [{ ...live, key: 'live', name: 'Live' }] : []),
-    ...scenarios,
-  ];
-  const chosen = choices.find((c) => c.key === picked) ?? choices[0];
-  const dock = need === 'dock';
-  const rate = (dock ? trips.out : trips.into)[hour], rare = dock ? 'rarely opens' : 'rarely refills';
-  const before = usualWait(rate, rare), after = usualWait(rate * chosen.factor, rare);
-  const top = Math.max(1, ...scenarios.map((s) => s.factor));
+// What a condition does to rides, and so to waits, in a few words.
+export function impact({ key, label, factor }) {
+  const title = key === 'live' ? `Now: ${midSentence(label)}` : TITLES[key] ?? label;
+  const pct = cut(factor);
+  if (Math.abs(pct) < 5) return `${title} · about as many rides as usual`;
+  return `${title} · ${Math.abs(pct)}% ${pct > 0 ? 'fewer' : 'more'} rides (${slower(factor)})`;
+}
+
+// Rain and snow in a line, for a rider who has picked neither.
+export function outlook(scenarios) {
+  const by = Object.fromEntries(scenarios.map((s) => [s.key, s.factor]));
+  const snow = [by.snow, by.freezing_snow].filter(Boolean).map(cut).sort((a, b) => a - b);
+  const said = [
+    by.rain && `rain cuts rides by ~${cut(by.rain)}% (${slower(by.rain)})`,
+    snow.length > 0 && `snow ${by.rain ? '' : 'cuts rides '}by ~${[...new Set(snow)].join('–')}%`,
+  ].filter(Boolean).join(', ');
+  return said && `${said[0].toUpperCase()}${said.slice(1)}.`;
+}
+
+function Weather({ weather, choices, chosen, onPick, trips, day, hour, need, stale, onRetry }) {
+  const live = choices.find((c) => c.key === 'live');
+  const normal = chosen === NORMAL;
+  const slot = `${shortDay(day)} ${hourName(hour)}`;
+  const before = waitFor(trips.into[hour], trips.out[hour], need);
+  const after = waitFor(trips.into[hour] * chosen.factor, trips.out[hour] * chosen.factor, need);
+  const title = !normal ? impact(chosen) : live ? impact(live) : 'Normal conditions';
+  const said = need === 'ebike' && isTime(after) ? `${after} for any bike if empty` : waitIf(after, need);
+  const detail = !normal ? null : live ? 'Tap Live to see it on the chart.' : outlook(weather.scenarios);
   return (
     <section className="bk-wx" aria-label="Weather impact">
-      <div className="bk-hours__head"><h3>Weather impact</h3><span>Tap to apply it above</span></div>
+      <div className="bk-hours__head"><h3>Weather impact</h3><span>Tap to preview</span></div>
       <div className="bk-wx__pills" role="group" aria-label="Preview weather">
         {choices.map((c) => (
-          <button key={c.key} type="button" className={`bk-wx__pill${c.key === 'live' && c.unusual ? ' is-unusual' : ''}`}
-            aria-pressed={c === chosen} onClick={() => onPick(c.key)}>
-            <span>{c.name ?? c.label}</span> <b>{Math.round(c.factor * 100)}%</b>
+          <button key={c.key} type="button" className={`bk-wx__pill${c === live ? ' is-live' : ''}`}
+            aria-label={c === live ? undefined : TITLES[c.key] ?? c.label} aria-pressed={c === chosen} onClick={() => onPick(c.key)}>
+            <c.Icon size={20} aria-hidden="true" />{c.name}
           </button>
         ))}
       </div>
-      <p className="bk-wx__scope">Citywide weather effect applied across all hours.</p>
+      <div className="bk-wx__impact" role="status">
+        <b>{title}</b>
+        <span>
+          {detail ?? (before === after ? `${slot}: ${said}${isTime(after) ? ', as usual' : ' in any weather'}` : (
+            <>{slot}: <strong>{said}</strong> (vs {before} normal)</>
+          ))}
+        </span>
+      </div>
       {stale && (
-        <p className="bk-wx__scope">
+        <p className="bk-wx__stale">
           Live weather did not refresh, so it is left out. <button type="button" className="bk-hours__now" onClick={onRetry}>Retry</button>
         </p>
       )}
-      <p className="bk-wx__impact" role="status">
-        {chosen.key !== 'typical' ? impact(chosen, need) : live?.unusual ? impact({ ...live, key: 'live' }, need)
-          : 'Percent of normal trips. Fewer trips mean longer waits for a bike or a dock.'}
-        {chosen.key !== 'typical' && before !== after
-          && ` Here around ${hourName(hour)}, the wait for ${dock ? 'a dock when it is full' : need === 'ebike' ? 'any bike when it is empty' : 'a bike when it is empty'} goes from ${before} to ${after}.`}
-      </p>
       <details className="bk-wx__all">
-        <summary>How weather affects Citi Bike</summary>
+        <summary>All weather conditions</summary>
         <table>
-          <thead><tr><th scope="col">Weather</th><th scope="col">Trips</th><th scope="col">Waits</th></tr></thead>
+          <thead><tr><th scope="col">Weather</th><th scope="col">Rides</th><th scope="col">Waits</th></tr></thead>
           <tbody>
-            {scenarios.map((s) => (
+            {weather.scenarios.map((s) => (
               <tr key={s.key} className={s.key === chosen.key ? 'is-pick' : undefined}>
-                <th scope="row">{s.label}</th>
-                <td><i style={{ width: `${(s.factor / top) * 100}%` }} aria-hidden="true" /><span>{Math.round(s.factor * 100)}%</span></td>
-                <td>{(1 / s.factor).toFixed(1)}×</td>
+                <th scope="row">{s.label}</th><td>{change(s.factor)}</td><td>{(1 / s.factor).toFixed(1)}×</td>
               </tr>
             ))}
           </tbody>
         </table>
-        <p className="cc-caption">Measured against a normal hour, over a year of rides.</p>
+        <p className="cc-caption">Against a normal hour, over a year of rides.</p>
       </details>
     </section>
   );
@@ -385,23 +436,21 @@ export default function StationHours({
 
   const week = typicalWeek(body);
   const weather = body.weather?.scenarios?.length ? body.weather : null;
-  const condition = picked.condition ?? 'typical';
-  const applied = weather && (condition === 'live' ? weather.live : weather.scenarios.find((s) => s.key === condition));
-  const factor = applied?.factor ?? 1;
-  // One scale for the whole week, so days compare and bad weather visibly shrinks the bars.
-  const peak = Math.max(...week.flatMap((d) => HOURS.map((h) => Math.abs(d.into[h] - d.out[h]))));
-  const top = Math.max(1, Math.ceil(peak * Math.max(1, factor)));
+  const choices = weather ? weatherChoices(weather) : [NORMAL];
+  // Live weather can end while it is picked: back to normal then.
+  const chosen = choices.find((c) => c.key === picked.condition) ?? NORMAL;
+  const factor = chosen.factor;
   const trips = week[day];
   const nowHour = day === today ? clock.hour : null;
+  const flows = HOURS.map((h) => flowOf(trips.into[h], trips.out[h]));
+  const directional = flows.some((flow) => flow !== 'steady');
   const season = body.season;
   const seasonPct = season && Math.round(season.factor * 100);
   return (
     <div className="bk-hours">
       <div className="bk-hours__head">
         <h3>Typical by hour</h3>
-        {applied && (
-          <span className="bk-hours__badge">{condition === 'live' ? `Live: ${midSentence(applied.label)}` : applied.label} · {Math.round(factor * 100)}% of trips</span>
-        )}
+        {chosen !== NORMAL && <span className="bk-hours__badge">{chosen.name} · {change(factor)}</span>}
         {(day !== today || at !== clock.hour) && (
           <button type="button" className="bk-hours__now" onClick={backToNow}>Back to now</button>
         )}
@@ -414,24 +463,25 @@ export default function StationHours({
       <DayTabs day={day} today={today} onDay={pickDay} panel={panel} />
       {GROUP_NOTES[body.granularity] && <p className="bk-hours__note">{GROUP_NOTES[body.granularity]}</p>}
       <div id={panel} role="tabpanel" aria-label={`${dayName(day)} by hour`} className="bk-hours__day">
-        <p className="bk-hours__habit">{habit(trips, factor)}</p>
-        <DayChart day={day} trips={trips} factor={factor} top={top} hour={at} nowHour={nowHour} onHour={pickHour} />
-        <ul className="bk-legend bk-tod__legend">
-          <li><i className="is-in" />Gains bikes</li>
-          <li><i className="is-out" />Loses bikes</li>
-          {factor !== 1 && <li><i className="is-usual" />Normal weather</li>}
-          {nowHour != null && <li><i className="is-now" />Now</li>}
-        </ul>
+        <p className="bk-hours__habit">{habit(trips, day === today ? 'today' : `${DAY_NAMES[day]}s`)}</p>
+        <DayChart day={day} trips={trips} flows={flows} factor={factor} need={need} hour={at} nowHour={nowHour} onHour={pickHour} />
+        {(directional || factor < 1) && (
+          <ul className="bk-legend bk-tod__legend">
+            {directional && ['steady', 'filling', 'draining'].map((flow) => <li key={flow}><i className={`is-${flow}`} />{flow[0].toUpperCase()}{flow.slice(1)}</li>)}
+            {factor < 1 && <li><i className="is-usual" />Normal weather</li>}
+          </ul>
+        )}
       </div>
       {weather && (
-        <Weather weather={weather} picked={condition} onPick={(key) => pick({ condition: key })} trips={trips} hour={at} need={need}
+        <Weather weather={weather} choices={choices} chosen={chosen} onPick={(key) => pick({ condition: key })} trips={trips} day={day} hour={at} need={need}
           stale={Boolean(failed)} onRetry={retry} />
       )}
-      <WeekHeatmap week={week} factor={factor} top={top} day={day} hour={at} today={today} nowHour={clock.hour}
+      <WeekHeatmap week={week} factor={factor} day={day} hour={at} today={today} nowHour={clock.hour}
         note={body.granularity === 'weekday_weekend' ? 'Mon–Fri rows are one average' : null}
         onPick={(d, h) => { pickDay(d); if (h != null) pickHour(h); }} />
       <p className="cc-caption">
-        Averages from a year of rides, not live counts. Bikes moved by van are not counted.
+        Averages from a year of rides, not live counts or van moves. Waits are for {need === 'ebike' ? 'any bike' : 'a bike'} when
+        the station is empty, or a dock when it is full. Weather effects are citywide.
         {season && ` Scaled to ${season.month}, which runs at ${seasonPct}% of the yearly average.`}
       </p>
       {onExplore && (

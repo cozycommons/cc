@@ -95,7 +95,7 @@ body:has(.bk-page){background:#f8fafc;margin:0}
 .bk-hours__holiday{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:2px 6px;min-height:44px;padding:6px 12px;border:1px solid var(--line-strong);border-radius:11px;background:#fff;color:var(--ink);font:500 13px/1.3 var(--sans);cursor:pointer}
 .bk-hours__holiday:hover{background:#f8fafc}
 .bk-hours__holiday[aria-pressed="true"]{border-color:var(--bk-solid);background:var(--bk-solid);color:#fff}
-.bk-hours__habit{margin:0;font-size:14px;font-weight:600;line-height:1.35}
+.bk-hours__habit{margin:0;text-wrap:balance;font-size:14px;font-weight:600;line-height:1.35}
 .bk-hours__note{margin:0;font-size:12.5px;line-height:1.4;color:var(--ink-soft)}
 .bk-hours__now,.bk-hours__explore{display:inline-flex;align-items:center;gap:5px;min-height:40px;margin:-10px 0;padding:0;border:0;background:none;color:var(--bk-solid);font:600 13px/1 var(--sans);cursor:pointer}
 .bk-hours__explore{justify-self:start;margin:-4px 0}
@@ -110,55 +110,52 @@ body:has(.bk-page){background:#f8fafc;margin:0}
 .bk-days__tab[aria-selected="true"]{background:var(--bk-solid);color:#fff}
 .bk-days__tab[aria-selected="true"].is-today::after{background:#fff}
 
-/* One day by the hour: blue gains, orange loses; darker steps where the color is text */
-.bk-hours{--in:#2a78d6;--out:#eb6834;--in-text:#1c5cab;--out-text:#b13c0c}
-.bk-tod{display:grid;gap:8px;width:100%;max-width:560px;margin:0 auto}
+/* One day by the hour: a bar for all the bikes coming and going, colored by which way they go */
+.bk-hours{--steady:#0d9488;--filling:#2563eb;--draining:#c2410c}
+.bk-tod{container-type:inline-size;display:grid;gap:8px;width:100%;max-width:560px;margin:0 auto}
 .bk-tod__plot{cursor:pointer;touch-action:pan-y;border-radius:10px}
 .bk-tod__plot:focus-visible{outline:2px solid var(--bk-accent);outline-offset:2px}
-.bk-tod__part{fill:#fff}.bk-tod__part.is-alt{fill:#f8fafc}
-.bk-tod__label{fill:var(--ink-soft);font:600 11px var(--sans)}
-.bk-tod__total{fill:var(--ink-soft);font:700 12.5px var(--sans);font-variant-numeric:tabular-nums}
-.bk-tod__total.is-in{fill:var(--in-text)}.bk-tod__total.is-out{fill:var(--out-text)}
 .bk-tod__axis{fill:var(--ink-soft);font:11px var(--sans)}
-.bk-tod__pick{fill:#fff;stroke:#64748b;stroke-width:1.25}
-.bk-tod__bar.is-in{fill:var(--in)}.bk-tod__bar.is-out{fill:var(--out)}
-.bk-tod__usual{fill:none;stroke:#64748b;stroke-width:1;stroke-dasharray:2 2}
-.bk-tod__now line{stroke:var(--ink);stroke-width:1;stroke-dasharray:2 3}
-.bk-tod__now circle{fill:var(--ink)}
-.bk-tod__readout{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:8px}
-.bk-tod__readout p{display:grid;gap:2px;margin:0;text-align:center;font-size:13px;line-height:1.35;color:var(--ink-soft);font-variant-numeric:tabular-nums}
-.bk-tod__readout p>span:first-child{font-size:15px}
-.bk-tod__readout b{color:var(--ink);font-weight:650}
-.bk-tod__readout b.is-in{color:var(--in-text)}.bk-tod__readout b.is-out{color:var(--out-text)}
+.bk-tod__pick{fill:rgb(15 23 42/10%);stroke:rgb(15 23 42/30%)}
+.bk-tod__bar{fill:color-mix(in srgb,var(--flow) 86%,#fff)}.bk-tod__bar.is-shown{fill:var(--flow);stroke:var(--ink);stroke-width:1.5}
+.bk-tod .is-steady,.bk-tod__legend .is-steady{--flow:var(--steady)}
+.bk-tod .is-filling,.bk-tod__legend .is-filling{--flow:var(--filling)}
+.bk-tod .is-draining,.bk-tod__legend .is-draining{--flow:var(--draining)}
+.bk-tod__usual{fill:#cbd5e1}
+.bk-tod__now{fill:var(--bk-solid)}
+.bk-tod__readout{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:4px}
+.bk-tod__readout p{display:grid;align-content:center;gap:2px;min-height:60px;margin:0;text-align:center;font-size:13px;line-height:1.35;color:var(--ink-soft);font-variant-numeric:tabular-nums}
+.bk-tod__readout .bk-tod__lead{font-size:14.5px;letter-spacing:-.015em;color:var(--ink)}
+.bk-tod__lead i{font-style:normal}
+.bk-tod__lead.is-long{display:grid}.bk-tod__lead.is-long i{display:none}
+@container (max-width:340px){.bk-tod__lead{display:grid}.bk-tod__lead i{display:none}}
+.bk-tod__readout b{font-weight:650;white-space:nowrap}
 .bk-tod__step{display:grid;place-items:center;width:44px;height:44px;padding:0;border:1px solid var(--line-strong);border-radius:11px;background:#fff;color:var(--ink);cursor:pointer}
 .bk-tod__step:hover{background:#f8fafc}
 .bk-tod__step:disabled{cursor:default;opacity:.4}
 .bk-tod__legend{justify-content:center}
-.bk-tod__legend i.is-in{background:var(--in)}.bk-tod__legend i.is-out{background:var(--out)}
-.bk-tod__legend i.is-usual{box-sizing:border-box;border:1px dashed #64748b}
-.bk-tod__legend i.is-now{width:7px;height:7px;border-radius:50%;background:var(--ink);vertical-align:1px}
+.bk-tod__legend i{background:var(--flow)}
+.bk-tod__legend i.is-usual{background:#cbd5e1}
 
-/* Weather: every condition and its effect in view, one tap to try it on this station */
+/* Weather: a few conditions to try on this station, and what the picked one does */
 .bk-wx,.bk-week{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding-top:12px;border-top:1px solid var(--line)}
-.bk-wx__pills{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
-.bk-wx__pill{position:relative;display:grid;align-content:center;justify-items:center;gap:3px;min-height:52px;padding:4px 2px;border:1px solid var(--line-strong);border-radius:10px;background:#fff;color:var(--ink);font:550 11.5px/1.12 var(--sans);text-align:center;cursor:pointer}
-.bk-wx__pill b{font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums}
+.bk-wx__pills{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px}
+.bk-wx__pill{position:relative;display:grid;align-content:center;justify-items:center;gap:5px;min-height:58px;padding:4px 2px;border:1px solid var(--line-strong);border-radius:12px;background:#fff;color:var(--ink);font:600 12.5px/1 var(--sans);white-space:nowrap;cursor:pointer}
+.bk-wx__pill svg{color:var(--ink-soft)}
 .bk-wx__pill:hover{background:#f8fafc}
-.bk-wx__pill.is-unusual{border-color:#0284c7;background:#f0f9ff;color:#0c4a6e}
-.bk-wx__pill.is-unusual::after{content:"";position:absolute;top:5px;right:5px;width:6px;height:6px;border-radius:50%;background:#0284c7}
+.bk-wx__pill.is-live{border-color:#0284c7;background:#f0f9ff;color:#0c4a6e}
+.bk-wx__pill.is-live svg{color:#0284c7}
 .bk-wx__pill[aria-pressed="true"]{border-color:var(--bk-solid);background:var(--bk-solid);color:#fff}
-.bk-wx__pill[aria-pressed="true"]::after{background:#fff}
-.bk-wx__scope{margin:0;font-size:12px;line-height:1.4;color:var(--ink-soft)}
-.bk-wx__impact{margin:0;min-height:2.8em;font-size:13px;line-height:1.4;color:var(--ink)}
+.bk-wx__pill[aria-pressed="true"] svg{color:#fff}
+.bk-wx__impact{text-wrap:pretty;display:grid;gap:3px;padding:10px 12px;border-radius:12px;background:#f1f5f9;font-size:13px;line-height:1.4;color:var(--ink-soft);font-variant-numeric:tabular-nums}
+.bk-wx__impact b{font-size:14px;font-weight:650;letter-spacing:-.01em;color:var(--ink)}
+.bk-wx__impact strong{font-weight:650;color:var(--ink)}
+.bk-wx__stale{margin:0;font-size:12px;line-height:1.4;color:var(--ink-soft)}
 .bk-wx__all summary{box-sizing:border-box;min-height:40px;padding:10px 0;font-size:13px;font-weight:600;line-height:20px;cursor:pointer}
 .bk-wx__all table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
 .bk-wx__all :is(th,td){padding:4px 0;text-align:left;font-weight:450}
 .bk-wx__all thead th{color:var(--ink-soft)}
-.bk-wx__all :is(th,td):first-child{width:104px}
-.bk-wx__all :is(th,td):last-child{width:42px;text-align:right}
-.bk-wx__all td:nth-child(2){position:relative}
-.bk-wx__all td i{position:absolute;inset:4px auto 4px 0;border-radius:4px;background:#bfdbfe}
-.bk-wx__all td span{position:relative;padding-left:6px;font-weight:650}
+.bk-wx__all :is(th,td):not(:first-child){width:64px;text-align:right}
 .bk-wx__all tr.is-pick :is(th,td){font-weight:700}
 
 /* The week at a glance: a row a day, an hour a cell */
@@ -170,13 +167,11 @@ body:has(.bk-page){background:#f8fafc;margin:0}
 .bk-week tbody button{width:100%;min-height:26px;padding:0 0 0 4px;border:0;border-radius:6px;background:none;color:var(--ink-soft);font:600 12.5px/1 var(--sans);text-align:left;cursor:pointer}
 .bk-week tbody button:hover{text-decoration:underline}
 .bk-week tr.is-day button{background:var(--bk-soft);color:var(--bk-solid);font-weight:700}
-.bk-week__cell{border-radius:2.5px;cursor:pointer;background:#eef2f6}
-.bk-week__cell.is-in{background:color-mix(in srgb,var(--in) var(--level),#eef2f6)}
-.bk-week__cell.is-out{background:color-mix(in srgb,var(--out) var(--level),#eef2f6)}
+.bk-week__cell{border-radius:2.5px;cursor:pointer;background:color-mix(in srgb,#0f766e var(--level),#f1f5f9)}
 .bk-week__cell.is-now{box-shadow:inset 0 0 0 1.5px #64748b}
 .bk-week__cell.is-pick{box-shadow:inset 0 0 0 2px var(--ink)}
 .bk-week__scale{display:flex;align-items:center;justify-content:center;gap:8px;margin:0;font-size:12px;color:var(--ink-soft);font-variant-numeric:tabular-nums}
-.bk-week__scale i{width:96px;height:8px;border-radius:4px;background:linear-gradient(90deg,var(--out),#eef2f6,var(--in))}
+.bk-week__scale i{width:96px;height:8px;border-radius:4px;background:linear-gradient(90deg,#f1f5f9,#0f766e)}
 @media (pointer:coarse){.bk-week tbody button{min-height:40px}}
 .bk-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 .bk-table caption{text-align:left;font-weight:600;padding-bottom:6px;color:var(--ink)}
@@ -185,6 +180,8 @@ body:has(.bk-page){background:#f8fafc;margin:0}
 .bk-table td:not(:first-child),.bk-table th:not(:first-child){text-align:right}
 
 @media (max-width:560px){.bk-axis{font-size:19px}}
+/* On a phone Explore's station card takes the page's full width, so its chart reads like the map's. */
+@media (max-width:560px){.bk-section>.bk-panel{width:auto;margin-inline:-16px;padding:16px}}
 
 /* Freshness & conditions */
 .bk-results{display:grid;gap:10px;min-width:0}
@@ -326,6 +323,8 @@ circle.bk-dot{stroke:#fff;stroke-width:2}
 .bk-quick button:hover{background:#f8fafc}
 .bk-quick__go svg{color:#2563eb}
 .bk-quick .bk-quick__set{color:var(--ink-soft)}
+/* A raised sheet reaches this strip. */
+@media (max-width:759px){.bk-mapview:has(.bk-sheet2.is-full) .bk-quick{visibility:hidden}}
 
 /* Trip bar */
 .bk-tripbar{display:grid;gap:6px}

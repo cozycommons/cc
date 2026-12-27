@@ -170,18 +170,23 @@ are the darker `--bk-solid` step, for contrast.
   Verdicts come from the API (`verdict`), and odds are said as "about N in 10",
   never percents.
 
-  Under the buttons the same card shows when the station usually empties and fills
-  (**Typical hours** scrolls there; **Citywide Explore** opens Explore on it):
-  - Monday to Sunday tabs, opened on today in New York, and bikes gained or lost by
-    the hour with a net for night, morning, afternoon and evening. The current hour is
-    marked. The arrows, a tap, a sideways drag or the arrow keys pick an hour and
-    give its trips in and out and the usual waits if empty or full.
-  - A Monday to Sunday by hour heatmap. A row picks that day, a cell that hour too.
-  - **Weather impact**: each fitted condition with its share of normal trips. Tapping
-    one rescales the chart, waits and heatmap for this station and says what changed;
-    **Live** is this hour's weather, highlighted when it moves trips over 10%. The
-    factors are citywide, not fitted per station, and the card says so. In dock mode it
-    gives the wait at a full station, else the wait at an empty one.
+  Under the buttons the same card shows how busy the station usually is, and which way
+  its bikes go (**Typical hours** scrolls there; **Citywide Explore** opens Explore on it):
+  - Monday to Sunday tabs, opened on today in New York, over a summary ("Busiest 4–7 PM
+    (~47 rides/hr) · fills afternoons, drains evenings") and a bar an hour for rides in plus out.
+    Each day has its own scale. An hour is **filling** or **draining** when the
+    difference is at least 1.5 bikes and a fifth of its trips, else **steady**. A dot marks
+    the current hour. The arrows, a tap, a sideways drag or the arrow keys pick an hour and
+    give its rides and usual wait. A wait always says when it applies: "~2 min if empty", "~10 min
+    if full" in dock mode, or both when one is at least 1.5 times the other. E-bike mode gives
+    the wait for any bike and says so. Under about one ride in 9.5 hours it says "rarely refills"
+    or "rarely opens" instead.
+  - **Weather impact**: Normal, Rain, Heavy, <32°F and Snow (below 32°F). Tapping one shrinks
+    the bars against a normal day and gives the wait before and after. **Live** joins them
+    only when this hour's weather moves trips over 10%. **All weather conditions** lists
+    every fitted one. The factors are citywide, not fitted per station, and the card says so.
+  - A Monday to Sunday by hour heatmap of the same activity, on one scale for the week. A
+    row picks that day, a cell that hour too.
 
   Rates are scaled to the current month, as the live waits are. When a station's days
   are averaged together the card says which. A federal holiday gets its own **Today**

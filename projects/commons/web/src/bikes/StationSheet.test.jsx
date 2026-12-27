@@ -2,7 +2,7 @@ import React from 'react';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HeroPick from './HeroPick.jsx';
-import StationHours, { habit, impact, typicalWeek, usualWait } from './StationHours.jsx';
+import StationHours, { flowOf, habit, impact, outlook, typicalWeek, usualWait, waitLine, waits, weatherChoices } from './StationHours.jsx';
 import { classicCue, OddsPill } from './StationParts.jsx';
 import StationSheet from './StationSheet.jsx';
 
@@ -37,6 +37,9 @@ function hoursBody({ granularity = 'dow', now = { day: 4, hour: 18, holiday: nul
 }
 const serve = (body) => vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => body })));
 const readout = () => document.querySelector('.bk-tod__readout p').textContent;
+const bars = () => [...document.querySelectorAll('.bk-tod__bar')];
+const barTop = (h) => Number(/Q[\d.]+ ([\d.]+)/.exec(bars()[h].getAttribute('d'))[1]);
+const said = () => document.querySelector('.bk-wx__impact').textContent;
 const LIVE_RAIN = { label: 'Rain', factor: 0.426, note: 'Rain.', sky: 'rain', temp_c: 12, precip_mm: 1, snow_cm: 0, unusual: true };
 
 // Friday, 6:30 PM in New York.
@@ -186,9 +189,10 @@ describe('inline typical hours and weather', () => {
     expect(tabs.map((t) => t.textContent)).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
     expect(card.getByRole('tab', { name: 'Friday, today' }).getAttribute('aria-selected')).toBe('true');
     for (const name of ['Typical by hour', 'Typical week', 'Weather impact']) expect(card.getByRole('heading', { name })).toBeTruthy();
-    expect([...region.querySelectorAll('.bk-tod__label')].map((n) => n.textContent)).toEqual(['Night', 'Morning', 'Afternoon', 'Evening']);
-    expect(readout()).toBe('Fri 6 PM · nowLoses 3.6/hr · 5.0 in, 8.6 outIf empty: ~12 min · If full: ~7 min');
-    expect(region.querySelectorAll('.bk-tod__bar.is-now')).toHaveLength(1);
+    expect(readout()).toBe('Fri 6 PM (now) · ~12m if empty · ~7m if full14 rides/hr · draining (5 in, 9 out)');
+    expect(region.querySelectorAll('.bk-tod__now')).toHaveLength(1);
+    expect(bars().map((n) => n.classList[1]).filter((flow) => flow !== 'is-steady')).toEqual(['is-draining']);
+    expect([...region.querySelectorAll('.bk-tod__legend li')].map((n) => n.textContent)).toEqual(['Steady', 'Filling', 'Draining']);
     expect(region.querySelectorAll('.bk-week__cell')).toHaveLength(7 * 24);
     expect(onExplore).not.toHaveBeenCalled();
     fireEvent.click(card.getByRole('button', { name: 'Citywide Explore' }));
@@ -206,31 +210,31 @@ describe('inline typical hours and weather', () => {
   it('steps through the hours by button and key, and comes back to now', async () => {
     render(<StationHours station="a" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Previous hour' }));
-    expect(readout()).toContain('Fri 5 PMBalanced');
+    expect(readout()).toBe('Fri 5 PM · ~60 min if empty2 rides/hr · steady (1 in, 1 out)');
     fireEvent.click(screen.getByRole('button', { name: 'Next hour' }));
-    expect(readout()).toContain('Fri 6 PM · now');
+    expect(readout()).toContain('6 PM (now)');
     const chart = screen.getByRole('slider', { name: 'Hour of Friday' });
     fireEvent.keyDown(chart, { key: 'End' });
-    expect(chart.getAttribute('aria-valuetext')).toBe('11 PM');
+    expect(chart.getAttribute('aria-valuetext')).toBe('Fri 11 PM, 2 rides/hr, steady (1 in, 1 out), ~60 min if empty');
     expect(screen.getByRole('button', { name: 'Next hour' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('tab', { name: 'Monday' }));
     fireEvent.click(screen.getByRole('button', { name: 'Back to now' }));
-    expect(readout()).toContain('Fri 6 PM · now');
+    expect(readout()).toContain('6 PM (now)');
     expect(screen.queryByRole('button', { name: 'Back to now' })).toBeNull();
   });
 
   it('tells Monday, Friday and Saturday apart by tab and by heatmap', async () => {
     render(<StationHours station="a" />);
-    expect(await screen.findByText('Usually loses bikes 6 PM–7 PM (about 4 bikes).')).toBeTruthy();
+    expect(await screen.findByText('Busiest 6–7 PM (~14 rides/hr) · drains evenings')).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Monday' }));
-    expect(screen.getByText('Usually loses bikes 8 AM–9 AM (about 10 bikes).')).toBeTruthy();
-    expect(readout()).toContain('Mon 6 PMBalanced');
+    expect(screen.getByText('Busiest 8–9 AM (~16 rides/hr) · drains mornings')).toBeTruthy();
+    expect(readout()).toContain('Mon 6 PM · ~60 min if empty');
     fireEvent.keyDown(screen.getByRole('tablist'), { key: 'End' });
     expect(screen.getByRole('tab', { name: 'Sunday' }).getAttribute('aria-selected')).toBe('true');
     fireEvent.click(screen.getByRole('button', { name: 'Show Saturday by hour' }));
-    expect(screen.getByText('Usually gains bikes 12 PM–1 PM (about 8 bikes).')).toBeTruthy();
-    fireEvent.click(screen.getByTitle('Mon 8 AM: loses 10.0/hr'));
-    expect(readout()).toContain('Mon 8 AMLoses 10.0/hr');
+    expect(screen.getByText('Busiest 12–1 PM (~10 rides/hr) · fills afternoons')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('Mon 8 AM: 16 rides/hr, draining'));
+    expect(readout()).toContain('16 rides/hr · draining (3 in, 13 out)');
     expect(screen.queryByText(/same|share one average/)).toBeNull();
   });
 
@@ -250,53 +254,57 @@ describe('inline typical hours and weather', () => {
   it('scales this station by the weather picked, at any hour', async () => {
     render(<StationHours station="a" />);
     const pick = async (name) => fireEvent.click(await screen.findByRole('button', { name }));
-    await pick('Rain 43%');
-    expect(readout()).toBe('Fri 6 PM · nowLoses 1.5/hr · 2.1 in, 3.7 outIf empty: ~28 min · If full: ~16 min');
-    const said = () => document.querySelector('.bk-wx__impact').textContent;
-    expect(said()).toBe('Rain cuts trips to 43% of normal, so refill waits take ~2.3× as long. '
-      + 'Here around 6 PM, the wait for a bike when it is empty goes from ~12 min to ~28 min.');
+    expect((await screen.findByRole('group', { name: 'Preview weather' })).textContent).toBe('NormalRainHeavy<32°FSnow');
+    expect(said()).toBe('Normal conditionsRain cuts rides by ~57% (~2.3× waits), snow by ~37–83%.');
+    const normal = barTop(18);
+    await pick('Rain');
+    expect(readout()).toBe('Fri 6 PM (now) · ~28m if empty · ~16m if full5.8 rides/hr · draining (2.1 in, 3.7 out)');
+    expect(said()).toBe('Rain · 57% fewer rides (~2.3× waits)Fri 6 PM: ~28 min if empty (vs ~12 min normal)');
+    // The bar drops on the same scale, in the same color, in front of the normal one.
+    expect(barTop(18)).toBeGreaterThan(normal);
+    expect(bars()[18].classList).toContain('is-draining');
+    expect(document.querySelectorAll('.bk-tod__usual')).toHaveLength(24);
     expect(screen.getByText('Normal weather')).toBeTruthy();
-    // The headline and the chart's heading say what the bars do.
-    expect(screen.getByText('Usually loses bikes 6 PM–7 PM (about 2 bikes).')).toBeTruthy();
-    expect(document.querySelector('.bk-hours__badge').textContent).toBe('Rain · 43% of trips');
-    expect(screen.getByText('Citywide weather effect applied across all hours.').closest('details')).toBeNull();
+    expect(document.querySelector('.bk-hours__badge').textContent).toBe('Rain · −57%');
+    expect(screen.getByText(/Weather effects are citywide/).closest('details')).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Monday' }));
-    fireEvent.click(screen.getByTitle('Mon 8 AM: loses 4.3/hr'));
-    expect(readout()).toContain('Mon 8 AMLoses 4.3/hr');
-    await pick('Heavy rain 26%');
-    expect(readout()).toContain('Loses 2.6/hr');
-    await pick('Snow, above 32°F 63%');
-    expect(said()).toContain('Snow above 32°F cuts trips to 63% of normal');
-    await pick('Typical 100%');
+    fireEvent.click(screen.getByTitle('Mon 8 AM: 6.8 rides/hr, draining'));
+    expect(readout()).toContain('6.8 rides/hr');
+    await pick('Heavy rain');
+    expect(said()).toContain('Heavy rain · 74% fewer rides (~3.8× waits)');
+    await pick('Snow below 32°F');
+    expect(said()).toContain('Snow below 32°F · 83% fewer rides (~5.9× waits)');
+    await pick('Normal');
     expect(document.querySelector('.bk-hours__badge')).toBeNull();
-    expect(readout()).toContain('Loses 10.0/hr');
+    expect(document.querySelector('.bk-tod__usual')).toBeNull();
+    expect(readout()).toContain('16 rides/hr');
     // Every condition side by side, one tap away.
-    const all = screen.getByText('How weather affects Citi Bike').closest('details');
-    expect([...all.querySelectorAll('tbody tr')].map((r) => r.textContent)).toEqual(['Clear107%0.9×', 'Drizzle79%1.3×', 'Rain43%2.3×',
-      'Heavy rain26%3.8×', 'Below 32°F82%1.2×', 'Snow, above 32°F63%1.6×', 'Snow, below 32°F17%5.9×', 'Snow on ground59%1.7×']);
+    const all = screen.getByText('All weather conditions').closest('details');
+    expect([...all.querySelectorAll('tbody tr')].map((r) => r.textContent)).toEqual(['Clear+7%0.9×', 'Drizzle−21%1.3×', 'Rain−57%2.3×',
+      'Heavy rain−74%3.8×', 'Below 32°F−18%1.2×', 'Snow, above 32°F−37%1.6×', 'Snow, below 32°F−83%5.9×', 'Snow on ground−41%1.7×']);
   });
 
   it('flags unusual weather now, and offers no live weather it does not have', async () => {
     serve(hoursBody({ live: LIVE_RAIN }));
     const { unmount } = render(<StationHours station="a" />);
-    const live = await screen.findByRole('button', { name: 'Live 43%' });
-    expect(live.className).toContain('is-unusual');
-    expect(screen.getByRole('button', { name: 'Typical 100%' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByText(/^Right now \(rain\) the weather cuts trips to 43% of normal/)).toBeTruthy();
+    const live = await screen.findByRole('button', { name: 'Live' });
+    expect(live.className).toContain('is-live');
+    expect(screen.getByRole('button', { name: 'Normal' }).getAttribute('aria-pressed')).toBe('true');
+    expect(said()).toBe('Now: rain · 57% fewer rides (~2.3× waits)Tap Live to see it on the chart.');
     fireEvent.click(live);
-    expect(readout()).toContain('If empty: ~28 min');
+    expect(readout()).toContain('~28m if empty');
     unmount();
-    serve(hoursBody());
+    // Ordinary weather now is not worth a second button beside Normal.
+    serve(hoursBody({ live: { ...LIVE_RAIN, label: 'Clear', factor: 1.03, unusual: false } }));
     render(<StationHours station="a" />);
-    expect(await screen.findByRole('button', { name: 'Typical 100%' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Normal' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Live/ })).toBeNull();
   });
 
   it('says what weather does to the wait for a dock when a dock is what you need', async () => {
     render(<StationHours station="a" need="dock" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Rain 43%' }));
-    expect(document.querySelector('.bk-wx__impact').textContent)
-      .toContain('Here around 6 PM, the wait for a dock when it is full goes from ~7 min to ~16 min.');
+    fireEvent.click(await screen.findByRole('button', { name: 'Rain' }));
+    expect(said()).toContain('Fri 6 PM: ~16 min if full (vs ~7 min normal)');
   });
 
   it('opens a holiday on its own weekend-like day, beside an ordinary Monday', async () => {
@@ -305,36 +313,83 @@ describe('inline typical hours and weather', () => {
     render(<StationHours station="a" />);
     const today = await screen.findByRole('button', { name: 'Today (Labor Day) rides like a weekend' });
     expect(today.getAttribute('aria-pressed')).toBe('true');
-    expect(readout()).toContain('Today 12 PM · nowGains 8.0/hr');
+    expect(readout()).toContain('Today 12 PM (now) · ~7m if empty · ~60m if full10 rides/hr · filling (9 in, 1 out)');
     expect(screen.getAllByRole('tab').map((t) => t.getAttribute('aria-selected'))).toEqual(Array(7).fill('false'));
     fireEvent.click(screen.getByRole('tab', { name: 'Monday' }));
-    expect(screen.getByText('Usually loses bikes 8 AM–9 AM (about 10 bikes).')).toBeTruthy();
-    expect(readout()).toContain('Mon 12 PMBalanced');
+    expect(screen.getByText('Busiest 8–9 AM (~16 rides/hr) · drains mornings')).toBeTruthy();
+    expect(readout()).toContain('Mon 12 PM · ~60 min if empty');
     fireEvent.click(screen.getByRole('tab', { name: 'Friday' }));
-    expect(screen.getByText('Usually loses bikes 6 PM–7 PM (about 4 bikes).')).toBeTruthy();
+    expect(screen.getByText('Busiest 6–7 PM (~14 rides/hr) · drains evenings')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to now' }));
-    expect([today.getAttribute('aria-pressed'), readout().slice(0, 17)]).toEqual(['true', 'Today 12 PM · now']);
+    expect([today.getAttribute('aria-pressed'), readout().slice(0, 17)]).toEqual(['true', 'Today 12 PM (now)']);
   });
 
-  it('never calls a day quiet that its own totals show moving', () => {
-    const day = (into, out = Array(24).fill(0)) => ({ into, out });
-    // Under one bike in any hour, yet three over the morning.
-    const slow = day(hourly({ 6: 0.5, 7: 0.5, 8: 0.5, 9: 0.5, 10: 0.5, 11: 0.5 }, 0));
-    expect(habit(slow)).toBe('Usually gains bikes 6 AM–12 PM (about 3 bikes).');
-    expect(habit(slow, 0.3)).toBe('Usually gains bikes 6 AM–12 PM (about 1 bike).');
-    // No run of hours reaches a bike, but the evening adds up to one.
-    const patchy = day(hourly({ 18: 0.4, 20: 0.4, 22: 0.4 }, 0), hourly({ 19: 0.1, 21: 0.1 }, 0));
-    expect(habit(patchy)).toBe('Usually gains about 1 bike in the evening.');
-    expect(habit(day(hourly({}, 0.02)))).toBe('Quiet station: changes by under 1 bike an hour.');
-    expect(habit(day(hourly({}, 20), hourly({}, 20)))).toBe('As many bikes come as go: changes by under 1 bike an hour.');
-    expect([usualWait(0), usualWait(0.05), usualWait(0.05, 'rarely opens')]).toEqual(['no usual wait', 'rarely refills', 'rarely opens']);
+  it('says when a day is busiest and which way the bikes go', () => {
+    const day = (into, out = into) => ({ into, out });
+    expect(habit(day(hourly({ 12: 6, 13: 6, 14: 6, 15: 6, 16: 6, 17: 6 })))).toBe('Busiest 12–6 PM (~12 rides/hr) · steady all day');
+    expect(habit(day(hourly({ 10: 6, 11: 6, 12: 6 })))).toBe('Busiest 10 AM–1 PM (~12 rides/hr) · steady all day');
+    expect(habit(day(hourly({ 18: 12, 19: 12 }), hourly({ 8: 9 })))).toBe('Busiest 6–8 PM (~13 rides/hr) · drains mornings, fills evenings');
+    // A trickle back beside a rush out is left unsaid.
+    expect(habit(day(hourly({ 18: 3 }), hourly({ 8: 20 })))).toBe('Busiest 8–9 AM (~21 rides/hr) · drains mornings');
+    // Nor do two small hours before 7 AM make a morning that drains.
+    expect(habit(day(hourly({ 14: 20, 15: 22 }, 5), hourly({ 5: 8, 6: 9, 14: 12, 15: 12 }, 5))))
+      .toBe('Busiest 2–4 PM (~34 rides/hr) · drains early mornings, fills afternoons');
+    expect(habit(day(hourly({}, 0.5)), 'Sundays')).toBe('Quiet Sundays · under 2 rides/hr');
+    expect(habit(day(hourly({}, 0)))).toBe('Quiet today · under 2 rides/hr');
+  });
+
+  it('calls an hour filling or draining only when the difference matters', () => {
+    // Matthew's station: 5.8 in and 6.3 out is a busy, steady hour, not a loss.
+    expect([flowOf(5.8, 6.3), flowOf(1.2, 0), flowOf(30, 27), flowOf(9, 4), flowOf(4, 9)])
+      .toEqual(['steady', 'steady', 'steady', 'filling', 'draining']);
+  });
+
+  it('never gives a wait without saying when it applies', () => {
+    const line = (...hour) => waitLine(waits(...hour));
+    expect([line(5.8, 6.3, 'bike'), line(5.8, 6.3, 'dock'), line(5.8, 6.3, 'ebike')])
+      .toEqual(['~10 min if empty', '~10 min if full', '~10 min if empty (any bike)']);
+    expect([line(10, 4, 'bike'), line(10, 4, 'dock'), line(10, 4, 'ebike')])
+      .toEqual(['~6m if empty · ~15m if full', '~6m if empty · ~15m if full', '~6 min if empty (any bike)']);
+    expect([line(0.05, 6, 'bike'), line(0.05, 6, 'dock')]).toEqual(['rarely refills', '~10 min if full']);
+    // A dead hour is a long wait, not none.
+    expect(['bike', 'ebike', 'dock'].map((need) => line(0, 0, need))).toEqual(['rarely refills', 'rarely refills', 'rarely opens']);
+    expect([usualWait(0), usualWait(0.05), usualWait(0.05, 'rarely opens')]).toEqual(['rarely refills', 'rarely refills', 'rarely opens']);
+  });
+
+  it('says an e-bike wait is for any bike, beside the number', async () => {
+    render(<StationHours station="a" need="ebike" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rain' }));
+    expect(readout()).toContain('Fri 6 PM (now) · ~28 min if empty (any bike)');
+    expect(said()).toContain('Fri 6 PM: ~28 min for any bike if empty (vs ~12 min normal)');
+  });
+
+  it('fills the chart on a quiet day and a busy one alike', async () => {
+    const quiet = hoursBody();
+    quiet.days[6] = { ...quiet.days[6], arrivals: hourly({ 13: 0.4 }, 0.1), departures: hourly({ 13: 0.4 }, 0.1) };
+    serve(quiet);
+    render(<StationHours station="a" />);
+    const top = async (name, h) => { fireEvent.click(await screen.findByRole('tab', { name })); return barTop(h); };
+    // The plot runs from 20 at the top to 168: each day's peak reaches the upper half.
+    expect(await top('Sunday', 13)).toBeLessThan(50);
+    expect(await top('Monday', 8)).toBeLessThan(50);
+    // And the week shades by the same activity: a dead Sunday beside Monday 8 AM's 16.
+    expect(screen.getByTitle('Mon 8 AM: 16 rides/hr, draining').style.getPropertyValue('--level')).toBe('100%');
+    expect(screen.getByTitle('Sun 1 PM: 0.8 rides/hr, steady').style.getPropertyValue('--level')).toBe('5%');
+  });
+
+  it('offers only the weather it was given', () => {
+    const only = (...keys) => ({ live: null, scenarios: SCENARIOS.filter((s) => keys.includes(s.key)) });
+    expect(weatherChoices(only('rain', 'snow')).map((c) => [c.name, c.key])).toEqual([['Normal', 'typical'], ['Rain', 'rain'], ['Snow', 'snow']]);
+    expect(outlook(only('rain').scenarios)).toBe('Rain cuts rides by ~57% (~2.3× waits).');
+    expect(outlook(only('snow').scenarios)).toBe('Snow cuts rides by ~37%.');
   });
 
   it('scales to the month, as live waits do, and never makes up a wait', () => {
     const week = typicalWeek(hoursBody({ season: { month: 'December', factor: 0.5 } }));
     expect([week[0].out[8], week[4].into[18]]).toEqual([6.5, 2.5]);
     expect(week).toHaveLength(8);
-    expect(impact({ key: 'x', label: 'Fog', factor: 1 })).toBe('Fog leaves trips at about 100% of normal, so waits barely change.');
+    expect(impact({ key: 'x', label: 'Fog', factor: 1 })).toBe('Fog · about as many rides as usual');
+    expect(impact(SCENARIOS[0])).toBe('Clear · 7% more rides (~0.9× waits)');
   });
 
   it('says there is no history yet instead of offering a retry', async () => {
@@ -358,42 +413,42 @@ describe('typical hours', () => {
   it('goes by the clock in New York, not by when the hours were asked for', async () => {
     serve(hoursBody({ now: { day: 2, hour: 3, holiday: null }, live: LIVE_RAIN }));
     await open();
-    expect(readout()).toContain('Fri 6 PM · now');
+    expect(readout()).toContain('6 PM (now)');
     await walk(60 * 60000);
-    expect(readout()).toContain('Fri 7 PM · now');
+    expect(readout()).toContain('Fri 7 PM (now)');
     expect(fetch).toHaveBeenCalledTimes(2);
     await walk(5 * 60 * 60000);
-    expect(readout()).toContain('Sat 12 AM · now');
+    expect(readout()).toContain('Sat 12 AM (now)');
     expect(screen.getByRole('tab', { name: 'Saturday, today' }).getAttribute('aria-selected')).toBe('true');
   });
 
   it('keeps the averages and drops the live weather when an hourly refresh fails', async () => {
     serve(hoursBody({ live: LIVE_RAIN }));
     await open();
-    fireEvent.click(screen.getByRole('button', { name: 'Live 43%' }));
-    expect(document.querySelector('.bk-hours__badge').textContent).toBe('Live: rain · 43% of trips');
+    fireEvent.click(screen.getByRole('button', { name: 'Live' }));
+    expect(document.querySelector('.bk-hours__badge').textContent).toBe('Live · −57%');
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
     await walk(60 * 60000);
     // The weather it was showing is gone, and nothing breaks for it.
-    expect(readout()).toBe('Fri 7 PM · nowBalanced · 1.0 in, 1.0 outIf empty: ~60 min · If full: ~60 min');
+    expect(readout()).toBe('Fri 7 PM (now) · ~60 min if empty2 rides/hr · steady (1 in, 1 out)');
     expect(screen.queryByRole('button', { name: /^Live/ })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Typical 100%' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Normal' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText(/Live weather did not refresh/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
     serve(hoursBody({ live: LIVE_RAIN }));
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await walk(0);
-    expect(screen.getByRole('button', { name: 'Live 43%' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Live' })).toBeTruthy();
     expect(screen.queryByText(/Live weather did not refresh/)).toBeNull();
   });
 
   it('ends a holiday at midnight even if the refresh fails', async () => {
     serve(hoursBody({ now: { day: 4, hour: 18, holiday: 'Independence Day' } }));
     await open();
-    expect(readout()).toContain('Today 6 PM · now');
+    expect(readout()).toContain('6 PM (now)');
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
     await walk(6 * 60 * 60000);
-    expect(readout()).toContain('Sat 12 AM · now');
+    expect(readout()).toContain('Sat 12 AM (now)');
     expect(screen.queryByText(/Independence Day/)).toBeNull();
   });
 
@@ -406,7 +461,7 @@ describe('typical hours', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load');
     up = true;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('As many bikes come as go: changes by under 1 bike an hour.')).toBeTruthy();
+    expect(await screen.findByText(/^Busy around the clock \(~4 rides\/hr\) · steady all day$/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
