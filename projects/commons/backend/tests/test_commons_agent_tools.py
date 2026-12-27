@@ -267,7 +267,7 @@ def repayment_args(db, **overrides):
 
 EXPECTED_PROJECTS = {
     *(provider.name for provider in APP_PROVIDERS),
-    'arcade', 'coach', 'fridge', 'trips', 'floor-planner', 'workout', 'vital', 'sprout', 'perf', 'dice',
+    'arcade', 'coach', 'fridge', 'trips', 'floor-planner', 'smart-home', 'workout', 'vital', 'sprout', 'perf', 'dice',
     'beli', 'resy', 'partiful', 'espn', 'spotify', 'fantasy', 'crowdset', 'design',
 }
 

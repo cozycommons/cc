@@ -13,7 +13,8 @@ _NEVER_CACHE_SUFFIXES = ("_accounts", "_tokens", "_credentials", "_secrets")
 def _never_cache_table(table_name: str) -> bool:
     """Credential and token tables must never be served from the process TTL cache."""
     lower = table_name.lower()
-    return lower == "dice_live_matches" or lower.endswith(_NEVER_CACHE_SUFFIXES) or "_oauth" in lower
+    return (lower == "dice_live_matches" or lower.startswith("smart_home_")
+            or lower.endswith(_NEVER_CACHE_SUFFIXES) or "_oauth" in lower)
 
 
 def _normalize_for_cache(value: Any) -> Any:
