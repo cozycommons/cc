@@ -4,6 +4,7 @@ import type { AvatarId, RecentBite, TableBiteSlot, TableDetail, TableSummary } f
 import type { BiteItem } from "../../../src/contracts/watch.ts";
 import type { ShellProps } from "../shell";
 import { tablesApi } from "../clients/tables";
+import { learnerStorage } from "../learnerStorage";
 import { dishFor, feedPool, proposeDishes } from "./bites";
 import { lockBites } from "./client";
 import { openPool } from "./openBites";
@@ -51,7 +52,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
     try {
       const list = (await tablesApi.list()).tables ?? [];
       setTables(list);
-      const saved = window.localStorage.getItem(tableKey(userId));
+      const saved = learnerStorage.getItem(tableKey(userId));
       setActiveId((current) => current ?? list.find((entry) => entry.id === saved)?.id ?? list[0]?.id ?? null);
     } catch (error) {
       setTables([]);
@@ -60,7 +61,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
   }, [userId]);
 
   const leaveSeat = useCallback(async () => {
-    window.localStorage.removeItem(tableKey(userId));
+    learnerStorage.removeItem(tableKey(userId));
     setTable(null);
     setActiveId(null);
     await listTables();
@@ -196,13 +197,13 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
     setTable(detail);
     setActiveId(detail.id);
     setProblem(null);
-    window.localStorage.setItem(tableKey(userId), detail.id);
+    learnerStorage.setItem(tableKey(userId), detail.id);
     void listTables();
   }
 
   async function seat(choice: SeatChoice, send: () => Promise<TableDetail>): Promise<TableDetail | null> {
     setProblem(null);
-    window.localStorage.setItem(nameKey(userId), choice.displayName);
+    learnerStorage.setItem(nameKey(userId), choice.displayName);
     try {
       const detail = await send();
       show(detail);
@@ -230,7 +231,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
     current,
     link,
     problem,
-    seatName: window.localStorage.getItem(nameKey(userId)) ?? "",
+    seatName: learnerStorage.getItem(nameKey(userId)) ?? "",
     clearLink: () => setLink(null),
     clearProblem: () => setProblem(null),
     invite,
@@ -249,7 +250,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
       setActiveId(tableId);
       setLink(null);
       setProblem(null);
-      window.localStorage.setItem(tableKey(userId), tableId);
+      learnerStorage.setItem(tableKey(userId), tableId);
     },
     async leave() {
       if (!family) return;

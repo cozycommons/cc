@@ -1,6 +1,7 @@
 import type { FridgeLibraryItem } from "./api";
 import type { LaneType } from "../../src/contracts/watch.ts";
 import { languageIds } from "./languages";
+import { learnerStorage } from "./learnerStorage";
 import { loadFridgeCatalog } from "./fridgeData";
 import { asCourse, courseModel, teachesLanguage, type CourseModel } from "./original/courses";
 import { prefetchUpcomingLessons } from "./prefetch";
@@ -8,7 +9,7 @@ import { findCatalogLibrary, type CatalogCourse, type SproutFridgeCatalog } from
 
 export function readStored(userId: string | null, name: string): unknown {
   try {
-    const raw = window.localStorage.getItem(`sprout:${userId ?? "local"}:${name}`);
+    const raw = learnerStorage.getItem(`sprout:${userId ?? "local"}:${name}`);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -17,7 +18,7 @@ export function readStored(userId: string | null, name: string): unknown {
 
 export function writeStored(userId: string | null, name: string, value: unknown): void {
   try {
-    window.localStorage.setItem(`sprout:${userId ?? "local"}:${name}`, JSON.stringify(value));
+    learnerStorage.setItem(`sprout:${userId ?? "local"}:${name}`, JSON.stringify(value));
   } catch {
     return;
   }

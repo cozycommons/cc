@@ -65,6 +65,11 @@ const isToWeb = (value: unknown): value is AnyToWeb => isRecord(value) && text(v
 
 /** The shell keeps only keys it knows and drops the rest without an answer, so any other key is refused here. */
 const DURABLE_KEY = /^sprout-(?:profile-cache|profile|resume|audio|review|words|characters)-v1$/;
+/** `sprout:<user id or "local">:<name>`. The shell uses each key as a file name, so its characters and length are limited. */
+const HOSTED_KEY =
+  /^sprout:(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|local):[a-z][a-z0-9-]*(?::[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)*$/;
+const MAX_HOSTED_KEY = 200;
+const isDurable = (key: string) => DURABLE_KEY.test(key) || (key.length <= MAX_HOSTED_KEY && HOSTED_KEY.test(key));
 
 function readBoot(value: unknown) {
   if (!isRecord(value) || value.version !== CONTRACT_VERSION) return null;
@@ -174,7 +179,7 @@ export function createNativeBridge(scope: NativeScope) {
       getItem: (key: string) => saved.get(key) ?? null,
       /** False when the shell would not keep it. The caller still owns the value. */
       setItem(key: string, value: string): boolean {
-        if (!DURABLE_KEY.test(key)) return false;
+        if (!isDurable(key)) return false;
         if (saved.get(key) === value) return true;
         if (!post("storage.set", { key, value })) return false;
         saved.set(key, value);

@@ -7,6 +7,7 @@ import type { EarCard, FridgeLibraryItem, sproutApi } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { wordsApi } from "../clients/words";
 import { usePublished } from "../graph/feed";
+import { learnerStorage } from "../learnerStorage";
 import type { ShellProps } from "../shell";
 import { playPhraseAudio } from "../speech";
 import { useClipAudio } from "./audio";
@@ -39,7 +40,7 @@ interface Words {
 const frontKey = (userId: string | null) => `sprout:${userId}:card-front`;
 
 function loadFront(userId: string | null): CardFront {
-  const saved = window.localStorage.getItem(frontKey(userId));
+  const saved = learnerStorage.getItem(frontKey(userId));
   return saved === "meaning" || saved === "sound" ? saved : "word";
 }
 
@@ -206,7 +207,7 @@ export function WordsView({
           onValueChange={(value) => {
             if (value !== "word" && value !== "meaning" && value !== "sound") return;
             setFront(value);
-            window.localStorage.setItem(frontKey(userId), value);
+            learnerStorage.setItem(frontKey(userId), value);
           }}
         >
           <SegmentedControlItem value="word">Word</SegmentedControlItem>
