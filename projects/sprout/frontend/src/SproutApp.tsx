@@ -1,4 +1,4 @@
-import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -18,10 +18,12 @@ import {
 } from "./api";
 import { userPrefsApi } from "./clients/userPrefs";
 import { loadFridgePacks, warmFridgeCatalog, warmFridgePackAudio } from "./fridgeData";
+import { forgetKept, keepLibraries, keptLibraries } from "./fridgeKeep";
 import { Bubble, greeting } from "./critters/Bubble";
 import { Critter } from "./critters/Critter";
 import { Scene } from "./critters/Scene";
 import { LazyBoundary } from "./LazyBoundary";
+import { lazyView } from "./lazyView";
 import { courseLibraries, newestPerLabel, SCREENING_LABEL, WATCH_FEED_LABEL } from "./libraries";
 import { sectionNames } from "./library/sections";
 import { forgetJoin, librarySections, loadPlace, openedPlace, placeOf, savePlace, tabKeys, type Place, type TabKey } from "./navigation";
@@ -31,28 +33,20 @@ import { SIGNED_OUT_EVENT, useOnline } from "./steady";
 import { Surface } from "./theme/Surface";
 import { Unavailable } from "./Unavailable";
 
-const chunks = {
-  watch: () => import("./watch/WatchView"),
-  journey: () => import("./journey/JourneyView"),
-  words: () => import("./words/WordsView"),
-  graph: () => import("./graph/GraphView"),
-  library: () => import("./library/LibraryHub"),
-  practice: () => import("./library/PracticeSection"),
-  courses: () => import("./courseProgress"),
-  shadow: () => import("./speech/ShadowSheet"),
-  onboarding: () => import("./onboarding/OnboardingModal"),
-  display: () => import("./tone/DisplaySheet"),
-};
-const WatchView = lazy(() => chunks.watch().then((module) => ({ default: module.WatchView })));
-const JourneyView = lazy(() => chunks.journey().then((module) => ({ default: module.JourneyView })));
-const WordsView = lazy(() => chunks.words().then((module) => ({ default: module.WordsView })));
-const GraphView = lazy(() => chunks.graph().then((module) => ({ default: module.GraphView })));
-const LibraryHub = lazy(() => chunks.library().then((module) => ({ default: module.LibraryHub })));
-const PracticeSection = lazy(() => chunks.practice().then((module) => ({ default: module.PracticeSection })));
-const ShadowSheet = lazy(() => chunks.shadow().then((module) => ({ default: module.ShadowSheet })));
-const OnboardingModal = lazy(() => chunks.onboarding().then((module) => ({ default: module.OnboardingModal })));
-const DisplaySheet = lazy(() => chunks.display().then((module) => ({ default: module.DisplaySheet })));
+const WatchView = lazyView(() => import("./watch/WatchView").then((module) => module.WatchView));
+const JourneyView = lazyView(() => import("./journey/JourneyView").then((module) => module.JourneyView));
+const WordsView = lazyView(() => import("./words/WordsView").then((module) => module.WordsView));
+const GraphView = lazyView(() => import("./graph/GraphView").then((module) => module.GraphView));
+const LibraryHub = lazyView(() => import("./library/LibraryHub").then((module) => module.LibraryHub));
+const PracticeSection = lazyView(() => import("./library/PracticeSection").then((module) => module.PracticeSection));
+const ShadowSheet = lazyView(() => import("./speech/ShadowSheet").then((module) => module.ShadowSheet));
+const OnboardingModal = lazyView(() => import("./onboarding/OnboardingModal").then((module) => module.OnboardingModal));
+const DisplaySheet = lazyView(() => import("./tone/DisplaySheet").then((module) => module.DisplaySheet));
+const loadCourses = () => import("./courseProgress");
+const tabViews = { journey: JourneyView, watch: WatchView, words: WordsView, library: LibraryHub };
+const warmViews = [WatchView, JourneyView, WordsView, GraphView, LibraryHub, PracticeSection, ShadowSheet, OnboardingModal, DisplaySheet];
 const WARM_CHUNKS_MS = 2_500;
+const noLibraries: FridgeLibraryItem[] = [];
 
 type PackSource = "open" | "release" | "fridge";
 type FallbackPacks = { packs: PhrasePack[]; source: Exclude<PackSource, "fridge"> };
@@ -88,7 +82,8 @@ export default function SproutApp() {
   const [fallbackPacks, setFallbackPacks] = useState<FallbackPacks>({ packs: [], source: "open" });
   const [fridgePacks, setFridgePacks] = useState<PhrasePack[] | null>(null);
   const [openPackIds, setOpenPackIds] = useState<ReadonlySet<string>>(new Set());
-  const [fridgeItems, setFridgeItems] = useState<FridgeLibraryItem[]>([]);
+  const [fridgeList, setFridgeList] = useState<FridgeLibraryItem[] | null>(null);
+  const fridgeItems = fridgeList ?? noLibraries;
   const [openBank, setOpenBank] = useState<OpenBank | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [place, setPlace] = useState<Place>({ tab: "journey", section: "courses" });
@@ -151,23 +146,23 @@ export default function SproutApp() {
     );
   }, []);
 
-  const loadAll = useCallback(async () => {
-    const [st, pk, bank, rel, libraries] = await Promise.all([
+  const showLibraries = useCallback((libraries: FridgeLibraryItem[]) => {
+    setFridgeList((shown) => (JSON.stringify(shown) === JSON.stringify(libraries) ? shown : libraries));
+    const catalog = findCatalogLibrary(libraries);
+    if (catalog) warmFridgeCatalog(catalog.library_id);
+    requestFridgePacks(libraries.find((it) => it.label === "sprout-packs") ?? null);
+  }, [requestFridgePacks]);
+
+  const loadLearner = useCallback(async () => {
+    const [st, pk, bank, rel] = await Promise.all([
       sproutApi.state(),
       sproutApi.phrasePacks(),
       sproutApi.openBank(),
       sproutApi.release("live").catch(() => null),
-      fridgeApi.library().then(newestPerLabel),
     ]);
     setState(st);
     setOpenBank(bank);
-    setFridgeItems(libraries);
     setOpenPackIds(new Set(pk.packs.map((p) => p.id)));
-
-    const fridgeCatalogLib = findCatalogLibrary(libraries);
-    if (fridgeCatalogLib) {
-      warmFridgeCatalog(fridgeCatalogLib.library_id);
-    }
 
     const published = rel ? hydrateReleasePacks(rel.manifest, savedSourceIdsOf(st)) : [];
     setFallbackPacks(
@@ -175,8 +170,12 @@ export default function SproutApp() {
         ? { packs: published, source: "release" }
         : { packs: pk.packs, source: "open" },
     );
-    requestFridgePacks(libraries.find((it) => it.label === "sprout-packs") ?? null);
-  }, [requestFridgePacks]);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    const [libraries] = await Promise.all([fridgeApi.library().then(newestPerLabel), loadLearner()]);
+    showLibraries(libraries);
+  }, [loadLearner, showLibraries]);
 
   const refreshState = useCallback(async () => {
     await loadAll();
@@ -190,14 +189,32 @@ export default function SproutApp() {
 
   useEffect(() => {
     let active = true;
+    const firstView = tabViews[opened.tab ?? loadPlace()?.tab ?? "journey"].preload().catch(() => undefined);
+    const listing = fridgeApi.library().then(newestPerLabel);
+    listing.catch(() => undefined);
     (async () => {
       try {
-        const health = await sproutApi.health();
+        const [health, savedPrefs] = await Promise.all([
+          sproutApi.health(),
+          userPrefsApi.get().catch(() => null),
+          loadLearner(),
+          firstView,
+        ]);
         if (!active) return;
         setUserId(health.user_id);
         setAccountScope(health.user_id);
-        const [, savedPrefs] = await Promise.all([loadAll(), userPrefsApi.get().catch(() => null)]);
-        if (!active) return;
+        const kept = keptLibraries(health.user_id);
+        if (kept) showLibraries(kept);
+        void listing.then(
+          (libraries) => {
+            if (!active) return;
+            showLibraries(libraries);
+            keepLibraries(health.user_id, libraries);
+          },
+          () => {
+            if (active && !kept) setBoot((current) => ({ ...current, failed: true }));
+          },
+        );
         if (savedPrefs) {
           setPrefs(savedPrefs);
           setPrefsLoaded(true);
@@ -210,6 +227,7 @@ export default function SproutApp() {
         if (!active) return;
         const status = err && typeof err === "object" && "status" in err ? Number(err.status) : 0;
         if (status === 401) {
+          forgetKept();
           setNeedsSignIn(true);
         } else {
           setBoot((current) => ({ ...current, failed: true }));
@@ -221,7 +239,7 @@ export default function SproutApp() {
     return () => {
       active = false;
     };
-  }, [loadAll, opened, boot.attempt]);
+  }, [loadLearner, showLibraries, opened, boot.attempt]);
 
   const retryBoot = useCallback(() => setBoot(({ attempt }) => ({ attempt: attempt + 1, failed: true })), []);
 
@@ -232,7 +250,10 @@ export default function SproutApp() {
   }, [boot.failed, retryBoot]);
 
   useEffect(() => {
-    const signedOut = () => setNeedsSignIn(true);
+    const signedOut = () => {
+      forgetKept();
+      setNeedsSignIn(true);
+    };
     window.addEventListener(SIGNED_OUT_EVENT, signedOut);
     return () => window.removeEventListener(SIGNED_OUT_EVENT, signedOut);
   }, []);
@@ -265,7 +286,7 @@ export default function SproutApp() {
   useEffect(() => {
     if (loading || !completedLessons || studioOpen) return;
     const controller = new AbortController();
-    void chunks.courses().then(
+    void loadCourses().then(
       ({ prefetchSavedProgress }) =>
         controller.signal.aborted
           ? undefined
@@ -278,7 +299,7 @@ export default function SproutApp() {
   useEffect(() => {
     if (loading || !userId) return;
     const timer = setTimeout(() => {
-      for (const load of Object.values(chunks)) load().catch(() => undefined);
+      for (const load of [loadCourses, ...warmViews.map(({ preload }) => preload)]) load().catch(() => undefined);
     }, WARM_CHUNKS_MS);
     return () => clearTimeout(timer);
   }, [loading, userId]);
@@ -434,6 +455,7 @@ export default function SproutApp() {
   }
 
   const surface = place.tab === "watch" && state ? "theater" : "paper";
+  const waiting = <p className="sf-loading" role="status">Loading Sprout</p>;
   const openPractice = () => go({ tab: "library", section: "practice" });
   const openOnboarding = () => setOnboarding("open");
   const onboardingOpen =
@@ -485,7 +507,7 @@ export default function SproutApp() {
         </div>
       )}
       {toast && <div className="sf-toast" role="status">{toast}</div>}
-      {loading && <p className="sf-loading" role="status">Loading Sprout</p>}
+      {loading && waiting}
 
       {!online && state && <p className="sf-offline" role="status">You are offline. New progress will not save until you are back.</p>}
       {boot.failed && <Unavailable attempt={boot.attempt} online={online} onRetry={retryBoot} />}
@@ -529,7 +551,7 @@ export default function SproutApp() {
           <main className="sf-main">
             <LazyBoundary>
               <TabsPanel value="watch" keepMounted={watchOpenedRef.current}>
-                <WatchView
+                {fridgeList ? <WatchView
                   {...shell}
                   active={place.tab === "watch"}
                   feedLibrary={feedLibrary}
@@ -537,13 +559,13 @@ export default function SproutApp() {
                   focus={clipFocus}
                   onOpenDisplay={() => setDisplayOpen(true)}
                   onOpenCourses={() => go({ tab: "library", section: "courses" })}
-                />
+                /> : waiting}
               </TabsPanel>
               <TabsPanel value="journey">
                 <JourneyView
                   {...shell}
-                  feedLibrary={feedLibrary}
-                  courseItems={courseItems}
+                  feedLibrary={fridgeList ? feedLibrary : undefined}
+                  courseItems={fridgeList && courseItems}
                   screening={libraryFor(SCREENING_LABEL)}
                   completedLessons={state.completed_lessons ?? []}
                   cards={state.ear_cards}
@@ -593,7 +615,7 @@ export default function SproutApp() {
                 </Tabs>
               </TabsPanel>
               <TabsPanel value="library">
-                <LibraryHub
+                {fridgeList ? <LibraryHub
                   section={place.section}
                   onSectionChange={(section) => go({ section })}
                   state={state}
@@ -621,7 +643,7 @@ export default function SproutApp() {
                   onToggleLessonDone={handleToggleLessonDone}
                   onOpenWords={() => go({ tab: "words" })}
                   onRefreshState={refreshState}
-                />
+                /> : waiting}
                 {place.section === "corpus" && (
                   <footer className="sf-credits">
                     Open corpus data: {openBank?.license ?? "CC-BY 2.0 (Tatoeba) + CC-BY 4.0 (HKCanCor) + Taiwan MOE TBCL"}

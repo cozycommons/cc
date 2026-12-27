@@ -290,17 +290,19 @@ export async function fetchOptionalFridgeJson(
   memberPath: string,
   options?: { maxAttempts?: number; signal?: AbortSignal },
 ): Promise<unknown> {
-  const listed = await fridgeApi.members(libraryId, memberPath.slice(0, -1)).then(
-    ({ members }) => members.some((member) => member.path === memberPath),
-    () => true,
+  const missing = new AbortController();
+  const signal = options?.signal ? AbortSignal.any([options.signal, missing.signal]) : missing.signal;
+  const file = fetchFridgeJson<unknown>(libraryId, memberPath, { ...options, signal }).then(
+    ({ data }) => data,
+    (error: unknown) => {
+      if (missing.signal.aborted || (error instanceof Error && error.message.endsWith("(404)"))) return null;
+      throw error;
+    },
   );
-  if (!listed) return null;
-  try {
-    return (await fetchFridgeJson<unknown>(libraryId, memberPath, options)).data;
-  } catch (error) {
-    if (error instanceof Error && error.message.endsWith("(404)")) return null;
-    throw error;
-  }
+  void fridgeApi.members(libraryId, memberPath.slice(0, -1)).then(({ members }) => {
+    if (!members.some((member) => member.path === memberPath)) missing.abort();
+  }).catch(() => undefined);
+  return file;
 }
 
 export async function prefetchFridgeFiles(libraryId: string, paths: readonly string[]): Promise<void> {

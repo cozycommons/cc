@@ -18,8 +18,8 @@ export function lessonsDoneIn(models: readonly CourseModel[], lane: LaneType): n
   return models.reduce((sum, model) => sum + (courseLane(model.course) === lane ? model.lessonsDone : 0), 0);
 }
 
-export function useCourses(libraries: FridgeLibraryItem[], userId: string | null, completed: readonly string[]): Courses {
-  const libraryId = findCatalogLibrary(libraries)?.library_id ?? null;
+export function useCourses(libraries: FridgeLibraryItem[] | null, userId: string | null, completed: readonly string[]): Courses {
+  const libraryId = findCatalogLibrary(libraries ?? [])?.library_id ?? null;
   const [loaded, setLoaded] = useState<{ libraryId: string; catalog: SproutFridgeCatalog | null } | null>(null);
 
   useEffect(() => {
@@ -38,10 +38,10 @@ export function useCourses(libraries: FridgeLibraryItem[], userId: string | null
     const touched = loadTouched(userId);
     return {
       libraryId,
-      loading: libraryId !== null && current === null,
+      loading: libraries === null || (libraryId !== null && current === null),
       models: current?.catalog ? courseModels(current.catalog, completedIds, touched) : [],
       touched,
       completedIds,
     };
-  }, [libraryId, current, completed, userId]);
+  }, [libraries, libraryId, current, completed, userId]);
 }
