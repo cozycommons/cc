@@ -225,20 +225,22 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(bridge.home_token(), SECRET + "x")
 
     def test_actionable_config_errors_do_not_echo_input(self):
+        canary = "canary-config-marker"
         with tempfile.TemporaryDirectory() as directory, \
                 patch.dict(os.environ, {"HA_URL": "http://localhost", "HA_TOKEN": SECRET}, clear=True):
-            path = Path(directory) / SECRET
+            path = Path(directory) / canary
             for content, message in (
                 (None, "ha --list"),
-                ("{" + SECRET, "Invalid JSON"),
-                (json.dumps({f"light.lamp{i}": SECRET for i in range(121)}), "120 devices"),
-                (json.dumps({SECRET: {"control": SECRET}}), "Invalid device entry 1"),
+                ("{" + canary, "Invalid JSON"),
+                (json.dumps({f"light.lamp{i}": canary for i in range(121)}), "120 devices"),
+                (json.dumps({canary: {"control": canary}}), "Invalid device entry 1"),
             ):
                 with self.subTest(message=message), redirect_stderr(io.StringIO()) as errors:
                     if content:
                         path.write_text(content, encoding="utf-8")
                     self.assertEqual(bridge.main(["ha", "--config", str(path)]), 1)
                     self.assertIn(message, errors.getvalue())
+                    self.assertNotIn(canary, errors.getvalue())
                     self.assertNotIn(SECRET, errors.getvalue())
 
     def test_config_encodings_and_device_limit(self):
