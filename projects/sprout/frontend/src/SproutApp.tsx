@@ -6,6 +6,7 @@ import { ALargeSmall, ArrowLeft, House, Library, NotebookText, Play, X, type Luc
 import { defaultUserPrefs } from "../../src/contracts/defaults.ts";
 import type { RecentBite } from "../../src/contracts/table.ts";
 import type { UserPrefs, UserPrefsPatch } from "../../src/contracts/words.ts";
+import { DEFAULT_LANGUAGE, labelOf, starterLanguages } from "./languages";
 import {
   fridgeApi,
   setAccountScope,
@@ -329,7 +330,7 @@ export default function SproutApp() {
     return () => window.removeEventListener("popstate", moved);
   }, [place, sheetOpen]);
 
-  const lane: Lane = state?.prefs.primary_lane ?? "cantonese";
+  const lane: Lane = state?.prefs.primary_lane ?? DEFAULT_LANGUAGE;
   const studioOpen = place.tab === "library" && place.section === "courses";
   const completedLessons = state?.completed_lessons;
   useEffect(() => {
@@ -483,12 +484,12 @@ export default function SproutApp() {
 
   if (needsSignIn) {
     return (
-      <Surface name="paper" className="sp-auth-page" data-lane="cantonese">
+      <Surface name="paper" className="sp-auth-page" data-lane={DEFAULT_LANGUAGE}>
         <main className="sp-auth-card" aria-label="Sign in to Sprout">
           <div className="sp-auth-scene">
-            <Scene lane="cantonese" />
+            <Scene lane={DEFAULT_LANGUAGE} />
             <div className="sp-auth-buddy">
-              <Bubble lane="cantonese" saying={greeting("cantonese")} />
+              <Bubble lane={DEFAULT_LANGUAGE} saying={greeting(DEFAULT_LANGUAGE)} />
               <Critter id="red-panda" mood="wave" />
             </div>
           </div>
@@ -540,11 +541,11 @@ export default function SproutApp() {
               aria-label="Language"
               value={lane}
               onValueChange={(value) => {
-                if (value === "cantonese" || value === "mandarin") void handleLaneSwitch(value);
+                const next = starterLanguages.find((id) => id === value);
+                if (next) void handleLaneSwitch(next);
               }}
             >
-              <SegmentedControlItem value="cantonese">Cantonese</SegmentedControlItem>
-              <SegmentedControlItem value="mandarin">Mandarin</SegmentedControlItem>
+              {starterLanguages.map((id) => <SegmentedControlItem key={id} value={id}>{labelOf(id)}</SegmentedControlItem>)}
             </SegmentedControl>
             <Button className="sf-icon-btn" aria-label="Display settings" onClick={() => setDisplayOpen(true)}>
               <ALargeSmall size={22} aria-hidden="true" />

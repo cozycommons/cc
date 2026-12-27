@@ -1,4 +1,4 @@
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import { isScored, type LanguageId, type ScoredLanguage } from "../languages";
 
 export type SurfaceName = "theater" | "paper";
 
@@ -9,7 +9,7 @@ export interface ToneInfo {
   color: Record<SurfaceName, string>;
 }
 
-export const tones: Record<LaneType, readonly ToneInfo[]> = {
+export const tones: Record<ScoredLanguage, readonly ToneInfo[]> = {
   cantonese: [
     { tone: 1, name: "high level", chao: [5, 5], color: { theater: "#FF6B6B", paper: "#C62828" } },
     { tone: 2, name: "high rising", chao: [2, 5], color: { theater: "#FFB020", paper: "#8A5200" } },
@@ -27,11 +27,11 @@ export const tones: Record<LaneType, readonly ToneInfo[]> = {
   ],
 };
 
-export function toneInfo(lane: LaneType, tone: number): ToneInfo | undefined {
-  return tones[lane].find((entry) => entry.tone === tone);
+export function toneInfo(lane: LanguageId, tone: number): ToneInfo | undefined {
+  return isScored(lane) ? tones[lane].find((entry) => entry.tone === tone) : undefined;
 }
 
-export function toneColor(lane: LaneType, tone: number): string {
+export function toneColor(lane: LanguageId, tone: number): string {
   return `var(--tone-${lane}-${tone}, currentColor)`;
 }
 

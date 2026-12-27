@@ -1,5 +1,5 @@
 import { CONTOUR_POINTS, type ContourScore, type SpeechTarget, type Strictness } from "../../src/contracts/speech.ts";
-import type { LaneType } from "../../src/contracts/watch.ts";
+import type { ScoredLanguage } from "./languages";
 import type { VoiceRef } from "../../src/contracts/words.ts";
 import { toneInfo, tones } from "./tone/palette";
 
@@ -122,7 +122,7 @@ export function computeRmsLevel(frame: Float32Array): number {
 
 export function toneContourTargets(
   units: [string, string][],
-  lane: "cantonese" | "mandarin",
+  lane: ScoredLanguage,
 ): ToneTargetSlice[] {
   const cantoMap: Record<number, [number, number]> = {
     1: [84, 84],
@@ -253,7 +253,7 @@ export function trackF0(pcm: Float32Array, sampleRate: number): F0Track {
 }
 
 const THRESHOLD_ST: Record<Strictness, number> = { gentle: 3.5, normal: 2.5, strict: 1.8 };
-const LEVEL_ST: Record<LaneType, number> = { cantonese: 1.7, mandarin: 2 };
+const LEVEL_ST: Record<ScoredLanguage, number> = { cantonese: 1.7, mandarin: 2 };
 const EDGE_TRIM = 0.15;
 const MIN_VOICED_MS = 40;
 const MIN_VOICED_SHARE = 0.4;
@@ -294,7 +294,7 @@ export function sampleContour(track: F0Track, span: Span): Contour | null {
   });
 }
 
-function toneShapes(lane: LaneType, syllables: readonly Syllable[], index: number, heritage: boolean): (readonly number[])[] {
+function toneShapes(lane: ScoredLanguage, syllables: readonly Syllable[], index: number, heritage: boolean): (readonly number[])[] {
   const { char, tone } = syllables[index];
   const shapes = [toneInfo(lane, tone)?.chao ?? []];
   const alsoTone = (other: number) => shapes.push(toneInfo(lane, other)?.chao ?? []);
@@ -320,7 +320,7 @@ function shapeContour(chao: readonly number[], levelSt: number): number[] {
   });
 }
 
-function otherShapes(lane: LaneType, own: readonly number[][], levelSt: number): number[][] {
+function otherShapes(lane: ScoredLanguage, own: readonly number[][], levelSt: number): number[][] {
   return tones[lane]
     .filter(({ chao }) => chao.length > 1)
     .map(({ chao }) => shapeContour(chao, levelSt))

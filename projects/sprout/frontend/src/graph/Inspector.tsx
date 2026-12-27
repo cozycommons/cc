@@ -5,6 +5,7 @@ import { BookOpen, Mic, Play, Star, X } from "lucide-react";
 import { masteryNames, type GraphNode, type NodeMastery } from "../../../src/contracts/graph.ts";
 import type { CourseRef, FeedManifest } from "../../../src/contracts/watch.ts";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
+import { DEFAULT_LANGUAGE, isScored, labelOf, langTag } from "../languages";
 import type { ClipFocus, ShadowRequest } from "../shell";
 import { Surface } from "../theme/Surface";
 import { RubyText, RubyWord } from "../tone/RubyText";
@@ -55,7 +56,7 @@ function sayRequest(node: GraphNode, lessons: CourseRef[]): ShadowRequest | null
     ? example
     : { text: node.label, reading: node.reading, english: node.gloss };
   const syllables = spokenSyllables(node.lane, line.text, line.reading);
-  if (!syllables) return null;
+  if (!syllables || !isScored(node.lane)) return null;
   return {
     lane: node.lane,
     text: line.text,
@@ -192,7 +193,7 @@ function Details({ node, ...props }: InspectorProps & { node: GraphNode }) {
             <>
               <p>{note.how}</p>
               <figure className="lg-example">
-                <p lang={"lane" in node && node.lane === "mandarin" ? "zh-TW" : "zh-HK"}>{note.example.text}</p>
+                <p lang={langTag("lane" in node ? node.lane : DEFAULT_LANGUAGE)}>{note.example.text}</p>
                 {prefs.reading_mode !== "hanzi" && <p className="lg-example-reading">{note.example.reading}</p>}
                 <figcaption>{note.example.english}</figcaption>
               </figure>
@@ -203,9 +204,9 @@ function Details({ node, ...props }: InspectorProps & { node: GraphNode }) {
 
       {bridge && "lane" in bridge && "reading" in bridge && (
         <section className="lg-section">
-          <h3>In {bridge.lane === "mandarin" ? "Mandarin" : "Cantonese"}</h3>
+          <h3>In {labelOf(bridge.lane)}</h3>
           <p className="lg-bridge">
-            <strong lang={bridge.lane === "mandarin" ? "zh-TW" : "zh-HK"}>{bridge.label}</strong>
+            <strong lang={langTag(bridge.lane)}>{bridge.label}</strong>
             <span>{bridge.reading}</span>
           </p>
         </section>

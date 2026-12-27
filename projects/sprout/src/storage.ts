@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { getLanguage, isSupportedLanguage, languageIds } from "./languages.ts";
 
 export const sproutSchemaStatements = [
   `CREATE TABLE IF NOT EXISTS learner_prefs (
@@ -121,6 +122,7 @@ const EXPORT_TABLES = [
   "graph_progress",
   "bite_history",
   "solo_days",
+  "card_texts",
 ] as const;
 
 type ExportTable = (typeof EXPORT_TABLES)[number];
@@ -163,6 +165,42 @@ function validateCourseProgressRow(rec: Record<string, unknown>): void {
     throw new Error("Invalid course_progress.completed_at");
   }
 }
+
+type Row = Record<string, unknown>;
+const rowsOf = (tables: Row, table: ExportTable) =>
+  (Array.isArray(tables[table]) ? tables[table].filter((row) => row && typeof row === "object") : []) as Row[];
+
+/** Where each imported card goes: over the stored card with its source, else under its own ID. Checks `card_texts` against those cards. */
+function planCards(storage: SproutStorage, tables: Row): Map<unknown, string> {
+  const cards = new Map(rowsOf(tables, "ear_cards").map((card) => [card.id, card]));
+  const ids = new Map<unknown, string>();
+  for (const { id, source_kind, source_id } of cards.values()) {
+    if (typeof id !== "string" || !id) throw new Error("Invalid ear_cards.id");
+    if (typeof source_kind !== "string" || typeof source_id !== "string") continue;
+    const [stored] = storage.query<{ id: string }>("SELECT id FROM ear_cards WHERE source_kind = ? AND source_id = ? AND source_id != ''", source_kind, source_id);
+    if (stored) ids.set(id, stored.id);
+  }
+  const taken = new Set<unknown>(ids.values());
+  for (const id of cards.keys()) if (!ids.has(id)) ids.set(id, taken.has(id) ? crypto.randomUUID() : String(id));
+
+  const planned = new Map<string, Row>();
+  for (const card of rowsOf(tables, "ear_cards")) planned.set(ids.get(card.id)!, { ...planned.get(ids.get(card.id)!), ...card });
+  const texts = new Map<string, string>();
+  for (const { card_id, lang, text } of rowsOf(tables, "card_texts")) {
+    if (typeof card_id !== "string" || !isSupportedLanguage(lang) || typeof text !== "string" || !text) throw new Error("Invalid card_texts row");
+    const id = ids.get(card_id) ?? card_id;
+    const field = getLanguage(lang).bundled?.text ?? "id";
+    const value = planned.get(id)?.[field] ?? storage.query("SELECT * FROM ear_cards WHERE id = ?", id)[0]?.[field];
+    if (value === undefined) throw new Error("card_texts has no card");
+    if (field !== "id" && value !== text) throw new Error("card_texts contradicts its card");
+    if ((texts.get(`${lang} ${id}`) ?? text) !== text) throw new Error("card_texts has two texts for one card and language");
+    texts.set(`${lang} ${id}`, text);
+  }
+  return ids;
+}
+
+/** These update in place: replacing a card would delete its texts in every language. */
+const UPSERT_KEYS: Partial<Record<ExportTable, string>> = { ear_cards: "id", card_texts: "card_id, lang" };
 
 export async function migrationRequest(
   request: Request,
@@ -225,18 +263,20 @@ export async function migrationRequest(
     graph_progress: ["node_id", "mastery", "updated_at"],
     bite_history: ["bite_id", "day", "lane", "feedback", "seen_at"],
     solo_days: ["lane", "day", "bites"],
+    card_texts: ["card_id", "lang", "text", "reading", "notes", "audio_ref"],
   };
 
   try {
     const imported = storage.transaction(() => {
       const counts: Record<string, number> = {};
       const tableRecord = tables as Record<string, unknown>;
+      const cardIds = planCards(storage, tableRecord);
       for (const table of EXPORT_TABLES) {
         if (!Object.prototype.hasOwnProperty.call(tableRecord, table)) continue;
         const rows = tableRecord[table];
         if (rows === undefined) continue;
         if (!Array.isArray(rows)) throw new Error("Expected array for table");
-        if (rows.length > MAX_IMPORT_ROWS) throw new Error("Too many rows");
+        if (rows.length > MAX_IMPORT_ROWS * (table === "card_texts" ? languageIds.length : 1)) throw new Error("Too many rows");
         for (const row of rows) {
           if (!row || typeof row !== "object" || Array.isArray(row)) throw new Error("Invalid row");
           const rec = row as Record<string, unknown>;
@@ -244,7 +284,7 @@ export async function migrationRequest(
           const cols = allowedColumns[table].filter((col) => rec[col] !== undefined);
           if (cols.length === 0) throw new Error("Invalid row");
           const values: SqlValue[] = cols.map((col) => {
-            const val = rec[col];
+            const val = col === "card_id" || (table === "ear_cards" && col === "id") ? (cardIds.get(rec[col]) ?? rec[col]) : rec[col];
             if (val === null) return null;
             if (typeof val === "string") {
               return table === "course_progress" && (col === "lesson_id" || col === "course_id")
@@ -254,8 +294,10 @@ export async function migrationRequest(
             if (typeof val === "number" && Number.isFinite(val)) return val;
             throw new Error("Invalid column value");
           });
+          const key = UPSERT_KEYS[table];
+          const upsert = key && `ON CONFLICT (${key}) DO UPDATE SET ${cols.map((col) => `${col} = excluded.${col}`).join(", ")}`;
           storage.query(
-            `INSERT OR REPLACE INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`,
+            `INSERT ${key ? "" : "OR REPLACE "}INTO ${table} (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")}) ${upsert ?? ""}`,
             ...values,
           );
         }

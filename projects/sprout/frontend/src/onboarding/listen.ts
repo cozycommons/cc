@@ -1,4 +1,5 @@
-import { FeedManifest, WatchClipV3, type LaneType, type MediaRef } from "../../../src/contracts/watch.ts";
+import { FeedManifest, WatchClipV3, type MediaRef } from "../../../src/contracts/watch.ts";
+import type { StarterLanguage } from "../languages";
 import { fridgeApi } from "../api";
 import { fetchFridgeJson } from "../fridgeData";
 import { newestPerLabel, WATCH_FEED_LABEL } from "../libraries";
@@ -8,10 +9,10 @@ export interface ListenCheck extends Listen {
   audio: MediaRef | null;
 }
 
-export const starterChecks = (lane: LaneType): ListenCheck[] =>
+export const starterChecks = (lane: StarterLanguage): ListenCheck[] =>
   content[lane].listen.map((check) => ({ ...check, audio: null }));
 
-export async function clipChecks(lane: LaneType): Promise<ListenCheck[]> {
+export async function clipChecks(lane: StarterLanguage): Promise<ListenCheck[]> {
   const library = newestPerLabel(await fridgeApi.library()).find((item) => item.label === WATCH_FEED_LABEL);
   if (!library) return starterChecks(lane);
   const read = (path: string) => fetchFridgeJson(library.library_id, path, { maxAttempts: 3 });

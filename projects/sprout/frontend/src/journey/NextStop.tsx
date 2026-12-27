@@ -1,13 +1,14 @@
 import { Button } from "@ui-sdk/react/button";
 import { BookOpen, ChevronRight, Play } from "lucide-react";
-import type { CourseRef, LaneType } from "../../../src/contracts/watch.ts";
+import type { CourseRef } from "../../../src/contracts/watch.ts";
+import { langTag, type StarterLanguage } from "../languages";
 import type { ClipFocus } from "../shell";
 import type { StopLinks } from "./stopLinks";
 import { phrasesOf, type StopProgress } from "./stops";
 import "./road.css";
 
 interface NextStopProps {
-  lane: LaneType;
+  lane: StarterLanguage;
   progress: StopProgress;
   total: number;
   links: StopLinks;
@@ -19,7 +20,7 @@ interface NextStopProps {
 export function NextStop({ lane, progress, total, links, onOpen, onWatch, onCourse }: NextStopProps) {
   const { stop, number, spoken } = progress;
   const [phrase] = phrasesOf(stop, lane);
-  const lang = lane === "cantonese" ? "zh-HK" : "zh-TW";
+  const lang = langTag(lane);
   return (
     <section className="jr-next" aria-labelledby="jr-next">
       <div>

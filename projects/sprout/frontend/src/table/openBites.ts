@@ -1,4 +1,5 @@
 import type { BiteItem, LaneType } from "../../../src/contracts/watch.ts";
+import { hasStarterContent, starterLanguages, type StarterLanguage } from "../languages";
 import { syllablesOf } from "../words/syllables";
 
 export type Pool = [BiteItem[], BiteItem[], BiteItem[]];
@@ -47,7 +48,7 @@ const reply = (dish: Dish): BiteItem => ({
 const yue = "cantonese" as const;
 const cmn = "mandarin" as const;
 
-export const familyWeek: Record<LaneType, Pool> = {
+export const familyWeek: Record<StarterLanguage, Pool> = {
   cantonese: [
     [
       learn({
@@ -342,18 +343,18 @@ export const familyWeek: Record<LaneType, Pool> = {
 };
 
 export const openPool = [0, 1, 2].map((slot) => [
-  ...new Set([...familyWeek.cantonese[slot], ...familyWeek.mandarin[slot]]),
+  ...new Set(starterLanguages.flatMap((lane) => familyWeek[lane][slot])),
 ]) as Pool;
 
 const DAY_MS = 86_400_000;
 const FIRST_MONDAY = 4;
 
-/** The slot's starter bites, in order from the day's own. */
+/** The slot's starter bites, in order from the day's own. None for a language without them. */
 export function dishesFrom(slot: number, lane: LaneType, day: string): BiteItem[] {
-  const dishes = familyWeek[lane][slot - 1];
+  const dishes = hasStarterContent(lane) ? familyWeek[lane][slot - 1] : [];
   const count = Math.floor(Date.parse(day) / DAY_MS) - FIRST_MONDAY;
   const first = ((count % dishes.length) + dishes.length) % dishes.length;
   return [...dishes.slice(first), ...dishes.slice(0, first)];
 }
 
-export const dishOfDay = (slot: number, lane: LaneType, day: string): BiteItem => dishesFrom(slot, lane, day)[0];
+export const dishOfDay = (slot: number, lane: StarterLanguage, day: string): BiteItem => dishesFrom(slot, lane, day)[0];

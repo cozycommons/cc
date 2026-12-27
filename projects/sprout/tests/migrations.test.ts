@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { describe, expect, test } from "vitest";
 import { defaultUserPrefs } from "../src/contracts/defaults";
 import { runSproutMigrations, sproutMigrations } from "../src/migrations";
@@ -10,8 +10,14 @@ const NOW = Date.parse("2026-12-23T00:00:00.000Z");
 
 function database({ migrated = true } = {}) {
   const db = new DatabaseSync(":memory:");
+  const inserts = new Map<string, StatementSync>();
+  const prepare = (sql: string) => {
+    const statement = inserts.get(sql) ?? db.prepare(sql);
+    if (sql.startsWith("INSERT")) inserts.set(sql, statement);
+    return statement;
+  };
   const storage: SproutStorage = {
-    query: <T extends SqlRow>(sql: string, ...bindings: SqlValue[]) => db.prepare(sql).all(...bindings).map((row) => ({ ...row })) as T[],
+    query: <T extends SqlRow>(sql: string, ...bindings: SqlValue[]) => prepare(sql).all(...bindings).map((row) => ({ ...row })) as T[],
     transaction(callback) {
       db.exec("BEGIN");
       try {
@@ -37,7 +43,8 @@ function database({ migrated = true } = {}) {
     );
     return { status: response.status, body: await response.json() };
   };
-  return { storage, call };
+  const load = async (tables: object) => (await call("POST", "/_admin/import", { tables })).status;
+  return { storage, call, load };
 }
 
 function seedOldAccount(storage: SproutStorage) {
@@ -86,6 +93,133 @@ describe("migrations", () => {
     expect(() => runSproutMigrations(storage, NOW, [...sproutMigrations, next])).toThrow();
     expect(storage.query("SELECT name FROM sqlite_master WHERE name = 'half_done'")).toEqual([]);
     expect(() => runSproutMigrations(storage, NOW, [{ id: 1, name: "renamed", statements: [] }])).toThrow("Append a migration");
+  });
+});
+
+describe("card_texts", () => {
+  const texts = (storage: SproutStorage) => storage.query("SELECT card_id, lang, text, reading, notes, audio_ref FROM card_texts ORDER BY card_id, lang");
+  const row = (card_id: string, lang: string, text: string, reading = "") => ({ card_id, lang, text, reading, notes: "", audio_ref: null });
+  const reads = async ({ call }: ReturnType<typeof database>) => Promise.all(
+    ["state", "cards", "words", "graph/progress", "brief", "phrase-packs", "corpus"].map(async (path) => (await call("GET", `/api/sprout/${path}`)).body));
+
+  /** An account as migration 4 left it, with a card of every shape, reviews, known words and a locked day. */
+  function shipped() {
+    const db = database({ migrated: false });
+    const { storage } = db;
+    runSproutMigrations(storage, NOW, sproutMigrations.slice(0, 4));
+    const at = "2026-12-01T00:00:00.000Z";
+    const cards = [["both", "其實", "kei4 sat6", "其實", "qí shí", 3, 9.5], ["canto", "唔該", "m4 goi1", "", "", 1, 2.5], ["mando", "", "", "謝謝", "xiè xie", 0, 1], ["none", "", "", "", "", 0, 1]];
+    for (const [id, canto, jyutping, mando, pinyin, reps, stability] of cards) {
+      storage.query("INSERT INTO ear_cards VALUES (?, 'custom', '', '', ?, ?, ?, ?, 'meaning', 'note', ?, 5.5, ?, 1, 0, NULL, ?)", id, canto, jyutping, mando, pinyin, stability, reps, at);
+    }
+    storage.query("INSERT INTO review_logs VALUES ('log', 'both', 3, ?, 0, 'speak')", at);
+    storage.query("INSERT INTO known_words VALUES ('cantonese', '唔該', 'm4 goi1', 'tap', ?)", at);
+    storage.query("INSERT INTO saved_words (card_id, lane, word, reading, created_at) VALUES ('canto', 'cantonese', '唔該', 'm4 goi1', ?)", at);
+    storage.query("INSERT INTO graph_progress VALUES ('char:實', 2, ?)", at);
+    storage.query("INSERT INTO level_profiles VALUES ('mandarin', 2, 60, 1, 3, '', ?)", at);
+    storage.query("INSERT INTO bite_history (bite_id, day, lane, seen_at) VALUES ('tea', '2026-12-20', 'mandarin', ?)", at);
+    storage.query("INSERT INTO solo_days VALUES ('mandarin', '2026-12-20', '[]')");
+    storage.query("INSERT INTO course_progress VALUES ('lesson-1', 'course-1', ?)", at);
+    return db;
+  }
+
+  test("an upgrade copies both languages and changes nothing a learner already had", async () => {
+    const db = shipped();
+    const { storage } = db;
+    const tables = ["ear_cards", "review_logs", "known_words", "saved_words", "graph_progress", "level_profiles", "bite_history", "solo_days", "course_progress"];
+    const dump = () => tables.map((table) => storage.query(`SELECT * FROM ${table}`));
+    const before = dump();
+    runSproutMigrations(storage, NOW);
+    runSproutMigrations(storage, NOW + 1);
+    expect(dump()).toEqual(before);
+    expect(texts(storage)).toEqual([
+      row("both", "cantonese", "其實", "kei4 sat6"), row("both", "mandarin", "其實", "qí shí"), row("canto", "cantonese", "唔該", "m4 goi1"), row("mando", "mandarin", "謝謝", "xiè xie"),
+    ]);
+    const [state, { cards }] = (await reads(db)) as [Record<string, unknown>, { cards: SqlRow[] }];
+    expect(cards).toEqual(storage.query("SELECT * FROM ear_cards ORDER BY id"));
+    expect(state).toMatchObject({ stats: { total_cards: 4, due_cards: 3, mastered_cards: 1 }, recent_bites: [{ id: "tea", day: "2026-12-20" }], completed_lessons: ["lesson-1"] });
+    expect(state.ear_cards).toEqual(expect.arrayContaining(cards));
+  });
+
+  const recursion = ["OFF", "ON"].map((mode) => `PRAGMA recursive_triggers = ${mode}`);
+  test.each(recursion)("both tables follow every writer, and keep notes and audio: %s", async (pragma) => {
+    const { storage, call } = shipped();
+    runSproutMigrations(storage, NOW);
+    storage.query(pragma);
+    storage.query("INSERT INTO card_texts (card_id, lang, text) VALUES ('canto', 'spanish', 'gracias')");
+    storage.query("UPDATE card_texts SET text = '乙', notes = 'polite' WHERE card_id = 'canto' AND lang = 'cantonese'");
+    storage.query("UPDATE ear_cards SET canto_jyutping = 'jyut6', reps = 5 WHERE id = 'canto'");
+    storage.query("INSERT INTO card_texts (card_id, lang, text) VALUES ('canto', 'mandarin', '甲')");
+    storage.query("UPDATE card_texts SET text = '丙' WHERE card_id = 'canto' AND lang = 'mandarin'");
+    storage.query("UPDATE ear_cards SET canto_trad = '' WHERE id = 'both'");
+    storage.query("DELETE FROM card_texts WHERE card_id = 'both'");
+    storage.query("DELETE FROM ear_cards WHERE id = 'mando'");
+    expect(() => storage.query("UPDATE card_texts SET card_id = 'both'")).toThrow("Insert");
+    const cantonese = { ...row("canto", "cantonese", "乙", "jyut6"), notes: "polite" };
+    expect(texts(storage)).toEqual([cantonese, row("canto", "mandarin", "丙"), row("canto", "spanish", "gracias")]);
+    expect((await call("GET", "/api/sprout/cards")).body).toMatchObject({ cards: [
+      { id: "both", canto_trad: "", mando_trad: "" }, { id: "canto", canto_trad: "乙", canto_jyutping: "jyut6", mando_trad: "丙", texts: { cantonese: { text: "乙" } } }, { id: "none" },
+    ] });
+  });
+
+  const card = (id: string, source_id = "", canto_trad = "甲") => ({ id, source_kind: "custom", source_id, canto_trad, english: "x", due_at: 0, created_at: "" });
+  test.each(recursion)("importing a card again, by ID or by source, keeps its texts and orphans nothing: %s", async (pragma) => {
+    const { storage, load } = database();
+    storage.query(pragma);
+    await load({ ear_cards: [card("a", "s")] });
+    storage.query("UPDATE card_texts SET notes = 'n', audio_ref = '{}'");
+    storage.query("INSERT INTO card_texts VALUES ('a', 'spanish', 'hola', '', 'n', '{}')");
+    const kept = texts(storage);
+    expect(await load({ ear_cards: [card("a", "s")] })).toBe(200);
+    expect(texts(storage)).toEqual(kept);
+    expect(await load({ ear_cards: [card("b", "s"), card("a", "t", "乙")], review_logs: [{ id: "log", card_id: "b", rating: 3, reviewed_at: "" }], card_texts: [{ card_id: "b", lang: "cantonese", text: "甲" }] })).toBe(200);
+    expect(storage.query("SELECT source_id, canto_trad FROM ear_cards ORDER BY source_id")).toEqual([{ source_id: "s", canto_trad: "甲" }, { source_id: "t", canto_trad: "乙" }]);
+    expect(texts(storage)).toEqual(expect.arrayContaining(kept));
+    expect(storage.query("SELECT card_id FROM review_logs")).toEqual([{ card_id: "a" }]);
+    expect(storage.query("SELECT card_id FROM card_texts WHERE card_id NOT IN (SELECT id FROM ear_cards)")).toEqual([]);
+  });
+
+  test("an import with an unknown language, no card or text its card contradicts changes nothing, whichever ID a text names", async () => {
+    const { storage, load, call } = database();
+    await load({ ear_cards: [card("old"), card("stored", "s")] });
+    const before = await call("GET", "/_admin/export");
+    const again = (text: SqlRow) => load({ ear_cards: [card("new"), card("moved", "s", "乙")], card_texts: [row("new", "spanish", "hola"), row("stored", "spanish", "sí"), text] });
+    for (const bad of [
+      row("new", "klingon", "nuqneH"), row("missing", "spanish", "hola"), row("new", "cantonese", "乙"), row("old", "mandarin", "乙"),
+      row("stored", "cantonese", "甲"), row("moved", "cantonese", "甲"), row("moved", "spanish", "no"),
+    ]) {
+      expect(await again(bad), `${bad.card_id} ${bad.text}`).toBe(422);
+      expect(await call("GET", "/_admin/export")).toEqual(before);
+    }
+    expect(await again(row("stored", "cantonese", "乙"))).toBe(200);
+    expect(storage.query("SELECT id, canto_trad, lang, text FROM ear_cards JOIN card_texts ON card_id = id WHERE source_id = 's' ORDER BY lang"))
+      .toEqual([{ id: "stored", canto_trad: "乙", lang: "cantonese", text: "乙" }, { id: "stored", canto_trad: "乙", lang: "spanish", text: "sí" }]);
+  });
+
+  test("a third language is saved, reviewed, exported and deleted like the others", async () => {
+    const source = database();
+    const audio_ref = { label: "sprout-curriculum", path: "audio/hola.mp3" };
+    const made = await source.call("POST", "/api/sprout/cards", { english: "hello", canto_trad: "你好", canto_jyutping: "nei5 hou2", texts: { spanish: { text: "hola", notes: "informal", audio_ref } } });
+    const spanish = { text: "hola", reading: "", notes: "informal", audio_ref };
+    expect(made).toMatchObject({ status: 201, body: { canto_trad: "你好", mando_trad: "", texts: { spanish } } });
+    const plain = await source.call("POST", "/api/sprout/cards", { english: "thanks", mando_trad: "謝謝" });
+    expect(plain.body).not.toHaveProperty("texts");
+    const dump = await source.call("GET", "/_admin/export");
+    const target = database();
+    expect((await target.call("POST", "/_admin/import", dump.body)).status).toBe(200);
+    expect((await target.call("GET", "/_admin/export")).body).toEqual(dump.body);
+    const { id } = made.body as { id: string };
+    expect((await target.call("POST", "/api/sprout/review", { card_id: id, rating: 3 })).body).toMatchObject({ card: { reps: 1, texts: { spanish } } });
+    expect((await target.call("DELETE", `/api/sprout/cards/${id}`)).status).toBe(200);
+    expect(texts(target.storage)).toEqual([row((plain.body as { id: string }).id, "mandarin", "謝謝")]);
+  });
+
+  test("a backup from before card_texts fills it, and a full-size one is not too big", async () => {
+    const { storage, call } = database();
+    const ear_cards = Array.from({ length: 3000 }, (_, i) => ({ id: `card-${i}`, source_kind: "custom", source_id: "", canto_trad: "好", mando_trad: "好", english: "good", due_at: 0, created_at: "" }));
+    expect((await call("POST", "/_admin/import", { tables: { ear_cards } })).status).toBe(200);
+    expect(storage.query("SELECT COUNT(*) AS n FROM card_texts")).toEqual([{ n: 6000 }]);
+    expect((await call("POST", "/_admin/import", (await call("GET", "/_admin/export")).body)).status).toBe(200);
   });
 });
 

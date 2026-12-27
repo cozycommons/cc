@@ -120,6 +120,15 @@ describe("Words study session", () => {
     expect(dueSession([item], known("review"), 1)).toEqual([item]);
   });
 
+  test("a card shows the learner's language, then any it has, and names the other side", () => {
+    const pair = { ...card, mando_trad: "結帳", mando_pinyin: "jié zhàng" };
+    expect(studyItem(pair, null, "mandarin")).toMatchObject({ lane: "mandarin", text: "結帳", bridge: "埋單 (maai4 daan1)", bridgeName: "HK Cantonese" });
+    expect(studyItem(pair, null, "cantonese")).toMatchObject({ lane: "cantonese", text: "埋單", bridge: "結帳 (jié zhàng)", bridgeName: "Taiwan Mandarin" });
+    expect(studyItem(card, null, "mandarin")).toMatchObject({ lane: "cantonese", text: "埋單", bridge: "", bridgeName: "" });
+    const spanish = { ...card, canto_trad: "", canto_jyutping: "", texts: { spanish: { text: "la cuenta", reading: "", notes: "", audio_ref: null } } };
+    expect(studyItem(spanish, null, "cantonese")).toMatchObject({ lane: "spanish", text: "la cuenta", bridge: "" });
+  });
+
   test("say it tests recall before the flip and counts as speaking only once it passes", async () => {
     await render();
     await click("Study");

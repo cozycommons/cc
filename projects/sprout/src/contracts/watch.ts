@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { getLanguage, languageIds, scoredLanguages, type LanguageId } from "../languages.ts";
 
-export const Lane = z.enum(["cantonese", "mandarin"]);
-export type LaneType = z.infer<typeof Lane>;
+export const Lane = z.enum(languageIds);
+export type LaneType = LanguageId;
+export const ScoredLane = z.enum(scoredLanguages);
 
 export const Slug = z
   .string()
@@ -49,7 +51,7 @@ const ms = z.int().nonnegative();
 const LexKey = z
   .string()
   .max(240)
-  .regex(/^(?:cantonese|mandarin):[^:]+:[^:]+$/)
+  .regex(new RegExp(`^(?:${languageIds.join("|")}):[^:]+:[^:]+$`))
   .describe("<lane>:<word>:<dictionary reading>");
 
 const isHan = (value: string) => /^\p{Script=Han}$/u.test(value);
@@ -153,12 +155,14 @@ export function hanOf(text: string): string {
 export const cantoneseReading = /^[a-z]+[1-6]$/;
 
 export function readingProblem(lane: LaneType, reading: string, tone: number): string | null {
-  if (lane === "cantonese") {
-    if (!cantoneseReading.test(reading)) return "Cantonese readings are numbered Jyutping, one syllable each";
+  const { label, readingSystem, tones } = getLanguage(lane);
+  if (tones === 0) return `${label} has no tones to check`;
+  if (readingSystem === "jyutping") {
+    if (!cantoneseReading.test(reading)) return `${label} readings are numbered Jyutping, one syllable each`;
     return reading.endsWith(String(tone)) ? null : "Tone does not match the Jyutping number";
   }
-  if (tone > 5) return "Mandarin tones run from 1 to 5";
-  return /\d/.test(reading) ? "Mandarin readings are tone-marked Pinyin" : null;
+  if (tone > tones) return `${label} tones run from 1 to ${tones}`;
+  return /\d/.test(reading) ? `${label} readings are tone-marked Pinyin` : null;
 }
 
 export const WatchClipV3 = z
@@ -375,7 +379,7 @@ const BitePhrase = z.strictObject({
   id: Slug,
   text: z.string().min(1).max(200),
   english: z.string().min(1).max(300),
-  syllables: z.array(BiteSyllable).min(1).max(40),
+  syllables: z.array(BiteSyllable).max(40).describe("One per Han character. Empty for a language without tones."),
   audio: BiteAudio.nullable().describe("Null until good audio exists. Do not fill the gap with browser speech."),
   f0: F0Track.nullable(),
 });
@@ -417,6 +421,7 @@ export const BiteItem = z
     const ids = new Set(bite.phrases.map((phrase) => phrase.id));
     if (ids.size !== bite.phrases.length) fail(["phrases"], "Duplicate phrase id");
     bite.phrases.forEach((phrase, p) => {
+      if (phrase.syllables.length === 0 && getLanguage(bite.lane).tones > 0) fail(["phrases", p, "syllables"], "Needs at least one syllable");
       if (phrase.syllables.map((syllable) => syllable.char).join("") !== hanOf(phrase.text)) {
         fail(["phrases", p, "syllables"], "Needs one syllable per Han character");
       }

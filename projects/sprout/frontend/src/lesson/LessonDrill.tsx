@@ -4,6 +4,7 @@ import { Input } from "@ui-sdk/react/input";
 import { Textarea } from "@ui-sdk/react/textarea";
 import { Check, Mic, Volume2 } from "lucide-react";
 import type { LaneType } from "../../../src/contracts/watch.ts";
+import { langTag, readingName } from "../languages";
 import type { FridgeLibraryItem } from "../api";
 import { readStored, writeStored } from "../courseProgress";
 import type { CatalogDrill } from "../roadmapModel";
@@ -34,20 +35,19 @@ interface LinesProps {
 }
 
 const SLOW = 0.7;
-const langOf = (lane: LaneType) => (lane === "cantonese" ? "zh-HK" : "zh-TW");
 
 function Written({ lane, line, heard }: { lane: LaneType; line: DrillLine; heard?: boolean[] }) {
   const syllables = syllablesOf(lane, line.text, line.reading);
   if (!syllables) {
     return (
-      <div className="ld-plain" lang={langOf(lane)}>
+      <div className="ld-plain" lang={langTag(lane)}>
         <p>{line.text}</p>
         <p>{line.reading}</p>
       </div>
     );
   }
   return (
-    <ol className="ld-written" lang={langOf(lane)} aria-label={line.text}>
+    <ol className="ld-written" lang={langTag(lane)} aria-label={line.text}>
       {syllables.map((syllable, index) => (
         <li key={index} data-missed={heard ? !heard[index] : undefined}>
           <span className="ld-reading">{syllable.reading}</span>
@@ -161,7 +161,7 @@ function Listening({ lane, lines, results, onResult, onRestart, audio, onSay }: 
             ref={input}
             className="ld-input"
             aria-label="What you hear"
-            placeholder={lane === "cantonese" ? "Type the Jyutping or characters" : "Type the Pinyin or characters"}
+            placeholder={`Type the ${readingName(lane)} or characters`}
             autoCapitalize="none"
             autoComplete="off"
             autoCorrect="off"

@@ -1,4 +1,5 @@
-import type { CourseRef, FeedManifest, LaneType } from "../../../src/contracts/watch.ts";
+import type { CourseRef, FeedManifest } from "../../../src/contracts/watch.ts";
+import type { StarterLanguage } from "../languages";
 import { coursesOf, uniqueCourses, type Graph } from "../graph/model";
 import { minutes, shortCourse, type CourseModel } from "../original/courses";
 import type { ClipFocus } from "../shell";
@@ -69,7 +70,7 @@ export function coursesForNodes(
 export function clipsForNodes(
   nodes: readonly string[],
   options: {
-    lane: LaneType;
+    lane: StarterLanguage;
     feed?: FeedManifest | null;
     graph?: Graph | null;
     kidsOnly?: boolean;
@@ -172,7 +173,7 @@ export function clipsForNodes(
 
 export function stopLinksFor(
   stop: Stop,
-  lane: LaneType,
+  lane: StarterLanguage,
   options: {
     graph?: Graph | null;
     feed?: FeedManifest | null;

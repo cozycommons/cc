@@ -7,7 +7,7 @@ import type {
   ToneCoachResult,
   Verdict,
 } from "../../../src/contracts/speech.ts";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import type { ScoredLanguage } from "../languages";
 import { toneContourTargets } from "../pitch";
 
 type AsrSyllable = AsrScore["syllables"][number];
@@ -17,7 +17,7 @@ const PASS_ACCURACY: Record<Strictness, number> = { gentle: 0.6, normal: 0.8, st
 const MIN_JUDGED = 1 / 3;
 const HERITAGE_TONES = ["2 5", "3 6"];
 
-const toneOf = (char: string, reading: string, lane: LaneType) => toneContourTargets([[char, reading]], lane)[0]?.tone;
+const toneOf = (char: string, reading: string, lane: ScoredLanguage) => toneContourTargets([[char, reading]], lane)[0]?.tone;
 
 function sameForHeritage(a: number | undefined, b: number): boolean {
   return a !== undefined && HERITAGE_TONES.includes([a, b].sort().join(" "));

@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Check, ChevronLeft, Mic, Volume2 } from "lucide-react";
 import type { CurriculumDialogue, CurriculumManifest, CurriculumPhrase, CurriculumRoleplay } from "../../../src/contracts/curriculum.ts";
 import type { FridgeLibraryItem } from "../api";
+import { getLanguage, languageFromTag } from "../languages";
 import { sayRequest } from "../lesson/drill";
 import type { ShellProps } from "../shell";
 import "../table/table.css";
@@ -80,6 +81,8 @@ function LessonPlayer({ curriculum, lesson, library, onShadow, onDone, onClose }
   const names = useMemo(() => new Map(curriculum.characters.map(({ id, name }) => [id, name])), [curriculum]);
   const screen = screens[index];
   const { code, speech } = curriculum.language;
+  const known = languageFromTag(code);
+  const dir = known ? getLanguage(known).direction : "auto";
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
 
   const line: LineView = (phrase, mine = false) => {
@@ -92,7 +95,7 @@ function LessonPlayer({ curriculum, lesson, library, onShadow, onDone, onClose }
     const say = () => request && onShadow({ ...request, audio: request.audio && { ...request.audio, libraryId: library.library_id } });
     return (
       <div className="tb-phrase" data-mine={mine}>
-        <strong lang={code}>{phrase.text}</strong>
+        <strong lang={code} dir={dir}>{phrase.text}</strong>
         {phrase.reading && <span className="tb-reading">{phrase.reading}</span>}
         <span>{phrase.english}</span>
         <div className="tb-row">

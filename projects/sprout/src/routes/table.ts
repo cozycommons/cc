@@ -20,7 +20,8 @@ export const LockBitesInput = z.strictObject({
   day: TableDay,
   bites: z
     .array(TableBiteSlot)
-    .length(BITES_PER_DAY)
+    .min(1)
+    .max(BITES_PER_DAY)
     .refine((bites) => new Set(bites.map((bite) => bite.slot)).size === bites.length, "One bite per slot"),
 });
 

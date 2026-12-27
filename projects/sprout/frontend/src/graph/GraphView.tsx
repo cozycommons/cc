@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { Star } from "lucide-react";
 import { masteryNames, type GraphProgress, type NodeMastery } from "../../../src/contracts/graph.ts";
+import { langTag } from "../languages";
 import type { FridgeLibraryItem } from "../api";
 import { graphApi } from "../clients/graph";
 import type { ShellProps } from "../shell";
@@ -161,7 +162,7 @@ export function GraphView({ lane, prefs, onPrefsChange, onOpenClip, onOpenCourse
             {suggestions.map((suggestion) => (
               <li key={suggestion.nodeId}>
                 <Button className="lg-next-open" onClick={() => select(suggestion.nodeId)}>
-                  <strong lang={lane === "cantonese" ? "zh-HK" : "zh-TW"}>{view.nodes.get(suggestion.nodeId)?.label}</strong>
+                  <strong lang={langTag(lane)}>{view.nodes.get(suggestion.nodeId)?.label}</strong>
                   <span>{suggestion.headline}</span>
                 </Button>
                 <Button

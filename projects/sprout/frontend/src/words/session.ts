@@ -1,5 +1,6 @@
 import type { LaneType } from "../../../src/contracts/watch.ts";
 import type { KnownWord, SavedWord } from "../../../src/contracts/words.ts";
+import { bridgeNames, cardTexts, hasStarterContent, labelOf } from "../languages";
 import { KNOWN_REPS } from "../../../src/fsrs";
 import type { EarCard } from "../api";
 
@@ -13,6 +14,7 @@ export interface StudyItem {
   text: string;
   reading: string;
   bridge: string;
+  bridgeName: string;
 }
 
 export interface Turn {
@@ -21,16 +23,16 @@ export interface Turn {
 }
 
 export function studyItem(card: EarCard, saved: SavedWord | null, lane: LaneType): StudyItem {
-  const canto = { lane: "cantonese" as const, text: card.canto_trad, reading: card.canto_jyutping };
-  const mando = { lane: "mandarin" as const, text: card.mando_trad, reading: card.mando_pinyin };
-  const [first, second] = (saved?.lane ?? lane) === "cantonese" ? [canto, mando] : [mando, canto];
-  const shown = first.text ? first : second;
-  const other = shown === first ? second : first;
+  const wanted = saved?.lane ?? lane;
+  const texts = cardTexts(card);
+  const shown = texts.find((entry) => entry.lane === wanted) ?? texts[0] ?? { lane: wanted, text: "", reading: "" };
+  const other = texts.find((entry) => entry !== shown);
   return {
     card,
     saved,
     ...shown,
-    bridge: other.text ? `${other.text}${other.reading ? ` (${other.reading})` : ""}` : "",
+    bridge: other ? `${other.text}${other.reading ? ` (${other.reading})` : ""}` : "",
+    bridgeName: !other ? "" : hasStarterContent(other.lane) ? bridgeNames[other.lane].name : labelOf(other.lane),
   };
 }
 

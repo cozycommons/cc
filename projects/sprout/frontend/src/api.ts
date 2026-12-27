@@ -1,10 +1,12 @@
 import type { RecentBite } from "../../src/contracts/table.ts";
 import type { LaneType } from "../../src/contracts/watch.ts";
-import type { ReviewExtras, UserPrefs } from "../../src/contracts/words.ts";
+import type { CardText, ReviewExtras, UserPrefs } from "../../src/contracts/words.ts";
+import type { StarterLanguage } from "./languages";
 import { isLibraryList } from "./libraries";
 import { isRead, REQUEST_MS, SIGNED_OUT_EVENT, steadyFetch, within } from "./steady";
 
-export type Lane = LaneType;
+/** The language the app is in. Saved words, cards and phrases can be in any `LaneType`. */
+export type Lane = StarterLanguage;
 
 export interface SproutHealth {
   status: string;
@@ -22,7 +24,7 @@ export interface SproutPrefs {
 }
 
 export interface LevelProfile {
-  lane: Lane;
+  lane: LaneType;
   ear_band: number;
   tone_score: number;
   read_band: number;
@@ -49,11 +51,12 @@ export interface EarCard {
   due_at: number;
   last_reviewed_at: string | null;
   created_at: string;
+  texts?: Partial<Record<LaneType, CardText>>;
 }
 
 export interface TutorSession {
   id: string;
-  lane: Lane;
+  lane: LaneType;
   title: string;
   extracted_count: number;
   created_at: string;
@@ -121,7 +124,7 @@ export interface PhrasePack {
 
 export interface MinimalPair {
   id: string;
-  language: Lane;
+  language: LaneType;
   contrast: string;
   focus: string;
   tip: string;
@@ -151,7 +154,7 @@ export interface OpenBank {
 
 export interface CorpusItem {
   id: string;
-  language: Lane;
+  language: LaneType;
   text: string;
   reading: string;
   english: string;
@@ -168,7 +171,7 @@ export interface CorpusSearchResult {
 }
 
 export interface TutorBrief {
-  lane: Lane;
+  lane: LaneType;
   profile: LevelProfile | null;
   markdown: string;
 }
@@ -248,6 +251,7 @@ export const sproutApi = {
     canto_jyutping?: string;
     mando_trad?: string;
     mando_pinyin?: string;
+    texts?: Partial<Record<LaneType, Partial<CardText> & Pick<CardText, "text">>>;
     english: string;
     bridge_note?: string;
   }) => api<EarCard>("/api/sprout/cards", { method: "POST", body: JSON.stringify(card) }),
@@ -258,21 +262,21 @@ export const sproutApi = {
       body: JSON.stringify({ card_id, rating, ...extras }),
     }),
   saveLevelSet: (input: {
-    lane: Lane;
+    lane: LaneType;
     ear_band: number;
     tone_score: number;
     read_band: number;
     speak_band: number;
     summary: string;
   }) => api<LevelProfile>("/api/sprout/level-set", { method: "POST", body: JSON.stringify(input) }),
-  searchCorpus: (q = "", language?: Lane) => {
+  searchCorpus: (q = "", language?: LaneType) => {
     const qs = new URLSearchParams({ include_open: "1" });
     if (q) qs.set("q", q);
     if (language) qs.set("language", language);
     return api<CorpusSearchResult>(`/api/sprout/corpus?${qs.toString()}`);
   },
   ingestCorpus: (
-    items: { language: Lane; text: string; reading?: string; english?: string; source_label?: string; notes?: string }[],
+    items: { language: LaneType; text: string; reading?: string; english?: string; source_label?: string; notes?: string }[],
     add_to_review = false,
   ) =>
     api<{ inserted: number; duplicates: number; cards_added: number }>("/api/sprout/corpus/ingest", {
@@ -282,7 +286,7 @@ export const sproutApi = {
   deleteCorpusItem: (id: string) =>
     api<{ deleted: boolean }>(`/api/sprout/corpus/${encodeURIComponent(id)}`, { method: "DELETE" }),
   saveTutorSession: (input: {
-    lane: Lane;
+    lane: LaneType;
     title: string;
     raw_notes: string;
     ingest_lines?: boolean;

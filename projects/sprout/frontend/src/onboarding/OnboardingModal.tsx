@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Dialog, DialogBackdrop, DialogContent, DialogDescription, DialogTitle } from "@ui-sdk/react/dialog";
 import { Check, ChevronLeft, Mic, Volume2 } from "lucide-react";
 import type { AudiencePreset, ReadingMode } from "../../../src/contracts/words.ts";
+import { getLanguage, labelOf, readingName, starterLanguages } from "../languages";
 import { sproutApi, type Lane } from "../api";
 import { AvatarPicker, companionOf } from "../Avatar";
 import { Bubble } from "../critters/Bubble";
@@ -83,9 +84,8 @@ const comfortOptions: readonly [string, string][] = [
 ];
 
 const laneChoices: { id: LaneChoice; scenes: Lane[]; name: string; hanzi: string; note: string }[] = [
-  { id: "cantonese", scenes: ["cantonese"], name: "Cantonese", hanzi: "廣東話", note: "Hong Kong" },
-  { id: "mandarin", scenes: ["mandarin"], name: "Mandarin", hanzi: "國語", note: "Taiwan" },
-  { id: "both", scenes: ["cantonese", "mandarin"], name: "Both", hanzi: "廣東話 · 國語", note: "Switch at the top" },
+  ...starterLanguages.map((id) => ({ id, scenes: [id], name: labelOf(id), hanzi: getLanguage(id).nativeLabel, note: getLanguage(id).region })),
+  { id: "both", scenes: starterLanguages, name: "Both", hanzi: starterLanguages.map((id) => getLanguage(id).nativeLabel).join(" · "), note: "Switch at the top" },
 ];
 
 const audience: { id: AudiencePreset; name: string; note: string }[] = [
@@ -95,7 +95,7 @@ const audience: { id: AudiencePreset; name: string; note: string }[] = [
 
 const readingModeOptions = (lane: Lane): [ReadingMode, string][] => [
   ["both", "Both"],
-  ["reading", lane === "cantonese" ? "Jyutping only" : "Pinyin only"],
+  ["reading", `${readingName(lane)} only`],
   ["hanzi", "Characters only"],
 ];
 

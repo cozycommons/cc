@@ -1,4 +1,5 @@
-import { z } from "zod";
+import type { z } from "zod";
+import { insertCard, readCards } from "../cards";
 import { defaultDisplayOpts, defaultUserPrefs } from "../contracts/defaults.ts";
 import { lexKeyOf, MediaRef, Slug } from "../contracts/watch.ts";
 import {
@@ -15,7 +16,7 @@ import {
 import { KNOWN_REPS, scheduleFsrs } from "../fsrs";
 import { ApiError, ReviewInput } from "../schemas";
 import { json, type SproutStorage, type SqlRow } from "../storage";
-import { parseBody, type RouteHandler } from "./context";
+import { parseBody, parseJson, type RouteHandler } from "./context";
 
 interface UserPrefsRow extends SqlRow {
   strictness: string;
@@ -29,16 +30,6 @@ interface UserPrefsRow extends SqlRow {
   avatar_id: string | null;
   journey_marks: string;
   updated_at: string;
-}
-
-function parseJson<T>(schema: z.ZodType<T>, raw: string | null, fallback: T): T {
-  if (raw === null) return fallback;
-  try {
-    const parsed = schema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : fallback;
-  } catch {
-    return fallback;
-  }
 }
 
 export function readUserPrefs(storage: SproutStorage): UserPrefs {
@@ -164,26 +155,9 @@ function saveWord(storage: SproutStorage, input: z.infer<typeof SaveWordInput>, 
       "SELECT id FROM ear_cards WHERE source_kind = 'watch' AND source_id = ?",
       sourceId,
     )[0];
-    const cardId = orphan?.id ?? crypto.randomUUID();
-    const canto = input.lane === "cantonese";
-    if (!orphan) {
-      storage.query(
-        `INSERT INTO ear_cards (
-          id, source_kind, source_id, pack_id, canto_trad, canto_jyutping,
-          mando_trad, mando_pinyin, english, bridge_note, stability, difficulty,
-          reps, lapses, due_at, last_reviewed_at, created_at
-        ) VALUES (?, 'watch', ?, '', ?, ?, ?, ?, ?, '', 1.0, 5.0, 0, 0, ?, NULL, ?)`,
-        cardId,
-        sourceId,
-        canto ? input.word : "",
-        canto ? input.reading : "",
-        canto ? "" : input.word,
-        canto ? "" : input.reading,
-        input.english,
-        now,
-        createdAt,
-      );
-    }
+    const cardId = orphan?.id ?? insertCard(storage, {
+      source_kind: "watch", source_id: sourceId, texts: { [input.lane]: { text: input.word, reading: input.reading } }, english: input.english,
+    }, now);
     storage.query(
       `INSERT INTO saved_words (
         card_id, lane, word, reading, clip_id, line_id, word_id, line_text, line_english,
@@ -246,7 +220,7 @@ export function reviewWord(storage: SproutStorage, input: z.infer<typeof ReviewI
       );
     }
     return {
-      card: storage.query("SELECT * FROM ear_cards WHERE id = ?", cardId)[0],
+      card: readCards(storage, "WHERE id = ?", cardId)[0],
       interval_days: next.interval_days,
     };
   });

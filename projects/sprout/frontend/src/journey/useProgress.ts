@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { GraphProgress, NodeMastery } from "../../../src/contracts/graph.ts";
 import type { LaneType } from "../../../src/contracts/watch.ts";
 import type { KnownWord } from "../../../src/contracts/words.ts";
+import { cardTexts } from "../languages";
 import type { EarCard } from "../api";
 import { graphApi } from "../clients/graph";
 import { wordsApi } from "../clients/words";
@@ -43,9 +44,8 @@ export function countLearnedWords(
   }
   for (const card of cards) {
     if (card.source_kind === "watch" || card.reps < 2 || card.stability < 3) continue;
-    const text = lane === "cantonese" ? card.canto_trad.trim() : card.mando_trad.trim();
-    const reading = lane === "cantonese" ? card.canto_jyutping.trim() : card.mando_pinyin.trim();
-    if (text) seen.add(`${text}:${reading}`);
+    const own = cardTexts(card).find((entry) => entry.lane === lane);
+    if (own?.text.trim()) seen.add(`${own.text.trim()}:${own.reading.trim()}`);
   }
   return seen.size;
 }

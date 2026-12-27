@@ -7,7 +7,7 @@ import { within } from "../steady";
 const SoloDay = z.object({
   lane: Lane,
   day: TableDay,
-  bites: z.array(TableBiteSlot).length(3),
+  bites: z.array(TableBiteSlot).min(1).max(3),
   done: z.record(z.string(), z.number().nullable()),
   /** The account has these bites, so every device shows them. */
   locked: z.boolean().default(false),

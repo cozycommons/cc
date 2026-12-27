@@ -1,5 +1,6 @@
 import type { FridgeLibraryItem } from "./api";
 import type { LaneType } from "../../src/contracts/watch.ts";
+import { languageIds } from "./languages";
 import { loadFridgeCatalog } from "./fridgeData";
 import { asCourse, courseModel, teachesLanguage, type CourseModel } from "./original/courses";
 import { prefetchUpcomingLessons } from "./prefetch";
@@ -43,7 +44,8 @@ export function loadSelectedCourse(userId: string | null): string | null {
 }
 
 export function courseLane({ title, fridgeLabel }: Pick<CatalogCourse, "title" | "fridgeLabel">): LaneType {
-  return /kickstarter/i.test(title) || fridgeLabel.startsWith("sprout-cantonese") ? "cantonese" : "mandarin";
+  if (/kickstarter/i.test(title)) return "cantonese";
+  return languageIds.find((id) => fridgeLabel.startsWith(`sprout-${id}`)) ?? "mandarin";
 }
 
 export function courseModels(

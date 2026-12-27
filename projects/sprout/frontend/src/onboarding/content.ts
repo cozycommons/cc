@@ -1,4 +1,4 @@
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import type { StarterLanguage } from "../languages";
 import type { Saying } from "../critters/Bubble";
 
 export interface Listen {
@@ -14,7 +14,7 @@ interface LaneContent {
   say: readonly [string, string];
 }
 
-export const content: Record<LaneType, LaneContent> = {
+export const content: Record<StarterLanguage, LaneContent> = {
   cantonese: {
     readCards: ["你", "食飯", "唔該晒", "劇透"],
     listen: [
@@ -45,7 +45,7 @@ export const content: Record<LaneType, LaneContent> = {
 
 const saying = (text: string, reading: string, english: string): Saying => ({ text, reading, english });
 
-export const stamps: Record<LaneType, string> = { cantonese: "掂", mandarin: "讚" };
+export const stamps: Record<StarterLanguage, string> = { cantonese: "掂", mandarin: "讚" };
 
 export const lines = {
   cantonese: {
@@ -66,4 +66,4 @@ export const lines = {
     speak: saying("說說看！", "shuō shuō kàn", "Say it!"),
     done: saying("成功了！", "chéng gōng le", "We did it!"),
   },
-} satisfies Record<LaneType, Record<string, Saying>>;
+} satisfies Record<StarterLanguage, Record<string, Saying>>;
