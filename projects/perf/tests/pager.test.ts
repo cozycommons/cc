@@ -95,9 +95,11 @@ test("a page that could not be sent is tried until it is, and survives a restart
   await send([stuck()]);
   expect(await ring()).toMatchObject({ posts: [{}], wake: NOW + MINUTE / 2 });
   await perf.forget();
+  expect(await perf.pager()).toMatchObject({ pages: [{ delivery_error: "http_429" }] });
   expect(await ring(MINUTE / 2)).toMatchObject({ posts: [{}], wake: NOW + 1.5 * MINUTE });
   await perf.setPager({ NTFY_TOPIC: "topic" });
   expect(titles(await ring(1.5 * MINUTE))).toEqual(["snow-friends did not open"]);
+  expect(await perf.pager()).toMatchObject({ pages: [{ delivery_error: null }] });
 });
 
 test("without a topic the failure is kept, and the pager says it is not set up", async () => {
@@ -122,7 +124,7 @@ test("late deliveries page with their original date but cannot confirm a current
   await send([stuck({ at }), stuck({ at, game: "gobble-town" }), stuck({ at, game: "splash-pond" })]);
   const { posts } = await ring();
   expect(posts).toHaveLength(1);
-  expect(posts[0].body.title).toBe("Delayed failure reports");
+  expect(posts[0].body.title).toBe("Earlier browser timestamps");
   expect(posts[0].body.message).toContain(new Date(at).toISOString());
   expect(await perf.pager()).toMatchObject({ pages: [{ fixer_at: null }] });
 });

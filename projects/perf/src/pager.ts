@@ -45,7 +45,7 @@ export interface Launch {
   surface: string; sure: boolean; evidence?: Evidence; delayed_from?: string;
 }
 export type Page = {
-  id: number; opened_at: number; last_at: number; count: number; told: number; tried_at: number | null; failed_sends: number;
+  id: number; opened_at: number; last_at: number; count: number; told: number; tried_at: number | null; failed_sends: number; delivery_error: string | null;
   fixer_at: number | null; fixer_tries: number; closed_at: number | null; launches: string;
 };
 
@@ -90,11 +90,11 @@ export function failureMessage({ id, count, told }: Page, launches: Launch[]) {
   const last = launches[launches.length - 1];
   const signedOut = launches.filter(({ player }) => player === null).length;
   return {
-    title: launches.every((launch) => launch.delayed_from) ? "Delayed failure reports" : told ? `Still failing: ${count} loads` : `${last.name} ${last.sure ? "did not open" : "may not have opened"}`,
+    title: launches.every((launch) => launch.delayed_from) ? "Earlier browser timestamps" : told ? `Still failing: ${count} loads` : `${last.name} ${last.sure ? "did not open" : "may not have opened"}`,
     message: [
       [...names].slice(0, 6).map(([name, list]) => `${name} ×${list.length}`).join(", "),
       `${last.error} in ${last.stage}${last.build ? `, build ${last.build.slice(0, 7)}` : ""}${signedOut ? `, ${signedOut} signed out` : ""}`,
-      last.delayed_from && `Reported late, occurred ${last.delayed_from}`,
+      last.delayed_from && `Browser reported ${last.delayed_from}`,
       last.evidence && evidenceLine(last.evidence),
       last.code ? `cozy perf code ${last.code} · page ${id}` : `No photo code · page ${id}`,
     ].filter(Boolean).join("\n"),

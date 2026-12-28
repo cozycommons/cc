@@ -103,8 +103,10 @@ interval. Compare request IDs and timestamps before attributing a failure to a f
 
 ## The pager
 
-Reports received more than five minutes after the event still page with their original time.
-They cannot confirm a current outage or trigger the fixer. If delivery fails repeatedly, the
+Reports with browser timestamps more than five minutes behind receipt still page with the browser time.
+The delay may reflect an offline queue or clock skew. The pager API includes the latest delivery
+error (HTTP status, timeout, network or missing topic) until a successful send clears it.
+These reports cannot confirm a current outage or trigger the fixer. If delivery fails repeatedly, the
 laptop watchdog includes the outstanding count and latest valid photo code in its own alert.
 
 Every failure screen that someone saw pages a phone through [ntfy](https://ntfy.sh), with the game, what the browser saw,

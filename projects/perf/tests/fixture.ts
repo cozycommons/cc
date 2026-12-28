@@ -50,7 +50,7 @@ export class PerfDO extends RealPerfDO {
 
   protected async post(url: string, body: object) {
     this.posts.push({ url, body: { ...body } });
-    return !this.postsFail;
+    return this.postsFail ? "http_429" : null;
   }
 
   /** What was sent and when it wants to wake, since the last look. */
