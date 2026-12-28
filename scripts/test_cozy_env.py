@@ -599,7 +599,8 @@ class CozyEnvTests(unittest.TestCase):
 
     def test_copy_envs_refuses_token_without_read_sensitive_and_locked_keys(self):
         apps = [{"uuid": "a1", "name": "backend"}, {"uuid": "b2", "name": "backend-ghcr", "build_pack": "dockerimage"}]
-        rows = [{"key": "API_SECRET", "value": None, "is_preview": False}]
+        # Coolify omits "value" when the token lacks read:sensitive
+        rows = [{"key": "API_SECRET", "is_preview": False}]
         token_file = self._private_token_file("no-sensitive\n")
 
         def api(token, method, path, body=None):
@@ -618,7 +619,7 @@ class CozyEnvTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("read:sensitive", out)
 
-        rows[0]["is_shown_once"] = True
+        rows[0] = {"key": "API_SECRET", "value": None, "is_preview": False, "is_shown_once": True}
         with patch.object(cozy_env, "call", api):
             code, out = self.run_cli(
                 "copy-envs", "backend", "backend-ghcr", "--read-token-file", str(token_file), "--apply"
@@ -626,6 +627,31 @@ class CozyEnvTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("is_shown_once", out)
         self.assertIn("API_SECRET", out)
+
+        # An all-empty source with "value": None (read:sensitive present) succeeds as empty string
+        written = []
+        rows[0] = {"key": "EMPTY_ONLY", "value": None, "is_preview": False}
+
+        def api_empty(token, method, path, body=None):
+            if path == "/applications":
+                return apps
+            if path == "/applications/b2":
+                return apps[1]
+            if path == "/applications/a1/envs":
+                return rows if token == "no-sensitive" else [{"key": "EMPTY_ONLY", "is_preview": False}]
+            if path == "/applications/b2/envs":
+                if method == "GET":
+                    return written
+                written.append({"key": body["key"], "value": None, "is_preview": False})
+                return {"uuid": "ok"}
+            raise AssertionError((method, path))
+
+        with patch.object(cozy_env, "call", api_empty):
+            code, out = self.run_cli(
+                "copy-envs", "backend", "backend-ghcr", "--read-token-file", str(token_file), "--apply"
+            )
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len(written), 1)
 
     def test_promote_shared_and_wire_shared_end_to_end_without_leaks(self):
         projects = [{"uuid": "p1", "name": "Cozy Commons"}]
@@ -702,8 +728,19 @@ class CozyEnvTests(unittest.TestCase):
                 "--read-token-file", str(token_file), "--apply",
             )
             self.assertEqual(code, 1)
-            self.assertIn("different values", out)
+            self.assertIn("different or locked values", out)
             self.assertEqual(len(shared_writes), before_count)
+            # Locked (is_shown_once) existing shared key also fails closed even for empty source values
+            shared[0]["is_shown_once"] = True
+            shared[0].pop("value", None)
+            code, out = self.run_cli(
+                "promote-shared", "Compute", "--project", "Cozy Commons",
+                "--read-token-file", str(token_file), "--apply",
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("different or locked values", out)
+            shared[0]["is_shown_once"] = False
+            shared[0]["value"] = SECRET
             # wire-shared works with ONLY the write-only standing token
             dst_envs.clear()
             dst_writes.clear()

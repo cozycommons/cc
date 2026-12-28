@@ -50,7 +50,7 @@ def call(token, method, path, body=None):
     except urllib.error.HTTPError as err:
         hints = {401: "Coolify rejected the token", 403: "the token lacks a permission it needs"}
         raise Failure(f"{hints.get(err.code, 'Coolify refused the request')} (HTTP {err.code})") from None
-    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, TimeoutError, ValueError):
         raise Failure("Coolify did not give a usable answer") from None
 
 
@@ -220,14 +220,20 @@ def extract_readable_values(rows, app_name):
         raise Failure(
             f"locked is_shown_once keys on {app_name} cannot be read via API ({', '.join(locked)}), nothing changed"
         )
-    if rows and not any(row.get("value") is not None for row in rows):
+    # Coolify omits the "value" key for tokens without read:sensitive and returns "value": null for empty strings.
+    if any("value" not in row for row in rows):
         raise Failure("read token cannot read secret values (needs read:sensitive scope), nothing changed")
     values = {}
     for row in rows:
-        raw = row.get("value")
-        # Coolify stores empty string values as null once read:sensitive capability is confirmed.
+        raw = row["value"]
         values[row["key"]] = ("" if raw is None else str(raw), row)
     return values
+
+
+class PartialWriteFailure(Failure):
+    def __init__(self, message, written_keys):
+        super().__init__(message)
+        self.written_keys = list(written_keys)
 
 
 def write_shared_refs(token, target, pairs, shared_meta, replace=False):
@@ -254,19 +260,30 @@ def write_shared_refs(token, target, pairs, shared_meta, replace=False):
         try:
             call(token, "PATCH" if exists else "POST", envs_path(target), body)
         except Failure as err:
-            raise Failure(
+            raise PartialWriteFailure(
                 f"partial write on {target['name']} at key {key} ({err}); "
-                f"written={','.join(written_keys) or 'none'}"
+                f"written={','.join(written_keys) or 'none'}",
+                written_keys,
             ) from None
         written_keys.append(key)
         if exists:
             updated += 1
         else:
             added += 1
-    actual = {row["key"] for row in live_settings(token, target)}
+    try:
+        actual = {row["key"] for row in live_settings(token, target)}
+    except Failure as err:
+        raise PartialWriteFailure(
+            f"post-write verification failed on {target['name']} ({err}); "
+            f"written={','.join(written_keys) or 'none'}",
+            written_keys,
+        ) from None
     missing = [key for key, _ in pairs if key not in actual]
     if missing:
-        raise Failure(f"wired keys missing on {target['name']} after update: {', '.join(missing)}")
+        raise PartialWriteFailure(
+            f"wired keys missing on {target['name']} after update: {', '.join(missing)}",
+            written_keys,
+        )
     return added, updated, skipped, written_keys
 
 
@@ -329,14 +346,14 @@ def copy_envs(args):
             updated += 1
         else:
             added += 1
-    actual = {row["key"] for row in live_settings(write_token, dst)}
-    missing = [row["key"] for row in src_rows if row["key"] not in actual]
-    if missing:
-        raise Failure(f"copied keys missing on {dst['name']} after update: {', '.join(missing)}")
     record(
         f"action=copy-envs src={src['uuid']} dst={dst['uuid']} added={added} updated={updated} "
         f"skipped={skipped} keys={','.join(written_keys) or 'none'}"
     )
+    actual = {row["key"] for row in live_settings(write_token, dst)}
+    missing = [row["key"] for row in src_rows if row["key"] not in actual]
+    if missing:
+        raise Failure(f"copied keys missing on {dst['name']} after update: {', '.join(missing)}")
     print(f"Copied envs to {dst['name']}: added={added}, updated={updated}, skipped={skipped}.")
 
 
@@ -394,16 +411,21 @@ def promote_shared(args):
                 "use wire-shared instead, nothing changed"
             )
     existing_shared_values = {}
+    locked_shared = set()
     if collisions:
         for row in call(read_token, "GET", shared_path):
-            existing_shared_values[row["key"]] = "" if row.get("value") is None else str(row["value"])
+            key_name = row["key"]
+            if row.get("is_shown_once") or "value" not in row:
+                locked_shared.add(key_name)
+            else:
+                existing_shared_values[key_name] = "" if row["value"] is None else str(row["value"])
         differing = [
             sk for key, sk in plan
-            if sk in existing_shared and existing_shared_values.get(sk) != readable[key][0]
+            if sk in existing_shared and (sk in locked_shared or existing_shared_values.get(sk) != readable[key][0])
         ]
         if differing and not args.replace:
             raise Failure(
-                f"shared keys already exist with different values ({', '.join(differing)}); "
+                f"shared keys already exist with different or locked values ({', '.join(differing)}); "
                 "pass --replace or choose --prefix, nothing changed"
             )
     written_shared, created, replaced, unchanged = [], 0, 0, 0
@@ -424,7 +446,11 @@ def promote_shared(args):
             "is_shown_once": False,
         }
         if shared_key in existing_shared:
-            if existing_shared_values.get(shared_key) == value and bool(existing_shared[shared_key].get("is_multiline")) == is_multiline:
+            if (
+                shared_key not in locked_shared
+                and existing_shared_values.get(shared_key) == value
+                and bool(existing_shared[shared_key].get("is_multiline")) == is_multiline
+            ):
                 unchanged += 1
                 shared_meta[shared_key] = {"key": shared_key, "is_multiline": is_multiline}
                 promoted_pairs.append((key, shared_key))
@@ -458,10 +484,23 @@ def promote_shared(args):
         written_shared.append(shared_key)
         shared_meta[shared_key] = {"key": shared_key, "is_multiline": is_multiline}
         promoted_pairs.append((key, shared_key))
-    verified_rows = call(write_token, "GET", shared_path)
+    try:
+        verified_rows = call(write_token, "GET", shared_path)
+    except Failure:
+        record(
+            f"action=promote-shared partial=1 src={src['uuid']} project={project['uuid']} "
+            f"env={args.environment} created={created} replaced={replaced} "
+            f"keys={','.join(written_shared) or 'none'}"
+        )
+        raise
     verified_shared = {row["key"]: row for row in verified_rows}
     missing_shared = [sk for _, sk in promoted_pairs if sk not in verified_shared]
     if missing_shared:
+        record(
+            f"action=promote-shared partial=1 src={src['uuid']} project={project['uuid']} "
+            f"env={args.environment} created={created} replaced={replaced} "
+            f"keys={','.join(written_shared) or 'none'}"
+        )
         raise Failure(f"promoted shared keys missing after update: {', '.join(missing_shared)}")
     wired_note = ""
     if target:
@@ -469,13 +508,21 @@ def promote_shared(args):
             added, updated, skipped, wired_keys = write_shared_refs(
                 write_token, target, promoted_pairs, shared_meta, replace=args.replace
             )
-        except Failure as err:
+        except PartialWriteFailure as err:
             record(
                 f"action=promote-shared partial=1 src={src['uuid']} project={project['uuid']} "
                 f"env={args.environment} created={created} replaced={replaced} target={target['uuid']} "
-                f"shared_keys={','.join(written_shared) or 'none'}"
+                f"shared_keys={','.join(written_shared) or 'none'} "
+                f"wired_keys={','.join(err.written_keys) or 'none'}"
             )
-            raise err
+            raise
+        except Failure:
+            record(
+                f"action=promote-shared partial=1 src={src['uuid']} project={project['uuid']} "
+                f"env={args.environment} created={created} replaced={replaced} target={target['uuid']} "
+                f"shared_keys={','.join(written_shared) or 'none'} wired_keys=none"
+            )
+            raise
         wired_note = (
             f" target={target['uuid']} wired_added={added} wired_updated={updated} "
             f"wired_skipped={skipped} wired_keys={','.join(wired_keys) or 'none'}"
@@ -539,9 +586,18 @@ def wire_shared(args):
         added, updated, skipped, wired_keys = write_shared_refs(
             write_token, target, pairs, shared_by_key, replace=args.replace
         )
-    except Failure as err:
-        record(f"action=wire-shared partial=1 app={target['uuid']} project={project['uuid']} env={args.environment}")
-        raise err
+    except PartialWriteFailure as err:
+        record(
+            f"action=wire-shared partial=1 app={target['uuid']} project={project['uuid']} "
+            f"env={args.environment} keys={','.join(err.written_keys) or 'none'}"
+        )
+        raise
+    except Failure:
+        record(
+            f"action=wire-shared partial=1 app={target['uuid']} project={project['uuid']} "
+            f"env={args.environment} keys=none"
+        )
+        raise
     record(
         f"action=wire-shared app={target['uuid']} project={project['uuid']} env={args.environment} "
         f"added={added} updated={updated} skipped={skipped} keys={','.join(wired_keys) or 'none'}"

@@ -69,8 +69,8 @@ short-lived `read:sensitive` token prompted interactively over `ssh -t` (no temp
 revoke the token in Coolify immediately afterward):
 
 ```bash
-ssh cozy-vps sudo cozy-env promote-shared Compute --project "Cozy Commons" --target-app Compute-ghcr
-ssh -t cozy-vps sudo cozy-env promote-shared Compute --project "Cozy Commons" --target-app Compute-ghcr --apply
+ssh cozy-vps 'sudo cozy-env promote-shared Compute --project "Cozy Commons" --target-app Compute-ghcr'
+ssh -t cozy-vps 'sudo cozy-env promote-shared Compute --project "Cozy Commons" --target-app Compute-ghcr --apply'
 ```
 
 `promote-shared` reads values in memory only, never prints or logs any value, stores them
