@@ -131,6 +131,28 @@ it('keeps secrets out of everything it says', () => {
   }
 });
 
+it('waits until the tab is visible again before failing on a lost WebGL context', () => {
+  vi.useFakeTimers();
+  try {
+    const {window, told} = open();
+    window.cozyLoad.ready();
+    let hidden = true;
+    Object.defineProperty(window.document, 'hidden', {configurable: true, get: () => hidden});
+    window.document.dispatchEvent(new window.Event('webglcontextlost'));
+    vi.advanceTimersByTime(10_000);
+    expect(told.filter(({type}) => type === 'cozy-game-failed')).toHaveLength(0);
+
+    hidden = false;
+    window.document.dispatchEvent(new window.Event('visibilitychange'));
+    vi.advanceTimersByTime(2_900);
+    expect(told.filter(({type}) => type === 'cozy-game-failed')).toHaveLength(0);
+    vi.advanceTimersByTime(200);
+    expect(told.filter(({type}) => type === 'cozy-game-failed')).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe('a game page that no launcher frames', () => {
   const INGEST = 'https://ingest.test/v1/events';
   const OUTBOX = 'cozy-load-outbox';

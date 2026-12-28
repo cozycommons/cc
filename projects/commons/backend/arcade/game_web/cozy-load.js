@@ -639,14 +639,20 @@
     if (failed || !isWasmCrash(event.reason)) return;
     crash('The game stopped unexpectedly.');
   });
+  let glLost = false;
   let glLostTimer = 0;
+  const armGlLost = () => {
+    if (!glLost || failed || document.hidden) return;
+    clearTimeout(glLostTimer);
+    glLostTimer = setTimeout(() => crash('Graphics stopped on this device.', 'gpu'), 3000);
+  };
   document.addEventListener('webglcontextlost', () => {
     quietly(() => crumb(blame('webgl-lost')))();
     if (failed) return;
-    clearTimeout(glLostTimer);
-    glLostTimer = setTimeout(() => crash('Graphics stopped on this device.', 'gpu'), 3000);
+    glLost = true;
+    armGlLost();
   }, true);
-  document.addEventListener('webglcontextrestored', () => { clearTimeout(glLostTimer); fault = null; crumb('webgl-restored'); }, true);
+  document.addEventListener('webglcontextrestored', () => { glLost = false; clearTimeout(glLostTimer); fault = null; crumb('webgl-restored'); }, true);
   addEventListener('load', async () => {
     if (held || done) return;
     reached.page = 1 - START / 2;
@@ -657,7 +663,11 @@
   });
   addEventListener('online', () => { slow = ''; crumb('online'); void flush(); });
   addEventListener('offline', () => crumb('offline'));
-  document.addEventListener('visibilitychange', () => crumb(document.hidden ? 'hidden' : 'visible'));
+  document.addEventListener('visibilitychange', () => {
+    crumb(document.hidden ? 'hidden' : 'visible');
+    if (document.hidden) clearTimeout(glLostTimer);
+    else armGlLost();
+  });
   addEventListener('pagehide', () => {
     if (!held || done || failed) return;
     try { sessionStorage.setItem(KEPT, JSON.stringify({ path: location.pathname, at: shown, when: Date.now() })); } catch {}
