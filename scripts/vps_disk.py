@@ -12,9 +12,11 @@ import subprocess
 import syslog
 import tempfile
 import time
+from typing import NamedTuple
 import urllib.request
 
 GIB = 1 << 30
+MIB = 1 << 20
 FRIDGE = "/var/lib/cozy-fridge-cache"
 DEFAULT_NTFY_TOPIC_FILE = Path("/etc/cozy-alerts/ntfy-topic")
 DEFAULT_STATE_FILE = Path("/var/lib/cozy-disk/alert-state.json")
@@ -28,6 +30,61 @@ GHCR_RELEASE_RE = re.compile(
     r"ghcr\.io/cozycommons/commons-(?:backend|web|compute|crowdset):sha-[0-9a-f]{7,40}"
 )
 UUID_RE = re.compile(r"(?<![a-z0-9])[a-z0-9]{24}(?![a-z0-9])")
+
+
+class Limits(NamedTuple):
+    disk_pressure_gb: int  # Free root space below this is pressure.
+    root_warn_pct: int
+    root_crit_pct: int  # Root usage at or above this is also pressure.
+    mem_warn_mb: int
+    mem_crit_mb: int
+    buildkit_keep_gb: int
+    buildkit_pressure_gb: int = 2
+
+    @property
+    def pressure_target_gb(self):
+        return min(self.buildkit_pressure_gb, self.buildkit_keep_gb)
+
+
+# nano is for hosts with about 2 GiB of RAM and a 25 GiB disk, where the standard limits always alert.
+PROFILES = {
+    "standard": Limits(20, 70, 80, 2048, 1024, 8),
+    "nano": Limits(4, 75, 85, 512, 256, 1),
+}
+STANDARD = PROFILES["standard"]
+LIMIT_VARIABLES = {
+    "VPS_DISK_PRESSURE_GB": "disk_pressure_gb",
+    "VPS_MEM_WARN_MB": "mem_warn_mb",
+    "VPS_MEM_CRIT_MB": "mem_crit_mb",
+    "VPS_BUILDKIT_KEEP_GB": "buildkit_keep_gb",
+}
+
+
+def load_limits(profile=None, env=None):
+    """Return the profile's limits with any VPS_* overrides. An empty variable counts as unset."""
+    env = os.environ if env is None else env
+    profile = profile or env.get("VPS_PROFILE") or "standard"
+    if profile not in PROFILES:
+        raise ValueError(f"VPS_PROFILE must be one of: {', '.join(PROFILES)}")
+    overrides = {}
+    for variable, field in LIMIT_VARIABLES.items():
+        value = env.get(variable)
+        if value:
+            try:
+                overrides[field] = positive_int(value)
+            except (argparse.ArgumentTypeError, ValueError):
+                raise ValueError(f"{variable} must be a whole number of at least 1") from None
+    limits = PROFILES[profile]._replace(**overrides)
+    if limits.mem_crit_mb > limits.mem_warn_mb:
+        raise ValueError(
+            f"critical memory ({limits.mem_crit_mb} MiB) is above the warning ({limits.mem_warn_mb} MiB): "
+            "set VPS_MEM_WARN_MB and VPS_MEM_CRIT_MB together"
+        )
+    return limits
+
+
+def size_label(mib):
+    return f"{mib // 1024} GiB" if mib % 1024 == 0 else f"{mib} MiB"
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -78,8 +135,9 @@ def report(label, disk, warning, critical):
     return usage
 
 
-def pressure(disk):
-    return disk.free < 20 * GIB or disk.used >= 4 * disk.free
+def pressure(disk, limits=STANDARD):
+    critical = limits.root_crit_pct
+    return disk.free < limits.disk_pressure_gb * GIB or disk.used * (100 - critical) >= critical * disk.free
 
 
 def available_memory_bytes(meminfo_path=Path("/proc/meminfo")):
@@ -252,17 +310,26 @@ def main():
         action="store_true",
         help="Log usage, trim cache under root pressure, and send external alerts",
     )
+    parser.add_argument(
+        "--profile", choices=PROFILES,
+        help="Limits for this host size (default: $VPS_PROFILE, then standard). "
+        f"{', '.join(LIMIT_VARIABLES)} override single limits.",
+    )
     parser.add_argument("--ntfy-topic-file", default=str(DEFAULT_NTFY_TOPIC_FILE))
     parser.add_argument("--state-file", default=str(DEFAULT_STATE_FILE))
     parser.add_argument("--coolify-backup-dir", default=str(DEFAULT_COOLIFY_BACKUP_DIR))
     parser.add_argument("--max-coolify-backups", type=positive_int, default=14)
     args = parser.parse_args()
+    try:
+        limits = load_limits(args.profile)
+    except ValueError as exc:
+        parser.error(str(exc))
     os.umask(0o077)
     disk = shutil.disk_usage("/")
     syslog.openlog("cozy-disk")
     if args.check or args.guard:
         alerts = {}
-        root_usage = report("root", disk, 70, 80)
+        root_usage = report("root", disk, limits.root_warn_pct, limits.root_crit_pct)
         if os.path.ismount(FRIDGE):
             fridge_disk = shutil.disk_usage(FRIDGE)
             fridge_usage = report("fridge", fridge_disk, 85, 95)
@@ -274,11 +341,11 @@ def main():
 
         avail_mem = available_memory_bytes()
         if avail_mem is not None:
-            avail_mib = avail_mem // (1 << 20)
-            if avail_mem < 1 * GIB:
+            avail_mib = avail_mem // MIB
+            if avail_mem < limits.mem_crit_mb * MIB:
                 syslog.syslog(syslog.LOG_ALERT, f"memory low: {avail_mib} MiB available")
-                alerts["memory"] = f"{avail_mib} MiB available (<1 GiB)"
-            elif avail_mem < 2 * GIB:
+                alerts["memory"] = f"{avail_mib} MiB available (<{size_label(limits.mem_crit_mb)})"
+            elif avail_mem < limits.mem_warn_mb * MIB:
                 syslog.syslog(syslog.LOG_WARNING, f"memory tight: {avail_mib} MiB available")
 
         unhealthy = unhealthy_containers()
@@ -291,18 +358,19 @@ def main():
         if args.check:
             return
 
-        if pressure(disk):
-            docker("buildx", "prune", "-af", "--max-used-space", "2gb")
+        if pressure(disk, limits):
+            target = f"{limits.pressure_target_gb}gb"
+            docker("buildx", "prune", "-af", "--max-used-space", target)
             remaining = shutil.disk_usage("/")
             rem_usage = 100 * remaining.used / (remaining.used + remaining.free)
-            still_pressured = pressure(remaining)
+            still_pressured = pressure(remaining, limits)
             syslog.syslog(
                 syslog.LOG_ALERT if still_pressured else syslog.LOG_NOTICE,
-                f"Pressure cleanup targeted 2gb, {remaining.free // 2**20} MiB available",
+                f"Pressure cleanup targeted {target}, {remaining.free // 2**20} MiB available",
             )
             if still_pressured:
                 alerts["root_disk"] = f"{rem_usage:.1f}% used, {remaining.free // 2**20} MiB free after cache trim"
-        elif root_usage >= 80:
+        elif root_usage >= limits.root_crit_pct:
             alerts["root_disk"] = f"{root_usage:.1f}% used, {disk.free // 2**20} MiB free"
 
         dispatch_alerts(alerts, args.ntfy_topic_file, args.state_file)
@@ -339,8 +407,9 @@ def main():
         if subprocess.call(["docker", "image", "rm", ref], stdout=subprocess.DEVNULL):
             failed = True
     docker("image", "prune", "-f", "--filter", "until=12h")
-    limit = "2gb" if pressure(shutil.disk_usage("/")) else "8gb"
-    docker("buildx", "prune", "-af", "--max-used-space", limit)
+    under_pressure = pressure(shutil.disk_usage("/"), limits)
+    keep_gb = limits.pressure_target_gb if under_pressure else limits.buildkit_keep_gb
+    docker("buildx", "prune", "-af", "--max-used-space", f"{keep_gb}gb")
     prune_old_backups(args.coolify_backup_dir, keep=args.max_coolify_backups, apply=True)
     print(f"{shutil.disk_usage('/').free // 2**20} MiB free after cleanup")
     if failed:
