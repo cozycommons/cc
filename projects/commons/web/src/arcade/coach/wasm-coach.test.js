@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {afterAll, beforeAll, describe, expect, it, vi} from 'vitest';
 import {engineWorker, loadBytes} from './coach.fixture.js';
 import {Board} from './board.js';

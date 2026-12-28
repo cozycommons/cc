@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {describe, expect, it, vi} from 'vitest';
 import {engineWorker} from './coach.fixture.js';
 import {costOf, createGhostFade, createHintGate, factRows, friendsStatus, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';

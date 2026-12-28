@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fetchHomeState, resetHomeApiCache, rotateHomeToken } from './smartHomeApi.js';
 

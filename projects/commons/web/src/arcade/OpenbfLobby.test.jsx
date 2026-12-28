@@ -24,6 +24,13 @@ import OpenbfDaily from './OpenbfDaily.jsx';
 import OpenbfLobby from './OpenbfLobby.jsx';
 import { STORIES } from './openbfStory.js';
 
+/** Runs the page's own timers ahead in small steps until `check` holds, instead of waiting for them. */
+async function skipUntil(check) {
+  for (let step = 0; step < 60 && !check(); step += 1) await act(() => vi.advanceTimersByTimeAsync(100));
+}
+
+afterEach(() => vi.useRealTimers());
+
 const META = {
   game: 'openbf',
   protocol: 13,
@@ -518,6 +525,7 @@ describe('OpenbfLobby', () => {
 
   it('auto-launches a waiting guest once when the host starts the match', async () => {
     signIn('u-guest');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     let polls = 0;
     const waiting = guestRoom({ hostIn: false, status: 'waiting', match_seq: 0 });
     const started = guestRoom();
@@ -535,7 +543,8 @@ describe('OpenbfLobby', () => {
     const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
     expect((await screen.findByRole('button', { name: 'Waiting for the host' })).disabled).toBe(true);
     expect(navigateTo).not.toHaveBeenCalled();
-    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 4500 });
+    await skipUntil(() => navigateTo.mock.calls.length);
+    expect(navigateTo).toHaveBeenCalledTimes(1);
     const hash = new URLSearchParams(new URL(navigateTo.mock.calls[0][0]).hash.slice(1));
     expect(hash.get('role')).toBe('guest');
   });

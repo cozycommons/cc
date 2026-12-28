@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { createInitialScene } from './initialScene';
 import { plan3DAdapter } from './plan3DAdapter';

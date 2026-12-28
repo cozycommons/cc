@@ -7,7 +7,7 @@ import pytest
 from crowdset import composition, video
 from crowdset.store import Store
 from crowdset.worker import write_json
-from crowdset.tests.test_app import client, create, upload, wait
+from crowdset.tests.test_app import client, create, upload, wait_now
 from crowdset.tests.test_audio import music, write_wav
 from crowdset.tests.test_video import clip, make_video, frame
 
@@ -34,19 +34,19 @@ def test_friend_priority_overlap_stability_bounds_and_leftovers():
 
 
 def test_official_audio_and_normalized_friend_video_reuse(tmp_path):
-    raw = music(48)
+    raw = music(14)
     full = make_video(tmp_path / 'official.mp4', write_wav(tmp_path / 'official.wav', raw), color='blue', size='160x90')
-    friend = make_video(tmp_path / 'friend.mp4', write_wav(tmp_path / 'friend.wav', raw[6*16000:46*16000]), color='red')
+    friend = make_video(tmp_path / 'friend.mp4', write_wav(tmp_path / 'friend.wav', raw[3*16000:12*16000]), color='red')
     with client(tmp_path / 'store') as api:
         path = create(api)
         upload(api, path, 'official.mp4', full.read_bytes())
-        first = wait(api, path)
+        first = wait_now(api, path)
         assert first['status'] == 'ready', first
         original_audio = api.get(path + '/audio').content
         official_id = first['clips'][0]['id']
         upload(api, path, 'friend.mp4', friend.read_bytes())
         assert api.put(path + '/soundtrack', json={'clip_id': official_id}).status_code == 200
-        second = wait(api, path)
+        second = wait_now(api, path)
         assert second['status'] == 'ready', second
         assert second['composition']['soundtrack_clip_id'] == official_id
         assert second['mix_revision'] != first['mix_revision']
@@ -54,8 +54,8 @@ def test_official_audio_and_normalized_friend_video_reuse(tmp_path):
         assert api.get(path + '/audio').content == original_audio
         assert {s['clip_id'] for s in second['timeline']['segments']} == {official_id}
         insert = next(s for s in second['video_timeline']['segments'] if s.get('asset_id'))
-        assert insert['start'] == pytest.approx(6, abs=.1)
-        assert insert['end'] == pytest.approx(46, abs=.15)
+        assert insert['start'] == pytest.approx(3, abs=.1)
+        assert insert['end'] == pytest.approx(12, abs=.15)
         url = path + '/overlays/' + insert['asset_id'] + '?v=' + second['mix_revision']
         response = api.get(url)
         assert response.status_code == 200
@@ -75,7 +75,7 @@ def test_official_audio_and_normalized_friend_video_reuse(tmp_path):
         for sheet in (tmp_path / 'store' / second['id']).glob('scrub-*'):
             sheet.unlink()
         assert api.post(path + '/process').status_code == 202
-        third = wait(api, path)
+        third = wait_now(api, path)
         assert third['status'] == 'ready' and third['mix_revision'] == second['mix_revision']
         assert set(third['scrub_previews']) == {official_id, insert['clip_id']}
         sheet = third['scrub_previews'][insert['clip_id']]['sheets'][0]
@@ -84,11 +84,11 @@ def test_official_audio_and_normalized_friend_video_reuse(tmp_path):
         asset = third['composition']['assets'][insert['asset_id']]
         (tmp_path / 'store' / third['id'] / asset['file']).unlink()
         api.post(path + '/process')
-        repaired = wait(api, path)
+        repaired = wait_now(api, path)
         assert repaired['status'] == 'ready' and repaired['mix_revision'] != third['mix_revision']
         assert api.get(url).content == response.content
         api.patch(path + '/clips/' + official_id, json={'included': False})
-        failed = wait(api, path)
+        failed = wait_now(api, path)
         assert failed['status'] == 'failed' and 'selected full set' in failed['error']
         assert failed['mix_revision'] == repaired['mix_revision']
         assert api.get(url).status_code == 200

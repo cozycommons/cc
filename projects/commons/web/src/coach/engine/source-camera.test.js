@@ -1,3 +1,4 @@
+// @vitest-environment node
 import assert from "node:assert/strict";
 import references from "../../../../../coach-client/app/geometry/highrise_ref_poses.json";
 import { test } from "vitest";

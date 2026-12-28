@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {describe, it, expect} from 'vitest';
 import {Board} from './board.js';
 import {SHAPES, cellsKey} from './srs.js';
