@@ -63,7 +63,7 @@ export function watchPreview(game) {
     try {
       const revisions = await Promise.all(
         files.map(async (file) => {
-          const response = await fetch('/src/arcade/' + file, { method: 'HEAD', cache: 'no-store' });
+          const response = await fetch('/src/' + file, { method: 'HEAD', cache: 'no-store' });
           return response.ok && response.headers.get('etag');
         }),
       );
