@@ -57,6 +57,14 @@ test("good loads, someone giving up early and a device without a network do not 
   expect(await ring()).toEqual({ posts: [], wake: null });
 });
 
+test("automatic chunk retries stay quiet until the error screen appears", async () => {
+  const retry = stuck({ surface: "commons", stage: "chunk", error_class: "chunk_load", status: "retry", outcome: undefined, photo_code: null });
+  await send([retry], null);
+  expect(await ring()).toEqual({ posts: [], wake: null });
+  await send([{ ...retry, status: "error", photo_code: CODE }], null);
+  expect(titles(await ring())).toHaveLength(1);
+});
+
 test("leaving a failure screen pages if nothing came before, and only then", async () => {
   const lost = stuck({ status: "loading", outcome: "aborted" });
   await send([lost]);
