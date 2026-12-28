@@ -15,10 +15,16 @@ from . import practice
 
 LEGACY_GAME = "sprint"
 SHELL_MODES = frozenset({"sprint", "marathon", "battle"})
+# Non-Kids-group games that /arcade/kids also embeds in its iframe stage.
+KIDS_EMBEDDED_GAMES = frozenset({"pokemon-gen1"})
 
 
 def is_kids(game: dict) -> bool:
     return str(game.get("group") or "").strip().lower() == "kids"
+
+
+def is_kids_embeddable(game_id: str, game: dict) -> bool:
+    return is_kids(game) or game_id in KIDS_EMBEDDED_GAMES
 
 
 @dataclass(frozen=True)

@@ -104,6 +104,10 @@ claim and finish jobs but cannot submit. Use HTTPS outside loopback.
 - Execution is **at least once**. Handlers must make external side effects
   idempotent; a lease fences queue results, not writes to third-party systems.
   Result publication can be replayed with the same claim and result.
+- Once a handler has produced a result, the worker never reports that attempt as
+  failed. It sends the result up to five times, waiting 1, 2, 4 and 8 seconds after
+  network errors and HTTP 5xx responses, while the lease lasts. If every try fails or
+  the server rejects the result, the worker logs it and lease expiry recovers the job.
 - Workers claim only registered versions whose CPU/memory/GPU requirements fit
   their advertised capacity. Configure `CC_WORKER_CPU` (default 4),
   `CC_WORKER_MEMORY_MB` (8192), and `CC_WORKER_GPU` (0; set 1 on a GPU worker).
@@ -114,6 +118,9 @@ claim and finish jobs but cannot submit. Use HTTPS outside loopback.
 - Each generic job runs in a subprocess. The worker kills its process group at
   timeout, on heartbeat failure, or after completion, before releasing its slot.
   It drains running jobs on normal shutdown or an updater pause request.
+  A heartbeat failure noticed after the handler has exited does not discard its result.
+- Failed claims are logged to stderr at most once a minute per queue source, with the
+  exception type and HTTP status only. Messages are left out because they can contain URLs.
 - Resource declarations are admission checks, **not per-job CPU/RAM limits**.
   Use systemd/Docker to cap the worker as a whole. Per-job containers, sharing one
   GPU between jobs, untrusted-code isolation, cancellation, and a live progress
@@ -138,8 +145,10 @@ of an older one that does not fit yet, but only using capacity the older job wil
 not need. For example, CPU jobs can run beside a render while the next render
 waits for the GPU. This keeps a stream of small jobs from starving a large one.
 
-If a running job's type is no longer declared, its needs are unknown. That worker
-gets no further jobs until the job's lease expires.
+A running job counts with the resources it was claimed with, stored in the
+`claimed_resources` column. Changing or removing its declaration in a deploy does not
+affect it. Jobs claimed before that column existed use the current declaration. If
+theirs has been removed, that worker gets no further jobs until the lease expires.
 
 Slots and capacity are tracked by worker name, which is the machine's hostname.
 Give every worker machine a distinct hostname; two with the same name share one
@@ -179,7 +188,7 @@ refresh the time. `GET /compute/status` returns:
 | Finished jobs in SQLite | `CC_COMPUTE_JOB_RETENTION_DAYS` (API) | 30 days | Queued and running jobs, and the newest 200 finished jobs |
 | Attempt directories | `CC_WORKER_ATTEMPT_RETENTION_DAYS` (worker) | 7 days | Active attempts, and the newest 50 finished attempts |
 
-Both settings must be positive; fractions are allowed. Cleanup runs at most once an
+Both settings must be positive and finite; fractions are allowed. Cleanup runs at most once an
 hour per process, before a claim (or, on the API, a submission). If it fails, work
 continues and it tries again an hour later. Workers not seen for the job retention
 period are forgotten too.
@@ -243,6 +252,10 @@ does not provision Coolify, deploy a service, or modify the PC's live configurat
 - `media.render_edit@1` (`cpu=4`, `memory_mb=8192`, `gpu=1`, 3600s timeout): downloads presigned source URLs, renders clip segments + concatenates, and uploads the output MP4 via presigned `PUT`.
 - `media.generate_proxy@1` (`cpu=2`, `memory_mb=4096`, `gpu=1`, 1800s timeout): downloads a presigned source video, transcodes a 720p H.264 proxy, and uploads it via presigned `PUT`.
 
+A proxy is limited to 512 MiB, and FFmpeg exits successfully when it stops at that limit.
+The job therefore probes the proxy before uploading it, and fails if it has no duration or
+its video or first audio track ends early (more than 1% short, bounded to 0.5 to 2 seconds).
+
 Both jobs auto-probe `h264_nvenc` (overridable via `CC_MEDIA_VIDEO_ENCODER=auto|h264_nvenc|libx264`) and fall back to `libx264` if NVENC is unavailable. Enable by adding `compute.media_jobs` to `CC_JOB_MODULES` on both the API and GPU worker, and granting a `"media"` token in `CC_COMPUTE_PROJECT_TOKENS`.
 
 ## Validation
@@ -252,7 +265,8 @@ PYTHONPATH=projects/commons/backend python -m pytest projects/commons/backend/co
 ```
 
 Tests cover a second project's declaration, restart persistence, concurrent claims,
-parallel workers, slot and resource admission, worker registration, retention,
+parallel workers, slot and resource admission, claimed resources across deploys,
+worker registration, retention, publication retries, claim failure logging,
 project authorization, resource filtering, lease expiry, bounded retries, result
 validation/replay, real handler subprocesses, timeout termination, source rotation,
 and updater pauses. CI runs this lightweight suite only for compute/infrastructure

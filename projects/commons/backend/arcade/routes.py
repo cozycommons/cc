@@ -14,18 +14,20 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlencode, urlsplit
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Security
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
+from cli_auth.auth import CliIdentity
+from test_accounts.routes import commons_origin
 from fridge import routes as fridge_routes
 from fridge.cache import etag_matches
 from .game_loading import first_files, theme as loading_theme, with_screen
 from fridge.routes import Reply, replies_after_thaw
-from .package import Package, SHELL_MODES, is_kids
+from .package import Package, SHELL_MODES, is_kids, is_kids_embeddable
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import frame_parents, player_origin, public_origin, public_websocket_origin
@@ -514,9 +516,16 @@ def shell_payload(bundle: Package, mode: str, session: dict, profile: dict) -> d
 def launch(choice: LaunchRequest | None = None, user=Depends(current_user), state=Depends(store),
            bundle=Depends(package), request: Request = None):
     choice = choice or LaunchRequest()
-    if choice.version:
-        bundle = pinned(choice.version, request)
     game_id = choice.game
+    if choice.version:
+        if choice.version != bundle.digest and user_role(request.app.state.mcp_supabase, user.id) != "admin":
+            from .recipes import RecipeStore
+            recipes = RecipeStore(request.app.state.mcp_supabase).list(game_id=game_id, include_expired=False)
+            if not any(recipe["package_digest"] == choice.version for recipe in recipes):
+                raise HTTPException(403, "Only a Commons admin can preview a package")
+        bundle = pinned(choice.version, request)
+        if game_id in practice.MODES:
+            return launch_guest(choice, request, bundle)
     if game_id in practice.MODES:
         raise HTTPException(400, "Practice runs are not recorded")
     if (mode := shell_mode(bundle, game_id)) is not None:
@@ -1031,6 +1040,15 @@ def require_package_admin(request: Request, user=Depends(current_user_live)):
         raise HTTPException(403, "Only a Commons admin can install game packages")
     return user
 
+
+def release_admin(request: Request, user=Security(current_user_live, scopes=["arcade:release"])):
+    return user if isinstance(user, CliIdentity) else require_package_admin(request, user)
+
+
+def stage_admin(request: Request, user=Security(current_user_live, scopes=["arcade:stage"])):
+    return user if isinstance(user, CliIdentity) else require_package_admin(request, user)
+
+
 AVATAR_PREFIX = "main/assets/images/avatars/"
 
 
@@ -1054,16 +1072,27 @@ def package_avatars(bundle: Package) -> dict:
 
 
 @router.get("/package")
-def package_status(request: Request, user=Depends(current_user)):
-    """The catalog: the games of the active package version."""
+def package_status(request: Request, user=Depends(current_user), v: str | None = None):
+    """Return the live catalog or an administrator's digest-pinned preview."""
     try:
         can_install = user_role(request.app.state.mcp_supabase, user.id) == "admin"
     except HTTPException as exc:
-        if exc.status_code != 503:
+        if exc.status_code != 503 or v is not None:
             raise
         can_install = False
-    bundle = local_package() or package_store(request).current()
     extras = _portal_extras(request)
+    if v is None:
+        bundle = local_package() or package_store(request).current()
+    else:
+        if not can_install:
+            raise HTTPException(403, "Only a Commons admin can preview a package")
+        if not DIGEST.fullmatch(v):
+            raise HTTPException(400, "Invalid package digest")
+        packages = package_store(request)
+        bundle = packages.version(v)
+        if bundle is None:
+            raise HTTPException(404, "Unknown game package version")
+        extras.update(staged=v != packages.active_digest(), preview_digest=v)
     if bundle is None:
         return {"installed": False, "can_install": can_install, "version": None, "games": [], **extras}
     return {"installed": True, "can_install": can_install, "version": bundle.digest,
@@ -1087,9 +1116,36 @@ async def install_package(request: Request, user=Depends(require_package_admin))
     return {"installed": True, **published}
 
 
+@router.get("/package/versions")
+def package_versions(request: Request, user=Depends(stage_admin)):
+    packages = package_store(request)
+    versions = packages.versions()
+    return {"active": packages.live_digest(), "versions": versions}
+
+
+class ActivateRequest(BaseModel, extra="forbid"):
+    digest: str = Field(pattern=DIGEST.pattern)
+    dry_run: bool = False
+
+
+@router.post("/package/activate")
+def activate_package(payload: ActivateRequest, request: Request, user=Depends(release_admin)):
+    packages = package_store(request)
+    if payload.dry_run:
+        bundle = packages.stored_version(payload.digest)
+        if bundle is None:
+            raise HTTPException(404, "Unknown game package version")
+        return {"dry_run": True, "digest": payload.digest, "games": summary(bundle)}
+    try:
+        result = packages.activate(payload.digest, str(user.id))
+    except ValueError:
+        raise HTTPException(404, "Unknown game package version") from None
+    return {**result, "digest": payload.digest, "active": True, "dry_run": False}
+
+
 @router.post("/package/prune")
 async def prune_packages(keep_recent: int = 2, dry_run: bool = True, request: Request = None,
-                         user=Depends(require_package_admin)):
+                         user=Depends(release_admin)):
     try:
         return await run_in_threadpool(package_store(request).prune, keep_recent=keep_recent, dry_run=dry_run)
     except ValueError as error:
@@ -1103,29 +1159,27 @@ class GitHubPublishRequest(BaseModel):
     sha256: str = Field(pattern=DIGEST.pattern)
     asset_name: str | None = Field(default=None, pattern=github_releases.ASSET_NAME_RE.pattern)
     dry_run: bool = False
+    activate: bool = True
+    allow_prerelease: bool = False
 
 
 @router.post("/package/github")
-async def install_github_package(payload: GitHubPublishRequest, request: Request = None,
-                                 user=Depends(require_package_admin)):
+def install_github_package(payload: GitHubPublishRequest, request: Request, user=Depends(stage_admin)):
+    if payload.activate and not payload.dry_run and isinstance(user, CliIdentity) and "arcade:release" not in user.scopes:
+        raise HTTPException(403, "Activation requires arcade:release")
     store_obj = package_store(request)
+    options = payload.model_dump(exclude={"dry_run"})
     try:
         if payload.dry_run:
-            result = await run_in_threadpool(
-                store_obj.check_github, payload.repo, payload.tag,
-                sha256=payload.sha256, asset_name=payload.asset_name,
-            )
-            return {"dry_run": True, **result}
-        published = await run_in_threadpool(
-            store_obj.publish_github, payload.repo, payload.tag, str(user.id),
-            sha256=payload.sha256, asset_name=payload.asset_name,
-        )
+            result = store_obj.check_github(**options)
+            return {"dry_run": True, "installed": False, "staged": False, "preview_url": None, **result}
+        published = store_obj.publish_github(user_id=str(user.id), **options)
     except github_releases.MissingAssetError as error:
         raise HTTPException(404, str(error)) from None
     except (ValueError, tarfile.TarError, KeyError, TypeError) as error:
         detail = str(error) if type(error) is ValueError else "Invalid or damaged game package"
         raise HTTPException(400, detail) from None
-    return {"installed": True, **published}
+    return {"installed": True, "preview_url": f"{commons_origin()}/arcade?v={published['digest']}", **published}
 
 
 # Secret shareable short links for unlisted WebGL / WASM web bundles (/arcade/s/{code}/).
@@ -1654,22 +1708,23 @@ def _serve_web_bundle_asset(
     path, content_type = found
     headers = dict(WEB_BUNDLE_HEADERS)
     if content_type.startswith("text/html"):
-        embeddable = allow_kids_frame and is_kids(game)
+        kids_game = allow_kids_frame and is_kids(game)
+        frameable = allow_kids_frame and is_kids_embeddable(game_id, game)
         csp = web_bundle_csp(
             request,
-            frame_ancestors=frame_parents(request) if embeddable else None,
+            frame_ancestors=frame_parents(request) if frameable else None,
         )
         if rel == "index.html":
             body = page = path.read_bytes()
-            if embeddable:
+            if kids_game:
                 body, importmap_hash = _kids_head_boost(bundle, web_root, body, _is_active(bundle, request))
                 if importmap_hash:
                     csp = csp.replace("script-src 'self'", f"script-src 'self' {importmap_hash}", 1)
             headers["Content-Security-Policy"] = csp
-            monitor_src = f"{monitor_prefix}cozy-perf-auto.mjs?game={game_id}" if embeddable and monitor_prefix else f"cozy-perf-auto.mjs?game={game_id}"
+            monitor_src = f"{monitor_prefix}cozy-perf-auto.mjs?game={game_id}" if kids_game and monitor_prefix else f"cozy-perf-auto.mjs?game={game_id}"
             # Last, so that it comes after a game's import map and never delays the game.
             monitor = f'<script type="module" async src="{monitor_src}"></script>'
-            body = with_screen(bundle, game_id, game, body, first_files(bundle, web_root, page), monitor_prefix if embeddable else "")
+            body = with_screen(bundle, game_id, game, body, first_files(bundle, web_root, page), monitor_prefix if kids_game else "")
             return HTMLResponse(body + monitor.encode("ascii"), headers={"X-Content-Type-Options": "nosniff", **headers})
         headers["Content-Security-Policy"] = csp
     return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)

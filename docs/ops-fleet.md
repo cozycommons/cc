@@ -75,7 +75,7 @@ The token itself can change more in Coolify than this command does, and anyone w
    - `coolify-cli` does **not** have a dry-run mode — verify the target UUID with `coolify app list` before restarting or deploying.
    - For Cozy Arcade MCP tools (`arcade_publish_github`, `arcade_prune`, `arcade_activate`), always run `dry_run=true` first and inspect the exact digest, games, or reclaimed bytes before executing with `dry_run=false`.
 4. **Never inspect Coolify's internal database or dump container secret values:** Treat Coolify's Postgres DB and `APP_KEY` as off-limits to agents. When checking whether an env var is present on a container, list **key names only**.
-5. **Per-machine SSH keys & passwordless SSH hardening:** Prefer one SSH key per workstation in `authorized_keys` (commented with hostname for single-machine revocation) with `PasswordAuthentication no`, 2FA enabled on Coolify admin accounts, and Coolify's raw HTTP port (`8000`) restricted from the public interface.
+5. **Per-machine SSH keys & passwordless SSH hardening:** Prefer one SSH key per workstation in `authorized_keys` (commented with hostname for single-machine revocation) with `PasswordAuthentication no`, 2FA enabled on Coolify admin accounts, and Coolify's raw ports (`8000`, `6001`, `6002`) blocked on the public interface by the [firewall guard](#firewall-guard-for-coolifys-raw-ports).
 
 ---
 
@@ -119,20 +119,27 @@ to the old frontend needs the build-time commit setting restored first.
 ### Deploy a published image
 
 [`scripts/ghcr-deploy.py`](../scripts/ghcr-deploy.py) deploys `backend`, `frontend`,
-`Compute` or `Crowdset` from GHCR. Install it on the VPS as `/usr/local/bin/ghcr-deploy`
-next to `cozy-env` and `cozy-rollback`. Run it as your normal SSH user, which holds the
-Coolify CLI login. It uses `sudo` for Docker and `cozy-env`.
+`Compute` or `Crowdset` from GHCR. Install it on the VPS as `/usr/local/bin/cozy-ghcr-deploy`,
+the name `cozy-ghcr-sync` calls, next to `cozy-env` and `cozy-rollback`. Run it as your normal
+SSH user, which holds the Coolify CLI login. It uses `sudo` for Docker and `cozy-env`. It also
+needs the GitHub CLI (`gh`), signed in for that user with a token that has no extra permissions.
 
 ```bash
-ssh cozy-vps ghcr-deploy backend --tag sha-<12-hex>                           # preview
-ssh cozy-vps ghcr-deploy backend --tag sha-<12-hex> --digest sha256:<64-hex> --apply
+ssh cozy-vps cozy-ghcr-deploy backend --tag sha-<12-hex>                      # preview
+ssh cozy-vps cozy-ghcr-deploy backend --tag sha-<12-hex> --digest sha256:<64-hex> --apply
 ```
 
 - Before touching Coolify it confirms that root on the VPS can read the image and resolves
   its digest. `--digest` refuses any other digest. Copy it from the publish summary.
+- It then runs `gh attestation verify` to prove that the publish workflow built that digest from
+  `main`. Images published before attestations were added fail this check. `--skip-attestation`
+  turns it off for an emergency manual deploy only, and `cozy-ghcr-sync` never passes it.
 - It sets the tag, waits for the Coolify deployment to finish, runs the 90-second health
   gate with automatic rollback, and checks the pulled digest. It prints elapsed seconds
   and the change in free disk. A rollback counts as a failed deploy, even if it recovers.
+- After any failed deploy it points Coolify back at the previous image and tag. If the pulled
+  digest is wrong, it rolls the running release back first.
+- It exits 1 when a deploy failed after it started, and 3 when a check failed before anything changed.
 - It deploys the `sha-` tag, not a digest pin. Coolify cannot list a digest-pinned image
   as a rollback target. Avoid `main` for the same reason: the tag moves.
 - `--apply` refuses an app whose Coolify build pack is not `dockerimage`, because Coolify
@@ -143,7 +150,12 @@ ssh cozy-vps ghcr-deploy backend --tag sha-<12-hex> --digest sha256:<64-hex> --a
 The GHCR workflow selects `backend`, `web`, `compute`, and `crowdset` images independently over the push
 range. If the shallow checkout lacks the base, all matching images build. Separate
 concurrency groups let a web change queue without displacing a pending API
-build. Each summary records build seconds and the published digest, and prunes
+build. Each job pushes the `sha-` tag, attests its digest, and only then moves `:main`, so the
+sync never sees a release without provenance. `:main` moves only when the job's commit is still
+the tip of `main`, so rerunning an old job cannot downgrade production. If another commit
+merges during a build, that build leaves `:main` alone and says so in its summary. When the later
+commit does not rebuild the same image, run the workflow by hand on `main` to publish it.
+Each summary records build seconds and the published digest. The job then prunes
 old GHCR package versions beyond the latest 10 tagged releases via
 [`scripts/prune-ghcr-versions.py`](../scripts/prune-ghcr-versions.py). Use
 the digest associated with the intended release when testing candidates. Before switching a
@@ -190,15 +202,76 @@ health probes and mounts. A registry cutover is a separate deployment change.
   `dockerimage`-backed app (`frontend`, etc.), it checks GHCR’s public `:main`
   manifest digest and 4 KB OCI image config to resolve the immutable `sha-<12>`
   tag without pulling layers, and automatically calls `cozy-ghcr-deploy --apply`
-  whenever a new release is published.
+  whenever a new release is published. It never deploys the moving `main` tag: if the
+  `sha-` tag is missing or has another digest, it stops with an error. A release that fails
+  after its deploy started is recorded as `failed_digest` in
+  `~/.local/state/cozy-ghcr-sync/<app>.json` and skipped until `:main` moves. To try the same
+  release again, run `cozy-ghcr-deploy` by hand. A second run exits while the first holds the lock.
 - **Health-gated verification and automated rollback:** [`scripts/cozy-rollback.py`](../scripts/cozy-rollback.py)
   (installed on `cozy-vps` as `/usr/local/bin/cozy-rollback`) checks all four core services and
   their local rollback candidates (`cozy-rollback --check`), previews or executes rollbacks
   (`cozy-rollback --rollback <app> [--apply]`), and supports automatic rollback after a failed
-  deploy (`cozy-rollback --guard <app> --auto-rollback`).
+  deploy (`cozy-rollback --guard <app> --auto-rollback`). `--commit` takes the full image tag that
+  `--check` prints. Apps without a registered health endpoint are refused.
 - **Automated backup freshness and restore drills:** [`scripts/verify-backups.py`](../scripts/verify-backups.py)
   (installed as `/usr/local/sbin/cozy-verify-backups`, run daily at 06:40 UTC) checks Coolify
   database dump freshness/size without inspecting Coolify's DB contents, runs an online SQLite
   backup + `PRAGMA integrity_check` restore drill on Compute's `jobs.sqlite3` (retaining 7
   rolling snapshots), and verifies Cozy Chat volume backup archives in an isolated temporary
-  directory.
+  directory. It unpacks regular files only, up to 50,000 members and 2 GiB, and fails when the
+  newest archive is older than 8 days (`--max-volume-age-hours`).
+
+## Firewall guard for Coolify's raw ports
+
+UFW does not filter ports that Docker publishes.
+[`scripts/cozy-firewall-guard.sh`](../scripts/cozy-firewall-guard.sh) drops new TCP connections
+to `8000`, `6001` and `6002` that arrive on the public interface, for IPv4 and IPv6. HTTPS
+through Traefik, loopback, Tailscale and Docker bridges are unaffected.
+
+Before installing it, confirm that the Coolify dashboard, its live updates and its terminal work
+through their HTTPS domain. Then, on the server, from a checkout of `main`:
+
+```bash
+sudo install -m 0755 scripts/cozy-firewall-guard.sh /usr/local/sbin/cozy-firewall-guard
+sudo install -m 0644 scripts/systemd/cozy-firewall-guard.service /etc/systemd/system/
+sudo cozy-firewall-guard                 # preview, check the interface it found
+sudo systemctl daemon-reload
+sudo systemctl enable --now cozy-firewall-guard
+```
+
+- The unit runs again after a reboot or a Docker restart. On boot, the ports are open for the few
+  seconds between Docker starting its containers and the unit finishing.
+- Confirm from a machine outside Tailscale that the ports time out, and on the server that
+  `curl -I http://127.0.0.1:8000` still answers.
+- Pass `--iface NAME` if the public interface does not hold the default route.
+- To undo it, disable the unit and run `sudo iptables -F COZY-FW-GUARD` and
+  `sudo ip6tables -F COZY-FW-GUARD`.
+
+## Encrypted off-host backups
+
+[`scripts/offsite-backup.py`](../scripts/offsite-backup.py) bundles a fresh, checked snapshot of
+Compute's database and the newest Cozy Chat volume archive into one encrypted file. It never
+reads Coolify's database or its dumps. Install it as `/usr/local/sbin/cozy-offsite-backup` next to
+`cozy-verify-backups`, and create the passphrase once:
+
+```bash
+sudo install -d -m 0700 /etc/cozy-backups
+sudo sh -c 'umask 077; set -C; openssl rand -hex 32 > /etc/cozy-backups/passphrase'
+sudo cozy-offsite-backup --verify-decrypt
+```
+
+- **Store the passphrase in a password manager.** Without a copy off the server, the bundles
+  cannot be read after the server is lost.
+- Bundles go to `/var/backups/cozy-offsite`, and the newest 7 are kept. A missing source, a failed
+  check or a Chat archive older than 8 days (`--max-chat-age-hours`) fails the run.
+- `--fridge-cmd 'COMMAND {bundle}'` uploads the new bundle. It runs without a shell, and a failed
+  upload exits 1 and keeps the bundle. Without this option nothing leaves the server.
+- Check a downloaded bundle with `--verify-decrypt BUNDLE`. It compares the HMAC and every
+  file's SHA-256 without writing the decrypted files to disk.
+
+To restore without the script, unpack the bundle with `tar`, then:
+
+```bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 \
+  -in payload.tar.gz.enc -out payload.tar.gz -pass file:passphrase
+```

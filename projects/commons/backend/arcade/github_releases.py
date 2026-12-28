@@ -37,6 +37,7 @@ class ReleaseAsset:
     asset_id: int
     asset_name: str
     size: int
+    prerelease: bool = False
 
 
 def allowed_repos() -> frozenset[str]:
@@ -122,6 +123,8 @@ def resolve_release_asset(
     resp.raise_for_status()
 
     payload = resp.json()
+    if not isinstance(payload.get("prerelease"), bool) or payload.get("draft"):
+        raise ValueError("Expected a published GitHub release with prerelease metadata")
     resolved_tag = str(payload.get("tag_name") or tag)
     assets = payload.get("assets") or []
     matches = []
@@ -152,7 +155,8 @@ def resolve_release_asset(
         raise ValueError(f"GitHub release asset exceeds {max_bytes // (1024 * 1024)} MB limit")
     if not ASSET_NAME_RE.fullmatch(chosen_name):
         raise ValueError("GitHub release asset name contains unsupported characters")
-    return ReleaseAsset(repo=repo, tag=resolved_tag, asset_id=asset_id, asset_name=chosen_name, size=size)
+    return ReleaseAsset(repo=repo, tag=resolved_tag, asset_id=asset_id, asset_name=chosen_name,
+                        size=size, prerelease=payload["prerelease"])
 
 
 def download_release_asset(

@@ -55,6 +55,7 @@ HTTP.addheaders = [('User-Agent', 'cozy-arcade-watch/1')]
 TYPES = {
     'json': ('application/json',),
     'document': ('text/html',),
+    'game_document': ('text/html',),
     'script': ('application/javascript', 'text/javascript', 'application/x-javascript'),
     'style': ('text/css',),
 }
@@ -72,7 +73,7 @@ def fetch(url, kind='json', key=None, data=None):
         valid = mime.startswith('image/') if kind == 'cover' else mime in TYPES['script' if kind == 'entry' else kind]
         if not valid:
             raise Failure('wrong content type')
-        limit = 4 * 1024 * 1024 if kind in ('json', 'document', 'entry') else 1024
+        limit = 4 * 1024 * 1024 if kind in ('json', 'document', 'game_document', 'entry') else 1024
         body = response.read(limit)
         if not body.strip():
             raise Failure('empty body')
@@ -82,6 +83,8 @@ def fetch(url, kind='json', key=None, data=None):
             return body.decode()
         if kind == 'document':
             return response.url, body.decode()
+        if kind == 'game_document':
+            return response.url, body.decode(), response.headers.get('Content-Security-Policy', '')
 
 
 class Assets(HTMLParser):
@@ -174,6 +177,19 @@ def check_pager(now, report):
                 raise delivery_failure(page, 'delivery overdue')
 
 
+def allows_frame(csp, parent_origin, doc_origin):
+    if not csp:
+        return True
+    for directive in csp.split(';'):
+        tokens = directive.strip().split()
+        if tokens and tokens[0].lower() == 'frame-ancestors':
+            sources = tokens[1:]
+            if "'none'" in sources:
+                return False
+            return parent_origin in sources or (parent_origin == doc_origin and "'self'" in sources)
+    return True
+
+
 def check_game(report, slot):
     def measure(name, fn, **kwargs):
         report['stage'] = name
@@ -190,7 +206,7 @@ def check_game(report, slot):
                     target='commons', mode='token')['access_token']
     package = measure('package', fetch, url=API + '/arcade/package', key=token)
     games = [g for g in package['games'] if g.get('kind') == 'web_bundle'
-             and g.get('group', '').strip().lower() == 'kids']
+             and (g.get('group', '').strip().lower() == 'kids' or g.get('id') == 'pokemon-gen1')]
     if not games:
         raise Failure('no Kids games')
     game = games[slot % len(games)]
@@ -199,7 +215,10 @@ def check_game(report, slot):
     url = launch['launch_url']
     if origin(url) not in (API, PLAYER):
         raise Failure('unexpected player origin')
-    base, html = measure('document', fetch, url=url, kind='document')
+    base, html, csp = measure('document', fetch, url=url, kind='game_document')
+    report['stage'] = 'frame policy'
+    if not allows_frame(csp, origin(SITE), origin(base)):
+        raise Failure('frame-ancestors blocks Kids')
     assets = Assets(base)
     assets.feed(html)
     assets.close()

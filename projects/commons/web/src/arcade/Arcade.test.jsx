@@ -1055,3 +1055,30 @@ it('auto-enters full-height portrait immersive mode and configures iOS PWA head 
   titleEl.remove();
  }
 });
+
+it('pins the staged catalog and launch while Exit preview keeps the game', async () => {
+ const version = 'a'.repeat(64);
+ const answer = fetch.getMockImplementation();
+ fetch.mockImplementation((url, options) => url.endsWith('/arcade/package?v=' + version)
+  ? Promise.resolve({ok: true, json: async () => ({...shared.bundle, version, staged: true, preview_digest: version})})
+  : answer(url, options));
+ renderArcade('/arcade?game=sprint&v=' + version);
+ expect(await screen.findByText('aaaaaaaa')).toBeVisible();
+ expect(screen.getByRole('link', {name: 'Exit preview'})).toHaveAttribute('href', '/arcade?game=sprint');
+ expect(screen.getByRole('link', {name: 'All games'})).toHaveAttribute('href', '/arcade?v=' + version);
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ await screen.findByTitle('Sprint game');
+ const call = fetch.mock.calls.find(([url]) => url.endsWith('/arcade/sessions'));
+ expect(JSON.parse(call[1].body)).toMatchObject({game: 'sprint', version});
+});
+
+it('offers a way back to live games when preview access is refused', async () => {
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation((url, options) => url.includes('/package?v=')
+  ? Promise.resolve({ok: false, status: 403, json: async () => ({detail: 'Admin only'})})
+  : base(url, options));
+ renderArcade('/arcade?game=sprint&v=' + 'a'.repeat(64));
+ const exit = await screen.findByRole('link', {name: 'Exit preview'});
+ expect(exit).toHaveAttribute('href', '/arcade?game=sprint');
+ expect(exit.closest('aside')).not.toHaveClass('commons-theme');
+});

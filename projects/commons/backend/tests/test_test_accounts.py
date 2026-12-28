@@ -289,7 +289,8 @@ def _make_app(monkeypatch):
     monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', CALLER_SECRET)
     monkeypatch.setenv('APPS_DOMAIN', 'cozycommons.dev')
     monkeypatch.setenv('COMMONS_PUBLIC_ORIGIN', 'https://cozycommons.dev')
-    ta_routes._RATE_BUCKETS.clear()
+    import sign_in
+    sign_in._RATE_BUCKETS.clear()
 
     db = FakeDB()
     app = FastAPI()

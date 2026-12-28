@@ -24,7 +24,8 @@ def run(command, log, timeout, heartbeat, *, env=None, interval=15):
     thread.start()
     try:
         while True:
-            if failures:
+            # Once the handler has exited, its own status decides the outcome.
+            if failures and process.poll() is None:
                 raise failures[0]
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -34,8 +35,6 @@ def run(command, log, timeout, heartbeat, *, env=None, interval=15):
                 break
             except subprocess.TimeoutExpired:
                 pass
-        if failures:
-            raise failures[0]
         if process.returncode:
             raise RuntimeError(f'Handler exited with status {process.returncode}; inspect worker.log')
     finally:
