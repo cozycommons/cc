@@ -100,7 +100,7 @@ function Listening({ lane, lines, results, onResult, onRestart, audio, onSay }: 
 
   const path = line.audio.path;
   const check = (given: string) => {
-    const result = heardSyllables(line, given);
+    const result = heardSyllables(lane, line, given);
     setHeard(result);
     onResult(line.id, result.length > 0 && result.every(Boolean));
   };

@@ -11,7 +11,7 @@ export type ExportedLanguageChat = {
 };
 
 const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/;
-const CANTO_MARKERS_RE = /[係唔咗佢嘅冇食飲睇呢喺咁啲邊攰搵]|點解|點樣|埋單|唔該|有冇/;
+const CANTO_MARKERS_RE = /[唔咗佢嘅冇睇喺咁啲攰搵哋嚟嘢畀俾]|(?<!關)係(?!數)|食飯|呢[個啲度]|邊[個度]|點解|點樣|埋單/;
 
 type RawMappingNode = {
   message?: {

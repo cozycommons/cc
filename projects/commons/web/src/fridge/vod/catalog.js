@@ -93,7 +93,7 @@ export const posterPaths = (artwork) => [...new Set(
 )];
 
 const LANGUAGES = [['Cantonese', /cantonese/i], ['Mandarin', /mandarin/i], ['English', /english/i], ['Thai', /\bthai\b/i]];
-const CANTONESE_RE = /粤|粵|canto|(?<![a-z])can(?![a-z])/i;
+const CANTONESE_RE = /粤|粵|[Cc]anto|CANTO|(?<![A-Za-z])CAN(?![A-Za-z])/;
 const MULTI_AUDIO_RE = /multi[ .-]?(?:audio|lang|\d)|(?:DTS(?:-HD)?|FLAC|AC3|AAC)\s?\((?:[^(),]*,){2,}/i;
 
 function audioLabel(raw) {

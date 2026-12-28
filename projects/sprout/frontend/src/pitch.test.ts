@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { ContourScore, type SpeechTarget, type Strictness } from "../../src/contracts/speech.ts";
 import type { ScoredLanguage } from "./languages";
-import { detectPitchHz, sampleContour, scoreContour, trackF0, type F0Track, type Span } from "./pitch";
+import { detectPitchHz, diagnoseSyllableTones, normalizePitchTrack, sampleContour, scoreContour, toneContourTargets, trackF0, type F0Track, type Span } from "./pitch";
 import { segmentSyllables, spansFromAsr } from "./speech/spans";
 import { tones } from "./tone/palette";
+import phrasePacks from "../../src/data/phrase-packs.json";
 
 const RATE = 16_000;
 const LEVEL_ST = { cantonese: 1.7, mandarin: 2 };
@@ -118,14 +119,14 @@ describe("scoreContour on synthetic sweeps", () => {
     expect(matches(scoreContour(track, spans, targetFor("cantonese", [3, 3, 3, 3, 3]), null, null))).not.toContain("off");
   });
 
-  test("strictness narrows from 3.5 to 2.5 to 1.8 semitones", () => {
+  test("gentle takes 3.5 semitones, normal and strict stop where another tone is closer", () => {
     const { pcm, spans } = say("cantonese", [3, 3, 3, 3, 3], 200);
     const track = trackF0(pcm, RATE);
     const lifted = (st: number) => ({ ...track, st10: track.st10.map((v, i) => (v !== null && i >= 130 ? v + st * 10 : v)) });
     const last = (st: number, strictness: Strictness) =>
       matches(scoreContour(lifted(st), spans, targetFor("cantonese", [3, 3, 3, 3, 3], strictness), null, null))[4];
     expect([last(1.6, "strict"), last(2, "strict")]).toEqual(["match", "unclear"]);
-    expect([last(2.3, "normal"), last(2.8, "normal")]).toEqual(["match", "unclear"]);
+    expect([last(1.6, "normal"), last(2.3, "normal")]).toEqual(["match", "unclear"]);
     expect([last(3.3, "gentle"), last(3.8, "gentle")]).toEqual(["match", "off"]);
   });
 
@@ -147,9 +148,23 @@ describe("scoreContour on synthetic sweeps", () => {
     const track = trackF0(pcm, RATE);
     const without = scoreContour(track, spans, target, null, null).syllables[0];
     const saved = scoreContour(track, spans, target, null, { medianHz: 200, p10Hz: 165, p90Hz: 242 }).syllables[0];
-    expect(without).toMatchObject({ heightSt: null, match: "match" });
+    expect(without).toMatchObject({ heightSt: null, match: "unclear" });
     expect(saved.match).toBe("off");
     expect(saved.heightSt).toBeLessThan(-4);
+  });
+
+  test.each(["cantonese", "mandarin"] as const)("another %s tone never passes as the one asked for", (lane) => {
+    const count = tones[lane].filter(({ chao }) => chao.length > 1).length;
+    const frame = [1, 4, 2, 1, 4];
+    for (let spoken = 1; spoken <= count; spoken++) {
+      const { pcm, spans } = say(lane, [...frame, spoken], 200);
+      const track = trackF0(pcm, RATE);
+      for (let wanted = 1; wanted <= count; wanted++) {
+        const last = matches(scoreContour(track, spans, targetFor(lane, [...frame, wanted]), null, null))[5];
+        if (spoken === wanted) expect(last, `${wanted}`).toBe("match");
+        else expect(last, `${spoken} for ${wanted}`).not.toBe("match");
+      }
+    }
   });
 
   test("heritage tolerance accepts merged tones 2/5 and 3/6", () => {
@@ -200,5 +215,36 @@ describe("syllable spans", () => {
     expect(spansFromAsr(asr, targetFor("cantonese", [1, 1, 1, 1]), track)).toEqual([
       { startMs: 100, endMs: 400 }, null, { startMs: 400, endMs: 600 }, { startMs: 700, endMs: 1000 },
     ]);
+  });
+});
+
+describe("tone mirror tips", () => {
+  const packs = phrasePacks.packs.flatMap(({ items }) => items);
+  const mirrored = (lane: ScoredLanguage, units: [string, string][], stPerLevel: number, sayAs = (tone: number) => tone) => {
+    const targets = toneContourTargets(units, lane);
+    const track = targets.flatMap((target, i) => {
+      const spoken = lane === "mandarin" && target.tone === 3 && targets[i + 1]?.tone === 3 ? 2 : target.tone;
+      const chao = lane === "mandarin" && spoken === 3 ? [2, 1] : tones[lane][sayAs(spoken) - 1].chao;
+      return Array.from({ length: 12 }, (_, k) => {
+        const level = chao[0] + ((chao.at(-1) ?? chao[0]) - chao[0]) * (k / 11);
+        return { t: i * 0.25 + k * 0.02, hz: 180 * 2 ** ((level * stPerLevel) / 12) };
+      });
+    });
+    return diagnoseSyllableTones(normalizePitchTrack(track), targets);
+  };
+
+  test.each([1.7, 2.5, 3])("a phrase said right gets no tip at %s semitones a level", (st) => {
+    const wrong = packs.flatMap((item) => [
+      ...mirrored("cantonese", item.canto_units as [string, string][], st),
+      ...mirrored("mandarin", item.mando_units as [string, string][], st),
+    ]);
+    expect(wrong.map(({ message }) => message)).toEqual([]);
+  });
+
+  test("a falling tone said flat, and the first of two third tones, are judged as spoken", () => {
+    const thanks: [string, string][] = [["謝", "xiè"], ["謝", "xiè"]];
+    expect(mirrored("mandarin", thanks, 2)).toEqual([]);
+    expect(mirrored("mandarin", thanks, 2, () => 1).map(({ status }) => status)).toEqual(["flat", "flat"]);
+    expect(mirrored("mandarin", [["你", "nǐ"], ["好", "hǎo"]], 2)).toEqual([]);
   });
 });
