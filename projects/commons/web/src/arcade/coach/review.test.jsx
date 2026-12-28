@@ -1,6 +1,6 @@
 import React from 'react';
 import {act, cleanup, fireEvent, render, screen, within} from '@testing-library/react';
-import {afterEach, describe, expect, it} from 'vitest';
+import {afterEach, describe, expect, it, vi} from 'vitest';
 import CoachPanel from './CoachPanel.jsx';
 import {engineWorker} from './coach.fixture.js';
 import {textContrasts} from './contrast.fixture.js';
@@ -217,4 +217,64 @@ it.each(['light', 'dark'])('keeps the review readable on the %s portal', async t
   const texts = textContrasts(screen.getByRole('region', {name: 'Practice coach'}));
   for (const text of ['Game review', '1 blunder', 'Next mistake', '[', report.headline.text]) expect(texts.map(each => each.text)).toContain(text);
   expect(texts.filter(({ratio}) => !(ratio >= 4.5))).toEqual([]);
+});
+
+describe('a coach that stopped', () => {
+  const stopped = (view, more) => <CoachPanel rank="BA" finished {...more}
+    view={{unavailable: true, review: null, locks: 9, hint: null, guide: null, ...view}} />;
+
+  it('keeps the review and offers to try again', () => {
+    const onReview = vi.fn();
+    render(stopped({review: game('omo')}, {onReview}));
+    expect(screen.getByRole('status')).toHaveTextContent('The coach stopped. Review tries again.');
+    press('ArrowRight');
+    expect(piece()).toBe(3);
+    fireEvent.click(button('Review'));
+    expect(onReview).toHaveBeenCalledOnce();
+  });
+
+  it('offers nothing before the first piece', () => {
+    render(stopped({locks: 0}));
+    expect(screen.getByRole('status')).toHaveTextContent('Hints are unavailable in this browser.');
+    expect(screen.queryByRole('button', {name: 'Review'})).toBeNull();
+  });
+});
+
+it('keeps the keyboard on Review while it runs, and asks only once', () => {
+  const onReview = vi.fn();
+  const {rerender} = render(panel(null, {onReview}));
+  button('Review').focus();
+  rerender(<CoachPanel rank="BA" finished onReview={onReview} view={{review: null, reviewing: true, locks: 9, hint: null, guide: null}} />);
+  expect(button('Reviewing…')).toHaveFocus();
+  expect(button('Reviewing…')).toBeEnabled();
+  expect(button('Reviewing…')).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(button('Reviewing…'));
+  expect(onReview).not.toHaveBeenCalled();
+});
+
+it('puts what it finds into regions that were there before', () => {
+  const {container, rerender} = render(panel(null));
+  const [why, summary] = ['.coach-why', '.coach-review > div'].map(selector => container.querySelector(selector));
+  for (const region of [why, summary]) {
+    expect(region).toHaveAttribute('aria-live', 'polite');
+    expect(region).toBeEmptyDOMElement();
+  }
+  rerender(<CoachPanel rank="BA" finished view={{review: game('omb'), locks: 9, hint: null, guide: null, why: ['Because.']}} />);
+  expect(why).toHaveTextContent('Your last pieceBecause.');
+  expect(summary).toHaveTextContent('Game review1 blunder, 1 mistake');
+});
+
+it('does not start over when the rank that is on is picked again', () => {
+  const onRank = vi.fn();
+  show('omo', {onRank});
+  fireEvent.click(button('B–A'));
+  expect(onRank).not.toHaveBeenCalled();
+  fireEvent.click(button('S'));
+  expect(onRank).toHaveBeenCalledExactlyOnceWith('S');
+});
+
+it('says in which columns each move lands', () => {
+  show('mo');
+  expect(screen.getByRole('img', {name: 'Your O in columns 1 to 2'})).toBeInTheDocument();
+  expect(screen.getByRole('img', {name: 'Best O in columns 5 to 6'})).toBeInTheDocument();
 });

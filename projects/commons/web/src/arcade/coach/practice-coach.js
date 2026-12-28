@@ -6,9 +6,9 @@ const IDLE = {hint: null, guide: null, why: null, review: null, reviewing: false
 /**
  * Coaches one Practice game. It works out each lock from two spawn events, judges it after the
  * fact, and keeps the game for the review. `showGhosts` draws on the movie, `onChange` gets
- * what the panel shows.
+ * what the panel shows. `reconnect` starts another worker after a crash.
  */
-export function createPracticeCoach({client, rank, unaided = false, showGhosts, onChange}) {
+export function createPracticeCoach({client, reconnect, rank, unaided = false, showGhosts, onChange}) {
   let view = IDLE;
   let live = null, decision = null;
   let locks, streak, gate, fade, round = 0, closed = false;
@@ -27,7 +27,18 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
     if (view.unavailable) show({unavailable: false});
     return answer;
   };
+  // A worker that crashed never answers again. Only a new game or a question from the player starts
+  // another, so one that keeps crashing is not started again with every piece.
+  function revive() {
+    if (!client.closed || !reconnect || closed) return;
+    try {
+      const next = reconnect();
+      client.close();
+      client = next;
+    } catch { /* The old one goes on saying that it is unavailable. */ }
+  }
   function reset() {
+    revive();
     locks = [];
     streak = {combo: -1, b2b: 0};
     gate = createHintGate();
@@ -102,7 +113,7 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
       rank = next;
       show({hint: null, why: null});
       // Starting over also drops the answers a running review still waits for.
-      if (view.reviewing || view.review) this.review();
+      if (view.reviewing || view.review) this.review(null);
     },
     setUnaided(next) {
       unaided = next;
@@ -112,14 +123,27 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
     async why() {
       const lock = locks.at(-1);
       if (!lock) return;
+      revive();
       try {
         const report = await explain(lock, 'why');
-        if (lock === locks.at(-1) && report.rank === rank) show({why: [report.headline, ...report.bullets.slice(0, 2)].map(({text}) => text)});
-      } catch (error) {failed(error);}
+        if (lock !== locks.at(-1)) return;
+        // The rank changed meanwhile, and the player still waits for an answer.
+        if (report.rank !== rank) {await this.why(); return;}
+        show({why: [report.headline, ...report.bullets.slice(0, 2)].map(({text}) => text)});
+      } catch (error) {
+        failed(error);
+        if (lock === locks.at(-1) && !['Unavailable', 'Closed', 'Superseded'].includes(error.code)) {
+          show({why: ['The coach cannot judge this piece.']});
+        }
+      }
     },
-    /** Lists every judged move in order. The deep search judges the costliest ones again. */
-    async review() {
+    /**
+     * Lists every judged move in order. The deep search judges the costliest ones again. `before` is
+     * shown again if that fails, unless it was worded for another rank.
+     */
+    async review(before = view.review) {
       const asked = ++round;
+      revive();
       show({reviewing: true, review: null});
       try {
         for (const lock of locks) {
@@ -138,7 +162,7 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
         }
         show({reviewing: false, review: moves.filter(({report}) => report)});
       } catch (error) {
-        if (asked === round) show({reviewing: false});
+        if (asked === round) show({reviewing: false, review: before});
         failed(error);
       }
     },
