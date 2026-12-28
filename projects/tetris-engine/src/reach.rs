@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::board::{Board, WIDTH};
-use crate::piece::{ActivePiece, Piece, Spin};
+use crate::piece::{ActivePiece, Piece, Room, Spin};
 use crate::ruleset::Rules;
 use crate::state::{Action, GameState, LockOutcome, Transition};
 
@@ -91,6 +91,7 @@ impl Reach {
 
     fn explore_turning(rules: &Rules, board: &Board, start: ActivePiece, half_turns: bool) -> Self {
         use Action::*;
+        let room = &Room::new(board, start.piece);
         let mut seen = PoseSet([0; PoseSet::COLUMNS * 4 * 6]);
         let mut landed = PoseSet([0; PoseSet::COLUMNS * 4 * 6]);
         let mut steps = Vec::with_capacity(1024);
@@ -101,7 +102,7 @@ impl Reach {
         let mut at = 0;
         while at < steps.len() {
             let pose = steps[at].pose;
-            let floor = pose.landed(board);
+            let floor = room.landed(&pose);
             if landed.insert(&floor) {
                 // Two rotations can fill the same cells. The first one found is the shortest.
                 let shape = (floor.shape(), floor.spin);
@@ -115,18 +116,18 @@ impl Reach {
                     steps.push(Step { pose, parent: at as u32, input });
                 }
             };
-            visit(Left, pose.moved(board, -1, 0));
-            visit(Right, pose.moved(board, 1, 0));
+            visit(Left, pose.moved_in(room, -1, 0));
+            visit(Right, pose.moved_in(room, 1, 0));
             // An O fills the same cells however it turns, so only a League turn that spins matters.
             if pose.piece != Piece::O || rules.is_league() {
                 let useful = |to: &ActivePiece| to.piece != Piece::O || to.spin != Spin::None;
-                let turned = |turns| pose.turned(rules, board, turns).filter(useful);
+                let turned = |turns| pose.turned(rules, room, turns).filter(useful);
                 visit(RotateCw, turned(1));
                 visit(RotateCcw, turned(3));
                 visit(Rotate180, turned(2).filter(|_| half_turns));
             }
             if floor.y < pose.y {
-                visit(SoftDrop, pose.moved(board, 0, -1));
+                visit(SoftDrop, pose.moved_in(room, 0, -1));
             }
             at += 1;
         }

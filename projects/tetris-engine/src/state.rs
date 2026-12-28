@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
@@ -127,8 +128,16 @@ pub struct GameState {
 }
 
 /// A cache key that owns the whole state, so equal hashes alone never make two keys equal.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranspositionKey(GameState);
+
+/// Hashes only what usually differs between the states of one search.
+impl Hash for TranspositionKey {
+    fn hash<H: Hasher>(&self, hasher: &mut H) {
+        let GameState { board, hold, queue_cursor, combo, .. } = &self.0;
+        (board, hold, queue_cursor, combo).hash(hasher);
+    }
+}
 
 impl GameState {
     pub fn new(rules: Rules, garbage_seed: u32) -> Self {

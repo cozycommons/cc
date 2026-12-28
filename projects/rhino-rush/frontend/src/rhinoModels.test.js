@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { unpackPositions } from './rhinoModels.js';
 
 function readGlb(name) {
-  const bytes = readFileSync(`src/arcade/rhino${name}.glb`);
+  const bytes = readFileSync(new URL(`./rhino${name}.glb`, import.meta.url));
   return { bytes, json: JSON.parse(bytes.subarray(20, 20 + bytes.readUInt32LE(12))) };
 }
 

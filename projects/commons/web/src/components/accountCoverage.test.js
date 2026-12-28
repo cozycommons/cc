@@ -9,6 +9,7 @@ const NO_ACCOUNT_CONTROL = {
   '/arcade/kids': 'account links stay in the parent panel',
   '/arcade/s/:code': 'share link that forwards to a game',
   '/arcade/lobbies': 'redirect',
+  '/arcade/cousin-game': 'redirect',
   '/oauth/consent': 'approval prompt for one application',
   '/design/dice': 'design system sample',
   '/canvas': 'central screen canvas',

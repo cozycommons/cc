@@ -16,7 +16,7 @@ They were made from the files at commit `721d2dba` with glTF-Transform 4.5.1:
 
 - `quantize`: positions 14 bits, normals 8, texture coordinates 14, colors 16, weights 8. Lyra's repeating
   texture coordinates stay floats, rounded to 1/8192.
-- Separate vertex layout, which gzip compresses better. nginx gzips `.glb`.
+- Separate vertex layout, which gzip compresses better.
 - Textures at their original resolution as WebP (quality 88, effort 6, smart subsampling), or the original JPEG
   where WebP saved less than 10%.
 

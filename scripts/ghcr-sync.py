@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 
 PACKAGES = {
@@ -27,6 +28,8 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 DEFAULT_STATE_DIR = Path.home() / ".local/state/cozy-ghcr-sync"
 # cozy-ghcr-deploy exits with this when a check failed before it changed anything.
 DEPLOY_UNCHANGED = 3
+UNCHANGED_BASE_BACKOFF = 60
+UNCHANGED_MAX_BACKOFF = 900
 
 
 def canonical_app(name):
@@ -146,7 +149,7 @@ def save_state(state_file, state):
     tmp.replace(state_file)
 
 
-def sync_app(app_name, state_dir, apply=False):
+def sync_app(app_name, state_dir, apply=False, now=None):
     app = coolify_app(app_name)
     if app.get("build_pack") != "dockerimage":
         print(f"{app_name}: skipped (build_pack={app.get('build_pack')!r}, not 'dockerimage')")
@@ -156,12 +159,17 @@ def sync_app(app_name, state_dir, apply=False):
     current_tag = app.get("docker_registry_image_tag") or ""
     state_file = Path(state_dir) / f"{app_name.lower()}.json"
     state = json.loads(state_file.read_text()) if state_file.exists() else {}
+    now = time.time() if now is None else now
 
     if current_tag == tag and state.get("digest") == digest:
         print(f"{app_name}: up to date ({tag} @ {digest[:19]}..)")
         return 0
     if state.get("failed_digest") == digest:
         print(f"{app_name}: skipped, {tag} ({digest[:19]}..) already failed to deploy. Waiting for a newer release.")
+        return 0
+    if state.get("unchanged_digest") == digest and now < state.get("unchanged_until", 0):
+        remaining = max(1, int(state["unchanged_until"] - now))
+        print(f"{app_name}: backing off {tag} ({digest[:19]}..) after pre-deploy check failure; retry in {remaining}s.")
         return 0
 
     print(f"{app_name}: update available {current_tag or 'none'} -> {tag} ({digest[:19]}..)")
@@ -171,9 +179,22 @@ def sync_app(app_name, state_dir, apply=False):
     code = run_deploy(app_name, tag, digest)
     if code == 0:
         save_state(state_file, {"tag": tag, "digest": digest})
-    elif code != DEPLOY_UNCHANGED:
+    elif code == DEPLOY_UNCHANGED:
+        attempts = (state.get("unchanged_attempts", 0) if state.get("unchanged_digest") == digest else 0) + 1
+        delay = min(UNCHANGED_BASE_BACKOFF * (2 ** (attempts - 1)), UNCHANGED_MAX_BACKOFF)
+        save_state(
+            state_file,
+            {
+                **state,
+                "unchanged_digest": digest,
+                "unchanged_attempts": attempts,
+                "unchanged_until": int(now + delay),
+            },
+        )
+    else:
         # Each retry replaces the running release, so never repeat one that already failed.
-        save_state(state_file, {**state, "failed_digest": digest})
+        cleaned = {k: v for k, v in state.items() if not k.startswith("unchanged_")}
+        save_state(state_file, {**cleaned, "failed_digest": digest})
     return code
 
 

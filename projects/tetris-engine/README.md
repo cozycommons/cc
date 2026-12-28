@@ -38,7 +38,8 @@ clock, I/O or UI, and only `serde` and `serde_json` as dependencies. A game adva
   first moves less of the beam. The budget must cover at least one whole depth, or the result is
   `None`.
 - `evaluate` returns the count and points of every feature, and the score is exactly their sum. The
-  weights are set by hand, not trained.
+  weights were tuned by self-play under both rulesets at once. A line of attack stays worth 100,
+  because the coach's grades are measured in it.
 - The search uses only revealed pieces. When unknown garbage rises it averages over `hole_samples`
   holes, and moves before the rise are chosen without knowing which. Ten samples try every column.
 - `ms_per_piece` decides when queued garbage rises, so set it to the player's real pace.
@@ -49,6 +50,10 @@ clock, I/O or UI, and only `serde` and `serde_json` as dependencies. A game adva
 weights with SPSA and prints a JSON summary, always the same for the same options. Both sides get the
 same pieces, attacks and holes. The final comparison uses fresh games, and `beats_baseline` needs at
 least 1,000 pairs and a 95% interval above zero. Nothing changes `WEIGHTS`.
+
+A run tunes for one `--ruleset`, but both share `WEIGHTS`, so new weights must beat the old ones under
+each. `top_out` and `attack_sent` never move. Then run the Arcade coach tests too: new weights can
+change the best move of a drill in `drills.js`, and with it what the drill teaches.
 
 `--depth 5` matches the default search depth. With `--candidate weights.json` nothing is tuned and
 the weights in that file play the baseline on the same held-out games that a tuning run with these

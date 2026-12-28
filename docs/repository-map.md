@@ -24,7 +24,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 
 ### Arcade
 
-- [Rhino Rush](../projects/commons/web/src/arcade/CousinGame.jsx) at `/arcade/cousin-game` is a public 3D parkour game with keyboard and touch controls.
+- `/arcade/cousin-game` redirects to [Rhino Rush](https://rhino-rush.cozycommons.dev), a standalone Cozy App in `projects/rhino-rush/`.
 
 - This repo owns the public `/arcade` shell (`projects/commons/web/src/arcade/`), auth components
   (`ArcadeAccount`, `SignInGate`, `useArcadeSession`), profiles, run history, multiplayer rooms
@@ -92,6 +92,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
 | `ping/` | [Minimal Cozy App canary and starter](../projects/ping/README.md) |
 | `remote/` | [Browser console gateway](../projects/remote/README.md) |
+| `rhino-rush/` | [Rhino Rush](https://rhino-rush.cozycommons.dev), a public 3D parkour game with keyboard and touch controls: a Cozy App with its models and audio in Workers Static Assets and recent runs in a singleton SQLite Durable Object ([README](../projects/rhino-rush/README.md)) |
 | `smart-home/` | [Smart Home](../projects/smart-home/README.md), a public Cozy App with user-scoped homes in a singleton SQLite Durable Object. It bundles the pages from `projects/commons/web/src/smart-home/`, and the shared API keeps serving `/smart-home` until its data moves |
 | `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md), a Cozy App with user-scoped storage in a singleton SQLite Durable Object and a separate speech broker |
 | `starfall-brawl/` | [Two-player platform fighter](../projects/starfall-brawl/README.md) at `https://starfall-brawl.cozycommons.dev`: a public Cozy App with a singleton SQLite Durable Object for match stats |

@@ -317,14 +317,15 @@ pub struct Summary {
 }
 
 /// Each step moves all weights at once in a random direction and back, and follows the slope between.
-/// `top_out` is fixed, and every other weight stays between zero and twice its starting value.
+/// `top_out` is fixed, and so is `attack_sent`, because the coach grades moves in lines of attack.
+/// Every other weight stays between zero and twice its starting value.
 pub fn spsa(baseline: &Weights, config: &TuneConfig) -> Result<Summary, String> {
     config.check(config.held_out() + u64::from(config.eval_games), &[baseline])?;
     let named = baseline.named();
     let limit = f64::from(Weights::LIMIT);
     let weights_at = |shares: [f64; Weights::COUNT]| {
         Weights::from_values(std::array::from_fn(|i| match named[i] {
-            ("top_out", weight) => weight,
+            ("top_out" | "attack_sent", weight) => weight,
             (_, weight) => {
                 let moved = f64::from(weight) * (1.0 + shares[i].clamp(-1.0, 1.0));
                 moved.round().clamp(-limit, limit) as i32

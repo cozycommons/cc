@@ -145,12 +145,17 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tip=$(git ls-remote --heads origin main | awk '$2 == "refs/heads/main" {print $1}')
-          if [ "$tip" = "$GITHUB_SHA" ]; then
+          git fetch --no-tags --depth=50 origin main
+          if git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD && \
+            git diff --quiet --no-renames "$GITHUB_SHA" FETCH_HEAD -- \
+              .dockerignore .github/workflows/publish-commons-images.yml \
+              projects/commons/backend packages/design-system/commons \
+              projects/commons/web/{package.json,package-lock.json,mcp-view.html,vite.mcp-app.config.js,postcss.config.js} \
+              projects/commons/web/src/{mcp-app,json-render,components/ui,lib,design}; then
             docker push "ghcr.io/cozycommons/commons-backend:main"
           else
-            echo "::warning::commons-backend:main was not moved because $GITHUB_SHA is not the tip of main"
-            echo "Left commons-backend:main unchanged: this commit is not the tip of main. Run the workflow on main to publish the tip." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::commons-backend:main was not moved because a newer commit on main touched backend inputs or $GITHUB_SHA is too far behind main"
+            echo "Left commons-backend:main unchanged: a newer commit on main touched backend inputs (or this commit is >50 commits behind main)." >> "$GITHUB_STEP_SUMMARY"
           fi
           python3 scripts/prune-ghcr-versions.py --package commons-backend --keep 10 --keep-digest "$DIGEST" --apply --soft-fail
 
@@ -219,12 +224,17 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tip=$(git ls-remote --heads origin main | awk '$2 == "refs/heads/main" {print $1}')
-          if [ "$tip" = "$GITHUB_SHA" ]; then
+          git fetch --no-tags --depth=50 origin main
+          if git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD && \
+            git diff --quiet --no-renames "$GITHUB_SHA" FETCH_HEAD -- \
+              .dockerignore .github/workflows/publish-commons-images.yml \
+              projects/commons/web projects/workout/frontend/src packages/{apartment-3d,canvas,design-system,cozy-perf} \
+              projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
+              projects/commons/backend/fridge/share_games.json; then
             docker push "ghcr.io/cozycommons/commons-web:main"
           else
-            echo "::warning::commons-web:main was not moved because $GITHUB_SHA is not the tip of main"
-            echo "Left commons-web:main unchanged: this commit is not the tip of main. Run the workflow on main to publish the tip." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::commons-web:main was not moved because a newer commit on main touched web inputs or $GITHUB_SHA is too far behind main"
+            echo "Left commons-web:main unchanged: a newer commit on main touched web inputs (or this commit is >50 commits behind main)." >> "$GITHUB_STEP_SUMMARY"
           fi
           python3 scripts/prune-ghcr-versions.py --package commons-web --keep 10 --keep-digest "$DIGEST" --apply --soft-fail
 
@@ -289,12 +299,16 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tip=$(git ls-remote --heads origin main | awk '$2 == "refs/heads/main" {print $1}')
-          if [ "$tip" = "$GITHUB_SHA" ]; then
+          git fetch --no-tags --depth=50 origin main
+          if git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD && \
+            git diff --quiet --no-renames "$GITHUB_SHA" FETCH_HEAD -- \
+              .dockerignore .github/workflows/publish-commons-images.yml \
+              projects/commons/backend/compute projects/commons/backend/requirements-compute.txt \
+              ':(glob)projects/commons/backend/**/compute_jobs.py'; then
             docker push "ghcr.io/cozycommons/commons-compute:main"
           else
-            echo "::warning::commons-compute:main was not moved because $GITHUB_SHA is not the tip of main"
-            echo "Left commons-compute:main unchanged: this commit is not the tip of main. Run the workflow on main to publish the tip." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::commons-compute:main was not moved because a newer commit on main touched compute inputs or $GITHUB_SHA is too far behind main"
+            echo "Left commons-compute:main unchanged: a newer commit on main touched compute inputs (or this commit is >50 commits behind main)." >> "$GITHUB_STEP_SUMMARY"
           fi
           python3 scripts/prune-ghcr-versions.py --package commons-compute --keep 10 --keep-digest "$DIGEST" --apply --soft-fail
 
@@ -362,11 +376,17 @@ jobs:
           DIGEST: ${{ steps.push.outputs.digest }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tip=$(git ls-remote --heads origin main | awk '$2 == "refs/heads/main" {print $1}')
-          if [ "$tip" = "$GITHUB_SHA" ]; then
+          git fetch --no-tags --depth=50 origin main
+          if git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD && \
+            git diff --quiet --no-renames "$GITHUB_SHA" FETCH_HEAD -- \
+              .dockerignore .github/workflows/publish-commons-images.yml \
+              projects/commons/web projects/workout/frontend/src packages/{apartment-3d,canvas,design-system,cozy-perf} \
+              projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
+              projects/commons/backend/fridge/share_games.json \
+              projects/commons/backend/crowdset projects/commons/backend/compute projects/commons/backend/requirements-crowdset.txt; then
             docker push "ghcr.io/cozycommons/commons-crowdset:main"
           else
-            echo "::warning::commons-crowdset:main was not moved because $GITHUB_SHA is not the tip of main"
-            echo "Left commons-crowdset:main unchanged: this commit is not the tip of main. Run the workflow on main to publish the tip." >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning::commons-crowdset:main was not moved because a newer commit on main touched crowdset inputs or $GITHUB_SHA is too far behind main"
+            echo "Left commons-crowdset:main unchanged: a newer commit on main touched crowdset inputs (or this commit is >50 commits behind main)." >> "$GITHUB_STEP_SUMMARY"
           fi
           python3 scripts/prune-ghcr-versions.py --package commons-crowdset --keep 10 --keep-digest "$DIGEST" --apply --soft-fail

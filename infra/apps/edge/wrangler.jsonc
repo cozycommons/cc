@@ -15,6 +15,7 @@
     { "pattern": "perf.cozycommons.dev", "custom_domain": true },
     { "pattern": "starfall-brawl.cozycommons.dev", "custom_domain": true },
     { "pattern": "maple.cozycommons.dev", "custom_domain": true },
+    { "pattern": "rhino-rush.cozycommons.dev", "custom_domain": true },
     { "pattern": "loop.cozycommons.dev", "custom_domain": true }
   ],
   "services": [
@@ -27,6 +28,7 @@
     { "binding": "PERF", "service": "perf" },
     { "binding": "STARFALL_BRAWL", "service": "starfall-brawl" },
     { "binding": "MAPLE", "service": "maple" },
+    { "binding": "RHINO_RUSH", "service": "rhino-rush" },
     { "binding": "LOOP", "service": "loop" }
   ],
   "vars": {
