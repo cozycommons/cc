@@ -5,6 +5,12 @@ The compute API persists small job envelopes in SQLite on a durable volume. Larg
 inputs and outputs belong in project-owned object storage and are passed as
 references. No Supabase or Crowdset dependency is required.
 
+Docker probes `/compute/health` every 30 seconds. The probe reads the jobs
+table inside a write transaction with a one-second lock timeout. A missing
+table or unavailable database returns HTTP 503. This checks the queue API.
+A healthy API can still have no eligible workers. Check claim activity and
+queued job age separately before promising execution capacity.
+
 ## Declare a job
 
 Copy `projects/commons/backend/compute/example.py` to your project's package, for example

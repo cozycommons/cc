@@ -567,8 +567,9 @@ def test_startup_reconciliation_resets_short_fills_and_drops_orphans(fridge, tmp
 def test_env_config_defaults():
     settings = cache.config_from_env({})
     assert (settings.directory.as_posix(), settings.max_bytes, settings.max_item_bytes, settings.ticket_secret,
-            settings.content_origin) == ('/var/lib/cozy-fridge-cache', 10 << 30, 4 << 30, None, None)
-    assert settings.pin_cap == 5 << 30
+            settings.content_origin) == ('/var/lib/cozy-fridge-cache', 8 << 30, 4 << 30, None, None)
+    assert settings.pin_cap == settings.max_item_bytes == 4 << 30
+    assert cache.config_from_env({'FRIDGE_CACHE_MAX_BYTES': str(12 << 30)}).max_bytes == 12 << 30
     assert cache.config_from_env({'FRIDGE_CONTENT_ORIGIN': 'https://Files.Example/'}).content_origin == 'https://files.example'
     with pytest.raises(RuntimeError):
         cache.config_from_env({'FRIDGE_CONTENT_ORIGIN': 'http://files.example'})

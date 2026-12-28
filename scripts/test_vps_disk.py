@@ -1,10 +1,36 @@
 import unittest
 
-from scripts.vps_disk import obsolete
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from scripts import vps_disk
+from scripts.vps_disk import GIB, obsolete
 
 
 def row(number, repo="a" * 24):
     return f"{repo}:{number:040x} image{number} 2026-01-{number:02d} 00:00:00 +0000 UTC"
+
+
+class PressureTests(unittest.TestCase):
+    def run_guard(self, used, free, flag="--guard"):
+        disk = SimpleNamespace(used=used * GIB, free=free * GIB)
+        with (
+            patch("sys.argv", ["cozy-disk", flag]),
+            patch.object(vps_disk.shutil, "disk_usage", return_value=disk),
+            patch.object(vps_disk.os.path, "ismount", return_value=True),
+            patch.object(vps_disk, "syslog"),
+            patch.object(vps_disk, "docker") as docker,
+        ):
+            vps_disk.main()
+            return docker
+
+    def test_guard_only_reclaims_build_cache_under_pressure(self):
+        self.run_guard(52, 20).assert_not_called()
+        self.run_guard(60, 12, "--check").assert_not_called()
+        for used, free in [(53, 19), (80, 20)]:
+            self.run_guard(used, free).assert_called_once_with(
+                "buildx", "prune", "-af", "--max-used-space", "2gb"
+            )
 
 
 class RetentionTests(unittest.TestCase):

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - .dockerignore
       - .github/workflows/publish-commons-images.yml
       - projects/commons/backend/**
       - projects/commons/web/**
@@ -26,10 +27,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: publish-commons-images
-  cancel-in-progress: false
-
 jobs:
   detect:
     if: github.ref == 'refs/heads/main'
@@ -45,6 +42,7 @@ jobs:
           fetch-depth: 2
       - id: filter
         env:
+          BEFORE: ${{ github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
           INPUT_TARGET: ${{ inputs.target }}
         run: |
@@ -54,19 +52,24 @@ jobs:
             echo "web=$([ "$t" = "all" ] || [ "$t" = "web" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          changed=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || true)
-          if printf '%s\n' "$changed" | grep -qE '^(projects/commons/backend/|projects/commons/web/src/(mcp-app|json-render|components/ui|lib)/|packages/design-system/|\.github/workflows/publish-commons-images\.yml)'; then
-            echo "backend=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "backend=false" >> "$GITHUB_OUTPUT"
-          fi
-          if printf '%s\n' "$changed" | grep -qE '^(projects/commons/web/|projects/workout/frontend/src/|packages/(canvas|design-system|cozy-perf)/|\.github/workflows/publish-commons-images\.yml)'; then
-            echo "web=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "web=false" >> "$GITHUB_OUTPUT"
-          fi
+          select_image() {
+            local image="$1"
+            shift
+            if git diff --quiet --no-renames "$BEFORE" HEAD -- .dockerignore .github/workflows/publish-commons-images.yml "$@"; then
+              echo "$image=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "$image=true" >> "$GITHUB_OUTPUT"
+            fi
+          }
+          select_image backend projects/commons/backend packages/design-system/commons \
+            projects/commons/web/{package.json,package-lock.json,mcp-view.html,vite.mcp-app.config.js,postcss.config.js} \
+            projects/commons/web/src/{mcp-app,json-render,components/ui,lib,design}
+          select_image web projects/commons/web projects/workout/frontend/src packages/{canvas,design-system,cozy-perf} \
+            projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
+            projects/commons/backend/fridge/share_games.json
 
   backend:
+    concurrency: publish-commons-backend
     needs: detect
     if: needs.detect.outputs.backend == 'true'
     runs-on: ubuntu-latest
@@ -89,6 +92,7 @@ jobs:
       - name: Build and smoke-check backend image
         run: |
           short_sha="${GITHUB_SHA:0:12}"
+          SECONDS=0
           docker buildx build --load \
             --cache-from=type=gha,scope=commons-backend \
             --cache-to=type=gha,scope=commons-backend,mode=max \
@@ -96,6 +100,7 @@ jobs:
             -t "ghcr.io/cozycommons/commons-backend:sha-${short_sha}" \
             -t "ghcr.io/cozycommons/commons-backend:main" \
             -f projects/commons/backend/Dockerfile .
+          echo "Build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-backend:sha-${short_sha}" -ec \
             'psql --version && python -c "import fastapi, httpx, arcade.routes, arcade.halo_rooms"'
       - name: Push backend image to GHCR
@@ -106,9 +111,13 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "ghcr.io/cozycommons/commons-backend:sha-${short_sha}"
           docker push "ghcr.io/cozycommons/commons-backend:main"
-          echo "Published ghcr.io/cozycommons/commons-backend:sha-${short_sha}" >> "$GITHUB_STEP_SUMMARY"
+          image="ghcr.io/cozycommons/commons-backend:sha-${short_sha}"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "Published $image as ghcr.io/cozycommons/commons-backend@$digest" >> "$GITHUB_STEP_SUMMARY"
 
   web:
+    concurrency: publish-commons-web
     needs: detect
     if: needs.detect.outputs.web == 'true'
     runs-on: ubuntu-latest
@@ -131,6 +140,7 @@ jobs:
       - name: Build and smoke-check web image
         run: |
           short_sha="${GITHUB_SHA:0:12}"
+          SECONDS=0
           docker buildx build --load \
             --cache-from=type=gha,scope=commons-web \
             --cache-to=type=gha,scope=commons-web,mode=max \
@@ -141,6 +151,7 @@ jobs:
             -t "ghcr.io/cozycommons/commons-web:sha-${short_sha}" \
             -t "ghcr.io/cozycommons/commons-web:main" \
             -f projects/commons/web/Dockerfile .
+          echo "Build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-web:sha-${short_sha}" -ec \
             'test -f /usr/share/nginx/html/index.html && test -f /usr/share/nginx/html/version.json && test -f /etc/nginx/templates/default.conf.template'
       - name: Push web image to GHCR
@@ -151,4 +162,7 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "ghcr.io/cozycommons/commons-web:sha-${short_sha}"
           docker push "ghcr.io/cozycommons/commons-web:main"
-          echo "Published ghcr.io/cozycommons/commons-web:sha-${short_sha}" >> "$GITHUB_STEP_SUMMARY"
+          image="ghcr.io/cozycommons/commons-web:sha-${short_sha}"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "Published $image as ghcr.io/cozycommons/commons-web@$digest" >> "$GITHUB_STEP_SUMMARY"

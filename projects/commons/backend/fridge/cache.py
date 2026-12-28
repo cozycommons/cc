@@ -59,7 +59,7 @@ def config_from_env(environ: dict[str, str] | None = None) -> CacheConfig:
     secret = env.get('FRIDGE_TICKET_SECRET', '')
     return CacheConfig(
         directory=Path(env.get('FRIDGE_CACHE_DIR', '/var/lib/cozy-fridge-cache')),
-        max_bytes=int(env.get('FRIDGE_CACHE_MAX_BYTES', str(10 * GIB))),
+        max_bytes=int(env.get('FRIDGE_CACHE_MAX_BYTES', str(8 * GIB))),
         max_item_bytes=int(env.get('FRIDGE_CACHE_MAX_ITEM_BYTES', str(4 * GIB))),
         ticket_secret=secret.encode() if secret else None,
         content_origin=content_origin(env.get('FRIDGE_CONTENT_ORIGIN', '')),
