@@ -32,6 +32,7 @@ describe('Black Ops challenges', () => {
     expect(pick(guns, 'ASP').items[0].target).toBe(5);
     expect(pick(guns, 'M72 LAW').items).toHaveLength(1);
     expect(gunChallenges(load({ 'item29.owned': 1 })).map((gun) => gun.label)).toContain('Enfield');
+    expect(gunChallenges(load({ mp5kKillsTier: 31 }))[0].items[0]).toMatchObject({ done: true, tier: 9 });
     expect(gunChallenges(load({ mp5kKillsTier: 9, mp5kKillsToward: 1500 }))[0].items[0]).toMatchObject({ done: true, fraction: 1, xp: 0, tier: 9 });
   });
 
@@ -48,8 +49,9 @@ describe('Black Ops challenges', () => {
   it('shows the four lists and what to do next', () => {
     render(<Bo1Challenges bytes={load({ xp: 163500, lightweightFlag3: 1, mp5kKillsToward: 8, proReady: 152 })} />);
     expect(screen.getByRole('heading', { name: /^Lightweight.*1 of 3 done$/ })).toBeTruthy();
-    expect(screen.getByRole('heading', { name: /^Scavenger.*Buy Scavenger to start$/ })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /^Scavenger.*Buy Scavenger first$/ })).toBeTruthy();
     fireEvent.click(screen.getByText('Weapons'));
+    expect(screen.getByRole('progressbar', { name: 'MP5K: Kills' })).toBeTruthy();
     const kills = screen.getAllByText('Kills')[0].closest('li');
     expect(within(kills).getByText('8 / 10')).toBeTruthy();
     expect(within(kills).getByText('Tier 1 of 9 · 250 XP')).toBeTruthy();
@@ -57,6 +59,16 @@ describe('Black Ops challenges', () => {
     expect(screen.getByText('With: Tomahawk').closest('li').textContent).toContain('Counts from level 30');
     fireEvent.click(screen.getByText('Career'));
     expect(screen.getByText('Hours played')).toBeTruthy();
+  });
+
+  it('says when a Pro perk can be bought and when you have it', () => {
+    const { rerender } = render(<Bo1Challenges bytes={load({ proReady: 150 })} />);
+    const lightweight = () => screen.getByRole('heading', { name: /^Lightweight/ }).textContent;
+    expect(lightweight()).toContain('Ready to buy in Loadouts');
+    expect(screen.getByText(/Choosing perks starts at level 4/)).toBeTruthy();
+    rerender(<Bo1Challenges bytes={load({ proReady: 150, lightweightPro: 1, prestige: 1 })} />);
+    expect(lightweight()).toContain('Pro unlocked');
+    expect(screen.queryByText(/Choosing perks starts/)).toBeNull();
   });
 
   it('asks for a match first when there is no save', () => {

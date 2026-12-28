@@ -256,7 +256,7 @@
       height: calc(var(--bo-w) * 0.2075);
       transform: skewY(0.35deg);
     }
-    & .bo1-tv [role="tab"] { min-height: max(44px, calc(var(--bo-w) * 0.0345)); font-size: calc(var(--bo-w) * 0.0285); }
+    & .bo1-tv [role="tab"] { min-height: calc(var(--bo-w) * 0.0405); font-size: calc(var(--bo-w) * 0.0285); }
   }
   .bo1-room { inset: -40px; background-position: 74% 0; background-size: auto 115vh; filter: blur(20px) brightness(0.45); }
   .bo1-room::after { background: linear-gradient(transparent 40%, #040202); }
@@ -272,5 +272,6 @@
     & .cod-keys { grid-template-columns: minmax(0, 1fr); }
     & .halo-btn { min-height: 44px; }
     & .cod-play { min-height: 54px; }
+    & .cod-modes [data-slot="segmented-control-item"] { flex: auto; padding-inline: 6px; font-size: clamp(14px, 4.4vw, 19px); }
   }
 }

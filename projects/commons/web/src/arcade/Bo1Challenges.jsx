@@ -7,8 +7,8 @@ const VIEWS = [['pro', 'Pro perks'], ['guns', 'Weapons'], ['general', 'General']
 const number = (n) => n.toLocaleString('en-US');
 
 function note({ done, tier, tiers, xp, from }) {
+  if (done) return tiers > 1 ? `All ${tiers} tiers` : '';
   if (from) return `Counts from level ${from}`;
-  if (done) return tiers > 1 ? `All ${tiers} tiers done` : 'Done';
   return `${tiers > 1 ? `Tier ${tier + 1} of ${tiers} · ` : ''}${number(xp)} XP`;
 }
 
@@ -20,7 +20,7 @@ function Challenges({ title, status, items }) {
         {items.map((item) => (
           <li key={item.label} className="cod-challenge" data-done={item.done || undefined}>
             <div><span>{item.label}</span><b>{item.done ? 'Done' : `${number(item.value)} / ${number(item.target)}`}</b></div>
-            <progress aria-label={item.label} max={1} value={item.fraction} />
+            <progress aria-label={title ? `${title}: ${item.label}` : item.label} max={1} value={item.fraction} />
             <small>{note(item)}</small>
           </li>
         ))}
@@ -31,7 +31,7 @@ function Challenges({ title, status, items }) {
 
 function proStatus({ owned, pro, done, label }) {
   if (pro) return 'Pro unlocked';
-  if (!owned) return `Buy ${label} to start`;
+  if (!owned) return `Buy ${label} first`;
   return done === 3 ? 'Ready to buy in Loadouts' : `${done} of 3 done`;
 }
 
@@ -47,7 +47,7 @@ export default function Bo1Challenges({ bytes }) {
     );
   }
 
-  const { level } = rankOf(bytes);
+  const { level, prestige } = rankOf(bytes);
   return (
     <section className="halo-card" aria-label="Challenges">
       <h2>Challenges</h2>
@@ -57,7 +57,7 @@ export default function Bo1Challenges({ bytes }) {
       {view === 'pro' && (
         <>
           <p>Wear a perk you own and finish its three challenges. Then you can buy the Pro version in Loadouts.</p>
-          {level < CLASS_LEVEL && <p>Choosing perks starts at level {CLASS_LEVEL}.</p>}
+          {level < CLASS_LEVEL && prestige === 0 && <p>Choosing perks starts at level {CLASS_LEVEL}.</p>}
           {proChallenges(bytes).map((perk) => <Challenges key={perk.id} title={perk.label} status={proStatus(perk)} items={perk.items} />)}
         </>
       )}

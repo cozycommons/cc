@@ -578,6 +578,14 @@ describe('Bo1Lobby', () => {
     fireEvent.click(screen.getByText('Buy and equip'));
   }
 
+  it('opens the challenges of the saved game', async () => {
+    signIn('u-host');
+    stubSavedGame();
+    renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Challenges' }));
+    expect(await screen.findByRole('heading', { name: /^Lightweight.*0 of 3 done$/ })).toBeTruthy();
+  });
+
   it('sells a camo below its old level and charges once for a double click', async () => {
     signIn('u-host');
     const saves = stubSavedGame();
