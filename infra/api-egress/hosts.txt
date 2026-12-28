@@ -35,6 +35,7 @@ sprout.cozycommons.dev
 smart-home.cozycommons.dev
 perf.cozycommons.dev
 perf-ingest.cozycommons.dev
+ntfy.sh
 api.github.com
 objects.githubusercontent.com
 release-assets.githubusercontent.com

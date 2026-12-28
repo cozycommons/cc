@@ -271,7 +271,7 @@ pub fn eval_state_with_genome(state: &GameState, player: usize, g: &StrategyGeno
             CardKind::RainbowWild | CardKind::DualWild(_, _) => {
                 score += g.w_wild_in_hand;
             }
-            CardKind::Property(c)
+            CardKind::Property(c) => {
                 // Stealth ambush bonus: holding a completing property when not yet able to win
                 // avoids DealBreaker/SuperSlyDeal exposure when JSN == 0!
                 if g.w_stealth_hold_set > 0.0
@@ -279,9 +279,10 @@ pub fn eval_state_with_genome(state: &GameState, player: usize, g: &StrategyGeno
                     && jsn_cnt == 0
                     && !ps.is_complete_set(c, cat)
                     && ps.sets[c.idx()].len() + 1 == c.set_size()
-                => {
+                {
                     score += g.w_stealth_hold_set;
                 }
+            }
             _ => {}
         }
     }

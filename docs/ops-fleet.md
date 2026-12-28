@@ -185,6 +185,12 @@ health probes and mounts. A registry cutover is a separate deployment change.
   [`scripts/vps-watch.py`](../scripts/vps-watch.py) and
   [`.github/workflows/uptime-monitor.yml`](../.github/workflows/uptime-monitor.yml) every 15
   minutes using `VPS_ALERT_NTFY_TOPIC`.
+- **Automated GHCR sync (`scripts/ghcr-sync.py`):** Installed on `cozy-vps` as
+  `/usr/local/bin/cozy-ghcr-sync` and scheduled every minute via cron. For any
+  `dockerimage`-backed app (`frontend`, etc.), it checks GHCR’s public `:main`
+  manifest digest and 4 KB OCI image config to resolve the immutable `sha-<12>`
+  tag without pulling layers, and automatically calls `cozy-ghcr-deploy --apply`
+  whenever a new release is published.
 - **Health-gated verification and automated rollback:** [`scripts/cozy-rollback.py`](../scripts/cozy-rollback.py)
   (installed on `cozy-vps` as `/usr/local/bin/cozy-rollback`) checks all four core services and
   their local rollback candidates (`cozy-rollback --check`), previews or executes rollbacks

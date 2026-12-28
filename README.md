@@ -1,8 +1,17 @@
 # Cozy Commons
 
-A monorepo for community projects amongst our friends.
+A public monorepo for community projects amongst our friends.
 
 [cozycommons.dev](https://cozycommons.dev)
+
+> **Public repo & public container images:** This repository and its four GHCR
+> images (`ghcr.io/cozycommons/commons-backend`, `commons-web`,
+> `commons-compute`, and `commons-crowdset`) are **public**. Never put secrets,
+> credentials, private hostnames, or private game assets in Git, Dockerfiles, or
+> build arguments. Runtime secrets belong only in Coolify (`is_buildtime=false`),
+> never in GitHub Actions image builds (enforced on every PR by
+> `test_publish_commons_images_forbids_secret_build_args`). Images built from
+> private repositories remain private.
 
 ## Projects
 
@@ -40,10 +49,15 @@ deployments from `main`. See [Cozy Apps architecture](docs/apps/COZY-APP.md)
 for app development and [Apps hosting](docs/apps/HOSTING.md) for the
 Coolify control plane.
 
-Coolify builds from `cozycommons/cc` on `main`, with separate Dockerfile applications
-for the shared frontend (`projects/commons/web/Dockerfile`, port 80) and backend
-(`projects/commons/backend/Dockerfile`, port 8000). Push webhooks trigger deployments; watch paths
-limit rebuilds to relevant changes. GitHub required PR checks gate changes to `main`.
+Coolify runs the shared frontend (`projects/commons/web/Dockerfile`, port 80),
+backend (`projects/commons/backend/Dockerfile`, port 8000), Compute
+(`projects/commons/backend/compute/Dockerfile`, port 8011), and Crowdset
+(`projects/commons/backend/crowdset/Dockerfile`, port 8010) from `main`.
+[`.github/workflows/publish-commons-images.yml`](.github/workflows/publish-commons-images.yml)
+also publishes public, secret-free container images for all four services to
+GHCR (`ghcr.io/cozycommons/commons-{backend,web,compute,crowdset}`) with
+automatic version pruning (`main` + 10 latest `sha-*` tags). GitHub required PR
+checks gate changes to `main`.
 
 Environment variables are configured per application in Coolify. The backend runs
 database migrations before starting. Crowdset has a separate hosted service.

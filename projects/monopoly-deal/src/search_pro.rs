@@ -442,19 +442,19 @@ impl Belief {
 
         let mut known_hands: [Vec<u16>; MAX_PLAYERS] = std::array::from_fn(|_| Vec::new());
         if use_public_memory {
-            for (o, known) in known_hands.iter_mut().enumerate().take(state.num_players) {
+            for o in 0..state.num_players {
                 if o == me {
                     continue;
                 }
                 let cap = state.players[o].hand.len();
                 for &id in &state.public_memory.known_hand[o] {
-                    if known.len() >= cap {
+                    if known_hands[o].len() >= cap {
                         break;
                     }
                     let idx = id as usize;
                     if idx < cat.len() && !seen[idx] {
                         seen[idx] = true;
-                        known.push(id);
+                        known_hands[o].push(id);
                     }
                 }
             }
@@ -702,8 +702,8 @@ fn blind_state(state: &GameState, me: usize) -> GameState {
                 vec![unknown; ps.hand.len()]
             },
             bank: ps.bank.clone(),
-            sets: ps.sets,
-            buildings: ps.buildings,
+            sets: ps.sets.clone(),
+            buildings: ps.buildings.clone(),
             debt_chips_available: ps.debt_chips_available,
             debt_owed_to: ps.debt_owed_to.clone(),
         })
@@ -719,6 +719,7 @@ fn blind_state(state: &GameState, me: usize) -> GameState {
         active_player: state.active_player,
         plays_left: state.plays_left,
         flips_left: state.flips_left,
+        flip_trail: state.flip_trail.clone(),
         debts_due: state.debts_due,
         turn_number: state.turn_number,
         decision: state.decision.clone(),

@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { mayHaveSession, onceSessionPossible } from '../auth/authHint.js';
+import { optionalImport } from '../optionalImport.js';
 import { projectForPath, trackEvent } from './events.js';
 
 // Navigation identity survives StrictMode remounts but changes for back/forward entries.
@@ -23,7 +24,7 @@ export default function RouteAnalytics() {
     let subscription;
     let disposed = false;
     let previous = mayHaveSession() ? undefined : null;
-    const stopWaiting = onceSessionPossible(() => import('../supabase.js').then(({ getClient }) => {
+    const stopWaiting = onceSessionPossible(() => optionalImport(() => import('../supabase.js')).then(({ getClient }) => {
       if (disposed) return;
       subscription = getClient().auth.onAuthStateChange((_event, session) => {
         const identity = session?.user?.id || null;

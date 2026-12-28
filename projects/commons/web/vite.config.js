@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import { buildSync } from 'esbuild'
 import react from '@vitejs/plugin-react'
 import path from 'path'
 import fs from 'fs'
@@ -6,6 +7,11 @@ import { createHash } from 'node:crypto'
 import { resolveCodespacesSandbox } from './sandboxConfig.js'
 import { contentSecurityPolicies } from './csp.js'
 import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
+
+const bootScript = () => buildSync({
+  entryPoints: [path.resolve(__dirname, 'src/boot.js')], bundle: true, minify: true,
+  write: false, format: 'iife', target: 'es2019',
+}).outputFiles[0].text
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
 const cozyCanvas = path.resolve(__dirname, '../../../packages/canvas')
@@ -108,6 +114,18 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react(), {
+      // Keep recovery independent of every hashed asset, including the QR encoder.
+      name: 'standalone-boot',
+      configureServer(server) {
+        server.middlewares.use('/assets/boot.js', (_, res) => {
+          res.setHeader('Content-Type', 'text/javascript')
+          res.end(bootScript())
+        })
+      },
+      generateBundle() {
+        this.emitFile({type: 'asset', fileName: 'assets/boot.js', source: bootScript()})
+      },
+    }, {
       name: 'production-nginx-csp',
       generateBundle() {
         // Sandboxes serve same-origin placeholders (Codespaces, trips-dev --built) and need no policy;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { recoverChunkLoad } from './chunkRecovery.js';
+import { recoverChunkLoad, reloadFresh } from './chunkRecovery.js';
 import { errorClassOf, makeIncident } from './perf/incident.js';
 import { sender } from './perf/perfClient.js';
 import IncidentStamp from './perf/IncidentStamp.jsx';
@@ -22,17 +22,20 @@ export default class ChunkErrorBoundary extends React.Component {
       const { code, trace, errorClass } = this.state.incident;
       sender.emit({ trace, stage: 'chunk', status: 'error', error_class: errorClass, photo_code: code, surface: 'commons' });
     }
-    recoverChunkLoad(error);
+    // Someone may be reading or copying the code, so this screen never goes away by itself later on.
+    recoverChunkLoad(error, { fullPage: false });
   }
   render() {
     if (!this.state.failed) return this.props.children;
     const { incident } = this.state;
+    const custom = this.props.renderIncident?.(incident);
+    if (custom) return custom;
     return (
       <div role="alert" style={{ padding: '2rem 1rem', textAlign: 'center', fontFamily: 'system-ui, sans-serif' }}>
         <p style={{ marginBottom: '0.75rem' }}>This page couldn’t load. Please try again later.</p>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => { void reloadFresh(); }}
           style={{
             padding: '0.5rem 1rem',
             borderRadius: '0.5rem',

@@ -215,6 +215,19 @@
 
 .kids-stage .cozy-load-more { text-wrap: balance; }
 
+.kids-loading-wheel {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 4px solid #ffda82;
+  border-top-color: #965224;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kids-loading-wheel { animation: kids-wheel 0.95s linear infinite; }
+}
+@keyframes kids-wheel { to { transform: rotate(360deg); } }
+
 .kids-incident {
   position: relative;
   flex: none;

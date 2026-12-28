@@ -5,7 +5,7 @@ import {
 } from "./contract";
 import { detail, fingerprintOf, newIssue, summarize, touch, type Issue } from "./issues";
 import {
-  NTFY_URL, PAGER, PAGES_SCHEMA, confirmed, dueAt, failureMessage, launchOf, quietMessage, sawFailure, type Launch, type Page, type PagerEnv,
+  NTFY_URL, RELAY_URL, signPage, PAGER, PAGES_SCHEMA, confirmed, dueAt, failureMessage, launchOf, quietMessage, sawFailure, type Launch, type Page, type PagerEnv,
 } from "./pager";
 import {
   DAY, EVENT_DAYS, HOUR, MINUTE, bucketOf, bucketPercentile, burst, emptyBuckets, iso, percentile, rowsOf, sha256,
@@ -93,7 +93,7 @@ function thawSummary(events: Shown[]) {
   };
 }
 
-export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, migrations: [PAGES_SCHEMA] }) {
+export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, migrations: [PAGES_SCHEMA, "ALTER TABLE pages ADD COLUMN delivery_error TEXT;"] }) {
   protected limits: Limits = LIMITS;
   private counts: Today | null = null;
   private buckets = new Map<string, { tokens: number; at: number }>();
@@ -195,14 +195,19 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
   protected async wake(at: number) { await this.ctx.storage.setAlarm(at); }
 
   protected async post(url: string, body: object, headers: Record<string, string> = {}) {
+    const destination = url === NTFY_URL ? "ntfy" : url === RELAY_URL ? "relay" : "fixer";
     try {
       const response = await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(10_000),
       });
-      await response.body?.cancel();
-      return response.ok;
-    } catch {
-      return false;
+      const accepted = url === RELAY_URL ? response.status === 204 : response.ok;
+      if (!accepted) console.error(JSON.stringify({ event: "pager_http_failure", destination, status: response.status }));
+      await response.body?.cancel().catch(() => {});
+      return accepted ? null : `http_${response.status}`;
+    } catch (error) {
+      const reason = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network";
+      console.error(JSON.stringify({ event: "pager_request_failed", destination, reason }));
+      return reason;
     }
   }
 
@@ -256,14 +261,33 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     const { NTFY_TOPIC: topic, NTFY_TOKEN: token } = this.env;
     const quiet = page.count === page.told;
     const message = quiet ? quietMessage(page) : failureMessage(page, JSON.parse(page.launches));
-    const sent = Boolean(topic) && await this.post(NTFY_URL, { topic, ...message }, token ? { Authorization: `Bearer ${token}` } : {});
-    if (!sent) {
+    const pageBody = { topic: topic?.trim(), ...message };
+    const key = this.env.PAGER_RELAY_KEY;
+    const relay = async (signingKey: string) => {
+      const envelope = { sent: Math.floor(this.now() / SECOND), page: pageBody };
+      return this.post(RELAY_URL, envelope, { "X-Cozy-Page": await signPage(signingKey, envelope) });
+    };
+    let failure: string | null;
+    if (!pageBody.topic) {
+      failure = "topic_missing";
+    } else if (key && page.delivery_error === "http_429") {
+      // The previous alarm recorded the rate limit. Only try the relay after dueAt's backoff.
+      const error = await relay(key);
+      failure = error ? `relay_${error}` : null;
+    } else {
+      failure = await this.post(NTFY_URL, pageBody, token ? { Authorization: `Bearer ${token.trim()}` } : {});
+      if (key && (failure === "timeout" || failure === "network")) {
+        const error = await relay(key);
+        failure = error ? `${failure}_relay_${error}` : null;
+      }
+    }
+    if (failure) {
       console.error(JSON.stringify({
-        event: "pager_delivery_failed", page: page.id, attempt: page.failed_sends + 1, quiet, reason: topic ? "send_failed" : "topic_missing",
+        event: "pager_delivery_failed", page: page.id, attempt: page.failed_sends + 1, quiet, reason: failure,
       }));
-      this.write("UPDATE pages SET tried_at = ?, failed_sends = failed_sends + 1 WHERE id = ?", now, page.id);
-    } else if (quiet) this.write("UPDATE pages SET closed_at = ? WHERE id = ? AND count = ?", now, page.id, page.count);
-    else this.write("UPDATE pages SET told = ?, tried_at = ?, failed_sends = 0 WHERE id = ?", page.count, now, page.id);
+      this.write("UPDATE pages SET tried_at = ?, failed_sends = failed_sends + 1, delivery_error = ? WHERE id = ?", now, failure, page.id);
+    } else if (quiet) this.write("UPDATE pages SET closed_at = ?, failed_sends = 0, delivery_error = NULL WHERE id = ? AND count = ?", now, page.id, page.count);
+    else this.write("UPDATE pages SET told = ?, tried_at = ?, failed_sends = 0, delivery_error = NULL WHERE id = ?", page.count, now, page.id);
   }
 
   private async callFixer(page: Page, now: number) {
@@ -272,7 +296,7 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     const [{ n }] = this.db.query<{ n: number }>("SELECT COUNT(*) AS n FROM pages WHERE fixer_at > ?", now - DAY).toArray();
     if (n >= PAGER.fixesPerDay) return;
     // Only a number: what players send must never reach an agent as words.
-    const called = await this.post(url, { event: "arcade_failure_confirmed", page: page.id });
+    const called = (await this.post(url, { event: "arcade_failure_confirmed", page: page.id })) === null;
     if (!called) console.error(JSON.stringify({ event: "pager_fixer_failed", page: page.id, attempt: page.fixer_tries + 1 }));
     this.write("UPDATE pages SET fixer_tries = fixer_tries + 1, fixer_at = ? WHERE id = ?", called ? now : null, page.id);
   }
@@ -283,10 +307,10 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     if (open && await this.ctx.storage.getAlarm() === null) await this.wake(Math.max(dueAt(open), this.now()));
     const pages = this.db.query<Page>("SELECT * FROM pages ORDER BY id DESC LIMIT 10").toArray();
     return {
-      configured: Boolean(this.env.NTFY_TOPIC), fixer: Boolean(this.env.PAGER_FIXER_URL),
+      configured: Boolean(this.env.NTFY_TOPIC?.trim()), fixer: Boolean(this.env.PAGER_FIXER_URL),
       pages: pages.map(({ launches, ...page }) => ({
         id: page.id, opened_at: iso(page.opened_at), last_at: iso(page.last_at), closed_at: page.closed_at === null ? null : iso(page.closed_at),
-        count: page.count, told: page.told, failed_sends: page.failed_sends, fixer_at: page.fixer_at === null ? null : iso(page.fixer_at),
+        count: page.count, told: page.told, failed_sends: page.failed_sends, delivery_error: page.delivery_error, fixer_at: page.fixer_at === null ? null : iso(page.fixer_at),
         launches: (JSON.parse(launches) as Launch[]).map(({ player, at, ...launch }) => ({ ...launch, at: iso(at), signed_in: player !== null })),
       })),
     };

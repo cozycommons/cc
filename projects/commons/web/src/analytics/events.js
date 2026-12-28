@@ -1,4 +1,5 @@
 import { mayHaveSession } from '../auth/authHint.js';
+import { optionalImport } from '../optionalImport.js';
 import { resolveRuntimeServiceUrl } from '../runtimeConfig.js';
 
 const KEY = 'cc_analytics_session_v1';
@@ -32,7 +33,7 @@ export function trackEvent({ project, eventType = 'action', eventName, path = wi
         : sessionForActivity();
       let session;
       if (mayHaveSession()) {
-        const { getClient } = await import('../supabase.js');
+        const { getClient } = await optionalImport(() => import('../supabase.js'));
         ({ data: { session } = {} } = await getClient().auth.getSession());
       }
       const headers = { 'Content-Type': 'application/json' };

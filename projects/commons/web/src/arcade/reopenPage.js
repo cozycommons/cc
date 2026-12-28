@@ -19,12 +19,13 @@ function write(key, value) {
   }
 }
 
-/** Loads the page again and comes back to the game. False if it cannot, and then nothing happened. */
-export function reopenPage(game, {who = null, retries = 0, byItself = false} = {}) {
+/** Loads the page again and comes back to the game. False if it cannot, and then nothing happened. `leaving` runs just before. */
+export function reopenPage(game, {who = null, retries = 0, byItself = false, leaving = () => {}} = {}) {
   // Without a network the page would be lost and not only the game.
   if (navigator.onLine === false) return false;
   if (byItself && Date.now() - (read(REOPENED) || 0) < BY_ITSELF_EVERY_MS) return false;
   if (!write(REOPENED, Date.now()) || !write(RESUME, {game, who, retries, at: Date.now()})) return false;
+  leaving();
   page.reload();
   return true;
 }

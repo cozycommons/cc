@@ -926,6 +926,47 @@ class FrontendBuildParityTests(unittest.TestCase):
         for failure in failures:
             self.assertIn(failure, bundle_script)
 
+    def test_publish_commons_images_forbids_secret_build_args(self):
+        """Public GHCR builds must never receive secrets or non-public build args."""
+        publish_text = (ROOT / ".github/workflows/publish-commons-images.yml").read_text()
+        allowed_build_args = {
+            "GIT_SHA",
+            "VITE_API_URL",
+            "VITE_PERF_INGEST_URL",
+            "VITE_SUPABASE_URL",
+            "VITE_SUPABASE_ANON_KEY",
+        }
+        allowed_dockerfiles = {
+            "projects/commons/backend/Dockerfile",
+            "projects/commons/web/Dockerfile",
+            "projects/commons/backend/compute/Dockerfile",
+            "projects/commons/backend/crowdset/Dockerfile",
+        }
+
+        # Only GITHUB_TOKEN may appear in publish-commons-images.yml (strictly for GHCR push/prune).
+        secret_refs = set(re.findall(r"secrets\.([A-Za-z0-9_]+)", publish_text))
+        self.assertEqual(secret_refs, {"GITHUB_TOKEN"}, f"Unexpected secrets in publish-commons-images.yml: {secret_refs}")
+
+        # No buildx --secret flags or non-allowlisted --build-arg keys anywhere in the workflow.
+        self.assertNotRegex(publish_text, r"docker\s+buildx?\s+[^\n]*--secret\b")
+        build_args = re.findall(r'--build-arg\s+"?([A-Za-z_][A-Za-z0-9_]*)=', publish_text)
+        self.assertTrue(build_args, "Expected public --build-arg entries in publish-commons-images.yml")
+        unexpected_args = set(build_args) - allowed_build_args
+        self.assertEqual(unexpected_args, set(), f"Non-allowlisted GHCR build args: {unexpected_args}")
+
+        # Each image job's build step must never reference secrets.* and must use only allowed Dockerfiles.
+        for job_name in ("backend", "web", "compute", "crowdset"):
+            job_block = self._job_block(publish_text, job_name)
+            steps = re.split(r"(?m)^      - ", job_block)
+            build_steps = [step for step in steps if "docker buildx build" in step or "docker build " in step]
+            self.assertEqual(len(build_steps), 1, f"Expected one build step in {job_name}")
+            self.assertNotIn("secrets.", build_steps[0], f"Build step in {job_name} must not access secrets")
+            build_cmd = re.search(r"docker buildx? build[\s\S]*?(?=\n\s+(?:echo|docker run)\b|\Z)", build_steps[0])
+            self.assertIsNotNone(build_cmd, f"Expected docker build command in {job_name}")
+            dockerfiles = re.findall(r"(?:^|\s)(?:-f|--file)\s+(\S+)", build_cmd.group(0))
+            self.assertEqual(len(dockerfiles), 1, f"Expected explicit Dockerfile in {job_name}")
+            self.assertIn(dockerfiles[0], allowed_dockerfiles)
+
 
 if __name__ == "__main__":
     unittest.main()

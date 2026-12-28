@@ -1,4 +1,4 @@
-//! Gated linear policy: scoring only, without file or thread use.
+//! Gated linear policy: the scoring half of what `rl_trainer` trains, without its file or thread use.
 
 use crate::bots::Bot;
 use crate::features::{encode_action, ACT_DIM};

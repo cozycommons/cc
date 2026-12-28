@@ -86,7 +86,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `home-bridge/` | [Smart Home bridge](../projects/home-bridge/README.md): a Python script for a trusted computer at home that sends Home Assistant or simulated readings out and carries out permitted commands |
 | `loop/` | [Loop](../projects/loop/README.md) |
 | `maple-shipper/` | [Maple EXP Shipper](../projects/maple-shipper/README.md) |
-| `monopoly-deal/` | [Monopoly Deal engine](../projects/monopoly-deal/README.md): Rust rules, search bots and network inference for Classic and No Mercy, built to WebAssembly |
+| `monopoly-deal/` | [Monopoly Deal engine](../projects/monopoly-deal/README.md): pure-Rust dual-ruleset Classic & No Mercy engine, 6-format Neural AI + opponent-reply search, WASM Coach/Watch-AI API, and Suphx CUDA training suite ([strategy guide](../projects/monopoly-deal/STRATEGY_GUIDE.md)) |
 | `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
 | `ping/` | [Minimal Cozy App canary and starter](../projects/ping/README.md) |
 | `remote/` | [Browser console gateway](../projects/remote/README.md) |

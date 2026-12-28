@@ -2,7 +2,7 @@
 //! hand, and the reason behind every move.
 //!
 //! Everything here is worked out from the table, the deciding player's own hand and public memory.
-//! Percentages in the advice come from simulated games between these bots.
+//! The advice quotes findings from `STRATEGY_GUIDE.md`.
 
 use crate::apex::{attack_targets, ApexBot, Phase};
 use crate::cards::{CardCategory, CardKind, Color, Ruleset};
@@ -14,7 +14,14 @@ use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerStat
 use crate::suphx::{is_steal, is_wild, BELIEF_PER_OPP};
 use crate::suphx_net::{from_logit, Concept, Probe, Rating, SuphxEval};
 
+mod advice;
+mod notes;
+
+pub use notes::{bot_note, BotNote};
+
 const TOP_MOVES: usize = 4;
+/// A driver that moves the odds by less than this is noise.
+const DRIVER_FLOOR: f64 = 0.01;
 /// Gap between the network's Just Say No read and card counting that is worth a remark.
 const READ_GAP: f64 = 0.08;
 
@@ -235,7 +242,7 @@ fn cues(state: &GameState, me: usize, read: &OpponentRead, known: &[u16], neural
         out.push(if memory.hard_no_jsn[read.seat] {
             format!("Tough Luck stripped every Action card, {since}")
         } else {
-            format!("Declined to JSN a bomb earlier, so JSN odds are lowered ({since})")
+            format!("Let a big attack through earlier, so Just Say No is less likely ({since})")
         });
     }
     let gap = read.jsn - read.jsn_counting;
@@ -284,6 +291,40 @@ fn one_short(ps: &PlayerState, state: &GameState) -> Option<Color> {
         .max_by_key(|c| c.base_rent(c.set_size()))
 }
 
+/// What the rules let a creditor do with a card that settles a Debt Chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Gift {
+    pub must_bank: bool,
+    pub hits_you: bool,
+    pub hits_rival: bool,
+    pub finishes_set: bool,
+}
+
+impl Gift {
+    /// `None` unless `action` settles a debt.
+    pub fn of(state: &GameState, action: Action) -> Option<Self> {
+        let Action::SettleDebt { hand_idx, debt_idx } = action else { return None };
+        let me = state.decision_player();
+        let creditor = state.players[me].debt_owed_to[debt_idx as usize] as usize;
+        let (after, plays) = state.gift_plays(me, creditor, state.players[me].hand[hand_idx as usize]);
+        let hits = |seat: usize| plays.iter().any(|&a| attack_targets(&after, a)[seat]);
+        let sets = |s: &GameState| s.players[creditor].complete_sets_count(&s.catalog);
+        let finishes = |&a: &Action| {
+            let mut next = after.clone();
+            matches!(a, Action::PlayProperty { .. }) && {
+                next.step(a);
+                sets(&next) > sets(&after)
+            }
+        };
+        Some(Self {
+            must_bank: plays.iter().all(|a| matches!(a, Action::BankCard { .. })),
+            hits_you: hits(me),
+            hits_rival: (0..state.num_players).any(|seat| seat != me && seat != creditor && hits(seat)),
+            finishes_set: plays.iter().any(finishes),
+        })
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Report
 // ---------------------------------------------------------------------------
@@ -307,6 +348,11 @@ pub struct MoveLine {
     pub risk_tags: Vec<&'static str>,
     pub if_blocked_wp: Option<f64>,
     pub drivers: Vec<Driver>,
+    pub tag: &'static str,
+    /// The rest of the turn, starting with this move. Only for the best move, like `contrast`.
+    pub plan: Vec<String>,
+    /// Why the runner-up is worse.
+    pub contrast: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -315,6 +361,8 @@ pub struct CoachReport {
     pub win_prob: f64,
     pub danger: &'static str,
     pub top_moves: Vec<MoveLine>,
+    /// Win odds lost by each legal move, or `None` if it was not looked at closely.
+    pub move_deltas: Vec<Option<f64>>,
     pub opponent_radar: Vec<OpponentRead>,
     pub tip: String,
 }
@@ -342,29 +390,48 @@ impl CoachReport {
                     label,
                     win_prob: rating.move_wp[i],
                     delta_wp,
-                    neural_prob: rating.neural_prob.as_ref().map(|p| p[i]),
+                    neural_prob: rating.neural_prob.as_ref().map(|p| p[i]).filter(|&p| p > 0.0),
                     grade: Grade::of(delta_wp),
                     why: coach.why(i),
                     risk_level,
                     risk_tags,
                     if_blocked_wp,
                     drivers: Vec::new(),
+                    tag: coach.tag(i),
+                    plan: Vec::new(),
+                    contrast: None,
                 });
             }
         }
         coach.attribute(&mut top_moves);
+        let contrast = coach.contrast(&top_moves);
+        if let Some(best) = top_moves.first_mut() {
+            (best.plan, best.contrast) = (coach.plan(best.action_idx), contrast);
+        }
+        let delta = |&t: &usize| rating.deep[t].then(|| rating.move_wp[t] - rating.win_prob);
+        let move_deltas = rating.twin.iter().map(delta).collect();
         let danger = coach.danger();
         let tip = coach.tip(danger);
-        Self { source: rating.source.name(), win_prob: rating.win_prob, danger, top_moves, opponent_radar: radar, tip }
+        Self {
+            source: rating.source.name(),
+            win_prob: rating.win_prob,
+            danger,
+            top_moves,
+            move_deltas,
+            opponent_radar: radar,
+            tip,
+        }
     }
 
     pub fn to_json(&self, names: &[String]) -> String {
+        let deltas: Vec<String> = self.move_deltas.iter().map(|d| d.map_or("null".into(), json_f64)).collect();
         format!(
-            r#"{{"source":{},"win_prob":{},"danger":{},"top_moves":{},"opponent_radar":{},"tip":{}}}"#,
+            r#"{{"source":{},"win_prob":{},"danger":{},"top_moves":{},"move_deltas":[{}],"opponent_radar":{},"tip":{}}}"#,
             json_str(self.source),
             json_f64(self.win_prob),
             json_str(self.danger),
             top_moves_json(&self.top_moves),
+            deltas.join(","),
             radar_json(&self.opponent_radar, names),
             json_str(&self.tip)
         )
@@ -381,8 +448,9 @@ pub fn top_moves_json(moves: &[MoveLine]) -> String {
                 format!(r#"{{"factor":{},"impact_wp":{},"polarity":"{polarity}"}}"#,
                     json_str(d.factor), json_f64(d.impact_wp))
             }).collect::<Vec<_>>().join(",");
+            let plan = m.plan.iter().map(|step| json_str(step)).collect::<Vec<_>>().join(",");
             format!(
-                r#"{{"action_idx":{},"label":{},"win_prob":{},"delta_wp":{},"neural_prob":{},"grade":{},"why":{},"risk_level":{},"risk_tags":[{tags}],"if_blocked_wp":{},"drivers":[{drivers}]}}"#,
+                r#"{{"action_idx":{},"label":{},"win_prob":{},"delta_wp":{},"neural_prob":{},"grade":{},"why":{},"risk_level":{},"risk_tags":[{tags}],"if_blocked_wp":{},"drivers":[{drivers}],"tag":{},"plan":[{plan}],"contrast":{}}}"#,
                 m.action_idx,
                 json_str(&m.label),
                 json_f64(m.win_prob),
@@ -391,7 +459,9 @@ pub fn top_moves_json(moves: &[MoveLine]) -> String {
                 json_str(m.grade.name()),
                 json_str(&m.why),
                 json_str(m.risk_level),
-                m.if_blocked_wp.map_or("null".into(), json_f64)
+                m.if_blocked_wp.map_or("null".into(), json_f64),
+                json_str(m.tag),
+                m.contrast.as_deref().map_or("null".into(), json_str)
             )
         })
         .collect();
@@ -642,15 +712,15 @@ impl Coach<'_> {
                     tags.push("Steal Risk");
                     risk = if theft > 0.6 { 2 } else { 1 };
                 }
-                if f[35] < 0.0 { tags.push("Breaks Your Set"); risk = 2; }
+                if self.flip_breaks_set(a) { tags.push("Breaks Your Set"); risk = 2; }
             }
             Action::SettleDebt { debt_idx, .. } => {
                 let creditor = self.mine().debt_owed_to[debt_idx as usize] as usize;
                 if self.sets_of(creditor) >= 2 { tags.push("Feeds Leader"); risk = 2; }
                 tags.push("Debt Settlement");
-                if f[47] >= 0.5 { risk = 2; tags.push("Dangerous Gift"); }
+                if self.gift(a).is_some_and(|g| g.hits_you || g.finishes_set) { risk = 2; tags.push("Dangerous Gift"); }
             }
-            Action::PayProp { .. } if f[49] > 0.0 => { tags.push("Breaks Your Set"); risk = 2; }
+            Action::PayProp { color, prop_idx } if self.breaks_set(color, prop_idx) => { tags.push("Breaks Your Set"); risk = 2; }
             Action::PlayJsn { .. } => { tags.push("Spends Shield"); risk = 1; }
             Action::EndTurn if self.no_mercy() && self.mine().bank.is_empty() => {
                 tags.push("Debt-Chip Risk"); risk = 1;
@@ -696,7 +766,8 @@ impl Coach<'_> {
         }
         for m in moves {
             m.drivers.sort_by(|a,b| b.impact_wp.abs().total_cmp(&a.impact_wp.abs()));
-            m.drivers.truncate(3);
+            let loud = m.drivers.iter().filter(|d| d.impact_wp.abs() >= DRIVER_FLOOR).count();
+            m.drivers.truncate(loud.clamp(1, 3));
             if m.drivers.is_empty() {
                 let best_other = (0..r.twin.len()).filter(|&j| r.deep[j] && r.twin[j] != m.action_idx)
                     .map(|j| r.planner_wp[j]).max_by(f64::total_cmp);
@@ -769,10 +840,9 @@ impl Coach<'_> {
                 let rent = self.mine().rent_for_color(color, self.state.ruleset, &self.state.catalog) + 5;
                 format!("{} now charges ${rent}M. A Shack and a doubled rent is what forces Debt Chips.", color_name(color))
             }
-            Action::PlayRent { hand_idx, color, target, double_count } => {
+            Action::PlayRent { hand_idx, target, .. } => {
                 let targets = target.map_or_else(|| self.opponents(), |t| vec![t as usize]);
-                let base = self.mine().rent_for_color(color, self.state.ruleset, &self.state.catalog) as u32;
-                let amount = base << double_count.min(2);
+                let amount = self.bill(action).unwrap_or(0);
                 let who = if targets.len() == 1 { self.name(targets[0]).to_string() } else { "every opponent".into() };
                 format!("Charges {who} ${amount}M.{}{}", self.bill_note(amount, &targets), shields(&targets, hand_idx))
             }
@@ -851,7 +921,7 @@ impl Coach<'_> {
                 out + &shields(&[t], hand_idx)
             }
             Action::PlayToughLuck { hand_idx, target, category } => self.strip_note(target as usize, category) + &shields(&[target as usize], hand_idx),
-            Action::SettleDebt { hand_idx, debt_idx } => self.gift_note(kind(hand_idx), self.mine().debt_owed_to[debt_idx as usize] as usize, f[47]),
+            Action::SettleDebt { hand_idx, debt_idx } => self.gift_note(index, kind(hand_idx), self.mine().debt_owed_to[debt_idx as usize] as usize),
             Action::AcceptEffect => self.accept_note(),
             Action::PlayJsn { .. } => self.refuse_note(),
             Action::PayBank { bank_idx } => {
@@ -861,10 +931,11 @@ impl Coach<'_> {
                     _ => format!("Pays with the {} you banked. There is no change, so match the bill closely.", card_display_name(card)),
                 }
             }
-            Action::PayProp { color, .. } => {
-                let ps = self.mine();
-                if ps.is_complete_set(color, &self.state.catalog) {
+            Action::PayProp { color, prop_idx } => {
+                if self.breaks_set(color, prop_idx) {
                     format!("Breaks your full {} set. Only worth it if nothing else covers the bill.", color_name(color))
+                } else if self.mine().is_complete_set(color, &self.state.catalog) {
+                    format!("A spare: your {} set stays full without it.", color_name(color))
                 } else {
                     format!("Gives up {} progress, but keeps your fuller sets together.", color_name(color))
                 }
@@ -1023,17 +1094,36 @@ impl Coach<'_> {
         }
     }
 
-    fn gift_note(&self, kind: Option<CardKind>, creditor: usize, danger: f32) -> String {
+    fn breaks_set(&self, color: Color, prop_idx: u8) -> bool {
+        self.mine().breaks_set(color, prop_idx as usize, &self.state.catalog)
+    }
+
+    /// Whether a flip leaves the player with fewer full sets.
+    fn flip_breaks_set(&self, a: Action) -> bool {
+        let Action::FlipWild { from_color, card_idx, .. } = a else { return false };
+        self.breaks_set(from_color, card_idx) && self.features(a)[35] < 0.0
+    }
+
+    fn gift(&self, a: Action) -> Option<Gift> {
+        Gift::of(self.state, a)
+    }
+
+    fn gift_note(&self, index: usize, kind: Option<CardKind>, creditor: usize) -> String {
         let Some(kind) = kind else { return String::new() };
         let who = self.name(creditor);
         let card = card_display_name(kind);
-        if danger >= 0.5 || is_steal(kind) || matches!(kind, CardKind::ToughLuck | CardKind::DealBreaker | CardKind::Yoink) {
+        let gift = self.gift(self.legal[index]).expect("a settlement");
+        if gift.hits_you {
             return format!("{who} must play {card} at once, and it can hurt you. Settle with something duller.");
         }
         match kind {
-            CardKind::Money(v) => format!("Settles the chip for ${v}M. {who} can only bank it."),
+            _ if gift.finishes_set => format!("{card} would finish a set for {who}. Settle with something duller."),
             k if k.is_property_like() => format!("Settles the chip with {card}. Check that it does not finish a set for {who}."),
-            _ => format!("Poison gift: {who} has to play {card} right now and gets little beyond its cash value."),
+            _ if gift.must_bank => {
+                let end = if self.costly_give(index) { "but you lose a card worth keeping" } else { "and you will not miss it" };
+                format!("{who} can only bank it, for ${}M, {end}.", self.bank_value_of(kind))
+            }
+            _ => format!("{who} has to play {card} right now. It helps them a little but cannot touch you."),
         }
     }
 
@@ -1081,13 +1171,13 @@ impl Coach<'_> {
             if p >= 0.15 { format!(" {} can counter about {} of the time.", self.name(attacker), pct(p)) } else { String::new() }
         };
         let stakes = if self.state.is_catastrophic_bomb(defender, effect) {
-            "This is the bomb you were saving it for."
+            "This is the attack you were saving it for."
         } else if matches!(effect, PendingEffect::ToughLuck { category: CardCategory::Action }) {
             "It would take this Just Say No anyway, along with every other Action card."
         } else if Phase::of(self.state, self.me).behind {
             "When you are behind, block more freely: a shield you die holding is worth nothing."
         } else {
-            "Hoarding shields for bombs only loses in every format, so a costly hit is worth a block."
+            "Saving shields only for the biggest steals loses in every format, so a costly hit is worth a block."
         };
         format!("Stops {what}. {stakes}{counter}")
     }
@@ -1118,7 +1208,7 @@ impl Coach<'_> {
         }
         if phase.behind {
             return format!(
-                "{} needs one more set. Break one now if you can, otherwise keep a full hand and your shield: comebacks need a bomb.",
+                "{} needs one more set. Break one now if you can, otherwise keep a full hand and your shield: comebacks need a big steal.",
                 self.name(leader)
             );
         }
