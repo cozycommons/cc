@@ -165,7 +165,7 @@ const release = activate => async ({values}, deps) => {
     const digest = builtDigest(await sdk(deps, deps.paths.release, args));
     if (values['dry-run']) return {data: {dry_run: true, tag, digest}, text: [`Built locally ${tag}  ${digest}`]};
     await create(archive);
-    return install(request, digest, tag, {activate, allowPrerelease: activate && prerelease, allowed: values['allow-drop']});
+    return await install(request, digest, tag, {activate, allowPrerelease: activate && prerelease, allowed: values['allow-drop']});
   } finally {
     await rm(dir, {recursive: true, force: true});
   }
