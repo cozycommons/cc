@@ -55,10 +55,19 @@ A run tunes for one `--ruleset`, but both share `WEIGHTS`, so new weights must b
 each. `top_out` and `attack_sent` never move. Then run the Arcade coach tests too: new weights can
 change the best move of a drill in `drills.js`, and with it what the drill teaches.
 
-`--depth 5` matches the default search depth. With `--candidate weights.json` nothing is tuned and
-the weights in that file play the baseline on the same held-out games that a tuning run with these
-`first_game`, `steps` and `games` would end with. Wins, losses and ties, the win rate of the decided
-pairs with its 95% Wilson interval, and pieces per second also go to stderr.
+The default search here is small and quick. `--preset live` and `--preset review` search as the coach
+does in the browser: 3 placements deep and 60 wide during play and in drills, 5 deep and 200 wide in
+the game review. Compare new weights under both before shipping them, for example:
+
+```sh
+cargo run --release --example spsa_tune -- --steps 0 --candidate weights.json --preset live \
+  --eval_games 1000 --threads 4
+```
+
+`--width`, `--depth` and `--extension` change single settings. With `--candidate weights.json`
+nothing is tuned and the weights in that file play the baseline on the same held-out games that a
+tuning run with these `first_game`, `steps` and `games` would end with. Wins, losses and ties, the
+win rate of the decided pairs with its 95% Wilson interval, and pieces per second also go to stderr.
 
 ## Coaching
 
@@ -90,7 +99,7 @@ the built `.wasm` and `tetris-engine.mjs`, which loads it in a browser worker or
 
 ```sh
 cargo test --locked
-cargo run --release --example bench -- --depth 5
+cargo run --release --example bench -- --preset live   # or review, or --depth N --width N
 node --test js/wasm.test.mjs   # builds the .wasm; needs the wasm32-unknown-unknown target
 scripts/build-wasm.sh          # rebuilds the copy the Arcade ships; --check only compares it
 ```

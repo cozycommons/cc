@@ -1,5 +1,5 @@
 use tetris_engine::tune::*;
-use tetris_engine::{Ruleset, Weights, WEIGHTS};
+use tetris_engine::{Ruleset, SearchConfig, Weights, WEIGHTS};
 
 fn quick() -> TuneConfig {
     TuneConfig { steps: 3, games: 2, eval_games: 16, pieces: 20, width: 3, ..Default::default() }
@@ -66,6 +66,31 @@ fn a_depth_5_comparison_is_held_out_and_reproducible() {
     let deep = compare(46, [&WEIGHTS; 2], &config).unwrap();
     assert_ne!(shallow.score.baseline, deep.score.baseline, "the depth matters");
     assert_eq!((deep.ties, deep.win_rate), (4, None));
+}
+
+#[test]
+fn the_presets_search_as_the_shipped_coach_does() {
+    let shipped = include_str!("../../commons/web/src/arcade/coach/wasm-coach.js");
+    let ms = SearchConfig::default().ms_per_piece;
+    assert!(shipped.contains(&format!("MS_PER_PIECE = {ms};")));
+    for (name, theirs) in [("live", "live"), ("review", "deep")] {
+        let search = SearchConfig::preset(name).unwrap();
+        let SearchConfig { depth, width, extension, .. } = search;
+        let line = format!("{theirs}: {{depth: {depth}, width: {width}, extension: {extension}, ");
+        assert!(shipped.contains(&(line + "ms_per_piece: MS_PER_PIECE}")), "{name}: {search:?}");
+        // The coach leaves these to the engine's defaults.
+        let SearchConfig { nodes, hole_samples, .. } = SearchConfig::default();
+        assert_eq!((search.nodes, search.hole_samples), (nodes, hole_samples));
+    }
+    assert_eq!(SearchConfig::preset("deep"), None);
+
+    let live = quick().searching(&SearchConfig::preset("live").unwrap());
+    assert_eq!((live.depth, live.width, live.extension), (3, 60, 1));
+    assert_eq!((live.hole_samples, live.ms_per_piece), (3, 600));
+    assert_eq!((live.pieces, live.eval_games), (quick().pieces, quick().eval_games));
+    let flat = TuneConfig { extension: 0, ..live };
+    let played = |config| play_pairs(0..4, [&WEIGHTS; 2], config);
+    assert_ne!(played(&live), played(&flat), "the extension reaches the search");
 }
 
 #[test]

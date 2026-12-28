@@ -308,6 +308,36 @@ describe('drills', () => {
     expect(placed).toBeGreaterThanOrEqual(drill.queue.length - 1);
   }, 20000);
 
+  it.each(DRILLS.map(drill => [drill.id, drill]))('%s starts with a move that is right live and in review', async (_, drill) => {
+    const state = startPosition(drill);
+    const judge = (played, preset) => client.explainMove({state, played, spins: [played.spin], rank: drill.rank, preset});
+    const {moves: [{placement: {choice}}]} = await client.search({state, top: 1});
+    const review = await judge(choice, 'deep');
+    expect(review.estimated_advantage.about_equal).toBe(true);
+    const live = await judge(review.best_line[0].choice, 'live');
+    expect(live.estimated_advantage.about_equal).toBe(true);
+  }, 20000);
+
+  it('take any of several sound first moves from a beginner who keeps it flat', async () => {
+    const drill = DRILLS.find(({id}) => id === 'flat'), state = startPosition(drill);
+    const {moves} = await client.search({state, top: 400});
+    let good = 0;
+    for (const {placement: {choice}} of moves) {
+      const {estimated_advantage} = await client.explainMove({state, played: choice, spins: [choice.spin], rank: drill.rank});
+      good += estimated_advantage.about_equal;
+    }
+    expect(good).toBeGreaterThanOrEqual(6);
+  }, 20000);
+
+  it.each([['live', true], ['live', false], ['deep', true], ['deep', false]])(
+    'warn about a broken back-to-back chain with the %s search and hold %s', async (preset, hold_available) => {
+      const drill = DRILLS.find(({id}) => id === 'b2b'), state = {...startPosition(drill), hold_available};
+      const played = {piece: 'J', rotation: 'south', x: 8, y: 5, hold: false};
+      const {headline, bullets, estimated_advantage: {grade}} = await client.explainMove({state, played, rank: drill.rank, preset});
+      expect(['mistake', 'blunder']).toContain(grade);
+      expect([headline, ...bullets].map(({topic}) => topic)).toEqual(expect.arrayContaining(['quad', 'back_to_back']));
+    });
+
   const league = id => {
     const drill = DRILLS.find(each => each.id === id);
     return {rank: drill.rank, state: startPosition(drill)};
