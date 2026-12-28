@@ -959,6 +959,7 @@ pub unsafe extern "C" fn md_wasm_call(ptr: *const u8, len: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apex::CERTAIN_WIN;
     use crate::puzzles::Board;
     use crate::suphx_net::{tests::synthetic_model, Quant};
 
@@ -1243,20 +1244,32 @@ mod tests {
                 let mut engine = Engine::default();
                 engine.models.insert(SuphxNet::from_bytes(&synthetic_model(r, players, Quant::F32, seed)).unwrap());
                 let mut snap = new_game(&mut engine, ruleset, players, 4, seed, true);
+                // The turn in which a wild moved back to win for certain.
+                let mut winning = None;
                 for _ in 0..80 {
                     if over(&snap) {
                         break;
                     }
                     let best = num(&rows(snap.get("coach").unwrap(), "top_moves")[0], "action_idx") as usize;
-                    let state = &engine.session.as_ref().unwrap().state;
+                    let session = engine.session.as_ref().unwrap();
+                    let state = &session.state;
+                    assert!(winning.is_none_or(|turn| turn == state.turn_number), "the certain win never came");
                     let action = state.legal_actions()[best];
-                    assert!(!state.retraces(action), "{action:?}");
-                    flips += matches!(action, Action::FlipWild { .. }) as usize;
+                    let back = state.retraces(action);
+                    if back {
+                        let lethal = session.view.as_ref().unwrap().rating.lethal;
+                        assert!(lethal.is_some_and(|(i, p)| i == best && p >= CERTAIN_WIN), "{action:?} {lethal:?}");
+                        winning = Some(state.turn_number);
+                    }
+                    // Nothing after that first move may go back as well.
                     let plan = ApexBot::new("coach", 0).plan(state, action);
-                    assert!(plan.iter().all(|(s, a)| !s.retraces(*a)), "{plan:?}");
+                    assert!(plan.iter().skip(back as usize).all(|(s, a)| !s.retraces(*a)), "{plan:?}");
                     plans += (plan.len() > 1) as usize;
+                    flips += matches!(action, Action::FlipWild { .. }) as usize;
                     snap = step(&mut engine, best);
                 }
+                let state = &engine.session.as_ref().unwrap().state;
+                assert!(winning.is_none() || state.winner == Some(0), "the certain win never came");
             }
         }
         assert!(flips > 0 && plans > 0, "{flips} {plans}");
@@ -1726,7 +1739,7 @@ mod tests {
         let mut engine = Engine::default();
         let info = ask(&mut engine, r#"{"cmd":"info"}"#);
         assert_eq!(rows(&info, "bot_tiers").len(), 5);
-        assert_eq!(rows(&info, "puzzles").len(), 18);
+        assert_eq!(rows(&info, "puzzles").len(), 30);
         for p in rows(&info, "puzzles") {
             let start = format!(r#"{{"cmd":"start_puzzle","puzzle_id":"{}"}}"#, p.get_str("id").unwrap());
             let snap = ask(&mut engine, &start);

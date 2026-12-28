@@ -7,18 +7,31 @@ pub(super) struct Contender {
     pub bot: DealFishBot,
 }
 
-/// Reads `gen0`, `gen1` or upgrades joined with `+`, then an optional `@FILE` for another network.
+/// Reads `gen0`, `gen1`, `gen2` or settings joined with `+`, then an optional `@FILE` for another network.
 pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender, String> {
     let (parts, file) = spec.split_once('@').map_or((spec, None), |(a, b)| (a, Some(b)));
     let mut up = Upgrades::GEN0;
     for part in parts.split('+') {
-        match part {
+        let (name, value) = part.split_once('=').unwrap_or((part, ""));
+        let number = || value.parse::<f64>().map_err(|_| format!("bad value in {part}"));
+        match name {
             "gen0" => up = Upgrades::GEN0,
             "gen1" => up = Upgrades::GEN1,
-            "endgame" => up.endgame = true,
+            "gen2" => up = Upgrades::GEN2,
             "payments" => up.payments = true,
+            "replace" => up.endgame = Endgame::Replace,
+            "pool" => up.endgame = Endgame::Pool,
+            "gap" => up.bar = Bar { margin: 0.0, errors: 0.0, gap: number()?, in_odds: true },
+            "debt-gap" => up.debt_bar = Bar { margin: 0.0, errors: 0.0, gap: number()?, in_odds: true },
+            "window" => up.window = number()?,
+            "pass" => up.worlds.0 = number()? as usize,
+            "drop" => up.drop = number()?,
+            "worlds" => up.worlds.1 = number()? as usize,
             _ => return Err(format!("unknown engine {part}")),
         }
+    }
+    if up.worlds.0 < 2 || up.worlds.1 < up.worlds.0 {
+        return Err(format!("{spec} deals too few worlds"));
     }
     let net = match file {
         Some(path) => {
@@ -107,6 +120,8 @@ struct Score {
     draws: usize,
     changed: usize,
     tally: Tally,
+    /// Each game's forecasts and whether they came true.
+    odds: Vec<(Vec<f64>, bool)>,
 }
 
 fn challenge(hero: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64, line: &Line) -> Score {
@@ -138,6 +153,7 @@ fn challenge(hero: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64, 
         score.draws += state.winner.is_none() as usize;
         score.changed += !shared as usize;
         score.tally.settle(&odds, state.winner == Some(seat));
+        score.odds.push((odds, state.winner == Some(seat)));
     }
     score
 }
@@ -164,7 +180,8 @@ pub(super) fn spread<T: Send>(count: usize, threads: usize, job: impl Fn(usize) 
 }
 
 /// Seat-rotated matches of each challenger against the base on the same deals. A deal is one observation.
-pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, deals: usize, threads: usize, seed: u64) -> (String, String) {
+/// Returns a summary, one CSV row per deal and engine, and one line of forecasts per game.
+pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, deals: usize, threads: usize, seed: u64) -> (String, String, String) {
     let n = net.num_players;
     let rows = spread(deals, threads, |i| {
         let seed = seed.wrapping_add(i as u64);
@@ -177,8 +194,13 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
     let mut edges = vec![Vec::new(); champs.len()];
     let mut totals: Vec<Score> = champs.iter().map(|_| Score::default()).collect();
     let mut csv = String::from("seed,engine,edge,changed,miss,looks,ms,base_miss,base_looks,base_ms\n");
+    let mut forecasts = String::new();
     for (i, (line, scores)) in rows.into_iter().enumerate() {
         for (score, champ) in scores.iter().zip(champs) {
+            for (seat, (odds, won)) in score.odds.iter().enumerate() {
+                let odds: Vec<String> = odds.iter().map(|p| format!("{p:.4}")).collect();
+                writeln!(forecasts, "{},{},{seat},{},{}", seed.wrapping_add(i as u64), champ.name, *won as u8, odds.join(" ")).unwrap();
+            }
             writeln!(
                 csv,
                 "{},{},{},{},{},{},{},{},{},{}",
@@ -214,7 +236,7 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
         )
         .unwrap();
     }
-    (out, csv)
+    (out, csv, forecasts)
 }
 
 #[cfg(test)]
@@ -233,6 +255,9 @@ mod tests {
             assert!((score.tally.miss - line.tally.miss).abs() < 1e-9);
         }
         assert!(contender("gen1", &net).unwrap().bot.up == Upgrades::GEN1);
-        assert!(contender("nonsense", &net).is_err());
+        let parts = "gen1+gap=0.38+debt-gap=0.38";
+        assert!(contender(parts, &net).unwrap().bot.up == Upgrades::GEN2);
+        assert!(DealFishBot::new("", None, ApexBot::new("", 0)).up == Upgrades::GEN2);
+        assert!(contender("nonsense", &net).is_err() && contender("gen1+pass=1", &net).is_err());
     }
 }

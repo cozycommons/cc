@@ -128,38 +128,42 @@ impl Concept {
 
 pub(crate) struct Probe<'a> {
     net: &'a SuphxNet,
-    obs: [f32; OBS_DIM],
-    acts: Vec<[f32; ACT_DIM]>,
+    inputs: Inputs,
     hidden: std::cell::OnceCell<Vec<f32>>,
 }
 
 impl<'a> Probe<'a> {
     pub(crate) fn new(net: &'a SuphxNet, state: &GameState, legal: &[Action]) -> Self {
-        let (obs, acts) = inputs(state, state.decision_player(), legal);
-        Self { net, obs, acts, hidden: Default::default() }
+        Self { net, inputs: net.inputs(state, state.decision_player(), legal), hidden: Default::default() }
     }
 
+    /// What the network says with each group of features hidden in turn. Asking for all of them at once is
+    /// faster than one by one, since they share a pass over the weights.
+    pub(crate) fn without_each(&self, groups: &[Concept]) -> Vec<SuphxEval> {
+        let views: Vec<[f32; OBS_DIM]> = groups
+            .iter()
+            .map(|&group| std::array::from_fn(|i| if Concept::observation(i) == Some(group) { 0.0 } else { self.inputs.obs[i] }))
+            .collect();
+        let changed: Vec<f32> = views.iter().filter(|&obs| *obs != self.inputs.obs).flatten().copied().collect();
+        let trunks = self.net.trunk(&changed);
+        let mut trunks = trunks.chunks_exact(self.net.hidden);
+        let evals = groups.iter().zip(&views).map(|(&group, obs)| {
+            let hidden = match *obs == self.inputs.obs {
+                true => self.hidden.get_or_init(|| self.net.trunk(&self.inputs.obs)).clone(),
+                false => trunks.next().expect("one for each changed view").to_vec(),
+            };
+            let mut inputs = Inputs { obs: *obs, ..self.inputs.clone() };
+            for i in (0..ACT_DIM).filter(|&i| Concept::action(i) == group) {
+                inputs.acts.iter_mut().for_each(|a| a[i] = 0.0);
+            }
+            self.net.heads(hidden, &inputs, Some(group))
+        });
+        evals.collect()
+    }
+
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(crate) fn without(&self, group: Concept) -> SuphxEval {
-        let mut obs = self.obs;
-        for (i, x) in obs.iter_mut().enumerate() {
-            if Concept::observation(i) == Some(group) {
-                *x = 0.0;
-            }
-        }
-        let hidden = if obs == self.obs {
-            self.hidden.get_or_init(|| self.net.trunk(&self.obs)).clone()
-        } else {
-            self.net.trunk(&obs)
-        };
-        let mut acts = self.acts.clone();
-        for i in 0..ACT_DIM {
-            if Concept::action(i) == group {
-                for a in &mut acts {
-                    a[i] = 0.0;
-                }
-            }
-        }
-        self.net.heads(hidden, &acts, Some(group))
+        self.without_each(&[group]).remove(0)
     }
 }
 
@@ -174,7 +178,7 @@ mod tests {
         let s = GameState::new(net.ruleset, 4, 42);
         let legal = s.legal_actions();
         let base = net.evaluate(&s, 0, &legal);
-        assert!((base.win_prob as f64 - net.win_probs(std::slice::from_ref(&s), 0)[0]).abs() < 1e-5);
+        assert!((base.win_prob as f64 - net.win_probs(&[&s], 0)[0]).abs() < 1e-5);
         let probe = Probe::new(&net, &s, &legal);
         let no_blocks = probe.without(Concept::Blocks);
         for (i, &p) in no_blocks.belief_probs.iter().enumerate() {
@@ -187,6 +191,8 @@ mod tests {
         assert_ne!(base.action_logits, no_kind.action_logits);
         assert_ne!(base.win_prob, probe.without(Concept::Cards).win_prob);
         assert_eq!(base, probe.without(Concept::Sets));
+        let together = probe.without_each(&[Concept::Blocks, Concept::Kind, Concept::Cards]);
+        assert_eq!(together, [no_blocks, no_kind, probe.without(Concept::Cards)]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
-//! Eighteen fixed positions, three per theme, each with one right idea.
+//! Thirty fixed positions, at least three per theme, each with one right idea.
 //!
 //! A test holds every answer to the engine's own judgment: the solution has to beat all other moves
-//! by a clear margin.
+//! by a clear margin, with the planner alone and with the shipped networks.
 
 use crate::cards::CardKind::{self, *};
 use crate::cards::Color::{self, *};
@@ -156,6 +156,13 @@ impl Board {
         self
     }
 
+    /// Seat 1 is collecting `amount` from you, with nothing paid yet.
+    fn billed(mut self, amount: u8) -> Self {
+        self.s.active_player = 1;
+        self.s.decision = PendingDecision::PayDebt { payer: 0, creditor: 1, amount, paid: 0 };
+        self
+    }
+
     pub(crate) fn done(mut self) -> GameState {
         let mut rng = Rng::from_seed(0x9E1D);
         rng.shuffle(&mut self.s.draw_pile);
@@ -194,7 +201,13 @@ fn gives(s: &GameState, a: Action, kind: CardKind) -> bool {
     matches!(a, Action::SettleDebt { .. }) && card(s, a) == Some(kind)
 }
 
-pub static PUZZLES: [Puzzle; 18] = [
+fn pays_bill(s: &GameState, a: Action, value: u8) -> bool {
+    let Action::PayBank { bank_idx } = a else { return false };
+    let id = s.players[s.decision_player()].bank[bank_idx as usize];
+    s.catalog[id as usize].kind == Money(value)
+}
+
+pub static PUZZLES: [Puzzle; 30] = [
     // Comeback
     Puzzle {
         id: "salvage-repossess",
@@ -499,13 +512,251 @@ pub static PUZZLES: [Puzzle; 18] = [
         },
         solves: |_, a| matches!(a, Action::PlayPassGo { .. }),
     },
+    // Two sets down
+    Puzzle {
+        id: "classic-jsn-two-sets",
+        title: "Two Sets Each",
+        category: "jsn",
+        ruleset: Classic,
+        players: 2,
+        prompt: "You both have two full sets. Their last play is Debt Collector for $5M, and your Bank holds $3M. Do you spend your only Just Say No?",
+        hint: "What has to leave your table if you pay?",
+        explanation: "Play it now. Your $3M does not cover the bill, so a property goes too, right when you are one set from winning. With two sets down, blocking close calls wins about 7 more Classic duels in 100 than saving the shield.",
+        build: |b| {
+            b.props(0, Brown, 2).props(0, Orange, 3).props(0, Green, 2).bank(0, &[Money(3)])
+                .hand(0, &[JustSayNo, Property(Red), Money(1)])
+                .props(1, LightBlue, 3).props(1, Utility, 2).props(1, Pink, 2).bank(1, &[Money(5), Money(2)]).hidden(1, 4)
+                .discard(&[DebtCollector])
+                .attacked(PendingEffect::DebtCollector { amount: 5 }, 0)
+        },
+        solves: |_, a| matches!(a, Action::PlayJsn { .. }),
+    },
+    Puzzle {
+        id: "classic-jsn-double-shield",
+        title: "Two Shields, One Big Threat",
+        category: "jsn",
+        ruleset: Classic,
+        players: 4,
+        prompt: "You have two full sets and two Just Say Nos. Seat 1 plays Deal Breaker on your Dark Blue set. Do you block or let it through?",
+        hint: "How many shields are left after you use one?",
+        explanation: "Block it. Letting it through takes you from two sets to one and gives seat 1 a second set. You still hold another Just Say No for the next attack, so there is nothing to save this one for.",
+        build: |b| {
+            b.props(0, DarkBlue, 2).props(0, Pink, 3).props(0, Red, 2).bank(0, &[Money(5), Money(3)])
+                .hand(0, &[JustSayNo, JustSayNo, Money(1)])
+                .props(1, Orange, 3).props(1, Green, 2).bank(1, &[Money(4)]).hidden(1, 4)
+                .props(2, LightBlue, 3).props(2, Yellow, 1).bank(2, &[Money(3)]).hidden(2, 5)
+                .props(3, Railroad, 2).props(3, Utility, 1).bank(3, &[Money(2), Money(2)]).hidden(3, 5)
+                .discard(&[DealBreaker])
+                .attacked(PendingEffect::DealBreaker { color: DarkBlue }, 0)
+        },
+        solves: |_, a| matches!(a, Action::PlayJsn { .. }),
+    },
+    // Paying a bill
+    Puzzle {
+        id: "classic-pay-one-big-bill",
+        title: "One Bill Covers It",
+        category: "debt",
+        ruleset: Classic,
+        players: 3,
+        prompt: "You owe seat 1 $5M. Your Bank holds a $10M and a $4M, and nobody gives change. What do you pay with first?",
+        hint: "If you start with the $4M, what pays the last $1M?",
+        explanation: "Pay the $10M and you are done with one card. Starting with the $4M still leaves $1M due, so the $10M or a property goes as well. In Classic, one big bill beats starting smaller by almost 4 points of win rate.",
+        build: |b| {
+            b.props(0, Orange, 3).props(0, Utility, 2).bank(0, &[Money(10), Money(4)])
+                .hand(0, &[Property(Pink), SlyDeal, Money(1)])
+                .props(1, Red, 3).props(1, Brown, 1).bank(1, &[Money(3)]).hidden(1, 4)
+                .props(2, LightBlue, 2).bank(2, &[Money(2), Money(2)]).hidden(2, 5)
+                .billed(5)
+        },
+        solves: |s, a| pays_bill(s, a, 10),
+    },
+    Puzzle {
+        id: "classic-pay-preserve-bills",
+        title: "Keep Your Small Bills",
+        category: "debt",
+        ruleset: Classic,
+        players: 4,
+        prompt: "You owe seat 1 $5M. Your Bank is one $10M and three $2M bills. What do you pay with first?",
+        hint: "Count how many bills you have left each way.",
+        explanation: "Pay the $10M. Two small bills only make $4M, so paying small takes all three and leaves you one card in the Bank. Keep the three $2M bills and you can settle several small charges without touching your two full sets.",
+        build: |b| {
+            b.props(0, Green, 3).props(0, Brown, 2).bank(0, &[Money(10), Money(2), Money(2), Money(2)])
+                .hand(0, &[Property(Red), JustSayNo, SlyDeal])
+                .props(1, Orange, 2).bank(1, &[Money(3)]).hidden(1, 4)
+                .props(2, LightBlue, 3).props(2, Utility, 2).hidden(2, 5)
+                .props(3, Railroad, 2).hidden(3, 5)
+                .billed(5)
+        },
+        solves: |s, a| pays_bill(s, a, 10),
+    },
+    Puzzle {
+        id: "classic-pay-lone-property",
+        title: "The Lonely Railroad",
+        category: "debt",
+        ruleset: Classic,
+        players: 3,
+        prompt: "You owe seat 1 $2M. Your only bill is a $5M, and nobody gives change. What do you hand over?",
+        hint: "Which card on your table is furthest from being part of a set?",
+        explanation: "Give the Railroad. It is worth exactly $2M and is one card of a four-card color, while the $5M is all the cash protecting your two full sets. In Classic, a lone property that covers the whole bill is usually the cheaper way to pay.",
+        build: |b| {
+            b.props(0, Pink, 3).props(0, DarkBlue, 2).props(0, Railroad, 1).bank(0, &[Money(5)])
+                .hand(0, &[JustSayNo, SlyDeal, Property(Yellow)])
+                .props(1, Orange, 3).props(1, Brown, 1).bank(1, &[Money(3)]).hidden(1, 4)
+                .props(2, LightBlue, 2).bank(2, &[Money(2), Money(2)]).hidden(2, 5)
+                .billed(2)
+        },
+        solves: |_, a| matches!(a, Action::PayProp { color: Railroad, .. }),
+    },
+    Puzzle {
+        id: "classic-pay-cash-not-partial-prop",
+        title: "Not Enough Railroad",
+        category: "debt",
+        ruleset: Classic,
+        players: 2,
+        prompt: "You owe $5M. You have a $5M bill and a lone Railroad worth $2M. What do you pay with first?",
+        hint: "Does the Railroad finish the job?",
+        explanation: "Pay the $5M. The Railroad leaves $3M still due, so you would lose it and then the $5M or more property on top. Giving up a lone property only works when that one card covers the whole bill.",
+        build: |b| {
+            b.props(0, Pink, 3).props(0, DarkBlue, 1).props(0, Railroad, 1).bank(0, &[Money(5)])
+                .hand(0, &[SlyDeal, Property(Railroad), Money(1)])
+                .props(1, Orange, 3).props(1, Brown, 1).bank(1, &[Money(3), Money(2)]).hidden(1, 4)
+                .billed(5)
+        },
+        solves: |s, a| pays_bill(s, a, 5),
+    },
+    Puzzle {
+        id: "nomercy-settle-banked-action",
+        title: "Nothing but a Dollar",
+        category: "debt",
+        ruleset: NoMercy,
+        players: 2,
+        prompt: "You owe a Debt Chip and must hand over a card, which they play at once. Which one hurts you least?",
+        hint: "One of these gives no extra turn when it is a gift.",
+        explanation: "Hand over Go Again. As a gift it gives no extra turn, so all they can do is bank it for $1M. Orange would finish a second full set for them, and Super Sly Deal or Yoink! would be aimed straight at you.",
+        build: |b| {
+            b.props(0, Red, 2).props(0, Brown, 1).bank(0, &[Money(3)])
+                .hand(0, &[GoAgain, SuperSlyDeal, Property(Orange), Yoink])
+                .props(1, Orange, 2).props(1, DarkBlue, 1).props(1, Utility, 2).bank(1, &[Money(4), Money(2)]).hidden(1, 4)
+                .owing(1).turn(12, 3)
+        },
+        solves: |s, a| gives(s, a, GoAgain),
+    },
+    // Lay it down or hold it
+    Puzzle {
+        id: "classic-4p-wait-not-lay",
+        title: "Keep the Pair Hidden",
+        category: "opening",
+        ruleset: Classic,
+        players: 4,
+        prompt: "One play left, three rivals. You hold both Dark Blues. What do you play?",
+        hint: "What can three rivals do to one Dark Blue sitting alone?",
+        explanation: "Bank the $10M and keep both Dark Blues in hand. One alone on the table can be stolen by any of three rivals, but next turn you can lay both and finish the set at once. At a Classic table of four, waiting beats laying cards down early.",
+        build: |b| {
+            b.hand(0, &[Property(DarkBlue), Property(DarkBlue), Money(10), JustSayNo, DealBreaker])
+                .hidden(1, 5).hidden(2, 5).hidden(3, 5).turn(1, 1)
+        },
+        solves: |s, a| banks(s, a, Money(10)),
+    },
+    Puzzle {
+        id: "nomercy-4p-lay-loose",
+        title: "Too Many Eggs in Hand",
+        category: "opening",
+        ruleset: NoMercy,
+        players: 4,
+        prompt: "One play left. You hold four single properties and a Just Say No, and three rivals could be holding Tough Luck. Lay a property or keep them all hidden?",
+        hint: "Tough Luck can take every property in your hand at once.",
+        explanation: "Lay one down. Tough Luck can strip a whole type of card from your hand, and no single property here is close to a set worth hiding. Waiting works at a Classic table of four, but in No Mercy it costs you.",
+        build: |b| {
+            b.hand(0, &[Property(DarkBlue), Property(Yellow), Property(Pink), Property(Railroad), JustSayNo])
+                .hidden(1, 5).hidden(2, 5).hidden(3, 5).turn(6, 1)
+                .bank(0, &[Money(5), Money(4)])
+                .props(1, Orange, 1).bank(1, &[Money(4)])
+                .props(2, Red, 1).bank(2, &[Money(3)])
+                .props(3, Green, 1).bank(3, &[Money(3)])
+        },
+        solves: |_, a| matches!(a, Action::PlayProperty { .. }),
+    },
+    Puzzle {
+        id: "nomercy-go-again-tempo",
+        title: "Empty Your Hand First",
+        category: "opening",
+        ruleset: NoMercy,
+        players: 2,
+        prompt: "Two plays left and two cards in hand: Go Again and $4M. What goes first?",
+        hint: "How many cards do you draw when a turn starts with an empty hand?",
+        explanation: "Bank the $4M, then play Go Again. Your new turn starts with an empty hand, so you draw five cards instead of two. Playing Go Again first leaves the $4M in hand and costs you three cards.",
+        build: |b| {
+            b.props(0, Brown, 2).props(0, Orange, 1).bank(0, &[Money(5), Money(2)])
+                .hand(0, &[GoAgain, Money(4)])
+                .props(1, Red, 3).props(1, Utility, 1).bank(1, &[Money(4), Money(3)]).hidden(1, 4)
+                .turn(12, 2)
+        },
+        solves: |s, a| banks(s, a, Money(4)),
+    },
+    // Win from the weaker seat
+    Puzzle {
+        id: "nomercy-super-sly-rainbow",
+        title: "Follow the Rainbows",
+        category: "lethal",
+        ruleset: NoMercy,
+        players: 3,
+        prompt: "One play left. Each rival has a Rainbow Wild on the table. Do you play Super Sly Deal or Market Crash, and how?",
+        hint: "A Rainbow Wild counts as every color you could call.",
+        explanation: "Play Super Sly Deal and call Green, Red or Dark Blue. Both Rainbow Wilds come along with that color, so one completes the new set, the other completes Utility, and you win if nobody says no. Market Crash takes just one card from each rival.",
+        build: |b| {
+            b.props(0, Brown, 2).bank(0, &[Money(5), Money(2)]).hand(0, &[SuperSlyDeal, MarketCrash])
+                .props(0, Utility, 1)
+                .group(1, Green, &[Property(Green), Property(Green), RainbowWild]).props(1, Orange, 1)
+                .group(2, DarkBlue, &[Property(DarkBlue), RainbowWild]).props(2, Red, 2)
+                .bank(1, &[Money(4)]).hidden(1, 4).bank(2, &[Money(3)]).hidden(2, 4)
+        },
+        solves: |_, a| matches!(a, Action::PlaySuperSlyDeal { color: Green | Red | DarkBlue, .. }),
+    },
+    Puzzle {
+        id: "classic-3p-race-not-police",
+        title: "Win, Do Not Police",
+        category: "lethal",
+        ruleset: Classic,
+        players: 3,
+        prompt: "One play left and a Sly Deal in hand. Seat 1 has two full sets and a lone Dark Blue. Seat 2 is far behind. Whose card do you take?",
+        hint: "Look at your own table before theirs.",
+        explanation: "Take the Red from seat 2. It is your third Red and your third full set, so you win on the spot unless they say no. Taking the Dark Blue slows seat 1 down but gives them another turn. Chase your own win first, and stop the leader only when you cannot.",
+        build: |b| {
+            b.props(0, Utility, 2).props(0, Brown, 2).props(0, Red, 2).bank(0, &[Money(4)])
+                .hand(0, &[SlyDeal, WildRent, Money(2)])
+                .props(1, Green, 3).props(1, LightBlue, 3).props(1, DarkBlue, 1).bank(1, &[Money(5), Money(3)]).hidden(1, 5)
+                .props(2, Red, 1).props(2, Railroad, 1).bank(2, &[Money(2)]).hidden(2, 4)
+        },
+        solves: |_, a| matches!(a, Action::PlaySlyDeal { target: 2, color: Red, .. }),
+    },
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::apex::ApexBot;
-    use crate::suphx_net::DealFishBot;
+    use crate::suphx_net::{DealFishBot, SuphxNet};
+    use std::sync::Arc;
+
+    /// Win odds of the best answer and of the best other move, with a listing when the gap is too small.
+    fn judge(engine: &DealFishBot, p: &Puzzle) -> (f64, f64, Option<String>) {
+        let s = p.state();
+        let legal = s.legal_actions();
+        let r = engine.rate(&s, &legal, &legal);
+        let top = |want: bool| {
+            let odds = (0..legal.len()).filter(|&i| p.is_solution(&s, legal[i]) == want).map(|i| r.move_wp[i]);
+            odds.fold(0.0, f64::max)
+        };
+        let (right, other) = (top(true), top(false));
+        let wrong = (right < other + 0.005).then(|| {
+            let mut order: Vec<usize> = (0..legal.len()).filter(|&i| r.twin[i] == i).collect();
+            order.sort_by(|&a, &b| r.move_wp[b].total_cmp(&r.move_wp[a]));
+            let shown: Vec<String> =
+                order.iter().take(5).map(|&i| format!("{:.3} {:?}", r.move_wp[i], legal[i])).collect();
+            format!("{}: {right:.3} against {other:.3}\n    {}", p.id, shown.join("\n    "))
+        });
+        (right, other, wrong)
+    }
 
     #[test]
     fn puzzles_are_legal_and_the_engine_agrees_with_every_answer() {
@@ -516,32 +767,70 @@ mod tests {
             s.verify_invariants().unwrap_or_else(|e| panic!("{}: {e}", p.id));
             assert_eq!(s.decision_player(), 0, "{}", p.id);
             assert!(!s.is_terminal());
-            let legal = s.legal_actions();
-            let r = engine.rate(&s, &legal, &legal);
-            let top = |want: bool| {
-                let odds = (0..legal.len()).filter(|&i| p.is_solution(&s, legal[i]) == want).map(|i| r.move_wp[i]);
-                odds.fold(0.0, f64::max)
-            };
-            let (right, other) = (top(true), top(false));
-            if right < other + 0.005 {
-                let mut order: Vec<usize> = (0..legal.len()).filter(|&i| r.twin[i] == i).collect();
-                order.sort_by(|&a, &b| r.move_wp[b].total_cmp(&r.move_wp[a]));
-                let shown: Vec<String> =
-                    order.iter().take(5).map(|&i| format!("{:.3} {:?}", r.move_wp[i], legal[i])).collect();
-                wrong.push(format!("{}: {right:.3} against {other:.3}\n    {}", p.id, shown.join("\n    ")));
-            }
+            wrong.extend(judge(&engine, p).2);
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The networks ship outside this repository. Point `MD_MODELS` at a folder of `.mdsw` files.
+    #[test]
+    #[ignore = "needs MD_MODELS"]
+    fn the_shipped_networks_agree_with_every_answer() {
+        let dir = std::env::var("MD_MODELS").expect("MD_MODELS is not set");
+        let planner = DealFishBot::new("judge", None, ApexBot::new("apex", 0));
+        let mut wrong = Vec::new();
+        for p in &PUZZLES {
+            let data = std::fs::read(format!("{dir}/{}_{}p.mdsw", p.ruleset.name(), p.players)).unwrap();
+            let net = Arc::new(SuphxNet::from_bytes(&data).unwrap());
+            assert!(net.fits(&p.state()), "{}", p.id);
+            let (a, b, _) = judge(&planner, p);
+            let (right, other, miss) = judge(&DealFishBot::new("judge", Some(net), ApexBot::new("apex", 0)), p);
+            println!("{:34} planner {:+.4}  network {:+.4}", p.id, a - b, right - other);
+            wrong.extend(miss);
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
-    fn three_puzzles_per_theme_with_unique_ids() {
-        for theme in ["salvage", "jsn", "debt", "lethal", "reads", "opening"] {
-            assert_eq!(PUZZLES.iter().filter(|p| p.category == theme).count(), 3, "{theme}");
+    fn three_puzzles_or_more_per_theme_with_unique_ids() {
+        let themes = ["salvage", "jsn", "debt", "lethal", "reads", "opening"];
+        for theme in themes {
+            assert!(PUZZLES.iter().filter(|p| p.category == theme).count() >= 3, "{theme}");
         }
         for (i, p) in PUZZLES.iter().enumerate() {
+            assert!(themes.contains(&p.category), "{}", p.id);
             assert!(PUZZLES[..i].iter().all(|q| q.id != p.id));
             assert_eq!(format!("{:?}", p.state().players), format!("{:?}", p.state().players));
+            for text in [p.title, p.prompt, p.hint, p.explanation] {
+                assert!(!text.contains(['\u{2013}', '\u{2014}']), "{}: {text}", p.id);
+            }
+        }
+    }
+
+    /// Plays `a` with nobody saying no, then any free wild move that wins.
+    fn wins_unblocked(mut s: GameState, a: Action) -> bool {
+        s.step(a);
+        while matches!(s.decision, PendingDecision::RespondJsn { .. }) {
+            s.step(Action::AcceptEffect);
+        }
+        if let Some(flip) = s.winner.is_none().then(|| s.winning_flip()).flatten() {
+            s.step(flip);
+            if let Some(next) = s.winner.is_none().then(|| s.winning_flip()).flatten() {
+                s.step(next);
+            }
+        }
+        s.winner == Some(0)
+    }
+
+    #[test]
+    fn the_puzzles_that_promise_a_win_accept_exactly_the_winning_moves() {
+        for id in ["nomercy-super-sly-rainbow", "classic-3p-race-not-police"] {
+            let p = Puzzle::find(id).unwrap();
+            let s = p.state();
+            for a in s.legal_actions() {
+                let steals = matches!(a, Action::PlaySuperSlyDeal { .. } | Action::PlaySlyDeal { .. });
+                assert_eq!(steals && wins_unblocked(s.clone(), a), p.is_solution(&s, a), "{id}: {a:?}");
+            }
         }
     }
 }

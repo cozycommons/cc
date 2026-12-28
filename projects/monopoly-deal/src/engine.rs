@@ -14,8 +14,18 @@ impl GameState {
             return Vec::new();
         }
         let mut out = Vec::with_capacity(32);
+        self.legal_actions_into(&mut out);
+        out
+    }
+
+    /// `legal_actions` written over `out`, so a playout can reuse one list.
+    pub(crate) fn legal_actions_into(&self, out: &mut Vec<Action>) {
+        out.clear();
+        if self.is_terminal() {
+            return;
+        }
         match &self.decision {
-            PendingDecision::MainTurn => self.gen_main_turn_actions(&mut out),
+            PendingDecision::MainTurn => self.gen_main_turn_actions(out),
             PendingDecision::RespondJsn { whose_turn, .. } => {
                 out.push(Action::AcceptEffect);
                 if let Some(idx) = self.players[*whose_turn]
@@ -115,7 +125,7 @@ impl GameState {
             PendingDecision::DebtCardPlay {
                 creditor, card_id, ..
             } => {
-                self.gen_single_card_play_actions(*creditor, *card_id, 0, true, &mut out);
+                self.gen_single_card_play_actions(*creditor, *card_id, 0, true, out);
                 // Fallback: if no specific action was legal (e.g. DealBreaker when no complete sets),
                 // banking is always legal for non-properties, and properties always have PlayProperty.
                 if out.is_empty() {
@@ -129,7 +139,6 @@ impl GameState {
                 }
             }
         }
-        out
     }
 
     fn gen_main_turn_actions(&self, out: &mut Vec<Action>) {
@@ -1618,6 +1627,9 @@ impl GameState {
             return;
         }
         for ps in &mut self.players {
+            if ps.buildings.iter().all(|group| group.is_empty()) {
+                continue;
+            }
             for c in Color::ALL {
                 if ps.buildings[c.idx()].is_empty() {
                     continue;

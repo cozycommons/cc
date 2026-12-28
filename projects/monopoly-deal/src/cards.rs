@@ -85,7 +85,7 @@ impl Color {
     }
 
     #[inline]
-    pub fn set_size(self) -> usize {
+    pub const fn set_size(self) -> usize {
         match self {
             Color::Brown | Color::DarkBlue | Color::Utility => 2,
             Color::LightBlue
