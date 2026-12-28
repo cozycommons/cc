@@ -1,3 +1,4 @@
+use super::head_to_head::{self, contender};
 use super::*;
 use crate::apex::action_kind;
 use crate::suphx::is_wild;
@@ -5,6 +6,8 @@ use std::{collections::BTreeMap, fmt::Write, fs, time::Instant};
 
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     let bench = cmd == "dealfish-bench";
+    let mining = cmd == "mine-alpha";
+    let duel = cmd == "h2h" || mining;
     let mut args = args.iter().map(String::as_str);
     let ruleset = match args.next() {
         Some("classic") => Ruleset::Classic,
@@ -18,16 +21,21 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     };
     let players = count(args.next(), "players")?;
     let games = count(args.next(), "deals or games")?;
-    let threads = if bench { count(args.next(), "threads")?.min(8) } else { 1 };
+    let threads = if bench || duel { count(args.next(), "threads")?.min(8) } else { 1 };
     let mut model = None;
     let mut out = None;
     let mut seed = 20261226;
+    let (mut champs, mut base) = (Vec::new(), "gen0");
+    let mut worlds = 64;
     let (mut hero, mut field) = (Player::Fish(Mode::Search), Player::Apex);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("missing value for {flag}"));
         match flag {
             "--model" => model = Some(value()?),
             "--seed" => seed = value()?.parse().map_err(|_| "invalid seed")?,
+            "--champ" if duel => champs.push(value()?),
+            "--base" if duel => base = value()?,
+            "--worlds" if mining => worlds = count(Some(value()?), "worlds")?.max(2),
             "--baseline" if bench => hero = Player::Fish(Mode::Baseline),
             "--opponent" if bench => {
                 field = match value()? {
@@ -45,7 +53,23 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     if (net.ruleset, net.num_players) != (ruleset, players) {
         return Err("model ruleset or seat count does not match".into());
     }
-    let fish = DealFishBot::new("DealFish", Some(Arc::new(net)), ApexBot::new("Apex Champion", 0));
+    let net = Arc::new(net);
+    if duel {
+        if champs.is_empty() {
+            return Err("--champ ENGINE is required".into());
+        }
+        let champs = champs.into_iter().map(|spec| contender(spec, &net)).collect::<Result<Vec<_>, _>>()?;
+        let base = contender(base, &net)?;
+        if mining {
+            let (table, lines) = mine::report(&champs[0], &base, &net, games, threads, seed, worlds);
+            println!("{table}");
+            return out.map_or(Ok(()), |file| fs::write(file, lines).map_err(|e| e.to_string()));
+        }
+        let (table, rows) = head_to_head::report(&champs, &base, &net, games, threads, seed);
+        println!("{table}");
+        return out.map_or(Ok(()), |file| fs::write(file, rows).map_err(|e| e.to_string()));
+    }
+    let fish = DealFishBot::new("DealFish", Some(net), ApexBot::new("Apex Champion", 0));
     let report =
         if bench { benchmark(&fish, games, threads, seed, hero, field) } else { explain(&fish, games, seed) };
     match out {
@@ -166,7 +190,7 @@ fn deals(fish: &DealFishBot, count: usize, threads: usize, seed: u64, hero: Play
 }
 
 /// Mean and 95% half-width in percentage points, one observation per deal.
-fn interval(values: &[f64]) -> (f64, f64) {
+pub(super) fn interval(values: &[f64]) -> (f64, f64) {
     let n = values.len() as f64;
     let mean = values.iter().sum::<f64>() / n;
     let ss = values.iter().map(|v| (v - mean).powi(2)).sum::<f64>();

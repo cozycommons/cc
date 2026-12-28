@@ -27,6 +27,10 @@ pub struct TuneConfig {
     pub attack_percent: u8,
     pub depth: u8,
     pub width: usize,
+    /// The rest of the search, as in `SearchConfig`. `ms_per_piece` also passes in the game.
+    pub extension: u8,
+    pub hole_samples: u8,
+    pub ms_per_piece: u32,
     /// How far a step tries each weight in both directions, as a share of its starting value.
     pub perturbation: f64,
     /// How strongly the weights follow the measured slope, and the most they move in one step.
@@ -50,6 +54,9 @@ impl Default for TuneConfig {
             attack_percent: 20,
             depth: 2,
             width: 12,
+            extension: 0,
+            hole_samples: 2,
+            ms_per_piece: 300,
             perturbation: 0.2,
             gain: 0.01,
             max_step: 0.1,
@@ -62,6 +69,18 @@ impl Default for TuneConfig {
 const LEAST: f64 = 1e-9;
 
 impl TuneConfig {
+    /// Searches exactly as `search` does.
+    pub fn searching(self, search: &SearchConfig) -> Self {
+        let SearchConfig { depth, width, ms_per_piece, hole_samples, extension, .. } = *search;
+        Self { depth, width, ms_per_piece, hole_samples, extension, ..self }
+    }
+
+    fn search(&self) -> SearchConfig {
+        let Self { depth, width, ms_per_piece, hole_samples, extension, .. } = *self;
+        let nodes = SearchConfig::default().nodes;
+        SearchConfig { depth, width, nodes, ms_per_piece, hole_samples, extension }
+    }
+
     /// The first game that tuning with these options never plays. Compare weights from here on.
     pub fn held_out(&self) -> u64 {
         u64::from(self.first_game) + u64::from(self.steps) * u64::from(self.games)
@@ -82,11 +101,11 @@ impl TuneConfig {
 
     /// `last_game` is one past the last game seed that will be used.
     fn check(&self, last_game: u64, weights: &[&Weights]) -> Result<(), String> {
+        self.search().check()?;
         let shares = [self.perturbation, self.gain, self.max_step, self.reach(self.steps.max(1))];
         let problems = [
             (last_game > 1 << 16, "the game seeds go past 65,535"),
             (self.games == 0 || self.pieces == 0, "games and pieces must be positive"),
-            (self.depth == 0 || self.depth > 32, "depth must be 1 to 32"),
             (self.eval_games < 2, "eval_games must be at least 2"),
             (self.attack_percent > 100, "attack_percent is above 100"),
             (!shares.iter().all(|x| (LEAST..=1.0).contains(x)), "a step size is not in 1e-9 to 1"),
@@ -97,7 +116,6 @@ impl TuneConfig {
 }
 
 const PREVIEW: usize = 5;
-const MS_PER_PIECE: u32 = 300;
 
 /// SplitMix64.
 struct Random(u64);
@@ -145,9 +163,7 @@ pub fn play(seed: u32, weights: &Weights, config: &TuneConfig) -> Game {
 
 /// `play`, showing `see` every state that a move is chosen in.
 fn watch(seed: u32, weights: &Weights, config: &TuneConfig, see: impl Fn(&GameState)) -> Game {
-    let TuneConfig { depth, width, .. } = *config;
-    let search = SearchConfig { depth, width, extension: 0, ..SearchConfig::default() };
-    let search = SearchConfig { ms_per_piece: MS_PER_PIECE, hole_samples: 2, ..search };
+    let search = config.search();
     let mut dealer = Dealer::new(seed);
     let mut state = GameState::new(Rules::of(config.ruleset), seed);
     let mut game = Game::default();
@@ -166,7 +182,7 @@ fn watch(seed: u32, weights: &Weights, config: &TuneConfig, see: impl Fn(&GameSt
         seen.garbage.hide_holes();
         let report = search_with(&seen, &search, weights, &mut || false);
         let best = report.expect("a live game has a move").moves.swap_remove(0).placement.choice;
-        let (next, outcome) = best.play(&state, MS_PER_PIECE).expect("the move is legal");
+        let (next, outcome) = best.play(&state, search.ms_per_piece).expect("the move is legal");
         let risen = u32::from(outcome.garbage_risen);
         game.pieces += 1;
         game.attack += u32::from(outcome.attack);

@@ -7,6 +7,8 @@ const OPEN_LIMIT_MS = 20000;
 const SILENT_LIMIT_MS = 8000;
 const FROZEN_LIMIT_MS = 45000;
 const SLOW_MS = 9000;
+const PLAY_WAIT_MS = 3500;
+const PLAY_AT_ONCE = new Set(['pokemon-gen1']);
 const FIRST_STEP = 0.04;
 const PLAIN = {
   from: '#8FD3F0', to: '#D9F1F4', accent: '#EFA63A', ink: '#3B322B', ring: '#FFFDF7', on: '#2B211B',
@@ -83,29 +85,27 @@ export default function GameLoading({game, loading = WAITING, art = null, muted 
   const [pops, setPops] = useState([]);
   const popId = useRef(0);
   const stuck = loading.stage === 'stuck';
-  const [roomOpen, setRoomOpen] = useState(() => game?.id === 'pokemon-gen1');
-  useEffect(() => {
-    setRoomOpen(game?.id === 'pokemon-gen1');
-  }, [game?.id]);
-  const waitingRoom = !stuck && (roomOpen || slow);
+  const [waited, setWaited] = useState(false);
+  const waitingRoom = !stuck && (waited || PLAY_AT_ONCE.has(game?.id));
   const link = resolveThumb(game);
   // Drawn here instead when the picture did not come either.
   const thumb = art && (lost || (stuck && !came)) ? null : link;
   useEffect(() => {
     const began = performance.now();
     const creep = setInterval(() => setAsked(FIRST_STEP * (1 - Math.exp((began - performance.now()) / 1500))), 200);
+    const playTimer = setTimeout(() => setWaited(true), PLAY_WAIT_MS);
     const timer = setTimeout(() => setSlow(true), SLOW_MS);
-    return () => { clearInterval(creep); clearTimeout(timer); };
+    return () => { clearInterval(creep); clearTimeout(playTimer); clearTimeout(timer); };
   }, []);
   const spawnPop = useCallback((event) => {
-    if (stuck || event.target?.closest?.('button')) return;
+    if (stuck || waitingRoom || event.target?.closest?.('button')) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const id = ++popId.current;
     setPops((prev) => [...prev.slice(-7), {id, x, y}]);
-  }, [stuck]);
+  }, [stuck, waitingRoom]);
   const best = useRef(0);
   best.current = Math.max(best.current, asked, loading.at);
   const at = best.current;
@@ -121,6 +121,7 @@ export default function GameLoading({game, loading = WAITING, art = null, muted 
       style={{...colours, '--load-at': at}}
       onPointerDown={spawnPop}
     >
+      {waitingRoom && <WaitingRoomGame muted={muted} />}
       {thumb && look.ink === '#FFFFFF' && <img className="cozy-load-back" src={thumb} alt="" />}
       <span className="cozy-load-sky" aria-hidden="true">
         {ORBS.map((orb, i) => <i key={i} style={{'--x': orb.x, '--s': orb.s, '--d': orb.d, '--o': orb.o}} />)}
@@ -128,17 +129,18 @@ export default function GameLoading({game, loading = WAITING, art = null, muted 
       <span className="cozy-load-pops" aria-hidden="true">
         {pops.map(({id, x, y}) => <span key={id} className="cozy-load-pop" style={{left: x, top: y}} />)}
       </span>
-      {(thumb || art) && <div className={`cozy-load-art${thumb ? '' : ' is-drawn'}`}>{picture('cozy-load-grey')}{picture('cozy-load-lit')}</div>}
-      <p className="cozy-load-title">{game?.title || 'Game'}</p>
-      <div className="cozy-load-bar" role="progressbar" aria-label={`Loading ${game?.title || 'game'}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={whole}><i /></div>
-      <p className="cozy-load-step">
-        <span>{step}</span>
-        <span className="cozy-load-dots" aria-hidden="true"><i /><i /><i /></span>
-        <b>{whole}%</b>
-      </p>
-      <p className="cozy-load-more" role="status">{more || ''}</p>
-      {waitingRoom && <WaitingRoomGame muted={muted} />}
-      {onRetry && (loading.again || stuck) && <button className="cozy-load-again" type="button" onClick={onRetry}>Try again</button>}
+      <div className="cozy-load-head">
+        {(thumb || art) && <div className={`cozy-load-art${thumb ? '' : ' is-drawn'}`}>{picture('cozy-load-grey')}{picture('cozy-load-lit')}</div>}
+        <p className="cozy-load-title">{game?.title || 'Game'}</p>
+        <div className="cozy-load-bar" role="progressbar" aria-label={`Loading ${game?.title || 'game'}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={whole}><i /></div>
+        <p className="cozy-load-step">
+          <span>{step}</span>
+          <span className="cozy-load-dots" aria-hidden="true"><i /><i /><i /></span>
+          <b>{whole}%</b>
+        </p>
+        <p className="cozy-load-more" role="status">{more || ''}</p>
+        {onRetry && (loading.again || stuck) && <button className="cozy-load-again" type="button" onClick={onRetry}>Try again</button>}
+      </div>
       {children}
     </div>
   );

@@ -1,8 +1,9 @@
 import {describe, expect, it, vi} from 'vitest';
 import {engineWorker} from './coach.fixture.js';
-import {createGhostFade, createHintGate, factRows, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';
+import {costOf, createGhostFade, createHintGate, factRows, friendsStatus, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';
 import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {createPracticeCoach} from './practice-coach.js';
+import {firstStop} from './review.js';
 import {createCoachClient} from './wasm-coach.js';
 
 const bags = 'TSZOLJIOITLJSZLOSTZIJJTLSOIZTOZSIL';
@@ -47,7 +48,8 @@ describe('hints during play', () => {
     await game.coach.why();
     await game.coach.review();
     if (rank === 'DC') expect(JSON.stringify([game.views.map(({hint, guide, why}) => [hint, guide, why]),
-      game.view().review.map(({report}) => [report.headline, report.bullets, factRows(report)])])).not.toMatch(/t.?spin/i);
+      game.view().review.filter(({report}) => !report.estimated_advantage.about_equal)
+        .map(({report}) => [report.headline, report.bullets, factRows(report)])])).not.toMatch(/t.?spin/i);
   }, 30000);
 
   it('says nothing while the placements are good, however many there are', async () => {
@@ -141,14 +143,15 @@ describe('ghosts', () => {
   });
 });
 
-it('reviews the costly moves of a game with the deep search and replayed facts', async () => {
+it('reviews a game in order, with the deep search and replayed facts for its costly moves', async () => {
   const game = practice('BA');
   await play(game, 10, lock => (lock === 6 ? 1 : 0));
   await game.coach.review();
   const {review, reviewing} = game.view();
   expect(reviewing).toBe(false);
-  expect(review[0].number).toBe(6);
-  const {report, played} = review[0];
+  expect(review.map(({number}) => number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  expect(firstStop(review)).toBe(5);
+  const {report, played} = review[5];
   expect(report.estimated_advantage).toMatchObject({about_equal: false, horizon: expect.toSatisfy(n => n >= 5)});
   expect(report.played_line[0].choice).toMatchObject(played);
   expect(report.best_line[0].choice).not.toEqual(report.played_line[0].choice);
@@ -215,6 +218,73 @@ describe('answers that come late', () => {
     expect(game.view().reviewing).toBe(false);
     expect(game.view().review.map(({report}) => [report.rank, report.headline.text])).toEqual([['DC', 'This buries a hole.']]);
     expect(JSON.stringify(game.views)).not.toMatch(/t.?spin/i);
+  });
+
+  it('rewords the costly moves that the deep search skips when the rank changes', async () => {
+    const asked = [];
+    const explainMove = vi.fn(async ({rank, preset}) => {
+      asked.push([rank, preset ?? 'live']);
+      return verdict(rank);
+    });
+    const game = scripted('S', {explainMove});
+    for (let lock = 1; lock <= 7; lock++) await game.lock();
+    asked.length = 0;
+    await game.coach.review();
+    expect(asked).toEqual(Array(5).fill(['S', 'deep']));
+    asked.length = 0;
+    game.coach.setRank('DC');
+    await vi.waitFor(() => expect(game.view().review).toHaveLength(7));
+    expect(asked).toEqual([...Array(5).fill(['DC', 'deep']), ['DC', 'live'], ['DC', 'live']]);
+    expect(game.view().review.map(({number, report}) => [number, report.rank])).toEqual([1, 2, 3, 4, 5, 6, 7].map(n => [n, 'DC']));
+  });
+
+  it('keeps the first judgment of a costly move if the deep search refuses it', async () => {
+    const game = scripted('S', {explainMove: async ({rank, preset}) => {
+      if (preset === 'deep') throw failure('IllegalMove');
+      return verdict(rank, 'Poor, seen live.');
+    }});
+    await game.lock();
+    await game.coach.review();
+    expect(game.view().review.map(({report}) => report.headline.text)).toEqual(['Poor, seen live.']);
+  });
+
+  it('forgets a review when a new game starts, also after a spawn it could not read', async () => {
+    const fresh = {serial: 9, board: [], current: 'T', hold: null, queue: ['I'], canHold: true};
+    for (const broken of [false, true]) {
+      const game = scripted('S', {explainMove: async ({rank}) => verdict(rank)});
+      await game.lock();
+      await game.coach.review();
+      expect(game.view().review).toHaveLength(1);
+      if (broken) game.coach.spawn({...fresh, board: null});
+      game.coach.spawn(fresh);
+      expect(game.view()).toMatchObject({review: null, reviewing: false, locks: 0});
+    }
+  });
+
+  it('forgets a review that a new game interrupts', async () => {
+    const deep = [];
+    const game = scripted('S', {explainMove: ({rank, preset}) => preset !== 'deep' ? Promise.resolve(verdict(rank)) :
+      new Promise(done => deep.push(() => done(verdict(rank))))});
+    await game.lock();
+    game.coach.review();
+    await vi.waitFor(() => expect(deep).toHaveLength(1));
+    game.coach.spawn({serial: 9, board: [], current: 'T', hold: null, queue: ['I'], canHold: true});
+    deep[0]();
+    await game.settle();
+    expect(game.view()).toMatchObject({review: null, reviewing: false, locks: 0});
+  });
+
+  it('says nothing more once it is closed, so the next game starts clean', async () => {
+    let fail;
+    const game = scripted('S', {close: () => fail(failure('Closed')), explainMove: ({rank, preset}) =>
+      preset !== 'deep' ? Promise.resolve(verdict(rank)) : new Promise((_, reject) => {fail = reject;})});
+    await game.lock();
+    game.coach.review();
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    const {length} = game.views;
+    game.coach.close();
+    await game.settle();
+    expect(game.views).toHaveLength(length);
   });
 
   it('starts that review over even if a live judgment failed meanwhile', async () => {
@@ -308,6 +378,42 @@ describe('drills', () => {
     expect(placed).toBeGreaterThanOrEqual(drill.queue.length - 1);
   }, 20000);
 
+  it.each(DRILLS.map(drill => [drill.id, drill]))('%s has a best first move live and in review that the other accepts', async (_, drill) => {
+    const state = startPosition(drill);
+    for (const [preset, other] of [['live', 'deep'], ['deep', 'live']]) {
+      const {moves: [{placement: {choice: played}}]} = await client.search({state, top: 1, preset});
+      const {estimated_advantage} = await client.explainMove({state, played, spins: [played.spin], rank: drill.rank, preset: other});
+      expect(estimated_advantage, `${other} judges the best ${preset} move`).toMatchObject({about_equal: true});
+    }
+  }, 20000);
+
+  it('take several first moves from a beginner who keeps it flat, and none that buries a hole or that review regrets', async () => {
+    const drill = DRILLS.find(({id}) => id === 'flat'), state = startPosition(drill);
+    const {moves} = await client.search({state, top: 400});
+    let good = 0;
+    for (const {placement: {choice: played}} of moves) {
+      const request = {state, played, spins: [played.spin], rank: drill.rank};
+      const report = await client.explainMove(request);
+      if (!report.estimated_advantage.about_equal) continue;
+      good += 1;
+      expect(report.proven_facts.find(({kind}) => kind === 'covered_holes')).toMatchObject({before: 0, played: 0});
+      // Equal or good: about a quarter of a line at most, and never even an inaccuracy.
+      const {estimated_advantage} = await client.explainMove({...request, preset: 'deep'});
+      expect(estimated_advantage).toMatchObject({about_equal: true, grade: expect.stringMatching(/^(optimal|near_equal)$/)});
+      expect(estimated_advantage.score_delta).toBeLessThan(50);
+    }
+    expect(good).toBeGreaterThanOrEqual(6);
+  }, 20000);
+
+  it.each([['live', true], ['live', false], ['deep', true], ['deep', false]])(
+    'warn about a broken back-to-back chain with the %s search and hold %s', async (preset, hold_available) => {
+      const drill = DRILLS.find(({id}) => id === 'b2b'), state = {...startPosition(drill), hold_available};
+      const played = {piece: 'J', rotation: 'south', x: 8, y: 5, hold: false};
+      const {headline, bullets, estimated_advantage: {grade}} = await client.explainMove({state, played, rank: drill.rank, preset});
+      expect(['mistake', 'blunder']).toContain(grade);
+      expect([headline, ...bullets].map(({topic}) => topic)).toEqual(expect.arrayContaining(['quad', 'back_to_back']));
+    });
+
   const league = id => {
     const drill = DRILLS.find(each => each.id === id);
     return {rank: drill.rank, state: startPosition(drill)};
@@ -343,6 +449,23 @@ describe('drills', () => {
     expect(leagueStatus(state, pose, 'DC')).toEqual(['2 more on the way']);
     expect(leagueStatus(state, pose, 'S')).toEqual(['B2B x4', '4 lines stored for a Surge', '2 more on the way']);
     expect(leagueStatus(league('timing').state, pose, 'DC')).toEqual(['5 garbage rows can rise at this lock', '3 more on the way']);
+  });
+
+  it('say when a Friends chain is alive, once the rank knows about it', async () => {
+    const b2b = startPosition(DRILLS.find(({id}) => id === 'b2b')), defend = startPosition(DRILLS.find(({id}) => id === 'defend'));
+    expect(['DC', 'BA'].map(rank => friendsStatus(b2b, rank))).toEqual([[], ['Back-to-back is alive']]);
+    expect(friendsStatus({...b2b, b2b: 0}, 'SSU')).toEqual([]);
+    expect(friendsStatus(defend, 'DC')).toEqual(['6 garbage rows queued']);
+    expect(friendsStatus({...defend, garbage: [{lines: 1}]}, 'DC')).toEqual(['1 garbage row queued']);
+  });
+
+  it.each(['live', 'deep'])('do not count a lost game in lines with the %s search', async preset => {
+    const drill = DRILLS.find(({id}) => id === 'defend'), state = startPosition(drill);
+    const {placement: {choice: played}} = (await client.search({state, top: 400})).moves.at(-1);
+    const report = await client.explainMove({state, played, spins: [played.spin], rank: drill.rank, preset});
+    expect(report.headline.text).toMatch(/^Your move tops out at once/);
+    expect(costOf(report.estimated_advantage)).toBe('loses sooner');
+    expect(costOf({score_delta: 260, terms: [['covered_holes', 200], ['top_out', -10]]})).toBe('2.6 lines behind');
   });
 
   it('list the League facts next to the others', async () => {

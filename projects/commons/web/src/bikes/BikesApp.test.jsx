@@ -928,7 +928,7 @@ describe('rider stories in three taps or fewer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Rain' }));
     const shown = () => [document.querySelector('.bk-tod__readout p').textContent, document.querySelector('.bk-hours__badge')?.textContent];
     const before = shown();
-    expect(before[0]).toContain('Mon 8 AM · ~35 min if empty');
+    expect(before[0]).toMatch(/Mon 8 AM(?: \(now\))? · ~35 min if empty/);
     // E-bike on, Park, back to the e-bike, E-bike off.
     for (const [press, wait] of [[ebikeSwitch, '~35 min if empty (any bike)'], [() => pill('Park'), '~10 min if full'],
       [() => pill('Get a bike'), '~35 min if empty (any bike)'], [ebikeSwitch, '~35 min if empty']]) {

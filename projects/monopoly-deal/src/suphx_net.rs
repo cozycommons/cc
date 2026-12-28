@@ -37,7 +37,7 @@
 //! `f32` scales, then `out * in` `i8` steps with `weight = scale[row] * step`. Biases and norms
 //! stay `f32`.
 
-use crate::apex::{attack_targets, twin_key, ApexBot, MoveRatings, Phase};
+use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase};
 use crate::bots::Bot;
 use crate::cards::Ruleset;
 use crate::coach::opponent_radar;
@@ -49,6 +49,10 @@ use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod experiments;
+#[cfg(not(target_arch = "wasm32"))]
+mod head_to_head;
+#[cfg(not(target_arch = "wasm32"))]
+mod mine;
 mod probes;
 pub(crate) use probes::{Concept, Probe};
 
@@ -474,8 +478,6 @@ fn inputs(state: &GameState, seat: usize, legal: &[Action]) -> ([f32; OBS_DIM], 
 
 /// A line this likely to win now is played without asking the network.
 const SURE_LETHAL: f64 = 0.70;
-/// Hidden hands sampled for each search. Every candidate meets the same ones.
-const WORLDS: usize = 16;
 const CANDIDATES: usize = 4;
 /// Moves whose score trails the leader's by more than this are not searched.
 const WINDOW: f64 = 0.6;
@@ -487,6 +489,21 @@ const FLIP_GAIN: f64 = 0.02;
 const FLIP_LIMIT: u8 = 4;
 /// Share of the network's win odds in the blend with the planner's.
 const NET_WIN_SHARE: f64 = 0.65;
+
+/// What the reply search adds to the first champion. Each part can be measured on its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Upgrades {
+    /// Two sets against two sets are played out for a second round.
+    pub endgame: bool,
+    /// Payments are searched too.
+    pub payments: bool,
+}
+
+impl Upgrades {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) const GEN0: Self = Self { endgame: false, payments: false };
+    pub(crate) const GEN1: Self = Self { endgame: true, payments: true };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -600,11 +617,12 @@ pub struct DealFishBot {
     pub label: String,
     pub net: Option<Arc<SuphxNet>>,
     pub apex: ApexBot,
+    pub(crate) up: Upgrades,
 }
 
 impl DealFishBot {
     pub fn new(label: impl Into<String>, net: Option<Arc<SuphxNet>>, apex: ApexBot) -> Self {
-        Self { label: label.into(), net, apex }
+        Self { label: label.into(), net, apex, up: Upgrades::GEN1 }
     }
 
     /// Win-odds logit a move gains per nat of policy log-probability. The network beat ApexBot in No
@@ -745,6 +763,14 @@ impl DealFishBot {
         }
     }
 
+    /// Whether the next round may decide the game: you and a rival hold two sets, or someone is a card from winning.
+    fn tight_race(state: &GameState, me: usize) -> bool {
+        let sets = |p: usize| state.players[p].complete_sets_count(&state.catalog);
+        let rivals = (0..state.num_players).filter(|&o| o != me);
+        (sets(me) >= 2 && rivals.clone().any(|o| sets(o) >= 2))
+            || (0..state.num_players).any(|p| sets(p) >= 2 && one_card_short(&state.players[p], &state.catalog))
+    }
+
     /// Plays `best` and its closest rivals out in the same sampled worlds and returns the move to play.
     /// Only a clear lead replaces `best`.
     fn search(
@@ -758,7 +784,7 @@ impl DealFishBot {
         question_flips: bool,
     ) -> usize {
         let flip = is_flip(legal[best]);
-        if (flip && !question_flips) || matches!(state.decision, PendingDecision::PayDebt { .. }) {
+        if (flip && !question_flips) || (!self.up.payments && matches!(state.decision, PendingDecision::PayDebt { .. })) {
             return best;
         }
         let close = |&i: &usize| {
@@ -770,27 +796,39 @@ impl DealFishBot {
             let plays = (0..legal.len()).filter(|&i| apex.deep[i] && apex.twin[i] == i && !is_flip(legal[i]));
             picks.extend(plays.max_by(|&a, &b| score[a].total_cmp(&score[b])));
         }
-        if picks.is_empty() {
-            return best;
-        }
         picks.sort_by(|&a, &b| score[b].total_cmp(&score[a]));
         picks.truncate(CANDIDATES - 1);
         picks.insert(0, best);
+        if picks.len() < 2 {
+            return best;
+        }
         let net = self.net.as_deref().filter(|_| neural);
-        let values = self.apex.reply_values(state, legal, &picks, WORLDS, net);
+        let games = self.apex.playouts(state, legal, &picks);
+        let all: Vec<usize> = (0..picks.len()).collect();
+        let values = games.values(net, &all, 1);
 
         let base = score[best];
-        let p = from_logit(base).clamp(0.05, 0.95);
-        let (mut winner, mut lead) = (best, 0.0);
-        for (&i, v) in picks.iter().zip(&values).skip(1) {
-            let (gain, error) = paired(v, &values[0]);
-            let gap = base - score[i];
-            let sure = gain - MARGIN - GAP_SHARE * gap - error;
-            if sure > lead {
-                (winner, lead) = (i, sure);
-            }
-            score[i] = base + 0.5 * (gain / (p * (1.0 - p)) - gap);
+        let gap = |k: usize| base - score[picks[k]];
+        let lead = |(gain, error): (f64, f64), k: usize| gain - MARGIN - GAP_SHARE * gap(k) - error;
+        let mut gains: Vec<(f64, f64)> = values.iter().map(|v| paired(v, &values[0])).collect();
+        let mut finalists = 1..picks.len();
+        if self.up.endgame && Self::tight_race(state, state.decision_player()) {
+            let k = finalists.max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
+            let pair = games.values(net, &[0, k], 2);
+            gains[k] = paired(&pair[1], &pair[0]);
+            finalists = k..k + 1;
         }
+        let mut winner = (best, 0.0);
+        for k in finalists {
+            let sure = lead(gains[k], k);
+            if sure > winner.1 {
+                winner = (picks[k], sure);
+            }
+        }
+        let winner = winner.0;
+        let p = from_logit(base).clamp(0.05, 0.95);
+        let shifted: Vec<f64> = (1..picks.len()).map(|k| base + 0.5 * (gains[k].0 / (p * (1.0 - p)) - gap(k))).collect();
+        picks[1..].iter().zip(shifted).for_each(|(&i, s)| score[i] = s);
         let rest = picks.iter().filter(|&&i| i != winner).map(|&i| score[i]).fold(f64::NEG_INFINITY, f64::max);
         score[winner] = score[winner].max(rest + 0.01);
         winner
@@ -1264,6 +1302,44 @@ pub(crate) mod tests {
             }
         }
         assert!(changed);
+    }
+
+    #[test]
+    fn hidden_cards_never_change_a_tight_race_or_a_payment() {
+        use crate::cards::Color::*;
+        let bot = fish(Ruleset::Classic, 2);
+        let mut rng = Rng::from_seed(3);
+        let (mut moved, mut searched) = (0, 0);
+        for seed in 1..=12 {
+            let mut s = GameState::new(Ruleset::Classic, 2, seed);
+            for (p, colors) in [(0, [Brown, Utility]), (1, [DarkBlue, LightBlue])] {
+                for color in colors {
+                    for zone in 0..3 {
+                        let from = if zone < 2 { &mut s.players[zone].hand } else { &mut s.draw_pile };
+                        let (cards, rest) = from.iter().partition(|&&id| s.catalog[id as usize].kind == CardKind::Property(color));
+                        *from = rest;
+                        let cards: Vec<u16> = cards;
+                        cards.into_iter().for_each(|id| s.players[p].sets[color.idx()].push(id));
+                    }
+                }
+            }
+            assert!(DealFishBot::tight_race(&s, 0));
+            let mut bill = s.clone();
+            let bank: Vec<u16> = bill.draw_pile.drain(..4).collect();
+            bill.players[0].bank = bank;
+            bill.decision = PendingDecision::PayDebt { payer: 0, creditor: 1, amount: 3, paid: 0 };
+            for s in [s, bill] {
+                let legal = s.legal_actions();
+                let other = s.determinize(0, &mut rng);
+                moved += (s.players[1].hand != other.players[1].hand) as u32;
+                let (a, b) = (bot.rate(&s, &legal, &[]), bot.rate(&other, &legal, &[]));
+                assert_eq!((a.best, &a.move_wp), (b.best, &b.move_wp));
+                let mut old = fish(Ruleset::Classic, 2);
+                old.up = Upgrades::GEN0;
+                searched += (old.rate(&s, &legal, &[]).move_wp != a.move_wp) as u32;
+            }
+        }
+        assert!(moved > 20 && searched > 5, "{moved} {searched}");
     }
 
     #[test]

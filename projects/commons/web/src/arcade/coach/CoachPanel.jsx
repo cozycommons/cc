@@ -1,5 +1,6 @@
-import React from 'react';
-import {boardOf, DEFAULT_RANK, factRows, isRank, moveCells, RANKS, RULES} from './coach-rules.js';
+import React, {useCallback, useEffect, useState} from 'react';
+import {boardOf, DEFAULT_RANK, factRows, isMistake, isRank, moveCells, RANKS, RULES, verdictOf} from './coach-rules.js';
+import {firstStop, stepFrom, stepOf, tally} from './review.js';
 
 const RANK_KEY = 'arcade.coach.rank';
 
@@ -55,24 +56,63 @@ export function CoachBoard({position, layers = [], rows = 20, label}) {
   </svg>;
 }
 
-function Moment({moment: {number, state, played, report}}) {
-  const {score_delta: delta} = report.estimated_advantage;
+function Moment({moment: {number, state, played, report}, last}) {
   const best = report.best_line[0].choice;
-  return <li className="coach-moment">
-    <h4>Piece {number} <span>{(delta / 100).toFixed(1)} lines behind</span></h4>
+  const facts = report.estimated_advantage.about_equal ? [] : factRows(report);
+  return <div className="coach-moment">
+    <h4 aria-live="polite">Piece {number} of {last} <span>{verdictOf(report)}</span></h4>
     <div className="coach-boards">
       <figure><CoachBoard position={state} rows={8} label={`Your ${played.piece}`} layers={[{kind: 'played', cells: moveCells(played)}]} />
         <figcaption>You: {played.hold && 'hold, '}{played.piece}</figcaption></figure>
       <figure><CoachBoard position={state} rows={8} label={`Best ${best.piece}`} layers={[{kind: 'best', cells: moveCells(best)}]} />
         <figcaption>Best: {best.hold && 'hold, '}{best.piece}</figcaption></figure>
     </div>
-    <p>{report.headline.text}</p>
-    {factRows(report).length > 0 && <table>
+    <div aria-live="polite">{!report.estimated_advantage.about_equal && <p>{report.headline.text}</p>}</div>
+    {facts.length > 0 && <table>
       <thead><tr><th>Right after the move</th><th>You</th><th>Best</th></tr></thead>
-      <tbody>{factRows(report).map(({kind, label, played: yours, best: theirs}) =>
+      <tbody>{facts.map(({kind, label, played: yours, best: theirs}) =>
         <tr key={kind}><th scope="row">{label}</th><td>{yours}</td><td>{theirs}</td></tr>)}</tbody>
     </table>}
-  </li>;
+  </div>;
+}
+
+/** Steps through the judged moves of one game. The arrow and bracket keys work once it is `finished`. */
+function Review({moves, finished}) {
+  // The place belongs to one list of moves, so another game or rank never opens at the old one.
+  const [place, setPlace] = useState({moves, at: firstStop(moves)});
+  const at = place.moves === moves ? place.at : firstStop(moves);
+  const go = useCallback(step => setPlace(now =>
+    ({moves, at: stepFrom(moves, now.moves === moves ? now.at : firstStop(moves), step)})), [moves]);
+  useEffect(() => {
+    if (!finished) return;
+    const press = event => {
+      const step = stepOf(event);
+      if (!step) return;
+      event.preventDefault();
+      go(step);
+    };
+    addEventListener('keydown', press);
+    return () => removeEventListener('keydown', press);
+  }, [go, finished]);
+  const mistakes = moves.some(({report}) => isMistake(report));
+  // A button that turns off under the keyboard would lose the focus, so it only says that it is off.
+  const button = (label, key, step) => <button type="button" aria-disabled={stepFrom(moves, at, step) === at}
+    aria-keyshortcuts={finished ? key : undefined} onMouseDown={keepFocus} onClick={() => go(step)}>{label}</button>;
+  return <>
+    <p>{tally(moves) || 'No mistakes found.'}</p>
+    {moves.length > 1 && <>
+      <div className="arcade-actions coach-steps" role="group" aria-label="Step through the game">
+        {mistakes && <>
+          {button('Prev mistake', '[', {by: -1, mistakes: true})}
+          {button('Next mistake', ']', {by: 1, mistakes: true})}
+        </>}
+        {button('Prev piece', 'ArrowLeft', {by: -1})}
+        {button('Next piece', 'ArrowRight', {by: 1})}
+      </div>
+      {finished && <p className="arcade-note coach-shortcuts">{mistakes && <><kbd>[</kbd> <kbd>]</kbd> mistakes, </>}<kbd>←</kbd> <kbd>→</kbd> pieces</p>}
+    </>}
+    <Moment moment={moves[at]} last={moves.at(-1).number} />
+  </>;
 }
 
 export default function CoachPanel({view, rank, unaided, finished, onRank, onUnaided, onWhy, onReview}) {
@@ -91,8 +131,7 @@ export default function CoachPanel({view, rank, unaided, finished, onRank, onUna
       </div>
       {view.why && <div className="coach-why"><h4>Your last piece</h4>{view.why.map(text => <p key={text}>{text}</p>)}</div>}
       {view.review && <div className="coach-review"><h4>{finished ? 'Game review' : 'Review so far'}</h4>
-        {view.review.length ? <ol>{view.review.map(moment => <Moment key={moment.number} moment={moment} />)}</ol> :
-          <p>No costly moves found.</p>}</div>}
+        {view.review.length ? <Review moves={view.review} finished={finished} /> : <p>No pieces to review.</p>}</div>}
     </>}
   </section>;
 }

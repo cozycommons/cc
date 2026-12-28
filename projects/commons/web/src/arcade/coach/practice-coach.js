@@ -11,8 +11,10 @@ const IDLE = {hint: null, guide: null, why: null, review: null, reviewing: false
 export function createPracticeCoach({client, rank, unaided = false, showGhosts, onChange}) {
   let view = IDLE;
   let live = null, decision = null;
-  let locks, streak, gate, fade, round = 0;
+  let locks, streak, gate, fade, round = 0, closed = false;
   const show = change => {
+    // Closing fails what is still out, and the next game may already be on the page.
+    if (closed) return;
     view = {...view, ...change};
     onChange(view);
   };
@@ -76,8 +78,8 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
     spawn({serial, ...event}) {
       const seen = toPosition(event);
       if (!seen) {live = null; decision = null; return;}
-      if (event.canHold && decision) {
-        const lock = inferLock(decision, seen);
+      if (event.canHold) {
+        const lock = decision && inferLock(decision, seen);
         if (lock) {
           const entry = {...lock, state: decision, number: locks.length + 1};
           locks.push(entry);
@@ -115,7 +117,7 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
         if (lock === locks.at(-1) && report.rank === rank) show({why: [report.headline, ...report.bullets.slice(0, 2)].map(({text}) => text)});
       } catch (error) {failed(error);}
     },
-    /** Judges the costliest moves again with the deep search and keeps those that still differ. */
+    /** Lists every judged move in order. The deep search judges the costliest ones again. */
     async review() {
       const asked = ++round;
       show({reviewing: true, review: null});
@@ -124,20 +126,25 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
           lock.report ??= await judged(lock);
           if (asked !== round) return;
         }
-        const matters = ({report}) => report && !report.estimated_advantage.about_equal;
+        const moves = locks.filter(({report}) => report).map(lock => ({...lock}));
         const cost = ({report}) => report.estimated_advantage.score_delta;
-        const worst = locks.filter(matters).sort((a, b) => cost(b) - cost(a)).slice(0, REVIEWED);
-        const moments = [];
-        for (const lock of worst) {
-          moments.push({...lock, report: await judged(lock, 'deep')});
+        const costly = moves.filter(({report}) => !report.estimated_advantage.about_equal).sort((a, b) => cost(b) - cost(a));
+        for (const [place, move] of costly.entries()) {
+          const report = (place < REVIEWED && await judged(move, 'deep')) || move.report;
+          if (asked !== round) return;
+          // Only costly moves are explained, so only these need the wording of the rank chosen now.
+          move.report = report.rank === rank ? report : await judged(move);
           if (asked !== round) return;
         }
-        show({reviewing: false, review: moments.filter(matters).sort((a, b) => cost(b) - cost(a))});
+        show({reviewing: false, review: moves.filter(({report}) => report)});
       } catch (error) {
         if (asked === round) show({reviewing: false});
         failed(error);
       }
     },
-    close: () => client.close(),
+    close() {
+      closed = true;
+      client.close();
+    },
   };
 }

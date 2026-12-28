@@ -43,6 +43,8 @@ clock, I/O or UI, and only `serde` and `serde_json` as dependencies. A game adva
 - The search uses only revealed pieces. When unknown garbage rises it averages over `hole_samples`
   holes, and moves before the rise are chosen without knowing which. Ten samples try every column.
 - `ms_per_piece` decides when queued garbage rises, so set it to the player's real pace.
+- `SearchConfig::check` refuses a depth outside 1 to 32, a width of zero, an extension above 32 and more
+  than 10 hole samples. The JSON calls and the tuner apply it. Native callers of `search` do so themselves.
 
 ## Tuning
 
@@ -55,10 +57,29 @@ A run tunes for one `--ruleset`, but both share `WEIGHTS`, so new weights must b
 each. `top_out` and `attack_sent` never move. Then run the Arcade coach tests too: new weights can
 change the best move of a drill in `drills.js`, and with it what the drill teaches.
 
-`--depth 5` matches the default search depth. With `--candidate weights.json` nothing is tuned and
-the weights in that file play the baseline on the same held-out games that a tuning run with these
-`first_game`, `steps` and `games` would end with. Wins, losses and ties, the win rate of the decided
-pairs with its 95% Wilson interval, and pieces per second also go to stderr.
+The default search here is small and quick. `--preset live` and `--preset review` search as the coach
+does in the browser: 3 placements deep and 60 wide during play and in drills, 5 deep and 200 wide in
+the game review. Compare new weights under both before shipping them, for example:
+
+```sh
+cargo run --release --example spsa_tune -- --steps 0 --candidate weights.json --preset live \
+  --eval_games 1000 --threads 4
+```
+
+`--width`, `--depth` and `--extension` change single settings. With `--candidate weights.json`
+nothing is tuned and the weights in that file play the baseline on the same held-out games that a
+tuning run with these `first_game`, `steps` and `games` would end with. Wins, losses and ties, the
+win rate of the decided pairs with its 95% Wilson interval, and pieces per second also go to stderr.
+
+The shipped weights beat the hand-tuned ones they replaced at both widths under both rulesets. Each pair
+is two games of up to 100 pieces on held-out seeds, and the win rate leaves out ties:
+
+| Search | Ruleset | Pairs | Win rate (95% Wilson) | Score per pair (95% interval) |
+| --- | --- | ---: | ---: | ---: |
+| `live` | League | 112 | 73.4% (64.4% to 80.8%) | +20.76 (+13.69 to +27.83) |
+| `live` | Friends | 140 | 63.0% (54.6% to 70.6%) | +10.34 (+4.38 to +16.29) |
+| `review` | League | 985 | 62.1% (59.0% to 65.1%) | +5.09 (+3.63 to +6.55) |
+| `review` | Friends | 162 | 60.1% (52.3% to 67.4%) | +6.62 (+2.94 to +10.31) |
 
 ## Coaching
 
@@ -90,8 +111,9 @@ the built `.wasm` and `tetris-engine.mjs`, which loads it in a browser worker or
 
 ```sh
 cargo test --locked
-cargo run --release --example bench -- --depth 5
-node --test js/wasm.test.mjs   # builds the .wasm; needs the wasm32-unknown-unknown target
+cargo run --release --example bench -- --preset live   # or review, or --depth N --width N
+node --test js/wasm.test.mjs   # tests the .wasm the Arcade ships; needs no Rust
+ENGINE_WASM=build node --test js/wasm.test.mjs   # builds src/ first; needs the wasm32-unknown-unknown target
 scripts/build-wasm.sh          # rebuilds the copy the Arcade ships; --check only compares it
 ```
 

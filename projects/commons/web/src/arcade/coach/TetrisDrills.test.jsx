@@ -156,6 +156,118 @@ async function engineWorkerSearch(id) {
   return placement;
 }
 
+it('names the broken chain even when a lost Quad is the main reason', async () => {
+  const {press, key} = open('S');
+  await press('Keep back-to-back');
+  // The J upside down in the last three columns clears a Double and fills the well.
+  await key('ArrowUp', 'ArrowUp', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'Space');
+  const said = [...screen.getByRole('status').children].map(({textContent}) => textContent);
+  expect(said).toEqual([expect.stringMatching(/leads to a Quad 1 piece later/), expect.stringMatching(/^Your move breaks your back-to-back chain/)]);
+  expect(screen.getByText(/^0 of 1 placements/)).toBeInTheDocument();
+});
+
+it('takes the keyboard as soon as a drill starts', async () => {
+  const {press} = open('S');
+  for (const name of ['Build a T slot', 'Test mode (no ghosts)', 'Keep back-to-back']) {
+    screen.getByRole('button', {name}).focus();
+    await press(name);
+    expect(screen.getByRole('application')).toHaveFocus();
+  }
+  expect(screen.getByText('Hold – · Next I Z T L O S · Back-to-back is alive')).toBeInTheDocument();
+});
+
+it('starts a new worker for the next drill after a crash', async () => {
+  const workers = [];
+  const connect = () => {
+    workers.push(engineWorker());
+    return createCoachClient(workers.at(-1));
+  };
+  render(<TetrisDrills rank="S" onRank={() => {}} connect={connect} />);
+  const start = async () => {
+    fireEvent.click(screen.getByRole('button', {name: 'Build a T slot'}));
+    await act(() => workers.at(-1).idle());
+  };
+  await start();
+  await act(async () => {
+    workers[0].onerror();
+    fireEvent.keyDown(screen.getByRole('application'), {code: 'Space'});
+  });
+  expect(screen.getByText('Drills are unavailable in this browser.')).toBeInTheDocument();
+  await start();
+  expect(workers).toHaveLength(2);
+  expect(screen.queryByText('Drills are unavailable in this browser.')).toBeNull();
+  fireEvent.keyDown(screen.getByRole('application'), {code: 'Space'});
+  for (let i = 0; i < 2; i++) await act(() => workers[1].idle());
+  expect(screen.getByText(/of 1 placements/)).toBeInTheDocument();
+});
+
+it('starts a new worker at once if the old one crashed while nobody was playing', async () => {
+  const workers = [];
+  const connect = () => {
+    workers.push(Object.assign(engineWorker(), {terminate: vi.fn()}));
+    return createCoachClient(workers.at(-1));
+  };
+  render(<TetrisDrills rank="S" onRank={() => {}} connect={connect} />);
+  const start = async () => {
+    fireEvent.click(screen.getByRole('button', {name: 'Build a T slot'}));
+    await act(() => workers.at(-1).idle());
+  };
+  await start();
+  workers[0].onerror();
+  await start();
+  expect(workers).toHaveLength(2);
+  expect(workers[0].terminate).toHaveBeenCalledOnce();
+  expect(screen.queryByText('Drills are unavailable in this browser.')).toBeNull();
+  expect(document.querySelector('[data-kind=piece]')).not.toBeNull();
+});
+
+it('stays on the page when the worker dies between drawing a new position and asking for its ghost', async () => {
+  // `act` runs effects right after drawing, which hides the gap, so React has to schedule them itself.
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', false);
+  const workers = [];
+  let dying = false;
+  const connect = () => {
+    const worker = engineWorker(), {postMessage} = worker;
+    // The next piece's pose is still out when the worker dies.
+    worker.postMessage = message => {if (!dying || message.request.inputs?.length !== 0) postMessage(message);};
+    workers.push(worker);
+    return createCoachClient(worker);
+  };
+  const crashed = vi.fn(event => event.preventDefault());
+  window.addEventListener('error', crashed);
+  const watcher = new MutationObserver(() => {
+    if (!screen.queryByText(/Next L I J O S/)) return;
+    watcher.disconnect();
+    workers[0].onerror();
+  });
+  try {
+    const {container} = render(<TetrisDrills rank="S" onRank={() => {}} connect={connect} />);
+    const piece = () => vi.waitFor(() => expect(container.querySelector('[data-kind=piece]')).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', {name: 'Build a T slot'}));
+    await piece();
+    fireEvent.click(screen.getByRole('button', {name: 'Test mode (no ghosts)'}));
+    await piece();
+    await workers[0].idle();
+    dying = true;
+    watcher.observe(container, {childList: true, characterData: true, subtree: true});
+    fireEvent.keyDown(screen.getByRole('application'), {code: 'Space'});
+    await vi.waitFor(() => expect(container.textContent).not.toMatch(/Next T L I J O S/));
+    await new Promise(done => setTimeout(done, 50));
+    expect(crashed.mock.calls.map(([{message}]) => message)).toEqual([]);
+    expect(screen.getByRole('region', {name: 'Drills'})).toBeInTheDocument();
+    expect(screen.getByText('Drills are unavailable in this browser.')).toBeInTheDocument();
+    dying = false;
+    fireEvent.click(screen.getByRole('button', {name: 'Build a T slot'}));
+    await piece();
+    expect(workers).toHaveLength(2);
+    expect(screen.queryByText('Drills are unavailable in this browser.')).toBeNull();
+  } finally {
+    watcher.disconnect();
+    window.removeEventListener('error', crashed);
+    vi.unstubAllGlobals();
+  }
+});
+
 it('ignores the 180° key under Friends rules', async () => {
   const {press, key} = open();
   await press('Build a T slot');
@@ -234,7 +346,7 @@ it('shows both moves of a costly moment with the replayed facts', async () => {
     return report;
   };
   const report = await panel('S');
-  expect(screen.getByRole('heading', {name: `Piece 3 ${(report.estimated_advantage.score_delta / 100).toFixed(1)} lines behind`})).toBeInTheDocument();
+  expect(screen.getByRole('heading', {name: `Piece 3 of 3 Blunder, ${(report.estimated_advantage.score_delta / 100).toFixed(1)} lines behind`})).toBeInTheDocument();
   const {played: yours, best} = factRows(report).find(({kind}) => kind === 'lines_sent');
   expect([yours, best]).toEqual([0, 4]);
   expect(screen.getByRole('row', {name: 'Lines sent 0 4'})).toBeInTheDocument();

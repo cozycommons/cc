@@ -33,7 +33,7 @@ fn main() {
     let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("help");
 
     match cmd {
-        "dealfish-bench" | "dealfish-explain" => {
+        "dealfish-bench" | "dealfish-explain" | "h2h" | "mine-alpha" => {
             if let Err(message) = monopoly_deal::suphx_net::experiments::run(cmd, &args[2..]) {
                 eprintln!("{message}");
                 std::process::exit(2);
@@ -76,6 +76,9 @@ fn main() {
         _ => {
             eprintln!("Usage: md-arena <command> [args]");
             eprintln!("  dealfish-bench <classic|no_mercy> <players> <deals> <threads> --model FILE [--seed N] [--opponent apex|previous] [--baseline]");
+            eprintln!("  h2h <classic|no_mercy> <players> <deals> <threads> --model FILE --champ ENGINE [--champ ENGINE ...] [--base gen0] [--seed N] [--out DEALS.csv]");
+            eprintln!("  mine-alpha <classic|no_mercy> <players> <games> <threads> --model FILE --champ ENGINE [--base gen0] [--seed N] [--worlds 64] [--out FILE.jsonl]");
+            eprintln!("      ENGINE is gen0, gen1, or endgame and payments joined with +, then an optional @FILE network");
             eprintln!("  dealfish-explain <classic|no_mercy> <players> <games> --model FILE [--seed N] [--out FILE]");
             eprintln!("  play <classic|no_mercy> [players=2] [bot=apex_rl]            Interactive terminal tabletop & Apex Coach");
             eprintln!("  serve [port=8787] [--checkpoints <dir>]                      Interactive playable web table & Apex Coach");

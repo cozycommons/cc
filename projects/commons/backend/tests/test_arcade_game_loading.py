@@ -9,6 +9,7 @@ import pytest
 
 from arcade import game_loading
 from arcade.game_loading import first_files, theme, with_screen
+from arcade.matches import PAGE_FILES
 
 ROOT = "web/bath-time/"
 PAGE = b"""<!doctype html><html><head><link rel="stylesheet" href="./style.css"><link rel="icon" href="data:,">
@@ -92,11 +93,22 @@ def test_the_files_the_screen_is_built_from_are_plain_text():
     assert "`" not in json.dumps(game_loading.THEMES)
 
 
-def test_pokemon_gets_waiting_room_and_ambient_sky_while_other_games_get_sky_only(bundle):
+def test_pokemon_opens_the_meadow_at_once_and_other_games_open_it_later(bundle):
     pok = with_screen(bundle, "pokemon-gen1", game(title="Pokémon", group="Handheld Games"), PAGE, {}).decode()
     bath = with_screen(bundle, "bath-time", game(), PAGE, {}).decode()
     assert 'class="cozy-load has-room"' in pok
-    assert 'class="cozy-room"' in pok
-    assert 'class="cozy-load-sky"' in pok
-    assert 'class="cozy-load-sky"' in bath
-    assert 'class="cozy-room"' not in bath
+    assert 'class="cozy-load"' in bath
+    for page in (pok, bath):
+        assert 'class="cozy-load-sky"' in page and 'class="cozy-load-head"' in page
+
+
+def test_the_meadow_is_served_beside_the_script_that_opens_it():
+    script = game_loading.WEB.joinpath("cozy-load.js").read_text(encoding="utf-8")
+    assert "new URL('cozy-toy.mjs', tag.src" in script
+    assert {"cozy-load.js", "cozy-toy.mjs"} <= set(PAGE_FILES)
+
+
+def test_the_meadow_uses_only_plain_words_and_no_brand():
+    toy = game_loading.WEB.joinpath("cozy-toy.mjs").read_text(encoding="utf-8")
+    assert not re.search(r"pok[eé]mon|nintendo|pikachu", toy, re.IGNORECASE)
+    assert not re.search(r"https?://", toy)

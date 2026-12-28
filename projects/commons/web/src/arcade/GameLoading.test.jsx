@@ -101,40 +101,22 @@ describe('the loading screen of a game', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Could not start.');
   });
 
-  it('shows the Chinese/English language waiting room for Pokémon, scores matches, switches languages, and hides on failure', () => {
+  it('gives Pokémon a meadow to play in at once, and puts it away when the game fails', () => {
     const pokemon = {id: 'pokemon-gen1', title: 'Pokémon', thumb_url: '/pokemon.png'};
-    const {rerender} = render(<GameLoading game={pokemon} loading={{stage: 'loading', at: 0.3, label: 'Setting up FireRed'}} muted />);
-    expect(screen.getByRole('region', {name: 'Language waiting room'})).toBeInTheDocument();
-    expect(screen.getByText('★ 0')).toBeInTheDocument();
-    expect(screen.getByRole('button', {name: 'Speak 太阳'})).toBeInTheDocument();
-
-    // Tapping a non-target card teaches its word without failing
-    fireEvent.click(screen.getByRole('button', {name: '花 (Flower)'}));
-    expect(screen.getByText('★ 0')).toBeInTheDocument();
-    expect(screen.getByText(/花 · huā · Flower/)).toBeInTheDocument();
-
-    // Tapping the matching target scores and advances to the next round
-    fireEvent.click(screen.getByRole('button', {name: '太阳 (Sun)'}));
-    expect(screen.getByText('★ 1')).toBeInTheDocument();
-    act(() => { vi.advanceTimersByTime(1100); });
-    expect(screen.getByRole('button', {name: 'Speak 树'})).toBeInTheDocument();
-
-    // Switching language cycles Mandarin -> Cantonese -> English
-    fireEvent.click(screen.getByRole('button', {name: 'Switch language'}));
-    expect(screen.getByRole('button', {name: 'Switch language'})).toHaveTextContent('粵');
-    fireEvent.click(screen.getByRole('button', {name: 'Switch language'}));
-    expect(screen.getByRole('button', {name: 'Switch language'})).toHaveTextContent('EN');
-
-    // Waiting room hides on failure so the retry screen stays clean
+    const {rerender} = render(<GameLoading game={pokemon} loading={{stage: 'loading', at: 0.3, label: 'Finding tall grass'}} muted />);
+    expect(screen.getByRole('region', {name: 'Play while you wait'})).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', {name: 'Loading Pokémon'})).toHaveAttribute('aria-valuenow', '30');
+    expect(screen.getByText('Finding tall grass')).toBeInTheDocument();
     rerender(<GameLoading game={pokemon} loading={{stage: 'stuck', at: 0.3}} muted onRetry={() => {}} />);
-    expect(screen.queryByRole('region', {name: 'Language waiting room'})).toBeNull();
+    expect(screen.queryByRole('region', {name: 'Play while you wait'})).toBeNull();
+    expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
   });
 
-  it('keeps the waiting room off initially for non-Pokémon games until a load is slow', () => {
+  it('opens the meadow for other games only after a short wait', () => {
     render(<GameLoading game={GAME} loading={{stage: 'loading', at: 0.4}} />);
-    expect(screen.queryByRole('region', {name: 'Language waiting room'})).toBeNull();
-    act(() => { vi.advanceTimersByTime(9500); });
-    expect(screen.getByRole('region', {name: 'Language waiting room'})).toBeInTheDocument();
+    expect(screen.queryByRole('region', {name: 'Play while you wait'})).toBeNull();
+    act(() => { vi.advanceTimersByTime(3600); });
+    expect(screen.getByRole('region', {name: 'Play while you wait'})).toBeInTheDocument();
   });
 
   it('starts over for the next launch', () => {
@@ -143,6 +125,144 @@ describe('the loading screen of a game', () => {
     expect(bar()).toBeNull();
     rerender(<Stage launch={{id: 'two'}} />);
     expect(shown()).toBeLessThan(5);
+  });
+});
+
+describe('the meadow to play in', () => {
+  const [WIDE, HIGH] = [400, 800];
+  let mountToy;
+  let toys;
+  let spoken;
+
+  function open(options) {
+    const root = document.body.appendChild(document.createElement('section'));
+    root.getBoundingClientRect = () => ({x: 0, y: 0, left: 0, top: 0, width: WIDE, height: HIGH});
+    toys.push(mountToy(root, options));
+    return root;
+  }
+  const touch = (target, type, x, y) => target.dispatchEvent(Object.assign(new MouseEvent(type, {bubbles: true, clientX: x, clientY: y}), {pointerId: 1}));
+  const tap = (root, x, y) => { touch(root, 'pointerdown', x, y); touch(root, 'pointerup', x, y); };
+  const wait = (ms) => vi.advanceTimersByTime(ms);
+  const word = (root) => root.querySelector('.ct-word.is-on .ct-hanzi')?.textContent;
+
+  beforeEach(async () => {
+    vi.resetModules();
+    ({mountToy} = await import('../../../backend/arcade/game_web/cozy-toy.mjs'));
+    vi.useFakeTimers();
+    toys = [];
+    spoken = [];
+    vi.stubGlobal('SpeechSynthesisUtterance', class { constructor(text) { this.text = text; } });
+    vi.stubGlobal('speechSynthesis', {getVoices: () => [{lang: 'zh-CN'}, {lang: 'en-US'}], speak: ({text}) => text.trim() && spoken.push(text), cancel: vi.fn()});
+  });
+  afterEach(() => {
+    toys.forEach((toy) => toy.destroy());
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    document.body.innerHTML = '';
+    localStorage.clear();
+  });
+
+  it('answers every touch, wherever it lands, day and night, and never scores or asks', () => {
+    const root = open();
+    const watch = new MutationObserver(() => {});
+    watch.observe(root, {subtree: true, childList: true, attributes: true});
+    for (let round = 0; round < 3; round += 1) {
+      for (let y = 10; y < HIGH; y += 90) {
+        for (let x = 10; x < WIDE; x += 95) {
+          watch.takeRecords();
+          tap(root, x, y);
+          expect(watch.takeRecords().length, `a touch at ${x}, ${y}`).toBeGreaterThan(0);
+          wait(400);
+        }
+      }
+      if (!root.classList.contains('is-night')) touch(root, 'pointerdown', 292, 188);
+    }
+    expect(root.textContent).not.toMatch(/[★×?]|\+\s*\d|score|find|level/i);
+    watch.disconnect();
+  });
+
+  it('brings up a friend where the finger is, and gives its name away', () => {
+    const root = open();
+    tap(root, 300, 600);
+    const friends = [...root.querySelectorAll('.ct-pal.is-up')];
+    expect(Math.abs(parseFloat(friends.at(-1).style.left) - 300)).toBeLessThan(80);
+    wait(500);
+    expect(word(root)).toMatch(/^(熊|青蛙|猪|鸭子|牛|猫|羊|狗)$/);
+    expect(spoken).toEqual([word(root)]);
+  });
+
+  it('says one word at a time, and lets it finish', () => {
+    const root = open();
+    tap(root, 300, 600);
+    wait(500);
+    const first = word(root);
+    tap(root, 80, 740);
+    wait(300);
+    expect(word(root)).toBe(first);
+    expect(spoken).toHaveLength(1);
+    wait(1400);
+    expect(word(root)).not.toBe(first);
+    expect(spoken).toHaveLength(2);
+  });
+
+  it('stays quiet when Cozy Kids is muted here or in the shelf', () => {
+    const muted = open({muted: true});
+    tap(muted, 300, 600);
+    wait(800);
+    expect(word(muted)).toBeTruthy();
+    localStorage.setItem('cozy-kids-muted', '1');
+    const quiet = open();
+    tap(quiet, 300, 600);
+    wait(800);
+    expect(spoken).toEqual([]);
+  });
+
+  it('shows a Cantonese word without reading it out in Mandarin', () => {
+    localStorage.setItem('peekaboo-lang', 'yue');
+    const root = open();
+    tap(root, 300, 600);
+    wait(500);
+    expect(root.querySelector('.ct-sounds').textContent).toMatch(/[a-z]+\d/);
+    expect(spoken).toEqual([]);
+  });
+
+  it('changes the language only when the badge is held, so a small hand cannot', () => {
+    const root = open();
+    const badge = root.querySelector('.ct-lang');
+    touch(badge, 'pointerdown', 380, 20);
+    wait(300);
+    touch(badge, 'pointerup', 380, 20);
+    wait(2000);
+    expect(badge).toHaveTextContent('中');
+    for (const next of ['粵', 'EN', '中']) {
+      touch(badge, 'pointerdown', 380, 20);
+      wait(1300);
+      touch(badge, 'pointerup', 380, 20);
+      expect(badge).toHaveTextContent(next);
+    }
+    expect(localStorage.getItem('peekaboo-lang')).toBe('zh');
+  });
+
+  it('plays by itself when nobody touches it, silently, through a dance and into a new meadow', () => {
+    const root = open();
+    const danced = () => root.classList.contains('is-party');
+    for (let i = 0; i < 120 && !danced(); i += 1) wait(1000);
+    expect(danced()).toBe(true);
+    wait(9000);
+    expect(root.dataset.place).not.toBe('0');
+    expect(root.querySelector('.ct-pal.is-up')).not.toBeNull();
+    expect(spoken).toEqual([]);
+  });
+
+  it('carries on where it was when one loading screen hands over to the next', () => {
+    const root = open();
+    tap(root, 300, 600);
+    wait(1500);
+    const kinds = (each) => [...each.querySelectorAll('.ct-pal.is-up')].map((el) => el.className.match(/is-(?!up)\w+/)[0]);
+    const before = kinds(root);
+    toys.pop().destroy();
+    expect(root.childElementCount).toBe(0);
+    expect(kinds(open())).toEqual(before);
   });
 });
 
@@ -287,25 +407,89 @@ describe('cozy-load.js in a game page', () => {
     expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
   });
 
-  it('wires the interactive Chinese/English waiting room in standalone web bundles', () => {
-    document.body.innerHTML = '<div id="cozy-load"><template><div class="cozy-load has-room">'
-      + '<div class="cozy-load-pops"></div><div class="cozy-load-bar"></div>'
-      + '<p class="cozy-load-step"><span></span><b></b></p><p class="cozy-load-more"></p>'
-      + '<section class="cozy-room"><div class="cozy-room-head">'
-      + '<button type="button" class="cozy-room-target"><span class="cozy-room-ask"></span><strong class="cozy-room-hanzi"></strong><span class="cozy-room-pinyin"></span><span class="cozy-room-en"></span></button>'
-      + '<div class="cozy-room-controls"><button type="button" class="cozy-room-lang">中</button><span class="cozy-room-score">★ 0</span></div></div>'
-      + '<div class="cozy-room-grid"></div><p class="cozy-room-say"></p></section>'
-      + '<button class="cozy-load-again" hidden></button></div></template></div>';
-    const tag = document.createElement('script');
-    Object.assign(tag.dataset, {game: 'pokemon-gen1', files: '{}', says: '["Finding tall grass"]', root: '/v/'});
-    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(tag);
-    new Function(script)();
-    const shadow = document.getElementById('cozy-load').shadowRoot;
-    const cards = shadow.querySelectorAll('.cozy-room-card');
-    expect(cards).toHaveLength(4);
-    expect(shadow.querySelector('.cozy-room-hanzi').textContent).toBe('太阳');
-    cards[0].click();
-    expect(shadow.querySelector('.cozy-room-score').textContent).toBe('★ 1');
-    expect(shadow.querySelector('.cozy-room-say').textContent).toContain('太阳');
+  it('reports mid-play crashes after ready via cozyLoad.fail, uncaught game errors, and unrestored WebGL context loss', async () => {
+    open({files: {'game.js': 10}});
+    window.cozyLoad.ready();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
+
+    // Uncaught error in a game script after ready still reports cozy-game-failed
+    window.dispatchEvent(new ErrorEvent('error', {filename: `${location.origin}/v/game.js`, message: 'Boom'}));
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', scriptMissing: false, midPlay: true});
+
+    // Explicit cozyLoad.fail() after ready also reports cozy-game-failed
+    open({files: {'game.js': 10}});
+    window.cozyLoad.ready();
+    window.cozyLoad.fail('Engine aborted.');
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', midPlay: true, text: 'Engine aborted.'});
+
+    // WebGL context loss that restores within 3s does not fail, while permanent loss does
+    open({files: {'game.js': 10}});
+    window.cozyLoad.ready();
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    await vi.advanceTimersByTimeAsync(1500);
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
+
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', midPlay: true, text: expect.stringContaining('Graphics stopped')});
+  });
+
+  describe('with a meadow to play in', () => {
+    const played = {destroy: vi.fn()};
+    const mount = vi.fn(() => played);
+
+    function openRoom(room, load = () => Promise.resolve({mountToy: mount})) {
+      document.body.innerHTML = `<div id="cozy-load"><template><div class="cozy-load${room ? ' has-room' : ''}"><div class="cozy-load-head"><div class="cozy-load-bar"></div>`
+        + '<p class="cozy-load-step"><span></span><b></b></p><p class="cozy-load-more"></p><button class="cozy-load-again" hidden></button></div></div></template></div>';
+      const tag = document.createElement('script');
+      Object.assign(tag.dataset, {game: 'pokemon-gen1', files: '{}', says: '["Finding tall grass"]', root: '/v/'});
+      vi.spyOn(document, 'currentScript', 'get').mockReturnValue(tag);
+      new Function('load', script.replace('await import(', 'await load('))(load);
+      return document.getElementById('cozy-load').shadowRoot.querySelector('.cozy-load');
+    }
+    beforeEach(() => {
+      vi.clearAllMocks();
+      mount.mockImplementation(() => played);
+      vi.unstubAllGlobals();
+    });
+
+    it('opens it at once for Pokémon, and puts it away when the load fails', async () => {
+      const cover = openRoom(true);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(mount).toHaveBeenCalledExactlyOnceWith(cover.querySelector('.cozy-toy'));
+      window.cozyLoad.fail('Part of the game did not arrive.');
+      expect(played.destroy).toHaveBeenCalledOnce();
+      expect(cover.querySelector('.cozy-toy')).toBeNull();
+      expect(cover).toHaveClass('is-failed');
+      expect(cover).not.toHaveClass('has-room');
+      expect(cover.querySelector('button').hidden).toBe(false);
+    });
+
+    it('opens it for other games after a short wait, and leaves with the screen', async () => {
+      const cover = openRoom(false);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(mount).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(cover).toHaveClass('has-room');
+      window.cozyLoad.ready();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(played.destroy).toHaveBeenCalledOnce();
+      expect(document.getElementById('cozy-load')).toBeNull();
+    });
+
+    it('keeps the plain screen inside a launcher, which shows its own, and when the toy does not arrive', async () => {
+      const lost = openRoom(true, () => Promise.reject(new Error('offline')));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(lost).not.toHaveClass('has-room');
+      vi.stubGlobal('parent', {postMessage: () => {}});
+      const framed = openRoom(true);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(framed).not.toHaveClass('has-room');
+      expect(mount).not.toHaveBeenCalled();
+    });
   });
 });

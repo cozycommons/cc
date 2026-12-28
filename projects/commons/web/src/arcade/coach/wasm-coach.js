@@ -120,6 +120,8 @@ export function createCoachClient(worker) {
     worker.postMessage({id, op, lane, request});
   });
   return {
+    /** Nothing is answered any more: the worker crashed or was closed. */
+    get closed() {return closed !== null;},
     search: ask('search'),
     explainMove: ask('explainMove'),
     play: request => ask('play')(request, 'play'),
