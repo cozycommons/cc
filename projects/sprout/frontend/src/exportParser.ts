@@ -11,7 +11,8 @@ export type ExportedLanguageChat = {
 };
 
 const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/;
-const CANTO_MARKERS_RE = /[唔咗佢嘅冇睇喺咁啲攰搵哋嚟嘢畀俾]|(?<!關)係(?!數)|食飯|呢[個啲度]|邊[個度]|點解|點樣|埋單/;
+const CANTO_MARKERS_RE = /[唔咗佢嘅冇睇喺咁啲攰搵哋嚟嘢畀俾]|(?<!關)係(?!數)|食飯|[食飲做買睇][咩乜]|[飯茶]未|呢[個啲度]|邊[個度]|點解|點樣|埋單/g;
+const LINES_PER_MARKER = 4;
 
 type RawMappingNode = {
   message?: {
@@ -112,11 +113,11 @@ export function parseChatGptExportClientSide(rawJson: string): ExportedLanguageC
 
     if (lines.length === 0) continue;
     const joined = lines.join("\n");
-    const cantoHits = (joined.match(new RegExp(CANTO_MARKERS_RE.source, "g")) ?? []).length;
+    const cantoHits = (joined.match(CANTO_MARKERS_RE) ?? []).length;
     const title = String(conv.title || `ChatGPT Session ${idx + 1}`).trim();
     const titleCanto = /canton|jyutping|hk|hong kong|廣東|粵語/i.test(title);
     const detectedLane: StarterLanguage =
-      titleCanto || cantoHits >= 2 ? "cantonese" : "mandarin";
+      titleCanto || cantoHits >= 2 || cantoHits * LINES_PER_MARKER >= lines.length ? "cantonese" : "mandarin";
     const updatedAt = formatEpochDate(conv.update_time ?? conv.create_time);
 
     results.push({

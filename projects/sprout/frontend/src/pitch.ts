@@ -162,19 +162,38 @@ function inferMandarinTone(syllable: string): number {
   return 5;
 }
 
+const NEARBY = 0.35;
+const NEARBY_SHIFTS = [0, -NEARBY / 2, NEARBY / 2, -NEARBY, NEARBY];
+const FLAT_LEVELS = 6;
+
+/** The furthest the voice travels one way, up for a positive direction, however briefly it takes. */
+function greatestMove(levels: readonly number[], direction: number): number {
+  let [from, moved] = [Infinity, 0];
+  for (const level of levels) {
+    from = Math.min(from, level * direction);
+    moved = Math.max(moved, level * direction - from);
+  }
+  return moved;
+}
+
 export function diagnoseSyllableTones(
   userTrack: PitchPoint[],
   targets: ToneTargetSlice[],
 ): SyllableTip[] {
   if (userTrack.length < 5 || targets.length === 0) return [];
   const step = 1 / targets.length;
+  const levelsIn = (from: number, to: number) => userTrack.filter((p) => p.t >= from && p.t <= to).map((p) => p.level);
   const said = targets.map((target, i) => {
-    const points = userTrack.filter((p) => p.t >= i * step && p.t <= (i + 1) * step);
+    const points = levelsIn(i * step, (i + 1) * step);
     if (!points.length) return null;
-    const third = Math.max(1, Math.floor(points.length / 3));
-    const level = mean(points.map((p) => p.level));
-    const rise = mean(points.slice(-third).map((p) => p.level)) - mean(points.slice(0, third).map((p) => p.level));
-    return { level, wanted: (target.start + target.end) / 2, rise };
+    // Syllables are rarely equally long, so a syllable may sit anywhere near its even share of the phrase.
+    const nearby = NEARBY_SHIFTS.map((shift) => levelsIn((i + shift) * step, (i + shift + 1) * step)).filter((near) => near.length > 0);
+    return {
+      level: mean(points),
+      wanted: (target.start + target.end) / 2,
+      nearby: nearby.map(mean),
+      moved: greatestMove(levelsIn((i - NEARBY) * step, (i + 1 + NEARBY) * step), Math.sign(target.end - target.start)),
+    };
   });
   // Voices differ in height and range, so the targets are fitted to this phrase before any syllable is judged.
   const heard = said.filter((syllable) => syllable !== null);
@@ -190,7 +209,7 @@ export function diagnoseSyllableTones(
     if (!syllable) continue;
     const { char, reading, tone, start, end } = targets[i];
     const wanted = end - start;
-    if (Math.abs(wanted) >= 20 && syllable.rise * Math.sign(wanted) < 4) {
+    if (Math.abs(wanted) >= 20 && syllable.moved < FLAT_LEVELS) {
       tips.push({
         char,
         reading,
@@ -200,7 +219,7 @@ export function diagnoseSyllableTones(
       });
       continue;
     }
-    const delta = syllable.level - range * syllable.wanted - own;
+    const delta = syllable.nearby.map((level) => level - range * syllable.wanted - own).reduce((best, off) => (Math.abs(off) < Math.abs(best) ? off : best));
     if (Math.abs(delta) >= 16) {
       const high = delta > 0;
       tips.push({
