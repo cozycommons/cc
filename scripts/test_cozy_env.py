@@ -181,7 +181,12 @@ class CozyEnvTests(unittest.TestCase):
         expected = {
             "commons-web": {"limits_memory": "256m", "limits_cpus": "1", "docker_images_to_keep": 2},
             "commons-compute": {"limits_memory": "512m", "limits_cpus": "1", "docker_images_to_keep": 2},
-            "commons-crowdset": {"limits_memory": "2g", "limits_cpus": "2", "docker_images_to_keep": 2},
+            "commons-crowdset": {
+                "limits_memory": "2g",
+                "limits_cpus": "2",
+                "docker_images_to_keep": 2,
+                "is_stripprefix_enabled": False,
+            },
             "commons-backend": {"docker_images_to_keep": 2},
         }
         for image, limits in expected.items():

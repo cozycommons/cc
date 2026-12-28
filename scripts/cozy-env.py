@@ -806,6 +806,7 @@ REGISTRY_LIMITS = {
         "limits_memory": "2g",
         "limits_cpus": "2",
         "docker_images_to_keep": 2,
+        "is_stripprefix_enabled": False,
     },
     "ghcr.io/cozycommons/commons-backend": {
         "docker_images_to_keep": 2,
@@ -867,9 +868,10 @@ def configure_limits(args):
     if source not in profiles:
         raise Failure("unsupported Dockerfile or image for resource limits profile")
     desired = profiles[source]
+    settings_keys = {"docker_images_to_keep", "is_stripprefix_enabled"}
     print(f"{app['name']} {source}: apply resource guardrails")
     for key, value in desired.items():
-        cur = current.get("settings", {}).get(key) if key == "docker_images_to_keep" else current.get(key)
+        cur = current.get("settings", {}).get(key) if key in settings_keys else current.get(key)
         print(f"  {key}: {cur!r} -> {value!r}")
     if not args.apply:
         return
@@ -877,7 +879,7 @@ def configure_limits(args):
     record(f"action=configure-limits app={app['uuid']}")
     result = call(token, "GET", path)
     for key, value in desired.items():
-        actual = result.get("settings", {}).get(key) if key == "docker_images_to_keep" else result.get(key)
+        actual = result.get("settings", {}).get(key) if key in settings_keys else result.get(key)
         if str(actual) != str(value):
             raise Failure(f"resource limit {key} did not match after update")
     print("Verified resource limits. Restart or redeploy the app to enforce new container limits.")
