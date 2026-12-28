@@ -126,10 +126,12 @@ export interface Learner {
 
 /**
  * The story to play next, or null when none fits. Someone who can already do what a story teaches is not handed it.
- * A grown-up is not handed a child's game either. All of them stay in the list.
+ * A grown-up is not handed a child's game either. A child who knows a few words still gets the child's story: the road
+ * at that level is mostly reading. All of them stay in the list.
  */
 export function nextStory({ lane, kids, missions }: Learner, progress: StoryProgress): StoryCard | null {
-  const fits = ({ level, audience }: StoryCard) => level >= missions && (kids ? audience === "child" || level === 1 : audience === "adult");
+  const fits = ({ level, audience }: StoryCard) =>
+    kids ? (audience === "child" ? level + 1 : level === 1 ? level : 0) >= missions : audience === "adult" && level >= missions;
   return storiesFor(lane, kids).find((card) => fits(card) && progress[storyKey(card, lane)]?.done === undefined) ?? null;
 }
 

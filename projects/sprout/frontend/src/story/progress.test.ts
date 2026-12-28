@@ -72,7 +72,9 @@ describe("the story that fits", () => {
     const [one, obvious] = [{ done: "2026-03-01" }, { done: "2026-03-02" }];
     expect(first({}, { "cantonese-one-word": one, "cantonese-captain-obvious": obvious })).toBeNull();
     expect(first({ kids: true }, { "cantonese-phone-hiding": one })).toBe("one-word");
-    expect(first({ lane: "mandarin", kids: true, missions: 2 })).toBeNull();
+    expect(first({ lane: "mandarin", kids: true, missions: 2 })).toBe("dad-is-wrong");
+    expect(first({ lane: "mandarin", kids: true, missions: 2 }, { "mandarin-dad-is-wrong": one })).toBeNull();
+    expect(first({ lane: "mandarin", kids: true, missions: 3 })).toBeNull();
     const all = { "mandarin-dad-is-wrong": one, "mandarin-captain-obvious": one, "mandarin-two-words": one };
     expect(first({ lane: "mandarin", kids: true }, all)).toBeNull();
     expect(first({ lane: "mandarin" }, all)).toBe("waiter");
