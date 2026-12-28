@@ -137,26 +137,33 @@ impl<'a> Probe<'a> {
         Self { net, inputs: net.inputs(state, state.decision_player(), legal), hidden: Default::default() }
     }
 
+    /// What the network says with each group of features hidden in turn. Asking for all of them at once is
+    /// faster than one by one, since they share a pass over the weights.
+    pub(crate) fn without_each(&self, groups: &[Concept]) -> Vec<SuphxEval> {
+        let views: Vec<[f32; OBS_DIM]> = groups
+            .iter()
+            .map(|&group| std::array::from_fn(|i| if Concept::observation(i) == Some(group) { 0.0 } else { self.inputs.obs[i] }))
+            .collect();
+        let changed: Vec<f32> = views.iter().filter(|&obs| *obs != self.inputs.obs).flatten().copied().collect();
+        let trunks = self.net.trunk(&changed);
+        let mut trunks = trunks.chunks_exact(self.net.hidden);
+        let evals = groups.iter().zip(&views).map(|(&group, obs)| {
+            let hidden = match *obs == self.inputs.obs {
+                true => self.hidden.get_or_init(|| self.net.trunk(&self.inputs.obs)).clone(),
+                false => trunks.next().expect("one for each changed view").to_vec(),
+            };
+            let mut inputs = Inputs { obs: *obs, ..self.inputs.clone() };
+            for i in (0..ACT_DIM).filter(|&i| Concept::action(i) == group) {
+                inputs.acts.iter_mut().for_each(|a| a[i] = 0.0);
+            }
+            self.net.heads(hidden, &inputs, Some(group))
+        });
+        evals.collect()
+    }
+
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(crate) fn without(&self, group: Concept) -> SuphxEval {
-        let mut inputs = self.inputs.clone();
-        for (i, x) in inputs.obs.iter_mut().enumerate() {
-            if Concept::observation(i) == Some(group) {
-                *x = 0.0;
-            }
-        }
-        let hidden = if inputs.obs == self.inputs.obs {
-            self.hidden.get_or_init(|| self.net.trunk(&self.inputs.obs)).clone()
-        } else {
-            self.net.trunk(&inputs.obs)
-        };
-        for i in 0..ACT_DIM {
-            if Concept::action(i) == group {
-                for a in &mut inputs.acts {
-                    a[i] = 0.0;
-                }
-            }
-        }
-        self.net.heads(hidden, &inputs, Some(group))
+        self.without_each(&[group]).remove(0)
     }
 }
 
@@ -184,6 +191,8 @@ mod tests {
         assert_ne!(base.action_logits, no_kind.action_logits);
         assert_ne!(base.win_prob, probe.without(Concept::Cards).win_prob);
         assert_eq!(base, probe.without(Concept::Sets));
+        let together = probe.without_each(&[Concept::Blocks, Concept::Kind, Concept::Cards]);
+        assert_eq!(together, [no_blocks, no_kind, probe.without(Concept::Cards)]);
     }
 
     #[test]

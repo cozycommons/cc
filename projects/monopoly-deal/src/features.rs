@@ -1,7 +1,7 @@
 //! Strictly information-set-safe State Observation (`OBS_DIM`) and Action Feature (`ACT_DIM`)
 //! extraction for both Rust ML/RL bots and PyTorch CUDA Deep RL via C-ABI.
 
-use crate::cards::{CardCategory, CardKind, Color, Ruleset, NUM_BUCKETS, NUM_COLORS};
+use crate::cards::{CardCategory, CardKind, Color, Ruleset, NUM_BUCKETS};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect};
 
 /// Fixed-size observation vector dimension (never leaks opponent hands or draw order).
@@ -194,25 +194,13 @@ pub fn encode_obs(state: &GameState, player: usize, out: &mut [f32; OBS_DIM]) {
 
     // 5. Card-counting tracker: unseen key threat cards (remaining in draw + opp hands)
     // Computed strictly from catalog minus (discard_pile + own_hand + all_tables)! (20 floats)
-    let mut visible = vec![false; state.catalog.len()];
-    for &id in &state.discard_pile {
-        visible[id as usize] = true;
-    }
-    for &id in &ps.hand {
-        visible[id as usize] = true;
-    }
+    let mut visible = [0u64; 4];
+    let mut see = |ids: &[u16]| ids.iter().for_each(|&id| visible[id as usize / 64] |= 1 << (id % 64));
+    see(&state.discard_pile);
+    see(&ps.hand);
     for pl in &state.players {
-        for &id in &pl.bank {
-            visible[id as usize] = true;
-        }
-        for c in 0..NUM_COLORS {
-            for &id in &pl.sets[c] {
-                visible[id as usize] = true;
-            }
-            for &id in &pl.buildings[c] {
-                visible[id as usize] = true;
-            }
-        }
+        see(&pl.bank);
+        pl.sets.iter().chain(&pl.buildings).for_each(|cards| see(cards));
     }
     let mut unseen_total = 0u32;
     let mut unseen_jsn = 0u32;
@@ -230,7 +218,7 @@ pub fn encode_obs(state: &GameState, player: usize, out: &mut [f32; OBS_DIM]) {
     let mut unseen_shack = 0u32;
     let mut unseen_wild = 0u32;
     for def in state.catalog.iter() {
-        if !visible[def.id as usize] {
+        if visible[def.id as usize / 64] >> (def.id % 64) & 1 == 0 {
             unseen_total += 1;
             match def.kind {
                 CardKind::JustSayNo => unseen_jsn += 1,

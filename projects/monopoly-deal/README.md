@@ -52,10 +52,10 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | --- | ---: | --- |
 | `cards.rs` | 431 | Card definitions, rent schedules, and official decks for Classic (106 cards) and No Mercy G3071 (115 cards + 15 Debt Chips). |
 | `card_list.rs` | 159 | Fixed-capacity inline card list, so cloning a `GameState` in search does not allocate. |
-| `state.rs` | 830 | `GameState`, `Action`, continuation stack, `PendingDecision`/`PendingEffect`, and full card-conservation invariant checker. |
-| `engine.rs` | 1,808 | Legal move generation and exact rules transitions for Classic & No Mercy (including `Super Sly Deal` wild sweeps, `Shack` pre-double rent, `Tough Luck`, `Market Crash`, `Repossession`, `Unfair Trade`, `Tax Collector`, Debt Chips, and JSN chains). |
+| `state.rs` | 867 | `GameState`, `Action`, continuation stack, `PendingDecision`/`PendingEffect`, and full card-conservation invariant checker. |
+| `engine.rs` | 1,820 | Legal move generation and exact rules transitions for Classic & No Mercy (including `Super Sly Deal` wild sweeps, `Shack` pre-double rent, `Tough Luck`, `Market Crash`, `Repossession`, `Unfair Trade`, `Tax Collector`, Debt Chips, and JSN chains). |
 | `rng.rs` | 77 | Deterministic Xoshiro256++ PRNG (zero external dependencies) for reproducible deals, search, and training. |
-| `features.rs` | 943 | Strictly information-set-safe state observation (`OBS_DIM = 256`) and per-legal-action (`ACT_DIM = 64`) feature extraction for Rust ML/RL and Python C-ABI. |
+| `features.rs` | 931 | Strictly information-set-safe state observation (`OBS_DIM = 256`) and per-legal-action (`ACT_DIM = 64`) feature extraction for Rust ML/RL and Python C-ABI. |
 | `features_v2.rs` | 373 | What `MDSW2` networks see on top of `features.rs`: thirty more position inputs and five small codes per action. |
 | `ffi.rs` | 273 | C-ABI (`cdylib`) bridge exposing `md_env_*` functions for zero-drift Python / PyTorch stepping. |
 | `bots.rs` | 1,124 | `Bot` trait, `RandomBot`, `GreedyBot`, 24-weight `StrategyGenome` & `GenomeBot` archetypes, `TurnBeamBot`, determinized `IsMctsBot`, and `MlpPolicyBot` (`MDN1` loader/evaluator). |
@@ -63,27 +63,28 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `arena.rs` | 564 | Multi-threaded tournament runner, duplicate-deal seat rotation, Elo/win-rate stats, game telemetry, and lightweight `train-es` helper. |
 | `analytics.rs` | 1,269 | Thread-count-independent pairwise round-robin matrices, Bradley-Terry MLE Elo with Wilson/paired 95% CIs, card/color lift tables, and controlled strategy ablations. |
 | `search_pro.rs` | 2,714 | Zero-leak belief search: `GrandmasterBot` (full-turn expectimax planner on redacted states) and `AlphaDealMctsBot` (belief-determinized IS-MCTS). |
-| `apex.rs` | 5,459 | `ApexBot` hybrid turn planner + Bayesian IS-MCTS with `PublicMemory` card-tracking belief v2, tunable 24-field `ApexProfile`, optional `MDN1` MLP + `MDL1` linear policy priors, and live coaching (`ApexAdvice`). |
+| `apex.rs` | 5,562 | `ApexBot` hybrid turn planner + Bayesian IS-MCTS with `PublicMemory` card-tracking belief v2, tunable 24-field `ApexProfile`, optional `MDN1` MLP + `MDL1` linear policy priors, and live coaching (`ApexAdvice`). |
 | `apex_tune.rs` | 730 | Antithetic OpenAI-ES co-evolution (`train-apex`) for `ApexProfile` weights against `ApexBot(0)`, `GrandmasterBot`, `TurnBeamBot`, optional PPO, and self-snapshots. |
 | `rl_trainer.rs` | 2,730 | Deterministic pure-Rust training stack: sparse actor-critic PPO + PFSP (`train-ppo`, `train-ppo-pro`), 8-gate `LinearPolicyBot` (`MDL1`, 576 weights) OpenAI-ES (`train-linear`), and `StrategyGenome` Hall-of-Fame co-evolution (`train-genome`). |
 | `distill.rs` | 1,227 | Wave 3.5 pure-Rust AlphaZero teacher-distillation pipeline (`train-distill`): Stage 1 `ApexBot`+`GrandmasterBot` trajectory generation -> Stage 2 AdamW label-smoothed policy distillation + value MSE -> Stage 3 warm-started PPO+PFSP RL. |
 | `cfr_micro.rs` | 2,496 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
-| `web_server.rs` | 3,175 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded local UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
-| `suphx_net.rs` | 1,708 | Runs exported DealSuphx networks (`MDSW1` and `MDSW2`, layouts documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
+| `web_server.rs` | 3,175 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded local UI (`web/index.html`): both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
+| `suphx_net.rs` | 1,638 | Runs exported DealSuphx networks (`MDSW1` and `MDSW2`, layouts documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
 | `suphx_net/audit.rs` | 116 | Compares the first guess, the reply search and long playouts on one contested decision of every kind per game. |
-| `suphx_net/experiments.rs` | 437 | `dealfish-bench`, `dealfish-explain`, `h2h`, `mine-alpha` and `audit`: held-out matches, calibration and disagreement tests. |
+| `suphx_net/experiments.rs` | 452 | `dealfish-bench`, `dealfish-explain`, `h2h`, `mine-alpha` and `audit`: held-out matches, calibration and disagreement tests. |
 | `suphx_net/export.rs` | 347 | `export-gen2`, the `MDSX2` dataset exporter. The byte layout is documented in the file. |
 | `suphx_net/head_to_head.rs` | 263 | Two engines on the same seat-rotated deals, with paired edges and intervals. |
-| `suphx_net/mine.rs` | 276 | Finds positions where two engines disagree and plays both moves out to the end in shared deals. |
-| `suphx_net/probes.rs` | 200 | Input groups that the coach and the audit switch off one at a time. |
+| `suphx_net/kernels.rs` | 385 | Matrix, `LayerNorm` and SiLU kernels for WASM `simd128`, AVX2 and plain Rust. All three give the same bits. |
+| `suphx_net/mine.rs` | 278 | Finds positions where two engines disagree and plays both moves out to the end in shared deals. |
+| `suphx_net/probes.rs` | 209 | Input groups that the coach and the audit switch off one at a time. |
 | `suphx.rs` | 616 | Oracle critic features and hidden-hand belief targets for the DealSuphx trainer. |
 | `suphx_env.rs` | 570 | Batched training environment and the `MDSX1` dataset exporter. |
-| `coach.rs` | 1,274 | Move grades, plain-English reasons and opponent hand reads. |
+| `coach.rs` | 2,225 | Move grades, plain-English reasons and opponent hand reads. |
 | `coach/advice.rs` | 552 | Tactical tags, the planned turn and "Why not #2?". |
 | `coach/notes.rs` | 251 | Why a rival played a card, told from the public table only. |
 | `describe.rs` | 722 | Readable names for cards, actions and decisions, shared by the web server and the WASM API. |
 | `puzzles.rs` | 836 | Thirty fixed puzzles, each checked against the engine. |
-| `wasm_api.rs` | 1,823 | JSON API for the browser over a small C ABI: games, coaching, review, branches, puzzles and AI games to watch. |
+| `wasm_api.rs` | 1,833 | JSON API for the browser over a small C ABI: games, coaching, review, branches, puzzles and AI games to watch. |
 | `json.rs` | 302 | Small JSON reader and writer. |
 | `cli_play.rs` | 1,546 | Interactive terminal tabletop & live Apex Coach (`md-arena play <classic\|no_mercy> [players] [bot]`). |
 | `analyzer.rs` | 2,322 | Post-game blunder & bot-disagreement forensic analyzer (`md-arena analyze`) comparing `apex_rl_48`, `ppo_v2`, `grandmaster`, and `greedy` on shared duplicate deals. |
@@ -103,7 +104,7 @@ top of `src/wasm_api.rs`.
 | --- | ---: | --- |
 | `python/env.py` | 143 | `ctypes` wrapper (`MonopolyDealLib`, `MonopolyDealEnv`) loading `libmonopoly_deal.{dylib,so,dll}` directly from `target/release/`. |
 | `python/ppo_selfplay.py` | 428 | PyTorch GPU/CPU factorized State+Action PPO + self-play trainer that exports bit-exact `MDN1` checkpoints loadable by Rust `MlpPolicyBot` and `ApexBot`. |
-| `python/nash_meta.py` | 90 | Empirical Game-Theoretic Analysis (EGTA): replicator-dynamics mixed Nash equilibrium, Bradley-Terry MLE Elo, and exploitability from any `matrix` JSON report. |
+| `python/nash_meta.py` | 89 | Empirical Game-Theoretic Analysis (EGTA): replicator-dynamics mixed Nash equilibrium, Bradley-Terry MLE Elo, and exploitability from any `matrix` JSON report. |
 
 ---
 
@@ -136,7 +137,7 @@ cargo build --release
 ```bash
 # Launch the local web table + Real-Tabletop Custom Position Advisor
 ./target/release/md-arena serve 8787
-# Open http://127.0.0.1:8787 — Play Table (2P-4P Classic & No Mercy) + Tabletop Advisor tab
+# Open http://127.0.0.1:8787: Play Table (2P-4P Classic & No Mercy) + Tabletop Advisor tab
 
 # Or play directly in your terminal with live [a] Apex Coach reads
 ./target/release/md-arena play no_mercy 2 apex_rl
@@ -197,7 +198,7 @@ Useful bot flags for `tournament` and `matrix`: `--no-base`, `--random`, `--gree
 ### 5. DealFish Experiments and Search-Labelled Data
 
 ```bash
-# Gen 2A against Gen 1, still the default, on the same seat-rotated deals. Engines take settings, such as gen1+worlds=32+pass=8
+# Gen 2A, the default, against Gen 1 on the same seat-rotated deals. Engines take settings, such as gen1+worlds=32+pass=8
 ./target/release/md-arena h2h classic 2 1024 4 --model classic_2p.mdsw --seed 410000 --base gen1 --champ gen2
 
 # What the search gets right and wrong, one contested decision of every kind per game
@@ -216,7 +217,7 @@ Networks (`.mdsw`) are not in this repository. To split an export over several m
 ./target/release/md-arena cfr-study results/cfr_equilibria.json 20000
 ```
 
-### 6. Optional PyTorch GPU PPO Self-Play (`python/ppo_selfplay.py`)
+### 7. Optional PyTorch GPU PPO Self-Play (`python/ppo_selfplay.py`)
 
 ```bash
 cargo build --release

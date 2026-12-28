@@ -4,7 +4,7 @@
 
 ## Gen 2A: a fairer bar for the reply search
 
-**Gen 2A beats Gen 1 by 0.33 points [+0.04, +0.63], averaged over the six formats.** That clears the bar we set, but only just, and no single format is conclusive. The networks are unchanged. The default is still Gen 1 until the switch has been built and tested, and the odds it shows need a new fit.
+**Gen 2A beats Gen 1 by 0.33 points [+0.04, +0.63], averaged over the six formats.** That clears the bar we set, but only just, and no single format is conclusive. The networks are unchanged. It is now the default. The odds it shows still need a new fit.
 
 Gen 2A changes one rule: when the reply search may overrule the first choice. Gen 1 asked a rival move to lead by 1 point, plus one standard error, plus 5% of the score gap. Gen 2A asks only that its lead beat 0.38 of the score gap, measured in win chance. It runs as `gen2` in `h2h`, `audit` and `mine-alpha`.
 

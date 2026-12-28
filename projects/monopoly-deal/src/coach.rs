@@ -764,8 +764,7 @@ impl Coach<'_> {
                     Concept::Blocks
                 } else { Concept::Theft },
             ];
-            for group in groups {
-                let masked = probe.without(group);
+            for (group, masked) in groups.into_iter().zip(probe.without_each(&groups)) {
                 let odds = r.masked_wp(self.state, &indices, &masked);
                 for (m, wp) in moves.iter_mut().zip(odds) {
                     let impact_wp = m.win_prob - wp;
