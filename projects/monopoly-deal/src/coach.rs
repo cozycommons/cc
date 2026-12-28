@@ -1152,10 +1152,11 @@ impl Coach<'_> {
         let Some((attacker, defender, stack, effect)) = self.pending() else { return String::new() };
         let what = self.effect_name(effect);
         if stack % 2 == 1 {
-            return format!(
-                "Lets the block on {what} stand and keeps your own Just Say No: someone holds a property steal {} of the time.",
-                pct(self.steal_odds())
-            );
+            let end = match self.steal_looms() {
+                true => format!(": someone holds a property steal {} of the time", pct(self.steal_odds())),
+                false => " for a later attack".into(),
+            };
+            return format!("Lets the block on {what} stand and keeps your own Just Say No{end}.");
         }
         if defender != self.me {
             return format!("Not your fight: {what} hits {}, so save the shield.", self.name(defender));
@@ -1167,6 +1168,9 @@ impl Coach<'_> {
         let steal = pct(self.steal_odds());
         if self.holds(CardKind::JustSayNo) == 0 {
             return format!("{damage}.");
+        }
+        if !self.steal_looms() {
+            return format!("{damage}. The hit is small enough to take, and the shield stays in hand.");
         }
         if self.sets_of(self.me) >= 2 {
             return format!("{damage}. Letting a small hit through saves your shield for a set steal, and someone holds one {steal} of the time.");
@@ -1316,6 +1320,11 @@ impl Coach<'_> {
     /// Odds that some rival holds a card that steals properties.
     fn steal_odds(&self) -> f64 {
         self.any(|r| r.steal_bomb.max(r.deal_breaker))
+    }
+
+    /// Whether a property steal is likely enough to keep a shield for.
+    fn steal_looms(&self) -> bool {
+        self.steal_odds() >= 0.15
     }
 
     fn full_sets(&self, n: u8) -> String {
@@ -1611,18 +1620,20 @@ impl Coach<'_> {
     fn shield_reason(&self, b: Action) -> Option<String> {
         let (attacker, defender, stack, effect) = self.pending()?;
         let two_sets = self.sets_of(self.me) >= 2;
-        let steal = pct(self.steal_odds());
+        let (steal, looms) = (pct(self.steal_odds()), self.steal_looms());
         let name = self.effect_name(effect);
         let what = name.split(" (").next().unwrap_or(&name);
         let spare = self.holds(CardKind::JustSayNo);
         match b {
             Action::PlayJsn { .. } if stack % 2 == 1 => {
                 let left = if spare <= 1 { "no shield".into() } else { count(spare - 1, "shield") };
-                Some(format!("winning back {what} leaves you {left}, and someone holds a property steal {steal} of the time"))
+                let end = if looms { format!(", and someone holds a property steal {steal} of the time") } else { " for a later attack".into() };
+                Some(format!("winning back {what} leaves you {left}{end}"))
             }
             Action::PlayJsn { .. } if defender != self.me => {
                 Some(format!("{what} hits {}, and your own {} need the shield", self.name(defender), count(self.mine().total_properties(), "table card")))
             }
+            Action::PlayJsn { .. } if !looms => Some(format!("{}, which is not worth a shield", self.damage(attacker, effect))),
             Action::PlayJsn { .. } if two_sets => {
                 Some(format!("{}, and your two sets need the shield more: someone holds a property steal {steal} of the time", self.damage(attacker, effect)))
             }
