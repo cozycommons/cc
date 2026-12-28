@@ -90,3 +90,20 @@ entries alongside existing host metrics and journal maintenance.
 
 Inspect `journalctl -t cozy-disk -t cozy-disk-cleanup`, `df -h /` and
 `docker system df` together. Cache and images can share bytes.
+
+### Usage samples
+
+Install [`vps-metrics-log.sh`](../scripts/vps-metrics-log.sh) as root-owned
+`/usr/local/sbin/vps-metrics-log`, and replace the existing metrics cron entry so
+only one logger writes the file:
+
+```cron
+*/5 * * * * root flock -n /run/vps-metrics.lock timeout 2m /usr/local/sbin/vps-metrics-log
+```
+
+It appends to `/var/log/vps-metrics.csv` with the columns
+`ts,kind,name,cpu_pct,mem_mib,pids`. Container rows use kind `ctr`. The
+`host,system` row holds `avail`, `swap`, `root`, `root_avail`, `fridge` and
+`fridge_avail` in `mem_mib` as `key=value` pairs, and leaves out the Fridge pairs
+when the cache is not mounted. At 42,000 lines it keeps the newest 40,000. Read the
+trends with `vps-health.sh --trend`.
