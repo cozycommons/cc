@@ -211,6 +211,27 @@
     tell('cozy-game-failed', { text: failed, scriptMissing });
   }
 
+  function crash(text) {
+    if (!done) return fail(text);
+    if (failed) return;
+    failed = String(text || 'The game stopped unexpectedly.').slice(0, 200);
+    tell('cozy-game-failed', { text: failed, scriptMissing: false, midPlay: true });
+    if (page) return;
+    if (!host.isConnected) {
+      host = blank[0].cloneNode(false);
+      host.attachShadow({ mode: 'open' }).innerHTML = blank[1];
+      document.body.append(host);
+      cover = host.shadowRoot.querySelector('.cozy-load');
+      const find = (name) => cover.querySelector(`.cozy-load-${name}`);
+      [bar, step, percent, more, again] = [find('bar'), find('step').firstElementChild, find('step').lastElementChild, find('more'), find('again')];
+      again.addEventListener('click', retry);
+    }
+    closeToy();
+    cover.classList.remove('is-done');
+    host.style.pointerEvents = '';
+    draw();
+  }
+
   function retry() {
     held = false;
     location.reload();
@@ -256,7 +277,7 @@
       tick();
     },
     ready,
-    fail,
+    fail: crash,
   };
 
   const base = new URL('.', location.href).href;
@@ -279,16 +300,43 @@
   }) : null;
   observer?.observe({ type: 'resource' });
 
+  const gameScript = (url = '') => Boolean(
+    fileOf(url)
+    || (url && !/cozy-(?:perf|load|toy)/.test(url) && (url.startsWith(base) || url.startsWith(versioned) || url.startsWith('blob:'))),
+  );
+  const isWasmCrash = (err) => {
+    const name = err?.name || '';
+    return name === 'RuntimeError' || name === 'CompileError' || name === 'LinkError'
+      || (typeof WebAssembly !== 'undefined' && (err instanceof WebAssembly.RuntimeError || err instanceof WebAssembly.CompileError || err instanceof WebAssembly.LinkError));
+  };
+
   addEventListener('error', (event) => {
-    if (done) return;
     const { target } = event;
-    if (target?.tagName === 'SCRIPT') {
-      if (fileOf(target.src)) {
-        scriptMissing = true;
-        broken = 'Part of the game did not arrive. Check your internet, then try again.';
-      }
-    } else if (event instanceof ErrorEvent && !broken && fileOf(event.filename)) broken = 'The game could not start on this device.';
+    if (!done) {
+      if (target?.tagName === 'SCRIPT') {
+        if (fileOf(target.src)) {
+          scriptMissing = true;
+          broken = 'Part of the game did not arrive. Check your internet, then try again.';
+        }
+      } else if (event instanceof ErrorEvent && !broken && fileOf(event.filename)) broken = 'The game could not start on this device.';
+      return;
+    }
+    if (failed) return;
+    if (event instanceof ErrorEvent && (isWasmCrash(event.error) || (gameScript(event.filename) && event.message !== 'Script error.'))) {
+      crash('The game stopped unexpectedly.');
+    }
   }, true);
+  addEventListener('unhandledrejection', (event) => {
+    if (failed || !isWasmCrash(event.reason)) return;
+    crash('The game stopped unexpectedly.');
+  });
+  let glLostTimer = 0;
+  document.addEventListener('webglcontextlost', () => {
+    if (failed) return;
+    clearTimeout(glLostTimer);
+    glLostTimer = setTimeout(() => crash('Graphics stopped on this device.'), 3000);
+  }, true);
+  document.addEventListener('webglcontextrestored', () => { clearTimeout(glLostTimer); }, true);
   addEventListener('load', async () => {
     if (held || done) return;
     reached.page = 1 - START / 2;

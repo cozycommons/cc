@@ -407,6 +407,37 @@ describe('cozy-load.js in a game page', () => {
     expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
   });
 
+  it('reports mid-play crashes after ready via cozyLoad.fail, uncaught game errors, and unrestored WebGL context loss', async () => {
+    open({files: {'game.js': 10}});
+    window.cozyLoad.ready();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
+
+    // Uncaught error in a game script after ready still reports cozy-game-failed
+    window.dispatchEvent(new ErrorEvent('error', {filename: `${location.origin}/v/game.js`, message: 'Boom'}));
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', scriptMissing: false, midPlay: true});
+
+    // Explicit cozyLoad.fail() after ready also reports cozy-game-failed
+    open({files: {'game.js': 10}});
+    window.cozyLoad.ready();
+    window.cozyLoad.fail('Engine aborted.');
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', midPlay: true, text: 'Engine aborted.'});
+
+    // WebGL context loss that restores within 3s does not fail, while permanent loss does
+    open({files: {'game.js': 10}});
+    window.cozyLoad.ready();
+    const canvas = document.body.appendChild(document.createElement('canvas'));
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    await vi.advanceTimersByTimeAsync(1500);
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
+
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', midPlay: true, text: expect.stringContaining('Graphics stopped')});
+  });
+
   describe('with a meadow to play in', () => {
     const played = {destroy: vi.fn()};
     const mount = vi.fn(() => played);
