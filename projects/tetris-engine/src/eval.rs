@@ -14,7 +14,7 @@ macro_rules! features {
             $($(#[$doc])* pub $name: i32,)+
         }
 
-        /// Points for one unit of each feature. A line of attack is worth 100.
+        /// Points for one unit of each feature. A line of attack is worth 100, as the coach expects.
         pub const WEIGHTS: Features = Features { $($name: $weight,)+ };
 
         impl Features {
@@ -53,32 +53,32 @@ macro_rules! features {
 
 features! {
     /// Empty cells under the stack, not counting garbage rows.
-    covered_holes: -70,
+    covered_holes: -101,
     /// Rows to clear before the top hole of each column opens, not counting garbage rows.
-    hole_cover_depth: -15,
+    hole_cover_depth: -23,
     /// Height steps between neighbouring columns, skipping the main well.
-    bumpiness: -9,
+    bumpiness: -18,
     /// Columns at least three deep, besides the main well, that only an I fills cleanly.
-    i_dependencies: -45,
+    i_dependencies: -62,
     /// Depth of the main well, up to four.
-    well_depth: 12,
+    well_depth: 5,
     /// Rows to clear before the hole of the top garbage row opens.
-    garbage_access_depth: -35,
+    garbage_access_depth: -32,
     /// The best open T slot: one, plus each line a T would clear there.
-    tspin_slot_potential: 45,
+    tspin_slot_potential: 85,
     /// Lines sent to the opponent on the way here.
     attack_sent: 100,
     /// One while a back-to-back chain is alive. Its extra lines are already in the attack.
-    b2b_bonus: 120,
+    b2b_bonus: 72,
     /// Clears in a row that the next clear would build on.
-    combo_bonus: 15,
+    combo_bonus: 9,
     /// Perfect clears on the way here, on top of the lines they sent.
-    pc_bonus: 200,
+    pc_bonus: 154,
     /// Incoming garbage lines cancelled on the way here.
-    cancelled_lines: 90,
+    cancelled_lines: 130,
     /// Squared height above safe levels, counting garbage that is about to rise. The columns
     /// where pieces spawn count double and from lower down.
-    nonlinear_height_danger: -12,
+    nonlinear_height_danger: -4,
     /// Zero while alive, and higher the sooner the game was lost.
     top_out: -1_000_000,
 }

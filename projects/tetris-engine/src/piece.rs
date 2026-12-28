@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::board::Board;
+use crate::board::{Board, WIDTH};
 use crate::ruleset::Rules;
 
 /// Declared in the order the Friends bag numbers its pieces.
@@ -130,6 +130,63 @@ pub enum Spin {
     Full,
 }
 
+/// A board that can say whether a pose fits.
+pub(crate) trait Well {
+    fn board(&self) -> &Board;
+    fn has_room(&self, pose: &ActivePiece) -> bool;
+}
+
+impl Well for Board {
+    fn board(&self) -> &Board {
+        self
+    }
+
+    fn has_room(&self, pose: &ActivePiece) -> bool {
+        self.fits(&pose.cells())
+    }
+}
+
+/// Everywhere one kind of piece fits, worked out once so that each question is one bit test.
+pub(crate) struct Room<'a> {
+    board: &'a Board,
+    /// Bit `y` is set if the piece fits with its pivot in row `y`. The pivot is always one of the
+    /// piece's own cells, so it never leaves the well.
+    rows: [[u64; WIDTH]; 4],
+}
+
+impl<'a> Room<'a> {
+    pub fn new(board: &'a Board, piece: Piece) -> Self {
+        let rows = SHAPES[piece as usize].map(|shape| {
+            std::array::from_fn(|x| {
+                shape.iter().fold(u64::MAX, |rows, &(dx, dy)| {
+                    let column = board.columns().get(x.wrapping_add_signed(dx.into()));
+                    let open = column.map_or(0, |column| !column);
+                    rows & if dy < 0 { open << -dy } else { open >> dy }
+                })
+            })
+        });
+        Self { board, rows }
+    }
+
+    /// Where a hard drop leaves a pose that fits, like `ActivePiece::landed`.
+    pub fn landed(&self, pose: &ActivePiece) -> ActivePiece {
+        let rows = self.rows[pose.rotation as usize][pose.x as usize];
+        let blocked = !rows & ((1 << pose.y) - 1);
+        pose.fallen(pose.y - (u64::BITS - blocked.leading_zeros()) as i8)
+    }
+}
+
+impl Well for Room<'_> {
+    fn board(&self) -> &Board {
+        self.board
+    }
+
+    fn has_room(&self, pose: &ActivePiece) -> bool {
+        let rows = self.rows[pose.rotation as usize].get(pose.x as usize);
+        (0..u64::BITS as i8).contains(&pose.y) && rows.is_some_and(|rows| rows >> pose.y & 1 == 1)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ActivePiece {
     pub piece: Piece,
@@ -165,15 +222,23 @@ impl ActivePiece {
 
     #[must_use]
     pub fn moved(&self, board: &Board, dx: i8, dy: i8) -> Option<Self> {
+        self.moved_in(board, dx, dy)
+    }
+
+    pub(crate) fn moved_in(&self, well: &impl Well, dx: i8, dy: i8) -> Option<Self> {
         let next =
             Self { x: self.x + dx, y: self.y + dy, spin: Spin::None, fifth_kick: false, ..*self };
-        board.fits(&next.cells()).then_some(next)
+        well.has_room(&next).then_some(next)
     }
 
     /// Where a hard drop leaves the piece. Falling loses the spin.
     #[must_use]
     pub fn landed(&self, board: &Board) -> Self {
-        match board.drop_distance(&self.cells()) {
+        self.fallen(board.drop_distance(&self.cells()))
+    }
+
+    pub(crate) fn fallen(&self, rows: i8) -> Self {
+        match rows {
             0 => *self,
             fall => Self { y: self.y - fall, spin: Spin::None, fifth_kick: false, ..*self },
         }
@@ -181,18 +246,22 @@ impl ActivePiece {
 
     #[must_use]
     pub fn rotated(&self, board: &Board, clockwise: bool) -> Option<Self> {
+        self.rotated_in(board, clockwise)
+    }
+
+    fn rotated_in(&self, well: &impl Well, clockwise: bool) -> Option<Self> {
         let rotation = self.rotation.turned(clockwise);
         let from = self.piece.offsets(self.rotation);
         let to = self.piece.offsets(rotation);
         for (kick, (a, b)) in from.iter().zip(to).enumerate() {
             let (dx, dy) = (a.0 - b.0, a.1 - b.1);
             let mut next = Self { rotation, x: self.x + dx, y: self.y + dy, ..*self };
-            if !board.fits(&next.cells()) {
+            if !well.has_room(&next) {
                 continue;
             }
             if self.piece == Piece::T {
                 next.fifth_kick = kick == 4 || (self.fifth_kick && (dx, dy) == (0, 0));
-                next.spin = next.classify_t_spin(board);
+                next.spin = next.classify_t_spin(well.board());
             }
             return Some(next);
         }
@@ -200,17 +269,26 @@ impl ActivePiece {
     }
 
     /// Turns clockwise by one to three quarters under either ruleset. Friends has no half turn.
-    pub(crate) fn turned(&self, rules: &Rules, board: &Board, quarter_turns: u8) -> Option<Self> {
+    pub(crate) fn turned(
+        &self,
+        rules: &Rules,
+        well: &impl Well,
+        quarter_turns: u8,
+    ) -> Option<Self> {
         match quarter_turns {
-            _ if rules.is_league() => self.rotated_srs_plus(board, quarter_turns),
+            _ if rules.is_league() => self.rotated_srs_plus_in(well, quarter_turns),
             2 => None,
-            _ => self.rotated(board, quarter_turns == 1),
+            _ => self.rotated_in(well, quarter_turns == 1),
         }
     }
 
     /// Turns clockwise by one to three quarters with the League's SRS+ kicks.
     #[must_use]
     pub fn rotated_srs_plus(&self, board: &Board, quarter_turns: u8) -> Option<Self> {
+        self.rotated_srs_plus_in(board, quarter_turns)
+    }
+
+    fn rotated_srs_plus_in(&self, well: &impl Well, quarter_turns: u8) -> Option<Self> {
         let rotation = Rotation::ALL[(self.rotation as usize + usize::from(quarter_turns)) % 4];
         let pivot = |at: Rotation| if self.piece == Piece::I { at.i_pivot() } else { (0, 0) };
         let (from, to) = (pivot(self.rotation), pivot(rotation));
@@ -218,8 +296,8 @@ impl ActivePiece {
         for (kick, (dx, dy)) in self.piece.srs_plus(self.rotation, rotation).iter().enumerate() {
             let fifth_kick = quarter_turns != 2 && kick == 4 && *dy == -2;
             let mut next = Self { rotation, x: at.0 + dx, y: at.1 + dy, fifth_kick, ..*self };
-            if board.fits(&next.cells()) {
-                next.spin = next.classify_all_mini_plus(board);
+            if well.has_room(&next) {
+                next.spin = next.classify_all_mini_plus(well);
                 next.fifth_kick = false;
                 return Some(next);
             }
@@ -228,10 +306,12 @@ impl ActivePiece {
     }
 
     /// All-Mini+: any piece that cannot move in any direction scores at least a mini.
-    fn classify_all_mini_plus(&self, board: &Board) -> Spin {
-        let cells = self.cells();
-        let stuck = |(dx, dy)| !board.fits(&cells.map(|(x, y)| (x + dx, y + dy)));
-        let t_spin = if self.piece == Piece::T { self.classify_t_spin(board) } else { Spin::None };
+    fn classify_all_mini_plus(&self, well: &impl Well) -> Spin {
+        let stuck = |(dx, dy)| !well.has_room(&Self { x: self.x + dx, y: self.y + dy, ..*self });
+        let t_spin = match self.piece {
+            Piece::T => self.classify_t_spin(well.board()),
+            _ => Spin::None,
+        };
         match t_spin {
             Spin::None if [(0, 1), (0, -1), (-1, 0), (1, 0)].into_iter().all(stuck) => Spin::Mini,
             _ => t_spin,
@@ -251,5 +331,36 @@ impl ActivePiece {
             _ if self.fifth_kick || front == [true, true] => Spin::Full,
             _ => Spin::Mini,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_room_agrees_with_its_board_about_every_pose() {
+        let mut fitting = 0;
+        for seed in 1..=40u64 {
+            // Scattered cells, filled to the very top for some seeds.
+            let noise = |x: u64| seed.wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(7 * x as u32);
+            let height = [8, 20, 40, 63][seed as usize % 4];
+            let column = |x| noise(x as u64) & noise(x as u64 + 20) & ((1 << height) - 1);
+            let board = Board::from_columns(std::array::from_fn(column));
+            for (piece, rotation) in Piece::ALL.iter().flat_map(|&p| Rotation::ALL.map(|r| (p, r)))
+            {
+                let room = Room::new(&board, piece);
+                for (x, y) in (-3..13).flat_map(|x| (-3..67).map(move |y| (x, y))) {
+                    let spin = Spin::Mini;
+                    let pose = ActivePiece { rotation, spin, ..ActivePiece::new(piece, x, y) };
+                    assert_eq!(room.has_room(&pose), board.has_room(&pose), "{seed} {pose:?}");
+                    if board.has_room(&pose) {
+                        assert_eq!(room.landed(&pose), pose.landed(&board), "{seed} {pose:?}");
+                        fitting += 1;
+                    }
+                }
+            }
+        }
+        assert!(fitting > 100_000, "{fitting}");
     }
 }
