@@ -497,6 +497,8 @@ pub(crate) struct Upgrades {
     pub lethal: bool,
     /// Two sets against two sets are played out for a second round.
     pub endgame: bool,
+    /// Every close choice is played out for a second round.
+    pub horizon: bool,
     /// Strong moves the planner ranked low join the search, which then halves the field.
     pub rescue: bool,
     /// Sampled hands match the network's read of who holds blockers and thefts.
@@ -506,7 +508,7 @@ pub(crate) struct Upgrades {
 }
 
 impl Upgrades {
-    pub(crate) const GEN0: Self = Self { lethal: false, endgame: false, rescue: false, belief: false, payments: false };
+    pub(crate) const GEN0: Self = Self { lethal: false, endgame: false, horizon: false, rescue: false, belief: false, payments: false };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -859,7 +861,7 @@ impl DealFishBot {
         let lead = |(gain, error): (f64, f64), k: usize| gain - MARGIN - GAP_SHARE * gap(k) - error;
         let mut gains: Vec<(f64, f64)> = values.iter().map(|v| paired(v, &values[0])).collect();
         let mut finalists = 1..picks.len();
-        let tight = self.up.endgame && Self::tight_race(state, state.decision_player());
+        let tight = self.up.horizon || (self.up.endgame && Self::tight_race(state, state.decision_player()));
         if self.up.rescue || tight {
             let k = finalists.clone().max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
             finalists = k..k + 1;
@@ -1253,7 +1255,7 @@ pub(crate) mod tests {
         DealFishBot::new("fish", Some(Arc::new(net)), ApexBot::new("apex", 0))
     }
 
-    const EVERY_UPGRADE: Upgrades = Upgrades { lethal: true, endgame: true, rescue: true, belief: true, payments: true };
+    const EVERY_UPGRADE: Upgrades = Upgrades { lethal: true, endgame: true, horizon: true, rescue: true, belief: true, payments: true };
 
     #[test]
     fn hidden_cards_never_change_the_network_or_the_hybrid() {
