@@ -1041,9 +1041,9 @@ describe('KidsArcade', () => {
     });
 
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
 
-    await screen.findByTitle('Bath Time game');
+    await screen.findByTitle('Big Kitchen game');
     expect(mockSupabase.auth.refreshSession).toHaveBeenCalledTimes(1);
     expect(seenAuth).toEqual(['Bearer test-token', 'Bearer fresh-token']);
     expect(screen.queryByText(/sign in again/i)).toBeNull();
@@ -1059,7 +1059,7 @@ describe('KidsArcade', () => {
     });
 
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
 
     expect(await screen.findByText('Grown-ups: hold Parents to sign in again.')).toBeInTheDocument();
   });
@@ -1075,7 +1075,7 @@ describe('KidsArcade', () => {
       return answer(url, options);
     });
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    const playBtn = await screen.findByRole('button', {name: 'Play Bath Time'});
+    const playBtn = await screen.findByRole('button', {name: 'Play Big Kitchen'});
     const onlineSpy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     try {
       fireEvent.click(playBtn);
@@ -1096,12 +1096,12 @@ it('launches the staged Kids package without caching its catalog', async () => {
   render(<MemoryRouter initialEntries={['/arcade/kids?v=' + version]}><KidsArcade /></MemoryRouter>);
   expect(await screen.findByText('bbbbbbbb')).toBeVisible();
   expect(screen.getByRole('link', {name: 'Exit preview'})).toHaveAttribute('href', '/arcade/kids');
-  const play = await screen.findByRole('button', {name: 'Play Bubble Meadow'});
+  const play = await screen.findByRole('button', {name: 'Play Marble Run'});
   fireEvent.pointerEnter(play);
   fireEvent.click(play);
-  await screen.findByTitle('Bubble Meadow game');
+  await screen.findByTitle('Marble Run game');
   const calls = fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/sessions'));
   expect(calls.length).toBeGreaterThan(0);
   for (const [, options] of calls) expect(JSON.parse(options.body).version).toBe(version);
-  expect(JSON.stringify(localStorage)).not.toContain('Bubble Meadow');
+  expect(JSON.stringify(localStorage)).not.toContain('Marble Run');
 });
