@@ -52,8 +52,22 @@ export async function legacy(operation, args = {}) {
   });
 }
 
+// Brings a roast in progress and the fitted ovens along when the same person signs in to Apps.
+// Finished cooks go through the import in cooks.js. A roast that ended leaves "null" behind: in the old
+// session there is nothing to bring, and in Apps it keeps the ended roast from coming back.
+function carryRoast(user) {
+  try {
+    for (const key of ['chefs.roast.cook', 'chefs.roast.oven']) {
+      const value = localStorage.getItem(`${key}:commons:${user}`);
+      const target = `${key}:apps:${user}`;
+      if (value !== null && value !== 'null' && localStorage.getItem(target) === null) localStorage.setItem(target, value);
+    }
+  } catch { /* storage can be blocked or full */ }
+}
+
 export async function restoreLegacyPreferences(identity) {
   storageOwner = identity.user ? `${identity.legacy ? 'commons' : 'apps'}:${identity.user.id}` : null;
+  if (identity.user && !identity.legacy) carryRoast(identity.user.id);
   if (!canBridge()) return;
   try {
     if (localStorage.getItem(marker)) return;

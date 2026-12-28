@@ -1,8 +1,10 @@
 import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { optionalImport } from '../optionalImport.js';
 import Fantasy from './Fantasy.jsx';
 
-const RouteAnalytics = React.lazy(() => import('../analytics/RouteAnalytics.jsx'));
+// Counting visits must never take a page down.
+const RouteAnalytics = React.lazy(() => optionalImport(() => import('../analytics/RouteAnalytics.jsx')).catch(() => ({ default: () => null })));
 
 // nginx decodes the path and merges slashes before choosing this document, so /fantasy%2F1-2 and
 // //fantasy arrive here although the router does not match them. Give those their plain address.

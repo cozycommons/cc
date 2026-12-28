@@ -57,6 +57,14 @@ test("good loads, someone giving up early and a device without a network do not 
   expect(await ring()).toEqual({ posts: [], wake: null });
 });
 
+test("automatic chunk retries stay quiet until the error screen appears", async () => {
+  const retry = stuck({ surface: "commons", stage: "chunk", error_class: "chunk_load", status: "retry", outcome: undefined, photo_code: null });
+  await send([retry], null);
+  expect(await ring()).toEqual({ posts: [], wake: null });
+  await send([{ ...retry, status: "error", photo_code: CODE }], null);
+  expect(titles(await ring())).toHaveLength(1);
+});
+
 test("leaving a failure screen pages if nothing came before, and only then", async () => {
   const lost = stuck({ status: "loading", outcome: "aborted" });
   await send([lost]);
@@ -78,7 +86,7 @@ test("repeats are gathered for five minutes, and quiet closes the page", async (
   expect(titles(await ring(5 * MINUTE))).toEqual(["Still failing: 3 loads"]);
   expect((await ring(10 * MINUTE)).posts).toEqual([]);
   expect(await ring(11 * MINUTE)).toMatchObject({ posts: [{ body: { title: "No new failures for 10 minutes" } }], wake: null });
-  await send([stuck()]);
+  await send([stuck({ at: NOW + 11 * MINUTE })]);
   expect(titles(await ring(12 * MINUTE))).toEqual(["snow-friends did not open"]);
 });
 
@@ -87,9 +95,11 @@ test("a page that could not be sent is tried until it is, and survives a restart
   await send([stuck()]);
   expect(await ring()).toMatchObject({ posts: [{}], wake: NOW + MINUTE / 2 });
   await perf.forget();
+  expect(await perf.pager()).toMatchObject({ pages: [{ delivery_error: "http_429" }] });
   expect(await ring(MINUTE / 2)).toMatchObject({ posts: [{}], wake: NOW + 1.5 * MINUTE });
   await perf.setPager({ NTFY_TOPIC: "topic" });
   expect(titles(await ring(1.5 * MINUTE))).toEqual(["snow-friends did not open"]);
+  expect(await perf.pager()).toMatchObject({ pages: [{ delivery_error: null }] });
 });
 
 test("without a topic the failure is kept, and the pager says it is not set up", async () => {
@@ -107,6 +117,16 @@ test("the three games of 2026-12-27 call the fixer once, with nothing a player s
   expect(posts[1].body).toEqual({ event: "arcade_failure_confirmed", page: expect.any(Number) });
   await send([stuck()]);
   expect(titles(await ring(6 * MINUTE))).toEqual(["Still failing: 4 loads"]);
+});
+
+test("late deliveries page with their original date but cannot confirm a current outage", async () => {
+  const at = NOW - 24 * 60 * MINUTE;
+  await send([stuck({ at }), stuck({ at, game: "gobble-town" }), stuck({ at, game: "splash-pond" })]);
+  const { posts } = await ring();
+  expect(posts).toHaveLength(1);
+  expect(posts[0].body.title).toBe("Earlier browser timestamps");
+  expect(posts[0].body.message).toContain(new Date(at).toISOString());
+  expect(await perf.pager()).toMatchObject({ pages: [{ fixer_at: null }] });
 });
 
 test("one failure, or any number from people signed out, never calls the fixer", async () => {
@@ -189,11 +209,28 @@ test("asking about the pager mends an open page that lost its alarm", async () =
 test("the fixer is called at most three times a day", async () => {
   let calls = 0;
   for (let n = 0; n < 5; n += 1) {
-    await perf.setClock(NOW + n * 60 * MINUTE);
-    await send([stuck()]);
-    await send([stuck()], "bbbbbbbbbbbbbbbb");
+    const at = NOW + n * 60 * MINUTE;
+    await perf.setClock(at);
+    await send([stuck({ at })]);
+    await send([stuck({ at })], "bbbbbbbbbbbbbbbb");
     calls += titles(await ring(n * 60 * MINUTE)).filter((title) => title === FIXER).length;
     await ring((n * 60 + 11) * MINUTE);
   }
   expect(calls).toBe(3);
+});
+
+test("a timeout uses the API relay and only a receipt clears pending loads", async () => {
+  const env = { NTFY_TOPIC: "topic", NTFY_TOKEN: "private", PAGER_RELAY_KEY: "k".repeat(64) };
+  await perf.setPager(env, "both");
+  await send([stuck()]);
+  const { posts } = await ring();
+  expect(posts.map(p => p.url)).toEqual([NTFY, "https://api.cozycommons.dev/internal/perf/page"]);
+  expect(posts[1].body).toEqual({ sent: Math.floor(NOW / 1000), page: posts[0].body });
+  expect(JSON.stringify(posts[1])).not.toContain("private");
+  expect(await perf.pager()).toMatchObject({ pages: [{ told: 0, delivery_error: "timeout_relay_http_502" }] });
+  await perf.setPager(env, "timeout");
+  await ring(MINUTE / 2);
+  expect(await perf.pager()).toMatchObject({ pages: [{ told: 1, failed_sends: 0, delivery_error: null }] });
+  await ring(11 * MINUTE);
+  expect(await perf.pager()).toMatchObject({ pages: [{ closed_at: expect.any(String) }] });
 });

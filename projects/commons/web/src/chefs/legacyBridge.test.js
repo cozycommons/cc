@@ -1,6 +1,8 @@
+import React from 'react';
+import { render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { startLegacyBridge } from './legacyBridge.js';
-import { chefsDestination } from './LegacyChefsSignIn.jsx';
+import LegacyChefsSignIn, { chefsDestination } from './LegacyChefsSignIn.jsx';
 
 const chefs = 'https://chefs.cozycommons.dev';
 const parent = { postMessage: vi.fn() };
@@ -53,4 +55,14 @@ it('preserves a permitted sign-in return including query and hash, rejects exter
   expect(chefsDestination('/chefs/sousvide?foo=1#plan')).toBe(`${chefs}/chefs/sousvide?foo=1#plan`);
   expect(chefsDestination('//other.cozycommons.dev/chefs')).toBe(chefs);
   expect(chefsDestination('/chefs/cooks')).toBe(chefs);
+});
+
+it('forwards an old sign-in link to Cozy Chefs without starting a Commons sign-in', () => {
+  const replace = vi.fn();
+  vi.stubGlobal('location', { search: '?path=%2Fchefs%2Froast%3Fa%3D1', replace });
+  getSession.mockClear();
+  render(React.createElement(LegacyChefsSignIn));
+  expect(replace.mock.calls).toEqual([[`${chefs}/chefs/roast?a=1`]]);
+  expect(screen.getByRole('link').getAttribute('href')).toBe(`${chefs}/chefs/roast?a=1`);
+  expect(getSession).not.toHaveBeenCalled();
 });

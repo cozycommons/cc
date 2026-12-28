@@ -203,6 +203,15 @@ describe("the inbox", () => {
     expect(await inbox()).toHaveLength(5);
   });
 
+  test("automatic chunk retries stay searchable without opening an issue", async () => {
+    const retry = stuck({ stage: "chunk", error_class: "chunk_load", status: "retry", outcome: undefined, photo_code: null });
+    await browser([retry]);
+    expect((await perf.events(1)).events).toMatchObject([{ stage: "chunk", status: "retry" }]);
+    expect(await inbox()).toEqual([]);
+    await browser([{ ...retry, status: "error", photo_code: CODE }]);
+    expect(await inbox()).toMatchObject([{ kind: "chunk" }]);
+  });
+
   test("a broken chunk or bad data opens one at once. A device without a network does not", async () => {
     await browser([
       stuck({ stage: "chunk", error_class: "chunk_load", status: "error", outcome: undefined, surface: "commons", game: undefined }),

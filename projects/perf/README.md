@@ -81,6 +81,8 @@ Events of the same app, page, stage, error class, and game or route share one is
 - one Fridge request of more than 30 seconds. The time includes sending the file, so a very slow connection can cause one
 - a 24 hour p99 over 10 seconds, with at least 30 loads. With fewer, slow loads are only listed
 
+Automatic chunk retries without a photo code stay in the event history. They do not open an issue or send a page.
+
 **Someone signed out can never open or reopen an issue.** Their events are counted on one line of their own and can be
 found by photo code. A device without a network does not open one either.
 
@@ -101,6 +103,12 @@ interval. Compare request IDs and timestamps before attributing a failure to a f
 
 ## The pager
 
+Reports with browser timestamps more than five minutes behind receipt still page with the browser time.
+The delay may reflect an offline queue or clock skew. The pager API includes the latest delivery
+error (HTTP status, timeout, network or missing topic) until a successful send clears it.
+These reports cannot confirm a current outage or trigger the fixer. If delivery fails repeatedly, the
+laptop watchdog includes the outstanding count and latest valid photo code in its own alert.
+
 Every failure screen that someone saw pages a phone through [ntfy](https://ntfy.sh), with the game, what the browser saw,
 the photo code and a page number. It does not wait for an issue, and people signed out count too.
 
@@ -108,6 +116,11 @@ the photo code and a page number. It does not wait for an issue, and people sign
   signed out. After 10 quiet minutes the page closes and says so, which is no proof of a fix.
 - **What the limits drop still pages.** Only a day's writes running out can leave a launch uncounted, and not while no page
   is open.
+- **When the direct ntfy connection times out or fails to connect**, the Worker immediately tries the Commons API
+  at `POST /internal/perf/page`. The deploy workflow derives a separate signing key from `PERF_INGEST_SECRET`.
+  The API accepts a signed envelope for 60 seconds and posts only to ntfy.sh. It returns 204 only after a matching
+  receipt. The optional ntfy bearer token stays on the Worker, so the relay requires a topic that accepts anonymous
+  publishing. A lost response can result in a duplicate alert. Both paths failing leaves the page pending.
 - **A message that cannot be sent** is tried again after 30 seconds, then less often, up to every 10 minutes.
 - **The fixer** is a webhook for an agent. It is called for two signed-in players, or three loads of more than one game,
   within 5 minutes, at most three times a day. It gets only `{"event": "arcade_failure_confirmed", "page": 12}`. What players

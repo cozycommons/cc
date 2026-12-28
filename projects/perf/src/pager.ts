@@ -2,6 +2,7 @@ import { DAY, EVENT_DAYS, MINUTE, type Evidence, type Row } from "./rows";
 
 /** Set with `wrangler secret put`. Without a topic failures are still kept, and `GET /v1/pager` says that nobody is told. */
 export interface PagerEnv {
+  PAGER_RELAY_KEY?: string;
   NTFY_TOPIC?: string;
   NTFY_TOKEN?: string;
   PAGER_FIXER_URL?: string;
@@ -42,10 +43,10 @@ export const PAGES_SCHEMA = `
 
 export interface Launch {
   trace: string; name: string; at: number; player: string | null; stage: string; error: string; code: string | null; build: string | null;
-  surface: string; sure: boolean; evidence?: Evidence;
+  surface: string; sure: boolean; evidence?: Evidence; delayed_from?: string;
 }
 export type Page = {
-  id: number; opened_at: number; last_at: number; count: number; told: number; tried_at: number | null; failed_sends: number;
+  id: number; opened_at: number; last_at: number; count: number; told: number; tried_at: number | null; failed_sends: number; delivery_error: string | null;
   fixer_at: number | null; fixer_tries: number; closed_at: number | null; launches: string;
 };
 
@@ -55,15 +56,16 @@ export function sawFailure({ issue, shown, stuck, failed, trace }: Row) {
   return stuck || failed || issue?.kind === "chunk" || issue?.kind === "integrity" || shown.photo_code !== null;
 }
 
-export const launchOf = ({ trace, name, player, build, shown }: Row, now: number): Launch => ({
+export const launchOf = ({ trace, name, player, build, shown, at }: Row, now: number): Launch => ({
   trace: trace ?? "", name: name || shown.surface, at: now, player, build, stage: shown.stage, error: shown.error_class ?? "unknown", code: shown.photo_code,
+  ...(now - at > PAGER.confirmMs && { delayed_from: shown.at }),
   // Silence after the page came may still be a game that plays, so nobody is sent to fix it.
   surface: shown.surface, sure: shown.outcome !== "unsure", ...(shown.evidence && { evidence: shown.evidence }),
 });
 
 /** Signed-in failures of more than one player or game, close together. People signed out can page, but never start a fix. */
 export function confirmed(launches: Launch[]) {
-  const known = launches.filter(({ player, sure, surface }) => player !== null && sure && surface !== "commons");
+  const known = launches.filter(({ player, sure, surface, delayed_from }) => !delayed_from && player !== null && sure && surface !== "commons");
   return known.some(({ at }) => {
     const close = known.filter((each) => each.at >= at && each.at <= at + PAGER.confirmMs);
     const [players, names] = [new Set(close.map(({ player }) => player)), new Set(close.map(({ name }) => name))];
@@ -89,10 +91,11 @@ export function failureMessage({ id, count, told }: Page, launches: Launch[]) {
   const last = launches[launches.length - 1];
   const signedOut = launches.filter(({ player }) => player === null).length;
   return {
-    title: told ? `Still failing: ${count} loads` : `${last.name} ${last.sure ? "did not open" : "may not have opened"}`,
+    title: launches.every((launch) => launch.delayed_from) ? "Earlier browser timestamps" : told ? `Still failing: ${count} loads` : `${last.name} ${last.sure ? "did not open" : "may not have opened"}`,
     message: [
       [...names].slice(0, 6).map(([name, list]) => `${name} ×${list.length}`).join(", "),
       `${last.error} in ${last.stage}${last.build ? `, build ${last.build.slice(0, 7)}` : ""}${signedOut ? `, ${signedOut} signed out` : ""}`,
+      last.delayed_from && `Browser reported ${last.delayed_from}`,
       last.evidence && evidenceLine(last.evidence),
       last.code ? `cozy perf code ${last.code} · page ${id}` : `No photo code · page ${id}`,
     ].filter(Boolean).join("\n"),
@@ -114,4 +117,13 @@ export function dueAt({ count, told, tried_at: tried, failed_sends: failed, last
   if (failed) return retry;
   const known = (JSON.parse(launches) as Launch[]).some(({ player }) => player !== null);
   return tried === null ? 0 : tried + (known ? PAGER.repeatMs : PAGER.strangersRepeatMs);
+}
+
+export const RELAY_URL = "https://api.cozycommons.dev/internal/perf/page";
+
+export async function signPage(key: string, envelope: object) {
+  const encoder = new TextEncoder();
+  const signer = await crypto.subtle.importKey("raw", encoder.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", signer, encoder.encode(JSON.stringify(envelope)));
+  return Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2, "0")).join("");
 }

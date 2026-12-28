@@ -113,6 +113,10 @@ browser are uploaded (older ones get an id then), and cooks from another device
 are kept here. Whenever the merge changes an oven setting's cooks, the page
 refits that setting, so a phone and a laptop plan with the same oven.
 
+On [chefs.cozycommons.dev](https://chefs.cozycommons.dev) an account's cooks are
+in the Chefs Worker's Durable Object. The Postgres table below is the older store,
+kept until its [cutover](../projects/chefs/README.md#moving-the-old-cooks) finishes.
+
 The table is `chefs_cooks` (migration `0099_dice_chefs.sql`): one row per cook,
 with the page's form as `setup` and the readings as a JSON array in the row.
 Readings come at most one a minute and are only ever read whole, so they don't

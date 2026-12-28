@@ -35,6 +35,7 @@ sprout.cozycommons.dev
 perf.cozycommons.dev
 perf-ingest.cozycommons.dev
 arcade-rooms.cozycommons.dev
+ntfy.sh
 api.github.com
 objects.githubusercontent.com
 release-assets.githubusercontent.com

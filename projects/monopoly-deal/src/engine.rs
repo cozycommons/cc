@@ -1,9 +1,10 @@
 //! Legal move generation and exact state transitions for Classic and No Mercy.
 
+use crate::apex::mix;
 use crate::card_list::CardList;
 use crate::cards::{CardCategory, CardKind, Color, Ruleset};
 use crate::state::{
-    Action, Continuation, GameState, PendingDecision, PendingEffect, MAX_FLIPS_PER_TURN, MAX_TURNS,
+    Action, Continuation, Flip, GameState, PendingDecision, PendingEffect, MAX_FLIPS_PER_TURN, MAX_TURNS,
 };
 
 impl GameState {
@@ -196,6 +197,37 @@ impl GameState {
                 }
             }
         }
+    }
+
+    /// Same value for the same kinds of cards on the same colors, in any order.
+    pub(crate) fn layout_key(&self, p: usize) -> u64 {
+        let ps = &self.players[p];
+        let on = |c: Color| ps.sets[c.idx()].iter().chain(&ps.buildings[c.idx()]).map(move |&id| self.place_key(id, c));
+        Color::ALL.into_iter().flat_map(on).fold(0, u64::wrapping_add)
+    }
+
+    /// One card's share of the `layout_key`.
+    fn place_key(&self, id: u16, on: Color) -> u64 {
+        let kind = self.catalog[id as usize].kind;
+        let [a, b] = kind.valid_colors().map(|v| v.map_or(15, |v| v.idx() as u64));
+        mix((on.idx() as u64) << 16 | (kind.bucket() as u64) << 8 | a << 4 | b)
+    }
+
+    /// Whether this wild move is wasted motion: it brings back a layout the player has already left, or moves
+    /// on a wild that could have gone straight there. Making a set the player has not had since is never waste.
+    pub fn retraces(&self, a: Action) -> bool {
+        let Action::FlipWild { from_color, card_idx, .. } = a else { return false };
+        let Some(most) = self.flip_trail.iter().map(|f| f.sets).max() else { return false };
+        let p = self.active_player;
+        let mut next = self.clone();
+        next.step(a);
+        let sets = |s: &GameState| s.players[p].complete_sets_count(&s.catalog);
+        if sets(&next) > sets(self).max(most) {
+            return false;
+        }
+        let here = self.place_key(self.players[p].sets[from_color.idx()][card_idx as usize], from_color);
+        let there = next.layout_key(p);
+        self.flip_trail.iter().any(|f| f.left == there || f.placed == here)
     }
 
     /// First move of a line of wild moves alone that wins on the spot.
@@ -735,7 +767,13 @@ impl GameState {
                 card_idx,
                 to_color,
             } => {
-                let id = self.players[p].sets[from_color.idx()].remove(card_idx as usize);
+                let id = self.players[p].sets[from_color.idx()][card_idx as usize];
+                self.flip_trail.push(Flip {
+                    left: self.layout_key(p),
+                    sets: self.players[p].complete_sets_count(&self.catalog),
+                    placed: self.place_key(id, to_color),
+                });
+                self.players[p].sets[from_color.idx()].remove(card_idx as usize);
                 self.players[p].sets[to_color.idx()].push(id);
                 self.move_shack(p, from_color, p, to_color);
                 self.discard_stranded_buildings();
@@ -748,6 +786,7 @@ impl GameState {
                 let creditor = self.players[p].debt_owed_to[debt_idx as usize] as usize;
                 self.debts_due = self.debts_due.saturating_sub(1);
                 self.flips_left = MAX_FLIPS_PER_TURN;
+                self.flip_trail.clear();
                 self.plays_left = self.plays_left.saturating_sub(1);
                 self.telemetry.debt_chips_settled += 1;
                 // Save continuation to return to `p`'s turn after `creditor` plays `card_id`.
@@ -770,6 +809,15 @@ impl GameState {
                 self.public_memory.forget_card(p, card_id);
                 self.plays_left = self.plays_left.saturating_sub(1);
                 self.flips_left = MAX_FLIPS_PER_TURN;
+                // Banking or laying a card uses nothing on the table, so it is no reason to flip a wild back.
+                match other {
+                    Action::BankCard { .. } => {}
+                    Action::PlayProperty { color, .. } => {
+                        let laid = self.place_key(card_id, color);
+                        self.flip_trail.iter_mut().for_each(|f| f.left = f.left.wrapping_add(laid));
+                    }
+                    _ => self.flip_trail.clear(),
+                }
                 self.telemetry.total_actions_played += 1;
                 let kind = self.catalog[card_id as usize].kind;
                 self.telemetry.card_played_by_player.push((p as u8, kind));
@@ -1404,24 +1452,7 @@ impl GameState {
         paid: u8,
         action: Action,
     ) {
-        // Everything handed over counts, including a Shack that leaves with its last property.
-        let before = self.players[payer].total_payable_value(&self.catalog);
-        match action {
-            Action::PayBank { bank_idx } => {
-                let id = self.players[payer].bank.remove(bank_idx as usize);
-                self.players[creditor].bank.push(id);
-            }
-            Action::PayProp { color, prop_idx } => {
-                self.transfer_property(payer, color, prop_idx as usize, creditor);
-            }
-            Action::PayBuilding { color, bld_idx } => {
-                let id = self.players[payer].buildings[color.idx()].remove(bld_idx as usize);
-                self.players[creditor].bank.push(id);
-            }
-            _ => {}
-        }
-
-        let val = before - self.players[payer].total_payable_value(&self.catalog);
+        let val = self.hand_over(payer, creditor, action);
         let new_paid = paid.saturating_add(val as u8);
         if new_paid >= amount {
             self.check_win_and_continue();
@@ -1444,6 +1475,27 @@ impl GameState {
                 };
             }
         }
+    }
+
+    /// Moves one card of a payment and returns what it is worth. Everything handed over counts, including
+    /// a Shack that leaves with its last property.
+    pub(crate) fn hand_over(&mut self, payer: usize, creditor: usize, action: Action) -> u32 {
+        let before = self.players[payer].total_payable_value(&self.catalog);
+        match action {
+            Action::PayBank { bank_idx } => {
+                let id = self.players[payer].bank.remove(bank_idx as usize);
+                self.players[creditor].bank.push(id);
+            }
+            Action::PayProp { color, prop_idx } => {
+                self.transfer_property(payer, color, prop_idx as usize, creditor);
+            }
+            Action::PayBuilding { color, bld_idx } => {
+                let id = self.players[payer].buildings[color.idx()].remove(bld_idx as usize);
+                self.players[creditor].bank.push(id);
+            }
+            _ => {}
+        }
+        before - self.players[payer].total_payable_value(&self.catalog)
     }
 
     /// Places a received property on the best matching color for `recipient` and returns that color.
@@ -1665,6 +1717,7 @@ impl GameState {
         self.draw_cards(p, draw_n);
         self.plays_left = 3;
         self.flips_left = MAX_FLIPS_PER_TURN;
+        self.flip_trail.clear();
         self.debts_due = self.players[p].debt_owed_to.len() as u8;
         self.decision = PendingDecision::MainTurn;
     }
@@ -1672,6 +1725,16 @@ impl GameState {
     fn advance_to_next_player(&mut self) {
         let next = (self.active_player + 1) % self.num_players;
         self.start_turn_for(next);
+    }
+
+    /// What a creditor may do with `card_id` if `debtor` settles a Debt Chip with it, and the position they
+    /// would do it in. Follows public information only.
+    pub fn gift_plays(&self, debtor: usize, creditor: usize, card_id: u16) -> (GameState, Vec<Action>) {
+        let mut after = self.clone();
+        after.players[debtor].hand.retain(|&id| id != card_id);
+        after.decision = PendingDecision::DebtCardPlay { creditor, debtor, card_id };
+        let plays = after.legal_actions();
+        (after, plays)
     }
 
     /// Creates a determinized clone of the game state from `observer`'s information set!
@@ -1684,7 +1747,7 @@ impl GameState {
         hidden_pool.append(&mut clone.draw_pile);
 
         let mut unknown_sizes = [0usize; 5];
-        for (p, unknown) in unknown_sizes.iter_mut().enumerate().take(clone.num_players) {
+        for p in 0..clone.num_players {
             if p != observer {
                 let known = &self.public_memory.known_hand[p];
                 let mut pinned = Vec::with_capacity(known.len());
@@ -1695,15 +1758,15 @@ impl GameState {
                         hidden_pool.push(id);
                     }
                 }
-                *unknown = self.players[p].hand.len().saturating_sub(pinned.len());
+                unknown_sizes[p] = self.players[p].hand.len().saturating_sub(pinned.len());
                 clone.players[p].hand = pinned;
             }
         }
         hidden_pool.sort_unstable();
         rng.shuffle(&mut hidden_pool);
-        for (p, &unknown) in unknown_sizes.iter().enumerate().take(clone.num_players) {
+        for p in 0..clone.num_players {
             if p != observer {
-                for _ in 0..unknown {
+                for _ in 0..unknown_sizes[p] {
                     if let Some(id) = hidden_pool.pop() {
                         clone.players[p].hand.push(id);
                     }

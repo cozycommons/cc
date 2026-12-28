@@ -584,17 +584,17 @@ async function run() {
     );
     await sleep(300);
     await evalJs(`document.querySelector('button[aria-label="Play Bubble Pop"]').click()`);
-    const stamp = await waitFor(() => evalJs(`document.querySelector('.kids-notice .cozy-stamp code')?.textContent || null`), 'photo code on the notice');
+    const stamp = await waitFor(() => evalJs(`document.querySelector('.kids-notice .kids-incident')?.getAttribute('aria-label').slice(-12) || null`), 'photo code on the notice');
     const outage = await waitFor(
       () => telemetry.find((ev) => ev.game === 'bubble-pop' && ev.outcome === 'session_error'),
       'Bubble Pop session_error telemetry',
     );
-    const decoded = decodePhotoCode(stamp.slice(0, 12));
+    const decoded = decodePhotoCode(stamp);
     assertCheck(
       'photo-code-matches-report',
       decoded.ok && decoded.stage === 'connect' && decoded.errorClass === 'overloaded' && outage.photo_code === decoded.normalized
         && outage.trace.startsWith(decoded.tracePrefix) && traced(outage, 'POST /arcade/sessions')
-        && /^CZ-\w{4}-\w{4} · \d\d:\d\d UTC · build [0-9a-f]{7}$/.test(stamp),
+        && /^CZ-\w{4}-\w{4}$/.test(stamp),
       {stamp, decoded, trace: outage.trace, request_id: outage.request_id},
     );
     await evalJs(`[...document.querySelectorAll('.kids-notice button')].find((button) => button.textContent === 'Try again').click()`);

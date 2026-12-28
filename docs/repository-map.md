@@ -86,7 +86,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
 | `loop/` | [Loop](../projects/loop/README.md) |
 | `maple-shipper/` | [Maple EXP Shipper](../projects/maple-shipper/README.md) |
-| `monopoly-deal/` | [Monopoly Deal engine](../projects/monopoly-deal/README.md): Rust rules, search bots and network inference for Classic and No Mercy, built to WebAssembly |
+| `monopoly-deal/` | [Monopoly Deal engine](../projects/monopoly-deal/README.md): pure-Rust dual-ruleset Classic & No Mercy engine, 6-format Neural AI + opponent-reply search, WASM Coach/Watch-AI API, and Suphx CUDA training suite ([strategy guide](../projects/monopoly-deal/STRATEGY_GUIDE.md)) |
 | `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
 | `ping/` | [Minimal Cozy App canary and starter](../projects/ping/README.md) |
 | `remote/` | [Browser console gateway](../projects/remote/README.md) |

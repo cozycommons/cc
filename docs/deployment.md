@@ -229,9 +229,20 @@ old shelf navigation and bundle references across a deployment. CI checks that
 header on Commons, Dice and Trips document/deep-link routes. Content-hashed Vite
 scripts, styles, fonts and images under `/assets/` send
 `Cache-Control: public, max-age=31536000, immutable`; HTML, manifests and unhashed
-files revalidate. Missing hashes return 404 rather than the SPA document. A failed
-lazy chunk import triggers at most one full reload per build, guarded in
-`sessionStorage`; a persistent failure shows an error instead of looping.
+files revalidate. Missing hashes return 404 rather than the SPA document.
+
+During a rolling release, a page from one server can name files that only the other
+has. Full-page recovery allows at most three automatic reloads per tab in ten
+minutes. The first can run immediately. Later attempts wait five and fifteen
+seconds. The tab records attempts in `sessionStorage` before reloading. Automatic
+recovery stops if storage is blocked or the browser reports it is offline.
+
+`chunkRecovery.js` handles lazy chunks and their styles. `src/boot.js`
+handles the entry script and stylesheet of `index.html`. Both revalidate module
+preloads before reloading because WebKit can reuse a previous preload failure.
+If the browser cannot fetch the recovery script itself, the shelf watchdog can
+still detect missing files on its own requests. It cannot see every brief failure.
+
 The stock nginx image supports
 gzip (level 6 for scripts and styles), but has no Brotli module.
 

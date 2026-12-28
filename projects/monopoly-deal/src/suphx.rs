@@ -1,5 +1,5 @@
-//! Feature layout the DealSuphx networks were trained on: perfect-information critic features and
-//! hidden-hand belief targets.
+//! Training bridge for asymmetric actor-critic learners ("DealSuphx"): perfect-information critic
+//! features, hidden-hand belief targets, a batched environment and a dataset exporter.
 //!
 //! `encode_oracle_obs` and `encode_belief_targets` read hidden cards. They may feed a critic, a
 //! teacher or a loss, never the policy that plays. `encode_obs` and `encode_action` stay the only
@@ -7,6 +7,9 @@
 
 use crate::cards::{CardDef, CardKind, Color, NUM_BUCKETS, NUM_COLORS};
 use crate::state::{GameState, PlayerState, MAX_PLAYERS};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use crate::suphx_env::*;
 
 const MAX_OPPONENTS: usize = MAX_PLAYERS - 1;
 const ORACLE_PER_OPP: usize = NUM_BUCKETS + 8;
@@ -163,10 +166,14 @@ pub fn encode_belief_targets(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apex::ApexBot;
+    use crate::arena::play_game;
     use crate::cards::Ruleset;
     use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
+    use crate::ffi::*;
     use crate::rng::Rng;
     use crate::state::Action;
+    use std::ffi::CString;
 
     const TABLES: [(Ruleset, usize); 4] =
         [(Ruleset::Classic, 2), (Ruleset::Classic, 4), (Ruleset::NoMercy, 2), (Ruleset::NoMercy, 5)];
@@ -310,6 +317,300 @@ mod tests {
                     assert!(hidden.iter().all(|&x| x == 0.0));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn capping_thins_common_moves_and_keeps_the_pick() {
+        let mut legal = vec![Action::EndTurn];
+        legal.extend((0..50).map(|i| Action::PlaySlyDeal { hand_idx: 0, target: 1, color: Color::Red, card_idx: i }));
+        legal.extend((0..5).map(|i| Action::BankCard { hand_idx: i }));
+        legal.push(Action::PlayDealBreaker { hand_idx: 6, target: 1, color: Color::Red });
+        for cap in 1..=legal.len() + 1 {
+            let kept = capped(&legal, cap);
+            assert_eq!(kept.len(), cap.min(legal.len()));
+            assert!(kept.windows(2).all(|w| w[0] < w[1]));
+            for pick in 0..legal.len() {
+                let (kept, at) = capped_with(&legal, cap, pick);
+                assert_eq!((kept.len(), kept[at]), (cap.min(legal.len()), pick));
+                assert!(kept.windows(2).all(|w| w[0] < w[1]));
+            }
+        }
+        let kept = capped(&legal, 16);
+        assert!([0, 51, 52, 53, 54, 55, 56].iter().all(|i| kept.contains(i)));
+    }
+
+    /// Python's side of the C ABI.
+    struct Client {
+        ptr: *mut SuphxVecEnv,
+        max_actions: usize,
+        obs: Vec<f32>,
+        oracle: Vec<f32>,
+        belief: Vec<f32>,
+        mask: Vec<f32>,
+        actions: Vec<f32>,
+        counts: Vec<u32>,
+        players: Vec<u8>,
+        meta: Vec<u16>,
+        rewards: Vec<f32>,
+        dones: Vec<u8>,
+        winners: Vec<i8>,
+        prev_seats: Vec<u8>,
+    }
+
+    impl Client {
+        fn new(n: usize, (ruleset, players): (Ruleset, usize), threads: usize, mode: u8, max_actions: usize) -> Self {
+            let ptr = unsafe {
+                md_vec_new(n, ruleset as u8, players as u8, threads, 77, mode, 12, std::ptr::null())
+            };
+            assert!(!ptr.is_null());
+            Self {
+                ptr,
+                max_actions,
+                obs: vec![f32::NAN; n * md_obs_dim()],
+                oracle: vec![f32::NAN; n * md_oracle_dim()],
+                belief: vec![f32::NAN; n * md_belief_dim()],
+                mask: vec![f32::NAN; n * md_belief_dim()],
+                actions: vec![f32::NAN; n * max_actions * md_act_dim()],
+                counts: vec![0; n],
+                players: vec![9; n],
+                meta: vec![999; n * 4],
+                rewards: vec![f32::NAN; n],
+                dones: vec![9; n],
+                winners: vec![9; n],
+                prev_seats: vec![9; n],
+            }
+        }
+
+        fn env(&self) -> &SuphxVecEnv {
+            unsafe { &*self.ptr }
+        }
+
+        fn observe(&mut self) {
+            unsafe {
+                md_vec_observe(
+                    self.ptr,
+                    self.max_actions,
+                    self.obs.as_mut_ptr(),
+                    self.oracle.as_mut_ptr(),
+                    self.belief.as_mut_ptr(),
+                    self.mask.as_mut_ptr(),
+                    self.actions.as_mut_ptr(),
+                    self.counts.as_mut_ptr(),
+                    self.players.as_mut_ptr(),
+                    self.meta.as_mut_ptr(),
+                );
+            }
+        }
+
+        fn step(&mut self, actions: &[u32], auto_reset: bool) {
+            unsafe {
+                md_vec_step(
+                    self.ptr,
+                    actions.as_ptr(),
+                    self.rewards.as_mut_ptr(),
+                    self.dones.as_mut_ptr(),
+                    self.winners.as_mut_ptr(),
+                    self.prev_seats.as_mut_ptr(),
+                    auto_reset as u8,
+                );
+            }
+        }
+
+        fn random_actions(&self, rng: &mut Rng) -> Vec<u32> {
+            self.counts.iter().map(|&n| rng.gen_range(n as usize) as u32).collect()
+        }
+    }
+
+    impl Drop for Client {
+        fn drop(&mut self) {
+            unsafe { md_vec_free(self.ptr) };
+        }
+    }
+
+    /// Plays random moves over the C ABI and returns everything it reported.
+    fn drive(table: (Ruleset, usize), threads: usize, mode: u8, steps: usize) -> Vec<(Vec<u8>, Vec<i8>, Vec<u16>)> {
+        let n = 6;
+        let mut client = Client::new(n, table, threads, mode, 24);
+        let mut rng = Rng::from_seed(3);
+        let mut log = Vec::new();
+        for _ in 0..steps {
+            client.observe();
+            for i in 0..n {
+                let count = client.counts[i] as usize;
+                let env = &client.env().envs[i];
+                env.state.verify_invariants().unwrap();
+                assert!((2..=24).contains(&count));
+                assert_eq!(count, env.legal.len().min(24));
+                assert_eq!(client.players[i] as usize, env.state.decision_player());
+                assert_eq!(client.meta[i * 4 + 3] as usize, env.focal);
+                if mode == 1 {
+                    assert_eq!(client.players[i] as usize, env.focal);
+                }
+                let rows = &client.actions[i * 24 * ACT_DIM..][..24 * ACT_DIM];
+                for (k, row) in rows.chunks(ACT_DIM).enumerate() {
+                    assert_eq!(row[..35].iter().sum::<f32>(), (k < count) as u8 as f32);
+                }
+            }
+            assert!(client.obs.iter().chain(&client.oracle).chain(&client.belief).all(|x| x.is_finite()));
+            let (players, meta) = (client.players.clone(), client.meta.clone());
+            client.step(&client.random_actions(&mut rng), true);
+            for i in 0..n {
+                assert_eq!(client.prev_seats[i], players[i]);
+                let expected = match client.winners[i] {
+                    -1 => 0.0,
+                    w if w as u8 == players[i] => 1.0,
+                    _ => -1.0,
+                };
+                assert_eq!(client.rewards[i], expected);
+                assert!(client.dones[i] == 1 || client.winners[i] == -1);
+                let focal = meta[i * 4 + 3] as usize;
+                assert_eq!(client.env().envs[i].focal, (focal + client.dones[i] as usize) % table.1);
+            }
+            log.push((client.dones.clone(), client.winners.clone(), meta));
+        }
+        log
+    }
+
+    /// Games finish, and the thread count changes nothing.
+    fn check_whole_games(ruleset: Ruleset, mode: u8, steps: usize) {
+        for table in TABLES.into_iter().filter(|table| table.0 == ruleset) {
+            let log = drive(table, 4, mode, steps);
+            assert!(log.iter().any(|(dones, ..)| dones.contains(&1)), "{table:?} mode {mode}");
+            assert_eq!(log, drive(table, 1, mode, steps));
+        }
+    }
+
+    #[test]
+    fn classic_self_play_runs_whole_games() {
+        check_whole_games(Ruleset::Classic, 0, 900);
+    }
+
+    #[test]
+    fn no_mercy_self_play_runs_whole_games() {
+        check_whole_games(Ruleset::NoMercy, 0, 900);
+    }
+
+    #[test]
+    fn classic_focal_play_runs_whole_games() {
+        check_whole_games(Ruleset::Classic, 1, 160);
+    }
+
+    #[test]
+    fn no_mercy_focal_play_runs_whole_games() {
+        check_whole_games(Ruleset::NoMercy, 1, 160);
+    }
+
+    #[test]
+    fn focal_games_on_given_deals_match_the_arena() {
+        for (ruleset, players) in TABLES {
+            let seeds: Vec<u64> = (0..4).map(|i| 1000 + i / 2).collect();
+            let focal: Vec<u8> = (0..4).map(|i| (i % 2) as u8).collect();
+            let bot = ApexBot::new("apex", 0).with_plan_budget(12);
+            let mut client = Client::new(4, (ruleset, players), 2, 1, 64);
+            unsafe { md_vec_reset_deals(client.ptr, seeds.as_ptr(), focal.as_ptr()) };
+            client.observe();
+            let first = client.obs.clone();
+            let mut paid = [0.0; 4];
+            while client.dones != [1; 4] {
+                let actions: Vec<u32> = client
+                    .env()
+                    .envs
+                    .iter()
+                    .map(|env| {
+                        if env.legal.is_empty() {
+                            return 0;
+                        }
+                        let action = bot.decide(&env.state, &env.legal, &mut Rng::from_seed(0)).action;
+                        env.legal.iter().position(|&a| a == action).unwrap() as u32
+                    })
+                    .collect();
+                client.step(&actions, false);
+                for (total, reward) in paid.iter_mut().zip(&client.rewards) {
+                    *total += reward;
+                }
+            }
+            for i in 0..4 {
+                let winner = play_game(ruleset, &vec![&bot as &dyn crate::bots::Bot; players], seeds[i]).winner;
+                assert_eq!(client.winners[i], winner.map_or(-1, |w| w as i8));
+                let result = winner.map_or(0.0, |w| if w == focal[i] as usize { 1.0 } else { -1.0 });
+                assert_eq!(paid[i], result);
+            }
+
+            // A finished game stays finished, pays once and still shows a usable row.
+            client.observe();
+            assert_eq!(client.counts, [1; 4]);
+            assert!(client.actions.iter().all(|&x| x == 0.0));
+            assert_eq!(client.players, focal);
+            let winners = client.winners.clone();
+            client.step(&[0; 4], false);
+            assert_eq!((&client.dones, &client.winners), (&vec![1; 4], &winners));
+            assert_eq!(client.rewards, [0.0; 4]);
+
+            unsafe { md_vec_reset_deals(client.ptr, seeds.as_ptr(), focal.as_ptr()) };
+            client.observe();
+            assert_eq!(client.obs, first);
+        }
+    }
+
+    #[test]
+    fn bad_settings_give_a_null_env() {
+        let missing = CString::new("/nonexistent/profile.json").unwrap();
+        let make = |ruleset, players, mode, path| unsafe { md_vec_new(1, ruleset, players, 1, 1, mode, 12, path) };
+        assert!(make(1, 2, 1, missing.as_ptr()).is_null());
+        assert!(make(2, 2, 0, std::ptr::null()).is_null());
+        assert!(make(1, 6, 0, std::ptr::null()).is_null());
+        assert!(make(1, 2, 2, std::ptr::null()).is_null());
+        let empty = CString::new("").unwrap();
+        let env = make(1, 2, 1, empty.as_ptr());
+        assert!(!env.is_null());
+        unsafe { md_vec_free(env) };
+    }
+
+    #[test]
+    fn exported_files_parse_and_do_not_depend_on_threads() {
+        let u16_at = |b: &[u8], at: usize| u16::from_le_bytes(b[at..at + 2].try_into().unwrap());
+        let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
+        let f32_at = |b: &[u8], at: usize| f32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+        let bot = ApexBot::new("apex", 0).with_plan_budget(12);
+        for (ruleset, players) in TABLES {
+            let export = |threads: usize| {
+                let name = format!("suphx-{}-{ruleset:?}-{players}-{threads}.suphx", std::process::id());
+                let path = std::env::temp_dir().join(name);
+                let cfg = ExportConfig { ruleset, players, games: 5, threads, seed: 8, eps: 0.3, max_actions: 12 };
+                let samples = export_suphx(&cfg, &bot, &path).unwrap();
+                let bytes = std::fs::read(&path).unwrap();
+                std::fs::remove_file(&path).unwrap();
+                (samples, bytes)
+            };
+            let (samples, bytes) = export(3);
+            assert_eq!(export(1), (samples, bytes.clone()));
+
+            assert_eq!(bytes[..8], [b'M', b'D', b'S', b'X', b'1', 1, ruleset as u8, players as u8]);
+            assert_eq!([8, 12, 16, 20].map(|at| u32_at(&bytes, at)), [OBS_DIM, ORACLE_DIM, BELIEF_DIM, ACT_DIM]);
+            assert_eq!(u64::from_le_bytes(bytes[24..32].try_into().unwrap()), samples);
+            let (mut at, mut read, mut explored) = (32, 0, 0);
+            while at < bytes.len() {
+                let record = &bytes[at..];
+                let (n, chosen) = (u16_at(record, 0) as usize, u16_at(record, 2) as usize);
+                assert!((2..=12).contains(&n) && chosen < n);
+                assert!((record[4] as usize) < players);
+                assert!((-1..players as i8).contains(&(record[5] as i8)));
+                assert!(record[6] < 3 && record[7] < 3);
+                assert!(u16_at(record, 8) >= 1 && u16_at(record, 10) <= EXPLORED);
+                explored += u16_at(record, 10);
+                let mask = 12 + 4 * (OBS_DIM + ORACLE_DIM + BELIEF_DIM);
+                assert_eq!(f32_at(record, mask), 1.0);
+                let rows = mask + 4 * BELIEF_DIM;
+                for k in 0..n {
+                    let kind: f32 = (0..35).map(|j| f32_at(record, rows + 4 * (k * ACT_DIM + j))).sum();
+                    assert_eq!(kind, 1.0);
+                }
+                at += rows + 4 * n * ACT_DIM;
+                read += 1;
+            }
+            assert_eq!((at, read), (bytes.len(), samples));
+            assert!(explored > 0);
         }
     }
 }
