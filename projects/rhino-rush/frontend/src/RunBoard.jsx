@@ -48,7 +48,7 @@ export default function RunBoard({ signedIn }) {
           <>
             <Runs title="Best runs" runs={board.top} />
             <Runs title="Latest runs" runs={board.recent} />
-            <p>{board.stats.runs.toLocaleString()} levels cleared so far.</p>
+            <p>Levels cleared so far: {board.stats.runs.toLocaleString()}</p>
           </>
         )}
         {!signedIn && <p>Sign in to save yours. Names are never shown.</p>}
