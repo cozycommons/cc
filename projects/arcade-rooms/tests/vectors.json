@@ -1,0 +1,28 @@
+{
+  "secret": "test-only-rooms-secret-0123456789abcdef",
+  "now": 1798400000,
+  "ticket": "rt1.eyJ2IjoxLCJraW5kIjoicm9vbSIsInN1YiI6IjdmMGMxYTUyLTNiMWUtNGM1Ni05ZDVlLTBhMWIyYzNkNGU1ZiIsInNpZCI6ImxhdW5jaC0xIiwiZ2FtZSI6ImJhdHRsZSIsIm5hbWUiOiJab8OrIPCfjq4iLCJndWVzdCI6ZmFsc2UsImV4cCI6MTc5ODQwMTgwMH0.0CiPFTxgtejqhVDbvJatszVWwDbH6K86Pkos0XIrWiE",
+  "claims": {
+    "kind": "room",
+    "sub": "7f0c1a52-3b1e-4c56-9d5e-0a1b2c3d4e5f",
+    "sid": "launch-1",
+    "game": "battle",
+    "name": "Zoë 🎮",
+    "guest": false,
+    "exp": 1798401800
+  },
+  "signed": [
+    {
+      "method": "GET",
+      "target": "/v1/rooms/held?user_id=7f0c1a52-3b1e-4c56-9d5e-0a1b2c3d4e5f",
+      "body": "",
+      "header": "t=1798400000,v1=f7032008cecf14b036a2392176f2efc15f25d92e32194608aa38b4a3ec458d14"
+    },
+    {
+      "method": "POST",
+      "target": "/arcade/rooms/internal/match-result",
+      "body": "{\"v\":1}",
+      "header": "t=1798400000,v1=8b2ac0b5fd1203049cffa927ee79fd426e995cb49236edbe2435ba74f458f9d6"
+    }
+  ]
+}

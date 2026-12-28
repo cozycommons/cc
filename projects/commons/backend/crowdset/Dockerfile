@@ -7,6 +7,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --include=optional
 COPY projects/commons/web/ ./
 COPY packages/design-system/ /repo/packages/design-system/
 COPY packages/canvas/ /repo/packages/canvas/
+COPY packages/apartment-3d/ /repo/packages/apartment-3d/
 COPY projects/workout/frontend/src/ /repo/projects/workout/frontend/src/
 COPY packages/cozy-perf/ /repo/packages/cozy-perf/
 COPY projects/commons/backend/arcade/bo1_web/progress.mjs /repo/projects/commons/backend/arcade/bo1_web/progress.mjs

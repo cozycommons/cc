@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { createStudioMaterials } from './materials';
-import { ResourcePool } from './resources';
+import { createStudioMaterials } from '@cozy/apartment-3d/materials.js';
+import { ResourcePool } from '@cozy/apartment-3d/resources.js';
 
 it('switches finishes in place and retains studio resources until unmount', () => {
   const resources = new ResourcePool();

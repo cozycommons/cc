@@ -88,8 +88,9 @@ automatically on push to `main` via
 [`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml)
 using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 The workflow selects apps from [the manifest](../infra/apps/edge/apps.json).
-It also deploys [`cc-perf-ingest`](../infra/apps/perf-ingest/README.md), which has its own setup steps.
-For a manual redeploy, choose `all`, `edge`, `perf-ingest`, or an app slug in **Actions →
+It also deploys [`cc-perf-ingest`](../infra/apps/perf-ingest/README.md) and
+[`cc-arcade-rooms`](../projects/arcade-rooms/README.md), which have their own setup steps.
+For a manual redeploy, choose `all`, `edge`, `perf-ingest`, `arcade-rooms`, or an app slug in **Actions →
 Deploy Cloudflare Workers**. Release the Apps manager from the same revision
 so it reconciles the bundled manifest on startup. See [Apps hosting](apps/HOSTING.md).
 
@@ -170,7 +171,7 @@ smoke test succeed. When enabled, use Coolify watch paths for each service and i
   - `projects/commons/web/src/components/ui/**`, `projects/commons/web/src/lib/**`
   - `projects/commons/web/src/design/commons-theme.css`, `projects/commons/web/src/design/shadcn-theme.css`
   - `packages/design-system/commons/**`
-- Frontend: `projects/commons/web/**`, `packages/design-system/**`, `packages/cozy-perf/**`
+- Frontend: `projects/commons/web/**`, `packages/design-system/**`, `packages/canvas/**`, `packages/apartment-3d/**`, `packages/cozy-perf/**`
 
 ## GitHub Actions
 
@@ -307,6 +308,7 @@ only the lightweight selection checks and required-check gates.
 | --- | --- |
 | `projects/commons/web/src/{dice,crowdset,trips,design}/` or matching `projects/commons/web/public/` assets | That frontend project's tests plus shared frontend tests |
 | Shared frontend code, frontend dependencies/configuration, or `packages/design-system/` | All frontend tests |
+| `packages/apartment-3d/` | Floor Planner and shared frontend tests, plus the Smart Home Cozy App |
 | `projects/commons/backend/{dice,commons,trips,espn,resy,partiful}/`, project test files, or project scripts | That backend project's tests plus shared migration, release, and health tests |
 | `projects/commons/backend/ig_logger/` | Beli tests plus shared backend tests |
 | `projects/commons/backend/crowdset/`, its requirements, or Crowdset scripts | Crowdset tests and container smoke check |

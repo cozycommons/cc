@@ -30,7 +30,7 @@ INTEGRATIONS = {"beli", "espn", "maple", "partiful", "resy", "spotify"}
 BACKEND_SHARD_LIMITS = (20, 60, 120)
 FRONTEND_SHARD_LIMITS = (30, 100)
 FRONTEND_JOBS = ("frontend-tests", "frontend-container", "arcade-pages")
-JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "chat", "clients", "fridge", "arcade-relay")
+JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "chat", "clients", "fridge", "arcade-relay", "arcade-rooms")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
 BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
 MIGRATION_TESTS = {
@@ -73,6 +73,17 @@ MCP_PROVIDER_TESTS = {
 
 
 WEB = "projects/commons/web/"
+# The page header and styles that Cozy Apps bundle from Commons. deploy-workers.yml repeats both lists.
+COMMONS_SHELL = tuple(WEB + name for name in (
+    "csp.js", "src/auth/accountsHere.js", "src/auth/googleSignIn.js", "src/base.css", "src/chunkRecovery.js",
+    "src/coach/TapeMark.jsx", "src/components/", "src/credentialImages.js", "src/design/shadcn-theme.css",
+    "src/dice/anonymous.js", "src/dice/components/PlayerAvatar.jsx", "src/dice/playerIdentity.js",
+    "src/lazyWithRecovery.js", "src/projects/",
+))
+SMART_HOME_SOURCES = (*COMMONS_SHELL, "packages/apartment-3d/", *(WEB + name for name in (
+    "sandboxConstants.js", "src/auth/authHint.js", "src/auth/sessionSync.js", "src/lib/", "src/runtimeConfig.js", "src/smart-home/",
+)))
+BUNDLED_SOURCES = {"projects/chefs": COMMONS_SHELL, "projects/smart-home": SMART_HOME_SOURCES}
 SHARED_WEB_DIRS = ("src/json-render/", "src/components/ui/", "src/lib/")
 SHARED_WEB_FILES = {
     "src/design/commons-theme.css", "src/design/shadcn-theme.css",
@@ -111,7 +122,7 @@ def select(paths, test_files):
     clients = trips = mcp_providers = migrations = False
     chat = False
     fridge = False
-    arcade_relay = False
+    arcade_relay = arcade_rooms = False
 
     for path in paths:
         app_dirs = {directory for directory in cozy_apps if path.startswith(f"{directory}/")}
@@ -135,6 +146,8 @@ def select(paths, test_files):
                     cozy_app_dirs.add(directory)
         if path.startswith("packages/design-system/commons/"):
             cozy_app_dirs.update({"projects/sprout", "projects/vital"} & cozy_apps)
+        if not path.endswith(".md") and ".test." not in path:
+            cozy_app_dirs.update(app for app, sources in BUNDLED_SOURCES.items() if app in cozy_apps and path.startswith(sources))
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/", "factory/")) or path in {"LICENSE", ".gitignore"}:
             continue
         if path.startswith(".github/workflows/") and path != ".github/workflows/ci.yml":
@@ -143,7 +156,8 @@ def select(paths, test_files):
             elif path == ".github/workflows/deploy-workers.yml":
                 app_edge = True
             continue
-        if re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path) or path.startswith("projects/perf/"):
+        # The rooms Worker has its own hostname, so the edge has nothing to check about it.
+        if (re.fullmatch(r"projects/[^/]+/wrangler\.jsonc", path) and not path.startswith("projects/arcade-rooms/")) or path.startswith("projects/perf/"):
             app_edge = True
         if path in TRIPS_SHARED_INPUTS:
             trips = True
@@ -160,6 +174,10 @@ def select(paths, test_files):
             fridge = True
         elif path.startswith("projects/arcade-relay/"):
             arcade_relay = True
+        elif path.startswith("projects/arcade-rooms/"):
+            arcade_rooms = True
+            if path == "projects/arcade-rooms/tests/vectors.json":
+                backend.add("arcade")  # the API's tests check the same signatures
         elif path.startswith("projects/commons/backend/compute/") or path in {"projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"}:
             compute = True
             if not path.startswith("projects/commons/backend/compute/tests/"):
@@ -200,6 +218,8 @@ def select(paths, test_files):
                 backend.add("cc_mcp")
             project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"projects/commons/web/src/{p}/", f"projects/commons/web/public/{p}/"))), None)
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
+        elif path.startswith("packages/apartment-3d/"):
+            frontend.add("floor-planner")
         elif path.startswith("packages/design-system/"):
             frontend.update(FRONTEND_PROJECTS)
             if path.startswith("packages/design-system/commons/"):
@@ -225,6 +245,8 @@ def select(paths, test_files):
             elif project:
                 if path.startswith(("projects/commons/backend/arcade/bo1_web/", "projects/commons/backend/arcade/game_web/")):
                     frontend.add("arcade")  # arcade pages import from both, and Vitest covers their modules
+                if path == "projects/commons/backend/arcade/frame.js":
+                    frontend.add("arcade")  # Vitest runs the frame as the API serves it
                 if path == "projects/commons/backend/fridge/share_games.json":
                     frontend.add("fridge")
                 backend.update({project, *BACKEND_DEPENDENTS.get(project, ())})
@@ -273,14 +295,14 @@ def select(paths, test_files):
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
                 migrations = True
-                compute = bikes = apps = workout = app_edge = chat = clients = trips = fridge = arcade_relay = True
+                compute = bikes = apps = workout = app_edge = chat = clients = trips = fridge = arcade_relay = arcade_rooms = True
                 cozy_app_dirs.update(cozy_apps)
         elif not app_dirs:
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
             migrations = True
-            compute = bikes = apps = workout = app_edge = chat = clients = trips = fridge = arcade_relay = True
+            compute = bikes = apps = workout = app_edge = chat = clients = trips = fridge = arcade_relay = arcade_rooms = True
             cozy_app_dirs.update(cozy_apps)
 
     frontend_tests = sorted(
@@ -325,6 +347,7 @@ def select(paths, test_files):
         "chat": chat,
         "fridge": fridge,
         "arcade-relay": arcade_relay,
+        "arcade-rooms": arcade_rooms,
         # Both deployed frontend images compile the whole shared Vite application.
         "crowdset-container": crowdset or bool(frontend),
         "frontend_files": frontend_tests,

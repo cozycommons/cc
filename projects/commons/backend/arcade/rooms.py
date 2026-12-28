@@ -21,11 +21,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from fastapi import APIRouter, Depends, Request, WebSocket
+from starlette.requests import HTTPConnection
 from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 
-from . import guest, wire
+from . import guest, rooms_worker, wire
 from .store import Store
 
 router = APIRouter()
@@ -656,13 +657,38 @@ def sessions(websocket: WebSocket) -> Store:
     return Store(websocket.app.state.mcp_supabase)
 
 
-def launch_keys(websocket: WebSocket) -> list[bytes]:
-    """The active package's wire key. A movie's hello carries its launch capability
-    encrypted, exactly as it sends it to the game API."""
+def launch_keys(conn: HTTPConnection) -> list[bytes]:
+    """The wire keys of the active package and of each other version in memory, since a launch keeps the version it
+    started with. A movie's hello carries its launch capability encrypted, exactly as it sends it to the game API."""
     from .routes import local_package  # routes imports this module
-    packages = getattr(websocket.app.state, "arcade_packages", None)
-    bundle = local_package() or (packages.current() if packages else None)
+    packages = getattr(conn.app.state, "arcade_packages", None)
+    if local := local_package():
+        bundles = [local]
+    else:
+        bundles = [packages.current(), *reversed(list(getattr(packages, "loaded", {}).values()))] if packages else []
+    return list(dict.fromkeys(bundle.manifest["wire_key"].encode() for bundle in bundles if bundle))
+
+
+def pinned_keys(conn: HTTPConnection, version: str | None) -> list[bytes]:
+    """The wire key of the version a launch names, which this process may not have loaded since it started."""
+    packages = getattr(conn.app.state, "arcade_packages", None)
+    bundle = packages.version(version) if packages and version else None
     return [bundle.manifest["wire_key"].encode()] if bundle else []
+
+
+def launch_session(state: Store, keys: list[bytes], token: str) -> dict | None:
+    """The session of a launch capability, plain or as a movie sends it."""
+    if session := state.session(token):
+        return session
+    for key in keys:
+        try:
+            plain = wire.decrypt(token, key)
+        except (ValueError, UnicodeError):
+            continue
+        # A wrong key can still give text by chance, so the next one gets its turn.
+        if session := state.session(plain):
+            return session
+    return None
 
 
 async def serve(websocket: WebSocket, kind: type[Connection], authenticate):
@@ -676,6 +702,8 @@ async def serve(websocket: WebSocket, kind: type[Connection], authenticate):
 
 @router.get("/rooms/held")
 async def held_room(request: Request, user=Depends(current_user)):
+    if live := rooms_worker.live_worker(request.app):
+        return {"room": await rooms_worker.held_seat(live, str(user.id))}
     hub = getattr(request.app.state, "arcade_rooms", None)
     return {"room": hub.held(str(user.id)) if hub else None}
 
@@ -693,13 +721,6 @@ async def room_socket(websocket: WebSocket, state=Depends(sessions)):
 async def room_stream(websocket: WebSocket, state=Depends(sessions), keys=Depends(launch_keys)):
     """Length-prefixed frames for a Flash Socket; the same hub, rooms and limits."""
     async def authenticate(token: str):
-        session = await run_in_threadpool(state.session, token)
-        for key in keys if session is None else []:
-            try:
-                plain = wire.decrypt(token, key)
-            except (ValueError, UnicodeError):
-                continue
-            session = await run_in_threadpool(state.session, plain)
-        return session
+        return await run_in_threadpool(launch_session, state, keys, token)
 
     await serve(websocket, StreamConnection, authenticate)

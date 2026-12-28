@@ -396,6 +396,32 @@ def test_head_to_head_keeps_both_sides_of_every_match_and_refuses_a_self_match(l
             assert sql(f"SELECT has_function_privilege('{role}','public.{function}','EXECUTE');") == "f"
 
 
+def test_a_live_room_match_counts_once_however_often_it_is_sent(ladder):
+    client, (ada, grace, *_), sql = ladder
+    state = Store(client)
+    match, other, refused = (str(uuid4()) for _ in range(3))
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            counted = list(pool.map(lambda _: state.record_room_match(match, ada, grace, "win"), range(4)))
+        assert sorted(counted) == [False, False, False, True]
+        assert Store(client).record_room_match(match, ada, grace, "lose") is False
+        assert state.record_room_match(other, ada, grace, "draw") is True
+        # A match that is refused leaves no receipt.
+        for bad in ((refused, ada, ada, "win"), (refused, ada, grace, "forfeit"), ("", ada, grace, "win")):
+            with pytest.raises(Exception, match="Arcade match unavailable"):
+                state.record_room_match(*bad)
+        with pytest.raises(Exception, match="foreign key"):
+            state.record_room_match(refused, ada, str(uuid4()), "win")
+        assert sql(f"SELECT count(*) FROM public.arcade_room_match_receipts WHERE match_id = '{refused}';") == "0"
+        assert [(row["wins"], row["losses"], row["draws"]) for row in state.rivals(ada, 20)] == [(1, 0, 1)]
+        assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
+        for role in ("anon", "authenticated"):
+            assert sql(f"SELECT has_table_privilege('{role}','public.arcade_room_match_receipts','SELECT');") == "f"
+            assert sql(f"SELECT has_function_privilege('{role}','public.arcade_record_room_match(text,uuid,uuid,text)','EXECUTE');") == "f"
+    finally:
+        sql(f"DELETE FROM public.arcade_room_match_receipts WHERE match_id IN ('{match}', '{other}', '{refused}');")
+
+
 def test_leaderboards_rank_each_players_best_and_always_include_the_viewer(ladder):
     client, users, sql = ladder
     ada, grace, linus, kat, alan = sorted(users)

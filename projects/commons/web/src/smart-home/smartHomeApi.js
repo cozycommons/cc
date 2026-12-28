@@ -1,12 +1,16 @@
 import { getUrl } from '../api.js';
 
-let cachedEtag = null;
-let cachedState = null;
-let cachedOwner = null;
+// The last home read, with the account and ETag it belongs to. The three only ever change together.
+let cache = null;
+let activeOwner = null;
 
 export function resetHomeApiCache() {
-  cachedEtag = null;
-  cachedState = null;
+  cache = null;
+}
+
+/** An error with `accountChanged` means the account on screen may no longer read this home, so the page must clear it. */
+function requestError(message, status, accountChanged = false) {
+  return Object.assign(new Error(message), { status, accountChanged });
 }
 
 async function homeRequest(supabase, path, method = 'GET', payload, { useEtag = false } = {}) {
@@ -14,14 +18,17 @@ async function homeRequest(supabase, path, method = 'GET', payload, { useEtag = 
   if (error) throw error;
   const token = data.session?.access_token;
   const owner = data.session?.user?.id ?? null;
-  if (owner !== cachedOwner) {
+  if (owner !== activeOwner) {
     resetHomeApiCache();
-    cachedOwner = owner;
+    activeOwner = owner;
   }
+  // Kept for this request, so a late 304 can only ever mean the state whose ETag it sent.
+  const sent = useEtag && cache?.owner === owner ? cache : null;
   const headers = {
     'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(useEtag && cachedEtag ? { 'If-None-Match': cachedEtag } : {}),
+    // The standalone app signs in with a cookie, so it names the account this page is showing.
+    ...(token ? { Authorization: `Bearer ${token}` } : owner ? { 'X-Smart-Home-Account': owner } : {}),
+    ...(sent ? { 'If-None-Match': sent.etag } : {}),
   };
   const response = await fetch(`${getUrl()}/smart-home${path}`, {
     method,
@@ -30,25 +37,21 @@ async function homeRequest(supabase, path, method = 'GET', payload, { useEtag = 
     ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
   });
 
-  if (response.status === 304 && cachedState) {
-    return cachedState;
+  if (response.status === 304 && sent) {
+    if (owner !== activeOwner) throw requestError('Your account changed.', 304, true);
+    return sent.state;
   }
 
   const body = response.status === 204 ? null : await response.json().catch(() => ({}));
   if (!response.ok) {
-    const err = new Error(body?.detail || `Home request failed (${response.status}).`);
-    err.status = response.status;
-    throw err;
+    const accountChanged = response.status === 401 || (response.status === 409 && body?.code === 'account_changed');
+    if (accountChanged && owner === activeOwner) resetHomeApiCache();
+    throw requestError(body?.detail || `Home request failed (${response.status}).`, response.status, accountChanged);
   }
 
-  if (owner !== cachedOwner) return body;
-  if (useEtag) {
-    const etag = response.headers?.get?.('etag') || response.headers?.get?.('ETag') || null;
-    if (etag) cachedEtag = etag;
-    cachedState = body;
-  } else {
-    cachedEtag = null;
-  }
+  if (owner !== activeOwner) return body;
+  const etag = useEtag ? response.headers?.get?.('etag') : null;
+  cache = etag ? { owner, etag, state: body } : null;
   return body;
 }
 

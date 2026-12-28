@@ -1,8 +1,8 @@
 import { Box3, Box3Helper, Group, Vector3 } from 'three';
-import { buildArchitecture } from '../apartment-3d/architecture';
-import { floorTop } from '../apartment-3d/materials';
-import { bindPicking, createPicker } from '../apartment-3d/picking';
-import { mountRuntime } from '../apartment-3d/runtime';
+import { buildArchitecture } from '@cozy/apartment-3d/architecture.js';
+import { floorTop } from '@cozy/apartment-3d/materials.js';
+import { bindPicking, createPicker } from '@cozy/apartment-3d/picking.js';
+import { mountRuntime } from '@cozy/apartment-3d/runtime.js';
 import { plan3DAdapter } from './plan3DAdapter';
 import { elementBounds } from './geometry';
 
