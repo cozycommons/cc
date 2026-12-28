@@ -7,7 +7,7 @@ pub(super) struct Contender {
     pub bot: DealFishBot,
 }
 
-/// Reads `gen0`, `gen1` or settings joined with `+`, then an optional `@FILE` for another network.
+/// Reads `gen0`, `gen1`, `gen2` or settings joined with `+`, then an optional `@FILE` for another network.
 pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender, String> {
     let (parts, file) = spec.split_once('@').map_or((spec, None), |(a, b)| (a, Some(b)));
     let mut up = Upgrades::GEN0;
@@ -17,6 +17,7 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
         match name {
             "gen0" => up = Upgrades::GEN0,
             "gen1" => up = Upgrades::GEN1,
+            "gen2" => up = Upgrades::GEN2,
             "payments" => up.payments = true,
             "replace" => up.endgame = Endgame::Replace,
             "pool" => up.endgame = Endgame::Pool,
@@ -254,6 +255,9 @@ mod tests {
             assert!((score.tally.miss - line.tally.miss).abs() < 1e-9);
         }
         assert!(contender("gen1", &net).unwrap().bot.up == Upgrades::GEN1);
-        assert!(contender("nonsense", &net).is_err());
+        let parts = "gen1+gap=0.3+pool+window=1.2+pass=8";
+        assert!(contender(parts, &net).unwrap().bot.up == Upgrades::GEN2);
+        assert!(contender("gen2", &net).unwrap().bot.up == DealFishBot::new("", None, ApexBot::new("", 0)).up);
+        assert!(contender("nonsense", &net).is_err() && contender("gen1+pass=1", &net).is_err());
     }
 }

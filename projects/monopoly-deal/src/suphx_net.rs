@@ -640,9 +640,9 @@ pub(crate) struct Bar {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Endgame {
     Off,
-    /// The second round's verdict alone counts.
+    /// A second round, whose verdict alone counts.
     Replace,
-    /// Both rounds count alike.
+    /// A second round that counts as much as the first. On its own it is over twice as noisy.
     Pool,
 }
 
@@ -675,11 +675,20 @@ impl Upgrades {
         drop: 2.0,
     };
     pub(crate) const GEN1: Self = Self { endgame: Endgame::Replace, payments: true, ..Self::GEN0 };
+    /// The gap weight comes from regressing long playouts on the score gap and the search's own verdict.
+    pub(crate) const GEN2: Self = Self {
+        endgame: Endgame::Pool,
+        bar: Bar { margin: 0.0, errors: 0.0, gap: 0.3, in_odds: true },
+        window: 1.2,
+        worlds: (WORLDS / 2, WORLDS),
+        ..Self::GEN1
+    };
 }
 
 /// What the search saw of each move it played out.
 #[derive(Clone, Debug)]
 pub(crate) struct Study {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub picks: Vec<usize>,
     /// The owner's win chance per world. Entry `k` belongs to `picks[k]`.
     pub values: Vec<Vec<f64>>,
@@ -843,7 +852,7 @@ pub struct DealFishBot {
 
 impl DealFishBot {
     pub fn new(label: impl Into<String>, net: Option<Arc<SuphxNet>>, apex: ApexBot) -> Self {
-        Self { label: label.into(), net, apex, up: Upgrades::GEN1 }
+        Self { label: label.into(), net, apex, up: Upgrades::GEN2 }
     }
 
     /// Win-odds logit a move gains per nat of policy log-probability. The network beat ApexBot in No
@@ -1004,7 +1013,8 @@ impl DealFishBot {
         neural: bool,
         question_flips: bool,
     ) -> (usize, Option<Study>) {
-        let up = self.up;
+        // Without a network the planner judges the playouts, and it needs the cautious bar.
+        let up = if neural { self.up } else { Upgrades::GEN1 };
         let flip = is_flip(legal[best]);
         if (flip && !question_flips) || (!up.payments && matches!(state.decision, PendingDecision::PayDebt { .. })) {
             return (best, None);
@@ -1562,9 +1572,10 @@ pub(crate) mod tests {
 
     #[test]
     fn lookahead_changes_scores_and_unmasked_heads_reproduce_move_odds() {
-        let bot = fish(Ruleset::Classic, 2);
+        let mut bot = fish(Ruleset::Classic, 2);
         let mut changed = false;
-        for seed in 1..=10 {
+        for (seed, up) in (1..=10).flat_map(|seed| [(seed, Upgrades::GEN1), (seed, Upgrades::GEN2)]) {
+            bot.up = up;
             let mut state = GameState::new(Ruleset::Classic, 2, seed);
             for color in [crate::cards::Color::Brown, crate::cards::Color::Utility] {
                 for ps in &mut state.players {
@@ -1587,7 +1598,7 @@ pub(crate) mod tests {
             let legal = state.legal_actions();
             let old = bot.rate_inner(&state, &legal, &[], Mode::Baseline);
             let new = bot.rate(&state, &legal, &[]);
-            assert_eq!(new.best, old.best);
+            assert!(up == Upgrades::GEN2 || new.best == old.best);
             changed |= new.scores != old.scores;
             let indices: Vec<_> = (0..legal.len()).filter(|&i| new.deep[i] && new.twin[i] == i).take(2).collect();
             let acts: Vec<_> = indices.iter().map(|&i| legal[i]).collect();
