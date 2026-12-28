@@ -75,6 +75,10 @@ def disposable_migration_database(*, template=None):
         source_name = urlparse(template.url).path.removeprefix("/")
         if not re.fullmatch(r"cc_migration_[0-9a-f]{32}", source_name):
             raise ValueError("Expected a disposable migration template")
+        admin.sql(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            f"WHERE datname = '{source_name}' AND pid <> pg_backend_pid();"
+        )
         source = f' TEMPLATE "{source_name}"'
     admin.sql(f'CREATE DATABASE "{name}"{source};')
     database = MigrationDatabase(urlunparse(parsed._replace(path="/" + name)))

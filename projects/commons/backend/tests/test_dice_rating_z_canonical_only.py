@@ -448,8 +448,13 @@ select public.dice_live_apply_ranked_rating_mutation(
 """, timeout=5)
         elapsed = time.monotonic() - started
     finally:
-        _, error = writer.communicate("commit;\n", timeout=5)
-        assert writer.returncode == 0, error
+        try:
+            _, error = writer.communicate("commit;\n", timeout=5)
+            assert writer.returncode == 0, error
+        finally:
+            if writer.poll() is None:
+                writer.kill()
+                writer.wait(timeout=5)
 
     assert contender.returncode != 0
     assert "lock timeout" in contender.stderr
@@ -701,6 +706,7 @@ select exists (
                 assert blocked == "f", "deleter exited while checking lock contention"
                 assert not pending.done(), pending.result().stderr
                 assert time.monotonic() < deadline, "live command never waited on the delete"
+                time.sleep(0.01)
             _, error = deleter.communicate("commit;\n", timeout=5)
             assert deleter.returncode == 0, error
             contender = pending.result()
