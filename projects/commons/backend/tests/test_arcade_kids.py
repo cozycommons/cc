@@ -171,6 +171,59 @@ def test_kids_web_bundle_allows_frame_ancestors_on_member_ticket_only(tmp_path, 
     assert "frame-ancestors 'none'" in adult_resp.headers["content-security-policy"]
 
 
+def test_pokemon_allows_kids_frame_on_member_ticket_without_kids_boost_and_blocks_shares(tmp_path, monkeypatch):
+    bundle = build_kids_and_adult_bundle(tmp_path)
+    html = b'<!doctype html><html><head><meta name="cozy-load" content="14"></head><body><script src="play.js"></script></body></html>'
+    digest = hashlib.sha256(html).hexdigest()
+    (bundle.root / "files" / digest).write_bytes(html)
+    manifest = json.loads((bundle.root / "manifest.json").read_text(encoding="utf-8"))
+    manifest["assets"]["web/pokemon-gen1/index.html"] = {"file": digest, "content_type": "text/html; charset=utf-8"}
+    manifest["games"]["pokemon-gen1"] = {
+        "title": "Pokémon",
+        "kind": "web_bundle",
+        "group": "Handheld Games",
+        "entry": "web/pokemon-gen1/index.html",
+        "web_root": "web/pokemon-gen1/",
+        "frame_rates": [0, 60],
+        "callbacks": {},
+    }
+    (bundle.root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    bundle = Package(bundle.root, digest=bundle.digest)
+
+    monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(bundle.root))
+    monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://app.example.test")
+
+    app = FastAPI()
+    app.include_router(router, prefix="/arcade")
+    app.state.mcp_supabase = Client()
+    app.dependency_overrides[package] = lambda: bundle
+
+    from arcade import routes as arcade_routes
+    monkeypatch.setattr(arcade_routes, "_resolve_share_bundle", lambda req, digest: bundle)
+
+    client = TestClient(app)
+
+    ticket = issue_launch_ticket("alice", "pokemon-gen1", bundle.digest)["ticket"]
+    member_resp = client.get(f"/arcade/w/{ticket}/")
+    assert member_resp.status_code == 200
+    csp = member_resp.headers["content-security-policy"]
+    ancestors = csp.split("frame-ancestors ")[1].split(";")[0].split()
+    assert "'none'" not in ancestors
+    assert ancestors[-1] == "https://app.example.test"
+    assert "cozy-kids-boost.js" not in member_resp.text
+    assert 'src="cozy-load.js"' in member_resp.text
+    assert 'src="cozy-perf-auto.mjs?game=pokemon-gen1"' in member_resp.text
+
+    # Public shares never allow framing even for pokemon-gen1.
+    from arcade.shares import WebShareStore
+    shares = WebShareStore(None)
+    share = shares.create(game="pokemon-gen1", digest=bundle.digest, created_by="alice", ttl_hours=1)
+    app.dependency_overrides[arcade_routes.web_share_store] = lambda: shares
+    share_resp = client.get(f"/arcade/s/{share['code']}/")
+    assert share_resp.status_code == 200
+    assert "frame-ancestors 'none'" in share_resp.headers["content-security-policy"]
+
+
 def test_kids_launch_link_is_https_behind_the_tls_proxy(tmp_path, monkeypatch):
     monkeypatch.delenv("ARCADE_PLAYER_ORIGIN", raising=False)
     bundle = build_kids_and_adult_bundle(tmp_path)
