@@ -104,6 +104,8 @@ export function printLaunchd(scriptPath = SCRIPT, nodePath = process.execPath) {
     '\t<array>',
     `\t\t<string>${esc(nodePath)}</string>`,
     `\t\t<string>${esc(scriptPath)}</string>`,
+    '\t\t<string>--engine</string>',
+    '\t\t<string>both</string>',
     '\t\t<string>--json</string>',
     '\t</array>',
     '\t<key>StartInterval</key>',
@@ -262,8 +264,15 @@ async function openWebkitTab(browser, {viewport = [390, 844], mobile = true} = {
     const reason = request.failure()?.errorText || 'failed';
     if (!/cancel|abort/i.test(reason)) say('net', reason, request.url());
   });
+  const picture = async () => {
+    try {
+      return await page.screenshot({animations: 'disabled', timeout: 8_000});
+    } catch {
+      return await page.locator('.kids-stage').screenshot({animations: 'disabled', timeout: 5_000});
+    }
+  };
   return {
-    ...tools((expr) => page.evaluate(expr), () => page.screenshot(), errors),
+    ...tools((expr) => page.evaluate(expr), picture, errors),
     goto: (url) => page.goto(url, {waitUntil: 'commit'}),
     hold: async (x, y, ms) => { await page.mouse.move(x, y); await page.mouse.down(); await sleep(ms); await page.mouse.up(); },
   };
@@ -520,8 +529,10 @@ export function judgeFailureScreen(seen, readQr = null) {
 }
 
 async function loadQrReader() {
-  const file = resolve(HERE, '../projects/commons/web/src/perf/readQr.js');
-  return existsSync(file) ? (await import(pathToFileURL(file).href)).readQr : null;
+  for (const file of [join(HERE, 'readQr.js'), resolve(HERE, '../projects/commons/web/src/perf/readQr.js')]) {
+    if (existsSync(file)) return (await import(pathToFileURL(file).href)).readQr;
+  }
+  return null;
 }
 
 /** Tells the open game's launcher that the game failed, as its page would, and looks at what a player then gets. */
@@ -554,9 +565,9 @@ async function verifyFailureScreen(tab, {shotsDir, tag}) {
   await sleep(700);
   const reader = await loadQrReader();
   const wrong = judgeFailureScreen(seen && await tab.js(look), reader);
-  await tab.shot(shotsDir, `${wrong ? 'failure-screen-wrong' : 'failure-screen'}-${tag}`);
+  const shot = await tab.shot(shotsDir, `${wrong ? 'failure-screen-wrong' : 'failure-screen'}-${tag}`).catch(() => null);
   if (wrong) throw new Error(wrong);
-  return {qr: reader ? 'read' : 'drawn'};
+  return {qr: reader ? 'read' : 'drawn', ...(shot ? {} : {shot: 'skipped'})};
 }
 
 /** The checks of every engine asked for. Chromium's keep their plain names, and WebKit's begin with `webkit_`. */
