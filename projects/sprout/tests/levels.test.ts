@@ -159,6 +159,8 @@ describe("what the result changes", () => {
   test("Eyes decides the readings, and an unchecked line leaves them alone", () => {
     expect([0, 1, 2, 3, 5].map((level) => readingModeFor(measured(level)))).toEqual(["reading", "both", "both", "hanzi", "hanzi"]);
     expect(readingModeFor(notChecked("timed_out"))).toBeNull();
+    // Reading through the other language says nothing about these sounds.
+    expect([0, 1, 4].map((level) => readingModeFor(measured(level), true))).toEqual(["reading", "both", "both"]);
   });
 
   test("only someone who catches nothing yet gets slow clips", () => {

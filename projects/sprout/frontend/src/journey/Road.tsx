@@ -10,6 +10,7 @@ export const stateNames: Record<StopState, string> = {
   done: "Done",
   known: "You know this",
   skipped: "Skipped",
+  assumed: "You know this",
   active: "Start here",
   upcoming: "Up next",
 };

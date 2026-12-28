@@ -24,7 +24,11 @@ interface TableOptions extends Pick<ShellProps, "lane" | "userId" | "prefs"> {
   ready: boolean;
   settled: boolean;
   prefer: readonly string[];
+  /** Patterns the starting check says the learner knows. */
+  known?: readonly string[];
   recent: readonly RecentBite[];
+  /** New words are waiting, so the learner's own table brings back bites they have played. */
+  oldFirst?: boolean;
 }
 
 export interface Playing {
@@ -35,7 +39,7 @@ export interface Playing {
   substituted: boolean;
 }
 
-export function useTable({ lane, userId, prefs, companion, bites, ready, settled, prefer, recent }: TableOptions) {
+export function useTable({ lane, userId, prefs, companion, bites, ready, settled, prefer, known, recent, oldFirst = false }: TableOptions) {
   const [tables, setTables] = useState<TableSummary[] | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [table, setTable] = useState<TableDetail | null>(null);
@@ -132,7 +136,7 @@ export function useTable({ lane, userId, prefs, companion, bites, ready, settled
     if (!alone || !ready) return;
     if (solo?.lane === lane && solo.day === today && !(provisional && (settled || provisional !== bites))) return;
     const saved = loadSolo(userId, lane, today);
-    const next = saved ?? { lane, day: today, bites: proposeDishes(dinerFor(today, `${userId} ${today}`)), done: {}, locked: false };
+    const next = saved ?? { lane, day: today, bites: proposeDishes({ ...dinerFor(today, `${userId} ${today}`), known, oldFirst }), done: {}, locked: false };
     setProvisional(saved || settled ? null : bites);
     setSolo(next);
   });

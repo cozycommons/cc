@@ -7,6 +7,7 @@ import type { Lane, MinimalPair, PhrasePack } from "../api";
 import { SpeakView } from "../components/SpeakView";
 import { ToneMirrorView } from "../components/ToneMirrorView";
 import { phraseIn } from "../languages";
+import { useLevels } from "../level/useLevels";
 
 interface TonePhrase {
   hanzi: string;
@@ -51,6 +52,9 @@ export function PracticeSection({
   onWarmPack,
 }: PracticeSectionProps) {
   const [view, setView] = useState("phrases");
+  const { plan, newWordsWait } = useLevels();
+  /** While new words wait, the level before comes back. */
+  const startBand = plan && Math.max(1, plan.missions - (newWordsWait ? 1 : 0));
   const [picked, setPicked] = useState<{ lane: Lane; phrase: TonePhrase } | null>(null);
   const defaultPhrase = useMemo<TonePhrase>(() => {
     const first = packs[0]?.items[0];
@@ -85,6 +89,7 @@ export function PracticeSection({
           packs={packs}
           packSourceLabel={packSourceLabel}
           minimalPairs={minimalPairs}
+          startBand={startBand}
           onImportPack={onImportPack}
           onSelectTonePhrase={(hanzi, reading, units) => {
             setPicked({ lane, phrase: { hanzi, reading, units } });

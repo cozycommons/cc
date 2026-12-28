@@ -189,7 +189,7 @@ beforeEach(() => {
     return Response.json({});
   }));
   props = {
-    active: true, feedLibrary: library, level: null, focus: null, lane: "cantonese", userId: "u1", prefs: defaultUserPrefs,
+    active: true, feedLibrary: library, focus: null, lane: "cantonese", userId: "u1", prefs: defaultUserPrefs,
     onOpenDisplay: vi.fn(), onOpenCourses: vi.fn(), onPrefsChange: vi.fn(async () => undefined), onOpenClip: vi.fn(),
     onOpenCourseLesson: vi.fn(), onShadow: vi.fn(), onStateChanged: vi.fn(async () => undefined),
   };

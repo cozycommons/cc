@@ -14,6 +14,8 @@ interface LaneStop {
 
 export interface Stop extends Record<StarterLanguage, LaneStop> {
   id: string;
+  /** From 1 to 6. Someone who has shown this level with people already knows the stop. */
+  level: number;
   title: string;
   blurb: string;
   why: string;
@@ -35,6 +37,7 @@ export const chapters: readonly Chapter[] = [
     stops: [
       {
         id: "aha-moments",
+        level: 2,
         title: "Aha Moments",
         blurb: "React naturally when something clicks.",
         why: "It is one word, it goes first, and you will hear it in every family story.",
@@ -44,6 +47,7 @@ export const chapters: readonly Chapter[] = [
       },
       {
         id: "say-actually",
+        level: 2,
         title: "Say “Actually”",
         blurb: "Soften an opinion and add nuance.",
         why: "原來 is what you found out. 其實 is what you let on.",
@@ -53,6 +57,7 @@ export const chapters: readonly Chapter[] = [
       },
       {
         id: "give-reasons",
+        level: 3,
         title: "Give Reasons",
         blurb: "Connect the cause to the punchline.",
         why: "Now that you can share an opinion, people will ask you why.",
@@ -62,6 +67,7 @@ export const chapters: readonly Chapter[] = [
       },
       {
         id: "push-back-gently",
+        level: 3,
         title: "Push Back Gently",
         blurb: "Win a friendly debate.",
         why: "It bends the same two-part shape as 因為…所以 the other way.",
@@ -78,6 +84,7 @@ export const chapters: readonly Chapter[] = [
     stops: [
       {
         id: "compare-anything",
+        level: 3,
         title: "Compare Anything",
         blurb: "Paint a vivid picture.",
         why: "Your sentences hold together now. This makes them fun to listen to.",
@@ -92,6 +99,7 @@ export const chapters: readonly Chapter[] = [
       },
       {
         id: "instant-reactions",
+        level: 3,
         title: "Instant Reactions",
         blurb: "Say what happens right after.",
         why: "Two small words turn any two actions into a story.",
@@ -101,6 +109,7 @@ export const chapters: readonly Chapter[] = [
       },
       {
         id: "close-enough",
+        level: 2,
         title: "Almost & Close Enough",
         blurb: "Stall, estimate and round off.",
         why: "It answers “are you ready yet?”, which you will be asked today.",
@@ -115,6 +124,7 @@ export const chapters: readonly Chapter[] = [
       },
       {
         id: "let-it-go",
+        level: 2,
         title: "Let It Go",
         blurb: "Shrug things off naturally.",
         why: "Every debate you can start now needs a graceful way out.",
@@ -131,6 +141,7 @@ export const chapters: readonly Chapter[] = [
     stops: [
       {
         id: "meet-someone",
+        level: 1,
         title: "Meet Someone",
         blurb: "Your name, a greeting, where your family is from.",
         why: "You have the glue. Time to use it with someone new.",
@@ -158,6 +169,7 @@ export const chapters: readonly Chapter[] = [
       },
       {
         id: "order-tea-and-food",
+        level: 2,
         title: "Order Tea & Food",
         blurb: "Choose, customize and get the bill.",
         why: "New friends get hungry. This covers the whole meal.",
@@ -183,6 +195,7 @@ export const chapters: readonly Chapter[] = [
       },
       {
         id: "house-rules",
+        level: 2,
         title: "House Rules",
         blurb: "Playful family banter.",
         why: "Teasing is how family says hello. Start with the rules.",
@@ -197,6 +210,7 @@ export const chapters: readonly Chapter[] = [
       },
       {
         id: "family-catch-up",
+        level: 4,
         title: "Family Catch-Up",
         blurb: "Compliments and stories.",
         why: "It uses everything so far: a surprise, a reason and a kind word.",
@@ -241,7 +255,8 @@ export function phrasesOf(stop: Stop, lane: StarterLanguage): Phrase[] {
   }));
 }
 
-export type StopState = "done" | "known" | "skipped" | "active" | "upcoming";
+/** `known` is the learner's own mark. `assumed` comes from the starting check: it can be played, and is never counted as done. */
+export type StopState = "done" | "known" | "skipped" | "assumed" | "active" | "upcoming";
 
 export interface StopProgress {
   stop: Stop;
@@ -254,28 +269,25 @@ export interface StopProgress {
 
 export const markKey = (stop: Stop, lane: StarterLanguage) => `${lane}-${stop.id}`;
 
+/** `shown` is the highest level the learner has shown with people, or null when nobody has checked. */
 export function journeyOf(
   lane: StarterLanguage,
   marks: JourneyMarks,
   masteryOf: (id: string) => NodeMastery,
+  shown: number | null = null,
 ): StopProgress[] {
-  let started = false;
-  return stops.map((stop, index) => {
+  const entries = stops.map((stop, index): StopProgress => {
     const levels = stop[lane].nodes.map(masteryOf);
     const total = levels.length;
     const spoken = levels.filter((level) => level >= 2).length;
-    const settled = spoken === total ? "done" : marks[markKey(stop, lane)];
-    const active = !settled && !started;
-    const state: StopState = active ? "active" : (settled ?? "upcoming");
-    started ||= active;
     const share = levels.reduce<number>((sum, level) => sum + Math.min(level, 2), 0) / (total * 2);
-    return {
-      stop,
-      number: index + 1,
-      state,
-      spoken,
-      total,
-      share: state === "known" ? 1 : share,
-    };
+    const settled = spoken === total ? "done" : marks[markKey(stop, lane)];
+    // A stop the learner has begun is theirs to finish.
+    const state: StopState = settled ?? (shown !== null && share === 0 && stop.level <= shown ? "assumed" : "upcoming");
+    return { stop, number: index + 1, state, spoken, total, share: state === "known" ? 1 : share };
   });
+  const open = entries.filter(({ state }) => state === "assumed");
+  const hardest = Math.max(...open.map(({ stop }) => stop.level));
+  const start = entries.find(({ state }) => state === "upcoming") ?? open.find(({ stop }) => stop.level === hardest);
+  return entries.map((entry) => (entry === start ? { ...entry, state: "active" } : entry));
 }

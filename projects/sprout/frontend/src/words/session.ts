@@ -42,12 +42,16 @@ export function isKnown(item: StudyItem, known: readonly KnownWord[]): boolean {
   return known.some((w) => w.lane === saved.lane && w.word === saved.word && w.reading === saved.reading);
 }
 
-export function dueSession(items: readonly StudyItem[], known: readonly KnownWord[], now: number): StudyItem[] {
+/** When new words wait, old ones take their place, early if none is due. A learner with only new words still gets them. */
+export function dueSession(items: readonly StudyItem[], known: readonly KnownWord[], now: number, newWordsWait = false): StudyItem[] {
   const tapped = known.filter((word) => word.source === "tap");
-  return items
-    .filter((item) => item.card.due_at <= now && !(item.saved && isKnown(item, tapped)))
-    .sort((a, b) => a.card.due_at - b.card.due_at)
-    .slice(0, SESSION_SIZE);
+  const open = items
+    .filter((item) => !(item.saved && isKnown(item, tapped)))
+    .sort((a, b) => a.card.due_at - b.card.due_at);
+  const due = open.filter((item) => item.card.due_at <= now);
+  const old = newWordsWait && due.length > 0 ? open.filter((item) => item.card.reps > 0) : [];
+  const oldDue = old.filter((item) => item.card.due_at <= now);
+  return [oldDue, old, due].find((list) => list.length > 0)?.slice(0, SESSION_SIZE) ?? [];
 }
 
 export function nextTurns(queue: readonly Turn[], passed: boolean): Turn[] {

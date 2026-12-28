@@ -115,6 +115,7 @@ describe("Sprout frontend", () => {
     window.sessionStorage.clear();
     clearScreening();
     clearFridgeDataCache();
+    vi.stubGlobal("CSS", { escape: (name: string) => name, supports: () => false });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -773,9 +774,9 @@ describe("Sprout frontend", () => {
     expect(places()).toBe("journey/courses");
     await openTab("Words");
     expect(places()).toBe("words/courses");
-    await act(async () => container.querySelector<HTMLElement>('[aria-label="Display settings"]')?.click());
+    await act(async () => container.querySelector<HTMLElement>('[aria-label="Settings"]')?.click());
     await act(async () => vi.dynamicImportSettled());
-    const sheet = () => document.querySelector('[aria-label="Close display settings"]');
+    const sheet = () => document.querySelector('[aria-label="Close settings"]');
     expect(sheet()).toBeTruthy();
 
     await back("journey/courses");

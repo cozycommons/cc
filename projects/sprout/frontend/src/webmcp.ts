@@ -87,7 +87,7 @@ export function registerSproutTools() {
     {
       name: "sprout_progress_summary",
       description:
-        "Read-only summary of the signed-in learner's Sprout progress: active language lane, 4-axis level profiles, review queue stats, personal corpus count, completed course lessons, and recent tutor sessions.",
+        "Read-only summary of the signed-in learner's Sprout progress: active language lane, four level lines with whether each was measured, told by the learner or not checked, older level bands, review queue stats, personal corpus count, completed course lessons, and recent tutor sessions.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true, untrustedContentHint: false, consequentialHint: false },
       execute: async (input) => {
@@ -101,6 +101,7 @@ export function registerSproutTools() {
             bridge_visible: state.prefs.bridge_visible,
             script_mode: state.prefs.script_mode,
             level_profiles: state.level_profiles,
+            levels: state.levels ?? {},
             completed_lessons: completedLessons,
             stats: {
               total_cards: state.stats.total_cards,

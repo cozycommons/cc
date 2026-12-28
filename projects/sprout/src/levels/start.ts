@@ -75,10 +75,13 @@ export function newWordsWait(lines: LaneLevels["lines"], day: string): boolean {
   return opened !== "" && day < addDays(opened, RE_TUNE_DAYS);
 }
 
-/** Reading is hidden from someone who does not read, and the readings from someone who does not need them. */
-export function readingModeFor(eyes: LineResult): ReadingMode | null {
+/**
+ * Characters are hidden from someone who does not read, and readings from someone who does not need them.
+ * A person who reads through their other language knows the characters and not these sounds, so they keep both.
+ */
+export function readingModeFor(eyes: LineResult, speaksOther = false): ReadingMode | null {
   if (!known(eyes)) return null;
-  return eyes.level === 0 ? "reading" : eyes.level <= 2 ? "both" : "hanzi";
+  return eyes.level === 0 ? "reading" : eyes.level <= 2 || speaksOther ? "both" : "hanzi";
 }
 
 /** Clips play at normal speed for anyone who has caught one. */

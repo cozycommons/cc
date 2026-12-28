@@ -3,7 +3,9 @@ import { Button } from "@ui-sdk/react/button";
 import { BookOpen, ChevronLeft, Mic, Volume2, VolumeX, X } from "lucide-react";
 import type { AvatarId, BiteFeedback } from "../../../src/contracts/table.ts";
 import type { BiteAudio, BiteItem } from "../../../src/contracts/watch.ts";
-import { isScored, scriptTag } from "../languages";
+import { hasStarterContent, isScored, scriptTag } from "../languages";
+import { ProbeRun } from "../level/ProbeRun";
+import { useLevels } from "../level/useLevels";
 import type { FridgeLibraryItem } from "../api";
 import type { ShellProps } from "../shell";
 import { patternIdsIn, spokenNodeIds } from "../graph/core";
@@ -15,6 +17,9 @@ import { shareText } from "./share";
 import { loadClipBite, type ClipBite } from "./clip";
 import type { Pool } from "./openBites";
 
+/** "Too easy" moves the learner's level and says nothing about the bite. */
+export type BiteAnswer = BiteFeedback | "too_easy";
+
 interface BitePlayerProps extends Pick<ShellProps, "prefs" | "onShadow" | "onOpenCourseLesson"> {
   bite: BiteItem;
   pool: Pool;
@@ -24,7 +29,7 @@ interface BitePlayerProps extends Pick<ShellProps, "prefs" | "onShadow" | "onOpe
   companion: AvatarId;
   onProgress: () => void;
   onFinish: (score: number | null) => void;
-  onFeedback: (feedback: BiteFeedback) => Promise<unknown>;
+  onFeedback: (feedback: BiteAnswer) => Promise<unknown>;
   onUnavailable: () => void;
   onClose: () => void;
 }
@@ -51,6 +56,8 @@ export function BitePlayer({
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const [finished, setFinished] = useState(false);
+  const [probing, setProbing] = useState(false);
+  const { levels, plan } = useLevels();
   const [problem, setProblem] = useState<string | null>(null);
   const audio = useClipAudio(feedLibrary);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -103,6 +110,9 @@ export function BitePlayer({
     </>
   );
 
+  /** For someone who reads more than they hear, the words stay hidden until they have answered by ear. */
+  const soundFirst = plan?.route === "sound_first";
+
   const lessons = uniqueCourses([
     ...(bite.courseRefs ?? []),
     ...coursesOf(graph, bite.patternTags.map((id) => `pattern:${id}`)),
@@ -144,6 +154,7 @@ export function BitePlayer({
       return;
     }
     setFinished(true);
+    setProbing(levels !== null);
     onFinish(scoreOf(steps, answers));
   }
 
@@ -181,7 +192,10 @@ export function BitePlayer({
       {problem && <p className="tb-problem" role="alert">{problem}</p>}
       {loading && <p role="status">Loading the clip</p>}
 
-      {!loading && finished && <Receipt text={receiptText} companion={companion} onFeedback={onFeedback} onClose={onClose}>{course}</Receipt>}
+      {finished && probing && hasStarterContent(bite.lane) && (
+        <ProbeRun lane={bite.lane} readingMode={prefs.reading_mode} onDone={() => setProbing(false)} />
+      )}
+      {!loading && finished && !(probing && hasStarterContent(bite.lane)) && <Receipt text={receiptText} companion={companion} onFeedback={onFeedback} onClose={onClose}>{course}</Receipt>}
 
       {!loading && !finished && step && (
         <div className="tb-step" key={index}>
@@ -215,7 +229,7 @@ export function BitePlayer({
                 <p className="tb-eyebrow">{step.prompt}</p>
                 {step.ask === "meaning" && (
                   <>
-                    {script(step.phrase.text, readingOf(step.phrase))}
+                    {!(soundFirst && step.phrase.audio && answers[index] === undefined) && script(step.phrase.text, readingOf(step.phrase))}
                     {sound(step.phrase.audio, "the line")}
                   </>
                 )}
@@ -276,11 +290,11 @@ export function BitePlayer({
   );
 }
 
-const feedbackNames: Record<BiteFeedback, string> = { again: "I'd play it again", boring: "Boring", too_hard: "Too hard" };
+const feedbackNames: Record<BiteAnswer, string> = { again: "I'd play it again", boring: "Boring", too_easy: "Too easy", too_hard: "Too hard" };
 
 function Feedback({ onFeedback }: Pick<BitePlayerProps, "onFeedback">) {
   const [sent, setSent] = useState<"none" | "sending" | "saved" | "failed">("none");
-  const send = (value: BiteFeedback) => {
+  const send = (value: BiteAnswer) => {
     setSent("sending");
     onFeedback(value).then(() => setSent("saved"), () => setSent("failed"));
   };
@@ -288,7 +302,7 @@ function Feedback({ onFeedback }: Pick<BitePlayerProps, "onFeedback">) {
   return (
     <div className="tb-row" role="group" aria-label="How was it?">
       <span>How was it?</span>
-      {(Object.keys(feedbackNames) as BiteFeedback[]).map((value) => (
+      {(Object.keys(feedbackNames) as BiteAnswer[]).map((value) => (
         <Button key={value} className="tb-ghost" disabled={sent === "sending"} onClick={() => send(value)}>{feedbackNames[value]}</Button>
       ))}
       {sent === "failed" && <p role="status">That did not save. Try again.</p>}

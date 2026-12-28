@@ -688,6 +688,15 @@ li[data-state="active"] .jn-label strong {
   color: var(--on-accent);
 }
 
+.jn-stone[data-state="assumed"]::before {
+  background: var(--accent-soft);
+  box-shadow: inset 0 -5px 0 var(--accent-line);
+}
+
+.jn-stone[data-state="assumed"] .jn-mark {
+  color: var(--accent-deep);
+}
+
 .jn-stone[data-state="active"]::before {
   background: #fffdf8;
   box-shadow: inset 0 -5px 0 var(--accent-line), 0 0 0 2px var(--accent);

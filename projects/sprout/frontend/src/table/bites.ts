@@ -27,13 +27,17 @@ interface Diner {
   day: string;
   seed: string;
   prefer?: readonly string[];
+  /** Patterns the starting check says the learner knows. They come up only when nothing else is left. */
+  known?: readonly string[];
   /** The last day each bite was played. */
   seen?: ReadonlyMap<string, string>;
+  /** Bites already played come first, the one played longest ago at the front. */
+  oldFirst?: boolean;
 }
 
 /** Unseen bites first, then the ones played longest ago. Today's own plays do not count, so another device picks the same bites. */
 function pick(slot: number, diner: Diner, taken: readonly BiteItem[]): BiteItem | undefined {
-  const { feed, lane, kids, day, seed, prefer = [], seen } = diner;
+  const { feed, lane, kids, day, seed, prefer = [], known = [], seen, oldFirst = false } = diner;
   const free = (bite: BiteItem) => bite.lane === lane && (!kids || bite.kidSafe) && !taken.some(({ id }) => id === bite.id);
   const lastPlayed = (bite: BiteItem) => {
     const last = seen?.get(bite.id) ?? "";
@@ -44,9 +48,14 @@ function pick(slot: number, diner: Diner, taken: readonly BiteItem[]): BiteItem 
   const starters = dishesFrom(slot, lane, day).filter(free);
   const all = [...shared, ...starters];
   const oldest = all.map(lastPlayed).sort()[0];
+  const isKnown = (bite: BiteItem) => bite.patternTags.some((tag) => known.includes(tag));
+  const unseen = [clips, shared, starters].map((bites) => bites.filter((bite) => !lastPlayed(bite)));
   const choices =
-    [clips, shared, starters].map((bites) => bites.filter((bite) => !lastPlayed(bite))).find((bites) => bites.length > 0) ??
+    unseen.map((bites) => bites.filter((bite) => !isKnown(bite))).find((bites) => bites.length > 0) ??
+    unseen.find((bites) => bites.length > 0) ??
     all.filter((bite) => lastPlayed(bite) === oldest);
+  const played = oldFirst ? all.filter(lastPlayed).sort((a, b) => lastPlayed(a).localeCompare(lastPlayed(b))) : [];
+  if (played.length > 0) return played[0];
   const before = taken[taken.length - 1]?.kind;
   return (
     choices.find((bite) => bite.patternTags.some((tag) => prefer.includes(tag))) ??

@@ -11,6 +11,7 @@ import { Critter } from "../critters/Critter";
 import { graphApi } from "../clients/graph";
 import { usePublished } from "../graph/feed";
 import { LazyBoundary } from "../LazyBoundary";
+import { useLevels } from "../level/useLevels";
 import { learnerStorage } from "../learnerStorage";
 import type { LibrarySection } from "../navigation";
 import type { ShadowRequest, ShellProps } from "../shell";
@@ -101,7 +102,8 @@ export function JourneyView({
   const progress = useProgress(graph);
   const words = useLearnedWords(lane, cards);
   const { masteryOf } = progress;
-  const journey = journeyOf(lane, prefs.journey_marks, masteryOf);
+  const { shownMouth, newWordsWait, report } = useLevels();
+  const journey = journeyOf(lane, prefs.journey_marks, masteryOf, shownMouth);
   const active = journey.find((entry) => entry.state === "active") ?? null;
   const travelled = journey.filter(({ state }) => state === "done" || state === "known").length;
   const [companion, kidsOnly] = [companionOf(prefs), prefs.audience_preset === "kids"];
@@ -118,11 +120,16 @@ export function JourneyView({
     companion,
     bites: published.bites,
     ready: loaded || waited || fridgeFailed || published.failed,
-    settled: loaded && fridgeLive,
+    // The first bites wait for the starting check, which may change them.
+    settled: loaded && fridgeLive && prefs.onboarding_completed,
     prefer: (active?.stop[lane].nodes ?? []).flatMap((id) =>
       id.startsWith("pattern:") && masteryOf(id) === 0 ? [id.slice("pattern:".length)] : [],
     ),
+    known: journey.flatMap(({ stop, state }) =>
+      state === "assumed" ? stop[lane].nodes.flatMap((id) => (id.startsWith("pattern:") ? [id.slice("pattern:".length)] : [])) : [],
+    ),
     recent: recentBites,
+    oldFirst: newWordsWait,
   });
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
@@ -243,7 +250,12 @@ export function JourneyView({
           onOpenCourseLesson={onOpenCourseLesson}
           onProgress={() => void progress.refresh()}
           onFinish={(score) => finish(playing, score)}
-          onFeedback={(feedback) => record(playing, feedback)}
+          onFeedback={async (feedback) => {
+            if (feedback !== "too_easy") await record(playing, feedback);
+            if (feedback === "too_easy" || feedback === "too_hard") {
+              await report({ line: playing.bite.kind === "speak" ? "mouth" : "ear", kind: feedback, item: playing.bite.id });
+            }
+          }}
           onUnavailable={() => setPlaying(table.open(playing.slot, true))}
           onClose={() => setPlaying(null)}
         />

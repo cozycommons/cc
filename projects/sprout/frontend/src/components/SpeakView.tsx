@@ -12,6 +12,8 @@ interface SpeakViewProps {
   packs: PhrasePack[];
   packSourceLabel?: string;
   minimalPairs: MinimalPair[];
+  /** The level of the first pack to show. The learner's own pick wins. */
+  startBand?: number | null;
   onImportPack: (packId: string, itemId?: string) => Promise<void>;
   onSelectTonePhrase: (hanzi: string, reading: string, units: [string, string][]) => void;
   onWarmPack?: (pack: PhrasePack) => void;
@@ -19,18 +21,26 @@ interface SpeakViewProps {
 
 const LEVELS = ["ALL", "L1", "L2", "L3", "L4"] as const;
 
+/** The first pack at this level, or at the nearest one below it. */
+export function firstPack(packs: readonly PhrasePack[], band: number | null): PhrasePack | null {
+  const below = band === null ? [] : packs.filter((pack) => pack.band <= band);
+  const best = Math.max(...below.map((pack) => pack.band));
+  return below.find((pack) => pack.band === best) ?? packs[0] ?? null;
+}
+
 export function SpeakView({
   lane,
   bridgeVisible,
   packs,
   packSourceLabel = "PHRASE PACKS",
   minimalPairs,
+  startBand = null,
   onImportPack,
   onSelectTonePhrase,
   onWarmPack,
 }: SpeakViewProps) {
   const [levelFilter, setLevelFilter] = useState<(typeof LEVELS)[number]>("ALL");
-  const [selectedPackId, setSelectedPackId] = useState<string>(packs[0]?.id ?? "");
+  const [selectedPackId, setSelectedPackId] = useState<string | null>(null);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const abortPlayRef = useRef(false);
@@ -41,8 +51,8 @@ export function SpeakView({
   );
 
   const activePack = useMemo(() => {
-    return visiblePacks.find((p) => p.id === selectedPackId) ?? visiblePacks[0] ?? null;
-  }, [visiblePacks, selectedPackId]);
+    return visiblePacks.find((p) => p.id === selectedPackId) ?? firstPack(visiblePacks, startBand);
+  }, [visiblePacks, selectedPackId, startBand]);
 
   useEffect(() => {
     if (activePack && onWarmPack) {

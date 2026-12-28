@@ -74,6 +74,7 @@ describe("JourneyView", () => {
   let seated: boolean;
   let saveFeedback = false;
   let slowBites: Promise<Response> | null = null;
+  let checked = true;
   let [mastered, lockedDay]: [string[], unknown] = [[], null];
   const onOpenClip = vi.fn();
   const onOpenCourseLesson = vi.fn();
@@ -87,7 +88,7 @@ describe("JourneyView", () => {
   const onShadow = vi.fn<(request: ShadowRequest) => void>();
 
   function Harness({ feed, lane }: { feed: boolean; lane: (typeof lanes)[number] }) {
-    const [prefs, setPrefs] = useState<UserPrefs>(defaultUserPrefs);
+    const [prefs, setPrefs] = useState<UserPrefs>({ ...defaultUserPrefs, onboarding_completed: checked });
     return (
       <JourneyView
         lane={lane}
@@ -405,6 +406,19 @@ describe("JourneyView", () => {
     slowBites = null;
     await settle();
     expect(locks()).toEqual(["the-last-egg-waffle"]);
+  });
+
+  test("the first bites are not made final until the starting check is done or skipped", async () => {
+    const locks = () => requests.filter(({ url }) => url.endsWith("/bites/day"));
+    checked = false;
+    await render(true);
+    checked = true;
+    expect(container.querySelectorAll(".jn-bite")).toHaveLength(3);
+    expect(locks()).toEqual([]);
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render(true);
+    expect(locks()).toHaveLength(1);
   });
 
   test("a second device shows the same solo bites after the learner's mastery changes", async () => {

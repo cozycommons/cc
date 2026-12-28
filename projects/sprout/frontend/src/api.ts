@@ -1,3 +1,4 @@
+import type { CheckInput, LaneLevels, LevelEventInput, LevelsByLane, Line } from "../../src/contracts/levels.ts";
 import type { RecentBite } from "../../src/contracts/table.ts";
 import type { LaneType } from "../../src/contracts/watch.ts";
 import type { CardText, ReviewExtras, UserPrefs } from "../../src/contracts/words.ts";
@@ -67,6 +68,8 @@ export interface SproutState {
   user_prefs: UserPrefs;
   prefs: SproutPrefs;
   level_profiles: Record<string, LevelProfile>;
+  /** The four lines of each language. A language nobody has started has none. */
+  levels?: LevelsByLane;
   /** The cards due first. `stats.total_cards` counts them all and `allCards` loads them. */
   ear_cards: EarCard[];
   tutor_sessions: TutorSession[];
@@ -261,14 +264,14 @@ export const sproutApi = {
       method: "POST",
       body: JSON.stringify({ card_id, rating, ...extras }),
     }),
-  saveLevelSet: (input: {
-    lane: LaneType;
-    ear_band: number;
-    tone_score: number;
-    read_band: number;
-    speak_band: number;
-    summary: string;
-  }) => api<LevelProfile>("/api/sprout/level-set", { method: "POST", body: JSON.stringify(input) }),
+  saveCheck: (input: CheckInput) => api<LaneLevels>("/api/sprout/levels/check", { method: "POST", body: JSON.stringify(input) }),
+  levelEvent: (input: LevelEventInput) => api<LaneLevels>("/api/sprout/levels/event", { method: "POST", body: JSON.stringify(input) }),
+  settleLevels: (day: string) =>
+    api<{ moved: { lane: string; line: Line; from: number; to: number }[]; levels: LevelsByLane }>(
+      "/api/sprout/levels/settle",
+      { method: "POST", body: JSON.stringify({ day }) },
+      true,
+    ),
   searchCorpus: (q = "", language?: LaneType) => {
     const qs = new URLSearchParams({ include_open: "1" });
     if (q) qs.set("q", q);
