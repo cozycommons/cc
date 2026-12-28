@@ -58,7 +58,7 @@ function track(set, promise) {
   promise.then(done, done);
   return promise;
 }
-const settled = (set) => Promise.allSettled([...set]);
+const settled = (set) => Promise.allSettled(set);
 
 function savedCook(cook, legacyId = legacySession()) {
   const body = toServer(cook);
