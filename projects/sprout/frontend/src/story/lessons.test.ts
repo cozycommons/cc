@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
 import { isPicture } from "./art/Picture";
-import { lessonKey, lessons, lessonsFor, levels } from "./lessons";
+import { levelName } from "../../../src/levels/start.ts";
+import { coreNode } from "../graph/core";
+import { stories, storiesFor, storyKey } from "./catalog";
+import { lessons } from "./lessons";
 import { spacedPinyin, syllablesOf } from "./lines";
 import type { Beat, Lesson, Line, Story, StoryLane } from "./types";
 
@@ -23,7 +26,7 @@ function linesOf(story: Story): Line[] {
 }
 
 function picturesOf(lesson: Lesson, story: Story): string[] {
-  const found = [lesson.cover as string, levels[lesson.level].picture as string];
+  const found = [lesson.cover as string];
   walk(story, (key, value) => {
     if ((key === "picture" || key === "scene") && typeof value === "string") found.push(value);
   });
@@ -39,24 +42,20 @@ describe("the first chapter", () => {
     expect(of("cantonese")).toEqual([1, 2, 3]);
     expect(of("mandarin")).toEqual([2, 4, 5, 7]);
     expect(new Set(lessons.map((lesson) => lesson.id)).size).toBe(lessons.length);
-    expect(new Set(plays.map(({ lesson, lane }) => lessonKey(lesson, lane))).size).toBe(plays.length);
+    expect(new Set(plays.map(({ lesson, lane }) => storyKey(lesson, lane))).size).toBe(plays.length);
     expect(lessons.find((lesson) => lesson.number === 7)?.level).toBe(2);
   });
 
-  test("names a level by what people do back, with a picture and no number", () => {
-    expect(levels[1].name).toBe("They answer you");
-    expect(levels[2].name).toBe("They feed you");
-    for (const { name, picture } of Object.values(levels)) {
-      expect(name).not.toMatch(/\d/);
-      expect(isPicture(picture)).toBe(true);
-    }
+  test("Home's list and the lessons are the same stories, under the names of the level check", () => {
+    expect(lessons.map(({ id }) => id)).toEqual(stories.map(({ id }) => id));
+    expect([...new Set(stories.map(({ level }) => levelName(level)))]).toEqual(["They Answer You", "They Feed You"]);
   });
 
   test("puts a child's lessons first for a child and last for a grown-up", () => {
-    expect(lessonsFor("cantonese", true).map((lesson) => lesson.number)).toEqual([3, 1, 2]);
-    expect(lessonsFor("cantonese", false).map((lesson) => lesson.number)).toEqual([1, 2, 3]);
-    expect(lessonsFor("mandarin", true).map((lesson) => lesson.number)).toEqual([4, 2, 5, 7]);
-    expect(lessonsFor("mandarin", false).map((lesson) => lesson.number)).toEqual([2, 5, 4, 7]);
+    expect(storiesFor("cantonese", true).map((lesson) => lesson.number)).toEqual([3, 1, 2]);
+    expect(storiesFor("cantonese", false).map((lesson) => lesson.number)).toEqual([1, 2, 3]);
+    expect(storiesFor("mandarin", true).map((lesson) => lesson.number)).toEqual([4, 2, 5, 7]);
+    expect(storiesFor("mandarin", false).map((lesson) => lesson.number)).toEqual([2, 5, 4, 7]);
   });
 });
 
@@ -139,6 +138,22 @@ describe.each(named)("%s", (_, { lesson, lane, story }) => {
       if ((key === "ask" || key === "note" || key === "move" || key === "name") && typeof value === "string") words.push(value);
     });
     for (const text of words) expect(text.length, text).toBeLessThanOrEqual(64);
+  });
+});
+
+describe.each(named)("the words met in %s", (_, { lesson, lane, story }) => {
+  test("each is said in the story, with that reading", () => {
+    const words = lesson.words[lane] ?? [];
+    expect(words.length).toBeGreaterThan(0);
+    for (const { text, reading } of words) {
+      const found = linesOf(story).some((line) => {
+        const syllables = syllablesOf(lane, line) ?? [];
+        const at = syllables.map(({ char }) => char).join("").indexOf(text);
+        return at !== -1 && syllables.slice(at, at + text.length).map((syllable) => syllable.reading).join(" ") === reading;
+      });
+      expect(found, `${text} ${reading}`).toBe(true);
+    }
+    for (const pair of lesson.tonePairs ?? []) expect(coreNode(`tone_pair:${pair}`), pair).toBeTruthy();
   });
 });
 

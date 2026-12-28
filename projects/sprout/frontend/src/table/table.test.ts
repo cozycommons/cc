@@ -41,6 +41,17 @@ describe("table bites", () => {
     expect(dishes[2].biteId).toBe("family-spilled-soup");
   });
 
+  test("a bite that uses a word from a finished story comes first, and one character is not enough", () => {
+    const clipless = { ...diner, feed: feedPool([]) };
+    const [plain] = proposeDishes(clipless);
+    const usesWord = open[0].find((bite) => bite.lane === "cantonese" && bite.id !== plain.biteId && bite.kind !== "clip" && bite.phrases.some(({ text }) => text.length > 1));
+    if (!usesWord || usesWord.kind === "clip") throw new Error("no bite to test with");
+    const word = usesWord.phrases.find(({ text }) => text.length > 1)!.text;
+    const [chosen] = proposeDishes({ ...clipless, met: [word] });
+    expect(open[0].find(({ id }) => id === chosen.biteId)).toMatchObject({ phrases: expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining(word) })]) });
+    expect(proposeDishes({ ...clipless, met: [word[0]] })[0].biteId).toBe(plain.biteId);
+  });
+
   test("the starter bites give fourteen different days, starting on a Monday", () => {
     const days = Array.from({ length: 14 }, (_, i) => new Date(Date.UTC(2026, 11, 21 + i)).toISOString().slice(0, 10)).map((day) =>
       [1, 2, 3].map((slot) => dishOfDay(slot, "cantonese", day).id),

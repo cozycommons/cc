@@ -1,12 +1,16 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defaultUserPrefs } from "../../../src/contracts/defaults.ts";
+import type { UserPrefs, UserPrefsPatch } from "../../../src/contracts/words.ts";
+import { dayOf as calendarDay } from "../../../src/levels/days.ts";
 import { learnerStorage } from "../learnerStorage";
+import { storyKey } from "./catalog";
 import { lessons } from "./lessons";
-import { dayOf, forgetStory, loadStory, saveLesson } from "./progress";
+import { doorOf, forgetStory, loadStory, nextStory, saveLesson, useStoryProgress } from "./progress";
 import { StoryChapter, StoryDoor } from "./StoryHome";
 import { StoryPlayer, type StoryPlayerProps } from "./StoryPlayer";
+import { StoryStage } from "./StoryStage";
 import type { StoryLane } from "./types";
 
 const spoken = vi.hoisted(() => [] as string[]);
@@ -95,7 +99,6 @@ describe("the story player", () => {
   test("opens on a cover and waits for a tap before making a sound", async () => {
     const { lesson } = await open("one-word", "cantonese");
     expect(text()).toContain(lesson.title);
-    expect(text()).toContain("They answer you");
     expect(text()).not.toMatch(/level 1|score|\bA1\b/i);
     expect(document.body.querySelector(".st-scene svg.st-picture")).not.toBeNull();
     expect(spoken).toEqual([]);
@@ -202,16 +205,42 @@ describe("the story player", () => {
   });
 });
 
+const dayOf = () => calendarDay(new Date());
+
+/** Home without the rest of Home. */
+function Stories({ lane, kids, start, onSend }: { lane: StoryLane; kids: boolean; start: UserPrefs; onSend: (patch: UserPrefsPatch) => void }) {
+  const [prefs, setPrefs] = useState(start);
+  const [progress, save] = useStoryProgress(null, prefs, async (patch) => {
+    onSend(patch);
+    setPrefs((now) => ({ ...now, journey_marks: patch.journey_marks ?? now.journey_marks }));
+  });
+  const [playing, play] = useState<string | null>(null);
+  const learner = { lane, kids, missions: 1 };
+  return (
+    <>
+      <StoryDoor lane={lane} door={doorOf(learner, progress, dayOf())} progress={progress} onSave={save} onPlay={play} onReply={() => {}} />
+      <StoryChapter lane={lane} kids={kids} companion="shiba" progress={progress} next={nextStory(learner, progress)} onPlay={play} />
+      {playing && (
+        <StoryStage
+          storyId={playing}
+          lane={lane}
+          prefs={prefs}
+          shelf={[]}
+          onShelf={() => {}}
+          onFinish={() => save(storyKey({ id: playing }, lane), { done: dayOf(), reply: undefined, replyOn: undefined, waits: undefined })}
+          onClose={() => play(null)}
+        />
+      )}
+    </>
+  );
+}
+
 describe("stories on Home", () => {
-  const home = async (lane: StoryLane = "cantonese", kids = false) => {
-    const prefs = { ...defaultUserPrefs, audience_preset: kids ? ("kids" as const) : null };
+  const onSend = vi.fn();
+  const home = async (lane: StoryLane = "cantonese", kids = false, prefs: Partial<UserPrefs> = {}) => {
+    onSend.mockClear();
     await act(async () => {
-      root.render(
-        <>
-          <StoryDoor lane={lane} userId={null} prefs={prefs} />
-          <StoryChapter lane={lane} userId={null} prefs={prefs} />
-        </>,
-      );
+      root.render(<Stories lane={lane} kids={kids} start={{ ...defaultUserPrefs, onboarding_completed: true, ...prefs }} onSend={onSend} />);
     });
   };
   const door = () => container.querySelector<HTMLElement>(".st-door");
@@ -221,7 +250,7 @@ describe("stories on Home", () => {
     expect(door()?.dataset.kind).toBe("play");
     expect(door()?.textContent).toContain("The Man With One Word");
     const chapter = container.querySelector(".st-chapter");
-    expect(chapter?.textContent).toContain("They answer you");
+    expect(chapter?.textContent).toContain("They Answer You");
     expect(chapter?.querySelectorAll(".st-card")).toHaveLength(3);
     expect(container.textContent).not.toMatch(/level 1|\bband\b|score/i);
   });
@@ -230,7 +259,7 @@ describe("stories on Home", () => {
     await home("mandarin");
     const chapter = container.querySelector(".st-chapter");
     expect(chapter?.querySelectorAll(".st-card")).toHaveLength(4);
-    expect(chapter?.textContent).toContain("They feed you");
+    expect(chapter?.textContent).toContain("They Feed You");
     expect(chapter?.textContent).toContain("The Waiter Who Hears Exactly What You Say");
   });
 
@@ -241,7 +270,7 @@ describe("stories on Home", () => {
 
   test("playing a story to the end leaves its line on Home for tonight", async () => {
     await home();
-    await press(button(/Play the story/));
+    await press(button("Play"));
     expect(stage()).not.toBeNull();
     await playThrough();
     expect(loadStory(null)["cantonese-one-word"]?.done).toBe(dayOf());
@@ -275,6 +304,26 @@ describe("stories on Home", () => {
     await press(button("Not yet"));
     expect(door()?.textContent).toContain("唔該。");
     expect(loadStory(null)["cantonese-one-word"]).toMatchObject({ reply: "later", waits: 1 });
+  });
+
+  test("a finished story follows the learner to another device, and the road's marks stay", async () => {
+    saveLesson(null, "cantonese-one-word", { done: "2026-01-05" });
+    await home("cantonese", false, { journey_marks: { "cantonese-let-it-go": "known", "story-cantonese-captain-obvious-20260106": "known" } });
+    expect(onSend).toHaveBeenCalledExactlyOnceWith({
+      journey_marks: { "cantonese-let-it-go": "known", "story-cantonese-captain-obvious-20260106": "known", "story-cantonese-one-word-20260105": "known" },
+    });
+    expect(button("Captain Obvious Says Hello, played")).toBeDefined();
+    await press(button("They answered") ?? button("They said yep"));
+    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(Object.keys(onSend.mock.calls[1][0].journey_marks)).toHaveLength(3);
+  });
+
+  test("nothing is sent before the learner's own preferences are here", async () => {
+    saveLesson(null, "cantonese-one-word", { done: "2026-01-05" });
+    await home("cantonese", false, { onboarding_completed: false });
+    await press(button("They answered"));
+    expect(onSend).not.toHaveBeenCalled();
+    expect(loadStory(null)["cantonese-one-word"]?.reply).toBe("said");
   });
 
   test("a story can be opened from the chapter at any time", async () => {

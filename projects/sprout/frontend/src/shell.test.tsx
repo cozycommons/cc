@@ -204,7 +204,7 @@ describe("shell", () => {
     libraries = clips ? [library("sprout-watch-feed")] : [];
     await render();
     expect(selected()).toEqual(["Home"]);
-    expect(container.textContent).toContain("Start here");
+    expect(container.textContent).toContain("Today's 3 bites");
     expect(container.querySelector(".sf-app")?.getAttribute("data-surface")).toBe("paper");
   });
 

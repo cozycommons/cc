@@ -40,6 +40,7 @@ const spies = () => ({
   onLaneChange: vi.fn(async (_: StarterLanguage) => {}),
   onSaveCheck: vi.fn(async (input: CheckInput) => saved(input)),
   onClose: vi.fn(() => {}),
+  onStart: vi.fn(() => {}),
 });
 let calls: ReturnType<typeof spies>;
 
@@ -141,8 +142,10 @@ describe("the four people", () => {
     expect(lineOf("eyes")).toEqual([0, "told", "skipped"]);
     expect(UserPrefsPatch.parse(calls.onPrefsChange.mock.calls[0][0])).toEqual({ audience_preset: "adult", onboarding_completed: true, reading_mode: "reading" });
     expect(mic.close).toHaveBeenCalled();
+    expect(calls.onStart).not.toHaveBeenCalled();
     await tap("Start here");
     expect(calls.onClose).toHaveBeenCalledOnce();
+    expect(calls.onStart).toHaveBeenCalledOnce();
   });
 
   test("someone who heard it at home starts at the third clip and gets Answer Back", async () => {
@@ -286,6 +289,7 @@ describe("leaving and time", () => {
     expect(calls.onSaveCheck).not.toHaveBeenCalled();
     expect(calls.onPrefsChange).toHaveBeenCalledExactlyOnceWith({ onboarding_completed: true });
     expect(calls.onClose).toHaveBeenCalledOnce();
+    expect(calls.onStart).not.toHaveBeenCalled();
   });
 
   test("stopping part way keeps the answers so far, and stopping with none keeps nothing", async () => {

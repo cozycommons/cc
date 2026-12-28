@@ -25,8 +25,10 @@ import { levelPicture, Picture, type PictureId } from "./pictures";
 export interface LevelCheckProps extends Pick<ShellProps, "lane" | "prefs" | "onPrefsChange"> {
   onLaneChange: (lane: StarterLanguage) => Promise<void>;
   onSaveCheck: (input: CheckInput) => Promise<LaneLevels>;
-  /** Closes without a result, or after the result is saved. */
+  /** Closes without a result. */
   onLeave: () => void;
+  /** Closes a saved result and opens the first thing to do. */
+  onStart: () => void;
 }
 
 type Step = "who" | "age" | "lane" | "background" | "beside" | "ear" | "mic" | "mouth" | "quiet" | "tune" | "eyes" | "done";
@@ -58,7 +60,7 @@ const isSpoken = (step: Step): step is SpokenStep => step in asks;
 const CHILD_PUPPET = "calico-cat";
 const ASK_AGAIN_SETUP_MS = 10_000;
 
-export function LevelCheck({ lane: current, prefs, onPrefsChange, onLaneChange, onSaveCheck, onLeave }: LevelCheckProps) {
+export function LevelCheck({ lane: current, prefs, onPrefsChange, onLaneChange, onSaveCheck, onLeave, onStart }: LevelCheckProps) {
   const [step, setStep] = useState<Step>("who");
   const [player, setPlayer] = useState<Player>("adult");
   const [lane, setLane] = useState(current);
@@ -348,7 +350,7 @@ export function LevelCheck({ lane: current, prefs, onPrefsChange, onLaneChange, 
             onLaneChange={onLaneChange}
             onSaveCheck={onSaveCheck}
             onPrefsChange={onPrefsChange}
-            onStart={onLeave}
+            onStart={onStart}
           />
         )}
       </div>

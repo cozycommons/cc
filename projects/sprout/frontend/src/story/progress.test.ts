@@ -1,17 +1,21 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { learnerStorage } from "../learnerStorage";
-import { doorOf, dayOf, forgetStory, loadStory, saveLesson, type StoryProgress } from "./progress";
+import { JourneyMarks } from "../../../src/contracts/words.ts";
+import { stories } from "./catalog";
+import { mergeStory, storyInMarks, withStoryMark } from "./marks";
+import { doorOf, forgetStory, loadStory, nextStory, saveLesson, wordsMet, type Learner, type StoryProgress } from "./progress";
 
-const door = (progress: StoryProgress, today: string, kids = false) => {
-  const found = doorOf("cantonese", kids, progress, today);
-  return found && { kind: found.kind, lesson: found.lesson.id, ...(found.kind === "tonight" ? { next: found.next?.id ?? null } : {}) };
+const learner = (of: Partial<Learner> = {}): Learner => ({ lane: "cantonese", kids: false, missions: 1, ...of });
+const door = (progress: StoryProgress, today: string, of: Partial<Learner> = {}) => {
+  const found = doorOf(learner(of), progress, today);
+  return found && { kind: found.kind, lesson: found.story.id, ...(found.kind === "tonight" ? { next: found.next?.id ?? null } : {}) };
 };
 
 describe("what Home opens with", () => {
   test("a new learner is offered the first story, and a child the child's story", () => {
     expect(door({}, "2026-03-02")).toEqual({ kind: "play", lesson: "one-word" });
-    expect(door({}, "2026-03-02", true)).toEqual({ kind: "play", lesson: "phone-hiding" });
-    expect(doorOf("mandarin", false, {}, "2026-03-02")?.lesson.id).toBe("captain-obvious");
+    expect(door({}, "2026-03-02", { kids: true })).toEqual({ kind: "play", lesson: "phone-hiding" });
+    expect(door({}, "2026-03-02", { lane: "mandarin" })?.lesson).toBe("captain-obvious");
   });
 
   test("the day a story is finished, its line for tonight stays up", () => {
@@ -47,10 +51,81 @@ describe("what Home opens with", () => {
     expect(door({ "mandarin-waiter": { done: "2026-03-02" } }, "2026-03-03")).toEqual({ kind: "play", lesson: "one-word" });
   });
 
-  test("with every story played, the latest line stays up", () => {
+  test("with every fitting story played, the first place goes to today's bites", () => {
     const done = { done: "2026-03-02", reply: "said", replyOn: "2026-03-03" };
-    const progress = { "cantonese-one-word": done, "cantonese-captain-obvious": done, "cantonese-phone-hiding": { ...done, done: "2026-03-04", replyOn: "2026-03-05" } };
-    expect(door(progress, "2026-03-09")).toEqual({ kind: "tonight", lesson: "phone-hiding", next: null });
+    const progress = { "cantonese-one-word": done, "cantonese-captain-obvious": { ...done, done: "2026-03-04", replyOn: "2026-03-05" } };
+    expect(door(progress, "2026-03-04")).toEqual({ kind: "tonight", lesson: "captain-obvious", next: null });
+    expect(door(progress, "2026-03-09")).toBeNull();
+  });
+});
+
+describe("the story that fits", () => {
+  const first = (of: Partial<Learner>, progress: StoryProgress = {}) => nextStory(learner(of), progress)?.id ?? null;
+
+  test("someone who can already get an answer is not handed the first stories", () => {
+    expect(first({ missions: 2 })).toBeNull();
+    expect(first({ lane: "mandarin", missions: 2 })).toBe("waiter");
+    expect(first({ lane: "mandarin", missions: 3 })).toBeNull();
+  });
+
+  test("a grown-up is not handed a child's game, and a child is not handed the kiss", () => {
+    const [one, obvious] = [{ done: "2026-03-01" }, { done: "2026-03-02" }];
+    expect(first({}, { "cantonese-one-word": one, "cantonese-captain-obvious": obvious })).toBeNull();
+    expect(first({ kids: true }, { "cantonese-phone-hiding": one })).toBe("one-word");
+    expect(first({ lane: "mandarin", kids: true, missions: 2 })).toBeNull();
+    const all = { "mandarin-dad-is-wrong": one, "mandarin-captain-obvious": one, "mandarin-two-words": one };
+    expect(first({ lane: "mandarin", kids: true }, all)).toBeNull();
+    expect(first({ lane: "mandarin" }, all)).toBe("waiter");
+  });
+
+  test("a story opened from the list is still asked about the next day", () => {
+    expect(door({ "cantonese-one-word": { done: "2026-03-02" } }, "2026-03-03", { missions: 4 })).toEqual({ kind: "reply", lesson: "one-word" });
+  });
+
+  test("the words of finished stories are known, in their own language", () => {
+    const progress = { "cantonese-one-word": { done: "2026-03-02" }, "mandarin-two-words": { shelf: ["bag"] } };
+    expect(wordsMet("cantonese", progress)).toEqual(["唔該", "多謝"]);
+    expect(wordsMet("mandarin", progress)).toEqual([]);
+  });
+});
+
+describe("story progress in the learner's preferences", () => {
+  const road = { "cantonese-aha-moments": "known", "mandarin-let-it-go": "skipped" } as const;
+
+  test("comes back as it was, beside the road's own marks", () => {
+    const finished = withStoryMark(road, "cantonese-captain-obvious", { done: "2026-03-02", shelf: ["a"] });
+    expect(finished).toEqual({ ...road, "story-cantonese-captain-obvious-20260302": "known" });
+    const answered = withStoryMark(finished, "cantonese-captain-obvious", { done: "2026-03-02", reply: "later", replyOn: "2026-03-03", waits: 1 });
+    expect(answered).toEqual({ ...road, "story-cantonese-captain-obvious-20260302-later-20260303-1": "known" });
+    expect(storyInMarks(answered)).toEqual({ "cantonese-captain-obvious": { done: "2026-03-02", reply: "later", replyOn: "2026-03-03", waits: 1 } });
+  });
+
+  test("fits the marks an older Sprout accepts, however long the story is played", () => {
+    let marks: JourneyMarks = { ...road };
+    for (const lane of ["cantonese", "mandarin"] as const) {
+      for (const { id } of stories.filter(({ lanes }) => lanes.includes(lane))) {
+        for (const day of ["2026-03-02", "2026-04-02"]) marks = withStoryMark(marks, `${lane}-${id}`, { done: day, reply: "puzzled", replyOn: day, waits: 2 });
+      }
+    }
+    expect(JourneyMarks.parse(marks)).toEqual(marks);
+    expect(Object.keys(marks)).toHaveLength(2 + 7);
+  });
+
+  test("nothing to say leaves the marks alone", () => {
+    expect(withStoryMark(road, "cantonese-one-word", { shelf: ["a"] })).toBe(road);
+    const marked = withStoryMark(road, "cantonese-one-word", { done: "2026-03-02" });
+    expect(withStoryMark(marked, "cantonese-one-word", { done: "2026-03-02" })).toBe(marked);
+    expect(storyInMarks({ ...road, "story-cantonese-one-word": "known", "story-french-one-word-20260302": "known" })).toEqual({});
+  });
+
+  test("the later record wins, and the shelf stays with its device", () => {
+    const device = { "mandarin-waiter": { done: "2026-03-02", shelf: ["pillow"] }, "mandarin-two-words": { done: "2026-03-05" } };
+    const followed = { "mandarin-waiter": { done: "2026-03-04" }, "mandarin-two-words": { done: "2026-03-01", reply: "said", replyOn: "2026-03-02" }, "mandarin-dad-is-wrong": { done: "2026-03-03" } };
+    expect(mergeStory(device, followed)).toEqual({
+      "mandarin-waiter": { done: "2026-03-04", shelf: ["pillow"] },
+      "mandarin-two-words": { done: "2026-03-05" },
+      "mandarin-dad-is-wrong": { done: "2026-03-03" },
+    });
   });
 });
 
@@ -80,8 +155,4 @@ describe("story progress on the device", () => {
     expect(loadStory(null)).toEqual({});
   });
 
-  test("names a day in the learner's own time zone", () => {
-    expect(dayOf(new Date(2026, 0, 5, 23, 59))).toBe("2026-01-05");
-    expect(dayOf(new Date(2026, 11, 31, 0, 1))).toBe("2026-12-31");
-  });
 });

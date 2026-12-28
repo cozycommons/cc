@@ -17,7 +17,11 @@ interface TodayProps {
   lane: StarterLanguage;
   day: TableDetail | null;
   mine: string;
+  /** The next stop on the road. Null while a story comes before it. */
   stop: StopProgress | null;
+  /** Today's bites are the first thing to do on Home. */
+  first: boolean;
+  roadDone: boolean;
   companion: AvatarId;
   peek: (slot: number) => Playing | null;
   onPlay: (slot: number) => void;
@@ -25,7 +29,7 @@ interface TodayProps {
   onOpenGraph: () => void;
 }
 
-export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenStop, onOpenGraph }: TodayProps) {
+export function Today({ lane, day, mine, stop, first, roadDone, companion, peek, onPlay, onOpenStop, onOpenGraph }: TodayProps) {
   const done = new Set(day?.completions.filter((entry) => entry.userId === mine).map((entry) => entry.slot));
   const bites = [1, 2, 3].map((slot) => {
     const bite = day ? peek(slot)?.bite : undefined;
@@ -33,7 +37,6 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
     return { name, slot, Icon: icons[name], done: done.has(slot), bite };
   });
   const next = bites.find((entry) => !entry.done);
-  const remaining = bites.filter((entry) => !entry.done).length;
   const lang = getLanguage(lane).bcp47;
   const focus = !next ? stop : null;
 
@@ -56,7 +59,7 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
       </div>
       <div className="jn-panel">
       <p className="jn-place">{getLanguage(lane).regionalLabel}</p>
-      <p className="jn-eyebrow">{next ? `${done.size === 0 ? "Start here" : "Keep going"} · 3 min` : focus ? `Done for today · next, ${focus.stop.minutes} min` : "Done for today"}</p>
+      <p className="jn-eyebrow">{next ? `${done.size > 0 ? "Keep going · " : first ? "Start here · " : ""}3 min` : focus ? `Done for today · next, ${focus.stop.minutes} min` : "Done for today"}</p>
       <div className="jn-today-head">
         <div>
           <h2 id="jn-today">
@@ -64,21 +67,13 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
               <>
                 {focus.stop.title} <span lang={lang}>{focus.stop[lane].label}</span>
               </>
-            ) : next ? (
+            ) : next || !roadDone ? (
               "Today's 3 bites"
             ) : (
               "You walked the whole road"
             )}
           </h2>
-          <p>
-            {focus
-              ? focus.stop.blurb
-              : next
-                ? remaining === 3
-                  ? "Three quick everyday phrases. Listen, learn and say one aloud."
-                  : `${remaining} ${remaining === 1 ? "bite" : "bites"} left for today.`
-                : "Pick any stop to say it again."}
-          </p>
+          {focus && <p>{focus.stop.blurb}</p>}
         </div>
       </div>
       <ol className="jn-bites" aria-label="Today's three bites">
@@ -100,7 +95,7 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
         ))}
       </ol>
       {next ? (
-        <Button className="sf-btn" disabled={!next.bite} onClick={() => onPlay(next.slot)}>
+        <Button className={first || done.size > 0 ? "sf-btn" : "sf-btn jn-second"} disabled={!next.bite} onClick={() => onPlay(next.slot)}>
           {done.size === 0 ? "Start today" : `Continue with ${next.name}`}
         </Button>
       ) : focus ? (
@@ -108,9 +103,7 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
           Next stop
         </Button>
       ) : (
-        <Button className="sf-btn" onClick={onOpenGraph}>
-          See your graph
-        </Button>
+        roadDone && <Button className="sf-btn" onClick={onOpenGraph}>See your graph</Button>
       )}
       </div>
     </section>

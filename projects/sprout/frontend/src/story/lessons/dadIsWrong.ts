@@ -1,3 +1,4 @@
+import { cardOf } from "../catalog";
 import { linesOf } from "../lines";
 import type { Beat, Choice, Lesson, Line, Story } from "../types";
 import type { SceneId } from "../art/Picture";
@@ -77,15 +78,4 @@ const story: Story = {
   ],
 };
 
-export const dadIsWrong: Lesson = {
-  id: "dad-is-wrong",
-  number: 4,
-  level: 1,
-  title: "Your Dad Is Wrong",
-  hook: "Your child tells you off in Mandarin, and is right every time.",
-  lanes: ["mandarin"],
-  audience: "child",
-  minutes: 5,
-  cover: "d-shoe",
-  story: () => story,
-};
+export const dadIsWrong: Lesson = { ...cardOf("dad-is-wrong"), story: () => story };

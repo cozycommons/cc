@@ -1,40 +1,19 @@
 import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { ArrowRight, Check, Volume2 } from "lucide-react";
-import type { UserPrefs } from "../../../src/contracts/words.ts";
+import type { AvatarId } from "../../../src/contracts/table.ts";
+import { dayOf } from "../../../src/levels/days.ts";
+import { levelName } from "../../../src/levels/start.ts";
+import { Avatar } from "../Avatar";
 import { langTag } from "../languages";
+import { levelPicture, Picture as LevelPicture } from "../onboarding/pictures";
 import { sayLine } from "../spokenLines";
 import { Picture } from "./art/Picture";
-import { lessonKey, lessonsFor, levels } from "./lessons";
-import { dayOf, doorOf, useStoryProgress } from "./progress";
-import { StoryPlayer } from "./StoryPlayer";
+import { storiesFor, storyKey } from "./catalog";
+import { lessonOf } from "./lessons";
+import type { Door, LessonRecord, StoryProgress } from "./progress";
 import "./story.css";
-import type { Lesson, Line, ReplyAnswer, StoryLane } from "./types";
-
-export interface StoryHomeProps {
-  lane: StoryLane;
-  userId: string | null;
-  prefs: UserPrefs;
-}
-
-function useStories({ lane, userId, prefs }: StoryHomeProps) {
-  const [progress, save] = useStoryProgress(userId);
-  const [playing, setPlaying] = useState<Lesson | null>(null);
-  const kids = prefs.audience_preset === "kids";
-  const player = playing && (
-    <StoryPlayer
-      key={lessonKey(playing, lane)}
-      lesson={playing}
-      lane={lane}
-      prefs={prefs}
-      shelf={progress[lessonKey(playing, lane)]?.shelf ?? []}
-      onShelf={(shelf) => save(lessonKey(playing, lane), { shelf })}
-      onFinish={() => save(lessonKey(playing, lane), { done: dayOf(), reply: undefined, replyOn: undefined, waits: undefined })}
-      onClose={() => setPlaying(null)}
-    />
-  );
-  return { progress, save, kids, player, play: setPlaying };
-}
+import type { Line, ReplyAnswer, StoryCard, StoryLane } from "./types";
 
 function Said({ line, lane }: { line: Line; lane: StoryLane }) {
   return (
@@ -49,15 +28,22 @@ function Said({ line, lane }: { line: Line; lane: StoryLane }) {
   );
 }
 
+export interface StoryDoorProps {
+  lane: StoryLane;
+  door: Door | null;
+  progress: StoryProgress;
+  onSave: (key: string, patch: LessonRecord) => void;
+  onPlay: (storyId: string) => void;
+  /** What the learner says people did when they heard the line. */
+  onReply: (storyId: string, answer: ReplyAnswer) => void;
+}
+
 /** The first thing on Home: yesterday's question, tonight's line, or the next story. */
-export function StoryDoor(props: StoryHomeProps) {
-  const { lane } = props;
-  const { progress, save, kids, player, play } = useStories(props);
-  const [answered, setAnswered] = useState<{ lesson: Lesson; answer: ReplyAnswer } | null>(null);
-  const door = doorOf(lane, kids, progress, dayOf());
+export function StoryDoor({ lane, door, progress, onSave, onPlay, onReply }: StoryDoorProps) {
+  const [answered, setAnswered] = useState<{ story: StoryCard; answer: ReplyAnswer } | null>(null);
 
   if (answered) {
-    const { answer } = answered;
+    const { answer, story } = answered;
     return (
       <section className="st-door" data-kind="answered" aria-labelledby="st-door-title">
         <Picture id={answer.picture} />
@@ -65,7 +51,7 @@ export function StoryDoor(props: StoryHomeProps) {
           <h2 id="st-door-title">{answer.name}</h2>
           <p>{answer.note}</p>
           {answer.line && <Said line={answer.line} lane={lane} />}
-          {answer.later && answered.lesson.story(lane).tonight.lines.map((line) => <Said key={line.text} line={line} lane={lane} />)}
+          {answer.later && lessonOf(story.id).story(lane).tonight.lines.map((line) => <Said key={line.id} line={line} lane={lane} />)}
           <Button className="sf-btn" onClick={() => setAnswered(null)}>OK</Button>
         </div>
       </section>
@@ -73,28 +59,46 @@ export function StoryDoor(props: StoryHomeProps) {
   }
   if (!door) return null;
 
-  const { lesson } = door;
-  const story = lesson.story(lane);
+  const { story } = door;
+  if (door.kind === "play") {
+    const first = Object.values(progress).every(({ done }) => done === undefined);
+    return (
+      <section className="st-door" data-kind="play" aria-labelledby="st-door-title">
+        <Picture id={story.cover} />
+        <div className="st-door-words">
+          <p className="st-door-eyebrow">{first ? "Start here" : "Next story"} · {story.minutes} min</p>
+          <h2 id="st-door-title">{story.title}</h2>
+          <Button className="sf-btn" onClick={() => onPlay(story.id)}>
+            Play
+            <ArrowRight size={20} aria-hidden="true" />
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
+  const { tonight, reply } = lessonOf(story.id).story(lane);
   if (door.kind === "reply") {
-    const key = lessonKey(lesson, lane);
+    const key = storyKey(story, lane);
     return (
       <section className="st-door" data-kind="reply" aria-labelledby="st-door-title">
         <div className="st-door-words">
           <h2 id="st-door-title">What did they say back?</h2>
           <p>
             You said{" "}
-            <span className="st-han" lang={langTag(lane)}>{story.tonight.lines[0].text}</span>
+            <span className="st-han" lang={langTag(lane)}>{tonight.lines[0].text}</span>
           </p>
         </div>
-        <div className="st-choices" data-count={story.reply.length}>
-          {story.reply.map((answer) => (
+        <div className="st-choices" data-count={reply.length}>
+          {reply.map((answer) => (
             <Button
               key={answer.id}
               className="st-choice"
               aria-label={answer.name}
               onClick={() => {
-                save(key, { reply: answer.id, replyOn: dayOf(), waits: (progress[key]?.waits ?? 0) + (answer.later ? 1 : 0) });
-                setAnswered({ lesson, answer });
+                onSave(key, { reply: answer.id, replyOn: dayOf(new Date()), waits: (progress[key]?.waits ?? 0) + (answer.later ? 1 : 0) || undefined });
+                onReply(story.id, answer);
+                setAnswered({ story, answer });
               }}
             >
               <Picture id={answer.picture} />
@@ -106,65 +110,60 @@ export function StoryDoor(props: StoryHomeProps) {
     );
   }
 
-  if (door.kind === "tonight") {
-    return (
-      <section className="st-door" data-kind="tonight" aria-labelledby="st-door-title">
-        <Picture id={story.tonight.picture} />
-        <div className="st-door-words">
-          <h2 id="st-door-title">Tonight</h2>
-          {story.tonight.lines.map((line) => <Said key={line.text} line={line} lane={lane} />)}
-          <p>{story.tonight.ask}</p>
-          <Button className="st-text" onClick={() => play(door.next ?? lesson)}>
-            {door.next ? `Next story: ${door.next.title}` : "Play it again"}
-          </Button>
-        </div>
-        {player}
-      </section>
-    );
-  }
-
   return (
-    <section className="st-door" data-kind="play" aria-labelledby="st-door-title">
-      <Picture id={lesson.cover} />
+    <section className="st-door" data-kind="tonight" aria-labelledby="st-door-title">
+      <Picture id={tonight.picture} />
       <div className="st-door-words">
-        <p className="st-door-eyebrow">A {lesson.minutes} minute story</p>
-        <h2 id="st-door-title">{lesson.title}</h2>
-        <p>{lesson.hook}</p>
-        <Button className="sf-btn" onClick={() => play(lesson)}>
-          Play the story
-          <ArrowRight size={20} aria-hidden="true" />
+        <h2 id="st-door-title">Tonight</h2>
+        {tonight.lines.map((line) => <Said key={line.id} line={line} lane={lane} />)}
+        <p>{tonight.ask}</p>
+        <Button className="st-text" onClick={() => onPlay((door.next ?? story).id)}>
+          {door.next ? `Next story: ${door.next.title}` : "Play it again"}
         </Button>
       </div>
-      {player}
     </section>
   );
 }
 
+export interface StoryChapterProps {
+  lane: StoryLane;
+  kids: boolean;
+  companion: AvatarId;
+  progress: StoryProgress;
+  /** The story that comes first, which is where the traveller stands. */
+  next: StoryCard | null;
+  onPlay: (storyId: string) => void;
+}
+
 /** The first chapter of the road: every story, under the name of what people do back. */
-export function StoryChapter(props: StoryHomeProps) {
-  const { lane } = props;
-  const { progress, kids, player, play } = useStories(props);
-  const mine = lessonsFor(lane, kids);
-  const shown = ([1, 2] as const).filter((level) => mine.some((lesson) => lesson.level === level));
-  if (shown.length === 0) return null;
+export function StoryChapter({ lane, kids, companion, progress, next, onPlay }: StoryChapterProps) {
+  const mine = storiesFor(lane, kids);
+  const levels = [...new Set(mine.map(({ level }) => level))];
+  if (levels.length === 0) return null;
   return (
     <section className="st-chapter" aria-labelledby="st-chapter-title">
       <h3 id="st-chapter-title">Stories</h3>
-      {shown.map((level) => (
+      {levels.map((level) => (
         <div key={level} className="st-level-row">
           <p className="st-level">
-            <Picture id={levels[level].picture} />
-            {levels[level].name}
+            <span className="st-level-picture"><LevelPicture id={levelPicture(level)} /></span>
+            {levelName(level)}
           </p>
           <ul>
-            {mine.filter((lesson) => lesson.level === level).map((lesson) => {
-              const done = progress[lessonKey(lesson, lane)]?.done !== undefined;
+            {mine.filter((story) => story.level === level).map((story) => {
+              const done = progress[storyKey(story, lane)]?.done !== undefined;
               return (
-                <li key={lesson.id}>
-                  <Button className="st-card" aria-label={`${lesson.title}${done ? ", played" : ""}`} onClick={() => play(lesson)}>
-                    <Picture id={lesson.cover} />
-                    <span className="st-card-title">{lesson.title}</span>
+                <li key={story.id}>
+                  <Button
+                    className="st-card"
+                    data-next={story.id === next?.id || undefined}
+                    aria-label={`${story.title}${done ? ", played" : ""}`}
+                    onClick={() => onPlay(story.id)}
+                  >
+                    <Picture id={story.cover} />
+                    <span className="st-card-title">{story.title}</span>
                     {done && <Check className="st-card-done" size={16} aria-hidden="true" />}
+                    {story.id === next?.id && <span className="st-card-traveler"><Avatar id={companion} size={40} /></span>}
                   </Button>
                 </li>
               );
@@ -172,7 +171,6 @@ export function StoryChapter(props: StoryHomeProps) {
           </ul>
         </div>
       ))}
-      {player}
     </section>
   );
 }

@@ -402,6 +402,32 @@
   box-shadow: 0 1px 0 var(--accent-deep);
 }
 
+/* A story comes first today, so the bites keep a quieter button. */
+[data-surface] .jn-panel > .sf-btn.jn-second {
+  border: 2px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 5px 0 var(--line);
+}
+
+[data-surface] .jn-panel > .sf-btn.jn-second:active {
+  box-shadow: 0 1px 0 var(--line);
+}
+
+/* Holds the place of the story card while it loads, so the page does not jump. */
+.jn-door-wait {
+  min-height: 300px;
+  border: 2px solid var(--line);
+  border-radius: 28px;
+  background: var(--card);
+}
+
+@media (min-width: 700px) {
+  .jn-door-wait {
+    min-height: 240px;
+  }
+}
+
 .jn-bites {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

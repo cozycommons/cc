@@ -29,6 +29,8 @@ interface Diner {
   prefer?: readonly string[];
   /** Patterns the starting check says the learner knows. They come up only when nothing else is left. */
   known?: readonly string[];
+  /** Words from the stories the learner has finished. A bite that uses one again comes before the others. */
+  met?: readonly string[];
   /** The last day each bite was played. */
   seen?: ReadonlyMap<string, string>;
   /** Bites already played come first, the one played longest ago at the front. */
@@ -37,7 +39,7 @@ interface Diner {
 
 /** Unseen bites first, then the ones played longest ago. Today's own plays do not count, so another device picks the same bites. */
 function pick(slot: number, diner: Diner, taken: readonly BiteItem[]): BiteItem | undefined {
-  const { feed, lane, kids, day, seed, prefer = [], known = [], seen, oldFirst = false } = diner;
+  const { feed, lane, kids, day, seed, prefer = [], known = [], met = [], seen, oldFirst = false } = diner;
   const free = (bite: BiteItem) => bite.lane === lane && (!kids || bite.kidSafe) && !taken.some(({ id }) => id === bite.id);
   const lastPlayed = (bite: BiteItem) => {
     const last = seen?.get(bite.id) ?? "";
@@ -57,7 +59,11 @@ function pick(slot: number, diner: Diner, taken: readonly BiteItem[]): BiteItem 
   const played = oldFirst ? all.filter(lastPlayed).sort((a, b) => lastPlayed(a).localeCompare(lastPlayed(b))) : [];
   if (played.length > 0) return played[0];
   const before = taken[taken.length - 1]?.kind;
+  // One character turns up inside other words, so it says nothing about this one.
+  const usesAgain = (bite: BiteItem) =>
+    bite.kind !== "clip" && bite.phrases.some(({ text }) => met.some((word) => word.length > 1 && text.includes(word)));
   return (
+    choices.find(usesAgain) ??
     choices.find((bite) => bite.patternTags.some((tag) => prefer.includes(tag))) ??
     choices.find((bite) => bite.kind !== before) ??
     choices[0] ??

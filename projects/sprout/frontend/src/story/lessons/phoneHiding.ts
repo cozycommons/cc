@@ -1,3 +1,4 @@
+import { cardOf } from "../catalog";
 import { linesOf } from "../lines";
 import type { Choice, Lesson, Story } from "../types";
 
@@ -63,15 +64,4 @@ const story: Story = {
   ],
 };
 
-export const phoneHiding: Lesson = {
-  id: "phone-hiding",
-  number: 3,
-  level: 1,
-  title: "The Phone Is Hiding",
-  hook: "Hide and seek with a phone that gives itself away.",
-  lanes: ["cantonese"],
-  audience: "child",
-  minutes: 5,
-  cover: "p-wave",
-  story: () => story,
-};
+export const phoneHiding: Lesson = { ...cardOf("phone-hiding"), story: () => story };

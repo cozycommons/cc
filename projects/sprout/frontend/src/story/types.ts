@@ -191,10 +191,18 @@ export interface Story {
   reply: ReplyAnswer[];
 }
 
-export interface Lesson {
+export interface TaughtWord {
+  text: string;
+  /** One reading for each character, with spaces between. */
+  reading: string;
+}
+
+/** What Home needs to know about a story before it is opened. */
+export interface StoryCard {
   id: string;
   /** Its number in the lesson script. */
   number: number;
+  /** What people do back once you can do this, as in the level check. */
   level: 1 | 2;
   title: string;
   hook: string;
@@ -202,5 +210,12 @@ export interface Lesson {
   audience: "adult" | "child";
   minutes: number;
   cover: PictureId;
+  /** The words a learner who finishes it has met. */
+  words: Partial<Record<StoryLane, readonly TaughtWord[]>>;
+  /** Tone pairs in the word graph that the story plays with. */
+  tonePairs?: readonly string[];
+}
+
+export interface Lesson extends StoryCard {
   story: (lane: StoryLane) => Story;
 }

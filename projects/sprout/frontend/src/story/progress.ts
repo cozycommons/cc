@@ -1,9 +1,11 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import type { JourneyMarks, UserPrefs, UserPrefsPatch } from "../../../src/contracts/words.ts";
 import { readStored, writeStored } from "../courseProgress";
-import { lessonKey, lessonsFor } from "./lessons";
-import type { Lesson, StoryLane } from "./types";
+import { storiesFor, storyKey } from "./catalog";
+import { mergeStory, storyInMarks, withStoryMark } from "./marks";
+import type { StoryCard, StoryLane } from "./types";
 
-/** What the device remembers about one lesson in one language. */
+/** What is remembered about one lesson in one language. The shelf stays on the device, and the rest follows the learner. */
 export interface LessonRecord {
   /** The local day it was last finished, as YYYY-MM-DD. */
   done?: string;
@@ -20,11 +22,6 @@ export type StoryProgress = Readonly<Record<string, LessonRecord>>;
 const NAME = "story";
 const MAX_WAITS = 2;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
-export function dayOf(date = new Date()): string {
-  const two = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
-}
 
 const text = (value: unknown) => (typeof value === "string" && value.length <= 40 ? value : undefined);
 const day = (value: unknown) => (typeof value === "string" && DAY.test(value) ? value : undefined);
@@ -76,34 +73,93 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function useStoryProgress(userId: string | null) {
-  const progress = useSyncExternalStore(subscribe, () => read(userId));
-  const save = useCallback((key: string, patch: LessonRecord) => saveLesson(userId, key, patch), [userId]);
+/** The two copies together: this device's, and the one that follows the learner in their preferences. */
+export function useStoryProgress(
+  userId: string | null,
+  prefs: Pick<UserPrefs, "journey_marks" | "onboarding_completed">,
+  onPrefsChange: (patch: UserPrefsPatch) => Promise<void>,
+) {
+  const device = useSyncExternalStore(subscribe, () => read(userId));
+  const { journey_marks: marks, onboarding_completed: ready } = prefs;
+  const progress = useMemo(() => mergeStory(device, storyInMarks(marks)), [device, marks]);
+  const latest = useRef({ progress, marks, ready, onPrefsChange });
+  latest.current = { progress, marks, ready, onPrefsChange };
+
+  /** Until the check is done or skipped the preferences may be the defaults, and writing them back would lose the road. */
+  const send = useCallback((next: JourneyMarks) => {
+    const now = latest.current;
+    if (!now.ready) return;
+    now.marks = next;
+    void now.onPrefsChange({ journey_marks: next });
+  }, []);
+
+  const save = useCallback(
+    (key: string, patch: LessonRecord) => {
+      const record = { ...latest.current.progress[key], ...patch };
+      saveLesson(userId, key, record);
+      const next = withStoryMark(latest.current.marks, key, record);
+      if (next !== latest.current.marks) send(next);
+    },
+    [userId, send],
+  );
+
+  // A story finished while offline is sent the next time Home opens.
+  const sent = useRef("");
+  useEffect(() => {
+    const next = Object.entries(progress).reduce((all, [key, record]) => withStoryMark(all, key, record), marks);
+    const wanted = JSON.stringify(next);
+    if (next === marks || !ready || sent.current === wanted) return;
+    sent.current = wanted;
+    send(next);
+  }, [progress, marks, ready, send]);
+
   return [progress, save] as const;
 }
 
-export type Door =
-  /** A lesson was finished on an earlier day, and nobody has asked how the line went. */
-  | { kind: "reply"; lesson: Lesson }
-  /** Finished, with the line to try on a real person. `next` is the story after it. */
-  | { kind: "tonight"; lesson: Lesson; next: Lesson | null }
-  | { kind: "play"; lesson: Lesson };
+export interface Learner {
+  lane: StoryLane;
+  /** A child plays, with a grown-up. */
+  kids: boolean;
+  /** The level of new things to say, from the starting check. */
+  missions: number;
+}
 
-/** What Home shows first: yesterday's question, tonight's line, or the next story. */
-export function doorOf(lane: StoryLane, kids: boolean, progress: StoryProgress, today: string): Door | null {
-  const mine = lessonsFor(lane, kids);
-  const of = (lesson: Lesson) => progress[lessonKey(lesson, lane)] ?? {};
-  const finished = mine
-    .filter((lesson) => of(lesson).done !== undefined)
+/**
+ * The story to play next, or null when none fits. Someone who can already do what a story teaches is not handed it.
+ * A grown-up is not handed a child's game either. All of them stay in the list.
+ */
+export function nextStory({ lane, kids, missions }: Learner, progress: StoryProgress): StoryCard | null {
+  const fits = ({ level, audience }: StoryCard) => level >= missions && (kids ? audience === "child" || level === 1 : audience === "adult");
+  return storiesFor(lane, kids).find((card) => fits(card) && progress[storyKey(card, lane)]?.done === undefined) ?? null;
+}
+
+export type Door =
+  /** A story was finished on an earlier day, and nobody has asked how the line went. */
+  | { kind: "reply"; story: StoryCard }
+  /** Finished today, with the line to try on a real person. `next` is the story after it. */
+  | { kind: "tonight"; story: StoryCard; next: StoryCard | null }
+  | { kind: "play"; story: StoryCard };
+
+/** What Home opens with: yesterday's question, tonight's line, or the next story. Null leaves the first place to today's bites. */
+export function doorOf(learner: Learner, progress: StoryProgress, today: string): Door | null {
+  const of = (card: StoryCard) => progress[storyKey(card, learner.lane)] ?? {};
+  const finished = storiesFor(learner.lane, learner.kids)
+    .filter((card) => of(card).done !== undefined)
     .sort((a, b) => (of(b).done ?? "").localeCompare(of(a).done ?? ""));
-  const owed = finished.find((lesson) => {
-    const { done = today, reply, replyOn = today, waits = 0 } = of(lesson);
+  const owed = finished.find((card) => {
+    const { done = today, reply, replyOn = today, waits = 0 } = of(card);
     if (done >= today) return false;
     return reply === undefined || (replyOn < done ? true : reply === "later" && replyOn < today && waits < MAX_WAITS);
   });
-  if (owed) return { kind: "reply", lesson: owed };
-  const next = mine.find((lesson) => of(lesson).done === undefined) ?? null;
+  if (owed) return { kind: "reply", story: owed };
+  const next = nextStory(learner, progress);
   const [latest] = finished;
-  if (latest && (of(latest).done === today || !next)) return { kind: "tonight", lesson: latest, next };
-  return next ? { kind: "play", lesson: next } : null;
+  if (latest && of(latest).done === today) return { kind: "tonight", story: latest, next };
+  return next && { kind: "play", story: next };
 }
+
+/** The words of every finished story, for the bites that use them again. */
+export const wordsMet = (lane: StoryLane, progress: StoryProgress): string[] =>
+  storiesFor(lane, false)
+    .filter((card) => progress[storyKey(card, lane)]?.done !== undefined)
+    .flatMap(({ words }) => (words[lane] ?? []).map(({ text }) => text));

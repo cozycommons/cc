@@ -1,3 +1,4 @@
+import { cardOf } from "../catalog";
 import { linesOf } from "../lines";
 import type { Beat, Choice, Lesson, Story, StoryLane } from "../types";
 
@@ -121,15 +122,4 @@ function story(lane: StoryLane): Story {
   };
 }
 
-export const captainObvious: Lesson = {
-  id: "captain-obvious",
-  number: 2,
-  level: 1,
-  title: "Captain Obvious Says Hello",
-  hook: "Say hello by telling people what they are plainly doing.",
-  lanes: ["cantonese", "mandarin"],
-  audience: "adult",
-  minutes: 6,
-  cover: "n-toilet",
-  story,
-};
+export const captainObvious: Lesson = { ...cardOf("captain-obvious"), story };

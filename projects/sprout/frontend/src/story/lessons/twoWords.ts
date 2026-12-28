@@ -1,3 +1,4 @@
+import { cardOf } from "../catalog";
 import { linesOf } from "../lines";
 import type { Beat, Lesson, Line, Story } from "../types";
 import type { SceneId } from "../art/Picture";
@@ -135,15 +136,4 @@ const story: Story = {
   ],
 };
 
-export const twoWords: Lesson = {
-  id: "two-words",
-  number: 5,
-  level: 1,
-  title: "Two Words Beat the Shop",
-  hook: "Five questions in fifteen seconds. You need two words.",
-  lanes: ["mandarin"],
-  audience: "adult",
-  minutes: 6,
-  cover: "s-barrage",
-  story: () => story,
-};
+export const twoWords: Lesson = { ...cardOf("two-words"), story: () => story };

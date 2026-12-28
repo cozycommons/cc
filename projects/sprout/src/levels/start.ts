@@ -102,7 +102,7 @@ export function sentenceFor(levels: Levels, plan: Plan): string {
   if (mouth.level > 0) return doneWithPeople[mouth.level];
   if (known(ear) && ear.level > 0) return "You already catch some of what people say.";
   if (known(eyes) && eyes.level > 0) return "You can already read some of it.";
-  return "You start with one small word that people answer.";
+  return "You start with something small that people answer.";
 }
 
 const doneWithPeople = [

@@ -6,7 +6,6 @@ import type { UserPrefs } from "../../../src/contracts/words.ts";
 import { Surface } from "../theme/Surface";
 import { Picture } from "./art/Picture";
 import { BeatView } from "./beats";
-import { levels } from "./lessons";
 import { LineCard, Next, PlayProvider, Scene, type Play } from "./parts";
 import "./story.css";
 import type { Beat, Lesson, Line, Story, StoryLane } from "./types";
@@ -154,10 +153,6 @@ export function StoryPlayer({ lesson, lane, prefs, shelf, onShelf, onFinish, onC
                 <>
                   <Scene id={lesson.cover} wide />
                   <div className="st-talk">
-                    <p className="st-level">
-                      <Picture id={levels[lesson.level].picture} />
-                      {levels[lesson.level].name}
-                    </p>
                     <h2 className="st-cover-title">{lesson.title}</h2>
                     <DialogDescription className="st-hook">{lesson.hook}</DialogDescription>
                   </div>
@@ -167,7 +162,7 @@ export function StoryPlayer({ lesson, lane, prefs, shelf, onShelf, onFinish, onC
                       <ArrowRight size={20} aria-hidden="true" />
                     </Button>
                     <p className="st-meta">
-                      About {lesson.minutes} minutes{lesson.audience === "child" ? ". For a child and a grown-up." : ". Sound on."}
+                      {lesson.minutes} min{lesson.audience === "child" ? ", child and grown-up together" : ", sound on"}
                     </p>
                   </div>
                 </>

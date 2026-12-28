@@ -1,3 +1,4 @@
+import { cardOf } from "../catalog";
 import { linesOf } from "../lines";
 import type { Dish, Lesson, Story } from "../types";
 
@@ -75,15 +76,4 @@ const story: Story = {
   ],
 };
 
-export const waiter: Lesson = {
-  id: "waiter",
-  number: 7,
-  level: 2,
-  title: "The Waiter Who Hears Exactly What You Say",
-  hook: "Ask for dumplings with the wrong tune and he brings a pillow.",
-  lanes: ["mandarin"],
-  audience: "adult",
-  minutes: 7,
-  cover: "w-pillow",
-  story: () => story,
-};
+export const waiter: Lesson = { ...cardOf("waiter"), story: () => story };

@@ -1,3 +1,4 @@
+import { cardOf } from "../catalog";
 import { linesOf } from "../lines";
 import type { Choice, GuessBeat, Lesson, Story } from "../types";
 
@@ -91,15 +92,4 @@ const story: Story = {
   ],
 };
 
-export const oneWord: Lesson = {
-  id: "one-word",
-  number: 1,
-  level: 1,
-  title: "The Man With One Word",
-  hook: "One word gets him through a whole day in Hong Kong.",
-  lanes: ["cantonese"],
-  audience: "adult",
-  minutes: 6,
-  cover: "m-bow",
-  story: () => story,
-};
+export const oneWord: Lesson = { ...cardOf("one-word"), story: () => story };

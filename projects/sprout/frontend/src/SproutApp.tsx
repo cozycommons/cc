@@ -121,6 +121,7 @@ export default function SproutApp() {
   const [joinToken, setJoinToken] = useState(opened.joinToken);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [onboarding, setOnboarding] = useState<"auto" | "open" | "closed">("auto");
+  const [startNow, setStartNow] = useState(false);
   if (shadow) sheetsOpenedRef.current.shadow = true;
   if (displayOpen) sheetsOpenedRef.current.display = true;
   const [loading, setLoading] = useState(true);
@@ -673,6 +674,8 @@ export default function SproutApp() {
               <TabsPanel value="journey">
                 <JourneyView
                   {...shell}
+                  startNow={startNow}
+                  onStarted={() => setStartNow(false)}
                   feedLibrary={fridgeList ? feedLibrary : undefined}
                   fridgeFailed={fridgeTroubled || fridge === "absent"}
                   fridgeLive={fridge === "ready"}
@@ -822,6 +825,10 @@ export default function SproutApp() {
             onLaneChange={handleLaneSwitch}
             onSaveCheck={handleSaveCheck}
             onClose={() => setOnboarding("closed")}
+            onStart={() => {
+              go({ tab: "journey" });
+              setStartNow(true);
+            }}
           />
         </LazyBoundary>
       )}
