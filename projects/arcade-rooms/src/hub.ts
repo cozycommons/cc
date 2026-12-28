@@ -84,6 +84,8 @@ export class ArcadeRoomHubDO extends DurableObject<Env> {
   private committedAt = 0;
   private timer: { at: number; id: ReturnType<typeof setTimeout> } | null = null;
   private alarmAt: number | null = null;
+  /** When the last alarm rang, or was due if that is later. */
+  private rangAt = 0;
   /** An alarm set before the event that woke the object has run could take the place of the one that is ringing. */
   private waking = true;
 
@@ -780,7 +782,9 @@ export class ArcadeRoomHubDO extends DurableObject<Env> {
 
   // Deadlines. One alarm serves them all, and it is only ever moved earlier: a deadline that moved later is found when it rings.
 
-  private arm(at: number) {
+  private arm(deadline: number) {
+    // An alarm set from its own handler for the very time that is ringing is no change to the runtime, so it never rings.
+    const at = Math.max(deadline, this.rangAt + 1);
     if (this.waking || (this.alarmAt !== null && this.alarmAt <= at)) return;
     this.alarmAt = at;
     this.ctx.waitUntil(this.ctx.storage.setAlarm(at).catch(() => { if (this.alarmAt === at) this.alarmAt = null; }));
@@ -802,8 +806,9 @@ export class ArcadeRoomHubDO extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    this.alarmAt = null;
     const now = Date.now();
+    this.rangAt = Math.max(now, this.alarmAt ?? 0);
+    this.alarmAt = null;
     for (const conn of Array.from(this.conns.values())) if (this.deadline(conn) <= now) this.close(conn, 4408, "idle");
     for (const room of Array.from(this.rooms.values())) {
       this.abandon(room, now);

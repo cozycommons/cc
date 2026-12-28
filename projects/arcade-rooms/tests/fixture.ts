@@ -12,6 +12,8 @@ let limits: Limits = LIMITS;
 let broken: string | null = null;
 /** Every key that was written. */
 let written: string[] = [];
+/** Whether every alarm rings in the very millisecond it was set for, which the runtime manages only now and then. */
+let punctual = false;
 
 export class ArcadeRoomHubDO extends RealHub {
   protected override limits = limits;
@@ -40,6 +42,24 @@ export class ArcadeRoomHubDO extends RealHub {
   setDelivery(delivery: Partial<ArcadeRoomHubDO["delivery"]>) { this.delivery = { ...this.delivery, ...delivery }; }
 
   setLimits(changes: Partial<Limits>) { this.limits = limits = { ...limits, ...changes }; }
+
+  setPunctual(on: boolean) { punctual = on; }
+
+  /** Setting the time that is ringing does nothing then, as in the runtime: to its storage that alarm has not changed. */
+  override async alarm() {
+    const due = this["alarmAt"];
+    if (!punctual || due === null) return super.alarm();
+    const { storage } = this.ctx;
+    const { now } = Date;
+    const setAlarm = storage.setAlarm.bind(storage);
+    storage.setAlarm = async (at) => { if (Number(at) !== due) await setAlarm(at); };
+    Date.now = () => due;
+    // The handler has no `await`, so all of it runs before the clock goes on.
+    try { return super.alarm(); } finally {
+      Date.now = now;
+      storage.setAlarm = setAlarm;
+    }
+  }
 
   /** Changes when the object starts again, so a test can tell that it did. */
   instance() { return this.born; }

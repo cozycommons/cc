@@ -119,7 +119,7 @@ export async function start() {
 
   return {
     api: api.state, send, open,
-    hub: () => object<ArcadeRoomHubDO, "setLimits" | "setDelivery" | "instance" | "keys" | "crash" | "breakPuts" | "writes">("ROOMS", "hub"),
+    hub: () => object<ArcadeRoomHubDO, "setLimits" | "setDelivery" | "setPunctual" | "instance" | "keys" | "crash" | "breakPuts" | "writes">("ROOMS", "hub"),
     index: () => object<CoopIndexDO, "setLimits" | "report" | "claim" | "release">("COOP_INDEX", "index"),
     coopRoom: (code: string) => object<CoopRoomDO, "setLimits" | "size" | "ring" | "seatAll">("COOP", `coop:${code}`),
     /** Hibernates the hub. An eviction asked for while the object still works never ends, so this lets it finish. */

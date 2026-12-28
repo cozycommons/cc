@@ -15,6 +15,7 @@ afterEach(async () => {
   for (const socket of open) socket.discard();
   open = [];
   await world.hub().breakPuts(null);
+  await world.hub().setPunctual(false);
   await world.hub().setLimits(QUICK);
 });
 
@@ -372,6 +373,20 @@ describe("matches", () => {
     second.b.close();
     expect((await results(2))[1]).toEqual([second.one.user, second.two.user, "win"]);
   });
+
+  test("an alarm that rings on the dot does not stop the ones after it", async () => {
+    await world.hub().setLimits({ graceMs: 300 });
+    await world.hub().setPunctual(true);
+    // The alarm that ends the held seat decides the match, so it asks for an alarm at the time that is ringing.
+    const first = await pair();
+    await play(first.a, first.b);
+    first.b.close();
+    expect(await results(1)).toEqual([[first.one.user, first.two.user, "win"]]);
+    const second = await pair();
+    await play(second.a, second.b);
+    second.b.send({ t: "room.leave" });
+    expect((await results(2))[1]).toEqual([second.one.user, second.two.user, "win"]);
+  }, 10_000);
 
   test("a match that both players leave behind has no winner", async () => {
     await world.hub().setLimits({ graceMs: 300 });
