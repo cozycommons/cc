@@ -3,6 +3,7 @@ import logging
 from queue import Empty, SimpleQueue
 import re
 import threading
+import time
 
 from postgrest.exceptions import APIError
 from supabase import Client
@@ -109,6 +110,7 @@ class UsageWriter:
         self.max_pending = max(1, int(max_pending))
         self.batch_max = max(1, int(batch_max))
         self.dropped = 0
+        self._last_drop_log = 0.0
 
     def start(self) -> None:
         if self._thread is not None:
@@ -121,6 +123,10 @@ class UsageWriter:
     def put(self, client: Client, counts: dict) -> None:
         if self._pending.qsize() >= self.max_pending:
             self.dropped += 1
+            now_mono = time.monotonic()
+            if now_mono - self._last_drop_log >= 60.0:
+                self._last_drop_log = now_mono
+                logger.warning('fridge usage writer queue full (%d); dropped=%d', self.max_pending, self.dropped)
             return
         self._pending.put((client, counts))
 
@@ -135,20 +141,23 @@ class UsageWriter:
             return
         merged: dict[tuple[int, str, str, str, str], tuple[Client, dict]] = {}
         for client, counts in batch:
-            key = (
-                id(client),
-                counts['p_owner_user_id'],
-                counts['p_app'],
-                counts['p_endpoint'],
-                counts['p_library_label'],
-            )
-            existing = merged.get(key)
-            if existing is None:
-                merged[key] = (client, dict(counts))
-            else:
-                target = existing[1]
-                for field in _USAGE_COUNTER_KEYS:
-                    target[field] += counts.get(field, 0)
+            try:
+                key = (
+                    id(client),
+                    counts['p_owner_user_id'],
+                    counts['p_app'],
+                    counts['p_endpoint'],
+                    counts['p_library_label'],
+                )
+                existing = merged.get(key)
+                if existing is None:
+                    merged[key] = (client, dict(counts))
+                else:
+                    target = existing[1]
+                    for field in _USAGE_COUNTER_KEYS:
+                        target[field] += counts.get(field, 0)
+            except Exception as error:
+                logger.warning('fridge usage metric merge skipped malformed entry: %s', error)
         for client, counts in merged.values():
             try:
                 client.rpc('fridge_record_usage', counts).execute()

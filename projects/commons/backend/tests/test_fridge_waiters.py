@@ -383,3 +383,44 @@ def test_concurrent_waiters_on_same_item_coalesce_readiness_queries(site):
     replies, wake_reads = asyncio.run(swarm())
     assert [(r.status_code, r.content) for r in replies] == [(200, b"A" * 200)] * 10
     assert wake_reads <= 2, f"expected coalesced DB read on bell wake, got {wake_reads} reads for 10 waiters"
+
+
+def test_coalescing_works_across_per_request_store_wrappers_and_avoids_stale_join():
+    shared_client = object()
+    reads = []
+    state = {"row": {"item_id": "item-1", "state": "queued", "bytes_ready": 0, "size": 10}}
+
+    class PerRequestStore:
+        def __init__(self):
+            self.client = shared_client
+
+        def item(self, item_id: str):
+            reads.append(item_id)
+            time.sleep(0.03)
+            return dict(state["row"])
+
+    async def check():
+        # Distinct Store instances sharing one client coalesce concurrent reads into 1 DB call.
+        res = await asyncio.gather(*[fridge_routes._read_item_coalesced(PerRequestStore(), "item-1") for _ in range(8)])
+        assert len(res) == 8 and len(reads) == 1
+
+        # A waiter woken after an older read started must not join the stale pre-wake read,
+        # while all waiters woken by the same bell ring share one fresh DB read.
+        reads.clear()
+        stale_task = asyncio.create_task(
+            fridge_routes._read_item_coalesced(PerRequestStore(), "item-1", min_gen=bytes_landed.generation)
+        )
+        await asyncio.sleep(0.005)
+        state["row"] = {"item_id": "item-1", "state": "hot", "bytes_ready": 10, "size": 10}
+        bytes_landed.ring("item-1")
+        post_bell_gen = bytes_landed.generation
+        fresh_a, fresh_b = await asyncio.gather(
+            fridge_routes._read_item_coalesced(PerRequestStore(), "item-1", min_gen=post_bell_gen),
+            fridge_routes._read_item_coalesced(PerRequestStore(), "item-1", min_gen=post_bell_gen),
+        )
+        await stale_task
+        assert fresh_a["state"] == "hot" and fresh_b["state"] == "hot"
+        # 1 stale read + 1 shared fresh read for both post-bell waiters.
+        assert len(reads) == 2
+
+    asyncio.run(check())

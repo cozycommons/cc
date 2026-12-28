@@ -1628,38 +1628,42 @@ class Waiters:
 
 
 waiters = Waiters(MAX_WAITERS, WAITERS_PER_USER)
-_inflight_item_reads: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[int, str], asyncio.Future]] = (
-    weakref.WeakKeyDictionary()
-)
+_inflight_item_reads: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[tuple[int, str], tuple[int, asyncio.Future]]
+] = weakref.WeakKeyDictionary()
 
 
-async def _read_item_coalesced(fridge: Store, item_id: str) -> dict | None:
-    """Coalesce concurrent readiness DB reads for the same item on the active loop."""
+async def _read_item_coalesced(fridge: Store, item_id: str, *, min_gen: int = 0) -> dict | None:
+    """Coalesce concurrent readiness DB reads per (client, item_id) without joining stale pre-bell reads."""
     loop = asyncio.get_running_loop()
     inflight = _inflight_item_reads.get(loop)
     if inflight is None:
         inflight = {}
         _inflight_item_reads[loop] = inflight
-    key = (id(fridge), item_id)
-    shared = inflight.get(key)
-    if shared is None:
-        shared = loop.create_future()
-        inflight[key] = shared
+    key = (_fridge_scope_key(fridge), item_id)
+    entry = inflight.get(key)
+    if entry is not None and entry[0] >= min_gen:
+        return await asyncio.shield(entry[1])
 
-        async def _load() -> None:
-            try:
-                result = await in_fridge_thread(fridge.item, item_id)
-            except BaseException as exc:
-                if not shared.done():
-                    shared.set_exception(exc)
-            else:
-                if not shared.done():
-                    shared.set_result(result)
-            finally:
-                if inflight.get(key) is shared:
-                    del inflight[key]
+    started_gen = bytes_landed.generation
+    shared = loop.create_future()
+    inflight[key] = (started_gen, shared)
 
-        loop.create_task(_load())
+    async def _load() -> None:
+        try:
+            result = await in_fridge_thread(fridge.item, item_id)
+        except BaseException as exc:
+            if not shared.done():
+                shared.set_exception(exc)
+        else:
+            if not shared.done():
+                shared.set_result(result)
+        finally:
+            current = inflight.get(key)
+            if current is not None and current[1] is shared:
+                del inflight[key]
+
+    loop.create_task(_load())
     return await asyncio.shield(shared)
 
 
@@ -1672,7 +1676,7 @@ def ready_row(row: dict | None, position: int) -> dict | None:
 
 
 async def wait_for(fridge: Store, item_id: str, position: int, user_id: str) -> dict:
-    row = ready_row(await _read_item_coalesced(fridge, item_id), position)
+    row = ready_row(await _read_item_coalesced(fridge, item_id, min_gen=bytes_landed.generation), position)
     if row is not None:
         return row
     with waiters.slot(user_id):
@@ -1692,7 +1696,10 @@ async def wait_on_bell(fridge: Store, item_id: str, position: int) -> dict:
     with bytes_landed.listening(item_id, lambda: loop.call_soon_threadsafe(landed.set)):
         while True:
             landed.clear()
-            row = await _read_item_coalesced(fridge, item_id)
+            # Only join an in-flight read started at or after the latest bytes_landed bell ring,
+            # so all waiters woken by the same ring share 1 DB read without joining stale pre-ring reads.
+            gen = bytes_landed.generation
+            row = await _read_item_coalesced(fridge, item_id, min_gen=gen)
             if ready_row(row, position) is not None:
                 return row
             marker = (row['state'], row['bytes_ready'])
