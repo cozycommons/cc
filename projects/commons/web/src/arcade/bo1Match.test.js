@@ -5,6 +5,12 @@ import {
 import { readProgress as savedBytes } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame } from './bo1SavedGame.fixture.js';
 
+// A save is about 39,000 bytes. When every byte is identical, skip Vitest's slow item-by-item check; anything else still
+// goes through it.
+expect.addEqualityTesters([(a, b) => (
+  a instanceof Uint8Array && b instanceof Uint8Array && a.length === b.length && a.every((byte, i) => byte === b[i]) ? true : undefined
+)]);
+
 const params = (text) => matchFromParams(new URLSearchParams(text));
 
 function memoryStorage() {

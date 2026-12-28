@@ -39,6 +39,17 @@ def wait(api, path):
     pytest.fail('Worker did not finish within 40 seconds')
 
 
+def wait_now(api, path):
+    """Start queued uploads without sitting out the debounce, then wait for the build."""
+    store = api.app.state.store
+    with store.lock:
+        store.pending.update(dict.fromkeys(store.pending, 0))
+        if store.timer:
+            store.timer.cancel()
+        store.dispatch()
+    return wait(api, path)
+
+
 def test_local_validation_and_safe_uploads(tmp_path, monkeypatch):
     with client(tmp_path) as api:
         assert api.get('/crowdset/sets', headers={'host': 'evil.example'}).status_code == 403
@@ -135,7 +146,7 @@ def test_auto_mix_original_video_publication_cache_and_restart(tmp_path):
             api.patch(path + '/clips/' + clip['id'], json={'included': False})
         upload(api, path, 'broken.wav', b'bad media')
         api.post(path + '/process')
-        failed = wait(api, path)
+        failed = wait_now(api, path)
         assert failed['status'] == 'failed'
         assert failed['playable'] and failed['mix_revision'] == second['mix_revision']
         assert api.get(path + '/audio').content == current
@@ -157,7 +168,7 @@ def test_legacy_reference_excluded_and_automatic_uploads_coalesced(tmp_path):
         upload(api, path, 'first.wav', recording)
         upload(api, path, 'second.wav', recording)
         assert len(api.app.state.store.pending) == 1
-        result = wait(api, path)
+        result = wait_now(api, path)
         assert result['status'] == 'ready', result
         assert result['timeline']['duration'] == pytest.approx(40)
         assert result['timeline']['anchor_id'] != legacy['id']
@@ -249,7 +260,7 @@ def test_failed_publication_retains_pointer_and_queued_sets_are_serial(tmp_path,
         upload(api, first, 'one.wav', raw)
         upload(api, second, 'two.wav', raw)
         assert len(api.app.state.store.pending) == 2
-        assert wait(api, first)['status'] == 'ready'
+        assert wait_now(api, first)['status'] == 'ready'
         assert wait(api, second)['status'] == 'ready'
         saved = api.get(first).json()
         old = api.get(first + '/audio').content
@@ -271,11 +282,12 @@ def test_failed_publication_retains_pointer_and_queued_sets_are_serial(tmp_path,
 
 
 def test_batch_completion_gates_one_build_and_retains_successes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
     raw = write_wav(tmp_path / 'source.wav', music(40)).read_bytes()
     with client(tmp_path / 'store') as api:
         path = create(api)
         upload(api, path, 'first.wav', raw)
-        previous = wait(api, path)
+        previous = wait_now(api, path)
         old = api.get(path + '/audio').content
         store = api.app.state.store
         starts = []
@@ -286,7 +298,11 @@ def test_batch_completion_gates_one_build_and_retains_successes(tmp_path, monkey
         monkeypatch.setattr(store.pool, 'submit', counted_submit)
         batch = api.post(path + '/batches').json()['id']
         assert api.put(path + '/clips', params={'name': 'second.wav', 'batch_id': batch}, content=raw + b'JUNK\x04\x00\x00\x00two!').status_code == 201
-        time.sleep(4.1)  # Longer than the ordinary debounce: a slow batch must stay held.
+        # Move past the ordinary debounce: a slow batch must stay held.
+        with monkeypatch.context() as later:
+            later.setattr('crowdset.store.time', SimpleNamespace(
+                time=time.time, sleep=time.sleep, monotonic=lambda: time.monotonic() + 4.1))
+            store.dispatch()
         assert starts == [] and not store.pending and store.active is None
         assert api.get(path).json()['status'] == 'uploading'
         assert api.get(path + '/audio').content == old
@@ -297,7 +313,7 @@ def test_batch_completion_gates_one_build_and_retains_successes(tmp_path, monkey
         assert starts == []
         finished = api.post(path + '/batches/' + batch + '/finish')
         assert finished.status_code == 200 and finished.json()['status'] == 'queued'
-        result = wait(api, path)
+        result = wait_now(api, path)
         assert result['status'] == 'ready' and len(result['clips']) == 3
         assert result['mix_revision'] == previous['mix_revision']
         assert starts == [result['id']]
@@ -396,18 +412,18 @@ def test_legacy_audio_remains_pinned_after_modern_publication(tmp_path, monkeypa
 
 def test_contained_clip_updates_alignment_without_duplicate_video(tmp_path):
     from crowdset.tests.test_video import make_video
-    raw = music(40)
+    raw = music(30)
     audio = write_wav(tmp_path / 'full.wav', raw)
-    full = make_video(tmp_path / 'full.mp4', audio, size='160x90', duration=40)
+    full = make_video(tmp_path / 'full.mp4', audio, size='160x90', duration=30)
     with client(tmp_path / 'store') as api:
         path = create(api)
         upload(api, path, 'full.mp4', full.read_bytes())
-        first = wait(api, path)
+        first = wait_now(api, path)
         assert first['status'] == 'ready'
         original_video = api.get(path + '/video').content
         short = write_wav(tmp_path / 'short.wav', raw[20 * 16000:29 * 16000])
         upload(api, path, 'friend.wav', short.read_bytes())
-        second = wait(api, path)
+        second = wait_now(api, path)
         assert second['status'] == 'ready', second
         assert len(second['clips']) == 2
         assert second['clips'][1]['alignment']['status'] == 'matched'

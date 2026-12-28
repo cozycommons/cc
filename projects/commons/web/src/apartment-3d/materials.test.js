@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { createStudioMaterials } from '@cozy/apartment-3d/materials.js';
 import { ResourcePool } from '@cozy/apartment-3d/resources.js';

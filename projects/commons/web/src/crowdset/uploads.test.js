@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { Blob, File } from 'node:buffer';
 import { webcrypto } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

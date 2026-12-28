@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { Box3, Vector3 } from 'three';
 import { cutawayHeight } from '@cozy/apartment-3d/camera.js';

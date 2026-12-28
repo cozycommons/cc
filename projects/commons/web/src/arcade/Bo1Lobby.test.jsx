@@ -24,6 +24,13 @@ import Bo1Lobby, { buildBo1LaunchUrl } from './Bo1Lobby.jsx';
 import { readProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame, stat } from './bo1SavedGame.fixture.js';
 
+/** Runs the page's own timers ahead in small steps until `check` holds, instead of waiting for them. */
+async function skipUntil(check) {
+  for (let step = 0; step < 60 && !check(); step += 1) await act(() => vi.advanceTimersByTimeAsync(100));
+}
+
+afterEach(() => vi.useRealTimers());
+
 const META = {
   game: 'bo1',
   modes: [
@@ -387,8 +394,10 @@ describe('Bo1Lobby', () => {
       if (url.endsWith('/arcade/bo1/rooms')) return { ok: true, json: async () => ({ rooms: [room] }) };
       return { ok: true, json: async () => room };
     }));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     renderAt('/arcade/bo1/zm-a1b2c3');
-    await waitFor(() => expect(warmed).toEqual([{ mode: room.settings.mode, map: room.settings.map }]), { timeout: 3000 });
+    await skipUntil(() => warmed.length);
+    expect(warmed).toEqual([{ mode: room.settings.mode, map: room.settings.map }]);
   });
 
   it('opens the game even when the Fridge is slow to queue the map files', async () => {
@@ -463,6 +472,7 @@ describe('Bo1Lobby', () => {
 
   it('overlaps profile token, warm, start, and launch requests on solo Play without duplicating warm', async () => {
     signIn('u-host');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     const own = makeRoom({ code: 'zm-fast11', members: [makeRoom().members[0]] });
     const pending = new Set();
     let warmCount = 0;
@@ -495,7 +505,8 @@ describe('Bo1Lobby', () => {
     }));
     const navigateTo = renderAt('/arcade/bo1');
     fireEvent.click(await screen.findByRole('tab', { name: 'Zombies' }));
-    await waitFor(() => expect(warmCount).toBe(1), { timeout: 3000 });
+    await skipUntil(() => warmCount);
+    expect(warmCount).toBe(1);
     try {
       playing = true;
       fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
@@ -760,7 +771,7 @@ describe('Bo1Lobby', () => {
 
   it('asks for the match list again when the first try on an invite link fails', async () => {
     signIn('u-host');
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     try {
       let down = true;
       let asked = 0;
@@ -1170,6 +1181,7 @@ describe('Black Ops files in a room', () => {
 
   it('gets the map in the background, and tells the room how far it is', async () => {
     signIn('u-guest');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     const fetchMock = serve(roomFor(false, null));
     renderAt('/arcade/bo1/mp-1a2b3c');
     const { iframe, tell } = await findFilesFrame();
@@ -1184,7 +1196,9 @@ describe('Black Ops files in a room', () => {
     expect(screen.queryByText(/64%/)).toBeNull();
     tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 64 });
     expect(await screen.findByText(/Getting Nuketown ready on this computer: 64%/)).toBeTruthy();
-    await waitFor(() => expect(fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: 64 }))).toBe(true), { timeout: 4000 });
+    const told = () => fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: 64 }));
+    await skipUntil(told);
+    expect(told()).toBe(true);
     tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
     expect(await screen.findByText('Nuketown is ready on this computer.')).toBeTruthy();
   });
@@ -1207,10 +1221,13 @@ describe('Black Ops files in a room', () => {
 
   it('takes the number back from the room when the player stops', async () => {
     signIn('u-guest');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     const fetchMock = serve(roomFor(false, 45));
     renderAt('/arcade/bo1/mp-1a2b3c');
     fireEvent.click(await screen.findByRole('button', { name: 'Stop getting maps ready' }));
-    await waitFor(() => expect(fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: null }))).toBe(true), { timeout: 4000 });
+    const told = () => fetchMock.mock.calls.some(([url, o]) => url.endsWith('/rooms/mp-1a2b3c/files') && o.body === JSON.stringify({ map: 'mp_nuked', percent: null }));
+    await skipUntil(told);
+    expect(told()).toBe(true);
   });
 
   it('does not call a map ready from an earlier download after a stop and a new start', async () => {

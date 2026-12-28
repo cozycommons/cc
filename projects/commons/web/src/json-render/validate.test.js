@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { cozyCatalog, LIMITS } from './catalog.js';
 import { validateSpec } from './validate.js';

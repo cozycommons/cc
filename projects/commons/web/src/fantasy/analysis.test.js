@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { cleanSnapshot } from './source.js';
 import { acquiredLabel, gamesLeft, highlights, matchupRead, notableSwings, playerSwings, seasonRead } from './analysis.js';
