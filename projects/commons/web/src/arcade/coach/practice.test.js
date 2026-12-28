@@ -182,6 +182,29 @@ describe('answers that come late', () => {
     return {coach, views, view: () => views.at(-1), settle, async lock() {locks += 1; spawn(); await settle();}};
   }
 
+  it('answers "Why?" also when the rank changed meanwhile or the engine cannot tell', async () => {
+    const waiting = [];
+    let ask = async ({rank}) => verdict(rank);
+    const game = scripted('S', {explainMove: request => ask(request)});
+    await game.lock();
+    ask = ({rank}) => new Promise((resolve, reject) => waiting.push({rank, resolve: () => resolve(verdict(rank, `For ${rank}.`)), reject}));
+    const answer = game.coach.why();
+    game.coach.setRank('DC');
+    waiting[0].resolve();
+    await game.settle();
+    expect(waiting.map(({rank}) => rank)).toEqual(['S', 'DC']);
+    waiting[1].resolve();
+    await answer;
+    expect(game.view().why).toEqual(['For DC.']);
+    for (const [code, why] of [['IllegalMove', ['The coach cannot judge this piece.']], ['Superseded', null]]) {
+      game.coach.setRank('DC');
+      const refused = game.coach.why();
+      waiting.at(-1).reject(failure(code));
+      await refused;
+      expect(game.view()).toMatchObject({why, unavailable: false});
+    }
+  });
+
   it('counts the ten locks from when a delayed hint was shown', async () => {
     let answerFirst;
     const explainMove = vi.fn(async ({rank}) => verdict(rank))
@@ -330,6 +353,81 @@ describe('answers that come late', () => {
   });
 });
 
+describe('a worker that crashed', () => {
+  const opening = {board: [], current: 'O', hold: null, queue: ['I', 'T'], canHold: true};
+  const second = {...opening, serial: 2, board: ['##........', '##........'], current: 'I', queue: ['T']};
+  /** One lock into a game with the real engine, whose worker then dies. `workers` lists every one started. */
+  async function crashed(reconnect) {
+    const workers = [], views = [];
+    const connect = () => {
+      workers.push(Object.assign(engineWorker(), {terminate: vi.fn()}));
+      return createCoachClient(workers.at(-1));
+    };
+    const coach = createPracticeCoach({client: connect(), reconnect: reconnect ?? connect, rank: 'BA',
+      showGhosts() {}, onChange: view => views.push(view)});
+    coach.spawn({...opening, serial: 1});
+    coach.spawn(second);
+    await workers[0].idle();
+    workers[0].onerror();
+    return {coach, workers, view: () => views.at(-1)};
+  }
+
+  it.each(['why', 'review'])('is replaced when the player asks for %s', async ask => {
+    const {coach, workers, view} = await crashed();
+    coach.spawn({...second, serial: 3});
+    await vi.waitFor(() => expect(view().unavailable).toBe(true));
+    // Play goes on, but no piece starts a worker by itself.
+    expect(workers).toHaveLength(1);
+    await coach[ask]();
+    expect(workers).toHaveLength(2);
+    // A review of judged, good moves needs no engine, so ask it something that does.
+    await coach.why();
+    expect(workers).toHaveLength(2);
+    expect(workers[0].terminate).toHaveBeenCalledOnce();
+    expect(view()).toMatchObject({unavailable: false, why: expect.any(Array)});
+    if (ask === 'review') expect(view().review).toHaveLength(1);
+  });
+
+  it('is replaced for a new game, but never after the coach was closed', async () => {
+    const {coach, workers, view} = await crashed();
+    coach.spawn({...opening, serial: 3, current: 'S'});
+    expect(workers).toHaveLength(2);
+    await workers[1].idle();
+    expect(view()).toMatchObject({unavailable: false, locks: 0, guide: expect.stringMatching(/on ghost 1\.$/)});
+    coach.close();
+    coach.spawn({...opening, serial: 4, current: 'Z'});
+    expect(workers).toHaveLength(2);
+  });
+
+  it('gives the last review back if it cannot make another, but not to another rank', async () => {
+    let gone = false;
+    const views = [];
+    const coach = createPracticeCoach({rank: 'S', showGhosts() {}, onChange: view => views.push(view),
+      client: {close() {}, search: async () => ({moves: []}), explainMove: async ({rank}) => {
+        if (gone) throw Object.assign(new Error(), {code: 'Unavailable'});
+        return {rank, headline: {text: 'Poor.'}, bullets: [], estimated_advantage: {grade: 'blunder', about_equal: false, score_delta: 900}};
+      }}});
+    coach.spawn({...opening, serial: 1});
+    coach.spawn(second);
+    await coach.review();
+    const {review} = views.at(-1);
+    expect(review).toHaveLength(1);
+    gone = true;
+    await coach.review();
+    expect(views.at(-1)).toMatchObject({unavailable: true, reviewing: false});
+    expect(views.at(-1).review).toBe(review);
+    coach.setRank('DC');
+    await vi.waitFor(() => expect(views.at(-1).reviewing).toBe(false));
+    expect(views.at(-1).review).toBeNull();
+  });
+
+  it('stays unavailable if no other one starts', async () => {
+    const {coach, view} = await crashed(() => {throw new Error('no workers');});
+    await coach.why();
+    expect(view()).toMatchObject({unavailable: true, why: null, locks: 1});
+  });
+});
+
 it('survives a move the engine refuses and says when the worker is gone', async () => {
   const explainMove = vi.fn().mockRejectedValueOnce(Object.assign(new Error(), {code: 'IllegalMove'}))
     .mockRejectedValue(Object.assign(new Error(), {code: 'Unavailable'}));
@@ -351,6 +449,20 @@ describe('drills', () => {
     expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank && rulesOf(drill) === 'friends').length)).toEqual([2, 2, 2, 2]);
     expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank && rulesOf(drill) === 'league').map(({topic}) => topic)))
       .toEqual([['half_turn'], ['garbage_timing'], ['surge', 'all_mini'], ['opener']]);
+  });
+
+  it('are well formed', () => {
+    expect(new Set(DRILLS.map(({id}) => id)).size).toBe(DRILLS.length);
+    expect(new Set(DRILLS.map(({title}) => title)).size).toBe(DRILLS.length);
+    for (const {id, rank, rules, title, goal, topic, board, queue, garbage_rows = 0, garbage = []} of DRILLS) {
+      expect(isRank(rank) && [undefined, 'league'].includes(rules) && [title, goal, topic].every(Boolean), id).toBe(true);
+      expect(queue, id).toMatch(/^[IOTSZJL]{7}$/);
+      for (const row of board) expect(row, id).toMatch(/^(?!#{10})[.#]{10}$/);
+      // A row of garbage has its one hole, and garbage on its way says where that will be.
+      expect(garbage_rows, id).toBeLessThanOrEqual(board.length);
+      if (garbage_rows) for (const row of board.slice(-garbage_rows)) expect(row.match(/\./g), id).toHaveLength(1);
+      for (const {hole_hint} of garbage) expect(hole_hint, id).toBeOneOf([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    }
   });
 
   it.each(DRILLS.map(drill => [drill.id, drill]))('%s can be played to the end and teaches its topic', async (_, drill) => {

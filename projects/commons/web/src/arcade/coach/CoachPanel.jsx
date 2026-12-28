@@ -19,13 +19,14 @@ export function saveRank(rank) {
 }
 
 // Buttons here must not take the keyboard from the game.
-const keepFocus = event => event.preventDefault();
+export const keepFocus = event => event.preventDefault();
 
+// Picking the choice that is already on changes nothing, so it must not start anything over.
 export function RankPicker({rank, onRank}) {
   return <>
     <div className="arcade-actions arcade-focus" role="group" aria-label="Coach rank">
       {Object.entries(RANKS).map(([id, {label}]) => <button type="button" key={id} aria-pressed={rank === id}
-        onMouseDown={keepFocus} onClick={() => onRank(id)}>{label}</button>)}
+        onMouseDown={keepFocus} onClick={() => rank === id || onRank(id)}>{label}</button>)}
     </div>
     <p className="arcade-note">{RANKS[rank].focus}</p>
   </>;
@@ -35,7 +36,7 @@ export function RulesPicker({rules, onRules}) {
   return <>
     <div className="arcade-actions arcade-focus" role="group" aria-label="Drill rules">
       {Object.entries(RULES).map(([id, {label}]) => <button type="button" key={id} aria-pressed={rules === id}
-        onClick={() => onRules(id)}>{label}</button>)}
+        onClick={() => rules === id || onRules(id)}>{label}</button>)}
     </div>
     <p className="arcade-note">{RULES[rules].note}</p>
   </>;
@@ -56,15 +57,21 @@ export function CoachBoard({position, layers = [], rows = 20, label}) {
   </svg>;
 }
 
+/** Which columns a move fills, for players who cannot see the board. */
+function columnsOf(cells) {
+  const columns = cells.map(([x]) => x + 1), [left, right] = [Math.min(...columns), Math.max(...columns)];
+  return left === right ? `column ${left}` : `columns ${left} to ${right}`;
+}
+
 function Moment({moment: {number, state, played, report}, last}) {
   const best = report.best_line[0].choice;
   const facts = report.estimated_advantage.about_equal ? [] : factRows(report);
   return <div className="coach-moment">
     <h4 aria-live="polite">Piece {number} of {last} <span>{verdictOf(report)}</span></h4>
     <div className="coach-boards">
-      <figure><CoachBoard position={state} rows={8} label={`Your ${played.piece}`} layers={[{kind: 'played', cells: moveCells(played)}]} />
+      <figure><CoachBoard position={state} rows={8} label={`Your ${played.piece} in ${columnsOf(moveCells(played))}`} layers={[{kind: 'played', cells: moveCells(played)}]} />
         <figcaption>You: {played.hold && 'hold, '}{played.piece}</figcaption></figure>
-      <figure><CoachBoard position={state} rows={8} label={`Best ${best.piece}`} layers={[{kind: 'best', cells: moveCells(best)}]} />
+      <figure><CoachBoard position={state} rows={8} label={`Best ${best.piece} in ${columnsOf(moveCells(best))}`} layers={[{kind: 'best', cells: moveCells(best)}]} />
         <figcaption>Best: {best.hold && 'hold, '}{best.piece}</figcaption></figure>
     </div>
     <div aria-live="polite">{!report.estimated_advantage.about_equal && <p>{report.headline.text}</p>}</div>
@@ -99,7 +106,6 @@ function Review({moves, finished}) {
   const button = (label, key, step) => <button type="button" aria-disabled={stepFrom(moves, at, step) === at}
     aria-keyshortcuts={finished ? key : undefined} onMouseDown={keepFocus} onClick={() => go(step)}>{label}</button>;
   return <>
-    <p>{tally(moves) || 'No mistakes found.'}</p>
     {moves.length > 1 && <>
       <div className="arcade-actions coach-steps" role="group" aria-label="Step through the game">
         {mistakes && <>
@@ -115,23 +121,34 @@ function Review({moves, finished}) {
   </>;
 }
 
+/** The one line at the top: a hint, where the ghost goes, or why there is neither. */
+function lineOf({hint, guide, unavailable, locks}, unaided) {
+  if (unavailable) return locks ? 'The coach stopped. Review tries again.' : 'Hints are unavailable in this browser.';
+  return hint ?? guide ?? (unaided ? 'Test mode: no ghosts.' : 'Good placements fade the ghosts.');
+}
+
 export default function CoachPanel({view, rank, unaided, finished, onRank, onUnaided, onWhy, onReview}) {
-  const line = view.hint ?? view.guide;
+  const {hint, unavailable, locks, why, review, reviewing} = view;
   return <section className="arcade-runs coach-panel" aria-label="Practice coach">
     <h3>Coach</h3>
     <RankPicker rank={rank} onRank={onRank} />
-    {view.unavailable ? <p>Hints are unavailable in this browser.</p> : <>
-      <p className="coach-line" role="status" data-hint={view.hint ? '' : undefined}>
-        {line ?? (unaided ? 'Test mode: no ghosts.' : 'Ghosts fade as you find good placements.')}</p>
+    <p className="coach-line" role="status" data-hint={hint && !unavailable ? '' : undefined} data-stopped={unavailable ? '' : undefined}>
+      {lineOf(view, unaided)}</p>
+    {/* A coach that stops keeps what it said about this game, and the buttons that start it again. */}
+    {(!unavailable || locks > 0) && <>
       <div className="arcade-actions">
         <button type="button" aria-pressed={unaided} onMouseDown={keepFocus} onClick={() => onUnaided(!unaided)}>Test mode</button>
-        <button type="button" disabled={!view.locks} onMouseDown={keepFocus} onClick={onWhy}>Why?</button>
-        <button type="button" disabled={!view.locks || view.reviewing} onMouseDown={keepFocus} onClick={onReview}>
-          {view.reviewing ? 'Reviewing…' : 'Review'}</button>
+        <button type="button" disabled={!locks} onMouseDown={keepFocus} onClick={onWhy}>Why?</button>
+        <button type="button" disabled={!locks} aria-disabled={reviewing || undefined} onMouseDown={keepFocus}
+          onClick={() => reviewing || onReview()}>{reviewing ? 'Reviewing…' : 'Review'}</button>
       </div>
-      {view.why && <div className="coach-why"><h4>Your last piece</h4>{view.why.map(text => <p key={text}>{text}</p>)}</div>}
-      {view.review && <div className="coach-review"><h4>{finished ? 'Game review' : 'Review so far'}</h4>
-        {view.review.length ? <Review moves={view.review} finished={finished} /> : <p>No pieces to review.</p>}</div>}
+      {/* Both live regions stay on the page, because text that arrives together with its region is not read out. */}
+      <div className="coach-why" aria-live="polite">{why && <><h4>Your last piece</h4>{why.map(text => <p key={text}>{text}</p>)}</>}</div>
+      <div className="coach-review">
+        <div aria-live="polite">{review && <><h4>{finished ? 'Game review' : 'Review so far'}</h4>
+          <p>{review.length ? tally(review) || 'No mistakes found.' : 'No pieces to review.'}</p></>}</div>
+        {review?.length > 0 && <Review moves={review} finished={finished} />}
+      </div>
     </>}
   </section>;
 }

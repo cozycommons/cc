@@ -474,11 +474,17 @@ describe('Bo1Lobby', () => {
     signIn('u-host');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     const own = makeRoom({ code: 'zm-fast11', members: [makeRoom().members[0]] });
-    const inFlight = new Set();
-    let sawParallelStartLaunch = false;
-    let sawTokenWithRoomOpen = false;
+    const pending = new Set();
     let warmCount = 0;
-    const release = [];
+    let playing = false;
+    const opening = Promise.withResolvers();
+    const starting = Promise.withResolvers();
+    const hold = async (tag, gate, body) => {
+      pending.add(tag);
+      await gate.promise;
+      pending.delete(tag);
+      return { ok: true, json: async () => body };
+    };
     vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
       const method = opts.method || 'GET';
       const reply = (body) => ({ ok: true, json: async () => body });
@@ -489,43 +495,32 @@ describe('Bo1Lobby', () => {
         return reply({ queued_members: 3 });
       }
       if (url.endsWith('/arcade/bo1/rooms') && method === 'GET') {
-        inFlight.add('rooms');
-        if (inFlight.has('token')) sawTokenWithRoomOpen = true;
-        await new Promise((done) => { setTimeout(done, 15); });
-        inFlight.delete('rooms');
-        return reply({ rooms: [] });
+        return playing ? hold('rooms', opening, { rooms: [] }) : reply({ rooms: [] });
       }
-      if (url.endsWith('/web-profiles/bo1/token')) {
-        inFlight.add('token');
-        if (inFlight.has('rooms')) sawTokenWithRoomOpen = true;
-        await new Promise((done) => { setTimeout(done, 15); });
-        inFlight.delete('token');
-        return reply({ token: 'wp.fast' });
-      }
+      if (url.endsWith('/web-profiles/bo1/token')) return hold('token', opening, { token: 'wp.fast' });
       if (url.endsWith('/arcade/bo1/rooms') && method === 'POST') return reply(own);
-      if (url.endsWith('/start?alone=1') || url.endsWith('/launch')) {
-        const tag = url.endsWith('/launch') ? 'launch' : 'start';
-        inFlight.add(tag);
-        if (inFlight.has('start') && inFlight.has('launch')) {
-          sawParallelStartLaunch = true;
-          release.splice(0).forEach((fn) => fn());
-        } else {
-          await new Promise((done) => { release.push(done); setTimeout(done, 40); });
-        }
-        inFlight.delete(tag);
-        return reply(own);
-      }
+      if (url.endsWith('/start?alone=1')) return hold('start', starting, own);
+      if (url.endsWith('/launch')) return hold('launch', starting, own);
       return reply(own);
     }));
     const navigateTo = renderAt('/arcade/bo1');
     fireEvent.click(await screen.findByRole('tab', { name: 'Zombies' }));
     await skipUntil(() => warmCount);
     expect(warmCount).toBe(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
-    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 2000 });
-    expect(sawTokenWithRoomOpen).toBe(true);
-    expect(sawParallelStartLaunch).toBe(true);
-    expect(warmCount).toBe(1);
+    try {
+      playing = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+      await waitFor(() => expect(pending).toEqual(new Set(['token', 'rooms'])));
+      opening.resolve();
+      await waitFor(() => expect(pending).toEqual(new Set(['launch', 'start'])));
+      expect(navigateTo).not.toHaveBeenCalled();
+      starting.resolve();
+      await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+      expect(warmCount).toBe(1);
+    } finally {
+      opening.resolve();
+      starting.resolve();
+    }
   });
 
   function stubRooms(answer) {
@@ -588,6 +583,14 @@ describe('Bo1Lobby', () => {
     fireEvent.click(await screen.findByText('Famas'));
     fireEvent.click(screen.getByText('Buy and equip'));
   }
+
+  it('opens the challenges of the saved game', async () => {
+    signIn('u-host');
+    stubSavedGame();
+    renderAt('/arcade/bo1');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Challenges' }));
+    expect(await screen.findByRole('heading', { name: /^Lightweight.*0 of 3 done$/ })).toBeTruthy();
+  });
 
   it('sells a camo below its old level and charges once for a double click', async () => {
     signIn('u-host');

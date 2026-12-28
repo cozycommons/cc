@@ -476,20 +476,25 @@ describe('HaloLobby', () => {
     const poll = 'GET rooms/blood-abc123';
     const leave = 'POST rooms/blood-abc123/leave';
     const replies = { [poll]: makeRoom({ is_host: false }), [leave]: { left: true } };
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
-    const { calls } = openAt('/arcade/halo/blood-abc123', { replies });
-    const button = await screen.findByRole('button', { name: 'Leave room' });
-    let answer = null;
-    replies[poll] = () => new Promise((resolve) => { answer = () => resolve(makeRoom({ is_host: false })); });
-    await skipUntil(() => answer);
-    expect(answer).toBeTruthy();
-    fireEvent.click(button);
-    await act(() => vi.advanceTimersByTimeAsync(100));
-    expect(calls).not.toContain(leave);
-    answer();
-    expect(await screen.findByText('Invite friends')).toBeTruthy();
-    await act(() => vi.advanceTimersByTimeAsync(4000));
-    expect(calls.slice(calls.indexOf(leave))).not.toContain(poll);
+    const inFlight = Promise.withResolvers();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { calls } = openAt('/arcade/halo/blood-abc123', { replies });
+      const button = await screen.findByRole('button', { name: 'Leave room' });
+      replies[poll] = () => inFlight.promise;
+      await act(() => vi.advanceTimersByTimeAsync(1800));
+      expect(calls.filter((call) => call === poll)).toHaveLength(2);
+      await act(async () => { fireEvent.click(button); });
+      expect(calls).not.toContain(leave);
+      await act(async () => { inFlight.resolve(makeRoom({ is_host: false })); });
+      expect(screen.getByText('Invite friends')).toBeTruthy();
+      expect(calls).toContain(leave);
+      await act(() => vi.advanceTimersByTimeAsync(1800));
+      expect(calls.filter((call) => call === poll)).toHaveLength(2);
+    } finally {
+      inFlight.resolve(makeRoom({ is_host: false }));
+      vi.useRealTimers();
+    }
   });
 
   it('stops saying it is dropping you in when the join fails', async () => {

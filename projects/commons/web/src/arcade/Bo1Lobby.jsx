@@ -14,6 +14,7 @@ import {
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import Bo1Controls from './Bo1Controls.jsx';
+import Bo1Challenges from './Bo1Challenges.jsx';
 import Bo1Loadouts from './Bo1Loadouts.jsx';
 import Bo1Prestige, { keepCopy } from './Bo1Prestige.jsx';
 import { canPrestige, points, rankOf, readProgress, withProgress, xpToPrestige } from '../../../backend/arcade/bo1_web/progress.mjs';
@@ -685,6 +686,7 @@ function Bo1Lobby({
                 <TabsTab value="zm" disabled={modeLocked && settings.mode !== 'zm'}>Zombies</TabsTab>
                 <TabsTab value="mp" disabled={modeLocked && settings.mode !== 'mp'}>Multiplayer</TabsTab>
                 <TabsTab value="loadouts">Loadouts</TabsTab>
+                <TabsTab value="challenges">Challenges</TabsTab>
                 <TabsTab value="controls">Controls</TabsTab>
               </TabsList>
             </div>
@@ -739,6 +741,10 @@ function Bo1Lobby({
                   )}
                 </Bo1Loadouts>
               ) : <section className="halo-card"><p>{savedFailed ? 'Could not load your classes right now.' : 'Loading your classes…'}</p></section>}
+            </TabsPanel>
+
+            <TabsPanel value="challenges" className="bo1-panel">
+              {saved ? <Bo1Challenges bytes={progress} /> : <section className="halo-card"><p>{savedFailed ? 'Could not load your challenges right now.' : 'Loading your challenges…'}</p></section>}
             </TabsPanel>
 
             <TabsPanel value="controls" className="bo1-panel"><Bo1Controls mouse={mouse} /></TabsPanel>
