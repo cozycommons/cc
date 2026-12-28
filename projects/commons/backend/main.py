@@ -52,6 +52,7 @@ from arcade.origin import PlayerOriginGuard, player_origin
 from arcade.rooms import RoomHub, match_recorder, rooms_enabled
 from arcade.coop import CoopHub
 from cozy_perf.limiter import BackpressureMiddleware, LoadGauge, env_int
+from cozy_perf.pager import router as pager_router
 from cozy_perf.ring import PerfRing, ingest_url, record_thaw, run_perf_flusher
 from runtime_policy import initialize_runtime_policy
 from request_telemetry import dice_live_request_tags
@@ -221,6 +222,7 @@ def root():
 
 
 app.include_router(health_router)
+app.include_router(pager_router)
 app.include_router(arcade_router, prefix="/arcade")
 app.include_router(manic_covers_router)
 from venmo.routes import router as venmo_router

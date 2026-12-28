@@ -205,6 +205,22 @@ class WatchTests(unittest.TestCase):
         self.assertEqual(self.sample(10)['checks']['pager']['error'], 'delivery failed, 6 unreported')
         self.assertEqual(len(self.notices()), 1)
 
+    def test_new_failed_batch_bypasses_hourly_reminder_only_until_accepted(self):
+        (self.root / 'perf.key').write_text('private-read')
+        page = dict(id=1, count=2, told=0, failed_sends=1, closed_at=None)
+        self.routes['/v1/pager'] = self.json(dict(configured=True, pages=[page]))
+        self.assertIn('2 unreported', self.sample(0, dry=True)['message'])
+        self.assertFalse(self.notices())
+        with patch.dict(self.routes, {'/': (502, 'text/plain', b'failed')}):
+            self.assertEqual(self.sample(0)['notification'], 'failed')
+        self.assertEqual(self.sample(5)['notification'], 'sent')
+        self.assertIsNone(self.sample(10)['message'])
+        page.update(count=3)
+        self.assertIn('3 unreported', self.sample(15)['message'])
+        self.assertIsNone(self.sample(20)['message'])
+        page.update(id=2)
+        self.assertEqual(self.sample(25)['notification'], 'sent')
+
     def test_offline_sleep_confirmation_repeat_and_recovery(self):
         with patch.dict(self.routes, {'/ready': (503, 'text/plain', b'private-error')}):
             self.sample(0)

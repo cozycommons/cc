@@ -1,6 +1,6 @@
 // The real Worker and the real object, with a clock and limits that a test can set.
 import RealPerfDO, { LIMITS, type Limits } from "../src/perf-do";
-import type { PagerEnv } from "../src/pager";
+import { NTFY_URL, type PagerEnv } from "../src/pager";
 import worker, { PerfIngest } from "../src/worker";
 
 export { PerfIngest };
@@ -28,7 +28,7 @@ export class PerfDO extends RealPerfDO {
   }
 
   private posts: { url: string; body: Record<string, string | number | string[]> }[] = [];
-  private postsFail = false;
+  private postsFail: boolean | "timeout" | "both" = false;
   private wakes: number[] = [];
 
   private realAlarm = false;
@@ -50,6 +50,10 @@ export class PerfDO extends RealPerfDO {
 
   protected async post(url: string, body: object) {
     this.posts.push({ url, body: { ...body } });
+    if (typeof this.postsFail === "string") {
+      if (url === NTFY_URL) return "timeout";
+      return this.postsFail === "both" ? "http_502" : null;
+    }
     return this.postsFail ? "http_429" : null;
   }
 
@@ -61,7 +65,7 @@ export class PerfDO extends RealPerfDO {
     return seen;
   }
 
-  setPager(env: PagerEnv, postsFail = false) {
+  setPager(env: PagerEnv, postsFail: boolean | "timeout" | "both" = false) {
     this.env = env;
     this.postsFail = postsFail;
   }

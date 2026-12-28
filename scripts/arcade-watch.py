@@ -150,7 +150,7 @@ def delivery_failure(page, reason):
     return Failure(summary)
 
 
-def check_pager(now):
+def check_pager(now, report):
     key = (CONFIG / 'perf.key').read_text().strip()
     if not key:
         raise Failure('missing read key')
@@ -160,6 +160,8 @@ def check_pager(now):
     for page in result['pages']:
         if page['closed_at'] is not None:
             continue
+        if page['count'] > page['told'] and type(page.get('id')) is int:
+            report['batch'] = [page['id'], page['count']]
         if page['failed_sends'] > 0:
             raise delivery_failure(page, 'delivery failed')
         if page['count'] > page['told']:
@@ -238,7 +240,7 @@ def sample(now, slot):
     if checks['connectivity']['status'] == 'ok':
         run('api', lambda _: fetch(API + '/ready')['status'] == 'ready')
         run('ingest', lambda _: fetch(INGEST + '/v1/health')['ok'] is True)
-        run('pager', lambda _: check_pager(now), (CONFIG / 'perf.key').is_file())
+        run('pager', lambda report: check_pager(now, report), (CONFIG / 'perf.key').is_file())
         run('shelf', check_shelf)
         run('game', lambda report: check_game(report, slot), (CONFIG / 'tester.key').is_file())
         if any(r['status'] == 'failed' for r in checks.values()):
@@ -256,7 +258,11 @@ def decide(state, checks, now, slot):
     consecutive = 0 <= now - state.get('at', 0) < 2 * INTERVAL
     confirmed = failed.intersection(state.get('pending', [])) if consecutive else set()
     state.update(at=now, pending=sorted(failed), slot=slot if 'game' in failed else None)
-    if confirmed and (not active or now - state['sent'] >= 3600):
+    batch = checks.get('pager', {}).get('batch')
+    new_batch = batch and 'pager' in failed and batch != state.get('relayed')
+    if new_batch:
+        confirmed.add('pager')
+    if confirmed and (new_batch or not active or now - state['sent'] >= 3600):
         reasons = []
         for name in sorted(confirmed):
             r = checks[name]
@@ -304,6 +310,8 @@ def watch(dry):
             else:
                 active = set(state.get('active', []))
                 state['active'] = sorted(active.union(state['pending'])) if status == 'failed' else []
+                if 'pager' in state['pending'] and checks['pager'].get('batch'):
+                    state['relayed'] = checks['pager'].get('batch')
                 state['sent'] = now
                 result['notification'] = 'sent'
         STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

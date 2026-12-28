@@ -116,6 +116,11 @@ the photo code and a page number. It does not wait for an issue, and people sign
   signed out. After 10 quiet minutes the page closes and says so, which is no proof of a fix.
 - **What the limits drop still pages.** Only a day's writes running out can leave a launch uncounted, and not while no page
   is open.
+- **When the direct ntfy connection times out or fails to connect**, the Worker immediately tries the Commons API
+  at `POST /internal/perf/page`. The deploy workflow derives a separate signing key from `PERF_INGEST_SECRET`.
+  The API accepts a signed envelope for 60 seconds and posts only to ntfy.sh. It returns 204 only after a matching
+  receipt. The optional ntfy bearer token stays on the Worker, so the relay requires a topic that accepts anonymous
+  publishing. A lost response can result in a duplicate alert. Both paths failing leaves the page pending.
 - **A message that cannot be sent** is tried again after 30 seconds, then less often, up to every 10 minutes.
 - **The fixer** is a webhook for an agent. It is called for two signed-in players, or three loads of more than one game,
   within 5 minutes, at most three times a day. It gets only `{"event": "arcade_failure_confirmed", "page": 12}`. What players
