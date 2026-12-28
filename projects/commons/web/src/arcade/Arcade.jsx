@@ -32,6 +32,8 @@ import GameCover from './GameCover.jsx';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
 import {page} from './reopenPage.js';
 import {fetchThroughRestart} from './fetchThroughRestart';
+import {readEvidence} from '../perf/forensics.js';
+import IncidentStamp from '../perf/IncidentStamp.jsx';
 import {useArcadeLoad} from '../perf/useArcadeLoad.jsx';
 import {takeGuestCatalog} from './guestCatalog';
 import './arcade.css';
@@ -164,7 +166,7 @@ export default function Arcade() {
   const [runs, setRuns] = useState([]);
   const [error, setError] = useState('');
   const [launch, setLaunch] = useState(null);
-  const {begin: beginLoad, stamp} = useArcadeLoad(session);
+  const {begin: beginLoad, stamp, incident} = useArcadeLoad(session);
   const activeLoad = useRef(null);
   const [saved, setSaved] = useState(false);
   const [nameDraft, setNameDraft] = useState(null);
@@ -259,8 +261,11 @@ export default function Arcade() {
   const frameOrigin = new URL(frameSource, location.href).origin;
   const [loading, frameLoaded] = useGameLoading(launch, frame, frameOrigin);
   useEffect(() => {
-    if (launch && loading.stage === 'stuck') activeLoad.current?.fail({errorClass: 'stalled'}, 'The game did not open.');
-  }, [launch, loading.stage]);
+    if (!launch || loading.stage !== 'stuck') return;
+    const {errorClass, evidence, more} = loading;
+    activeLoad.current?.fail({errorClass: errorClass || 'stalled'}, (errorClass && more) || 'The game did not open.', evidence);
+  }, [launch, loading]);
+  const failedLoad = loading.stage === 'stuck' ? incident : null;
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = Boolean(current?.shell);
   const series = SERIES.find(entry => entry.id === requestedGame && gamesIn(entry, modes).length > 0);
@@ -554,7 +559,7 @@ export default function Arcade() {
       }
       if (type === 'arcade-error') {
         const message = 'The game could not continue. Start a new game to retry.';
-        activeLoad.current?.fail({errorClass: 'game_error'}, message);
+        activeLoad.current?.fail({errorClass: 'game_error'}, message, readEvidence(event.data));
         setError(message);
       }
       if (sparring && type === 'arcade-bot-spawn') {
@@ -976,7 +981,7 @@ export default function Arcade() {
       </div>
     </div>}
     {!launch && <PackagePreview bundle={bundle} unavailable={Boolean(preview && (guest || (!bundle && error)))} />}
-    {error && <p className="arcade-error" role="alert">{error}{stamp(error)}</p>}
+    {error && <p className="arcade-error" role="alert">{error}{!failedLoad && stamp(error)}</p>}
     {opening && <div className="arcade-opening"><GameLoading game={opening} art={<GameCover game={opening} />} /></div>}
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
       (listing || guest || settings) && <>
@@ -1018,7 +1023,9 @@ export default function Arcade() {
           <div className="arcade-board">
             <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} onLoad={frameLoaded} sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen; gamepad" />
             {!['ready', 'unsure'].includes(loading.stage) && <GameLoading key={'loading-' + launch.id} loading={loading} onRetry={() => (loading.blank && navigator.onLine !== false ? page.reload() : play())}
-              game={{...current, title: launch.title || current?.title, loading: launch.loading}} art={current && <GameCover game={current} />} />}
+              game={{...current, title: launch.title || current?.title, loading: launch.loading}} art={current && <GameCover game={current} />}>
+              {failedLoad && <div className="cozy-load-code"><IncidentStamp code={failedLoad.code} at={failedLoad.at} /></div>}
+            </GameLoading>}
             {away && !finished && <button className="arcade-refocus" onClick={refocus}>
               <span>Click to keep playing<small>The game lost keyboard focus.</small></span></button>}
             {practice && inputReady && !coachStarted && !finished &&

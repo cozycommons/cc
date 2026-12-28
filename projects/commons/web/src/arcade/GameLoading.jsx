@@ -77,7 +77,10 @@ export function useGameLoading(launch, frameRef, frameOrigin, {speaks = false} =
   return [loading, loaded, refused];
 }
 
-export default function GameLoading({game, loading = WAITING, art = null, muted = false, onRetry, children}) {
+// The meadow is for small children: Kids games, and Pokémon because it downloads so much.
+const isForChildren = (game) => PLAY_AT_ONCE.has(game?.id) || String(game?.group || '').trim().toLowerCase() === 'kids';
+
+export default function GameLoading({game, loading = WAITING, art = null, muted = false, waitingRoom: hasRoom = isForChildren(game), onRetry, children}) {
   const look = {...PLAIN, ...game?.loading};
   const [slow, setSlow] = useState(false);
   const [asked, setAsked] = useState(0);
@@ -87,7 +90,7 @@ export default function GameLoading({game, loading = WAITING, art = null, muted 
   const popId = useRef(0);
   const stuck = loading.stage === 'stuck';
   const [waited, setWaited] = useState(false);
-  const waitingRoom = !stuck && (waited || PLAY_AT_ONCE.has(game?.id));
+  const waitingRoom = hasRoom && !stuck && (waited || PLAY_AT_ONCE.has(game?.id));
   const link = resolveThumb(game);
   // Drawn here instead when the picture did not come either.
   const thumb = art && (lost || (stuck && !came)) ? null : link;

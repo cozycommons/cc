@@ -2,7 +2,10 @@ import React from 'react';
 import {render,screen,fireEvent,waitFor,cleanup,act,within} from '@testing-library/react';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {MemoryRouter,useLocation} from 'react-router-dom';
+import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
 import Arcade from './Arcade';
+import {reporter} from '../perf/perfReports.js';
+import {readQr} from '../perf/readQr.js';
 const shared=vi.hoisted(()=>({signIn:vi.fn(()=>Promise.resolve()),session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
  controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
 const mockSupabase=vi.hoisted(()=>({
@@ -225,6 +228,30 @@ it('reports a launch once, on the trace its requests carried',async()=>{
  say('arcade-error');
  expect(reports()).toHaveLength(2);
  expect(reports()[1]).toMatchObject({outcome:'stuck',trace:reports()[0].trace,launch_id:reports()[0].launch_id,photo_code:expect.stringMatching(/^CZ-/)});
+});
+it('says what a game that did not load knew, with one code on its screen',async()=>{
+ const sent=vi.spyOn(reporter,'loadReport');
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ const say=data=>act(()=>{window.dispatchEvent(new MessageEvent('message',{origin:'http://localhost:8000',source:frame.contentWindow,data}));});
+ act(()=>{window.dispatchEvent(new Event('offline'));});
+ say({type:'cozy-game-failed',text:'Part of the game did not arrive.',scriptMissing:true,clock:1,errorDetail:'TypeError: no https://play.test/arcade/w/wl.abc.def/love.js',
+  stack:'boot @ index.html:3:1',failedAsset:'engine/love.wasm',breadcrumbs:['+0.5s res-fail:engine/love.wasm']});
+ say({type:'arcade-error'});
+ const failures=sent.mock.calls.map(([call])=>call).filter(({report})=>report.photo_code);
+ expect(failures).toHaveLength(1);
+ const [{report,forensics}]=failures;
+ expect(report).toMatchObject({outcome:'stuck',surface:'arcade',error:'Part of the game did not arrive.'});
+ expect(decodePhotoCode(report.photo_code)).toMatchObject({ok:true,stage:'warm',errorClass:'network'});
+ expect(forensics).toMatchObject({error_detail:'TypeError: no /arcade/w/<ticket>/love.js',stack:'boot @ index.html:3:1',failed_asset:'engine/love.wasm',device:expect.stringContaining('dpr=')});
+ const said=forensics.breadcrumbs.map(line=>line.replace(/^\+\d+\.\ds /,''));
+ expect(said).toEqual(expect.arrayContaining(['launch:sprint','session','offline','res-fail:engine/love.wasm','failed:warm network']));
+ const cover=screen.getByText('Part of the game did not arrive.').closest('.cozy-load');
+ expect(readQr(cover.querySelector('.cozy-stamp svg'))).toContain(report.photo_code);
+ expect(cover).toHaveTextContent(report.photo_code);
+ expect(screen.getByRole('alert')).not.toHaveTextContent('CZ-');
+ expect(document.querySelectorAll('.cozy-stamp')).toHaveLength(1);
 });
 it('creates only one restart while a session request is pending',async()=>{
  renderArcade();

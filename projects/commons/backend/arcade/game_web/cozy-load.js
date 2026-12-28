@@ -4,7 +4,7 @@
   const files = JSON.parse(tag.dataset.files || '{}');
   const blobs = JSON.parse(tag.dataset.blobs || '{}');
   const says = JSON.parse(tag.dataset.says || '[]');
-  const { game } = tag.dataset;
+  const { game, toy: meadow = '', ingest = '', build = '' } = tag.dataset;
   let host = document.getElementById('cozy-load');
   const drawn = host.querySelector('template');
   if (drawn && !host.shadowRoot) {
@@ -146,11 +146,189 @@
     };
   }
 
+  // A page of its own has no launcher to report for it, so it makes its own photo code and tells Perf itself. All of it is
+  // here and not in a file for later, because the network is often what failed. The code is the one of
+  // packages/cozy-perf/src/photoCode.mjs, and `cozyLoad.test.js` holds the two together.
+  const STAGES = { connect: 0, auth: 1, manifest: 2, download: 3, warm: 4, play: 7 };
+  const CLASSES = { offline: 3, network: 4, game_error: 12, gpu: 13 };
+  const SYMBOLS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+  const OUTBOX = 'cozy-load-outbox';
+  const OUTBOX_MS = 86400000;
+  const MOST_KEPT = 8;
+  const MOST_BYTES = 3900;
+  const incidents = {};
+  let trace = '';
+  let unsent = [];
+  let stores = true;
+  let sending = false;
+
+  const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+
+  function photoCode(stage, errorClass) {
+    const bits = (value, width) => value.toString(2).padStart(width, '0');
+    const all = bits(STAGES[stage], 3) + bits(CLASSES[errorClass], 4) + bits(parseInt(trace.slice(0, 7), 16), 28);
+    const values = all.match(/.{5}/g).map((five) => parseInt(five, 2));
+    values.push(values.reduce((sum, value) => ((sum ^ value) << 1) ^ ((sum ^ value) > 15 ? 37 : 0), 0));
+    const body = values.map((value) => SYMBOLS[value]).join('');
+    return `CZ-${body.slice(0, 4)}-${body.slice(4)}`;
+  }
+
+  // A QR code of version 2, level L: 25 by 25 modules for at most 32 characters. Returns the path of its dark ones.
+  function qrPath(text) {
+    const SIZE = 25;
+    const FORMAT = 0b111011111000100;
+    const DIVISOR = [216, 194, 159, 111, 199, 94, 95, 113, 157, 193];
+    const words = [0x40 | (text.length >> 4)];
+    [...text].map((letter) => letter.charCodeAt(0)).reduce((before, code) => {
+      words.push(((before & 15) << 4) | (code >> 4));
+      return code;
+    }, text.length);
+    words.push((text.charCodeAt(text.length - 1) & 15) << 4);
+    for (let pad = 236; words.length < 34; pad ^= 253) words.push(pad);
+    const times = (a, b) => {
+      let product = 0;
+      for (let [left, right] = [a, b]; right; right >>= 1, left = (left << 1) ^ (left > 127 ? 285 : 0)) if (right & 1) product ^= left;
+      return product;
+    };
+    let rest = Array(10).fill(0);
+    for (const word of words) {
+      const lead = word ^ rest[0];
+      rest = DIVISOR.map((each, at) => (rest[at + 1] || 0) ^ times(each, lead));
+    }
+    const data = [...words, ...rest];
+
+    const dark = Array.from({ length: SIZE }, () => Array(SIZE));
+    const square = (middleY, middleX, reach, light) => {
+      for (let y = Math.max(0, middleY - reach); y <= Math.min(SIZE - 1, middleY + reach); y += 1) {
+        for (let x = Math.max(0, middleX - reach); x <= Math.min(SIZE - 1, middleX + reach); x += 1) {
+          dark[y][x] = !light.includes(Math.max(Math.abs(y - middleY), Math.abs(x - middleX)));
+        }
+      }
+    };
+    for (let at = 0; at < SIZE; at += 1) dark[6][at] = dark[at][6] = at % 2 === 0;
+    for (const [y, x] of [[3, 3], [3, 21], [21, 3]]) square(y, x, 4, [2, 4]);
+    square(18, 18, 2, [1]);
+    for (let at = 0; at < 15; at += 1) {
+      const on = Boolean((FORMAT >> at) & 1);
+      dark[at < 6 ? at : at < 8 ? at + 1 : SIZE - 15 + at][8] = on;
+      dark[8][at < 8 ? SIZE - 1 - at : at < 9 ? 7 : 14 - at] = on;
+    }
+    dark[SIZE - 8][8] = true;
+    let bit = 0;
+    for (let right = SIZE - 1, up = true; right > 0; right -= right === 8 ? 3 : 2, up = !up) {
+      for (let row = 0; row < SIZE; row += 1) {
+        const y = up ? SIZE - 1 - row : row;
+        for (const x of [right, right - 1]) {
+          if (dark[y][x] !== undefined) continue;
+          dark[y][x] = Boolean((data[bit >> 3] >> (7 - (bit & 7))) & 1) !== ((y + x) % 2 === 0);
+          bit += 1;
+        }
+      }
+    }
+    return dark.flatMap((line, y) => line.map((on, x) => (on ? `M${x} ${y}L${x + 1} ${y}L${x + 1} ${y + 1}L${x} ${y + 1}Z` : ''))).join('');
+  }
+
+  function waiting() {
+    let text = '';
+    try { text = localStorage.getItem(OUTBOX); } catch { stores = false; }
+    if (stores) try { unsent = [].concat(JSON.parse(text) ?? []); } catch { unsent = []; }
+    return unsent.filter((event) => Date.now() - event?.at < OUTBOX_MS);
+  }
+
+  function keep(events) {
+    unsent = events.slice(-MOST_KEPT);
+    if (!stores) return;
+    try {
+      if (unsent.length) localStorage.setItem(OUTBOX, JSON.stringify(unsent));
+      else localStorage.removeItem(OUTBOX);
+    } catch { stores = false; }
+  }
+
+  // Nothing is sent, and nothing asked, while no failure waits.
+  async function flush() {
+    if (page || !ingest || sending) return;
+    sending = true;
+    try {
+      for (let [next] = waiting(); next; [next] = waiting()) {
+        const { ok, status } = await fetch(ingest, {
+          method: 'POST', keepalive: true, credentials: 'omit', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ v: 1, events: [next] }),
+        });
+        // The same bytes would be refused again.
+        if (!ok && ![400, 413, 422].includes(status)) break;
+        keep(waiting().filter(({ id }) => id !== next.id));
+      }
+    } catch {} finally { sending = false; }
+  }
+
+  function deviceFacts() {
+    const { deviceMemory, connection, onLine, standalone } = navigator;
+    const pwa = standalone === true || window.matchMedia?.('(display-mode: standalone)')?.matches === true;
+    return scrub([
+      `${innerWidth}x${innerHeight}`, `dpr=${Math.round((window.devicePixelRatio || 1) * 100) / 100}`, `pwa=${Number(pwa)}`,
+      deviceMemory && `mem=${deviceMemory}g`, connection?.effectiveType && `conn=${connection.effectiveType}`, `online=${Number(onLine !== false)}`,
+    ].filter(Boolean).join(' '), 120);
+  }
+
+  function emit(incident, found) {
+    if (!ingest) return;
+    let device;
+    try { device = deviceFacts(); } catch {}
+    const event = {
+      v: 1, id: newId(), at: incident.at, app: 'commons', surface: 'game', game, build: build || undefined, trace, stage: incident.stage,
+      status: 'stuck', outcome: 'stuck', error_class: incident.errorClass, photo_code: incident.code,
+      error_detail: found.errorDetail, stack: found.stack, failed_asset: found.failedAsset, breadcrumbs: found.breadcrumbs, device,
+    };
+    while (event.breadcrumbs?.length && JSON.stringify(event).length > MOST_BYTES) event.breadcrumbs.shift();
+    keep([...waiting(), event]);
+    void flush();
+  }
+
+  // For a child only the picture, which a grown-up can photograph. Others can also read it and copy it.
+  function stamp({ code, at }) {
+    const time = new Date(at).toISOString().slice(11, 16);
+    const place = document.createElement('div');
+    place.className = 'cozy-load-code';
+    place.innerHTML = '<svg width="99" height="99" viewBox="0 0 33 33" shape-rendering="crispEdges" role="img"><path transform="translate(4 4)" fill="#1B2333"/></svg>';
+    const picture = place.firstChild;
+    picture.setAttribute('aria-label', `Photo code ${code}`);
+    picture.firstChild.setAttribute('d', qrPath([code, `${time}Z`, build.slice(0, 7)].filter(Boolean).join(' ')));
+    if (!meadow) {
+      const text = document.createElement('code');
+      text.textContent = [code, `${time} UTC`, build && `build ${build.slice(0, 7)}`].filter(Boolean).join(' \u00b7 ');
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.textContent = 'Copy';
+      copy.setAttribute('aria-label', 'Copy photo code');
+      copy.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(text.textContent);
+          copy.textContent = 'Copied';
+        } catch { getSelection()?.selectAllChildren(text); }
+      });
+      place.append(text, copy);
+    }
+    return place;
+  }
+
+  // One report for each stage a page fails in, and the code on the screen is always one that was reported.
+  const own = quietly((errorClass, found) => {
+    const stage = done ? 'play' : scriptMissing ? 'download' : current in STAGES ? current : 'warm';
+    trace ||= newId();
+    if (!incidents[stage]) {
+      const kind = navigator.onLine === false ? 'offline' : scriptMissing && !done ? 'network' : errorClass;
+      incidents[stage] = { stage, errorClass: kind, code: photoCode(stage, kind), at: Date.now() };
+      quietly(emit)(incidents[stage], found);
+    }
+    cover.querySelector('.cozy-load-code')?.remove();
+    cover.append(stamp(incidents[stage]));
+  });
+
   // A report without its evidence is still a report.
-  function report(more_) {
+  function report(more_, errorClass = 'game_error') {
     let found = {};
     try { found = evidence(failed); } catch {}
-    tell('cozy-game-failed', { text: failed, ...more_, ...found });
+    if (page) tell('cozy-game-failed', { text: failed, ...more_, ...found });
+    else own(errorClass, found);
   }
 
   function sparkle(event) {
@@ -165,7 +343,7 @@
     setTimeout(() => dot.remove(), 600);
   }
 
-  // Something to play with while the game loads. A launcher that frames this page shows its own.
+  // Something for a child to play with while the game loads. A launcher that frames this page shows its own.
   async function openToy() {
     if (toy || done || failed) return;
     const room = cover;
@@ -202,7 +380,7 @@
     cover.addEventListener('pointerdown', sparkle);
     if (page) cover.classList.remove('has-room');
     else if (cover.classList.contains('has-room')) void openToy();
-    else toyTimer = setTimeout(openToy, PLAY_MS);
+    else if (meadow) toyTimer = setTimeout(openToy, PLAY_MS);
     timer = setInterval(tick, TICK_MS);
   }
 
@@ -229,6 +407,7 @@
     percent.textContent = `${whole}%`;
     more.textContent = failed || slow || aside;
     cover.classList.toggle('is-failed', Boolean(failed));
+    if (!failed) cover.querySelector('.cozy-load-code')?.remove();
     again.hidden = !failed && performance.now() - movedAt < STILL_MS;
     if (!failed) tell('cozy-game-progress', { at: shown, label: said, more: slow || aside, failed: false, again: !again.hidden });
   }
@@ -282,8 +461,10 @@
     const [old, screen, played] = [host, cover, toy];
     toy = null;
     old.style.pointerEvents = 'none';
-    setTimeout(() => screen.classList.add('is-done'), 220);
-    setTimeout(() => { played?.destroy(); old.remove(); }, 650);
+    // A game can crash while its screen is still fading, and then the screen is needed again.
+    const needed = () => !page && failed && old === host;
+    setTimeout(() => { if (!needed()) screen.classList.add('is-done'); }, 220);
+    setTimeout(() => { played?.destroy(); if (!needed()) old.remove(); }, 650);
   }
 
   function ready() {
@@ -303,20 +484,19 @@
     leave();
   }
 
-  function fail(text) {
+  function fail(text, errorClass) {
     if (done || failed) return;
     failed = String(text || 'The game did not load.').slice(0, 200);
     closeToy();
     draw();
-    report({ scriptMissing });
+    report({ scriptMissing }, errorClass);
   }
 
-  function crash(text) {
-    if (!done) return fail(text);
+  function crash(text, errorClass) {
+    if (!done) return fail(text, errorClass);
     if (failed) return;
     failed = String(text || 'The game stopped unexpectedly.').slice(0, 200);
-    report({ scriptMissing: false, midPlay: true });
-    if (page) return;
+    if (page) return report({ scriptMissing: false, midPlay: true });
     if (!host.isConnected) {
       host = blank[0].cloneNode(false);
       host.attachShadow({ mode: 'open' }).innerHTML = blank[1];
@@ -330,6 +510,7 @@
     cover.classList.remove('is-done');
     host.style.pointerEvents = '';
     draw();
+    report({}, errorClass);
   }
 
   function retry() {
@@ -378,7 +559,7 @@
       tick();
     },
     ready,
-    fail: crash,
+    fail: (text) => crash(text),
   };
 
   const base = new URL('.', location.href).href;
@@ -463,7 +644,7 @@
     quietly(() => crumb(blame('webgl-lost')))();
     if (failed) return;
     clearTimeout(glLostTimer);
-    glLostTimer = setTimeout(() => crash('Graphics stopped on this device.'), 3000);
+    glLostTimer = setTimeout(() => crash('Graphics stopped on this device.', 'gpu'), 3000);
   }, true);
   document.addEventListener('webglcontextrestored', () => { clearTimeout(glLostTimer); fault = null; crumb('webgl-restored'); }, true);
   addEventListener('load', async () => {
@@ -474,7 +655,7 @@
     if (broken) fail(broken);
     else ready();
   });
-  addEventListener('online', () => { slow = ''; crumb('online'); });
+  addEventListener('online', () => { slow = ''; crumb('online'); void flush(); });
   addEventListener('offline', () => crumb('offline'));
   document.addEventListener('visibilitychange', () => crumb(document.hidden ? 'hidden' : 'visible'));
   addEventListener('pagehide', () => {
@@ -485,4 +666,5 @@
   shown = from;
   bind();
   tick();
+  void flush();
 })();
