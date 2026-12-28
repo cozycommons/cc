@@ -643,6 +643,7 @@ pub(crate) enum Endgame {
     /// A second round, whose verdict alone counts.
     Replace,
     /// A second round that counts as much as the first. On its own it is over twice as noisy.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Pool,
 }
 
@@ -675,14 +676,11 @@ impl Upgrades {
         drop: 2.0,
     };
     pub(crate) const GEN1: Self = Self { endgame: Endgame::Replace, payments: true, ..Self::GEN0 };
-    /// The gap weight comes from regressing long playouts on the score gap and the search's own verdict.
-    pub(crate) const GEN2: Self = Self {
-        endgame: Endgame::Pool,
-        bar: Bar { margin: 0.0, errors: 0.0, gap: 0.3, in_odds: true },
-        window: 1.2,
-        worlds: (WORLDS / 2, WORLDS),
-        ..Self::GEN1
-    };
+    /// Without the standard error a real gain is no longer vetoed for being noisy. The gap weight comes from
+    /// regressing long playouts on the score gap. Not the default until it passes on held-out deals.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) const GEN2: Self = Self { bar: Self::FAIR, debt_bar: Self::FAIR, ..Self::GEN1 };
+    const FAIR: Bar = Bar { margin: 0.0, errors: 0.0, gap: 0.38, in_odds: true };
 }
 
 /// What the search saw of each move it played out.
@@ -852,7 +850,7 @@ pub struct DealFishBot {
 
 impl DealFishBot {
     pub fn new(label: impl Into<String>, net: Option<Arc<SuphxNet>>, apex: ApexBot) -> Self {
-        Self { label: label.into(), net, apex, up: Upgrades::GEN2 }
+        Self { label: label.into(), net, apex, up: Upgrades::GEN1 }
     }
 
     /// Win-odds logit a move gains per nat of policy log-probability. The network beat ApexBot in No

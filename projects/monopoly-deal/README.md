@@ -51,30 +51,33 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | Module | Lines | Responsibility |
 | --- | ---: | --- |
 | `cards.rs` | 431 | Card definitions, rent schedules, and official decks for Classic (106 cards) and No Mercy G3071 (115 cards + 15 Debt Chips). |
-| `card_list.rs` | 140 | Fixed-capacity inline card list, so cloning a `GameState` in search does not allocate. |
+| `card_list.rs` | 159 | Fixed-capacity inline card list, so cloning a `GameState` in search does not allocate. |
 | `state.rs` | 830 | `GameState`, `Action`, continuation stack, `PendingDecision`/`PendingEffect`, and full card-conservation invariant checker. |
 | `engine.rs` | 1,808 | Legal move generation and exact rules transitions for Classic & No Mercy (including `Super Sly Deal` wild sweeps, `Shack` pre-double rent, `Tough Luck`, `Market Crash`, `Repossession`, `Unfair Trade`, `Tax Collector`, Debt Chips, and JSN chains). |
 | `rng.rs` | 77 | Deterministic Xoshiro256++ PRNG (zero external dependencies) for reproducible deals, search, and training. |
 | `features.rs` | 943 | Strictly information-set-safe state observation (`OBS_DIM = 256`) and per-legal-action (`ACT_DIM = 64`) feature extraction for Rust ML/RL and Python C-ABI. |
+| `features_v2.rs` | 373 | What `MDSW2` networks see on top of `features.rs`: thirty more position inputs and five small codes per action. |
 | `ffi.rs` | 273 | C-ABI (`cdylib`) bridge exposing `md_env_*` functions for zero-drift Python / PyTorch stepping. |
 | `bots.rs` | 1,124 | `Bot` trait, `RandomBot`, `GreedyBot`, 24-weight `StrategyGenome` & `GenomeBot` archetypes, `TurnBeamBot`, determinized `IsMctsBot`, and `MlpPolicyBot` (`MDN1` loader/evaluator). |
 | `linear_policy.rs` | 182 | Gated linear policy scoring (`MDL1`), without the trainer. |
 | `arena.rs` | 564 | Multi-threaded tournament runner, duplicate-deal seat rotation, Elo/win-rate stats, game telemetry, and lightweight `train-es` helper. |
 | `analytics.rs` | 1,269 | Thread-count-independent pairwise round-robin matrices, Bradley-Terry MLE Elo with Wilson/paired 95% CIs, card/color lift tables, and controlled strategy ablations. |
 | `search_pro.rs` | 2,714 | Zero-leak belief search: `GrandmasterBot` (full-turn expectimax planner on redacted states) and `AlphaDealMctsBot` (belief-determinized IS-MCTS). |
-| `apex.rs` | 5,443 | `ApexBot` hybrid turn planner + Bayesian IS-MCTS with `PublicMemory` card-tracking belief v2, tunable 24-field `ApexProfile`, optional `MDN1` MLP + `MDL1` linear policy priors, and live coaching (`ApexAdvice`). |
+| `apex.rs` | 5,459 | `ApexBot` hybrid turn planner + Bayesian IS-MCTS with `PublicMemory` card-tracking belief v2, tunable 24-field `ApexProfile`, optional `MDN1` MLP + `MDL1` linear policy priors, and live coaching (`ApexAdvice`). |
 | `apex_tune.rs` | 730 | Antithetic OpenAI-ES co-evolution (`train-apex`) for `ApexProfile` weights against `ApexBot(0)`, `GrandmasterBot`, `TurnBeamBot`, optional PPO, and self-snapshots. |
 | `rl_trainer.rs` | 2,730 | Deterministic pure-Rust training stack: sparse actor-critic PPO + PFSP (`train-ppo`, `train-ppo-pro`), 8-gate `LinearPolicyBot` (`MDL1`, 576 weights) OpenAI-ES (`train-linear`), and `StrategyGenome` Hall-of-Fame co-evolution (`train-genome`). |
 | `distill.rs` | 1,227 | Wave 3.5 pure-Rust AlphaZero teacher-distillation pipeline (`train-distill`): Stage 1 `ApexBot`+`GrandmasterBot` trajectory generation -> Stage 2 AdamW label-smoothed policy distillation + value MSE -> Stage 3 warm-started PPO+PFSP RL. |
 | `cfr_micro.rs` | 2,496 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
 | `web_server.rs` | 3,175 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded local UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
-| `suphx_net.rs` | 1,361 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
-| `suphx_net/experiments.rs` | 425 | `dealfish-bench`, `dealfish-explain`, `h2h` and `mine-alpha`: held-out matches, calibration and disagreement tests. |
-| `suphx_net/head_to_head.rs` | 238 | Two engines on the same seat-rotated deals, with paired edges and intervals. |
-| `suphx_net/mine.rs` | 264 | Finds positions where two engines disagree and plays both moves out to the end in shared deals. |
-| `suphx_net/probes.rs` | 203 | Input groups that the coach and the audit switch off one at a time. |
+| `suphx_net.rs` | 1,703 | Runs exported DealSuphx networks (`MDSW1` and `MDSW2`, layouts documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
+| `suphx_net/audit.rs` | 116 | Compares the first guess, the reply search and long playouts on one contested decision of every kind per game. |
+| `suphx_net/experiments.rs` | 437 | `dealfish-bench`, `dealfish-explain`, `h2h`, `mine-alpha` and `audit`: held-out matches, calibration and disagreement tests. |
+| `suphx_net/export.rs` | 307 | `export-gen2`, the `MDSX2` dataset exporter. The byte layout is documented in the file. |
+| `suphx_net/head_to_head.rs` | 263 | Two engines on the same seat-rotated deals, with paired edges and intervals. |
+| `suphx_net/mine.rs` | 276 | Finds positions where two engines disagree and plays both moves out to the end in shared deals. |
+| `suphx_net/probes.rs` | 200 | Input groups that the coach and the audit switch off one at a time. |
 | `suphx.rs` | 616 | Oracle critic features and hidden-hand belief targets for the DealSuphx trainer. |
-| `suphx_env.rs` | 548 | Batched training environment and the `MDSX1` dataset exporter. |
+| `suphx_env.rs` | 570 | Batched training environment and the `MDSX1` dataset exporter. |
 | `coach.rs` | 1,274 | Move grades, plain-English reasons and opponent hand reads. |
 | `coach/advice.rs` | 552 | Tactical tags, the planned turn and "Why not #2?". |
 | `coach/notes.rs` | 251 | Why a rival played a card, told from the public table only. |
@@ -86,7 +89,7 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `analyzer.rs` | 2,322 | Post-game blunder & bot-disagreement forensic analyzer (`md-arena analyze`) comparing `apex_rl_48`, `ppo_v2`, `grandmaster`, and `greedy` on shared duplicate deals. |
 | `study.rs` | 1,710 | Meta-game experiments: strong-bot self-play, single-rule deviations and altered decks. |
 | `trace.rs` | 291 | Writes whole games as JSON lines for an independent rules check. |
-| `main.rs` | 1,251 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, blunder analyzer, terminal CLI, and live web server. |
+| `main.rs` | 1,258 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, blunder analyzer, terminal CLI, and live web server. |
 
 Additional reports: [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) (human-actionable strategy & rules guide), [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) (97,728-game quantitative synthesis & card-science report), [RULES_SPEC.md](RULES_SPEC.md), and [NEURAL_INSIGHTS.md](NEURAL_INSIGHTS.md) (held-out strength, win forecasts and probes of the six browser networks).
 
@@ -191,7 +194,22 @@ Useful bot flags for `tournament` and `matrix`: `--no-base`, `--random`, `--gree
 ./target/release/md-arena train-genome no_mercy 2 40 32 48 4 checkpoints genome_no_mercy_2p
 ```
 
-### 5. Exact CFR+ Micro-Game Nash Equilibria
+### 5. DealFish Experiments and Search-Labelled Data
+
+```bash
+# Gen 2A, a candidate, against Gen 1, the default, on the same seat-rotated deals. Engines take settings, such as gen1+worlds=32+pass=8
+./target/release/md-arena h2h classic 2 1024 4 --model classic_2p.mdsw --seed 410000 --base gen1 --champ gen2
+
+# What the search gets right and wrong, one contested decision of every kind per game
+./target/release/md-arena audit no_mercy 3 24 4 --model no_mercy_3p.mdsw --seed 430000 --champ gen2 --worlds 96 --out audit.jsonl
+
+# Decisions with the search's verdict on every move it tried, for the PyTorch trainer
+./target/release/md-arena export-gen2 classic 4 2000 4 classic_4p.mdsx2 --model classic_4p.mdsw --seed 1 --first-game 0
+```
+
+Networks (`.mdsw`) are not in this repository. To split an export over several machines, keep the seed and give each one its own `--first-game`.
+
+### 6. Exact CFR+ Micro-Game Nash Equilibria
 
 ```bash
 # Solve all 8 imperfect-information subgames (20,000 CFR+ iterations, max exploitability < 5e-5)
