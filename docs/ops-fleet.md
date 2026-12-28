@@ -116,6 +116,30 @@ with its own deployment. An unrelated merge need not advance every service.
 Check for cached dependency installs on the next source-only change. A rollback
 to the old frontend needs the build-time commit setting restored first.
 
+### Deploy a published image
+
+[`scripts/ghcr-deploy.py`](../scripts/ghcr-deploy.py) deploys `backend`, `frontend`,
+`Compute` or `Crowdset` from GHCR. Install it on the VPS as `/usr/local/bin/ghcr-deploy`
+next to `cozy-env` and `cozy-rollback`. Run it as your normal SSH user, which holds the
+Coolify CLI login. It uses `sudo` for Docker and `cozy-env`.
+
+```bash
+ssh cozy-vps ghcr-deploy backend --tag sha-<12-hex>                           # preview
+ssh cozy-vps ghcr-deploy backend --tag sha-<12-hex> --digest sha256:<64-hex> --apply
+```
+
+- Before touching Coolify it confirms that root on the VPS can read the image and resolves
+  its digest. `--digest` refuses any other digest. Copy it from the publish summary.
+- It sets the tag, waits for the Coolify deployment to finish, runs the 90-second health
+  gate with automatic rollback, and checks the pulled digest. It prints elapsed seconds
+  and the change in free disk. A rollback counts as a failed deploy, even if it recovers.
+- It deploys the `sha-` tag, not a digest pin. Coolify cannot list a digest-pinned image
+  as a rollback target. Avoid `main` for the same reason: the tag moves.
+- `--apply` refuses an app whose Coolify build pack is not `dockerimage`, because Coolify
+  would build it from source. GHCR pull access and that cutover are separate changes.
+- The first GHCR release has no local GHCR predecessor, so automatic rollback cannot
+  work. The preview says so. Keep the previous source-built app ready for that release.
+
 The GHCR workflow selects `backend`, `web`, `compute`, and `crowdset` images independently over the push
 range. If the shallow checkout lacks the base, all matching images build. Separate
 concurrency groups let a web change queue without displacing a pending API
@@ -126,6 +150,24 @@ the digest associated with the intended release when testing candidates. Before 
 service to pull by digest, match production browser configuration, verify
 the candidate digest and its predecessor, and preserve release commands,
 health probes and mounts. A registry cutover is a separate deployment change.
+
+## Usage trends and deploy scorecard
+
+- **Usage:** [`scripts/vps-health.sh`](../scripts/vps-health.sh) shows a live snapshot. With
+  `--trend` it shows container memory plus host memory, swap, root disk and Fridge over time.
+  [`scripts/vps-metrics-log.sh`](../scripts/vps-metrics-log.sh) records the samples
+  ([install](vps-resource-defaults.md#usage-samples)).
+- **Deploys:** [`scripts/deploy-metrics.py`](../scripts/deploy-metrics.py) scores each core
+  app's recent deployment time (90 s target) and the layers it shares with its previous
+  release, plus root disk (60% target, 20 GiB free floor), Fridge (85% target) and BuildKit
+  cache size. Install it as `/usr/local/bin/deploy-metrics` and run it as your SSH user.
+  Add `--json` for machine-readable output. It exits 1 when something could not be
+  measured, not when a target is missed. Times include queueing and count restarts,
+  which can lower the median.
+
+  ```bash
+  ssh cozy-vps deploy-metrics
+  ```
 
 ## Cleanup reconciliation, alerting, rollback, and backup drills
 

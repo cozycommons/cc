@@ -1,0 +1,132 @@
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+SCRIPTS = Path(__file__).resolve().parent
+HEADER = "ts,kind,name,cpu_pct,mem_mib,pids"
+
+
+class Sandbox(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.log = self.root / "metrics.csv"
+
+    def run_script(self, name, *args, **env):
+        return subprocess.run(
+            ["bash", str(SCRIPTS / name), *args],
+            env={**os.environ, "VPS_METRICS_LOG": str(self.log), **env},
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60,
+        )
+
+
+class TrendTests(Sandbox):
+    def trend(self, *rows):
+        self.log.write_text("\n".join([HEADER, *rows]) + "\n")
+        result = self.run_script("vps-health.sh", "--trend")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [line.split() for line in result.stdout.splitlines()]
+
+    def test_host_and_container_trends(self):
+        lines = self.trend(
+            "2026-01-01T00:00:00Z,host,system,5.0,avail=3000M;swap=10M,200",
+            "2026-01-01T00:00:00Z,ctr,api,1.0,100.0,10",
+            "2026-01-01T00:00:00Z,ctr,web,1.0,300.5,4",
+            "2026-01-01T00:05:00Z,host,system,5.0,"
+            "avail=900M;swap=400M;root=50%;root_avail=40000M;fridge=70%;fridge_avail=9000M,200",
+            "2026-01-01T00:05:00Z,ctr,api,1.0,250.0,11",
+            "2026-01-01T00:10:00Z,host,system,5.0,"
+            "avail=2000M;swap=100M;root=62%;root_avail=30000M;fridge=65%;fridge_avail=9500M,200",
+            "2026-01-01T00:10:00Z,ctr,api,1.0,180.0,12",
+        )
+        self.assertIn("Memory available 3 3000M 2000M -1000M 900M".split(), lines)
+        self.assertIn("Swap used 3 10M 100M +90M 400M".split(), lines)
+        self.assertIn("Root disk used 2 50% 62% +12% 62%".split(), lines)
+        self.assertIn("Root disk available 2 40000M 30000M -10000M 30000M".split(), lines)
+        self.assertIn("Fridge used 2 70% 65% -5% 70%".split(), lines)
+        api = "api 3 100.0M 180.0M +80.0M 250.0M 12".split()
+        web = "web 1 300.5M 300.5M +0.0M 300.5M 4".split()
+        self.assertLess(lines.index(web), lines.index(api))
+
+    def test_host_pairs_are_found_in_any_column_and_bad_rows_are_skipped(self):
+        lines = self.trend(
+            "2026-01-01T00:00:00Z,host,system,avail=1500M;swap=0M,0,0",
+            "2026-01-01T00:00:00Z,ctr,api,1.0,,",
+            "2026-01-01T00:00:00Z,ctr",
+            "2026-01-01T00:05:00Z,ctr,api,1.0,42.0,3",
+        )
+        self.assertIn("Memory available 1 1500M 1500M +0M 1500M".split(), lines)
+        self.assertIn("Fridge used 0 no data".split(), lines)
+        self.assertIn("api 1 42.0M 42.0M +0.0M 42.0M 3".split(), lines)
+
+    def test_missing_or_empty_log_and_bad_flag(self):
+        self.assertIn("No metrics logged yet", self.run_script("vps-health.sh", "--trend").stdout)
+        self.log.write_text(HEADER + "\n")
+        self.assertEqual(self.run_script("vps-health.sh", "--trend").returncode, 0)
+        self.assertEqual(self.run_script("vps-health.sh", "--trends").returncode, 2)
+
+
+class LoggerTests(Sandbox):
+    def setUp(self):
+        super().setUp()
+        self.bin, self.proc = self.root / "bin", self.root / "proc"
+        self.bin.mkdir()
+        for pid in ("1", "22"):
+            (self.proc / pid).mkdir(parents=True)
+        (self.proc / "stat").write_text("cpu  100 0 100 800 0 0 0 0 0 0\n")
+        (self.proc / "meminfo").write_text(
+            "MemTotal: 4194304 kB\nMemAvailable: 2097152 kB\nSwapTotal: 1048576 kB\nSwapFree: 524288 kB\n"
+        )
+        self.stub("timeout", 'shift; exec "$@"')
+        self.stub("docker", "echo 'api,1.50%,100.5MiB / 1GiB,12'; echo 'web,0.00%,1.5GiB / 2GiB,3'")
+        self.stub("df", 'echo header; if [ "$2" = / ]; then echo "d 1 1 30000 55% /"; else echo "f 1 1 800 91% /f"; fi')
+        self.stub("mountpoint", "exit 0")
+
+    def stub(self, name, body):
+        path = self.bin / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o700)
+
+    def sample(self):
+        result = self.run_script(
+            "vps-metrics-log.sh", VPS_METRICS_PROC=str(self.proc), PATH=f"{self.bin}:{os.environ['PATH']}"
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return [line.split(",", 1)[-1] for line in self.log.read_text().splitlines()]
+
+    def test_rows_keep_the_existing_columns(self):
+        self.assertEqual(self.sample(), [
+            "kind,name,cpu_pct,mem_mib,pids",
+            "host,system,0.0,2048,avail=2048M;swap=512M;root=55%;root_avail=30000M;fridge=91%;fridge_avail=800M",
+            "ctr,api,1.50,100.5,12",
+            "ctr,web,0.00,1536.0,3",
+        ])
+        self.sample()
+        self.assertEqual(self.log.read_text().count(HEADER), 1)
+        trend = self.run_script("vps-health.sh", "--trend").stdout
+        self.assertRegex(trend, r"Fridge used +2 +91% +91%")
+
+    def test_host_row_survives_a_missing_fridge_and_docker(self):
+        self.stub("mountpoint", "exit 1")
+        self.stub("docker", "exit 1")
+        rows = self.sample()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(rows[1].endswith("root=55%;root_avail=30000M"), rows[1])
+
+    def test_log_is_trimmed_to_the_newest_lines(self):
+        old = [f"t{number},ctr,api,0,1.0,1" for number in range(41997)]
+        self.log.write_text("\n".join([HEADER, *old]) + "\n")
+        self.sample()
+        lines = self.log.read_text().splitlines()
+        self.assertEqual(len(lines), 40000)
+        self.assertEqual(lines[0], HEADER)
+        self.assertIn(",ctr,web,", lines[-1])
+        self.assertEqual(self.log.stat().st_mode & 0o777, 0o644)
+        self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["bin", "metrics.csv", "proc"])
+
+
+if __name__ == "__main__":
+    unittest.main()
