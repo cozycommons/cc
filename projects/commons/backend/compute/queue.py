@@ -142,3 +142,45 @@ class Queue:
                 state = 'queued' if row['attempts'] < spec.max_attempts else 'failed'
                 db.execute('UPDATE jobs SET state=?, error=?, claim=NULL WHERE id=?', (state, error[:1000], identifier))
         return {'ok': True}
+
+    def summary(self):
+        now = self.clock()
+        with self.transaction(timeout=2) as db:
+            self.recover(db)
+            counts = {'queued': 0, 'running': 0, 'succeeded': 0, 'failed': 0}
+            for row in db.execute('SELECT state, COUNT(*) AS n FROM jobs GROUP BY state').fetchall():
+                if row['state'] in counts:
+                    counts[row['state']] = int(row['n'])
+            oldest_row = db.execute("SELECT MIN(created) AS oldest FROM jobs WHERE state='queued'").fetchone()
+            oldest_queued_seconds = (
+                round(max(0.0, now - float(oldest_row['oldest'])), 1)
+                if oldest_row and oldest_row['oldest'] is not None
+                else None
+            )
+            workers = []
+            for row in db.execute(
+                """SELECT worker,
+                          MAX(COALESCE(lease, created)) AS last_seen,
+                          SUM(CASE WHEN state='running' THEN 1 ELSE 0 END) AS running,
+                          SUM(CASE WHEN state='succeeded' THEN 1 ELSE 0 END) AS succeeded,
+                          SUM(CASE WHEN state='failed' THEN 1 ELSE 0 END) AS failed
+                   FROM jobs
+                   WHERE worker IS NOT NULL AND worker != ''
+                   GROUP BY worker
+                   ORDER BY last_seen DESC
+                   LIMIT 20"""
+            ).fetchall():
+                last_seen = float(row['last_seen'])
+                workers.append({
+                    'worker': row['worker'],
+                    'last_seen': last_seen,
+                    'last_seen_seconds_ago': round(max(0.0, now - last_seen), 1),
+                    'running': int(row['running']),
+                    'succeeded': int(row['succeeded']),
+                    'failed': int(row['failed']),
+                })
+        return {
+            'counts': counts,
+            'oldest_queued_seconds': oldest_queued_seconds,
+            'workers': workers,
+        }
