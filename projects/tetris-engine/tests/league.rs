@@ -5,7 +5,8 @@ mod corpus;
 use std::collections::{HashMap, HashSet};
 
 use corpus::{forced, with_active, T_DOUBLE};
-use tetris_engine::wasm::{explain_move_json, search_json};
+use serde_json::{json, Value};
+use tetris_engine::wasm::{explain_move_json, play_json, search_json};
 use tetris_engine::*;
 
 /// Rows are listed top first. The queue is Z L O S I J T with Z active, and the opener is over.
@@ -501,5 +502,469 @@ fn json_callers_can_choose_the_ruleset() {
     ] {
         let reply = search_json(&ask(ruleset));
         assert!(reply.starts_with(r#"{"error":"#) && reply.contains(problem), "{reply}");
+    }
+}
+
+fn ask(call: fn(&str) -> String, request: &Value) -> Result<Value, String> {
+    let mut reply: Value = serde_json::from_str(&call(&request.to_string())).unwrap();
+    match reply["error"].as_str() {
+        Some(error) => Err(error.into()),
+        None => Ok(reply["ok"].take()),
+    }
+}
+
+fn play(state: &Value, inputs: &[&str]) -> Value {
+    ask(play_json, &json!({"state": state, "inputs": inputs})).unwrap()
+}
+
+fn season_2(board: &[&str], queue: &str, more: Value) -> Value {
+    let queue: Vec<String> = queue.chars().map(String::from).collect();
+    let mut state = json!({
+        "ruleset": "tetrio_league", "ruleset_version": 2, "board": board, "active": queue[0],
+        "queue": queue[1..], "pieces_placed": 14,
+    });
+    state.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    state
+}
+
+/// Why the best move beats this one, for `rank`, with the topics and facts of the report.
+fn explained(state: &Value, played: &Value, rank: &str) -> (Value, Vec<(String, String)>) {
+    let config = json!({"depth": 3, "width": 60, "extension": 1});
+    let request = json!({"state": state, "played": played, "rank": rank, "config": config});
+    let report = ask(explain_move_json, &request).unwrap();
+    let said = std::iter::once(&report["headline"]).chain(report["bullets"].as_array().unwrap());
+    let text = |value: &Value| value.as_str().unwrap().to_owned();
+    let said = said.map(|reason| (text(&reason["topic"]), text(&reason["text"]))).collect();
+    (report, said)
+}
+
+const HALF_TURN_SLOT: [&str; 5] =
+    [".........#", "....#.....", ".......#..", "...#......", "..#.....#."];
+
+#[test]
+fn json_play_steers_with_ordered_inputs_and_previews_the_landing() {
+    let state = season_2(&HALF_TURN_SLOT, "TOSZLJI", json!({}));
+    let spawn = play(&state, &[]);
+    assert_eq!(
+        spawn["active"],
+        json!({"piece": "T", "rotation": "north", "x": 4, "y": 21,
+        "spin": "none", "fifth_kick": false})
+    );
+    assert_eq!(spawn["landing"], json!([[3, 4], [4, 4], [5, 4], [4, 5]]));
+    assert_eq!(
+        (&spawn["blocked"], &spawn["lock"], &spawn["top_out"]),
+        (&json!(false), &Value::Null, &Value::Null)
+    );
+    assert_ne!(play(&state, &["left", "rotate_cw"])["cells"], spawn["cells"]);
+    assert_eq!(play(&state, &["rotate180"])["active"]["rotation"], "south");
+
+    let wall = play(&state, &["left"; 9]);
+    assert_eq!((&wall["blocked"], &wall["active"]["x"]), (&json!(true), &json!(1)));
+    assert_eq!(play(&state, &["left", "left", "left"])["active"], wall["active"]);
+    let held = play(&state, &["hold"]);
+    assert_eq!((&held["held"], &held["active"]["piece"]), (&json!(true), &json!("O")));
+    let twice = play(&state, &["hold", "hold"]);
+    assert_eq!((&twice["held"], &twice["blocked"]), (&json!(true), &json!(true)));
+    let last = play(&season_2(&[], "T", json!({})), &["hold"]);
+    assert_eq!((&last["held"], &last["blocked"]), (&json!(false), &json!(true)), "nothing to swap");
+
+    let request = |inputs: Value| ask(play_json, &json!({"state": state, "inputs": inputs}));
+    for (inputs, problem) in [
+        (json!(["hard_drop", "left"]), "inputs after"),
+        (json!([{"receive": {"lines": 4, "hole_hint": 1}}]), "only a player's inputs"),
+        (json!([{"elapse": {"ms": 9}}]), "only a player's inputs"),
+        (json!([{"reveal": "I"}]), "only a player's inputs"),
+        (json!(["jump"]), "unknown variant"),
+        (json!(vec!["left"; 2049]), "more than 2048 inputs"),
+    ] {
+        let error = request(inputs).unwrap_err();
+        assert!(error.contains(problem), "{error}");
+    }
+    assert!(request(json!(vec!["left"; 2048])).is_ok());
+
+    for (key, value, problem) in [
+        ("ruleset_version", json!(1), "unsupported ruleset"),
+        ("ruleset_version", Value::Null, "unsupported ruleset"),
+        ("speed_milli", json!(1500), "for tetris_friends"),
+        ("active", Value::Null, "active is missing"),
+    ] {
+        let mut state = state.clone();
+        state[key] = value;
+        let error = ask(play_json, &json!({"state": state})).unwrap_err();
+        assert!(error.contains(problem), "{error}");
+    }
+}
+
+#[test]
+fn json_play_reaches_the_slot_that_needs_a_half_turn() {
+    let state = season_2(&HALF_TURN_SLOT, "TOSZLJI", json!({"hold_available": false}));
+    let moves = ask(search_json, &json!({"state": state, "top": 400, "config": {"depth": 1}}));
+    let moves = moves.unwrap()["moves"].take();
+    let slot =
+        |choice: &Value| (choice["rotation"].clone(), choice["x"].clone(), choice["y"].clone());
+    let wanted = (json!("west"), json!(9), json!(1));
+    let found = moves.as_array().unwrap().iter().map(|root| &root["placement"]);
+    let placement = found.into_iter().find(|p| slot(&p["choice"]) == wanted).unwrap();
+    let mut inputs: Vec<&str> =
+        placement["path"].as_array().unwrap().iter().map(|input| input.as_str().unwrap()).collect();
+    assert!(inputs.contains(&"rotate180"));
+    let lock = play(&state, &inputs)["lock"].take();
+    assert_eq!(slot(&lock["played"]), wanted);
+    assert_eq!(lock["played"], placement["choice"], "the page can send it to explain_move");
+    let error = {
+        let mut friends = state.clone();
+        for key in ["pieces_placed", "ruleset_version"] {
+            friends.as_object_mut().unwrap().remove(key);
+        }
+        friends["ruleset"] = json!("tetris_friends");
+        ask(play_json, &json!({"state": friends, "inputs": inputs})).unwrap_err()
+    };
+    assert!(error.contains("rotate180 is for tetrio_league"), "{error}");
+    inputs.pop();
+    assert_eq!(play(&state, &inputs)["lock"], Value::Null);
+}
+
+#[test]
+fn json_play_banks_a_surge_and_sends_it_in_packets() {
+    let well = "#########.";
+    let state = season_2(&["#.........", well, well, well, well], "IOTSZLJ", json!({"b2b": 4}));
+    let upright = ["rotate_cw", "right", "right", "right", "right", "right", "hard_drop"];
+    let quad = play(&state, &upright);
+    assert_eq!(
+        (&quad["b2b_level"], &quad["surge_charge"]),
+        (&json!(4), &json!(4)),
+        "five in a row"
+    );
+    assert_eq!(quad["lock"]["outcome"]["attack"], 5);
+    assert_eq!(quad["lock"]["position"]["b2b"], 5);
+
+    let garbage = json!([{"lines": 3, "grace_ms": 900, "hole_hint": 0}]);
+    let more = json!({"b2b": 5, "garbage": garbage});
+    let state = season_2(&["#.........", well], "IOTSZLJ", more);
+    let broken = play(&state, &upright);
+    let outcome = &broken["lock"]["outcome"];
+    assert_eq!(
+        (&outcome["surge"], &outcome["attack"], &outcome["sent"]),
+        (&json!(4), &json!(4), &json!(1))
+    );
+    assert_eq!(outcome["packets"], json!([0, 0, 1, 0, 0]), "the oldest packets cancelled three");
+    assert_eq!((&broken["b2b_level"], &broken["surge_charge"]), (&json!(0), &json!(0)));
+    assert_eq!(broken["lock"]["position"]["garbage"], json!([]));
+}
+
+#[test]
+fn json_play_scores_spins_of_every_piece() {
+    // The O spawned where it cannot move, so turning it in place is a mini spin.
+    let mut rows = vec!["....#.....", "####..####", "####..####", "....#....."];
+    rows.extend([".........."; 20]);
+    let state = season_2(&rows, "OITSZLJ", json!({"b2b": 5, "hold_available": false}));
+    let spin = play(&state, &["rotate180", "hard_drop"]);
+    let Value::Object(outcome) = &spin["lock"]["outcome"] else { panic!("{spin}") };
+    assert_eq!((&outcome["spin"], &outcome["lines"]), (&json!("mini"), &json!(2)));
+    assert_eq!(
+        (&spin["surge_charge"], outcome.get("surge")),
+        (&json!(5), None),
+        "the chain goes on"
+    );
+    let plain = play(&state, &["hard_drop"]);
+    assert_eq!(plain["lock"]["outcome"]["surge"], 4, "without the turn it breaks");
+
+    let slot = ["####......", "###...####", "####.#####"];
+    let state = season_2(&slot, "TIOSZLJ", json!({"hold_available": false}));
+    let moves = ask(search_json, &json!({"state": state, "top": 1})).unwrap();
+    let path = moves["moves"][0]["placement"]["path"].as_array().unwrap();
+    let path: Vec<&str> = path.iter().map(|input| input.as_str().unwrap()).collect();
+    let full = play(&state, &path)["lock"]["outcome"].take();
+    assert_eq!(
+        (&full["spin"], &full["lines"], &full["attack"]),
+        (&json!("full"), &json!(2), &json!(4))
+    );
+}
+
+#[test]
+fn json_play_keeps_every_garbage_batch_on_its_own_clock() {
+    let batch = |lines, grace, hole| json!({"lines": lines, "grace_ms": grace, "hole_hint": hole});
+    let garbage = json!([batch(10, 334, 2), batch(3, 900, 7)]);
+    let state = season_2(&[], "OOOOOOO", json!({"garbage": garbage}));
+    let first = play(&state, &["hard_drop"])["lock"].take();
+    assert_eq!(first["outcome"]["garbage_risen"], 8);
+    let next = &first["position"];
+    assert_eq!((&next["garbage_rows"], &next["last_hole"]), (&json!(8), &json!(2)));
+    assert_eq!(next["garbage"], json!([batch(2, 0, 2), batch(3, 300, 7)]), "no new wait");
+    let second = play(next, &["left", "left", "hard_drop"])["lock"].take();
+    assert_eq!(second["outcome"]["garbage_risen"], 5);
+    assert_eq!(second["position"]["garbage_rows"], 13);
+
+    // A row clear holds everything back, and more than 20 rows can be in the well.
+    let well = ["#########."; 1];
+    let mut rows = vec!["........#."];
+    rows.extend(["####.#####"; 17]);
+    let more = json!({"garbage_rows": 17, "garbage": [batch(8, 0, 4)]});
+    let topped =
+        play(&season_2(&rows, "OIOTSZL", more), &["left", "left", "left", "left", "hard_drop"]);
+    assert_eq!(topped["lock"]["outcome"]["garbage_risen"], 8);
+    assert_eq!(
+        (&topped["lock"]["position"]["garbage_rows"], &topped["top_out"]),
+        (&json!(25), &json!("block_out"))
+    );
+    assert_eq!(topped["lock"]["position"]["active"], Value::Null, "nothing left to play");
+    let more = json!({"garbage": [batch(4, 0, 4)]});
+    let cleared = play(
+        &season_2(&[&["#........."], &well[..]].concat(), "IOTSZLJ", more),
+        &["rotate_cw", "right", "right", "right", "right", "right", "hard_drop"],
+    );
+    assert_eq!(cleared["lock"]["outcome"]["garbage_risen"], 0);
+    assert_eq!(cleared["lock"]["position"]["garbage"], json!([batch(4, 0, 4)]));
+
+    let unknown = season_2(&[], "OITSZLJ", json!({"garbage": [{"lines": 2, "grace_ms": 0}]}));
+    let error = ask(play_json, &json!({"state": unknown, "inputs": ["hard_drop"]})).unwrap_err();
+    assert!(error.contains("without a hole_hint"), "{error}");
+    assert_eq!(play(&unknown, &["left"])["lock"], Value::Null, "only the rise needs the hole");
+}
+
+#[test]
+fn json_play_counts_the_opener() {
+    let well = "#########.";
+    let rows = ["#.........", well, well, well, well];
+    let upright = ["rotate_cw", "right", "right", "right", "right", "right", "hard_drop"];
+    let quad = |placed: u16, sent: u16| {
+        let garbage = json!([{"lines": 8, "grace_ms": 0, "hole_hint": 3}]);
+        let more = json!({"pieces_placed": placed, "lines_sent": sent, "garbage": garbage});
+        let lock = play(&season_2(&rows, "IOTSZLJ", more), &upright)["lock"].take();
+        let extra = lock["outcome"]["opener_cancelled"].as_u64().unwrap_or(0);
+        (extra, lock["position"]["pieces_placed"].clone(), lock["position"]["lines_sent"].clone())
+    };
+    assert_eq!(quad(0, 0), (4, json!(1), json!(0)));
+    assert_eq!(quad(13, 8), (4, json!(14), json!(0)), "the fourteenth piece still counts");
+    assert_eq!(quad(13, 9), (0, json!(14), json!(0)), "more sent than queued");
+    assert_eq!(quad(14, 0), (0, json!(14), json!(0)));
+    let state = season_2(&["#########."; 4], "IOTSZLJ", json!({"pieces_placed": 5}));
+    let perfect = play(&state, &upright)["lock"].take();
+    assert_eq!(perfect["outcome"]["packets"], json!([0, 0, 0, 4, 5]), "a perfect clear adds five");
+    assert_eq!(perfect["position"]["lines_sent"], 9);
+}
+
+/// Plays whole games through JSON alone, next to a kernel that never leaves memory.
+#[test]
+fn json_play_follows_the_kernel_through_whole_games() {
+    let (mut locks, mut lost, mut holds, mut risen) = (0, 0, 0, 0);
+    for (seed, rules) in
+        (0..48).map(|n| (n, [Rules::tetris_friends(), Rules::tetrio_league(2)][n as usize % 2]))
+    {
+        let mut rng = TapRng::new(seed);
+        let mut game = GameState::new(rules, seed);
+        let mut dealer = Dealer::new(seed);
+        for piece in dealer.by_ref().take(90) {
+            game.apply(Action::Reveal(piece)).unwrap();
+        }
+        let mut position = json!({"ruleset": rules.ruleset, "board": [], "active": game.active.unwrap().piece,
+            "ruleset_version": rules.ruleset_version, "queue": Vec::from(game.queue.clone())});
+        while game.active.is_some() && game.top_out.is_none() {
+            if rng.draw().is_multiple_of(4) {
+                let (lines, hole) = (rng.draw() % 11 + 1, (rng.draw() % 10) as u8);
+                receive(&mut game, lines, Some(hole));
+                let all: Vec<_> = game.garbage.batches().collect();
+                position["garbage"] = json!(all);
+            }
+            let options = placements(&game);
+            // Mostly low placements, so that games last.
+            let pick = |rng: &mut TapRng| &options[rng.draw() as usize % options.len()];
+            let tried = [(); 6].map(|()| pick(&mut rng));
+            let choice = tried.iter().min_by_key(|p| p.choice.piece.y).unwrap();
+            game.apply(Action::Elapse { ms: 600 }).unwrap();
+            let done = choice.path.iter().map(|&input| game.apply(input).unwrap()).last();
+            let Some(Transition::Locked(outcome)) = done else { panic!("{done:?}") };
+            let reply = ask(play_json, &json!({"state": position, "inputs": choice.path})).unwrap();
+            let lock = &reply["lock"];
+            assert_eq!(lock["outcome"], json!(outcome));
+            assert_eq!(lock["played"], json!(choice.choice));
+            assert_eq!(reply["top_out"], json!(game.top_out));
+            assert_eq!(reply["surge_charge"], json!(game.surge_charge));
+            position = lock["position"].clone();
+            assert_eq!(position["hold"], json!(game.hold));
+            assert_eq!(position["garbage"], json!(game.garbage.batches().collect::<Vec<_>>()));
+            let next = game.active.filter(|_| game.top_out.is_none());
+            assert_eq!(position["active"], json!(next.map(|active| active.piece)));
+            if let Some(next) = next {
+                assert_eq!(
+                    play(&position, &[])["active"],
+                    json!(next),
+                    "it appears in the same place"
+                );
+            }
+            locks += 1;
+            holds += u32::from(choice.choice.hold);
+            risen += u32::from(outcome.garbage_risen);
+        }
+        lost += u32::from(game.top_out.is_some());
+    }
+    assert!(
+        locks > 300 && lost > 10 && holds > 50 && risen > 200,
+        "{locks} {lost} {holds} {risen}"
+    );
+}
+
+const RANKS: [&str; 4] = ["DC", "BA", "S", "SSU"];
+
+/// One position for each League topic, its lowest rank and what its text has to say.
+fn lessons() -> [(&'static str, &'static str, Value, &'static str, &'static str); 6] {
+    let batch = |lines, grace, hole| json!({"lines": lines, "grace_ms": grace, "hole_hint": hole});
+    let well = "#########.";
+    let notch = ["##.....###", "###.######", "##..######"];
+    let dug = [&["###....###", "####...###"][..], &["###.######"; 10]].concat();
+    let arrived = json!({"garbage_rows": 10, "garbage": [batch(5, 0, 7), batch(3, 900, 5)]});
+    let quads = ["###....###", "#######.##", "#######.##"];
+    let opener = json!({"pieces_placed": 4, "garbage": [batch(8, 0, 4)]});
+    let wedge = [".........#", "####..####", "###..#####"];
+    let bank = ["######....", well, well, well, well];
+    [
+        (
+            "half_turn",
+            "DC",
+            season_2(&notch, "JOISZTL", json!({})),
+            "180° turn",
+            "Try a 180° turn.",
+        ),
+        (
+            "garbage_timing",
+            "BA",
+            season_2(&dug, "LOISZTJ", arrived),
+            "Your move lets 5 rows rise",
+            "Clear to hold the garbage.",
+        ),
+        (
+            "surge",
+            "S",
+            season_2(&quads, "IOSZTLJ", json!({"b2b": 5, "garbage": [batch(2, 900, 0)]})),
+            "breaks B2B x4 and adds its Surge for an attack of 4 lines: 2 sent and 2 cancelled",
+            "Make the Surge count.",
+        ),
+        (
+            "surge",
+            "S",
+            season_2(&bank, "IOTLJSZ", json!({"b2b": 4, "hold_available": false})),
+            "stands at B2B x4 with 4 lines stored for a Surge, against 0",
+            "Make the Surge count.",
+        ),
+        (
+            "all_mini",
+            "S",
+            season_2(&wedge, "SOIZTLJ", json!({"b2b": 2})),
+            "All-Mini+ scores a Mini Double that extends back-to-back and sends 2 lines",
+            "Turn it last for the spin.",
+        ),
+        (
+            "opener",
+            "SSU",
+            season_2(&bank, "IOTLJSZ", opener),
+            "cancels 8 lines with an attack of 4; your move cancels 0",
+            "Cancel double in the opener.",
+        ),
+    ]
+}
+
+#[test]
+fn league_reasons_come_from_the_replay_and_wait_for_their_rank() {
+    let config = json!({"depth": 3, "width": 60, "extension": 1});
+    for (topic, tier, state, says, hint) in lessons() {
+        let ranked = json!({"state": state, "config": config, "top": 400});
+        let moves = ask(search_json, &ranked).unwrap()["moves"].take();
+        let (mut headlines, mut hinted) = (0, false);
+        for root in moves.as_array().unwrap().iter().step_by(5) {
+            let played = &root["placement"]["choice"];
+            for rank in RANKS {
+                let (report, said) = explained(&state, played, rank);
+                let [best, yours] =
+                    ["best_line", "played_line"].map(|line| report[line][0]["outcome"].clone());
+                let number = |outcome: &Value, key: &str| outcome[key].as_u64().unwrap_or(0);
+                if report["estimated_advantage"]["about_equal"] == true {
+                    assert_eq!((said.len(), &report["live_hint"]), (1, &Value::Null));
+                    assert_eq!(said[0].0, "verdict");
+                }
+                for (topic, text) in &said {
+                    let backed = match topic.as_str() {
+                        "half_turn" => {
+                            let turns = |line: &str| report[line][0]["path"].to_string();
+                            turns("best_line").contains("rotate180")
+                        }
+                        "garbage_timing" => {
+                            number(&yours, "garbage_risen") > 0
+                                && number(&best, "garbage_risen") == 0
+                                && number(&best, "lines") > 0
+                        }
+                        "surge" if text.contains("breaks") => {
+                            number(&best, "surge") > number(&yours, "surge")
+                        }
+                        "surge" => number(&best, "surge") == 0,
+                        "all_mini" => best["spin"] == "mini" && number(&best, "lines") > 0,
+                        "opener" => {
+                            number(&best, "opener_cancelled") > number(&yours, "opener_cancelled")
+                        }
+                        _ => true,
+                    };
+                    assert!(backed, "{topic}: {text}");
+                }
+                let lowest = |words: &str| match words {
+                    "Surge" | "All-Mini" => 2,
+                    _ => 3,
+                };
+                let at = RANKS.iter().position(|each| *each == rank).unwrap();
+                for words in ["Surge", "All-Mini", "opener"] {
+                    let heard = said.iter().any(|(_, text)| text.contains(words));
+                    assert!(!heard || at >= lowest(words), "{words} at {rank}: {said:?}");
+                }
+                if rank == tier && said[0].0 == topic {
+                    headlines += 1;
+                    hinted |= report["live_hint"] == hint;
+                }
+                if rank == tier && said.iter().any(|(_, text)| text.contains(says)) {
+                    headlines += 100;
+                }
+            }
+        }
+        assert!(headlines > 100, "{topic}: {headlines} for {says}");
+        assert!(hinted || says.contains("stands at"), "{topic} never gave its hint");
+    }
+}
+
+#[test]
+fn league_reasons_never_use_a_hole_nobody_knows() {
+    let (_, _, mut request, _, _) = lessons().into_iter().nth(1).unwrap();
+    for batch in request["garbage"].as_array_mut().unwrap() {
+        batch.as_object_mut().unwrap().remove("hole_hint");
+    }
+    let mut timed = 0;
+    let moves = ask(search_json, &json!({"state": request, "top": 400, "config": {"depth": 1}}));
+    for root in moves.unwrap()["moves"].as_array().unwrap().iter().step_by(4) {
+        let (report, said) = explained(&request, &root["placement"]["choice"], "SSU");
+        let risen = report["played_line"][0]["outcome"]["garbage_risen"].as_u64().unwrap();
+        timed += usize::from(said.iter().any(|(topic, _)| topic == "garbage_timing"));
+        if risen > 0 {
+            assert_eq!(report["played_line"].as_array().unwrap().len(), 1, "it stops at the rise");
+            let facts = report["proven_facts"].to_string();
+            for hidden in ["bumpiness", "i_dependency", "t_spin_lines"] {
+                assert!(!facts.contains(hidden), "{facts}");
+            }
+        }
+    }
+    assert!(timed > 0);
+}
+
+#[test]
+fn friends_reports_have_no_league_facts_or_topics() {
+    for (_, _, state, _, _) in lessons() {
+        let mut state = state;
+        for key in ["ruleset_version", "pieces_placed"] {
+            state.as_object_mut().unwrap().remove(key);
+        }
+        state["ruleset"] = json!("tetris_friends");
+        let moves = ask(search_json, &json!({"state": state, "top": 400, "config": {"depth": 1}}));
+        for root in moves.unwrap()["moves"].as_array().unwrap().iter().step_by(6) {
+            let (report, _) = explained(&state, &root["placement"]["choice"], "SSU");
+            let report = report.to_string();
+            for league in ["surge", "Surge", "opener", "180", "all_mini", "All-Mini", "timing"] {
+                assert!(!report.contains(league), "{league}: {report}");
+            }
+        }
     }
 }

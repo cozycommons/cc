@@ -1,6 +1,7 @@
 import {Board, HEIGHT, WIDTH} from './board.js';
 import {tSpin} from './search.js';
 import {PIECES, SHAPES, cellsOf} from './srs.js';
+import {MS_PER_PIECE} from './wasm-coach.js';
 
 /** The engine's rank tiers. A lower rank never hears about what comes later. */
 export const RANKS = {
@@ -11,6 +12,13 @@ export const RANKS = {
 };
 export const DEFAULT_RANK = 'BA';
 export const isRank = rank => Object.hasOwn(RANKS, rank);
+
+/** The rules a drill can be played under. The movie only ever plays Friends. */
+export const RULES = {
+  friends: {label: 'Friends', note: 'Tetris Friends rules, the same as Sprint Practice.'},
+  league: {label: 'League S2', note: 'TETRA LEAGUE Season 2 rules, for these drills only.'},
+};
+export const isLeague = position => position.ruleset === 'tetrio_league';
 
 const LOCKS_PER_HINT = 10;
 const HINT_LOCKS = 3;
@@ -116,26 +124,6 @@ export function streakAfter({combo, b2b}, {lines, spin}) {
   return {combo: combo + 1, b2b: lines === 4 || spin !== 'none' ? b2b + 1 : 0};
 }
 
-/** The position after a drill's move. `outcome` is the engine's, so nothing is judged twice. */
-export function advance(position, move, outcome) {
-  const queue = [...position.queue];
-  const hold = move.hold ? position.active : position.hold ?? null;
-  if (move.hold && !position.hold) queue.shift();
-  const board = boardOf(position);
-  const cells = moveCells(move);
-  const dug = [...new Set(cells.map(([, y]) => y))].filter(y => y < (position.garbage_rows ?? 0) &&
-    Array.from({length: WIDTH}, (_, x) => board.filled(x, y) || cells.some(([cx, cy]) => cx === x && cy === y)).every(Boolean));
-  const [batch] = position.garbage ?? [];
-  const rows = board.place(cells).board.toRows().reverse();
-  const rise = batch && '#'.repeat(batch.hole_hint) + '.' + '#'.repeat(WIDTH - 1 - batch.hole_hint);
-  const lines = (batch?.lines ?? 0) - (outcome.attack - outcome.sent) - outcome.garbage_risen;
-  return {...position, ...streakAfter(position, outcome), hold, hold_available: true,
-    board: [...rows, ...Array(outcome.garbage_risen).fill(rise)],
-    active: queue.shift() ?? null, queue,
-    garbage_rows: (position.garbage_rows ?? 0) - dug.length + outcome.garbage_risen,
-    garbage: lines > 0 ? [{...batch, lines, grace_ms: 500}] : []};
-}
-
 /** What a player at `rank` is told about each fact. Facts outside this list stay unsaid. */
 const FACTS = {
   covered_holes: ['DC', 'Buried holes'],
@@ -148,14 +136,46 @@ const FACTS = {
   i_dependency: ['S', 'Extra deep columns'],
   lines_cancelled: ['SSU', 'Garbage lines cancelled'],
   garbage_rows_rising: ['SSU', 'Garbage rows let in'],
+  surge_charge: ['S', 'Lines stored for a Surge'],
+  surge_sent: ['S', 'Surge lines released'],
+  opener_cancelled: ['SSU', 'Extra lines cancelled in the opener'],
 };
+const knows = (rank, tier) => Object.keys(RANKS).indexOf(rank) >= Object.keys(RANKS).indexOf(tier);
+const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 
 /** The replayed facts where the two moves differ, worded for the report's rank. */
 export function factRows(report) {
-  const ranks = Object.keys(RANKS);
   return report.proven_facts.flatMap(({kind, played, best, delta}) => {
     const [tier, label] = Object.hasOwn(FACTS, kind) ? FACTS[kind] : [];
-    if (!delta || !label || ranks.indexOf(tier) > ranks.indexOf(report.rank)) return [];
+    if (!delta || !label || !knows(report.rank, tier)) return [];
     return [{kind, label, played, best, delta}];
   });
+}
+
+/** What a League lock did, from the engine's outcome and worded for `rank`. */
+export function lockFacts(outcome, rank) {
+  const {attack, sent, garbage_risen: risen, spin, lines, surge = 0, packets = [], opener_cancelled: opener = 0, clutch} = outcome;
+  const parts = packets.filter(Boolean), cancelled = attack - sent + opener;
+  return [
+    ['S', lines > 0 && spin === 'mini' && 'Mini spin'],
+    ['S', surge > 0 && `Surge ${surge}`],
+    ['BA', attack > 0 && `Attack ${attack}`],
+    ['BA', attack > 0 && `Sent ${sent}${parts.length > 1 ? ` as ${parts.join(' + ')}` : ''}`],
+    ['BA', cancelled > 0 && `Cancelled ${cancelled}`],
+    ['SSU', opener > 0 && `${opener} of them by the opener's double`],
+    ['BA', risen > 0 && `${count(risen, 'garbage row')} rose`],
+    ['BA', clutch && 'The next piece appeared above the stack'],
+  ].flatMap(([tier, text]) => text && knows(rank, tier) ? [text] : []);
+}
+
+/** The chain and the garbage on its way in League. `pose` is the engine's answer to the last input. */
+export function leagueStatus({garbage}, {b2b_level: level, surge_charge: charge}, rank) {
+  const total = batches => batches.reduce((sum, {lines}) => sum + lines, 0);
+  const due = total(garbage.filter(({grace_ms}) => grace_ms <= MS_PER_PIECE)), later = total(garbage) - due;
+  return [
+    ['BA', level > 0 && `B2B x${level}`],
+    ['S', charge > 0 && `${count(charge, 'line')} stored for a Surge`],
+    ['DC', due > 0 && `${count(due, 'garbage row')} can rise at this lock`],
+    ['DC', later > 0 && `${later} more on the way`],
+  ].flatMap(([tier, text]) => text && knows(rank, tier) ? [text] : []);
 }

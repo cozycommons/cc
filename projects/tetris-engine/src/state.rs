@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::board::{Board, VISIBLE_HEIGHT, WIDTH};
 use crate::garbage::GarbageQueue;
@@ -9,7 +9,7 @@ use crate::queue::BagBelief;
 use crate::ruleset::{friends_attack, RuleError, Rules};
 use crate::ruleset::{league_attack, league_surge, split_surge, LEAGUE_PERFECT_CLEAR};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     /// Appends one known piece to the preview, and spawns it if the well is waiting for one.
@@ -36,7 +36,15 @@ pub enum Action {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+impl Action {
+    /// Whether a player can press it. The rest comes from the match around the well.
+    pub fn is_input(self) -> bool {
+        !matches!(self, Self::Reveal(_) | Self::Elapse { .. } | Self::Receive { .. })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TopOut {
     /// A new piece overlaps the stack.
     BlockOut,

@@ -26,5 +26,6 @@ export async function loadEngine(source) {
     search: call('search_json'),
     analyzeChoice: call('analyze_choice_json'),
     explainMove: call('explain_move_json'),
+    play: call('play_json'),
   }
 }

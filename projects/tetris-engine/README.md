@@ -59,6 +59,21 @@ Both lines are replayed through the kernel first, and the report keeps three thi
 - `estimated_advantage` is the search's opinion, and `unexplained` is the part no fact covers.
 
 A fact or line that would depend on a hidden garbage hole is left out. Near-equal moves get no advice.
+In League it also explains Surges, All-Mini+ spins, moves that need a 180-degree turn, garbage held back
+by a clear and the opener's double cancelling. Friends reports never contain these.
+
+## Playing through JSON
+
+`play_json` takes a position and every input since the piece appeared, such as
+`{"state": {...}, "inputs": ["left", "rotate180", "hard_drop"]}`, and replays them through
+`GameState::apply`. It returns the active piece and its cells, the landing preview and whether the last
+input was blocked. After a `hard_drop` it also returns `lock`: the exact move for `explain_move_json`,
+its outcome and the next position to send back.
+
+- `config.ms_per_piece` passes before each lock, 600 ms by default, so batches still on their way wait.
+- The caller chooses garbage holes. A lock where garbage without a `hole_hint` would rise is refused.
+- One piece takes at most 2,048 inputs. There is no gravity, lock delay or opponent.
+
 `src/wasm.rs` documents the requests. The Arcade coach in `projects/commons/web/src/arcade/coach/` ships
 the built `.wasm` and `tetris-engine.mjs`, which loads it in a browser worker or Node.
 
@@ -70,7 +85,8 @@ scripts/build-wasm.sh          # rebuilds the copy the Arcade ships; --check onl
 ```
 
 Run `scripts/build-wasm.sh` with Rust 1.99.1 after any change to `src/`: CI has no Rust and tests the
-committed file.
+committed file. `--check` needs the same host platform as the last build, so far Linux on x86-64. Keep
+the file under 200,000 bytes after `gzip -9`.
 
 `tests/differential.rs` plays 100,000 placements against a separate row-grid implementation in
 `tests/oracle/` and compares the full state after every action.

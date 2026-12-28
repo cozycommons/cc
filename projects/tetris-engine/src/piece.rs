@@ -170,6 +170,15 @@ impl ActivePiece {
         board.fits(&next.cells()).then_some(next)
     }
 
+    /// Where a hard drop leaves the piece. Falling loses the spin.
+    #[must_use]
+    pub fn landed(&self, board: &Board) -> Self {
+        match board.drop_distance(&self.cells()) {
+            0 => *self,
+            fall => Self { y: self.y - fall, spin: Spin::None, fifth_kick: false, ..*self },
+        }
+    }
+
     #[must_use]
     pub fn rotated(&self, board: &Board, clockwise: bool) -> Option<Self> {
         let rotation = self.rotation.turned(clockwise);

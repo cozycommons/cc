@@ -54,6 +54,35 @@ describe('the shipped .wasm', () => {
     expect((await second.search({state: position([], 'I'), top: 1})).moves).toHaveLength(1);
   });
 
+  it('plays ordered inputs under both rulesets', async () => {
+    const friends = position(T_DOUBLE, 'T');
+    const {moves: [{placement}]} = await coach.search({state: friends, top: 1});
+    const {lock} = await coach.play({state: friends, inputs: placement.path});
+    expect(lock).toMatchObject({played: {...spin, spin: 'full'}, outcome: {lines: 2, attack: 4}, position: {active: 'S', b2b: 1}});
+    const report = await coach.explainMove({state: friends, played: lock.played, spins: [lock.played.spin], rank: 'S'});
+    expect(report.estimated_advantage.grade).toBe('optimal');
+    await expect(coach.play({state: friends, inputs: ['rotate180']})).rejects.toMatchObject({code: 'InvalidRequest', message: expect.stringMatching(/tetrio_league/)});
+    const league = {...friends, ruleset: 'tetrio_league', ruleset_version: 2};
+    expect((await coach.play({state: league, inputs: ['rotate180', 'left']})).active).toMatchObject({rotation: 'south', x: 3});
+    for (const wrong of [{ruleset_version: 1}, {speed_milli: 1000}]) {
+      await expect(coach.play({state: {...league, ...wrong}, inputs: []})).rejects.toMatchObject({code: 'InvalidRequest'});
+    }
+    await expect(coach.play({state: {...friends, pieces_placed: 2}, inputs: []})).rejects.toMatchObject({code: 'InvalidRequest'});
+    await expect(coach.play({state: league, inputs: [], preset: 'huge'})).rejects.toMatchObject({code: 'InvalidRequest'});
+  });
+
+  it('loads a new engine after a crash and plays on', async () => {
+    const reload = vi.fn(loadBytes);
+    const crashing = createWasmCoach(reload);
+    const request = {state: position([], 'T'), inputs: ['left']};
+    await crashing.play(request);
+    const parse = vi.spyOn(JSON, 'parse').mockImplementationOnce(() => {throw new WebAssembly.RuntimeError('unreachable');});
+    await expect(crashing.play(request)).rejects.toMatchObject({code: 'EngineFailure'});
+    parse.mockRestore();
+    expect((await crashing.play(request)).active.x).toBe(3);
+    expect(reload).toHaveBeenCalledTimes(2);
+  });
+
   it('gives back the memory of every call', async () => {
     const grow = vi.spyOn(WebAssembly.Memory.prototype, 'buffer', 'get');
     const state = position(T_DOUBLE, 'T');
@@ -91,6 +120,21 @@ describe('requests to the worker', () => {
     const client = createCoachClient(engineWorker());
     const answers = await Promise.all([ask(client, 1, 'ghost'), ask(client, 2, 'ghost'), ask(client, 3, 'ghost'), ask(client, 4, 'review')]);
     expect(answers).toEqual(['Superseded', 'Superseded', 3, 4]);
+  });
+
+  it('keeps the order of the inputs and answers them before anything else', async () => {
+    const client = createCoachClient(engineWorker());
+    const order = [];
+    const review = client.search({state: position([], 'I'), top: 1}, 'review').then(() => order.push('review'));
+    const inputs = ['left', 'left', 'rotate_cw', 'right'];
+    const steps = inputs.map((_, i) => client.play({state: position([], 'T'), inputs: inputs.slice(0, i + 1)}).then(({active}) => {
+      order.push('play');
+      return active;
+    }, ({code}) => code));
+    // Each request has all the inputs before it, so replacing the waiting ones loses nothing.
+    expect(await Promise.all(steps)).toEqual(['Superseded', 'Superseded', 'Superseded', expect.objectContaining({rotation: 'east', x: 3})]);
+    await review;
+    expect(order).toEqual(['play', 'review']);
   });
 
   it('lets a live question in between two reviews', async () => {

@@ -1,13 +1,13 @@
 use std::collections::VecDeque;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::board::WIDTH;
 use crate::queue::TapRng;
 use crate::ruleset::Rules;
 
 /// One attack waiting to rise, or what is left of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PendingBatch {
     pub lines: u16,

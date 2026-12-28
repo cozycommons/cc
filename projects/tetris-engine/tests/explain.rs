@@ -69,6 +69,7 @@ fn recount(kind: FactKind, start: &GameState, state: &GameState, outcome: &LockO
             spins.map(|p| p.choice.play(&next, 0).unwrap().1.lines.into()).max().unwrap_or(0)
         }
         ToppedOut => state.top_out.is_some().into(),
+        SurgeCharge | SurgeSent | OpenerCancelled => unreachable!("{kind:?} is for League"),
     }
 }
 
@@ -129,6 +130,10 @@ fn explain(state: &GameState, played: &Move, rank: RankTier) -> CoachingReport {
                 let claimed = [fact.before, fact.played, fact.best, fact.delta];
                 assert_eq!(claimed, [before, yours, best, yours - best], "{kind:?}");
             }
+            None if matches!(
+                kind,
+                FactKind::SurgeCharge | FactKind::SurgeSent | FactKind::OpenerCancelled
+            ) => {}
             None => assert!(
                 yours.garbage_risen + theirs.garbage_risen > 0
                     && state.garbage.batches().any(|batch| batch.hole_hint.is_none()),

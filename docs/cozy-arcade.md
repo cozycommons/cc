@@ -292,7 +292,14 @@ two boards in a row. A T resting in a T slot counts as spun.
 - **Review:** at the end of a game the deep search judges the five costliest moves
   again and shows both moves with what the engine's replay measured.
 - **Drills:** short positions for each rank in `coach/drills.js`, played on the
-  Practice page without the movie.
+  Practice page without the movie. The engine moves the pieces (`play_json`), and
+  the page sends all inputs since the spawn each time, so a replaced request loses
+  none.
+- **Drill rules:** Friends, or TETRA LEAGUE Season 2 with drills for the 180° turn
+  (`A` or its button), holding back garbage, the B2B Surge, All-Mini+ and
+  cancelling in the opener. Changing the rules starts over. Sprint Practice always
+  plays Friends: the movie has no League rules. League drills have no gravity,
+  clock or opponent, and their garbage and its holes are fixed.
 
 A newer request replaces a waiting one of the same kind, and an answer about a piece
 that has locked is dropped. No work runs per frame and the coach never sends

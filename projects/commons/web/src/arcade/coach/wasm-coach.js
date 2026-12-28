@@ -1,11 +1,15 @@
 import {loadEngine} from './tetris-engine.mjs';
 
+/** Game time that passes before each lock, for the engine's search and its moves alike. */
+export const MS_PER_PIECE = 600;
+
 /** Search settings by purpose. The page names one, so no request can ask for an endless search. */
 export const PRESETS = {
-  live: {depth: 3, width: 60, extension: 1},
-  deep: {depth: 5, width: 200, extension: 2},
+  live: {depth: 3, width: 60, extension: 1, ms_per_piece: MS_PER_PIECE},
+  deep: {depth: 5, width: 200, extension: 2, ms_per_piece: MS_PER_PIECE},
 };
-const LANES = ['live', 'ghost', 'why', 'review'];
+const LANES = ['play', 'live', 'ghost', 'why', 'review'];
+const OPERATIONS = ['search', 'explainMove', 'play'];
 
 function coachError(code, message = code) {
   return Object.assign(new Error(message), {code});
@@ -38,6 +42,8 @@ export function createWasmCoach(loadBytes) {
   };
   return {
     search: request => run('search', request),
+    /** `inputs` holds every press since the piece appeared, so a request that was replaced loses none. */
+    play: request => run('play', request),
     /** `spins` lists what the piece may have scored, likeliest first. The first legal one counts. */
     async explainMove({spins = ['none'], played, ...request}) {
       for (const spin of spins.slice(0, -1)) {
@@ -78,7 +84,7 @@ export function serveCoach(coach, post) {
   }
   return message => {
     const {id, op, lane, request} = message ?? {};
-    if (!LANES.includes(lane) || !['search', 'explainMove'].includes(op) || !request || typeof request !== 'object') {
+    if (!LANES.includes(lane) || !OPERATIONS.includes(op) || !request || typeof request !== 'object') {
       post({id, error: {code: 'InvalidRequest', message: 'unknown operation or lane'}});
       return;
     }
@@ -116,6 +122,7 @@ export function createCoachClient(worker) {
   return {
     search: ask('search'),
     explainMove: ask('explainMove'),
+    play: request => ask('play')(request, 'play'),
     close() {
       close('Closed');
       worker.terminate();

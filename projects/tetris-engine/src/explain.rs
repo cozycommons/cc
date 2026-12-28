@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::eval::{evaluate, Earned, Features, SPAWN_COLUMNS};
 use crate::piece::{Piece, Spin};
-use crate::reach::{lock, placements, Move, Placement, Reach};
+use crate::reach::{lock, needs_half_turn, placements, Move, Placement, Reach};
 use crate::ruleset::{friends_attack, league_attack};
 use crate::search::{analyze_choice, concealed, RootMove, SearchConfig, Stop};
 use crate::state::{Action, GameState, LockOutcome, Transition};
@@ -82,6 +82,12 @@ facts! {
     /// Lines that a T could clear next with a full spin, found by moving one there.
     TSpinLines: tspin_slot_potential,
     ToppedOut: top_out,
+    /// League only, like the two below: lines stored for the next surge.
+    SurgeCharge,
+    /// The part of the attack that a broken back-to-back chain had stored.
+    SurgeSent,
+    /// Extra lines cancelled because the attack counted double in the opener.
+    OpenerCancelled,
 }
 
 /// Something measured on the boards right after each move locks.
@@ -193,6 +199,12 @@ topics! {
     Cancel SSU Some("Cancel the garbage now."),
     Height SSU Some("Bring the stack down."),
     Attack SSU Some("Take the attack now."),
+    // League only from here.
+    HalfTurn DC Some("Try a 180° turn."),
+    GarbageTiming BA Some("Clear to hold the garbage."),
+    AllMini S Some("Turn it last for the spin."),
+    Surge S Some("Make the Surge count."),
+    Opener SSU Some("Cancel double in the opener."),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -284,7 +296,9 @@ pub fn explain_move(
     let [first, second] = [&choice.best, &choice.played].map(|root| &root.placement.choice);
     let exact = name(first, false, rank) == name(second, false, rank);
     let name = name(first, exact, rank);
-    let compared = Compared { facts: &proven_facts, best: &best, played: &played, name };
+    let [first, second] = [&choice.best, &choice.played].map(|root| &root.placement);
+    let half_turn = needs_half_turn(state, first) && !needs_half_turn(state, second);
+    let compared = Compared { facts: &proven_facts, best: &best, played: &played, name, half_turn };
     let (headline, bullets) = compared.speak(rank, &estimated_advantage);
     let live_hint = headline.topic.hint().filter(|_| grade >= Grade::Mistake);
     Ok(CoachingReport {
@@ -328,6 +342,9 @@ fn measure(
     let known = |kind| match kind {
         FactKind::GarbageAccess => !new_garbage,
         FactKind::IDependency | FactKind::Bumpiness | FactKind::TSpinLines => !hidden,
+        FactKind::SurgeCharge | FactKind::SurgeSent | FactKind::OpenerCancelled => {
+            state.rules.is_league()
+        }
         _ => true,
     };
     FactKind::ALL.map(|kind| {
@@ -348,6 +365,9 @@ fn measure(
             FactKind::SpawnHeight => tallest(&heights[SPAWN_COLUMNS]),
             FactKind::TSpinLines => t_spin_lines(state),
             FactKind::ToppedOut => state.top_out.is_some().into(),
+            FactKind::SurgeCharge => state.surge_charge.into(),
+            FactKind::SurgeSent => outcome.surge.into(),
+            FactKind::OpenerCancelled => outcome.opener_cancelled.into(),
         })
     })
 }
@@ -476,6 +496,8 @@ struct Compared<'a> {
     best: &'a Replay,
     played: &'a Replay,
     name: String,
+    /// Only the best move needs a 180-degree turn.
+    half_turn: bool,
 }
 
 impl Compared<'_> {
@@ -493,7 +515,7 @@ impl Compared<'_> {
             };
             return (verdict(text), Vec::new());
         }
-        let mut reasons = self.reasons();
+        let mut reasons = self.reasons(delta);
         reasons.retain(|(_, reason)| reason.topic.tier() <= rank);
         for (points, reason) in &mut reasons {
             // What this rank should work on counts double.
@@ -520,8 +542,8 @@ impl Compared<'_> {
         (said.remove(0), said)
     }
 
-    /// Everything the best move does better, with its worth in points.
-    fn reasons(&self) -> Vec<(i32, Reason)> {
+    /// Everything the best move does better, with its worth in points. `ahead` is the whole lead.
+    fn reasons(&self, ahead: i32) -> Vec<(i32, Reason)> {
         use FactKind as Fact;
         let name = &self.name;
         let start = name[..1].to_uppercase() + &name[1..];
@@ -654,6 +676,101 @@ impl Compared<'_> {
             let yours = if whole { "; the best line found after your move has none" } else { "" };
             let points = worth(100 * i32::from(event.attack - most));
             add(points, topic, format!("{start} {when}{yours}."));
+        }
+        if self.best.first.rules.is_league() {
+            let league = self.league_reasons(&start, ahead);
+            // These say the same with more detail.
+            let has = |topic| league.iter().any(|(_, reason)| reason.topic == topic);
+            let surge = has(Topic::Surge) && self.best.steps[0].outcome.surge > 0;
+            let opener = has(Topic::Opener);
+            found.retain(|(_, reason)| match reason.topic {
+                Topic::Attack => !surge,
+                Topic::Cancel => !opener,
+                _ => true,
+            });
+            found.extend(league);
+        }
+        found
+    }
+
+    /// Reasons that only League's rules give.
+    fn league_reasons(&self, start: &str, ahead: i32) -> Vec<(i32, Reason)> {
+        let name = &self.name;
+        let [best, played] = [self.best, self.played].map(|replay| &replay.steps[0].outcome);
+        let points = |kinds: &[FactKind]| -> i32 {
+            kinds.iter().filter_map(|&kind| self.fact(kind)).map(|fact| fact.points).sum()
+        };
+        let attack = points(&[FactKind::LinesSent, FactKind::LinesCancelled]);
+        let mut found = Vec::new();
+        let mut add = |points, topic, text| found.push((points, Reason { topic, text }));
+
+        if self.half_turn {
+            // Without the turn there is no such move, so all of its lead hangs on it.
+            let text = format!("{start} takes a 180° turn; quarter turns alone cannot get there.");
+            add(ahead, Topic::HalfTurn, text);
+        }
+
+        let [stored, yours] = [self.best, self.played].map(|replay| replay.first.surge_charge);
+        if best.surge > played.surge {
+            let text = format!(
+                "{start} breaks B2B x{} and adds its Surge for an attack of {}: {} sent and {} \
+                 cancelled. Your move sends {} and cancels {}.",
+                best.surge,
+                count(best.attack, "line"),
+                best.sent,
+                best.cancelled(),
+                played.sent,
+                played.cancelled()
+            );
+            add(attack, Topic::Surge, text);
+        } else if stored > yours {
+            let level = self.best.first.b2b_level();
+            let text = format!(
+                "{start} stands at B2B x{level} with {} stored for a Surge, against {yours} after \
+                 your move.",
+                count(stored, "line")
+            );
+            add(points(&[FactKind::BackToBack]), Topic::Surge, text);
+        }
+
+        let mini = |replay: &Replay| {
+            let Step { placement, outcome } = &replay.steps[0];
+            let piece = placement.choice.piece.piece;
+            (outcome.spin == Spin::Mini && outcome.lines > 0 && piece != Piece::T).then_some(piece)
+        };
+        if let Some(piece) = mini(self.best).filter(|_| mini(self.played).is_none()) {
+            let clear = ["Single", "Double", "Triple", "Quad"][usize::from(best.lines) - 1];
+            let chain = if best.back_to_back { "extends" } else { "starts" };
+            let text = format!(
+                "{start} wedges the {piece:?} with its last turn, so All-Mini+ scores a Mini \
+                 {clear} that {chain} back-to-back and sends {}.",
+                count(best.sent, "line")
+            );
+            add(attack + points(&[FactKind::BackToBack]), Topic::AllMini, text);
+        }
+
+        if best.lines > 0 && played.garbage_risen > 0 {
+            let rows = count(played.garbage_risen, "row");
+            let held = match self.best.first.garbage.lines() {
+                0 => "cancels them all".into(),
+                left => format!("holds them back, with {left} still queued"),
+            };
+            let text = format!(
+                "Garbage that has arrived rises when a piece locks without a clear. Your move lets \
+                 {rows} rise; {name} clears and {held}."
+            );
+            add(35 * i32::from(played.garbage_risen), Topic::GarbageTiming, text);
+        }
+
+        if best.opener_cancelled > played.opener_cancelled {
+            let text = format!(
+                "In the opener an attack can cancel double: {name} cancels {} with an attack of \
+                 {}; your move cancels {}.",
+                count(best.cancelled(), "line"),
+                best.attack,
+                played.cancelled()
+            );
+            add(points(&[FactKind::LinesCancelled]), Topic::Opener, text);
         }
         found
     }

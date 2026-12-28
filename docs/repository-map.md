@@ -91,7 +91,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `remote/` | [Browser console gateway](../projects/remote/README.md) |
 | `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md) |
 | `starfall-brawl/` | [Two-player platform fighter](../projects/starfall-brawl/README.md) |
-| `tetris-engine/` | [Rust and WebAssembly rules kernel, placement search and move explanations](../projects/tetris-engine/README.md) for Tetris Friends battles, a library with no UI |
+| `tetris-engine/` | [Rust and WebAssembly rules kernel, placement search and move explanations](../projects/tetris-engine/README.md) for Tetris Friends battles and TETRA LEAGUE Season 2. A library with no UI; the Arcade coach and its drills run it in a worker |
 | `vital/` | VITAL Brooklyn occupancy at `https://vital.cozycommons.dev`: a public Cozy App with a singleton SQLite Durable Object for the live headcount and a bundled weekly baseline ([doc](cozy-vital.md)) |
 | `vpn/` | [Cozy VPN](../projects/vpn/README.md) |
 | `workout/` | [Reference Cozy App](../projects/workout/README.md): Cloudflare Workers + Static Assets, one SQLite Durable Object per signed-in user, with WebMCP and Remote MCP (`projects/commons/backend/workout_mcp/`). Blueprint: [Cozy Apps](apps/COZY-APP.md) |
