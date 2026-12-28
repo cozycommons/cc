@@ -174,6 +174,7 @@ it.each([
   ['Catch Me If You Can 2002 1080p.mkv', 2002, '1080p'],
   ['Movie.1080p.国语.mkv', null, '1080p · Mandarin'],
   ['Movie.1080p.CAN.mkv', null, '1080p · Cantonese'],
+  ['Movie.1080p.can.mkv', null, '1080p · Cantonese'],
   ['Movie.1997.1080p.can.mkv', null, '1080p · Cantonese'],
   ['catch.me.if.you.can.2002.1080p.mkv', null, '1080p'],
   ['Movie.1080p.粤语.国语.English.mkv', null, '1080p · Multi-Audio with Cantonese'],

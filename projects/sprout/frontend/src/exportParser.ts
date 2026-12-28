@@ -11,7 +11,9 @@ export type ExportedLanguageChat = {
 };
 
 const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/;
-const CANTO_MARKERS_RE = /[唔咗佢嘅冇睇喺咁啲攰搵哋嚟嘢畀俾]|(?<!關)係(?!數)|食飯|[食飲做買睇][咩乜]|[飯茶]未|呢[個啲度]|邊[個度]|點解|點樣|埋單/g;
+/** One of these is enough in a short chat. The others can also be made by two Mandarin words side by side. */
+const CANTO_ONLY_RE = /[唔咗佢嘅冇喺啲哋嚟嘢攰畀]|[食飲做買睇]咩|食飯未?[呀啊？?]|飲茶未[呀啊？?]/g;
+const CANTO_LIKELY_RE = /[睇咁搵俾]|(?<!關)係(?!數)|食飯|[食飲做買睇]乜|呢[個啲度]|邊[個度]|點解(?![釋释決决散開开除放])|點樣|埋單/g;
 const LINES_PER_MARKER = 4;
 
 type RawMappingNode = {
@@ -113,11 +115,12 @@ export function parseChatGptExportClientSide(rawJson: string): ExportedLanguageC
 
     if (lines.length === 0) continue;
     const joined = lines.join("\n");
-    const cantoHits = (joined.match(CANTO_MARKERS_RE) ?? []).length;
+    const cantoOnly = joined.match(CANTO_ONLY_RE)?.length ?? 0;
+    const cantoHits = cantoOnly + (joined.match(CANTO_LIKELY_RE)?.length ?? 0);
     const title = String(conv.title || `ChatGPT Session ${idx + 1}`).trim();
     const titleCanto = /canton|jyutping|hk|hong kong|廣東|粵語/i.test(title);
     const detectedLane: StarterLanguage =
-      titleCanto || cantoHits >= 2 || cantoHits * LINES_PER_MARKER >= lines.length ? "cantonese" : "mandarin";
+      titleCanto || cantoHits >= 2 || (cantoOnly > 0 && cantoOnly * LINES_PER_MARKER >= lines.length) ? "cantonese" : "mandarin";
     const updatedAt = formatEpochDate(conv.update_time ?? conv.create_time);
 
     results.push({

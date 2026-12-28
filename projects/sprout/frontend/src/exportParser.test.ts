@@ -6,7 +6,7 @@ const laneOf = (text: string) =>
     JSON.stringify([{ id: "c", title: "Chat", mapping: { a: { message: { author: { role: "user" }, content: { parts: [text] } } } } }]),
   )[0].detectedLane;
 
-test.each(["你呢？沒關係，我在旁邊等。", "食物和飲料都在這邊，你要哪邊？", "這個係數是什麼？沒關係。", "在香港怎麼說謝謝？\n謝謝你。\n不客氣。\n「唔該」是粵語。\n我們說國語。"])("%s is Mandarin", (text) => {
+test.each(["你呢？沒關係，我在旁邊等。", "食物和飲料都在這邊，你要哪邊？", "這個係數是什麼？沒關係。", "在香港怎麼說謝謝？\n謝謝你。\n不客氣。\n「唔該」是粵語。\n我們說國語。", "今天下午三點解散。", "這一點解釋得很清楚。\n下午三點解散。", "小心，這碗飯未煮熟。"])("%s is Mandarin", (text) => {
   expect(laneOf(text)).toBe("mandarin");
 });
 

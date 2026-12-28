@@ -263,6 +263,16 @@ describe("tone mirror tips", () => {
     expect(wrong.map(({ message }) => message)).toEqual([]);
   });
 
+  test.each([0.1, 0.02])("level notes with a jump between them are not taken for moving tones, %s seconds apart", (gap) => {
+    const notes = (units: [string, string][], hz: number[]) =>
+      diagnoseSyllableTones(
+        normalizePitchTrack(hz.flatMap((note, i) => Array.from({ length: 12 }, (_, k) => ({ t: i * (0.22 + gap) + k * 0.02, hz: note })))),
+        toneContourTargets(units, "mandarin"),
+      ).map(({ char, status }) => `${char} ${status}`);
+    expect(notes([["謝", "xiè"], ["謝", "xiè"]], [200, 180])).toEqual(["謝 flat", "謝 flat"]);
+    expect(notes([["明", "míng"], ["天", "tiān"]], [180, 200])).toContain("明 flat");
+  });
+
   test("a phrase said on one note is still caught", () => {
     const say: [string, string][] = [["你", "nǐ"], ["說", "shuō"], ["什", "shén"], ["麼", "me"]];
     expect(mirrored("mandarin", say, 2, () => 1).length).toBeGreaterThan(0);
