@@ -26,7 +26,8 @@ with the account's own history: what a browser did before stays with its cookie 
 | `POST /api/feed` | `{kind: "watch", id, value}`, `{kind: "liked" or "saved", id, value}` or `{kind: "generate", note}` |
 
 The page sends `X-Loop-Account` with every POST. If another tab has since changed accounts, the Worker answers 409
-and saves nothing. A generated film is visible to its owner and to anyone with its share link.
+and saves nothing. The page then drops everything it held for the old account, ignores answers still on their way for
+it, and loads the new one's feed. It also checks who is signed in each time its tab comes back. A generated film is visible to its owner and to anyone with its share link.
 
 ## Where the work happens
 
@@ -43,12 +44,19 @@ and saves nothing. A generated film is visible to its owner and to anyone with i
 | --- | --- |
 | Films made in 24 hours | 300 in all, 220 of either kind (typed or automatic), 120 per network, 60 per viewer per hour |
 | Bursts | 12 a minute in all, 8 per network, one of each kind per viewer every 7 seconds |
+| Reactions | 300 in 10 minutes and 2,000 a day, for each signed-in viewer or each network of visitors |
 | Stored films | 200 films and 100 MiB of art and narration |
 | Stored reactions and notes | 20,000 and 1,000 |
 
-Over the film limit, the oldest film that nobody liked or saved goes first. If every film is liked or saved, the oldest
-goes anyway. Over the reaction limit, visitors' oldest plain views go before signed-in people's. Networks are stored
-as a keyed hash for 24 hours or until the next film is requested after that. A failed film still uses its slot.
+Over the film limit, films that nobody liked or saved go first: those their owner has watched, then the oldest. If every
+film is liked or saved, one goes anyway. Over the stored reaction limit, visitors' oldest plain views go before
+signed-in people's. Networks are stored only as salted hashes, removed by the next request a day later.
+
+A failed film still uses its slot, unless OpenAI refused the first call and so charged nothing. That one counts only
+toward the bursts. The page waits longer after each failure before it asks again on its own.
+
+`loop_totals` and `loop_meta` hold the likes per film and the number of stored reactions. SQLite triggers update them
+with every write, so showing a feed never reads the whole reaction table.
 
 ## Develop
 

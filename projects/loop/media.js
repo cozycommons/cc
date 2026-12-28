@@ -1,12 +1,12 @@
 import { sheetColumns, voiceAt } from './taste.js';
 
-// SQLite rows in a Durable Object hold 2 MB.
+// The largest image or narration worth keeping, well under what one LoopDO row can hold.
 const MAX_BYTES = 1_900_000;
 
 async function openai(path, payload, timeout, deadline) {
   const response = await fetch('https://api.openai.com/v1/' + path, {
     method: 'POST', signal: deadline ? AbortSignal.any([deadline,AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
-    headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
+    headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY?.trim(), 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   });
   if (!response.ok) throw Error('Media service returned ' + response.status);
@@ -24,9 +24,9 @@ Art direction: ${film.style}
 Left to right then next row, exactly ${columns*2} shots:
 ${shots}`
   }, 120000);
-  const image = Uint8Array.fromBase64((await response.json()).data[0].b64_json);
+  const image = Buffer.from((await response.json()).data[0].b64_json,'base64');
   if (image.byteLength > MAX_BYTES) throw Error('Image too large');
-  return image.buffer;
+  return image.buffer.slice(image.byteOffset,image.byteOffset + image.byteLength);
 }
 
 // Each line stays the MP3 that OpenAI returned. They are stored back to back, and the player uses these lengths to

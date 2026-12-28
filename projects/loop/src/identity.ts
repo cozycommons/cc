@@ -1,4 +1,3 @@
-import { createHmac } from 'node:crypto';
 import { userId } from '@cozy/app/http';
 
 const cookie = '__Host-loop-viewer';
@@ -32,7 +31,8 @@ export function viewerOf(headers: Headers): Viewer {
 }
 
 /** One home or office network. An IPv6 customer controls a whole /64, so only that part counts. */
-export function networkOf(address: string) {
+export function networkOf(headers: Headers) {
+  const address = headers.get('CF-Connecting-IP') ?? '';
   if (!address.includes(':')) return address || 'unknown';
   const [head, tail] = address.toLowerCase().split('::');
   const start = head ? head.split(':') : [];
@@ -40,7 +40,3 @@ export function networkOf(address: string) {
   const groups = tail === undefined ? start : [...start, ...Array(Math.max(0, 8 - start.length - end.length)).fill('0'), ...end];
   return groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':');
 }
-
-/** Rate limits need to tell networks apart, not to know them, so the address itself is never stored. */
-export const networkKey = (headers: Headers, secret: string) =>
-  createHmac('sha256', secret).update('loop:' + networkOf(headers.get('CF-Connecting-IP') ?? '')).digest('hex');

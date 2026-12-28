@@ -1,14 +1,35 @@
 // The real Worker and the real object, with limits a test can lower and calls only a test may make.
 import library from '../library.json';
 import worker from '../src/worker.ts';
-import { LIMITS, LoopDO as RealLoopDO, type MediaKind } from '../src/loop-do.ts';
+import { LIMITS, LoopDO as RealLoopDO, type Env, type MediaKind } from '../src/loop-do.ts';
 
 export default worker;
 
 export class LoopDO extends RealLoopDO {
+  #cursors: { rowsRead: number }[] = [];
+
+  constructor(state: DurableObjectState, env: Env) {
+    super(state, env);
+    const { query } = this.db;
+    this.db.query = (sql, ...bindings) => {
+      const cursor = query<any>(sql, ...bindings);
+      this.#cursors.push(cursor);
+      return cursor;
+    };
+  }
+
+  /** Rows that Cloudflare would have charged as read since the last call. */
+  rowsRead() {
+    const rows = this.#cursors.reduce((sum, cursor) => sum + cursor.rowsRead, 0);
+    this.#cursors = [];
+    return rows;
+  }
+
+  /** The object loses its memory, as when Cloudflare moves it. */
+  crash() { this.ctx.abort('test'); }
+
   clear() {
-    for (const table of ['loop_media', 'loop_films', 'loop_views', 'loop_notes', 'loop_jobs']) this.db.query(`DELETE FROM ${table}`);
-    this.views = undefined;
+    for (const table of ['loop_media', 'loop_films', 'loop_views', 'loop_totals', 'loop_rates', 'loop_notes', 'loop_jobs']) this.db.query(`DELETE FROM ${table}`);
     this.setLimits({});
   }
 

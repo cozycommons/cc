@@ -2,7 +2,7 @@ import { publicRoutes, singleton } from '@cozy/app/http';
 import { profile, rank } from '../taste.js';
 import { isClip, launch, type Film } from './films.ts';
 import { generate } from './generate.ts';
-import { networkKey, verifiedUser, viewerOf, type Viewer } from './identity.ts';
+import { networkOf, verifiedUser, viewerOf, type Viewer } from './identity.ts';
 import { LoopDO, type Env, type MediaKind, type Reaction } from './loop-do.ts';
 
 export { LoopDO };
@@ -90,14 +90,17 @@ async function post(request: Request, env: Env, viewer: Viewer) {
   if (body.kind === 'generate') {
     const note = body.note === undefined ? null : typeof body.note === 'string' ? body.note.trim() : '';
     if (note === '' || (note && note.length > 240)) return json({ error: 'Invalid note' }, 400);
-    const secret = process.env.OPENAI_API_KEY?.trim();
     // The launch library keeps playing without a key, so this is an ordinary answer.
-    if (!secret) return json({ films: [], unavailable: true });
-    return json(await generate(env, viewer.key, note, networkKey(request.headers, secret)));
+    if (!process.env.OPENAI_API_KEY?.trim()) return json({ films: [], unavailable: true });
+    return json(await generate(env, viewer.key, note, networkOf(request.headers)));
   }
   const react = reaction(body);
   if (!react) return json({ error: 'Invalid reaction' }, 400);
-  return await singleton(env.LOOP).react(viewer.key, react) ? json({ ok: true }) : json({ error: 'Not found' }, 404);
+  switch (await singleton(env.LOOP).react(viewer.key, networkOf(request.headers), react)) {
+    case 'saved': return json({ ok: true });
+    case 'missing': return json({ error: 'Not found' }, 404);
+    case 'limited': return json({ error: 'Too many reactions' }, 429);
+  }
 }
 
 async function answer(viewer: Viewer, respond: () => Promise<Response>) {

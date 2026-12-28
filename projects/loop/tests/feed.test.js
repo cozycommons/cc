@@ -177,3 +177,16 @@ test('narration lines start on their own shots even when speech lengths differ',
 test('a launch recording still stretches to the length of its film', () => {
   assert.deepEqual(cue(films[0],0,lengthMs(films[0])/2000,6000),{ delay:0, offset:3, rate:.5 });
 });
+
+test('art and narration come back as exact bytes in Node as in the Worker', async t => {
+  const { illustrate, speak } = await import('../media.js');
+  t.mock.method(globalThis,'fetch',async (url,options) => url.endsWith('/speech')
+    ? new Response(JSON.parse(options.body).input)
+    : Response.json({ data:[{ b64_json:Buffer.from([255,216,255,7]).toString('base64') }] }));
+  const image = await illustrate(films[0]);
+  assert.ok(image instanceof ArrayBuffer);
+  assert.deepEqual([...new Uint8Array(image)],[255,216,255,7]);
+  const { bytes, lengths } = await speak(films[0]);
+  assert.equal(new TextDecoder().decode(bytes),films[0].shots.map(shot => shot[0]).join(''));
+  assert.deepEqual(lengths,films[0].shots.map(shot => Buffer.byteLength(shot[0])));
+});

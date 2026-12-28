@@ -1,5 +1,5 @@
 import { singleton } from '@cozy/app/http';
-import { stageFilms, writersRoom } from '../director.js';
+import { Refused, stageFilms, writersRoom } from '../director.js';
 import { illustrate, speak } from '../media.js';
 import { brief, profile } from '../taste.js';
 import { launch, type Film } from './films.ts';
@@ -25,7 +25,14 @@ export async function generate(env: Env, viewer: string, note: string | null, ne
     ...brief(profile(history)),
     avoidRepeating: history.slice(0, 15).map(({ film }) => film.title),
   };
-  const film: Film | undefined = await writersRoom(slot.notes, theme, note !== null);
+  let film: Film | undefined;
+  try {
+    film = await writersRoom(slot.notes, theme, note !== null);
+  } catch (error) {
+    // Only a refused first call is known to be free. After a timeout or a later failure, OpenAI may have charged.
+    if (error instanceof Refused) await loop.markUnspent(slot.job);
+    throw error;
+  }
   if (!film) return { films: [], delayed: true };
 
   const needsArt = film.render === 'cinematic' || Boolean(film.cutaways?.length);

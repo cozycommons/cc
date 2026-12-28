@@ -72,7 +72,8 @@ beforeAll(async () => {
     entryPoints: ['tests/fixture.ts'], bundle: true, format: 'esm', write: false, external: ['cloudflare:workers', 'node:*'],
   });
   const script = bundle.outputFiles[0].text;
-  runtime = start(script, 'test-key');
+  // Pasting a secret often leaves a newline behind.
+  runtime = start(script, 'test-key\n');
   keyless = start(script);
   await Promise.all([runtime.ready, keyless.ready]);
   namespace = (await runtime.getBindings<{ LOOP: Loop }>()).LOOP;
@@ -336,11 +337,12 @@ test('the network address is hashed, and one IPv6 customer is one network', asyn
   await post({ kind: 'generate', note: 'x' }, { ...as(ann), 'CF-Connecting-IP': '203.0.113.9' });
   const [{ network }] = await loop.sql('SELECT network FROM loop_jobs');
   expect(network).toMatch(/^[0-9a-f]{64}$/);
-  expect(networkOf('2001:db8:0:1::5')).toBe(networkOf('2001:0db8:0000:0001:ffff:1:2:3'));
-  expect(networkOf('2001:db8:0:2::5')).not.toBe(networkOf('2001:db8:0:1::5'));
-  expect(networkOf('2001:db8::1')).toBe('2001:db8:0:0');
-  expect(networkOf('::1')).toBe('0:0:0:0');
-  expect(networkOf('')).toBe('unknown');
+  const at = (address: string) => networkOf(new Headers({ 'CF-Connecting-IP': address }));
+  expect(at('2001:db8:0:1::5')).toBe(at('2001:0db8:0000:0001:ffff:1:2:3'));
+  expect(at('2001:db8:0:2::5')).not.toBe(at('2001:db8:0:1::5'));
+  expect(at('2001:db8::1')).toBe('2001:db8:0:0');
+  expect(at('::1')).toBe('0:0:0:0');
+  expect(networkOf(new Headers())).toBe('unknown');
 });
 
 const stored = async () => (await loop.sql('SELECT id FROM loop_films ORDER BY id')).map((row) => row.id);
@@ -377,7 +379,7 @@ test('the real caps hold 100 MiB of the largest films', async () => {
 test('visitors cannot grow the reaction or note tables without limit, or push out signed-in likes', async () => {
   await loop.setLimits({ views: 10, notes: 3 });
   await post({ kind: 'liked', id: library[0].id, value: true }, as(ann));
-  for (let n = 0; n < 25; n++) await loop.react('anon:' + n, { id: library[1].id, kind: 'liked', value: true }, NOW + n);
+  for (let n = 0; n < 25; n++) await loop.react('anon:' + n, 'net' + n, { id: library[1].id, kind: 'liked', value: true }, NOW + n);
   const rows = await loop.sql('SELECT viewer FROM loop_views ORDER BY updated');
   expect(rows.length).toBeLessThanOrEqual(10);
   expect(rows.map((row) => row.viewer)).toContain('user:' + ann);
@@ -386,10 +388,143 @@ test('visitors cannot grow the reaction or note tables without limit, or push ou
   expect((await loop.sql('SELECT note FROM loop_notes')).map((row) => row.note)).toEqual(['note 3', 'note 4', 'note 5']);
 });
 
+/** A reaction table just under its cap, so adding one more does not trim it. */
+const fill = () => loop.sql(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 19900)
+  INSERT INTO loop_views (viewer, clip, watched, liked, saved, updated)
+  SELECT 'anon:' || i, 'loop' || (100 + i % 63), 1, 1, i % 2, i FROM n`);
+
+test('a full reaction table is never read whole by a feed, a wake or an eviction', async () => {
+  await loop.setLimits({ films: 3 });
+  for (let n = 0; n < 3; n++) await loop.saveSized('user:' + ann, clip(n), { image: 10 }, NOW + n);
+  await watch(clip(0), as(ann));
+  await fill();
+  const totals = await loop.sql('SELECT clip, likes, saves FROM loop_totals ORDER BY clip');
+  expect(totals).toEqual(await loop.sql(`SELECT clip, sum(liked) AS likes, sum(saved) AS saves FROM loop_views
+    WHERE liked OR saved GROUP BY clip ORDER BY clip`));
+  expect(await loop.sql('SELECT views FROM loop_meta')).toEqual(await loop.sql('SELECT count(*) AS views FROM loop_views'));
+
+  await loop.rowsRead();
+  expect((await feed()).feed[0].likes).toBeGreaterThan(300);
+  expect(await loop.rowsRead()).toBeLessThan(500);
+
+  await loop.saveSized('user:' + ann, clip(3), { image: 10 }, NOW + 3);
+  expect(await loop.rowsRead()).toBeLessThan(100);
+  expect(await stored()).toEqual([clip(1), clip(2), clip(3)]);
+  expect(await loop.sql('SELECT * FROM loop_views WHERE clip = ?', clip(0))).toEqual([]);
+
+  await expect(loop.crash()).rejects.toThrow();
+  loop = namespace.getByName('singleton');
+  expect((await watch(library[0].id, as(bob))).status).toBe(200);
+  expect(await loop.rowsRead()).toBeLessThan(100);
+}, 30_000);
+
+test('totals and the stored count follow every way a reaction can change or go', async () => {
+  const total = async () => (await loop.sql('SELECT likes, saves FROM loop_totals WHERE clip = ?', library[0].id))[0];
+  const send = (kind: string, value: unknown, who = ann) => post({ kind, id: library[0].id, value }, as(who));
+  for (const [kind, value] of [['watch', 5], ['liked', true], ['liked', true], ['saved', true], ['watch', 9]] as const) await send(kind, value);
+  await send('liked', true, bob);
+  expect(await total()).toEqual({ likes: 2, saves: 1 });
+  await send('liked', false);
+  await send('liked', false);
+  expect(await total()).toEqual({ likes: 1, saves: 1 });
+  expect(await loop.sql('SELECT views FROM loop_meta')).toEqual([{ views: 2 }]);
+  // Trimming takes likes off the totals too.
+  await loop.setLimits({ views: 10 });
+  for (let n = 0; n < 9; n++) await loop.react('anon:' + n, 'net' + n, { id: library[0].id, kind: 'liked', value: true }, NOW + n);
+  const [{ views }] = await loop.sql('SELECT views FROM loop_meta');
+  expect(views).toBe(9);
+  expect(await total()).toEqual((await loop.sql('SELECT sum(liked) AS likes, sum(saved) AS saves FROM loop_views'))[0]);
+});
+
+test('visitors on one network share a reaction allowance, and signed-in viewers have their own', async () => {
+  const like = (viewer: string, network: string, now: number) =>
+    loop.react(viewer, network, { id: library[0].id, kind: 'liked', value: true }, now);
+  const saved = async (count: number, attempt: (n: number) => ReturnType<typeof like>) =>
+    (await Promise.all(Array.from({ length: count }, (_, n) => attempt(n)))).filter((outcome) => outcome === 'saved').length;
+  expect(await saved(310, (n) => like('anon:' + n, 'cafe', NOW))).toBe(300);
+  expect(await like('anon:other', 'home', NOW)).toBe('saved');
+  expect(await saved(310, () => like('user:' + ann, 'cafe', NOW))).toBe(300);
+  expect(await like('anon:1', 'cafe', NOW + 600_000)).toBe('saved');
+  for (let slot = 2; slot < 9; slot++) await saved(300, (n) => like('anon:' + n, 'cafe', NOW + slot * 600_000));
+  expect(await loop.sql('SELECT max(today) AS most FROM loop_rates')).toEqual([{ most: 2_000 }]);
+  expect(await like('anon:1', 'cafe', NOW + 10 * 600_000)).toBe('limited');
+  expect(await like('anon:1', 'cafe', NOW + 86_400_000)).toBe('saved');
+  expect(await loop.sql('SELECT count(*) AS keys FROM loop_rates')).toEqual([{ keys: 1 }]);
+}, 30_000);
+
+test('the Worker says when a viewer has reacted too much', async () => {
+  const day = Math.floor(Date.now() / 86_400_000);
+  await loop.sql('INSERT INTO loop_rates (key, slot, used, day, today) VALUES (?, 0, 0, ?, 2000)', 'user:' + ann, day);
+  expect((await watch(library[0].id, as(ann))).status).toBe(429);
+  expect((await watch(library[0].id, as(bob))).status).toBe(200);
+});
+
+test('every saved film is returned, however many there are', async () => {
+  for (let n = 0; n < 199; n++) await loop.saveSized('user:' + (n < 101 ? bob : ann), clip(n), {}, NOW + n);
+  await loop.sql(`INSERT INTO loop_views (viewer, clip, saved, updated)
+    SELECT ?, id, 1, 0 FROM loop_films WHERE owner = ?`, 'user:' + ann, 'user:' + bob);
+  const { feed: films } = await feed(as(ann));
+  expect(films.filter((film: any) => film.saved)).toHaveLength(101);
+  expect(films.filter((film: any) => film.personal && !film.saved)).toHaveLength(98);
+});
+
+test('liking a film without watching anything does not start automatic films', async () => {
+  await post({ kind: 'liked', id: library[0].id, value: true }, as(ann));
+  await post({ kind: 'saved', id: library[1].id, value: true }, as(ann));
+  expect(await (await post({ kind: 'generate' }, as(ann))).json()).toEqual({ films: [] });
+  expect(calls).toEqual([]);
+});
+
+test('a watched film goes before an older one its owner has not seen', async () => {
+  await loop.setLimits({ films: 3 });
+  for (let n = 0; n < 3; n++) await loop.saveSized('user:' + ann, clip(n), {}, NOW + n);
+  await watch(clip(1), as(ann));
+  await watch(clip(0), as(bob));
+  await loop.saveSized('user:' + ann, clip(3), {}, NOW + 3);
+  expect(await stored()).toEqual([clip(0), clip(2), clip(3)]);
+});
+
+test('a job that OpenAI refused leaves the daily budget but still counts toward bursts', async () => {
+  const jobs = async () => (await loop.sql('SELECT unspent FROM loop_jobs')).map((row) => row.unspent);
+  const failing = (status: number, path = '/v1/responses') => (call: Call) =>
+    call.path === path ? new Response('no', { status }) : undefined;
+  for (const status of [401, 429, 503]) {
+    await loop.clear();
+    openai = failing(status);
+    expect((await post({ kind: 'generate', note: 'x' }, as(ann))).status).toBe(503);
+    expect(await jobs()).toEqual([1]);
+    expect(await (await post({ kind: 'generate', note: 'x' }, as(ann))).json()).toEqual({ films: [], busy: true });
+  }
+  // Later failures, unusable answers and anything after paid research may have cost money.
+  for (const [note, respond] of [
+    ['x', failing(500, '/v1/images/generations')],
+    ['x', (call: Call) => call.path === '/v1/responses' ? says({ films: [] }) : undefined],
+    ['look up this slang', (call: Call) => call.path !== '/v1/responses' ? undefined
+      : call.body.tools ? says('notes') : new Response('no', { status: 500 })],
+  ] as const) {
+    await loop.clear();
+    openai = respond;
+    await post({ kind: 'generate', note }, as(ann));
+    expect(await jobs(), note).toEqual([0]);
+  }
+});
+
+test('an outage cannot use up the day, and its jobs are not kept', async () => {
+  await loop.sql(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+    INSERT INTO loop_jobs (viewer, network, manual, created, unspent) SELECT 'v', 'n', 1, ?, 1 FROM n`, NOW - 120_000);
+  expect(await loop.reserveMany([['v', 'x', 'n', NOW]])).toEqual(['ready']);
+  expect(await loop.sql('SELECT count(*) AS jobs FROM loop_jobs')).toEqual([{ jobs: 1 }]);
+  await loop.sql('UPDATE loop_jobs SET unspent = 1');
+  await loop.sql(`WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 11)
+    INSERT INTO loop_jobs (viewer, network, manual, created, unspent) SELECT 'v' || i, 'n' || i, 1, ?, 1 FROM n`, NOW);
+  expect(await loop.reserveMany([['new', 'x', 'new', NOW + 1]])).toEqual(['busy']);
+});
+
 test('only the singleton object answers', async () => {
   const other = namespace.getByName('user:' + ann);
   for (const attempt of [
-    () => other.library('v', null), () => other.react('v', { id: 'loop100', kind: 'watch', value: 1 }),
+    () => other.library('v', null), () => other.react('v', 'n', { id: 'loop100', kind: 'watch', value: 1 }),
     () => other.reserve('v', null, 'n'), () => other.save('v', clip(1), '{}', {}), () => other.media(clip(1), 'image'),
+    () => other.markUnspent(1),
   ]) await expect(attempt()).rejects.toThrow('Not the Loop object.');
 });

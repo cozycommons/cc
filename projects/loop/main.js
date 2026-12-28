@@ -2,7 +2,7 @@ import { draw, preload } from './cinema.js';
 import { lengthMs, profile, rank } from './taste.js';
 import * as sound from './sound.js';
 import launch from './library.json';
-import { mountAccount } from './account.js';
+import { identity, mountAccount } from './account.js';
 
 const $ = selector => document.querySelector(selector);
 const stage = $('#stage');
@@ -17,7 +17,10 @@ const shareId = new URLSearchParams(location.search).get('clip');
 let tab = 'feed', queue = [], cursor = 0, collection = [], position = 0;
 let elapsed = 0, watched = 0, lastFrame = 0, paused = false, muted = true;
 let connected = false, account = null, canGenerate = false, pending = 0, manual = false, animation, gesture;
-let toastTimer, framesReady, seenSinceBatch = 0, lastAttempt = 0;
+let toastTimer, framesReady, seenSinceBatch = 0;
+let nextAttempt = 0, failures = 0;
+// Goes up when the account changes. Work that began before that belongs to someone else.
+let epoch = 0;
 
 function toast(text, ms = 2500) {
   clearTimeout(toastTimer);
@@ -26,16 +29,27 @@ function toast(text, ms = 2500) {
   toastTimer = setTimeout(() => $('#toast').hidden = true, ms);
 }
 
+// An answer for an earlier account never settles, so no caller can mix it into this one.
 async function request(body) {
+  const asked = epoch;
+  let data, error;
+  try {
+    data = await send(body);
+  } catch (reason) {
+    error = reason;
+  }
+  if (asked === epoch && error?.status === 409) switchAccount();
+  if (asked !== epoch) return new Promise(() => {});
+  if (error) throw error;
+  return data;
+}
+
+async function send(body) {
   const response = await fetch('/api/feed' + (body ? '' : '?clip=' + encodeURIComponent(shareId || '')), body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Loop-Account': account ?? 'anonymous' },
     body: JSON.stringify(body), keepalive: body.kind !== 'generate'
   } : { signal: AbortSignal.timeout(11000) });
-  if (response.status === 409) {
-    connected = false;
-    toast('Your account changed. Reload to continue.', 10000);
-  }
-  if (!response.ok) throw Error('Feed unavailable');
+  if (!response.ok) throw Object.assign(Error('Feed unavailable'), { status: response.status });
   return response.json();
 }
 
@@ -62,13 +76,19 @@ function reserveSize() {
   return queue.slice(cursor + 1).filter(f => f.watched == null).length;
 }
 
+// Ask again after 16 seconds, then 32, up to about 17 minutes, so an outage isn't met with constant requests.
+function backOff() {
+  failures = Math.min(failures + 1, 7);
+  nextAttempt = Date.now() + 8000 * 2 ** failures;
+}
+
 async function generate(message) {
   if (!connected || !canGenerate) return;
   if (!message) {
     const remaining = reserveSize();
-    if (manual || pending >= (remaining < 58 ? 3 : 1) || Date.now() - lastAttempt < 8000) return;
+    if (manual || pending >= (remaining < 58 ? 3 : 1) || Date.now() < nextAttempt) return;
     pending++;
-    lastAttempt = Date.now();
+    nextAttempt = Date.now() + 8000;
   } else {
     manual = true;
     $('form button').disabled = true;
@@ -78,6 +98,8 @@ async function generate(message) {
   try {
     const result = await request({ kind: 'generate', note: message });
     if (result.unavailable) canGenerate = false;
+    if (result.busy || result.delayed) backOff();
+    else failures = 0;
     if (result.films.length) {
       const batch = result.films;
       for (const film of batch) records.set(film.id, film);
@@ -98,6 +120,7 @@ async function generate(message) {
       toast('Preference saved for the next batch');
     }
   } catch {
+    backOff();
     if (message) {
       if (!note.value) note.value = message;
       toast('Couldn’t make clips. Try again.');
@@ -386,12 +409,53 @@ document.addEventListener('visibilitychange', () => {
     if (current() && watched) track(current(), watched);
   }
   lastFrame = 0;
+  if (!document.hidden) recheck();
+});
+// The back button can bring back a page kept from before a sign-in or sign-out.
+window.addEventListener('pageshow', event => {
+  if (event.persisted) recheck();
 });
 
-async function start() {
-  preload(launch[0]);
-  const loading = setTimeout(() => toast('Loading your feed…', 10000), 750);
+async function recheck() {
+  const asked = epoch;
+  const health = await identity();
+  if (!health || asked !== epoch) return;
+  if (connected && health.user_id !== account) switchAccount();
+  else showAccount(health);
+}
+
+function switchAccount() {
+  epoch++;
+  sound.silence();
+  animation?.cancel();
+  animation = gesture = null;
+  clearTimeout(tapTimer);
+  tapTimer = null;
+  connected = canGenerate = manual = false;
+  account = null;
+  pending = failures = nextAttempt = seenSinceBatch = 0;
+  records.clear();
+  history.length = 0;
+  queue = [];
+  collection = [];
+  cursor = position = elapsed = watched = 0;
+  tab = 'feed';
+  for (const button of document.querySelectorAll('[data-tab]')) button.setAttribute('aria-pressed', button.dataset.tab === tab);
+  for (const button of document.querySelectorAll('#liked, #saved, form button')) button.disabled = false;
+  for (const selector of ['#meta', '#progress', '#rail', '#stage', '#empty', '#account']) $(selector).hidden = true;
+  note.value = '';
+  note.placeholder = promptHint;
+  toast('Account changed · Loading your feed…', 10000);
+  load();
+}
+
+async function load() {
+  const asked = epoch;
+  identity().then(health => { if (asked === epoch) showAccount(health); });
+  const loading = setTimeout(() => { if (asked === epoch) toast('Loading your feed…', 10000); }, 750);
   let data;
+  // Films carry the viewer's likes and views, so each account starts from its own copies.
+  const library = launch.map(film => ({ ...film }));
   try {
     data = await request();
     connected = true;
@@ -399,7 +463,7 @@ async function start() {
     canGenerate = data.generation;
     $('#toast').hidden = true;
   } catch {
-    data = { feed: launch, previous: [], shared: launch.find(f => f.id === shareId) };
+    data = { feed: library, previous: [], shared: library.find(f => f.id === shareId) };
     toast('Offline · Reload to reconnect');
   }
   clearTimeout(loading);
@@ -407,7 +471,7 @@ async function start() {
   history.push(...data.previous.slice(0,80));
   queue = data.feed;
   if (!queue.length) queue = data.previous.filter(f => f.world);
-  if (!queue.length) queue = launch;
+  if (!queue.length) queue = library;
   for (const film of queue) records.set(film.id,film);
   if (data.shared) {
     records.set(data.shared.id, data.shared);
@@ -416,10 +480,12 @@ async function start() {
   const low = queue.length < 63;
   show();
   if (low && connected) generate();
-  if (connected) setInterval(() => {
-    if (!document.hidden && tab === 'feed' && reserveSize() < 62) generate();
-  }, 10000);
-  requestAnimationFrame(tick);
 }
-start();
-mountAccount($('#account'));
+
+const showAccount = mountAccount($('#account'), switchAccount);
+preload(launch[0]);
+load();
+setInterval(() => {
+  if (!document.hidden && tab === 'feed' && queue.length && reserveSize() < 62) generate();
+}, 10000);
+requestAnimationFrame(tick);
