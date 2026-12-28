@@ -15,8 +15,10 @@ from compute.media_jobs import (
     GenerateProxyInput,
     RenderEditInput,
     encoder_args,
+    ffmpeg_threads,
     generate_proxy_job,
     max_video_kbps_for_duration,
+    proxy_video_kbps,
     render_edit_job,
 )
 
@@ -302,3 +304,107 @@ def test_size_limited_proxy_is_never_uploaded(tmp_path, monkeypatch):
         assert '/out.mp4' not in server.blobs
     finally:
         server.close()
+
+
+@pytest.mark.parametrize('seconds,low,high', [
+    (30, 3500, 3500),
+    (10 * 60, 3500, 3500),
+    (45 * 60, 1300, 1450),
+    (120 * 60, 400, 450),
+])
+def test_proxy_bitrate_scales_to_fit_the_size_limit(seconds, low, high):
+    kbps = proxy_video_kbps(seconds)
+    assert low <= kbps <= high
+    # The rate-control buffer may add two seconds of video on top of the peak rate.
+    estimated = ((kbps + media_jobs.PROXY_AUDIO_KBPS + media_jobs.MP4_OVERHEAD_KBPS) * seconds + 2 * kbps) * 1000 / 8
+    assert estimated < media_jobs.MAX_PROXY_BYTES * 0.96
+
+
+def test_proxy_bitrate_never_rises_with_duration_and_has_a_floor():
+    rates = [proxy_video_kbps(seconds) for seconds in range(0, 6 * 3600, 60)]
+    assert rates == sorted(rates, reverse=True)
+    assert rates[0] == 3500 and rates[-1] == 300
+
+
+def _proxy_command(tmp_path, monkeypatch, info):
+    """The FFmpeg command generate_proxy builds for a source with these probed lengths."""
+    commands = []
+    def run(cmd, **kwargs):
+        commands.append(cmd)
+        Path(cmd[-1]).write_bytes(b'media')
+    monkeypatch.setenv('CC_MEDIA_VIDEO_ENCODER', 'libx264')
+    monkeypatch.setattr(media_jobs, '_probe', lambda path: info)
+    monkeypatch.setattr(media_jobs, '_download_file', lambda url, destination: destination.write_bytes(b'source'))
+    monkeypatch.setattr(media_jobs, '_upload_file', lambda url, headers, path: None)
+    monkeypatch.setattr(media_jobs.subprocess, 'run', run)
+    generate_proxy_job(GenerateProxyInput(source_url='https://example.com/in.mp4',
+                                          outputs={'proxy': {'url': 'https://example.com/out.mp4'}}), tmp_path)
+    return commands[0]
+
+
+@pytest.mark.parametrize('info,seconds', [
+    (_info(30, 30, 30), 30),
+    (_info(2700), 2700),  # Track lengths unknown, as in Matroska files.
+    (_info(7200, 7200, 7100), 7200),
+    # A dropped second audio track does not lower the quality of a short proxy.
+    (_info(7200, 60, 60, {'index': 2, 'codec_type': 'audio', 'duration': '7200'}), 60),
+])
+def test_generate_proxy_uses_the_scaled_bitrate(tmp_path, monkeypatch, info, seconds):
+    command = _proxy_command(tmp_path, monkeypatch, info)
+    kbps = proxy_video_kbps(seconds)
+    assert command[command.index('-maxrate') + 1] == f'{kbps}k'
+    assert command[command.index('-bufsize') + 1] == f'{kbps * 2}k'
+    assert command[command.index('-b:a') + 1] == '128k'
+    assert command[command.index('-fs') + 1] == str(media_jobs.MAX_PROXY_BYTES)
+
+
+@pytest.mark.parametrize('ffmpeg,cpu,expected', [
+    (None, None, None), ('3', '8', 3), (None, '2', 2), ('0', '8', 1), ('-4', None, 1), ('auto', '2', 2), ('', '', None),
+])
+def test_ffmpeg_threads_come_from_the_job_budget(monkeypatch, ffmpeg, cpu, expected):
+    for name, value in (('FFMPEG_THREADS', ffmpeg), ('CC_JOB_CPU', cpu)):
+        monkeypatch.delenv(name, raising=False)
+        if value is not None:
+            monkeypatch.setenv(name, value)
+    assert ffmpeg_threads() == expected
+
+
+def test_ffmpeg_commands_bound_decoder_encoder_and_filter_threads(tmp_path, monkeypatch):
+    monkeypatch.setenv('FFMPEG_THREADS', '2')
+    command = _proxy_command(tmp_path, monkeypatch, _info(30, 30, 30))
+    source, limits = command.index('-i'), [i for i, arg in enumerate(command) if arg == '-threads']
+    assert len(limits) == 2 and limits[0] < source < limits[1] == len(command) - 3
+    for flag in ('-threads', '-filter_threads', '-filter_complex_threads'):
+        assert command[command.index(flag) + 1] == '2'
+    assert command[limits[1] + 1] == '2'
+    monkeypatch.delenv('FFMPEG_THREADS')
+    monkeypatch.delenv('CC_JOB_CPU', raising=False)
+    assert '-threads' not in _proxy_command(tmp_path, monkeypatch, _info(30, 30, 30))
+
+
+@pytest.mark.skipif(
+    shutil.which('ffmpeg') is None or shutil.which('ffprobe') is None,
+    reason='ffmpeg/ffprobe not installed on runner',
+)
+def test_scaled_bitrate_fits_a_source_the_fixed_cap_would_truncate(tmp_path, monkeypatch):
+    monkeypatch.setenv('CC_MEDIA_VIDEO_ENCODER', 'libx264')
+    monkeypatch.setenv('FFMPEG_THREADS', '2')
+    seconds, limit = 40, 4_000_000
+    monkeypatch.setattr(media_jobs, 'MAX_PROXY_BYTES', limit)
+    source = tmp_path / 'noise.mp4'
+    subprocess.run([
+        'ffmpeg', '-y', '-v', 'error',
+        '-f', 'lavfi', '-i', f'nullsrc=s=160x90:r=30:d={seconds},noise=alls=60:allf=t',
+        '-f', 'lavfi', '-i', f'sine=frequency=440:duration={seconds}',
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', str(source)], check=True)
+    uploaded = []
+    monkeypatch.setattr(media_jobs, '_download_file', lambda url, destination: shutil.copy(source, destination))
+    monkeypatch.setattr(media_jobs, '_upload_file', lambda url, headers, path: uploaded.append(path.stat().st_size))
+    value = GenerateProxyInput(source_url='https://example.com/in.mp4',
+                               outputs={'proxy': {'url': 'https://example.com/out.mp4'}})
+    generate_proxy_job(value, tmp_path)
+    assert limit * 0.5 < uploaded[0] < limit
+    monkeypatch.setattr(media_jobs, 'proxy_video_kbps', lambda _seconds: media_jobs.PROXY_MAXRATE_KBPS)
+    with pytest.raises(RuntimeError, match='truncated'):
+        generate_proxy_job(value, tmp_path)
+    assert len(uploaded) == 1

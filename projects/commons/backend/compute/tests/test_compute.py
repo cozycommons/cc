@@ -424,7 +424,8 @@ def test_idle_worker_registers_then_ages_offline(queue):
         assert fleet['workers'] == [{
             'worker': 'idle-pc', 'last_seen': 1000.0, 'last_seen_seconds_ago': 120.0, 'online': True,
             'capacity': GPU_PC.model_dump(), 'types': ['alpha.uppercase@1'], 'max_jobs': 1,
-            'running': 0, 'succeeded': 0, 'failed': 0}]
+            'running': 0, 'succeeded': 0, 'failed': 0, 'running_jobs': 0,
+            'busy_cpu': 0, 'busy_memory_mb': 0, 'busy_gpu': 0, 'free_cpu': 8, 'free_memory_mb': 16384}]
         assert fleet['online_workers'] == 1
         assert fleet['available_capacity'] == {'slots': 1, **GPU_PC.model_dump()}
         now[0] += 1
@@ -878,3 +879,148 @@ def test_claim_failures_are_logged_sanitized_and_rate_limited(tmp_path, monkeypa
         f'Claim failed for source 1 of 2 ({__name__}): ConnectError',
         f'Claim failed for source 2 of 2 ({__name__}): HTTPStatusError 503',
     ] * 2
+
+
+def test_handler_gets_its_cpu_budget_and_lower_priority(queue, tmp_path, monkeypatch):
+    from compute.process import NICE_INCREMENT, THREAD_VARIABLES
+    monkeypatch.setenv('OMP_NUM_THREADS', '64')  # The worker's own setting is not the job's budget.
+    job = queue.submit('alpha', 'alpha.environment@1', {'text': ''})
+    source = Source(tmp_path, LocalControl(queue), MODULES, Resources(cpu=8))
+    source.run(source.claim())
+    seen = json.loads(queue.status('alpha', job['id'])['result']['text'])
+    nice = seen.pop('nice')
+    assert seen == dict.fromkeys(THREAD_VARIABLES, '3')
+    assert os.environ['OMP_NUM_THREADS'] == '64'
+    inherited = os.nice(0)
+    if inherited + NICE_INCREMENT < 19:  # Beyond this the kernel clamps the value.
+        assert nice == inherited + NICE_INCREMENT
+
+
+def test_handler_threads_use_the_claimed_resources(queue, tmp_path, monkeypatch):
+    from compute import worker
+    seen = []
+    def process(command, *_args, env, **_kwargs):
+        seen.append(env['CC_JOB_CPU'])
+        tmp_path.joinpath(command[-1], 'result.json').write_text('{"text": "HI"}')
+    monkeypatch.setattr(worker, 'run_process', process)
+    queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'})
+    source = Source(tmp_path, LocalControl(queue), MODULES, Resources())
+    job = source.claim()
+    source.capacity = Resources(cpu=8)
+    source.run({**job, 'resources': {**job['resources'], 'cpu': 5}})  # The API declares more than this worker's copy.
+    assert seen == ['5']
+
+
+@pytest.mark.parametrize('cpu,expected', [(0, '1'), (-2, '1'), (1, '1'), (6, '6')])
+def test_job_environment_keeps_the_base_and_clamps_threads(cpu, expected):
+    from compute.process import THREAD_VARIABLES, job_environment
+    base = {'PATH': '/bin'}
+    assert job_environment(base, cpu) == {'PATH': '/bin', **dict.fromkeys(THREAD_VARIABLES, expected)}
+    assert base == {'PATH': '/bin'}
+
+
+@pytest.mark.parametrize('failure', [PermissionError('EPERM'), OSError('unsupported'), None])
+def test_handler_runs_when_priority_cannot_be_lowered(tmp_path, monkeypatch, failure):
+    from compute import execute, process
+    if failure is None:
+        monkeypatch.delattr(process.os, 'nice')
+    else:
+        def refuse(_increment):
+            raise failure
+        monkeypatch.setattr(process.os, 'nice', refuse)
+    (tmp_path / 'request.json').write_text(json.dumps(
+        {'modules': MODULES, 'type': 'alpha.uppercase@1', 'payload': {'text': 'hi'}}))
+    monkeypatch.setattr(execute.sys, 'argv', ['execute', str(tmp_path)])
+    execute.main()
+    assert json.loads((tmp_path / 'result.json').read_text()) == {'text': 'HI'}
+
+
+def worker_entry(fleet, name):
+    return next(worker for worker in fleet['workers'] if worker['worker'] == name)
+
+
+def utilization(worker):
+    return {key: worker[key] for key in (
+        'running_jobs', 'busy_cpu', 'busy_memory_mb', 'busy_gpu', 'free_cpu', 'free_memory_mb')}
+
+
+def test_status_reports_busy_and_free_capacity_across_workers(tmp_path):
+    now = [1000.0]
+    queue = sized_queue(tmp_path, now, gpu=Resources(cpu=4, memory_mb=8192, gpu=1), cpu=Resources(cpu=2, memory_mb=1024))
+    small = Resources(cpu=2, memory_mb=2048)
+    for name in ('gpu', 'cpu', 'cpu', 'cpu'):
+        add(queue, name)
+        now[0] += 1  # Jobs created at the same instant are claimed in random ID order.
+    assert take(queue, 'wide', 3) and take(queue, 'wide', 3)
+    assert take(queue, 'small', 1, small)
+    take(queue, 'idle', 1, Resources(cpu=1, memory_mb=512))
+    # The claimed resources count, whatever the declaration says after a deploy.
+    redeclare(queue, 'gpu', Resources(cpu=1))
+    with TestClient(create_app(queue, {'alpha': 'producer'}, 'worker')) as client:
+        fleet = client.get('/compute/status', headers={'Authorization': 'Bearer producer'}).json()
+    assert utilization(worker_entry(fleet, 'wide')) == {
+        'running_jobs': 2, 'busy_cpu': 6, 'busy_memory_mb': 9216, 'busy_gpu': 1, 'free_cpu': 2, 'free_memory_mb': 7168}
+    assert utilization(worker_entry(fleet, 'small')) == {
+        'running_jobs': 1, 'busy_cpu': 2, 'busy_memory_mb': 1024, 'busy_gpu': 0, 'free_cpu': 0, 'free_memory_mb': 1024}
+    assert utilization(worker_entry(fleet, 'idle')) == {
+        'running_jobs': 0, 'busy_cpu': 0, 'busy_memory_mb': 0, 'busy_gpu': 0, 'free_cpu': 1, 'free_memory_mb': 512}
+    assert fleet['total_capacity'] == {'cpu': 11, 'memory_mb': 18944, 'gpu': 1}
+    assert fleet['busy_capacity'] == {'cpu': 8, 'memory_mb': 10240, 'gpu': 1}
+    assert fleet['queued_by_type'] == {'alpha.cpu@1': 1}
+    # Only `wide` stays online, so the others leave the fleet totals.
+    with queue.transaction() as db:
+        db.execute("UPDATE jobs SET lease=9999 WHERE state='running'")
+        now[0] += 121
+        queue.seen(db, 'wide')
+    fleet = queue.summary()
+    assert fleet['total_capacity'] == GPU_PC.model_dump()
+    assert fleet['busy_capacity'] == {'cpu': 6, 'memory_mb': 9216, 'gpu': 1}
+    assert worker_entry(fleet, 'small')['busy_cpu'] == 2
+
+
+def test_status_accounts_for_jobs_without_recorded_resources(tmp_path):
+    queue = sized_queue(tmp_path, job=Resources(cpu=3, memory_mb=1000))
+    add(queue, 'job')
+    take(queue, 'pc', 4)
+    forget_claimed_resources(queue)
+    fleet = queue.summary()
+    assert utilization(worker_entry(fleet, 'pc')) == {
+        'running_jobs': 1, 'busy_cpu': 3, 'busy_memory_mb': 1000, 'busy_gpu': 0, 'free_cpu': 5, 'free_memory_mb': 15384}
+    # Its declaration is gone too, so its use is unknown and nothing is promised as free.
+    del queue.registry.jobs['alpha.job@1']
+    fleet = queue.summary()
+    assert utilization(worker_entry(fleet, 'pc')) == {
+        'running_jobs': 1, 'busy_cpu': 0, 'busy_memory_mb': 0, 'busy_gpu': 0, 'free_cpu': 0, 'free_memory_mb': 0}
+    # A worker known only from job history has no advertised capacity.
+    with queue.transaction() as db:
+        db.execute('DELETE FROM workers')
+    pc = worker_entry(queue.summary(), 'pc')
+    assert (pc['running_jobs'], pc['free_cpu'], pc['free_memory_mb']) == (1, None, None)
+
+
+def test_status_reports_queue_mix_age_and_stalls(tmp_path):
+    now = [1000.0]
+    queue = sized_queue(tmp_path, now, gpu=Resources(gpu=1), cpu=Resources())
+    def queue_state():
+        fleet = queue.summary()
+        assert fleet['oldest_queued_age_s'] == fleet['oldest_queued_seconds']
+        return fleet['queued_by_type'], fleet['oldest_queued_age_s'], fleet['stalled']
+    assert queue_state() == ({}, None, False)  # No workers, but nothing is waiting for one.
+    add(queue, 'gpu')
+    assert queue_state() == ({'alpha.gpu@1': 1}, 0.0, True)  # Nobody is online to take it.
+    cpu_only = Resources(cpu=4, memory_mb=8192)
+    assert take(queue, 'pc', 1, cpu_only) is None
+    assert queue_state() == ({'alpha.gpu@1': 1}, 0.0, False)
+    now[0] += 600
+    add(queue, 'cpu')
+    add(queue, 'cpu')
+    running = queue.claim('pc', ['alpha.cpu@1'], cpu_only)
+    assert queue_state() == ({'alpha.cpu@1': 1, 'alpha.gpu@1': 1}, 600.0, False)
+    now[0] += 1
+    # A worker is online, but the oldest job has waited too long for a GPU.
+    assert queue_state() == ({'alpha.cpu@1': 1, 'alpha.gpu@1': 1}, 601.0, True)
+    assert take(queue, 'gpu-pc') is not None
+    assert queue_state() == ({'alpha.cpu@1': 1}, 1.0, False)
+    queue.finish(running['id'], running['claim'], {'text': 'CPU'})
+    assert take(queue, 'pc', 1, cpu_only) is not None
+    assert queue_state() == ({}, None, False)
