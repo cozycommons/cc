@@ -38,7 +38,15 @@ export default function MediaViewer({ item, member, ticket, refresh }) {
     let cancelled = false;
     (async () => {
       try {
-        const base = await ticket(item.library_id, { fresh: attempt > 0 });
+        const shouldWarm = !ready && member.state === 'cold';
+        const ticketPromise = ticket(item.library_id, { fresh: attempt > 0 });
+        const warmPromise = shouldWarm
+          ? commonsRequest(`/fridge/library/${encodeURIComponent(item.library_id)}/warm`, {
+            method: 'POST',
+            body: { paths: [member.path] },
+          })
+          : Promise.resolve(null);
+        const [base, warmRes] = await Promise.all([ticketPromise, warmPromise]);
         const url = memberUrl(base, member.path);
         const dl = downloadUrl(base, member.path);
         if (cancelled) return;
@@ -49,14 +57,12 @@ export default function MediaViewer({ item, member, ticket, refresh }) {
         }
         setSrc(url);
         setDownloadHref(dl || url);
-        if (!ready && member.state === 'cold') {
-          await commonsRequest(`/fridge/library/${encodeURIComponent(item.library_id)}/warm`, {
-            method: 'POST',
-            body: { paths: [member.path] },
-          });
-          if (!cancelled) refresh();
-        }
-        if (!cancelled) setPhase(ready ? 'playing' : 'thawing');
+        const warmedItem = Array.isArray(warmRes?.items)
+          ? warmRes.items.find((entry) => entry?.path === member.path)
+          : null;
+        const readyNow = ready || Boolean(warmedItem && READY.has(warmedItem.state));
+        if (shouldWarm) refresh();
+        if (!cancelled) setPhase(readyNow ? 'playing' : 'thawing');
       } catch (err) {
         if (!cancelled) {
           setPhase('failed');
@@ -83,11 +89,11 @@ export default function MediaViewer({ item, member, ticket, refresh }) {
   }, [phase, attempt, refresh]);
 
   useEffect(() => {
-    if (phase === 'thawing' && ready && attempt > 0) setPhase('playing');
-  }, [phase, ready, attempt]);
+    if (phase === 'thawing' && ready) setPhase('playing');
+  }, [phase, ready]);
 
   const mediaKey = `${member.path}#${attempt}`;
-  const onError = () => setPhase(member.state === 'hot' ? 'reconnecting' : 'thawing');
+  const onError = () => setPhase('reconnecting');
 
   return (
     <section className="cc-fridge-player" aria-label="Player">

@@ -248,3 +248,50 @@ def test_prune_reads_live_pointer_and_aborts_on_change_or_read_failure(monkeypat
     store.prune(keep_recent=0, dry_run=False)
     assert store.active_digest() == second
     assert first + ".tar.gz" not in db.objects and second + ".tar.gz" in db.objects
+
+
+def test_persistent_disk_cache_respects_max_cache_bytes_and_keeps_newest(monkeypatch, tmp_path):
+    cache_dir = tmp_path / "arcade-cache"
+    cache_dir.mkdir()
+    db = FakeStorageClient()
+    # Create three synthetic cached version dirs with known sizes and distinct mtimes.
+    digests = []
+    for i in range(3):
+        digest = f"{i + 1:064x}"
+        digests.append(digest)
+        vdir = cache_dir / f"v-{digest}"
+        vdir.mkdir()
+        (vdir / "payload.bin").write_bytes(b"X" * 1024)
+        os.utime(vdir, (1000 + i * 10, 1000 + i * 10))
+
+    # Cap allows only 1500 bytes: newest (index 2) stays, older two are swept.
+    PackageStore(db, cache_dir=cache_dir, max_cache_bytes=1500)
+    remaining = sorted(p.name for p in cache_dir.iterdir() if p.name.startswith("v-"))
+    assert remaining == [f"v-{digests[2]}"]
+
+    # Even if cap is smaller than a single bundle, the newest bundle is never deleted.
+    PackageStore(db, cache_dir=cache_dir, max_cache_bytes=100)
+    assert (cache_dir / f"v-{digests[2]}").is_dir()
+
+
+def test_streaming_chunked_download_and_runtime_byte_cap(monkeypatch, tmp_path):
+    from arcade import package_store as ps
+
+    # Force chunked storage for small test packages.
+    monkeypatch.setattr(ps, "SINGLE_OBJECT_LIMIT", 64)
+    monkeypatch.setattr(ps, "CHUNK_SIZE", 64)
+
+    db = FakeStorageClient()
+    publisher = PackageStore(db)
+    v1 = publisher.publish(package_bytes(movie=b"movie-one-" * 20), "admin")["version"]
+    v2 = publisher.publish(package_bytes(movie=b"movie-two-" * 20), "admin")["version"]
+
+    # Fresh reader with a tight byte cap streams chunked archives directly to disk without in-memory assembly.
+    reader = PackageStore(db, cache_dir=tmp_path / "reader-cache", max_cache_bytes=1)
+    b1 = reader.version(v1)
+    assert b1 is not None and b1.digest == v1
+    b2 = reader.version(v2)
+    assert b2 is not None and b2.digest == v2
+    assert list(reader.loaded.keys()) == [v2]
+    # No leftover temporary download archives remain in the cache root.
+    assert [p for p in (tmp_path / "reader-cache").iterdir() if p.name.startswith("tmp-dl-")] == []

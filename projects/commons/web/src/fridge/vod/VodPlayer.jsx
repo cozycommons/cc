@@ -208,7 +208,15 @@ const VodPlayer = React.forwardRef(function VodPlayer({
     let cancelled = false;
     (async () => {
       try {
-        const base = await ticket(item.library_id, { fresh: attempt > 0 });
+        const shouldWarm = !ready && member.state === 'cold';
+        const ticketPromise = ticket(item.library_id, { fresh: attempt > 0 });
+        const warmPromise = shouldWarm
+          ? commonsRequest(`/fridge/library/${encodeURIComponent(item.library_id)}/warm`, {
+            method: 'POST',
+            body: { paths: [member.path] },
+          })
+          : Promise.resolve(null);
+        const [base, warmRes] = await Promise.all([ticketPromise, warmPromise]);
         const url = memberUrl(base, member.path);
         const dl = downloadUrl(base, member.path);
         if (cancelled) return;
@@ -221,15 +229,13 @@ const VodPlayer = React.forwardRef(function VodPlayer({
         setSrc(url);
         setDownloadHref(dl || '');
         onDownloadHrefChange?.(dl || '');
-        if (!ready && member.state === 'cold') {
-          await commonsRequest(`/fridge/library/${encodeURIComponent(item.library_id)}/warm`, {
-            method: 'POST',
-            body: { paths: [member.path] },
-          });
-          if (!cancelled) refresh();
-        }
+        const warmedItem = Array.isArray(warmRes?.items)
+          ? warmRes.items.find((entry) => entry?.path === member.path)
+          : null;
+        const readyNow = ready || Boolean(warmedItem && READY.has(warmedItem.state));
+        if (shouldWarm) refresh();
         if (!cancelled) {
-          if (ready) {
+          if (readyNow) {
             setPhase('playing');
           } else {
             setPhase('thawing');
@@ -263,11 +269,11 @@ const VodPlayer = React.forwardRef(function VodPlayer({
   }, [phase, attempt, refresh, onAnnounce]);
 
   useEffect(() => {
-    if (phase === 'thawing' && ready && attempt > 0) {
+    if (phase === 'thawing' && ready) {
       setPhase('playing');
       onAnnounce?.('Video ready to play.');
     }
-  }, [phase, ready, attempt, onAnnounce]);
+  }, [phase, ready, onAnnounce]);
 
   useEffect(() => {
     if (phase !== 'playing' || (member.state !== 'queued' && member.state !== 'filling')) return undefined;

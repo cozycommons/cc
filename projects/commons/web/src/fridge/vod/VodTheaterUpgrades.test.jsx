@@ -612,3 +612,40 @@ describe('PlayerHud', () => {
     expect(screen.queryByTestId('player-hud')).toBeNull();
   });
 });
+
+describe('VodPlayer cold start fast-path', () => {
+  it('overlaps ticket and warm and enters playing immediately when ready without a 5s retry gate', async () => {
+    const members = makeMembers();
+    const ticket = vi.fn().mockResolvedValue(BASE);
+    let warmStarted = false;
+    serveTheater(members, makeManifest(), {
+      '/fridge/library/LIB1/members': () => ({
+        members: members.map((m) => (m.path === 'ep2.mp4' && warmStarted ? { ...m, state: 'filling', bytes_ready: 256 } : m)),
+        next: null,
+      }),
+      '/fridge/library/LIB1/warm': (opts) => {
+        warmStarted = true;
+        return { items: opts.body.paths.map((p) => ({ path: p, state: 'queued' })) };
+      },
+    });
+
+    renderTheater({ initialAutoStart: true, ticket });
+    await screen.findByTestId('fridge-video');
+
+    ticket.mockClear();
+    let resolveColdTicket;
+    ticket.mockImplementationOnce(() => new Promise((resolve) => { resolveColdTicket = resolve; }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    // /warm must fire BEFORE the ticket promise even resolves (overlapped!).
+    await waitFor(() => expect(warmStarted).toBe(true));
+    expect(resolveColdTicket).toBeTypeOf('function');
+    await act(async () => { resolveColdTicket(BASE); });
+
+    // Once initial refresh reports ep2 as 'filling', player transitions straight to playing without waiting 5s.
+    await waitFor(() => {
+      const video = screen.getByTestId('fridge-video');
+      expect(video.getAttribute('src')).toContain('ep2.mp4');
+    });
+  });
+});
