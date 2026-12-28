@@ -181,11 +181,16 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PERF_INGEST_SECRET: ${{ secrets.PERF_INGEST_SECRET }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
           PAGER_FIXER_URL: ${{ secrets.PAGER_FIXER_URL }}
         run: |
           set -euo pipefail
+          if [ "${#PERF_INGEST_SECRET}" -ge 32 ]; then
+            python3 -c 'import hmac, os, sys; sys.stdout.write(hmac.digest(os.environ["PERF_INGEST_SECRET"].encode(), b"cozy-pager-v1", "sha256").hex())' |
+              npx wrangler secret put PAGER_RELAY_KEY --config wrangler.jsonc
+          fi
           for name in NTFY_TOPIC NTFY_TOKEN PAGER_FIXER_URL; do
             value="${!name:-}"
             if [ -n "$value" ]; then

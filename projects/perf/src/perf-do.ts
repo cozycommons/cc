@@ -5,7 +5,7 @@ import {
 } from "./contract";
 import { detail, fingerprintOf, newIssue, summarize, touch, type Issue } from "./issues";
 import {
-  NTFY_URL, PAGER, PAGES_SCHEMA, confirmed, dueAt, failureMessage, launchOf, quietMessage, sawFailure, type Launch, type Page, type PagerEnv,
+  NTFY_URL, RELAY_URL, signPage, PAGER, PAGES_SCHEMA, confirmed, dueAt, failureMessage, launchOf, quietMessage, sawFailure, type Launch, type Page, type PagerEnv,
 } from "./pager";
 import {
   DAY, EVENT_DAYS, HOUR, MINUTE, bucketOf, bucketPercentile, burst, emptyBuckets, iso, percentile, rowsOf, sha256,
@@ -195,14 +195,15 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
   protected async wake(at: number) { await this.ctx.storage.setAlarm(at); }
 
   protected async post(url: string, body: object, headers: Record<string, string> = {}) {
-    const destination = url === NTFY_URL ? "ntfy" : "fixer";
+    const destination = url === NTFY_URL ? "ntfy" : url === RELAY_URL ? "relay" : "fixer";
     try {
       const response = await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(10_000),
       });
-      if (!response.ok) console.error(JSON.stringify({ event: "pager_http_failure", destination, status: response.status }));
+      const accepted = url === RELAY_URL ? response.status === 204 : response.ok;
+      if (!accepted) console.error(JSON.stringify({ event: "pager_http_failure", destination, status: response.status }));
       await response.body?.cancel().catch(() => {});
-      return response.ok ? null : `http_${response.status}`;
+      return accepted ? null : `http_${response.status}`;
     } catch (error) {
       const reason = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network";
       console.error(JSON.stringify({ event: "pager_request_failed", destination, reason }));
@@ -260,9 +261,16 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     const { NTFY_TOPIC: topic, NTFY_TOKEN: token } = this.env;
     const quiet = page.count === page.told;
     const message = quiet ? quietMessage(page) : failureMessage(page, JSON.parse(page.launches));
-    const failure = topic?.trim()
-      ? await this.post(NTFY_URL, { topic: topic.trim(), ...message }, token ? { Authorization: `Bearer ${token.trim()}` } : {})
+    const pageBody = { topic: topic?.trim(), ...message };
+    let failure = pageBody.topic
+      ? await this.post(NTFY_URL, pageBody, token ? { Authorization: `Bearer ${token.trim()}` } : {})
       : "topic_missing";
+    const key = this.env.PAGER_RELAY_KEY;
+    if (key && (failure === "timeout" || failure === "network")) {
+      const envelope = { sent: Math.floor(this.now() / SECOND), page: pageBody };
+      const relay = await this.post(RELAY_URL, envelope, { "X-Cozy-Page": await signPage(key, envelope) });
+      failure = relay ? `${failure}_relay_${relay}` : null;
+    }
     if (failure) {
       console.error(JSON.stringify({
         event: "pager_delivery_failed", page: page.id, attempt: page.failed_sends + 1, quiet, reason: failure,

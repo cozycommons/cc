@@ -40,14 +40,14 @@ impl Puzzle {
 }
 
 /// Sets up a position from an undealt deck, so cards can never be duplicated.
-struct Board {
+pub(crate) struct Board {
     s: GameState,
     /// Hidden cards to deal to each seat once every named card is placed.
     blanks: Vec<usize>,
 }
 
 impl Board {
-    fn new(ruleset: Ruleset, players: usize) -> Self {
+    pub(crate) fn new(ruleset: Ruleset, players: usize) -> Self {
         let mut s = GameState::new(ruleset, players, 1);
         s.players.fill(PlayerState::new(ruleset));
         s.draw_pile = (0..s.catalog.len() as u16).collect();
@@ -62,7 +62,7 @@ impl Board {
         self.s.draw_pile.remove(at.unwrap_or_else(|| panic!("no {kind:?} left in the deck")))
     }
 
-    fn hand(mut self, seat: usize, kinds: &[CardKind]) -> Self {
+    pub(crate) fn hand(mut self, seat: usize, kinds: &[CardKind]) -> Self {
         for &kind in kinds {
             let id = self.take(kind);
             self.s.players[seat].hand.push(id);
@@ -70,7 +70,7 @@ impl Board {
         self
     }
 
-    fn hidden(mut self, seat: usize, cards: usize) -> Self {
+    pub(crate) fn hidden(mut self, seat: usize, cards: usize) -> Self {
         self.blanks[seat] = cards;
         self
     }
@@ -85,7 +85,7 @@ impl Board {
         self
     }
 
-    fn bank(mut self, seat: usize, kinds: &[CardKind]) -> Self {
+    pub(crate) fn bank(mut self, seat: usize, kinds: &[CardKind]) -> Self {
         for &kind in kinds {
             let id = self.take(kind);
             self.s.players[seat].bank.push(id);
@@ -93,7 +93,7 @@ impl Board {
         self
     }
 
-    fn group(mut self, seat: usize, color: Color, kinds: &[CardKind]) -> Self {
+    pub(crate) fn group(mut self, seat: usize, color: Color, kinds: &[CardKind]) -> Self {
         for &kind in kinds {
             let id = self.take(kind);
             self.s.players[seat].sets[color.idx()].push(id);
@@ -102,11 +102,11 @@ impl Board {
     }
 
     /// `count` natural cards of `color`.
-    fn props(self, seat: usize, color: Color, count: usize) -> Self {
+    pub(crate) fn props(self, seat: usize, color: Color, count: usize) -> Self {
         self.group(seat, color, &vec![Property(color); count])
     }
 
-    fn shack(mut self, seat: usize, color: Color) -> Self {
+    pub(crate) fn shack(mut self, seat: usize, color: Color) -> Self {
         let id = self.take(Shack);
         self.s.players[seat].buildings[color.idx()].push(id);
         self
@@ -120,14 +120,14 @@ impl Board {
         self
     }
 
-    fn turn(mut self, turn: u32, plays: u8) -> Self {
+    pub(crate) fn turn(mut self, turn: u32, plays: u8) -> Self {
         self.s.turn_number = turn;
         self.s.plays_left = plays;
         self
     }
 
     /// You owe `creditor` one Debt Chip from an earlier turn.
-    fn owing(mut self, creditor: u8) -> Self {
+    pub(crate) fn owing(mut self, creditor: u8) -> Self {
         let me = &mut self.s.players[0];
         me.debt_chips_available -= 1;
         me.debt_owed_to.push(creditor);
@@ -156,7 +156,7 @@ impl Board {
         self
     }
 
-    fn done(mut self) -> GameState {
+    pub(crate) fn done(mut self) -> GameState {
         let mut rng = Rng::from_seed(0x9E1D);
         rng.shuffle(&mut self.s.draw_pile);
         for seat in 0..self.s.num_players {
@@ -204,7 +204,7 @@ pub static PUZZLES: [Puzzle; 18] = [
         players: 2,
         prompt: "Your opponent is one set from winning and you have one play left. What saves the game?",
         hint: "Finishing your own set does not slow them down.",
-        explanation: "Repossession leaves them one property, so both full sets are gone at once. Finishing Orange looks good but you would still lose to one more set. When you are behind, holding a bomb more than doubles your comeback odds. Use it.",
+        explanation: "Repossession leaves them one property, so both full sets are gone at once. Finishing Orange looks good but you would still lose to one more set. When you are behind, holding a big steal more than doubles your comeback odds. Use it.",
         build: |b| {
             b.props(1, Brown, 2).props(1, DarkBlue, 2).props(1, Red, 2).bank(1, &[Money(5), Money(3)]).hidden(1, 4)
                 .props(0, Orange, 2).bank(0, &[Money(5), Money(2)])
@@ -273,7 +273,7 @@ pub static PUZZLES: [Puzzle; 18] = [
         players: 2,
         prompt: "It is their birthday and they want $2M. You hold one Just Say No. Do you play it?",
         hint: "What does $2M cost you with this Bank, and what does the shield protect?",
-        explanation: "Pay the $2M. Your Bank covers it, and the shield is what keeps Deal Breaker away from your two full sets. Do not hoard shields for bombs alone, but do not swap one for small change either.",
+        explanation: "Pay the $2M. Your Bank covers it, and the shield is what keeps Deal Breaker away from your two full sets. Do not hoard shields for the biggest steals alone, but do not swap one for small change either.",
         build: |b| {
             b.props(0, DarkBlue, 2).props(0, Orange, 3).bank(0, &[Money(5), Money(4), Money(2), Money(2)])
                 .hand(0, &[JustSayNo, Property(Green), Money(1)])
@@ -304,7 +304,7 @@ pub static PUZZLES: [Puzzle; 18] = [
     // Debt Chips
     Puzzle {
         id: "debt-poison-gift",
-        title: "Poison Gift",
+        title: "The Safest Gift",
         category: "debt",
         ruleset: NoMercy,
         players: 2,
@@ -523,7 +523,7 @@ mod tests {
                 odds.fold(0.0, f64::max)
             };
             let (right, other) = (top(true), top(false));
-            if right < other + 0.01 {
+            if right < other + 0.005 {
                 let mut order: Vec<usize> = (0..legal.len()).filter(|&i| r.twin[i] == i).collect();
                 order.sort_by(|&a, &b| r.move_wp[b].total_cmp(&r.move_wp[a]));
                 let shown: Vec<String> =

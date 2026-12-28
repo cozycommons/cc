@@ -218,3 +218,19 @@ test("the fixer is called at most three times a day", async () => {
   }
   expect(calls).toBe(3);
 });
+
+test("a timeout uses the API relay and only a receipt clears pending loads", async () => {
+  const env = { NTFY_TOPIC: "topic", NTFY_TOKEN: "private", PAGER_RELAY_KEY: "k".repeat(64) };
+  await perf.setPager(env, "both");
+  await send([stuck()]);
+  const { posts } = await ring();
+  expect(posts.map(p => p.url)).toEqual([NTFY, "https://api.cozycommons.dev/internal/perf/page"]);
+  expect(posts[1].body).toEqual({ sent: Math.floor(NOW / 1000), page: posts[0].body });
+  expect(JSON.stringify(posts[1])).not.toContain("private");
+  expect(await perf.pager()).toMatchObject({ pages: [{ told: 0, delivery_error: "timeout_relay_http_502" }] });
+  await perf.setPager(env, "timeout");
+  await ring(MINUTE / 2);
+  expect(await perf.pager()).toMatchObject({ pages: [{ told: 1, failed_sends: 0, delivery_error: null }] });
+  await ring(11 * MINUTE);
+  expect(await perf.pager()).toMatchObject({ pages: [{ closed_at: expect.any(String) }] });
+});

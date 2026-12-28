@@ -3,7 +3,7 @@ import React, { Suspense, use, useDeferredValue, useEffect, useEffectEvent, useR
 import SiteHeader from '../components/SiteHeader.jsx';
 import { calculateForecast, calculatePlan, calculateTuning } from './calculations.js';
 import { useCommonsIdentity } from '../components/commonsIdentity.js';
-import { COOKS_KEY, forgetCooks, keepCook, load, ovenKey, save, syncCooks, uploadCook } from './cooks.js';
+import { COOKS_KEY, forgetCooks, importCooks, keepCook, load, ovenKey, save, syncCooks, uploadCook } from './cooks.js';
 import { CALIBRATION_KEY, LiveForecast, Segmented, Stepper, fmtDepth, fmtF, fmtMinutes, shade, stepValue, toC, toF } from '../sousvide/SousVideApp.jsx';
 import { disconnect, offProbe, readProbe, subscribeProbe, canBluetooth, connectBluetooth, reconnectBluetooth } from '../sousvide/probe.js';
 import '@cozy/design-system/commons/components.css';
@@ -326,6 +326,8 @@ export default function RoastApp() {
       if (controller.signal.aborted) return;
       setSyncError(error.message);
       refreshOvens([], controller.signal);
+    }).then(() => (userId && !controller.signal.aborted ? importCooks() : [])).then((changed) => {
+      if (changed.length) refreshOvens(changed, controller.signal);
     });
     return () => { controller.abort(); requests.clear(); };
   }, [userId, alpha]);
