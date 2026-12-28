@@ -62,6 +62,26 @@ ssh cozy-vps 'sudo journalctl -t cozy-env'              # who changed which name
 - The running app keeps its old settings until it restarts. The command prints the restart to run and never runs it.
 - It cannot show values, delete settings or restart apps.
 
+### Blind migration to Coolify `shared-env` (zero UI copy/paste)
+When migrating an existing Dockerfile app to a `dockerimage` app, keep `/etc/cozy-env/token`
+write-only (`read` + `write`, no `read:sensitive`) and promote its runtime vars once with a
+short-lived `read:sensitive` token prompted interactively over `ssh -t` (no temp file needed;
+revoke the token in Coolify immediately afterward):
+
+```bash
+ssh cozy-vps 'sudo cozy-env promote-shared Compute --project "Cozy Commons" --target-app Compute-ghcr'
+ssh -t cozy-vps 'sudo cozy-env promote-shared Compute --project "Cozy Commons" --target-app Compute-ghcr --apply'
+```
+
+`promote-shared` reads values in memory only, never prints or logs any value, stores them
+literally in Coolify's environment `shared-env`, verifies `--target-app` lives in that
+environment, and wires `KEY={{environment.KEY}}` pointers (`is_literal=true` so Docker Compose
+preserves `$` in secrets) onto the target app. Use `--prefix` if two apps share a key name with
+different values, and `--replace` only when intentionally overwriting an existing shared or
+target key. Restart or deploy the target app after wiring so it picks up the new settings. For
+all future rebuilds or cutovers, `cozy-env wire-shared` wires those pointers using only the
+standing write-only token (`copy-envs` is also available for direct blind app-to-app copies).
+
 Setup, once per server: copy the reviewed script from `main` and install it with `sudo install -m 0755 cozy-env.py /usr/local/sbin/cozy-env`. Create a Coolify API token with only `read` and `write`, then run `ssh -t cozy-vps sudo cozy-env login`. It refuses a token that can read secret values. To rotate, run `login` with a new token and delete the old one in Coolify.
 
 The token itself can change more in Coolify than this command does, and anyone with `sudo` on the VPS can read it. The command prevents mistakes; it does not contain a stolen SSH key.

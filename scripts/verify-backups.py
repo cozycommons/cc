@@ -20,21 +20,36 @@ import zlib
 DEFAULT_COOLIFY_DIR = Path("/data/coolify/backups/coolify/coolify-db-hostdockerinternal")
 DEFAULT_VOLUME_DIR = Path("/data/coolify/backups/volumes")
 DEFAULT_COMPUTE_SNAPSHOT_DIR = Path("/data/coolify/backups/compute")
+DEFAULT_COMPUTE_DB = Path("/var/lib/cozy-compute-data/jobs.sqlite3")
+DEFAULT_VOLUMES_ROOT = Path("/var/lib/docker/volumes")
 MAX_VOLUME_AGE_HOURS = 192.0  # Volume archives are weekly, plus one day of slack.
 MAX_MEMBERS = 50_000
 MAX_EXTRACTED_BYTES = 2 * 1024**3
 CHUNK = 64 * 1024
 
 
-def find_compute_db(explicit=None):
+def resolve_compute_db(explicit=None):
+    """Return (path, error). Fails closed if multiple Compute DB candidates exist without --compute-db."""
     if explicit:
         path = Path(explicit)
-        return path if is_regular(path) else None
-    volumes_root = Path("/var/lib/docker/volumes")
-    if not volumes_root.is_dir():
-        return None
-    matches = sorted(filter(is_regular, volumes_root.glob("*-compute-data/_data/jobs.sqlite3")))
-    return matches[0] if matches else None
+        return (path, None) if is_regular(path) else (None, "explicit compute sqlite db not found")
+    candidates = []
+    if is_regular(DEFAULT_COMPUTE_DB):
+        candidates.append(DEFAULT_COMPUTE_DB)
+    if DEFAULT_VOLUMES_ROOT.is_dir():
+        candidates.extend(sorted(filter(is_regular, DEFAULT_VOLUMES_ROOT.glob("*-compute-data/_data/jobs.sqlite3"))))
+    if not candidates:
+        return None, "compute sqlite db not found"
+    if len(candidates) > 1:
+        names = ", ".join(str(p) for p in candidates)
+        return None, f"ambiguous compute sqlite db candidates ({names}); remove stale db or pass --compute-db"
+    return candidates[0], None
+
+
+def find_compute_db(explicit=None):
+    """Backward-compatible helper returning the unique Compute DB path, or None if missing/ambiguous."""
+    path, _ = resolve_compute_db(explicit)
+    return path
 
 
 def check_coolify_dumps(dump_dir, max_age_hours=36, min_bytes=1024 * 1024, now=None):
@@ -150,8 +165,11 @@ def snapshot_and_verify_sqlite(db_path, snapshot_dir=None, keep=7):
         if integrity == "ok" and snapshot_dir:
             saved_snapshot = save_snapshot(restored, snapshot_dir, keep)
 
+        db_stat = db_path.stat()
         return {
             "ok": integrity == "ok" and "jobs" in row_counts,
+            "db_path": str(db_path),
+            "db_mtime": datetime.fromtimestamp(db_stat.st_mtime, tz=timezone.utc).isoformat(),
             "integrity": integrity,
             "tables": row_counts,
             "restored_bytes": restored.stat().st_size,
@@ -281,11 +299,11 @@ def main(argv=None):
 
     os.umask(0o077)
     coolify = check_coolify_dumps(args.coolify_dir, max_age_hours=args.max_coolify_age_hours)
-    compute_path = find_compute_db(args.compute_db)
+    compute_path, compute_err = resolve_compute_db(args.compute_db)
     compute = (
         snapshot_and_verify_sqlite(compute_path, snapshot_dir=args.snapshot_dir, keep=args.keep)
         if compute_path
-        else {"ok": False, "error": "compute sqlite db not found"}
+        else {"ok": False, "error": compute_err or "compute sqlite db not found"}
     )
     volumes = verify_volume_archive(args.volume_dir, max_age_hours=args.max_volume_age_hours)
     overall = bool(coolify["ok"] and compute["ok"] and volumes["ok"])
