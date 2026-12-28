@@ -137,6 +137,7 @@ never add it to the repository, frontend resource, or frontend build.
 - Dockerfile location: `/projects/commons/web/Dockerfile`
 - Exposed port: `80`
 - Health endpoint: `/healthz` (defined in the Dockerfile)
+- Persistent volume: `/var/lib/cozy-web-assets`, optional ([why and how](#files-of-earlier-releases))
 
 Build-time environment variables:
 
@@ -229,17 +230,48 @@ old shelf navigation and bundle references across a deployment. CI checks that
 header on Commons, Dice and Trips document/deep-link routes. Content-hashed Vite
 scripts, styles, fonts and images under `/assets/` send
 `Cache-Control: public, max-age=31536000, immutable`; HTML, manifests and unhashed
-files revalidate. Missing hashes return 404 rather than the SPA document.
+files revalidate. Missing hashes return 404 rather than the SPA document, with
+`Cache-Control: no-store`, because the next release may bring the file.
 
-During a rolling release, a page from one server can name files that only the other
-has. Full-page recovery allows at most three automatic reloads per tab in ten
+#### Files of earlier releases
+
+An open tab asks for the hashed files of the release it started with. Before nginx starts,
+[`retain-assets.sh`](../projects/commons/web/retain-assets.sh) copies the image's own hashed
+files, and their `.gz` copies, to a volume that every release mounts. nginx looks there for a
+hashed file that its own image does not have, and sends it with the same headers. During a
+rolling release the old container finds the new one's files there too.
+
+- **Setup, once:** attach the volume. It reaches the container on its next deploy.
+
+  ```bash
+  ssh cozy-vps sudo cozy-env add-storage frontend --name cozy-web-assets --mount-path /var/lib/cozy-web-assets --apply
+  ```
+
+  The first deploy with the volume keeps its own files. Continuity starts with the one after.
+- **Without the volume** nothing is kept, a missing hash is a 404, and tabs recover as below. This is
+  how CI and local containers run.
+- **Limits:** the newest 40 releases and 256 MiB, whichever comes first, counting a file that releases
+  share once. `ASSET_STORE_RELEASES` and `ASSET_STORE_MIB` change them. The oldest releases go
+  first and the running one always stays. A copy can pass the limit by one release (about 10 MiB)
+  until it is trimmed in the same start.
+- **Failures never stop a release.** The step has 30 seconds. A full, slow or read-only volume leaves a
+  line in the container log, and nginx starts.
+- **Check:** the container log has `retain-assets: N releases, N KiB`. It is safe to empty the volume.
+
+#### Recovery in the browser
+
+A tab can still miss a file: without the volume, after the limits, or on a bad network. Full-page
+recovery allows at most three automatic reloads per tab in ten
 minutes. The first can run immediately. Later attempts wait five and fifteen
 seconds. The tab records attempts in `sessionStorage` before reloading. Automatic
-recovery stops if storage is blocked or the browser reports it is offline.
+recovery stops if storage is blocked or the browser reports it is offline. A page that failed
+offline before its app started opens by itself when the network returns. If a reload does not take the
+page away, the entry page offers a retry with its photo code after 20 seconds, and a later missing
+file may recover again after 10.
 
 `chunkRecovery.js` handles lazy chunks and their styles. `src/boot.js`
-handles the entry script and stylesheet of `index.html`. Both revalidate module
-preloads before reloading because WebKit can reuse a previous preload failure.
+handles the entry script and stylesheet of `index.html`. Both revalidate the page's
+linked files under `/assets/` before reloading because WebKit can reuse a previous preload failure.
 If the browser cannot fetch the recovery script itself, the shelf watchdog can
 still detect missing files on its own requests. It cannot see every brief failure.
 

@@ -10,6 +10,8 @@ const WINDOW_MS = 10 * 60_000;
 // A release has old and new servers side by side for a while, so the later tries wait for it to end.
 const DELAYS_MS = [0, 5_000, 15_000];
 const ASK_LIMIT_MS = 4_000;
+// A page that is still here this long after its reload began did not go.
+const STUCK_MS = 10_000;
 
 export function isChunkLoadError(error) {
   return error?.name === 'ChunkLoadError' || /ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(error?.message || '');
@@ -18,10 +20,10 @@ export function isChunkLoadError(error) {
 // Vite's words for a stylesheet that a chunk needs.
 export const isStyleLoadError = error => /Unable to preload CSS/i.test(error?.message || '');
 
-// Safari remembers that a modulepreload link was not found, and answers the import after a reload with that, without
+// Safari remembers that a linked file was not found, and answers the import after a reload with that, without
 // asking again. A fetch that revalidates replaces what it remembers. Files that are fine only cost a 304.
 function askAgain() {
-  const files = [...document.querySelectorAll('link[rel="modulepreload"]')]
+  const files = [...document.querySelectorAll('link[href^="/assets/"]')]
     .map(({ href }) => fetch(href, { cache: 'no-cache' }).then(answer => answer.blob()).catch(() => {}));
   return Promise.race([Promise.all(files), new Promise(done => { setTimeout(done, ASK_LIMIT_MS); })]);
 }
@@ -48,14 +50,19 @@ function callOff() {
 function reloadSoon(reload, wait, fullPage) {
   const mine = { from: place(), timer: null };
   const stillWanted = () => {
-    if (pending === mine && place() !== mine.from) callOff();
+    // Without a network the page would be lost and not only this part of it.
+    if (pending === mine && (place() !== mine.from || navigator.onLine === false)) callOff();
     return pending === mine;
   };
   pending = mine;
   window.cozyReloading = true;
   if (!fullPage) TOUCHED.forEach(type => window.addEventListener(type, callOff, true));
   mine.timer = setTimeout(() => {
-    if (stillWanted()) void askAgain().then(() => { if (stillWanted()) (reload ?? (() => window.location.reload()))(); });
+    if (stillWanted()) void askAgain().then(() => {
+      if (!stillWanted()) return;
+      mine.timer = setTimeout(callOff, STUCK_MS);
+      (reload ?? (() => window.location.reload()))();
+    });
   }, wait);
 }
 
@@ -71,7 +78,6 @@ export function recoverChunkLoad(error, { storage = () => window.sessionStorage,
     if (fullPage) ignoreTouches();
     return true;
   }
-  // Without a network the page would be lost and not only this part of it.
   if (navigator.onLine === false) return false;
   let wait;
   try {

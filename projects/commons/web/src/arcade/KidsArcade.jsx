@@ -1348,7 +1348,7 @@ function KidsArcade({session}) {
 
   const [nudge, setNudge] = useState(0);
   const gameLoading = reopening ? {stage: 'opening', at: 0, more: 'We are trying again.'}
-    : loading.stage === 'stuck' ? {...loading, more: 'The game did not open this time. You can try again.'} : loading;
+    : loading.stage === 'stuck' ? {...loading, more: loading.midPlay ? 'The game stopped. You can try again.' : 'The game did not open this time. You can try again.'} : loading;
   const locked = Boolean(launch) && kidsSettings.hold_to_exit && ['ready', 'unsure'].includes(loading.stage);
   useGameEntry(Boolean(launch || openingId), () => {
     if (locked) setNudge((count) => count + 1);

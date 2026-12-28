@@ -229,6 +229,13 @@ health probes and mounts. A registry cutover is a separate deployment change.
   after its deploy started is recorded as `failed_digest` in
   `~/.local/state/cozy-ghcr-sync/<app>.json` and skipped until `:main` moves. To try the same
   release again, run `cozy-ghcr-deploy` by hand. A second run exits while the first holds the lock.
+  - **Other build packs are skipped on purpose.** Coolify uses the registry image and tag only for the
+    `dockerimage` build pack. An app with the `dockerfile` build pack is built from source, by
+    Coolify's own deploy on push, so setting a tag would deploy nothing new. `cozy-ghcr-deploy` refuses
+    it for the same reason. To move an app to the sync, cut it over to `dockerimage` first.
+  - **Open tabs:** `frontend` keeps earlier releases' hashed files in
+    [a volume](deployment.md#files-of-earlier-releases). The container does this when it starts, so
+    neither script has a step for it, and a rollback keeps them too.
   - **Alerts:** a failed release sends one ntfy alert, and the next release that deploys sends
     one recovery notice. Each is tried once, so check the cron log if ntfy was unreachable.
   - **Topic file:** `--alert-topic-file` or `COZY_ALERT_TOPIC_FILE`, by default

@@ -97,6 +97,16 @@ export interface ArchivePage {
   next: number | null;
 }
 
+export type PagerVia = "auto" | "relay";
+export interface PagerTestResult {
+  ok: boolean;
+  configured: boolean;
+  relay_configured: boolean;
+  channel: "ntfy" | "relay";
+  direct_error?: string;
+  delivery_error: string | null;
+}
+
 /** The only way in for `cc-perf-ingest`: a named entrypoint, which the app edge has no binding to. */
 export interface PerfService {
   ingest(batch: Batch): Promise<IngestResult>;
@@ -106,6 +116,7 @@ export interface PerfService {
   code(code: string): Promise<object | null>;
   events(limit: number): Promise<object>;
   pager(): Promise<object>;
+  testPager(via: PagerVia): Promise<PagerTestResult>;
   archiveCount(day: string): Promise<number>;
   archivePage(day: string, after: number): Promise<ArchivePage>;
 }

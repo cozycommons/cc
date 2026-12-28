@@ -1,11 +1,11 @@
 import { sqliteObject } from "@cozy/app/worker";
 import { decodePhotoCode } from "../../../packages/cozy-perf/src/photoCode.mjs";
 import {
-  ISSUE_ID, SEVERITIES, dayStart, type ArchivePage, type Batch, type IngestResult, type IssueStatus, type Severity,
+  ISSUE_ID, SEVERITIES, dayStart, type ArchivePage, type Batch, type IngestResult, type IssueStatus, type PagerTestResult, type PagerVia, type Severity,
 } from "./contract";
 import { detail, fingerprintOf, newIssue, summarize, touch, type Issue } from "./issues";
 import {
-  NTFY_URL, RELAY_URL, signPage, PAGER, PAGES_SCHEMA, confirmed, dueAt, failureMessage, launchOf, quietMessage, sawFailure, type Launch, type Page, type PagerEnv,
+  NTFY_URL, RELAY_URL, signPage, PAGER, PAGES_SCHEMA, canRelay, confirmed, dueAt, failureMessage, launchOf, quietMessage, sawFailure, type Launch, type Page, type PagerEnv,
 } from "./pager";
 import {
   DAY, EVENT_DAYS, HOUR, MINUTE, bucketOf, bucketPercentile, burst, emptyBuckets, iso, percentile, rowsOf, sha256,
@@ -194,12 +194,21 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
 
   protected async wake(at: number) { await this.ctx.storage.setAlarm(at); }
 
-  protected async post(url: string, body: object, headers: Record<string, string> = {}) {
+  protected sendPost(url: string, init: RequestInit) { return fetch(url, init); }
+
+  private async post(url: string, body: object, headers: Record<string, string> = {}) {
     const destination = url === NTFY_URL ? "ntfy" : url === RELAY_URL ? "relay" : "fixer";
     try {
-      const response = await fetch(url, {
-        method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(10_000),
+      const response = await this.sendPost(url, {
+        method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "cozy-perf-pager/1", ...headers },
+        body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(10_000),
       });
+      if (url === NTFY_URL && response.ok) {
+        const receipt: unknown = await response.json().catch(() => null);
+        if (!receipt || typeof receipt !== "object" || !("event" in receipt) || receipt.event !== "message"
+          || !("topic" in receipt) || !("topic" in body) || receipt.topic !== body.topic) return "invalid_receipt";
+        return null;
+      }
       const accepted = url === RELAY_URL ? response.status === 204 : response.ok;
       if (!accepted) console.error(JSON.stringify({ event: "pager_http_failure", destination, status: response.status }));
       await response.body?.cancel().catch(() => {});
@@ -257,29 +266,43 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     this.saveCountsSometimes(now);
   }
 
+  private pagerConfig() {
+    return { configured: Boolean(this.env.NTFY_TOPIC?.trim()), relay_configured: Boolean(this.env.PAGER_RELAY_KEY?.trim()) };
+  }
+
+  private async deliver(message: ReturnType<typeof failureMessage>, via: PagerVia): Promise<Pick<PagerTestResult, "channel" | "delivery_error" | "direct_error">> {
+    const topic = this.env.NTFY_TOPIC?.trim();
+    const key = this.env.PAGER_RELAY_KEY?.trim();
+    const token = this.env.NTFY_TOKEN?.trim();
+    if (!topic) return { channel: via === "relay" ? "relay" : "ntfy", delivery_error: "topic_missing" };
+    const page = { topic, ...message };
+    let direct: string | null = null;
+    if (via === "auto") {
+      direct = await this.post(NTFY_URL, page, token ? { Authorization: `Bearer ${token}` } : {});
+      if (!direct || !key || !canRelay(direct)) return { channel: "ntfy", delivery_error: direct };
+    }
+    if (!key) return { channel: "relay", delivery_error: "relay_unconfigured" };
+    const envelope = { sent: Math.floor(this.now() / SECOND), page };
+    const error = await this.post(RELAY_URL, envelope, { "X-Cozy-Page": await signPage(key, envelope) });
+    return {
+      channel: "relay", ...(direct && { direct_error: direct }),
+      delivery_error: error ? `${direct ? direct + "_" : ""}relay_${error}` : null,
+    };
+  }
+
+  async testPager(via: PagerVia = "auto"): Promise<PagerTestResult> {
+    const result = await this.deliver({
+      title: "Perf pager test", message: "This is a test of Arcade alert delivery.", priority: 3, tags: ["test_tube"],
+    }, via);
+    return { ...this.pagerConfig(), ...result, ok: result.delivery_error === null };
+  }
+
   private async tell(page: Page, now: number) {
-    const { NTFY_TOPIC: topic, NTFY_TOKEN: token } = this.env;
     const quiet = page.count === page.told;
     const message = quiet ? quietMessage(page) : failureMessage(page, JSON.parse(page.launches));
-    const pageBody = { topic: topic?.trim(), ...message };
-    const key = this.env.PAGER_RELAY_KEY;
-    const relay = async (signingKey: string) => {
-      const envelope = { sent: Math.floor(this.now() / SECOND), page: pageBody };
-      return this.post(RELAY_URL, envelope, { "X-Cozy-Page": await signPage(signingKey, envelope) });
-    };
-    let failure: string | null;
-    if (!pageBody.topic) {
-      failure = "topic_missing";
-    } else if (key && page.delivery_error === "http_429") {
-      // The previous alarm recorded the rate limit. Only try the relay after dueAt's backoff.
-      const error = await relay(key);
-      failure = error ? `relay_${error}` : null;
-    } else {
-      failure = await this.post(NTFY_URL, pageBody, token ? { Authorization: `Bearer ${token.trim()}` } : {});
-      if (key && (failure === "timeout" || failure === "network")) {
-        const error = await relay(key);
-        failure = error ? `${failure}_relay_${error}` : null;
-      }
+    const { channel, delivery_error: failure, direct_error } = await this.deliver(message, "auto");
+    if (channel === "relay" && !failure) {
+      console.info(JSON.stringify({ event: "pager_relay_delivered", page: page.id, quiet, direct_error }));
     }
     if (failure) {
       console.error(JSON.stringify({
@@ -307,7 +330,7 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     if (open && await this.ctx.storage.getAlarm() === null) await this.wake(Math.max(dueAt(open), this.now()));
     const pages = this.db.query<Page>("SELECT * FROM pages ORDER BY id DESC LIMIT 10").toArray();
     return {
-      configured: Boolean(this.env.NTFY_TOPIC?.trim()), fixer: Boolean(this.env.PAGER_FIXER_URL),
+      ...this.pagerConfig(), fixer: Boolean(this.env.PAGER_FIXER_URL),
       pages: pages.map(({ launches, ...page }) => ({
         id: page.id, opened_at: iso(page.opened_at), last_at: iso(page.last_at), closed_at: page.closed_at === null ? null : iso(page.closed_at),
         count: page.count, told: page.told, failed_sends: page.failed_sends, delivery_error: page.delivery_error, fixer_at: page.fixer_at === null ? null : iso(page.fixer_at),

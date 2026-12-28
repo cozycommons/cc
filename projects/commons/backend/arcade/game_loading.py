@@ -1,9 +1,12 @@
 """One loading screen for every browser game: its own picture, colours and words, and progress from its real files."""
 import json
+import os
 import re
 from functools import lru_cache
 from html import escape
 from pathlib import Path, PurePosixPath
+
+from cozy_perf.ring import build_sha, ingest_url
 
 from .package import Package, is_kids
 
@@ -92,6 +95,26 @@ SKY = (
 )
 # These download so much that there is something to play with from the first moment (`cozy-toy.mjs`).
 PLAY_AT_ONCE = {"pokemon-gen1"}
+# An address that is safe inside a policy and an attribute. It has no query, so it cannot carry a key by accident.
+INGEST = re.compile(r"https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._/-]*)?")
+
+
+@lru_cache(maxsize=4)
+def _page_ingest(value: str) -> str | None:
+    url = ingest_url({"PERF_INGEST_URL": value})
+    return url if url and INGEST.fullmatch(url) else None
+
+
+def page_ingest() -> str | None:
+    """Where a page that is not in a launcher reports its own failure, or None."""
+    return _page_ingest(os.environ.get("PERF_INGEST_URL", ""))
+
+
+def meadow(game_id: str, game: dict) -> str | None:
+    """When the toy for small children opens: `now`, `meadow` after a short wait, or never, as for every adult game."""
+    if game_id in PLAY_AT_ONCE:
+        return "now"
+    return "meadow" if is_kids(game) else None
 
 
 def screen(game_id: str, game: dict, digest: str, files: dict[str, int], blobs: dict[str, str], root: str,
@@ -103,16 +126,18 @@ def screen(game_id: str, game: dict, digest: str, files: dict[str, int], blobs: 
     art = (f'<div class="cozy-load-art"><img class="cozy-load-grey" src="{picture}" alt="">'
            f'<img class="cozy-load-lit" src="{picture}" alt=""></div>') if picture else ""
     back = f'<img class="cozy-load-back" src="{picture}" alt="">' if picture and not _light(look["from"]) else ""
-    plays = game_id in PLAY_AT_ONCE
+    toy = meadow(game_id, game)
+    facts = "".join(f'data-{name}="{escape(value)}" ' for name, value in
+                    (("toy", toy), ("ingest", page_ingest()), ("build", build_sha())) if value)
     return (
         f'<div id="cozy-load" style="position:fixed;inset:0;z-index:2147483647;display:block">'
         f'<template shadowrootmode="open"><style>{STYLE}</style>'
-        f'<div class="cozy-load{" has-room" if plays else ""}" style="{colours}">{back}{SKY}<div class="cozy-load-head">{art}<p class="cozy-load-title">{title}</p>'
+        f'<div class="cozy-load{" has-room" if toy == "now" else ""}" style="{colours}">{back}{SKY}<div class="cozy-load-head">{art}<p class="cozy-load-title">{title}</p>'
         f'<div class="cozy-load-bar" role="progressbar" aria-label="{title}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>'
         f'<p class="cozy-load-step"><span>{escape(look["says"][0])}</span><span class="cozy-load-dots" aria-hidden="true"><i></i><i></i><i></i></span><b>0%</b></p>'
         f'<p class="cozy-load-more" role="status"></p><button class="cozy-load-again" type="button" hidden>Try again</button>'
         "</div></div></template></div>"
-        f'<script src="{escape(prefix)}cozy-load.js" data-game="{escape(game_id)}" data-root="{escape(root)}" data-later="{later}" '
+        f'<script src="{escape(prefix)}cozy-load.js" data-game="{escape(game_id)}" data-root="{escape(root)}" data-later="{later}" {facts}'
         f'data-blobs="{escape(json.dumps(blobs, separators=(",", ":")))}" '
         f'data-files="{escape(json.dumps(files, separators=(",", ":")))}" data-says="{escape(json.dumps(look["says"]))}"></script>'
     ).encode("utf-8")
