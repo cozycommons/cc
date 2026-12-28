@@ -139,6 +139,42 @@
     "text": "唔該！",
     "durationMs": 648
   },
+  "cantonese/phone-hiding-again": {
+    "text": "再玩多次！",
+    "durationMs": 1584
+  },
+  "cantonese/phone-hiding-cold": {
+    "text": "好凍啊！",
+    "durationMs": 1008
+  },
+  "cantonese/phone-hiding-dark": {
+    "text": "好黑啊！",
+    "durationMs": 1032
+  },
+  "cantonese/phone-hiding-found": {
+    "text": "搵到你喇！",
+    "durationMs": 1056
+  },
+  "cantonese/phone-hiding-here": {
+    "text": "我喺度啊！",
+    "durationMs": 1272
+  },
+  "cantonese/phone-hiding-is-it-here": {
+    "text": "喺唔喺呢度啊？",
+    "durationMs": 1056
+  },
+  "cantonese/phone-hiding-not-here": {
+    "text": "唔喺度！",
+    "durationMs": 960
+  },
+  "cantonese/phone-hiding-stinks": {
+    "text": "好臭啊！",
+    "durationMs": 1056
+  },
+  "cantonese/phone-hiding-where": {
+    "text": "你喺邊啊？",
+    "durationMs": 1224
+  },
   "mandarin/captain-obvious-cooking": {
     "text": "煮飯喔？",
     "durationMs": 1224
@@ -262,5 +298,161 @@
   "mandarin/check-t3-2-other": {
     "text": "雨",
     "durationMs": 624
+  },
+  "mandarin/dad-is-wrong-ear": {
+    "text": "是耳朵！",
+    "durationMs": 1128
+  },
+  "mandarin/dad-is-wrong-eye": {
+    "text": "這是眼睛。",
+    "durationMs": 1056
+  },
+  "mandarin/dad-is-wrong-foot": {
+    "text": "是腳！",
+    "durationMs": 960
+  },
+  "mandarin/dad-is-wrong-hand": {
+    "text": "這是手。",
+    "durationMs": 984
+  },
+  "mandarin/dad-is-wrong-hat": {
+    "text": "這是帽子。",
+    "durationMs": 936
+  },
+  "mandarin/dad-is-wrong-mouth": {
+    "text": "是嘴巴！",
+    "durationMs": 1104
+  },
+  "mandarin/dad-is-wrong-nose": {
+    "text": "這是鼻子。",
+    "durationMs": 1032
+  },
+  "mandarin/dad-is-wrong-not-so": {
+    "text": "不是啦！",
+    "durationMs": 840
+  },
+  "mandarin/dad-is-wrong-right": {
+    "text": "對！",
+    "durationMs": 576
+  },
+  "mandarin/dad-is-wrong-shoe": {
+    "text": "是鞋子！",
+    "durationMs": 1176
+  },
+  "mandarin/dad-is-wrong-so-it-is": {
+    "text": "喔，對喔！",
+    "durationMs": 1056
+  },
+  "mandarin/dad-is-wrong-tonight": {
+    "text": "這是鞋子。",
+    "durationMs": 1032
+  },
+  "mandarin/two-words-bag": {
+    "text": "要袋子嗎？",
+    "durationMs": 816
+  },
+  "mandarin/two-words-code": {
+    "text": "有載具嗎？",
+    "durationMs": 1032
+  },
+  "mandarin/two-words-have": {
+    "text": "有",
+    "durationMs": 768
+  },
+  "mandarin/two-words-heat": {
+    "text": "要加熱嗎？",
+    "durationMs": 816
+  },
+  "mandarin/two-words-i-have": {
+    "text": "有",
+    "durationMs": 840
+  },
+  "mandarin/two-words-member": {
+    "text": "有會員嗎？",
+    "durationMs": 936
+  },
+  "mandarin/two-words-no-need": {
+    "text": "不用！",
+    "durationMs": 768
+  },
+  "mandarin/two-words-no-thanks": {
+    "text": "不用，謝謝。",
+    "durationMs": 1680
+  },
+  "mandarin/two-words-none": {
+    "text": "沒有。",
+    "durationMs": 720
+  },
+  "mandarin/two-words-tonight-no": {
+    "text": "不用，謝謝。",
+    "durationMs": 1368
+  },
+  "mandarin/two-words-total": {
+    "text": "一共七十五塊。",
+    "durationMs": 1104
+  },
+  "mandarin/two-words-trap": {
+    "text": "冰淇淋要加熱嗎？",
+    "durationMs": 1320
+  },
+  "mandarin/two-words-want": {
+    "text": "要",
+    "durationMs": 528
+  },
+  "mandarin/two-words-welcome": {
+    "text": "歡迎光臨！",
+    "durationMs": 1008
+  },
+  "mandarin/two-words-yes-please": {
+    "text": "要，謝謝。",
+    "durationMs": 1536
+  },
+  "mandarin/waiter-ask": {
+    "text": "我想問你。",
+    "durationMs": 1200
+  },
+  "mandarin/waiter-dumplings": {
+    "text": "我要水餃。",
+    "durationMs": 1152
+  },
+  "mandarin/waiter-feel-like": {
+    "text": "我想吃水餃。",
+    "durationMs": 1656
+  },
+  "mandarin/waiter-greet": {
+    "text": "您好，請問要點什麼？",
+    "durationMs": 2352
+  },
+  "mandarin/waiter-huh": {
+    "text": "蛤？",
+    "durationMs": 600
+  },
+  "mandarin/waiter-kiss": {
+    "text": "我想吻你。",
+    "durationMs": 1104
+  },
+  "mandarin/waiter-sleep": {
+    "text": "我要睡覺。",
+    "durationMs": 1152
+  },
+  "mandarin/waiter-soup": {
+    "text": "我要湯。",
+    "durationMs": 1104
+  },
+  "mandarin/waiter-sugar": {
+    "text": "我要糖。",
+    "durationMs": 1248
+  },
+  "mandarin/waiter-want-sleep": {
+    "text": "我想睡覺。",
+    "durationMs": 1104
+  },
+  "mandarin/waiter-your-pillow": {
+    "text": "好的，這是您的枕頭。",
+    "durationMs": 2040
+  },
+  "mandarin/waiter-your-sugar": {
+    "text": "這是您的糖。",
+    "durationMs": 1248
   }
 }
