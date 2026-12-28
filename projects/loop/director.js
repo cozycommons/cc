@@ -107,6 +107,8 @@ const lanes = [
   'Explore an unexpected niche: explain a real phenomenon, parody a documentary or invent a new meme format.'
 ];
 
+const microdrama = 'Make a Chinese-style vertical microdrama in an original block game world. Follow the eight-shot dialogue exception.';
+
 const sparks = [
   'night shift at a museum', 'roommate arbitration', 'failed startup pitch', 'strange weather',
   'secret restaurant', 'a real hardware bug', 'tournament underdog', 'time dilation',
@@ -114,18 +116,14 @@ const sparks = [
 ];
 
 export async function writersRoom(notes, theme, manual) {
-  const assignments = manual ? ['Realize the latest request as faithfully as possible.'] : [...lanes];
-  const start = Math.floor(Math.random() * sparks.length);
+  const inspiration = sparks[Math.floor(Math.random() * sparks.length)];
   const interest = theme.microdramaInterest ?? 0;
-  if (!manual && (interest > 0 || (interest === 0 && start % 2 === 0))) {
-    assignments[2] = 'Make a Chinese-style vertical microdrama in an original block game world. Follow the eight-shot dialogue exception.';
-  }
-  const drafts = await Promise.allSettled(assignments.map((assignment,i) =>
-    direct(1, notes, {
-      ...theme, assignment,
-      optionalInspiration: manual ? undefined : sparks[(start+i*5)%sparks.length]
-    }, manual)));
-  const films = drafts.flatMap(draft => draft.status === 'fulfilled' ? draft.value : []);
-  if (!films.length && drafts.every(draft => draft.status === 'rejected')) throw Error('Directors unavailable');
-  return films;
+  const drama = interest > 0 || (interest === 0 && Math.random() < .5);
+  const lane = Math.floor(Math.random() * lanes.length);
+  const assignment = manual ? 'Realize the latest request as faithfully as possible.'
+    : lane === 2 && drama ? microdrama : lanes[lane];
+  const [film] = await direct(1, notes, {
+    ...theme, assignment, optionalInspiration: manual ? undefined : inspiration
+  }, manual);
+  return film;
 }

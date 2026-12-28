@@ -1,20 +1,37 @@
 {
-  "name": "loop-brainrot",
+  "name": "loop",
   "private": true,
   "type": "module",
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "test": "node --test",
-    "seed": "node seed.js"
+  "engines": {
+    "node": ">=24"
   },
+  "scripts": {
+    "dev": "npm run build:frontend && wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"tests/*.test.js\" && vitest run",
+    "build:frontend": "vite build",
+    "deploy:check": "npm run typecheck && npm test && npm run build:frontend",
+    "build": "npm run build:frontend && npx wrangler deploy --dry-run"
+  },
+  "cozy": { "api": "http" },
   "dependencies": {
-    "@fontsource-variable/plus-jakarta-sans": "^5.2.5",
-    "@fontsource/anton": "^5.2.5",
-    "pg": "^8.23.1",
-    "three": "^0.180.0"
+    "@cozy/app": "file:../../packages/cozy-app",
+    "@fontsource-variable/plus-jakarta-sans": "5.2.5",
+    "@fontsource/anton": "5.2.5",
+    "three": "0.180.0"
   },
   "devDependencies": {
-    "vite": "^6.4.1"
+    "@cloudflare/workers-types": "5.20261129.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261127.1-beta",
+    "typescript": "5.9.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.169.1"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.0"
+    }
   }
 }

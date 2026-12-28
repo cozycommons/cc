@@ -1,5 +1,5 @@
 import { lengthMs, shotMs, voiceAt } from './taste.js';
-let context, source, lastBeat, active;
+let context, sources = [], lastBeat, active;
 const voices = new Map();
 const scales = {
   suspense: [48, 55, 60, 62, 51, 58, 55, 50],
@@ -16,8 +16,8 @@ export function enable() {
 }
 
 export function silence() {
-  source?.stop();
-  source = null;
+  for (const source of sources) source.stop();
+  sources = [];
   if (active && !active.narrated) window.speechSynthesis?.cancel();
   active = lastBeat = null;
 }
@@ -37,23 +37,49 @@ function tone(hz, type, volume, length, slide = 1) {
   osc.stop(t + length);
 }
 
+// A launch film has one recording that runs its whole length. A new film has one MP3 per shot, back to back.
+function decode(film, data) {
+  const lengths = film.voiceBytes || [data.byteLength];
+  let end = 0;
+  return Promise.all(lengths.map(length => {
+    const line = data.slice(end, end += length);
+    return context.decodeAudioData(line).catch(() => null);
+  }));
+}
+
+// When to start one recording, and how far in. A line too long for its shot speeds up so it can't run into the next.
+export function cue(film, line, seconds, elapsed) {
+  const starts = film.voiceBytes ? line * shotMs(film) : 0;
+  const rate = film.voiceBytes ? Math.max(1, seconds * 1000 / shotMs(film))
+    : film.world ? seconds * 1000 / lengthMs(film) : 1;
+  const late = (elapsed - starts) / 1000;
+  if (late < 0) return { delay: -late, offset: 0, rate };
+  return late * rate < seconds ? { delay: 0, offset: late * rate, rate } : null;
+}
+
 function narrate(film, elapsed) {
   if (film.world ? !film.narrated : film.personal) return;
   if (!voices.has(film.id)) {
     const audio = fetch(film.personal ? '/api/feed?voice=' + film.id : '/voices/' + film.id + '.mp3').then(r => r.arrayBuffer())
-      .then(data => context.decodeAudioData(data)).catch(() => null);
+      .then(data => decode(film, data)).catch(() => []);
     if (voices.size >= 6) voices.delete(voices.keys().next().value);
     voices.set(film.id, audio);
   }
   const start = context.currentTime;
-  voices.get(film.id).then(buffer => {
-    if (!buffer || active !== film || source) return;
-    source = context.createBufferSource();
-    source.buffer = buffer;
-    source.connect(context.destination);
-    const rate = film.world ? buffer.duration * 1000 / lengthMs(film) : 1;
-    source.playbackRate.value = rate;
-    source.start(0, (elapsed / 1000 + context.currentTime - start) * rate);
+  const playing = sources;
+  voices.get(film.id).then(lines => {
+    if (sources !== playing) return;
+    const now = elapsed + (context.currentTime - start) * 1000;
+    lines.forEach((buffer, line) => {
+      const at = buffer && cue(film, line, buffer.duration, now);
+      if (!at) return;
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(context.destination);
+      source.playbackRate.value = at.rate;
+      source.start(context.currentTime + at.delay, at.offset);
+      playing.push(source);
+    });
   });
 }
 

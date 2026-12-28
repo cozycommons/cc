@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import films from './library.json' with { type: 'json' };
-import { direct, stageFor, validFilm, writersRoom } from './director.js';
-import { duration, lengthMs, features, brief, profile, rank, sheetColumns, voiceAt } from './taste.js';
-import { usesPhoto } from './story.js';
+import films from '../library.json' with { type: 'json' };
+import { direct, stageFor, validFilm, writersRoom } from '../director.js';
+import { duration, lengthMs, features, brief, profile, rank, sheetColumns, voiceAt } from '../taste.js';
+import { cue } from '../sound.js';
+import { usesPhoto } from '../story.js';
 
 test('launch stories have complete visual and narration assets', () => {
   assert.ok(films.length >= 50);
@@ -15,10 +16,10 @@ test('launch stories have complete visual and narration assets', () => {
   for (const film of films) {
     assert.ok(validFilm(film), film.id);
     assert.ok(lengthMs(film) >= 24000 && lengthMs(film) <= 36000);
-    assert.ok(existsSync(new URL('./public/voices/' + film.id + '.mp3', import.meta.url)), film.id);
+    assert.ok(existsSync(new URL('../public/voices/' + film.id + '.mp3', import.meta.url)), film.id);
     if (film.photo) {
       assert.equal(film.shots.length, 2*sheetColumns(film));
-      assert.ok(existsSync(new URL('./public/scenes/' + film.id + '.jpg', import.meta.url)), film.id);
+      assert.ok(existsSync(new URL('../public/scenes/' + film.id + '.jpg', import.meta.url)), film.id);
     }
     if (film.render === 'simulation') {
       assert.ok(stageFor(film.stage, film.shots)?.pieces.length, film.id);
@@ -104,8 +105,9 @@ test('microdramas alternate two voices across eight faster shots and keep the fu
     return Response.json({ output:[{ type:'message', content:[{ text }] }] });
   });
   const taste = brief(profile([{ film:drama, liked:true }]));
-  const [film] = await writersRoom([],taste,false);
-  assert.equal(assignments.filter(a => /microdrama/i.test(a)).length,1);
+  t.mock.method(Math,'random',() => .99);
+  const film = await writersRoom([],taste,false);
+  assert.match(assignments[0],/microdrama/i);
   assert.equal(sheetColumns(film),4);
   assert.equal(film.shotMs,3000);
   assert.equal(lengthMs(film),24000);
@@ -114,9 +116,9 @@ test('microdramas alternate two voices across eight faster shots and keep the fu
   const skipped = brief(profile([{ film:{ ...drama, topics:['a','b','c','d'] }, watched:100 }]));
   assert.equal(skipped.microdramaInterest,-1);
   assignments.length = 0;
-  t.mock.method(Math,'random',() => 0);
   await writersRoom([],skipped,false);
-  assert.ok(!assignments.some(a => /microdrama/i.test(a)));
+  assert.equal(assignments.length,1);
+  assert.doesNotMatch(assignments[0],/microdrama/i);
 });
 
 test('custom 3D staging rejects unbounded motion, sizes, assets and colors', () => {
@@ -129,42 +131,49 @@ test('custom 3D staging rejects unbounded motion, sizes, assets and colors', () 
   assert.equal(stageFor({ ...stage, path:stage.path.map(() => [0,0,Infinity,0]) },shots),undefined);
 });
 
-test('independent high-effort directors overlap, survive a failed lane and use longer runtime', async t => {
-  let active = 0, peak = 0;
-  const assignments = new Set();
+test('each request directs one film, and automatic requests spread across the lanes', async t => {
+  const themes = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const body = JSON.parse(options.body);
-    const { theme } = JSON.parse(body.input.split('brief: ')[1]);
     assert.equal(body.reasoning.effort,'high');
-    const index = assignments.size;
-    assignments.add(theme.assignment);
-    peak = Math.max(peak,++active);
-    await new Promise(resolve => setImmediate(resolve));
-    active--;
-    if (!index) return new Response(null,{status:503});
-    const text = JSON.stringify({ films:[films[index]] });
+    themes.push(JSON.parse(body.input.split('brief: ')[1]).theme);
+    const text = JSON.stringify({ films:[films[0], films[1]] });
     return Response.json({output:[{ type:'message',content:[{text}] }]});
   });
-  const result = await writersRoom([],{},false);
-  assert.equal(peak,3);
-  assert.equal(assignments.size,3);
-  assert.equal(result.length,2);
-  assert.equal(lengthMs(result[0]),24000);
+  const random = t.mock.method(Math,'random',() => 0);
+  for (const value of [0,.4,.8]) {
+    random.mock.mockImplementation(() => value);
+    const film = await writersRoom([],{},false);
+    assert.equal(film.title,films[0].title);
+    assert.equal(lengthMs(film),24000);
+  }
+  assert.equal(new Set(themes.map(theme => theme.assignment)).size,3);
+  await writersRoom(['a heist'],{},true);
+  assert.equal(themes.length,4);
+  assert.match(themes[3].assignment,/latest request/);
+  assert.equal(themes[3].optionalInspiration,undefined);
+  t.mock.method(globalThis,'fetch',async () => new Response(null,{status:503}));
+  await assert.rejects(writersRoom([],{},false));
 });
 
 test('follow paths turn the short way around the heading seam', async () => {
-  const { interpolatePose } = await import('./world.js');
+  const { interpolatePose } = await import('../world.js');
   const a = [0,1,1,175], b = [1,3,1,-165];
   assert.deepEqual(interpolatePose(a,b,.5),[.5,2,1,185]);
   assert.deepEqual(interpolatePose(b,a,.5),[.5,2,1,-175]);
 });
 
-test('narration lines start on their own shots even when speech lengths differ', async () => {
-  const { mixLines } = await import('./media.js');
-  const wav = mixLines([Buffer.alloc(6*48000,1),Buffer.alloc(2*48000,2)],4000);
-  const second = 44 + 4*48000;
-  assert.equal(wav.length,44+8*48000);
-  assert.equal(wav[second-1],1);
-  assert.equal(wav[second],2);
-  assert.equal(wav[second+2*48000],0);
+test('narration lines start on their own shots even when speech lengths differ', () => {
+  const film = { ...films[0], personal:true, shotMs:4000, voiceBytes:[1,1,1,1,1,1] };
+  assert.deepEqual(cue(film,0,2,0),{ delay:0, offset:0, rate:1 });
+  assert.deepEqual(cue(film,1,2,0),{ delay:4, offset:0, rate:1 });
+  assert.deepEqual(cue(film,1,2,5000),{ delay:0, offset:1, rate:1 });
+  assert.equal(cue(film,0,2,3000),null);
+  // Six seconds of speech in a four second shot plays 1.5 times faster and ends with the shot.
+  assert.deepEqual(cue(film,0,6,2000),{ delay:0, offset:3, rate:1.5 });
+  assert.equal(cue(film,0,6,4000),null);
+});
+
+test('a launch recording still stretches to the length of its film', () => {
+  assert.deepEqual(cue(films[0],0,lengthMs(films[0])/2000,6000),{ delay:0, offset:3, rate:.5 });
 });

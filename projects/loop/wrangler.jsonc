@@ -1,0 +1,18 @@
+{
+  "name": "loop",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/health", "/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "LOOP", "class_name": "LoopDO" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LoopDO"] }]
+  // Films are made only when this secret is set: npx wrangler secret put OPENAI_API_KEY
+}

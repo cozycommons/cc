@@ -1,4 +1,5 @@
 dist/
-.vercel/
+.wrangler/
+.dev.vars
 .env
 .env.*

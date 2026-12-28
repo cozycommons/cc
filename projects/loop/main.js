@@ -2,19 +2,21 @@ import { draw, preload } from './cinema.js';
 import { lengthMs, profile, rank } from './taste.js';
 import * as sound from './sound.js';
 import launch from './library.json';
+import { mountAccount } from './account.js';
 
 const $ = selector => document.querySelector(selector);
 const stage = $('#stage');
 const progress = $('#progress');
 const note = $('#note');
 const promptHint = note.placeholder;
+const noNewFilms = 'New shorts are paused. Enjoy the launch library.';
 const panels = [...stage.querySelectorAll('canvas')];
 const records = new Map();
 const history = [];
 const shareId = new URLSearchParams(location.search).get('clip');
 let tab = 'feed', queue = [], cursor = 0, collection = [], position = 0;
 let elapsed = 0, watched = 0, lastFrame = 0, paused = false, muted = true;
-let connected = false, pending = 0, manual = false, animation, gesture;
+let connected = false, account = null, canGenerate = false, pending = 0, manual = false, animation, gesture;
 let toastTimer, framesReady, seenSinceBatch = 0, lastAttempt = 0;
 
 function toast(text, ms = 2500) {
@@ -26,9 +28,13 @@ function toast(text, ms = 2500) {
 
 async function request(body) {
   const response = await fetch('/api/feed' + (body ? '' : '?clip=' + encodeURIComponent(shareId || '')), body ? {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Loop-Account': account ?? 'anonymous' },
     body: JSON.stringify(body), keepalive: body.kind !== 'generate'
   } : { signal: AbortSignal.timeout(11000) });
+  if (response.status === 409) {
+    connected = false;
+    toast('Your account changed. Reload to continue.', 10000);
+  }
   if (!response.ok) throw Error('Feed unavailable');
   return response.json();
 }
@@ -57,10 +63,10 @@ function reserveSize() {
 }
 
 async function generate(message) {
-  if (!connected) return;
+  if (!connected || !canGenerate) return;
   if (!message) {
     const remaining = reserveSize();
-    if (manual || pending >= (remaining < 58 ? 2 : 1) || Date.now() - lastAttempt < 8000) return;
+    if (manual || pending >= (remaining < 58 ? 3 : 1) || Date.now() - lastAttempt < 8000) return;
     pending++;
     lastAttempt = Date.now();
   } else {
@@ -71,6 +77,7 @@ async function generate(message) {
   }
   try {
     const result = await request({ kind: 'generate', note: message });
+    if (result.unavailable) canGenerate = false;
     if (result.films.length) {
       const batch = result.films;
       for (const film of batch) records.set(film.id, film);
@@ -82,6 +89,8 @@ async function generate(message) {
         seenSinceBatch = 0;
       }
       prepare();
+    } else if (message && result.unavailable) {
+      toast(noNewFilms);
     } else if (message && result.busy) {
       if (!note.value) note.value = message;
       toast('Astra is busy. Try sending that again later.');
@@ -356,6 +365,7 @@ $('form').onsubmit = event => {
   const message = note.value.trim();
   if (manual || !message) return;
   if (!connected) return toast('Offline — reconnect to steer your feed');
+  if (!canGenerate) return toast(noNewFilms);
   switchTab('feed');
   note.blur();
   note.value = '';
@@ -385,6 +395,8 @@ async function start() {
   try {
     data = await request();
     connected = true;
+    account = data.account;
+    canGenerate = data.generation;
     $('#toast').hidden = true;
   } catch {
     data = { feed: launch, previous: [], shared: launch.find(f => f.id === shareId) };
@@ -410,3 +422,4 @@ async function start() {
   requestAnimationFrame(tick);
 }
 start();
+mountAccount($('#account'));

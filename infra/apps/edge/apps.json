@@ -47,6 +47,14 @@
       "project_dir": "projects/perf",
       "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
       "visibility": "private"
+    },
+    {
+      "slug": "loop",
+      "host": "loop.cozycommons.dev",
+      "binding": "LOOP",
+      "project_dir": "projects/loop",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "public"
     }
   ]
 }
