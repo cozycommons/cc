@@ -152,6 +152,10 @@ def agent_oauth(request):
     """The connector's OAuth proxy, or 503 when agent access is not configured."""
     oauth = getattr(request.app.state, 'cc_mcp_oauth', None)
     if oauth is None:
+        loader = getattr(request.app.state, 'cc_mcp_oauth_loader', None)
+        if loader is not None:
+            oauth = loader()
+    if oauth is None:
         raise HTTPException(503, 'Agent connections are unavailable.')
     return oauth
 
@@ -167,7 +171,7 @@ def list_connections(request: Request, user=Depends(current_user)):
 async def disconnect(connection_id: str, request: Request, user=Depends(current_user_live)):
     """Revoke one connection's access and refresh tokens. Repeating it deletes them again."""
     require_live_user(user)
-    oauth = agent_oauth(request)
+    oauth = await run_in_threadpool(agent_oauth, request)
     try:
         connection_id = str(UUID(connection_id))
     except ValueError:
