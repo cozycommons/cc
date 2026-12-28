@@ -12,7 +12,7 @@ import { clearPublished } from "./graph/feed";
 import { learnerStorage } from "./learnerStorage";
 import { WATCH_FEED_LABEL } from "./libraries";
 import { savePlace, type Place } from "./navigation";
-import { familyWeek } from "./table/openBites";
+import { starterBites } from "./table/openBites";
 import SproutApp from "./SproutApp";
 import { SIGNED_OUT_EVENT } from "./steady";
 
@@ -235,8 +235,8 @@ describe("a family's bites", () => {
     await open();
     await pass(1_500);
     expect(locks()).toBe(0);
-    const winner = familyWeek.cantonese[0].find((bite) => !offered()[0].includes(bite.title))!;
-    const won = [winner, familyWeek.cantonese[1][0], familyWeek.cantonese[2][0]].map(({ id, title }, i) => ({ slot: i + 1, biteId: id, title }));
+    const winner = starterBites.cantonese[0].find((bite) => !offered()[0].includes(bite.title))!;
+    const won = [winner, starterBites.cantonese[1][0], starterBites.cantonese[2][0]].map(({ id, title }, i) => ({ slot: i + 1, biteId: id, title }));
 
     await act(async () => button("Start today")?.click());
     expect(container.querySelector(".tb")).toBeNull();

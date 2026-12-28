@@ -2,7 +2,7 @@ import { minimal_pairs as minimalPairs } from "../../../src/data/open-bank.json"
 import phrasePacks from "../../../src/data/phrase-packs.json";
 import { bundledText, type StarterLanguage } from "../languages";
 import { coreGraph } from "../graph/core";
-import { familyWeek } from "../table/openBites";
+import { starterBites } from "../table/openBites";
 import { tones } from "../tone/palette";
 import { syllablesOf, type Syllable } from "../words/syllables";
 import type { PictureId } from "./pictures";
@@ -52,7 +52,7 @@ export interface OrderRound {
 }
 
 function allBites(lane: StarterLanguage) {
-  return familyWeek[lane].flat();
+  return starterBites[lane].flat();
 }
 
 function allPackItems() {

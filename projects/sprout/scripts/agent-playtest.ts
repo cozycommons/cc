@@ -1,17 +1,22 @@
 // Plays Sprout as a new learner for 14 days: the real Worker and Durable Object, the app's own bite code, and a clock it moves.
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 import { starterLanguages, type StarterLanguage } from "../src/languages.ts";
 import type { BiteFeedback, RecentBite } from "../src/contracts/table.ts";
+import type { BiteAudio } from "../src/contracts/watch.ts";
 import { bundleWorker, sproutWorker } from "../tests/runtime.ts";
 
 const DAY_MS = 86_400_000;
 const START = Date.parse("2026-12-28T09:00:00Z");
 const WINDOW_DAYS = 7;
+/** The starter bites last this long before one comes back. */
+const FRESH_DAYS = 14;
 const table = fileURLToPath(new URL("../frontend/src/table/", import.meta.url));
+const served = fileURLToPath(new URL("../frontend/public", import.meta.url));
 
-type Bites = typeof import("../frontend/src/table/bites.ts") & typeof import("../frontend/src/table/openBites.ts") &
+type Bites = typeof import("../frontend/src/table/bites.ts") & typeof import("../frontend/src/table/openBites.ts") & typeof import("../frontend/src/starterAudio.ts") &
   typeof import("../frontend/src/journey/stops.ts");
 interface State { recent_bites: RecentBite[]; ear_cards: { id: string; due_at: number }[]; stats: { total_reviews: number; total_cards: number } }
 interface Progress { nodes: { node_id: string; mastery: 0 | 1 | 2 | 3 }[] }
@@ -19,7 +24,7 @@ interface Scenario { name: string; lane: StarterLanguage; library: boolean; hist
 
 async function loadBites(): Promise<Bites> {
   const { outputFiles } = await build({
-    stdin: { contents: 'export * from "./bites"; export * from "./openBites"; export { journeyOf } from "../journey/stops";', resolveDir: table, loader: "ts" },
+    stdin: { contents: 'export * from "./bites"; export * from "./openBites"; export * from "../starterAudio"; export { journeyOf } from "../journey/stops";', resolveDir: table, loader: "ts" },
     bundle: true, format: "esm", platform: "neutral", mainFields: ["module", "main"], write: false,
   });
   return (await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString("base64")}`)) as Bites;
@@ -31,6 +36,11 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
   const [deadEnds, exercises, shown] = [[], [], []] as string[][];
   const [newPerDay, gaps] = [[], []] as number[][];
   let [silent, phraseSteps, now, reviews] = [0, 0, START, 0];
+  /** The recording exists in the site's files. The server answers a missing one with the home page, so asking it proves nothing. */
+  const canPlay = (audio: BiteAudio | null) => {
+    const url = audio && app.starterAudioUrl(audio.ref);
+    return Boolean(url) && existsSync(`${served}${url}`);
+  };
 
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
     const headers = { "Content-Type": "application/json", "X-Commons-App-User": user, "X-Playtest-Now": String(now) };
@@ -75,7 +85,8 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
         if (step.type === "watch") continue;
         exercises.push(step.type === "choose" ? step.ask : step.type);
         phraseSteps += 1;
-        if (!step.phrase.audio) silent += 1;
+        const cue = "cue" in step ? step.cue : null;
+        if (!canPlay(step.phrase.audio) || (cue && !canPlay(cue.audio))) silent += 1;
         if (step.type === "choose" && (step.options.length < 2 || step.options.filter((option) => option.correct).length !== 1)) {
           deadEnds.push(`day ${on + 1}: ${bite.id} ${step.ask} cannot be answered`);
         }
@@ -121,7 +132,7 @@ async function play(app: Bites, runtime: Miniflare, { name, lane, library, histo
     longest_same_exercise_streak: Math.max(...streaks), new_phrases_per_day: newPerDay,
     reviews, requests: statuses.length,
     status_5xx: statuses.filter((status) => status >= 500).length, unexpected_4xx: statuses.filter((status) => status >= 400 && status < 500).length,
-    dead_ends: deadEnds, steps_without_audio: `${silent} of ${phraseSteps}`,
+    dead_ends: deadEnds, phrase_steps: phraseSteps, steps_without_audio: silent,
   };
 }
 
@@ -138,7 +149,8 @@ export async function playtest(days = 14) {
     .then(() => Promise.all(scenarios.map((scenario) => play(app, runtime, scenario))))
     .finally(() => runtime.dispose());
   const live = reports.filter((_, i) => scenarios[i].history);
-  const ok = live.every((report) => report.dead_ends.length === 0 && report.repeat_rate_7d_percent === 0 && report.longest_same_exercise_streak === 1);
+  const ok = live.every((report) => report.dead_ends.length === 0 && report.repeat_rate_7d_percent === 0 && report.longest_same_exercise_streak === 1 &&
+    report.steps_without_audio === 0 && report.new_phrases_per_day.slice(0, FRESH_DAYS).every((fresh) => fresh > 0));
   return { verdict: ok ? "PASS" : "FAIL", live, baseline_without_history: reports.filter((_, i) => !scenarios[i].history) };
 }
 
