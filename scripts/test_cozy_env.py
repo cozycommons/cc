@@ -845,6 +845,54 @@ class CozyEnvTests(unittest.TestCase):
         self.assertIn("A_KEY", out)
         self.assertTrue(any("partial=1" in entry and "failed_key=B_KEY" in entry for entry in self.log))
 
+    def test_add_storage_enforces_allowlisted_paths_and_verifies(self):
+        storages = []
+        writes = []
+
+        def api(token, method, path, body=None):
+            if path == "/applications":
+                return self.apps
+            if path == "/applications/a1/storages":
+                if method == "GET":
+                    return storages
+                writes.append(body)
+                storages.append(body)
+                return {"id": 1}
+            raise AssertionError((method, path))
+
+        with patch.object(cozy_env, "call", api):
+            # Disallowed host path / traversal rejected before any API call
+            self.assertEqual(
+                self.run_cli("add-storage", "backend", "--name", "bad",
+                             "--host-path", "/etc/shadow", "--mount-path", "/data", "--apply")[0],
+                1,
+            )
+            self.assertEqual(
+                self.run_cli("add-storage", "backend", "--name", "bad",
+                             "--host-path", "/var/lib/cozy-a/../etc", "--mount-path", "/data", "--apply")[0],
+                1,
+            )
+            # Preview makes no writes
+            self.assertEqual(
+                self.run_cli("add-storage", "backend", "--name", "cozy-compute-data",
+                             "--host-path", "/var/lib/cozy-compute-data", "--mount-path", "/data")[0],
+                0,
+            )
+            self.assertEqual(writes, [])
+            # Apply writes and verifies; second call is idempotent
+            self.assertEqual(
+                self.run_cli("add-storage", "backend", "--name", "cozy-compute-data",
+                             "--host-path", "/var/lib/cozy-compute-data", "--mount-path", "/data", "--apply")[0],
+                0,
+            )
+            self.assertEqual(
+                self.run_cli("add-storage", "backend", "--name", "cozy-compute-data",
+                             "--host-path", "/var/lib/cozy-compute-data", "--mount-path", "/data", "--apply")[0],
+                0,
+            )
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0]["type"], "persistent")
+
 
 if __name__ == "__main__":
     unittest.main()

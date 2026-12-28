@@ -17,6 +17,8 @@ TOKEN_PATH = Path("/etc/cozy-env/token")
 KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ENV_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 SHARED_REF_RE = re.compile(r"\{\{\s*\w+\.[^{}\s]+\s*\}\}")
+STORAGE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+SAFE_PATH_RE = re.compile(r"/[A-Za-z0-9._/-]+")
 MAX_READ_TOKEN_BYTES = 4096
 
 
@@ -537,6 +539,40 @@ def promote_shared(args):
         print(f"Wired {target['name']} to {{{{environment.*}}}} (added={added}, updated={updated}, skipped={skipped}).")
 
 
+def add_storage(args):
+    single_line(name=args.name, mount_path=args.mount_path, host_path=args.host_path)
+    if not STORAGE_NAME_RE.fullmatch(args.name):
+        raise Failure("storage --name must be lowercase alphanumeric and hyphens")
+    for flag, value in (("--mount-path", args.mount_path), ("--host-path", args.host_path)):
+        if not SAFE_PATH_RE.fullmatch(value) or ".." in value.split("/"):
+            raise Failure(f"{flag} must be a clean absolute path")
+    if not args.host_path.startswith("/var/lib/cozy-"):
+        raise Failure("--host-path must be under /var/lib/cozy-*")
+    if not (args.mount_path == "/data" or args.mount_path.startswith(("/var/lib/cozy-", "/tmp/cozy-"))):
+        raise Failure("--mount-path must be /data or under /var/lib/cozy-* or /tmp/cozy-*")
+    token = load_token()
+    app = find_app(token, args.app)
+    path = f"/applications/{urllib.parse.quote(app['uuid'], safe='')}/storages"
+    existing = call(token, "GET", path) or []
+    if any(row.get("mount_path") == args.mount_path for row in existing):
+        print(f"{app['name']}: storage for {args.mount_path} already configured (unchanged).")
+        return
+    print(f"{app['name']} ({app['uuid']}): add persistent bind mount {args.host_path} -> {args.mount_path} ({args.name})")
+    if not args.apply:
+        return
+    call(token, "POST", path, {
+        "type": "persistent",
+        "name": args.name,
+        "mount_path": args.mount_path,
+        "host_path": args.host_path,
+    })
+    record(f"action=add-storage app={app['uuid']} name={args.name} mount={args.mount_path} host={args.host_path}")
+    verified = call(token, "GET", path) or []
+    if not any(row.get("mount_path") == args.mount_path and row.get("host_path") == args.host_path for row in verified):
+        raise Failure("storage did not appear after update")
+    print(f"Verified storage {args.host_path} -> {args.mount_path} on {app['name']}.")
+
+
 def wire_shared(args):
     single_line(environment=args.environment, prefix=args.prefix, keys=args.keys)
     prefix = args.prefix or ""
@@ -1054,6 +1090,12 @@ def main(argv=None):
     wire_cmd.add_argument("--prefix", default="", help="optional shared key prefix")
     wire_cmd.add_argument("--replace", action="store_true", help="replace existing keys on the app")
     wire_cmd.add_argument("--apply", action="store_true")
+    storage_cmd = commands.add_parser("add-storage", help="attach an allowlisted /var/lib/cozy-* bind mount to an app")
+    storage_cmd.add_argument("app")
+    storage_cmd.add_argument("--name", required=True)
+    storage_cmd.add_argument("--mount-path", required=True)
+    storage_cmd.add_argument("--host-path", required=True)
+    storage_cmd.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "login":
@@ -1078,6 +1120,8 @@ def main(argv=None):
             promote_shared(args)
         elif args.command == "wire-shared":
             wire_shared(args)
+        elif args.command == "add-storage":
+            add_storage(args)
         else:
             set_setting(args)
     except Failure as err:
