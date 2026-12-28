@@ -33,6 +33,8 @@ SOURCE_REF = "refs/heads/main"
 UNCHANGED = 3
 FINAL_STATUSES = {"finished", "failed", "cancelled-by-user", "skipped"}
 HEALTH_TIMEOUT = 90
+QOS_SCRIPT = "/usr/local/sbin/cozy-qos-apply.sh"
+QOS_TIMEOUT = 60
 MIB = 1 << 20
 
 
@@ -260,6 +262,22 @@ def restore_reference(app, image, tag):
         print(f"Restored the previous reference {previous[0]}:{previous[1]} in Coolify.", file=sys.stderr)
 
 
+def reapply_qos():
+    """Give the new container its CPU and memory tier now. The release is healthy, so only warn on failure."""
+    if not (os.path.isfile(QOS_SCRIPT) and os.access(QOS_SCRIPT, os.X_OK)):
+        return
+    try:
+        # timeout runs as root because this user cannot kill a command started by sudo.
+        checked(
+            root_command("timeout", str(QOS_TIMEOUT), QOS_SCRIPT, "--apply"),
+            "cozy-qos-apply.sh failed",
+            timeout=QOS_TIMEOUT + 15,
+        )
+    except Exception as err:
+        reason = err if isinstance(err, Failure) else type(err).__name__
+        print(f"Warning: container QoS was not reapplied: {reason}", file=sys.stderr)
+
+
 def deploy(name, app, image, tag, digest, timeout):
     problems = []
     before, started = free_mib(), time.monotonic()
@@ -296,6 +314,7 @@ def deploy(name, app, image, tag, digest, timeout):
         restore_reference(app, image, tag)
         return 1
     print(f"{name}: healthy on {image}@{digest}")
+    reapply_qos()
     return 0
 
 

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -30,6 +31,18 @@ DEFAULT_STATE_DIR = Path.home() / ".local/state/cozy-ghcr-sync"
 DEPLOY_UNCHANGED = 3
 UNCHANGED_BASE_BACKOFF = 60
 UNCHANGED_MAX_BACKOFF = 900
+DEFAULT_ALERT_TOPIC_FILE = "/etc/cozy-alerts/ntfy-topic"
+NTFY_URL = "https://ntfy.sh/"
+TOPIC_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+# The request body holds the private topic, so never resend it to another host.
+ALERT_HTTP = urllib.request.build_opener(NoRedirect)
 
 
 def canonical_app(name):
@@ -149,7 +162,58 @@ def save_state(state_file, state):
     tmp.replace(state_file)
 
 
-def sync_app(app_name, state_dir, apply=False, now=None):
+def read_private_topic(path):
+    """Return the ntfy topic, or None when the file does not exist."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, encoding="utf-8") as handle:
+        info = os.fstat(handle.fileno())
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_uid != os.getuid()
+        ):
+            raise ValueError("topic file must be a mode-0600 regular file owned by the current user")
+        topic = handle.read(256).strip()
+    if not TOPIC_RE.fullmatch(topic):
+        raise ValueError("invalid ntfy topic")
+    return topic
+
+
+def send_ntfy(topic, title, message, priority):
+    payload = json.dumps({"topic": topic, "title": title, "message": message, "priority": priority}).encode()
+    request = urllib.request.Request(
+        NTFY_URL,
+        data=payload,
+        headers={"Content-Type": "application/json", "User-Agent": "cozy-ghcr-sync/1"},
+    )
+    with ALERT_HTTP.open(request, timeout=10) as resp:
+        body = json.loads(resp.read(64 * 1024))
+    if body.get("event") != "message":
+        raise RuntimeError("ntfy publish rejected")
+
+
+def alert(topic_file, title, message, priority=3):
+    """Try once to send an alert. A problem here must never change the result of a sync."""
+    if not topic_file:
+        return
+    try:
+        topic = read_private_topic(topic_file)
+    except Exception as exc:
+        reason = exc.strerror if isinstance(exc, OSError) else exc
+        print(f"ghcr-sync: alerting disabled, cannot use the topic file: {reason}", file=sys.stderr)
+        return
+    if topic is None:
+        return
+    try:
+        send_ntfy(topic, title, message, priority)
+    except Exception as exc:
+        print(f"ghcr-sync: alert not delivered: {type(exc).__name__}", file=sys.stderr)
+
+
+def sync_app(app_name, state_dir, apply=False, now=None, alert_topic_file=None):
     app = coolify_app(app_name)
     if app.get("build_pack") != "dockerimage":
         print(f"{app_name}: skipped (build_pack={app.get('build_pack')!r}, not 'dockerimage')")
@@ -179,6 +243,8 @@ def sync_app(app_name, state_dir, apply=False, now=None):
     code = run_deploy(app_name, tag, digest)
     if code == 0:
         save_state(state_file, {"tag": tag, "digest": digest})
+        if state.get("failed_digest"):
+            alert(alert_topic_file, "Cozy deploy recovered", f"{app_name}: {tag} is live after an earlier failed deploy.")
     elif code == DEPLOY_UNCHANGED:
         attempts = (state.get("unchanged_attempts", 0) if state.get("unchanged_digest") == digest else 0) + 1
         delay = min(UNCHANGED_BASE_BACKOFF * (2 ** (attempts - 1)), UNCHANGED_MAX_BACKOFF)
@@ -194,7 +260,14 @@ def sync_app(app_name, state_dir, apply=False, now=None):
     else:
         # Each retry replaces the running release, so never repeat one that already failed.
         cleaned = {k: v for k, v in state.items() if not k.startswith("unchanged_")}
+        # Saving first means later runs skip this digest, so it alerts once at most.
         save_state(state_file, {**cleaned, "failed_digest": digest})
+        alert(
+            alert_topic_file,
+            "Cozy deploy failed",
+            f"{app_name}: deploying {tag} failed. Automatic deploys wait for a newer release.",
+            priority=4,
+        )
     return code
 
 
@@ -219,6 +292,11 @@ def main(argv=None):
     parser.add_argument("apps", nargs="+", type=canonical_app, help="One or more apps to sync")
     parser.add_argument("--state-dir", default=str(DEFAULT_STATE_DIR))
     parser.add_argument("--apply", action="store_true", help="Deploy updates via cozy-ghcr-deploy")
+    parser.add_argument(
+        "--alert-topic-file",
+        default=os.environ.get("COZY_ALERT_TOPIC_FILE") or DEFAULT_ALERT_TOPIC_FILE,
+        help="private file with the ntfy topic for deploy alerts (default: %(default)s)",
+    )
     args = parser.parse_args(argv)
 
     lock = take_lock(args.state_dir)
@@ -229,7 +307,9 @@ def main(argv=None):
     with lock:
         for app_name in args.apps:
             try:
-                code = sync_app(app_name, args.state_dir, apply=args.apply)
+                code = sync_app(
+                    app_name, args.state_dir, apply=args.apply, alert_topic_file=args.alert_topic_file
+                )
                 if code:
                     rc = code
             except Exception as exc:
