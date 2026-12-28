@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "build:frontend": "vite build",
-    "deploy:check": "npm run typecheck && npx vitest run && npm run build:frontend",
+    "test:scripts": "node -e \"const { spawnSync: run } = require('node:child_process'); const python = ['python3', 'python'].find((name) => run(name, ['-c', 'from datetime import UTC']).status === 0); if (!python) throw new Error('Python 3.11 or newer is required.'); process.exit(run(python, ['-m', 'unittest', 'discover', '-s', 'scripts'], { stdio: 'inherit' }).status ?? 1)\"",
+    "deploy:check": "npm run typecheck && npx vitest run && npm run test:scripts && npm run build:frontend",
     "build": "npm run build:frontend && npx wrangler deploy --dry-run",
     "dev": "npm run build:frontend && wrangler dev"
   },
