@@ -64,6 +64,14 @@ def create_app(queue, project_tokens, worker_token):
         if not hmac.compare_digest(authorization, 'Bearer ' + worker_token):
             raise HTTPException(401, 'Invalid worker token')
 
+    def observer(authorization: str = Header(default='')):
+        if hmac.compare_digest(authorization, 'Bearer ' + worker_token):
+            return 'worker'
+        for project, token in project_tokens.items():
+            if hmac.compare_digest(authorization, 'Bearer ' + token):
+                return project
+        raise HTTPException(401, 'Invalid token')
+
     @app.get('/compute/health')
     def health():
         try:
@@ -72,6 +80,13 @@ def create_app(queue, project_tokens, worker_token):
         except sqlite3.Error:
             return JSONResponse({'ok': False}, status_code=503)
         return {'ok': True}
+
+    @app.get('/compute/status', dependencies=[Depends(observer)])
+    def queue_status():
+        try:
+            return queue.summary()
+        except sqlite3.Error:
+            return JSONResponse({'ok': False}, status_code=503)
 
     @app.post('/compute/jobs')
     def submit(body: Submit, project=Depends(producer)):

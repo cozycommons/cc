@@ -119,6 +119,84 @@ class CozyEnvTests(unittest.TestCase):
         with patch.object(cozy_env, "call", side_effect=[self.apps, {}]):
             self.assertEqual(self.run_cli("configure-build", "backend", "--apply")[0], 1)
 
+    def test_configure_cleanup_previews_and_disables_forced_midnight_prune(self):
+        servers = [{"uuid": "srv1", "name": "Production VPS"}]
+        state = {
+            "force_docker_cleanup": True,
+            "docker_cleanup_threshold": 80,
+            "delete_unused_volumes": False,
+            "delete_unused_networks": False,
+            "disable_application_image_retention": False,
+        }
+        writes = []
+
+        def api(token, method, path, body=None):
+            if path == "/servers":
+                return servers
+            if method == "PATCH":
+                writes.append((path, body))
+                state.update(body)
+            return state
+
+        with patch.object(cozy_env, "call", api):
+            code, out = self.run_cli("configure-cleanup", "Production VPS")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(writes, [])
+            code, out = self.run_cli("configure-cleanup", "Production VPS", "--apply")
+            self.assertEqual(code, 0, out)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][0], "/servers/srv1/docker-cleanup")
+        self.assertFalse(state["force_docker_cleanup"])
+        self.assertEqual(state["docker_cleanup_threshold"], 80)
+
+    def test_configure_limits_applies_compute_guardrails(self):
+        self.apps.append({"uuid": "c3", "name": "Compute"})
+        app = {
+            "dockerfile_location": "/projects/commons/backend/compute/Dockerfile",
+            "limits_memory": "0",
+            "limits_cpus": "0",
+            "settings": {"docker_images_to_keep": 2},
+        }
+        writes = []
+
+        def api(token, method, path, body=None):
+            if path == "/applications":
+                return self.apps
+            if method == "PATCH":
+                writes.append((path, body))
+                app["limits_memory"] = body.get("limits_memory", app["limits_memory"])
+                app["limits_cpus"] = body.get("limits_cpus", app["limits_cpus"])
+                app["settings"]["docker_images_to_keep"] = body["docker_images_to_keep"]
+            return app
+
+        with patch.object(cozy_env, "call", api):
+            self.assertEqual(self.run_cli("configure-limits", "Compute")[0], 0)
+            self.assertEqual(writes, [])
+            self.assertEqual(self.run_cli("configure-limits", "Compute", "--apply")[0], 0)
+        self.assertEqual(app["limits_memory"], "512m")
+        self.assertEqual(app["limits_cpus"], "1")
+
+    def test_configure_registry_validates_ghcr_and_applies(self):
+        app = {"build_pack": "dockerimage", "docker_registry_image_name": None, "docker_registry_image_tag": None}
+        writes = []
+
+        def api(token, method, path, body=None):
+            if path == "/applications":
+                return self.apps
+            if method == "PATCH":
+                writes.append((path, body))
+                app.update(body)
+            return app
+
+        with patch.object(cozy_env, "call", api):
+            self.assertEqual(self.run_cli("configure-registry", "backend", "--image", "docker.io/evil/img", "--tag", "main")[0], 1)
+            self.assertEqual(self.run_cli("configure-registry", "backend", "--image", "ghcr.io/cozycommons/commons-backend", "--tag", "bad tag")[0], 1)
+            self.assertEqual(self.run_cli("configure-registry", "backend", "--image", "ghcr.io/cozycommons/commons-backend", "--tag", "sha-123456789abc")[0], 0)
+            self.assertEqual(writes, [])
+            self.assertEqual(self.run_cli("configure-registry", "backend", "--image", "ghcr.io/cozycommons/commons-backend", "--tag", "sha-123456789abc", "--apply")[0], 0)
+        self.assertEqual(app["docker_registry_image_name"], "ghcr.io/cozycommons/commons-backend")
+        self.assertEqual(app["docker_registry_image_tag"], "sha-123456789abc")
+
     def test_adds_a_runtime_only_setting(self):
         code, out = self.run_cli("set", "backend", "NEW", stdin=SECRET + "\n")
         self.assertEqual(code, 0, out)
