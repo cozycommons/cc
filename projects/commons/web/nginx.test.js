@@ -124,7 +124,8 @@ describe('enforced CSP', () => {
   });
   it('excludes public images, gist, REST, realtime and upload origins from credentials', () => {
     expect(policies.credentials).not.toMatch(/https: |gist|rest\/v1|realtime|r2\.cloudflarestorage/);
-    expect(policies.credentials).toContain('connect-src https://api.example.test/account https://api.example.test/account/ https://api.example.test/fridge/nodes https://api.example.test/fridge/nodes/ https://api.example.test/fridge/enrollments/ https://api.example.test/fridge/settings https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
+    expect(policies.credentials).toContain('connect-src https://api.example.test/account https://api.example.test/account/ https://api.example.test/cli/auth/challenge https://api.example.test/cli/auth/approve https://api.example.test/cli/auth/deny https://api.example.test/cli/tokens https://api.example.test/cli/tokens/ https://api.example.test/fridge/nodes https://api.example.test/fridge/nodes/ https://api.example.test/fridge/enrollments/ https://api.example.test/fridge/settings https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
+    expect(policies.credentials).not.toMatch(/\/cli\/auth\/(start|poll)/);
     expect(policies.general).toContain('wss://auth.example.test/realtime/v1/');
     const withMedia = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', 'https://upload.example.test');
     expect(withMedia.general).toContain("media-src 'self' blob: https://upload.example.test");
@@ -153,6 +154,17 @@ describe('enforced CSP', () => {
       .flatMap((file) => [...readFileSync(resolve('src/fridge', file), 'utf8').matchAll(/['"`](\/fridge\/[a-z]+[^'"`?]*)/g)])
       .map(([, path]) => path.replace(/\$\{[^}]*\}/g, 'x'));
     expect(paths).toEqual(expect.arrayContaining(['/fridge/library', '/fridge/grants', '/fridge/grants/person']));
+    expect([...new Set(paths)].filter((path) => !allowed(`https://api.example.test${path}`))).toEqual([]);
+  });
+  it('lets the account page reach every CLI and Fridge route its own code asks for', () => {
+    const sources = policies.credentials.match(/connect-src ([^;]+)/)[1].split(' ');
+    const allowed = (url) => sources.some((source) => (source.endsWith('/') ? url.startsWith(source) : url === source));
+    const paths = readdirSync('src/account', { recursive: true }).map(String)
+      .filter((file) => /\.jsx?$/.test(file) && !/\.test\.jsx?$/.test(file))
+      .flatMap((file) => [...readFileSync(resolve('src/account', file), 'utf8').matchAll(/commonsRequest\(\s*['"`](\/[a-z]+[^'"`?]*)/g)])
+      .map(([, path]) => path.replace(/\$\{[^}]*\}/g, 'x'))
+      .flatMap((path) => (path === '/cli/auth/' ? ['/cli/auth/approve', '/cli/auth/deny'] : [path]));
+    expect(paths).toEqual(expect.arrayContaining(['/cli/auth/challenge', '/cli/auth/approve', '/cli/auth/deny', '/cli/tokens', '/cli/tokens/', '/fridge/nodes', '/fridge/settings']));
     expect([...new Set(paths)].filter((path) => !allowed(`https://api.example.test${path}`))).toEqual([]);
   });
   it('routes /fridge to its own document', () => {

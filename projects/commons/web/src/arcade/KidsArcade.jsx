@@ -1301,7 +1301,7 @@ function KidsArcade({session}) {
             allow="autoplay; fullscreen; gamepad"
           />
           {!['ready', 'unsure'].includes(loading.stage) && (
-            <GameLoading game={launch.source} loading={gameLoading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
+            <GameLoading game={launch.source} loading={gameLoading} art={<GameArt id={launch.source.id} />} muted={kidsSettings.muted} onRetry={retryLaunch}>
               {!reopening && failure && <KidsReport key={failure.code} {...failure} />}
             </GameLoading>
           )}
@@ -1398,6 +1398,7 @@ function KidsArcade({session}) {
             game={waiting}
             loading={{stage: 'opening', at: 0, again: load?.status === 'slow'}}
             art={<GameArt id={waiting.id} />}
+            muted={kidsSettings.muted}
             onRetry={retryLaunch}
           />
           <button type="button" className="kids-exit-btn" aria-label="Back to Cozy Kids" onClick={exitGame}>
