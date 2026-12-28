@@ -334,3 +334,52 @@ def test_an_idle_computer_gets_a_requeued_thaw_at_once():
             return await asyncio.wait_for(idle, 2)
 
     assert asyncio.run(hand_over()).json()["task_id"] == task["id"]
+
+
+def test_head_and_unsatisfiable_range_do_not_start_cold_thaws(site):
+    site.store.files = {"movie.mp4": b"0123456789"}
+    opened = []
+    orig_open = site.store.open_items
+
+    def spy_open(*args, **kwargs):
+        opened.append(args)
+        return orig_open(*args, **kwargs)
+
+    site.store.open_items = spy_open
+
+    async def probe():
+        async with site.client() as client:
+            r_head = await client.head(site.url("movie.mp4"))
+            r_head_range = await client.head(site.url("movie.mp4"), headers={"Range": "bytes=2-5"})
+            r_bad_range = await client.get(site.url("movie.mp4"), headers={"Range": "bytes=50-99"})
+            return r_head, r_head_range, r_bad_range
+
+    r_head, r_head_range, r_bad_range = asyncio.run(probe())
+    assert r_head.status_code == 200 and r_head.headers["content-length"] == "10" and r_head.content == b""
+    assert r_head_range.status_code == 206 and r_head_range.headers["content-range"] == "bytes 2-5/10"
+    assert r_bad_range.status_code == 416 and r_bad_range.headers["content-range"] == "bytes */10"
+    assert opened == [], "HEAD and invalid Range must not initiate cold thaws"
+
+
+def test_concurrent_waiters_on_same_item_coalesce_readiness_queries(site):
+    site.store.files = {"shared.mp4": b"A" * 200}
+    orig_item = site.store.item
+
+    def slow_item(item_id: str):
+        time.sleep(0.03)
+        return orig_item(item_id)
+
+    site.store.item = slow_item
+
+    async def swarm():
+        async with site.client() as client:
+            reads = [asyncio.create_task(client.get(site.url("shared.mp4"))) for _ in range(10)]
+            await until(lambda: site.waiters.held.total() == 10)
+            reads_before_wake = site.store.reads
+            site.store.land(site.config, "shared.mp4")
+            replies = await asyncio.gather(*reads)
+            return replies, site.store.reads - reads_before_wake
+
+    replies, wake_reads = asyncio.run(swarm())
+    assert [(r.status_code, r.content) for r in replies] == [(200, b"A" * 200)] * 10
+    assert wake_reads <= 2, f"expected coalesced DB read on bell wake, got {wake_reads} reads for 10 waiters"
