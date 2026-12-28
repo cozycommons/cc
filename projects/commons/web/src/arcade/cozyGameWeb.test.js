@@ -802,14 +802,15 @@ function monitored(perf) {
   const page = Object.assign(new EventTarget(), {
     document: Object.assign(new EventTarget(), { hidden: false }), innerWidth: 800, innerHeight: 600, devicePixelRatio: 2,
     requestAnimationFrame: (tick) => frames.push(tick), cancelAnimationFrame: () => { frames.length = 0; },
-    setInterval: () => 1, clearInterval: vi.fn(),
+    setInterval: () => 1, clearInterval: vi.fn(), requestIdleCallback: (call) => { page.idle = call; },
   });
+  const readCard = vi.fn(() => 'RTX 4090');
   if (perf) globalThis.__cozyPerf = perf;
   const reports = { send: async (report, ended) => { sent.push({ id, ended, ...report }); }, next: () => { id += 1; } };
-  const started = startMonitor({ game: 'kids', token: 'wp.x', page, reports });
+  const started = startMonitor({ game: 'kids', token: 'wp.x', page, reports, readCard });
   let at = 1000;
   const play = (seconds) => { for (let i = 0; i < seconds * 50; i += 1) { at += 20; frames.shift()?.(at); } };
-  return { page, sent, play, frames, ...started };
+  return { page, sent, play, frames, readCard, ...started };
 }
 
 afterEach(() => { delete globalThis.__cozyPerf; });
@@ -852,6 +853,23 @@ it('adds what an engine counted itself, and finds its map where Battlefront keep
   page.dispatchEvent(new Event('pagehide'));
   expect(sent[0]).toMatchObject({ map: 'tat1', summary: { avgFps: 50, engineAvgFps: 30, engineOnePctLowFps: 21, engineP99Ms: 47, engineMaxMs: 80 } });
   stop();
+});
+
+it('reads the graphics card while the game loads, and not for a game that reports its own frames', () => {
+  const { page, sent, play, check, readCard, stop } = monitored();
+  expect(readCard).not.toHaveBeenCalled();
+  page.idle();
+  expect(readCard).toHaveBeenCalledTimes(1);
+  check();
+  play(20);
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent[0].gpu).toBe('RTX 4090');
+  stop();
+
+  const other = monitored({ ready: false, frameDrops: () => ({}) });
+  other.page.idle();
+  expect(other.readCard).not.toHaveBeenCalled();
+  other.stop();
 });
 
 it('leaves a game that reports its own frames alone, and a player who is signed out', () => {

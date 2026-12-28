@@ -116,7 +116,7 @@ const own = () => globalThis.__cozyPerf;
 const mapOf = (perf) => perf?.map ?? perf?.meta?.map ?? undefined;
 const quietly = (read) => { try { return read(); } catch { return undefined; } };
 
-export function startMonitor({ game, token, url, page = window, reports = createPerfReports({ game, token, ...(url && { url }) }) }) {
+export function startMonitor({ game, token, url, page = window, readCard = graphicsCard, reports = createPerfReports({ game, token, ...(url && { url }) }) }) {
   if (!token || !game) return null;
   const { document } = page;
   const monitor = createPageMonitor();
@@ -205,7 +205,7 @@ export function startMonitor({ game, token, url, page = window, reports = create
       load: numbers({ bootMs, opfsMountMs, wasmFetchMs, wasmCompileMs, playableMs, coldBytes }),
       screen: { width: Math.round(page.innerWidth * page.devicePixelRatio), height: Math.round(page.innerHeight * page.devicePixelRatio), refreshHz: refreshHz() },
       browser: browserName(),
-      gpu: graphicsCard(),
+      gpu: readCard(),
       errors: [...known, ...errors],
     }, ended);
   }
@@ -251,6 +251,10 @@ export function startMonitor({ game, token, url, page = window, reports = create
   observe('resource', ({ responseEnd }) => monitor.loaded(responseEnd));
   const timer = page.setInterval(check, CHECK_MS);
   raf = page.requestAnimationFrame(tick);
+  // Read now and kept: this opens a drawing context, which a report sent at a map change would do in the middle of play.
+  const early = () => { if (!stopped && typeof own()?.frameDrops !== 'function') quietly(readCard); };
+  if (typeof page.requestIdleCallback === 'function') page.requestIdleCallback(early, { timeout: 3000 });
+  else page.setTimeout(early, 1000);
   return { monitor, check, send, stop };
 }
 
