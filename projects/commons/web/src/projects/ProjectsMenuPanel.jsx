@@ -1,6 +1,6 @@
 import React from 'react';
 import ProjectLink from './ProjectLink.jsx';
-import { APPS_DIRECTORY_URL, PROJECT_SHELVES } from './projectCatalog.js';
+import { PROJECT_SHELVES } from './projectCatalog.js';
 
 export default function ProjectsMenuPanel({ onNavigate }) {
   return (
@@ -13,7 +13,6 @@ export default function ProjectsMenuPanel({ onNavigate }) {
           ))}
         </div>
       ))}
-      <a className="cc-projects-directory" href={APPS_DIRECTORY_URL}>Cozy Apps directory</a>
     </>
   );
 }

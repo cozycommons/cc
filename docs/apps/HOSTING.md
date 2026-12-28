@@ -72,7 +72,7 @@ On startup the manager loads [the Cozy App manifest](../../infra/apps/edge/apps.
 bundled at `/app/edge_apps.json`. It validates all entries before writing, applies
 updates in one SQLite transaction, and preserves existing memberships. The
 manifest sets the default route's visibility at each manager startup. Owners can
-change visibility immediately from the portal, and a lasting change to a declared
+change visibility immediately from [Manage Cozy Apps](https://apps.cozycommons.dev/manage), and a lasting change to a declared
 default route belongs in the manifest.
 
 Manager API requests require a Supabase bearer token and the
@@ -109,4 +109,4 @@ registry memberships and routes are present.
 
 On startup the manager reconciles the complete bundled manifest in one SQLite transaction. Previously managed edge apps missing from that manifest are archived. Their records, membership and routes stay in the registry with an `archived_at` timestamp, excluded from active lookups. A later valid declaration restores the record after the same ownership checks. Archiving leaves Worker storage and backups intact. The legacy entries `jason-health`, `shell-eval` and `one-more` are also retired. Other independently registered entries are preserved.
 
-Signed-in users see their memberships and public edge apps. Public discovery exposes only public routes. The hosted dashboard checks a session-specific revision when the tab regains focus and every 90 seconds while visible. It keeps open management forms and unsaved edits in place. Refresh manually after editing to see other changes.
+The Apps root redirects to the Cozy Commons home page. The Account page links to the owner dashboard at `/manage`, which shows only apps the signed-in user owns. The dashboard checks for changes when the tab regains focus and every 90 seconds while visible, without closing open forms or discarding edits. The `/connect` agent setup remains available.

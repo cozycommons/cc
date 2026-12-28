@@ -4,8 +4,6 @@ import {
   FloorPlannerIcon, FridgeIcon, PingIcon, SmartHomeIcon, SproutIcon, TripsIcon, VitalIcon, WorkoutIcon,
 } from './ProjectIcons.jsx';
 
-export const APPS_DIRECTORY_URL = 'https://apps.cozycommons.dev';
-
 export const PROJECT_SHELVES = [
   {
     name: 'Play',

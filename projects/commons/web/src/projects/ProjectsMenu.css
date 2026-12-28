@@ -9,7 +9,6 @@
 .cc-sitebar .cc-projects-menu a { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 8px; border-radius: 6px; color: var(--ink); text-decoration: none; }
 .cc-sitebar .cc-projects-menu a:hover { background: var(--accent); }
 .cc-projects-menu svg { flex: none; width: 28px; height: 28px; }
-.cc-sitebar .cc-projects-menu .cc-projects-directory { grid-column: 1 / -1; margin-top: 4px; border-top: var(--hairline); border-radius: 0; color: var(--link); font-size: 14px; }
 
 @media (max-width: 900px) {
   .cc-sitebar--product .cc-projects-trigger { width: 44px; padding: 0; }
