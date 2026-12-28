@@ -2,6 +2,7 @@ import { DAY, EVENT_DAYS, MINUTE, type Evidence, type Row } from "./rows";
 
 /** Set with `wrangler secret put`. Without a topic failures are still kept, and `GET /v1/pager` says that nobody is told. */
 export interface PagerEnv {
+  PAGER_RELAY_KEY?: string;
   NTFY_TOPIC?: string;
   NTFY_TOKEN?: string;
   PAGER_FIXER_URL?: string;
@@ -116,4 +117,13 @@ export function dueAt({ count, told, tried_at: tried, failed_sends: failed, last
   if (failed) return retry;
   const known = (JSON.parse(launches) as Launch[]).some(({ player }) => player !== null);
   return tried === null ? 0 : tried + (known ? PAGER.repeatMs : PAGER.strangersRepeatMs);
+}
+
+export const RELAY_URL = "https://api.cozycommons.dev/internal/perf/page";
+
+export async function signPage(key: string, envelope: object) {
+  const encoder = new TextEncoder();
+  const signer = await crypto.subtle.importKey("raw", encoder.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", signer, encoder.encode(JSON.stringify(envelope)));
+  return Array.from(new Uint8Array(signature), byte => byte.toString(16).padStart(2, "0")).join("");
 }

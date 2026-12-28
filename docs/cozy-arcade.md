@@ -137,7 +137,9 @@ Absent keys show as `not covered`. Keep `cozy-tester.py` beside the watchdog.
 
 `--print-launchd` emits a five-minute LaunchAgent plist using the current script
 and interpreter paths. Offline samples and sleep gaps break confirmation.
-Two consecutive failures of the same check trigger a notice, with hourly
+An unsent page that failed delivery or is overdue alerts on the first sample
+for each new page or increased count. The watchdog remembers the batch only
+after ntfy accepts it. Other checks require two consecutive failures, with hourly
 reminders and one recovery. A failing game is retried before rotation resumes.
 Only the latest state is kept in `~/.local/state/cozy-commons/arcade-watch.json`.
 A sleeping laptop cannot monitor Arcade or replace the server pager.
