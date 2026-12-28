@@ -66,6 +66,7 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
   function begin(next, unaided = test) {
     turn.current = null;
     try {
+      if (client.current?.closed) {client.current.close(); client.current = null;}
       client.current ??= connect();
     } catch {
       setGame({failed: true});
@@ -83,7 +84,8 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
   useEffect(() => {
     if (!position?.active) return;
     let current = true;
-    client.current.search({state: position, top: 1}, 'ghost').then(({moves: [best]}) => {
+    // A crash can drop the client after this position is drawn and before this runs.
+    client.current?.search({state: position, top: 1}, 'ghost').then(({moves: [best]}) => {
       if (current && best) setGame(now => now?.position === position ? {...now, best: best.placement.choice} : now);
     }, error => {if (current && error.code === 'Unavailable') giveUp();});
     return () => {current = false;};
