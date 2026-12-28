@@ -1,25 +1,33 @@
 """Verify fresh and imported histories converge before removing adoption rules."""
 import pytest
 
-from tests.migration_harness import checkout_release, disposable_migration_database, migration_database, reconciliation_release
+from tests.migration_harness import (
+    checkout_release, disposable_migration_database, migrated_database, migrated_template,
+    migration_database, reconciliation_release,
+)
 
 
 @pytest.fixture(scope="module")
-def previous_release(tmp_path_factory):
-    return checkout_release("fcdeb4f7db94413035c583bc9528b74d884e12ad", tmp_path_factory.mktemp("convergence") / "previous")
-
-
-@pytest.fixture(scope="module")
-def canonical_catalog():
+def imported_template(tmp_path_factory):
+    previous = checkout_release("fcdeb4f7db94413035c583bc9528b74d884e12ad", tmp_path_factory.mktemp("convergence") / "previous")
     with disposable_migration_database() as database:
-        database.release()
-        return database.catalog()
+        database.release(previous)
+        prepare_import(database)
+        yield database
+
+
+@pytest.fixture(scope="module")
+def canonical_catalog(migrated_template):
+    return migrated_template.catalog()
 
 
 @pytest.fixture
-def imported_database(migration_database, previous_release):
-    database = migration_database
-    database.release(previous_release)
+def imported_database(imported_template):
+    with disposable_migration_database(template=imported_template) as database:
+        yield database
+
+
+def prepare_import(database):
     # Model the schema and receipt differences observed in the hosted catalog.
     database.sql("""
         DELETE FROM public.dice_schema_migrations WHERE version<42;
@@ -37,7 +45,6 @@ def imported_database(migration_database, previous_release):
         INSERT INTO auth.users(id) VALUES('11111111-1111-1111-1111-111111111111');
         INSERT INTO public.dice_profiles(user_id,display_name) VALUES('11111111-1111-1111-1111-111111111111','Preserved profile');
     """)
-    return database
 
 
 def catalog_difference(expected, actual):
@@ -96,34 +103,30 @@ def test_unreviewed_drift_prevents_reconciling_history(imported_database, drift,
     assert database.sql("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='dice_schema_migrations' AND column_name='reconciled_by';").stdout.strip() == '0'
 
 
-def test_catalog_preserves_function_literals(migration_database):
-    database = migration_database
-    database.release()
+def test_catalog_preserves_function_literals(migrated_database):
+    database = migrated_database
     database.sql("CREATE FUNCTION public.catalog_literal_fixture() RETURNS text LANGUAGE sql AS $$SELECT 'two  spaces'::text$$;")
     before = database.catalog()
     database.sql("CREATE OR REPLACE FUNCTION public.catalog_literal_fixture() RETURNS text LANGUAGE sql AS $$SELECT 'two spaces'::text$$;")
     assert catalog_difference(before, database.catalog()) == [('function', 'public.catalog_literal_fixture()')]
 
 
-def test_reconciliation_provenance_requires_a_source(migration_database):
-    database = migration_database
-    database.release()
+def test_reconciliation_provenance_requires_a_source(migrated_database):
+    database = migrated_database
     invalid = database.sql("UPDATE public.dice_schema_migrations SET recorded_via='reconciled',reconciliation_reason='fixture',reconciled_by=NULL WHERE version=20;", check=False)
     assert invalid.returncode != 0 and 'reconciliation_provenance' in invalid.stderr
 
 
-def test_catalog_excludes_physical_runtime_state(migration_database):
-    database = migration_database
-    database.release()
+def test_catalog_excludes_physical_runtime_state(migrated_database):
+    database = migrated_database
     before = database.catalog()
     database.sql("SELECT setval('public.analytics_events_id_seq',9999);")
     assert catalog_difference(before, database.catalog()) == []
 
 
 @pytest.mark.parametrize('version', [20, 25, 42])
-def test_missing_early_receipt_blocks_every_release(migration_database, version):
-    database = migration_database
-    database.release()
+def test_missing_early_receipt_blocks_every_release(migrated_database, version):
+    database = migrated_database
     database.sql(f"DELETE FROM public.dice_schema_migrations WHERE version={version};")
     before = database.catalog()
     result = database.release(check=False)

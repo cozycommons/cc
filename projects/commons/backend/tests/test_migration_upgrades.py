@@ -6,7 +6,10 @@ import shutil
 import pytest
 
 import migration_runner
-from tests.migration_harness import REPO, checkout_release, migration_database, reconciliation_release
+from tests.migration_harness import (
+    REPO, checkout_release, disposable_migration_database, migrated_database, migrated_template,
+    migration_database, reconciliation_release,
+)
 
 
 PRE_ANALYTICS_RELEASE = "c63264dcadb77ce05183cb49a3119fc2c496387b"
@@ -14,8 +17,17 @@ ANALYTICS_MIGRATION = "0083_analytics_workspace.sql"
 
 
 @pytest.fixture(scope="module")
-def old_release(tmp_path_factory):
-    return checkout_release(PRE_ANALYTICS_RELEASE, tmp_path_factory.mktemp("releases") / "before-analytics")
+def old_template(tmp_path_factory):
+    previous = checkout_release(PRE_ANALYTICS_RELEASE, tmp_path_factory.mktemp("releases") / "before-analytics")
+    with disposable_migration_database() as database:
+        database.release(previous)
+        yield database
+
+
+@pytest.fixture
+def old_database(old_template):
+    with disposable_migration_database(template=old_template) as database:
+        yield database
 
 
 @pytest.fixture(scope="module")
@@ -34,9 +46,8 @@ def candidate_release(tmp_path):
 
 
 @pytest.fixture
-def adopted_database(migration_database, old_release):
-    database = migration_database
-    database.release(old_release)
+def adopted_database(old_database):
+    database = old_database
     # Synthetic imported Dice baseline: legacy cross-project analytics was absent.
     database.sql("""DROP TABLE public.analytics_events;
         DELETE FROM public.dice_schema_migrations WHERE version < 42;
@@ -88,9 +99,8 @@ def test_adopted_baseline_without_analytics(adopted_database, shipped_release, r
 
 
 @pytest.mark.parametrize("context", [False, True], ids=["legacy-base-only", "legacy-with-context"])
-def test_upgrade_preserves_legacy_rows(migration_database, old_release, context):
-    database = migration_database
-    database.release(old_release)
+def test_upgrade_preserves_legacy_rows(old_database, context):
+    database = old_database
     if not context:
         database.sql("ALTER TABLE public.analytics_events DROP COLUMN user_id, DROP COLUMN email, DROP COLUMN session_id, DROP COLUMN ip_address;")
     database.sql("""INSERT INTO public.analytics_events(id,created_at,app,event_type,label,path,metadata)
@@ -112,9 +122,8 @@ def test_pre_sidecar_receipt_is_preserved(migration_database, shipped_release):
 
 
 @pytest.mark.parametrize("change", ["modified", "removed"])
-def test_prerequisite_checksum_is_checked_before_any_migrations(migration_database, candidate_release, change):
-    database = migration_database
-    database.release()
+def test_prerequisite_checksum_is_checked_before_any_migrations(migrated_database, candidate_release, change):
+    database = migrated_database
     database.sql("DELETE FROM public.commons_schema_migrations WHERE version=12;")
     backend = candidate_release
     prerequisite = backend / "migrations/prerequisites" / ANALYTICS_MIGRATION
@@ -128,9 +137,8 @@ def test_prerequisite_checksum_is_checked_before_any_migrations(migration_databa
     assert database.sql("SELECT count(*) FROM public.commons_schema_migrations WHERE version=12;").stdout.strip() == "0"
 
 
-def test_prerequisite_and_receipt_rollback_together(migration_database, old_release, candidate_release):
-    database = migration_database
-    database.release(old_release)
+def test_prerequisite_and_receipt_rollback_together(old_database, candidate_release):
+    database = old_database
     database.sql('DROP TABLE public.analytics_events;')
     backend = candidate_release
     migration = backend / "migrations" / ANALYTICS_MIGRATION

@@ -6,8 +6,8 @@ import re
 import subprocess
 import sys
 import threading
-import time
 from functools import partial
+from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args
@@ -414,21 +414,36 @@ def test_limits_of_zero_shed_nothing_and_sockets_are_left_alone():
     assert seen == ["websocket"]
 
 
-def test_the_gauge_sees_a_blocked_event_loop_and_forgets_it():
+def test_the_gauge_sees_a_blocked_event_loop_and_forgets_it(monkeypatch):
     async def run():
-        gauge = LoadGauge()
+        now = 0.0
+        ticks = asyncio.Queue()
+
+        async def sleep(delay):
+            assert delay == limiter.LAG_CHECK_SECONDS
+            wake = asyncio.get_running_loop().create_future()
+            ticks.put_nowait(wake)
+            await wake
+
+        monkeypatch.setattr(limiter, "asyncio", SimpleNamespace(sleep=sleep))
+        gauge = LoadGauge(clock=lambda: now)
         task = asyncio.create_task(gauge.watch())
-        await asyncio.sleep(0.05)
+        wake = await ticks.get()
         calm = gauge.lag_ms()
-        time.sleep(limiter.LAG_CHECK_SECONDS + 0.4)
+        now += limiter.LAG_CHECK_SECONDS + 0.4
         blocked = gauge.lag_ms()
-        await asyncio.sleep(limiter.LAG_CHECK_SECONDS * 2)
+        wake.set_result(None)
+        wake = await ticks.get()
+        assert gauge.lag_ms() > 300
+        now += limiter.LAG_CHECK_SECONDS
+        wake.set_result(None)
+        await ticks.get()
         after = gauge.lag_ms()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         return calm, blocked, after, gauge.lag_ms()
 
-    calm, blocked, after, stopped = asyncio.run(run())
+    calm, blocked, after, stopped = asyncio.run(asyncio.wait_for(run(), 5))
     assert calm < 200 and blocked > 300 and after < 200 and stopped == 0
 
 
@@ -452,6 +467,7 @@ def test_the_routes_that_send_fridge_files_count_as_bulk():
 # What the API records
 
 def test_slow_and_failed_requests_go_into_the_ring_with_their_trace(monkeypatch):
+    monkeypatch.setattr("route_usage.perf_counter", partial(next, count(0, 0.01)))
     held = PerfRing()
     app = FastAPI()
     app.add_middleware(RouteUsageMiddleware, usage=RouteUsage(), templates=RouteTemplates(app), perf_ring=held)

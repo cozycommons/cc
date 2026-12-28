@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import re
 from contextlib import contextmanager
 from pathlib import Path
 import subprocess
@@ -63,16 +64,27 @@ class MigrationDatabase:
 
 
 @contextmanager
-def disposable_migration_database():
+def disposable_migration_database(*, template=None):
     if not is_isolated_dice_test_database(os.environ):
         pytest.skip("allowlisted isolated DB_URL required for migration rehearsals")
     parsed = urlparse(os.environ["DB_URL"])
     admin = MigrationDatabase(os.environ["DB_URL"])
     name = "cc_migration_" + uuid4().hex
-    admin.sql(f'CREATE DATABASE "{name}";')
+    source = ""
+    if template is not None:
+        source_name = urlparse(template.url).path.removeprefix("/")
+        if not re.fullmatch(r"cc_migration_[0-9a-f]{32}", source_name):
+            raise ValueError("Expected a disposable migration template")
+        admin.sql(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+            f"WHERE datname = '{source_name}' AND pid <> pg_backend_pid();"
+        )
+        source = f' TEMPLATE "{source_name}"'
+    admin.sql(f'CREATE DATABASE "{name}"{source};')
     database = MigrationDatabase(urlunparse(parsed._replace(path="/" + name)))
     try:
-        database.sql((REPO / "scripts/supabase-test-scaffold.sql").read_text())
+        if template is None:
+            database.sql((REPO / "scripts/supabase-test-scaffold.sql").read_text())
         yield database
     finally:
         admin.sql(f'DROP DATABASE "{name}" WITH (FORCE);')
@@ -81,6 +93,19 @@ def disposable_migration_database():
 @pytest.fixture
 def migration_database():
     with disposable_migration_database() as database:
+        yield database
+
+
+@pytest.fixture(scope="module")
+def migrated_template():
+    with disposable_migration_database() as database:
+        database.release()
+        yield database
+
+
+@pytest.fixture
+def migrated_database(migrated_template):
+    with disposable_migration_database(template=migrated_template) as database:
         yield database
 
 
