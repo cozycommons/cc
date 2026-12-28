@@ -114,13 +114,17 @@ fn position(s: &GameState) -> String {
                 })
                 .collect();
             format!(
-                "{{\"hand_size\":{},\"bank\":{},\"full_sets\":{},\"debts\":{},\"sets\":[{}]}}",
-                ps.hand.len(), ps.bank_value(cat), ps.complete_sets_count(cat), ps.debt_owed_to.len(), sets.join(",")
+                "{{\"hand_size\":{},\"bank\":{},\"bank_cards\":{},\"full_sets\":{},\"debts\":{},\"sets\":[{}]}}",
+                ps.hand.len(), ps.bank_value(cat), names(&ps.bank), ps.complete_sets_count(cat), ps.debt_owed_to.len(), sets.join(",")
             )
         })
         .collect();
+    let owed = match s.decision {
+        PendingDecision::PayDebt { amount, paid, .. } => amount.saturating_sub(paid),
+        _ => 0,
+    };
     format!(
-        "{{\"decision\":{},\"turn\":{},\"plays_left\":{},\"draw_pile\":{},\"hand\":{},\"seats\":[{}]}}",
+        "{{\"decision\":{},\"owed\":{owed},\"turn\":{},\"plays_left\":{},\"draw_pile\":{},\"hand\":{},\"seats\":[{}]}}",
         json_str(describe_decision(s).0), s.turn_number, s.plays_left, s.draw_pile.len(), names(&s.players[me].hand), seats.join(",")
     )
 }
@@ -136,15 +140,21 @@ fn phase(s: &GameState, me: usize) -> &'static str {
     }
 }
 
-fn wins(judge: &ApexBot, mut s: GameState, first: Action, me: usize, seed: u64) -> f64 {
+/// The champion settles what the player still owes this turn, because the planner can pay in parts and hand over the game.
+fn wins(judge: &ApexBot, champ: &DealFishBot, mut s: GameState, first: Action, me: usize, seed: u64) -> f64 {
     let mut rng = Rng::from_seed(seed);
+    let turn = s.turn_number;
     s.step(first);
     for _ in 0..2000 {
         if s.is_terminal() {
             break;
         }
         let legal = s.legal_actions();
-        s.step(judge.choose_action(&s, &legal, &mut rng));
+        let owing = s.turn_number == turn && s.decision_player() == me && matches!(s.decision, PendingDecision::PayDebt { .. });
+        s.step(match owing {
+            true if legal.len() > 1 => legal[champ.rate(&s, &legal, &[]).best],
+            _ => judge.choose_action(&s, &legal, &mut rng),
+        });
     }
     (s.winner == Some(me)) as u8 as f64
 }
@@ -194,7 +204,7 @@ fn mine_game(champ: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64,
             let key = seed ^ (split.ply as u64) << 40;
             let sampled = judge.sample_worlds(s, worlds, key);
             let play = |a: Action| -> Vec<f64> {
-                sampled.iter().enumerate().map(|(w, world)| wins(&judge, world.clone(), a, me, key ^ w as u64)).collect()
+                sampled.iter().enumerate().map(|(w, world)| wins(&judge, champ, world.clone(), a, me, key ^ w as u64)).collect()
             };
             let (ours, theirs) = (play(split.champ), play(split.base));
             let (lift, error) = paired(&ours, &theirs);
