@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { PCFShadowMap, PMREMGenerator, Scene, Vector3, WebGLRenderTarget } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { localLights, studioLights } from './lighting';
-import { ResourcePool } from './resources';
+import { localLights, studioLights } from '@cozy/apartment-3d/lighting.js';
+import { ResourcePool } from '@cozy/apartment-3d/resources.js';
 
 afterEach(() => vi.restoreAllMocks());
 

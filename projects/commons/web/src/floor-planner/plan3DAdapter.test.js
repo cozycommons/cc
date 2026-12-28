@@ -1,8 +1,8 @@
 import { expect, it } from 'vitest';
 import { createInitialScene } from './initialScene';
 import { plan3DAdapter } from './plan3DAdapter';
-import { closedFloors } from '../apartment-3d/architecture';
-import { splitWalls } from '../apartment-3d/segments';
+import { closedFloors } from '@cozy/apartment-3d/architecture.js';
+import { splitWalls } from '@cozy/apartment-3d/segments.js';
 
 it('keeps all measured template geometry and repairs both perpendicular door hosts without editing v2', () => {
   const scene = createInitialScene();

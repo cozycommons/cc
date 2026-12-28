@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { Box3, Vector3 } from 'three';
-import { cutawayHeight } from './camera';
-import { buildArchitecture, clipWall, closedFloors } from './architecture';
-import { splitWalls } from './segments';
-import { createStudioMaterials, floorTop } from './materials';
-import { ResourcePool } from './resources';
-import { buildFurniture } from './furniture';
+import { cutawayHeight } from '@cozy/apartment-3d/camera.js';
+import { buildArchitecture, clipWall, closedFloors } from '@cozy/apartment-3d/architecture.js';
+import { splitWalls } from '@cozy/apartment-3d/segments.js';
+import { createStudioMaterials, floorTop } from '@cozy/apartment-3d/materials.js';
+import { ResourcePool } from '@cozy/apartment-3d/resources.js';
+import { buildFurniture } from '@cozy/apartment-3d/furniture.js';
 
 const wall = { id: 'a', width: 4, height: 3, x: 0, z: 0, thickness: 0.12, rotation: 0 };
 const door = { id: 'door', hostWallId: 'a', x: 0, z: 0, width: 1, height: 2, sill: 0, rotation: 0, kind: 'door' };

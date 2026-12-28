@@ -33,7 +33,7 @@ Run `python3 projects/home-bridge/bridge.py ha` or supply `--config PATH`. Resta
 
 ## Delivery and revocation
 
-The bridge polls every three seconds and refreshes telemetry every 30 seconds and after actions. Each command is claimed once in its mode. A service timeout triggers a state read without retrying the action. Brightness changes require a successful service call and a reading within one percentage point of the target.
+The bridge polls every three seconds, or every five when it uses the standalone app, and refreshes telemetry every 30 seconds and after actions. To change that, set `COZY_BRIDGE_INTERVAL` or add `--interval SECONDS` after `mock` or `ha`. Values outside 3 to 60 use the nearest limit. Commands expire after 30 seconds, so a longer interval misses some. Each cloud request may take six seconds and each Home Assistant request three. Each command is claimed once in its mode. A service timeout triggers a state read without retrying the action. Brightness changes require a successful service call and a reading within one percentage point of the target.
 
 Use a fresh `idempotency_key` for every new intent, including repeated identical actions and new attempts after expiry. To check a pending request, repeat the same arguments and key within ten minutes. A completed replay is a historical receipt. Call `get_home()` for current state. For unconfirmed requests, check the device directly before issuing any new action. The server retains keys for 30 days and prunes older records when processing new requests.
 
@@ -41,6 +41,15 @@ Use a fresh `idempotency_key` for every new intent, including repeated identical
 
 To disconnect, stop the bridge, revoke the home token in Smart Home and remove any saved token file. A 401 stops the runner. Use `disable_project("smart-home")` to remove MCP access. The home token can send telemetry, claim commands and report results. It cannot enqueue commands.
 
-Commons defaults to `https://api.cozycommons.dev`. For development, set `COZY_API_URL` to your trusted API origin. HTTP is accepted only on loopback. The bridge ignores proxy environment variables and refuses redirects.
+Commons defaults to `https://api.cozycommons.dev`. To use the [standalone app](../smart-home/README.md) after your home has moved there, set `COZY_API_URL=https://smart-home.cozycommons.dev`. For development, set it to your trusted API origin. HTTP is accepted only on loopback.
+
+The bridge picks the token header from that address:
+
+| Address | Header | Paths |
+| --- | --- | --- |
+| `https://smart-home.cozycommons.dev` | `X-Cozy-Bridge-Token: <token>` | `/api/smart-home/…` |
+| Anything else | `Authorization: Bearer <token>` | `/smart-home/…` |
+
+To choose it yourself, such as for a local copy of the app, set `COZY_BRIDGE_HEADER=X-Cozy-Bridge-Token` or add `--header X-Cozy-Bridge-Token` after `mock` or `ha`. The option takes the header's name, never the token. The bridge refuses to start with a header that `smart-home.cozycommons.dev` or `api.cozycommons.dev` cannot accept. Home Assistant always receives its own token in `Authorization`. The bridge ignores proxy environment variables and refuses redirects.
 
 Run the offline tests with `python3 -m unittest discover -s projects/home-bridge -v`.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import StudioControls from '../apartment-3d/StudioControls';
+import StudioControls from '@cozy/apartment-3d/StudioControls.jsx';
 import { Button } from '@/components/ui/button';
 
 export default function Plan3DView({ scene, selectedId, onSelect, onBack }) {
@@ -38,7 +38,7 @@ export default function Plan3DView({ scene, selectedId, onSelect, onBack }) {
       <div ref={container} className="fp-model-canvas" tabIndex={0} role="region"
         aria-label="3D plan. Drag or use arrow keys to orbit. Scroll or use plus and minus to zoom. Press F to fit." />
       {(status === 'ready' || status === 'lost') && (
-        <StudioControls engine={engine} rooms={rooms} hidden={status === 'lost'}
+        <StudioControls Button={Button} engine={engine} rooms={rooms} hidden={status === 'lost'}
           onFocus={selectedId ? () => engine.current?.focusSelected() : null} />
       )}
       {status !== 'ready' && (

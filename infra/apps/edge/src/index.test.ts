@@ -487,6 +487,29 @@ describe("MCP caller authorization", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
   });
 
+  it("forwards a device bridge token on a public route while still stripping Authorization", async () => {
+    managerFetch.mockImplementation(async (input, init) => {
+      const payload = await new Request(input, init).text();
+      expect(payload).not.toContain("cch_");
+      return Response.json({ action: "allow", role: "public", user_id: null, public_route: true });
+    });
+    const smartHome = vi.fn<(request: Request) => Promise<Response>>(async (forwarded) => {
+      expect(forwarded.headers.get("x-cozy-bridge-token")).toBe("cch_device");
+      expect(forwarded.headers.has("authorization")).toBe(false);
+      expect(forwarded.headers.get("x-commons-app-role")).toBe("public");
+      expect(forwarded.headers.has("x-commons-app-user")).toBe(false);
+      return Response.json({ commands: [] });
+    });
+    vi.stubGlobal("fetch", managerFetch);
+    const response = await worker.fetch(new Request("https://smart-home.cozycommons.dev/api/smart-home/bridge/sync", {
+      method: "POST",
+      body: "{}",
+      headers: { "X-Cozy-Bridge-Token": "cch_device", Authorization: "Bearer cch_device", "X-Commons-App-User": user },
+    }), { ...env, SMART_HOME: { fetch: smartHome } });
+    expect(response.status).toBe(200);
+    expect(smartHome).toHaveBeenCalledOnce();
+  });
+
   it("rejects a public-route MCP decision without an identity", async () => {
     managerFetch.mockResolvedValue(Response.json({
       ...allow, user_id: null, role: "public", public_route: true, caller: "mcp",
