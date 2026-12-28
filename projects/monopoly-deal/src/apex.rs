@@ -11,10 +11,12 @@ use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::linear_policy::{LinearPolicyBot, NUM_GATES};
 use crate::rng::Rng;
 use crate::search_pro::{after_counter, public_memory_sampling_multiplier, Belief, GrandmasterBot};
-use crate::suphx_net::{from_logit, SuphxNet};
+use crate::suphx::{is_steal, BELIEF_DIM, BELIEF_PER_OPP};
+use crate::suphx_net::{from_logit, SuphxNet, Upgrades};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState, Telemetry, MAX_PLAYERS};
 use std::collections::HashMap;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -1493,7 +1495,7 @@ fn top_rival(s: &GameState, q: usize) -> usize {
 }
 
 /// Whether one more card finishes a set `ps` has started on the table.
-fn one_card_short(ps: &PlayerState, cat: &[CardDef]) -> bool {
+pub(crate) fn one_card_short(ps: &PlayerState, cat: &[CardDef]) -> bool {
     Color::ALL
         .into_iter()
         .any(|c| ps.sets[c.idx()].len() + 1 == c.set_size() && ps.has_non_rainbow_in(c, cat))
@@ -3633,22 +3635,22 @@ impl ApexBot {
         line
     }
 
-    /// Plays every pick out in the same sampled worlds until its owner starts another turn, then asks the
-    /// network, or the planner without one, who is winning. Returns one value per world for each pick.
-    pub(crate) fn reply_values(
-        &self,
-        state: &GameState,
-        legal: &[Action],
-        picks: &[usize],
-        worlds: usize,
-        net: Option<&SuphxNet>,
-    ) -> Vec<Vec<f64>> {
+    /// Deals the cards `state`'s player cannot see `count` times, from public evidence.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn sample_worlds(&self, state: &GameState, count: usize, seed: u64) -> Vec<GameState> {
+        let read = Read::new(state, state.decision_player(), self.table_profile(state), self.use_public_memory);
+        let mut rng = Rng::from_seed(seed);
+        (0..count).map(|_| read.sample_world(state, &mut rng)).collect()
+    }
+
+    /// Sets up the hidden hands and planned lines on which `picks` are compared.
+    pub(crate) fn playouts(&self, state: &GameState, legal: &[Action], picks: &[usize], up: Upgrades, odds: Option<&[f32; BELIEF_DIM]>) -> Playouts<'_> {
         let me = state.decision_player();
         let read = Read::new(state, me, self.table_profile(state), self.use_public_memory);
         let blind = blind_state(state, me);
         let mut planner = Planner::new(&read);
         let main = matches!(state.decision, PendingDecision::MainTurn);
-        let lines: Vec<Vec<Action>> = picks
+        let lines = picks
             .iter()
             .map(|&i| match main {
                 true => self.line(&mut planner, &blind, legal[i]).into_iter().map(|(_, a)| a).collect(),
@@ -3656,60 +3658,18 @@ impl ApexBot {
             })
             .collect();
         let seed = state_key(&blind, &read.belief.jsn) ^ state.turn_number as u64;
-        let mut ends = Vec::with_capacity(worlds * lines.len());
-        for w in 0..worlds {
-            let mut rng = Rng::from_seed(mix(seed ^ w as u64));
-            let root = read.sample_world(state, &mut rng);
-            let noise = rng.next_u64();
-            for line in &lines {
-                let mut world = root.clone();
-                self.play_out(&mut world, line, me, &read, &mut Rng::from_seed(noise));
-                ends.push(world);
-            }
+        let odds = odds.filter(|_| up.belief);
+        let mut worlds: Vec<(GameState, u64)> = (0..if odds.is_some() { PROPOSALS } else { WORLDS })
+            .map(|w| {
+                let mut rng = Rng::from_seed(mix(seed ^ w as u64));
+                (read.sample_world(state, &mut rng), rng.next_u64())
+            })
+            .collect();
+        if let Some(kept) = odds.and_then(|odds| resample(&worlds, me, odds, &mut Rng::from_seed(mix(!seed)))) {
+            worlds = kept.into_iter().enumerate().map(|(slot, i)| (worlds[i].0.clone(), worlds[slot].1)).collect();
         }
-        let (over, open): (Vec<usize>, Vec<usize>) = (0..ends.len()).partition(|&i| ends[i].winner.is_some());
-        let mut values = vec![0.0; ends.len()];
-        over.iter().for_each(|&i| values[i] = (ends[i].winner == Some(me)) as u8 as f64);
-        let odds = match net {
-            Some(net) => net.win_probs(&open.iter().map(|&i| ends[i].clone()).collect::<Vec<_>>(), me),
-            None => {
-                let guess = |&i: &usize| from_logit(self.win_logit(&ends[i], utility(&ends[i], me, &read)));
-                open.iter().map(guess).collect()
-            }
-        };
-        open.iter().zip(odds).for_each(|(&i, p)| values[i] = p);
-        (0..lines.len()).map(|k| values.iter().skip(k).step_by(lines.len()).copied().collect()).collect()
-    }
-
-    /// Follows the planned `line` while it is legal. Every other choice is a quick noisy one.
-    fn play_out(&self, world: &mut GameState, line: &[Action], me: usize, read: &Read, rng: &mut Rng) {
-        const NOISE: f64 = 2.5;
-        let mut line = line.iter();
-        world.step(*line.next().unwrap());
-        let mut left = world.active_player != me;
-        let mut on_plan = true;
-        for _ in 0..240 {
-            left |= world.active_player != me;
-            let mine = world.active_player == me && matches!(world.decision, PendingDecision::MainTurn);
-            if world.is_terminal() || (left && mine) {
-                return;
-            }
-            let legal = world.legal_actions();
-            if legal.is_empty() {
-                return;
-            }
-            let planned = (mine && on_plan).then(|| line.next()).flatten().filter(|a| legal.contains(a));
-            on_plan &= !mine || planned.is_some();
-            let a = planned.copied().unwrap_or_else(|| {
-                if is_card_play(world) {
-                    let tactics = Tactics::new(world, read);
-                    best_by(&legal, |a| tactics.score(a) + NOISE * rng.next_f64()).unwrap_or(legal[0])
-                } else {
-                    reply_policy(world, &legal, read)
-                }
-            });
-            world.step(a);
-        }
+        worlds.truncate(WORLDS);
+        Playouts { bot: self, me, read, lines, worlds, up }
     }
 
     /// Win-odds logit for a planner utility. The planner is too hopeful, more so at bigger tables, so
@@ -4541,6 +4501,145 @@ fn select_move(moves: &[RootMove], effort: &Effort) -> Action {
     }
 }
 
+/// Hidden hands sampled for each search. Every candidate meets the same ones.
+pub(crate) const WORLDS: usize = 16;
+const PROPOSALS: usize = 32;
+/// Simulated plays a rival may spend looking for a win in a playout.
+const LETHAL_NODES: usize = 32;
+
+/// Picks to compare, the worlds they share, and how players in them behave.
+pub(crate) struct Playouts<'a> {
+    bot: &'a ApexBot,
+    me: usize,
+    read: Read,
+    lines: Vec<Vec<Action>>,
+    worlds: Vec<(GameState, u64)>,
+    up: Upgrades,
+}
+
+impl Playouts<'_> {
+    /// Plays each pick out in the same worlds until its owner has had `rounds` more turns start, then asks
+    /// the network, or the planner without one, who is winning. Returns one value per world for each pick.
+    pub(crate) fn values(&self, net: Option<&SuphxNet>, picks: &[usize], worlds: Range<usize>, rounds: usize) -> Vec<Vec<f64>> {
+        let me = self.me;
+        let mut ends = Vec::with_capacity(worlds.len() * picks.len());
+        for (root, noise) in &self.worlds[worlds] {
+            for &k in picks {
+                let mut world = root.clone();
+                self.play_out(&mut world, &self.lines[k], &mut Rng::from_seed(*noise), rounds);
+                ends.push(world);
+            }
+        }
+        let (over, open): (Vec<usize>, Vec<usize>) = (0..ends.len()).partition(|&i| ends[i].winner.is_some());
+        let mut values = vec![0.0; ends.len()];
+        over.iter().for_each(|&i| values[i] = (ends[i].winner == Some(me)) as u8 as f64);
+        let odds = match net {
+            Some(net) => net.win_probs(&open.iter().map(|&i| ends[i].clone()).collect::<Vec<_>>(), me),
+            None => {
+                let guess = |&i: &usize| from_logit(self.bot.win_logit(&ends[i], utility(&ends[i], me, &self.read)));
+                open.iter().map(guess).collect()
+            }
+        };
+        open.iter().zip(odds).for_each(|(&i, p)| values[i] = p);
+        (0..picks.len()).map(|k| values.iter().skip(k).step_by(picks.len()).copied().collect()).collect()
+    }
+
+    /// Follows the planned `line` while it is legal. Every other choice is a quick noisy one.
+    fn play_out(&self, world: &mut GameState, line: &[Action], rng: &mut Rng, mut rounds: usize) {
+        const NOISE: f64 = 2.5;
+        let (me, read) = (self.me, &self.read);
+        let mut line = line.iter();
+        world.step(*line.next().unwrap());
+        let mut left = world.active_player != me;
+        let mut on_plan = true;
+        let mut hopeless = None;
+        for _ in 0..240 * rounds {
+            left |= world.active_player != me;
+            let mine = world.active_player == me && matches!(world.decision, PendingDecision::MainTurn);
+            if left && mine {
+                rounds -= 1;
+                left = false;
+            }
+            if world.is_terminal() || rounds == 0 {
+                return;
+            }
+            let legal = world.legal_actions();
+            if legal.is_empty() {
+                return;
+            }
+            let planned = (mine && on_plan).then(|| line.next()).flatten().filter(|a| legal.contains(a));
+            on_plan &= !mine || planned.is_some();
+            let lethal = || {
+                let turn = Some(world.turn_number);
+                if !self.up.lethal || planned.is_some() || hopeless == turn || !matches!(world.decision, PendingDecision::MainTurn) {
+                    return None;
+                }
+                let found = self.bot.lethal.quick_lethal(world, LETHAL_NODES).filter(|&(a, p)| p >= LETHAL_THRESHOLD && legal.contains(&a));
+                if found.is_none() {
+                    hopeless = turn;
+                }
+                found.map(|(a, _)| a)
+            };
+            let a = planned.copied().or_else(lethal).unwrap_or_else(|| {
+                if is_card_play(world) {
+                    let tactics = Tactics::new(world, read);
+                    best_by(&legal, |a| tactics.score(a) + NOISE * rng.next_f64()).unwrap_or(legal[0])
+                } else {
+                    reply_policy(world, &legal, read)
+                }
+            });
+            world.step(a);
+        }
+    }
+}
+
+/// Indices of `WORLDS` proposals drawn so rivals hold blockers and thefts as often as `odds` says. `None` when
+/// too few proposals carry the weight.
+fn resample(worlds: &[(GameState, u64)], me: usize, odds: &[f32; BELIEF_DIM], rng: &mut Rng) -> Option<Vec<usize>> {
+    const STEP: f64 = 2.0;
+    let n = worlds.len();
+    let mut weight = vec![1.0f64; n];
+    for slot in 0..worlds[0].0.num_players - 1 {
+        let held: Vec<(usize, bool, bool)> = worlds
+            .iter()
+            .map(|(s, _)| {
+                let hand = &s.players[(me + 1 + slot) % s.num_players].hand;
+                let count = |keep: &dyn Fn(CardKind) -> bool| hand.iter().filter(|&&id| keep(s.catalog[id as usize].kind)).count();
+                (count(&|k| k == CardKind::JustSayNo).min(2), count(&|k| k == CardKind::DealBreaker) > 0, count(&is_steal) > 0)
+            })
+            .collect();
+        let q = |i: usize| odds[slot * BELIEF_PER_OPP + i] as f64;
+        let (any, two) = (q(0), q(1).min(q(0)));
+        let mut fit = |class: &dyn Fn(usize) -> usize, want: &[f64]| {
+            let mut have = vec![0.0; want.len()];
+            (0..n).for_each(|i| have[class(i)] += 1.0 / n as f64);
+            let seen: f64 = want.iter().zip(&have).filter(|(_, h)| **h > 0.0).map(|(w, _)| w).sum();
+            for (i, w) in weight.iter_mut().enumerate() {
+                let c = class(i);
+                *w *= (want[c] / seen.max(1e-6) / have[c]).clamp(1.0 / STEP, STEP);
+            }
+        };
+        fit(&|i| held[i].0, &[1.0 - any, any - two, two]);
+        fit(&|i| held[i].1 as usize, &[1.0 - q(2), q(2)]);
+        fit(&|i| held[i].2 as usize, &[1.0 - q(3), q(3)]);
+    }
+    let total: f64 = weight.iter().sum();
+    if total * total < WORLDS as f64 * weight.iter().map(|w| w * w).sum::<f64>() {
+        return None;
+    }
+    let step = total / WORLDS as f64;
+    let (mut at, mut reached, mut out) = (rng.next_f64() * step, 0.0, Vec::with_capacity(WORLDS));
+    for (i, w) in weight.iter().enumerate() {
+        reached += w;
+        while at < reached && out.len() < WORLDS {
+            out.push(i);
+            at += step;
+        }
+    }
+    out.resize(WORLDS, n - 1);
+    Some(out)
+}
+
 impl Bot for ApexBot {
     fn name(&self) -> &str {
         &self.label
@@ -5207,6 +5306,47 @@ mod tests {
         let s_stay = points(&blind_state(&behind, 0), 0, &read);
         let s_break = points(&blind_state(&knocked_down, 0), 0, &read);
         assert!(s_break > s_stay, "breaking leader's 2nd set must beat staying behind: {s_break} vs {s_stay}");
+    }
+
+    #[test]
+    fn resampled_worlds_follow_the_network_and_keep_every_card() {
+        let s = GameState::new(Ruleset::NoMercy, 3, 21);
+        let bot = ApexBot::new("apex", 0);
+        let worlds: Vec<(GameState, u64)> = bot.sample_worlds(&s, 32, 4).into_iter().map(|w| (w, 0)).collect();
+        let has = |w: &GameState, o: usize| w.players[o].has_jsn(&w.catalog);
+        let share = |kept: &[usize]| kept.iter().filter(|&&i| has(&worlds[i].0, 1)).count();
+        let before = share(&(0..32).collect::<Vec<_>>()) as f64 / 32.0;
+        let odds = |any: f32| {
+            let mut odds = [0.3f32; BELIEF_DIM];
+            (odds[0], odds[1]) = (any, 0.05);
+            odds
+        };
+        let kept = |any: f32| resample(&worlds, 0, &odds(any), &mut Rng::from_seed(1));
+        let (rare, common) = (kept(before as f32 * 0.6), kept((before as f32 * 1.5).min(0.95)));
+        let (rare, common) = (rare.unwrap(), common.unwrap());
+        assert_eq!((rare.len(), common.len()), (WORLDS, WORLDS));
+        assert!(share(&rare) < share(&common));
+        for (w, _) in &worlds {
+            w.verify_invariants().unwrap();
+            assert_eq!(w.players[0].hand, s.players[0].hand);
+            assert!((0..3).all(|o| w.players[o].hand.len() == s.players[o].hand.len()));
+        }
+    }
+
+    #[test]
+    fn simulated_players_see_their_own_win_and_nobody_elses() {
+        let mut setup = Setup::new(Ruleset::Classic, 2);
+        for c in [Color::Brown, Color::Utility] {
+            setup = setup.set(0, c, &[natural(c), natural(c)]);
+        }
+        let near = setup.set(0, Color::DarkBlue, &[natural(Color::DarkBlue)]).hand(0, &[natural(Color::DarkBlue)]).done();
+        let bot = ApexBot::new("apex", 0);
+        let (a, p) = bot.lethal.quick_lethal(&near, LETHAL_NODES).unwrap();
+        assert_eq!((a, p), (Action::PlayProperty { hand_idx: 0, color: Color::DarkBlue }, 1.0));
+        let mut theirs = near.clone();
+        let card = theirs.players[0].hand.pop().unwrap();
+        theirs.players[1].hand.push(card);
+        assert_eq!(bot.lethal.quick_lethal(&theirs, LETHAL_NODES), None);
     }
 
     fn with_fixes(ruleset: Ruleset, players: usize, fixes: u32) -> ApexProfile {
