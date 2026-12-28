@@ -250,6 +250,28 @@ describe('Black Ops shell boot', () => {
     expect([writes, layouts]).toEqual([2, 2]);
   });
 
+  it('reads only what the corner shows while the drawer is closed, and everything once it opens', () => {
+    const page = new DOMParser().parseFromString(shell(), 'text/html');
+    const hud = page.getElementById('hud');
+    const stats = [143.6, 61.2, 40, 31.25, 6.96, 4096];
+    const asked = [];
+    const Module = { _rex_webgpu_perf_stat: (i) => { asked.push(i); return stats[i]; } };
+    const [setDrawer, tick] = new Function('$', 'document', 'window', 'Module', 'navigator', 'hud', 'toggle', 'canvas', 'started', 'shaderStat', 'updateAudioButton', `
+      ${shellSlice('function setDrawer(open)', 'function formatBytes(')}
+      ${shellSlice('// The game waits while its frame times are read', 'setInterval(tick, 1000);')}
+      return [setDrawer, tick];
+    `)((id) => page.getElementById(id), page, { Module }, Module, {}, hud, page.createElement('button'), { focus() {} }, false, () => null, () => {});
+    const text = (id) => page.getElementById(id).textContent;
+    hud.classList.add('collapsed');
+    tick();
+    expect(asked).toEqual([5, 0, 1]);
+    expect([text('corner-text'), text('fps')]).toEqual(['BO1 · 144 fps (1% 61)', '– fps']);
+    setDrawer(true);
+    expect(['corner-text', 'fps', 'frametime', 'fps-1pct', 'fps-01pct', 'frame-max'].map(text))
+      .toEqual(['BO1 · 144 fps (1% 61)', '144 fps', '7.0 ms', '1% low: 61 fps', '0.1% low: 40 fps', 'max: 31.3 ms']);
+    expect(page.getElementById('fps-1pct').dataset.state).toBe('warn');
+  });
+
   it('keeps the menu inside the stage, so that it shows in fullscreen', () => {
     const page = new DOMParser().parseFromString(shell(), 'text/html');
     const names = [...page.querySelectorAll('#stage #paused button')].map((button) => button.textContent);

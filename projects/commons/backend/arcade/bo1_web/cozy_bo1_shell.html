@@ -378,6 +378,7 @@
       toggle.setAttribute('aria-expanded', String(open));
       if (open && document.pointerLockElement) document.exitPointerLock();
       if (!open && started) canvas.focus();
+      if (open) tick();
     }
     function formatBytes(bytes) {
       var units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -641,27 +642,35 @@
     window.addEventListener('pagehide', flushShaderCache);
     document.addEventListener('visibilitychange', function() { if (document.hidden) flushShaderCache(); });
 
+    // The game waits while its frame times are read, so a closed drawer reads only what the corner shows.
     function tick() {
+      var open = !hud.classList.contains('collapsed');
+      if (window.Module && Module._rex_webgpu_perf_stat && Module._rex_webgpu_perf_stat(5) > 0) {
+        var avgFps = Module._rex_webgpu_perf_stat(0);
+        var low1 = Module._rex_webgpu_perf_stat(1);
+        $('corner-text').textContent = 'BO1 · ' + avgFps.toFixed(0) + ' fps (1% ' + low1.toFixed(0) + ')';
+        if (open) showSpeed(avgFps, low1);
+      }
+      if (open) showDetails();
+    }
+    function showSpeed(avgFps, low1) {
+      var low01 = Module._rex_webgpu_perf_stat(2);
+      var maxMs = Module._rex_webgpu_perf_stat(3);
+      var avgMs = Module._rex_webgpu_perf_stat(4);
+      $('fps').textContent = avgFps.toFixed(0) + ' fps';
+      $('frametime').textContent = avgMs.toFixed(1) + ' ms';
+      $('fps-1pct').textContent = '1% low: ' + low1.toFixed(0) + ' fps';
+      $('fps-1pct').dataset.state = low1 >= 120 ? 'ok' : (low1 >= 60 ? 'warn' : 'error');
+      $('fps-01pct').textContent = '0.1% low: ' + low01.toFixed(0) + ' fps';
+      $('frame-max').textContent = 'max: ' + maxMs.toFixed(1) + ' ms';
+    }
+    function showDetails() {
       var pads = navigator.getGamepads ? navigator.getGamepads() : [];
       var pills = $('pads').children;
       for (var i = 0; i < 4; ++i) {
         var pad = pads[i];
         pills[i].textContent = 'Pad ' + (i + 1) + ' ' + (pad && pad.connected ? pad.id.replace(/\s*\(.*$/, '').slice(0, 18) : '–');
         pills[i].dataset.state = pad && pad.connected ? 'ok' : 'idle';
-      }
-      if (window.Module && Module._rex_webgpu_perf_stat && Module._rex_webgpu_perf_stat(5) > 0) {
-        var avgFps = Module._rex_webgpu_perf_stat(0);
-        var low1 = Module._rex_webgpu_perf_stat(1);
-        var low01 = Module._rex_webgpu_perf_stat(2);
-        var maxMs = Module._rex_webgpu_perf_stat(3);
-        var avgMs = Module._rex_webgpu_perf_stat(4);
-        $('fps').textContent = avgFps.toFixed(0) + ' fps';
-        $('frametime').textContent = avgMs.toFixed(1) + ' ms';
-        $('fps-1pct').textContent = '1% low: ' + low1.toFixed(0) + ' fps';
-        $('fps-1pct').dataset.state = low1 >= 120 ? 'ok' : (low1 >= 60 ? 'warn' : 'error');
-        $('fps-01pct').textContent = '0.1% low: ' + low01.toFixed(0) + ' fps';
-        $('frame-max').textContent = 'max: ' + maxMs.toFixed(1) + ' ms';
-        $('corner-text').textContent = 'BO1 · ' + avgFps.toFixed(0) + ' fps (1% ' + low1.toFixed(0) + ')';
       }
       if (shaderStat(0) !== null) {
         $('cache-stats').textContent = shaderStat(0) ? shaderStat(1) + ' hits, ' + shaderStat(2) + ' misses, ' + shaderStat(3) + ' Tint compiles, ' + shaderStat(4) + ' stored' : 'off (no OPFS)';
