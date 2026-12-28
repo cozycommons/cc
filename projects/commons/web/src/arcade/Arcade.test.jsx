@@ -461,6 +461,12 @@ it('uses unscored Practice for a signed-in player and discards a late ghost', as
  expect(asked('explainMove')).toMatchObject({lane:'why',request:{rank:'SSU'}});
  fireEvent.click(screen.getByRole('button',{name:'Test mode'}));
  expect(screen.queryByText(/on ghost 1/)).toBeNull();
+ const crashed=worker;
+ await act(async()=>crashed.onerror());
+ expect(screen.getByText('The coach stopped. Review tries again.')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Why?'}));
+ expect(worker).not.toBe(crashed);
+ expect(asked('explainMove')).toMatchObject({lane:'why',request:{rank:'SSU'}});
  expect(screen.queryByRole('button',{name:'Your runs'})).toBeNull();
  expect(fetch.mock.calls.filter(([,options])=>options.method!=='GET').map(([url])=>url)).toEqual([
   'http://localhost:8000/arcade/guest/sessions',

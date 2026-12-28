@@ -506,7 +506,7 @@ export default function Arcade() {
     const send = message => frame.current?.contentWindow?.postMessage(message, frameOrigin);
     if (practicing) {
       try {
-        coach.current = createPracticeCoach({client: startCoach(), rank: coachRank, unaided, onChange: setCoachView,
+        coach.current = createPracticeCoach({client: startCoach(), reconnect: startCoach, rank: coachRank, unaided, onChange: setCoachView,
           showGhosts: (serial, ghosts) => send({type: 'arcade-coach-plan', serial, ghosts})});
       } catch {
         setCoachUnavailable(true);
