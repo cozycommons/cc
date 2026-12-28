@@ -1,4 +1,4 @@
-"""Entry point: `python -m python.suphx.cli <pretrain|ppo|eval> ...`, from `projects/monopoly-deal`."""
+"""Entry point: `python -m python.suphx.cli <stage> ...`, from `projects/monopoly-deal`."""
 
 from __future__ import annotations
 
@@ -6,12 +6,15 @@ import argparse
 import sys
 from typing import List, Optional
 
-from . import evaluate, pretrain, train_ppo
+from . import evaluate, pretrain, train_ppo, v2_check, v2_export, v2_train
 
 STAGES = {
     "pretrain": (pretrain, "learn from an MDSX1 export of the champion's games"),
     "ppo": (train_ppo, "improve by playing ApexBot and past selves"),
     "eval": (evaluate, "held-out match, calibration, hand reading and disagreements"),
+    "train-v2": (v2_train, "distil searched MDSX2 decisions into the v2 network"),
+    "export-v2": (v2_export, "pack a v2 checkpoint into an MDSW2 file"),
+    "check-v2": (v2_check, "validate MDSX2 shards and MDSW2 files"),
 }
 
 
