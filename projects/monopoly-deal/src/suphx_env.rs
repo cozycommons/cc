@@ -74,21 +74,33 @@ pub(crate) fn capped(legal: &[Action], cap: usize) -> Vec<usize> {
 /// `capped`, but `pick` always survives by replacing its nearest kept sibling. Also returns the
 /// position of `pick`.
 pub(crate) fn capped_with(legal: &[Action], cap: usize, pick: usize) -> (Vec<usize>, usize) {
-    let mut kept = capped(legal, cap);
-    if !kept.contains(&pick) {
-        let swap = (0..kept.len())
-            .filter(|&at| discriminant(&legal[kept[at]]) == discriminant(&legal[pick]))
-            .min_by_key(|&at| kept[at].abs_diff(pick))
-            .unwrap_or(kept.len() - 1);
-        kept[swap] = pick;
-        kept.sort_unstable();
-    }
+    let kept = capped_keeping(legal, cap, &[pick]);
     let at = kept.iter().position(|&i| i == pick).unwrap();
     (kept, at)
 }
 
+/// `capped`, but every one of `picks` survives by replacing its nearest kept sibling.
+pub(crate) fn capped_keeping(legal: &[Action], cap: usize, picks: &[usize]) -> Vec<usize> {
+    assert!(picks.len() <= cap);
+    let mut kept = capped(legal, cap);
+    for &pick in picks {
+        if !kept.contains(&pick) {
+            let free = |&at: &usize| !picks.contains(&kept[at]);
+            let swap = (0..kept.len())
+                .filter(|&at| discriminant(&legal[kept[at]]) == discriminant(&legal[pick]))
+                .filter(free)
+                .min_by_key(|&at| kept[at].abs_diff(pick))
+                .or_else(|| (0..kept.len()).rev().find(free))
+                .unwrap();
+            kept[swap] = pick;
+            kept.sort_unstable();
+        }
+    }
+    kept
+}
+
 /// Complete sets of `seat` and of its strongest opponent.
-fn set_counts(state: &GameState, seat: usize) -> (u8, u8) {
+pub(crate) fn set_counts(state: &GameState, seat: usize) -> (u8, u8) {
     let best = opponents(state, seat).map(|(_, ps)| ps.complete_sets_count(&state.catalog)).max();
     (state.players[seat].complete_sets_count(&state.catalog), best.unwrap_or(0))
 }
@@ -445,16 +457,26 @@ pub fn export_suphx_with_teacher(
     header.extend(0u64.to_le_bytes());
     file.write_all(&header)?;
 
+    write_games(&mut file, cfg.games, cfg.threads, |game| record_game(cfg, bot, teacher, game))
+}
+
+/// Appends the records of every game in order, then fills in their count.
+pub(crate) fn write_games(
+    file: &mut File,
+    games: usize,
+    threads: usize,
+    record: impl Fn(usize) -> (u64, Vec<u8>) + Sync,
+) -> io::Result<u64> {
     let next = AtomicUsize::new(0);
-    let threads = cfg.threads.max(1);
+    let threads = threads.max(1);
     let (sender, receiver) = sync_channel(threads);
     let mut samples = 0;
     std::thread::scope(|scope| -> io::Result<()> {
         for _ in 0..threads {
-            let (sender, next) = (sender.clone(), &next);
+            let (sender, next, record) = (sender.clone(), &next, &record);
             scope.spawn(move || loop {
                 let game = next.fetch_add(1, Ordering::Relaxed);
-                if game >= cfg.games || sender.send((game, record_game(cfg, bot, teacher, game))).is_err() {
+                if game >= games || sender.send((game, record(game))).is_err() {
                     break;
                 }
             });

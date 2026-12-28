@@ -17,7 +17,7 @@ pub(super) struct Find {
     error: f64,
 }
 
-fn move_class(s: &GameState, a: Action) -> &'static str {
+pub(super) fn move_class(s: &GameState, a: Action) -> &'static str {
     use Action::*;
     let me = &s.players[s.decision_player()];
     let cat = &s.catalog;
@@ -131,7 +131,7 @@ fn position(s: &GameState) -> String {
     )
 }
 
-fn phase(s: &GameState, me: usize) -> &'static str {
+pub(super) fn phase(s: &GameState, me: usize) -> &'static str {
     let sets = |p: usize| s.players[p].complete_sets_count(&s.catalog).min(2);
     let rival = (0..s.num_players).filter(|&o| o != me).map(sets).max().unwrap_or(0);
     match (sets(me), rival) {
@@ -143,7 +143,7 @@ fn phase(s: &GameState, me: usize) -> &'static str {
 }
 
 /// The champion settles what the player still owes this turn, because the planner can pay in parts and hand over the game.
-fn wins(judge: &ApexBot, champ: &DealFishBot, mut s: GameState, first: Action, me: usize, seed: u64) -> f64 {
+pub(super) fn wins(judge: &ApexBot, champ: &DealFishBot, mut s: GameState, first: Action, me: usize, seed: u64) -> f64 {
     let mut rng = Rng::from_seed(seed);
     let turn = s.turn_number;
     s.step(first);
@@ -161,6 +161,14 @@ fn wins(judge: &ApexBot, champ: &DealFishBot, mut s: GameState, first: Action, m
     (s.winner == Some(me)) as u8 as f64
 }
 
+/// The planner that finishes measured games. A small budget changes both sides alike.
+pub(super) fn judge() -> ApexBot {
+    ApexBot::new("judge", 0).with_plan_budget(48)
+}
+
+/// Positions measured per game, so one long game cannot crowd out the others.
+const PER_GAME: usize = 4;
+
 struct Split {
     state: GameState,
     ply: usize,
@@ -169,7 +177,7 @@ struct Split {
     odds: f64,
 }
 
-/// Plays one game between copies of the champion and measures one random disagreement of every kind in it.
+/// Plays one game between copies of the champion and measures up to `PER_GAME` of its disagreements, each of another kind.
 fn mine_game(champ: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64, worlds: usize) -> (Vec<Find>, BTreeMap<String, usize>) {
     let mut s = GameState::new(net.ruleset, net.num_players, seed);
     let mut pick = Rng::from_seed(!seed);
@@ -197,7 +205,11 @@ fn mine_game(champ: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64,
         }
         s.step(legal[ours]);
     }
-    let judge = ApexBot::new("judge", 0);
+    while kept.len() > PER_GAME {
+        let drop = kept.keys().nth(pick.gen_range(kept.len())).unwrap().clone();
+        kept.remove(&drop);
+    }
+    let judge = judge();
     let finds = kept
         .into_iter()
         .map(|(motif, split)| {

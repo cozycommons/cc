@@ -36,12 +36,28 @@
 //! With `f32` and `f16` every number has that type. With `int8_per_row` a linear weight is `out`
 //! `f32` scales, then `out * in` `i8` steps with `weight = scale[row] * step`. Biases and norms
 //! stay `f32`.
+//!
+//! # `MDSW2` files
+//!
+//! The same header with magic `MDSW2` and version 2, the same layers, then what the action scorer adds to the
+//! first action layer. These are always `f32`, and all zeros give the `MDSW1` network back:
+//!
+//! | tensor | shape |
+//! | --- | --- |
+//! | target projection, weight and bias | `[d, 16 + 28]`, `[d]` |
+//! | color from, color to | `[11, d]` each |
+//! | card bucket | `[32, d]` |
+//! | flags, weight and bias | `[d, 8]`, `[d]` |
+//!
+//! The target projection reads the largest belief and the mean board over the opponents the action hits. These
+//! networks see `features_v2.rs` instead of `features.rs`.
 
-use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase};
+use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, WORLDS};
 use crate::bots::Bot;
 use crate::cards::Ruleset;
 use crate::coach::opponent_radar;
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
+use crate::features_v2::{encode_action_codes, encode_obs_v2, CARD_BUCKETS, CODE_DIM, COLOR_CODES, FLAG_BITS};
 use crate::rng::Rng;
 use crate::state::{Action, GameState, PendingDecision, MAX_FLIPS_PER_TURN, MAX_PLAYERS};
 use crate::suphx::{BELIEF_DIM, BELIEF_PER_OPP};
@@ -49,6 +65,10 @@ use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod experiments;
+#[cfg(not(target_arch = "wasm32"))]
+mod audit;
+#[cfg(not(target_arch = "wasm32"))]
+mod export;
 #[cfg(not(target_arch = "wasm32"))]
 mod head_to_head;
 #[cfg(not(target_arch = "wasm32"))]
@@ -58,6 +78,11 @@ pub(crate) use probes::{Concept, Probe};
 
 const MAGIC: &[u8; 5] = b"MDSW1";
 const VERSION: u8 = 1;
+const MAGIC_V2: &[u8; 5] = b"MDSW2";
+const VERSION_V2: u8 = 2;
+/// Where `encode_obs` puts the opponents, and how much it says about each.
+const OPPONENT_AT: usize = 94;
+const OPPONENT_WIDTH: usize = 28;
 /// PyTorch's default `LayerNorm` epsilon.
 const NORM_EPS: f32 = 1e-5;
 /// Far above any trained size, so a corrupt header cannot ask for a huge allocation.
@@ -92,6 +117,17 @@ fn f16_to_f32(bits: u16) -> f32 {
         31 => f32::from_bits(sign | 0x7F80_0000 | fraction << 13),
         _ => f32::from_bits(sign | (exponent + 112) << 23 | fraction << 13),
     }
+}
+
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn f32_to_f16(x: f32) -> u16 {
+    let bits = x.to_bits();
+    let sign = (bits >> 16 & 0x8000) as u16;
+    let exponent = (bits >> 23 & 0xFF) as i32 - 112;
+    if exponent <= 0 {
+        return sign | (x.abs() * 16_777_216.0).round() as u16;
+    }
+    sign | (((exponent as u32) << 10) + ((bits & 0x7F_FFFF) >> 13) + (bits >> 12 & 1)) as u16
 }
 
 struct Reader<'a> {
@@ -151,31 +187,37 @@ fn finite(values: Vec<f32>) -> Result<Vec<f32>, String> {
 }
 
 /// Explicit lanes, because strict float order blocks auto-vectorization.
-#[inline]
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut lanes = [0.0f32; 8];
-    let (ac, bc) = (a.chunks_exact(8), b.chunks_exact(8));
-    let tail: f32 = ac.remainder().iter().zip(bc.remainder()).map(|(x, y)| x * y).sum();
-    for (x, y) in ac.zip(bc) {
-        for i in 0..8 {
-            lanes[i] += x[i] * y[i];
-        }
+    let ((ac, at), (bc, bt)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+    for (x, y) in ac.iter().zip(bc) {
+        let s = |i: usize| lanes[i] + x[i] * y[i];
+        lanes = [s(0), s(1), s(2), s(3), s(4), s(5), s(6), s(7)];
     }
-    lanes.iter().sum::<f32>() + tail
+    lanes.iter().sum::<f32>() + at.iter().zip(bt).map(|(x, y)| x * y).sum::<f32>()
 }
 
 /// The same number from eight positions. Reading each weight once for all of them is about twice as fast.
 type Wide = [f32; 8];
 
-fn dot_wide<const ROWS: usize>(rows: [&[f32]; ROWS], x: &[Wide]) -> [Wide; ROWS] {
-    let mut out = [[0.0; 8]; ROWS];
-    for (k, x) in x.iter().enumerate() {
-        for (sum, row) in out.iter_mut().zip(&rows) {
-            let w = row[k];
-            sum.iter_mut().zip(x).for_each(|(s, x)| *s += w * x);
-        }
+#[inline(always)]
+fn add_scaled(sum: Wide, w: f32, x: &Wide) -> Wide {
+    let s = |i: usize| sum[i] + w * x[i];
+    [s(0), s(1), s(2), s(3), s(4), s(5), s(6), s(7)]
+}
+
+/// Four rows at a time in separate locals, which the compiler keeps in vector registers.
+fn dot_wide(rows: [&[f32]; 4], x: &[Wide]) -> [Wide; 4] {
+    let n = x.len();
+    let [a, b, c, d] = rows.map(|row| &row[..n]);
+    let [mut p, mut q, mut r, mut s] = [[0.0; 8]; 4];
+    for (k, v) in x.iter().enumerate() {
+        p = add_scaled(p, a[k], v);
+        q = add_scaled(q, b[k], v);
+        r = add_scaled(r, c[k], v);
+        s = add_scaled(s, d[k], v);
     }
-    out
+    [p, q, r, s]
 }
 
 struct Linear {
@@ -189,16 +231,20 @@ impl Linear {
         self.weight.chunks_exact(self.input).zip(&self.bias).map(|(row, b)| dot(row, x) + b).collect()
     }
 
-    fn run_wide(&self, x: &[Wide]) -> Vec<Wide> {
-        let mut out = Vec::with_capacity(self.bias.len());
+    /// Finishes four rows for every group before it reads the next four, because the weights do not fit in cache.
+    fn run_wide(&self, groups: &[Vec<Wide>]) -> Vec<Vec<Wide>> {
+        let mut out: Vec<Vec<Wide>> = groups.iter().map(|_| Vec::with_capacity(self.bias.len())).collect();
         let blocks = self.weight.chunks_exact(4 * self.input);
         let rest = blocks.remainder().chunks_exact(self.input);
         for block in blocks {
-            out.extend(dot_wide::<4>(std::array::from_fn(|r| &block[r * self.input..][..self.input]), x));
+            let rows = std::array::from_fn(|r| &block[r * self.input..][..self.input]);
+            out.iter_mut().zip(groups).for_each(|(out, x)| out.extend(dot_wide(rows, x)));
         }
-        out.extend(rest.flat_map(|row| dot_wide([row], x)));
-        for (sums, b) in out.iter_mut().zip(&self.bias) {
-            sums.iter_mut().for_each(|s| *s += b);
+        for (out, x) in out.iter_mut().zip(groups) {
+            out.extend(rest.clone().map(|row| row.iter().zip(x).fold([0.0; 8], |sum, (&w, x)| add_scaled(sum, w, x))));
+            for (sums, b) in out.iter_mut().zip(&self.bias) {
+                sums.iter_mut().for_each(|s| *s += b);
+            }
         }
         out
     }
@@ -237,8 +283,19 @@ fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
+/// `exp` without a library call, so loops over it vectorize. The relative error stays below 2e-7.
+#[inline(always)]
+fn exp_fast(x: f32) -> f32 {
+    const ROUND: f32 = 12_582_912.0;
+    let x = x.clamp(-87.0, 88.0);
+    let n = (x * std::f32::consts::LOG2_E + ROUND) - ROUND;
+    let r = (x - n * 0.693_359_4) + n * 2.121_944_4e-4;
+    let p = [1.398_199_9e-3, 8.333_452e-3, 4.166_579_6e-2, 0.166_666_65, 0.5].iter().fold(1.987_569_1e-4, |p, c| p * r + c);
+    (p * r * r + r + 1.0) * f32::from_bits((((n as i32) + 127) << 23) as u32)
+}
+
 fn silu(x: &mut [f32]) {
-    x.iter_mut().for_each(|v| *v *= sigmoid(*v));
+    x.iter_mut().for_each(|v| *v *= 1.0 / (1.0 + exp_fast(-*v)));
 }
 
 fn softmax(logits: &[f32]) -> Vec<f32> {
@@ -259,11 +316,65 @@ impl Mlp {
         self.1.run(&mid)
     }
 
-    fn run_wide(&self, x: &[Wide]) -> Vec<Wide> {
-        let mut mid = self.0.run_wide(x);
-        silu(mid.as_flattened_mut());
+    fn run_wide(&self, groups: &[Vec<Wide>]) -> Vec<Vec<Wide>> {
+        let mut mid = self.0.run_wide(groups);
+        mid.iter_mut().for_each(|x| silu(x.as_flattened_mut()));
         self.1.run_wide(&mid)
     }
+}
+
+/// What `MDSW2` adds to the first action layer.
+struct Fusion {
+    target: Linear,
+    color_from: Vec<f32>,
+    color_to: Vec<f32>,
+    card: Vec<f32>,
+    flags: Linear,
+}
+
+impl Fusion {
+    fn read(r: &mut Reader, d: usize) -> Result<Self, String> {
+        r.quant = Quant::F32;
+        Ok(Self {
+            target: r.linear(BELIEF_PER_OPP + OPPONENT_WIDTH, d)?,
+            color_from: r.floats(COLOR_CODES * d)?,
+            color_to: r.floats(COLOR_CODES * d)?,
+            card: r.floats(CARD_BUCKETS * d)?,
+            flags: r.linear(FLAG_BITS, d)?,
+        })
+    }
+
+    fn add(&self, key: &mut [f32], obs: &[f32; OBS_DIM], belief: &[f32; BELIEF_DIM], rivals: usize, code: &[u8; CODE_DIM]) {
+        let d = key.len();
+        let [hits, from, to, card, flags] = *code;
+        let mut target = [0.0f32; BELIEF_PER_OPP + OPPONENT_WIDTH];
+        let (hands, board) = target.split_at_mut(BELIEF_PER_OPP);
+        let slots: Vec<usize> = (0..rivals).filter(|s| hits >> s & 1 == 1).collect();
+        for &s in &slots {
+            hands.iter_mut().zip(&belief[s * BELIEF_PER_OPP..]).for_each(|(m, &p)| *m = m.max(p));
+            board.iter_mut().zip(&obs[OPPONENT_AT + s * OPPONENT_WIDTH..]).for_each(|(m, &x)| *m += x / slots.len() as f32);
+        }
+        let bits: [f32; FLAG_BITS] = std::array::from_fn(|b| (flags >> b & 1) as f32);
+        let row = |table: &[f32], at: u8| table[at as usize * d..][..d].to_vec();
+        for part in [
+            self.target.run(&target),
+            row(&self.color_from, from),
+            row(&self.color_to, to),
+            row(&self.card, card),
+            self.flags.run(&bits),
+        ] {
+            key.iter_mut().zip(part).for_each(|(k, v)| *k += v);
+        }
+    }
+}
+
+/// What a network reads at one decision.
+#[derive(Clone)]
+struct Inputs {
+    obs: [f32; OBS_DIM],
+    acts: Vec<[f32; ACT_DIM]>,
+    /// Empty for `MDSW1`.
+    codes: Vec<[u8; CODE_DIM]>,
 }
 
 pub struct SuphxNet {
@@ -283,6 +394,7 @@ pub struct SuphxNet {
     scorer_norm: Norm,
     scorer: Mlp,
     win_head: Mlp,
+    fusion: Option<Fusion>,
 }
 
 /// What the network makes of one decision. Seats are relative: 0 decides, then clockwise.
@@ -308,11 +420,13 @@ impl SuphxNet {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes: data, quant: Quant::F32 };
         let head = r.take(12)?;
-        if &head[..5] != MAGIC {
-            return Err("not an MDSW1 file".into());
-        }
-        if head[5] != VERSION {
-            return Err(format!("MDSW1 version {} is not supported", head[5]));
+        let fused = match &head[..5] {
+            m if m == MAGIC => false,
+            m if m == MAGIC_V2 => true,
+            _ => return Err("not an MDSW1 or MDSW2 file".into()),
+        };
+        if head[5] != if fused { VERSION_V2 } else { VERSION } {
+            return Err(format!("network file version {} is not supported", head[5]));
         }
         let ruleset = match head[6] {
             0 => Ruleset::Classic,
@@ -362,6 +476,7 @@ impl SuphxNet {
             scorer_norm: r.norm(3 * d)?,
             scorer: Mlp(r.linear(3 * d, d / 2)?, r.linear(d / 2, 1)?),
             win_head: Mlp(r.linear(h, h / 2)?, r.linear(h / 2, num_players)?),
+            fusion: fused.then(|| Fusion::read(&mut r, d)).transpose()?,
         };
         if !r.bytes.is_empty() {
             return Err(format!("{} bytes left over after the last layer", r.bytes.len()));
@@ -377,39 +492,67 @@ impl SuphxNet {
     ///
     /// The network knows one table size, so check `fits` first.
     pub fn evaluate(&self, state: &GameState, seat: usize, legal: &[Action]) -> SuphxEval {
-        let (obs, rows) = inputs(state, seat, legal);
-        self.heads(self.trunk(&obs), &rows, None)
+        let x = self.inputs(state, seat, legal);
+        self.heads(self.trunk(&x.obs), &x, None)
+    }
+
+    fn encode(&self, state: &GameState, seat: usize, obs: &mut [f32; OBS_DIM]) {
+        match self.fusion {
+            Some(_) => encode_obs_v2(state, seat, obs),
+            None => encode_obs(state, seat, obs),
+        }
+    }
+
+    fn inputs(&self, state: &GameState, seat: usize, legal: &[Action]) -> Inputs {
+        let mut obs = [0.0; OBS_DIM];
+        self.encode(state, seat, &mut obs);
+        let row = |&a: &Action| {
+            let mut row = [0.0; ACT_DIM];
+            encode_action(state, seat, a, &mut row);
+            row
+        };
+        let coded = if self.fusion.is_some() { legal } else { &[] };
+        Inputs { obs, acts: legal.iter().map(row).collect(), codes: coded.iter().map(|&a| encode_action_codes(state, seat, a)).collect() }
     }
 
     /// `seat`'s win odds in each state.
-    pub(crate) fn win_probs(&self, states: &[GameState], seat: usize) -> Vec<f64> {
-        let mut out = Vec::with_capacity(states.len());
-        for group in states.chunks(8) {
-            let mut x = [[0.0; 8]; OBS_DIM];
-            for (i, state) in group.iter().enumerate() {
-                let mut obs = [0.0; OBS_DIM];
-                encode_obs(state, seat, &mut obs);
-                x.iter_mut().zip(obs).for_each(|(row, v)| row[i] = v);
-            }
-            let logits = self.win_head.run_wide(&self.trunk_wide(&x));
-            out.extend((0..group.len()).map(|i| {
-                softmax(&logits.iter().map(|row| row[i]).collect::<Vec<_>>())[0] as f64
-            }));
-        }
-        out
+    pub(crate) fn win_probs(&self, states: &[&GameState], seat: usize) -> Vec<f64> {
+        self.seat_odds(states, seat).into_iter().map(|odds| odds[0] as f64).collect()
     }
 
-    fn trunk_wide(&self, obs: &[Wide]) -> Vec<Wide> {
-        let mut x = self.input.run_wide(obs);
-        self.input_norm.run_wide(&mut x);
-        silu(x.as_flattened_mut());
-        for (norm, mlp) in &self.residual {
-            let mut y = x.clone();
-            norm.run_wide(&mut y);
-            x.as_flattened_mut().iter_mut().zip(mlp.run_wide(&y).as_flattened()).for_each(|(a, b)| *a += b);
+    /// Everyone's win odds in each state, `seat` first and then clockwise.
+    pub(crate) fn seat_odds(&self, states: &[&GameState], seat: usize) -> Vec<Vec<f32>> {
+        let groups: Vec<Vec<Wide>> = states
+            .chunks(8)
+            .map(|group| {
+                let mut x = vec![[0.0; 8]; OBS_DIM];
+                for (i, state) in group.iter().enumerate() {
+                    let mut obs = [0.0; OBS_DIM];
+                    self.encode(state, seat, &mut obs);
+                    x.iter_mut().zip(obs).for_each(|(row, v)| row[i] = v);
+                }
+                x
+            })
+            .collect();
+        let logits = self.win_head.run_wide(&self.trunk_wide(&groups));
+        (0..states.len()).map(|i| softmax(&logits[i / 8].iter().map(|row| row[i % 8]).collect::<Vec<_>>())).collect()
+    }
+
+    fn trunk_wide(&self, obs: &[Vec<Wide>]) -> Vec<Vec<Wide>> {
+        let mut groups = self.input.run_wide(obs);
+        for x in &mut groups {
+            self.input_norm.run_wide(x);
+            silu(x.as_flattened_mut());
         }
-        self.trunk_norm.run_wide(&mut x);
-        x
+        for (norm, mlp) in &self.residual {
+            let mut inner = groups.clone();
+            inner.iter_mut().for_each(|y| norm.run_wide(y));
+            for (x, y) in groups.iter_mut().zip(mlp.run_wide(&inner)) {
+                x.as_flattened_mut().iter_mut().zip(y.as_flattened()).for_each(|(a, b)| *a += b);
+            }
+        }
+        groups.iter_mut().for_each(|x| self.trunk_norm.run_wide(x));
+        groups
     }
 
     fn trunk(&self, obs: &[f32; OBS_DIM]) -> Vec<f32> {
@@ -425,7 +568,7 @@ impl SuphxNet {
         x
     }
 
-    fn heads(&self, mut x: Vec<f32>, acts: &[[f32; ACT_DIM]], mask: Option<Concept>) -> SuphxEval {
+    fn heads(&self, mut x: Vec<f32>, inputs: &Inputs, mask: Option<Concept>) -> SuphxEval {
         let mut belief_probs = [0.0f32; BELIEF_DIM];
         let live = (self.num_players - 1) * BELIEF_PER_OPP;
         for (p, logit) in belief_probs[..live].iter_mut().zip(self.belief_head.run(&x)) {
@@ -438,10 +581,17 @@ impl SuphxNet {
         }
         x.extend_from_slice(&belief_probs);
         let query = self.state_proj.run(&x);
-        let action_logits: Vec<f32> = acts
+        let action_logits: Vec<f32> = inputs
+            .acts
             .iter()
-            .map(|act| {
-                let key = self.act_proj.run(act);
+            .enumerate()
+            .map(|(i, act)| {
+                let mut key = self.act_proj.0.run(act);
+                if let Some(fusion) = &self.fusion {
+                    fusion.add(&mut key, &inputs.obs, &belief_probs, self.num_players - 1, &inputs.codes[i]);
+                }
+                silu(&mut key);
+                let key = self.act_proj.1.run(&key);
                 let mut joint = Vec::with_capacity(3 * query.len());
                 joint.extend_from_slice(&query);
                 joint.extend_from_slice(&key);
@@ -461,17 +611,6 @@ impl SuphxNet {
     }
 }
 
-fn inputs(state: &GameState, seat: usize, legal: &[Action]) -> ([f32; OBS_DIM], Vec<[f32; ACT_DIM]>) {
-    let mut obs = [0.0; OBS_DIM];
-    encode_obs(state, seat, &mut obs);
-    let rows = legal.iter().map(|&a| {
-        let mut row = [0.0; ACT_DIM];
-        encode_action(state, seat, a, &mut row);
-        row
-    }).collect();
-    (obs, rows)
-}
-
 // ---------------------------------------------------------------------------
 // DealFish: network and planner together
 // ---------------------------------------------------------------------------
@@ -479,30 +618,121 @@ fn inputs(state: &GameState, seat: usize, legal: &[Action]) -> ([f32; OBS_DIM], 
 /// A line this likely to win now is played without asking the network.
 const SURE_LETHAL: f64 = 0.70;
 const CANDIDATES: usize = 4;
-/// Moves whose score trails the leader's by more than this are not searched.
-const WINDOW: f64 = 0.6;
-/// A rival must beat the leader by this much, plus one standard error, plus a share of its score gap.
-const MARGIN: f64 = 0.01;
-const GAP_SHARE: f64 = 0.05;
 /// A flip must add this much before a wild moves, and never more than `FLIP_LIMIT` times between plays.
 const FLIP_GAIN: f64 = 0.02;
 const FLIP_LIMIT: u8 = 4;
 /// Share of the network's win odds in the blend with the planner's.
 const NET_WIN_SHARE: f64 = 0.65;
 
-/// What the reply search adds to the first champion. Each part can be measured on its own.
+/// What a rival must show before it replaces the leader, in win chance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Bar {
+    pub margin: f64,
+    /// Standard errors of the paired gain.
+    pub errors: f64,
+    /// Share of the score gap.
+    pub gap: f64,
+    /// Whether the gap counts as win chance rather than log-odds.
+    pub in_odds: bool,
+}
+
+/// What a close race between two sets and two sets gets on top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Endgame {
+    Off,
+    /// A second round, whose verdict alone counts.
+    Replace,
+    /// A second round that counts as much as the first. On its own it is over twice as noisy.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Pool,
+}
+
+/// How the reply search works. Each part can be measured on its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Upgrades {
-    /// Two sets against two sets are played out for a second round.
-    pub endgame: bool,
+    pub endgame: Endgame,
     /// Payments are searched too.
     pub payments: bool,
+    pub bar: Bar,
+    /// The bar when the player can pay off a debt chip. One round shows little of what that is worth.
+    pub debt_bar: Bar,
+    /// Moves whose score trails the leader's by more than this are not searched.
+    pub window: f64,
+    /// Worlds in one pass and in all. Between passes, moves that are clearly beaten drop out.
+    pub worlds: (usize, usize),
+    /// Standard errors a move must trail by to drop out.
+    pub drop: f64,
 }
 
 impl Upgrades {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) const GEN0: Self = Self { endgame: false, payments: false };
-    pub(crate) const GEN1: Self = Self { endgame: true, payments: true };
+    const WARY: Bar = Bar { margin: 0.01, errors: 1.0, gap: 0.05, in_odds: false };
+    pub(crate) const GEN0: Self = Self {
+        endgame: Endgame::Off,
+        payments: false,
+        bar: Self::WARY,
+        debt_bar: Self::WARY,
+        window: 0.6,
+        worlds: (WORLDS, WORLDS),
+        drop: 2.0,
+    };
+    pub(crate) const GEN1: Self = Self { endgame: Endgame::Replace, payments: true, ..Self::GEN0 };
+    /// Without the standard error a real gain is no longer vetoed for being noisy. The gap weight comes from
+    /// regressing long playouts on the score gap. Not the default until it passes on held-out deals.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) const GEN2: Self = Self { bar: Self::FAIR, debt_bar: Self::FAIR, ..Self::GEN1 };
+    const FAIR: Bar = Bar { margin: 0.0, errors: 0.0, gap: 0.38, in_odds: true };
+}
+
+/// What the search saw of each move it played out.
+#[derive(Clone, Debug)]
+pub(crate) struct Study {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub picks: Vec<usize>,
+    /// The owner's win chance per world. Entry `k` belongs to `picks[k]`.
+    pub values: Vec<Vec<f64>>,
+    /// Everyone's win chances per world, owner first.
+    seats: Vec<Vec<Vec<f32>>>,
+    /// The search's verdict: each pick's gain over the first one, with its standard error. Both sides always saw
+    /// the same worlds for the same number of rounds, which their plain means may not have.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub gains: Vec<(f64, f64)>,
+}
+
+impl Study {
+    fn new(picks: Vec<usize>) -> Self {
+        let n = picks.len();
+        Self { picks, values: vec![Vec::new(); n], seats: vec![Vec::new(); n], gains: vec![(0.0, 0.0); n] }
+    }
+
+    fn add(&mut self, picks: &[usize], odds: Vec<Vec<Vec<f32>>>) {
+        for (&k, worlds) in picks.iter().zip(odds) {
+            self.values[k].extend(worlds.iter().map(|p| p[0] as f64));
+            self.seats[k].extend(worlds);
+        }
+    }
+
+    /// Averages pick `k` with what a later round made of it in the same worlds.
+    fn pool(&mut self, k: usize, late: &Self, j: usize) {
+        let n = late.values[j].len();
+        self.values[k].truncate(n);
+        self.values[k].iter_mut().zip(&late.values[j]).for_each(|(x, y)| *x = 0.5 * (*x + y));
+        self.seats[k].truncate(n);
+        let (early, late) = (self.seats[k].iter_mut().flatten(), late.seats[j].iter().flatten());
+        early.zip(late).for_each(|(x, y)| *x = 0.5 * (*x + y));
+    }
+
+    /// Everyone's mean win chance after pick `k`, owner first.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn odds(&self, k: usize) -> Vec<f64> {
+        let worlds = &self.seats[k];
+        (0..worlds[0].len()).map(|i| worlds.iter().map(|p| p[i] as f64).sum::<f64>() / worlds.len() as f64).collect()
+    }
+
+    /// Gain of pick `a` over pick `b` in the worlds both have seen, with its standard error.
+    fn gain(&self, a: usize, b: usize) -> (f64, f64) {
+        let n = self.values[a].len().min(self.values[b].len());
+        paired(&self.values[a][..n], &self.values[b][..n])
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -554,6 +784,8 @@ pub struct Rating {
     scores: Vec<f64>,
     calibration: (f64, f64),
     pub(crate) planner_wp: Vec<f64>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) study: Option<Study>,
 }
 
 fn is_flip(a: Action) -> bool {
@@ -691,7 +923,7 @@ impl DealFishBot {
             let mut next = world.clone();
             next.step(legal[i]);
             if next.is_terminal() || next.decision_player() != me { continue; }
-            let delta = logit(net.win_probs(std::slice::from_ref(&next), me)[0]) - logit(eval.win_prob as f64);
+            let delta = logit(net.win_probs(&[&next], me)[0]) - logit(eval.win_prob as f64);
             score[i] += weight * value * delta.clamp(-1.0, 1.0);
         }
     }
@@ -752,7 +984,7 @@ impl DealFishBot {
                 next.flips_left = 0;
                 next
             }));
-            let odds: Vec<f64> = net.win_probs(&layouts, state.decision_player()).into_iter().map(logit).collect();
+            let odds: Vec<f64> = net.win_probs(&layouts.iter().collect::<Vec<_>>(), state.decision_player()).into_iter().map(logit).collect();
             for (lift, after) in lifts.iter_mut().zip(&odds[1..]) {
                 *lift = (1.0 - NET_WIN_SHARE) * *lift + NET_WIN_SHARE * (after - odds[0]);
             }
@@ -782,13 +1014,15 @@ impl DealFishBot {
         score: &mut [f64],
         neural: bool,
         question_flips: bool,
-    ) -> usize {
+    ) -> (usize, Option<Study>) {
+        // Without a network the planner judges the playouts, and it needs the cautious bar.
+        let up = if neural { self.up } else { Upgrades::GEN1 };
         let flip = is_flip(legal[best]);
-        if (flip && !question_flips) || (!self.up.payments && matches!(state.decision, PendingDecision::PayDebt { .. })) {
-            return best;
+        if (flip && !question_flips) || (!up.payments && matches!(state.decision, PendingDecision::PayDebt { .. })) {
+            return (best, None);
         }
         let close = |&i: &usize| {
-            i != best && apex.deep[i] && apex.twin[i] == i && !is_flip(legal[i]) && score[i] > score[best] - WINDOW
+            i != best && apex.deep[i] && apex.twin[i] == i && !is_flip(legal[i]) && score[i] > score[best] - up.window
         };
         let mut picks: Vec<usize> = (0..legal.len()).filter(close).collect();
         // A flip always has to beat the best real play, however far ahead it looks.
@@ -800,38 +1034,77 @@ impl DealFishBot {
         picks.truncate(CANDIDATES - 1);
         picks.insert(0, best);
         if picks.len() < 2 {
-            return best;
+            return (best, None);
         }
-        let net = self.net.as_deref().filter(|_| neural);
-        let games = self.apex.playouts(state, legal, &picks);
-        let all: Vec<usize> = (0..picks.len()).collect();
-        let values = games.values(net, &all, 1);
-
         let base = score[best];
-        let gap = |k: usize| base - score[picks[k]];
-        let lead = |(gain, error): (f64, f64), k: usize| gain - MARGIN - GAP_SHARE * gap(k) - error;
-        let mut gains: Vec<(f64, f64)> = values.iter().map(|v| paired(v, &values[0])).collect();
+        let p = from_logit(base).clamp(0.05, 0.95);
+        let slope = p * (1.0 - p);
+        let gaps: Vec<f64> = picks.iter().map(|&i| base - score[i]).collect();
+        let settles = legal.iter().any(|a| matches!(a, Action::SettleDebt { .. }));
+        let bar = if settles { up.debt_bar } else { up.bar };
+        let share = bar.gap * if bar.in_odds { slope } else { 1.0 };
+        let lead = |(gain, error): (f64, f64), k: usize| gain - bar.margin - share * gaps[k] - bar.errors * error;
+
+        let net = self.net.as_deref().filter(|_| neural);
+        let (pass, most) = up.worlds;
+        let mut games = self.apex.playouts(state, legal, &picks, most);
+        let mut study = Study::new(picks.clone());
+        let mut live: Vec<usize> = (0..picks.len()).collect();
+        let mut dealt = 0;
+        while dealt < most && live.len() > 1 {
+            let span = dealt..(dealt + pass).min(most);
+            dealt = span.end;
+            study.add(&live, games.advance(net, &live, span));
+            if dealt < most {
+                let ahead = |a: usize, b: usize| {
+                    let (gain, error) = study.gain(a, b);
+                    gain - share * (gaps[a] - gaps[b]) > up.drop * error.max(0.01)
+                };
+                live = live.iter().copied().filter(|&b| !live.iter().any(|&a| ahead(a, b))).collect();
+            }
+        }
+        let mut gains: Vec<(f64, f64)> = (0..picks.len()).map(|k| study.gain(k, 0)).collect();
         let mut finalists = 1..picks.len();
-        if self.up.endgame && Self::tight_race(state, state.decision_player()) {
-            let k = finalists.max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
-            let pair = games.values(net, &[0, k], 2);
-            gains[k] = paired(&pair[1], &pair[0]);
+        if up.endgame != Endgame::Off && Self::tight_race(state, state.decision_player()) {
+            let k = finalists.clone().max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
+            let both = study.values[0].len().min(study.values[k].len());
+            let mut late = Study::new(vec![picks[0], picks[k]]);
+            late.add(&[0, 1], games.advance(net, &[0, k], 0..both));
+            gains[k] = match up.endgame {
+                Endgame::Pool => {
+                    study.pool(0, &late, 0);
+                    study.pool(k, &late, 1);
+                    study.gain(k, 0)
+                }
+                _ => late.gain(1, 0),
+            };
             finalists = k..k + 1;
         }
-        let mut winner = (best, 0.0);
+        study.gains = gains.clone();
+        let mut winner = (0, 0.0);
         for k in finalists {
             let sure = lead(gains[k], k);
             if sure > winner.1 {
-                winner = (picks[k], sure);
+                winner = (k, sure);
             }
         }
-        let winner = winner.0;
-        let p = from_logit(base).clamp(0.05, 0.95);
-        let shifted: Vec<f64> = (1..picks.len()).map(|k| base + 0.5 * (gains[k].0 / (p * (1.0 - p)) - gap(k))).collect();
-        picks[1..].iter().zip(shifted).for_each(|(&i, s)| score[i] = s);
+        let winner = picks[winner.0];
+        for k in 1..picks.len() {
+            score[picks[k]] = base + 0.5 * (gains[k].0 / slope - gaps[k]);
+        }
         let rest = picks.iter().filter(|&&i| i != winner).map(|&i| score[i]).fold(f64::NEG_INFINITY, f64::max);
         score[winner] = score[winner].max(rest + 0.01);
-        winner
+        (winner, Some(study))
+    }
+
+    /// Plays out one move alone, for its value.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn study_alone(&self, state: &GameState, legal: &[Action], pick: usize) -> Study {
+        let worlds = self.up.worlds.1;
+        let mut study = Study::new(vec![pick]);
+        let mut games = self.apex.playouts(state, legal, &[pick], worlds);
+        study.add(&[0], games.advance(self.net.as_deref(), &[0], 0..worlds));
+        study
     }
 
     /// Rates `legal` for the player deciding. Moves in `focus` are always looked at closely.
@@ -935,9 +1208,10 @@ impl DealFishBot {
             let rest = (0..legal.len()).filter(|&j| j != best).map(|j| score[j]).fold(f64::NEG_INFINITY, f64::max);
             score[best] = score[best].max(rest + 0.01);
         }
+        let mut study = None;
         let settled_play = roams && !is_flip(legal[best]);
         if matches!(mode, Mode::Search | Mode::Roam) && !settled_play && !lethal.is_some_and(|(_, p)| p >= SURE_LETHAL) && apex.utility[best].abs() < 0.9999 {
-            best = self.search(state, legal, &apex, best, &mut score, eval.is_some(), mode == Mode::Search);
+            (best, study) = self.search(state, legal, &apex, best, &mut score, eval.is_some(), mode == Mode::Search);
         }
         if let Some((i, p)) = lethal.filter(|&(_, p)| p >= SURE_LETHAL) {
             score[i] = score[i].max(score[best] + 0.01).max(logit(p));
@@ -975,6 +1249,7 @@ impl DealFishBot {
             net: self.net.clone().filter(|_| eval.is_some() && !settled),
             scores: score,
             calibration: (slope, bias),
+            study,
             planner_wp: apex.utility.iter().map(|&u| from_logit(self.apex.win_logit(state, u))).collect(),
             eval,
         }
@@ -1015,16 +1290,6 @@ fn calibration(ruleset: Ruleset, players: usize, mode: Mode) -> (f64, f64) {
 pub(crate) mod tests {
     use super::*;
     use crate::cards::CardKind;
-
-    fn f32_to_f16(x: f32) -> u16 {
-        let bits = x.to_bits();
-        let sign = (bits >> 16 & 0x8000) as u16;
-        let exponent = (bits >> 23 & 0xFF) as i32 - 112;
-        if exponent <= 0 {
-            return sign | (x.abs() * 16_777_216.0).round() as u16;
-        }
-        sign | (((exponent as u32) << 10) + ((bits & 0x7F_FFFF) >> 13) + (bits >> 12 & 1)) as u16
-    }
 
     struct Writer {
         out: Vec<u8>,
@@ -1072,6 +1337,21 @@ pub(crate) mod tests {
 
     /// A small random network. The same seed gives the same weights in every `quant`, up to rounding.
     pub(crate) fn synthetic_model(ruleset: Ruleset, players: usize, quant: Quant, seed: u64) -> Vec<u8> {
+        synthetic(ruleset, players, quant, seed).out
+    }
+
+    /// The same network with `fusion` layers of the given spread behind it.
+    pub(crate) fn synthetic_v2(ruleset: Ruleset, players: usize, quant: Quant, seed: u64, spread: f32) -> Vec<u8> {
+        let mut w = synthetic(ruleset, players, quant, seed);
+        w.out[..6].copy_from_slice(&[MAGIC_V2.as_slice(), &[VERSION_V2]].concat());
+        w.quant = Quant::F32;
+        let d = 16;
+        let extra = w.random(d * (44 + 1 + 11 + 11 + 32 + 8 + 1), 0.0, spread);
+        w.floats(&extra);
+        w.out
+    }
+
+    fn synthetic(ruleset: Ruleset, players: usize, quant: Quant, seed: u64) -> Writer {
         let (h, blocks, d) = (24, 2, 16);
         let mut w = Writer { out: MAGIC.to_vec(), quant, rng: Rng::from_seed(seed) };
         w.out.extend([VERSION, ruleset as u8, players as u8, quant as u8, 0, 0, 0]);
@@ -1097,7 +1377,7 @@ pub(crate) mod tests {
         w.linear(d / 2, 1);
         w.linear(h, h / 2);
         w.linear(h / 2, players);
-        w.out
+        w
     }
 
     /// Visits every decision with a choice in a game of random moves.
@@ -1167,6 +1447,35 @@ pub(crate) mod tests {
                 }
             });
         }
+    }
+
+    #[test]
+    fn empty_fusion_layers_change_no_move_and_filled_ones_do() {
+        for (ruleset, players) in [(Ruleset::Classic, 2), (Ruleset::NoMercy, 4)] {
+            for quant in [Quant::F32, Quant::Int8PerRow] {
+                let load = |bytes: Vec<u8>| SuphxNet::from_bytes(&bytes).unwrap();
+                let old = load(synthetic_model(ruleset, players, quant, 5));
+                let mut empty = load(synthetic_v2(ruleset, players, quant, 5, 0.0));
+                let mut full = load(synthetic_v2(ruleset, players, quant, 5, 0.3));
+                // A trained first layer reads the new slots. Here it must not, to compare with version 1.
+                for net in [&mut empty, &mut full] {
+                    net.input.weight.chunks_mut(OBS_DIM).for_each(|row| row[226..].fill(0.0));
+                }
+                let mut moved = 0;
+                walk(ruleset, players, 60, |s, legal, _| {
+                    let seat = s.decision_player();
+                    let (a, b, c) = (old.evaluate(s, seat, legal), empty.evaluate(s, seat, legal), full.evaluate(s, seat, legal));
+                    assert_eq!(a, b);
+                    assert_eq!(a.seat_win_probs, c.seat_win_probs);
+                    moved += (a.action_logits != c.action_logits) as u32;
+                });
+                assert!(moved > 50, "{moved}");
+            }
+        }
+        let good = synthetic_v2(Ruleset::Classic, 2, Quant::Int8PerRow, 1, 0.1);
+        assert!(SuphxNet::from_bytes(&good[..good.len() - 1]).is_err());
+        assert!(SuphxNet::from_bytes(&[&good[..], &[0]].concat()).is_err());
+        assert!(SuphxNet::from_bytes(&[MAGIC.as_slice(), &good[5..]].concat()).is_err());
     }
 
     #[test]
@@ -1266,9 +1575,10 @@ pub(crate) mod tests {
 
     #[test]
     fn lookahead_changes_scores_and_unmasked_heads_reproduce_move_odds() {
-        let bot = fish(Ruleset::Classic, 2);
+        let mut bot = fish(Ruleset::Classic, 2);
         let mut changed = false;
-        for seed in 1..=10 {
+        for (seed, up) in (1..=10).flat_map(|seed| [(seed, Upgrades::GEN1), (seed, Upgrades::GEN2)]) {
+            bot.up = up;
             let mut state = GameState::new(Ruleset::Classic, 2, seed);
             for color in [crate::cards::Color::Brown, crate::cards::Color::Utility] {
                 for ps in &mut state.players {
@@ -1291,7 +1601,7 @@ pub(crate) mod tests {
             let legal = state.legal_actions();
             let old = bot.rate_inner(&state, &legal, &[], Mode::Baseline);
             let new = bot.rate(&state, &legal, &[]);
-            assert_eq!(new.best, old.best);
+            assert!(up == Upgrades::GEN2 || new.best == old.best);
             changed |= new.scores != old.scores;
             let indices: Vec<_> = (0..legal.len()).filter(|&i| new.deep[i] && new.twin[i] == i).take(2).collect();
             let acts: Vec<_> = indices.iter().map(|&i| legal[i]).collect();
@@ -1340,6 +1650,43 @@ pub(crate) mod tests {
             }
         }
         assert!(moved > 20 && searched > 5, "{moved} {searched}");
+    }
+
+    #[test]
+    fn playouts_do_not_depend_on_how_the_worlds_are_split() {
+        let bot = fish(Ruleset::NoMercy, 3);
+        let s = GameState::new(Ruleset::NoMercy, 3, 4);
+        let legal = s.legal_actions();
+        let picks = [0, legal.len() - 1];
+        let net = bot.net.as_deref();
+        let mut whole = bot.apex.playouts(&s, &legal, &picks, 6);
+        let mut parts = bot.apex.playouts(&s, &legal, &picks, 6);
+        for _round in 0..2 {
+            let all = whole.advance(net, &[0, 1], 0..6);
+            let mut first = parts.advance(net, &[0, 1], 0..2);
+            let rest = parts.advance(net, &[0, 1], 2..6);
+            first.iter_mut().zip(rest).for_each(|(a, b)| a.extend(b));
+            assert_eq!(first, all);
+            for odds in all.iter().flatten() {
+                assert!(odds.len() == 3 && (odds.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn a_study_compares_moves_in_the_worlds_both_have_seen() {
+        let odds = |values: &[f32]| values.iter().map(|&p| vec![p, 1.0 - p]).collect::<Vec<_>>();
+        let mut early = Study::new(vec![7, 3]);
+        early.add(&[0, 1], vec![odds(&[0.5, 0.25]), odds(&[0.75, 0.25])]);
+        early.add(&[0], vec![odds(&[0.0, 0.25])]);
+        assert_eq!((early.values[0].len(), early.odds(0)), (4, vec![0.25, 0.75]));
+        assert_eq!(early.gain(1, 0).0, 0.125);
+        let mut late = Study::new(vec![7, 3]);
+        late.add(&[0, 1], vec![odds(&[0.0, 0.25]), odds(&[1.0, 1.0])]);
+        early.pool(0, &late, 0);
+        early.pool(1, &late, 1);
+        assert_eq!((&early.values[0], &early.values[1]), (&vec![0.25, 0.25], &vec![0.875, 0.625]));
+        assert_eq!((early.gain(1, 0).0, early.odds(0)), (0.5, vec![0.25, 0.75]));
     }
 
     #[test]

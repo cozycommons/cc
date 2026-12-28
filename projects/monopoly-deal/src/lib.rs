@@ -12,6 +12,7 @@ pub mod coach;
 pub mod describe;
 pub mod engine;
 pub mod features;
+pub mod features_v2;
 pub mod json;
 pub mod linear_policy;
 pub mod puzzles;

@@ -1657,7 +1657,7 @@ fn hand_slot(mut action: Action) -> (Action, Option<u8>) {
     (action, Some(slot))
 }
 
-fn action_card(s: &GameState, action: Action) -> Option<u16> {
+pub(crate) fn action_card(s: &GameState, action: Action) -> Option<u16> {
     let slot = hand_slot(action).1?;
     if let PendingDecision::DebtCardPlay { card_id, .. } = s.decision {
         return Some(card_id);
@@ -3642,13 +3642,13 @@ impl ApexBot {
     }
 
     /// Sets up the hidden hands and planned lines on which `picks` are compared.
-    pub(crate) fn playouts(&self, state: &GameState, legal: &[Action], picks: &[usize]) -> Playouts<'_> {
+    pub(crate) fn playouts(&self, state: &GameState, legal: &[Action], picks: &[usize], worlds: usize) -> Playouts<'_> {
         let me = state.decision_player();
         let read = Read::new(state, me, self.table_profile(state), self.use_public_memory);
         let blind = blind_state(state, me);
         let mut planner = Planner::new(&read);
         let main = matches!(state.decision, PendingDecision::MainTurn);
-        let lines = picks
+        let lines: Vec<Vec<Action>> = picks
             .iter()
             .map(|&i| match main {
                 true => self.line(&mut planner, &blind, legal[i]).into_iter().map(|(_, a)| a).collect(),
@@ -3656,13 +3656,14 @@ impl ApexBot {
             })
             .collect();
         let seed = state_key(&blind, &read.belief.jsn) ^ state.turn_number as u64;
-        let worlds = (0..WORLDS)
+        let worlds = (0..worlds)
             .map(|w| {
                 let mut rng = Rng::from_seed(mix(seed ^ w as u64));
                 (read.sample_world(state, &mut rng), rng.next_u64())
             })
             .collect();
-        Playouts { bot: self, me, read, lines, worlds }
+        let runs = picks.iter().map(|_| Vec::new()).collect();
+        Playouts { bot: self, me, read, lines, worlds, runs }
     }
 
     /// Win-odds logit for a planner utility. The planner is too hopeful, more so at bigger tables, so
@@ -4504,69 +4505,84 @@ pub(crate) struct Playouts<'a> {
     read: Read,
     lines: Vec<Vec<Action>>,
     worlds: Vec<(GameState, u64)>,
+    /// One game per pick and world, as far as it has been played.
+    runs: Vec<Vec<Run>>,
+}
+
+struct Run {
+    world: GameState,
+    rng: Rng,
+    /// Moves of the planned line already made.
+    made: usize,
+    on_plan: bool,
+    /// Whether the player's turn has ended since the last round.
+    left: bool,
 }
 
 impl Playouts<'_> {
-    /// Plays each pick out in the same worlds until its owner has had `rounds` more turns start, then asks
-    /// the network, or the planner without one, who is winning. Returns one value per world for each pick.
-    pub(crate) fn values(&self, net: Option<&SuphxNet>, picks: &[usize], rounds: usize) -> Vec<Vec<f64>> {
+    /// Plays `picks` on for one more round in the worlds of `span`: until their owner's next turn starts. Then asks
+    /// the network, or the planner without one, who is winning. Returns the seat odds, owner first, for each pick
+    /// and world. New worlds must come in order.
+    pub(crate) fn advance(&mut self, net: Option<&SuphxNet>, picks: &[usize], span: std::ops::Range<usize>) -> Vec<Vec<Vec<f32>>> {
         let me = self.me;
-        let mut ends = Vec::with_capacity(self.worlds.len() * picks.len());
-        for (root, noise) in &self.worlds {
+        let n = self.worlds[0].0.num_players;
+        for w in span.clone() {
             for &k in picks {
-                let mut world = root.clone();
-                self.play_out(&mut world, &self.lines[k], &mut Rng::from_seed(*noise), rounds);
-                ends.push(world);
-            }
-        }
-        let (over, open): (Vec<usize>, Vec<usize>) = (0..ends.len()).partition(|&i| ends[i].winner.is_some());
-        let mut values = vec![0.0; ends.len()];
-        over.iter().for_each(|&i| values[i] = (ends[i].winner == Some(me)) as u8 as f64);
-        let odds = match net {
-            Some(net) => net.win_probs(&open.iter().map(|&i| ends[i].clone()).collect::<Vec<_>>(), me),
-            None => {
-                let guess = |&i: &usize| from_logit(self.bot.win_logit(&ends[i], utility(&ends[i], me, &self.read)));
-                open.iter().map(guess).collect()
-            }
-        };
-        open.iter().zip(odds).for_each(|(&i, p)| values[i] = p);
-        (0..picks.len()).map(|k| values.iter().skip(k).step_by(picks.len()).copied().collect()).collect()
-    }
-
-    /// Follows the planned `line` while it is legal. Every other choice is a quick noisy one.
-    fn play_out(&self, world: &mut GameState, line: &[Action], rng: &mut Rng, mut rounds: usize) {
-        const NOISE: f64 = 2.5;
-        let (me, read) = (self.me, &self.read);
-        let mut line = line.iter();
-        world.step(*line.next().unwrap());
-        let mut left = world.active_player != me;
-        let mut on_plan = true;
-        for _ in 0..240 * rounds {
-            left |= world.active_player != me;
-            let mine = world.active_player == me && matches!(world.decision, PendingDecision::MainTurn);
-            if left && mine {
-                rounds -= 1;
-                left = false;
-            }
-            if world.is_terminal() || rounds == 0 {
-                return;
-            }
-            let legal = world.legal_actions();
-            if legal.is_empty() {
-                return;
-            }
-            let planned = (mine && on_plan).then(|| line.next()).flatten().filter(|a| legal.contains(a));
-            on_plan &= !mine || planned.is_some();
-            let a = planned.copied().unwrap_or_else(|| {
-                if is_card_play(world) {
-                    let tactics = Tactics::new(world, read);
-                    best_by(&legal, |a| tactics.score(a) + NOISE * rng.next_f64()).unwrap_or(legal[0])
-                } else {
-                    reply_policy(world, &legal, read)
+                if self.runs[k].len() == w {
+                    let (world, seed) = &self.worlds[w];
+                    let mut world = world.clone();
+                    world.step(self.lines[k][0]);
+                    let left = world.active_player != me;
+                    self.runs[k].push(Run { world, rng: Rng::from_seed(*seed), made: 1, on_plan: true, left });
                 }
-            });
-            world.step(a);
+                play_round(&mut self.runs[k][w], &self.lines[k], me, &self.read);
+            }
         }
+        let ends: Vec<&GameState> = span.flat_map(|w| picks.iter().map(move |&k| (k, w))).map(|(k, w)| &self.runs[k][w].world).collect();
+        let mut odds: Vec<Vec<f32>> = ends
+            .iter()
+            .map(|s| s.winner.map_or(Vec::new(), |won| (0..n).map(|i| ((me + i) % n == won) as u8 as f32).collect()))
+            .collect();
+        let open: Vec<usize> = (0..ends.len()).filter(|&i| odds[i].is_empty()).collect();
+        match net {
+            Some(net) => {
+                let states: Vec<&GameState> = open.iter().map(|&i| ends[i]).collect();
+                open.iter().zip(net.seat_odds(&states, me)).for_each(|(&i, p)| odds[i] = p);
+            }
+            None => open.iter().for_each(|&i| {
+                let p = from_logit(self.bot.win_logit(ends[i], utility(ends[i], me, &self.read))) as f32;
+                odds[i] = (0..n).map(|seat| if seat == 0 { p } else { (1.0 - p) / (n - 1) as f32 }).collect();
+            }),
+        }
+        let mut out = vec![Vec::new(); picks.len()];
+        odds.into_iter().enumerate().for_each(|(i, p)| out[i % picks.len()].push(p));
+        out
+    }
+}
+
+/// Follows the planned `line` while it is legal. Every other choice is a quick noisy one.
+fn play_round(run: &mut Run, line: &[Action], me: usize, read: &Read) {
+    let world = &mut run.world;
+    for _ in 0..240 {
+        run.left |= world.active_player != me;
+        let mine = world.active_player == me && matches!(world.decision, PendingDecision::MainTurn);
+        if run.left && mine {
+            run.left = false;
+            return;
+        }
+        if world.is_terminal() {
+            return;
+        }
+        let legal = world.legal_actions();
+        if legal.is_empty() {
+            return;
+        }
+        let next = line.get(run.made).filter(|_| mine && run.on_plan);
+        run.made += next.is_some() as usize;
+        let planned = next.filter(|a| legal.contains(a));
+        run.on_plan &= !mine || planned.is_some();
+        let a = planned.copied().unwrap_or_else(|| rollout_policy(world, &legal, read, &mut run.rng));
+        world.step(a);
     }
 }
 

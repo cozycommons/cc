@@ -128,38 +128,35 @@ impl Concept {
 
 pub(crate) struct Probe<'a> {
     net: &'a SuphxNet,
-    obs: [f32; OBS_DIM],
-    acts: Vec<[f32; ACT_DIM]>,
+    inputs: Inputs,
     hidden: std::cell::OnceCell<Vec<f32>>,
 }
 
 impl<'a> Probe<'a> {
     pub(crate) fn new(net: &'a SuphxNet, state: &GameState, legal: &[Action]) -> Self {
-        let (obs, acts) = inputs(state, state.decision_player(), legal);
-        Self { net, obs, acts, hidden: Default::default() }
+        Self { net, inputs: net.inputs(state, state.decision_player(), legal), hidden: Default::default() }
     }
 
     pub(crate) fn without(&self, group: Concept) -> SuphxEval {
-        let mut obs = self.obs;
-        for (i, x) in obs.iter_mut().enumerate() {
+        let mut inputs = self.inputs.clone();
+        for (i, x) in inputs.obs.iter_mut().enumerate() {
             if Concept::observation(i) == Some(group) {
                 *x = 0.0;
             }
         }
-        let hidden = if obs == self.obs {
-            self.hidden.get_or_init(|| self.net.trunk(&self.obs)).clone()
+        let hidden = if inputs.obs == self.inputs.obs {
+            self.hidden.get_or_init(|| self.net.trunk(&self.inputs.obs)).clone()
         } else {
-            self.net.trunk(&obs)
+            self.net.trunk(&inputs.obs)
         };
-        let mut acts = self.acts.clone();
         for i in 0..ACT_DIM {
             if Concept::action(i) == group {
-                for a in &mut acts {
+                for a in &mut inputs.acts {
                     a[i] = 0.0;
                 }
             }
         }
-        self.net.heads(hidden, &acts, Some(group))
+        self.net.heads(hidden, &inputs, Some(group))
     }
 }
 
@@ -174,7 +171,7 @@ mod tests {
         let s = GameState::new(net.ruleset, 4, 42);
         let legal = s.legal_actions();
         let base = net.evaluate(&s, 0, &legal);
-        assert!((base.win_prob as f64 - net.win_probs(std::slice::from_ref(&s), 0)[0]).abs() < 1e-5);
+        assert!((base.win_prob as f64 - net.win_probs(&[&s], 0)[0]).abs() < 1e-5);
         let probe = Probe::new(&net, &s, &legal);
         let no_blocks = probe.without(Concept::Blocks);
         for (i, &p) in no_blocks.belief_probs.iter().enumerate() {
