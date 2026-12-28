@@ -1,43 +1,18 @@
 from pathlib import Path
 import math
-import re
 import subprocess
-import tempfile
 import wave
 
-import imageio_ffmpeg
 import numpy as np
 from scipy.io import wavfile
 from scipy.ndimage import uniform_filter1d
 from scipy.signal import correlate, resample_poly
 
 from .limits import Limits
+from .video import ffmpeg_exe, probe_duration as probe  # noqa: F401 (the worker and remote agent import `probe` here)
 
 FPS = 25
 RATE = 32000
-
-
-def probe(source: Path, *, limits=None):
-    limits = limits or Limits.environment()
-    command = [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-hide_banner', '-v', 'info',
-               '-max_alloc', '67108864', '-threads', '1', '-protocol_whitelist', 'file',
-               '-format_whitelist', 'wav,mov,mp3,aac,flac,ogg,matroska,webm',
-               '-i', str(source), '-map', '0:a:0', '-t', '0', '-f', 'null', '-']
-    try:
-        with tempfile.TemporaryFile() as log:
-            result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=log, timeout=30)
-            log.seek(0)
-            report = log.read(65536).decode('utf-8', errors='replace')
-        match = re.search(r'Duration: (\d+):(\d+):(\d+(?:\.\d+)?)', report)
-        if result.returncode or not match:
-            raise ValueError('Cannot read this recording’s duration and audio. Export it as MP4, M4A or WAV and retry.')
-        hours, minutes, seconds = map(float, match.groups())
-        duration = hours * 3600 + minutes * 60 + seconds
-        if not 1 <= duration <= limits.recording_seconds:
-            raise ValueError(f'Recordings must be between 1 second and {limits.recording_seconds // 60} minutes.')
-        return duration
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError('Reading the recording timed out. Try another export.') from exc
 
 
 def decode(source: Path, destination: Path, *, reference=False, expected_duration=None, limits=None):
@@ -47,7 +22,7 @@ def decode(source: Path, destination: Path, *, reference=False, expected_duratio
         limit = min(limit, math.ceil(expected_duration) + 1)
     rate = 16000 if reference else RATE
     command = [
-        imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-v', 'error', '-y',
+        ffmpeg_exe(), '-nostdin', '-v', 'error', '-y',
         '-max_alloc', '67108864', '-threads', '1', '-xerror', '-err_detect', 'explode',
         '-protocol_whitelist', 'file',
         '-format_whitelist', 'wav,mov,mp3,aac,flac,ogg,matroska,webm',
@@ -299,7 +274,7 @@ def render(timeline, sources, destination):
 
 def loudness(path, start=0, duration=None):
     import json
-    command = [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-hide_banner', '-nostats', '-v', 'info',
+    command = [ffmpeg_exe(), '-nostdin', '-hide_banner', '-nostats', '-v', 'info',
                '-threads', '1', '-ss', str(start), '-i', str(path)]
     trim = f'atrim=duration={duration},asetpts=PTS-STARTPTS,' if duration is not None else ''
     command += ['-af', trim + 'loudnorm=I=-23:TP=-2:LRA=7:print_format=json', '-f', 'null', '-']

@@ -13,7 +13,6 @@ from pathlib import Path
 import threading
 
 from cachetools import TTLCache
-from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 MAP_DIR = Path(__file__).with_name('map')
 M_PER_DEG = 111320
@@ -85,6 +84,8 @@ def level(dock, need, now):
 
 
 def font(size):
+    from PIL import ImageFont
+
     try:
         return ImageFont.load_default(size=size)
     except TypeError:  # Pillow without sized default fonts
@@ -93,6 +94,8 @@ def font(size):
 
 def render(docks, now, lat, lng, radius_m, need='bike', marks=(), you=True, stamp=''):
     """PNG bytes: `radius_m` either side of (lat, lng)."""
+    from PIL import Image, ImageChops, ImageDraw
+
     size = SIZE * SCALE
     k = math.cos(math.radians(lat))
     px_per_m = size / 2 / radius_m

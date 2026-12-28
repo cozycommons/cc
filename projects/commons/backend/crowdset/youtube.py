@@ -10,7 +10,7 @@ import sys
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from .worker import write_json
+from .storage import write_json
 
 FORMAT = 'bv[height<=1080][ext=mp4][vcodec^=avc1]+ba[ext=m4a]/b[height<=1080][ext=mp4]'
 

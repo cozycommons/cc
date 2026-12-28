@@ -1,10 +1,10 @@
+import slim_imports  # noqa: F401 (first, before anything imports httpx or jsonref)
+
 import asyncio
+import gc
 import logging
-import json
 import os
-import re
 import threading
-from time import perf_counter
 from contextlib import asynccontextmanager
 from functools import partial
 
@@ -57,7 +57,8 @@ from cozy_perf.limiter import BackpressureMiddleware, LoadGauge, env_int
 from cozy_perf.pager import router as pager_router
 from cozy_perf.ring import PerfRing, ingest_url, record_thaw, run_perf_flusher
 from runtime_policy import initialize_runtime_policy
-from request_telemetry import dice_live_request_tags
+from private_responses import PrivateResponses
+from request_telemetry import DiceLiveCommandLog
 from route_usage import RouteTemplates, RouteUsage, RouteUsageMiddleware, mcp_inventory, run_route_usage
 from service_health import readiness_client, router as health_router
 from trips.routes import router as trips_router
@@ -70,7 +71,7 @@ from fridge.origin import ContentOriginGuard
 from fridge.routes import STORE_TIMEOUT_SECONDS, env_cache_config, reconcile_cache, router as fridge_router
 from coach.assets import shared_asset_store as shared_coach_assets
 from coach.routes import router as coach_router
-from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore
+from supabase_cache import CachedSupabaseClient, SupabaseTTLCacheStore, run_cache_expiry
 from supabase_http import create_resilient_supabase_client
 from supabase_jwt import SupabaseJwtVerifier
 import mcp_validation
@@ -116,16 +117,21 @@ async def lifespan(_app: FastAPI):
         _app.state.route_usage, _app.state.analytics_supabase,
         lambda: route_templates.inventory() + mcp_inventory(cc_mcp_providers),
     ))
-    perf_tasks = [asyncio.create_task(run_perf_flusher(_app.state.perf_ring, PERF_INGEST_URL, os.getenv("PERF_INGEST_SECRET", "")))]
+    background_tasks = [asyncio.create_task(run_perf_flusher(_app.state.perf_ring, PERF_INGEST_URL, os.getenv("PERF_INGEST_SECRET", "")))]
     if MAX_LAG_MS:
-        perf_tasks.append(asyncio.create_task(load_gauge.watch()))
+        background_tasks.append(asyncio.create_task(load_gauge.watch()))
+    background_tasks.append(asyncio.create_task(run_cache_expiry(cache_store)))
+    # Modules, routes and schemas live as long as the process. Without this, each full collection walks
+    # all of them, which stops every request for about 0.1 s on a laptop.
+    gc.collect()
+    gc.freeze()
     try:
         async with cc_mcp_app.router.lifespan_context(cc_mcp_app):
             yield
     finally:
-        for task in (usage_task, *perf_tasks):
+        for task in (usage_task, *background_tasks):
             task.cancel()
-        await asyncio.gather(usage_task, *perf_tasks, return_exceptions=True)
+        await asyncio.gather(usage_task, *background_tasks, return_exceptions=True)
 
 
 app = FastAPI(title="Cozy Commons Dice API", lifespan=lifespan)
@@ -181,42 +187,8 @@ app.state.spotify_supabase: Client = _service_supabase
 app.state.smart_home_supabase: Client = _service_supabase
 
 
-_ARCADE_IMMUTABLE_ASSET_RE = re.compile(r"^/arcade/(?:b/|v/[0-9a-f]{64}/(?:assets/|player/|b/|cozy-kids-(?:boost\.js|voices\.json)$))")
-_ARCADE_PUBLIC_PATHS = frozenset({"/arcade/guest/catalog"})
-
-
-@app.middleware("http")
-async def private_admin_responses(request, call_next):
-    response = await call_next(request)
-    if (request.url.path == '/admin' or request.url.path.startswith('/admin/')
-            or request.url.path == '/floor-planner' or request.url.path.startswith('/floor-planner/')
-            or request.url.path == '/smart-home' or request.url.path.startswith('/smart-home/')
-            or (request.url.path.startswith('/arcade/') and not _ARCADE_IMMUTABLE_ASSET_RE.match(request.url.path)
-                and request.url.path not in _ARCADE_PUBLIC_PATHS)
-            or (request.url.path.startswith('/coach/') and not request.url.path.startswith('/coach/assets/v/'))
-            or request.url.path.startswith('/cli/')
-            or request.url.path == '/account' or request.url.path.startswith('/account/')
-            or request.url.path in {'/mcp', '/authorize', '/token', '/register', '/revoke', '/consent', '/auth/callback'}):
-        response.headers['Cache-Control'] = 'private, no-store'
-    return response
-
-
-@app.middleware("http")
-async def log_dice_live_commands(request, call_next):
-    tags = dice_live_request_tags(request.url.path, request.headers)
-    if not tags:
-        return await call_next(request)
-    started = perf_counter()
-    status = 500
-    try:
-        response = await call_next(request)
-        status = response.status_code
-        return response
-    finally:
-        logging.getLogger("uvicorn.error").info(json.dumps({
-            "event": "dice_live_command", "status_code": status,
-            "duration_ms": round((perf_counter() - started) * 1000, 2), **tags,
-        }))
+app.add_middleware(PrivateResponses)
+app.add_middleware(DiceLiveCommandLog)
 
 
 @app.get("/")
