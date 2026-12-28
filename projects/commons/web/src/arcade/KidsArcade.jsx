@@ -59,6 +59,14 @@ const RETRY_DELAY_MS = 400;
 const TICKET_BUFFER_MS = 60 * 60 * 1000;
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 
+function isOffline() {
+  try {
+    return navigator.onLine === false;
+  } catch {
+    return false;
+  }
+}
+
 function freshJwtToken(token) {
   if (typeof token !== 'string') return null;
   const parts = token.split('.');
@@ -673,16 +681,37 @@ function KidsArcade({session}) {
     }
   }, [session, supabase]);
 
+  const refreshToken = useCallback(async () => {
+    if (typeof supabase?.auth?.refreshSession !== 'function') return null;
+    let timer = null;
+    try {
+      const result = await Promise.race([
+        supabase.auth.refreshSession(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('timeout')), SESSION_CHECK_LIMIT_MS);
+        }),
+      ]);
+      return result?.data?.session?.access_token || null;
+    } catch {
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }, [supabase]);
+
   const request = useCallback(async (path, method = 'GET', body, {retries = 0, timeoutMs = ATTEMPT_LIMIT_MS, ids, onMeta, signal} = {}) => {
     const headers = body === undefined ? {} : {'Content-Type': 'application/json'};
     const isGuestPath = path.startsWith('guest/');
+    let token = null;
     if (!isGuestPath) {
-      headers.Authorization = 'Bearer ' + (await accessToken());
+      token = await accessToken();
+      headers.Authorization = 'Bearer ' + token;
     }
     const endpoint = path.startsWith('/') ? path : '/arcade/' + path;
     const url = api + endpoint;
     const payload = body === undefined ? undefined : JSON.stringify(body);
     let lastError;
+    let refreshed = false;
     for (let attempt = 0; attempt <= retries; attempt += 1) {
       signal?.throwIfAborted();
       const controller = new AbortController();
@@ -715,6 +744,19 @@ function KidsArcade({session}) {
         const error = new Error(typeof err.detail === 'string' ? err.detail : 'Could not complete request.');
         error.status = response.status;
         if (requestId) error.requestId = requestId;
+        if (!isGuestPath && response.status === 401) {
+          if (!refreshed) {
+            refreshed = true;
+            const fresh = await refreshToken();
+            if (fresh && fresh !== token) {
+              token = fresh;
+              headers.Authorization = 'Bearer ' + fresh;
+              attempt -= 1;
+              continue;
+            }
+          }
+          error.errorClass = 'auth_expired';
+        }
         if (attempt < retries && RETRYABLE_STATUSES.has(response.status)) {
           lastError = error;
           await new Promise((resolve) => { setTimeout(resolve, RETRY_DELAY_MS); });
@@ -723,7 +765,7 @@ function KidsArcade({session}) {
         throw error;
       } catch (err) {
         lastError = err;
-        const transient = !err?.status && (err?.code === 'timeout' || err?.name === 'AbortError' || err instanceof TypeError);
+        const transient = !isOffline() && !err?.status && (err?.code === 'timeout' || err?.name === 'AbortError' || err instanceof TypeError);
         if (attempt < retries && transient) {
           await new Promise((resolve) => { setTimeout(resolve, RETRY_DELAY_MS); });
           continue;
@@ -735,7 +777,7 @@ function KidsArcade({session}) {
       }
     }
     throw lastError;
-  }, [accessToken, api]);
+  }, [accessToken, api, refreshToken]);
 
   const retryShelf = useCallback(() => {
     setNotice(null);
@@ -834,7 +876,13 @@ function KidsArcade({session}) {
           if (err?.requestId) record.requestId = err.requestId;
           sendLoadTelemetry(record, 'shelf_error', {error: String(err?.message || 'shelf failed').slice(0, 160)});
           setNotice((prev) => prev || {
-            text: 'The games did not load this time. You can try again.', incident, retry: retryShelf,
+            text: incident.errorClass === 'offline'
+              ? 'No internet right now. Check Wi-Fi, then try again.'
+              : incident.errorClass === 'auth_expired'
+                ? 'Grown-ups: hold Parents to sign in again.'
+                : 'The games did not load this time. You can try again.',
+            incident,
+            retry: retryShelf,
           });
         }
       }
@@ -1066,7 +1114,13 @@ function KidsArcade({session}) {
         error: String(err?.message || 'launch failed').slice(0, 160),
       });
       setNotice({
-        text: isTimeout ? `${game.title} is taking too long. Tap it to try again.` : 'The game did not open this time. You can try again.',
+        text: incident.errorClass === 'offline'
+          ? 'No internet right now. Check Wi-Fi, then try again.'
+          : incident.errorClass === 'auth_expired'
+            ? 'Grown-ups: hold Parents to sign in again.'
+            : isTimeout
+              ? `${game.title} is taking too long. Tap it to try again.`
+              : 'The game did not open this time. You can try again.',
         incident: {
           ...incident,
           details: describeLaunch({signedIn: !guest, ...record, sessionMs: null, waitedMs: record.sessionMs, error: incident.errorClass}),

@@ -31,6 +31,7 @@ const authListeners = vi.hoisted(() => new Set());
 const mockSupabase = vi.hoisted(() => ({
   auth: {
     getSession: async () => ({data: {session: shared.session}}),
+    refreshSession: vi.fn(async () => ({data: {session: null}})),
     onAuthStateChange: (callback) => {
       authListeners.add(callback);
       return {data: {subscription: {unsubscribe: () => authListeners.delete(callback)}}};
@@ -47,6 +48,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   vi.spyOn(page, 'reload').mockReset().mockImplementation(() => {});
+  mockSupabase.auth.refreshSession.mockReset().mockResolvedValue({data: {session: null}});
   shared.session = {user: {id: 'alice'}, access_token: 'test-token'};
   shared.profile = {
     das_ms: 200,
@@ -1020,5 +1022,67 @@ describe('KidsArcade', () => {
     await waitFor(() => expect(telemetryPosts.some((p) => p.game === '_shelf' && p.outcome === 'ready')).toBe(true));
     const shelfReport = telemetryPosts.find((p) => p.game === '_shelf' && p.outcome === 'ready');
     expect(shelfReport.reloads).toBeGreaterThanOrEqual(1);
+  });
+
+  it('refreshes an expired token on 401 and launches the game without showing an error', async () => {
+    const answer = fetch.getMockImplementation();
+    const seenAuth = [];
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/sessions') && options?.method === 'POST') {
+        seenAuth.push(options.headers.Authorization);
+        if (options.headers.Authorization === 'Bearer test-token') {
+          return {ok: false, status: 401, json: async () => ({detail: 'Invalid or expired token'})};
+        }
+      }
+      return answer(url, options);
+    });
+    mockSupabase.auth.refreshSession.mockResolvedValueOnce({
+      data: {session: {user: {id: 'alice'}, access_token: 'fresh-token'}},
+    });
+
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+
+    await screen.findByTitle('Bath Time game');
+    expect(mockSupabase.auth.refreshSession).toHaveBeenCalledTimes(1);
+    expect(seenAuth).toEqual(['Bearer test-token', 'Bearer fresh-token']);
+    expect(screen.queryByText(/sign in again/i)).toBeNull();
+  });
+
+  it('tells grown-ups to sign in again when a 401 cannot be refreshed', async () => {
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/sessions') && options?.method === 'POST') {
+        return {ok: false, status: 401, json: async () => ({detail: 'Invalid or expired token'})};
+      }
+      return answer(url, options);
+    });
+
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+
+    expect(await screen.findByText('Grown-ups: hold Parents to sign in again.')).toBeInTheDocument();
+  });
+
+  it('fails fast with a clear Wi-Fi message when launching offline', async () => {
+    const answer = fetch.getMockImplementation();
+    let sessionCalls = 0;
+    fetch.mockImplementation(async (url, options) => {
+      if (url.endsWith('/arcade/sessions') && options?.method === 'POST') {
+        sessionCalls += 1;
+        throw new TypeError('Failed to fetch');
+      }
+      return answer(url, options);
+    });
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    const playBtn = await screen.findByRole('button', {name: 'Play Bath Time'});
+    const onlineSpy = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      fireEvent.click(playBtn);
+      expect(await screen.findByText('No internet right now. Check Wi-Fi, then try again.')).toBeInTheDocument();
+      expect(sessionCalls).toBe(1);
+    } finally {
+      onlineSpy.mockRestore();
+    }
   });
 });

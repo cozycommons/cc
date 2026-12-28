@@ -45,6 +45,8 @@ describe('the loading screen of a game', () => {
     expect(screen.getByText('Finding the mud')).toBeInTheDocument();
     tell({type: 'cozy-game-progress', at: 0.9, label: 'Getting the 3D world'});
     expect(screen.getByText('Getting the 3D world')).toBeInTheDocument();
+    tell({type: 'cozy-game-progress', at: 1});
+    expect(shown()).toBe(99);
     tell({type: 'cozy-game-ready'});
     expect(bar()).toBeNull();
   });
