@@ -613,7 +613,7 @@
     function opfsRoot() { return navigator.storage && navigator.storage.getDirectory ? navigator.storage.getDirectory() : Promise.reject(new Error('OPFS unavailable')); }
 
     var shaderPackMarkerKey = 'cozy-bo1-shader-packs';
-    var shaderPackVersion = 'v8';
+    var shaderPackVersion = 'v9';
     var packMarks = null;
     // The game takes the staged packs in before its first picture. A visit that ends earlier has to fetch them again.
     function keepPackMarks() {
