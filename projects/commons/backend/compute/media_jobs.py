@@ -265,217 +265,243 @@ def _escape_drawtext(text: str) -> str:
     )
 
 
+def _cleanup_paths(paths: list[Path]) -> None:
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def render_edit_job(value: RenderEditInput, workdir: Path) -> RenderEditOutput:
     work = Path(workdir)
     encoder = select_encoder()
-    source_paths: dict[str, Path] = {}
-    infos: dict[str, dict] = {}
-    for index, ref in enumerate(value.sources):
-        dest = work / f'src_{index}.mp4'
-        _download_file(ref.url, dest)
-        source_paths[ref.asset_id] = dest
-        infos[ref.asset_id] = _probe(dest)
+    temp_files: list[Path] = []
+    try:
+        source_paths: dict[str, Path] = {}
+        infos: dict[str, dict] = {}
+        for index, ref in enumerate(value.sources):
+            dest = work / f'src_{index}.mp4'
+            temp_files.append(dest)
+            _download_file(ref.url, dest)
+            source_paths[ref.asset_id] = dest
+            infos[ref.asset_id] = _probe(dest)
 
-    if value.quality == 'original':
-        width = height = 0
-        for info in infos.values():
-            w, h = _display_dims(_video_stream(info))
-            width = max(width, w)
-            height = max(height, h)
-        width += width % 2
-        height += height % 2
-    else:
-        width, height = PROXY_WIDTH, PROXY_HEIGHT
+        if value.quality == 'original':
+            width = height = 0
+            for info in infos.values():
+                w, h = _display_dims(_video_stream(info))
+                width = max(width, w)
+                height = max(height, h)
+            width += width % 2
+            height += height % 2
+        else:
+            width, height = PROXY_WIDTH, PROXY_HEIGHT
 
-    overlay_images: dict[int, Path] = {}
-    for idx, ov in enumerate(value.overlays):
-        if ov.kind == 'image' and ov.url:
-            img_path = work / f'overlay_{idx}'
-            _download_file(ov.url, img_path, max_bytes=64 * 1024 * 1024)
-            overlay_images[idx] = img_path
+        overlay_images: dict[int, Path] = {}
+        for idx, ov in enumerate(value.overlays):
+            if ov.kind == 'image' and ov.url:
+                img_path = work / f'overlay_{idx}'
+                temp_files.append(img_path)
+                _download_file(ov.url, img_path, max_bytes=64 * 1024 * 1024)
+                overlay_images[idx] = img_path
 
-    segments: list[Path] = []
-    elapsed_ms = 0
-    frame_count = 0
-    for index, clip in enumerate(value.clips):
-        if clip.asset_id not in source_paths:
-            raise ValueError(f'Clip references unknown asset_id: {clip.asset_id}')
-        if clip.end_ms <= clip.start_ms:
-            raise ValueError('Clip end_ms must be greater than start_ms')
-        duration_ms = clip.end_ms - clip.start_ms
-        clip_start_timeline_ms = elapsed_ms
-        elapsed_ms += duration_ms
-        end_frame = (elapsed_ms * FPS + 500) // 1000
-        frames = end_frame - frame_count
-        if frames <= 0:
-            raise ValueError('Invalid clip frame window')
-        frame_count = end_frame
+        segments: list[Path] = []
+        elapsed_ms = 0
+        frame_count = 0
+        for index, clip in enumerate(value.clips):
+            if clip.asset_id not in source_paths:
+                raise ValueError(f'Clip references unknown asset_id: {clip.asset_id}')
+            if clip.end_ms <= clip.start_ms:
+                raise ValueError('Clip end_ms must be greater than start_ms')
+            duration_ms = clip.end_ms - clip.start_ms
+            clip_start_timeline_ms = elapsed_ms
+            elapsed_ms += duration_ms
+            end_frame = (elapsed_ms * FPS + 500) // 1000
+            frames = end_frame - frame_count
+            if frames <= 0:
+                raise ValueError('Invalid clip frame window')
+            frame_count = end_frame
 
-        src = source_paths[clip.asset_id]
-        info = infos[clip.asset_id]
-        stream = _video_stream(info)
-        has_audio = _has_audio(info)
-        samples = frames * (SAMPLE_RATE // FPS)
-        fade = min(FADE_SAMPLES, samples // 2)
+            src = source_paths[clip.asset_id]
+            info = infos[clip.asset_id]
+            stream = _video_stream(info)
+            has_audio = _has_audio(info)
+            samples = frames * (SAMPLE_RATE // FPS)
+            fade = min(FADE_SAMPLES, samples // 2)
 
-        cmd = [
-            _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error',
-            '-ss', f'{clip.start_ms}ms', '-t', f'{duration_ms}ms',
-            '-i', str(src),
-        ]
-        audio_map = '0:a:0'
-        next_input = 1
-        if not has_audio:
-            cmd.extend(['-f', 'lavfi', '-i', f'anullsrc=cl=stereo:r={SAMPLE_RATE}'])
-            audio_map = '1:a:0'
-            next_input = 2
+            cmd = [
+                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error',
+                '-ss', f'{clip.start_ms}ms', '-t', f'{duration_ms}ms',
+                '-i', str(src),
+            ]
+            audio_map = '0:a:0'
+            next_input = 1
+            if not has_audio:
+                cmd.extend(['-f', 'lavfi', '-i', f'anullsrc=cl=stereo:r={SAMPLE_RATE}'])
+                audio_map = '1:a:0'
+                next_input = 2
 
-        base_vf = (
-            f'fps={FPS}:start_time=0,tpad=stop_mode=clone:stop=-1,trim=end_frame={frames},'
-            f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
-            f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1'
+            base_vf = (
+                f'fps={FPS}:start_time=0,tpad=stop_mode=clone:stop=-1,trim=end_frame={frames},'
+                f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
+                f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1'
+            )
+            # Apply overlays touching this clip window in timeline time.
+            active = [
+                (idx, ov)
+                for idx, ov in enumerate(value.overlays)
+                if ov.start_ms < elapsed_ms and ov.end_ms > clip_start_timeline_ms
+            ]
+            filter_parts = [f"[0:{stream['index']}]{base_vf}[v0]"]
+            cur_label = 'v0'
+            for step, (ov_idx, ov) in enumerate(active, 1):
+                local_start = max(0.0, (ov.start_ms - clip_start_timeline_ms) / 1000.0)
+                local_end = min(duration_ms / 1000.0, (ov.end_ms - clip_start_timeline_ms) / 1000.0)
+                enable = f"between(t,{local_start:.3f},{local_end:.3f})"
+                out_label = f'v{step}'
+                if ov.kind == 'text' and ov.text:
+                    px = int(round(ov.x * width))
+                    py = int(round(ov.y * height))
+                    fs = max(12, int(round(ov.font_size * height)))
+                    box = ''
+                    if ov.background != 'none':
+                        box = f':box=1:boxcolor={ov.background}@0.65:boxborderw=8'
+                    escaped = _escape_drawtext(ov.text)
+                    filter_parts.append(
+                        f"[{cur_label}]drawtext=text='{escaped}':x={px}:y={py}:fontsize={fs}:fontcolor={ov.color}{box}:enable='{enable}'[{out_label}]"
+                    )
+                elif ov.kind == 'image' and ov_idx in overlay_images:
+                    cmd.extend(['-i', str(overlay_images[ov_idx])])
+                    img_in = next_input
+                    next_input += 1
+                    px = int(round(ov.x * width))
+                    py = int(round(ov.y * height))
+                    ow = max(2, int(round(ov.width * width)) // 2 * 2)
+                    filter_parts.append(f'[{img_in}:v]scale={ow}:-1[ov{step}]')
+                    filter_parts.append(
+                        f"[{cur_label}][ov{step}]overlay=x={px}:y={py}:enable='{enable}'[{out_label}]"
+                    )
+                else:
+                    continue
+                cur_label = out_label
+
+            seg = work / f'seg_{index:03d}.mov'
+            temp_files.append(seg)
+            cmd.extend([
+                '-filter_complex', ';'.join(filter_parts),
+                '-map', f'[{cur_label}]',
+                '-map', audio_map,
+                '-map_metadata', '-1', '-map_chapters', '-1',
+                '-af', (
+                    f'aresample={SAMPLE_RATE}:async=1:first_pts=0,apad=whole_len={samples},atrim=end_sample={samples},'
+                    f'afade=t=in:ns={fade},afade=t=out:ss={samples - fade}:ns={fade}'
+                ),
+                *encoder_args(width, height, encoder),
+                '-c:a', 'pcm_s16le', '-ac', '2',
+                str(seg),
+            ])
+            subprocess.run(cmd, stdin=subprocess.DEVNULL, check=True)
+            segments.append(seg)
+
+        manifest = work / 'segments.ffconcat'
+        temp_files.append(manifest)
+        manifest.write_text(''.join(f'file {seg.name}\n' for seg in segments), encoding='ascii')
+        output = work / 'render.mp4'
+        temp_files.append(output)
+        subprocess.run(
+            [
+                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error',
+                '-f', 'concat', '-safe', '0', '-i', str(manifest),
+                '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
+                str(output),
+            ],
+            stdin=subprocess.DEVNULL,
+            check=True,
         )
-        # Apply overlays touching this clip window in timeline time.
-        active = [
-            (idx, ov)
-            for idx, ov in enumerate(value.overlays)
-            if ov.start_ms < elapsed_ms and ov.end_ms > clip_start_timeline_ms
-        ]
-        filter_parts = [f"[0:{stream['index']}]{base_vf}[v0]"]
-        cur_label = 'v0'
-        for step, (ov_idx, ov) in enumerate(active, 1):
-            local_start = max(0.0, (ov.start_ms - clip_start_timeline_ms) / 1000.0)
-            local_end = min(duration_ms / 1000.0, (ov.end_ms - clip_start_timeline_ms) / 1000.0)
-            enable = f"between(t,{local_start:.3f},{local_end:.3f})"
-            out_label = f'v{step}'
-            if ov.kind == 'text' and ov.text:
-                px = int(round(ov.x * width))
-                py = int(round(ov.y * height))
-                fs = max(12, int(round(ov.font_size * height)))
-                box = ''
-                if ov.background != 'none':
-                    box = f':box=1:boxcolor={ov.background}@0.65:boxborderw=8'
-                escaped = _escape_drawtext(ov.text)
-                filter_parts.append(
-                    f"[{cur_label}]drawtext=text='{escaped}':x={px}:y={py}:fontsize={fs}:fontcolor={ov.color}{box}:enable='{enable}'[{out_label}]"
-                )
-            elif ov.kind == 'image' and ov_idx in overlay_images:
-                cmd.extend(['-i', str(overlay_images[ov_idx])])
-                img_in = next_input
-                next_input += 1
-                px = int(round(ov.x * width))
-                py = int(round(ov.y * height))
-                ow = max(2, int(round(ov.width * width)) // 2 * 2)
-                filter_parts.append(f'[{img_in}:v]scale={ow}:-1[ov{step}]')
-                filter_parts.append(
-                    f"[{cur_label}][ov{step}]overlay=x={px}:y={py}:enable='{enable}'[{out_label}]"
-                )
-            else:
-                continue
-            cur_label = out_label
-
-        seg = work / f'seg_{index:03d}.mov'
-        cmd.extend([
-            '-filter_complex', ';'.join(filter_parts),
-            '-map', f'[{cur_label}]',
-            '-map', audio_map,
-            '-map_metadata', '-1', '-map_chapters', '-1',
-            '-af', (
-                f'aresample={SAMPLE_RATE}:async=1:first_pts=0,apad=whole_len={samples},atrim=end_sample={samples},'
-                f'afade=t=in:ns={fade},afade=t=out:ss={samples - fade}:ns={fade}'
-            ),
-            *encoder_args(width, height, encoder),
-            '-c:a', 'pcm_s16le', '-ac', '2',
-            str(seg),
-        ])
-        subprocess.run(cmd, stdin=subprocess.DEVNULL, check=True)
-        segments.append(seg)
-
-    manifest = work / 'segments.ffconcat'
-    manifest.write_text(''.join(f'file {seg.name}\n' for seg in segments), encoding='ascii')
-    output = work / 'render.mp4'
-    subprocess.run(
-        [
-            _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error',
-            '-f', 'concat', '-safe', '0', '-i', str(manifest),
-            '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
-            str(output),
-        ],
-        stdin=subprocess.DEVNULL,
-        check=True,
-    )
-    out_info = _probe(output)
-    _video_stream(out_info)
-    duration_ms = int(round(float(out_info['format']['duration']) * 1000))
-    _upload_file(value.output_put_url, value.output_put_headers, output)
-    return RenderEditOutput(
-        duration_ms=duration_ms,
-        size_bytes=output.stat().st_size,
-        encoder=encoder,
-    )
+        out_info = _probe(output)
+        _video_stream(out_info)
+        duration_ms = int(round(float(out_info['format']['duration']) * 1000))
+        size_bytes = output.stat().st_size
+        _upload_file(value.output_put_url, value.output_put_headers, output)
+        return RenderEditOutput(
+            duration_ms=duration_ms,
+            size_bytes=size_bytes,
+            encoder=encoder,
+        )
+    finally:
+        _cleanup_paths(temp_files)
 
 
 def generate_proxy_job(value: GenerateProxyInput, workdir: Path) -> GenerateProxyOutput:
     work = Path(workdir)
     encoder = select_encoder()
-    source = work / 'source.mp4'
-    _download_file(value.source_url, source)
-    info = _probe(source)
-    stream = _video_stream(info)
-    _display_dims(stream)
-    duration_ms = int(round(float(info['format']['duration']) * 1000))
-    uploaded: list[str] = []
+    temp_files: list[Path] = []
+    try:
+        source = work / 'source.mp4'
+        temp_files.append(source)
+        _download_file(value.source_url, source)
+        info = _probe(source)
+        stream = _video_stream(info)
+        _display_dims(stream)
+        duration_ms = int(round(float(info['format']['duration']) * 1000))
+        uploaded: list[str] = []
 
-    if 'thumbnail' in value.outputs:
-        thumb = work / 'thumb.jpg'
-        subprocess.run(
-            [
-                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
-                '-map', f"0:{stream['index']}", '-map_metadata', '-1', '-map_chapters', '-1',
-                '-vf', _square_pixel_scale(640, 640), '-frames:v', '1', '-q:v', '3', '-update', '1',
-                str(thumb),
-            ],
-            stdin=subprocess.DEVNULL,
-            check=True,
-        )
-        _upload_file(value.outputs['thumbnail'].url, value.outputs['thumbnail'].headers, thumb)
-        uploaded.append('thumbnail')
+        if 'thumbnail' in value.outputs:
+            thumb = work / 'thumb.jpg'
+            temp_files.append(thumb)
+            subprocess.run(
+                [
+                    _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
+                    '-map', f"0:{stream['index']}", '-map_metadata', '-1', '-map_chapters', '-1',
+                    '-vf', _square_pixel_scale(640, 640), '-frames:v', '1', '-q:v', '3', '-update', '1',
+                    str(thumb),
+                ],
+                stdin=subprocess.DEVNULL,
+                check=True,
+            )
+            _upload_file(value.outputs['thumbnail'].url, value.outputs['thumbnail'].headers, thumb)
+            uploaded.append('thumbnail')
 
-    if 'proxy' in value.outputs:
-        proxy = work / 'proxy_720p.mp4'
-        subprocess.run(
-            [
-                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
-                '-map', f"0:{stream['index']}", '-map', '0:a:0?',
-                '-map_metadata', '-1', '-map_chapters', '-1',
-                '-vf', _square_pixel_scale(PROXY_WIDTH, PROXY_HEIGHT),
-                *encoder_args(PROXY_WIDTH, PROXY_HEIGHT, encoder),
-                '-c:a', 'aac', '-ac', '2', '-movflags', '+faststart',
-                '-fs', str(MAX_PROXY_BYTES),
-                str(proxy),
-            ],
-            stdin=subprocess.DEVNULL,
-            check=True,
-        )
-        _upload_file(value.outputs['proxy'].url, value.outputs['proxy'].headers, proxy)
-        uploaded.append('proxy')
+        if 'proxy' in value.outputs:
+            proxy = work / 'proxy_720p.mp4'
+            temp_files.append(proxy)
+            subprocess.run(
+                [
+                    _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
+                    '-map', f"0:{stream['index']}", '-map', '0:a:0?',
+                    '-map_metadata', '-1', '-map_chapters', '-1',
+                    '-vf', _square_pixel_scale(PROXY_WIDTH, PROXY_HEIGHT),
+                    *encoder_args(PROXY_WIDTH, PROXY_HEIGHT, encoder),
+                    '-c:a', 'aac', '-ac', '2', '-movflags', '+faststart',
+                    '-fs', str(MAX_PROXY_BYTES),
+                    str(proxy),
+                ],
+                stdin=subprocess.DEVNULL,
+                check=True,
+            )
+            _upload_file(value.outputs['proxy'].url, value.outputs['proxy'].headers, proxy)
+            uploaded.append('proxy')
 
-    if 'audio' in value.outputs and _has_audio(info):
-        audio = work / 'audio.m4a'
-        subprocess.run(
-            [
-                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
-                '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000',
-                '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart',
-                str(audio),
-            ],
-            stdin=subprocess.DEVNULL,
-            check=True,
-        )
-        _upload_file(value.outputs['audio'].url, value.outputs['audio'].headers, audio)
-        uploaded.append('audio')
+        if 'audio' in value.outputs and _has_audio(info):
+            audio = work / 'audio.m4a'
+            temp_files.append(audio)
+            subprocess.run(
+                [
+                    _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
+                    '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000',
+                    '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart',
+                    str(audio),
+                ],
+                stdin=subprocess.DEVNULL,
+                check=True,
+            )
+            _upload_file(value.outputs['audio'].url, value.outputs['audio'].headers, audio)
+            uploaded.append('audio')
 
-    return GenerateProxyOutput(uploaded=uploaded, duration_ms=duration_ms, encoder=encoder)
+        return GenerateProxyOutput(uploaded=uploaded, duration_ms=duration_ms, encoder=encoder)
+    finally:
+        _cleanup_paths(temp_files)
 
 
 JOBS = [

@@ -187,6 +187,7 @@ def test_render_edit_and_generate_proxy_mocked_ffmpeg(tmp_path, monkeypatch):
         assert out.duration_ms == 2000
         assert server.blobs['/out/render.mp4'] == b'fake-media-bytes'
         assert any('h264_nvenc' in c for c in commands)
+        assert list(rdir.iterdir()) == []
 
         pdir = tmp_path / 'mock_proxy'
         pdir.mkdir()
@@ -204,6 +205,7 @@ def test_render_edit_and_generate_proxy_mocked_ffmpeg(tmp_path, monkeypatch):
         assert pout.encoder == 'h264_nvenc'
         assert set(pout.uploaded) == {'thumbnail', 'proxy', 'audio'}
         assert server.blobs['/out/p.mp4'] == b'fake-media-bytes'
+        assert list(pdir.iterdir()) == []
     finally:
         server.close()
 
