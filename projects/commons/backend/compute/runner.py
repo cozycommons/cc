@@ -4,8 +4,18 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import sys
 import time
 from uuid import uuid4
+
+
+CLAIM_FAILURE_LOG_SECONDS = 60
+
+
+def failure_category(exc):
+    """Name a failure without its message, which can carry URLs or credentials."""
+    status = getattr(getattr(exc, 'response', None), 'status_code', None)
+    return f'{type(exc).__name__} {status}' if isinstance(status, int) else type(exc).__name__
 
 
 def write_status(root, state, job=None):
@@ -30,6 +40,7 @@ def serve(root, sources, stop, slots=1):
         write_status(root, 'idle')
         cursor = 0
         active = set()
+        next_failure_log = {}  # Source index to the earliest time of its next claim failure line.
         # Leaving the pool drains running jobs before the root's lock is released.
         with ThreadPoolExecutor(max_workers=slots) as pool:
             while not stop.is_set():
@@ -52,8 +63,13 @@ def serve(root, sources, stop, slots=1):
                     source = sources[index]
                     try:
                         job = source.claim()
-                    except Exception:
+                    except Exception as exc:
                         offline = True
+                        now = time.monotonic()
+                        if now >= next_failure_log.get(index, now):
+                            next_failure_log[index] = now + CLAIM_FAILURE_LOG_SECONDS
+                            print(f'Claim failed for source {index + 1} of {len(sources)} '
+                                  f'({type(source).__module__}): {failure_category(exc)}', file=sys.stderr, flush=True)
                         continue
                     if job is None:
                         continue

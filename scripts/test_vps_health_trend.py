@@ -116,6 +116,38 @@ class LoggerTests(Sandbox):
         self.assertEqual(len(rows), 2)
         self.assertTrue(rows[1].endswith("root=55%;root_avail=30000M"), rows[1])
 
+    def test_symlinked_log_is_refused(self):
+        victim = self.root / "victim"
+        victim.write_text("keep")
+        for target in (victim, self.root / "missing"):
+            self.log.symlink_to(target)
+            result = self.run_script("vps-metrics-log.sh", VPS_METRICS_PROC=str(self.proc))
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("symlink", result.stderr)
+            self.log.unlink()
+        self.assertEqual(victim.read_text(), "keep")
+        self.assertFalse((self.root / "missing").exists())
+
+    def live_oom_section(self, journal):
+        """Run the live report with a stand-in journalctl and return its last section."""
+        self.stub("sudo", 'shift; exec "$@"')
+        for name in ("vmstat", "free", "uptime"):
+            self.stub(name, "echo ok")
+        self.stub("nproc", "echo 2")
+        self.stub("journalctl", f'echo "$*" >>"{self.root}/journal-calls"\n{journal}')
+        result = self.run_script("vps-health.sh", PATH=f"{self.bin}:{os.environ['PATH']}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.split("--- RECENT OOM KILLS (30d) ---\n")[1].splitlines()
+
+    def test_oom_kills_are_filtered_by_the_journal(self):
+        matches = 'case "$*" in *--grep*) for i in 1 2 3 4 5 6 7; do echo "kill $i"; done ;; esac'
+        self.assertEqual(self.live_oom_section(matches), [f"kill {number}" for number in range(3, 8)])
+        calls = (self.root / "journal-calls").read_text().splitlines()
+        self.assertEqual(calls[-1], "-q -k --since 30 days ago --grep=oom-killer|killed process")
+        # journalctl exits 1 both when nothing matches and when it cannot read the journal.
+        self.assertEqual(self.live_oom_section('case "$*" in *--grep*) exit 1 ;; esac'), ["None"])
+        self.assertEqual(self.live_oom_section("exit 1"), ["Unavailable"])
+
     def test_log_is_trimmed_to_the_newest_lines(self):
         old = [f"t{number},ctr,api,0,1.0,1" for number in range(41997)]
         self.log.write_text("\n".join([HEADER, *old]) + "\n")

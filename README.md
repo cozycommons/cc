@@ -29,7 +29,6 @@ A public monorepo for community projects amongst our friends.
 - **[Cozy Chefs](docs/cozy-chefs.md)** — oven roasts and reverse sears: when to pull, and how far the rest carries it.
 - **[Workout](projects/workout/README.md)** — personal lifting, run, and Muay Thai tracker built as a [Cozy App](docs/apps/COZY-APP.md) (Cloudflare Workers + SQLite Durable Objects).
 - **[Courtside](docs/cozy-courtside.md)** — a self-hosted fantasy basketball lab, developed in its own repository.
-- **[Workout](projects/workout/README.md)** — workout planning, active sessions, and exercise history.
 
 ## Layout
 

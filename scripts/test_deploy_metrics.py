@@ -94,12 +94,17 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(metrics.parse_size("2GiB"), 2 * GIB)
 
     def test_command_failure_does_not_reveal_the_service_id(self):
+        uuid = "abcdefghijklmnopqrstuvwx"
         failed = subprocess.CompletedProcess([], 1, "", "secret detail")
         with patch.object(metrics.subprocess, "run", return_value=failed):
-            with self.assertRaises(RuntimeError) as caught:
-                metrics.run("coolify", "app", "deployments", "list", "live-id")
-        self.assertNotIn("live-id", str(caught.exception))
-        self.assertNotIn("secret", str(caught.exception))
+            # The id must be hidden wherever it appears, not only after the fourth word.
+            for command in (["coolify", "app", "deployments", "list", uuid], ["coolify", "app", "get", uuid]):
+                with self.assertRaises(RuntimeError) as caught:
+                    metrics.run(*command)
+                self.assertEqual(
+                    str(caught.exception), f"{' '.join(command[:-1])} <uuid> failed with exit code 1"
+                )
+        self.assertEqual(metrics.redact(f"{uuid}-123 a{uuid} {'a' * 40}"), f"<uuid>-123 a{uuid} {'a' * 40}")
 
 
 class DiskTests(unittest.TestCase):

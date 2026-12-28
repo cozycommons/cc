@@ -2,29 +2,38 @@
 """Verify VPS backup freshness and run non-destructive SQLite/volume restore drills."""
 
 import argparse
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
+import stat
 import sys
 import tarfile
 import tempfile
 import time
+import urllib.parse
+import zlib
 
 DEFAULT_COOLIFY_DIR = Path("/data/coolify/backups/coolify/coolify-db-hostdockerinternal")
 DEFAULT_VOLUME_DIR = Path("/data/coolify/backups/volumes")
 DEFAULT_COMPUTE_SNAPSHOT_DIR = Path("/data/coolify/backups/compute")
+MAX_VOLUME_AGE_HOURS = 192.0  # Volume archives are weekly, plus one day of slack.
+MAX_MEMBERS = 50_000
+MAX_EXTRACTED_BYTES = 2 * 1024**3
+CHUNK = 64 * 1024
 
 
 def find_compute_db(explicit=None):
     if explicit:
         path = Path(explicit)
-        return path if path.is_file() else None
+        return path if is_regular(path) else None
     volumes_root = Path("/var/lib/docker/volumes")
     if not volumes_root.is_dir():
         return None
-    matches = sorted(volumes_root.glob("*-compute-data/_data/jobs.sqlite3"))
+    matches = sorted(filter(is_regular, volumes_root.glob("*-compute-data/_data/jobs.sqlite3")))
     return matches[0] if matches else None
 
 
@@ -61,57 +70,85 @@ def check_coolify_dumps(dump_dir, max_age_hours=36, min_bytes=1024 * 1024, now=N
     return result
 
 
+def is_regular(path):
+    """True for a regular file, False for anything else, a symlink to a regular file included."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def open_untrusted_sqlite(path, timeout=5):
+    """Open a database read-only. Its name and its schema are chosen by whatever wrote it."""
+    quoted = urllib.parse.quote(os.fspath(Path(path).resolve()), safe="/")
+    con = sqlite3.connect(f"file:{quoted}?mode=ro", uri=True, timeout=timeout)
+    try:
+        con.execute("PRAGMA query_only = ON")
+        con.execute("PRAGMA trusted_schema = OFF")
+    except BaseException:
+        con.close()
+        raise
+    return con
+
+
+def save_snapshot(restored, snap_dir, keep):
+    snap_dir = Path(snap_dir)
+    snap_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    target = snap_dir / f"compute-jobs-{ts}.sqlite3"
+    with tempfile.NamedTemporaryFile(dir=snap_dir, prefix=".compute-jobs-", delete=False) as handle:
+        try:
+            with open(restored, "rb") as source:
+                shutil.copyfileobj(source, handle, CHUNK)
+            handle.flush()
+            os.fsync(handle.fileno())
+            os.chmod(handle.name, 0o600)
+            os.replace(handle.name, target)
+        except BaseException:
+            os.unlink(handle.name)
+            raise
+    existing = sorted(
+        filter(is_regular, snap_dir.glob("compute-jobs-*.sqlite3")),
+        key=lambda p: (p.stat().st_mtime, p.name),
+        reverse=True,
+    )
+    for old in existing[keep:]:
+        old.unlink(missing_ok=True)
+    return target.name
+
+
 def snapshot_and_verify_sqlite(db_path, snapshot_dir=None, keep=7):
     """Take a consistent online SQLite backup and run PRAGMA integrity_check on the restored copy."""
+    if keep < 1:
+        raise ValueError("keep must be at least 1")
     db_path = Path(db_path)
-    if not db_path.is_file():
-        return {"ok": False, "error": "sqlite database not found"}
+    if not is_regular(db_path):
+        return {"ok": False, "error": "sqlite database not found or not a regular file"}
 
     with tempfile.TemporaryDirectory(prefix="cozy-restore-") as tmpdir:
         restored = Path(tmpdir) / "restored.sqlite3"
-        src = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
         try:
-            dst = sqlite3.connect(restored)
-            try:
+            with closing(open_untrusted_sqlite(db_path)) as src, closing(sqlite3.connect(restored)) as dst:
                 src.backup(dst)
-            finally:
-                dst.close()
-        finally:
-            src.close()
 
-        # Verify restored copy independently
-        check = sqlite3.connect(f"file:{restored}?mode=ro", uri=True)
-        try:
-            integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
-            tables = sorted(
-                r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-            )
-            row_counts = {}
-            for tbl in tables:
-                if tbl.startswith("sqlite_"):
-                    continue
-                row_counts[tbl] = int(check.execute(f'SELECT COUNT(*) FROM "{tbl}"').fetchone()[0])
-        finally:
-            check.close()
+            # Verify restored copy independently
+            with closing(open_untrusted_sqlite(restored)) as check:
+                integrity = check.execute("PRAGMA integrity_check").fetchone()[0]
+                tables = sorted(
+                    r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                )
+                row_counts = {}
+                for tbl in tables:
+                    if tbl.startswith("sqlite_"):
+                        continue
+                    quoted_tbl = tbl.replace('"', '""')
+                    row_counts[tbl] = int(check.execute(f'SELECT COUNT(*) FROM "{quoted_tbl}"').fetchone()[0])
+        except sqlite3.Error as err:
+            return {"ok": False, "error": f"sqlite restore failed ({type(err).__name__})"}
 
         saved_snapshot = None
         if integrity == "ok" and snapshot_dir:
-            snap_dir = Path(snapshot_dir)
-            snap_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-            target = snap_dir / f"compute-jobs-{ts}.sqlite3"
-            tmp_target = snap_dir / f".compute-jobs-{ts}.sqlite3.tmp"
-            tmp_target.write_bytes(restored.read_bytes())
-            os.chmod(tmp_target, 0o600)
-            tmp_target.replace(target)
-            saved_snapshot = target.name
-            existing = sorted(
-                snap_dir.glob("compute-jobs-*.sqlite3"),
-                key=lambda p: (p.stat().st_mtime, p.name),
-                reverse=True,
-            )
-            for old in existing[keep:]:
-                old.unlink(missing_ok=True)
+            saved_snapshot = save_snapshot(restored, snapshot_dir, keep)
 
         return {
             "ok": integrity == "ok" and "jobs" in row_counts,
@@ -122,53 +159,113 @@ def snapshot_and_verify_sqlite(db_path, snapshot_dir=None, keep=7):
         }
 
 
-def verify_volume_archive(volume_dir):
-    """Extract newest volume tarball into a temp dir safely and verify structure/SQLite integrity."""
+class UnsafeArchive(Exception):
+    pass
+
+
+def make_private_dirs(root, directory):
+    """Create each missing directory as 0700. mkdir(parents=True) would use the umask for parents."""
+    path = root
+    for part in directory.relative_to(root).parts:
+        path = path / part
+        path.mkdir(mode=0o700, exist_ok=True)
+
+
+def extract_regular_files(archive, extract_root):
+    """Write only the archive's regular files and directories, within hard limits. Return the member count."""
+    count = declared = written = 0
+    with tarfile.open(archive, "r:gz") as tar:
+        # Iterate instead of getmembers(), so the limits stop a bomb before all of it is read.
+        for member in tar:
+            count += 1
+            if count > MAX_MEMBERS:
+                raise UnsafeArchive(f"archive has more than {MAX_MEMBERS} members")
+            declared += max(0, member.size)
+            if member.size < 0 or declared > MAX_EXTRACTED_BYTES:
+                raise UnsafeArchive(f"archive unpacks to more than {MAX_EXTRACTED_BYTES} bytes")
+            if not (member.isfile() or member.isdir()):
+                continue
+            dest = (extract_root / member.name).resolve()
+            if dest == extract_root and member.isdir():
+                continue
+            if extract_root not in dest.parents:
+                raise UnsafeArchive(f"unsafe archive member: {member.name}")
+            if member.isdir():
+                make_private_dirs(extract_root, dest)
+                continue
+            make_private_dirs(extract_root, dest.parent)
+            source = tar.extractfile(member)
+            fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                for chunk in iter(lambda: source.read(CHUNK), b""):
+                    written += len(chunk)
+                    if written > MAX_EXTRACTED_BYTES:
+                        raise UnsafeArchive(f"archive unpacks to more than {MAX_EXTRACTED_BYTES} bytes")
+                    handle.write(chunk)
+        # tarfile stops at its end marker. Reading on makes gzip check its CRC, so a cut-off file fails.
+        for chunk in iter(lambda: tar.fileobj.read(CHUNK), b""):
+            written += len(chunk)
+            if written > MAX_EXTRACTED_BYTES:
+                raise UnsafeArchive(f"archive unpacks to more than {MAX_EXTRACTED_BYTES} bytes")
+    return count
+
+
+def check_sqlite_file(path):
+    try:
+        with closing(open_untrusted_sqlite(path)) as con:
+            return con.execute("PRAGMA integrity_check").fetchone()[0]
+    except sqlite3.Error as err:
+        return f"unreadable ({type(err).__name__})"
+
+
+def verify_volume_archive(volume_dir, pattern="*.tar.gz", max_age_hours=MAX_VOLUME_AGE_HOURS, now=None):
+    """Extract newest matching volume tarball into a temp dir safely and verify structure/SQLite integrity."""
     volume_dir = Path(volume_dir)
     if not volume_dir.is_dir():
         return {"ok": True, "skipped": True, "reason": "no volume backup directory"}
+    matches = list(volume_dir.rglob(pattern))
+    if not matches:
+        return {"ok": True, "skipped": True, "reason": "no volume archives found"}
     archives = sorted(
-        volume_dir.rglob("*.tar.gz"),
+        filter(is_regular, matches),
         key=lambda p: (p.stat().st_mtime, p.name),
         reverse=True,
     )
     if not archives:
-        return {"ok": True, "skipped": True, "reason": "no volume archives found"}
+        return {"ok": False, "error": "no volume archive is a regular file"}
     newest = archives[0]
+    info = newest.stat()
+    age_hours = round(max(0.0, ((time.time() if now is None else now) - info.st_mtime) / 3600.0), 2)
+    report = {"ok": False, "archive": newest.name, "archive_bytes": info.st_size, "archive_age_hours": age_hours}
+    if age_hours > max_age_hours:
+        return {**report, "error": f"newest volume archive age {age_hours}h > {max_age_hours}h"}
     with tempfile.TemporaryDirectory(prefix="cozy-vol-restore-") as tmpdir:
-        root = Path(tmpdir).resolve()
-        with tarfile.open(newest, "r:gz") as tar:
-            members = tar.getmembers()
-            for member in members:
-                if member.issym() or member.islnk():
-                    continue
-                dest = (root / member.name).resolve()
-                if root != dest and root not in dest.parents:
-                    return {"ok": False, "error": f"unsafe archive member: {member.name}"}
-            extract_kwargs = {"filter": "data"} if sys.version_info >= (3, 12) else {}
-            for member in members:
-                if member.isfile() or member.isdir():
-                    tar.extract(member, root, **extract_kwargs)
+        extract_root = Path(tmpdir).resolve() / "extracted"
+        extract_root.mkdir(mode=0o700)
+        try:
+            members = extract_regular_files(newest, extract_root)
+        except UnsafeArchive as err:
+            return {**report, "error": str(err)}
+        except (tarfile.TarError, zlib.error, EOFError, OSError, ValueError) as err:
+            return {**report, "error": f"archive could not be unpacked ({type(err).__name__})"}
 
         sqlite_checks = {}
-        for candidate in root.rglob("*"):
-            if not candidate.is_file():
-                continue
-            if candidate.suffix in (".db", ".sqlite", ".sqlite3"):
-                con = sqlite3.connect(f"file:{candidate}?mode=ro", uri=True)
-                try:
-                    sqlite_checks[candidate.name] = con.execute("PRAGMA integrity_check").fetchone()[0]
-                finally:
-                    con.close()
+        for candidate in sorted(extract_root.rglob("*")):
+            if candidate.suffix in (".db", ".sqlite", ".sqlite3") and is_regular(candidate):
+                sqlite_checks[str(candidate.relative_to(extract_root))] = check_sqlite_file(candidate)
 
-        ok = len(members) > 0 and all(v == "ok" for v in sqlite_checks.values())
         return {
-            "ok": ok,
-            "archive": newest.name,
-            "archive_bytes": newest.stat().st_size,
-            "members": len(members),
+            **report,
+            "ok": members > 0 and all(v == "ok" for v in sqlite_checks.values()),
+            "members": members,
             "sqlite_integrity": sqlite_checks,
         }
+
+
+def positive_int(value):
+    if not value.isdigit() or int(value) < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return int(value)
 
 
 def main(argv=None):
@@ -177,8 +274,9 @@ def main(argv=None):
     parser.add_argument("--volume-dir", default=str(DEFAULT_VOLUME_DIR))
     parser.add_argument("--compute-db", default=None)
     parser.add_argument("--snapshot-dir", default=None, help="Write a bounded Compute SQLite snapshot here")
-    parser.add_argument("--keep", type=int, default=7)
+    parser.add_argument("--keep", type=positive_int, default=7)
     parser.add_argument("--max-coolify-age-hours", type=float, default=36.0)
+    parser.add_argument("--max-volume-age-hours", type=float, default=MAX_VOLUME_AGE_HOURS)
     args = parser.parse_args(argv)
 
     os.umask(0o077)
@@ -189,7 +287,7 @@ def main(argv=None):
         if compute_path
         else {"ok": False, "error": "compute sqlite db not found"}
     )
-    volumes = verify_volume_archive(args.volume_dir)
+    volumes = verify_volume_archive(args.volume_dir, max_age_hours=args.max_volume_age_hours)
     overall = bool(coolify["ok"] and compute["ok"] and volumes["ok"])
     report = {
         "ok": overall,
