@@ -1,6 +1,76 @@
 # DealFish model audit
 
-**Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
+**Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. The first section covers all six shipped networks. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
+
+## The six shipped networks
+
+Every number is on seeds that no fit or choice used. DealFish takes one seat and the tuned Apex Champion the rest, so even is 50% in 2P, 33.3% in 3P and 25% in 4P. Intervals treat each deal as one observation. Brier is for the win odds the player sees, over every real choice.
+
+| Format | Deals (seeds from) | Win rate | Edge over even, pp [95% CI] | Brier (seeds from) |
+|---|---:|---:|---:|---:|
+| Classic 2P | 1,024 (360000) | 53.27% | +3.27 [+1.82, +4.72] | .175 (360000) |
+| Classic 3P | 512 (380000) | 45.96% | +12.63 [+10.54, +14.72] | .195 (380000) |
+| Classic 4P | 640 (300000) | 37.03% | +12.03 [+10.41, +13.66] | .182 (320000) |
+| No Mercy 2P | 1,024 (360000) | 60.06% | +10.06 [+8.19, +11.93] | .190 (360000) |
+| No Mercy 3P | 512 (380000) | 46.09% | +12.76 [+10.29, +15.23] | .208 (380000) |
+| No Mercy 4P | 640 (300000) | 37.46% | +12.46 [+10.76, +14.16] | .193 (320000) |
+
+The 4P rows predate the wild-flip rule below, which changed neither format measurably.
+
+### 3P networks
+
+The 3P networks first ran on 512 deals from seed 350000, before their odds were fitted: Classic won 48.89%, +15.56 [+13.32, +17.80], and No Mercy 48.50%, +15.17 [+12.74, +17.60]. The second run above came out lower, so expect an edge of 12 to 15 points. Played alone, without planner or search, both networks only match Apex, at 33.4% and 32.9%. The planner and search supply the edge. On the same deals from 380000 the version before the reply search won less: the search adds 4.49 points in Classic [+1.96, +7.03] and 4.23 in No Mercy [+1.34, +7.12].
+
+They shipped without fitted odds and were too modest: on seeds from 380000 the Classic bot forecast 35.0% on average and won 46.3% of the time, No Mercy 36.9% against 46.1%. We fitted a slope of 1.25 and an offset of 0.75 on 480 development deals per edition from seed 620000. Both editions picked the same pair. The change below is on the untouched deals. It moves the odds shown, never the move.
+
+| Format | Brier, before → after | Change [95% CI] | First look, before → after | Change [95% CI] |
+|---|---:|---:|---:|---:|
+| Classic 3P | .21054 → .19522 | −.0153 [−.0203, −.0105] | .21519 → .19867 | −.0165 [−.0216, −.0116] |
+| No Mercy 3P | .21773 → .20807 | −.0097 [−.0159, −.0037] | .22147 → .21084 | −.0106 [−.0170, −.0048] |
+
+### Retrained 2P networks, rejected
+
+We trained a second version of both 2P networks on DealFish's own games. Neither earned its place, so the first versions still ship.
+
+| Network | Against | Deals (seeds from) | Paired difference, pp [95% CI] |
+|---|---|---:|---:|
+| No Mercy 2P v2 | v1 | 1,024 (360000) | +1.90 [+0.08, +3.73] |
+| No Mercy 2P v2, confirmation | v1 | 1,024 (370000) | +0.88 [−0.88, +2.63] |
+| Classic 2P v2 | v1 | 1,024 (360000) | +0.29 [−1.14, +1.73] |
+
+No Mercy v2 looked better on its first run by a hair, so we fixed one confirmation run in advance. It won 1042 of 2,048 games (50.88%), which is no evidence of a gain. Brier scores were level: .189 for v2 against .190 for v1 in No Mercy, .176 against .175 in Classic.
+
+## Just Say No decisions
+
+DealFish already looks ahead when it decides whether to play Just Say No: the search below treats it like any other close choice. Only debt payments skip it. We tested whether a different rule does better, and **nothing did, so the bot is unchanged**.
+
+Each rule replaced DealFish's own on these decisions alone, in one seat at a time, against the current DealFish in the others. Figures are paired differences in pp with 95% intervals, on seeds from 390000 that nothing else had used.
+
+| Format | Deals | Look-ahead off | 32 deals, looser bar | CFR+ on top |
+|---|---:|---:|---:|---:|
+| Classic 2P | 1,024 | −1.32 [−1.96, −0.68] | −0.29 [−0.87, +0.28] | −0.34 [−0.71, +0.03] |
+| Classic 3P | 512 | −1.37 [−2.20, −0.54] | +0.13 [−0.74, +1.00] | −0.59 [−1.17, −0.00] |
+| Classic 4P | 512 | −0.54 [−1.21, +0.13] | −0.39 [−1.17, +0.39] | −0.05 [−0.14, +0.05] |
+| No Mercy 2P | 1,024 | −1.81 [−2.66, −0.95] | +0.34 [−0.44, +1.12] | −1.61 [−2.51, −0.71] |
+| No Mercy 3P | 512 | −1.04 [−1.94, −0.14] | +0.13 [−1.03, +1.29] | −1.30 [−2.16, −0.44] |
+| No Mercy 4P | 512 | −0.88 [−1.70, −0.06] | −0.10 [−0.95, +0.76] | −0.44 [−1.02, +0.14] |
+
+- **Look-ahead off** plays the planner's and network's first choice. It lost in every format, clearly in five of six. That is what the current search is worth.
+- **32 deals, looser bar** samples twice as many deals and lets a rival choice win on half a standard error plus 2% of the score gap. Every interval includes zero.
+- **CFR+ on top** lets the small equilibrium solver in `cfr_micro.rs` overrule DealFish. It never helped, and clearly lost in Classic 3P, No Mercy 2P and No Mercy 3P. It knows the Just Say No stack but not the rest of the table.
+
+Win forecasts at these decisions do not change the verdict. The table gives the Brier score, current → variant. The current score differs between columns because a game stops counting towards it once the two rules part ways. Turning look-ahead off and adding CFR+ sometimes forecast slightly better, but each comes with a loss of strength.
+
+| Format | Look-ahead off | 32 deals, looser bar | CFR+ on top |
+|---|---:|---:|---:|
+| Classic 2P | .1656 → .1702 | .1703 → .1711 | .1685 → .1728 |
+| Classic 3P | .2007 → .1969 | .2048 → .2066 | .1994 → .1956 |
+| Classic 4P | .1792 → .1756 | .1893 → .1898 | .1807 → .1809 |
+| No Mercy 2P | .2113 → .2138 | .2060 → .2046 | .2071 → .2114 |
+| No Mercy 3P | .2072 → .2050 | .2094 → .2139 | .2065 → .2042 |
+| No Mercy 4P | .1921 → .1852 | .1896 → .1881 | .1942 → .1921 |
+
+On development seeds from 655000 (512 deals in 2P, 256 in 3P and 4P) we also tried two other ideas. Searching even when the choice is not close changed at most 14 games in any format and gained nothing. Playing the whole Just Say No stack out as a minimax, with the network judging each end, also gained nothing we could measure and took about three times as long or more. CFR+ had already lost there in No Mercy. We ran it on the untouched seeds anyway to settle the question.
 
 ## Opponent-reply search
 
@@ -72,6 +142,17 @@ Measured with `engine_latency.mjs` in Node on an idle Mac, 12 games per format, 
 | No Mercy 4P | 10.8 | 12.4 | 6.1 | 6.5 | 52.7 → 66.0 | 92.5 → 95.2 |
 
 Classic 4P steps look slower only because the quick ones are gone: the same 12 games went from 1,741 steps to 537, and rounds got faster. No Mercy 2P did get slower, because it thinks several layouts through before it moves a wild. Every format now misses 60 ms for a full round. The engine runs in a worker, so the page stays responsive.
+
+A later run covered all six networks, again 12 games each, but on a Mac that was busy with other work. Coached steps were slower across the board and the previous build was just as slow side by side, so compare within this table only. Reactions stay under 15 ms.
+
+| Format, p95 ms | Opening | Midgame | Late game | Reaction | Every coached step | Full round |
+|---|---:|---:|---:|---:|---:|---:|
+| Classic 2P | 12.2 | 22.3 | 22.2 | 5.5 | 55.8 | 104.1 |
+| Classic 3P | 15.5 | 23.7 | 21.3 | 8.9 | 110.6 | 140.3 |
+| Classic 4P | 15.1 | 24.8 | 13.7 | 6.0 | 128.7 | 205.2 |
+| No Mercy 2P | 14.0 | 31.5 | 27.6 | 8.5 | 44.0 | 80.3 |
+| No Mercy 3P | 13.0 | 18.5 | 17.3 | 9.4 | 62.3 | 93.9 |
+| No Mercy 4P | 15.9 | 18.3 | 8.7 | 10.2 | 100.7 | 139.2 |
 
 ### What did not work
 

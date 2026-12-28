@@ -912,15 +912,7 @@ impl DealFishBot {
         let (slope, bias) = if baseline || eval.is_none() || settled {
             (1.0, 0.0)
         } else {
-            match (state.ruleset, state.num_players, mode) {
-                (Ruleset::Classic, 2, Mode::Previous) => (0.75, 0.0),
-                (Ruleset::Classic, 4, Mode::Previous) => (0.75, 0.75),
-                (Ruleset::NoMercy, 4, Mode::Previous) => (0.5, 0.0),
-                (Ruleset::Classic, 2, _) => (1.0, 0.25),
-                (Ruleset::Classic, 4, _) => (1.0, 1.0),
-                (Ruleset::NoMercy, 2 | 4, _) => (1.0, 0.5),
-                _ => (1.0, 0.0),
-            }
+            calibration(state.ruleset, state.num_players, mode)
         };
         let position = match &eval {
             Some(e) if !settled => {
@@ -964,6 +956,20 @@ impl Bot for DealFishBot {
             return legal[self.rate(state, legal, &[]).best];
         }
         self.apex.decide(state, legal, rng).action
+    }
+}
+
+/// Slope and offset for the odds shown, fitted on development seeds from 620000 against Apex. They never change the move.
+fn calibration(ruleset: Ruleset, players: usize, mode: Mode) -> (f64, f64) {
+    match (ruleset, players, mode) {
+        (Ruleset::Classic, 2, Mode::Previous) => (0.75, 0.0),
+        (Ruleset::Classic, 4, Mode::Previous) => (0.75, 0.75),
+        (Ruleset::NoMercy, 4, Mode::Previous) => (0.5, 0.0),
+        (Ruleset::Classic, 2, _) => (1.0, 0.25),
+        (Ruleset::Classic, 4, _) => (1.0, 1.0),
+        (Ruleset::NoMercy, 2 | 4, _) => (1.0, 0.5),
+        (_, 3, _) => (1.25, 0.75),
+        _ => (1.0, 0.0),
     }
 }
 
@@ -1258,6 +1264,15 @@ pub(crate) mod tests {
             }
         }
         assert!(changed);
+    }
+
+    #[test]
+    fn every_format_with_a_network_has_fitted_odds() {
+        for ruleset in [Ruleset::Classic, Ruleset::NoMercy] {
+            for players in 2..=4 {
+                assert_ne!(calibration(ruleset, players, Mode::Search), (1.0, 0.0), "{ruleset:?} {players}p");
+            }
+        }
     }
 
     #[test]

@@ -51,32 +51,42 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | Module | Lines | Responsibility |
 | --- | ---: | --- |
 | `cards.rs` | 431 | Card definitions, rent schedules, and official decks for Classic (106 cards) and No Mercy G3071 (115 cards + 15 Debt Chips). |
+| `card_list.rs` | 140 | Fixed-capacity inline card list, so cloning a `GameState` in search does not allocate. |
 | `state.rs` | 830 | `GameState`, `Action`, continuation stack, `PendingDecision`/`PendingEffect`, and full card-conservation invariant checker. |
 | `engine.rs` | 1,808 | Legal move generation and exact rules transitions for Classic & No Mercy (including `Super Sly Deal` wild sweeps, `Shack` pre-double rent, `Tough Luck`, `Market Crash`, `Repossession`, `Unfair Trade`, `Tax Collector`, Debt Chips, and JSN chains). |
-| `rng.rs` | 76 | Deterministic Xoshiro256++ PRNG (zero external dependencies) for reproducible deals, search, and training. |
-| `features.rs` | 936 | Strictly information-set-safe state observation (`OBS_DIM = 256`) and per-legal-action (`ACT_DIM = 64`) feature extraction for Rust ML/RL and Python C-ABI. |
-| `ffi.rs` | 136 | C-ABI (`cdylib`) bridge exposing `md_env_*` functions for zero-drift Python / PyTorch stepping. |
-| `bots.rs` | 1,078 | `Bot` trait, `RandomBot`, `GreedyBot`, 24-weight `StrategyGenome` & `GenomeBot` archetypes, `TurnBeamBot`, determinized `IsMctsBot`, and `MlpPolicyBot` (`MDN1` loader/evaluator). |
+| `rng.rs` | 77 | Deterministic Xoshiro256++ PRNG (zero external dependencies) for reproducible deals, search, and training. |
+| `features.rs` | 943 | Strictly information-set-safe state observation (`OBS_DIM = 256`) and per-legal-action (`ACT_DIM = 64`) feature extraction for Rust ML/RL and Python C-ABI. |
+| `ffi.rs` | 273 | C-ABI (`cdylib`) bridge exposing `md_env_*` functions for zero-drift Python / PyTorch stepping. |
+| `bots.rs` | 1,124 | `Bot` trait, `RandomBot`, `GreedyBot`, 24-weight `StrategyGenome` & `GenomeBot` archetypes, `TurnBeamBot`, determinized `IsMctsBot`, and `MlpPolicyBot` (`MDN1` loader/evaluator). |
+| `linear_policy.rs` | 182 | Gated linear policy scoring (`MDL1`), without the trainer. |
 | `arena.rs` | 564 | Multi-threaded tournament runner, duplicate-deal seat rotation, Elo/win-rate stats, game telemetry, and lightweight `train-es` helper. |
 | `analytics.rs` | 1,269 | Thread-count-independent pairwise round-robin matrices, Bradley-Terry MLE Elo with Wilson/paired 95% CIs, card/color lift tables, and controlled strategy ablations. |
 | `search_pro.rs` | 2,714 | Zero-leak belief search: `GrandmasterBot` (full-turn expectimax planner on redacted states) and `AlphaDealMctsBot` (belief-determinized IS-MCTS). |
 | `apex.rs` | 5,414 | `ApexBot` hybrid turn planner + Bayesian IS-MCTS with `PublicMemory` card-tracking belief v2, tunable 24-field `ApexProfile`, optional `MDN1` MLP + `MDL1` linear policy priors, and live coaching (`ApexAdvice`). |
-| `apex_tune.rs` | 715 | Antithetic OpenAI-ES co-evolution (`train-apex`) for `ApexProfile` weights against `ApexBot(0)`, `GrandmasterBot`, `TurnBeamBot`, optional PPO, and self-snapshots. |
-| `rl_trainer.rs` | 2,900 | Deterministic pure-Rust training stack: sparse actor-critic PPO + PFSP (`train-ppo`, `train-ppo-pro`), 8-gate `LinearPolicyBot` (`MDL1`, 576 weights) OpenAI-ES (`train-linear`), and `StrategyGenome` Hall-of-Fame co-evolution (`train-genome`). |
+| `apex_tune.rs` | 730 | Antithetic OpenAI-ES co-evolution (`train-apex`) for `ApexProfile` weights against `ApexBot(0)`, `GrandmasterBot`, `TurnBeamBot`, optional PPO, and self-snapshots. |
+| `rl_trainer.rs` | 2,730 | Deterministic pure-Rust training stack: sparse actor-critic PPO + PFSP (`train-ppo`, `train-ppo-pro`), 8-gate `LinearPolicyBot` (`MDL1`, 576 weights) OpenAI-ES (`train-linear`), and `StrategyGenome` Hall-of-Fame co-evolution (`train-genome`). |
 | `distill.rs` | 1,227 | Wave 3.5 pure-Rust AlphaZero teacher-distillation pipeline (`train-distill`): Stage 1 `ApexBot`+`GrandmasterBot` trajectory generation -> Stage 2 AdamW label-smoothed policy distillation + value MSE -> Stage 3 warm-started PPO+PFSP RL. |
-| `cfr_micro.rs` | 2,492 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
-| `web_server.rs` | 4,150 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded Cozy Wabi UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
-| `suphx_net.rs` | 1,270 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
+| `cfr_micro.rs` | 2,496 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
+| `web_server.rs` | 3,175 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded Cozy Wabi UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
+| `suphx_net.rs` | 1,285 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
+| `suphx_net/experiments.rs` | 401 | `dealfish-bench` and `dealfish-explain`: held-out matches, calibration and disagreement tests. |
+| `suphx_net/probes.rs` | 203 | Input groups that the coach and the audit switch off one at a time. |
+| `suphx.rs` | 616 | Oracle critic features and hidden-hand belief targets for the DealSuphx trainer. |
+| `suphx_env.rs` | 548 | Batched training environment and the `MDSX1` dataset exporter. |
 | `coach.rs` | 1,274 | Move grades, plain-English reasons and opponent hand reads. |
 | `coach/advice.rs` | 552 | Tactical tags, the planned turn and "Why not #2?". |
 | `coach/notes.rs` | 251 | Why a rival played a card, told from the public table only. |
+| `describe.rs` | 722 | Readable names for cards, actions and decisions, shared by the web server and the WASM API. |
 | `puzzles.rs` | 547 | Eighteen fixed puzzles, each checked against the engine. |
 | `wasm_api.rs` | 1,823 | JSON API for the browser over a small C ABI: games, coaching, review, branches, puzzles and AI games to watch. |
-| `cli_play.rs` | 1,532 | Interactive terminal tabletop & live Apex Coach (`md-arena play <classic\|no_mercy> [players] [bot]`). |
-| `analyzer.rs` | 2,307 | Post-game blunder & bot-disagreement forensic analyzer (`md-arena analyze`) comparing `apex_rl_48`, `ppo_v2`, `grandmaster`, and `greedy` on shared duplicate deals. |
-| `main.rs` | 1,213 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, blunder analyzer, terminal CLI, and live web server. |
+| `json.rs` | 302 | Small JSON reader and writer. |
+| `cli_play.rs` | 1,546 | Interactive terminal tabletop & live Apex Coach (`md-arena play <classic\|no_mercy> [players] [bot]`). |
+| `analyzer.rs` | 2,322 | Post-game blunder & bot-disagreement forensic analyzer (`md-arena analyze`) comparing `apex_rl_48`, `ppo_v2`, `grandmaster`, and `greedy` on shared duplicate deals. |
+| `study.rs` | 1,710 | Meta-game experiments: strong-bot self-play, single-rule deviations and altered decks. |
+| `trace.rs` | 291 | Writes whole games as JSON lines for an independent rules check. |
+| `main.rs` | 1,248 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, blunder analyzer, terminal CLI, and live web server. |
 
-Additional reports: [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) (human-actionable strategy & rules guide), [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) (97,728-game quantitative synthesis & card-science report), and [RULES_SPEC.md](RULES_SPEC.md).
+Additional reports: [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) (human-actionable strategy & rules guide), [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) (97,728-game quantitative synthesis & card-science report), [RULES_SPEC.md](RULES_SPEC.md), and [NEURAL_INSIGHTS.md](NEURAL_INSIGHTS.md) (held-out strength, win forecasts and probes of the six browser networks).
 
 Build the browser engine with `RUSTFLAGS="-C target-feature=+simd128" cargo build --release --lib --target
 wasm32-unknown-unknown`. Without the flag it is about three times slower. Commands and buffer rules are at the

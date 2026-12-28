@@ -1,5 +1,5 @@
 //! C-ABI bridge (`cdylib`) so Python / PyTorch CUDA RL trainers
-//! and GHOST-S1 (RTX 2070 Super) can step thousands of Monopoly Deal games/sec with zero drift!
+//! can step thousands of Monopoly Deal games/sec with zero drift!
 
 use crate::apex::ApexBot;
 use crate::cards::Ruleset;
