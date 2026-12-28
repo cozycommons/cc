@@ -503,6 +503,213 @@ class CozyEnvTests(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(self.token.stat().st_mode & 0o777, 0o600)
 
+    def _private_token_file(self, content="read-once\n", mode=0o600):
+        path = self.token.parent / "read-token"
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.write_text(content)
+        os.chmod(path, mode)
+        return path
+
+    def test_load_read_token_enforces_permissions_no_symlinks_and_separation(self):
+        cozy_env.save_token("good")
+        # World-readable file rejected
+        wide = self._private_token_file("read-once\n", mode=0o644)
+        with self.assertRaisesRegex(cozy_env.Failure, "0600"):
+            cozy_env.load_read_token(str(wide), "good")
+        # Symlink rejected
+        real = self._private_token_file("read-once\n", mode=0o600)
+        link = self.token.parent / "read-link"
+        link.symlink_to(real)
+        with self.assertRaisesRegex(cozy_env.Failure, "symlink"):
+            cozy_env.load_read_token(str(link), "good")
+        # Standing token path rejected
+        with self.assertRaisesRegex(cozy_env.Failure, "standing token file"):
+            cozy_env.load_read_token(str(self.token), "other")
+        # Same token value as standing token rejected
+        same = self._private_token_file("good\n", mode=0o600)
+        with self.assertRaisesRegex(cozy_env.Failure, "separate one-time token"):
+            cozy_env.load_read_token(str(same), "good")
+        # Clean private 0600 token file accepted
+        ok = self._private_token_file("read-once\n", mode=0o600)
+        self.assertEqual(cozy_env.load_read_token(str(ok), "good"), "read-once")
+
+    def test_copy_envs_previews_then_blindly_copies_without_leaking_values(self):
+        src_envs = [
+            {"key": "API_SECRET", "value": SECRET, "is_preview": False, "is_literal": True,
+             "is_runtime": True, "is_buildtime": True},
+            {"key": "VITE_URL", "value": "https://example.invalid", "is_preview": False,
+             "is_literal": True, "is_runtime": True, "is_buildtime": True},
+            {"key": "COOLIFY_FQDN", "value": "ignored", "is_preview": False},
+            {"key": "PREVIEW_ONLY", "value": SECRET, "is_preview": True},
+        ]
+        dst_envs = [{"key": "EXISTING", "value": None, "is_preview": False}]
+        apps = [
+            {"uuid": "a1", "name": "backend", "build_pack": "dockerfile"},
+            {"uuid": "b2", "name": "backend-ghcr", "build_pack": "dockerimage"},
+        ]
+        writes = []
+
+        def api(token, method, path, body=None):
+            if path == "/applications":
+                return apps
+            if path == "/applications/b2":
+                return apps[1]
+            if path == "/applications/a1/envs":
+                if token == "read-once":
+                    return src_envs
+                return [{**r, "value": None} for r in src_envs]
+            if path == "/applications/b2/envs":
+                if method == "GET":
+                    return dst_envs
+                writes.append((token, method, body))
+                dst_envs.append({"key": body["key"], "value": None, "is_preview": False})
+                return {"uuid": "ok"}
+            raise AssertionError((token, method, path))
+
+        token_file = self._private_token_file("read-once\n")
+        with patch.object(cozy_env, "call", api):
+            # Preview needs no read token and makes no writes
+            code, out = self.run_cli("copy-envs", "backend", "backend-ghcr")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(writes, [])
+            self.assertIn("API_SECRET: add", out)
+            self.assertNotIn("COOLIFY_FQDN", out)
+            # Apply reads with one-time token, writes with standing token, never leaks SECRET
+            code, out = self.run_cli(
+                "copy-envs", "backend", "backend-ghcr", "--read-token-file", str(token_file), "--apply"
+            )
+            self.assertEqual(code, 0, out)
+        self.assertEqual(len(writes), 2)
+        # Writes use standing write token, never the read token
+        self.assertTrue(all(tok == "good" for tok, _, _ in writes))
+        by_key = {b["key"]: b for _, _, b in writes}
+        # Non-VITE_ buildtime cleared on dockerimage target
+        self.assertFalse(by_key["API_SECRET"]["is_buildtime"])
+        self.assertEqual(by_key["API_SECRET"]["value"], SECRET)
+        self.assertTrue(by_key["VITE_URL"]["is_buildtime"])
+        self.assertIn("action=copy-envs src=a1 dst=b2 added=2 updated=0 skipped=0", self.log)
+
+    def test_copy_envs_refuses_token_without_read_sensitive(self):
+        apps = [{"uuid": "a1", "name": "backend"}, {"uuid": "b2", "name": "backend-ghcr", "build_pack": "dockerimage"}]
+        rows = [{"key": "API_SECRET", "value": None, "is_preview": False}]
+        token_file = self._private_token_file("no-sensitive\n")
+
+        def api(token, method, path, body=None):
+            if path == "/applications":
+                return apps
+            if path == "/applications/b2":
+                return apps[1]
+            if path.endswith("/envs"):
+                return rows if path == "/applications/a1/envs" else []
+            raise AssertionError((method, path))
+
+        with patch.object(cozy_env, "call", api):
+            code, out = self.run_cli(
+                "copy-envs", "backend", "backend-ghcr", "--read-token-file", str(token_file), "--apply"
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("read:sensitive", out)
+
+    def test_promote_shared_and_wire_shared_end_to_end_without_leaks(self):
+        projects = [{"uuid": "p1", "name": "Cozy Commons"}]
+        apps = [
+            {"uuid": "a1", "name": "Compute", "build_pack": "dockerfile"},
+            {"uuid": "b2", "name": "Compute-ghcr", "build_pack": "dockerimage"},
+        ]
+        src_envs = [
+            {"key": "CC_COMPUTE_WORKER_TOKEN", "value": SECRET, "is_preview": False, "is_literal": True},
+            {"key": "CC_COMPUTE_DB", "value": "/data/jobs.sqlite3", "is_preview": False, "is_literal": True},
+        ]
+        shared = []
+        dst_envs = []
+        shared_writes = []
+        dst_writes = []
+
+        def api(token, method, path, body=None):
+            if path == "/applications":
+                return apps
+            if path == "/projects":
+                return projects
+            if path == "/applications/a1/envs":
+                return src_envs if token == "read-once" else [{**r, "value": None} for r in src_envs]
+            if path == "/projects/p1/environments/production/envs":
+                if method == "GET":
+                    return shared
+                shared_writes.append((token, method, body))
+                shared.append({"id": len(shared) + 1, "key": body["key"]})
+                return {"id": len(shared)}
+            if path.startswith("/projects/p1/environments/production/envs/"):
+                shared_writes.append((token, method, body))
+                return {"ok": True}
+            if path == "/applications/b2/envs":
+                if method == "GET":
+                    return dst_envs
+                dst_writes.append((token, method, body))
+                dst_envs.append({"key": body["key"], "value": None, "is_preview": False})
+                return {"uuid": "ok"}
+            raise AssertionError((token, method, path))
+
+        token_file = self._private_token_file("read-once\n")
+        with patch.object(cozy_env, "call", api):
+            # Preview makes no writes and needs no read token
+            code, out = self.run_cli(
+                "promote-shared", "Compute", "--project", "Cozy Commons", "--target-app", "Compute-ghcr"
+            )
+            self.assertEqual(code, 0, out)
+            self.assertEqual(shared_writes, [])
+            # Apply promotes to environment shared-env (literal=True) and wires target (literal=False)
+            code, out = self.run_cli(
+                "promote-shared", "Compute", "--project", "Cozy Commons", "--target-app", "Compute-ghcr",
+                "--read-token-file", str(token_file), "--apply",
+            )
+            self.assertEqual(code, 0, out)
+            # Re-promoting without --replace fails closed on collision before any write
+            before_count = len(shared_writes)
+            code, out = self.run_cli(
+                "promote-shared", "Compute", "--project", "Cozy Commons",
+                "--read-token-file", str(token_file), "--apply",
+            )
+            self.assertEqual(code, 1)
+            self.assertIn("already exist", out)
+            self.assertEqual(len(shared_writes), before_count)
+            # wire-shared works with ONLY the write-only standing token
+            dst_envs.clear()
+            dst_writes.clear()
+            code, out = self.run_cli(
+                "wire-shared", "Compute-ghcr", "--project", "Cozy Commons", "--from-app", "Compute", "--apply"
+            )
+            self.assertEqual(code, 0, out)
+        self.assertTrue(all(tok == "good" for tok, _, _ in shared_writes))
+        self.assertTrue(all(b["is_literal"] is True for _, _, b in shared_writes))
+        self.assertEqual(len(dst_writes), 2)
+        self.assertTrue(all(b["is_literal"] is False for _, _, b in dst_writes))
+        self.assertTrue(all(b["value"].startswith("{{environment.") for _, _, b in dst_writes))
+
+    def test_promote_shared_refuses_self_referential_shared_values(self):
+        projects = [{"uuid": "p1", "name": "Cozy Commons"}]
+        apps = [{"uuid": "a1", "name": "Compute"}]
+        src_envs = [{"key": "CC_COMPUTE_DB", "value": "{{environment.CC_COMPUTE_DB}}", "is_preview": False}]
+        token_file = self._private_token_file("read-once\n")
+
+        def api(token, method, path, body=None):
+            if path == "/applications":
+                return apps
+            if path == "/projects":
+                return projects
+            if path == "/projects/p1/environments/production/envs":
+                return []
+            if path == "/applications/a1/envs":
+                return src_envs if token == "read-once" else [{**r, "value": None} for r in src_envs]
+            raise AssertionError((method, path))
+
+        with patch.object(cozy_env, "call", api):
+            code, out = self.run_cli(
+                "promote-shared", "Compute", "--project", "Cozy Commons",
+                "--read-token-file", str(token_file), "--apply",
+            )
+        self.assertEqual(code, 1)
+        self.assertIn("wire-shared", out)
+
 
 if __name__ == "__main__":
     unittest.main()

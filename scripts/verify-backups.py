@@ -20,6 +20,7 @@ import zlib
 DEFAULT_COOLIFY_DIR = Path("/data/coolify/backups/coolify/coolify-db-hostdockerinternal")
 DEFAULT_VOLUME_DIR = Path("/data/coolify/backups/volumes")
 DEFAULT_COMPUTE_SNAPSHOT_DIR = Path("/data/coolify/backups/compute")
+DEFAULT_COMPUTE_DB = Path("/var/lib/cozy-compute-data/jobs.sqlite3")
 MAX_VOLUME_AGE_HOURS = 192.0  # Volume archives are weekly, plus one day of slack.
 MAX_MEMBERS = 50_000
 MAX_EXTRACTED_BYTES = 2 * 1024**3
@@ -30,6 +31,8 @@ def find_compute_db(explicit=None):
     if explicit:
         path = Path(explicit)
         return path if is_regular(path) else None
+    if is_regular(DEFAULT_COMPUTE_DB):
+        return DEFAULT_COMPUTE_DB
     volumes_root = Path("/var/lib/docker/volumes")
     if not volumes_root.is_dir():
         return None

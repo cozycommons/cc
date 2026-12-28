@@ -73,6 +73,13 @@ class VerifyBackupsTests(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertEqual(res["sqlite_integrity"], {"data/board.sqlite": "ok"})
 
+    def test_find_compute_db_prefers_host_bind_mount(self):
+        with tempfile.TemporaryDirectory() as folder:
+            bind_db = Path(folder) / "jobs.sqlite3"
+            bind_db.write_bytes(b"db")
+            with patch.object(verify_backups, "DEFAULT_COMPUTE_DB", bind_db):
+                self.assertEqual(verify_backups.find_compute_db(), bind_db)
+
 
 def make_db(path, *statements):
     con = sqlite3.connect(path)

@@ -62,6 +62,23 @@ ssh cozy-vps 'sudo journalctl -t cozy-env'              # who changed which name
 - The running app keeps its old settings until it restarts. The command prints the restart to run and never runs it.
 - It cannot show values, delete settings or restart apps.
 
+### Blind migration to Coolify `shared-env` (zero UI copy/paste)
+When migrating an existing Dockerfile app to a `dockerimage` app, keep `/etc/cozy-env/token`
+write-only (`read` + `write`, no `read:sensitive`) and promote its runtime vars once with a
+short-lived `read:sensitive` token passed via a `0600` file or pipe (then revoke that token):
+
+```bash
+ssh cozy-vps sudo cozy-env promote-shared Compute --project "Cozy Commons" --target-app Compute-ghcr
+ssh cozy-vps sudo cozy-env promote-shared Compute --project "Cozy Commons" --target-app Compute-ghcr \
+  --read-token-file /tmp/once.tok --apply
+```
+
+`promote-shared` reads values in memory only, never prints or logs any value, stores them
+literally in Coolify's environment `shared-env`, and wires `KEY={{environment.KEY}}` pointers
+onto the new app. For all future rebuilds or cutovers, `cozy-env wire-shared` wires those
+pointers using only the standing write-only token (`copy-envs` is also available for direct
+blind app-to-app copies).
+
 Setup, once per server: copy the reviewed script from `main` and install it with `sudo install -m 0755 cozy-env.py /usr/local/sbin/cozy-env`. Create a Coolify API token with only `read` and `write`, then run `ssh -t cozy-vps sudo cozy-env login`. It refuses a token that can read secret values. To rotate, run `login` with a new token and delete the old one in Coolify.
 
 The token itself can change more in Coolify than this command does, and anyone with `sudo` on the VPS can read it. The command prevents mistakes; it does not contain a stolen SSH key.
