@@ -1,11 +1,12 @@
 export const EXIT = {PASS: 0, FAIL: 1, INVALID: 2, INCONCLUSIVE: 3, AUTH_ERROR: 4};
 
 export class CliError extends Error {
-  constructor(verdict, message, {hint, data} = {}) {
+  constructor(verdict, message, {hint, data, retryable = false} = {}) {
     super(message);
     this.verdict = verdict;
     this.hint = hint;
     this.data = data;
+    this.retryable = retryable;
   }
 }
 
@@ -20,6 +21,6 @@ export const redact = text => redactCliTokens(text)
       return '…';
     }
   })
-  .replace(/\b(?:cct_|pt1\.|eyJ|wl\.|wp\.|sb_secret_)[\w.~+/=-]+/g, '…')
+  .replace(/\b(?:gh[pousr]_|github_pat_|cct_|pt1\.|eyJ|wl\.|wp\.|sb_secret_)[\w.~+/=-]+/g, '…')
   .replace(/\b(token|key|code|secret|password|authorization|bearer)\b(["']?\s*[=:]\s*["']?|\s+)[\w.~+/=-]{12,}/gi, '$1$2…')
   .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '…');

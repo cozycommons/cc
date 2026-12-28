@@ -27,6 +27,7 @@ def require_admin(db, owner):
 @dataclass(frozen=True)
 class CliIdentity:
     id: str
+    token_id: str
     label: str
     token_prefix: str
     scopes: list[str]
@@ -58,4 +59,4 @@ def authenticate_cli_token(db, raw_token: str, required_scope: str | None) -> Cl
                .eq("id", row["id"]).eq("owner_user_id", owner).is_("revoked_at", "null").execute())
     if not updated.data:
         raise refused
-    return CliIdentity(owner, row["label"], row["token_prefix"], scopes, expires)
+    return CliIdentity(owner, row["id"], row["label"], row["token_prefix"], scopes, expires)

@@ -187,3 +187,46 @@ def test_github_publish_route_requires_verified_admin(monkeypatch):
 
     live = client.post("/arcade/package/github", json={**body, "dry_run": False})
     assert live.status_code == 200 and live.json()["installed"] is True and live.json()["version"] == digest
+
+
+def test_auto_prune_keeps_previous_live_build_across_staging(monkeypatch):
+    db = FakeStorageClient()
+    store = PackageStore(db)
+    live = store.publish(package_bytes(), "admin")["version"]
+    for n in range(4):
+        archive = package_bytes(movie=f"build-{n}".encode())
+        digest = hashlib.sha256(archive).hexdigest()
+        _mock_github(monkeypatch, archive=archive, asset_id=4200 + n, prerelease=n < 3)
+        store.publish_github("cozycommons/arcade-games", "v2026.12.12", "admin", sha256=digest, activate=n == 3)
+    assert store.confirm_active(digest)
+    assert live + ".tar.gz" in db.objects
+    assert PackageStore(db).activate(live, "admin")["version"] == live
+
+
+def test_prune_reads_live_pointer_and_aborts_on_change_or_read_failure(monkeypatch):
+    db = FakeStorageClient()
+    store = PackageStore(db)
+    first = store.publish(package_bytes(), "admin")["version"]
+    other = PackageStore(db)
+    second = other.publish(package_bytes(movie=b"new"), "admin")["version"]
+    assert store.active == first
+    assert store.prune(keep_recent=0)["pruned_versions"] == [first]
+    before = db.objects.copy()
+
+    def unavailable():
+        raise RuntimeError("database unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "live_digest", unavailable)
+        with pytest.raises(RuntimeError, match="unavailable"):
+            store.prune(keep_recent=0, dry_run=False)
+    assert db.objects == before
+    digests = iter([second, first])
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "live_digest", lambda: next(digests))
+        with pytest.raises(ValueError, match="changed"):
+            store.prune(keep_recent=0, dry_run=False)
+    assert db.objects == before
+    store.prune(keep_recent=0, dry_run=False)
+    assert store.active_digest() == second
+    assert first + ".tar.gz" not in db.objects and second + ".tar.gz" in db.objects

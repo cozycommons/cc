@@ -94,6 +94,27 @@ def test_one_time_approval_and_immediate_revocation(env):
     assert api.get("/cli/auth/whoami", headers=bearer).status_code == 401
 
 
+def test_cli_revocation_is_self_only_and_keys_list_active_newest_first(env, monkeypatch):
+    from commons_account import routes as accounts
+    seen = []
+    monkeypatch.setattr(accounts, "mark_verified_user", lambda request, user: seen.append(user.id))
+    first = issue(env, "perf:read")
+    issue(env, "arcade:stage")
+    issue(env, "arcade:release")
+    a, b, c = [row["id"] for row in env.db.tables["cli_tokens"]]
+    seen.clear()
+
+    def listed():
+        return [row["id"] for row in env.api.get("/cli/tokens", headers=first).json()["tokens"]]
+
+    assert listed() == [c, b, a]
+    assert seen == [ADMIN_A]
+    revoke = f"/cli/tokens/{c}/revoke"
+    assert env.api.post(revoke, headers=first).status_code == 403
+    assert env.api.post(revoke, headers=env.admin).status_code == 200
+    assert listed() == [b, a, c]
+
+
 def test_simultaneous_redemptions(env, monkeypatch):
     code, proof = start(env)
     env.api.post("/cli/auth/approve", json=code, headers=env.admin)
@@ -131,14 +152,19 @@ def test_denial_expiry_and_role_changes(env):
     assert not env.db.tables.get("cli_tokens")
 
 
-def test_invalid_challenges_and_rate_limits(env):
+def test_invalid_challenges(env):
     body = {"poll_token_hash": "a"*64, "label": "Mac", "scopes": ["perf:read"]}
-    for bad in ({"label": "a\n"}, {"label": " "}, {"label": "x"*81}, {"scopes": []},
+    for bad in ({"label": "Sam’s Mac"}, {"label": "a\n"}, {"label": " "}, {"label": "x"*81}, {"scopes": []},
                 {"scopes": ["admin"]}, {"poll_token_hash": "z"*64}):
         assert env.api.post("/cli/auth/start", json={**body, **bad}).status_code == 400
-    for _ in range(4):
+
+
+def test_challenge_rate_limits(env):
+    for _ in range(10):
         _, proof = start(env)
-    assert env.api.post("/cli/auth/start", json=body).status_code == 429
+    assert env.api.post("/cli/auth/start", json={
+        "label": "Mac", "scopes": ["perf:read"], "poll_token_hash": "a"*64,
+    }).status_code == 429
     for _ in range(120):
         assert env.api.post("/cli/auth/poll", json=proof).status_code == 200
     assert env.api.post("/cli/auth/poll", json=proof).status_code == 429

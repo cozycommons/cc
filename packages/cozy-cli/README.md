@@ -24,8 +24,8 @@ Every current scope requires a confirmed Commons admin account.
 | `arcade:release` | All staging actions plus publish, promote, roll back and prune |
 | `perf:read` | Read Commons Arcade load telemetry |
 
-Omitting `--scope` requests all three. Any key can list and revoke keys belonging
-to the same account. Keys remain valid until revoked or expired and lose access
+Omitting `--scope` requests all three. A key can list the account's keys, but can
+revoke only itself. Use the account page to revoke another key. Keys remain valid until revoked or expired and lose access
 when the owner loses the admin role. Use **CLI & Automation Keys** on `/account`
 to revoke a lost key. Logging in again replaces the local credential. Revoke old
 keys separately. `logout` requests revocation and removes the local copy even if the
@@ -51,20 +51,26 @@ cozy arcade cd --dry-run
 
 Stage and publish use the sibling Arcade SDK, Python 3, its build tools and
 GitHub CLI access. Both accept `--tag` and `--base-gh-release`. Omit the tag for
-a UTC timestamp. **Stage and publish upload a GitHub release even with `--dry-run`.**
-The flag asks the Commons API to validate without storing or activating it.
+a UTC timestamp. Staging tags must begin with `stage-`. Both commands check
+permissions, source and tag availability before building. Existing release tags
+are refused. **With `--dry-run`, the build runs locally and the temporary
+archive is discarded.** No release is uploaded and the live catalog stays unchanged.
 
 Staging uploads a prerelease and stores a small pointer to the verified archive.
 Open the printed `/arcade?v=<digest>` link as an admin. Exit preview returns to the
 active catalog. Publishing requires clean `origin/main` and validates the exact
 archive digest before activation. `--allow-non-main` explicitly allows a prerelease.
+Publish and CD compare the validated game list with the live build before activation.
+Repeat `--allow-drop <id>` for each game you intend to remove. Automatic pruning
+keeps the previous live build available for rollback.
+
 Use `rollback` with a stored digest to promote a candidate or restore an earlier build.
 Prune removes old objects while preserving the active build and protected versions.
 Both commands accept `--dry-run`.
 
 `cd` runs the sibling main delivery script with `--via-cozy-cli` when available.
-Older scripts run with `--no-activate` and the CLI validates and activates the
-uploaded digest through the API. The older script records the upload before API
+CD requires `--no-activate` for uploads so the CLI can validate the digest and
+check for missing games before activation. The script records the upload before API
 activation, so check `status` if activation fails. `--force` requests an immediate
 release, `--seed` records the current main revision, and `--dry-run` only plans CD.
 
@@ -111,12 +117,14 @@ stderr. Nothing prompts.
 
 Use `--api <url>` to select an API. Login defaults to `https://api.cozycommons.dev`.
 Saved keys are sent only to their original API. HTTP is restricted to loopback.
-Perf also accepts `COZY_PERF_URL` and can decode codes offline without a configured API.
+Perf also accepts `COZY_PERF_URL`. Without an explicit API, `perf code` and
+`perf repro` work offline if the saved login is unreadable or lacks `perf:read`.
 
 The first available credential wins, in this order.
 
 1. `--token-file`, `COZY_TOKEN_FILE`, `COZY_PERF_TOKEN_FILE`
-2. `COZY_TOKEN`, `COZY_PERF_TOKEN`, `COZY_PERF_KEY`
+2. `COZY_TOKEN`, `COZY_PERF_TOKEN`, `COZY_PERF_KEY`. For perf commands, the two
+   perf variables take priority over `COZY_TOKEN`.
 3. The saved login
 
 Pass a file path or use an environment variable. Raw token flags are unsupported.

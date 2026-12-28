@@ -27,13 +27,14 @@ export function useArcadeNavigate() {
   return React.useCallback((to, options) => navigate(previewPath(to, digest), options), [navigate, digest]);
 }
 
-export function PackagePreview({bundle}) {
+export function PackagePreview({bundle, unavailable}) {
   const [search] = useSearchParams();
-  if (!bundle?.staged || !bundle.preview_digest) return null;
+  if (!unavailable && !(bundle?.staged && bundle.preview_digest)) return null;
   const live = new URLSearchParams(search);
   live.delete('v');
-  return <aside className="commons-theme relative z-10 flex flex-wrap items-center justify-center gap-3 bg-card p-3 text-sm text-foreground">
-    <span>Staged preview <code>{bundle.preview_digest.slice(0, 8)}</code>. Live players still see the active main build.</span>
+  return <aside className="relative z-10 rounded-lg border border-border flex flex-wrap items-center justify-center gap-3 bg-card p-3 text-sm text-foreground">
+    {unavailable ? <span>This preview is unavailable.</span> :
+      <span>Staged preview <code>{bundle.preview_digest.slice(0, 8)}</code>. Live players still see the active main build.</span>}
     <Button variant="outline" size="sm" render={<Link to={{search: live.toString()}} replace reloadDocument />}>Exit preview</Button>
   </aside>;
 }

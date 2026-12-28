@@ -20,9 +20,12 @@ export function safeUrl(raw, name) {
   return url;
 }
 
-function readToken({'token-file': file}, env) {
+function readToken({'token-file': file}, env, area) {
   const path = file || env.COZY_TOKEN_FILE || env.COZY_PERF_TOKEN_FILE;
-  if (!path) return env.COZY_TOKEN || env.COZY_PERF_TOKEN || env.COZY_PERF_KEY;
+  if (!path) {
+    const perf = env.COZY_PERF_TOKEN || env.COZY_PERF_KEY;
+    return area === 'perf' ? perf || env.COZY_TOKEN : env.COZY_TOKEN || perf;
+  }
   try {
     return readFileSync(path, 'utf8').trim();
   } catch {
@@ -34,10 +37,20 @@ export function apiBase(raw) {
   return safeUrl(raw, '--api').href.replace(/[?#].*$/, '').replace(/\/+$/, '');
 }
 
-export function connection(values, {env, store, area}) {
-  const explicit = readToken(values, env);
+export function connection(values, {env, store, area}, optional = false) {
+  const explicit = readToken(values, env, area);
   const raw = values.api || (area === 'perf' && env.COZY_PERF_URL);
-  const stored = explicit === undefined ? store?.load() : null;
+  const offline = optional && area === 'perf' && !raw;
+  let stored;
+  if (explicit === undefined) {
+    try {
+      stored = store?.load();
+    } catch (error) {
+      if (offline && error.verdict === 'AUTH_ERROR') return null;
+      throw error;
+    }
+    if (offline && !stored?.scopes?.includes('perf:read')) return null;
+  }
   const base = raw || stored?.api || (area !== 'perf' && DEFAULT_API);
   if (!base) return null;
   const api = apiBase(base);
@@ -46,8 +59,8 @@ export function connection(values, {env, store, area}) {
   return {api, token};
 }
 
-export function openApi(values, deps) {
-  const config = connection(values, deps);
+export function openApi(values, deps, optional = true) {
+  const config = connection(values, deps, optional);
   return config && apiClient(config, deps);
 }
 
@@ -70,7 +83,7 @@ export function apiClient({api: base, token}, {fetch, area}) {
       body = await response.text();
     } catch (error) {
       const why = error?.name === 'TimeoutError' ? `gave no answer in ${waitMs / 1000} s` : 'could not be reached';
-      throw new CliError('INCONCLUSIVE', `${url.host} ${why}.`);
+      throw new CliError('INCONCLUSIVE', `${url.host} ${why}.`, {retryable: true});
     }
     if (response.status === 401 || response.status === 403) {
       throw new CliError('AUTH_ERROR', token ? `${url.host} refused the token (HTTP ${response.status}).` : `${url.host} needs a token.`, {
@@ -84,7 +97,7 @@ export function apiClient({api: base, token}, {fetch, area}) {
     if (response.status === 410 && area === 'auth') throw new CliError('AUTH_ERROR', 'Sign-in expired. Start again.');
     if (response.status === 400 || response.status === 422) throw new CliError('INVALID', `${url.host} did not accept the request (HTTP ${response.status}).`);
     if (response.status === 410) throw new CliError('INCONCLUSIVE', `${url.host} no longer has that day.`);
-    if (!response.ok) throw new CliError('INCONCLUSIVE', `${url.host} answered HTTP ${response.status}.`);
+    if (!response.ok) throw new CliError('INCONCLUSIVE', `${url.host} answered HTTP ${response.status}.`, {retryable: response.status >= 500});
     try {
       return read(body, response.headers);
     } catch {
@@ -94,7 +107,7 @@ export function apiClient({api: base, token}, {fetch, area}) {
 }
 
 export function needApi(values, deps) {
-  const get = openApi(values, deps);
+  const get = openApi(values, deps, false);
   if (!get) throw new CliError('INVALID', 'Say which API to ask: pass --api <url> or set COZY_PERF_URL.');
   return get;
 }

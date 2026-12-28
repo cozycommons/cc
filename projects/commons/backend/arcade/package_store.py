@@ -489,10 +489,15 @@ class PackageStore:
                 current = self.active
             return current
 
-    def confirm_active(self, digest: str) -> bool:
-        """Whether this version is active right now. Asks the database, because the cached answer may be from before a release."""
+    def live_digest(self) -> str | None:
+        """Read the authoritative pointer. Destructive operations must fail on a database error."""
         rows = self.client.table("arcade_package").select("digest").eq("singleton", True).limit(1).execute().data
-        return bool(rows) and rows[0]["digest"] == digest
+        if rows == []:
+            return None
+        return rows[0]["digest"]
+
+    def confirm_active(self, digest: str) -> bool:
+        return self.live_digest() == digest
 
     def _refresh_active_in_background(self) -> None:
         try:
@@ -697,6 +702,7 @@ class PackageStore:
                     "published_by": user_id, "published_at": now,
                 }, on_conflict="digest", ignore_duplicates=True).execute()
             # Activation is the only step that changes what new launches get.
+            previous = self.live_digest()
             self.client.table("arcade_package").upsert({
                 "singleton": True, "digest": digest, "installed_by": user_id,
                 "installed_at": datetime.now(timezone.utc).isoformat(),
@@ -705,7 +711,7 @@ class PackageStore:
             self._active_epoch += 1
             self.active, self.checked_at = digest, time.monotonic()
             try:
-                self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, sweep_uploads=True)
+                self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, rollback=previous)
             except Exception:
                 logger.warning("Best-effort arcade storage prune after publish failed", exc_info=True)
             result = {"version": digest, "games": summary(bundle), "created": not existing}
@@ -775,6 +781,7 @@ class PackageStore:
                 }, on_conflict="digest", ignore_duplicates=True).execute()
             self.keep(bundle)
             if activate:
+                previous = self.live_digest()
                 self.client.table("arcade_package").upsert({
                     "singleton": True, "digest": digest, "installed_by": user_id,
                     "installed_at": datetime.now(timezone.utc).isoformat(),
@@ -782,7 +789,7 @@ class PackageStore:
                 self._active_epoch += 1
                 self.active, self.checked_at = digest, time.monotonic()
                 try:
-                    self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, sweep_uploads=True)
+                    self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, rollback=previous)
                 except Exception:
                     logger.warning("Best-effort arcade storage prune after github publish failed", exc_info=True)
             return {
@@ -815,7 +822,8 @@ class PackageStore:
                 digests.add(digest)
         return digests
 
-    def prune(self, *, keep_recent: int = 2, dry_run: bool = True, sweep_uploads: bool = True) -> dict:
+    def prune(self, *, keep_recent: int = 2, dry_run: bool = True, sweep_uploads: bool = True,
+              rollback: str | None = None) -> dict:
         """Delete stale archive blobs and unreferenced chunks from Storage.
 
         Always preserves the active version, the standalone Practice version,
@@ -833,9 +841,11 @@ class PackageStore:
                 stored_digests[name[:-7]] = _entry_size(row)
 
         protected: set[str] = {practice.STANDALONE_VERSION}
-        active = self.active_digest()
+        active = self.live_digest()
         if active:
             protected.add(active)
+        if rollback:
+            protected.add(rollback)
         protected |= self._protected_recipe_digests()
         try:
             from .shares import shared_web_shares
@@ -915,11 +925,16 @@ class PackageStore:
             + delete_uploads
         )
         if not dry_run and keys:
-            for i in range(0, len(keys), 100):
-                bucket.remove(keys[i:i + 100])
             with self.lock:
+                for i in range(0, len(keys), 100):
+                    if self.live_digest() != active:
+                        raise ValueError("The live package changed during pruning. Retry with a fresh plan.")
+                    bucket.remove(keys[i:i + 100])
+                if self.active in delete_digests:
+                    self._active_epoch += 1
+                    self.active, self.checked_at = active, time.monotonic()
                 for d in delete_digests:
-                    if d in self.loaded and d != self.active:
+                    if d in self.loaded:
                         old = self.loaded.pop(d)
                         self.retired.append(old.root)
                         while len(self.retired) > CACHED_VERSIONS:
@@ -954,7 +969,7 @@ class PackageStore:
         stored = {row["name"] for row in _list_bucket(self.client.storage.from_(BUCKET)) if row.get("name")}
         rows = (self.client.table("arcade_package_versions").select("digest,games,size,published_at")
                 .order("published_at", desc=True).execute().data or [])
-        active = self.active_digest()
+        active = self.live_digest()
         return [{**row, "active": row["digest"] == active} for row in rows
                 if row["digest"] + ".tar.gz" in stored]
 

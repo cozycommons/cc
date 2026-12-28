@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import { ArcadeLink as Link } from './PackagePreview.jsx';
 import { ArcadeAccount } from './ArcadeSignIn.jsx';
 
 export default function LobbyBar({ title, mark, children }) {

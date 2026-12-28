@@ -975,7 +975,7 @@ export default function Arcade() {
           onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
       </div>
     </div>}
-    {!launch && <PackagePreview bundle={bundle} />}
+    {!launch && <PackagePreview bundle={bundle} unavailable={Boolean(preview && (guest || (!bundle && error)))} />}
     {error && <p className="arcade-error" role="alert">{error}{stamp(error)}</p>}
     {opening && <div className="arcade-opening"><GameLoading game={opening} art={<GameCover game={opening} />} /></div>}
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :

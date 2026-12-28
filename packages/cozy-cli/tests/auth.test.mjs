@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
-import {readFileSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, readFileSync, statSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
 import {authStore} from '../src/authStore.mjs';
 import {connection} from '../src/api.mjs';
 import {redact} from '../src/result.mjs';
 import {main} from '../src/main.mjs';
-import {folder, serve} from './helpers.mjs';
+import {CODE, folder, serve} from './helpers.mjs';
 
 const token = 'czc_' + randomBytes(32).toString('base64url');
 const id = '00000000-0000-4000-a000-000000000001';
@@ -71,7 +71,7 @@ test('token file, environment, and stored precedence, bound to the saved API', a
   }
   const read = (values = {}) => connection({api: login.api, ...values}, {env, store, area: 'perf'}).token;
   assert.equal(read({'token-file': join(home, 'flag')}), 'flag');
-  for (const name of ['COZY_TOKEN_FILE', 'COZY_PERF_TOKEN_FILE', 'COZY_TOKEN', 'COZY_PERF_TOKEN', 'COZY_PERF_KEY']) {
+  for (const name of ['COZY_TOKEN_FILE', 'COZY_PERF_TOKEN_FILE', 'COZY_PERF_TOKEN', 'COZY_PERF_KEY', 'COZY_TOKEN']) {
     assert.equal(read(), name.endsWith('FILE') ? name : env[name]);
     delete env[name];
   }
@@ -136,4 +136,56 @@ test('logout clears a stale login even when the server refuses it', async t => {
   assert.match(result.data.error, /Signed out locally/);
   assert.equal(api.asked[0].auth, 'Bearer ' + token);
   assert.equal(store.load(), null);
+});
+
+test('login and local logout recover from corrupt and insecure files', async t => {
+  const home = await folder(t);
+  const store = authStore({home, platform: 'linux'});
+  for (const breakFile of [() => writeFileSync(file(home), '{'), () => chmodSync(file(home), 0o644)]) {
+    store.save(login);
+    breakFile();
+    assert.throws(() => store.load(), /saved login/);
+    store.save(login);
+    assert.deepEqual(store.load(), login);
+    assert.equal(statSync(file(home)).mode & 0o777, 0o600);
+    breakFile();
+    assert.equal((await invoke(['auth', 'logout', '--local-only'], store)).code, 0);
+    assert.equal(store.load(), null);
+  }
+});
+
+test('code and repro stay offline with a corrupt file, locked Keychain or insufficient scope', async t => {
+  const home = await folder(t);
+  const store = authStore({home, platform: 'darwin', execute: () => ({status: 1})});
+  store.save(login);
+  for (const content of ['{', JSON.stringify({keychain: 'locked', api: login.api}),
+    JSON.stringify({...login, scopes: ['arcade:stage']})]) {
+    writeFileSync(file(home), content);
+    for (const command of ['code', 'repro']) {
+      const result = await invoke(['perf', command, CODE], store);
+      assert.equal(result.code, 0);
+      if (command === 'code') assert.equal(result.data.lookup, 'offline');
+    }
+  }
+});
+
+test('poll retries network and server errors without issuing another challenge', async () => {
+  let polls = 0;
+  let saved;
+  const code = await main(['auth', 'login', '--no-browser'], {
+    env: {}, sleep: async () => {}, store: {save: data => {saved = data;}},
+    out: {write() {}}, err: {write() {}},
+    fetch: async url => {
+      if (url.pathname.endsWith('/start')) return Response.json({
+        user_code: 'ABCD-EFGH', verify_url: 'https://example.test/account#cli-approve?code=ABCD-EFGH', challenge_id: id, expires_in: 600,
+      });
+      polls++;
+      if (polls === 1) throw new Error('connection lost');
+      if (polls === 2) return new Response('', {status: 503});
+      return Response.json({...key, status: 'approved', token});
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(polls, 3);
+  assert.equal(saved.token, token);
 });

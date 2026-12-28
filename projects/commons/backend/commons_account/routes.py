@@ -88,8 +88,10 @@ def current_user_live(request: Request, security_scopes: SecurityScopes,
         scopes = security_scopes.scopes
         if len(scopes) != 1 or scopes[0] not in SCOPES | {"cli:self"}:
             raise HTTPException(401, SIGN_IN)
-        return authenticate_cli_token(client(request), credentials.credentials,
-                                      None if scopes[0] == "cli:self" else scopes[0])
+        required = None if scopes[0] == "cli:self" else scopes[0]
+        user = authenticate_cli_token(client(request), credentials.credentials, required)
+        mark_verified_user(request, user)
+        return user
     local = _verify_bearer(request, credentials)
     user = confirm_live(client(request), credentials.credentials, local.id)
     if getattr(user, 'is_anonymous', False):

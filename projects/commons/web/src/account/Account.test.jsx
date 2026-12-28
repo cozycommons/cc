@@ -392,3 +392,34 @@ it('restores the approval fragment after Google sign-in and opens the requested 
   expect(await screen.findByRole('button', {name: 'Approve'})).toBeVisible();
   expect(screen.getByText('ABCD-EFGH')).toBeVisible();
 });
+
+it.each(['#access_token=callback', '#error=cancelled'])('keeps the approval code during %s', async hash => {
+  mocked.request.mockResolvedValue([]);
+  mocked.identity = {status: 'signed-out', user: null, profile: null};
+  const start = render(<MemoryRouter initialEntries={['/account#cli-approve?code=ABCD-EFGH']}><Account /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', {name: 'Sign in'}));
+  expect(mocked.signIn).toHaveBeenCalledWith(null);
+  start.unmount();
+  mocked.identity = {status: 'signed-in', user: {id: 'u1'}, profile: sam};
+  const navigate = vi.fn();
+  const callback = render(<MemoryRouter initialEntries={['/account' + hash]}><Account navigate={navigate} /></MemoryRouter>);
+  expect(sessionStorage.getItem('cli-approval')).toBe('ABCD-EFGH');
+  expect(navigate).not.toHaveBeenCalled();
+  callback.unmount();
+  render(<MemoryRouter initialEntries={['/account']}><Account navigate={navigate} /></MemoryRouter>);
+  expect(navigate).toHaveBeenCalledWith('/account#cli-approve?code=ABCD-EFGH');
+  expect(sessionStorage.getItem('cli-approval')).toBeNull();
+  await screen.findByText('CLI & Automation Keys');
+});
+
+it('starts Google sign-in even if session storage is blocked', () => {
+  mocked.identity = {status: 'signed-out', user: null, profile: null};
+  render(<MemoryRouter initialEntries={['/account#cli-approve?code=ABCD-EFGH']}><Account /></MemoryRouter>);
+  const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked'); });
+  try {
+    fireEvent.click(screen.getByRole('button', {name: 'Continue with Google'}));
+    expect(mocked.signIn).toHaveBeenCalledWith(null);
+  } finally {
+    blocked.mockRestore();
+  }
+});

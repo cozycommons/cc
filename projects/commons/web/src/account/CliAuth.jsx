@@ -40,7 +40,7 @@ function Approval({code, refresh}) {
   }, [challenge, refresh]);
 
   return <div className="rounded-xl bg-card p-4 [overflow-wrap:anywhere]">
-    {error && <p role="alert">{error}</p>}
+    {error && <p className="cc-notice cc-notice--error text-destructive" role="alert">{error}</p>}
     {!challenge && !error && <p role="status">Checking sign-in…</p>}
     {challenge?.status === 'pending' && <>
       <h3 className="font-semibold">Allow CLI access for <bdi>{challenge.label}</bdi>?</h3>
@@ -81,7 +81,7 @@ function KeyRow({item}) {
       <strong><bdi>{item.label}</bdi></strong> <code>{item.token_prefix}…</code>
       <p className="cc-account-muted">{item.scopes.join(', ')}</p>
       <p className="cc-account-muted">{item.last_used_at ? 'Last used ' + new Date(item.last_used_at).toLocaleString() : 'Never used'}</p>
-      {error && <p role="alert">{error}</p>}
+      {error && <p className="cc-notice cc-notice--error text-destructive" role="alert">{error}</p>}
     </div>
     {revoked || item.revoked_at ? <span role="status">Revoked</span> : confirm ? <div className="cc-account-confirm">
       <Button variant="destructive" disabled={busy} data-agent-confirm="Revokes this CLI key immediately" onClick={revoke}>Confirm revocation</Button>
@@ -107,7 +107,7 @@ export default function CliAuth({code}) {
   return <section id="cli-approve" className="cc-account-section" aria-labelledby="cli-heading">
     <h2 id="cli-heading">CLI &amp; Automation Keys</h2>
     {code && <Approval key={code} code={code} refresh={refresh} />}
-    {error ? <p role="alert">{error} <Button variant="outline" onClick={refresh}>Retry</Button></p>
+    {error ? <p className="cc-notice cc-notice--error text-destructive" role="alert">{error} <Button variant="outline" onClick={refresh}>Retry</Button></p>
       : !keys ? <p role="status">Loading keys…</p>
         : keys.length ? <ul className="cc-account-connections">{keys.map(item =>
           <KeyRow key={item.id} item={item} />)}</ul>

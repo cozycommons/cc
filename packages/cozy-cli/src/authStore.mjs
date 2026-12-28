@@ -29,6 +29,13 @@ export function authStore({home = homedir(), platform = process.platform, execut
       throw unavailable();
     }
   }
+  function previousKeychain() {
+    try {
+      return record()?.keychain;
+    } catch {
+      return null;
+    }
+  }
   return {
     load() {
       const data = record();
@@ -44,7 +51,7 @@ export function authStore({home = homedir(), platform = process.platform, execut
       mkdirSync(dir, {recursive: true, mode: 0o700});
       if (!lstatSync(dir).isDirectory()) throw unavailable();
       if (platform !== 'win32') chmodSync(dir, 0o700);
-      const previous = record();
+      const previous = previousKeychain();
       const id = randomUUID();
       const temp = join(dir, id + '.tmp');
       let saved = false;
@@ -63,12 +70,11 @@ export function authStore({home = homedir(), platform = process.platform, execut
       } finally {
         rmSync(temp, {force: true});
       }
-      forget(previous?.keychain);
+      forget(previous);
       return saved ? 'keychain' : 'file';
     },
     clear() {
-      const data = record();
-      forget(data?.keychain);
+      forget(previousKeychain());
       rmSync(file, {force: true});
     },
   };

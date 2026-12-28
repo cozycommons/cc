@@ -1236,7 +1236,7 @@ function KidsArcade({session}) {
       {/* KID-SAFE SHELF */}
       {!launch && (
         <main className="kids-launcher">
-          <PackagePreview bundle={bundle} />
+          <PackagePreview bundle={bundle} unavailable={Boolean(preview && (guest || (!bundle && trouble)))} />
           <KidsMeadow
             games={visibleGames}
             fridgeItems={fridgeItems}

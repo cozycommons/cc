@@ -33,7 +33,16 @@ async function login({values}, deps) {
   if (!values['no-browser']) openBrowser(verify.href);
   const deadline = Date.now() + Math.min(600, start.expires_in) * 1000;
   while (Date.now() < deadline) {
-    const result = await request('/cli/auth/poll', {}, {...POST, json: {challenge_id: start.challenge_id, poll_secret}});
+    let result;
+    try {
+      result = await request('/cli/auth/poll', {}, {
+        ...POST, waitMs: Math.max(1, Math.min(15_000, deadline - Date.now())),
+        json: {challenge_id: start.challenge_id, poll_secret},
+      });
+    } catch (error) {
+      if (!error.retryable) throw error;
+      result = {status: 'pending'};
+    }
     if (result.status === 'approved') {
       const {token, id, label, scopes, expires_at} = result;
       const details = {api, id, label, scopes, expires_at};
@@ -41,7 +50,7 @@ async function login({values}, deps) {
       return {data: {...details, storage}, text: [`Signed in as ${label} (${scopes.join(', ')}).`]};
     }
     if (result.status !== 'pending') throw new CliError('AUTH_ERROR', 'Sign-in denied.');
-    await (deps.sleep ?? wait)(3000);
+    await (deps.sleep ?? wait)(Math.min(3000, Math.max(0, deadline - Date.now())));
   }
   throw new CliError('AUTH_ERROR', 'Sign-in expired. Start again.');
 }
@@ -88,6 +97,6 @@ export const AUTH = {
     options: {api: API_OPTIONS.api, name: {type: 'string'}, scope: {type: 'string'}, 'no-browser': {type: 'boolean'}}},
   status: {takes: [], about: 'Show the current identity and scopes', run: status, options: API_OPTIONS},
   keys: {takes: [], about: 'List your automation keys', run: keys, options: API_OPTIONS},
-  revoke: {takes: ['<id>'], about: 'Revoke one key', run: revoke, options: API_OPTIONS},
+  revoke: {takes: ['<id>'], about: 'Revoke the current key by ID', run: revoke, options: API_OPTIONS},
   logout: {takes: [], about: 'Revoke and forget the saved key', run: logout, options: {'local-only': {type: 'boolean'}}},
 };

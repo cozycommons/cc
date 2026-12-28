@@ -37,8 +37,8 @@ class Poll(BaseModel, extra="forbid"):
 @router.post("/auth/start")
 def start(request: Request, body: Start):
     rate_limit(f"cli-start:{client_ip(request)}", limit=10, window_s=600)
-    if not (body.label.strip() and len(body.label) <= 80 and body.label.isprintable()):
-        raise HTTPException(400, "Use a printable machine name of 1 to 80 characters.")
+    if not (body.label.strip() and len(body.label) <= 80 and body.label.isascii() and body.label.isprintable()):
+        raise HTTPException(400, "Use a printable ASCII machine name of 1 to 80 characters.")
     if not body.scopes or len(body.scopes) > len(SCOPES) or not set(body.scopes) <= SCOPES:
         raise HTTPException(400, "Invalid CLI permissions.")
     if not re.fullmatch("[0-9a-f]{64}", body.poll_token_hash):
@@ -168,11 +168,14 @@ def keys(request: Request, user=Depends(account)):
         rows = query.execute().data
         tokens.extend({k: row.get(k) for k in TOKEN_FIELDS} for row in rows)
         if len(rows) < 100:
+            tokens.sort(key=lambda row: (not row["revoked_at"], row["created_at"]), reverse=True)
             return {"tokens": tokens}
 
 
 @router.post("/tokens/{token_id}/revoke")
 def revoke(request: Request, token_id: UUID, user=Depends(account)):
+    if isinstance(user, CliIdentity) and user.token_id != str(token_id):
+        raise HTTPException(403, "CLI keys can only revoke themselves.")
     changed = (client(request).table("cli_tokens").update({"revoked_at": now().isoformat()})
                .eq("owner_user_id", str(user.id)).eq("id", str(token_id)).is_("revoked_at", "null").execute().data)
     if not changed:

@@ -1115,7 +1115,8 @@ async def install_package(request: Request, user=Depends(require_package_admin))
 @router.get("/package/versions")
 def package_versions(request: Request, user=Depends(stage_admin)):
     packages = package_store(request)
-    return {"active": packages.active_digest(), "versions": packages.versions()}
+    versions = packages.versions()
+    return {"active": packages.live_digest(), "versions": versions}
 
 
 class ActivateRequest(BaseModel, extra="forbid"):
