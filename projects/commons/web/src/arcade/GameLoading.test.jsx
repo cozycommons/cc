@@ -101,6 +101,34 @@ describe('the loading screen of a game', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Could not start.');
   });
 
+  it('shows the interactive waiting room for Pokémon while loading and hides it on failure', () => {
+    const pokemon = {id: 'pokemon-gen1', title: 'Pokémon', thumb_url: '/pokemon.png'};
+    const {rerender} = render(<GameLoading game={pokemon} loading={{stage: 'loading', at: 0.3, label: 'Setting up FireRed'}} muted />);
+    expect(screen.getByRole('region', {name: 'Pokémon waiting room'})).toBeInTheDocument();
+    expect(screen.getByText('★ 0 found')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Tap tall grass 1'}));
+    expect(screen.getByText('★ 1 found')).toBeInTheDocument();
+    expect(screen.getByText('Sparky')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', {name: 'Tap tall grass 2'}));
+    expect(screen.getByText('★ 2 found')).toBeInTheDocument();
+    expect(screen.getByText('Ember')).toBeInTheDocument();
+
+    // Grass resets after the buddy bounces back
+    act(() => { vi.advanceTimersByTime(2500); });
+    expect(screen.getByRole('button', {name: 'Tap tall grass 1'})).toBeInTheDocument();
+
+    // Waiting room hides on failure so the retry screen stays clean
+    rerender(<GameLoading game={pokemon} loading={{stage: 'stuck', at: 0.3}} muted onRetry={() => {}} />);
+    expect(screen.queryByRole('region', {name: 'Pokémon waiting room'})).toBeNull();
+  });
+
+  it('keeps the waiting room off for non-Pokémon games', () => {
+    render(<GameLoading game={GAME} loading={{stage: 'loading', at: 0.4}} />);
+    expect(screen.queryByRole('region', {name: 'Pokémon waiting room'})).toBeNull();
+  });
+
   it('starts over for the next launch', () => {
     const {rerender} = render(<Stage />);
     tell({type: 'cozy-game-ready'});
@@ -249,5 +277,24 @@ describe('cozy-load.js in a game page', () => {
     window.dispatchEvent(new Event('load'));
     await vi.advanceTimersByTimeAsync(2000);
     expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
+  });
+
+  it('wires the interactive Pokémon waiting room in standalone web bundles', () => {
+    document.body.innerHTML = '<div id="cozy-load"><template><div class="cozy-load has-room">'
+      + '<div class="cozy-load-pops"></div><div class="cozy-load-bar"></div>'
+      + '<p class="cozy-load-step"><span></span><b></b></p><p class="cozy-load-more"></p>'
+      + '<section class="cozy-room"><span class="cozy-room-score">★ 0 found</span>'
+      + '<div class="cozy-room-meadow"></div><p class="cozy-room-say"></p></section>'
+      + '<button class="cozy-load-again" hidden></button></div></template></div>';
+    const tag = document.createElement('script');
+    Object.assign(tag.dataset, {game: 'pokemon-gen1', files: '{}', says: '["Finding tall grass"]', root: '/v/'});
+    vi.spyOn(document, 'currentScript', 'get').mockReturnValue(tag);
+    new Function(script)();
+    const shadow = document.getElementById('cozy-load').shadowRoot;
+    const spots = shadow.querySelectorAll('.cozy-room-spot');
+    expect(spots).toHaveLength(4);
+    spots[0].click();
+    expect(shadow.querySelector('.cozy-room-score').textContent).toBe('★ 1 found');
+    expect(shadow.querySelector('.cozy-room-buddy').textContent).toContain('Sparky');
   });
 });

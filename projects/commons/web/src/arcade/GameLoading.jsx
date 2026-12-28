@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {resolveThumb} from './gameLinks.js';
+import PokemonWaitingRoom from './PokemonWaitingRoom.jsx';
 import '../../../backend/arcade/game_web/cozy-load.css';
 
 const OPEN_LIMIT_MS = 20000;
@@ -13,6 +14,14 @@ const PLAIN = {
 };
 const COLOURS = ['from', 'to', 'accent', 'ink', 'ring', 'on'];
 const WAITING = {stage: 'opening', at: 0, label: '', more: '', again: false};
+const ORBS = [
+  {x: '10%', s: '26px', d: '10s', o: '-2s'},
+  {x: '24%', s: '16px', d: '8s', o: '-5s'},
+  {x: '42%', s: '30px', d: '12s', o: '-1s'},
+  {x: '64%', s: '18px', d: '9s', o: '-6s'},
+  {x: '80%', s: '28px', d: '11s', o: '-3s'},
+  {x: '91%', s: '14px', d: '7.5s', o: '-4s'},
+];
 
 // Follows one game from its launch to its first picture. The game's own page measures the progress.
 // `speaks`: every page this launcher opens talks to it before it has loaded, so one that never says a word is an error page.
@@ -65,13 +74,16 @@ export function useGameLoading(launch, frameRef, frameOrigin, {speaks = false} =
   return [loading, loaded, refused];
 }
 
-export default function GameLoading({game, loading = WAITING, art = null, onRetry, children}) {
+export default function GameLoading({game, loading = WAITING, art = null, muted = false, onRetry, children}) {
   const look = {...PLAIN, ...game?.loading};
   const [slow, setSlow] = useState(false);
   const [asked, setAsked] = useState(0);
   const [came, setCame] = useState(false);
   const [lost, setLost] = useState(false);
+  const [pops, setPops] = useState([]);
+  const popId = useRef(0);
   const stuck = loading.stage === 'stuck';
+  const waitingRoom = game?.id === 'pokemon-gen1' && !stuck;
   const link = resolveThumb(game);
   // Drawn here instead when the picture did not come either.
   const thumb = art && (lost || (stuck && !came)) ? null : link;
@@ -81,6 +93,15 @@ export default function GameLoading({game, loading = WAITING, art = null, onRetr
     const timer = setTimeout(() => setSlow(true), SLOW_MS);
     return () => { clearInterval(creep); clearTimeout(timer); };
   }, []);
+  const spawnPop = useCallback((event) => {
+    if (stuck || event.target?.closest?.('button')) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    const y = event.clientY - rect.top;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const id = ++popId.current;
+    setPops((prev) => [...prev.slice(-7), {id, x, y}]);
+  }, [stuck]);
   const best = useRef(0);
   best.current = Math.max(best.current, asked, loading.at);
   const at = best.current;
@@ -91,13 +112,28 @@ export default function GameLoading({game, loading = WAITING, art = null, onRetr
   const colours = Object.fromEntries(COLOURS.map((name) => [`--load-${name}`, look[name]]));
   const picture = (name) => (thumb ? <img className={name} src={thumb} alt="" onLoad={() => setCame(true)} onError={() => setLost(true)} /> : <div className={name}>{art}</div>);
   return (
-    <div className={`cozy-load${stuck ? ' is-failed' : ''}`} style={{...colours, '--load-at': at}}>
+    <div
+      className={`cozy-load${stuck ? ' is-failed' : ''}${waitingRoom ? ' has-room' : ''}`}
+      style={{...colours, '--load-at': at}}
+      onPointerDown={spawnPop}
+    >
       {thumb && look.ink === '#FFFFFF' && <img className="cozy-load-back" src={thumb} alt="" />}
+      <span className="cozy-load-sky" aria-hidden="true">
+        {ORBS.map((orb, i) => <i key={i} style={{'--x': orb.x, '--s': orb.s, '--d': orb.d, '--o': orb.o}} />)}
+      </span>
+      <span className="cozy-load-pops" aria-hidden="true">
+        {pops.map(({id, x, y}) => <span key={id} className="cozy-load-pop" style={{left: x, top: y}} />)}
+      </span>
       {(thumb || art) && <div className={`cozy-load-art${thumb ? '' : ' is-drawn'}`}>{picture('cozy-load-grey')}{picture('cozy-load-lit')}</div>}
       <p className="cozy-load-title">{game?.title || 'Game'}</p>
       <div className="cozy-load-bar" role="progressbar" aria-label={`Loading ${game?.title || 'game'}`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={whole}><i /></div>
-      <p className="cozy-load-step"><span>{step}</span><b>{whole}%</b></p>
+      <p className="cozy-load-step">
+        <span>{step}</span>
+        <span className="cozy-load-dots" aria-hidden="true"><i /><i /><i /></span>
+        <b>{whole}%</b>
+      </p>
       <p className="cozy-load-more" role="status">{more || ''}</p>
+      {waitingRoom && <PokemonWaitingRoom muted={muted} />}
       {onRetry && (loading.again || stuck) && <button className="cozy-load-again" type="button" onClick={onRetry}>Try again</button>}
       {children}
     </div>
