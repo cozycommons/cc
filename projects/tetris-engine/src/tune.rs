@@ -101,11 +101,11 @@ impl TuneConfig {
 
     /// `last_game` is one past the last game seed that will be used.
     fn check(&self, last_game: u64, weights: &[&Weights]) -> Result<(), String> {
+        self.search().check()?;
         let shares = [self.perturbation, self.gain, self.max_step, self.reach(self.steps.max(1))];
         let problems = [
             (last_game > 1 << 16, "the game seeds go past 65,535"),
             (self.games == 0 || self.pieces == 0, "games and pieces must be positive"),
-            (self.depth == 0 || self.depth > 32, "depth must be 1 to 32"),
             (self.eval_games < 2, "eval_games must be at least 2"),
             (self.attack_percent > 100, "attack_percent is above 100"),
             (!shares.iter().all(|x| (LEAST..=1.0).contains(x)), "a step size is not in 1e-9 to 1"),

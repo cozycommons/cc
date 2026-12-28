@@ -307,6 +307,26 @@ fn moves_before_a_rise_do_not_know_the_hole() {
 }
 
 #[test]
+fn settings_without_a_sensible_search_are_refused() {
+    let fine = SearchConfig::default();
+    let largest = SearchConfig { depth: 32, extension: 32, hole_samples: 10, ..fine };
+    let least = SearchConfig { depth: 1, width: 1, extension: 0, hole_samples: 0, ..fine };
+    let presets = ["live", "review"].map(|name| SearchConfig::preset(name).unwrap());
+    for config in [fine, largest, least, presets[0], presets[1]] {
+        assert_eq!(config.check(), Ok(()), "{config:?}");
+    }
+    for (config, why) in [
+        (SearchConfig { width: 0, ..fine }, "width must be at least 1"),
+        (SearchConfig { depth: 0, ..fine }, "depth must be 1 to 32"),
+        (SearchConfig { depth: 33, ..fine }, "depth must be 1 to 32"),
+        (SearchConfig { extension: 33, ..fine }, "extension is above 32"),
+        (SearchConfig { hole_samples: 11, ..fine }, "hole_samples is above 10"),
+    ] {
+        assert_eq!(config.check(), Err(why));
+    }
+}
+
+#[test]
 fn a_node_is_one_evaluated_placement() {
     let state = position("garbage defence", 2);
     let asked = |nodes, analyze: Option<&Move>| {

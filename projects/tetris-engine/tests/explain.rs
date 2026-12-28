@@ -304,6 +304,8 @@ fn bad_requests_are_refused() {
         (".##.......", "###"),
         (r#""active":"T""#, r#""active":"Q""#),
         (r#""depth":1"#, r#""depth":200"#),
+        (r#""depth":1"#, r#""depth":0"#),
+        (r#""depth":1"#, r#""width":0"#),
         (r#""depth":1"#, r#""dept":1"#),
         (r#""queue""#, r#""garbage_rows":2,"queue""#),
         (r#""queue""#, r#""last_hole":10,"queue""#),

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::board::WIDTH;
 use crate::eval::{evaluate_with, Earned, EvalBreakdown, Weights, WEIGHTS};
 use crate::piece::Piece;
 use crate::reach::{branches, lock, placements, Move, Placement, Reach};
@@ -52,6 +53,17 @@ impl SearchConfig {
             "review" => Some(Self { depth: 5, width: 200, extension: 2, ..Self::default() }),
             _ => None,
         }
+    }
+
+    /// Refuses settings that make no sense or could run without end. `search` itself does not ask.
+    pub fn check(&self) -> Result<(), &'static str> {
+        let problems = [
+            (self.depth == 0 || self.depth > 32, "depth must be 1 to 32"),
+            (self.width == 0, "width must be at least 1"),
+            (self.extension > 32, "extension is above 32"),
+            (usize::from(self.hole_samples) > WIDTH, "hole_samples is above 10"),
+        ];
+        problems.iter().find(|problem| problem.0).map_or(Ok(()), |problem| Err(problem.1))
     }
 }
 
