@@ -26,6 +26,31 @@ pub(crate) enum Concept {
 }
 
 impl Concept {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) const ALL: [Self; 21] = [
+        Self::Stage,
+        Self::Decision,
+        Self::Cards,
+        Self::Sets,
+        Self::Bank,
+        Self::Debt,
+        Self::Hands,
+        Self::Threat,
+        Self::Cash,
+        Self::Unseen,
+        Self::Shields,
+        Self::Blocks,
+        Self::Theft,
+        Self::Tempo,
+        Self::Wild,
+        Self::Colors,
+        Self::Kind,
+        Self::Progress,
+        Self::Target,
+        Self::Money,
+        Self::Tactics,
+    ];
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Stage => "Turn and deck stage",
@@ -149,7 +174,7 @@ mod tests {
         let s = GameState::new(net.ruleset, 4, 42);
         let legal = s.legal_actions();
         let base = net.evaluate(&s, 0, &legal);
-        assert_eq!(base.win_prob, net.win_prob(&s, 0));
+        assert!((base.win_prob as f64 - net.win_probs(std::slice::from_ref(&s), 0)[0]).abs() < 1e-5);
         let probe = Probe::new(&net, &s, &legal);
         let no_blocks = probe.without(Concept::Blocks);
         for (i, &p) in no_blocks.belief_probs.iter().enumerate() {

@@ -18,6 +18,14 @@ impl Ruleset {
             Ruleset::NoMercy => "no_mercy",
         }
     }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "classic" | "mercy" | "with_mercy" | "with-mercy" => Some(Ruleset::Classic),
+            "no_mercy" | "no-mercy" | "nomercy" => Some(Ruleset::NoMercy),
+            _ => None,
+        }
+    }
 }
 
 pub const NUM_COLORS: usize = 10;
