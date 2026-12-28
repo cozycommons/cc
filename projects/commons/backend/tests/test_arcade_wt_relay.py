@@ -239,7 +239,7 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
 
     server = HTTPServer(("127.0.0.1", 0), _Handler)
     port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     try:
         monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", f"http://127.0.0.1:{port}")
@@ -335,7 +335,7 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
 
     server = HTTPServer(("127.0.0.1", 0), _Handler)
     port = server.server_address[1]
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     try:
         monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", f"http://127.0.0.1:{port}")
         monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", secret)

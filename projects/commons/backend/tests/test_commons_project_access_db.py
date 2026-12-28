@@ -7,9 +7,8 @@ import pytest
 from tests.migration_harness import disposable_migration_database
 
 @pytest.fixture(scope='module')
-def released_database():
-    with disposable_migration_database() as database:
-        database.release()
+def released_database(database_templates):
+    with disposable_migration_database(template=database_templates.released()) as database:
         yield database
 
 

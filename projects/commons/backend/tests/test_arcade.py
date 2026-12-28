@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade.game_loading import theme as loading_theme
@@ -14,6 +13,7 @@ from arcade import guest, practice, wire
 from arcade.routes import router, store, current_user, load_package, package, pinned
 from arcade.package import Package
 from arcade.store import DEFAULTS, DEFAULT_XML, NameTaken
+from tests.routed_app import routed_app
 
 
 class Profiles:
@@ -113,8 +113,7 @@ def test_unknown_operations_and_entity_expansion_rejected():
 
 
 def test_profile_api_requires_sign_in_and_scopes_to_caller(tmp_path):
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     state = Profiles()
     app.dependency_overrides[store] = lambda: state
     client = TestClient(app)
@@ -149,8 +148,7 @@ def test_malformed_bindings_are_rejected(controls):
 
 
 def test_bindings_are_stored_per_user_per_game():
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     state = Profiles()
     app.dependency_overrides[store] = lambda: state
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
@@ -195,8 +193,7 @@ def test_launch_resolves_bindings_to_the_games_own_keys():
 
 
 def test_frame_has_own_csp_without_general_eval_permission():
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     response = TestClient(app).get("/arcade/frame")
     policy = response.headers["content-security-policy"]
     assert "'wasm-unsafe-eval'" in policy
@@ -206,8 +203,7 @@ def test_frame_has_own_csp_without_general_eval_permission():
 
 def test_url_encoded_movie_session_is_authenticated(tmp_path):
     from urllib.parse import quote
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     state = Profiles()
     key = "test-package-key"
     issued = state.launch("alice")
@@ -410,8 +406,7 @@ def test_a_session_only_plays_the_package_version_it_launched_with():
 
 
 def test_controls_describe_each_known_game():
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     state = Profiles()
     app.dependency_overrides[store] = lambda: state
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
@@ -456,8 +451,7 @@ def test_versioned_files_are_cached_privately_and_the_runtime_is_sent_gzipped(tm
     precompress(bundle)
     monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
     routes.load_package.cache_clear()
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     client = TestClient(app)
     root = "/arcade/v/" + bundle.digest
     player = client.get(root + "/player/ruffle.js", headers={"Accept-Encoding": "gzip"})
@@ -480,8 +474,7 @@ def test_guest_can_play_without_opening_an_account(tmp_path, monkeypatch):
     manifest = {"wire_key": "test-package-key", "origins": [], "assets": {},
                 "games": {"battle": game, "custom": {**game, "title": "Custom"}}}
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     # This object has none of Store's methods. A guest callback must never call one.
     app.dependency_overrides[store] = object
     client = TestClient(app)
@@ -568,8 +561,7 @@ def test_guest_legacy_launch_uses_the_game_default_and_excludes_untrusted_packag
     manifest = {"entry": "sprint.swf", "wire_key": "test-package-key", "origins": [], "assets": {}}
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(manifest))
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     client = TestClient(app)
     assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).json()["frame_rate"] == 0
     path.write_text(json.dumps({**manifest, "trusted": False}))
@@ -593,8 +585,7 @@ def test_practice_uses_the_verified_player_and_never_saves_runs(tmp_path, monkey
     manifest["games"]["battle"] = {**manifest["games"]["sprint"], "entry": "battle.swf", "title": "Battle"}
     manifest["assets"]["battle.swf"] = {"file": practice.BATTLE_DIGEST}
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.dependency_overrides[store] = object
     client = TestClient(app)
 
@@ -679,11 +670,10 @@ def test_ranked_cards_and_native_practice_launch_the_same_pinned_shell(tmp_path)
 
     shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}}
     bundle = unpack(package_bytes(games=["sprint", "marathon", "battle"], shell=shell), tmp_path)
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     state = Profiles()
     app.dependency_overrides.update({current_user: lambda: SimpleNamespace(id="alice"),
                                      package: lambda: bundle, store: lambda: state})
-    app.include_router(router, prefix="/arcade")
     client = TestClient(app)
     app.state.arcade_packages = SimpleNamespace(current=lambda: bundle, version=lambda _: None)
     assert {"sprint", "marathon", "battle", "shell-practice"} == {
@@ -719,10 +709,9 @@ def test_shell_launch_carries_the_player_and_offers_the_no_eval_bridge_for_the_v
     state = Profiles()
     state.names = {"alice": "Alice B."}
     current = {"bundle": stock}
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.dependency_overrides.update({current_user: lambda: SimpleNamespace(id="alice"),
                                      package: lambda: current["bundle"], store: lambda: state})
-    app.include_router(router, prefix="/arcade")
     app.state.arcade_packages = SimpleNamespace(current=lambda: current["bundle"],
                                                 version={stock.digest: stock, bridged.digest: bridged}.get)
     client = TestClient(app)
@@ -767,11 +756,10 @@ def test_shell_catalog_keeps_verified_hosted_practice_on_its_own_version(tmp_pat
     }))
     archived = Package(standby, practice.STANDALONE_VERSION)
     versions = {archived.digest: archived, active.digest: active}
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.arcade_packages = SimpleNamespace(current=lambda: active, version=versions.get)
     app.state.mcp_supabase = object()
     app.dependency_overrides.update({store: object, current_user: lambda: SimpleNamespace(id="alice")})
-    app.include_router(router, prefix="/arcade")
     client = TestClient(app)
     expected = ["sprint", "marathon", "battle", "shell-practice", "practice", "battle-practice"]
     for url in ("/arcade/guest/catalog", "/arcade/package"):
@@ -804,8 +792,7 @@ def test_player_state_sync_endpoint_scopes_to_signed_in_account(tmp_path):
     shell = {"entry": "main/shell.swf", "products": {"1": "sprint", "2": "marathon", "3": "battle"}}
     active = unpack(package_bytes(games=["sprint", "marathon", "battle"], shell=shell), tmp_path / "active")
     state = Profiles()
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.dependency_overrides.update({
         store: lambda: state,
         package: lambda: active,
@@ -855,7 +842,6 @@ def test_player_state_sync_endpoint_scopes_to_signed_in_account(tmp_path):
 
 def test_package_prune_route_requires_verified_admin(monkeypatch):
     from types import SimpleNamespace
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from arcade import routes
     from arcade.package_store import PackageStore
@@ -863,8 +849,7 @@ def test_package_prune_route_requires_verified_admin(monkeypatch):
     from tests.test_arcade_agent_tools import Client as FakeStorageClient
 
     fake_db = FakeStorageClient()
-    app = FastAPI()
-    app.include_router(routes.router, prefix="/arcade")
+    app = routed_app((routes.router, "/arcade"))
     app.state.mcp_supabase = fake_db
     app.state.arcade_packages = PackageStore(fake_db)
 
@@ -898,8 +883,7 @@ def test_arcade_name_is_cleaned_and_refused_when_taken():
             return self.profile(user_id)["settings"]["nickname"] or "Real Name"
 
     state = Names()
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.dependency_overrides.update({store: lambda: state})
     client = TestClient(app)
 
@@ -936,8 +920,7 @@ def test_leaderboards_and_head_to_head_are_per_signed_in_player():
             return [{"name": "Grace", "avatar": "12.gif", "wins": 2, "losses": 1, "draws": 0,
                      "last_played_at": "2026-12-16T05:00:00+00:00"}]
 
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.dependency_overrides.update({store: Boards})
     client = TestClient(app)
     assert client.get("/arcade/leaderboards").status_code == 401
@@ -991,8 +974,7 @@ def test_classic_controls_and_launch_input_isolation(tmp_path):
     }))
     bundle = Package(pkg_dir)
 
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     state = Profiles()
     app.dependency_overrides[store] = lambda: state
     app.dependency_overrides[package] = lambda: bundle

@@ -5,7 +5,6 @@ Synthetic disposable databases on the allowlisted test server; never ESPN calls.
 Locally: DICE_TEST_DATABASE=1 DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/dummi_regression_<n>_<n>.
 """
 import subprocess
-import time
 from uuid import uuid4
 
 import pytest
@@ -218,21 +217,23 @@ def test_opposite_claims_over_the_same_rows_never_deadlock(db):
     first, second = account(db), account(db)
     assert link(db, first, lee) == "linked" and link(db, second, kim) == "linked"
 
-    def session(sql):
-        return subprocess.Popen(["psql", db.url, "-X", "-v", "ON_ERROR_STOP=1", "-Atq", "-c", sql],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    def session(*command):
+        return subprocess.Popen(["psql", db.url, "-X", "-v", "ON_ERROR_STOP=1", "-Atq", *command],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def claim(target, duplicate, claimant):
-        return session(f"""SET ROLE service_role; SELECT public.espn_claim_account_proven('{target}','{claimant}',
+        return session("-c", f"""SET ROLE service_role; SELECT public.espn_claim_account_proven('{target}','{claimant}',
             'enc','hash-{uuid4().hex}','cce_x',true,true,ARRAY['{duplicate}']::uuid[]);""")
-    holder = session(f"""BEGIN; SELECT 1 FROM public.espn_accounts WHERE id='{first}' FOR UPDATE;
-        SELECT pg_sleep(1.5); COMMIT;""")
-    time.sleep(0.4)
+    holder = session()
+    holder.stdin.write(f"BEGIN; SELECT 1 FROM public.espn_accounts WHERE id='{first}' FOR UPDATE;\n")
+    holder.stdin.flush()
+    assert holder.stdout.readline().strip() == "1"
     runs = [claim(first, second, sam)]
-    time.sleep(0.4)
+    db.wait_until_blocked(1)
     runs.append(claim(second, first, pat))
-    for run in [holder, *runs]:
-        _out, err = run.communicate(timeout=30)
+    db.wait_until_blocked(2)
+    for run, sql in [(holder, "COMMIT;"), (runs[0], None), (runs[1], None)]:
+        _out, err = run.communicate(sql, timeout=30)
         assert run.returncode == 0 and "deadlock" not in err, err
     assert owner(db, first) == sam and proven(db, first) == "t"
     assert owner(db, second) == pat and proven(db, second) == "t"  # detached by the first claim, then linked

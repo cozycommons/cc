@@ -11,7 +11,6 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade import mc_beta, player_profiles, routes
@@ -20,6 +19,7 @@ from arcade.save_vault import SaveVault
 from arcade.store import DEFAULTS, Store
 from arcade.web_profiles import WebProfileStore
 from commons_account.routes import current_user
+from tests.routed_app import routed_app
 
 API = "https://api.example.test"
 PLAYER = "https://play.example.test"
@@ -420,9 +420,8 @@ def test_save_profile_preserves_minecraft_and_card_settings_and_roundtrips():
         },
     })
 
-    app = FastAPI()
+    app = routed_app((routes.router, "/arcade"))
     app.state.mcp_supabase = client_db
-    app.include_router(routes.router, prefix="/arcade")
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
     api = TestClient(app)
 
@@ -722,11 +721,10 @@ def _build_rich_env(monkeypatch):
     )}})
     web_profiles.put("alice", "mw2", {"files": _make_mw3_files(player_profiles.mw3_xp_for_level(8) + 200, "iw5_mp5_mp")})
 
-    app = FastAPI()
+    app = routed_app((routes.router, "/arcade"))
     app.state.mcp_supabase = db
     app.state.arcade_web_profiles = web_profiles
     app.state.arcade_save_vault = SaveVault(db)
-    app.include_router(routes.router, prefix="/arcade")
     app.add_middleware(PlayerOriginGuard, origin=PLAYER)
     active = {"user": SimpleNamespace(id="alice")}
     app.dependency_overrides[current_user] = lambda: active["user"]
@@ -1067,10 +1065,9 @@ def test_mc_beta_allowlist_includes_commons_username():
     assert entries[0]["username"] == "Notch"
     assert entries[0]["commons_username"] == "alice_dev"
 
-    app = FastAPI()
+    app = routed_app((mc_beta.router, "/arcade"))
     app.state.mcp_supabase = db
     app.state.arcade_mc_beta_server = mc_beta.McBetaServerClient(wake_url="", token="")
-    app.include_router(mc_beta.router, prefix="/arcade")
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
     api = TestClient(app)
 

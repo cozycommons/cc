@@ -8,13 +8,13 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastmcp.exceptions import ToolError
 
 from arcade import agent_tools, github_releases, routes
 from arcade.package_store import CACHED_VERSIONS, PackageStore
 from commons_account.routes import current_user_live
+from tests.routed_app import routed_app
 from tests.test_arcade_agent_tools import Client as FakeStorageClient
 from tests.test_arcade_package import package_bytes
 
@@ -185,8 +185,7 @@ def test_github_publish_route_requires_verified_admin(monkeypatch):
     _mock_github(monkeypatch, archive=archive)
 
     fake_db = FakeStorageClient()
-    app = FastAPI()
-    app.include_router(routes.router, prefix="/arcade")
+    app = routed_app((routes.router, "/arcade"))
     app.state.mcp_supabase = fake_db
     app.state.arcade_packages = PackageStore(fake_db)
 

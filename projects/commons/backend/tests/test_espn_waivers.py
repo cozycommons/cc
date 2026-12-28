@@ -24,12 +24,12 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from espn import espn_client, routes, scoreboard, waivers
 from espn.accounts import AccountError
 from espn.espn_client import EspnAuthError, EspnError
+from tests.routed_app import routed_app
 
 CURRENT = 20  # current scoring period; last15 = 6..20, last7 = 14..20
 
@@ -733,8 +733,7 @@ def test_games_next_7d_scoreboard_down_degrades_to_zero():
 
 @pytest.fixture()
 def client(monkeypatch):
-    application = FastAPI()
-    application.include_router(routes.router, prefix="/espn")
+    application = routed_app((routes.router, "/espn"))
     application.state.supabase = object()
 
     def fake_get_account(supabase, token):

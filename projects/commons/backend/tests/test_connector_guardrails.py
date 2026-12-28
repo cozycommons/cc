@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from connector_auth import OAuthStateStore, explicit_mock_enabled, hash_bearer_token, pkce_challenge, resolve_row_by_token
+from tests.backend_sources import production_modules
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
@@ -191,13 +192,9 @@ DIRECT_FERNET_ALLOWLIST = frozenset({
 
 def test_no_direct_fernet_outside_credential_keys():
     violations: list[str] = []
-    for path in sorted(BACKEND_ROOT.rglob("*.py")):
-        if ".venv" in path.parts or "tests" in path.parts:
-            continue
-        rel = path.relative_to(BACKEND_ROOT).as_posix()
+    for rel, tree in sorted(production_modules("Fernet"), key=lambda module: module[0]):
         if rel in DIRECT_FERNET_ALLOWLIST:
             continue
-        tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue

@@ -8,13 +8,13 @@ from uuid import uuid4
 import anyio.to_thread
 import httpx
 import pytest
-from fastapi import FastAPI
 
 from fridge import cache
 from fridge import routes as fridge_routes
 from fridge.bell import bytes_landed, thaw_queued
 from fridge.cache import CacheConfig
 from fridge.routes import FridgeError
+from tests.routed_app import routed_app
 
 SECRET = b"waiters-test-ticket-secret-32byte"
 
@@ -75,9 +75,8 @@ def waiters(monkeypatch):
 def site(tmp_path, waiters):
     store = FillingStore()
     config = CacheConfig(tmp_path, max_bytes=1 << 30, max_item_bytes=1 << 30, ticket_secret=SECRET, content_origin=None)
-    app = FastAPI()
+    app = routed_app((fridge_routes.router, "/fridge"))
     app.state.fridge_cache = config
-    app.include_router(fridge_routes.router, prefix="/fridge")
     app.dependency_overrides[fridge_routes.store] = lambda: store
 
     def url(path, viewer="10000000-0000-4000-8000-000000000001"):
@@ -274,8 +273,7 @@ def test_every_route_that_can_wait_runs_on_the_event_loop():
 @pytest.mark.parametrize("by_node", [False, True])
 def test_approving_a_computer_wakes_a_held_claim_for_its_handoff(by_node):
     owner, rung = str(uuid4()), []
-    app = FastAPI()
-    app.include_router(fridge_routes.router, prefix="/fridge")
+    app = routed_app((fridge_routes.router, "/fridge"))
     app.dependency_overrides[fridge_routes.store] = lambda: SimpleNamespace(
         approve=lambda *_: "approved", node_approve=lambda *_: "approved")
     app.dependency_overrides[fridge_routes.current_user_live] = lambda: SimpleNamespace(id=owner)
@@ -294,8 +292,7 @@ def test_approving_a_computer_wakes_a_held_claim_for_its_handoff(by_node):
 @pytest.mark.parametrize(("state", "rings"), [("queued", 1), ("failed", 0)])
 def test_a_failed_thaw_that_goes_back_in_the_queue_wakes_a_held_claim(state, rings):
     owner, rung = str(uuid4()), []
-    app = FastAPI()
-    app.include_router(fridge_routes.router, prefix="/fridge")
+    app = routed_app((fridge_routes.router, "/fridge"))
     app.dependency_overrides[fridge_routes.store] = lambda: SimpleNamespace(
         settle=lambda *_args, **_kwargs: {"state": state, "lease_until": None})
     app.dependency_overrides[fridge_routes.current_node] = lambda: {"id": "node", "owner_user_id": owner}
@@ -313,8 +310,7 @@ def test_an_idle_computer_gets_a_requeued_thaw_at_once():
     owner = str(uuid4())
     task = {"id": str(uuid4()), "kind": "thaw", "sha256": "a" * 64, "lease_until": "soon", "params": {}}
     queue = []
-    app = FastAPI()
-    app.include_router(fridge_routes.router, prefix="/fridge")
+    app = routed_app((fridge_routes.router, "/fridge"))
 
     def settle(*_args, **_kwargs):
         queue.append(task)

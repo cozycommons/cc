@@ -14,7 +14,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fridge import agent_tools, cache, metrics, routes
@@ -22,6 +21,7 @@ from fridge.bell import bytes_landed, thaw_queued
 from fridge.cache import CacheConfig
 from fridge.origin import ContentOriginGuard
 from fridge.store import Store
+from tests.routed_app import routed_app
 
 SECRET = b'validation-test-ticket-secret-32b'
 GIB = 1 << 30
@@ -291,9 +291,8 @@ class SharedMetricsFakeStore:
 
 def make_client(fake_store, settings: CacheConfig, *, user_id: str | None = None,
                 node: dict | None = None, guarded: bool = False, base_url: str = 'http://testserver') -> TestClient:
-    application = FastAPI()
+    application = routed_app((routes.router, '/fridge'))
     application.state.fridge_cache = settings
-    application.include_router(routes.router, prefix='/fridge')
     application.dependency_overrides[routes.store] = lambda: fake_store
     if user_id is not None:
         application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=user_id)
@@ -1157,8 +1156,7 @@ def test_a_node_may_ask_for_a_shorter_task_lease_but_not_a_longer_one():
         leases.append(lease_seconds)
         return {'state': 'running', 'lease_until': None}
 
-    app = FastAPI()
-    app.include_router(routes.router, prefix='/fridge')
+    app = routed_app((routes.router, '/fridge'))
     app.dependency_overrides[routes.current_node] = lambda: {'id': 'node-1'}
     app.dependency_overrides[routes.store] = lambda: SimpleNamespace(settle=settle)
     http = TestClient(app)
@@ -1185,8 +1183,7 @@ def test_a_held_claim_answers_as_soon_as_a_thaw_is_queued(tmp_path):
             asked.set()
             return queue.pop() if queue else None
 
-    application = FastAPI()
-    application.include_router(routes.router, prefix='/fridge')
+    application = routed_app((routes.router, '/fridge'))
     application.dependency_overrides[routes.store] = Tasks
     application.dependency_overrides[routes.current_node] = lambda: {'id': 'node', 'owner_user_id': owner}
     with TestClient(application) as machine, ThreadPoolExecutor(1) as pool:

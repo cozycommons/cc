@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from analytics import PROJECTS
@@ -14,6 +13,7 @@ from arcade.origin import PlayerOriginGuard
 from arcade.routes import router
 from arcade.shares import WebShareStore
 from arcade.web_profiles import issue_launch_ticket, issue_profile_token
+from tests.routed_app import routed_app
 
 PLAYER = "https://play.example.test"
 DIGEST = "a" * 64
@@ -64,11 +64,10 @@ def arcade(monkeypatch):
     monkeypatch.setattr(performance, "limits", performance.Limits())
     monkeypatch.setattr(performance, "_purged_at", None)
     events = Events()
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = None
     app.state.analytics_supabase = events
     app.state.arcade_web_shares = WebShareStore(None)
-    app.include_router(router, prefix="/arcade")
     app.add_middleware(PlayerOriginGuard, origin=PLAYER)
     return SimpleNamespace(events=events, app=app, player=TestClient(app, base_url=PLAYER),
                            api=TestClient(app, base_url="https://api.example.test"))

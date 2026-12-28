@@ -4,10 +4,10 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fridge import routes
+from tests.routed_app import routed_app
 
 
 class LoopWatcher:
@@ -52,8 +52,7 @@ BODIES = {
 ])
 def test_fridge_routes_never_reach_the_database_from_the_event_loop(path, method):
     watcher = LoopWatcher()
-    app = FastAPI()
-    app.include_router(routes.router, prefix='/fridge')
+    app = routed_app((routes.router, '/fridge'))
     person = SimpleNamespace(id=str(uuid4()))
     node = {'id': str(uuid4()), 'owner_user_id': person.id, 'has_drive': True}
     app.dependency_overrides[routes.store] = lambda: watcher

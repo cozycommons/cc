@@ -3,12 +3,12 @@ import json
 import time
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade import handheld, player_profiles, pokemon_saves
 from arcade.routes import router
 from arcade.web_profiles import issue_launch_ticket, issue_profile_token
+from tests.routed_app import routed_app
 from tests.test_arcade_db import players
 from tests.test_arcade_gen3_save import gen3
 from tests.test_arcade_vault import real_database, storage_links, world
@@ -72,9 +72,8 @@ def ipad(world):
 
 
 def test_only_a_live_launch_of_this_game_works():
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = None
-    app.include_router(router, prefix="/arcade")
     http = TestClient(app)
     good = issue_launch_ticket("u-1", GAME, DIGEST)["ticket"]
     other = issue_launch_ticket("u-1", "handheld", DIGEST)["ticket"]

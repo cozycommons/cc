@@ -10,6 +10,7 @@ from sousvide import model, routes, thermal
 from sousvide.experiments import validate
 from sousvide.experiments.common import meat_section
 from sousvide.model import Body, Finish, Steak
+from tests.workers import Ahead
 
 
 def test_event_clock_and_sealed_boundary():
@@ -84,14 +85,28 @@ def replay_peak(section, oven, minutes, reverse=False):
     pytest.fail('2D reference did not converge')
 
 
-@pytest.mark.parametrize('thickness,width,c', [(51, 95, 121), (51, 95, 163), (76, 90, 163), (51, 140, 121)])
-@pytest.mark.parametrize('method', ['roast', 'reverse_sear'])
-def test_finite_roast_peak_matches_adi(thickness, width, c, method):
+ROASTS = [(51, 95, 121), (51, 95, 163), (76, 90, 163), (51, 140, 121)]
+METHODS = ['roast', 'reverse_sear']
+
+
+def roast_peaks(thickness, width, c, method):
+    """The 2D reference peak and the planner's."""
     oven = roast.Oven(c, 35)
     cook = roast.cook(Steak(thickness, start_c=4, width_mm=width), method, oven, 54.5, 'v2')
     section = meat_section(thickness, width, 4, nx=20, nz=79, full=True)
-    reference = replay_peak(section, oven, cook.minutes, method == 'reverse_sear')
-    assert reference == pytest.approx(cook.peak_c, abs=0.5)
+    return replay_peak(section, oven, cook.minutes, method == 'reverse_sear'), cook.peak_c
+
+
+@pytest.fixture(scope='module')
+def peaks(processes):
+    return Ahead(processes, roast_peaks, [((*roast, method), {}) for roast in ROASTS for method in METHODS])
+
+
+@pytest.mark.parametrize('thickness,width,c', ROASTS)
+@pytest.mark.parametrize('method', METHODS)
+def test_finite_roast_peak_matches_adi(thickness, width, c, method, peaks):
+    reference, peak_c = peaks(thickness, width, c, method)
+    assert reference == pytest.approx(peak_c, abs=0.5)
 
 
 def test_pan_buffers_then_drives_a_drying_face_above_boiling():
