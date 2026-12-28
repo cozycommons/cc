@@ -6,7 +6,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
 
 const ORIGIN = 'https://player.test';
-const GAME = {id: 'bath-time', title: 'Bath Time', thumb_url: '/bath.png', loading: {says: ['Running the bath', 'Finding the mud', 'Blowing bubbles']}};
+const GAME = {id: 'bath-time', title: 'Bath Time', group: 'Kids', thumb_url: '/bath.png', loading: {says: ['Running the bath', 'Finding the mud', 'Blowing bubbles']}};
 const LAUNCH = {id: 'one'};
 
 let seen;
@@ -126,7 +126,19 @@ describe('the loading screen of a game', () => {
     expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
   });
 
-  it('opens the meadow for other games only after a short wait', () => {
+  it('never opens the meadow for a game that is not for children, unless its page asks', () => {
+    const halo = {id: 'halo-ce', title: 'Halo', group: 'Xbox Games', thumb_url: '/halo.png'};
+    const {rerender, container} = render(<GameLoading game={halo} loading={{stage: 'loading', at: 0.4}} />);
+    act(() => { vi.advanceTimersByTime(10_000); });
+    expect(screen.queryByRole('region', {name: 'Play while you wait'})).toBeNull();
+    expect(container.querySelector('.cozy-load')).not.toHaveClass('has-room');
+    expect(screen.getByRole('progressbar', {name: 'Loading Halo'})).toHaveAttribute('aria-valuenow', '40');
+    expect(screen.getByRole('status')).toHaveTextContent('Still loading. The first time takes the longest.');
+    rerender(<GameLoading game={halo} loading={{stage: 'loading', at: 0.4}} waitingRoom />);
+    expect(screen.getByRole('region', {name: 'Play while you wait'})).toBeInTheDocument();
+  });
+
+  it('opens the meadow for a Kids game only after a short wait', () => {
     render(<GameLoading game={GAME} loading={{stage: 'loading', at: 0.4}} />);
     expect(screen.queryByRole('region', {name: 'Play while you wait'})).toBeNull();
     act(() => { vi.advanceTimersByTime(3600); });
@@ -456,11 +468,11 @@ describe('cozy-load.js in a game page', () => {
     const played = {destroy: vi.fn()};
     const mount = vi.fn(() => played);
 
-    function openRoom(room, load = () => Promise.resolve({mountToy: mount})) {
+    function openRoom(room, load = () => Promise.resolve({mountToy: mount}), toy = room ? 'now' : 'meadow') {
       document.body.innerHTML = `<div id="cozy-load"><template><div class="cozy-load${room ? ' has-room' : ''}"><div class="cozy-load-head"><div class="cozy-load-bar"></div>`
         + '<p class="cozy-load-step"><span></span><b></b></p><p class="cozy-load-more"></p><button class="cozy-load-again" hidden></button></div></div></template></div>';
       const tag = document.createElement('script');
-      Object.assign(tag.dataset, {game: 'pokemon-gen1', files: '{}', says: '["Finding tall grass"]', root: '/v/'});
+      Object.assign(tag.dataset, {game: 'pokemon-gen1', files: '{}', says: '["Finding tall grass"]', root: '/v/', ...(toy && {toy})});
       vi.spyOn(document, 'currentScript', 'get').mockReturnValue(tag);
       new Function('load', script.replace('await import(', 'await load('))(load);
       return document.getElementById('cozy-load').shadowRoot.querySelector('.cozy-load');
@@ -483,7 +495,16 @@ describe('cozy-load.js in a game page', () => {
       expect(cover.querySelector('button').hidden).toBe(false);
     });
 
-    it('opens it for other games after a short wait, and leaves with the screen', async () => {
+    it('never asks for it in a game that is not for children', async () => {
+      const load = vi.fn(() => Promise.resolve({mountToy: mount}));
+      const cover = openRoom(false, load, null);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(load).not.toHaveBeenCalled();
+      expect(cover).not.toHaveClass('has-room');
+      expect(cover.querySelector('.cozy-load-more').textContent).toBe('Still loading. The first time takes the longest.');
+    });
+
+    it('opens it for a Kids game after a short wait, and leaves with the screen', async () => {
       const cover = openRoom(false);
       await vi.advanceTimersByTimeAsync(3000);
       expect(mount).not.toHaveBeenCalled();

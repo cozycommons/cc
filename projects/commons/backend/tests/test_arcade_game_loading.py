@@ -102,6 +102,31 @@ def test_pokemon_opens_the_meadow_at_once_and_other_games_open_it_later(bundle):
         assert 'class="cozy-load-sky"' in page and 'class="cozy-load-head"' in page
 
 
+@pytest.mark.parametrize(("game_id", "group", "toy"), [
+    ("pokemon-gen1", "Handheld Games", "now"), ("bath-time", "Kids", "meadow"), ("brand-new", " kids ", "meadow"),
+    ("halo-ce", "Xbox Games", None), ("openbf", "Xbox Games", None), ("mw2", "Xbox Games", None), ("handheld", "Handheld Games", None), ("new-one", None, None),
+])
+def test_only_games_for_children_have_a_meadow(bundle, game_id, group, toy):
+    asking = PAGE.replace(b"<head>", b'<head><meta name="cozy-load" content="1">')
+    page = with_screen(bundle, game_id, game(group=group), asking, {}).decode()
+    assert re.findall(r'data-toy="([^"]*)"', page) == ([toy] if toy else [])
+    assert ('class="cozy-load has-room"' in page) == (toy == "now")
+
+
+@pytest.mark.parametrize(("address", "used"), [
+    ("https://perf-ingest.example.test/v1/events", True), ("http://127.0.0.1:8787/v1/events", True), ("", False),
+    ("http://perf-ingest.example.test/v1/events", False), ("https://perf.example.test/v1?key=1", False), ("https://a:b@perf.example.test/v1", False),
+    ("https://perf.example.test/v1; img-src *", False), ('https://perf.example.test/"><script>', False),
+])
+def test_a_page_reports_only_to_a_plain_address(bundle, monkeypatch, address, used):
+    monkeypatch.setenv("PERF_INGEST_URL", address)
+    monkeypatch.setenv("GIT_SHA", "5a7d1c7653f0")
+    page = with_screen(bundle, "halo-ce", game(), PAGE.replace(b"<head>", b'<head><meta name="cozy-load" content="1">'), {}).decode()
+    assert re.findall(r'data-ingest="([^"]*)"', page) == ([address] if used else [])
+    assert game_loading.page_ingest() == (address if used else None)
+    assert 'data-build="5a7d1c7653f0"' in page
+
+
 def test_the_meadow_is_served_beside_the_script_that_opens_it():
     script = game_loading.WEB.joinpath("cozy-load.js").read_text(encoding="utf-8")
     assert "new URL('cozy-toy.mjs', tag.src" in script

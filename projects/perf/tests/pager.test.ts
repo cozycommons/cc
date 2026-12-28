@@ -1,19 +1,34 @@
+import { join } from "node:path";
 import { Miniflare, type ReplaceWorkersTypes } from "miniflare";
 import { afterAll, beforeAll, beforeEach, expect, test } from "vitest";
+import { RELAY_URL } from "../src/pager";
 import type { LoadEvent } from "../src/contract";
 import type { PerfDO } from "./fixture";
-import { CODE, NOW, OLD, perfWorker, trace } from "./runtime";
+import { BASE, CODE, NOW, OLD, bundle, perfWorker, trace } from "./runtime";
 
 const MINUTE = 60_000;
 const NTFY = "https://ntfy.sh/";
+const ADMIN = "admin-only-test-key".repeat(2);
+const READ = "read-only-test-key".repeat(2);
 const FIXER = "https://fixer.test/hook";
 let runtime: Miniflare;
 let perf: ReturnType<ReplaceWorkersTypes<DurableObjectNamespace<PerfDO>>["getByName"]>;
 
 beforeAll(async () => {
-  runtime = new Miniflare({ cf: false, workers: [await perfWorker()] });
+  const manifest = await bundle(join(import.meta.dirname, "../../../infra/apps/perf-ingest/src/index.ts"));
+  runtime = new Miniflare({ cf: false, workers: [
+    { config: {
+      ...BASE, name: "ingest", manifest,
+      env: {
+        PERF_APP: { type: "worker", worker: "perf", exportName: "PerfIngest" },
+        PERF_CLI_READ_KEY: { type: "text", value: READ },
+        PERF_PAGER_ADMIN_KEY: { type: "text", value: ADMIN },
+      },
+    } },
+    await perfWorker(),
+  ] });
   await runtime.ready;
-  const { PERF } = await runtime.getBindings<{ PERF: ReplaceWorkersTypes<DurableObjectNamespace<PerfDO>> }>();
+  const { PERF } = await runtime.getBindings<{ PERF: ReplaceWorkersTypes<DurableObjectNamespace<PerfDO>> }>("perf");
   perf = PERF.getByName("singleton");
 }, 30_000);
 afterAll(async () => { await runtime?.dispose(); });
@@ -100,7 +115,7 @@ test("repeats are gathered for five minutes, and quiet closes the page", async (
 });
 
 test("a page that could not be sent is tried until it is, and survives a restart", async () => {
-  await perf.setPager({ NTFY_TOPIC: "topic" }, true);
+  await perf.setPager({ NTFY_TOPIC: "topic" }, { ntfy: 429 });
   await send([stuck()]);
   expect(await ring()).toMatchObject({ posts: [{}], wake: NOW + MINUTE / 2 });
   await perf.forget();
@@ -230,41 +245,100 @@ test("the fixer is called at most three times a day", async () => {
 
 test("a timeout uses the API relay and only a receipt clears pending loads", async () => {
   const env = { NTFY_TOPIC: "topic", NTFY_TOKEN: "private", PAGER_RELAY_KEY: "k".repeat(64) };
-  await perf.setPager(env, "both");
+  await perf.setPager(env, { ntfy: "timeout", relay: 502 });
   await send([stuck()]);
   const { posts } = await ring();
   expect(posts.map(p => p.url)).toEqual([NTFY, "https://api.cozycommons.dev/internal/perf/page"]);
   expect(posts[1].body).toEqual({ sent: Math.floor(NOW / 1000), page: posts[0].body });
   expect(JSON.stringify(posts[1])).not.toContain("private");
   expect(await perf.pager()).toMatchObject({ pages: [{ told: 0, delivery_error: "timeout_relay_http_502" }] });
-  await perf.setPager(env, "timeout");
+  await perf.setPager(env, { ntfy: "timeout" });
   await ring(MINUTE / 2);
   expect(await perf.pager()).toMatchObject({ pages: [{ told: 1, failed_sends: 0, delivery_error: null }] });
   await ring(11 * MINUTE);
   expect(await perf.pager()).toMatchObject({ pages: [{ closed_at: expect.any(String) }] });
 });
 
-test("a direct 429 waits for backoff before the relay takes the next attempt", async () => {
-  const env = { NTFY_TOPIC: "topic", PAGER_RELAY_KEY: "k".repeat(64) };
-  await perf.setPager(env, true);
+const configured = { NTFY_TOPIC: "topic", PAGER_RELAY_KEY: "k".repeat(64), NTFY_TOKEN: "private" };
+
+test.each([429, 500, 503, 599, "network", "timeout", "invalid_receipt"] as const)("a direct %s tries the relay immediately", async (ntfy) => {
+  await perf.setPager(configured, { ntfy });
   await send([stuck()]);
-  expect(await ring()).toMatchObject({ posts: [{ url: NTFY }], wake: NOW + MINUTE / 2 });
+  expect(await ring()).toMatchObject({ posts: [{ url: NTFY }, { url: RELAY_URL }], wake: NOW + 10 * MINUTE });
+  expect(await perf.pager()).toMatchObject({ relay_configured: true, pages: [{ told: 1, failed_sends: 0, delivery_error: null }] });
+  expect((await ring(MINUTE)).posts).toEqual([]);
+});
+
+test("a failed delivery pair cannot suppress or repeat a confirmed fix", async () => {
+  await perf.setPager({ ...configured, PAGER_FIXER_URL: FIXER }, { ntfy: 429, relay: 502 });
+  await send([stuck()]);
+  await send([stuck()], "bbbbbbbbbbbbbbbb");
+  expect((await ring()).posts.map(p => p.url)).toEqual([NTFY, RELAY_URL, FIXER]);
+  expect((await ring(MINUTE / 2)).posts.map(p => p.url)).toEqual([NTFY, RELAY_URL]);
+  expect(await perf.pager()).toMatchObject({ pages: [{ told: 0, failed_sends: 2, fixer_at: expect.any(String) }] });
+});
+
+test("a rejected relay retains both causes across restart and retries the pair after one backoff", async () => {
+  await perf.setPager(configured, { ntfy: 429, relay: 502 });
+  await send([stuck()]);
+  expect(await ring()).toMatchObject({ posts: [{ url: NTFY }, { url: RELAY_URL }], wake: NOW + MINUTE / 2 });
   await perf.forget();
+  expect(await perf.pager()).toMatchObject({ pages: [{ told: 0, failed_sends: 1, delivery_error: "http_429_relay_http_502" }] });
   expect((await ring(MINUTE / 2 - 1)).posts).toEqual([]);
-  await perf.setPager(env);
-  expect((await ring(MINUTE / 2)).posts.map(p => p.url)).toEqual(["https://api.cozycommons.dev/internal/perf/page"]);
+  await perf.setPager(configured, { ntfy: 503 });
+  expect((await ring(MINUTE / 2)).posts.map(p => p.url)).toEqual([NTFY, RELAY_URL]);
   expect(await perf.pager()).toMatchObject({ pages: [{ told: 1, failed_sends: 0, delivery_error: null }] });
 });
 
-test("a rejected relay after 429 keeps the batch and retries directly after the next backoff", async () => {
-  const env = { NTFY_TOPIC: "topic", PAGER_RELAY_KEY: "k".repeat(64) };
-  await perf.setPager(env, true);
-  await send([stuck()]);
-  await ring();
-  expect(await ring(MINUTE / 2)).toMatchObject({
-    posts: [{ url: "https://api.cozycommons.dev/internal/perf/page" }], wake: NOW + 1.5 * MINUTE,
+test("permanent errors and missing relay configuration never bounce through the API", async () => {
+  await perf.setPager(configured, { ntfy: 403 });
+  expect(await perf.testPager()).toMatchObject({ ok: false, channel: "ntfy", delivery_error: "http_403" });
+  await perf.setPager({ NTFY_TOPIC: "topic", PAGER_RELAY_KEY: " " }, { ntfy: 503 });
+  expect(await perf.testPager()).toMatchObject({ ok: false, relay_configured: false, delivery_error: "http_503" });
+  expect(await perf.testPager("relay")).toMatchObject({ ok: false, channel: "relay", delivery_error: "relay_unconfigured" });
+  await perf.setPager({ NTFY_TOPIC: " " });
+  expect(await perf.testPager()).toMatchObject({ ok: false, configured: false, delivery_error: "topic_missing" });
+  expect((await ring()).posts.map(p => p.url)).toEqual([NTFY, NTFY]);
+});
+
+test("diagnostics use real delivery logic without events, pages, alarms or fixer calls", async () => {
+  await perf.setPager(configured);
+  const status = { configured: true, relay_configured: true };
+  expect(await perf.testPager()).toEqual({ ...status, ok: true, channel: "ntfy", delivery_error: null });
+  expect(await perf.testPager("relay")).toEqual({ ...status, ok: true, channel: "relay", delivery_error: null });
+  await perf.setPager(configured, { ntfy: 429 });
+  expect(await perf.testPager()).toEqual({ ...status, ok: true, channel: "relay", direct_error: "http_429", delivery_error: null });
+  await perf.setPager(configured, { relay: 403 });
+  expect(await perf.testPager("relay")).toEqual({ ...status, ok: false, channel: "relay", delivery_error: "relay_http_403" });
+  expect(await perf.pager()).toEqual({ ...status, fixer: false, pages: [] });
+  expect(await perf.sql("SELECT * FROM events")).toEqual([]);
+  expect(await perf.sql("SELECT * FROM rollups_hourly")).toEqual([]);
+  const { posts, wake } = await ring();
+  expect(posts.map(p => p.url)).toEqual([NTFY, RELAY_URL, NTFY, RELAY_URL, RELAY_URL]);
+  expect(wake).toBeNull();
+});
+
+const probe = (body = "", key = ADMIN, method = "POST", type = "application/json") => runtime.dispatchFetch("https://ingest.test/v1/pager/test", {
+  method, headers: { Authorization: `Bearer ${key}`, "Content-Type": type }, ...(body && { body }),
+});
+
+test("only an admin can send a fixed probe through the ingest Worker", async () => {
+  await perf.setPager(configured);
+  expect((await probe("", READ)).status).toBe(401);
+  expect((await probe("", "")).status).toBe(401);
+  expect((await probe("", ADMIN, "GET")).status).toBe(405);
+  expect((await probe("x".repeat(257))).status).toBe(413);
+  expect((await probe("{}", ADMIN, "POST", "text/plain")).status).toBe(415);
+  for (const bad of ['{"via":"other"}', '{"message":"custom"}', 'null', '[]', '{']) expect((await probe(bad)).status).toBe(422);
+  expect(await perf.sent()).toBe(0);
+  const status = { configured: true, relay_configured: true };
+  expect(await (await probe()).json()).toEqual({ ...status, channel: "ntfy", delivery_error: null, ok: true });
+  await perf.setPager(configured, { ntfy: 503, relay: 429 });
+  expect(await (await probe("{}")).json()).toEqual({
+    ...status, channel: "relay", direct_error: "http_503", delivery_error: "http_503_relay_http_429", ok: false,
   });
-  expect(await perf.pager()).toMatchObject({ pages: [{ told: 0, failed_sends: 2, delivery_error: "relay_http_429" }] });
-  await perf.setPager(env);
-  expect((await ring(1.5 * MINUTE)).posts.map(p => p.url)).toEqual([NTFY]);
+  expect(await (await probe('{"via":"relay"}')).json()).toEqual({ ...status, channel: "relay", delivery_error: "relay_http_429", ok: false });
+  const read = await runtime.dispatchFetch("https://ingest.test/v1/pager", { headers: { Authorization: `Bearer ${READ}` } });
+  expect(await read.json()).toEqual({ ...status, pages: [], fixer: false });
+  expect((await ring()).posts.map(p => p.url)).toEqual([NTFY, NTFY, RELAY_URL, RELAY_URL]);
 });

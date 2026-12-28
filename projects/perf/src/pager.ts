@@ -121,6 +121,10 @@ export function dueAt({ count, told, tried_at: tried, failed_sends: failed, last
 
 export const RELAY_URL = "https://api.cozycommons.dev/internal/perf/page";
 
+export function canRelay(error: string) {
+  return /^(?:timeout|network|invalid_receipt|http_429|http_5[0-9]{2})$/.test(error);
+}
+
 export async function signPage(key: string, envelope: object) {
   const encoder = new TextEncoder();
   const signer = await crypto.subtle.importKey("raw", encoder.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);

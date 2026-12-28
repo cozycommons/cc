@@ -25,7 +25,7 @@ from cli_auth.auth import CliIdentity
 from test_accounts.routes import commons_origin
 from fridge import routes as fridge_routes
 from fridge.cache import etag_matches
-from .game_loading import first_files, theme as loading_theme, with_screen
+from .game_loading import first_files, page_ingest, theme as loading_theme, with_screen
 from fridge.routes import Reply, replies_after_thaw
 from .package import Package, SHELL_MODES, is_kids, is_kids_embeddable
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
@@ -1206,7 +1206,7 @@ _CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 from .room_base import wt_relay_csp_origins, wt_relay_note_join
 
 
-def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None) -> str:
+def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None, reports: bool = False) -> str:
     origin = public_websocket_origin(request)
     extras: list[str] = []
     if _CSP_HOST_RE.fullmatch(urlsplit(origin).netloc or ""):
@@ -1214,6 +1214,8 @@ def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None
     for wt_origin in wt_relay_csp_origins():
         if wt_origin not in extras:
             extras.append(wt_origin)
+    if reports and (ingest := page_ingest()):
+        extras.append(ingest)
     relay = (" " + " ".join(extras)) if extras else ""
     policy = WEB_BUNDLE_CSP.format(relay=relay)
     if frame_ancestors:
@@ -1713,6 +1715,8 @@ def _serve_web_bundle_asset(
         csp = web_bundle_csp(
             request,
             frame_ancestors=frame_parents(request) if frameable else None,
+            # Only the first page has the loading screen, which reports its own failures to this one address.
+            reports=rel == "index.html",
         )
         if rel == "index.html":
             body = page = path.read_bytes()
