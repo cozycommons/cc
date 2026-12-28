@@ -176,7 +176,7 @@ export const asListed = game => (game.id === 'mw2' ? {...game, id: 'mw2-maps', t
 export const MW3_MAPS = new Set(['mp_dome', 'mp_seatown', 'mp_hardhat']);
 const MINECRAFT = {id: 'minecraft-beta', title: 'Minecraft Beta', tag: 'Friends server', line: 'Beta 1.7.3 survival. Wakes when you join', action: 'Open'};
 const REMASTERED = {id: 'h1', title: 'MW Remastered', tag: 'Cozy Launcher', line: 'Bots and friends from your own Steam copy', action: 'Open', words: 'Call of Duty Modern Warfare MWR'};
-const KIDS_ART = ['bath-time', 'peekaboo-meadow', 'snack-time', 'bedtime'];
+const KIDS_ART = ['pizza-oven', 'dino-eggs', 'bear-house', 'element-sandbox'];
 
 function inputOf(game) {
   if (game.id === 'rstris' || MODES[game.id]) return 'Touch';
@@ -240,7 +240,7 @@ export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
     ]},
     {id: 'pc', title: 'Needs your PC', note: 'Uses your own Steam copy.', cards: [lobbyCard(REMASTERED)]},
     {id: 'kids', title: 'Kids', cards: [{
-      id: 'kids', title: 'Cozy Kids', tag: 'Touch', line: 'Bath time, snacks and peekaboo', action: 'Open', to: '/arcade/kids',
+      id: 'kids', title: 'Cozy Kids', tag: 'Touch', line: 'Cook, hatch, build and learn new words', action: 'Open', to: '/arcade/kids',
       game: KIDS_ART.map(art).find(entry => entry.thumb_url) || art(KIDS_ART[0]),
     }]},
   ].filter(shelf => shelf.cards.length > 0);

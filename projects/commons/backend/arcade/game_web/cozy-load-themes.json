@@ -27,7 +27,7 @@
   "pebble-swap": {"from": "#A8E4DC", "to": "#F6E8C0", "accent": "#2AA5DC", "says": ["Finding smiling stones", "Filling the river", "Calling the animals"]},
   "peekaboo-meadow": {"from": "#A9D8E6", "to": "#DCEFC4", "accent": "#D9503F", "says": ["Shutting the barn", "Finding hiding spots", "No peeking"]},
   "pin-rescue": {"from": "#A6D8E6", "to": "#DDEFC0", "accent": "#7C55D6", "says": ["Shining the pins", "Filling the chutes", "Setting the puzzle"]},
-  "pizza-oven": {"from": "#F0CDA4", "to": "#F6EFB8", "accent": "#E2462F", "says": ["Rolling the dough", "Stirring the sauce", "Warming the oven"]},
+  "pizza-oven": {"from": "#F0CDA4", "to": "#F6EFB8", "accent": "#E2462F", "says": ["Filling the baskets", "Stirring the soup", "Warming the oven"]},
   "river-ferry": {"from": "#BCE4A8", "to": "#BDEAE6", "accent": "#2C9BD6", "says": ["Untying the ferry", "Filling the river", "Waking the whale"]},
   "rocket-ride": {"from": "#26376F", "to": "#3F93A8", "accent": "#F7C93E", "says": ["Fuelling the rocket", "Polishing the stars", "Counting down"]},
   "snack-time": {"from": "#C9ADE6", "to": "#C4E0EE", "accent": "#E2473C", "says": ["Setting the table", "Washing the apples", "Calling the hungry ones"]},

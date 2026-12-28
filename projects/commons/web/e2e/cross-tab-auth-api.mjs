@@ -1,8 +1,8 @@
 // A made-up Supabase Auth and Cozy API for two accounts, which can hold an answer until the test releases it.
 import {USER, reply} from './arcade-pages-api.mjs';
 
-export const ANN = {...USER, shelf: 'Bath Time', cartridge: 'Homebrew Quest'};
-export const BO = {...USER, id: '10000000-0000-4000-8000-000000000002', email: 'bo@example.test', user_metadata: {full_name: 'Bo Example'}, shelf: 'Snack Time', cartridge: 'Pocket Garden'};
+export const ANN = {...USER, shelf: 'Dino Eggs', cartridge: 'Homebrew Quest'};
+export const BO = {...USER, id: '10000000-0000-4000-8000-000000000002', email: 'bo@example.test', user_metadata: {full_name: 'Bo Example'}, shelf: 'Pizza Oven', cartridge: 'Pocket Garden'};
 const KIDS = [ANN.shelf, BO.shelf];
 const HOUR = 3600;
 

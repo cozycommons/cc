@@ -7,11 +7,11 @@ import './kids-world.css';
 
 const ANYTHING_ELSE = 'fair';
 const WORLD = [
-  {id: 'road', friend: 'cow', games: ['element-sandbox', 'fire-truck', 'bus-ride', 'big-dig', 'choo-choo', 'car-wash', 'hill-bike', 'gobble-town']},
-  {id: 'garden', friend: 'bear', games: ['pizza-oven', 'cake-party', 'giant-garden', 'squish-slice', 'orchard-drop', 'bear-house', 'fluff-salon']},
-  {id: 'pond', friend: 'pig', games: ['splash-pond', 'river-ferry', 'fish-stack', 'duckling-dash', 'brush-brush', 'wash-day']},
-  {id: 'fair', friend: 'cat', games: ['balloon-parade', 'toy-claw', 'animal-band', 'bubble-meadow', 'marble-run', 'pin-rescue', 'woodblock-shapes']},
-  {id: 'cave', friend: 'bunny', games: ['dino-eggs', 'animal-walk', 'color-pour', 'pebble-swap', 'snow-friends']},
+  {id: 'road', friend: 'cow', games: ['choo-choo', 'big-dig', 'gobble-town']},
+  {id: 'garden', friend: 'bear', games: ['giant-garden', 'orchard-drop']},
+  {id: 'pond', friend: 'pig', games: ['animal-walk']},
+  {id: 'fair', friend: 'cat', games: ['animal-band', 'marble-run']},
+  {id: 'cave', friend: 'bunny', games: ['pin-rescue']},
   {id: 'space', games: ['rocket-ride']},
 ];
 const HOP = [{transform: 'none'}, {transform: 'translateY(-14%) rotate(-5deg)'}, {transform: 'translateY(0) rotate(5deg)'}, {transform: 'none'}];

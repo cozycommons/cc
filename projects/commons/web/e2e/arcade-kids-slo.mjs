@@ -90,8 +90,8 @@ for (const file of ALL_CLIPS) {
 }
 
 const GAMES = [
-  {id: 'bath-time', title: 'Bath Time', kind: 'web_bundle', group: 'Kids', age_band: '1-3', frame_rates: [0], thumb_url: '/art/bath-time.svg'},
-  {id: 'snack-time', title: 'Snack Time', kind: 'web_bundle', group: 'Kids', age_band: '1-3', frame_rates: [0], thumb_url: '/art/snack-time.svg'},
+  {id: 'dino-eggs', title: 'Dino Eggs', kind: 'web_bundle', group: 'Kids', age_band: '1-3', frame_rates: [0], thumb_url: '/art/dino-eggs.svg'},
+  {id: 'pizza-oven', title: 'Pizza Oven', kind: 'web_bundle', group: 'Kids', age_band: '1-3', frame_rates: [0], thumb_url: '/art/pizza-oven.svg'},
   {id: 'bubble-pop', title: 'Bubble Pop', kind: 'web_bundle', group: 'Kids', age_band: '1-3', frame_rates: [0], thumb_url: '/art/bubble-pop.svg'},
   {id: 'sleepy-train', title: 'Sleepy Train', kind: 'web_bundle', group: 'Kids', age_band: '1-3', frame_rates: [0], thumb_url: '/art/sleepy-train.svg'},
 ];
@@ -443,12 +443,12 @@ async function run() {
       return null;
     }, `${gameId} clips`);
 
-    // Scenario 1: Cold shelf + Bath Time load
+    // Scenario 1: Cold shelf + Dino Eggs load
     const shelfStart = Date.now();
     await cdp('Page.navigate', {url: `${appOrigin}/arcade/kids`});
     await waitFor(
-      () => evalJs(`Boolean(document.querySelector('button[aria-label="Play Bath Time"]'))`),
-      'Bath Time button on shelf',
+      () => evalJs(`Boolean(document.querySelector('button[aria-label="Play Dino Eggs"]'))`),
+      'Dino Eggs button on shelf',
     );
     const shelfMs = Date.now() - shelfStart;
     const shelfEvent = await waitFor(
@@ -468,24 +468,24 @@ async function run() {
     });
 
     const coldStart = Date.now();
-    await evalJs(`document.querySelector('button[aria-label="Play Bath Time"]').click()`);
-    const bathPainted = await waitFor(
-      () => telemetry.find((ev) => ev.game === 'bath-time' && ev.outcome === 'painted'),
-      'Bath Time painted telemetry',
+    await evalJs(`document.querySelector('button[aria-label="Play Dino Eggs"]').click()`);
+    const dinoPainted = await waitFor(
+      () => telemetry.find((ev) => ev.game === 'dino-eggs' && ev.outcome === 'painted'),
+      'Dino Eggs painted telemetry',
     );
     const coldMs = Date.now() - coldStart;
     durations.push(coldMs);
-    assertCheck('cold-game-slo', coldMs < SLO_P99_MS && bathPainted.entry_source === 'meadow' && bathPainted.group === 'kids' && Boolean(bathPainted.request_id), {
+    assertCheck('cold-game-slo', coldMs < SLO_P99_MS && dinoPainted.entry_source === 'meadow' && dinoPainted.group === 'kids' && Boolean(dinoPainted.request_id), {
       coldMs,
-      first_frame_ms: bathPainted.first_frame_ms,
-      entry_source: bathPainted.entry_source,
-      group: bathPainted.group,
-      request_id: bathPainted.request_id,
+      first_frame_ms: dinoPainted.first_frame_ms,
+      entry_source: dinoPainted.entry_source,
+      group: dinoPainted.group,
+      request_id: dinoPainted.request_id,
     });
-    assertCheck('game-request-trace', traced(bathPainted, 'POST /arcade/sessions') && bathPainted.trace !== shelfEvent.trace && !bathPainted.photo_code, {
-      request_id: bathPainted.request_id, trace: bathPainted.trace, seen: seenIds.get(bathPainted.request_id),
+    assertCheck('game-request-trace', traced(dinoPainted, 'POST /arcade/sessions') && dinoPainted.trace !== shelfEvent.trace && !dinoPainted.photo_code, {
+      request_id: dinoPainted.request_id, trace: dinoPainted.trace, seen: seenIds.get(dinoPainted.request_id),
     });
-    const coldSound = await gameSound('bath-time');
+    const coldSound = await gameSound('dino-eggs');
     const coldAudioFetches = audioFetches.length;
     const beforePaint = audioFetches.filter(({at}) => at <= coldSound.paintedAt).map(({file}) => file).sort();
     const afterPaint = audioFetches.filter(({at}) => at > coldSound.paintedAt).map(({file}) => file).sort();
@@ -499,35 +499,35 @@ async function run() {
     );
 
     const exitToShelf = () => evalJs(`document.querySelector('.kids-exit-btn').dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}))`);
-    // Scenario 2: Exit & open Snack Time, which shares every clip with Bath Time
+    // Scenario 2: Exit & open Pizza Oven, which shares every clip with Dino Eggs
     await exitToShelf();
     await waitFor(
-      () => evalJs(`Boolean(document.querySelector('button[aria-label="Play Snack Time"]'))`),
+      () => evalJs(`Boolean(document.querySelector('button[aria-label="Play Pizza Oven"]'))`),
       'return to shelf',
     );
     const warmStart = Date.now();
-    await evalJs(`document.querySelector('button[aria-label="Play Snack Time"]').click()`);
-    const snackPainted = await waitFor(
-      () => telemetry.find((ev) => ev.game === 'snack-time' && ev.outcome === 'painted'),
-      'Snack Time painted telemetry',
+    await evalJs(`document.querySelector('button[aria-label="Play Pizza Oven"]').click()`);
+    const pizzaPainted = await waitFor(
+      () => telemetry.find((ev) => ev.game === 'pizza-oven' && ev.outcome === 'painted'),
+      'Pizza Oven painted telemetry',
     );
     const warmMs = Date.now() - warmStart;
     durations.push(warmMs);
-    const warmSound = await gameSound('snack-time');
+    const warmSound = await gameSound('pizza-oven');
     const extraAudioNetworkFetches = audioFetches.length - coldAudioFetches;
     // The HTTP cache alone could keep the server quiet, so the script's own counters must say CacheStorage did it.
     assertCheck(
       'warm-cross-game-cache',
-      warmMs < SLO_P99_MS && (snackPainted.cached_count || 0) > 0 && extraAudioNetworkFetches === 0
+      warmMs < SLO_P99_MS && (pizzaPainted.cached_count || 0) > 0 && extraAudioNetworkFetches === 0
         && warmSound.clips === ALL_CLIPS.length && warmSound.cacheHits === ALL_CLIPS.length && warmSound.networkFetches === 0,
-      {warmMs, cache: snackPainted.cache, cached_count: snackPainted.cached_count, extraAudioNetworkFetches, warmSound},
+      {warmMs, cache: pizzaPainted.cache, cached_count: pizzaPainted.cached_count, extraAudioNetworkFetches, warmSound},
     );
 
     // Scenario 2b: The shelf had both scripts here before the first tap, and Back returns to the shelf
     assertCheck('shared-scripts-once', scriptFetches.length === 2 && await evalJs(`Boolean(document.querySelector('.kids-warm'))`), {scriptFetches});
     await evalJs('history.back()');
     await waitFor(
-      () => evalJs(`location.pathname === '/arcade/kids' && !document.querySelector('.kids-frame') && Boolean(document.querySelector('button[aria-label="Play Snack Time"]'))`),
+      () => evalJs(`location.pathname === '/arcade/kids' && !document.querySelector('.kids-frame') && Boolean(document.querySelector('button[aria-label="Play Pizza Oven"]'))`),
       'Back to leave the game for the shelf',
     );
 
@@ -535,11 +535,11 @@ async function run() {
     const before = {audio: audioFetches.length, scripts: scriptFetches.length, painted: telemetry.filter((ev) => ev.outcome === 'painted').length};
     release = NEXT_DIGEST;
     await cdp('Page.reload', {ignoreCache: false});
-    await waitFor(() => evalJs(`Boolean(document.querySelector('button[aria-label="Play Bath Time"]'))`), 'shelf after the release');
+    await waitFor(() => evalJs(`Boolean(document.querySelector('button[aria-label="Play Dino Eggs"]'))`), 'shelf after the release');
     await sleep(600);
-    await evalJs(`document.querySelector('button[aria-label="Play Bath Time"]').click()`);
-    await waitFor(() => telemetry.filter((ev) => ev.outcome === 'painted').length > before.painted, 'Bath Time painted after the release');
-    const nextSound = await gameSound('bath-time');
+    await evalJs(`document.querySelector('button[aria-label="Play Dino Eggs"]').click()`);
+    await waitFor(() => telemetry.filter((ev) => ev.outcome === 'painted').length > before.painted, 'Dino Eggs painted after the release');
+    const nextSound = await gameSound('dino-eggs');
     const newAudio = audioFetches.slice(before.audio).map(({file}) => file);
     assertCheck(
       'release-downloads-only-changes',

@@ -15,6 +15,8 @@ import {reopenPage, takeResume} from './reopenPage.js';
 import {GameArt, POKEMON} from './kidsArt.jsx';
 import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
 import {useGameEntry} from './kidsHistory.js';
+import {keepStars} from './kidsStars.js';
+import {onShelf} from './kidsTrain.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
@@ -139,6 +141,7 @@ export function isKidsGame(game) {
 }
 
 function fitsPreset(game, preset) {
+  if (!onShelf(game, preset)) return false;
   if (preset === 'all' || game.id === POKEMON) return true;
   return (game.age_band === 'toddler') === (preset === 'toddler');
 }
@@ -624,7 +627,8 @@ function KidsArcade({session}) {
     if (!launch) return undefined;
     const receive = (event) => {
       if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
-      const {type, at} = event.data || {};
+      const {type, at, points} = event.data || {};
+      if (type === 'cozy-kids-world') keepStars(points);
       if (type === 'cozy-game-progress' && Number.isFinite(at)) {
         trackerRef.current?.progress({bytes: Math.round(at * PROGRESS_UNITS), bytesTotal: PROGRESS_UNITS});
         const quarter = Math.floor(Math.min(1, at) * 4);
