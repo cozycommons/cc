@@ -229,3 +229,76 @@ def test_rejects_non_https_remote_urls():
             clips=[{'asset_id': 'a', 'start_ms': 0, 'end_ms': 1000}],
             output_put_url='https://r2.example.com/out.mp4',
         )
+
+
+def _info(format_seconds, video=None, audio=None, *extra):
+    streams = [{'index': 0, 'codec_type': 'video', 'width': 1920, 'height': 1080}, {'index': 1, 'codec_type': 'audio'}, *extra]
+    for stream, seconds in zip(streams, (video, audio)):
+        if seconds is not None:
+            stream['duration'] = str(seconds)
+    return {'format': {} if format_seconds is None else {'duration': str(format_seconds)}, 'streams': streams}
+
+
+@pytest.mark.parametrize('source,proxy,error', [
+    (_info(100), _info(100.02), None),
+    (_info(100), _info(99.2), None),
+    (_info(100), _info(98), 'truncated'),
+    (_info(7200), _info(7190), 'truncated'),
+    (_info(100), _info(0), 'no playable duration'),
+    (_info(100), _info(-1), 'no playable duration'),
+    (_info(100), _info('nan'), 'no playable duration'),
+    (_info(100), _info('N/A'), 'no playable duration'),
+    (_info(100), _info(None), 'no playable duration'),
+    # An unknown source length leaves only the positive-duration check.
+    (_info(0), _info(5), None),
+    # The video ended early although the container reports the full audio length.
+    (_info(100, 100, 100), _info(100, 60, 100), 'truncated'),
+    # A dropped second audio track outlasts everything the proxy keeps.
+    (_info(500, 100, 100, {'index': 2, 'codec_type': 'audio', 'duration': '500'}), _info(100, 100, 100), None),
+])
+def test_proxy_duration_is_probed_before_upload(tmp_path, monkeypatch, source, proxy, error):
+    monkeypatch.setenv('CC_MEDIA_VIDEO_ENCODER', 'libx264')
+    uploads, probed = [], []
+
+    def probe(path):
+        probed.append(path.name)
+        return source if path.name == 'source.mp4' else proxy
+
+    monkeypatch.setattr(media_jobs, '_probe', probe)
+    monkeypatch.setattr(media_jobs, '_download_file', lambda url, destination: destination.write_bytes(b'source'))
+    monkeypatch.setattr(media_jobs, '_upload_file', lambda url, headers, path: uploads.append(path.name))
+    monkeypatch.setattr(media_jobs.subprocess, 'run', lambda cmd, **kwargs: Path(cmd[-1]).write_bytes(b'media'))
+    value = GenerateProxyInput(source_url='https://example.com/in.mp4',
+                               outputs={'proxy': {'url': 'https://example.com/out.mp4'}})
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            generate_proxy_job(value, tmp_path)
+        assert uploads == []
+    else:
+        assert generate_proxy_job(value, tmp_path).uploaded == ['proxy']
+        assert uploads == ['proxy_720p.mp4']
+    assert probed == ['source.mp4', 'proxy_720p.mp4']
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(
+    shutil.which('ffmpeg') is None or shutil.which('ffprobe') is None,
+    reason='ffmpeg/ffprobe not installed on runner',
+)
+def test_size_limited_proxy_is_never_uploaded(tmp_path, monkeypatch):
+    monkeypatch.setenv('CC_MEDIA_VIDEO_ENCODER', 'libx264')
+    monkeypatch.setattr(media_jobs, 'MAX_PROXY_BYTES', 20_000)
+    source = tmp_path / 'source_input.mp4'
+    _make_sample_video(source, duration=20)
+    work = tmp_path / 'work'
+    work.mkdir()
+    server = _MemoryBlobServer()
+    try:
+        server.blobs['/in.mp4'] = source.read_bytes()
+        with pytest.raises(RuntimeError, match='truncated'):
+            generate_proxy_job(GenerateProxyInput(
+                source_url=f'{server.base_url}/in.mp4',
+                outputs={'proxy': {'url': f'{server.base_url}/out.mp4'}}), work)
+        assert '/out.mp4' not in server.blobs
+    finally:
+        server.close()

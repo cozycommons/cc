@@ -1,8 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 import httpx
@@ -381,11 +383,22 @@ def test_waiting_gpu_job_lets_cpu_work_through_but_is_not_starved(tmp_path):
     assert take(queue, 'pc', 8, roomy) == waiting
 
 
+def forget_claimed_resources(queue):
+    """Make running jobs look claimed by a release that did not record their resources."""
+    with queue.transaction() as db:
+        db.execute('UPDATE jobs SET claimed_resources=NULL')
+
+
+def redeclare(queue, name, resources):
+    queue.registry.jobs[f'alpha.{name}@1'] = Job('alpha.' + name, 1, uppercase, Input, Output, resources=resources, max_attempts=2)
+
+
 def test_retired_running_type_blocks_overlap_until_its_lease_expires(tmp_path):
     now = [1000.0]
     queue = sized_queue(tmp_path, now, cpu=Resources(), old=Resources())
     add(queue, 'old')
     take(queue, 'pc', 4)
+    forget_claimed_resources(queue)
     del queue.registry.jobs['alpha.old@1']
     cpu = add(queue, 'cpu')
     assert take(queue, 'pc', 4) is None
@@ -640,7 +653,228 @@ def test_worker_limits_come_from_validated_environment(monkeypatch):
     with pytest.raises(ValueError):
         configured_max_jobs()
     assert retention_seconds('CC_TEST_DAYS', 7) == 7 * 86400
-    for value in ('0', '-1', 'nan'):
+    for value in ('0', '-1', 'nan', 'inf', '-inf', '1e308'):  # 1e308 days overflows to infinity.
         monkeypatch.setenv('CC_TEST_DAYS', value)
         with pytest.raises(ValueError):
             retention_seconds('CC_TEST_DAYS', 7)
+
+
+def test_running_jobs_keep_their_claimed_resources_across_deploys(tmp_path):
+    queue = sized_queue(tmp_path, job=Resources(cpu=6), small=Resources(cpu=4))
+    first = add(queue, 'job')
+    running = queue.claim('pc', list(queue.registry.jobs), GPU_PC, 4)
+    assert running['resources'] == Resources(cpu=6).model_dump()
+    assert 'claimed_resources' not in running and 'claimed_resources' not in queue.status('alpha', first)
+    small = add(queue, 'small')
+    # A deploy that shrinks, grows or retires the declaration does not change what is running.
+    for resources in (Resources(cpu=1), Resources(cpu=8), None):
+        if resources:
+            redeclare(queue, 'job', resources)
+        else:
+            del queue.registry.jobs['alpha.job@1']
+        queue = Queue(queue.path, queue.registry)
+        assert queue.summary()['available_capacity']['cpu'] == 2
+        assert take(queue, 'pc', 4) is None
+    redeclare(queue, 'job', Resources(cpu=1))
+    queue.finish(running['id'], running['claim'], {'text': 'JOB'})
+    assert take(queue, 'pc', 4) == small
+
+
+def test_requeued_job_is_accounted_with_its_new_declaration(tmp_path):
+    now = [1000.0]
+    queue = sized_queue(tmp_path, now, job=Resources(cpu=6))
+    identifier = add(queue, 'job')
+    def recorded():
+        with queue.transaction() as db:
+            value = db.execute('SELECT claimed_resources FROM jobs WHERE id=?', (identifier,)).fetchone()[0]
+            return value and json.loads(value)['cpu']
+    take(queue, 'pc')
+    assert recorded() == 6
+    redeclare(queue, 'job', Resources(cpu=2))
+    now[0] += 120
+    assert queue.status('alpha', identifier)['state'] == 'queued' and recorded() is None
+    job = queue.claim('pc', list(queue.registry.jobs), GPU_PC, 4)
+    assert recorded() == 2 and queue.summary()['available_capacity']['cpu'] == 6
+    queue.finish(identifier, job['claim'], error='failed')
+    assert recorded() is None
+
+
+def test_existing_database_gains_claimed_resources(tmp_path):
+    queue = sized_queue(tmp_path, job=Resources(cpu=6), small=Resources(cpu=4))
+    add(queue, 'job')
+    take(queue, 'pc', 4)
+    with queue.transaction() as db:
+        db.execute('ALTER TABLE jobs DROP COLUMN claimed_resources')
+    for _ in range(2):  # The second open finds the column already there.
+        queue = Queue(queue.path, queue.registry)
+    # The job claimed before the upgrade is accounted from its declaration.
+    assert queue.summary()['available_capacity']['cpu'] == 2
+    add(queue, 'small')
+    assert take(queue, 'pc', 4) is None
+
+
+def test_claim_streams_only_candidate_ids_and_types(tmp_path, monkeypatch):
+    import sqlite3
+    queue = sized_queue(tmp_path, gpu=Resources(gpu=1), cpu=Resources())
+    blocked = [add(queue, 'gpu') for _ in range(3)]
+    jobs = [add(queue, 'cpu') for _ in range(50)]
+    fetched, transaction = [], queue.transaction
+    @contextmanager
+    def recording(**kwargs):
+        with transaction(**kwargs) as db:
+            def record(cursor, values):
+                row = sqlite3.Row(cursor, values)
+                if 'type' in row.keys():
+                    fetched.append(row.keys())
+                return row
+            db.row_factory = record
+            yield db
+    monkeypatch.setattr(queue, 'transaction', recording)
+    job = queue.claim('pc', list(queue.registry.jobs), Resources(cpu=4, memory_mb=8192))
+    assert job['id'] == jobs[0] and job['payload'] == {'text': 'cpu'}
+    # Reading stops at the first admissible job, and only that job is read in full.
+    assert fetched[:-1] == [['id', 'type']] * (len(blocked) + 1)
+    assert 'payload' in fetched[-1]
+
+
+class FakeTime:
+    """Stands in for a module's `time`, so waits are recorded instead of slept."""
+    def __init__(self):
+        self.now, self.sleeps = 1000.0, []
+
+    def time(self):
+        return self.now
+
+    monotonic = time
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+@pytest.fixture
+def publishing(queue, tmp_path, monkeypatch):
+    """Run one job whose handler succeeds while `failures` decides each publication attempt.
+
+    A failure is (exception or HTTP status, whether the server still committed the result).
+    """
+    from compute import worker
+    clock = FakeTime()
+    queue.clock = clock.time
+    monkeypatch.setattr(worker, 'time', clock)
+    server = TestClient(create_app(queue, {'alpha': 'secret-producer'}, 'secret-worker'))
+    def run(failures, handler=lambda heartbeat: None):
+        failures, sent = iter(failures), []
+        def forward(request):
+            def respond():
+                return server.request(request.method, request.url.path, content=request.content, headers=dict(request.headers))
+            if not request.url.path.endswith('/finish'):
+                return respond()
+            sent.append(json.loads(request.content))
+            failure, committed = next(failures, (None, True))
+            response = respond() if committed else None
+            if isinstance(failure, Exception):
+                raise failure
+            return httpx.Response(failure, json={}) if failure else response
+        def process(command, log, timeout, heartbeat, **_kwargs):
+            handler(heartbeat)
+            tmp_path.joinpath(command[-1], 'result.json').write_text('{"text": "HI"}')
+        monkeypatch.setattr(worker, 'run_process', process)
+        client = Client('http://127.0.0.1:8011', 'secret-worker', httpx.MockTransport(forward))
+        identifier = queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'})['id']
+        source = Source(tmp_path, client, MODULES, Resources())
+        source.run(source.claim())
+        assert all(body == sent[0] and body['result'] == {'text': 'HI'} and 'error' not in body for body in sent)
+        return SimpleNamespace(id=identifier, sent=sent, sleeps=clock.sleeps, clock=clock)
+    return run
+
+
+def test_transient_publication_failures_never_requeue_a_finished_job(queue, publishing):
+    run = publishing([
+        (httpx.ConnectError('offline'), False),
+        (503, False),
+        (httpx.ReadTimeout('response lost'), True),  # Committed, so the next attempt is a replay.
+        (502, True),
+    ])
+    job = queue.status('alpha', run.id)
+    assert (job['state'], job['attempts'], job['result'], job['error']) == ('succeeded', 1, {'text': 'HI'}, None)
+    assert len(run.sent) == 5 and run.sleeps == [1, 2, 4, 8]
+
+
+def test_publication_gives_up_without_reporting_a_job_error(queue, publishing, capsys):
+    run = publishing([(httpx.ConnectError('http://private.example/?token=secret'), False)] * 9)
+    assert len(run.sent) == 5 and run.sleeps == [1, 2, 4, 8]
+    # The attempt stays claimed until its lease expires, rather than failing or requeuing now.
+    job = queue.status('alpha', run.id)
+    assert (job['state'], job['error']) == ('running', None)
+    assert capsys.readouterr().err == f'Could not publish the result of job {run.id}: ConnectError\n'
+    run.clock.now += 120
+    assert queue.status('alpha', run.id)['state'] == 'queued'
+
+
+@pytest.mark.parametrize('status', [401, 409, 422])
+def test_rejected_publication_is_not_retried_or_reported_as_an_error(queue, publishing, capsys, status):
+    run = publishing([(status, False)])
+    assert len(run.sent) == 1 and run.sleeps == []
+    assert queue.status('alpha', run.id)['state'] == 'running'
+    assert capsys.readouterr().err.endswith(f': HTTPStatusError {status}\n')
+
+
+def test_publication_retries_stop_when_the_lease_would_end(queue, publishing):
+    def slow_handler(heartbeat):
+        clock = queue.clock.__self__
+        clock.now += 100
+        heartbeat()  # Renews the 120-second lease.
+        clock.now += 114
+    run = publishing([(503, False)] * 9, slow_handler)
+    # Six seconds remain: waits of 1 and 2 fit, and another 4 would outlast the lease.
+    assert len(run.sent) == 3 and run.sleeps == [1, 2]
+
+
+def test_heartbeat_failure_after_handler_exit_does_not_discard_its_success(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    from compute import process
+    exited, failed = threading.Event(), threading.Event()
+    class Exited(subprocess.Popen):
+        def wait(self, timeout=None):
+            code = super().wait(10)
+            exited.set()
+            failed.wait(5)
+            time.sleep(0.05)  # Let the supervisor's thread record the failure.
+            return code
+    def heartbeat():
+        exited.wait(10)
+        failed.set()
+        raise ConnectionError('control plane offline')
+    monkeypatch.setattr(process.subprocess, 'Popen', Exited)
+    with (tmp_path / 'worker.log').open('wb') as log:
+        process.run([sys.executable, '-c', ''], log, 30, heartbeat, interval=0.01)
+    assert failed.is_set()
+
+
+def test_claim_failures_are_logged_sanitized_and_rate_limited(tmp_path, monkeypatch, capsys):
+    from compute import runner
+    clock = FakeTime()
+    monkeypatch.setattr(runner, 'time', clock)
+    url = 'https://private.example/claim?token=secret'
+    class Source:
+        def __init__(self, error):
+            self.error = error
+        def claim(self):
+            raise self.error
+    unavailable = httpx.HTTPStatusError(url, request=httpx.Request('POST', url), response=httpx.Response(503))
+    class Stop:
+        waits = 0
+        def is_set(self):
+            return self.waits == 13
+        def wait(self, seconds):
+            assert json.loads((tmp_path / 'status.json').read_text())['state'] == 'offline'
+            self.waits += 1
+            clock.now += seconds
+    serve(tmp_path, [Source(httpx.ConnectError(url)), Source(unavailable)], Stop())
+    # Thirteen polls five seconds apart: one line per source at 0 seconds and again at 60.
+    assert capsys.readouterr().err.splitlines() == [
+        f'Claim failed for source 1 of 2 ({__name__}): ConnectError',
+        f'Claim failed for source 2 of 2 ({__name__}): HTTPStatusError 503',
+    ] * 2

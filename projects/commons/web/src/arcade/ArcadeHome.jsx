@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {Link, useSearchParams} from 'react-router-dom';
+import {useSearchParams} from 'react-router-dom';
+import {ArcadeLink as Link} from './PackagePreview.jsx';
 import {Search, X} from 'lucide-react';
 import {Input} from '@/components/ui/input';
 import {SegmentedControl, SegmentedControlItem} from '@/components/ui/segmented-control';

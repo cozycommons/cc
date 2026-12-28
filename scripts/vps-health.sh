@@ -73,12 +73,14 @@ PY
 }
 
 show_live() {
+  local cpus kills
+  cpus="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+
   echo "=== VPS HEALTH ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
   uptime
 
   echo
-  echo "--- CPU & PRESSURE (watch load above the CPU count, wa>10, st>5) ---"
-  echo "CPUs: $(nproc)"
+  echo "--- CPU & PRESSURE ($cpus vCPU; watch load>$cpus, wa>10, st>5) ---"
   vmstat 1 2 | awk 'NR == 2 || NR == 4'
   for resource in cpu memory io; do
     if [ -r "/proc/pressure/$resource" ]; then
@@ -112,8 +114,11 @@ show_live() {
 
   echo
   echo "--- RECENT OOM KILLS (30d) ---"
-  if kernel="$(sudo -n journalctl -k --since '30 days ago' 2>/dev/null)"; then
-    printf '%s\n' "$kernel" | grep -iE 'oom-killer|killed process' | tail -n 5 || echo "None"
+  # --grep exits 1 when nothing matches, so check access separately. A lowercase pattern ignores case.
+  if sudo -n journalctl -k -n 0 >/dev/null 2>&1; then
+    kills="$(sudo -n journalctl -q -k --since "30 days ago" --grep="oom-killer|killed process" 2>&1 |
+      tail -n 5)" || true
+    echo "${kills:-None}"
   else
     echo "Unavailable"
   fi

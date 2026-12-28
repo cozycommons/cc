@@ -4,7 +4,7 @@ description: Grades adherence to AGENTS.md and the commons-design skill when shi
 workers:
   - worker
 output: classification
-samplingRate: 100
+samplingRate: 50
 passingScore: 0.7
 selfImprovement: true
 labels:

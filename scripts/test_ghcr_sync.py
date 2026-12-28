@@ -1,4 +1,7 @@
+import contextlib
+import fcntl
 import importlib.util
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -13,23 +16,111 @@ DIGEST_A = "sha256:" + "a" * 64
 DIGEST_B = "sha256:" + "b" * 64
 
 
-class GhcrSyncTests(unittest.TestCase):
-    def test_latest_release_resolves_immutable_sha_tag_from_image_config(self):
-        sha = "711f9a9b27b839034cf1393cd6d9173f3488caf8"
+DIGEST_C = "sha256:" + "c" * 64
+SHA = "711f9a9b27b839034cf1393cd6d9173f3488caf8"
+TAG = "sha-711f9a9b27b8"
+
+
+class LatestReleaseTests(unittest.TestCase):
+    def resolve(self, manifest=None, env=f"IMAGE_SHA={SHA}", tag_digest=DIGEST_A, child=None):
+        self.urls = []
 
         def fake_ghcr(url, token=None, accept=None):
+            self.urls.append(url)
             if "ghcr.io/token" in url:
                 return {}, {"token": "tok"}
             if url.endswith("/manifests/main"):
-                return {"Docker-Content-Digest": DIGEST_A}, {"config": {"digest": "sha256:cfg"}}
-            if url.endswith("/blobs/sha256:cfg"):
-                return {}, {"config": {"Env": [f"IMAGE_SHA={sha}"]}}
-            if url.endswith("/manifests/sha-711f9a9b27b8"):
-                return {"Docker-Content-Digest": DIGEST_A}, {}
+                return {"Docker-Content-Digest": DIGEST_A}, manifest or {"config": {"digest": DIGEST_C}}
+            if url.endswith(f"/manifests/{DIGEST_B}"):
+                return {}, child
+            if url.endswith(f"/blobs/{DIGEST_C}"):
+                return {}, {"config": {"Env": [env]}}
+            if url.endswith(f"/manifests/{TAG}"):
+                return {"Docker-Content-Digest": tag_digest}, {}
             raise AssertionError(f"unexpected {url}")
 
         with patch.object(ghcr_sync, "ghcr_json", fake_ghcr):
-            self.assertEqual(ghcr_sync.latest_release("commons-web"), ("sha-711f9a9b27b8", DIGEST_A))
+            return ghcr_sync.latest_release("commons-web")
+
+    def test_resolves_immutable_sha_tag_from_image_config(self):
+        self.assertEqual(self.resolve(), (TAG, DIGEST_A))
+        index = {"manifests": [{"digest": DIGEST_B, "platform": {"architecture": "amd64"}}]}
+        self.assertEqual(self.resolve(index, child={"config": {"digest": DIGEST_C}}), (TAG, DIGEST_A))
+
+    def test_never_falls_back_to_the_moving_main_tag(self):
+        for problem, changes in (
+            ("does not match", {"tag_digest": DIGEST_B}),
+            ("does not match", {"tag_digest": None}),
+            ("does not name the commit", {"env": "IMAGE_SHA=unknown"}),
+            ("invalid commons-web config digest", {"manifest": {"layers": []}}),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(RuntimeError, problem):
+                self.resolve(**changes)
+
+    def test_digests_are_checked_before_they_reach_a_url(self):
+        for bad in ("sha256:short", f"{DIGEST_B}/../../other", DIGEST_B + "\n", None, 7):
+            index = {"manifests": [{"digest": bad, "platform": {"architecture": "amd64"}}]}
+            for manifest in (index, {"config": {"digest": bad}}):
+                with self.subTest(manifest=manifest), self.assertRaisesRegex(RuntimeError, "invalid"):
+                    self.resolve(manifest)
+                self.assertEqual(len(self.urls), 2)
+
+
+class GhcrSyncTests(unittest.TestCase):
+    def sync(self, state_dir, digest, code=0, current="sha-000000000000"):
+        """Run one sync and return (exit code, the deployments it started)."""
+        deployed = []
+        app = {"build_pack": "dockerimage", "docker_registry_image_tag": current}
+        with (
+            patch.object(ghcr_sync, "coolify_app", return_value=app),
+            patch.object(ghcr_sync, "latest_release", return_value=(TAG, digest)),
+            patch.object(ghcr_sync, "run_deploy", lambda a, t, d: deployed.append(d) or code),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            return ghcr_sync.sync_app("frontend", state_dir, apply=True), deployed
+
+    def test_failed_digest_is_not_retried_until_a_newer_release_succeeds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state_file = Path(folder) / "frontend.json"
+            self.assertEqual(self.sync(folder, DIGEST_A), (0, [DIGEST_A]))
+            self.assertEqual(self.sync(folder, DIGEST_B, code=1), (1, [DIGEST_B]))
+            state = json.loads(state_file.read_text())
+            self.assertEqual((state["digest"], state["failed_digest"]), (DIGEST_A, DIGEST_B))
+            for _ in range(3):
+                self.assertEqual(self.sync(folder, DIGEST_B, code=1), (0, []))
+            self.assertEqual(self.sync(folder, DIGEST_C), (0, [DIGEST_C]))
+            self.assertEqual(json.loads(state_file.read_text()), {"tag": TAG, "digest": DIGEST_C})
+
+    def test_a_check_that_failed_before_any_change_is_retried(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for _ in range(2):
+                self.assertEqual(
+                    self.sync(folder, DIGEST_B, code=ghcr_sync.DEPLOY_UNCHANGED), (3, [DIGEST_B])
+                )
+            self.assertFalse((Path(folder) / "frontend.json").exists())
+
+    def test_second_run_exits_cleanly_while_the_lock_is_held(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state_dir = Path(folder) / "state"
+            out = io.StringIO()
+            with patch.object(ghcr_sync, "sync_app", return_value=0) as sync, contextlib.redirect_stdout(out):
+                with ghcr_sync.take_lock(state_dir):
+                    self.assertEqual(ghcr_sync.main(["frontend", "--state-dir", str(state_dir), "--apply"]), 0)
+                    sync.assert_not_called()
+                    self.assertIn("another run holds the lock", out.getvalue())
+                self.assertEqual(ghcr_sync.main(["frontend", "--state-dir", str(state_dir)]), 0)
+                sync.assert_called_once()
+            # The lock is released afterwards and is private.
+            with open(state_dir / "lock") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual((state_dir / "lock").stat().st_mode & 0o777, 0o600)
+
+    def test_app_list_survives_an_update_banner_with_brackets(self):
+        output = "[notice] version {1.2} is available\n" + json.dumps([{"name": "frontend"}])
+        with patch.object(ghcr_sync.subprocess, "check_output", return_value=output):
+            self.assertEqual(ghcr_sync.coolify_app("frontend"), {"name": "frontend"})
+        with self.assertRaises(RuntimeError):
+            ghcr_sync.parse_cli_json("no payload [here]")
 
     def test_sync_skips_non_dockerimage_and_up_to_date_and_deploys_new_digest(self):
         with tempfile.TemporaryDirectory() as folder:

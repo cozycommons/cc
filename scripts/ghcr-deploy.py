@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""Deploy a Commons app from a verified GHCR image, with health-gated rollback."""
+"""Deploy a Commons app from a verified GHCR image, with health-gated rollback.
+
+Exits 1 when a deployment failed after it started, and 3 when a check failed before
+anything changed.
+"""
 
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.error
+import urllib.request
 
 IMAGES = {
     "backend": "ghcr.io/cozycommons/commons-backend",
@@ -18,6 +26,11 @@ IMAGES = {
 }
 TAG_RE = re.compile(r"sha-[0-9a-f]{7,40}|main")
 DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}")
+UUID_RE = re.compile(r"(?<![a-z0-9])[a-z0-9]{24}(?![a-z0-9])")
+REPO = "cozycommons/cc"
+SIGNER_WORKFLOW = f"{REPO}/.github/workflows/publish-commons-images.yml"
+SOURCE_REF = "refs/heads/main"
+UNCHANGED = 3
 FINAL_STATUSES = {"finished", "failed", "cancelled-by-user", "skipped"}
 HEALTH_TIMEOUT = 90
 MIB = 1 << 20
@@ -38,23 +51,29 @@ def root_command(*args):
     return [*([] if os.geteuid() == 0 else ["sudo", "-n"]), *args]
 
 
+def redact(text):
+    return UUID_RE.sub("<uuid>", text)
+
+
 def run(args, timeout=60):
+    """Return (exit code, stdout, stderr). The two streams stay apart so warnings never look like data."""
     try:
         result = subprocess.run(
-            args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=timeout
+            args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout
         )
     except FileNotFoundError:
         raise Failure(f"{args[0]} is not installed") from None
     except subprocess.TimeoutExpired:
-        raise Failure(f"{' '.join(args[:4])} timed out") from None
-    return result.returncode, result.stdout
+        raise Failure(f"{redact(' '.join(args[:4]))} timed out") from None
+    return result.returncode, result.stdout, result.stderr
 
 
 def checked(args, problem, timeout=60):
-    code, output = run(args, timeout)
+    """Return stdout, or raise with the last line the command printed."""
+    code, output, errors = run(args, timeout)
     if code:
-        detail = output.strip().splitlines()[-1:] or [f"exit code {code}"]
-        raise Failure(f"{problem}: {detail[0]}")
+        lines = (errors.strip() or output.strip()).splitlines()
+        raise Failure(redact(f"{problem}: {lines[-1] if lines else f'exit code {code}'}"))
     return output
 
 
@@ -77,15 +96,64 @@ def resolve_digest(image, tag):
                      "--format", "{{.Manifest.Digest}}"),
         f"cannot read {image}:{tag} from GHCR",
     )
-    match = DIGEST_RE.search(output)
-    if not match:
+    digest = output.strip()
+    if not DIGEST_RE.fullmatch(digest):
         raise Failure(f"GHCR returned no digest for {image}:{tag}")
-    digest = match.group()
     checked(
         root_command("docker", "manifest", "inspect", f"{image}@{digest}"),
         f"cannot pull {image}@{digest}",
     )
     return digest
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Failure("unexpected redirect fetching attestation bundle")
+
+
+_HTTP = urllib.request.build_opener(_NoRedirect)
+
+
+def fetch_attestation_bundles(digest):
+    """Fetch public GitHub attestation bundles for a digest without requiring gh auth."""
+    url = f"https://api.github.com/repos/{REPO}/attestations/{digest}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "cozy-ghcr-deploy/1",
+    }
+    token = os.environ.get("GH_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        with _HTTP.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+            payload = json.loads(resp.read(2 * MIB))
+    except urllib.error.HTTPError as err:
+        raise Failure(f"could not fetch attestation for {digest} (HTTP {err.code})") from None
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        raise Failure(f"could not fetch attestation for {digest}") from None
+    bundles = [row["bundle"] for row in payload.get("attestations") or [] if isinstance(row.get("bundle"), dict)]
+    if not bundles:
+        raise Failure(f"no build provenance attestation found for {digest}")
+    return bundles
+
+
+def verify_attestation(image, digest):
+    """Prove that the publish workflow built this digest from main (works without gh auth)."""
+    bundles = fetch_attestation_bundles(digest)
+    with tempfile.TemporaryDirectory(prefix="cozy-attest-") as tmpdir:
+        bundle_path = Path(tmpdir) / "bundle.jsonl"
+        fd = os.open(bundle_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            for bundle in bundles:
+                handle.write(json.dumps(bundle) + "\n")
+        checked(
+            ["gh", "attestation", "verify", f"oci://{image}@{digest}",
+             "--bundle", str(bundle_path), "--repo", REPO,
+             "--signer-workflow", SIGNER_WORKFLOW, "--source-ref", SOURCE_REF],
+            f"no valid build provenance for {image}@{digest}",
+            timeout=120,
+        )
 
 
 def find_app(name):
@@ -141,23 +209,62 @@ def verify_local_digest(image, tag, digest):
 
 def guard(name):
     """Run the health gate. Return (exit code, whether it started a rollback)."""
-    code, output = run(
+    code, output, errors = run(
         ["cozy-rollback", "--guard", name, "--auto-rollback", "--timeout", str(HEALTH_TIMEOUT)],
-        timeout=2 * HEALTH_TIMEOUT + 120,
+        timeout=2 * HEALTH_TIMEOUT + 240,
     )
+    output += errors
     print(output.strip())
     # The guard also exits 0 when a rollback restored the previous release.
     return code, "triggering automatic rollback" in output
 
 
+def configure_registry(name, image, tag):
+    checked(
+        root_command("cozy-env", "configure-registry", name, "--image", image, "--tag", tag, "--apply"),
+        "cozy-env could not set the image",
+    )
+
+
+def roll_back(name, previous_tag, tag):
+    """Replace a healthy release that is not the one we verified. Return a description of the outcome."""
+    # Without an immutable previous tag, let cozy-rollback pick the newest other release.
+    known = previous_tag and previous_tag not in (tag, "main") and TAG_RE.fullmatch(previous_tag)
+    target = ["--commit", previous_tag] if known else []
+    try:
+        code, output, errors = run(
+            ["cozy-rollback", "--rollback", name, *target, "--apply", "--timeout", str(HEALTH_TIMEOUT)],
+            timeout=HEALTH_TIMEOUT + 240,
+        )
+    except Failure as err:
+        return f"rollback failed: {err}"
+    print((output + errors).strip())
+    return "rollback failed" if code else "rollback recovered"
+
+
+def restore_reference(app, image, tag):
+    """Point Coolify back at the previous release so a later redeploy cannot start the failed one."""
+    previous = app.get("docker_registry_image_name"), app.get("docker_registry_image_tag")
+    if not all(previous) or previous == (image, tag):
+        print(f"Coolify still points at {image}:{tag}. Review it before the next deploy.", file=sys.stderr)
+        return
+    try:
+        configure_registry(app["name"], *previous)
+    except Failure as err:
+        print(
+            f"Coolify may still point at {tag} ({err}). To restore the previous reference: sudo cozy-env "
+            f"configure-registry {app['name']} --image {previous[0]} --tag {previous[1]} --apply",
+            file=sys.stderr,
+        )
+    else:
+        print(f"Restored the previous reference {previous[0]}:{previous[1]} in Coolify.", file=sys.stderr)
+
+
 def deploy(name, app, image, tag, digest, timeout):
     problems = []
     before, started = free_mib(), time.monotonic()
-    checked(
-        root_command("cozy-env", "configure-registry", app["name"], "--image", image, "--tag", tag, "--apply"),
-        "cozy-env could not set the image",
-    )
     try:
+        configure_registry(app["name"], image, tag)
         deployment = start_deployment(app["uuid"])
         try:
             status = wait_for_deployment(app["uuid"], deployment, timeout)
@@ -171,35 +278,36 @@ def deploy(name, app, image, tag, digest, timeout):
         elif code:
             problems.append("health check failed")
         elif not problems:
-            verify_local_digest(image, tag, digest)
+            try:
+                verify_local_digest(image, tag, digest)
+            except Failure as err:
+                problems.append(str(err))
+                problems.append(roll_back(name, app.get("docker_registry_image_tag"), tag))
     except Failure as err:
         problems.append(str(err))
+    except (Exception, KeyboardInterrupt) as err:
+        # Coolify already points at the new image, so every way out must restore it.
+        problems.append(type(err).__name__)
     after = free_mib()
     print(f"Elapsed: {time.monotonic() - started:.0f}s")
     print(f"Root disk free: {before} -> {after} MiB ({after - before:+d} MiB)")
     if problems:
         print(f"ghcr-deploy: {name} failed: {'; '.join(problems)}", file=sys.stderr)
-        previous = app.get("docker_registry_image_name"), app.get("docker_registry_image_tag")
-        if all(previous) and previous != (image, tag):
-            print(
-                f"Coolify still points at {tag}. To restore the previous reference: sudo cozy-env "
-                f"configure-registry {app['name']} --image {previous[0]} --tag {previous[1]} --apply",
-                file=sys.stderr,
-            )
-        else:
-            print(f"Coolify still points at {image}:{tag}. Review it before the next deploy.", file=sys.stderr)
+        restore_reference(app, image, tag)
         return 1
     print(f"{name}: healthy on {image}@{digest}")
     return 0
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="ghcr-deploy", description=__doc__)
+    parser = argparse.ArgumentParser(prog="ghcr-deploy", description=__doc__.splitlines()[0])
     parser.add_argument("app", type=app_name, help=", ".join(IMAGES))
     parser.add_argument("--tag", required=True, help="sha-<hex> from the publish workflow, or main")
     parser.add_argument("--image", help="image reference; must be the app's own GHCR image")
     parser.add_argument("--digest", help="refuse to deploy unless the tag resolves to this sha256 digest")
     parser.add_argument("--deploy-timeout", type=int, default=600, help="seconds to wait for Coolify")
+    parser.add_argument("--skip-attestation", action="store_true",
+                        help="emergency manual use only: deploy without proof of where the image was built")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--preview", action="store_true", help="check everything and change nothing (default)")
     mode.add_argument("--apply", action="store_true", help="deploy")
@@ -215,6 +323,10 @@ def main(argv=None):
         digest = resolve_digest(image, args.tag)
         if args.digest not in (None, digest):
             raise Failure(f"{image}:{args.tag} is {digest}, not the expected digest")
+        if args.skip_attestation:
+            print("Warning: build provenance was NOT checked (--skip-attestation).", file=sys.stderr)
+        else:
+            verify_attestation(image, digest)
         app = find_app(args.app)
         current = app.get("docker_registry_image_name"), app.get("docker_registry_image_tag")
         candidates = local_release_tags(image, args.tag)
@@ -236,7 +348,7 @@ def main(argv=None):
         return deploy(args.app, app, image, args.tag, digest, args.deploy_timeout)
     except Failure as err:
         print(f"ghcr-deploy: {err}", file=sys.stderr)
-        return 1
+        return UNCHANGED
 
 
 if __name__ == "__main__":

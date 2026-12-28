@@ -1,6 +1,6 @@
 import React from 'react';
 import {Gamepad2, Users, Trophy, Keyboard, UserRound, ChevronRight, LayoutGrid, Play} from 'lucide-react';
-import {Link} from 'react-router-dom';
+import {ArcadeLink as Link} from './PackagePreview.jsx';
 import { SignInLink } from './ArcadeSignIn.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';

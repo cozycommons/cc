@@ -5,6 +5,7 @@ import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
 import { AVATAR_IMAGE_MAX_EDGE, compactImage, uniqueImageFolder } from '../dice/imageUpload.js';
 import { connectorUrl } from '../connect/Connect.jsx';
 import { PROJECT_SHELVES } from '../projects/projectCatalog.js';
+import CliAuth from './CliAuth.jsx';
 import Fridge from './Fridge.jsx';
 import {
   accountRequest, commonsSupabase, returnToFromReferrer, safeReturnTo, showCommonsProfile, signInToCommons, signOutOfCommons, useCommonsIdentity,
@@ -512,8 +513,20 @@ export default function Account({ navigate = defaultNavigate } = {}) {
   const [error, setError] = useState('');
   const scrolled = useRef('');
   const redirected = useRef(false);
-  const explicitReturn = safeReturnTo(new URLSearchParams(search).get('next'));
-  const returnTo = explicitReturn || returnToFromReferrer();
+  const cliCode = hash.startsWith('#cli-approve?') ? new URLSearchParams(hash.split('?')[1]).get('code') : null;
+  const explicitReturn = cliCode ? null : safeReturnTo(new URLSearchParams(search).get('next'));
+  const returnTo = cliCode ? null : explicitReturn || returnToFromReferrer();
+  useEffect(() => {
+    if (status !== 'signed-in' || explicitReturn || (hash && !cliCode)) return;
+    let pending;
+    try {
+      pending = sessionStorage.getItem('cli-approval');
+      sessionStorage.removeItem('cli-approval');
+    } catch { return; }
+    if (!hash && /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(pending)) {
+      navigate('/account#cli-approve?code=' + pending);
+    }
+  }, [status, hash, cliCode, explicitReturn, navigate]);
   useEffect(() => {
     document.body.classList.add('commons-theme', 'cc-account-body');
     const previous = document.title;
@@ -528,15 +541,21 @@ export default function Account({ navigate = defaultNavigate } = {}) {
   useEffect(() => {
     if (status !== 'signed-in' || !hash || scrolled.current === hash) return;
     scrolled.current = hash;
-    document.getElementById(hash.slice(1))?.scrollIntoView?.();
+    document.getElementById(hash.slice(1).split('?')[0])?.scrollIntoView?.();
   }, [status, hash]);
+  const startSignIn = () => {
+    if (cliCode) {
+      try { sessionStorage.setItem('cli-approval', cliCode); } catch { /* The original approval link still works. */ }
+    }
+    return signInToCommons(returnTo);
+  };
   const signIn = async () => {
     setError('');
-    try { await signInToCommons(returnTo); } catch (err) { setError(err?.message || 'Could not start sign-in.'); }
+    try { await startSignIn(); } catch (err) { setError(err?.message || 'Could not start sign-in.'); }
   };
 
   return <div className="cc-page cc-account-page">
-    <SiteHeader product="Account" to="/account" returnTo={returnTo} />
+    <SiteHeader product="Account" to="/account" returnTo={returnTo} onSignIn={startSignIn} />
     <main id="account-main">
       {returnTo && <p className="cc-account-back"><a href={returnTo}>← Back to {appName(returnTo)}</a></p>}
       <h1>{status === 'signed-out' ? 'Sign in to Cozy Commons' : 'Your account'}</h1>
@@ -550,7 +569,7 @@ export default function Account({ navigate = defaultNavigate } = {}) {
           <p className="cc-account-muted">Just want to play? <Link to="/arcade">Play Arcade as a guest</Link>.</p>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>
-          : <React.Fragment key={profile.user_id}><SignedInAs profile={profile} onSwitch={() => signInToCommons(returnTo)} /><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /><Fridge search={search} /></React.Fragment>}
+          : <React.Fragment key={profile.user_id}><SignedInAs profile={profile} onSwitch={startSignIn} /><Profile profile={profile} /><CliAuth code={cliCode} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /><Fridge search={search} /></React.Fragment>}
     </main>
   </div>;
 }

@@ -86,6 +86,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
 | `home-bridge/` | [Smart Home bridge](../projects/home-bridge/README.md): a Python script for a trusted computer at home that sends Home Assistant or simulated readings out and carries out permitted commands |
 | `loop/` | [Loop](../projects/loop/README.md) |
+| `maple/` | [Maple](../projects/maple/README.md): MapleStory training telemetry, a public Cozy App with one SQLite Durable Object. The live data stays in the shared API's `maple/` until its cutover ([Maple Telemetry](maple-telemetry.md)) |
 | `maple-shipper/` | [Maple EXP Shipper](../projects/maple-shipper/README.md) |
 | `monopoly-deal/` | [Monopoly Deal engine](../projects/monopoly-deal/README.md): pure-Rust dual-ruleset Classic & No Mercy engine, 6-format Neural AI + opponent-reply search, WASM Coach/Watch-AI API, and Suphx CUDA training suite ([strategy guide](../projects/monopoly-deal/STRATEGY_GUIDE.md)) |
 | `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
@@ -94,7 +95,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `rhino-rush/` | [Rhino Rush](https://rhino-rush.cozycommons.dev), a public 3D parkour game with keyboard and touch controls: a Cozy App with its models and audio in Workers Static Assets and recent runs in a singleton SQLite Durable Object ([README](../projects/rhino-rush/README.md)) |
 | `smart-home/` | [Smart Home](../projects/smart-home/README.md), a public Cozy App with user-scoped homes in a singleton SQLite Durable Object. It bundles the pages from `projects/commons/web/src/smart-home/`, and the shared API keeps serving `/smart-home` until its data moves |
 | `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md), a Cozy App with user-scoped storage in a singleton SQLite Durable Object and a separate speech broker |
-| `starfall-brawl/` | [Two-player platform fighter](../projects/starfall-brawl/README.md) |
+| `starfall-brawl/` | [Two-player platform fighter](../projects/starfall-brawl/README.md) at `https://starfall-brawl.cozycommons.dev`: a public Cozy App with a singleton SQLite Durable Object for match stats |
 | `tetris-engine/` | [Rust and WebAssembly rules kernel, placement search and move explanations](../projects/tetris-engine/README.md) for Tetris Friends battles and TETRA LEAGUE Season 2. A library with no UI; the Arcade coach and its drills run it in a worker |
 | `vital/` | VITAL Brooklyn occupancy at `https://vital.cozycommons.dev`: a public Cozy App with a singleton SQLite Durable Object for the live headcount and a bundled weekly baseline ([doc](cozy-vital.md)) |
 | `vpn/` | [Cozy VPN](../projects/vpn/README.md) |
@@ -108,7 +109,10 @@ Courtside, the self-hosted fantasy basketball lab, lives in a standalone reposit
 - `packages/apartment-3d/`: [3D apartment renderer](../packages/apartment-3d/README.md) used by Floor Planner and Smart Home. Its tests are in
   `projects/commons/web/src/apartment-3d/`.
 - `packages/cozy-perf/`: [load tracking and photo codes](../packages/cozy-perf/README.md), used by `projects/commons/web/src/perf/`
-  and `projects/commons/backend/cozy_perf/`. `packages/cozy-cli/`: [the `cozy perf` command](../packages/cozy-cli/README.md).
+  and `projects/commons/backend/cozy_perf/`.
+- [Cozy CLI](../packages/cozy-cli/README.md) in `packages/cozy-cli/` provides `cozy auth`, `cozy arcade` and `cozy perf`.
+  `projects/commons/backend/cli_auth/` serves device approval and revocable keys at `/cli`.
+  Manage them on `/account`. Admins preview stored Arcade versions at `/arcade?v=<digest>`.
 - `infra/apps/edge/`: shared Cloudflare ingress Worker and the [Cozy App manifest](../infra/apps/edge/apps.json).
 - `infra/apps/perf-ingest/`: [public Worker](../infra/apps/perf-ingest/README.md) that takes perf events and answers `cozy perf`, apart from the edge and the VPS.
 - `infra/api-egress/`: [outbound access](api-egress.md) for the shared API.

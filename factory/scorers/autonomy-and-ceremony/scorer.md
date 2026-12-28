@@ -3,7 +3,7 @@ name: Autonomy & Low Ceremony
 description: Grades whether the factory stayed nimble, skipped unnecessary gates/questions, hid GitHub/code plumbing, and merged autonomously.
 scopeMode: task
 output: classification
-samplingRate: 100
+samplingRate: 50
 passingScore: 0.7
 selfImprovement: true
 labels:

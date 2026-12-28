@@ -8,7 +8,7 @@ import time
 from types import SimpleNamespace
 from uuid import uuid4
 
-from .jobs import Resources
+from .jobs import LEASE_SECONDS, Resources
 
 ONLINE_SECONDS = 120
 PRUNE_INTERVAL_SECONDS = 3600
@@ -41,6 +41,8 @@ class Queue:
                 claim TEXT, worker TEXT, lease REAL, deadline REAL,
                 result TEXT, error TEXT, progress TEXT,
                 UNIQUE(project, dedup))''')
+            if 'claimed_resources' not in {row['name'] for row in db.execute('PRAGMA table_info(jobs)').fetchall()}:
+                db.execute('ALTER TABLE jobs ADD COLUMN claimed_resources TEXT')
             db.execute('CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created)')
             db.execute('''CREATE TABLE IF NOT EXISTS workers (
                 worker TEXT PRIMARY KEY, capacity TEXT NOT NULL, types TEXT NOT NULL,
@@ -62,6 +64,7 @@ class Queue:
 
     def value(self, row, private=False):
         value = dict(row)
+        value.pop('claimed_resources')  # Internal accounting; claims return it as `resources`.
         for key in ('payload', 'result', 'progress'):
             value[key] = json.loads(value[key]) if value[key] is not None else None
         if not private:
@@ -117,7 +120,7 @@ class Queue:
         for row in db.execute("SELECT * FROM jobs WHERE state='running' AND lease<=?", (self.clock(),)).fetchall():
             spec = self.registry.jobs.get(row['type'])
             retry = spec and row['attempts'] < spec.max_attempts
-            db.execute('UPDATE jobs SET state=?, claim=NULL, error=? WHERE id=?',
+            db.execute('UPDATE jobs SET state=?, claim=NULL, claimed_resources=NULL, error=? WHERE id=?',
                        ('queued' if retry else 'failed', 'Worker lease expired', row['id']))
 
     def status(self, project, identifier):
@@ -128,14 +131,22 @@ class Queue:
                 raise KeyError(identifier)
             return self.value(row)
 
+    def claimed_resources(self, row):
+        """What a running job was admitted with, whatever its declaration says now."""
+        if row['claimed_resources'] is not None:
+            return Resources.model_validate_json(row['claimed_resources'])
+        # Claimed before this column existed: use the declaration, or None if it is retired.
+        spec = self.registry.jobs.get(row['type'])
+        return spec and spec.resources
+
     def free(self, db, worker, capacity, max_jobs):
         """Capacity left beside a worker's running jobs, or None if it cannot take another."""
-        running = [self.registry.jobs.get(row['type']) for row in db.execute(
-            "SELECT type FROM jobs WHERE state='running' AND worker=?", (worker,)).fetchall()]
-        # A retired declaration has unknown needs, so admit nothing beside it.
+        running = [self.claimed_resources(row) for row in db.execute(
+            "SELECT type, claimed_resources FROM jobs WHERE state='running' AND worker=?", (worker,)).fetchall()]
+        # Unknown needs cannot be accounted for, so admit nothing beside them.
         if len(running) >= max_jobs or None in running:
             return None
-        return {key: max(0, getattr(capacity, key) - sum(getattr(spec.resources, key) for spec in running))
+        return {key: max(0, getattr(capacity, key) - sum(getattr(resources, key) for resources in running))
                 for key in RESOURCE_KEYS}
 
     def claim(self, worker, types, capacity, max_jobs=1):
@@ -150,7 +161,9 @@ class Queue:
             if free is None:
                 return None
             waiting = False
-            for row in db.execute("SELECT * FROM jobs WHERE state='queued' ORDER BY created, id").fetchall():
+            # Stream only what admission needs: this holds the write lock, and payloads are large.
+            candidates = db.execute("SELECT id, type FROM jobs WHERE state='queued' ORDER BY created, id")
+            for row in candidates:
                 spec = self.registry.jobs.get(row['type'])
                 if row['type'] not in types or spec is None or not spec.resources.fits(capacity):
                     continue
@@ -161,9 +174,12 @@ class Queue:
                         waiting = True
                         free = {key: max(0, free[key] - getattr(spec.resources, key)) for key in RESOURCE_KEYS}
                     continue
+                candidates.close()
                 now = self.clock()
-                db.execute("UPDATE jobs SET state='running', attempts=attempts+1, claim=?, worker=?, lease=?, deadline=?, progress=NULL WHERE id=?",
-                           (uuid4().hex, worker, now + min(120, spec.timeout_seconds), now + spec.timeout_seconds, row['id']))
+                db.execute("""UPDATE jobs SET state='running', attempts=attempts+1, claim=?, worker=?, lease=?, deadline=?,
+                                  claimed_resources=?, progress=NULL WHERE id=?""",
+                           (uuid4().hex, worker, now + min(LEASE_SECONDS, spec.timeout_seconds), now + spec.timeout_seconds,
+                            spec.resources.model_dump_json(), row['id']))
                 value = self.value(db.execute('SELECT * FROM jobs WHERE id=?', (row['id'],)).fetchone(), private=True)
                 value['resources'] = spec.resources.model_dump()
                 value['timeout_seconds'] = spec.timeout_seconds
@@ -190,7 +206,7 @@ class Queue:
             if row['state'] != 'running':
                 raise Conflict('Job is already finished')
             db.execute('UPDATE jobs SET lease=?, progress=? WHERE id=?',
-                       (min(self.clock() + 120, row['deadline']), progress, identifier))
+                       (min(self.clock() + LEASE_SECONDS, row['deadline']), progress, identifier))
             self.seen(db, row['worker'])
         return {'ok': True}
 
@@ -205,10 +221,10 @@ class Queue:
                 return {'ok': True}
             if error is None:
                 result = encode(spec.output.model_validate(result).model_dump(mode='json'))
-                db.execute("UPDATE jobs SET state='succeeded', result=?, error=NULL WHERE id=?", (result, identifier))
+                db.execute("UPDATE jobs SET state='succeeded', result=?, claimed_resources=NULL, error=NULL WHERE id=?", (result, identifier))
             else:
                 state = 'queued' if row['attempts'] < spec.max_attempts else 'failed'
-                db.execute('UPDATE jobs SET state=?, error=?, claim=NULL WHERE id=?', (state, error[:1000], identifier))
+                db.execute('UPDATE jobs SET state=?, error=?, claim=NULL, claimed_resources=NULL WHERE id=?', (state, error[:1000], identifier))
         return {'ok': True}
 
     def summary(self):

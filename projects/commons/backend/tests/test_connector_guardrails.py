@@ -306,7 +306,7 @@ def test_cached_supabase_never_caches_credential_tables():
     assert first_game.data == second_game.data == [{"n": 1}]
 
     # Credential/token/OAuth tables bypass the TTL cache on every read.
-    for sensitive in ("espn_accounts", "spotify_accounts", "cc_mcp_oauth_state", "api_tokens"):
+    for sensitive in ("espn_accounts", "spotify_accounts", "cc_mcp_oauth_state", "api_tokens", "cli_tokens", "cli_login_challenges"):
         before = len(calls)
         r1 = cached.table(sensitive).select("*").eq("id", "1").execute()
         r2 = cached.table(sensitive).select("*").eq("id", "1").execute()
