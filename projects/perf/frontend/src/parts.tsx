@@ -126,6 +126,34 @@ export const CacheSplit = ({ cache }: { cache: Numbers["cache"] }) => (Object.va
 
 const flatten = (spans: Span[]): Span[] => spans.flatMap((span) => [span, ...(span.children ?? [])]);
 
+/** What the page wrote down before it failed, oldest first, with the last thing it did at the end. */
+function CrashDetails({ event }: { event: Shown }) {
+  const { error_detail: detail, failed_asset: asset, stack, breadcrumbs, device } = event.forensics ?? {};
+  const played = event.evidence?.play_ms;
+  if (!event.forensics && played === undefined) return null;
+  const all = [detail, asset && `Failed file: ${asset}`, stack, breadcrumbs?.join("\n"), device && `Device: ${device}`].filter(Boolean).join("\n\n");
+  return (
+    <section className="crash" aria-label="Crash details">
+      <header><h4>Crash details</h4>{all && <Copy text={all} label="Copy details" />}</header>
+      {detail && <p className="crash-error">{detail}</p>}
+      <dl className="facts">
+        {asset && <div><dt>Failed file</dt><dd className="mono">{asset}</dd></div>}
+        {played !== undefined && <div><dt>Played for</dt><dd>{ms(played)}</dd></div>}
+        {device && <div><dt>Device</dt><dd className="mono">{device}</dd></div>}
+      </dl>
+      {stack && <div><h5>Stack</h5><pre tabIndex={0} role="group" aria-label="Stack, scrolls sideways">{stack}</pre></div>}
+      {breadcrumbs && breadcrumbs.length > 0 && (
+        <div><h5>Before it failed</h5>
+          <ol className="crumbs">{breadcrumbs.map((crumb, index) => {
+            const [, when, what] = /^(\+[\d.]+s) (.*)$/.exec(crumb) ?? ["", "", crumb];
+            return <li key={index} data-bad={/^(?:res-fail|error|rejection|console\.error|webgl-lost|failed|crash)\b/.test(what) ? "" : undefined}><time>{when}</time><span>{what}</span></li>;
+          })}</ol>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function LaunchView({ launch }: { launch: Launch }) {
   const { report, spans, marks, events, apart, timed } = launch;
   const all = flatten(spans);
@@ -133,6 +161,7 @@ export function LaunchView({ launch }: { launch: Launch }) {
   const requests = [...new Set(events.flatMap(({ request_id: id }) => id ?? []))];
   const errors = [...new Set(events.flatMap(({ error_class: error, error_type: type }) => (error ? [type ? `${plain(error)} (${type})` : plain(error)] : [])))];
   const cache = report?.cache;
+  const crash = events.findLast(({ forensics }) => forensics) ?? events.findLast(({ outcome }) => outcome === "killed");
   return (
     <section className="launch" aria-label={`Launch ${launch.trace}`}>
       <header>
@@ -141,6 +170,7 @@ export function LaunchView({ launch }: { launch: Launch }) {
         <span className="chip mono">{buildLabel(report?.build ?? events.find(({ build }) => build)?.build)}</span>
         {report && !report.verified && <span className="chip">signed out</span>}
       </header>
+      {crash && <CrashDetails event={crash} />}
       <div className="scroll" tabIndex={0} role="group" aria-label="Timeline, scrolls sideways">
         <Waterfall aria-label="Timeline of the load" items={spans} defaultExpanded={spans.filter(({ children }) => children).map(({ value }) => value)}
           format={(time: number) => ms(time)}

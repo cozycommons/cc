@@ -698,15 +698,97 @@ describe('KidsArcade', () => {
     expect(reports().filter((sent) => sent.outcome === 'stuck')).toHaveLength(1);
   });
 
+  const told = () => vi.spyOn(reporter, 'loadReport');
+  const failures = (spy) => spy.mock.calls.map(([sent]) => sent).filter(({forensics}) => forensics);
+
+  it('tells how a game failed, from the tap to the crash, and never with a load that went well', async () => {
+    const spy = told();
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const frame = await screen.findByTitle('Bath Time game');
+    const say = (data) => act(() => { window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data})); });
+    fireEvent.load(frame);
+    say({type: 'cozy-game-progress', at: 0.55});
+    say({type: 'cozy-game-painted'});
+    expect(spy.mock.calls.length).toBeGreaterThan(0);
+    expect(failures(spy)).toEqual([]);
+    say({
+      type: 'cozy-game-failed', midPlay: true, text: 'The game stopped unexpectedly.', clock: 0.2, errorDetail: 'RuntimeError: unreachable engine/love.js:1:2', stack: 'at update (engine/love.js:1:2)',
+      failedAsset: 'music/song.ogg', breadcrumbs: ['+0.2s error:RuntimeError: unreachable'],
+    });
+    const [{report, forensics}] = failures(spy);
+    expect(report).toMatchObject({outcome: 'stuck', game: 'bath-time', photo_code: shownCode().normalized});
+    expect(forensics).toMatchObject({error_detail: 'RuntimeError: unreachable engine/love.js:1:2', stack: 'at update (engine/love.js:1:2)', failed_asset: 'music/song.ogg', device: expect.stringMatching(/^\d+x\d+ dpr=/)});
+    const steps = forensics.breadcrumbs.map((line) => line.replace(/^\+\d+\.\ds /, ''));
+    expect(steps).toEqual(expect.arrayContaining(['tap:bath-time', 'session:ask', 'session:ok', 'frame:mounted', 'frame:loaded', 'progress:50%', 'painted', 'error:RuntimeError: unreachable', 'stuck:play game_error']));
+    expect(steps[0]).toBe('tap:bath-time');
+    expect(document.body.textContent).not.toMatch(/RuntimeError|love\.js/);
+    spy.mockRestore();
+  });
+
+  it('says that a second try began by itself', async () => {
+    const spy = told();
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const lose = (frame) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-failed', scriptMissing: true, failedAsset: 'main.js'}}));
+    });
+    const first = await screen.findByTitle('Bath Time game');
+    lose(first);
+    const second = await screen.findByTitle('Bath Time game');
+    expect(second).not.toBe(first);
+    expect(failures(spy)).toEqual([]);
+    lose(second);
+    expect(failures(spy)).toMatchObject([{forensics: {failed_asset: 'main.js', breadcrumbs: expect.arrayContaining(['+0.0s auto-retry:bath-time try 2'])}}]);
+    spy.mockRestore();
+  });
+
+  it('says what the server answered when a game could not be asked for', async () => {
+    const spy = told();
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options) => (url.endsWith('/arcade/sessions') ? {ok: false, status: 401, json: async () => ({detail: 'Expired for kid@example.com'})} : answer(url, options)));
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    await screen.findByText('Grown-ups: hold Parents to sign in again.');
+    const [{report, forensics}] = failures(spy);
+    expect([report.outcome, forensics.error_detail]).toEqual(['session_error', 'Error: Expired for <email>']);
+    expect(forensics.breadcrumbs.join()).toMatch(/session:401,.*session:401 not refreshed.*failed:auth_expired/);
+    spy.mockRestore();
+  });
+
+  it('notes the game being played, takes the note back on leaving, and tells of one that the device closed', async () => {
+    const spy = told();
+    const first = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const frame = await screen.findByTitle('Bath Time game');
+    expect(localStorage.getItem('cozy-kids-playing')).toBeNull();
+    act(() => { window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-painted'}})); });
+    const note = localStorage.getItem('cozy-kids-playing');
+    expect(JSON.parse(note)).toMatchObject({game: 'bath-time', group: 'kids', trace: expect.stringMatching(/^[0-9a-f]{16}$/)});
+    fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
+    await waitFor(() => expect(localStorage.getItem('cozy-kids-playing')).toBeNull());
+    first.unmount();
+
+    const posted = reports().length;
+    localStorage.setItem('cozy-kids-playing', note);
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await waitFor(() => expect(failures(spy)).toMatchObject([{report: {outcome: 'killed', game: 'bath-time', trace: JSON.parse(note).trace}, forensics: {error_detail: expect.stringMatching(/^oom_or_kill/)}}]));
+    expect(localStorage.getItem('cozy-kids-playing')).toBeNull();
+    // The API would put it over the report of the good load before it.
+    expect(reports().slice(posted).map(({outcome}) => outcome)).not.toContain('killed');
+    spy.mockRestore();
+  });
+
   it('reports the shelf of someone signed out', async () => {
     shared.session = null;
-    const told = vi.spyOn(reporter, 'loadReport');
+    const spy = told();
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (url.endsWith('/guest/catalog') ? Promise.reject(new TypeError('Failed to fetch')) : answer(url, options)));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     await screen.findByRole('button', {name: /^Copy game report/});
-    expect(told.mock.calls.map(([{report}]) => report.outcome)).toEqual(['shelf_error']);
-    told.mockRestore();
+    expect(spy.mock.calls.map(([{report}]) => report.outcome)).toEqual(['shelf_error']);
+    expect(spy.mock.calls[0][0].forensics.error_detail).toBe('TypeError: Failed to fetch');
+    spy.mockRestore();
   });
 
   it.each([true, false])('tells a web bundle game whether the shelf is muted (%s)', async (muted) => {

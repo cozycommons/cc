@@ -1,5 +1,6 @@
 import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {resolveThumb} from './gameLinks.js';
+import {readEvidence} from '../perf/forensics.js';
 import WaitingRoomGame from './WaitingRoomGame.jsx';
 import '../../../backend/arcade/game_web/cozy-load.css';
 
@@ -44,7 +45,7 @@ export function useGameLoading(launch, frameRef, frameOrigin, {speaks = false} =
           return {...now, stage: 'ready', at: 1, blank: false, silent: false};
         });
       }
-      if (data?.type === 'cozy-game-failed') setLoading((now) => ({...now, stage: 'stuck', blank: false, silent: false, scriptMissing: data.scriptMissing === true, errorClass: data.scriptMissing === true ? 'network' : 'game_error', more: String(data.text || ''), again: true}));
+      if (data?.type === 'cozy-game-failed') setLoading((now) => ({...now, stage: 'stuck', blank: false, silent: false, scriptMissing: data.scriptMissing === true, errorClass: data.scriptMissing === true ? 'network' : 'game_error', evidence: readEvidence(data), more: String(data.text || ''), again: true}));
       if (data?.type === 'cozy-game-progress' && Number.isFinite(data.at)) {
         setLoading((now) => (now.stage === 'ready' ? now : {
           stage: data.failed ? 'stuck' : 'loading',

@@ -120,7 +120,7 @@ class LoadReport(Strict):
     group: Literal["kids", "handheld", "classic", "shooter", "other", "unknown"] = "unknown"
     outcome: Literal[
         "ready", "painted", "loaded", "stuck", "unsure",
-        "session_error", "session_timeout", "shelf_error", "aborted", "reloaded",
+        "session_error", "session_timeout", "shelf_error", "aborted", "reloaded", "killed",
     ]
     session_ms: Annotated[float, Field(ge=0, le=300_000, allow_inf_nan=False)] | None = None
     html_ms: Annotated[float, Field(ge=0, le=300_000, allow_inf_nan=False)] | None = None

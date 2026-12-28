@@ -360,6 +360,32 @@ describe("reading with the key", () => {
     expect(all).not.toContain("0123456789abcdef");
   });
 
+  test("how a load failed goes in scrubbed and comes back out by its code", async () => {
+    const base = `${ORIGIN}/arcade/w/wl.eyJnIjoiYSJ9.c2lnbmF0dXJl`;
+    const response = await beacon({ v: 1, ticket: ticket(), events: [stuck({
+      trace: TRACE, photo_code: CODE, error_detail: `TypeError: no ${base}/engine/love.js?t=secretvalue:12:5 for kid@example.com at 192.0.2.7`,
+      stack: `boot@${base}/index.html:3:1\nstart (${base}/engine/love.js:12:5)`, failed_asset: `${base}/engine/love.wasm?v=2`,
+      breadcrumbs: ["+0.0s tap:bath-time", `+4.8s res-fail:${base}/engine/love.wasm`, "+5.1s console.error:Bearer abcdef.ghijk"], device: "390x844 dpr=3 pwa=1 mem=4g conn=4g online=1",
+    })] });
+    expect(await response.json()).toMatchObject({ accepted: 1 });
+    const answer = await (await get(`/v1/code/${CODE}`)).text();
+    expect(JSON.parse(answer).events).toMatchObject([{ photo_code: CODE, forensics: {
+      error_detail: "TypeError: no /arcade/w/<ticket>/engine/love.js:12:5 for <email> at <ip>", failed_asset: "/arcade/w/<ticket>/engine/love.wasm",
+      stack: "boot@/arcade/w/<ticket>/index.html:3:1\nstart (/arcade/w/<ticket>/engine/love.js:12:5)",
+      breadcrumbs: ["+0.0s tap:bath-time", "+4.8s res-fail:/arcade/w/<ticket>/engine/love.wasm", "+5.1s console.error:Bearer <secret>"],
+    } }]);
+    const stored = JSON.stringify([await perf.sql("SELECT * FROM events"), await perf.sql("SELECT * FROM issues")]);
+    for (const secret of ["wl.", "eyJn", "secretvalue", "kid@", "192.0.2.7", "abcdef.ghijk"]) expect(answer + stored).not.toContain(secret);
+  });
+
+  test("a failure with every field full fits one beacon, ticket and all", () => {
+    const full = stuck({
+      trace: TRACE, photo_code: CODE, build: NEW, request_id: `cz-${TRACE}-2`, connect_ms: 90, auth_ms: 160, manifest_ms: 420, download_ms: 21_400, error_detail: "e".repeat(240), stack: "s".repeat(700),
+      failed_asset: "f".repeat(160), breadcrumbs: Array.from({ length: 12 }, () => "b".repeat(120)), device: "d".repeat(120),
+    });
+    expect(JSON.stringify({ v: 1, ticket: ticket(), events: [full] }).length).toBeLessThan(4096);
+  });
+
   test("bad questions get a plain no", async () => {
     for (const [path, status] of [
       ["/v1/inbox?limit=0", 422], ["/v1/inbox?limit=101", 422], ["/v1/inbox?limit=1e1", 422], ["/v1/inbox?days=91", 422], ["/v1/inbox?severity=worst", 422], ["/v1/inbox?mine=1", 400],

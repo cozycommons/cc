@@ -62,6 +62,7 @@ let offline = false;
 let saving: Promise<void> | null = null;
 let data: Snapshot;
 let old: Issue[] = [];
+let codeEvents: Shown[] | null = null;
 let calls: { path: string; method: string; tag: string | null; body: unknown }[] = [];
 let copied: string[] = [];
 let root: Root;
@@ -79,7 +80,7 @@ async function serve(input: string, init: RequestInit = {}) {
     return new Headers(init.headers).get("If-None-Match") === '"one"' ? new Response(null, { status: 304, headers: { ETag: '"one"' } }) : answer(data, { ETag: '"one"' });
   }
   if (path === "/api/perf/events") return answer({ events: [] });
-  if (path === `/api/perf/code/${CODE}`) return answer({ photo_code: CODE, stage: "download", error_class: "stalled", trace_prefix: TRACE.slice(0, 7), events: [event(), thaw] });
+  if (path === `/api/perf/code/${CODE}`) return answer({ photo_code: CODE, stage: "download", error_class: "stalled", trace_prefix: TRACE.slice(0, 7), events: codeEvents ?? [event(), thaw] });
   const id = /issues\/(PERF-\d+)/.exec(path)?.[1];
   const found = [...data.issues, ...data.closed, ...old].find((each) => each.id === id);
   if (!found) return new Response("{}", { status: 404 });
@@ -134,7 +135,7 @@ beforeEach(() => {
   Object.assign(HTMLElement.prototype, { showPopover() {}, hidePopover() {}, getAnimations: () => [], scrollIntoView() {}, checkVisibility: () => true });
   Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (value: string) => { copied.push(value); } } });
-  [saving, old] = [null, []];
+  [saving, old, codeEvents] = [null, [], null];
   [role, offline, hidden, data, calls, copied, Socket.all] = ["owner", false, false, summary(), [], [], []];
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -268,6 +269,30 @@ test("a code is read offline, before any answer", async () => {
   expect(text(".code-says")).toContain("4f3a91c");
   expect(text(".codes")).toContain("What the code says is still right.");
   expect(text(".command")).toContain(`cozy perf repro ${CODE}`);
+});
+
+test("a code shows how the load failed, and only the part that is known", async () => {
+  const forensics = {
+    error_detail: "TypeError: no", failed_asset: "engine/love.wasm", stack: "boot@index.html:1:2", breadcrumbs: ["+0.0s tap:truck-wash", "+4.8s res-fail:engine/love.wasm"],
+    device: "390x844 dpr=3 pwa=1 mem=4g conn=4g online=1",
+  };
+  codeEvents = [event({ forensics })];
+  await open(`/codes/${CODE}`);
+  const crash = () => host.querySelector<HTMLElement>("[aria-label='Crash details']");
+  expect(crash()?.textContent).toContain("TypeError: no");
+  expect(crash()?.querySelector("pre")?.textContent).toBe("boot@index.html:1:2");
+  expect([...crash()?.querySelectorAll(".crumbs li") ?? []].map((line) => [line.querySelector("time")?.textContent, line.querySelector("span")?.textContent, line.hasAttribute("data-bad")])).toEqual([
+    ["+0.0s", "tap:truck-wash", false], ["+4.8s", "res-fail:engine/love.wasm", true],
+  ]);
+  await act(async () => root.render(null));
+  codeEvents = [event({ stage: "play", outcome: "killed", status: "error", error_class: "unknown", photo_code: null, evidence: { play_ms: 65_000 } })];
+  await open(`/codes/${CODE}`);
+  expect(crash()?.textContent).toMatch(/Played for1 min 5 s/);
+  expect(crash()?.querySelector("pre, .crumbs")).toBeNull();
+  await act(async () => root.render(null));
+  codeEvents = null;
+  await open(`/codes/${CODE}`);
+  expect([host.querySelector(".launch") !== null, crash()]).toEqual([true, null]);
 });
 
 test("a typo gives suggestions, and a click on one draws the waterfall", async () => {
