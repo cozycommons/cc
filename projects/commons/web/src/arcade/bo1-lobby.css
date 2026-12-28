@@ -272,6 +272,6 @@
     & .cod-keys { grid-template-columns: minmax(0, 1fr); }
     & .halo-btn { min-height: 44px; }
     & .cod-play { min-height: 54px; }
-    & .cod-modes [data-slot="segmented-control-item"] { flex: auto; padding-inline: 6px; font-size: clamp(14px, 4.4vw, 19px); }
+    & .cod-modes [data-slot="segmented-control-item"] { flex: auto; padding-inline: 6px; font-size: clamp(14px, 4vw, 19px); }
   }
 }
