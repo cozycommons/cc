@@ -1,6 +1,6 @@
 # Monopoly Deal AI & RL Arena (Classic "With Mercy" + No Mercy G3071)
 
-Zero-dependency, high-speed Rust dual-ruleset Monopoly Deal engine, Bayesian information-set search (`ApexBot` / `GrandmasterBot` / `AlphaDealMctsBot`), pure-Rust RL/ES/AlphaZero-distillation training stack, exact CFR+ micro-game Nash equilibrium solvers, interactive Cozy Wabi web table + Grandmaster Coach, and optional PyTorch GPU C-ABI bridge.
+Zero-dependency, high-speed Rust dual-ruleset Monopoly Deal engine, Bayesian information-set search (`ApexBot` / `GrandmasterBot` / `AlphaDealMctsBot`), pure-Rust RL/ES/AlphaZero-distillation training stack, exact CFR+ micro-game Nash equilibrium solvers, interactive local web table + Coach, and optional PyTorch GPU C-ABI bridge.
 
 - **Classic Monopoly Deal ("With Mercy")**: Official 106-card deck, 2–5 players.
 - **Monopoly Deal: No Mercy (G3071)**: Official 115 playable cards + 15 Debt Chips (3 per player), 2–5 players.
@@ -67,7 +67,7 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `rl_trainer.rs` | 2,730 | Deterministic pure-Rust training stack: sparse actor-critic PPO + PFSP (`train-ppo`, `train-ppo-pro`), 8-gate `LinearPolicyBot` (`MDL1`, 576 weights) OpenAI-ES (`train-linear`), and `StrategyGenome` Hall-of-Fame co-evolution (`train-genome`). |
 | `distill.rs` | 1,227 | Wave 3.5 pure-Rust AlphaZero teacher-distillation pipeline (`train-distill`): Stage 1 `ApexBot`+`GrandmasterBot` trajectory generation -> Stage 2 AdamW label-smoothed policy distillation + value MSE -> Stage 3 warm-started PPO+PFSP RL. |
 | `cfr_micro.rs` | 2,496 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
-| `web_server.rs` | 3,175 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded Cozy Wabi UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
+| `web_server.rs` | 3,175 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded local UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
 | `suphx_net.rs` | 1,285 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
 | `suphx_net/experiments.rs` | 401 | `dealfish-bench` and `dealfish-explain`: held-out matches, calibration and disagreement tests. |
 | `suphx_net/probes.rs` | 203 | Input groups that the coach and the audit switch off one at a time. |
@@ -244,7 +244,7 @@ Every committed model checkpoint is deterministic, versioned, and directly loada
 
 - `src/`: Rust library modules + `main.rs` (`md-arena` CLI).
 - `tests/rules_tests.rs`: Official Classic & No Mercy rule-edge regression tests.
-- `web/index.html`: Single-file Cozy Wabi playable table & Apex Grandmaster Coach UI (embedded via `include_str!`).
+- `web/index.html`: Single-file local playable table & Coach UI (embedded via `include_str!`).
 - `python/`: C-ABI bridge (`env.py`), PyTorch GPU trainer (`ppo_selfplay.py`), and Nash EGTA analyzer (`nash_meta.py`).
 - `checkpoints/`: 18 trained RL/ES/distilled/profile checkpoints + training histories & feature importance reports.
 - `results/`: Reproducible JSON tournament matrices, strategy ablations, CFR+ equilibria, and HTML dashboards.

@@ -1,6 +1,6 @@
 //! Pure-stdlib HTTP web server & interactive Monopoly Deal + Grandmaster Coach API (`md-arena serve`).
 //!
-//! Serves a single-file Cozy Wabi HTML/CSS/JS table (`web/index.html`) and JSON routes:
+//! Serves a single-file local HTML/CSS/JS table (`web/index.html`) and JSON routes:
 //! - `GET  /`                  — Interactive playable Classic + No Mercy UI + Tabletop Advisor
 //! - `GET  /api/health`        — Server health and loaded RL checkpoint inventory
 //! - `POST /api/new`           — Start a new 2P-4P Classic or No Mercy game (Human Seat 0 vs selected AI)
