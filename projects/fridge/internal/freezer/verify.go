@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/archive"
 	"github.com/cozycommons/cc/projects/fridge/internal/catalog"
@@ -289,6 +290,10 @@ func (f *Freezer) verifyArchiveFull(ctx context.Context, o *catalog.Object, loca
 				}
 				if hex.EncodeToString(sealedHash.Sum(nil)) != l.SealedSHA256 {
 					return membersVerified, bytesVerified, objectErr(o, fmt.Errorf("%w: sealed bytes of %s differ from the catalog's sealed sha256", ErrMismatch, m.Path))
+				}
+				// Reordered runs pass Check but send range reads to the wrong offsets.
+				if (l.Runs == nil) != (m.Runs == nil) || !slices.Equal(l.Runs, m.Runs) {
+					return membersVerified, bytesVerified, objectErr(o, fmt.Errorf("%w: block sizes of %s differ from the archive index", ErrMismatch, m.Path))
 				}
 			}
 		}

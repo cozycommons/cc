@@ -149,15 +149,20 @@ func fixedRuns(runs []Run, size uint64, block int) bool {
 
 // checkRuns returns the block count. Runs come from archives and catalog segments, so nothing is expanded here.
 func checkRuns(runs []Run, size uint64) (uint64, error) {
+	if len(runs) == 0 {
+		return 0, fmt.Errorf("%w: empty list of block sizes", ErrLayout)
+	}
 	var total, blocks uint64
 	for _, r := range runs {
 		if r[0] == 0 || r[0] > MaxBlock || r[1] == 0 {
 			return 0, fmt.Errorf("%w: run of %d blocks of %d bytes", ErrLayout, r[1], r[0])
 		}
-		blocks += uint64(r[1])
-		if total += uint64(r[0]) * uint64(r[1]); total > size {
+		// Dividing keeps total <= size, so a long list cannot wrap it.
+		if uint64(r[0]) > (size-total)/uint64(r[1]) {
 			return 0, fmt.Errorf("%w: blocks cover more than %d bytes", ErrLayout, size)
 		}
+		total += uint64(r[0]) * uint64(r[1])
+		blocks += uint64(r[1])
 	}
 	if total != size {
 		return 0, fmt.Errorf("%w: blocks cover %d of %d bytes", ErrLayout, total, size)

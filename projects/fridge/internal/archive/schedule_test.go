@@ -2,13 +2,18 @@ package archive
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"math/rand"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 const (
@@ -241,5 +246,62 @@ func TestStartupCost(t *testing.T) {
 	}
 	if need["auto"] > 257*kib || need["fixed-2MiB"] < 2*mib {
 		t.Fatalf("first 256 KiB cost %v", need)
+	}
+}
+
+func TestRunTotalsCannotWrap(t *testing.T) {
+	const size = uint64(math.MaxUint64)
+	longest := Run{MaxBlock, math.MaxUint32}
+	bytesPer := uint64(longest[0]) * uint64(longest[1])
+	var runs []Run
+	var wrapped uint64
+	for range 513 {
+		runs = append(runs, longest)
+		wrapped += bytesPer
+	}
+	if wrapped >= 512*bytesPer {
+		t.Fatal("513 runs no longer pass 2^64")
+	}
+	if _, err := checkRuns(runs, size); !errors.Is(err, ErrLayout) {
+		t.Fatalf("513 runs: %v", err)
+	}
+	// Going around once and stopping exactly at size is what an unchecked sum accepts.
+	for ; size-wrapped >= bytesPer; wrapped += bytesPer {
+		runs = append(runs, longest)
+	}
+	left := size - wrapped
+	runs = append(runs, Run{MaxBlock, uint32(left / MaxBlock)}, Run{uint32(left % MaxBlock), 1})
+	if _, err := checkRuns(runs, size); !errors.Is(err, ErrLayout) {
+		t.Fatalf("%d runs that wrap to the member size: %v", len(runs), err)
+	}
+}
+
+func TestEmptySchedulesAreRejected(t *testing.T) {
+	enc, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer enc.Close()
+	openIndex := func(schedules string) (*Archive, error) {
+		raw := `{"block":1024,"dict_id":null,"format":1,"members":[{"path":"p","offset":0,"packed":0,"size":0,"sha256":"","mode":"zstd"}]` + schedules + `}`
+		file := enc.EncodeAll([]byte(raw), nil)
+		footer := make([]byte, footerSize)
+		copy(footer, MagicPlain)
+		binary.LittleEndian.PutUint64(footer[16:], uint64(len(file)))
+		file = append(file, footer...)
+		return Open(bytes.NewReader(file), int64(len(file)), nil)
+	}
+	for _, schedules := range []string{``, `,"schedules":{}`, `,"schedules":{"other":[]}`} {
+		if a, err := openIndex(schedules); err != nil || a.Members[0].Runs != nil {
+			t.Fatalf("%q: %v", schedules, err)
+		}
+	}
+	for _, schedules := range []string{`,"schedules":{"p":[]}`, `,"schedules":{"p":null}`} {
+		if _, err := openIndex(schedules); !errors.Is(err, ErrLayout) {
+			t.Errorf("%q: %v", schedules, err)
+		}
+	}
+	if err := (Layout{Path: "p", Mode: "sealed-zstd", Block: 1024, Runs: []Run{}, SealedSHA256: strings.Repeat("a", 64)}).Check(); !errors.Is(err, ErrLayout) {
+		t.Errorf("empty runs in a layout: %v", err)
 	}
 }

@@ -84,6 +84,8 @@ one, is recorded as before. Any other member lists its sizes as runs of
 - `meta.fridge.blocks` has a `variable` map with `sha256`, `lens` and `runs`.
   It is not in `members` because older clients reject a whole segment when a
   layout there does not match `block`. Locally it is the `member_runs` table.
+  Opening the catalog fills in rows that an older client skipped. It leaves out a
+  bad layout, and that member's layout is derived from the archive.
 
 `cold` and older `fridge` binaries sync, thaw and verify these archives: they
 decode blocks in order and need no sizes. They only skip the check of the sealed

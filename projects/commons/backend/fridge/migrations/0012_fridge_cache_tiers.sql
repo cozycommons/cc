@@ -87,17 +87,19 @@ BEGIN
    END IF;
    SELECT coalesce(sum(size), 0) INTO committed FROM public.fridge_cache_items WHERE state <> 'cold';
    -- Small files (posters, subtitles, manifests, icons) used most recently, up to a fifth of the cap, go last.
-   FOR victim IN SELECT v.item_id, v.size FROM (
-     SELECT c.item_id, c.size, c.last_access_at, c.size <= public.fridge_small_item_bytes()
-       AND sum(c.size) OVER (PARTITION BY c.size <= public.fridge_small_item_bytes()
-        ORDER BY c.last_access_at DESC, c.item_id DESC) <= p_cap / 5 AS keep
-      FROM public.fridge_cache_items c WHERE c.state = 'hot' AND NOT c.pinned) v
-    ORDER BY v.keep, v.last_access_at, v.item_id LOOP
-    EXIT WHEN committed + member.size <= p_cap;
-    DELETE FROM public.fridge_cache_items WHERE item_id = victim.item_id;
-    evicted := evicted || victim.item_id;
-    committed := committed - victim.size;
-   END LOOP;
+   IF committed + member.size > p_cap THEN
+    FOR victim IN SELECT v.item_id, v.size FROM (
+      SELECT c.item_id, c.size, c.last_access_at, c.size <= public.fridge_small_item_bytes()
+        AND sum(c.size) OVER (PARTITION BY c.size <= public.fridge_small_item_bytes()
+         ORDER BY c.last_access_at DESC, c.item_id DESC) <= p_cap / 5 AS keep
+       FROM public.fridge_cache_items c WHERE c.state = 'hot' AND NOT c.pinned) v
+     ORDER BY v.keep, v.last_access_at, v.item_id LOOP
+     EXIT WHEN committed + member.size <= p_cap;
+     DELETE FROM public.fridge_cache_items WHERE item_id = victim.item_id;
+     evicted := evicted || victim.item_id;
+     committed := committed - victim.size;
+    END LOOP;
+   END IF;
    IF committed + member.size > p_cap THEN
     RAISE EXCEPTION 'fridge:cache_full';
    END IF;

@@ -272,27 +272,63 @@ CREATE TABLE IF NOT EXISTS main.member_runs(
   runs TEXT NOT NULL,
   PRIMARY KEY(object_id, path)
 );
+CREATE INDEX IF NOT EXISTS main.objects_variable ON objects(id) WHERE instr(meta,'"variable"')>0;
 `
 
 func ensureSchema(db *sql.DB, checkBlocks bool) error {
 	if err := ensureBlocksSchema(db, checkBlocks); err != nil {
 		return err
 	}
-	var hadRuns int
-	if err := db.QueryRow("SELECT COUNT(*) FROM main.sqlite_master WHERE type='table' AND name='member_runs'").Scan(&hadRuns); err != nil || hadRuns > 0 {
+	if _, err := db.Exec(runsSchema); err != nil {
 		return err
 	}
-	// An older client may already have applied segments with variable blocks and skipped them.
+	return backfillRuns(db)
+}
+
+const missingRunsSQL = `SELECT id, meta FROM main.objects INDEXED BY objects_variable
+WHERE instr(meta,'"variable"')>0 AND NOT EXISTS(SELECT 1 FROM main.member_runs r WHERE r.object_id=objects.id)`
+
+// An older client sharing the catalog, or a rollback to one, applies segments without storing their variable layouts.
+func backfillRuns(db *sql.DB) error {
+	objs, err := objectMetas(db, missingRunsSQL)
+	if err != nil {
+		return err
+	}
+	type found struct {
+		objectMeta
+		sealed  *BlocksMeta
+		members []Member
+	}
+	var missing []found
+	for _, o := range objs {
+		sealed, err := storedBlocks(o.meta)
+		if err != nil || sealed == nil || len(sealed.Variable) == 0 {
+			continue
+		}
+		members, err := membersOf(db, o.id, 64)
+		if err != nil {
+			return err
+		}
+		dropBadVariable(o.id, sealed, members)
+		if len(sealed.Variable) == 0 {
+			continue
+		}
+		sealed.Members = nil
+		missing = append(missing, found{o, sealed, members})
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	// The transaction only writes: one that reads first fails at once when another process writes in between.
 	tx, err := db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(runsSchema); err != nil {
-		return err
-	}
-	if err := insertBlocksWhere(tx, `%"variable"%`); err != nil {
-		return err
+	for _, o := range missing {
+		if err := insertBlocks(tx, o.id, o.sealed, o.members); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -1349,11 +1385,50 @@ func blocksMeta(meta string) (*BlocksMeta, error) {
 	return parsed.Fridge.Blocks, nil
 }
 
-func insertBlocks(tx *sql.Tx, objectID, meta string, members []Member) error {
-	sealed, err := blocksMeta(meta)
-	if err != nil || sealed == nil {
-		return err
+// storedBlocks reads the meta of an object already in the catalog. Older clients store variable layouts
+// without looking at them, so one that does not parse is left out instead of failing the object.
+func storedBlocks(meta string) (*BlocksMeta, error) {
+	var parsed struct {
+		Fridge struct {
+			Blocks *struct {
+				Block    int                     `json:"block"`
+				Members  map[string]BlocksMember `json:"members"`
+				Variable json.RawMessage         `json:"variable"`
+			} `json:"blocks"`
+		} `json:"fridge"`
 	}
+	if err := json.Unmarshal([]byte(meta), &parsed); err != nil {
+		return nil, fmt.Errorf("%w: meta: %v", ErrBadSegment, err)
+	}
+	blocks := parsed.Fridge.Blocks
+	if blocks == nil {
+		return nil, nil
+	}
+	out := &BlocksMeta{Block: blocks.Block, Members: blocks.Members, Variable: map[string]VariableMember{}}
+	var variable map[string]json.RawMessage
+	if json.Unmarshal(blocks.Variable, &variable) != nil {
+		return out, nil
+	}
+	for path, raw := range variable {
+		var vm VariableMember
+		if json.Unmarshal(raw, &vm) == nil {
+			out.Variable[path] = vm
+		}
+	}
+	return out, nil
+}
+
+// dropBadVariable removes the layouts storeLayouts would reject. Those members derive theirs from the archive.
+func dropBadVariable(objectID string, sealed *BlocksMeta, members []Member) {
+	byPath := membersByPath(members)
+	for path, vm := range sealed.Variable {
+		if _, err := variableLayout(objectID, sealed, byPath, path, vm); err != nil {
+			delete(sealed.Variable, path)
+		}
+	}
+}
+
+func insertBlocks(tx *sql.Tx, objectID string, sealed *BlocksMeta, members []Member) error {
 	blockStmt, err := tx.Prepare(insertBlockSQL)
 	if err != nil {
 		return err
@@ -1372,45 +1447,58 @@ const (
 	insertRunsSQL  = "INSERT OR REPLACE INTO member_runs VALUES(?,?,?,?,?,?)"
 )
 
-func storeLayouts(blockStmt, runsStmt *sql.Stmt, objectID string, sealed *BlocksMeta, members []Member) error {
+func membersByPath(members []Member) map[string]Member {
 	byPath := make(map[string]Member, len(members))
 	for _, m := range members {
 		byPath[m.Path] = m
 	}
-	store := func(path string, sm BlocksMember, runs []archive.Run) error {
-		m, ok := byPath[path]
-		if !ok {
-			return fmt.Errorf("%w: object %s block layout names unknown member %q", ErrBadSegment, objectID, path)
-		}
-		lens, err := archive.DecodeLens(sm.Lens)
-		if err != nil {
-			return fmt.Errorf("%w: object %s member %q: %v", ErrBadSegment, objectID, path, err)
-		}
-		l := layoutOf(m, sealed.Block, runs, lens, sm.SHA256)
-		if err := l.Check(); err != nil {
-			return fmt.Errorf("%w: object %s: %v", ErrBadSegment, objectID, err)
-		}
-		if runs == nil {
-			_, err = blockStmt.Exec(objectID, path, sealed.Block, archive.LensBytes(lens), sm.SHA256)
-			return err
-		}
-		raw, err := json.Marshal(runs)
-		if err != nil {
-			return err
-		}
-		_, err = runsStmt.Exec(objectID, path, sealed.Block, archive.LensBytes(lens), sm.SHA256, string(raw))
-		return err
+	return byPath
+}
+
+func checkedLayout(objectID string, block int, byPath map[string]Member, path string, sm BlocksMember, runs []archive.Run) (archive.Layout, error) {
+	m, ok := byPath[path]
+	if !ok {
+		return archive.Layout{}, fmt.Errorf("%w: object %s block layout names unknown member %q", ErrBadSegment, objectID, path)
 	}
+	lens, err := archive.DecodeLens(sm.Lens)
+	if err != nil {
+		return archive.Layout{}, fmt.Errorf("%w: object %s member %q: %v", ErrBadSegment, objectID, path, err)
+	}
+	l := layoutOf(m, block, runs, lens, sm.SHA256)
+	if err := l.Check(); err != nil {
+		return archive.Layout{}, fmt.Errorf("%w: object %s: %v", ErrBadSegment, objectID, err)
+	}
+	return l, nil
+}
+
+func variableLayout(objectID string, sealed *BlocksMeta, byPath map[string]Member, path string, vm VariableMember) (archive.Layout, error) {
+	if _, both := sealed.Members[path]; both || len(vm.Runs) == 0 {
+		return archive.Layout{}, fmt.Errorf("%w: object %s has no single block layout for %q", ErrBadSegment, objectID, path)
+	}
+	return checkedLayout(objectID, sealed.Block, byPath, path, vm.BlocksMember, vm.Runs)
+}
+
+func storeLayouts(blockStmt, runsStmt *sql.Stmt, objectID string, sealed *BlocksMeta, members []Member) error {
+	byPath := membersByPath(members)
 	for path, sm := range sealed.Members {
-		if err := store(path, sm, nil); err != nil {
+		l, err := checkedLayout(objectID, sealed.Block, byPath, path, sm, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := blockStmt.Exec(objectID, path, l.Block, archive.LensBytes(l.Lens), l.SealedSHA256); err != nil {
 			return err
 		}
 	}
 	for path, vm := range sealed.Variable {
-		if _, both := sealed.Members[path]; both || len(vm.Runs) == 0 {
-			return fmt.Errorf("%w: object %s has no single block layout for %q", ErrBadSegment, objectID, path)
+		l, err := variableLayout(objectID, sealed, byPath, path, vm)
+		if err != nil {
+			return err
 		}
-		if err := store(path, vm.BlocksMember, vm.Runs); err != nil {
+		runs, err := json.Marshal(l.Runs)
+		if err != nil {
+			return err
+		}
+		if _, err := runsStmt.Exec(objectID, path, l.Block, archive.LensBytes(l.Lens), l.SealedSHA256, string(runs)); err != nil {
 			return err
 		}
 	}
@@ -1434,38 +1522,47 @@ func rebuildBlocks(tx *sql.Tx) error {
 	if _, err := tx.Exec(runsSchema + "DELETE FROM main.member_blocks; DELETE FROM main.member_runs;"); err != nil {
 		return err
 	}
-	return insertBlocksWhere(tx, `%"blocks"%`)
-}
-
-func insertBlocksWhere(tx *sql.Tx, metaLike string) error {
-	rows, err := tx.Query("SELECT id, meta FROM main.objects WHERE meta LIKE ?", metaLike)
+	objs, err := objectMetas(tx, `SELECT id, meta FROM main.objects WHERE meta LIKE '%"blocks"%'`)
 	if err != nil {
 		return err
 	}
-	type pending struct{ id, meta string }
-	var objs []pending
-	for rows.Next() {
-		var p pending
-		if err := rows.Scan(&p.id, &p.meta); err != nil {
-			rows.Close()
+	for _, o := range objs {
+		sealed, err := storedBlocks(o.meta)
+		if err != nil {
 			return err
 		}
-		objs = append(objs, p)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, o := range objs {
+		if sealed == nil {
+			continue
+		}
 		members, err := membersOf(tx, o.id, 64)
 		if err != nil {
 			return err
 		}
-		if err := insertBlocks(tx, o.id, o.meta, members); err != nil {
+		dropBadVariable(o.id, sealed, members)
+		if err := insertBlocks(tx, o.id, sealed, members); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+type objectMeta struct{ id, meta string }
+
+func objectMetas(q querier, query string) ([]objectMeta, error) {
+	rows, err := q.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []objectMeta
+	for rows.Next() {
+		var o objectMeta
+		if err := rows.Scan(&o.id, &o.meta); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }
 
 func copyFileBuffered(src, dst string) error {

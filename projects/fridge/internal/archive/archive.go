@@ -900,7 +900,7 @@ func open(r io.ReaderAt, size int64, k *keys.Keyring, dataKey []byte) (*Archive,
 	}
 	for i := range idx.Members {
 		m := &idx.Members[i]
-		if runs := idx.Schedules[m.Path]; runs != nil {
+		if runs, ok := idx.Schedules[m.Path]; ok {
 			if _, err := checkRuns(runs, m.Size); err != nil {
 				return nil, fmt.Errorf("%w: %s", err, m.Path)
 			}

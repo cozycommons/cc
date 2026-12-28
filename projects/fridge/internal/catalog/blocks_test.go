@@ -255,3 +255,156 @@ func TestBadVariableLayoutsRejectTheSegment(t *testing.T) {
 		}
 	}
 }
+
+// applyAsOlderClient leaves what 0.4.0 leaves: the object with its whole meta, and no trace of the variable layouts.
+func applyAsOlderClient(t *testing.T, c *Catalog, segment string, r Record) {
+	t.Helper()
+	meta := r.Meta
+	var err error
+	if r.Meta, err = json.Marshal(map[string]any{"fridge": map[string]any{"class": "cited", "blocks": NewBlocksMeta(1024, []archive.Layout{
+		{Path: "b", Lens: []uint32{20}, SealedSHA256: strings.Repeat("d", 64)},
+	})}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ApplySegment(segment, []Record{r}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.db.Exec("UPDATE objects SET meta=? WHERE id=?", string(meta), r.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reopen(t *testing.T, c *Catalog, path string) *Catalog {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := Open(path)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { next.Close() })
+	return next
+}
+
+func checkNoVariable(t *testing.T, c *Catalog, id string) {
+	t.Helper()
+	if l, ok, err := c.Layout(id, "a.bin"); err != nil || ok {
+		t.Fatalf("%s: bad layout kept: %+v, %v", id, l, err)
+	}
+	if l, ok, err := c.Layout(id, "b"); err != nil || !ok || l.Check() != nil {
+		t.Fatalf("%s: fixed layout lost: %+v, %v, %v", id, l, ok, err)
+	}
+}
+
+func TestBadVariableLayoutsFromOlderClientsDoNotBlockOpen(t *testing.T) {
+	const runs = "[[500,1],[1000,1]]"
+	good := string(variableRecord(t, "x", strings.Repeat("a", 64)).Meta)
+	var parsed struct {
+		Fridge struct {
+			Blocks struct {
+				Variable json.RawMessage `json:"variable"`
+			} `json:"blocks"`
+		} `json:"fridge"`
+	}
+	if err := json.Unmarshal([]byte(good), &parsed); err != nil {
+		t.Fatal(err)
+	}
+	variable := string(parsed.Fridge.Blocks.Variable)
+	bad := map[string][2]string{
+		"size":      {runs, "[[500,1],[999,1]]"},
+		"huge":      {runs, "[[8388608,4294967295]]"},
+		"none":      {runs, "[]"},
+		"runs-type": {runs, `"x"`},
+		"unknown":   {`"variable":{"a.bin"`, `"variable":{"zz.bin"`},
+		"both":      {`"variable":{"a.bin"`, `"variable":{"b"`},
+		"map-type":  {variable, "[1]"},
+		"null":      {variable, "null"},
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.sqlite")
+	c, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range bad {
+		r := variableRecord(t, name, strings.Repeat("f", 64))
+		if r.Meta = json.RawMessage(strings.Replace(good, change[0], change[1], 1)); string(r.Meta) == good {
+			t.Fatalf("%s: nothing changed in %s", name, good)
+		}
+		applyAsOlderClient(t, c, name+".jsonl", r)
+	}
+	// One bad member must not cost the others in its object their layouts.
+	mixed := variableRecord(t, "mixed", strings.Repeat("e", 64))
+	mixed.Meta = json.RawMessage(strings.Replace(good, `"variable":{`, `"variable":{"zz.bin":{"sha256":"","lens":"","runs":[[1,1]]},`, 1))
+	applyAsOlderClient(t, c, "mixed.jsonl", mixed)
+
+	check := func(c *Catalog) {
+		t.Helper()
+		checkVariable(t, c, "mixed")
+		for name := range bad {
+			checkNoVariable(t, c, name)
+		}
+	}
+	for _, before := range []string{"DROP INDEX IF EXISTS objects_variable; DROP TABLE member_runs", ""} {
+		if _, err := c.db.Exec(before); err != nil {
+			t.Fatal(err)
+		}
+		c = reopen(t, c, path)
+		check(c)
+	}
+
+	snap := filepath.Join(dir, "snap.sqlite")
+	if _, err := c.db.Exec("VACUUM INTO ?", snap); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"swap", "sql"} {
+		fresh, err := Open(filepath.Join(dir, name+".sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer fresh.Close()
+		if name == "sql" {
+			fresh.path = ""
+		}
+		if replaced, err := fresh.ReplaceFromSnapshot(snap); err != nil || !replaced {
+			t.Fatalf("%s: replace = %v, %v", name, replaced, err)
+		}
+		check(fresh)
+	}
+}
+
+func TestVariableLayoutsSyncedDuringARollbackAreBackfilled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "a.sqlite")
+	c, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ApplySegment("s1.jsonl", []Record{variableRecord(t, "before", strings.Repeat("a", 64))}); err != nil {
+		t.Fatal(err)
+	}
+	applyAsOlderClient(t, c, "s2.jsonl", variableRecord(t, "during", strings.Repeat("b", 64)))
+	checkNoVariable(t, c, "during")
+
+	c = reopen(t, c, path)
+	checkVariable(t, c, "before")
+	checkVariable(t, c, "during")
+
+	rows, err := c.db.Query("EXPLAIN QUERY PLAN " + missingRunsSQL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if all := strings.Join(plan, "\n"); !strings.Contains(all, "objects_variable") || !strings.Contains(all, "SEARCH r USING") {
+		t.Fatalf("every open would read the whole catalog:\n%s", all)
+	}
+}

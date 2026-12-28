@@ -1,5 +1,6 @@
 import hashlib
 import json
+import subprocess
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -257,6 +258,29 @@ def test_reservation_evicts_least_recent_hot_items_and_refuses_past_the_members_
         ('b.mp4', 'hot', False), ('c.mp4', 'queued', False)]
 
 
+@needs_database
+def test_a_reservation_that_fits_runs_no_eviction_scan(fridge, tmp_path):
+    client, (alice, _), sql = fridge
+    lib = library_for(client, alice, config(tmp_path))
+    for path in ('a.mp4', 'b.mp4'):
+        warm(lib, path)
+        assert fill(lib, path)['state'] == 'hot'
+
+    def reserve(cap):
+        # Only the scan calls this function, so a failing copy, rolled back afterwards, shows whether it ran.
+        return sql(f"""BEGIN;
+            CREATE OR REPLACE FUNCTION public.fridge_small_item_bytes() RETURNS bigint LANGUAGE plpgsql IMMUTABLE
+             SET search_path = '' AS $$ BEGIN RAISE EXCEPTION 'eviction scan'; END $$;
+            SELECT public.fridge_open_items('{alice}', '{lib.library_id}', ARRAY['c.mp4'],
+             ARRAY['{cache.item_id(lib.library_id, 'c.mp4')}'], {cap}, 60)->'evicted';
+            ROLLBACK;""")
+
+    assert reserve(120) == '[]'
+    with pytest.raises(subprocess.CalledProcessError) as scanned:
+        reserve(119)
+    assert 'eviction scan' in scanned.value.stderr
+
+
 MIB = 1 << 20
 
 
@@ -314,7 +338,8 @@ def test_small_files_past_a_fifth_of_the_cap_are_evicted_by_age_and_never_block_
         assert lib.browser.post(f'/fridge/cache/{cache.item_id(lib.library_id, path)}/pin').json() == {'pinned': True}
     sql(f"UPDATE fridge_cache_items SET pinned = true WHERE item_id = '{cache.item_id(lib.library_id, 'bulk/2.ff')}'")
     other = library_for(client, bob, config(tmp_path, max_bytes=8 << 30, max_item_bytes=4 << 30),
-                        {'film.mp4': ('video/mp4', 2048 * MIB)})
+                        {'film.mp4': ('video/mp4', 1)})
+    sql(f"UPDATE fridge_library_members SET size = {2048 * MIB} WHERE library_id = '{other.library_id}'")
     assert warm(other, 'film.mp4').json()['items'][0]['state'] == 'queued'
     assert hot('small/') == []
 
