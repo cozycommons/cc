@@ -61,15 +61,21 @@ On `cozy-vps`, containers should burst freely when the host is idle while strict
     BuildKit targets 8 GiB of private cache. Shared and busy layers can
     push the reported total higher. Never combine this with an unconditional
     weekly image prune, which deletes rollback releases.
-  - Every five minutes `--check` writes usage to the system journal with
-    alert priority at 80%. This is a local signal. Check forwarding separately.
+  - Every five minutes `--guard` logs root and Fridge filesystem usage.
+    Root warns at 70% and alerts at 80%. Fridge warns at 85% and alerts at
+    95% or on a missing mount. These are local journal signals.
+  - Below 20 GiB free or at 80% root usage, both jobs lower the BuildKit
+    target to 2 GiB. The guard only trims disposable build cache. If the
+    alert persists, inspect volumes and logs before taking further action.
+    The target cannot guarantee free space when busy layers or persistent
+    data account for the pressure.
 
 Install the script as root-owned `/usr/local/sbin/cozy-disk` and run it with
 `python3` without flags for a preview. The maintenance cron file uses these
 entries alongside existing host metrics and journal maintenance.
 
 ```cron
-*/5 * * * * root python3 /usr/local/sbin/cozy-disk --check
+*/5 * * * * root flock -n /run/cozy-disk.lock timeout 4m python3 /usr/local/sbin/cozy-disk --guard
 12 * * * * root flock -n /run/cozy-disk.lock timeout 40m python3 /usr/local/sbin/cozy-disk --apply 2>&1 | logger -t cozy-disk-cleanup
 ```
 

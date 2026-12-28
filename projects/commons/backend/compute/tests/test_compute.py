@@ -26,6 +26,19 @@ def claim(queue, **kwargs):
     return queue.claim('pc', list(queue.registry.jobs), kwargs.get('capacity', Resources(cpu=4, memory_mb=8192, gpu=1)))
 
 
+def test_health_requires_available_queue(queue):
+    with TestClient(create_app(queue, {'alpha': 'producer'}, 'worker')) as client:
+        assert client.get('/compute/health').json() == {'ok': True}
+        with queue.transaction():
+            assert client.get('/compute/health').status_code == 503
+        assert client.get('/compute/health').status_code == 200
+        with queue.transaction() as db:
+            db.execute('DROP TABLE jobs')
+        response = client.get('/compute/health')
+        assert response.status_code == 503
+        assert response.json() == {'ok': False}
+
+
 def test_restart_dedup_and_project_isolation(queue):
     job = queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'}, 'request-1')
     reopened = Queue(queue.path, queue.registry)

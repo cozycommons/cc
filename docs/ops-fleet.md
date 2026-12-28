@@ -116,7 +116,11 @@ with its own deployment. An unrelated merge need not advance every service.
 Check for cached dependency installs on the next source-only change. A rollback
 to the old frontend needs the build-time commit setting restored first.
 
-The GHCR workflow already publishes API and web images. Before switching a
+The GHCR workflow selects API and web images independently over the push
+range. If the shallow checkout lacks the base, both images build. Separate
+concurrency groups let a web change queue without displacing a pending API
+build. Each summary records build seconds and the published digest. Use
+the digest associated with the intended release when testing candidates. Before switching a
 service to pull by digest, match production browser configuration, verify
 the candidate digest and its predecessor, and preserve release commands,
 health probes and mounts. A registry cutover is a separate deployment change.
