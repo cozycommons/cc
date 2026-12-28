@@ -37,7 +37,7 @@
 //! `f32` scales, then `out * in` `i8` steps with `weight = scale[row] * step`. Biases and norms
 //! stay `f32`.
 
-use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, WORLDS};
+use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase};
 use crate::bots::Bot;
 use crate::cards::Ruleset;
 use crate::coach::opponent_radar;
@@ -491,24 +491,18 @@ const FLIP_LIMIT: u8 = 4;
 const NET_WIN_SHARE: f64 = 0.65;
 
 /// What the reply search adds to the first champion. Each part can be measured on its own.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Upgrades {
-    /// Players in a playout look for a win of their own at the start of a turn.
-    pub lethal: bool,
     /// Two sets against two sets are played out for a second round.
     pub endgame: bool,
-    /// Every close choice is played out for a second round.
-    pub horizon: bool,
-    /// Strong moves the planner ranked low join the search, which then halves the field.
-    pub rescue: bool,
-    /// Sampled hands match the network's read of who holds blockers and thefts.
-    pub belief: bool,
     /// Payments are searched too.
     pub payments: bool,
 }
 
 impl Upgrades {
-    pub(crate) const GEN0: Self = Self { lethal: false, endgame: false, horizon: false, rescue: false, belief: false, payments: false };
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) const GEN0: Self = Self { endgame: false, payments: false };
+    pub(crate) const GEN1: Self = Self { endgame: true, payments: true };
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -628,7 +622,7 @@ pub struct DealFishBot {
 
 impl DealFishBot {
     pub fn new(label: impl Into<String>, net: Option<Arc<SuphxNet>>, apex: ApexBot) -> Self {
-        Self { label: label.into(), net, apex, up: Upgrades::GEN0 }
+        Self { label: label.into(), net, apex, up: Upgrades::GEN1 }
     }
 
     /// Win-odds logit a move gains per nat of policy log-probability. The network beat ApexBot in No
@@ -769,45 +763,6 @@ impl DealFishBot {
         }
     }
 
-    /// The strongest neural favorite, attack on a rival's sets, refill and build that `picks` leaves out.
-    fn rescue(&self, state: &GameState, legal: &[Action], twin: &[usize], neural: &[f64], score: &[f64], picks: &mut Vec<usize>) {
-        const LIMIT: usize = 6;
-        const REACH: f64 = 2.0;
-        let floor = score[picks[0]] - REACH;
-        let me = state.decision_player();
-        let rich: Vec<bool> = state.players.iter().map(|ps| ps.complete_sets_count(&state.catalog) > 0).collect();
-        let breaks = |a: Action| {
-            let steals = matches!(
-                a,
-                Action::PlayDealBreaker { .. }
-                    | Action::PlaySuperSlyDeal { .. }
-                    | Action::PlayMarketCrash { .. }
-                    | Action::PlayRepossession { .. }
-            );
-            steals && attack_targets(state, a).iter().zip(&rich).enumerate().any(|(o, (hit, rich))| o != me && *hit && *rich)
-        };
-        let refills = |a: Action| {
-            matches!(a, Action::PlayPassGo { .. } | Action::PlayGoAgain { .. }) || crate::coach::empties_hand(state, a)
-        };
-        let builds = |a: Action| {
-            matches!(
-                a,
-                Action::PlayProperty { .. } | Action::PlayHouse { .. } | Action::PlayHotel { .. } | Action::PlayShack { .. }
-            )
-        };
-        let best = |picks: &[usize], value: &[f64], wanted: &dyn Fn(usize) -> bool| {
-            (0..legal.len())
-                .filter(|&i| twin[i] == i && !is_flip(legal[i]) && !picks.contains(&i) && wanted(i))
-                .max_by(|&a, &b| value[a].total_cmp(&value[b]))
-        };
-        picks.extend(best(picks, neural, &|i| neural[i] >= 0.1));
-        for wanted in [&breaks as &dyn Fn(Action) -> bool, &refills, &builds] {
-            if picks.len() < LIMIT {
-                picks.extend(best(picks, score, &|i| score[i] > floor && wanted(legal[i])));
-            }
-        }
-    }
-
     /// Whether the next round may decide the game: you and a rival hold two sets, or someone is a card from winning.
     fn tight_race(state: &GameState, me: usize) -> bool {
         let sets = |p: usize| state.players[p].complete_sets_count(&state.catalog);
@@ -822,10 +777,10 @@ impl DealFishBot {
         &self,
         state: &GameState,
         legal: &[Action],
-        apex: &mut MoveRatings,
+        apex: &MoveRatings,
         best: usize,
         score: &mut [f64],
-        neural: Option<(&SuphxEval, &[f64])>,
+        neural: bool,
         question_flips: bool,
     ) -> usize {
         let flip = is_flip(legal[best]);
@@ -844,37 +799,24 @@ impl DealFishBot {
         picks.sort_by(|&a, &b| score[b].total_cmp(&score[a]));
         picks.truncate(CANDIDATES - 1);
         picks.insert(0, best);
-        if let Some((_, policy)) = neural.filter(|_| self.up.rescue) {
-            self.rescue(state, legal, &apex.twin, policy, score, &mut picks);
-            picks.iter().for_each(|&i| apex.deep[i] = true);
-        }
         if picks.len() < 2 {
             return best;
         }
-        let net = self.net.as_deref().filter(|_| neural.is_some());
-        let games = self.apex.playouts(state, legal, &picks, self.up, neural.map(|(e, _)| &e.belief_probs));
+        let net = self.net.as_deref().filter(|_| neural);
+        let games = self.apex.playouts(state, legal, &picks);
         let all: Vec<usize> = (0..picks.len()).collect();
-        let mut values = games.values(net, &all, 0..if self.up.rescue { WORLDS / 2 } else { WORLDS }, 1);
+        let values = games.values(net, &all, 1);
 
         let base = score[best];
         let gap = |k: usize| base - score[picks[k]];
         let lead = |(gain, error): (f64, f64), k: usize| gain - MARGIN - GAP_SHARE * gap(k) - error;
         let mut gains: Vec<(f64, f64)> = values.iter().map(|v| paired(v, &values[0])).collect();
         let mut finalists = 1..picks.len();
-        let tight = self.up.horizon || (self.up.endgame && Self::tight_race(state, state.decision_player()));
-        if self.up.rescue || tight {
-            let k = finalists.clone().max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
-            finalists = k..k + 1;
-            let pair = if tight {
-                games.values(net, &[0, k], 0..WORLDS, 2)
-            } else {
-                let more = games.values(net, &[0, k], WORLDS / 2..WORLDS, 1);
-                [0, k].iter().zip(more).map(|(&j, more)| {
-                    values[j].extend(more);
-                    values[j].clone()
-                }).collect()
-            };
+        if self.up.endgame && Self::tight_race(state, state.decision_player()) {
+            let k = finalists.max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
+            let pair = games.values(net, &[0, k], 2);
             gains[k] = paired(&pair[1], &pair[0]);
+            finalists = k..k + 1;
         }
         let mut winner = (best, 0.0);
         for k in finalists {
@@ -995,7 +937,7 @@ impl DealFishBot {
         }
         let settled_play = roams && !is_flip(legal[best]);
         if matches!(mode, Mode::Search | Mode::Roam) && !settled_play && !lethal.is_some_and(|(_, p)| p >= SURE_LETHAL) && apex.utility[best].abs() < 0.9999 {
-            best = self.search(state, legal, &mut apex, best, &mut score, eval.as_ref().zip(neural_prob.as_deref()), mode == Mode::Search);
+            best = self.search(state, legal, &apex, best, &mut score, eval.is_some(), mode == Mode::Search);
         }
         if let Some((i, p)) = lethal.filter(|&(_, p)| p >= SURE_LETHAL) {
             score[i] = score[i].max(score[best] + 0.01).max(logit(p));
@@ -1255,15 +1197,10 @@ pub(crate) mod tests {
         DealFishBot::new("fish", Some(Arc::new(net)), ApexBot::new("apex", 0))
     }
 
-    const EVERY_UPGRADE: Upgrades = Upgrades { lethal: true, endgame: true, horizon: true, rescue: true, belief: true, payments: true };
-
     #[test]
     fn hidden_cards_never_change_the_network_or_the_hybrid() {
-        let tables = [(Ruleset::Classic, 3), (Ruleset::NoMercy, 2), (Ruleset::NoMercy, 4)];
-        let engines = [DealFishBot::new("", None, ApexBot::new("", 0)).up, EVERY_UPGRADE];
-        for ((ruleset, players), up) in tables.into_iter().flat_map(|t| engines.map(|up| (t, up))) {
-            let mut bot = fish(ruleset, players);
-            bot.up = up;
+        for (ruleset, players) in [(Ruleset::Classic, 3), (Ruleset::NoMercy, 2), (Ruleset::NoMercy, 4)] {
+            let bot = fish(ruleset, players);
             let net = bot.net.clone().unwrap();
             let mut moved = 0;
             walk(ruleset, players, 60, |s, legal, rng| {
@@ -1368,22 +1305,41 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rescued_moves_join_behind_the_leader_and_never_flip_wilds() {
-        let mut rescued = 0;
-        for (ruleset, players) in [(Ruleset::Classic, 2), (Ruleset::NoMercy, 4)] {
-            let bot = fish(ruleset, players);
-            walk(ruleset, players, 120, |s, legal, _| {
-                let r = bot.rate(s, legal, &[]);
-                let mut picks = vec![r.best];
-                bot.rescue(s, legal, &r.twin, r.neural_prob.as_ref().unwrap(), &r.scores, &mut picks);
-                assert!(picks[0] == r.best && picks.len() <= 5);
-                rescued += picks.len() - 1;
-                for (k, &i) in picks.iter().enumerate().skip(1) {
-                    assert!(r.twin[i] == i && !is_flip(legal[i]) && !picks[..k].contains(&i));
+    fn hidden_cards_never_change_a_tight_race_or_a_payment() {
+        use crate::cards::Color::*;
+        let bot = fish(Ruleset::Classic, 2);
+        let mut rng = Rng::from_seed(3);
+        let (mut moved, mut searched) = (0, 0);
+        for seed in 1..=12 {
+            let mut s = GameState::new(Ruleset::Classic, 2, seed);
+            for (p, colors) in [(0, [Brown, Utility]), (1, [DarkBlue, LightBlue])] {
+                for color in colors {
+                    for zone in 0..3 {
+                        let from = if zone < 2 { &mut s.players[zone].hand } else { &mut s.draw_pile };
+                        let (cards, rest) = from.iter().partition(|&&id| s.catalog[id as usize].kind == CardKind::Property(color));
+                        *from = rest;
+                        let cards: Vec<u16> = cards;
+                        cards.into_iter().for_each(|id| s.players[p].sets[color.idx()].push(id));
+                    }
                 }
-            });
+            }
+            assert!(DealFishBot::tight_race(&s, 0));
+            let mut bill = s.clone();
+            let bank: Vec<u16> = bill.draw_pile.drain(..4).collect();
+            bill.players[0].bank = bank;
+            bill.decision = PendingDecision::PayDebt { payer: 0, creditor: 1, amount: 3, paid: 0 };
+            for s in [s, bill] {
+                let legal = s.legal_actions();
+                let other = s.determinize(0, &mut rng);
+                moved += (s.players[1].hand != other.players[1].hand) as u32;
+                let (a, b) = (bot.rate(&s, &legal, &[]), bot.rate(&other, &legal, &[]));
+                assert_eq!((a.best, &a.move_wp), (b.best, &b.move_wp));
+                let mut old = fish(Ruleset::Classic, 2);
+                old.up = Upgrades::GEN0;
+                searched += (old.rate(&s, &legal, &[]).move_wp != a.move_wp) as u32;
+            }
         }
-        assert!(rescued > 20);
+        assert!(moved > 20 && searched > 5, "{moved} {searched}");
     }
 
     #[test]

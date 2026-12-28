@@ -1588,55 +1588,6 @@ pub(crate) fn after_counter(landed: &GameState, me: usize) -> GameState {
     s
 }
 
-fn lethal_possible(s: &GameState, me: usize) -> bool {
-    let cat = &s.catalog;
-    let ps = &s.players[me];
-    let needed = 3usize.saturating_sub(ps.complete_sets_count(cat) as usize);
-    if needed == 0 {
-        return true;
-    }
-    let plays = s.plays_left as usize;
-    let mut deficits = [usize::MAX; NUM_COLORS];
-    for c in Color::ALL {
-        if !ps.is_complete_set(c, cat) {
-            deficits[c.idx()] = c.set_size().saturating_sub(ps.sets[c.idx()].len()).max(1);
-        }
-    }
-    deficits.sort_unstable();
-    let table_wilds = ps
-        .sets
-        .iter()
-        .flatten()
-        .filter(|&&id| !matches!(cat[id as usize].kind, CardKind::Property(_)))
-        .count();
-    let flips = table_wilds.min(s.flips_left as usize);
-    let opponents = || s.players.iter().enumerate().filter(|&(o, _)| o != me).map(|(_, os)| os);
-    let opp_sets = opponents().any(|os| os.complete_sets_count(cat) > 0);
-    let opp_many = opponents().any(|os| os.total_properties() >= 2);
-    let opp_broke = opponents().any(|os| os.total_properties() > 0 && os.total_payable_value(cat) <= 32);
-    let bulk = ps
-        .hand
-        .iter()
-        .filter(|&&id| match cat[id as usize].kind {
-            CardKind::DealBreaker => opp_sets,
-            CardKind::SuperSlyDeal | CardKind::Repossession | CardKind::MarketCrash => opp_many,
-            CardKind::Yoink
-            | CardKind::DebtCollector
-            | CardKind::WildRent
-            | CardKind::WildDoubleRent
-            | CardKind::DualRent(_, _)
-            | CardKind::DualDoubleRent(_, _) => opp_broke,
-            _ => false,
-        })
-        .count();
-    (0..=bulk.min(needed).min(plays)).any(|j| {
-        deficits[..needed - j]
-            .iter()
-            .fold(0usize, |sum, &d| sum.saturating_add(d))
-            <= plays - j + flips
-    })
-}
-
 impl<'a> Planner<'a> {
     fn new(belief: &'a Belief) -> Self {
         Self {
@@ -1882,6 +1833,55 @@ impl<'a> Planner<'a> {
     }
 
     /// Cheap upper bound on whether the third set can still arrive this turn.
+    fn lethal_possible(&self, s: &GameState) -> bool {
+        let cat = &s.catalog;
+        let ps = &s.players[self.me];
+        let needed = 3usize.saturating_sub(ps.complete_sets_count(cat) as usize);
+        if needed == 0 {
+            return true;
+        }
+        let plays = s.plays_left as usize;
+        let mut deficits = [usize::MAX; NUM_COLORS];
+        for c in Color::ALL {
+            if !ps.is_complete_set(c, cat) {
+                deficits[c.idx()] = c.set_size().saturating_sub(ps.sets[c.idx()].len()).max(1);
+            }
+        }
+        deficits.sort_unstable();
+        let table_wilds = ps
+            .sets
+            .iter()
+            .flatten()
+            .filter(|&&id| !matches!(cat[id as usize].kind, CardKind::Property(_)))
+            .count();
+        let flips = table_wilds.min(s.flips_left as usize);
+        let opponents = || s.players.iter().enumerate().filter(|&(o, _)| o != self.me).map(|(_, os)| os);
+        let opp_sets = opponents().any(|os| os.complete_sets_count(cat) > 0);
+        let opp_many = opponents().any(|os| os.total_properties() >= 2);
+        let opp_broke = opponents().any(|os| os.total_properties() > 0 && os.total_payable_value(cat) <= 32);
+        let bulk = ps
+            .hand
+            .iter()
+            .filter(|&&id| match cat[id as usize].kind {
+                CardKind::DealBreaker => opp_sets,
+                CardKind::SuperSlyDeal | CardKind::Repossession | CardKind::MarketCrash => opp_many,
+                CardKind::Yoink
+                | CardKind::DebtCollector
+                | CardKind::WildRent
+                | CardKind::WildDoubleRent
+                | CardKind::DualRent(_, _)
+                | CardKind::DualDoubleRent(_, _) => opp_broke,
+                _ => false,
+            })
+            .count();
+        (0..=bulk.min(needed).min(plays)).any(|j| {
+            deficits[..needed - j]
+                .iter()
+                .fold(0usize, |sum, &d| sum.saturating_add(d))
+                <= plays - j + flips
+        })
+    }
+
     fn lethal_candidates(&self, s: &GameState, beliefs: &JsnBeliefs) -> Vec<Action> {
         let cat = &s.catalog;
         let ps = &s.players[self.me];
@@ -1940,7 +1940,7 @@ impl<'a> Planner<'a> {
         if let Some(w) = s.winner {
             return ((w == self.me) as u8 as f64, None);
         }
-        if s.is_draw || self.nodes >= self.limit || !lethal_possible(s, self.me) {
+        if s.is_draw || self.nodes >= self.limit || !self.lethal_possible(s) {
             return (0.0, None);
         }
         let key = state_key(s, beliefs);
@@ -2079,23 +2079,11 @@ impl GrandmasterBot {
         if !matches!(state.decision, PendingDecision::MainTurn) {
             return None;
         }
-        self.lethal_within(state, pay_for_counters, self.lethal_budget)
-    }
-
-    /// `find_lethal_with` for a simulated player: nothing unless their own cards could win this turn.
-    pub(crate) fn quick_lethal(&self, state: &GameState, nodes: usize) -> Option<(Action, f64)> {
-        let main = matches!(state.decision, PendingDecision::MainTurn) && state.debts_due == 0;
-        (main && lethal_possible(state, state.active_player)).then(|| self.lethal_within(state, false, nodes)).flatten()
-    }
-
-    fn lethal_within(&self, state: &GameState, pay_for_counters: bool, nodes: usize) -> Option<(Action, f64)> {
         let belief = Belief::with_memory(state, state.active_player, self.use_public_memory);
         let blind = blind_state(state, state.active_player);
         let mut planner = Planner::new(&belief);
         planner.pay_for_counters = pay_for_counters;
-        planner.limit = nodes;
-        let (p, action) = planner.lethal(&blind, &belief.jsn);
-        action.map(|a| (a, p))
+        self.lethal_from(&mut planner, &blind)
     }
 
     fn lethal_from(&self, planner: &mut Planner, blind: &GameState) -> Option<(Action, f64)> {

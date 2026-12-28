@@ -14,11 +14,8 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
     for part in parts.split('+') {
         match part {
             "gen0" => up = Upgrades::GEN0,
-            "lethal" => up.lethal = true,
+            "gen1" => up = Upgrades::GEN1,
             "endgame" => up.endgame = true,
-            "horizon" => up.horizon = true,
-            "rescue" => up.rescue = true,
-            "belief" => up.belief = true,
             "payments" => up.payments = true,
             _ => return Err(format!("unknown engine {part}")),
         }
@@ -235,7 +232,7 @@ mod tests {
             assert_eq!((score.wins, score.changed), (line.winner.is_some() as usize, 0));
             assert!((score.tally.miss - line.tally.miss).abs() < 1e-9);
         }
-        assert!(contender("lethal+rescue", &net).unwrap().bot.up.rescue);
+        assert!(contender("gen1", &net).unwrap().bot.up == Upgrades::GEN1);
         assert!(contender("nonsense", &net).is_err());
     }
 }

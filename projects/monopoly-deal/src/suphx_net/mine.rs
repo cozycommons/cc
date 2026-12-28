@@ -20,6 +20,7 @@ fn move_class(s: &GameState, a: Action) -> &'static str {
     let me = &s.players[s.decision_player()];
     let cat = &s.catalog;
     let kind = action_kind(s, a);
+    let kind_of = |id: u16| is_wild(cat[id as usize].kind);
     match a {
         EndTurn => "end the turn",
         BankCard { .. } if matches!(kind, Some(CardKind::Money(_))) => "bank money",
@@ -55,7 +56,17 @@ fn move_class(s: &GameState, a: Action) -> &'static str {
         AcceptEffect => "let it through",
         PlayJsn { .. } => "say no",
         PayBank { .. } => "pay cash",
-        PayProp { .. } | PayBuilding { .. } => "pay property",
+        PayBuilding { .. } => "give up a building",
+        PayProp { color, prop_idx } => {
+            let cards = &me.sets[color.idx()];
+            match (me.breaks_set(color, prop_idx as usize, cat), kind_of(cards[prop_idx as usize]), cards.len()) {
+                (true, ..) => "break a full set",
+                (_, true, _) => "give up a wild",
+                (_, _, 1) => "give up a lone property",
+                _ if me.is_complete_set(color, cat) => "give up a spare property",
+                _ => "break a growing set",
+            }
+        }
         DiscardCard { .. } => "discard",
         _ => "pick a card",
     }
@@ -63,6 +74,15 @@ fn move_class(s: &GameState, a: Action) -> &'static str {
 
 fn motif(s: &GameState, a: Action, b: Action) -> String {
     let (one, two) = (move_class(s, a), move_class(s, b));
+    let bill = |a: Action| match a {
+        Action::PayBank { bank_idx } => {
+            Some(s.catalog[s.players[s.decision_player()].bank[bank_idx as usize] as usize].bank_value)
+        }
+        _ => None,
+    };
+    if let (Some(x), Some(y)) = (bill(a), bill(b)) {
+        return if x > y { "pay with a bigger bill" } else { "pay with a smaller bill" }.into();
+    }
     if one == two {
         format!("{one}: another choice")
     } else {
