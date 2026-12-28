@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Apply the CPU and memory tiers in docs/vps-resource-defaults.md to running containers.
 # Containers are matched by name and Coolify label, so a redeploy or a recreated app
-# keeps its tier. Runs as root from cozy-qos.timer; safe to repeat.
+# keeps its tier. Runs as root from cozy-qos.timer or cron, and after each GHCR deploy;
+# safe to repeat. --apply is the default.
 set -euo pipefail
 
 cgroup_root="${COZY_QOS_CGROUP_ROOT:-/sys/fs/cgroup}"
@@ -10,12 +11,12 @@ failures=0
 floors=""
 
 usage() {
-  echo "Usage: cozy-qos-apply.sh [--dry-run]" >&2
+  echo "Usage: cozy-qos-apply.sh [--apply | --dry-run]" >&2
   exit 2
 }
 
 case "${1:-}" in
-  "") ;;
+  "" | --apply) ;;
   --dry-run) dry_run=1 ;;
   *) usage ;;
 esac

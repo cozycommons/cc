@@ -24,9 +24,9 @@ class Sandbox(unittest.TestCase):
 
 
 class TrendTests(Sandbox):
-    def trend(self, *rows):
+    def trend(self, *rows, flags=()):
         self.log.write_text("\n".join([HEADER, *rows]) + "\n")
-        result = self.run_script("vps-health.sh", "--trend")
+        result = self.run_script("vps-health.sh", "--trend", *flags)
         self.assertEqual(result.returncode, 0, result.stderr)
         return [line.split() for line in result.stdout.splitlines()]
 
@@ -62,11 +62,35 @@ class TrendTests(Sandbox):
         self.assertIn("Fridge used 0 no data".split(), lines)
         self.assertIn("api 1 42.0M 42.0M +0.0M 42.0M 3".split(), lines)
 
+    def test_past_containers_are_hidden_unless_all_is_given(self):
+        rows = [
+            "2026-01-01T00:00:00Z,host,system,5.0,avail=3000M;swap=10M,200",
+            *(f"2026-01-01T00:00:00Z,ctr,old-{number:02},1.0,{100 + number}.0,2" for number in range(40)),
+            "2026-01-01T00:05:00Z,ctr,live-big,1.0,500.0,9",
+            "2026-01-01T00:05:00Z,ctr,live-small,1.0,1.0,1",
+            # Docker did not answer for the newest sample, so it holds the host only.
+            "2026-01-01T00:10:00Z,host,system,5.0,avail=2000M;swap=10M,200",
+        ]
+        names = {f"old-{number:02}" for number in range(40)} | {"live-big", "live-small"}
+
+        lines = self.trend(*rows)
+        shown = [line[0] for line in lines if line and line[0] in names]
+        # The 15 largest peaks are live-big and 14 past containers. live-small shows because it is live.
+        self.assertEqual(shown, ["live-big", *(f"old-{number}" for number in range(39, 25, -1)), "live-small"])
+        self.assertIn("26 past containers hidden. Add --all to list them.".split(), lines)
+        self.assertLess(lines.index("Memory available 2 3000M 2000M -1000M 2000M".split()),
+                        lines.index("--- CONTAINER MEMORY ---".split()))
+
+        lines = self.trend(*rows, flags=["--all"])
+        self.assertEqual({line[0] for line in lines if line and line[0] in names}, names)
+        self.assertNotIn("hidden.", [word for line in lines for word in line])
+
     def test_missing_or_empty_log_and_bad_flag(self):
         self.assertIn("No metrics logged yet", self.run_script("vps-health.sh", "--trend").stdout)
         self.log.write_text(HEADER + "\n")
         self.assertEqual(self.run_script("vps-health.sh", "--trend").returncode, 0)
-        self.assertEqual(self.run_script("vps-health.sh", "--trends").returncode, 2)
+        for flags in (["--trends"], ["--all"], ["--trend", "--everything"]):
+            self.assertEqual(self.run_script("vps-health.sh", *flags).returncode, 2)
 
 
 class LoggerTests(Sandbox):

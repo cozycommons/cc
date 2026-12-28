@@ -7,7 +7,8 @@ references. No Supabase or Crowdset dependency is required.
 
 Docker probes `/compute/health` every 30 seconds. The probe reads the jobs
 table inside a write transaction with a one-second lock timeout. A missing
-table or unavailable database returns HTTP 503. This checks the queue API.
+table or unavailable database returns HTTP 503. This checks the queue API; a worker
+container needs a different check, see [Worker health](#worker-health).
 A healthy API can still have no eligible workers. Authenticated callers
 (using either the worker token or a project producer token) can query
 `GET /compute/status` before promising execution capacity; see
@@ -121,7 +122,12 @@ claim and finish jobs but cannot submit. Use HTTPS outside loopback.
   A heartbeat failure noticed after the handler has exited does not discard its result.
 - Failed claims are logged to stderr at most once a minute per queue source, with the
   exception type and HTTP status only. Messages are left out because they can contain URLs.
-- Resource declarations are admission checks, **not per-job CPU/RAM limits**.
+- Resource declarations are admission checks, **not enforced per-job CPU/RAM limits**.
+  The worker passes the claimed `cpu` to the handler as `CC_JOB_CPU`, `OMP_NUM_THREADS`,
+  `OPENBLAS_NUM_THREADS`, `MKL_NUM_THREADS` and `FFMPEG_THREADS`, replacing any inherited
+  values, so thread pools that honor them stay in budget. Pass `FFMPEG_THREADS` to FFmpeg's
+  `-threads` yourself; FFmpeg does not read it. Handlers also run at a nice value 5 higher
+  than the worker, where the host allows it, so interactive work gets the CPU first.
   Use systemd/Docker to cap the worker as a whole. Per-job containers, sharing one
   GPU between jobs, untrusted-code isolation, cancellation, and a live progress
   reporting SDK are outside v1. Handlers are trusted repository code.
@@ -169,17 +175,50 @@ refresh the time. `GET /compute/status` returns:
 | `counts` | Jobs by state |
 | `oldest_queued_seconds` | Age of the oldest queued job, or null |
 | `online_workers` | Workers seen in the last 120 seconds |
+| `queued_by_type` | Queued jobs by job type |
+| `oldest_queued_age_s` | Same value as `oldest_queued_seconds` |
+| `stalled` | True when jobs are queued and either no worker is online or the oldest was submitted over 600 seconds ago |
+| `total_capacity` | Advertised `cpu`, `memory_mb` and `gpu`, summed over online workers |
+| `busy_capacity` | The same resources held by running jobs on online workers |
 | `available_capacity` | Free `slots`, `cpu`, `memory_mb` and `gpu`, summed over online workers that have a free slot |
-| `workers` | The 20 most recently seen: `worker`, `last_seen`, `last_seen_seconds_ago`, `online`, `capacity`, `types`, `max_jobs`, `running`, `succeeded`, `failed` |
+| `workers` | The 20 most recently seen: `worker`, `last_seen`, `last_seen_seconds_ago`, `online`, `capacity`, `types`, `max_jobs`, `running`, `succeeded`, `failed`, `running_jobs` (same as `running`), `busy_cpu`, `busy_memory_mb`, `busy_gpu`, `free_cpu`, `free_memory_mb` |
 
 - `available_capacity` is a fleet total. A single job must still fit on one worker.
+- Busy values use the resources each job was claimed with, as in [Scheduling](#scheduling).
+- `free_cpu` and `free_memory_mb` ignore slots, so a worker with no free slot can still
+  show free CPU. Use `available_capacity` to see what can be claimed. Both are 0 beside a
+  running job whose needs are unknown.
+- Queue age counts from submission, so a job requeued after a long failed attempt can
+  set `stalled` at once.
 - `succeeded` and `failed` cover retained jobs only, so they drop after a cleanup.
-- `capacity` and `max_jobs` are null, and `types` is empty, for a worker known only
+- `capacity`, `max_jobs`, `free_cpu` and `free_memory_mb` are null, and `types` is empty, for a worker known only
   from old jobs.
 - A combined Crowdset worker does not contact this queue during a Crowdset job. It
   shows as offline once that job passes 120 seconds, and returns when it finishes.
 - Every producer token can read this endpoint, including worker names and other
   projects' job types.
+
+## Worker health
+
+A worker with `CC_WORKER_HEALTH_FILE` set replaces that file on every poll and on every
+heartbeat of a running job (every 15 seconds). The Docker image sets it to
+`/tmp/compute-worker.alive`; elsewhere it is off unless you set it. A write failure is
+logged once and does not stop jobs, but the file then goes stale.
+
+The image's default `HEALTHCHECK` probes the API. For a container that runs
+`python -m compute.worker`, override the health command:
+
+```sh
+docker run --health-cmd 'python -m compute.healthcheck --mode worker --max-age 90' \
+  --health-interval 30s --health-timeout 10s --health-start-period 15s --health-retries 3 ...
+```
+
+- `--mode worker` fails if the file is missing, older than `--max-age` seconds (default
+  90), or not a regular file. Symlinks are rejected.
+- `--mode api` (the default) requests `/compute/health` on `127.0.0.1`, port `PORT` or 8011.
+- This shows that the worker process is alive, not that it can reach the queue. A worker
+  that is offline from the API stays healthy, because restarting it would not help.
+- Keep `--max-age` well above 15 seconds. Give each worker on a shared host its own file.
 
 ## Retention
 
@@ -252,7 +291,12 @@ does not provision Coolify, deploy a service, or modify the PC's live configurat
 - `media.render_edit@1` (`cpu=4`, `memory_mb=8192`, `gpu=1`, 3600s timeout): downloads presigned source URLs, renders clip segments + concatenates, and uploads the output MP4 via presigned `PUT`.
 - `media.generate_proxy@1` (`cpu=2`, `memory_mb=4096`, `gpu=1`, 1800s timeout): downloads a presigned source video, transcodes a 720p H.264 proxy, and uploads it via presigned `PUT`.
 
-A proxy is limited to 512 MiB, and FFmpeg exits successfully when it stops at that limit.
+A proxy is limited to 512 MiB. Its peak video bitrate is 3.5 Mbps for sources up to about
+18 minutes, then falls with duration so the file still fits: about 1.4 Mbps at 45 minutes and
+420 kbps at 2 hours. It never goes below 300 kbps, so sources over about 2.5 hours can still
+reach the limit. Both jobs limit FFmpeg's decoder, encoder and filter threads to the job's CPUs.
+
+FFmpeg exits successfully when it stops at the size limit.
 The job therefore probes the proxy before uploading it, and fails if it has no duration or
 its video or first audio track ends early (more than 1% short, bounded to 0.5 to 2 seconds).
 
@@ -266,7 +310,7 @@ PYTHONPATH=projects/commons/backend python -m pytest projects/commons/backend/co
 
 Tests cover a second project's declaration, restart persistence, concurrent claims,
 parallel workers, slot and resource admission, claimed resources across deploys,
-worker registration, retention, publication retries, claim failure logging,
+worker registration, fleet capacity, thread budgets, health checks, retention, publication retries, claim failure logging,
 project authorization, resource filtering, lease expiry, bounded retries, result
 validation/replay, real handler subprocesses, timeout termination, source rotation,
 and updater pauses. CI runs this lightweight suite only for compute/infrastructure

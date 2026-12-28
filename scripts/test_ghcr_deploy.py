@@ -2,7 +2,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -32,6 +34,7 @@ class Host:
         self.attestation = (0, "")
         self.digest_output = (DIGEST + "\n", "")
         self.rollback_code = 0
+        self.qos = (0, "tier 0\n")
         for name, value in changes.items():
             setattr(self, name, value)
 
@@ -75,6 +78,10 @@ class Host:
             return self.rollback_code, "Post-rollback health: ok (status=ready)\n"
         if head[:1] == ["cozy-rollback"]:
             return self.guard
+        if head[:1] == ["timeout"]:
+            if isinstance(self.qos, Exception):
+                raise self.qos
+            return self.qos
         raise AssertionError(args)
 
     def called(self, *prefix):
@@ -82,10 +89,10 @@ class Host:
 
 
 class GhcrDeployTests(unittest.TestCase):
-    def run_main(self, host, *argv):
+    def run_main(self, host, *argv, qos_script="/nonexistent/cozy-qos-apply.sh"):
         out, err = io.StringIO(), io.StringIO()
         free = iter([5000, 5000, 4800])
-        with patch.object(ghcr, "run", host.run), patch.object(ghcr, "fetch_attestation_bundles", lambda _d: [{"mediaType": "application/vnd.dev.sigstore.bundle+json"}]), patch.object(ghcr.time, "sleep"), patch.object(
+        with patch.object(ghcr, "QOS_SCRIPT", qos_script), patch.object(ghcr, "run", host.run), patch.object(ghcr, "fetch_attestation_bundles", lambda _d: [{"mediaType": "application/vnd.dev.sigstore.bundle+json"}]), patch.object(ghcr.time, "sleep"), patch.object(
             ghcr.shutil, "disk_usage", lambda path: SimpleNamespace(free=next(free) * ghcr.MIB)
         ), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = ghcr.main(["backend", *argv])
@@ -207,6 +214,53 @@ class GhcrDeployTests(unittest.TestCase):
         self.assertIn(["--image", IMAGE, "--tag", TAG, "--apply"], [host.called("cozy-env")[0][3:]])
         self.assertIn("5000 -> 4800 MiB (-200 MiB)", out)
         self.assertRegex(out, r"Elapsed: \d+s")
+
+    def qos_script(self, mode=0o700):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = os.path.join(folder.name, "cozy-qos-apply.sh")
+        os.close(os.open(path, os.O_CREAT | os.O_WRONLY, mode))
+        return path
+
+    def test_healthy_deploy_reapplies_qos_last(self):
+        host, script = Host(), self.qos_script()
+        code, _, err = self.run_main(host, "--tag", TAG, "--apply", qos_script=script)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(host.calls[-1], ["timeout", "60", script, "--apply"])
+        self.assertEqual(len(host.called("timeout")), 1)
+
+    def test_qos_needs_an_installed_script_and_a_healthy_deploy(self):
+        for script in ("/nonexistent/cozy-qos-apply.sh", self.qos_script(mode=0o600)):
+            host = Host()
+            code, _, err = self.run_main(host, "--tag", TAG, "--apply", qos_script=script)
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(host.called("timeout"), [])
+        script = self.qos_script()
+        for host, argv, expected in (
+            (Host(), [], 0),
+            (Host(statuses=["failed"]), ["--apply"], 1),
+            (Host(running_digest=OTHER), ["--apply"], 1),
+        ):
+            self.assertEqual(self.run_main(host, "--tag", TAG, *argv, qos_script=script)[0], expected)
+            self.assertEqual(host.called("timeout"), [])
+
+    def test_qos_failure_only_warns(self):
+        for qos, reason in (
+            ((1, "", "cozy-qos: could not write memory.low for abcdefghijklmnopqrstuvwx-1\n"),
+             "could not write memory.low for <uuid>-1"),
+            ((124, ""), "exit code 124"),
+            (ghcr.Failure("sudo -n timeout 60 timed out"), "timed out"),
+            (PermissionError("denied"), "PermissionError"),
+        ):
+            with self.subTest(qos=qos):
+                host = Host(qos=qos)
+                code, out, err = self.run_main(host, "--tag", TAG, "--apply", qos_script=self.qos_script())
+                self.assertEqual(code, 0)
+                self.assertIn("backend: healthy on", out)
+                self.assertIn("Warning: container QoS was not reapplied", err)
+                self.assertIn(reason, err)
+                self.assertEqual(host.called("cozy-rollback", "--rollback"), [])
+                self.assertEqual(len(host.called("cozy-env")), 1)
 
     def test_recovered_rollback_is_still_a_failed_deploy(self):
         output = "backend: triggering automatic rollback to sha-ba98765\nbackend: rollback recovery ok\n"

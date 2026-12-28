@@ -21,7 +21,21 @@ projects/commons/web/dist-mcp-app
 .crowdset
 .crowdset-venv
 **/__pycache__
+**/*.py[cod]
 **/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.venv
+**/venv
+**/.coverage
+**/htmlcov
+
+# Local logs, databases, and editor or OS files.
+**/*.log
+**/*.sqlite*
+**/.DS_Store
+**/.idea
+**/.vscode
 
 # Retain exclusions for pre-rename local data and environments.
 .crowd-set/

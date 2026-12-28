@@ -187,6 +187,8 @@ health probes and mounts. A registry cutover is a separate deployment change.
 
 - **Usage:** [`scripts/vps-health.sh`](../scripts/vps-health.sh) shows a live snapshot. With
   `--trend` it shows container memory plus host memory, swap, root disk and Fridge over time.
+  The container table lists live containers and the 15 largest peaks. Add `--all` for every
+  logged container.
   [`scripts/vps-metrics-log.sh`](../scripts/vps-metrics-log.sh) records the samples
   ([install](vps-resource-defaults.md#usage-samples)).
 - **Deploys:** [`scripts/deploy-metrics.py`](../scripts/deploy-metrics.py) scores each core
@@ -227,6 +229,13 @@ health probes and mounts. A registry cutover is a separate deployment change.
   after its deploy started is recorded as `failed_digest` in
   `~/.local/state/cozy-ghcr-sync/<app>.json` and skipped until `:main` moves. To try the same
   release again, run `cozy-ghcr-deploy` by hand. A second run exits while the first holds the lock.
+  - **Alerts:** a failed release sends one ntfy alert, and the next release that deploys sends
+    one recovery notice. Each is tried once, so check the cron log if ntfy was unreachable.
+  - **Topic file:** `--alert-topic-file` or `COZY_ALERT_TOPIC_FILE`, by default
+    `/etc/cozy-alerts/ntfy-topic`. It must be a mode `0600` regular file owned by the user that
+    runs the sync. If that user is not root, it cannot read the root-only default, so give it
+    its own copy and point the sync at that. A missing file turns alerts off silently, and any
+    other problem prints a warning. Neither affects a deploy.
 - **Health-gated verification and automated rollback:** [`scripts/cozy-rollback.py`](../scripts/cozy-rollback.py)
   (installed on `cozy-vps` as `/usr/local/bin/cozy-rollback`) checks all four core services and
   their local rollback candidates (`cozy-rollback --check`), previews or executes rollbacks
