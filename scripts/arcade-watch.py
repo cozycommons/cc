@@ -137,6 +137,19 @@ def check_shelf(report):
     del report['stage']
 
 
+def delivery_failure(page, reason):
+    # Relay only a bounded count and a lookup code. Never forward free text from the browser.
+    pending = page['count'] - page['told']
+    if pending <= 0:
+        return Failure(reason)
+    summary = f"{reason}, {min(pending, 99999)} unreported"
+    launches = page.get('launches') or []
+    code = launches[-1].get('code') if launches else None
+    if isinstance(code, str) and re.fullmatch(r'CZ-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}', code):
+        summary += f", latest {code}"
+    return Failure(summary)
+
+
 def check_pager(now):
     key = (CONFIG / 'perf.key').read_text().strip()
     if not key:
@@ -148,7 +161,7 @@ def check_pager(now):
         if page['closed_at'] is not None:
             continue
         if page['failed_sends'] > 0:
-            raise Failure('delivery failed')
+            raise delivery_failure(page, 'delivery failed')
         if page['count'] > page['told']:
             pending = page['count'] - page['told']
             launches = page.get('launches', [])
@@ -156,7 +169,7 @@ def check_pager(now):
             if launches:
                 since = launches[max(0, len(launches) - pending)]['at']
             if now - datetime.fromisoformat(since.replace('Z', '+00:00')).timestamp() > OVERDUE:
-                raise Failure('delivery overdue')
+                raise delivery_failure(page, 'delivery overdue')
 
 
 def check_game(report, slot):

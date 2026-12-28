@@ -193,6 +193,18 @@ class WatchTests(unittest.TestCase):
         pager['configured'] = False
         self.assertEqual(self.sample(36)['status'], 'failed')
 
+    def test_failed_pager_relays_only_pending_count_and_photo_code(self):
+        (self.root / 'perf.key').write_text('private-read')
+        launch = dict(name='private-name', code='CZ-TT6H-CYW2')
+        page = dict(count=8, told=2, failed_sends=4, closed_at=None, launches=[launch])
+        self.routes['/v1/pager'] = self.json(dict(configured=True, pages=[page]))
+        self.assertIsNone(self.sample(0)['message'])
+        self.sample(5)
+        self.assertEqual(self.notices(), ['Arcade watchdog: pager delivery failed, 6 unreported, latest CZ-TT6H-CYW2'])
+        launch['code'] = 'private-data'
+        self.assertEqual(self.sample(10)['checks']['pager']['error'], 'delivery failed, 6 unreported')
+        self.assertEqual(len(self.notices()), 1)
+
     def test_offline_sleep_confirmation_repeat_and_recovery(self):
         with patch.dict(self.routes, {'/ready': (503, 'text/plain', b'private-error')}):
             self.sample(0)

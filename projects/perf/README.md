@@ -103,6 +103,10 @@ interval. Compare request IDs and timestamps before attributing a failure to a f
 
 ## The pager
 
+Reports received more than five minutes after the event still page with their original time.
+They cannot confirm a current outage or trigger the fixer. If delivery fails repeatedly, the
+laptop watchdog includes the outstanding count and latest valid photo code in its own alert.
+
 Every failure screen that someone saw pages a phone through [ntfy](https://ntfy.sh), with the game, what the browser saw,
 the photo code and a page number. It does not wait for an issue, and people signed out count too.
 

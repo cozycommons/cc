@@ -86,7 +86,7 @@ test("repeats are gathered for five minutes, and quiet closes the page", async (
   expect(titles(await ring(5 * MINUTE))).toEqual(["Still failing: 3 loads"]);
   expect((await ring(10 * MINUTE)).posts).toEqual([]);
   expect(await ring(11 * MINUTE)).toMatchObject({ posts: [{ body: { title: "No new failures for 10 minutes" } }], wake: null });
-  await send([stuck()]);
+  await send([stuck({ at: NOW + 11 * MINUTE })]);
   expect(titles(await ring(12 * MINUTE))).toEqual(["snow-friends did not open"]);
 });
 
@@ -115,6 +115,16 @@ test("the three games of 2026-12-27 call the fixer once, with nothing a player s
   expect(posts[1].body).toEqual({ event: "arcade_failure_confirmed", page: expect.any(Number) });
   await send([stuck()]);
   expect(titles(await ring(6 * MINUTE))).toEqual(["Still failing: 4 loads"]);
+});
+
+test("late deliveries page with their original date but cannot confirm a current outage", async () => {
+  const at = NOW - 24 * 60 * MINUTE;
+  await send([stuck({ at }), stuck({ at, game: "gobble-town" }), stuck({ at, game: "splash-pond" })]);
+  const { posts } = await ring();
+  expect(posts).toHaveLength(1);
+  expect(posts[0].body.title).toBe("Delayed failure reports");
+  expect(posts[0].body.message).toContain(new Date(at).toISOString());
+  expect(await perf.pager()).toMatchObject({ pages: [{ fixer_at: null }] });
 });
 
 test("one failure, or any number from people signed out, never calls the fixer", async () => {
@@ -197,9 +207,10 @@ test("asking about the pager mends an open page that lost its alarm", async () =
 test("the fixer is called at most three times a day", async () => {
   let calls = 0;
   for (let n = 0; n < 5; n += 1) {
-    await perf.setClock(NOW + n * 60 * MINUTE);
-    await send([stuck()]);
-    await send([stuck()], "bbbbbbbbbbbbbbbb");
+    const at = NOW + n * 60 * MINUTE;
+    await perf.setClock(at);
+    await send([stuck({ at })]);
+    await send([stuck({ at })], "bbbbbbbbbbbbbbbb");
     calls += titles(await ring(n * 60 * MINUTE)).filter((title) => title === FIXER).length;
     await ring((n * 60 + 11) * MINUTE);
   }

@@ -195,13 +195,17 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
   protected async wake(at: number) { await this.ctx.storage.setAlarm(at); }
 
   protected async post(url: string, body: object, headers: Record<string, string> = {}) {
+    const destination = url === NTFY_URL ? "ntfy" : "fixer";
     try {
       const response = await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(10_000),
       });
-      await response.body?.cancel();
+      if (!response.ok) console.error(JSON.stringify({ event: "pager_http_failure", destination, status: response.status }));
+      await response.body?.cancel().catch(() => {});
       return response.ok;
-    } catch {
+    } catch (error) {
+      const reason = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network";
+      console.error(JSON.stringify({ event: "pager_request_failed", destination, reason }));
       return false;
     }
   }
