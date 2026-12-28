@@ -248,7 +248,7 @@ describe("when something is missing", () => {
     await tap("Cantonese");
     await pass(2_200);
     await tap("No");
-    expect(document.querySelector(".lc-note")?.textContent).toContain("can't say Cantonese");
+    expect(document.querySelector(".lc-note")?.textContent).toContain("No Cantonese voice on this device.");
     await tap("Not now");
     await tap("Skip this");
     await until("Start here");

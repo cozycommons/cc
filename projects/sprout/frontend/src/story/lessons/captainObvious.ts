@@ -75,7 +75,7 @@ function story(lane: StoryLane): Story {
           { id: "friendly", picture: "t-friendly", name: "Friendly", right: true },
           { id: "rude", picture: "t-rude", name: "Rude" },
         ],
-        then: { picture: "n-two-yep", line: say.shop, note: "Friendly. It is how neighbours say hello." },
+        then: { picture: "n-two-yep", line: say.shop, note: "It is how neighbours say hello." },
       },
       ...passer("suit", "work", ["veg", "kid"]),
       ...passer("veg", "shop", ["wet", "suit"]),

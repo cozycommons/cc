@@ -50,9 +50,9 @@ const asks = {
   age: "Is your child four yet?",
   lane: "Which one do you want to speak?",
   background: "Did people speak it around you when you were small?",
-  beside: "Grown-up, please don't help. Laugh as much as you like.",
+  beside: "Grown-up, please don't help.",
   mic: "Can I listen to you talk?",
-  quiet: "No need to talk now. We'll start with a quiet one.",
+  quiet: "No need to talk now.",
 } as const satisfies Partial<Record<Step, string>>;
 type SpokenStep = keyof typeof asks;
 const isSpoken = (step: Step): step is SpokenStep => step in asks;
@@ -282,10 +282,7 @@ export function LevelCheck({ lane: current, prefs, onPrefsChange, onLaneChange, 
           <>
             <Ask onAgain={askAgain}>{asks.mic}</Ask>
             <div className="lc-stage" data-big><Picture id="microphone" /></div>
-            <p className="lc-note">
-              {noSound && `This device can't say ${labelOf(lane)}, so we left out the listening part. `}
-              The recording stays on this device.
-            </p>
+            <p className="lc-note">{noSound && `No ${labelOf(lane)} voice on this device. `}The recording stays on this device.</p>
             <div className="lc-foot">
               <Button className="sf-btn" disabled={asking} onClick={() => void listen()}>Yes</Button>
               <NotSure onClick={refuse}>Not now</NotSure>
@@ -381,9 +378,6 @@ function prefsAfter({ player, speaks_other, lines }: CheckInput, voiceRef: Voice
   };
 }
 
-const CAN = "Here is what you can already do with people.";
-const START = "Here is where we start.";
-
 /** One picture, one sentence, one button. A retake keeps lines it did not reach, so the saved lines are shown. */
 function Result({ lane, input, voiceRef, onLaneChange, onSaveCheck, onPrefsChange, onStart }: ResultProps) {
   const [first] = useState(input);
@@ -416,13 +410,7 @@ function Result({ lane, input, voiceRef, onLaneChange, onSaveCheck, onPrefsChang
   const level = shown.mouth.source === "unknown" ? 0 : shown.mouth.level;
   const sentence = sentenceFor(shown, planOf(shown, first));
   useEffect(() => {
-    if (saved) {
-      tell(async (voice) => {
-        await voice.english(level > 0 ? CAN : "");
-        await voice.english(sentence);
-        await voice.english(START);
-      });
-    }
+    if (saved) tell((voice) => voice.english(sentence));
     // Said once, when the result is safe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saved, tell]);

@@ -216,14 +216,9 @@ export function Speak({ label = "Say it", waitMs = WAIT_MS, toldLabel = "I said 
   const status = hearing ? "Listening" : busy ? "Allow the microphone" : label;
   return (
     <div className="st-speak">
-      {ear.blocked ? (
+      {ear.blocked || slow ? (
         <>
-          <p className="st-note">No microphone. Say it out loud.</p>
-          {children ?? <Button className="sf-btn st-next" onClick={told}>{toldLabel}</Button>}
-        </>
-      ) : slow ? (
-        <>
-          <p className="st-note">The microphone is slow to open. Say it out loud.</p>
+          <p className="st-note">Say it out loud.</p>
           {children ?? <Button className="sf-btn st-next" onClick={told}>{toldLabel}</Button>}
         </>
       ) : (

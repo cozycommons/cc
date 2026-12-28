@@ -173,7 +173,7 @@ describe("the story player", () => {
     await press(button("Next"));
     expect(text()).toContain("Order dumplings.");
     await press(button("Say it"));
-    expect(text()).toContain("No microphone. Say it out loud.");
+    expect(text()).toContain("Say it out loud.");
     expect(text()).toContain("Then tap what you said.");
     expect(button("Not now")).toBeDefined();
     await press(button("A pillow"));

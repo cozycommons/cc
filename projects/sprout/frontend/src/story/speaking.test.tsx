@@ -261,7 +261,7 @@ describe("a speaking turn has consequences", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(6_500);
       });
-      expect(text()).toContain("The microphone is slow to open. Say it out loud.");
+      expect(text()).toContain("Say it out loud.");
       await act(async () => {
         button("I said it")?.click();
         await Promise.resolve();

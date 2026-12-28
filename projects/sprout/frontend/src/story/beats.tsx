@@ -375,7 +375,6 @@ function Ordering({ want, pair, help, ask, picture, onBrought, onwards }: Orderi
       <div className="st-talk">
         <h3 className="st-ask">{ask}</h3>
         <LineCard line={want.line} meaning marks={marks} said={want.said} />
-        {help && <p className="st-move">{pair[0].name} or {pair[1].name.toLowerCase()}. Only the tune differs.</p>}
         {lost && <p className="st-note">{lost === "unclear" ? "He did not catch that." : "Nothing heard."}</p>}
       </div>
       <div className="st-actions">
@@ -445,7 +444,6 @@ function Collect({ beat, onNext }: BeatProps<CollectBeat>) {
             </li>
           ))}
         </ul>
-        {missing.length > 0 && <p className="st-move">Tap one to order it.</p>}
       </div>
       <div className="st-actions">
         <Next onNext={onNext} label={missing.length === 0 ? "Next" : "Enough"} quiet={missing.length > 0} />

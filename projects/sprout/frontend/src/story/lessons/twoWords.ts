@@ -62,7 +62,7 @@ const story: Story = {
     firstSound("heat", "s-heat", heat, "want"),
     firstSound("member", "s-member", member, "have"),
     firstSound("code", "s-code", code, "have"),
-    { id: "till", kind: "show", picture: "s-fine", note: "The till again. Your answer decides what you get." },
+    { id: "till", kind: "show", picture: "s-fine", note: "Your answer decides what you get." },
     {
       id: "heat",
       kind: "reply",

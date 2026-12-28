@@ -154,7 +154,7 @@ export function StoryPlayer({ lesson, lane, prefs, shelf, onShelf, onFinish, onC
                   <Scene id={lesson.cover} wide />
                   <div className="st-talk">
                     <h2 className="st-cover-title">{lesson.title}</h2>
-                    <DialogDescription className="st-hook">{lesson.hook}</DialogDescription>
+                    <DialogDescription className="st-hidden">{lesson.hook}</DialogDescription>
                   </div>
                   <div className="st-actions">
                     <Button className="sf-btn st-next" autoFocus onClick={begin}>
