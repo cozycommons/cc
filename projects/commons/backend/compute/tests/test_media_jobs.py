@@ -16,6 +16,7 @@ from compute.media_jobs import (
     RenderEditInput,
     encoder_args,
     generate_proxy_job,
+    max_video_kbps_for_duration,
     render_edit_job,
 )
 
@@ -80,10 +81,21 @@ def test_registry_loads_media_jobs():
 
 
 def test_encoder_args_nvenc_and_libx264():
-    nv_4k = encoder_args(3840, 2160, 'h264_nvenc')
-    assert 'h264_nvenc' in nv_4k and '20' in nv_4k
+    nv_4k = encoder_args(3840, 2160, 'h264_nvenc', maxrate_kbps=20000)
+    assert 'h264_nvenc' in nv_4k and '22' in nv_4k and '20000k' in nv_4k and '40000k' in nv_4k
     cpu_720 = encoder_args(1280, 720, 'libx264')
-    assert 'libx264' in cpu_720 and '23' in cpu_720
+    assert 'libx264' in cpu_720 and '23' in cpu_720 and '-maxrate' not in cpu_720
+
+
+def test_max_video_kbps_stays_under_single_put_limit():
+    # Short 10-min 4K edit uses the 24 Mbps ceiling.
+    assert max_video_kbps_for_duration(10 * 60 * 1000, 3840, 2160) == 24000
+    # Long 45-min 4K edit scales bitrate down so total output stays under 4.6 GiB.
+    long_kbps = max_video_kbps_for_duration(45 * 60 * 1000, 3840, 2160)
+    assert 10000 <= long_kbps < 15000
+    assert (long_kbps + 256) * 1000 * (45 * 60) / 8 <= 5 * 1024**3
+    # 720p caps at 8 Mbps.
+    assert max_video_kbps_for_duration(10 * 60 * 1000, 1280, 720) == 8000
 
 
 @pytest.mark.skipif(
@@ -187,6 +199,7 @@ def test_render_edit_and_generate_proxy_mocked_ffmpeg(tmp_path, monkeypatch):
         assert out.duration_ms == 2000
         assert server.blobs['/out/render.mp4'] == b'fake-media-bytes'
         assert any('h264_nvenc' in c for c in commands)
+        assert list(rdir.iterdir()) == []
 
         pdir = tmp_path / 'mock_proxy'
         pdir.mkdir()
@@ -204,6 +217,7 @@ def test_render_edit_and_generate_proxy_mocked_ffmpeg(tmp_path, monkeypatch):
         assert pout.encoder == 'h264_nvenc'
         assert set(pout.uploaded) == {'thumbnail', 'proxy', 'audio'}
         assert server.blobs['/out/p.mp4'] == b'fake-media-bytes'
+        assert list(pdir.iterdir()) == []
     finally:
         server.close()
 

@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import threading
+import time
 
 from fastapi.testclient import TestClient
 import httpx
@@ -9,10 +10,11 @@ import pytest
 
 from compute.api import create_app
 from compute.client import Client
-from compute.jobs import Registry, Resources
+from compute.jobs import Job, Registry, Resources
 from compute.queue import Conflict, Queue
 from compute.runner import serve
-from compute.worker import Source
+from compute.tests.jobs_fixture import Input, Output, uppercase
+from compute.worker import Source, configured_max_jobs
 
 MODULES = ['compute.tests.jobs_fixture']
 
@@ -37,6 +39,29 @@ def test_health_requires_available_queue(queue):
         response = client.get('/compute/health')
         assert response.status_code == 503
         assert response.json() == {'ok': False}
+
+
+def test_status_reports_queue_depth_and_worker_activity(queue):
+    now = [1000.0]
+    queue.clock = lambda: now[0]
+    with TestClient(create_app(queue, {'alpha': 'producer'}, 'worker')) as client:
+        assert client.get('/compute/status').status_code == 401
+        first = queue.submit('alpha', 'alpha.uppercase@1', {'text': 'one'})
+        now[0] += 30
+        queue.submit('alpha', 'alpha.uppercase@1', {'text': 'two'})
+        leased = claim(queue)
+        assert leased['id'] == first['id']
+        now[0] += 15
+        res = client.get('/compute/status', headers={'Authorization': 'Bearer producer'})
+        assert res.status_code == 200
+        body = res.json()
+        assert body['counts'] == {'queued': 1, 'running': 1, 'succeeded': 0, 'failed': 0}
+        assert body['oldest_queued_seconds'] == 15.0
+        assert len(body['workers']) == 1
+        assert body['workers'][0]['worker'] == 'pc'
+        assert body['workers'][0]['running'] == 1
+        worker_res = client.get('/compute/status', headers={'Authorization': 'Bearer worker'})
+        assert worker_res.status_code == 200
 
 
 def test_restart_dedup_and_project_isolation(queue):
@@ -127,7 +152,7 @@ class LocalControl:
 
     def call(self, path, body):
         if path == 'worker/claim':
-            return self.queue.claim(body['worker'], body['types'], Resources(**body['capacity']))
+            return self.queue.claim(body['worker'], body['types'], Resources(**body['capacity']), body['max_jobs'])
         if path == 'worker/heartbeat':
             return self.queue.heartbeat(body['job'], body['claim'], body['progress'])
         return self.queue.finish(body['job'], body['claim'], body.get('result'), body.get('error'))
@@ -195,11 +220,14 @@ def test_producer_to_worker_http_contract(queue, tmp_path):
 
 def test_heartbeat_failure_kills_handler_before_releasing_slot(queue, tmp_path, monkeypatch):
     from compute import worker
-    monkeypatch.setattr(worker, 'HEARTBEAT_SECONDS', 0.3)
+    monkeypatch.setattr(worker, 'HEARTBEAT_SECONDS', 0.05)
     class Offline(LocalControl):
         def call(self, path, body):
             if path == 'worker/heartbeat':
-                raise ConnectionError('control plane offline')
+                # Go offline once the handler is up; it may start slowly on a busy machine.
+                if any(pid.stat().st_size for pid in tmp_path.glob('jobs/*/*/handler.pid')):
+                    raise ConnectionError('control plane offline')
+                return {'ok': True}
             if path == 'worker/finish':
                 pid = int(next(tmp_path.glob('jobs/*/*/handler.pid')).read_text())
                 with pytest.raises(ProcessLookupError):
@@ -240,7 +268,6 @@ def test_shared_lock_prevents_second_runner(tmp_path):
 
 def test_timeout_is_independent_of_blocked_heartbeat(tmp_path):
     import sys
-    import time
     from compute.process import run
     entered = threading.Event()
     release = threading.Event()
@@ -260,7 +287,6 @@ def test_timeout_is_independent_of_blocked_heartbeat(tmp_path):
 
 def test_process_supervisor_kills_descendants(tmp_path):
     import sys
-    import time
     from compute.process import run
     ticks = tmp_path / 'ticks'
     child = 'import time; f=open(' + repr(str(ticks)) + ', "w", buffering=1)\nwhile True: f.write("x\\n"); time.sleep(.02)'
@@ -278,3 +304,343 @@ def test_status_writes_do_not_share_temporary_files(tmp_path):
         list(pool.map(lambda n: write_status(tmp_path, 'rendering', str(n)), range(100)))
     assert json.loads((tmp_path / 'status.json').read_text())['state'] == 'rendering'
     assert list(tmp_path.iterdir()) == [tmp_path / 'status.json']
+
+
+GPU_PC = Resources(cpu=8, memory_mb=16384, gpu=1)
+
+
+def sized_queue(tmp_path, now=None, **sizes):
+    """A queue whose job types are named after the resources they declare."""
+    registry = Registry([Job('alpha.' + name, 1, uppercase, Input, Output, resources=resources, max_attempts=2)
+                         for name, resources in sizes.items()])
+    return Queue(tmp_path / 'sized.sqlite3', registry, clock=(lambda: now[0]) if now else time.time)
+
+
+def add(queue, name):
+    return queue.submit('alpha', f'alpha.{name}@1', {'text': name})['id']
+
+
+def take(queue, worker, max_jobs=1, capacity=GPU_PC):
+    job = queue.claim(worker, list(queue.registry.jobs), capacity, max_jobs)
+    return job and job['id']
+
+
+def test_two_workers_run_gpu_jobs_concurrently(tmp_path):
+    queue = sized_queue(tmp_path, gpu=Resources(cpu=4, memory_mb=8192, gpu=1))
+    jobs = [add(queue, 'gpu') for _ in range(3)]
+    first = queue.claim('pc-1', ['alpha.gpu@1'], GPU_PC)
+    second = queue.claim('pc-2', ['alpha.gpu@1'], GPU_PC)
+    assert [first['id'], second['id']] == jobs[:2]
+    # Each worker keeps one slot by default, so the third job waits for either to finish.
+    assert take(queue, 'pc-1') is None and take(queue, 'pc-2') is None
+    queue.finish(second['id'], second['claim'], {'text': 'GPU'})
+    assert take(queue, 'pc-1') is None
+    assert take(queue, 'pc-2') == jobs[2]
+    assert queue.status('alpha', first['id'])['state'] == 'running'
+
+
+def test_racing_workers_never_share_a_job_or_exceed_their_slot(tmp_path):
+    queue = sized_queue(tmp_path, cpu=Resources())
+    jobs = {add(queue, 'cpu') for _ in range(4)}
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        claims = list(pool.map(lambda n: (n % 2, take(queue, f'pc-{n % 2}')), range(16)))
+    won = [(worker, job) for worker, job in claims if job]
+    assert sorted(worker for worker, _ in won) == [0, 1]
+    assert len({job for _, job in won}) == 2 and {job for _, job in won} <= jobs
+
+
+def test_max_jobs_admits_until_slots_or_resources_run_out(tmp_path):
+    queue = sized_queue(tmp_path, gpu=Resources(cpu=4, memory_mb=8192, gpu=1),
+                        cpu=Resources(cpu=2, memory_mb=4096), memory=Resources(cpu=1, memory_mb=8192))
+    gpu, second_gpu, *cpu = [add(queue, name) for name in ('gpu', 'gpu', 'cpu', 'cpu', 'cpu')]
+    assert take(queue, 'one-slot') == gpu
+    assert take(queue, 'one-slot') is None
+    assert take(queue, 'wide', max_jobs=3) == second_gpu
+    assert take(queue, 'wide', max_jobs=3) == cpu[0]
+    assert take(queue, 'wide', max_jobs=3) == cpu[1]
+    assert take(queue, 'wide', max_jobs=3) is None  # Three slots used.
+    assert take(queue, 'wide', max_jobs=4) is None  # A slot is free, but all 8 CPUs are taken.
+    memory = add(queue, 'memory')
+    assert take(queue, 'low-memory', 2, Resources(cpu=8, memory_mb=8192)) == cpu[2]
+    assert take(queue, 'low-memory', 2, Resources(cpu=8, memory_mb=8192)) is None
+    assert take(queue, 'spare') == memory
+
+
+def test_waiting_gpu_job_lets_cpu_work_through_but_is_not_starved(tmp_path):
+    queue = sized_queue(tmp_path, gpu=Resources(cpu=4, memory_mb=1024, gpu=1), cpu=Resources(cpu=2, memory_mb=1024))
+    add(queue, 'gpu')
+    running = queue.claim('pc', list(queue.registry.jobs), GPU_PC, 8)
+    waiting = add(queue, 'gpu')
+    small = [add(queue, 'cpu') for _ in range(3)]
+    # The waiting GPU job reserves the last 4 CPUs of 8, so nothing may overtake it here.
+    assert take(queue, 'pc', 8) is None
+    # With 12 CPUs, 4 remain beside the reservation: two small jobs overlap the render.
+    roomy = Resources(cpu=12, memory_mb=16384, gpu=1)
+    assert [take(queue, 'pc', 8, roomy) for _ in range(3)] == [*small[:2], None]
+    queue.finish(running['id'], running['claim'], {'text': 'GPU'})
+    assert take(queue, 'pc', 8, roomy) == waiting
+
+
+def test_retired_running_type_blocks_overlap_until_its_lease_expires(tmp_path):
+    now = [1000.0]
+    queue = sized_queue(tmp_path, now, cpu=Resources(), old=Resources())
+    add(queue, 'old')
+    take(queue, 'pc', 4)
+    del queue.registry.jobs['alpha.old@1']
+    cpu = add(queue, 'cpu')
+    assert take(queue, 'pc', 4) is None
+    assert queue.summary()['available_capacity']['slots'] == 0
+    now[0] += 120
+    assert take(queue, 'pc', 4) == cpu
+
+
+def test_idle_worker_registers_then_ages_offline(queue):
+    now = [1000.0]
+    queue.clock = lambda: now[0]
+    with TestClient(create_app(queue, {'alpha': 'producer'}, 'worker')) as client:
+        def status():
+            return client.get('/compute/status', headers={'Authorization': 'Bearer producer'}).json()
+        assert status()['online_workers'] == 0
+        body = {'worker': 'idle-pc', 'types': ['alpha.uppercase@1'], 'capacity': GPU_PC.model_dump()}
+        headers = {'Authorization': 'Bearer worker'}
+        # Workers from before max_jobs existed omit it and keep one slot.
+        assert client.post('/compute/worker/claim', json=body, headers=headers).json() is None
+        assert client.post('/compute/worker/claim', json={**body, 'max_jobs': 0}, headers=headers).status_code == 422
+        now[0] += 120
+        fleet = status()
+        assert fleet['workers'] == [{
+            'worker': 'idle-pc', 'last_seen': 1000.0, 'last_seen_seconds_ago': 120.0, 'online': True,
+            'capacity': GPU_PC.model_dump(), 'types': ['alpha.uppercase@1'], 'max_jobs': 1,
+            'running': 0, 'succeeded': 0, 'failed': 0}]
+        assert fleet['online_workers'] == 1
+        assert fleet['available_capacity'] == {'slots': 1, **GPU_PC.model_dump()}
+        now[0] += 1
+        fleet = status()
+        assert fleet['workers'][0]['online'] is False
+        assert fleet['online_workers'] == 0
+        assert fleet['available_capacity'] == {'slots': 0, 'cpu': 0, 'memory_mb': 0, 'gpu': 0}
+        client.post('/compute/worker/claim', json=body, headers=headers)
+        assert status()['online_workers'] == 1
+
+
+def test_heartbeat_and_finish_keep_a_busy_worker_online(tmp_path):
+    now = [1000.0]
+    queue = sized_queue(tmp_path, now, gpu=Resources(cpu=4, memory_mb=8192, gpu=1))
+    add(queue, 'gpu')
+    job = queue.claim('busy', ['alpha.gpu@1'], GPU_PC, 2)
+    queue.claim('idle', ['alpha.gpu@1'], Resources(cpu=2, memory_mb=1024))
+    now[0] += 100
+    queue.heartbeat(job['id'], job['claim'], {})
+    now[0] += 100
+    fleet = queue.summary()
+    assert [(w['worker'], w['online'], w['running']) for w in fleet['workers']] == [('busy', True, 1), ('idle', False, 0)]
+    assert fleet['available_capacity'] == {'slots': 1, 'cpu': 4, 'memory_mb': 8192, 'gpu': 0}
+    queue.finish(job['id'], job['claim'], {'text': 'GPU'})
+    now[0] += 120
+    fleet = queue.summary()
+    assert fleet['workers'][0]['online'] and fleet['workers'][0]['succeeded'] == 1
+
+
+def test_existing_database_gains_worker_registration(queue):
+    queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'})
+    job = claim(queue)
+    with queue.transaction() as db:
+        db.execute('DROP TABLE workers')
+    reopened = Queue(queue.path, queue.registry)
+    fleet = reopened.summary()
+    assert fleet['workers'][0]['running'] == 1 and fleet['workers'][0]['capacity'] is None
+    assert reopened.heartbeat(job['id'], job['claim'], {}) == {'ok': True}
+    reopened.finish(job['id'], job['claim'], {'text': 'HI'})
+    claim(reopened)
+    assert reopened.summary()['workers'][0]['capacity'] == {'cpu': 4, 'memory_mb': 8192, 'gpu': 1}
+
+
+def finish_one(queue, dedup=None):
+    identifier = queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'}, dedup)['id']
+    job = claim(queue)
+    assert job['id'] == identifier
+    queue.finish(identifier, job['claim'], {'text': 'HI'})
+    return identifier
+
+
+def job_ids(queue):
+    with queue.transaction() as db:
+        return {row['id'] for row in db.execute('SELECT id FROM jobs')}
+
+
+def test_prune_keeps_recent_unfinished_and_newest_rows(queue):
+    now = [1000.0]
+    queue.clock = lambda: now[0]
+    finished = []
+    for _ in range(4):
+        finished.append(finish_one(queue))
+        now[0] += 10
+    running = queue.submit('alpha', 'alpha.uppercase@1', {'text': 'running'})['id']
+    assert claim(queue)['id'] == running
+    queued = queue.submit('alpha', 'alpha.uppercase@1', {'text': 'queued'})['id']
+    now[0] += 5000
+    assert queue.prune_terminal(10_000, keep_recent=0) == 0
+    assert queue.prune_terminal(1000, keep_recent=2) == 2
+    assert job_ids(queue) == {*finished[2:], running, queued}
+    assert queue.prune_terminal(1000, keep_recent=0) == 2
+    assert job_ids(queue) == {running, queued}
+    for limits in ((-1, 0), (1, -1), (float('nan'), 0)):
+        with pytest.raises(ValueError):
+            queue.prune_terminal(*limits)
+
+
+def test_prune_ages_jobs_from_completion_not_submission(queue):
+    now = [1000.0]
+    queue.clock = lambda: now[0]
+    queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'})
+    now[0] += 40 * 86400
+    job = claim(queue)
+    queue.finish(job['id'], job['claim'], {'text': 'HI'})
+    assert queue.prune_terminal(30 * 86400, keep_recent=0) == 0
+
+
+def test_automatic_prune_is_throttled_and_never_blocks_work(queue, monkeypatch):
+    import sqlite3
+    now = [1000.0]
+    queue.clock = lambda: now[0]
+    calls = []
+    def prune(*args, **kwargs):
+        calls.append(now[0])
+        raise sqlite3.OperationalError('database is locked')
+    monkeypatch.setattr(queue, 'prune_terminal', prune)
+    finish_one(queue)
+    now[0] += 3599
+    finish_one(queue)
+    assert calls == [1000.0]
+    now[0] += 1
+    finish_one(queue)
+    assert calls == [1000.0, 4600.0]
+
+
+def test_automatic_prune_applies_retention_to_jobs_and_workers(queue):
+    now = [1000.0]
+    queue.clock = lambda: now[0]
+    first = finish_one(queue, 'request')
+    queue.claim('retired-pc', [], Resources())
+    now[0] += 31 * 86400
+    # The newest finished rows survive whatever their age, so this key still replays.
+    assert queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'}, 'request')['id'] == first
+    for _ in range(200):
+        finish_one(queue)
+    now[0] += 3600
+    claim(queue)
+    assert first not in job_ids(queue) and len(job_ids(queue)) == 200
+    assert [worker['worker'] for worker in queue.summary()['workers']] == ['pc']
+
+
+def make_attempts(root, ages):
+    paths = []
+    for index, age in enumerate(ages):
+        path = root / 'jobs' / f'{index:032x}' / f'{index:032x}'
+        path.mkdir(parents=True)
+        (path / 'worker.log').write_text('log')
+        os.utime(path, (time.time() - age, time.time() - age))
+        paths.append(path)
+    return paths
+
+
+def test_attempt_pruning_keeps_newest_recent_and_active(queue, tmp_path):
+    source = Source(tmp_path, LocalControl(queue), MODULES, Resources())
+    active, oldest, old, kept_newest, recent = paths = make_attempts(tmp_path, [900, 800, 700, 600, 10])
+    unrelated = tmp_path / 'remote' / 'cache'
+    unrelated.mkdir(parents=True)
+    os.utime(unrelated, (0, 0))
+    source.active.add(active)
+    source.prune_attempts(100, keep_recent=2)
+    assert [path.exists() for path in paths] == [True, False, False, True, True]
+    assert not oldest.parent.exists() and not old.parent.exists()
+    source.prune_attempts(100, keep_recent=0)
+    assert not kept_newest.exists() and recent.exists() and active.exists() and unrelated.exists()
+
+
+def test_running_attempt_survives_pruning_and_claims_prune_hourly(queue, tmp_path, monkeypatch):
+    from compute import worker
+    source = Source(tmp_path, LocalControl(queue), MODULES, Resources())
+    existed = []
+    def handler(command, *_args, **_kwargs):
+        directory = tmp_path.joinpath(command[-1])
+        os.utime(directory, (0, 0))
+        source.prune_attempts(1, keep_recent=0)
+        existed.append(directory.exists())
+        (directory / 'result.json').write_text('{"text": "HI"}')
+    monkeypatch.setattr(worker, 'run_process', handler)
+    queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'})
+    source.run(source.claim())
+    assert existed == [True] and source.active == set()
+    stale = make_attempts(tmp_path, [8 * 86400] * 51)
+    source.claim()
+    assert all(path.exists() for path in stale)  # Already pruned within the hour.
+    source.next_prune = 0
+    source.claim()
+    # 50 newest stay: the attempt that just finished and 49 of the stale ones.
+    assert sum(path.exists() for path in stale) == 49
+
+
+def test_runner_slots_overlap_jobs_and_drain_before_pausing(tmp_path):
+    stop = threading.Event()
+    overlap = threading.Barrier(2, timeout=5)
+    states, finished = [], []
+    class Source:
+        jobs = ['one', 'two']
+        def claim(self):
+            return {'id': self.jobs.pop(0)} if self.jobs else None
+        def run(self, job):
+            overlap.wait()  # Passes only while both jobs are running.
+            (tmp_path / 'update-requested').touch()
+            time.sleep(0.2)
+            states.append(json.loads((tmp_path / 'status.json').read_text())['state'])
+            finished.append(job['id'])
+    def stop_once_paused():
+        while json.loads((tmp_path / 'status.json').read_text())['state'] != 'paused':
+            time.sleep(0.01)
+        states.append(sorted(finished))
+        stop.set()
+    (tmp_path / 'status.json').write_text('{"state": "starting"}')
+    watcher = threading.Thread(target=stop_once_paused, daemon=True)
+    watcher.start()
+    serve(tmp_path, [Source()], stop, slots=2)
+    watcher.join(5)
+    assert states == ['rendering', 'rendering', ['one', 'two']]
+
+
+def test_worker_with_two_slots_runs_real_handlers(queue, tmp_path):
+    jobs = [queue.submit('alpha', 'alpha.uppercase@1', {'text': text})['id'] for text in ('a', 'b', 'c')]
+    source = Source(tmp_path, LocalControl(queue), MODULES, Resources(cpu=2, memory_mb=1024), 'wide', max_jobs=2)
+    stop = threading.Event()
+    def watch():
+        while any(queue.status('alpha', job)['state'] in ('queued', 'running') for job in jobs):
+            time.sleep(0.05)
+        stop.set()
+    threading.Thread(target=watch, daemon=True).start()
+    serve(tmp_path, [source], stop, slots=2)
+    assert [queue.status('alpha', job)['result'] for job in jobs] == [{'text': 'A'}, {'text': 'B'}, {'text': 'C'}]
+
+
+def test_runner_surfaces_failures_from_concurrent_jobs(tmp_path):
+    class Broken:
+        def claim(self):
+            return {'id': 'broken'}
+        def run(self, job):
+            raise OSError('disk full')
+    with pytest.raises(OSError, match='disk full'):
+        serve(tmp_path, [Broken()], threading.Event(), slots=2)
+
+
+def test_worker_limits_come_from_validated_environment(monkeypatch):
+    from compute.jobs import retention_seconds
+    assert configured_max_jobs() == 1
+    monkeypatch.setenv('CC_WORKER_MAX_CONCURRENT', '4')
+    assert configured_max_jobs() == 4
+    monkeypatch.setenv('CC_WORKER_MAX_CONCURRENT', '0')
+    with pytest.raises(ValueError):
+        configured_max_jobs()
+    assert retention_seconds('CC_TEST_DAYS', 7) == 7 * 86400
+    for value in ('0', '-1', 'nan'):
+        monkeypatch.setenv('CC_TEST_DAYS', value)
+        with pytest.raises(ValueError):
+            retention_seconds('CC_TEST_DAYS', 7)

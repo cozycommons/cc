@@ -15,7 +15,7 @@ import {
 } from "../contracts/words.ts";
 import { KNOWN_REPS, scheduleFsrs } from "../fsrs";
 import { ApiError, ReviewInput } from "../schemas";
-import { json, type SproutStorage, type SqlRow } from "../storage";
+import { columnsOf, json, type SproutStorage, type SqlRow } from "../storage";
 import { parseBody, parseJson, type RouteHandler } from "./context";
 
 interface UserPrefsRow extends SqlRow {
@@ -32,8 +32,8 @@ interface UserPrefsRow extends SqlRow {
   updated_at: string;
 }
 
-export function readUserPrefs(storage: SproutStorage): UserPrefs {
-  const row = storage.query<UserPrefsRow>("SELECT * FROM user_prefs WHERE id = 1")[0];
+export function readUserPrefs(storage: SproutStorage, userId: string): UserPrefs {
+  const row = storage.query<UserPrefsRow>("SELECT * FROM user_prefs WHERE user_id = ?", userId)[0];
   if (!row) return defaultUserPrefs;
   const { shape } = UserPrefs;
   return {
@@ -51,8 +51,8 @@ export function readUserPrefs(storage: SproutStorage): UserPrefs {
   };
 }
 
-export function writeUserPrefs(storage: SproutStorage, patch: UserPrefsPatch, now: number): UserPrefs {
-  const current = readUserPrefs(storage);
+export function writeUserPrefs(storage: SproutStorage, userId: string, patch: UserPrefsPatch, now: number): UserPrefs {
+  const current = readUserPrefs(storage, userId);
   const next = {
     ...current,
     ...patch,
@@ -61,9 +61,10 @@ export function writeUserPrefs(storage: SproutStorage, patch: UserPrefsPatch, no
   };
   storage.query(
     `INSERT OR REPLACE INTO user_prefs (
-      id, strictness, heritage_tolerance, reading_mode, display_opts, voice_ref,
+      user_id, strictness, heritage_tolerance, reading_mode, display_opts, voice_ref,
       audience_preset, onboarding_completed, focus_node_ids, avatar_id, journey_marks, updated_at
-    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    userId,
     next.strictness,
     next.heritage_tolerance ? 1 : 0,
     next.reading_mode,
@@ -98,22 +99,26 @@ function withAudioRef<T extends { clip_audio_ref: string | null }>(row: T) {
 
 const audioJson = (ref: MediaRef | null) => (ref ? JSON.stringify(ref) : null);
 
-function findSavedWord(storage: SproutStorage, { lane, word, reading }: WordKey): SavedWordRow | undefined {
+function findSavedWord(storage: SproutStorage, userId: string, { lane, word, reading }: WordKey): SavedWordRow | undefined {
   return storage.query<SavedWordRow>(
-    "SELECT * FROM saved_words WHERE lane = ? AND word = ? AND reading = ?",
+    `SELECT ${columnsOf("saved_words")} FROM saved_words WHERE user_id = ? AND lane = ? AND word = ? AND reading = ?`,
+    userId,
     lane,
     word,
     reading,
   )[0];
 }
 
-function savedWordById(storage: SproutStorage, cardId: string): SavedWordRow | undefined {
-  return storage.query<SavedWordRow>("SELECT * FROM saved_words WHERE card_id = ?", cardId)[0];
+function savedWordById(storage: SproutStorage, userId: string, cardId: string): SavedWordRow | undefined {
+  return storage.query<SavedWordRow>(
+    `SELECT ${columnsOf("saved_words")} FROM saved_words WHERE user_id = ? AND card_id = ?`, userId, cardId,
+  )[0];
 }
 
-function forgetKnown(storage: SproutStorage, { lane, word, reading }: WordKey, source?: KnownWord["source"]): void {
+function forgetKnown(storage: SproutStorage, userId: string, { lane, word, reading }: WordKey, source?: KnownWord["source"]): void {
   storage.query(
-    `DELETE FROM known_words WHERE lane = ? AND word = ? AND reading = ?${source ? " AND source = ?" : ""}`,
+    `DELETE FROM known_words WHERE user_id = ? AND lane = ? AND word = ? AND reading = ?${source ? " AND source = ?" : ""}`,
+    userId,
     lane,
     word,
     reading,
@@ -121,48 +126,51 @@ function forgetKnown(storage: SproutStorage, { lane, word, reading }: WordKey, s
   );
 }
 
-function listWords(storage: SproutStorage) {
+function listWords(storage: SproutStorage, userId: string) {
   return {
-    words: storage.query<SavedWordRow>("SELECT * FROM saved_words ORDER BY created_at DESC").map(withAudioRef),
-    known: storage.query<KnownRow>("SELECT * FROM known_words ORDER BY known_at DESC"),
-    lines: storage.query<SavedLineRow>("SELECT * FROM saved_lines ORDER BY created_at DESC").map(withAudioRef),
+    words: storage.query<SavedWordRow>(`SELECT ${columnsOf("saved_words")} FROM saved_words WHERE user_id = ? ORDER BY created_at DESC`, userId).map(withAudioRef),
+    known: storage.query<KnownRow>(`SELECT ${columnsOf("known_words")} FROM known_words WHERE user_id = ? ORDER BY known_at DESC`, userId),
+    lines: storage.query<SavedLineRow>(`SELECT ${columnsOf("saved_lines")} FROM saved_lines WHERE user_id = ? ORDER BY created_at DESC`, userId).map(withAudioRef),
   };
 }
 
-function saveWord(storage: SproutStorage, input: z.infer<typeof SaveWordInput>, now: number): Response {
+function saveWord(storage: SproutStorage, userId: string, input: z.infer<typeof SaveWordInput>, now: number): Response {
   return storage.transaction(() => {
-    const existing = findSavedWord(storage, input);
+    const existing = findSavedWord(storage, userId, input);
     if (existing) {
       if (existing.clip_audio_ref === null && input.clip_audio_ref) {
         storage.query(
           `UPDATE saved_words SET clip_id = ?, line_id = ?, word_id = ?, line_text = ?, line_english = ?, clip_audio_ref = ?
-           WHERE card_id = ?`,
+           WHERE user_id = ? AND card_id = ?`,
           input.clip_id,
           input.line_id,
           input.word_id,
           input.line_text,
           input.line_english,
           audioJson(input.clip_audio_ref),
+          userId,
           existing.card_id,
         );
       }
-      return json(withAudioRef(savedWordById(storage, existing.card_id)!));
+      return json(withAudioRef(savedWordById(storage, userId, existing.card_id)!));
     }
 
     const createdAt = new Date(now).toISOString();
     const sourceId = lexKeyOf(input);
     const orphan = storage.query<{ id: string }>(
-      "SELECT id FROM ear_cards WHERE source_kind = 'watch' AND source_id = ?",
+      "SELECT id FROM ear_cards WHERE user_id = ? AND source_kind = 'watch' AND source_id = ? AND source_id != ''",
+      userId,
       sourceId,
     )[0];
-    const cardId = orphan?.id ?? insertCard(storage, {
+    const cardId = orphan?.id ?? insertCard(storage, userId, {
       source_kind: "watch", source_id: sourceId, texts: { [input.lane]: { text: input.word, reading: input.reading } }, english: input.english,
     }, now);
     storage.query(
       `INSERT INTO saved_words (
-        card_id, lane, word, reading, clip_id, line_id, word_id, line_text, line_english,
+        user_id, card_id, lane, word, reading, clip_id, line_id, word_id, line_text, line_english,
         clip_audio_ref, memory_trick, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      userId,
       cardId,
       input.lane,
       input.word,
@@ -176,30 +184,32 @@ function saveWord(storage: SproutStorage, input: z.infer<typeof SaveWordInput>, 
       input.memory_trick,
       createdAt,
     );
-    forgetKnown(storage, input);
-    return json(withAudioRef(savedWordById(storage, cardId)!), 201);
+    forgetKnown(storage, userId, input);
+    return json(withAudioRef(savedWordById(storage, userId, cardId)!), 201);
   });
 }
 
-export function reviewWord(storage: SproutStorage, input: z.infer<typeof ReviewInput>, now: number) {
+export function reviewWord(storage: SproutStorage, userId: string, input: z.infer<typeof ReviewInput>, now: number) {
   const { card_id: cardId, rating, hint, mode } = input;
   return storage.transaction(() => {
-    const card = storage.query<CardRow>("SELECT * FROM ear_cards WHERE id = ?", cardId)[0];
+    const card = storage.query<CardRow>("SELECT * FROM ear_cards WHERE user_id = ? AND id = ?", userId, cardId)[0];
     if (!card) throw new ApiError(404, "Card not found");
     const next = scheduleFsrs(card, rating, now, { hint });
     const reviewedAt = new Date(now).toISOString();
     storage.query(
-      "UPDATE ear_cards SET stability = ?, difficulty = ?, reps = ?, lapses = ?, due_at = ?, last_reviewed_at = ? WHERE id = ?",
+      "UPDATE ear_cards SET stability = ?, difficulty = ?, reps = ?, lapses = ?, due_at = ?, last_reviewed_at = ? WHERE user_id = ? AND id = ?",
       next.stability,
       next.difficulty,
       next.reps,
       next.lapses,
       next.due_at,
       reviewedAt,
+      userId,
       cardId,
     );
     storage.query(
-      "INSERT INTO review_logs (id, card_id, rating, reviewed_at, hint, mode) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO review_logs (user_id, id, card_id, rating, reviewed_at, hint, mode) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      userId,
       crypto.randomUUID(),
       cardId,
       rating,
@@ -208,11 +218,12 @@ export function reviewWord(storage: SproutStorage, input: z.infer<typeof ReviewI
       mode,
     );
 
-    const saved = savedWordById(storage, cardId);
-    if (saved && rating === 1) forgetKnown(storage, saved, "review");
+    const saved = savedWordById(storage, userId, cardId);
+    if (saved && rating === 1) forgetKnown(storage, userId, saved, "review");
     else if (saved && next.reps >= KNOWN_REPS) {
       storage.query(
-        "INSERT OR IGNORE INTO known_words (lane, word, reading, source, known_at) VALUES (?, ?, ?, 'review', ?)",
+        "INSERT OR IGNORE INTO known_words (user_id, lane, word, reading, source, known_at) VALUES (?, ?, ?, ?, 'review', ?)",
+        userId,
         saved.lane,
         saved.word,
         saved.reading,
@@ -220,42 +231,45 @@ export function reviewWord(storage: SproutStorage, input: z.infer<typeof ReviewI
       );
     }
     return {
-      card: readCards(storage, "WHERE id = ?", cardId)[0],
+      card: readCards(storage, userId, "AND id = ?", cardId)[0],
       interval_days: next.interval_days,
     };
   });
 }
 
-function setKnown(storage: SproutStorage, input: KnownWordInput, now: number): KnownWord | null {
+function setKnown(storage: SproutStorage, userId: string, input: KnownWordInput, now: number): KnownWord | null {
   if (!input.known) {
-    forgetKnown(storage, input);
-    const saved = findSavedWord(storage, input);
-    if (saved) storage.query("UPDATE ear_cards SET due_at = ? WHERE id = ?", now, saved.card_id);
+    forgetKnown(storage, userId, input);
+    const saved = findSavedWord(storage, userId, input);
+    if (saved) storage.query("UPDATE ear_cards SET due_at = ? WHERE user_id = ? AND id = ?", now, userId, saved.card_id);
     return null;
   }
   storage.query(
-    `INSERT INTO known_words (lane, word, reading, source, known_at) VALUES (?, ?, ?, 'tap', ?)
-     ON CONFLICT(lane, word, reading) DO UPDATE SET source = 'tap'`,
+    `INSERT INTO known_words (user_id, lane, word, reading, source, known_at) VALUES (?, ?, ?, ?, 'tap', ?)
+     ON CONFLICT(user_id, lane, word, reading) DO UPDATE SET source = 'tap'`,
+    userId,
     input.lane,
     input.word,
     input.reading,
     new Date(now).toISOString(),
   );
   return storage.query<KnownRow>(
-    "SELECT * FROM known_words WHERE lane = ? AND word = ? AND reading = ?",
+    `SELECT ${columnsOf("known_words")} FROM known_words WHERE user_id = ? AND lane = ? AND word = ? AND reading = ?`,
+    userId,
     input.lane,
     input.word,
     input.reading,
   )[0];
 }
 
-function saveLine(storage: SproutStorage, input: SaveLineInput, now: number) {
+function saveLine(storage: SproutStorage, userId: string, input: SaveLineInput, now: number) {
   storage.query(
-    `INSERT INTO saved_lines (clip_id, line_id, lane, text, english, clip_audio_ref, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(clip_id, line_id) DO UPDATE SET
+    `INSERT INTO saved_lines (user_id, clip_id, line_id, lane, text, english, clip_audio_ref, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(user_id, clip_id, line_id) DO UPDATE SET
        lane = excluded.lane, text = excluded.text, english = excluded.english,
        clip_audio_ref = excluded.clip_audio_ref`,
+    userId,
     input.clip_id,
     input.line_id,
     input.lane,
@@ -266,7 +280,8 @@ function saveLine(storage: SproutStorage, input: SaveLineInput, now: number) {
   );
   return withAudioRef(
     storage.query<SavedLineRow>(
-      "SELECT * FROM saved_lines WHERE clip_id = ? AND line_id = ?",
+      `SELECT ${columnsOf("saved_lines")} FROM saved_lines WHERE user_id = ? AND clip_id = ? AND line_id = ?`,
+      userId,
       input.clip_id,
       input.line_id,
     )[0],
@@ -275,40 +290,41 @@ function saveLine(storage: SproutStorage, input: SaveLineInput, now: number) {
 
 const WordRef = KnownWord.pick({ lane: true, word: true, reading: true });
 
-export const wordsRoutes: RouteHandler = async ({ request, path, method, storage, now }) => {
+export const wordsRoutes: RouteHandler = async ({ request, path, method, userId, storage, now }) => {
   if (path === "/api/sprout/user-prefs") {
-    if (method === "GET") return json(readUserPrefs(storage));
-    if (method === "PATCH") return json(writeUserPrefs(storage, await parseBody(request, UserPrefsPatch), now()));
+    if (method === "GET") return json(readUserPrefs(storage, userId));
+    if (method === "PATCH") return json(writeUserPrefs(storage, userId, await parseBody(request, UserPrefsPatch), now()));
     return null;
   }
 
-  if (path === "/api/sprout/words" && method === "GET") return json(listWords(storage));
+  if (path === "/api/sprout/words" && method === "GET") return json(listWords(storage, userId));
   if ((path === "/api/sprout/words" || path === "/api/sprout/words/save") && method === "POST") {
-    return saveWord(storage, await parseBody(request, SaveWordInput), now());
+    return saveWord(storage, userId, await parseBody(request, SaveWordInput), now());
   }
   if (path === "/api/sprout/words/review" && method === "POST") {
-    return json(reviewWord(storage, await parseBody(request, ReviewInput), now()));
+    return json(reviewWord(storage, userId, await parseBody(request, ReviewInput), now()));
   }
 
   if (path === "/api/sprout/known-words" || path === "/api/sprout/words/known") {
     if (method === "PUT") {
-      return json({ known: setKnown(storage, await parseBody(request, KnownWordInput), now()) });
+      return json({ known: setKnown(storage, userId, await parseBody(request, KnownWordInput), now()) });
     }
     if (method === "DELETE") {
-      return json({ known: setKnown(storage, { ...(await parseBody(request, WordRef)), known: false }, now()) });
+      return json({ known: setKnown(storage, userId, { ...(await parseBody(request, WordRef)), known: false }, now()) });
     }
     return null;
   }
 
   if ((path === "/api/sprout/saved-lines" || path === "/api/sprout/lines/save") && method === "POST") {
-    return json(saveLine(storage, await parseBody(request, SaveLineInput), now()));
+    return json(saveLine(storage, userId, await parseBody(request, SaveLineInput), now()));
   }
   const line = path.match(/^\/api\/sprout\/saved-lines\/([^/]+)\/([^/]+)$/);
   if (line && method === "DELETE") {
     const [clipId, lineId] = [Slug.safeParse(line[1]), Slug.safeParse(line[2])];
     if (!clipId.success || !lineId.success) throw new ApiError(404, "Saved sentence not found");
     const deleted = storage.query(
-      "DELETE FROM saved_lines WHERE clip_id = ? AND line_id = ? RETURNING clip_id",
+      "DELETE FROM saved_lines WHERE user_id = ? AND clip_id = ? AND line_id = ? RETURNING clip_id",
+      userId,
       clipId.data,
       lineId.data,
     );
@@ -318,8 +334,8 @@ export const wordsRoutes: RouteHandler = async ({ request, path, method, storage
   const word = path.match(/^\/api\/sprout\/words\/([^/]+)$/);
   if (word && method === "PATCH") {
     const { memory_trick } = await parseBody(request, SavedWordPatch);
-    storage.query("UPDATE saved_words SET memory_trick = ? WHERE card_id = ?", memory_trick, word[1]);
-    const saved = savedWordById(storage, word[1]);
+    storage.query("UPDATE saved_words SET memory_trick = ? WHERE user_id = ? AND card_id = ?", memory_trick, userId, word[1]);
+    const saved = savedWordById(storage, userId, word[1]);
     if (!saved) throw new ApiError(404, "Saved word not found");
     return json(withAudioRef(saved));
   }

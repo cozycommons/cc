@@ -67,19 +67,6 @@ def inline_code(text):
     return "".join(part if i % 2 == 0 else f"<code>{part}</code>" for i, part in enumerate(parts))
 
 
-def landing_page() -> str:
-    return page("Cozy Apps", """
-    <section class="card">
-      <h2>Sign in to your apps</h2>
-      <p>Cozy Apps run on Cloudflare Workers with SQLite Durable Objects and use Cozy Commons sign-in.</p>
-      <div class="cluster actions">
-        <a class="button" href="/_commons/login">Sign in with Google</a>
-        <a class="button secondary" href="/connect">Connect an agent</a>
-      </div>
-    </section>
-    """)
-
-
 @router.get("/connect", response_class=HTMLResponse)
 def connect_page():
     steps = "".join(f"<li>{inline_code(step)}</li>" for step in STEPS)
@@ -105,7 +92,7 @@ def connect_page():
         <ul class="steps">{metadata}<li><a href="/agent-setup.txt">Plain-text setup guide</a></li></ul>
       </section>
     </div>
-    """, nav='<nav aria-label="Apps"><a href="/">Cozy Apps</a></nav>')
+    """)
 
 
 @router.get("/agent-setup.txt", response_class=PlainTextResponse)

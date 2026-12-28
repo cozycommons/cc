@@ -23,7 +23,7 @@ Choose the runtime that matches the app's data model and workload (see also [Pro
 
 | App characteristics | Recommended architecture | Examples |
 | --- | --- | --- |
-| Standalone TS/JS + React app with app-scoped state (singleton DO by default; selective per-user or per-resource DO), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App (`projects/<slug>/`)** — Cloudflare Worker + SQLite DO | Perf, Ping, VITAL (`singleton DO`); Workout (`1 DO/user`); Arcade live rooms (`1 DO/room`) |
+| Standalone TS/JS + React app with app-scoped state (singleton DO by default; selective per-user or per-resource DO), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App (`projects/<slug>/`)** — Cloudflare Worker + SQLite DO | Perf, Ping, Sprout, VITAL (`singleton DO`); Workout (`1 DO/user`); Arcade live rooms (`1 DO/room`) |
 | Commons-wide relational features (shared Postgres coupling across Commons features) or Commons Account credential linking / OAuth fan-out | **Shared Commons (`projects/commons/`)** | Dice, Beli/IG Logger, Partiful, Resy, Spotify, Venmo |
 | >10 ms CPU compute, Python ML/scientific libraries, large media/native binaries (FFmpeg/GPU), or an upstream non-Worker server | **Separate VPS / Compute (`projects/<slug>/` on Coolify or GPU)** | Crowdset + Compute, [Courtside](../cozy-courtside.md) (standalone repository), Sous Vide thermal solver, Cozy Chat |
 

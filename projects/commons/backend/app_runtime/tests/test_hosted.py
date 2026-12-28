@@ -87,15 +87,16 @@ def page_links(response):
 
 def test_public_portal_pages_leave_apps_api_protected(hosted):
     c, _ = hosted
-    landing = c.get('/')
-    assert landing.status_code == 200
-    assert 'Cozy Apps' in landing.text
-    assert {'/connect', '/_commons/login', 'https://cozycommons.dev'} <= page_links(landing)
-    assert 'href="/favicon.svg"' in landing.text
-    assert 'Your Commons user ID' not in landing.text
-    assert "img-src 'self'" in landing.headers['content-security-policy']
-    assert "default-src 'none'" in landing.headers['content-security-policy']
-    assert landing.headers['cache-control'] == 'no-store'
+    for method, bookmark in [('GET', '/'), ('GET', '/?app=trip&notice=member_saved'), ('HEAD', '/')]:
+        redirected = c.request(method, bookmark)
+        assert redirected.status_code == 302
+        assert redirected.headers['location'] == 'https://cozycommons.dev/'
+        assert redirected.headers['cache-control'] == 'no-store'
+    management = c.get('/manage')
+    assert management.status_code == 200
+    assert {'/_commons/login', 'https://cozycommons.dev'} <= page_links(management)
+    assert 'Your Commons user ID' not in management.text
+    assert "default-src 'none'" in management.headers['content-security-policy']
 
     connect = c.get('/connect')
     assert connect.status_code == 200
@@ -131,7 +132,7 @@ def test_public_portal_pages_leave_apps_api_protected(hosted):
 
     assert c.get('/api/apps').status_code == 401
     assert c.post('/api/apps', json={'name': 'unauthorized'}).status_code == 401
-    assert 'Connect an agent' in c.get('/', headers=bearer('app-key')).text
+    assert '/_commons/login' in page_links(c.get('/manage', headers=bearer('app-key')))
     assert c.post('/api/apps', json={'name': 'unauthorized'}, headers=bearer('viewer-token')).status_code == 403
     assert c.post('/api/apps/trip/exec', json={'command': 'id'}, headers=bearer('viewer-token')).status_code == 404
 
@@ -155,7 +156,8 @@ def test_creator_roles_and_cookies_cannot_manage_apis(hosted):
     assert c.post('/api/apps', json={'name': 'oops'}, headers={'Authorization': 'Basic b3duZXI6b3duZXItdG9rZW4='}).status_code == 401
     key = api.hosted_auth.new_session('apps.example.test', 'owner-token')
     c.cookies.set(SESSION, key, domain='apps.example.test', path='/')
-    directory = c.get('/')
+    assert c.get('/').headers['location'] == 'https://cozycommons.dev/'
+    directory = c.get('/manage')
     assert directory.status_code == 200
     assert 'Your Commons user ID' in directory.text
     assert '<h2>Trip</h2>' in directory.text
@@ -192,8 +194,8 @@ def test_portal_forms_require_owner_host_bound_session_origin_and_csrf(edge, act
     assert c.post(path, headers={**app_cookie, **portal_origin}, data=app_data).status_code == 401
     viewer, viewer_data = form(api.settings.portal, 'viewer-token')
     assert c.post(path, headers={**viewer, **portal_origin}, data=viewer_data).status_code == 403
-    assert 'Route visibility' not in c.get('/', headers=viewer).text
-    assert 'Manage members' not in c.get('/', headers=viewer).text
+    assert 'Route visibility' not in c.get('/manage', headers=viewer).text
+    assert 'Manage members' not in c.get('/manage', headers=viewer).text
     assert api.store.get('trip') == snapshot
 
     assert c.post(path, headers=headers, data=data).status_code == 303
@@ -204,7 +206,7 @@ def test_portal_forms_require_owner_host_bound_session_origin_and_csrf(edge, act
         assert 'web' not in api.store.get('trip')['routes']
     else:
         assert saved['members'][OTHER] == 'contributor'
-        owner_page = c.get('/', headers=cookie)
+        owner_page = c.get('/manage', headers=cookie)
         assert f'aria-label="Remove Unnamed account · …{OTHER[-6:]}"' in owner_page.text
         assert c.post(path, headers=headers, data={**data, 'role': 'none'}).status_code == 303
         assert OTHER not in api.store.get('trip')['members']
@@ -231,9 +233,9 @@ def test_browser_ticket_host_state_origin_and_replay(edge):
     assert installed.status_code == 303
     assert c.get('/_commons/complete', params={'code': ticket}, headers=headers).status_code == 401
     app_session = installed.cookies[SESSION]
-    anonymous_portal = c.get('/', headers={'Cookie': f'{SESSION}={app_session}'})
+    anonymous_portal = c.get('/manage', headers={'Cookie': f'{SESSION}={app_session}'})
     assert anonymous_portal.status_code == 200
-    assert 'Connect an agent' in anonymous_portal.text
+    assert '/_commons/login' in page_links(anonymous_portal)
     assert edge_check(c, host=host, cookie=f'{SESSION}={app_session}').json()['action'] == 'allow'
     assert c.get('/_commons/login', headers={'Host': 'evil.test', 'X-Forwarded-Host': host}).status_code == 404
 
@@ -285,7 +287,7 @@ def test_app_sign_in_rejects_invalid_continuation(hosted, app_state):
     assert response.status_code == 400
 
 
-def test_expired_app_continuation_falls_back_to_directory(edge, monkeypatch):
+def test_expired_app_continuation_falls_back_to_commons_home(edge, monkeypatch):
     c, api = edge
     app_login = c.get('/_commons/login', headers=relay_headers())
     app_state = app_login.cookies[LOGIN]
@@ -306,6 +308,7 @@ def test_expired_app_continuation_falls_back_to_directory(edge, monkeypatch):
     })
     assert callback.status_code == 303
     assert callback.headers['location'] == '/'
+    assert c.get(callback.headers['location']).headers['location'] == 'https://cozycommons.dev/'
 
 
 def test_ticket_requires_browser_nonce(edge):
@@ -331,7 +334,8 @@ def test_pkce_callback_requires_matching_browser_and_seals_tokens(hosted, monkey
     monkeypatch.setattr('httpx.Client.post', post)
     result = c.get('/_commons/callback?code=code')
     assert result.status_code == 303
-    assert result.headers['location'] == '/'
+    assert result.headers['location'] == '/manage'
+    assert 'Manage members' in c.get(result.headers['location']).text
     session = api.hosted_auth.sessions.get(result.cookies[SESSION])
     assert session['refresh_token'] == 'sealed-refresh'
     api.hosted_auth.sessions.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
@@ -1307,9 +1311,9 @@ def test_portal_uses_commons_design_and_current_agent_guidance(hosted):
     client, api = hosted
     session = api.hosted_auth.new_session(api.settings.portal, "owner-token")
     html_pages = (
-        client.get("/"),
+        client.get("/manage"),
         client.get("/connect"),
-        client.get("/", headers={"Cookie": f"{SESSION}={session}"}),
+        client.get("/manage", headers={"Cookie": f"{SESSION}={session}"}),
     )
     text_pages = (client.get("/agent-setup.txt"), client.get("/llms.txt"))
     for response in (*html_pages, *text_pages):
@@ -1361,8 +1365,8 @@ def test_directory_empty_state_and_portal_sign_out(hosted):
     client, api = hosted
     session = api.hosted_auth.new_session(api.settings.portal, "other-token")
     client.cookies.set(SESSION, session, domain=api.settings.portal, path="/")
-    empty = client.get("/")
-    assert "No apps are available to your account." in empty.text
+    empty = client.get("/manage")
+    assert "You do not own any Cozy Apps." in empty.text
     assert OTHER in empty.text
     assert 'action="/_commons/logout?return_to_portal=1"' in empty.text
     response = client.post(
@@ -1372,7 +1376,8 @@ def test_directory_empty_state_and_portal_sign_out(hosted):
     )
     assert response.status_code == 303
     assert response.headers["location"] == "/"
-    assert "/_commons/login" in page_links(client.get("/"))
+    assert client.get(response.headers["location"]).headers["location"] == "https://cozycommons.dev/"
+    assert "/_commons/login" in page_links(client.get("/manage"))
 
 
 def test_reconcile_upgrades_legacy_cloudflare_workout_record(tmp_path):
@@ -1471,9 +1476,9 @@ def test_portal_email_membership_and_safe_feedback(hosted, monkeypatch):
                              ('private@example.test', 'email_admin_only'),
                              ('invalid', 'invalid_user_id')]:
         result = c.post('/apps/trip/members', headers=headers, data={**form, 'identifier': identifier})
-        assert result.headers['location'] == f'/?app=trip&error={code}#app-trip'
+        assert result.headers['location'] == f'/manage?app=trip&error={code}#app-trip'
     result = c.post('/apps/trip/members', headers=headers, data={**form, 'identifier': ' new@example.test '})
-    assert result.headers['location'] == '/?app=trip&notice=member_saved#app-trip'
+    assert result.headers['location'] == '/manage?app=trip&notice=member_saved#app-trip'
     assert api.store.get('trip')['members'][OTHER] == 'contributor'
 
     def profiles(token, ids, admin_only_ids):
@@ -1492,7 +1497,7 @@ def test_portal_email_membership_and_safe_feedback(hosted, monkeypatch):
     assert 'Owner &lt;name&gt;' in page
     assert 'new@example.test' in page
     assert 'Invite to Cozy Chat' in page
-    assert 'ignored-synthetic-input' not in c.get('/?app=trip&error=ignored-synthetic-input', headers=headers).text
+    assert 'ignored-synthetic-input' not in c.get('/manage?app=trip&error=ignored-synthetic-input', headers=headers).text
 
 
 def test_hosted_profiles_bridge_uses_signed_caller_header_and_fails_closed(hosted_api, monkeypatch):
@@ -1543,13 +1548,13 @@ def test_non_admin_owner_only_requests_public_profiles_for_confirmed_members(edg
     headers = {'Cookie': f'{SESSION}={key}', 'Origin': 'https://apps.example.test'}
     form = {'csrf': auth.sessions.get(key)['csrf'], 'identifier': OTHER, 'role': 'member'}
     assert c.post('/apps/trip/members', headers=headers, data=form).status_code == 303
-    page = c.get('/', headers=headers).text
+    page = c.get('/manage', headers=headers).text
     assert requests == [{'user_ids': [OWNER], 'admin_only_user_ids': [VIEWER, OTHER]}]
     assert 'Confirmed Name' not in page
     assert 'alex@example.test' not in page
 
     caller_is_admin = True
-    assert 'alex@example.test' in c.get('/', headers=headers).text
+    assert 'alex@example.test' in c.get('/manage', headers=headers).text
     caller_is_admin = False
 
     assert edge_check(c, apps_caller=CALLER, authorization='Bearer other-token').json()['action'] == 'allow'
@@ -1559,7 +1564,7 @@ def test_non_admin_owner_only_requests_public_profiles_for_confirmed_members(edg
             pytest.fail('A confirmed member authorization wrote to SQLite')
         patch.setattr(api.store, 'put', unexpected_write)
         assert edge_check(c, apps_caller=CALLER, authorization='Bearer other-token').json()['action'] == 'allow'
-    assert 'Confirmed Name' in c.get('/', headers=headers).text
+    assert 'Confirmed Name' in c.get('/manage', headers=headers).text
     assert requests[-1] == {'user_ids': [OWNER, OTHER], 'admin_only_user_ids': [VIEWER]}
 
     assert c.post('/apps/trip/members', headers=headers, data={**form, 'role': 'none'}).status_code == 303
@@ -1589,7 +1594,7 @@ def test_directory_reconciliation_archives_only_retired_apps_and_preserves_membe
     assert store.get("trip")["members"][OTHER] == "contributor"
 
 
-def test_directory_revision_tracks_visible_changes_without_disclosing_private_routes(edge, tmp_path):
+def test_management_revision_tracks_only_owned_apps_without_changing_api_discovery(edge, tmp_path):
     client, api = edge
     manifest = write_edge_manifest(tmp_path / "manifest.json", edge_entry(visibility="public"), edge_entry("secret"))
     reconcile_edge_apps(api.store, manifest)
@@ -1601,12 +1606,13 @@ def test_directory_revision_tracks_visible_changes_without_disclosing_private_ro
     assert client.get(path).status_code == 401
     session = api.hosted_auth.new_session(api.settings.portal, "other-token")
     client.cookies.set(SESSION, session, domain=api.settings.portal, path="/")
-    page = client.get("/")
+    page = client.get("/manage")
     revision = client.get(path).json()["revision"]
     assert f'data-revision="{revision}"' in page.text
     assert 'src="/directory.js"' in page.text
     assert client.get("/directory.js").status_code == 200
-    assert "Open Trip" in page.text and "Manage members" not in page.text
+    assert "You do not own any Cozy Apps." in page.text
+    assert "Open Trip" not in page.text and "Manage members" not in page.text
     assert "staff" not in page.text and "Open Secret" not in page.text
     listing = client.get("/api/apps", headers=bearer("other-token")).json()
     assert [item["name"] for item in listing] == ["trip"]
@@ -1619,11 +1625,14 @@ def test_directory_revision_tracks_visible_changes_without_disclosing_private_ro
     assert client.get(path).json()["revision"] == revision
     record["routes"]["default"]["public"] = False
     api.store.put(record)
-    assert client.get(path).json()["revision"] != revision
-    assert "Open Trip" not in client.get("/").text
+    assert client.get(path).json()["revision"] == revision
     record["members"][OTHER] = "member"
     api.store.put(record)
-    assert "Open Trip" in client.get("/").text
+    assert "Open Trip" not in client.get("/manage").text
+    record["members"][OTHER] = "owner"
+    api.store.put(record)
+    assert client.get(path).json()["revision"] != revision
+    assert "Manage members" in client.get("/manage").text
 
 
 def test_commons_fridge_bridge_scopes_requests_to_verified_app_and_user(edge, monkeypatch):

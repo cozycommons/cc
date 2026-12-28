@@ -61,6 +61,13 @@ jobs:
           python3 -m unittest discover -s scripts -p test_cozy_env.py -v
           python3 -m unittest discover -s scripts -p test_arcade_watch.py -v
           python3 -m unittest discover -s scripts -p test_vps_disk.py -v
+          python3 -m unittest discover -s scripts -p test_vps_watch.py -v
+          python3 -m unittest discover -s scripts -p test_prune_ghcr_versions.py -v
+          python3 -m unittest discover -s scripts -p test_cozy_rollback.py -v
+          python3 -m unittest discover -s scripts -p test_verify_backups.py -v
+          python3 -m unittest discover -s scripts -p test_deploy_metrics.py -v
+          python3 -m unittest discover -s scripts -p test_ghcr_deploy.py -v
+          python3 -m unittest discover -s scripts -p test_vps_health_trend.py -v
           python3 -m unittest discover -s scripts -p test_fridge_vod_prep.py -v
           python3 -m unittest discover -s scripts -p test_migrations.py -v
       - name: Verify migration files against the base branch

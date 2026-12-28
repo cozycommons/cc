@@ -116,7 +116,7 @@ describe("failures", () => {
 
   test("an unhandled error is logged with its route, status and kind", async () => {
     const error = new Error("LIKE or GLOB pattern too complex: SQLITE_ERROR");
-    const response = await new SproutApp(broken(error)).fetch(get(`/api/sprout/corpus?q=${encodeURIComponent("私人句子")}`));
+    const response = await new SproutApp(broken(error), USER).fetch(get(`/api/sprout/corpus?q=${encodeURIComponent("私人句子")}`));
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ detail: "Internal server error" });
     expect(lines()).toEqual([
@@ -133,7 +133,7 @@ describe("failures", () => {
       name: "MeiError", code: "MEI_CODE", cause: "Auntie Mei", stack: "/home/mei/notes.txt",
     });
     for (const error of [named, "Auntie Mei Kx9_q", { name: "Mei", message: "Auntie Mei", code: "Kx9_q" }, null]) {
-      await new SproutApp(broken(error)).fetch(get("/api/sprout/corpus?q=Auntie%20Mei"));
+      await new SproutApp(broken(error), USER).fetch(get("/api/sprout/corpus?q=Auntie%20Mei"));
       const { stub } = stubs();
       const failing = () => ({ fetch: async () => { throw error; } }) as unknown as ReturnType<typeof stub>;
       await askObject(failing, get("/api/sprout/tables/Kx9_q/join", { method: "MEI" }));
@@ -156,7 +156,7 @@ describe("failures", () => {
 
   test("a storage reset inside the app answers 503 so the browser retries its read", async () => {
     const reset = new Error("Durable Object reset because its code was updated.");
-    const response = await new SproutApp(broken(reset)).fetch(get());
+    const response = await new SproutApp(broken(reset), USER).fetch(get());
     expect(response.status).toBe(503);
     expect(response.headers.get("Retry-After")).toBe("1");
     expect(lines()[0]).toMatchObject({ transient: true });

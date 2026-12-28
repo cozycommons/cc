@@ -16,6 +16,7 @@
   },
   "durable_objects": {
     "bindings": [
+      { "name": "APP", "class_name": "SproutDO" },
       { "name": "SPROUT", "class_name": "SproutAppDO" },
       { "name": "TABLES", "class_name": "SproutTableDO" },
       { "name": "SPEECH", "class_name": "SpeechBrokerDO" }
@@ -23,6 +24,7 @@
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["SproutAppDO"] },
-    { "tag": "v2", "new_sqlite_classes": ["SproutTableDO", "SpeechBrokerDO"] }
+    { "tag": "v2", "new_sqlite_classes": ["SproutTableDO", "SpeechBrokerDO"] },
+    { "tag": "v3", "new_sqlite_classes": ["SproutDO"] }
   ]
 }

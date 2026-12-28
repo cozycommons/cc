@@ -1,4 +1,5 @@
-"""One shared execution slot, rotating sources after every job."""
+"""One lock-guarded runner per root, rotating sources after every job."""
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import fcntl
 import json
 import os
@@ -17,7 +18,8 @@ def write_status(root, state, job=None):
         temporary.unlink(missing_ok=True)
 
 
-def serve(root, sources, stop):
+def serve(root, sources, stop, slots=1):
+    """Run claimed jobs until stopped. With one slot, jobs run on the calling thread."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (root / 'worker.lock').open('a') as lock:
@@ -27,27 +29,47 @@ def serve(root, sources, stop):
             raise RuntimeError('Another worker owns this compute root') from None
         write_status(root, 'idle')
         cursor = 0
-        while not stop.is_set():
-            if (root / 'update-requested').exists():
-                write_status(root, 'paused')
-                stop.wait(1)
-                continue
-            offline = False
-            for offset in range(len(sources)):
-                index = (cursor + offset) % len(sources)
-                source = sources[index]
-                try:
-                    job = source.claim()
-                except Exception:
-                    offline = True
+        active = set()
+        # Leaving the pool drains running jobs before the root's lock is released.
+        with ThreadPoolExecutor(max_workers=slots) as pool:
+            while not stop.is_set():
+                for finished in [future for future in active if future.done()]:
+                    active.remove(finished)
+                    finished.result()
+                if (root / 'update-requested').exists():
+                    if active:
+                        wait(active, timeout=1, return_when=FIRST_COMPLETED)
+                    else:
+                        write_status(root, 'paused')
+                        stop.wait(1)
                     continue
-                if job is None:
+                if len(active) >= slots:
+                    wait(active, timeout=1, return_when=FIRST_COMPLETED)
                     continue
-                write_status(root, 'rendering', job['id'])
-                source.run(job)
-                cursor = (index + 1) % len(sources)
-                break
-            else:
-                write_status(root, 'offline' if offline else 'idle')
-                stop.wait(5)
+                offline = False
+                for offset in range(len(sources)):
+                    index = (cursor + offset) % len(sources)
+                    source = sources[index]
+                    try:
+                        job = source.claim()
+                    except Exception:
+                        offline = True
+                        continue
+                    if job is None:
+                        continue
+                    write_status(root, 'rendering', job['id'])
+                    if slots == 1:
+                        source.run(job)
+                    else:
+                        active.add(pool.submit(source.run, job))
+                    cursor = (index + 1) % len(sources)
+                    break
+                else:
+                    if active:
+                        wait(active, timeout=5, return_when=FIRST_COMPLETED)
+                    else:
+                        write_status(root, 'offline' if offline else 'idle')
+                        stop.wait(5)
+        for finished in active:
+            finished.result()
         write_status(root, 'stopped')

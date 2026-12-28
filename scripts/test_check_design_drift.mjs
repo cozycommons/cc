@@ -47,16 +47,19 @@ test('checks new and existing frontend files while preserving scoped palettes an
   write(`${web}/account/Account.jsx`, 'const box = <div style={{ borderRadius: "8px 11px 6px 9px" }} />')
   write('projects/new/frontend/App.tsx', "const style = { borderRadius: '50% / 35%' }")
   write('projects/ping/frontend/index.html', '<style>h1 { font: 24px Georgia, serif; }</style>')
-  write('projects/new/frontend/style.css', '@import "cozy-wabi/tokens.css";\n.commons-quiet {}')
+  const formerName = ['cozy', 'wa' + 'bi'];
+  write('projects/new/frontend/style.css', `@import "${formerName.join('-')}/tokens.css";\n.commons-quiet {}`)
+  write('packages/design-system/legacy.md', formerName.join(' '))
   const drift = check(cwd)
   assert.equal(drift.status, 1)
   for (const message of [
-    'commons-theme.css:2: Use a Commons semantic color',
-    'account.css:1: Use a Commons semantic color',
+    'commons-theme.css:2: Use a Cozy Design semantic color',
+    'account.css:1: Use a Cozy Design semantic color',
     'Account.jsx:1: Use symmetric corners',
     'App.tsx:1: Use symmetric corners',
     'index.html:1: Use Geist',
-    'cozy-wabi',
+    `style.css:1:@import "${formerName.join('-')}/tokens.css"`,
+    `legacy.md:1:${formerName.join(' ')}`,
     'commons-quiet',
   ]) assert.ok(drift.stderr.includes(message), drift.stderr)
 })

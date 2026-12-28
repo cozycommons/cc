@@ -26,7 +26,7 @@ from .core import Store, allowed, canonical_role, hostname, in_maintenance, role
 from .edge_apps import reconcile_edge_apps
 from .hosted_auth import ANSWER_S, BROWSER_HEADERS, PRIVATE_HEADERS, UPSTREAM_TIMEOUT, HostedAuth, VerifiedUser, answer_within
 from .portal_assets import router as portal_assets_router
-from .portal_content import landing_page, router as portal_content_router
+from .portal_content import router as portal_content_router
 from .sessions import Sessions
 from .settings import Settings
 
@@ -267,15 +267,10 @@ def public_record(record, who):
     }
 
 
-def accessible_apps(who, *, management=False):
+def accessible_apps(who):
     for record in store.all():
         if allowed(record, who):
-            view = public_record(record, who)
-            if management and allowed(record, who, "owner"):
-                view["members"] = canonical_members(record)
-                view["owner"] = record.get("owner")
-                view["confirmed_members"] = sorted(confirmed_members(record) & view["members"].keys())
-            yield view
+            yield public_record(record, who)
         elif record.get("runtime") == "edge" and record["routes"].get("default", {}).get("public"):
             public = {key: route for key, route in record["routes"].items() if route.get("public")}
             view = public_record({**record, "routes": public}, who)
@@ -500,7 +495,15 @@ def unexpose(name: str, service: str, who=Depends(identity)):
 
 
 def browser_apps(who):
-    return list(accessible_apps(who, management=True))
+    records = []
+    for record in store.all():
+        if allowed(record, who, "owner"):
+            view = public_record(record, who)
+            view["members"] = canonical_members(record)
+            view["owner"] = record.get("owner")
+            view["confirmed_members"] = sorted(confirmed_members(record) & view["members"].keys())
+            records.append(view)
+    return records
 
 
 def directory_revision(records, session):
@@ -521,14 +524,21 @@ def directory_version(request: Request):
     return {"revision": directory_revision(browser_apps(who), session)}
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
 def index(request: Request):
+    if not hosted_auth:
+        return manage(request)
+    return RedirectResponse(portal.COMMONS_URL + "/", status_code=302)
+
+
+@app.get("/manage", response_class=HTMLResponse, include_in_schema=False)
+def manage(request: Request):
     if not hosted_auth:
         return portal.dashboard(browser_apps(identity(request)))
     session = hosted_auth.session(request)
     who = hosted_auth.browser_user(request, session)
     if not who:
-        return landing_page()
+        return portal.page("Manage Cozy Apps", '<a class="button" href="/_commons/login">Sign in with Google</a>')
     records = browser_apps(who)
     ids = {who} | {uid for record in records for uid in record.get("members", {})}
     confirmed = {who} | {uid for record in records for uid in record.get("confirmed_members", ())}
@@ -550,11 +560,11 @@ def portal_redirect(name, key, value):
     safe_name = next((record["name"] for record in store.all() if record.get("name") == name), None)
     allowed_values = portal.NOTICES if key == "notice" else portal.ERRORS if key == "error" else ()
     if not safe_name or value not in allowed_values:
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/manage", status_code=303)
     safe_key = "notice" if key == "notice" else "error"
     safe_value = next(code for code in allowed_values if code == value)
     encoded = quote(safe_name, safe="")
-    return RedirectResponse(f"/?app={encoded}&{safe_key}={safe_value}#app-{encoded}", status_code=303)
+    return RedirectResponse(f"/manage?app={encoded}&{safe_key}={safe_value}#app-{encoded}", status_code=303)
 
 
 @app.post("/apps/{name}/members", include_in_schema=False)

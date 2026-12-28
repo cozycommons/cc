@@ -1,6 +1,6 @@
 # Shared project jobs
 
-Projects declare typed, versioned Python jobs; the shared PC worker executes them.
+Projects declare typed, versioned Python jobs; one or more shared workers execute them.
 The compute API persists small job envelopes in SQLite on a durable volume. Large
 inputs and outputs belong in project-owned object storage and are passed as
 references. No Supabase or Crowdset dependency is required.
@@ -8,8 +8,10 @@ references. No Supabase or Crowdset dependency is required.
 Docker probes `/compute/health` every 30 seconds. The probe reads the jobs
 table inside a write transaction with a one-second lock timeout. A missing
 table or unavailable database returns HTTP 503. This checks the queue API.
-A healthy API can still have no eligible workers. Check claim activity and
-queued job age separately before promising execution capacity.
+A healthy API can still have no eligible workers. Authenticated callers
+(using either the worker token or a project producer token) can query
+`GET /compute/status` before promising execution capacity; see
+[Worker status](#worker-status).
 
 ## Declare a job
 
@@ -54,7 +56,7 @@ From the repository root, create an environment and install
 `projects/commons/backend/requirements-compute.txt`. In two terminals with that environment active:
 
 ```sh
-export PYTHONPATH="$PWD/backend"
+export PYTHONPATH="$PWD/projects/commons/backend"
 export CC_JOB_MODULES=compute.example
 export CC_COMPUTE_DB=/tmp/cc-compute-example/jobs.sqlite3
 export CC_COMPUTE_PROJECT_TOKENS='{"example":"local-example-producer"}'
@@ -63,7 +65,7 @@ python -m uvicorn compute.api:configured_app --factory --host 127.0.0.1 --port 8
 ```
 
 ```sh
-export PYTHONPATH="$PWD/backend"
+export PYTHONPATH="$PWD/projects/commons/backend"
 export CC_JOB_MODULES=compute.example
 export CC_COMPUTE_URL=http://127.0.0.1:8011
 export CC_COMPUTE_WORKER_TOKEN=local-example-worker
@@ -92,7 +94,8 @@ claim and finish jobs but cannot submit. Use HTTPS outside loopback.
 - SQLite transactions serialize submit/claim/update across API processes. Mount
   the database directory on persistent local storage, back it up, and run one
   control-plane deployment. Do not put it on a network filesystem.
-- Project-scoped idempotency keys persist across restarts and terminal states.
+- Project-scoped idempotency keys persist across restarts and terminal states,
+  until [retention](#retention) removes the job.
   Reusing a key with different input returns 409. Use a new key for a new run.
 - Claims carry a fresh attempt token. Heartbeats renew a 120-second lease up to
   the job deadline; expired claims cannot publish. Expired attempts are recovered
@@ -104,20 +107,89 @@ claim and finish jobs but cannot submit. Use HTTPS outside loopback.
 - Workers claim only registered versions whose CPU/memory/GPU requirements fit
   their advertised capacity. Configure `CC_WORKER_CPU` (default 4),
   `CC_WORKER_MEMORY_MB` (8192), and `CC_WORKER_GPU` (0; set 1 on a GPU worker).
-- v1 has one shared execution slot. Jobs run in FIFO order among eligible jobs.
-  The runner alternates between queue sources so continuous Crowdset work does
+- Workers run jobs in parallel with each other. Each worker is admitted
+  separately, as described in [Scheduling](#scheduling).
+- The runner alternates between queue sources so continuous Crowdset work does
   not monopolize a PC. Use one runner per PC and the same data root/lock.
 - Each generic job runs in a subprocess. The worker kills its process group at
   timeout, on heartbeat failure, or after completion, before releasing its slot.
-  It drains the current job on normal shutdown or an updater pause request.
+  It drains running jobs on normal shutdown or an updater pause request.
 - Resource declarations are admission checks, **not per-job CPU/RAM limits**.
-  Use systemd/Docker to cap the worker as a whole. Per-job containers, simultaneous
-  GPU allocations, untrusted-code isolation, cancellation, and a live progress
+  Use systemd/Docker to cap the worker as a whole. Per-job containers, sharing one
+  GPU between jobs, untrusted-code isolation, cancellation, and a live progress
   reporting SDK are outside v1. Handlers are trusted repository code.
 - Payload/result/progress metadata is bounded to 256 KiB. Worker logs and attempt
-  directories remain under `jobs/<id>/<claim>` for diagnosis. Queue history and
-  worker files currently require operator retention/cleanup; do not delete active
-  attempts. Generic signed artifact transfers are project-owned for now.
+  directories remain under `jobs/<id>/<claim>` for diagnosis until
+  [retention](#retention) removes them. Generic signed artifact transfers are
+  project-owned for now.
+
+## Scheduling
+
+Each claim is checked against that worker's own running jobs:
+
+1. The worker must have a free slot. `CC_WORKER_MAX_CONCURRENT` sets its slots
+   (default 1, maximum 64). Workers that do not send `max_jobs` get one slot.
+2. The CPU, memory and GPU declared by its running jobs, plus the new job, must
+   fit its advertised capacity. A worker advertises at most one GPU, so it runs at
+   most one GPU job at a time.
+
+Jobs are considered oldest first. With several slots, a newer job may start ahead
+of an older one that does not fit yet, but only using capacity the older job will
+not need. For example, CPU jobs can run beside a render while the next render
+waits for the GPU. This keeps a stream of small jobs from starving a large one.
+
+If a running job's type is no longer declared, its needs are unknown. That worker
+gets no further jobs until the job's lease expires.
+
+Slots and capacity are tracked by worker name, which is the machine's hostname.
+Give every worker machine a distinct hostname; two with the same name share one
+allowance and overwrite each other's status.
+
+`CC_WORKER_MAX_CONCURRENT` applies to `python -m compute.worker`. The combined
+Crowdset worker always runs one job at a time, because this queue cannot see the
+resources Crowdset's own queue is using.
+
+## Worker status
+
+Every claim request records the worker's capacity, job types, slots and time, even
+when no job is available, so idle workers are visible. Heartbeats and results also
+refresh the time. `GET /compute/status` returns:
+
+| Field | Meaning |
+| --- | --- |
+| `counts` | Jobs by state |
+| `oldest_queued_seconds` | Age of the oldest queued job, or null |
+| `online_workers` | Workers seen in the last 120 seconds |
+| `available_capacity` | Free `slots`, `cpu`, `memory_mb` and `gpu`, summed over online workers that have a free slot |
+| `workers` | The 20 most recently seen: `worker`, `last_seen`, `last_seen_seconds_ago`, `online`, `capacity`, `types`, `max_jobs`, `running`, `succeeded`, `failed` |
+
+- `available_capacity` is a fleet total. A single job must still fit on one worker.
+- `succeeded` and `failed` cover retained jobs only, so they drop after a cleanup.
+- `capacity` and `max_jobs` are null, and `types` is empty, for a worker known only
+  from old jobs.
+- A combined Crowdset worker does not contact this queue during a Crowdset job. It
+  shows as offline once that job passes 120 seconds, and returns when it finishes.
+- Every producer token can read this endpoint, including worker names and other
+  projects' job types.
+
+## Retention
+
+| What | Setting | Default | Always kept |
+| --- | --- | --- | --- |
+| Finished jobs in SQLite | `CC_COMPUTE_JOB_RETENTION_DAYS` (API) | 30 days | Queued and running jobs, and the newest 200 finished jobs |
+| Attempt directories | `CC_WORKER_ATTEMPT_RETENTION_DAYS` (worker) | 7 days | Active attempts, and the newest 50 finished attempts |
+
+Both settings must be positive; fractions are allowed. Cleanup runs at most once an
+hour per process, before a claim (or, on the API, a submission). If it fails, work
+continues and it tries again an hour later. Workers not seen for the job retention
+period are forgotten too.
+
+- **Removing a job also removes its idempotency key.** Reusing the key then starts a
+  new job, and reading the old job ID returns 404. Save results you need for longer.
+- A job's age counts from when it finished, to within its last 120-second lease.
+- SQLite reuses the freed space but does not shrink the file. Run `VACUUM` with the
+  API stopped to reclaim disk.
+- Only `jobs/` under the worker root is cleaned. Crowdset files are untouched.
 
 ## Crowdset and deployment
 
@@ -180,6 +252,7 @@ PYTHONPATH=projects/commons/backend python -m pytest projects/commons/backend/co
 ```
 
 Tests cover a second project's declaration, restart persistence, concurrent claims,
+parallel workers, slot and resource admission, worker registration, retention,
 project authorization, resource filtering, lease expiry, bounded retries, result
 validation/replay, real handler subprocesses, timeout termination, source rotation,
 and updater pauses. CI runs this lightweight suite only for compute/infrastructure
