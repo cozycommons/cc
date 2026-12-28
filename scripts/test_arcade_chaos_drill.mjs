@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {mkdtempSync, rmSync, symlinkSync} from 'node:fs';
 import {createRequire} from 'node:module';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
 import {encodePhotoCode} from '../packages/cozy-perf/src/photoCode.mjs';
 import {BUILD_ENV, DRILLS, SECRETS, TRAP, decodeQr, judge, leaksIn, mintTicket, openPerf, readBuild, readFlags} from './arcade-chaos-drill.mjs';
 
@@ -109,4 +114,17 @@ test('flags pick engines and drills, and nothing else', () => {
   assert.deepEqual(readFlags(['--engine', 'webkit', '--drill', '4,1,4']).numbers, [4, 1]);
   assert.equal(readFlags([]).numbers.length, DRILLS.length);
   for (const args of [['--engine', 'constructor'], ['--drill', '7'], ['--drill', 'x'], ['--build', '--dist', 'dist'], ['--unknown']]) assert.throws(() => readFlags(args));
+});
+
+test('started through a link it still runs, and does not end well without a word', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'chaos-link-'));
+  try {
+    const link = join(folder, 'scripts');
+    symlinkSync(fileURLToPath(new URL('.', import.meta.url)), link);
+    const {status, stdout} = spawnSync(process.execPath, [join(link, 'arcade-chaos-drill.mjs'), '--drill', '7'], {encoding: 'utf8'});
+    assert.equal(status, 1);
+    assert.equal(JSON.parse(stdout).status, 'failed');
+  } finally {
+    rmSync(folder, {recursive: true, force: true});
+  }
 });

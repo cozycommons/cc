@@ -14,7 +14,7 @@
  */
 import {spawn, spawnSync} from 'node:child_process';
 import {createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
-import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync} from 'node:fs';
 import {mkdir, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {registerHooks} from 'node:module';
@@ -682,9 +682,17 @@ async function tap(tab, where, label) {
   const {x, y} = await until(() => tab.js(where), `${label} to be free to tap`);
   await tab.click(x, y);
 }
-async function play(tab, label = 'Play Bath Time') {
+/** Waits for the first picture too. A game that breaks before it sends one more report with the same code, which Perf keeps. */
+async function untilPlaying(tab, world, what) {
+  await until(() => tab.js(PLAYING), what, 20_000);
+  await until(async () => {
+    const trace = await tab.js(`JSON.parse(localStorage.getItem('cozy-kids-playing'))?.trace`);
+    return trace && (await world.perf.events()).some((event) => event.trace === trace && event.outcome === 'painted');
+  }, `${what} and show its first picture`);
+}
+async function play(tab, world, label = 'Play Bath Time') {
   await tap(tab, button(label), label);
-  await until(() => tab.js(PLAYING), 'the game to play', 20_000);
+  await untilPlaying(tab, world, 'the game to play');
 }
 
 /** The screen a child sees after a failure: friendly words, a button that works, and a QR code that a machine reads. */
@@ -746,7 +754,7 @@ async function midPlayCrashes(drill) {
   const {visitor, world, check, evidence} = drill;
   const tab = drill.tab = await visitor.tab();
   await openShelf(tab, world);
-  await play(tab);
+  await play(tab, world);
   const crashes = [
     ['error', `chaos.throws('duck.quack is not a function')`, {detail: /^TypeError: duck\.quack is not a function game\.js:\d+:\d+/, stack: /moveDuck[\s\S]*stepWorld/, crumb: /error:TypeError/}],
     ['wasm-trap', 'chaos.traps()', {detail: /^RuntimeError: .*unreachable/i, stack: /stepPhysics|wasm-function/, crumb: /rejection:RuntimeError/}],
@@ -760,7 +768,7 @@ async function midPlayCrashes(drill) {
     check(`${name}: it counts as a crash during play`, event.stage === 'play' && event.error_class === 'game_error' && event.outcome === 'stuck', {stage: event.stage, error_class: event.error_class, outcome: event.outcome});
     evidence[name] = {qr, ...(typeof how === 'string' && {how}), forensics: event.forensics};
     await tap(tab, TRY_AGAIN, 'Try again');
-    await until(() => tab.js(PLAYING), `the game to play again after ${name}`, 20_000);
+    await untilPlaying(tab, world, `the game to play again after ${name}`);
   }
   check('Try again opened the game after each crash', true, {launches: world.count('POST /arcade/sessions')});
 }
@@ -770,14 +778,14 @@ async function killedTab(drill) {
   const killed = async () => (await world.perf.events()).filter((event) => event.outcome === 'killed');
   let tab = drill.tab = await visitor.tab();
   await openShelf(tab, world);
-  await play(tab);
+  await play(tab, world);
   // A page that ends the normal way must not look like a crash.
   await tab.goto('about:blank');
   await openShelf(tab, world);
   await until(() => tab.js(`${OUTBOX}.length === 0`), 'the reports of the second visit to leave');
   check('a clean end is not a crash', (await killed()).length === 0 && !await tab.js(`localStorage.getItem('cozy-kids-playing')`));
 
-  await play(tab);
+  await play(tab, world);
   // Long enough for the browser to write the note down.
   await sleep(1200);
   await drill.shot('before-the-kill');
@@ -805,7 +813,7 @@ async function missingChunk(drill) {
   check('nobody saw a failure or an empty page', seen.failures.length === 0 && seen.blankMs < 1000, {failures: seen.failures, blank_ms: seen.blankMs});
   const events = await until(async () => { const found = (await world.perf.events()).filter(({stage}) => stage === 'chunk'); return found.length ? found : null; }, 'the report of the missing chunk');
   check('it is told as a retry and not as a failure', events.every((event) => event.status === 'retry' && event.error_class === 'chunk_load' && !event.photo_code), events.map(({status, error_class: kind}) => `${status} ${kind}`));
-  await play(tab);
+  await play(tab, world);
   check('the game opens after it', true);
   Object.assign(evidence, {chunk: world.chunk, documents: seen.documents, blank_ms: seen.blankMs});
 }
@@ -817,7 +825,7 @@ async function badGateway(drill) {
   const tab = drill.tab = await visitor.tab();
   await openShelf(tab, world);
   check('the shelf asked again after a 502', world.count('GET /arcade/package') === 2, {requests: world.count('GET /arcade/package')});
-  await play(tab);
+  await play(tab, world);
   // The loading screen of the game fades out first.
   await sleep(700);
   await drill.shot('playing');
@@ -834,7 +842,7 @@ async function secretScrubbing(drill) {
   const {visitor, world, check, evidence} = drill;
   const tab = drill.tab = await visitor.tab();
   await openShelf(tab, world);
-  await play(tab);
+  await play(tab, world);
   const said = `Load failed ${SECRETS.map(({text}) => text).join(' ')}`;
   await tab.frame(`console.error(${JSON.stringify(`sync ${said}`)})`);
   await sleep(300);
@@ -972,7 +980,8 @@ async function main() {
   process.exitCode = ['ok', 'partial'].includes(report.status) ? 0 : 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === SCRIPT) {
+// Node follows links for import.meta.url but not for argv, and a run that does nothing would look like a pass.
+if (process.argv[1] && realpathSync(process.argv[1]) === SCRIPT) {
   main().catch((error) => {
     process.stdout.write(`${JSON.stringify({status: 'failed', error: error.message})}\n`);
     process.exit(1);
