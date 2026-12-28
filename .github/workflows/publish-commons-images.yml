@@ -213,6 +213,7 @@ jobs:
           docker buildx build --load \
             --cache-from=type=gha,scope=commons-compute \
             --cache-to=type=gha,scope=commons-compute,mode=max \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             -t "ghcr.io/cozycommons/commons-compute:sha-${short_sha}" \
             -t "ghcr.io/cozycommons/commons-compute:main" \
             -f projects/commons/backend/compute/Dockerfile .
@@ -264,6 +265,7 @@ jobs:
             --build-arg VITE_API_URL=https://api.cozycommons.dev \
             --build-arg VITE_SUPABASE_URL=https://dhjnrnhjghsulbevfhno.supabase.co \
             --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_Td812RXXwRalE3wzkN17Ow_MDiEZuwG \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             -t "ghcr.io/cozycommons/commons-crowdset:sha-${short_sha}" \
             -t "ghcr.io/cozycommons/commons-crowdset:main" \
             -f projects/commons/backend/crowdset/Dockerfile .

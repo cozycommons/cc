@@ -162,18 +162,19 @@ class ReleaseStampTests(unittest.TestCase):
             pages = [root / page for page in ("index.html", "fantasy.html")]
             for page in pages:
                 page.write_text((web / page.name).read_text())
-            for commit in ("", "runtime"):
+            for commit in ("", "HEAD", "runtime"):
                 subprocess.run(
                     ["sh", web / "stamp-version.sh"],
                     cwd=root,
                     env={"IMAGE_SHA": "built", "SOURCE_COMMIT": commit},
                     check=True,
                 )
+                expected = "built" if commit in ("", "HEAD") else commit
                 version = json.loads((root / "version.json").read_text())
-                self.assertEqual(version["git_sha"], commit or "built")
+                self.assertEqual(version["git_sha"], expected)
                 for page in pages:
                     self.assertIn(
-                        f'name="cozy-build" content="{commit or "built"}"',
+                        f'name="cozy-build" content="{expected}"',
                         page.read_text(),
                     )
             result = subprocess.run(

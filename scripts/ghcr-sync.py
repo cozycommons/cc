@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Poll public GHCR :main digests and trigger cozy-ghcr-deploy on new releases."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import urllib.request
+
+PACKAGES = {
+    "backend": "commons-backend",
+    "frontend": "commons-web",
+    "Compute": "commons-compute",
+    "Crowdset": "commons-crowdset",
+}
+ACCEPT_MANIFEST = (
+    "application/vnd.oci.image.manifest.v1+json, "
+    "application/vnd.docker.distribution.manifest.v2+json, "
+    "application/vnd.oci.image.index.v1+json"
+)
+HEX_SHA_RE = re.compile(r"^[0-9a-f]{12,40}$")
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+DEFAULT_STATE_DIR = Path.home() / ".local/state/cozy-ghcr-sync"
+
+
+def canonical_app(name):
+    for key in PACKAGES:
+        if key.lower() == name.lower():
+            return key
+    raise argparse.ArgumentTypeError(f"choose from {', '.join(PACKAGES)}")
+
+
+def ghcr_json(url, token=None, accept=None):
+    headers = {"User-Agent": "cozy-ghcr-sync/1"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if accept:
+        headers["Accept"] = accept
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15) as resp:
+        return resp.headers, json.loads(resp.read(256 * 1024))
+
+
+def latest_release(package):
+    """Return (tag, digest) for the latest published :main image without pulling image layers."""
+    _, token_body = ghcr_json(f"https://ghcr.io/token?scope=repository:cozycommons/{package}:pull")
+    token = token_body.get("token")
+    if not token:
+        raise RuntimeError(f"GHCR did not return a pull token for {package}")
+
+    headers, manifest = ghcr_json(
+        f"https://ghcr.io/v2/cozycommons/{package}/manifests/main",
+        token=token,
+        accept=ACCEPT_MANIFEST,
+    )
+    digest = (headers.get("Docker-Content-Digest") or "").strip()
+    if not DIGEST_RE.fullmatch(digest):
+        raise RuntimeError(f"GHCR returned invalid manifest digest for {package}")
+
+    if "manifests" in manifest:
+        amd64 = next(
+            (m for m in manifest["manifests"] if m.get("platform", {}).get("architecture") == "amd64"),
+            None,
+        )
+        if not amd64:
+            raise RuntimeError(f"no linux/amd64 manifest for {package}")
+        _, manifest = ghcr_json(
+            f"https://ghcr.io/v2/cozycommons/{package}/manifests/{amd64['digest']}",
+            token=token,
+            accept=ACCEPT_MANIFEST,
+        )
+
+    config_digest = manifest.get("config", {}).get("digest")
+    if not config_digest:
+        return "main", digest
+
+    _, cfg = ghcr_json(
+        f"https://ghcr.io/v2/cozycommons/{package}/blobs/{config_digest}",
+        token=token,
+    )
+    image_cfg = cfg.get("config") or {}
+    envs = dict(e.split("=", 1) for e in image_cfg.get("Env") or [] if "=" in e)
+    labels = image_cfg.get("Labels") or {}
+    raw_sha = (
+        envs.get("IMAGE_SHA")
+        or envs.get("GIT_SHA")
+        or labels.get("org.opencontainers.image.revision")
+        or ""
+    ).strip().lower()
+    if HEX_SHA_RE.fullmatch(raw_sha):
+        tag = f"sha-{raw_sha[:12]}"
+        # Confirm the immutable sha- tag resolves to the same digest
+        tag_hdrs, _ = ghcr_json(
+            f"https://ghcr.io/v2/cozycommons/{package}/manifests/{tag}",
+            token=token,
+            accept=ACCEPT_MANIFEST,
+        )
+        tag_digest = (tag_hdrs.get("Docker-Content-Digest") or "").strip()
+        if tag_digest == digest:
+            return tag, digest
+    return "main", digest
+
+
+def coolify_app(name):
+    out = subprocess.check_output(["coolify", "app", "list", "--format", "json"], text=True, stderr=subprocess.DEVNULL)
+    start = min((i for i in (out.find("["), out.find("{")) if i != -1), default=0)
+    apps = json.loads(out[start:])
+    matches = [a for a in apps if (a.get("name") or "").lower() == name.lower()]
+    if len(matches) != 1:
+        raise RuntimeError(f"expected one Coolify app named {name}, found {len(matches)}")
+    return matches[0]
+
+
+def run_deploy(app_name, tag, digest):
+    return subprocess.run(
+        ["cozy-ghcr-deploy", app_name, "--tag", tag, "--digest", digest, "--apply"],
+        check=False,
+    ).returncode
+
+
+def sync_app(app_name, state_dir, apply=False):
+    app = coolify_app(app_name)
+    if app.get("build_pack") != "dockerimage":
+        print(f"{app_name}: skipped (build_pack={app.get('build_pack')!r}, not 'dockerimage')")
+        return 0
+    package = PACKAGES[app_name]
+    tag, digest = latest_release(package)
+    current_tag = app.get("docker_registry_image_tag") or ""
+    state_file = Path(state_dir) / f"{app_name.lower()}.json"
+    state = json.loads(state_file.read_text()) if state_file.exists() else {}
+
+    if current_tag == tag and state.get("digest") == digest:
+        print(f"{app_name}: up to date ({tag} @ {digest[:19]}..)")
+        return 0
+
+    print(f"{app_name}: update available {current_tag or 'none'} -> {tag} ({digest[:19]}..)")
+    if not apply:
+        return 0
+
+    code = run_deploy(app_name, tag, digest)
+    if code == 0:
+        state_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"tag": tag, "digest": digest}))
+        tmp.replace(state_file)
+    return code
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("apps", nargs="+", type=canonical_app, help="One or more apps to sync")
+    parser.add_argument("--state-dir", default=str(DEFAULT_STATE_DIR))
+    parser.add_argument("--apply", action="store_true", help="Deploy updates via cozy-ghcr-deploy")
+    args = parser.parse_args(argv)
+
+    rc = 0
+    for app_name in args.apps:
+        try:
+            code = sync_app(app_name, args.state_dir, apply=args.apply)
+            if code:
+                rc = code
+        except Exception as exc:
+            print(f"ghcr-sync: {app_name}: {exc}", file=sys.stderr)
+            rc = 1
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
