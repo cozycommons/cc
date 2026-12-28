@@ -175,7 +175,7 @@ describe('the meadow to play in', () => {
           wait(400);
         }
       }
-      root.classList.contains('is-night') || touch(root, 'pointerdown', 292, 188);
+      if (!root.classList.contains('is-night')) touch(root, 'pointerdown', 292, 188);
     }
     expect(root.textContent).not.toMatch(/[★×?]|\+\s*\d|score|find|level/i);
     watch.disconnect();

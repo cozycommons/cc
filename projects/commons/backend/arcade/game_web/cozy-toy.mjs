@@ -559,7 +559,7 @@ export function mountToy(root, {muted = false} = {}) {
       if (!night) react(pal, 0);
     }));
     if (night && !quiet) say('moon', () => ({x: moon.offsetLeft + moon.offsetWidth / 2, y: 0, low: moon.offsetTop + moon.offsetHeight * 0.96}), 500);
-    else for (const each of [...stars.children]) fly(each, [{opacity: 1}, {opacity: 0}], 500);
+    else for (const each of Array.from(stars.children)) fly(each, [{opacity: 1}, {opacity: 0}], 500);
   }
 
   // Everyone is up: a rainbow and a dance, then the next meadow in new colours.
