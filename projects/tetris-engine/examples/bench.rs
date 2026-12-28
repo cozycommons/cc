@@ -30,12 +30,11 @@ fn main() -> Result<(), String> {
             _ => return Err("the options are --preset live|review, --depth N and --width N".into()),
         }
     }
-    let depth = depth.unwrap_or(config.depth.into());
-    config.width = width.unwrap_or(config.width);
-    if !(1..=32).contains(&depth) || config.width == 0 {
-        return Err("depth must be 1 to 32 and width at least 1".into());
+    if let Some(depth) = depth {
+        config.depth = u8::try_from(depth).map_err(|_| "depth must be 1 to 32")?;
     }
-    config.depth = depth as u8;
+    config.width = width.unwrap_or(config.width);
+    config.check()?;
     let full = format!("depth {}, width {}", config.depth, config.width);
     for (label, limit) in [(&*full, Duration::MAX), ("50 ms", Duration::from_millis(50))] {
         println!(

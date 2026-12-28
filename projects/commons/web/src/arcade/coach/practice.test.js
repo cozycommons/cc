@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 import {engineWorker} from './coach.fixture.js';
-import {createGhostFade, createHintGate, factRows, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';
+import {costOf, createGhostFade, createHintGate, factRows, friendsStatus, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';
 import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {createPracticeCoach} from './practice-coach.js';
 import {createCoachClient} from './wasm-coach.js';
@@ -327,8 +327,10 @@ describe('drills', () => {
       if (!report.estimated_advantage.about_equal) continue;
       good += 1;
       expect(report.proven_facts.find(({kind}) => kind === 'covered_holes')).toMatchObject({before: 0, played: 0});
-      const {estimated_advantage: {grade}} = await client.explainMove({...request, preset: 'deep'});
-      expect(['mistake', 'blunder']).not.toContain(grade);
+      // Equal or good: about a quarter of a line at most, and never even an inaccuracy.
+      const {estimated_advantage} = await client.explainMove({...request, preset: 'deep'});
+      expect(estimated_advantage).toMatchObject({about_equal: true, grade: expect.stringMatching(/^(optimal|near_equal)$/)});
+      expect(estimated_advantage.score_delta).toBeLessThan(50);
     }
     expect(good).toBeGreaterThanOrEqual(6);
   }, 20000);
@@ -377,6 +379,23 @@ describe('drills', () => {
     expect(leagueStatus(state, pose, 'DC')).toEqual(['2 more on the way']);
     expect(leagueStatus(state, pose, 'S')).toEqual(['B2B x4', '4 lines stored for a Surge', '2 more on the way']);
     expect(leagueStatus(league('timing').state, pose, 'DC')).toEqual(['5 garbage rows can rise at this lock', '3 more on the way']);
+  });
+
+  it('say when a Friends chain is alive, once the rank knows about it', async () => {
+    const b2b = startPosition(DRILLS.find(({id}) => id === 'b2b')), defend = startPosition(DRILLS.find(({id}) => id === 'defend'));
+    expect(['DC', 'BA'].map(rank => friendsStatus(b2b, rank))).toEqual([[], ['Back-to-back is alive']]);
+    expect(friendsStatus({...b2b, b2b: 0}, 'SSU')).toEqual([]);
+    expect(friendsStatus(defend, 'DC')).toEqual(['6 garbage rows queued']);
+    expect(friendsStatus({...defend, garbage: [{lines: 1}]}, 'DC')).toEqual(['1 garbage row queued']);
+  });
+
+  it.each(['live', 'deep'])('do not count a lost game in lines with the %s search', async preset => {
+    const drill = DRILLS.find(({id}) => id === 'defend'), state = startPosition(drill);
+    const {placement: {choice: played}} = (await client.search({state, top: 400})).moves.at(-1);
+    const report = await client.explainMove({state, played, spins: [played.spin], rank: drill.rank, preset});
+    expect(report.headline.text).toMatch(/^Your move tops out at once/);
+    expect(costOf(report.estimated_advantage)).toBe('loses sooner');
+    expect(costOf({score_delta: 260, terms: [['covered_holes', 200], ['top_out', -10]]})).toBe('2.6 lines behind');
   });
 
   it('list the League facts next to the others', async () => {

@@ -235,10 +235,7 @@ fn answer<T: Serialize>(
 ) -> String {
     let reply = serde_json::from_str(request).map_err(|error| error.to_string());
     let reply = reply.and_then(|request: Request| {
-        let config = &request.config;
-        if config.depth > 32 || config.extension > 32 || config.hole_samples > WIDTH as u8 {
-            return Err("depth or extension above 32, or hole_samples above 10".into());
-        }
+        request.config.check()?;
         run(&request, &request.state.state()?)
     });
     let reply = match reply {

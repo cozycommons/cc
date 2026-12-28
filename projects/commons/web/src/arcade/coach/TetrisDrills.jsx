@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {createGhostFade, isLeague, leagueStatus, lockFacts, moveCells} from './coach-rules.js';
+import {createGhostFade, friendsStatus, isLeague, leagueStatus, lockFacts, moveCells} from './coach-rules.js';
 import {CoachBoard, RankPicker, RulesPicker} from './CoachPanel.jsx';
 import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {startCoach} from './wasm-coach.js';
@@ -37,10 +37,15 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
     turn.current = null;
     setDrill(null); setGame(null);
   }
-  function failed(asked, error) {
-    if (asked !== turn.current || error.code !== 'Unavailable') return;
+  function giveUp() {
     turn.current = null;
+    // A worker that crashed never answers again, so the next drill starts a new one.
+    client.current?.close();
+    client.current = null;
     setGame({failed: true});
+  }
+  function failed(asked, error) {
+    if (asked === turn.current && error.code === 'Unavailable') giveUp();
   }
   /** Shows where the inputs so far have taken the piece. */
   async function look(asked) {
@@ -61,6 +66,7 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
   function begin(next, unaided = test) {
     turn.current = null;
     try {
+      if (client.current?.closed) {client.current.close(); client.current = null;}
       client.current ??= connect();
     } catch {
       setGame({failed: true});
@@ -70,15 +76,18 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
     setDrill(next); setTest(unaided);
     setGame({position, pose: null, over: false, fade: createGhostFade(), tries: 0, good: 0, report: null, outcome: null, best: null});
     take(position);
-    well.current?.focus();
   }
   const position = game?.position;
+  // Each start has its own fade. The board only exists once the first one is on the page.
+  const started = game?.fade;
+  useEffect(() => {if (started) well.current?.focus();}, [started]);
   useEffect(() => {
     if (!position?.active) return;
     let current = true;
-    client.current.search({state: position, top: 1}, 'ghost').then(({moves: [best]}) => {
+    // A crash can drop the client after this position is drawn and before this runs.
+    client.current?.search({state: position, top: 1}, 'ghost').then(({moves: [best]}) => {
       if (current && best) setGame(now => now?.position === position ? {...now, best: best.placement.choice} : now);
-    }, error => {if (current && error.code === 'Unavailable') {turn.current = null; setGame({failed: true});}});
+    }, error => {if (current && error.code === 'Unavailable') giveUp();});
     return () => {current = false;};
   }, [position]);
 
@@ -144,14 +153,14 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
         <CoachBoard position={position} layers={layers} rows={22} label={`${drill.title} well`} />
       </div>
       <p className="arcade-note">Hold {position.hold ?? '–'} · Next {position.queue.join(' ') || '–'}
-        {!league && position.garbage[0] && ` · ${position.garbage[0].lines} garbage rows queued`}
+        {!league && friendsStatus(position, rank).map(text => ` · ${text}`)}
         {opacity > 0 && game.best?.hold && !pose?.held && ' · Hold first for the ghost'}</p>
       {facts[0].length > 0 && <p className="arcade-note">{facts[0].join(' · ')}</p>}
       {!game.over ? <div className="arcade-actions coach-keys">{Object.entries(BUTTONS).filter(([action]) => offered(action)).map(([action, [label, name]]) =>
         <button type="button" key={action} aria-label={name} onClick={() => act(action)}>{label}</button>)}</div> :
         <button type="button" onClick={() => begin(drill)}>Again</button>}
       <div role="status">{(game.report ? reasonsFor(game.report, drill.topic) :
-        [`Click the board, then use the arrow keys, Z, X, C and Space.${league ? ' A turns the piece 180°.' : ''}`])
+        [`Use the arrow keys, Z, X, C and Space while the board is selected.${league ? ' A turns the piece 180°.' : ''}`])
         .map(text => <p key={text}>{text}</p>)}</div>
       {facts[1].length > 0 && <p className="arcade-note">Your last lock: {facts[1].join(' · ')}</p>}
       {game.tries > 0 && <p className="arcade-note">{game.good} of {game.tries} placements were as good as the best.</p>}

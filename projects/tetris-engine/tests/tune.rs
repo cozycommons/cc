@@ -136,6 +136,16 @@ fn impossible_settings_are_refused() {
     }
     let least = TuneConfig { steps: 1, perturbation: 1.5e-9, ..quick() };
     assert_eq!(spsa(&WEIGHTS, &least).unwrap().candidate, WEIGHTS);
+    let refused = |config, why: &str| {
+        let compared = compare(0, [&WEIGHTS; 2], &config).unwrap_err();
+        let found = [compared, spsa(&WEIGHTS, &config).unwrap_err()];
+        assert!(found.iter().all(|error| error.contains(why)), "{why}: {found:?}");
+    };
+    refused(TuneConfig { width: 0, ..quick() }, "width must be at least 1");
+    refused(TuneConfig { depth: 0, ..quick() }, "depth must be 1 to 32");
+    refused(TuneConfig { extension: 33, ..quick() }, "extension is above 32");
+    refused(TuneConfig { hole_samples: 11, ..quick() }, "hole_samples is above 10");
+    assert!(compare(0, [&WEIGHTS; 2], &TuneConfig { width: 1, ..quick() }).is_ok());
     assert!(spsa(&Weights { bumpiness: 10_001, ..WEIGHTS }, &quick()).is_err());
     assert!(compare(65_530, [&WEIGHTS, &WEIGHTS], &quick()).is_err());
     assert!(serde_json::from_str::<TuneConfig>(r#"{"stepz":1}"#).is_err());
