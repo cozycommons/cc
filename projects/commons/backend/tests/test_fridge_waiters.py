@@ -8,13 +8,13 @@ from uuid import uuid4
 import anyio.to_thread
 import httpx
 import pytest
-from fastapi import FastAPI
 
 from fridge import cache
 from fridge import routes as fridge_routes
 from fridge.bell import bytes_landed, thaw_queued
 from fridge.cache import CacheConfig
 from fridge.routes import FridgeError
+from tests.routed_app import routed_app
 
 SECRET = b"waiters-test-ticket-secret-32byte"
 
@@ -75,9 +75,8 @@ def waiters(monkeypatch):
 def site(tmp_path, waiters):
     store = FillingStore()
     config = CacheConfig(tmp_path, max_bytes=1 << 30, max_item_bytes=1 << 30, ticket_secret=SECRET, content_origin=None)
-    app = FastAPI()
+    app = routed_app((fridge_routes.router, "/fridge"))
     app.state.fridge_cache = config
-    app.include_router(fridge_routes.router, prefix="/fridge")
     app.dependency_overrides[fridge_routes.store] = lambda: store
 
     def url(path, viewer="10000000-0000-4000-8000-000000000001"):
@@ -274,8 +273,7 @@ def test_every_route_that_can_wait_runs_on_the_event_loop():
 @pytest.mark.parametrize("by_node", [False, True])
 def test_approving_a_computer_wakes_a_held_claim_for_its_handoff(by_node):
     owner, rung = str(uuid4()), []
-    app = FastAPI()
-    app.include_router(fridge_routes.router, prefix="/fridge")
+    app = routed_app((fridge_routes.router, "/fridge"))
     app.dependency_overrides[fridge_routes.store] = lambda: SimpleNamespace(
         approve=lambda *_: "approved", node_approve=lambda *_: "approved")
     app.dependency_overrides[fridge_routes.current_user_live] = lambda: SimpleNamespace(id=owner)
@@ -294,8 +292,7 @@ def test_approving_a_computer_wakes_a_held_claim_for_its_handoff(by_node):
 @pytest.mark.parametrize(("state", "rings"), [("queued", 1), ("failed", 0)])
 def test_a_failed_thaw_that_goes_back_in_the_queue_wakes_a_held_claim(state, rings):
     owner, rung = str(uuid4()), []
-    app = FastAPI()
-    app.include_router(fridge_routes.router, prefix="/fridge")
+    app = routed_app((fridge_routes.router, "/fridge"))
     app.dependency_overrides[fridge_routes.store] = lambda: SimpleNamespace(
         settle=lambda *_args, **_kwargs: {"state": state, "lease_until": None})
     app.dependency_overrides[fridge_routes.current_node] = lambda: {"id": "node", "owner_user_id": owner}
@@ -313,8 +310,7 @@ def test_an_idle_computer_gets_a_requeued_thaw_at_once():
     owner = str(uuid4())
     task = {"id": str(uuid4()), "kind": "thaw", "sha256": "a" * 64, "lease_until": "soon", "params": {}}
     queue = []
-    app = FastAPI()
-    app.include_router(fridge_routes.router, prefix="/fridge")
+    app = routed_app((fridge_routes.router, "/fridge"))
 
     def settle(*_args, **_kwargs):
         queue.append(task)
@@ -334,3 +330,93 @@ def test_an_idle_computer_gets_a_requeued_thaw_at_once():
             return await asyncio.wait_for(idle, 2)
 
     assert asyncio.run(hand_over()).json()["task_id"] == task["id"]
+
+
+def test_head_and_unsatisfiable_range_do_not_start_cold_thaws(site):
+    site.store.files = {"movie.mp4": b"0123456789"}
+    opened = []
+    orig_open = site.store.open_items
+
+    def spy_open(*args, **kwargs):
+        opened.append(args)
+        return orig_open(*args, **kwargs)
+
+    site.store.open_items = spy_open
+
+    async def probe():
+        async with site.client() as client:
+            r_head = await client.head(site.url("movie.mp4"))
+            r_head_range = await client.head(site.url("movie.mp4"), headers={"Range": "bytes=2-5"})
+            r_bad_range = await client.get(site.url("movie.mp4"), headers={"Range": "bytes=50-99"})
+            return r_head, r_head_range, r_bad_range
+
+    r_head, r_head_range, r_bad_range = asyncio.run(probe())
+    assert r_head.status_code == 200 and r_head.headers["content-length"] == "10" and r_head.content == b""
+    assert r_head_range.status_code == 206 and r_head_range.headers["content-range"] == "bytes 2-5/10"
+    assert r_bad_range.status_code == 416 and r_bad_range.headers["content-range"] == "bytes */10"
+    assert opened == [], "HEAD and invalid Range must not initiate cold thaws"
+
+
+def test_concurrent_waiters_on_same_item_coalesce_readiness_queries(site):
+    site.store.files = {"shared.mp4": b"A" * 200}
+    orig_item = site.store.item
+
+    def slow_item(item_id: str):
+        time.sleep(0.03)
+        return orig_item(item_id)
+
+    site.store.item = slow_item
+
+    async def swarm():
+        async with site.client() as client:
+            reads = [asyncio.create_task(client.get(site.url("shared.mp4"))) for _ in range(10)]
+            await until(lambda: site.waiters.held.total() == 10)
+            reads_before_wake = site.store.reads
+            site.store.land(site.config, "shared.mp4")
+            replies = await asyncio.gather(*reads)
+            return replies, site.store.reads - reads_before_wake
+
+    replies, wake_reads = asyncio.run(swarm())
+    assert [(r.status_code, r.content) for r in replies] == [(200, b"A" * 200)] * 10
+    assert wake_reads <= 2, f"expected coalesced DB read on bell wake, got {wake_reads} reads for 10 waiters"
+
+
+def test_coalescing_works_across_per_request_store_wrappers_and_avoids_stale_join():
+    shared_client = object()
+    reads = []
+    state = {"row": {"item_id": "item-1", "state": "queued", "bytes_ready": 0, "size": 10}}
+
+    class PerRequestStore:
+        def __init__(self):
+            self.client = shared_client
+
+        def item(self, item_id: str):
+            reads.append(item_id)
+            time.sleep(0.03)
+            return dict(state["row"])
+
+    async def check():
+        # Distinct Store instances sharing one client coalesce concurrent reads into 1 DB call.
+        res = await asyncio.gather(*[fridge_routes._read_item_coalesced(PerRequestStore(), "item-1") for _ in range(8)])
+        assert len(res) == 8 and len(reads) == 1
+
+        # A waiter woken after an older read started must not join the stale pre-wake read,
+        # while all waiters woken by the same bell ring share one fresh DB read.
+        reads.clear()
+        stale_task = asyncio.create_task(
+            fridge_routes._read_item_coalesced(PerRequestStore(), "item-1", min_gen=bytes_landed.generation)
+        )
+        await asyncio.sleep(0.005)
+        state["row"] = {"item_id": "item-1", "state": "hot", "bytes_ready": 10, "size": 10}
+        bytes_landed.ring("item-1")
+        post_bell_gen = bytes_landed.generation
+        fresh_a, fresh_b = await asyncio.gather(
+            fridge_routes._read_item_coalesced(PerRequestStore(), "item-1", min_gen=post_bell_gen),
+            fridge_routes._read_item_coalesced(PerRequestStore(), "item-1", min_gen=post_bell_gen),
+        )
+        await stale_task
+        assert fresh_a["state"] == "hot" and fresh_b["state"] == "hot"
+        # 1 stale read + 1 shared fresh read for both post-bell waiters.
+        assert len(reads) == 2
+
+    asyncio.run(check())

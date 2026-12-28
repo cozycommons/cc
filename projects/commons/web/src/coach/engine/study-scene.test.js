@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { ORDER } from "./replay-layers.js";
 import assert from "node:assert/strict";
 import { test } from "vitest";

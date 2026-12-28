@@ -91,6 +91,16 @@ test('the outbox keeps the newest twenty', async (t) => {
   perf.close();
 });
 
+test('what waited for more than a day is dropped, and the rest keeps its photo code', async (t) => {
+  const sent = serve(t);
+  const now = Date.now();
+  const failure = (hours) => ({ ...event({ status: 'stuck', photo_code: 'CZ-CJF7-A8W5' }), v: 1, id: `${hours}h`, app: 'kids', at: now - hours * 3_600_000 });
+  const storage = memory({ [OUTBOX]: JSON.stringify([failure(30), failure(23)]) });
+  await client({ storage }).flush();
+  assert.deepEqual(sent.flatMap(({ json }) => json.events).map(({ id, photo_code: code }) => [id, code]), [['23h', 'CZ-CJF7-A8W5']]);
+  assert.equal(outboxOf(storage).length, 0);
+});
+
 test('a beacon is never over 4096 bytes, and an event that cannot fit is dropped', async (t) => {
   const sent = serve(t);
   const storage = memory();

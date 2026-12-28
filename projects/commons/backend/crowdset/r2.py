@@ -6,12 +6,12 @@ from pathlib import Path
 import re
 import sqlite3
 import time
+from typing import NamedTuple
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 
 from botocore.auth import S3SigV4Auth, S3SigV4QueryAuth
 from botocore.awsrequest import AWSRequest
-from botocore.credentials import Credentials
 import httpx
 
 from .config import env
@@ -78,6 +78,13 @@ class RequestBudget:
             if isinstance(exc, BlobError):
                 raise
             raise BlobError('R2 spending protection is unavailable. Restore its persistent request ledger before continuing.') from exc
+
+
+class Credentials(NamedTuple):
+    """What botocore's signers read. Its own class would load the whole botocore client stack."""
+    access_key: str
+    secret_key: str
+    token: None = None
 
 
 class R2Auth(httpx.Auth):

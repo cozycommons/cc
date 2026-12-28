@@ -40,7 +40,7 @@ contents stay readable:
   24-byte footer.
 - `COLDAR02`: sealed archives. `"COLDKEY1" u32le(len) age(data_key)` header, a
   random 32-byte ChaCha20-Poly1305 key per archive. Each member is split into
-  8 MiB plaintext blocks; each block is one zstd frame sealed as
+  plaintext blocks ([sizes](#block-sizes)); each block is one zstd frame sealed as
   `u32le(len) ciphertext` with nonce `u64le(member offset) u32le(block)` and AAD
   `COLDAR02` plus a final-block flag. The index is sealed with nonce
   `(index_offset, 0)`.
@@ -56,10 +56,45 @@ Each Fridge freeze also records the sealed block layout the browser needs:
 `meta.fridge.blocks` is `{"block": <idx.Block>, "members": {<path>: {"sha256":
 <sha256 of the member's sealed byte range>, "lens": <base64 u32le list of each
 block's length prefix>}}}`. Sync copies it into the local `member_blocks`
-table, also after loading a `cold` snapshot. Freezes use 8 MiB blocks, 2 MiB
-when audio and video make up at least half the bytes, or `--block-size`
-(a power of two from 64 KiB to 8 MiB). `cold` reads any of these block sizes.
+table, also after loading a `cold` snapshot.
 Archives frozen without the layout get it by one pass over the member's range.
+
+#### Block sizes
+
+`--chunk-profile` picks the block sizes of each member. `auto` is the default.
+
+| Profile | `auto` uses it for | Blocks |
+| --- | --- | --- |
+| `video` | video; audio, images, PDF and JSON over 64 MiB | 256 KiB twice, 512 KiB, 1 MiB, 2 MiB, then 4 MiB. From 8 MiB up, the last 2 MiB are 1 MiB, 512 KiB and 256 KiB twice, for an MP4 whose index is at the end |
+| `small` | audio, images, subtitles, PDF, JSON; anything unknown up to 2 MiB | one block up to 512 KiB; otherwise 256 KiB twice, then 512 KiB |
+| `archive` | archives, game packs, Parquet; everything else | 8 MiB |
+| `fixed` | never | one size for the whole archive: 8 MiB, or 2 MiB when audio and video make up at least half the bytes |
+
+`--block-size` (a power of two from 64 KiB to 8 MiB) implies `fixed`, and any
+other profile with it is `bad_chunk_profile`. 8 MiB is the ceiling because
+released clients refuse a sealed block over 9 MiB. A larger one would save no
+Drive requests: a member is one ranged download whatever its block count.
+
+A member whose blocks all have the archive's `block` size, except a shorter last
+one, is recorded as before. Any other member lists its sizes as runs of
+`[bytes, count]`, the last block included, in two places:
+
+- The archive index has a top-level `schedules` map of path to runs. It is not a
+  member field because `cold` rejects fields it does not know.
+- `meta.fridge.blocks` has a `variable` map with `sha256`, `lens` and `runs`.
+  It is not in `members` because older clients reject a whole segment when a
+  layout there does not match `block`. Locally it is the `member_runs` table.
+  Opening the catalog fills in rows that an older client skipped. It leaves out a
+  bad layout, and that member's layout is derived from the archive.
+
+`cold` and older `fridge` binaries sync, thaw and verify these archives: they
+decode blocks in order and need no sizes. They only skip the check of the sealed
+range against `meta.fridge.blocks`, which they do not see for these members.
+
+The browser never sees blocks. It plays plaintext from the hot cache with
+`Range`. A thaw fills that cache in order from byte 0, so a small first block
+shortens the wait for playback. Small tail blocks help only readers that
+fetch single blocks (`archive.ReadRange`).
 
 A member read checks, in order: the remote size against the catalog, the key
 header against the catalog's `wrapped_key`, the authenticated index entry
@@ -330,7 +365,7 @@ holds plaintext.
 | `GET /fridge/library/{library_id}/sidecar?path=` | browser | | `path`, `text` for UTF-8 `vod.json`/`.vtt` (up to 256 KiB) or `screening.json`/`catalog.json` (up to 2 MiB); emits `ETag` (member sha256) with `If-None-Match` -> `304`, `Cache-Control: private, no-cache`, `Vary: Authorization, Accept-Encoding`, and gzip compression when `Accept-Encoding: gzip` is sent; returns 503 `thawing` immediately while cold |
 | `POST /fridge/library/{library_id}/ticket` | browser | | `base_url` (`<content origin>/fridge/c/<ticket>/`), `expires_at` |
 | `POST /fridge/library/{library_id}/warm` | browser | `paths` (at most 200) | `items` (`path`, `state`, `bytes_ready`, `size`, and `queue_position` for an unfinished thaw: 0 while a node works on it, 1 when it is next in the owner's line); reserves and queues thaws without opening |
-| `GET /fridge/cache` | browser | | `used_bytes`, `reserved_bytes`, `cap_bytes`, `pinned_bytes`, `items` (`item_id`, `library_id`, `path`, `size`, `state`, `pinned`, `last_access_at`, `expires_at`) |
+| `GET /fridge/cache` | browser | | `used_bytes`, `small_hot_bytes` and `bulk_bytes` (hot items up to and over 4 MiB), `reserved_bytes`, `cap_bytes`, `pinned_bytes`, `items` (`item_id`, `library_id`, `path`, `size`, `state`, `pinned`, `last_access_at`, `expires_at`) |
 | `POST /fridge/cache/{item_id}/pin`, `/unpin` | browser | | `pinned` |
 | `DELETE /fridge/cache/{item_id}` | browser | | 204 |
 | `GET`, `HEAD /fridge/c/{ticket}/{path}` | anyone holding the ticket | | the member's bytes (or headers only on `HEAD`); see serving rules |
@@ -349,6 +384,11 @@ Rules:
   not fit, it answers 507 `cache_full`. A member larger than
   `FRIDGE_CACHE_MAX_ITEM_BYTES` (default 4 GiB) is 413 `too_large`. Pinned
   items may hold at most half the cap; a pin past that is 507 `pin_limit`.
+- **Small files stay hot.** The most recently used unpinned items of 4 MiB or
+  less, up to a fifth of the cap in all, are evicted only after everything else.
+  Reading a large library cannot push out posters, subtitles and manifests.
+  They still give way before a thaw is refused, and the TTL still applies. The
+  unit is a whole file, so the start of a long video has no protection of its own.
 - **Member share.** Queued, filling and pinned items cannot be evicted, so
   each member may hold at most half the cap in them. A reservation past that
   is 507 `cache_full` and a pin past it is 507 `pin_limit`, so one member's
@@ -438,8 +478,8 @@ Server details the routes pin down:
 - A `replica_mismatch` keeps the item's task linked. When the node fails it,
   the task requeues as usual, and the next open or warm reuses it instead of
   queueing a second one.
-- `used_bytes`, `reserved_bytes` and `pinned_bytes` in `GET /fridge/cache`
-  count the caller's own items. `cap_bytes`, eviction and the pin limit are
+- `used_bytes`, `small_hot_bytes`, `bulk_bytes`, `reserved_bytes` and
+  `pinned_bytes` in `GET /fridge/cache` count the caller's own items. `cap_bytes`, eviction and the pin limit are
   for the whole volume.
 - `GET /fridge/c/` answers a forged ticket with 403 `forbidden`, an expired one
   with 410 `expired`, and an unknown library or member with 404. `Range` takes

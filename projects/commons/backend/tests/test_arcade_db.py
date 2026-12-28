@@ -9,6 +9,7 @@ from supabase import create_client
 
 from arcade.store import NameTaken, Store
 from tests.dice_test_database import is_isolated_dice_test_database
+from tests.routed_app import routed_app
 
 pytestmark = pytest.mark.skipif(
     not is_isolated_dice_test_database(os.environ) or not os.getenv("DICE_TEST_REST_URL"),
@@ -41,13 +42,11 @@ def test_profiles_persist_without_local_paths_and_remain_private(players, monkey
     settings["das_ms"] = 150
     state.save_profile(alice, settings)
     assert Store(client).profile(alice)["settings"]["das_ms"] == 150
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from types import SimpleNamespace
     from arcade.routes import router, current_user
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = client
-    app.include_router(router, prefix="/arcade")
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=alice)
     response = TestClient(app).get("/arcade/profile")
     assert response.status_code == 200
@@ -148,19 +147,17 @@ def test_managed_package_uses_existing_storage_and_survives_fresh_cache(players)
 
 
 def test_package_import_requires_commons_admin_before_reading_body(players):
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from types import SimpleNamespace
     from arcade.routes import router, current_user_live
     from arcade.package_store import PackageStore
     client, (alice,_), sql = players
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = client
     app.state.analytics_supabase = SimpleNamespace(
         auth=SimpleNamespace(get_user=lambda token: SimpleNamespace(
             user=SimpleNamespace(id=alice,email_confirmed_at="2026-01-01",is_anonymous=False))))
     app.state.arcade_packages = PackageStore(client)
-    app.include_router(router,prefix="/arcade")
     browser = TestClient(app)
     assert browser.post("/arcade/package",content=b"not a package").status_code == 401
     app.dependency_overrides[current_user_live] = lambda: SimpleNamespace(id=alice,email_confirmed_at="2026-01-01")

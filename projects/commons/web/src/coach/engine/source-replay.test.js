@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { test } from "vitest";
 import assert from "node:assert/strict";
 import { allowedEmbedOrigin, boltCycle, burstVictim, nameplateSlot, drawDuration, roundWeapons, gaitTrack, weaponName, placeName, deployAge, evalAim, evalView, punchAt, recoilAt, scopeFov, verticalFov, viewMotion, blindWindows, bombAt, killTags, radarLevel, radarUV, rosterSlots, stateAt } from "./source-replay.js";

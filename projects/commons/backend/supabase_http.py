@@ -3,11 +3,14 @@ from __future__ import annotations
 
 from functools import lru_cache
 import os
+import ssl
 
 import httpx
 from postgrest.constants import DEFAULT_POSTGREST_CLIENT_TIMEOUT
+from storage3.constants import DEFAULT_TIMEOUT as DEFAULT_STORAGE_CLIENT_TIMEOUT
 from supabase import Client, ClientOptions, create_client
 
+AUTH_TIMEOUT_SECONDS = 5  # What the auth library uses with a client of its own.
 _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD"})
 _TRANSIENT_READ_ERRORS = (httpx.RemoteProtocolError, httpx.ReadError)
 
@@ -39,16 +42,15 @@ class _Http1RetryingClient(httpx.Client):
         return RetryingReadTransport(super()._init_proxy_transport(*args, **kwargs))
 
 
-def _replace_with_http1_client(session: httpx.Client) -> httpx.Client:
-    replacement = _Http1RetryingClient(
-        base_url=session.base_url,
-        headers=session.headers,
-        timeout=session.timeout,
-        follow_redirects=session.follow_redirects,
-        http2=False,
-    )
-    session.close()
-    return replacement
+@lru_cache(maxsize=1)
+def _tls_context() -> ssl.SSLContext:
+    """One parsed CA bundle for every pool here. Safe to share: they all offer only HTTP/1.1."""
+    return httpx.create_ssl_context()
+
+
+def _http1_client(timeout: float | httpx.Timeout) -> httpx.Client:
+    """The service library sets the address and headers on it."""
+    return _Http1RetryingClient(verify=_tls_context(), timeout=timeout, follow_redirects=True, http2=False)
 
 
 def create_resilient_supabase_client(
@@ -56,20 +58,20 @@ def create_resilient_supabase_client(
     key: str,
     *,
     postgrest_client_timeout: float = DEFAULT_POSTGREST_CLIENT_TIMEOUT,
-    storage_client_timeout: float | None = None,
+    storage_client_timeout: float = DEFAULT_STORAGE_CLIENT_TIMEOUT,
 ) -> Client:
-    options_kwargs: dict[str, float] = {"postgrest_client_timeout": postgrest_client_timeout}
-    if storage_client_timeout is not None:
-        options_kwargs["storage_client_timeout"] = storage_client_timeout
-    client = create_client(url, key, ClientOptions(**options_kwargs))
-    client.postgrest.session = _replace_with_http1_client(client.postgrest.session)
-    storage_session = _replace_with_http1_client(client.storage.session)
-    client.storage.session = storage_session
-    client.storage._client = storage_session
     # Every signed-in request checks its token here; the admin API shares the session.
-    auth_session = _replace_with_http1_client(client.auth._http_client)
-    client.auth._http_client = auth_session
-    client.auth.admin._http_client = auth_session
+    client = create_client(url, key, ClientOptions(
+        postgrest_client_timeout=postgrest_client_timeout,
+        storage_client_timeout=storage_client_timeout,
+        httpx_client=_http1_client(AUTH_TIMEOUT_SECONDS),
+    ))
+    # Each service takes its session from the options when first used, and changes its address and headers.
+    client.options.httpx_client = _http1_client(postgrest_client_timeout)
+    client.postgrest
+    client.options.httpx_client = _http1_client(storage_client_timeout)
+    client.storage
+    client.options.httpx_client = None
     return client
 
 

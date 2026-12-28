@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import {
   GENRE_FILTERS,
@@ -170,6 +171,13 @@ it.each([
 it.each([
   ['Cars.2006.2160p.Remux.HDR.mkv', 2006, '4K Remux · HDR'],
   ['[国粤英] Up 720p WEB-DL.mkv', 2009, '720p WEB · Triple-Audio with Cantonese'],
+  ['Catch Me If You Can 2002 1080p.mkv', 2002, '1080p'],
+  ['Movie.1080p.国语.mkv', null, '1080p · Mandarin'],
+  ['Movie.1080p.CAN.mkv', null, '1080p · Cantonese'],
+  ['Movie.1080p.can.mkv', null, '1080p · Cantonese'],
+  ['Movie.1997.1080p.can.mkv', null, '1080p · Cantonese'],
+  ['catch.me.if.you.can.2002.1080p.mkv', null, '1080p'],
+  ['Movie.1080p.粤语.国语.English.mkv', null, '1080p · Multi-Audio with Cantonese'],
   ['Movie.1986.DVDRip.avi', 2011, '1986 release · DVD'],
   ['Movie 2018港剧.mp4', 2004, 'MP4 file'],
   ['Movie.1920x1080.mkv', null, '1080p'],

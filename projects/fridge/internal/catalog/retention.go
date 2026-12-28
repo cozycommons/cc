@@ -200,6 +200,7 @@ func (b *applyBatcher) applyDelete(segment string, r Record) error {
 			"DELETE FROM objects WHERE id=?",
 			"DELETE FROM members WHERE object_id=?",
 			"DELETE FROM member_blocks WHERE object_id=?",
+			"DELETE FROM member_runs WHERE object_id=?",
 			"DELETE FROM items WHERE object_id=?",
 		} {
 			if _, err := tx.Exec(q, r.ID); err != nil {

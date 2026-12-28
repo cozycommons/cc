@@ -6,12 +6,16 @@ const IDLE = {hint: null, guide: null, why: null, review: null, reviewing: false
 /**
  * Coaches one Practice game. It works out each lock from two spawn events, judges it after the
  * fact, and keeps the game for the review. `showGhosts` draws on the movie, `onChange` gets
- * what the panel shows.
+ * what the panel shows. `reconnect` starts another worker after a crash.
  */
-export function createPracticeCoach({client, rank, unaided = false, showGhosts, onChange}) {
+export function createPracticeCoach({client, reconnect, rank, unaided = false, showGhosts, onChange}) {
   let view = IDLE;
   let live = null, decision = null;
-  let locks, streak, gate, fade, round = 0, closed = false;
+  let locks, streak, gate, fade, closed = false;
+  // `game` counts games and `round` reviews, so asking for a review drops no judgment of this game.
+  let game = 0, round = 0;
+  // The last review of this game that ended, and the rank it was worded for.
+  let finished = null;
   const show = change => {
     // Closing fails what is still out, and the next game may already be on the page.
     if (closed) return;
@@ -22,17 +26,37 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
     if (error.code === 'Unavailable') show({unavailable: true, hint: null, guide: null});
   };
   // The engine loads again after a failure, so any answer means it is back.
+  const back = () => {if (view.unavailable) show({unavailable: false});};
   const answered = async request => {
-    const answer = await request;
-    if (view.unavailable) show({unavailable: false});
-    return answer;
+    try {
+      const answer = await request;
+      back();
+      return answer;
+    } catch (error) {
+      // The engine has to run to refuse a move, so that is an answer too.
+      if (!['Unavailable', 'Closed', 'Superseded'].includes(error.code)) back();
+      throw error;
+    }
   };
+  // A worker that crashed never answers again. Only a new game or a question from the player starts
+  // another, so one that keeps crashing is not started again with every piece.
+  function revive() {
+    if (!client.closed || !reconnect || closed) return;
+    try {
+      const next = reconnect();
+      client.close();
+      client = next;
+    } catch { /* The old one goes on saying that it is unavailable. */ }
+  }
   function reset() {
+    revive();
     locks = [];
     streak = {combo: -1, b2b: 0};
     gate = createHintGate();
     fade = createGhostFade();
+    game += 1;
     round += 1;
+    finished = null;
     show({...IDLE, unavailable: view.unavailable});
   }
   const explain = ({state, played, spins}, lane, preset) =>
@@ -45,9 +69,9 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
   });
 
   function judge(lock) {
-    const asked = round;
+    const asked = game;
     explain(lock, 'live').then(report => {
-      if (asked !== round) return;
+      if (asked !== game) return;
       lock.report = report;
       fade.record(report);
       // The rank may have changed since, and a lower one must not hear the old wording. The pause
@@ -102,7 +126,7 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
       rank = next;
       show({hint: null, why: null});
       // Starting over also drops the answers a running review still waits for.
-      if (view.reviewing || view.review) this.review();
+      if (view.reviewing || finished) this.review();
     },
     setUnaided(next) {
       unaided = next;
@@ -112,18 +136,34 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
     async why() {
       const lock = locks.at(-1);
       if (!lock) return;
+      revive();
       try {
         const report = await explain(lock, 'why');
-        if (lock === locks.at(-1) && report.rank === rank) show({why: [report.headline, ...report.bullets.slice(0, 2)].map(({text}) => text)});
-      } catch (error) {failed(error);}
+        if (lock !== locks.at(-1)) return;
+        // The rank changed meanwhile, and the player still waits for an answer.
+        if (report.rank !== rank) {await this.why(); return;}
+        show({why: [report.headline, ...report.bullets.slice(0, 2)].map(({text}) => text)});
+      } catch (error) {
+        failed(error);
+        if (lock === locks.at(-1) && !['Unavailable', 'Closed', 'Superseded'].includes(error.code)) {
+          show({why: ['The coach cannot judge this piece.']});
+        }
+      }
     },
-    /** Lists every judged move in order. The deep search judges the costliest ones again. */
+    /**
+     * Lists every judged move in order. The deep search judges the costliest ones again. If that
+     * fails, the last finished review is shown again, unless it was worded for another rank.
+     */
     async review() {
       const asked = ++round;
+      revive();
       show({reviewing: true, review: null});
       try {
         for (const lock of locks) {
-          lock.report ??= await judged(lock);
+          if (lock.report) continue;
+          const report = await judged(lock);
+          // The live judgment may have come first, and a replaced request has none to give.
+          lock.report ??= report;
           if (asked !== round) return;
         }
         const moves = locks.filter(({report}) => report).map(lock => ({...lock}));
@@ -136,9 +176,12 @@ export function createPracticeCoach({client, rank, unaided = false, showGhosts, 
           move.report = report.rank === rank ? report : await judged(move);
           if (asked !== round) return;
         }
-        show({reviewing: false, review: moves.filter(({report}) => report)});
+        finished = {rank, review: moves.filter(({report}) => report)};
+        show({reviewing: false, review: finished.review});
+        // Judged, good moves ask the engine nothing, so no answer has said that the coach is back.
+        if (moves.length && !client.closed) back();
       } catch (error) {
-        if (asked === round) show({reviewing: false});
+        if (asked === round) show({reviewing: false, review: finished?.rank === rank ? finished.review : null});
         failed(error);
       }
     },

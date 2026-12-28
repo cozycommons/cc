@@ -5,7 +5,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from gotrue.errors import AuthApiError, AuthRetryableError
@@ -23,6 +22,7 @@ from smart_home.routes import router as smart_home_router
 from supabase_jwt import SupabaseJwtVerifier
 from tests.backend_sources import production_modules
 from tests.jwt_helpers import TEST_SUPABASE_URL, JwtTestIssuer
+from tests.routed_app import routed_app
 from trips import routes as trips_routes
 from venmo import routes as venmo_routes
 
@@ -63,21 +63,22 @@ class EmptyQuery:
 
 def build(answer, verifier=None):
     db = Database(answer)
-    app = FastAPI()
+    app = routed_app(
+        (trips_routes.router, "/trips"),
+        (venmo_routes.router, "/venmo"),
+        (dice_routes.router, "/dice"),
+        (espn_router, "/espn"),
+        (tracking_router, "/track"),
+        (floor_planner_router, "/floor-planner"),
+        (smart_home_router, "/smart-home"),
+        (admin_router, "/admin"),
+        (project_access_router, ""),
+        (account_router, "/account"),
+    )
     app.state.supabase_jwt = verifier or ISSUER.verifier()
     for name in ("supabase", "supabase_admin", "analytics_supabase", "trips_supabase", "venmo_supabase",
                  "floor_planner_supabase", "smart_home_supabase", "mcp_supabase"):
         setattr(app.state, name, db)
-    app.include_router(trips_routes.router, prefix="/trips")
-    app.include_router(venmo_routes.router, prefix="/venmo")
-    app.include_router(dice_routes.router, prefix="/dice")
-    app.include_router(espn_router, prefix="/espn")
-    app.include_router(tracking_router, prefix="/track")
-    app.include_router(floor_planner_router, prefix="/floor-planner")
-    app.include_router(smart_home_router, prefix="/smart-home")
-    app.include_router(admin_router, prefix="/admin")
-    app.include_router(project_access_router)
-    app.include_router(account_router, prefix="/account")
     return TestClient(app), db
 
 

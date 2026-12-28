@@ -15,7 +15,7 @@ import { parseChatGptExportClientSide, type ExportedLanguageChat } from "../expo
 import { loadFridgeCorpusLane, searchFridgeCorpus, type FridgeCorpusHit } from "../fridgeData";
 
 const examples: Record<Lane, LanguageText> = {
-  cantonese: { text: "慢慢嚟，唔使急", reading: "maan6 maan2 lai4, m4 sai2 gap1" },
+  cantonese: { text: "慢慢嚟，唔使急", reading: "maan6 maan2 lei4, m4 sai2 gap1" },
   mandarin: { text: "慢慢來，不用急", reading: "màn màn lái, bú yòng jí" },
 };
 

@@ -40,6 +40,7 @@ from supabase_jwt import (
     _http_fetch_jwks,
 )
 from tests.jwt_helpers import JwtTestIssuer, TEST_SUPABASE_URL, _public_jwk
+from tests.routed_app import routed_app
 
 
 def _b64url(data: bytes) -> str:
@@ -829,13 +830,14 @@ def test_no_sensitive_mutating_route_uses_local_current_user():
                 sub_prefix = getattr(getattr(route, "include_context", None), "prefix", "")
                 yield from _iter_api_routes(route.original_router.routes, prefix + sub_prefix)
 
-    app = FastAPI()
-    app.include_router(account_routes.router, prefix="/account")
-    app.include_router(arcade_routes.router, prefix="/arcade")
-    app.include_router(chefs_routes.router, prefix="/chefs")
-    app.include_router(coach_routes.router, prefix="/coach")
-    app.include_router(fridge_routes.router, prefix="/fridge")
-    app.include_router(spotify_routes.router, prefix="/spotify")
+    app = routed_app(
+        (account_routes.router, "/account"),
+        (arcade_routes.router, "/arcade"),
+        (chefs_routes.router, "/chefs"),
+        (coach_routes.router, "/coach"),
+        (fridge_routes.router, "/fridge"),
+        (spotify_routes.router, "/spotify"),
+    )
 
     sensitive_segments = (
         "/admin",
@@ -920,14 +922,15 @@ def test_revoked_session_rejected_across_sensitive_routes():
         live_checks[0] += 1
         raise AuthApiError("session not found", 401, None)
 
-    app = FastAPI()
+    app = routed_app(
+        (account_routes.router, "/account"),
+        (arcade_routes.router, "/arcade"),
+        (coach_routes.router, "/coach"),
+        (fridge_routes.router, "/fridge"),
+        (spotify_routes.router, "/spotify"),
+    )
     app.state.supabase_jwt = issuer.verifier()
     app.state.mcp_supabase = SimpleNamespace(auth=SimpleNamespace(get_user=revoked_get_user))
-    app.include_router(account_routes.router, prefix="/account")
-    app.include_router(arcade_routes.router, prefix="/arcade")
-    app.include_router(coach_routes.router, prefix="/coach")
-    app.include_router(fridge_routes.router, prefix="/fridge")
-    app.include_router(spotify_routes.router, prefix="/spotify")
 
     client = TestClient(app)
     rid = str(uuid4())
@@ -978,13 +981,14 @@ def test_sensitive_routes_are_wired_to_current_user_live():
             return True
         return any(_has_dep(child, target) for child in dependant.dependencies)
 
-    app = FastAPI()
-    app.include_router(account_routes.router, prefix="/account")
-    app.include_router(cli_routes.router, prefix="/cli")
-    app.include_router(arcade_routes.router, prefix="/arcade")
-    app.include_router(coach_routes.router, prefix="/coach")
-    app.include_router(fridge_routes.router, prefix="/fridge")
-    app.include_router(spotify_routes.router, prefix="/spotify")
+    app = routed_app(
+        (account_routes.router, "/account"),
+        (cli_routes.router, "/cli"),
+        (arcade_routes.router, "/arcade"),
+        (coach_routes.router, "/coach"),
+        (fridge_routes.router, "/fridge"),
+        (spotify_routes.router, "/spotify"),
+    )
 
     def _iter_api_routes(routes, prefix: str = ""):
         for route in routes:

@@ -19,6 +19,15 @@ const HOUR = 60 * MINUTE;
 const [OLD, NEW] = ["a1b2c3d4".repeat(5), "e5f60718".repeat(5)];
 const STUCK_TRACE = "4f3a91c07be2d568";
 const CODE = encodePhotoCode({ stage: "download", errorClass: "stalled", trace: STUCK_TRACE });
+const CRASH = {
+  error_detail: "RuntimeError: Aborted(CompileError: expected magic word 00 61 73 6d) engine/love.js:1:20412", failed_asset: "engine/love.wasm",
+  stack: "abort @ engine/love.js:1:20412\ninstantiateArrayBuffer @ engine/love.js:1:23107\ncreateWasm @ engine/love.js:1:24519\nboot @ index.html:88:14",
+  breadcrumbs: [
+    "+0.0s tap:truck-wash", "+0.1s session:ask", "+0.4s session:401 refresh", "+0.9s session:ok", "+1.0s frame:mounted", "+1.3s stage:connect", "+1.8s stage:download 14.2MB",
+    "+9.6s offline", "+12.1s online", "+18.8s res-fail:engine/love.wasm", "+18.9s console.error:Aborted(CompileError)", "+21.9s stuck:download",
+  ],
+  device: "390x844 dpr=3 pwa=1 mem=4g conn=4g online=1",
+};
 const TYPO = CODE.replace(/.$/, (last) => (last === "7" ? "8" : "7"));
 const VIEWS = [["/", "Inbox", ".issue"], ["/codes", "Codes", ".recent button"], ["/slos", "SLOs", ".slo"], ["/fridge", "Fridge & Compute", ".tail li"]];
 const SIZES = { desktop: { width: 1280, height: 900, mobile: false }, mobile: { width: 390, height: 844, mobile: true } };
@@ -54,7 +63,7 @@ async function seed(perf, now) {
   await perf.setStatus("PERF-1", "resolved", OLD);
   await at(now - 50 * MINUTE, [load({ ...failed, game: "truck-wash", build: NEW })]);
   const stages = { connect_ms: 90, auth_ms: 160, manifest_ms: 420, download_ms: 21_400 };
-  await at(now - 12 * MINUTE, [load({ ...failed, ...stages, game: "truck-wash", build: NEW, trace: STUCK_TRACE, photo_code: CODE, request_id: `cz-${STUCK_TRACE}-2` })]);
+  await at(now - 12 * MINUTE, [load({ ...failed, ...stages, game: "truck-wash", build: NEW, trace: STUCK_TRACE, photo_code: CODE, request_id: `cz-${STUCK_TRACE}-2`, ...CRASH })]);
   await api(now - 12 * MINUTE, [
     { event: "slow_request", route: "/arcade/kids/manifest", status: 200, duration_ms: 1900, request_id: `cz-${STUCK_TRACE}-1`, at: now - 12 * MINUTE - 19_500 },
     { event: "fridge_thaw", route: "/fridge/arcade/kids", status: 200, duration_ms: 16_300, queue_ms: 5200, first_byte_ms: 3900, transfer_ms: 7200, request_id: `cz-${STUCK_TRACE}-2` },
@@ -286,6 +295,8 @@ async function desktop(page, state, perf) {
     assert.ok(!rows.some((row) => row.includes("/later")), "a request from long after is not on the timeline");
     assert.match(await page.run("document.querySelector('.launch').innerText"), /1 more request came over a minute before or after: \/arcade\/kids\/later/);
     await page.fits("A waterfall at desktop");
+    const crash = await page.run("document.querySelector('.crash').innerText");
+    for (const part of [CRASH.error_detail, CRASH.failed_asset, CRASH.device, "boot @ index.html:88:14", "res-fail:engine/love.wasm"]) assert.ok(crash.includes(part), part);
     await page.shot("desktop-waterfall");
   });
   await step("desktop: a slow launch strip for few loads, a p99 bar for many", async () => {

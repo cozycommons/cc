@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from sousvide import calibrate, model
 from sousvide.model import Body, Finish, Physics, Steak
+from tests.workers import Ahead
 
 PHYSICS = Physics()
 
@@ -493,19 +494,30 @@ def test_bath_fit_rejects_large_uncertainty_despite_distinct_times(client):
     assert 'uncertain' in response.json()['detail']
 
 
-def test_validation_refits_without_each_scored_constant_bath(monkeypatch, capsys):
+def test_validation_refits_without_each_scored_constant_bath(monkeypatch, capsys, processes):
     from sousvide.experiments import validate
     baths = [d for d in validate.load_all() if len(d.of('bath')) >= 3]
     constant = {d.slug for d in baths if not d.bath_varies}
     names = {d.steak: d.slug for d in baths}
-    original = calibrate.fit_cooks
+    logs = {d.slug: calibrate.CookLog(d.steak, d.bath_c, [(r.minute, r.core_c) for r in d.of('bath')])
+            for d in baths if not d.bath_varies}
+    fits = Ahead(processes, calibrate.fit, [((log.steak, log.bath_c, log.readings), {'fit_h': True}) for log in logs.values()])
+    others = {d.slug: [log for slug, log in logs.items() if slug != d.slug] for d in baths}
+    original = Ahead(processes, calibrate.fit_cooks, [((cooks,), {}) for cooks in others.values()])
+    single = {slug: fits(log.steak, log.bath_c, log.readings, fit_h=True) for slug, log in logs.items()}
+    scores = Ahead(processes, validate.bath_score, [
+        *(((d, replace(PHYSICS, diffusivity=fit['alpha'], h_bath=fit['h_bath'])), {})
+          for slug, fit in single.items() for d in baths if d.slug != slug),
+        *(((d, replace(PHYSICS, diffusivity=original(others[d.slug])['alpha'])), {}) for d in baths)])
     training = []
 
     def capture(logs):
         training.append({names[log.steak] for log in logs})
         return original(logs)
 
+    monkeypatch.setattr(calibrate, 'fit', fits)
     monkeypatch.setattr(calibrate, 'fit_cooks', capture)
+    monkeypatch.setattr(validate, 'bath_score', scores)
     validate.report_fits(baths)
     assert training == [constant - {d.slug} for d in baths]
     output = capsys.readouterr().out
@@ -581,9 +593,12 @@ def test_forecast_validates_heating_curve_and_probe_bounds(client):
     assert out['fallback']
 
 
-def test_partial_log_replay_gates():
+def test_partial_log_replay_gates(monkeypatch, processes):
+    from sousvide.experiments import calibration
     from sousvide.experiments.calibration import replay_sets, score
 
+    cases = [*calibration.measured(), *(calibration.synthetic(8000 + i, 20 + 55 * i / 119) for i in range(120))]
+    monkeypatch.setattr(calibration, 'replay', Ahead(processes, calibration.replay, [((case,), {}) for case in cases]))
     real, sim = replay_sets()
     assert len(real) == 15 and len(sim) == 360
     for rows in [real, sim]:

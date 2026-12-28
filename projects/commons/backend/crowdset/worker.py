@@ -10,24 +10,10 @@ from fastapi import HTTPException
 
 from .audio import align, decode, features, plan_timeline, render, match_levels, loudness, recording_quality, choose_anchor, probe, RATE, FPS
 from .limits import Limits
-from .storage import OriginalStore
+from .storage import OriginalStore, write_json
 from .blobs import digest, environment
 from . import video, composition, previews
 from .timestamps import hint_for, apply_hint
-
-
-def write_json(path, value):
-    temporary = path.with_suffix('.tmp')
-    with temporary.open('w') as output:
-        json.dump(value, output, allow_nan=False)
-        output.flush()
-        os.fsync(output.fileno())
-    temporary.replace(path)
-    descriptor = os.open(path.parent, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
 
 
 def capture_clock(analysis, clip, data, originals, directory, limits, source=None):

@@ -9,6 +9,9 @@ const OFFSETS = {
   kills: [290824, 32], deaths: [288360, 32], wins: [297384, 32], losses: [292264, 32], ties: [296872, 32],
   score: [296584, 32], completed: [292520, 32], matchHeadshots: [416, 16], matchBonus: [448, 16], nemesisKilledYou: [480, 16], nemesisKills: [496, 16],
   firstBloods: [293320, 32], headshotMedals: [293448, 32], sharedMedals: [293896, 32], sharedAmmo: [293960, 32],
+  mp5kKillsTier: [80972, 5], mp5kKillsToward: [80977, 16], mp5kHeadshotsToward: [80829, 16],
+  lightweightFlag3: [171184, 1], lightweightPro: [171857, 1], lightweightKnife: [14088, 16], sprinted: [14152, 16], finished: [10200, 16], finishedTier: [8574, 5],
+  careerKills: [290824, 32], careerKillsTier: [242837, 5], careerSeconds: [297032, 32],
   matchStreak: [288, 16], mp5kKills: [81014, 32], fragKills: [113222, 32],
 };
 const CLASS_FIELDS = [[0, 98], [8, 188], [40, 97], [112, 63], [248, 67], [256, 150], [264, 164], [272, 178]];

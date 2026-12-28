@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { isOnExpected, synergyDescription, synergyGap, synergyRates, synergyTitle, wholePercent } from './duoSynergy.js';
 

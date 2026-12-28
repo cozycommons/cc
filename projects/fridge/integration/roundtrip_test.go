@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/archive"
 	"github.com/cozycommons/cc/projects/fridge/internal/freezer"
@@ -215,6 +218,78 @@ func TestAutoBlockSizeForMedia(t *testing.T) {
 	}
 	if _, err := alpha.Freeze(ctx, t.TempDir(), freezer.FreezeOptions{Namespace: "it", Name: "odd", Class: "cited", Block: 3 << 20}); err == nil {
 		t.Fatal("3 MiB blocks accepted")
+	}
+}
+
+func TestChunkProfiles(t *testing.T) {
+	root := t.TempDir()
+	k := identity(t)
+	alpha := machine(t, root, k, "alpha")
+	beta := machine(t, root, k, "beta")
+	files := tree{"clip.mp4": random(40, 11<<20), "game.ff": random(41, 9<<20), "cover.jpg": random(42, 700<<10), "a.srt": text(43, 90)}
+	src := filepath.Join(t.TempDir(), "mix")
+	writeTree(t, src, files)
+	for _, c := range []struct {
+		name     string
+		opts     freezer.FreezeOptions
+		variable []string
+	}{
+		{"auto", freezer.FreezeOptions{}, []string{"clip.mp4", "cover.jpg", "game.ff"}},
+		{"video", freezer.FreezeOptions{Profile: archive.ProfileVideo}, []string{"clip.mp4", "cover.jpg", "game.ff"}},
+		{"archive", freezer.FreezeOptions{Profile: archive.ProfileArchive}, []string{"clip.mp4", "game.ff"}},
+		{"fixed", freezer.FreezeOptions{Profile: archive.ProfileFixed}, nil},
+		{"size", freezer.FreezeOptions{Block: 1 << 20}, nil},
+	} {
+		// New content each time, or the freeze reuses the last archive.
+		files["a.srt"] = []byte("subtitles for " + c.name)
+		writeTree(t, src, files)
+		c.opts.Namespace, c.opts.Name, c.opts.Class, c.opts.Compression = "it", c.name, "cited", zstd.SpeedFastest
+		sum, err := alpha.Freeze(ctx, src, c.opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sum.Status != "stored" {
+			t.Fatalf("%s: %s", c.name, sum.Status)
+		}
+		if _, err := beta.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fr := load(t, beta, sum.ID)
+		obj, err := beta.Remote.Open(ctx, fr.o.RemotePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer obj.Close()
+		var variable []string
+		for path, l := range fr.layouts {
+			if l.Runs != nil {
+				variable = append(variable, path)
+			}
+			want := files[path]
+			off := uint64(len(want) / 3)
+			got, err := archive.ReadRange(obj, fr.key, l, off, 300<<10)
+			if err != nil || !bytes.Equal(got, want[off:min(int(off)+300<<10, len(want))]) {
+				t.Fatalf("%s/%s range: %d bytes, %v", c.name, path, len(got), err)
+			}
+		}
+		slices.Sort(variable)
+		if !slices.Equal(variable, c.variable) {
+			t.Fatalf("%s: variable blocks in %v, want %v", c.name, variable, c.variable)
+		}
+		if rep, err := beta.Verify(ctx, freezer.VerifyOptions{Ref: sum.ID, Full: true}); err != nil || rep.Failed != 0 {
+			t.Fatalf("%s verify = %+v, %v", c.name, rep, err)
+		}
+		dest := filepath.Join(t.TempDir(), "out")
+		if _, err := beta.Thaw(ctx, sum.ID, dest); err != nil {
+			t.Fatal(err)
+		}
+		sameTree(t, readTree(t, dest), files)
+	}
+	for _, opts := range []freezer.FreezeOptions{{Profile: "tiny"}, {Profile: archive.ProfileVideo, Block: 1 << 20}} {
+		opts.Namespace, opts.Name, opts.Class = "it", "bad", "cited"
+		if _, err := alpha.Freeze(ctx, src, opts); !errors.Is(err, archive.ErrProfile) {
+			t.Fatalf("%+v: %v", opts, err)
+		}
 	}
 }
 

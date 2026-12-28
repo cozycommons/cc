@@ -24,9 +24,9 @@ class Sandbox(unittest.TestCase):
 
 
 class TrendTests(Sandbox):
-    def trend(self, *rows):
+    def trend(self, *rows, flags=()):
         self.log.write_text("\n".join([HEADER, *rows]) + "\n")
-        result = self.run_script("vps-health.sh", "--trend")
+        result = self.run_script("vps-health.sh", "--trend", *flags)
         self.assertEqual(result.returncode, 0, result.stderr)
         return [line.split() for line in result.stdout.splitlines()]
 
@@ -62,11 +62,35 @@ class TrendTests(Sandbox):
         self.assertIn("Fridge used 0 no data".split(), lines)
         self.assertIn("api 1 42.0M 42.0M +0.0M 42.0M 3".split(), lines)
 
+    def test_past_containers_are_hidden_unless_all_is_given(self):
+        rows = [
+            "2026-01-01T00:00:00Z,host,system,5.0,avail=3000M;swap=10M,200",
+            *(f"2026-01-01T00:00:00Z,ctr,old-{number:02},1.0,{100 + number}.0,2" for number in range(40)),
+            "2026-01-01T00:05:00Z,ctr,live-big,1.0,500.0,9",
+            "2026-01-01T00:05:00Z,ctr,live-small,1.0,1.0,1",
+            # Docker did not answer for the newest sample, so it holds the host only.
+            "2026-01-01T00:10:00Z,host,system,5.0,avail=2000M;swap=10M,200",
+        ]
+        names = {f"old-{number:02}" for number in range(40)} | {"live-big", "live-small"}
+
+        lines = self.trend(*rows)
+        shown = [line[0] for line in lines if line and line[0] in names]
+        # The 15 largest peaks are live-big and 14 past containers. live-small shows because it is live.
+        self.assertEqual(shown, ["live-big", *(f"old-{number}" for number in range(39, 25, -1)), "live-small"])
+        self.assertIn("26 past containers hidden. Add --all to list them.".split(), lines)
+        self.assertLess(lines.index("Memory available 2 3000M 2000M -1000M 2000M".split()),
+                        lines.index("--- CONTAINER MEMORY ---".split()))
+
+        lines = self.trend(*rows, flags=["--all"])
+        self.assertEqual({line[0] for line in lines if line and line[0] in names}, names)
+        self.assertNotIn("hidden.", [word for line in lines for word in line])
+
     def test_missing_or_empty_log_and_bad_flag(self):
         self.assertIn("No metrics logged yet", self.run_script("vps-health.sh", "--trend").stdout)
         self.log.write_text(HEADER + "\n")
         self.assertEqual(self.run_script("vps-health.sh", "--trend").returncode, 0)
-        self.assertEqual(self.run_script("vps-health.sh", "--trends").returncode, 2)
+        for flags in (["--trends"], ["--all"], ["--trend", "--everything"]):
+            self.assertEqual(self.run_script("vps-health.sh", *flags).returncode, 2)
 
 
 class LoggerTests(Sandbox):
@@ -128,14 +152,19 @@ class LoggerTests(Sandbox):
         self.assertEqual(victim.read_text(), "keep")
         self.assertFalse((self.root / "missing").exists())
 
-    def live_oom_section(self, journal):
-        """Run the live report with a stand-in journalctl and return its last section."""
+    def live(self, journal="exit 1", **env):
+        """Run the live report with stand-in system commands."""
         self.stub("sudo", 'shift; exec "$@"')
         for name in ("vmstat", "free", "uptime"):
             self.stub(name, "echo ok")
         self.stub("nproc", "echo 2")
         self.stub("journalctl", f'echo "$*" >>"{self.root}/journal-calls"\n{journal}')
-        result = self.run_script("vps-health.sh", PATH=f"{self.bin}:{os.environ['PATH']}")
+        # An empty variable counts as unset.
+        clean = dict.fromkeys(["VPS_PROFILE", "VPS_MEM_WARN_MB", "VPS_DISK_PRESSURE_GB"], "")
+        return self.run_script("vps-health.sh", PATH=f"{self.bin}:{os.environ['PATH']}", **{**clean, **env})
+
+    def live_oom_section(self, journal):
+        result = self.live(journal)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.split("--- RECENT OOM KILLS (30d) ---\n")[1].splitlines()
 
@@ -147,6 +176,50 @@ class LoggerTests(Sandbox):
         # journalctl exits 1 both when nothing matches and when it cannot read the journal.
         self.assertEqual(self.live_oom_section('case "$*" in *--grep*) exit 1 ;; esac'), ["None"])
         self.assertEqual(self.live_oom_section("exit 1"), ["Unavailable"])
+
+    def test_live_headings_show_the_limits_of_the_profile(self):
+        standard = ["--- MEMORY & SWAP (watch available < 2 GiB) ---", "--- DISK (watch root > 70%, Fridge > 85%) ---"]
+        nano = [
+            "--- MEMORY & SWAP (watch available < 512 MiB) ---",
+            "--- DISK (watch root > 75% or < 4 GiB free, Fridge > 85%) ---",
+        ]
+        custom = [
+            "--- MEMORY & SWAP (watch available < 3 GiB) ---",
+            "--- DISK (watch root > 75% or < 6 GiB free, Fridge > 85%) ---",
+        ]
+        for env, expected in (
+            ({}, standard),
+            ({"VPS_PROFILE": "standard"}, standard),
+            ({"VPS_PROFILE": "nano"}, nano),
+            ({"VPS_PROFILE": "nano", "VPS_MEM_WARN_MB": "3072", "VPS_DISK_PRESSURE_GB": "6"}, custom),
+        ):
+            with self.subTest(env=env):
+                result = self.live(**env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                headings = [line for line in result.stdout.splitlines() if line.startswith(("--- MEMORY", "--- DISK"))]
+                self.assertEqual(headings, expected)
+
+    def test_live_limits_match_the_guard(self):
+        from scripts.vps_disk import PROFILES
+
+        script = (SCRIPTS / "vps-health.sh").read_text()
+        nano, standard = PROFILES["nano"], PROFILES["standard"]
+        self.assertIn(f"standard) mem_warn={standard.mem_warn_mb} root_warn={standard.root_warn_pct} ", script)
+        self.assertIn(
+            f"nano) mem_warn={nano.mem_warn_mb} root_warn={nano.root_warn_pct} disk_floor={nano.disk_pressure_gb} ", script
+        )
+
+    def test_bad_live_limits_are_refused(self):
+        for env, name in (
+            ({"VPS_PROFILE": "tiny"}, "VPS_PROFILE"),
+            ({"VPS_MEM_WARN_MB": "0"}, "VPS_MEM_WARN_MB"),
+            ({"VPS_MEM_WARN_MB": "2G"}, "VPS_MEM_WARN_MB"),
+            ({"VPS_DISK_PRESSURE_GB": "-1"}, "VPS_DISK_PRESSURE_GB"),
+        ):
+            with self.subTest(env=env):
+                result = self.live(**env)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertIn(f"{name} must be", result.stderr)
 
     def test_log_is_trimmed_to_the_newest_lines(self):
         old = [f"t{number},ctr,api,0,1.0,1" for number in range(41997)]

@@ -57,13 +57,24 @@ ARG BUILD_MODE=production
 RUN npm run build -- --mode ${BUILD_MODE} \
     && node scripts/check-bundle-size.js
 
-FROM nginx:stable-alpine AS production
+# nginx's gzip_static serves these instead of compressing on every request, and keeps the
+# originals for clients without gzip. Only assets/ is safe: stamp-version rewrites the documents
+# and version.json when the container starts, so a compressed copy of those would go stale.
+RUN find dist/assets -type f -size +1023c \
+    \( -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.svg' -o -name '*.wasm' -o -name '*.glb' -o -name '*.json' \) \
+    -exec gzip -9 -k -n {} +
+
+# The slim variant has the same nginx, envsubst and BusyBox tools, without the unused dynamic modules.
+FROM nginx:stable-alpine-slim AS production
 ENV PORT=80
 COPY --from=build /repo/projects/commons/web/dist /usr/share/nginx/html
 COPY --from=build /repo/projects/commons/web/dist/nginx.conf /etc/nginx/templates/default.conf.template
 COPY projects/commons/web/stamp-version.sh /usr/local/bin/stamp-version
 WORKDIR /usr/share/nginx/html
 RUN rm nginx.conf
+# "auto" counts the host's CPUs, not the container's CPU limit. grep fails the build if the stock line changes.
+RUN sed -i 's/^worker_processes .*/worker_processes 2;/' /etc/nginx/nginx.conf \
+    && grep -qx 'worker_processes 2;' /etc/nginx/nginx.conf
 ARG GIT_SHA=
 ARG SOURCE_COMMIT=
 ENV IMAGE_SHA=${GIT_SHA:-${SOURCE_COMMIT:-unknown}}

@@ -30,10 +30,12 @@ def _check_schema(supabase, name: str) -> None:
         raise RuntimeError(f"Release schema attestation failed: {name}")
 
 
-def _check_required_schema(supabase) -> None:
-    """Attest the actual schemas required by the shared application."""
-    for name in _REQUIRED_SCHEMAS:
-        _check_schema(supabase, name)
+async def _check_required_schemas(supabase) -> None:
+    """Attest the actual schemas required by the shared application, all at once.
+
+    The threads share one `httpx.Client`, which is thread-safe and gives each request its own pooled connection.
+    """
+    await asyncio.gather(*(asyncio.to_thread(_check_schema, supabase, name) for name in _REQUIRED_SCHEMAS))
 
 
 async def _attest(state, supabase) -> None:
@@ -47,7 +49,7 @@ async def _attest(state, supabase) -> None:
     if cached:
         check = asyncio.to_thread(_check_schema, supabase, _REQUIRED_SCHEMAS[turn % len(_REQUIRED_SCHEMAS)])
     else:
-        check = asyncio.to_thread(_check_required_schema, supabase)
+        check = _check_required_schemas(supabase)
     try:
         await asyncio.wait_for(check, timeout=_READINESS_TIMEOUT_SECONDS)
     except BaseException:

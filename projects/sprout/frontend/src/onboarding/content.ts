@@ -54,7 +54,7 @@ export const lines = {
     who: saying("你係邊個呀？", "nei5 hai6 bin1 go3 aa3", "Who are you?"),
     read: saying("識唔識呀？", "sik1 m4 sik1 aa3", "Do you know it?"),
     ear: saying("聽下！", "teng1 haa5", "Have a listen!"),
-    speak: saying("講啦！", "gong2 laa1", "Say it!"),
+    speak: saying("試下講啦！", "si3 haa5 gong2 laa1", "Try saying it!"),
     done: saying("得咗！", "dak1 zo2", "We did it!"),
   },
   mandarin: {

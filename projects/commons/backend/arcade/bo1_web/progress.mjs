@@ -200,6 +200,8 @@ const GEAR = {
   perk2: gear([[164, 'Hardened', 0], [162, 'Scout', 2000], [160, 'Steady Aim', 2000], [166, 'Sleight of Hand', 2000], [WARLORD, 'Warlord', 2000]]),
   perk3: gear([[178, 'Tactical Mask', 0], [170, 'Marathon', 2000], [172, 'Ninja', 2000], [174, 'Second Chance', 2000], [176, 'Hacker', 2000]]),
 };
+export const PERKS = [...GEAR.perk1, ...GEAR.perk2, ...GEAR.perk3];
+export const CHALLENGE_GUNS = [...GUNS, ...GEAR.lethal.map((item) => ({ ...item, group: 'Lethal' }))];
 const STREAK_ITEMS = [
   [193, 'Spy Plane', 3, 0], [195, 'RC-XD', 3, 1200], [206, 'Counter-Spy Plane', 4, 1600], [198, 'SAM Turret', 4, 1600],
   [194, 'Care Package', 5, 0], [201, 'Napalm Strike', 5, 2400], [196, 'Sentry Gun', 6, 3200], [200, 'Mortar Team', 6, 3200],
@@ -214,7 +216,7 @@ export const CLASS_NAMES = [
 
 export const points = (n) => `${n.toLocaleString('en-US')} points`;
 
-function get(bytes, bit, width) {
+export function get(bytes, bit, width) {
   let value = 0;
   for (let i = 0; i < width; i += 1) {
     const at = DATA + bit + i;
@@ -377,12 +379,12 @@ export function matchResult(before, after, gametype, dropped = false) {
   return { ...(result && { result: result === 'tied' ? 'draw' : result }), kills, deaths, extras: { streak, xp } };
 }
 
-const itemBit = (id) => ITEMS + id * ITEM_BITS;
+export const itemBit = (id) => ITEMS + id * ITEM_BITS;
 const weaponBit = (id) => WEAPONS + id * WEAPON_BITS;
 const classBit = (index) => (index < 5 ? CLASSES + index * CLASS_BITS : PRESTIGE_CLASSES + (index - 5) * CLASS_BITS);
 const field = (bytes, index, name) => get(bytes, classBit(index) + FIELDS[name], 8);
 const setField = (bytes, index, name, value) => set(bytes, classBit(index) + FIELDS[name], 8, value);
-const owns = (bytes, item) => item.cost === 0 || get(bytes, itemBit(item.id) + OWNED, 1) === 1;
+export const owns = (bytes, item) => item.cost === 0 || get(bytes, itemBit(item.id) + OWNED, 1) === 1;
 
 const owned = { state: 'owned', note: 'Owned' };
 const locked = (note) => ({ state: 'locked', note });

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import * as THREE from "three";
 import { replayPerformance } from "./replay-performance.js";

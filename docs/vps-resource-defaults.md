@@ -39,7 +39,7 @@ Follow the placement order before adding any new container on `cozy-vps`:
 
 ## 4. Elasticity & cgroup v2 QoS prioritization
 
-On `cozy-vps`, containers should burst freely when the host is idle while strictly protecting interactive latency under load ([`cozy-qos-apply.sh`](../scripts/cozy-qos-apply.sh), installed in `/usr/local/sbin` and run by `cozy-qos.timer`):
+On `cozy-vps`, containers should burst freely when the host is idle while strictly protecting interactive latency under load ([`cozy-qos-apply.sh`](../scripts/cozy-qos-apply.sh), installed in `/usr/local/sbin`):
 
 | Tier | Workload examples | CPU shares | Memory policy |
 | --- | --- | ---: | --- |
@@ -52,6 +52,17 @@ so a redeploy or a new app UUID keeps its tier. It lists containers without a ti
 them alone. It also raises `memory.low` on the parent slice to the sum of the container floors,
 because the kernel ignores a child's floor above its parent's. To add or move a workload, edit the two
 `profile_for_` functions, then preview with `sudo cozy-qos-apply.sh --dry-run`.
+
+A new container starts without its tier. `cozy-ghcr-deploy` runs the script after each healthy
+deploy, and only warns if that fails. To cover restarts and every other kind of deploy, keep
+this entry in the maintenance cron file. A host that already runs `cozy-qos.timer` does not need it.
+
+```cron
+*/5 * * * * root /usr/local/sbin/cozy-qos-apply.sh --apply
+```
+
+Update the installed script together with `cozy-ghcr-deploy`: copies from before `--apply` was
+added reject the flag with exit code 2.
 
 Hard limits are separate. `cozy-env configure-limits <app>` sets them from the Dockerfile
 path, or from the image name for GHCR apps:
@@ -110,6 +121,34 @@ entries alongside existing host metrics and journal maintenance.
 12 * * * * root flock -n /run/cozy-disk.lock timeout 40m python3 /usr/local/sbin/cozy-disk --apply 2>&1 | logger -t cozy-disk-cleanup
 ```
 
+#### Small hosts: `--profile nano`
+
+The limits above are the `standard` profile, which is the default. On a host with about 2 GiB
+of RAM and a 25 GiB disk they alert all the time, so use `nano` there:
+
+| Limit | `standard` | `nano` | Override |
+| --- | ---: | ---: | --- |
+| Free root space that counts as pressure | 20 GiB | 4 GiB | `VPS_DISK_PRESSURE_GB` |
+| Root usage: warn / alert and pressure | 70% / 80% | 75% / 85% | none |
+| Available memory: warn | 2 GiB | 512 MiB | `VPS_MEM_WARN_MB` |
+| Available memory: alert | 1 GiB | 256 MiB | `VPS_MEM_CRIT_MB` |
+| BuildKit cache kept by `--apply` | 8 GiB | 1 GiB | `VPS_BUILDKIT_KEEP_GB` |
+| BuildKit cache kept under pressure | 2 GiB | 1 GiB | never above the row before |
+
+Pass `--profile nano`, or set `VPS_PROFILE=nano`. The flag wins over the variable, and the
+override variables win over both. Values are whole numbers of at least 1, and an empty variable
+counts as unset. A bad value stops the run with exit code 2. Fridge limits do not change.
+
+Cron does not read your shell profile, so set the variable at the top of the maintenance cron
+file, or add the flag to both `cozy-disk` entries:
+
+```cron
+VPS_PROFILE=nano
+```
+
+`vps-health.sh` prints these limits in its live headings. It reads `VPS_PROFILE`,
+`VPS_MEM_WARN_MB` and `VPS_DISK_PRESSURE_GB`, for example `VPS_PROFILE=nano ./vps-health.sh`.
+
 Inspect `journalctl -t cozy-disk -t cozy-disk-cleanup`, `df -h /` and
 `docker system df` together. Cache and images can share bytes.
 
@@ -128,4 +167,4 @@ It appends to `/var/log/vps-metrics.csv` with the columns
 `host,system` row holds `avail`, `swap`, `root`, `root_avail`, `fridge` and
 `fridge_avail` in `mem_mib` as `key=value` pairs, and leaves out the Fridge pairs
 when the cache is not mounted. At 42,000 lines it keeps the newest 40,000. Read the
-trends with `vps-health.sh --trend`.
+trends with `vps-health.sh --trend`, which hides small past containers unless you add `--all`.

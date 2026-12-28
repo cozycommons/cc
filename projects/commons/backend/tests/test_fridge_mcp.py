@@ -119,7 +119,8 @@ async def test_fridge_mcp_lists_owned_libraries_cache_nodes_and_settings(monkeyp
             },
         ],
         cache_usage={
-            alice_id: {'used_bytes': 1024, 'reserved_bytes': 2048, 'pinned_bytes': 512},
+            alice_id: {'used_bytes': 1024, 'reserved_bytes': 2048, 'pinned_bytes': 512,
+                       'small_hot_bytes': 24, 'bulk_bytes': 1000},
             bob_id: {'used_bytes': 999999, 'reserved_bytes': 999999, 'pinned_bytes': 999999},
         },
         cache_items=[
@@ -239,6 +240,7 @@ async def test_fridge_mcp_lists_owned_libraries_cache_nodes_and_settings(monkeyp
         assert cache['used_bytes'] == 1024
         assert cache['reserved_bytes'] == 2048
         assert cache['pinned_bytes'] == 512
+        assert (cache['small_hot_bytes'], cache['bulk_bytes']) == (24, 1000)
         assert cache['state_counts'] == {'hot': 1, 'filling': 0, 'queued': 0, 'cold': 0}
         assert cache['item_count'] == 1
         assert 'path' not in cache['items'][0]

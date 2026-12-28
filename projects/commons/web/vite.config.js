@@ -156,6 +156,8 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: "./src/setupTests.js",
       testTimeout: 10000,
+      // Vitest leaves one core free by default, but its main process is idle once files are transformed.
+      maxWorkers: '100%',
       css: {
         include: [
           /\.css\?raw$/, // DesignIndex parses the theme and token sources.

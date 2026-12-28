@@ -16,6 +16,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 from arcade import wire
 from commons_account.routes import current_user
 from arcade.rooms import Limits, RoomHub, judge, rooms_enabled, launch_keys, room_socket, router, sessions
+from tests.routed_app import routed_app
 
 KEY = b"test-package-key"
 
@@ -44,8 +45,7 @@ def make_client():
     clients = []
 
     def make(hub: RoomHub | None = None):
-        app = FastAPI()
-        app.include_router(router, prefix="/arcade")
+        app = routed_app((router, "/arcade"))
         app.dependency_overrides[sessions] = Sessions
         app.dependency_overrides[launch_keys] = lambda: [KEY]
         app.state.arcade_rooms = hub

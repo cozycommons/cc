@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { libraryHits, libraryText, matchesWords, searchHits, searchWords, sortLibraries, stateBadge } from './vodSearch.js';
 

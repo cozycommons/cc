@@ -846,6 +846,7 @@
       if (shaderSeedEntry && shaderSeedKey === key) return shaderSeedEntry;
       shaderSeedKey = key;
       var packStop = new AbortController();
+      var retryUntil = performance.now() + 8000; // A game without its packs still plays, so this does not hold it up for long.
       var promise = (async function() {
         if (typeof DecompressionStream !== 'function') return;
         var d2 = null;
@@ -862,14 +863,44 @@
             try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
           }
           var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
+          var again = async function(wait) {
+            if (packStop.signal.aborted || performance.now() + wait > retryUntil) return false;
+            await new Promise(function(resolve) {
+              var timer = setTimeout(resolve, wait);
+              packStop.signal.addEventListener('abort', function() { clearTimeout(timer); resolve(); }, { once: true });
+            });
+            return !packStop.signal.aborted;
+          };
+          var fetchPack = async function(url) {
+            for (var wait = 500; ; wait = Math.min(wait * 2, 4000)) {
+              var resp = null;
+              var netErr = null;
+              try {
+                resp = await nativeFetch(url, { headers: headers, credentials: 'omit', signal: packStop.signal });
+              } catch (e) { netErr = e; }
+              if (resp && [429, 502, 503, 504].indexOf(resp.status) < 0) return resp;
+              var asked = resp ? Number(resp.headers.get('Retry-After')) * 1000 || 0 : 0;
+              if (await again(Math.max(wait, asked))) continue;
+              if (netErr) throw netErr;
+              return resp;
+            }
+          };
           var stage = async function(pack, name, magic) {
             var url = fridgeBinBase + pack + '.bin.gz';
             if (savedPacks[pack] === shaderPackVersion || (fridgeToken && !isSameOriginFridgeUrl(url))) return;
             try {
-              var resp = await nativeFetch(url, { headers: headers, credentials: 'omit', signal: packStop.signal });
-              if (!resp.ok || !resp.body) return;
-              var file = await d2.getFileHandle(name, { create: true });
-              await resp.body.pipeThrough(new DecompressionStream('gzip')).pipeTo(await file.createWritable(), { signal: packStop.signal });
+              var file = null;
+              for (;;) {
+                var resp = await fetchPack(url);
+                if (!resp.ok || !resp.body) throw new Error('HTTP ' + resp.status);
+                file = file || await d2.getFileHandle(name, { create: true });
+                try {
+                  await resp.body.pipeThrough(new DecompressionStream('gzip')).pipeTo(await file.createWritable(), { signal: packStop.signal });
+                  break;
+                } catch (e) {
+                  if (!(await again(500))) throw e;
+                }
+              }
               var staged = await file.getFile();
               var head = new DataView(await staged.slice(0, 8).arrayBuffer());
               if (staged.size < 40 || head.getUint32(0, true) !== magic || head.getUint32(4, true) === 0) throw new Error('not a pack');
@@ -877,6 +908,7 @@
               packMarks = savedPacks;
               appendLog('[cozy] staged ' + pack + ' (' + formatBytes(staged.size) + ')');
             } catch (e) {
+              appendLog('[cozy] could not stage ' + pack + ': ' + (e && e.message || e));
               await d2.removeEntry(name).catch(function() {});
             }
           };

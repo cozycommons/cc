@@ -371,11 +371,23 @@ func (f *Freezer) Download(ctx context.Context, rel, dst string, size int64, sha
 		return err
 	}
 	h := sha256.New()
-	_, err = io.CopyBuffer(io.MultiWriter(out, h), io.NewSectionReader(obj, 0, size), make([]byte, copyBufferSize))
+	var src io.Reader = io.NewSectionReader(obj, 0, size)
+	var streamCloser io.Closer
+	if s, ok := obj.(remote.Streamer); ok {
+		rc := s.Stream(ctx, 0, size)
+		streamCloser = rc
+		src = rc
+	}
+	n, err := io.CopyBuffer(io.MultiWriter(out, h), src, make([]byte, copyBufferSize))
+	if streamCloser != nil {
+		if cerr := streamCloser.Close(); err == nil {
+			err = cerr
+		}
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil && hex.EncodeToString(h.Sum(nil)) != sha {
+	if err == nil && (n != size || hex.EncodeToString(h.Sum(nil)) != sha) {
 		err = fmt.Errorf("%w: %s", ErrMismatch, rel)
 	}
 	if err != nil {
@@ -450,8 +462,21 @@ type FreezeOptions struct {
 	Class       string
 	Purpose     string
 	Block       int
+	Profile     archive.Profile // empty means auto, or fixed when Block is set
 	TTL         time.Duration
 	Compression zstd.EncoderLevel
+}
+
+func (opts FreezeOptions) chunkProfile() (archive.Profile, error) {
+	switch {
+	case opts.Block != 0 && opts.Profile != "" && opts.Profile != archive.ProfileFixed:
+		return "", archive.ErrProfile
+	case opts.Block != 0:
+		return archive.ProfileFixed, nil
+	case opts.Profile == "":
+		return archive.ProfileAuto, nil
+	}
+	return archive.ParseProfile(string(opts.Profile))
 }
 
 func ParseTTL(s string) (time.Duration, error) {
@@ -609,6 +634,10 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 			return nil, err
 		}
 	}
+	profile, err := opts.chunkProfile()
+	if err != nil {
+		return nil, err
+	}
 	abs, err := filepath.Abs(src)
 	if err != nil {
 		return nil, err
@@ -661,7 +690,7 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 			return nil, err
 		}
 	}
-	res, err := archive.Pack(abs, local, archive.Options{Keys: f.Keys, Block: block, Level: opts.Compression})
+	res, err := archive.Pack(abs, local, archive.Options{Keys: f.Keys, Block: block, Profile: profile, Level: opts.Compression})
 	if err != nil {
 		return nil, err
 	}

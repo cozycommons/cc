@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import { insertCard, readCards } from "../cards";
 import { defaultDisplayOpts, defaultUserPrefs } from "../contracts/defaults.ts";
+import { currentNodeId } from "../contracts/graph.ts";
 import { lexKeyOf, MediaRef, Slug } from "../contracts/watch.ts";
 import {
   KnownWord,
@@ -44,7 +45,7 @@ export function readUserPrefs(storage: SproutStorage, userId: string): UserPrefs
     voice_ref: parseJson(shape.voice_ref, row.voice_ref, null),
     audience_preset: shape.audience_preset.catch(null).parse(row.audience_preset),
     onboarding_completed: row.onboarding_completed === 1,
-    focus_node_ids: parseJson(shape.focus_node_ids, row.focus_node_ids, []),
+    focus_node_ids: [...new Set(parseJson(shape.focus_node_ids, row.focus_node_ids, []).map(currentNodeId))],
     avatar_id: shape.avatar_id.catch(null).parse(row.avatar_id),
     journey_marks: parseJson(shape.journey_marks, row.journey_marks, {}),
     updated_at: row.updated_at,

@@ -10,17 +10,32 @@ const SILENT = ['credentials', 'fridge'];
 export function createSender(endpoint) {
   let client = null;
   let ticketSource = null;
+  const waiting = () => [].concat(JSON.parse(localStorage.getItem(OUTBOX)) ?? []);
+  const connect = () => {
+    client ??= createPerfClient({
+      endpoint: SILENT.includes(documentKind(window.location.pathname)) ? null : endpoint, app: 'commons', build: buildSha() || undefined,
+      getTicket: () => ticketSource?.(),
+    });
+    return client;
+  };
   return {
     on: Boolean(endpoint),
     useTickets(source) { ticketSource = source; },
     emit(event) {
       if (!endpoint) return;
       try {
-        client ??= createPerfClient({
-          endpoint: SILENT.includes(documentKind(window.location.pathname)) ? null : endpoint, app: 'commons', build: buildSha() || undefined,
-          getTicket: () => ticketSource?.(),
-        });
-        void client.emit(event);
+        // The client keeps the newest 20 whatever they are, so without a network a good load makes room for a failure.
+        const held = waiting();
+        const good = held.length < 20 ? -1 : held.findIndex(({status}) => status === 'ready');
+        if (good >= 0) localStorage.setItem(OUTBOX, JSON.stringify(held.filter((_, at) => at !== good)));
+        void connect().emit(event);
+      } catch {
+        // Telemetry never disrupts the page.
+      }
+    },
+    flush() {
+      try {
+        if (endpoint && waiting().length) void connect().flush();
       } catch {
         // Telemetry never disrupts the page.
       }
@@ -29,8 +44,10 @@ export function createSender(endpoint) {
     leave() {
       if (!endpoint || SILENT.includes(documentKind(window.location.pathname))) return;
       try {
-        const events = [].concat(JSON.parse(localStorage.getItem(OUTBOX)) ?? []).slice(-4);
-        if (events.length) navigator.sendBeacon(endpoint, JSON.stringify({v: 1, events}));
+        const events = waiting().slice(-4);
+        const pack = () => JSON.stringify({v: 1, events});
+        while (events.length && pack().length > 4096) events.shift();
+        if (events.length) navigator.sendBeacon(endpoint, pack());
       } catch {
         // Telemetry never disrupts the page.
       }

@@ -2,13 +2,13 @@
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade.matches import match_store
 from arcade.openbf_daily import WEEK, XL, battle_of, day_of, router
 from arcade.openbf_rooms import MAPS
 from arcade.routes import current_user
+from tests.routed_app import routed_app
 
 
 def test_every_day_has_a_battle_the_game_can_play_and_the_week_keeps_its_order():
@@ -43,8 +43,7 @@ def test_the_board_has_each_players_best_battle_and_always_the_viewers():
         def player_name(self, user_id):
             return user_id.upper()
 
-    app = FastAPI()
-    app.include_router(router)
+    app = routed_app((router, ""))
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="me")
     app.dependency_overrides[match_store] = Scores
     body = TestClient(app).get("/openbf/daily").json()

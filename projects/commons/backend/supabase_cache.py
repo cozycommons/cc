@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 from threading import Lock
@@ -42,6 +43,17 @@ class SupabaseTTLCacheStore:
         self.cache = TTLCache(maxsize=max_entries, ttl=ttl_seconds)
         self.lock = Lock()
         self.epoch = 0
+
+    def expire(self) -> None:
+        with self.lock:
+            self.cache.expire()
+
+
+async def run_cache_expiry(store: SupabaseTTLCacheStore) -> None:
+    """Free expired responses. The cache itself does so only on a write, so a quiet server would keep them all."""
+    while True:
+        await asyncio.sleep(store.cache.ttl)
+        store.expire()
 
 
 class CachedTableQuery:

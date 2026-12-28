@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, test } from "vitest";
 import { castWindow, grenadeWindow, shotWindow, utilityWindow } from "./replay-events.js";
 

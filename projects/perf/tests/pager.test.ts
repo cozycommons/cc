@@ -57,6 +57,15 @@ test("good loads, someone giving up early and a device without a network do not 
   expect(await ring()).toEqual({ posts: [], wake: null });
 });
 
+test("a game that the device closed pages nobody, and how a load failed never goes to ntfy", async () => {
+  await send([stuck({ stage: "play", status: "error", outcome: "killed", error_class: "unknown", photo_code: null, play_ms: 60_000 })]);
+  expect(await ring()).toEqual({ posts: [], wake: null });
+  await send([stuck({ error_detail: "TypeError: private words", stack: "at private words", breadcrumbs: ["+0.0s private words"], device: "390x844" })]);
+  const { posts } = await ring();
+  expect(posts.length).toBeGreaterThan(0);
+  expect(JSON.stringify(posts)).not.toMatch(/private words|390x844/);
+});
+
 test("automatic chunk retries stay quiet until the error screen appears", async () => {
   const retry = stuck({ surface: "commons", stage: "chunk", error_class: "chunk_load", status: "retry", outcome: undefined, photo_code: null });
   await send([retry], null);

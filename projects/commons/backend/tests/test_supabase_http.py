@@ -55,6 +55,20 @@ def test_resilient_supabase_client_uses_http1_and_preserves_session_config():
         client.storage.session.close()
 
 
+def test_clients_share_one_tls_context_and_keep_their_own_headers(monkeypatch):
+    contexts = []
+    create = httpx._config.create_ssl_context
+    monkeypatch.setattr("httpx._transports.default.create_ssl_context",
+                        lambda *args, **kwargs: contexts.append(create(*args, **kwargs)) or contexts[-1])
+    first, second = (create_resilient_supabase_client("https://example.supabase.co", "k") for _ in range(2))
+    sessions = [session for client in (first, second)
+                for session in (client.postgrest.session, client.storage.session, client.auth._http_client)]
+    assert len({id(session) for session in sessions}) == 6
+    assert len({id(session._transport._inner._pool._ssl_context) for session in sessions}) == 1
+    assert "content-type" not in first.storage.session.headers
+    assert first.functions._client not in sessions
+
+
 def test_token_check_recovers_from_a_dropped_connection():
     client = create_resilient_supabase_client(
         "http://127.0.0.1:54321", "sb_publishable_ci_placeholder", postgrest_client_timeout=15)

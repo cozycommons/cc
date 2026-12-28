@@ -10,6 +10,7 @@ from espn import espn_client, roster_edits, trades
 from espn.espn_client import EspnClient, EspnError
 from tests import test_espn_roster_edits as edits_fixture
 from tests import test_espn_trades as trades_fixture
+from tests.routed_app import routed_app
 
 ACCOUNT = edits_fixture.ACCOUNT
 NOW = edits_fixture.NOW
@@ -394,7 +395,6 @@ def test_lost_response_after_espn_applies_write_reconciles_immediately(kind, mon
 
 
 def test_unknown_status_list_filters_and_get_route(monkeypatch):
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from espn import routes
     db, client = Database(), RosterClient()
@@ -404,8 +404,7 @@ def test_unknown_status_list_filters_and_get_route(monkeypatch):
     approve_edit(db, client, row)
     assert roster_edits.list_edits(db, ACCOUNT["id"], status="unknown")["count"] == 1
     assert roster_edits.list_edits(db, ACCOUNT["id"], status="uncertain")["count"] == 0
-    app = FastAPI()
-    app.include_router(routes.router, prefix="/espn")
+    app = routed_app((routes.router, "/espn"))
     app.state.supabase = db
     monkeypatch.setattr(routes.accounts, "get_account_by_token", lambda *a: ACCOUNT)
     monkeypatch.setattr(routes.accounts, "make_client_for_account", lambda *a: client)
@@ -436,7 +435,6 @@ def test_unknown_status_list_filters_and_get_route(monkeypatch):
 
 
 def test_trade_unknown_get_route_and_list_filters(monkeypatch):
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from espn import routes
     db, client = Database(), TradeClient()
@@ -444,8 +442,7 @@ def test_trade_unknown_get_route_and_list_filters(monkeypatch):
     row = propose_trade(db, client)
     approve_trade(db, client, row)
     assert trades.list_proposals(db, ACCOUNT["id"], status="unknown")["count"] == 1
-    app = FastAPI()
-    app.include_router(routes.router, prefix="/espn")
+    app = routed_app((routes.router, "/espn"))
     app.state.supabase = db
     monkeypatch.setattr(routes.accounts, "get_account_by_token", lambda *a: ACCOUNT)
     monkeypatch.setattr(routes.accounts, "make_client_for_account", lambda *a: client)

@@ -1,7 +1,7 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
 const mockOnAuthStateChange = vi.fn();
@@ -26,6 +26,13 @@ const SESSION = {
   access_token: 'supa-jwt',
   user: { id: 'u-host', is_anonymous: false },
 };
+
+/** Runs the page's own timers ahead in small steps until `check` holds, instead of waiting for them. */
+async function skipUntil(check) {
+  for (let step = 0; step < 60 && !check(); step += 1) await act(() => vi.advanceTimersByTimeAsync(100));
+}
+
+afterEach(() => vi.useRealTimers());
 
 const META = {
   maps: [
@@ -365,11 +372,13 @@ describe('HaloLobby', () => {
     const waiting = makeRoom({ is_host: false });
     const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, launch_url: launchUrl('b') });
     const replies = { 'GET rooms/blood-abc123': waiting };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     const { navigateTo } = openAt('/arcade/halo/blood-abc123', { replies });
     expect((await screen.findByRole('button', { name: 'Waiting for the host' })).disabled).toBe(true);
     expect(screen.getByText(/Waiting for MasterChief to press Play/)).toBeTruthy();
     replies['GET rooms/blood-abc123'] = live;
-    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(live.launch_url), { timeout: 4000 });
+    await skipUntil(() => navigateTo.mock.calls.length);
+    expect(navigateTo).toHaveBeenCalledWith(live.launch_url);
     expect(navigateTo).toHaveBeenCalledTimes(1);
   });
 
@@ -467,28 +476,37 @@ describe('HaloLobby', () => {
     const poll = 'GET rooms/blood-abc123';
     const leave = 'POST rooms/blood-abc123/leave';
     const replies = { [poll]: makeRoom({ is_host: false }), [leave]: { left: true } };
-    const { calls } = openAt('/arcade/halo/blood-abc123', { replies });
-    const button = await screen.findByRole('button', { name: 'Leave room' });
-    let answer = null;
-    replies[poll] = () => new Promise((resolve) => { answer = () => resolve(makeRoom({ is_host: false })); });
-    await waitFor(() => expect(answer).toBeTruthy(), { timeout: 4000 });
-    fireEvent.click(button);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(calls).not.toContain(leave);
-    answer();
-    expect(await screen.findByText('Invite friends')).toBeTruthy();
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    expect(calls.slice(calls.indexOf(leave))).not.toContain(poll);
-  }, 10000);
+    const inFlight = Promise.withResolvers();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { calls } = openAt('/arcade/halo/blood-abc123', { replies });
+      const button = await screen.findByRole('button', { name: 'Leave room' });
+      replies[poll] = () => inFlight.promise;
+      await act(() => vi.advanceTimersByTimeAsync(1800));
+      expect(calls.filter((call) => call === poll)).toHaveLength(2);
+      await act(async () => { fireEvent.click(button); });
+      expect(calls).not.toContain(leave);
+      await act(async () => { inFlight.resolve(makeRoom({ is_host: false })); });
+      expect(screen.getByText('Invite friends')).toBeTruthy();
+      expect(calls).toContain(leave);
+      await act(() => vi.advanceTimersByTimeAsync(1800));
+      expect(calls.filter((call) => call === poll)).toHaveLength(2);
+    } finally {
+      inFlight.resolve(makeRoom({ is_host: false }));
+      vi.useRealTimers();
+    }
+  });
 
   it('stops saying it is dropping you in when the join fails', async () => {
     const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, needs_relaunch: true });
     const replies = { 'GET rooms/blood-abc123': live };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     const { navigateTo } = openAt('/arcade/halo/blood-abc123?play=1', { replies });
     expect(await screen.findByText('Unexpected POST rooms/blood-abc123/join')).toBeTruthy();
     expect(screen.queryByText('Dropping you into the match…')).toBeNull();
     replies['GET rooms/blood-abc123'] = { ...live, total_human_players: 3 };
-    await screen.findByText('Party · 3 players', {}, { timeout: 4000 });
+    await skipUntil(() => screen.queryByText('Party · 3 players'));
+    expect(screen.getByText('Party · 3 players')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('Unexpected POST');
     replies['POST rooms/blood-abc123/join'] = { ...live, launch_url: launchUrl('d') };
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
