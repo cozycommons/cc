@@ -62,14 +62,16 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `arena.rs` | 564 | Multi-threaded tournament runner, duplicate-deal seat rotation, Elo/win-rate stats, game telemetry, and lightweight `train-es` helper. |
 | `analytics.rs` | 1,269 | Thread-count-independent pairwise round-robin matrices, Bradley-Terry MLE Elo with Wilson/paired 95% CIs, card/color lift tables, and controlled strategy ablations. |
 | `search_pro.rs` | 2,714 | Zero-leak belief search: `GrandmasterBot` (full-turn expectimax planner on redacted states) and `AlphaDealMctsBot` (belief-determinized IS-MCTS). |
-| `apex.rs` | 5,414 | `ApexBot` hybrid turn planner + Bayesian IS-MCTS with `PublicMemory` card-tracking belief v2, tunable 24-field `ApexProfile`, optional `MDN1` MLP + `MDL1` linear policy priors, and live coaching (`ApexAdvice`). |
+| `apex.rs` | 5,443 | `ApexBot` hybrid turn planner + Bayesian IS-MCTS with `PublicMemory` card-tracking belief v2, tunable 24-field `ApexProfile`, optional `MDN1` MLP + `MDL1` linear policy priors, and live coaching (`ApexAdvice`). |
 | `apex_tune.rs` | 730 | Antithetic OpenAI-ES co-evolution (`train-apex`) for `ApexProfile` weights against `ApexBot(0)`, `GrandmasterBot`, `TurnBeamBot`, optional PPO, and self-snapshots. |
 | `rl_trainer.rs` | 2,730 | Deterministic pure-Rust training stack: sparse actor-critic PPO + PFSP (`train-ppo`, `train-ppo-pro`), 8-gate `LinearPolicyBot` (`MDL1`, 576 weights) OpenAI-ES (`train-linear`), and `StrategyGenome` Hall-of-Fame co-evolution (`train-genome`). |
 | `distill.rs` | 1,227 | Wave 3.5 pure-Rust AlphaZero teacher-distillation pipeline (`train-distill`): Stage 1 `ApexBot`+`GrandmasterBot` trajectory generation -> Stage 2 AdamW label-smoothed policy distillation + value MSE -> Stage 3 warm-started PPO+PFSP RL. |
 | `cfr_micro.rs` | 2,496 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
 | `web_server.rs` | 3,175 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded local UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
-| `suphx_net.rs` | 1,285 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
-| `suphx_net/experiments.rs` | 401 | `dealfish-bench` and `dealfish-explain`: held-out matches, calibration and disagreement tests. |
+| `suphx_net.rs` | 1,361 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
+| `suphx_net/experiments.rs` | 425 | `dealfish-bench`, `dealfish-explain`, `h2h` and `mine-alpha`: held-out matches, calibration and disagreement tests. |
+| `suphx_net/head_to_head.rs` | 238 | Two engines on the same seat-rotated deals, with paired edges and intervals. |
+| `suphx_net/mine.rs` | 264 | Finds positions where two engines disagree and plays both moves out to the end in shared deals. |
 | `suphx_net/probes.rs` | 203 | Input groups that the coach and the audit switch off one at a time. |
 | `suphx.rs` | 616 | Oracle critic features and hidden-hand belief targets for the DealSuphx trainer. |
 | `suphx_env.rs` | 548 | Batched training environment and the `MDSX1` dataset exporter. |
@@ -84,7 +86,7 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `analyzer.rs` | 2,322 | Post-game blunder & bot-disagreement forensic analyzer (`md-arena analyze`) comparing `apex_rl_48`, `ppo_v2`, `grandmaster`, and `greedy` on shared duplicate deals. |
 | `study.rs` | 1,710 | Meta-game experiments: strong-bot self-play, single-rule deviations and altered decks. |
 | `trace.rs` | 291 | Writes whole games as JSON lines for an independent rules check. |
-| `main.rs` | 1,248 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, blunder analyzer, terminal CLI, and live web server. |
+| `main.rs` | 1,251 | Unified `md-arena` CLI wiring verification, benchmarks, leagues, matrices, ablations, all trainers, CFR study, blunder analyzer, terminal CLI, and live web server. |
 
 Additional reports: [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) (human-actionable strategy & rules guide), [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md) (97,728-game quantitative synthesis & card-science report), [RULES_SPEC.md](RULES_SPEC.md), and [NEURAL_INSIGHTS.md](NEURAL_INSIGHTS.md) (held-out strength, win forecasts and probes of the six browser networks).
 

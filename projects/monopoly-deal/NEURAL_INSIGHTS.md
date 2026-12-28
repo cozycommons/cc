@@ -1,6 +1,99 @@
 # DealFish model audit
 
-**Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. The first section covers all six shipped networks. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
+**Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. Gen 1, the first section, adds a small further gain on top. The section after it covers all six shipped networks. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
+
+## Gen 1: searched payments and a second round in tight races
+
+**Gen 1 beats the version before it (Gen 0) by 0.33 points [+0.19, +0.46], averaged over the six formats.** The networks are the same. Two things changed in how DealFish thinks:
+
+- **Payments are searched.** Choosing what to hand over for a debt now goes through the opponent-reply search below. Before, the planner and network settled it alone.
+- **Tight races run twice as long.** When you and a rival both have two sets, or anyone with two sets is one card short of a third, the leading move and its best challenger are played out for two rounds instead of one, in the same sampled deals.
+
+### Held-out result
+
+Engine and sample size were written down before any of these deals were played: 4,096 deals per format from seed 500000. Gen 1 takes one seat, Gen 0 the rest, and the seat rotates through every position. Each deal counts as one observation and is compared with the same deal played by Gen 0 alone.
+
+| Format | Gen 1 win rate | Edge over even, pp [95% CI] | Brier, Gen 0 → Gen 1 | Payments alone, pp [95% CI] |
+|---|---:|---:|---:|---:|
+| Classic 2P | 50.07% | +0.07 [−0.26, +0.41] | .1792 → .1786 | +0.16 [−0.10, +0.42] |
+| Classic 3P | 33.46% | +0.13 [−0.21, +0.47] | .1829 → .1835 | +0.14 [−0.17, +0.44] |
+| Classic 4P | 25.33% | +0.33 [+0.02, +0.64] | .1619 → .1626 | +0.27 [−0.01, +0.55] |
+| No Mercy 2P | 50.45% | +0.45 [+0.02, +0.89] | .2102 → .2085 | +0.12 [−0.26, +0.50] |
+| No Mercy 3P | 33.71% | +0.37 [+0.08, +0.67] | .2048 → .2045 | +0.20 [−0.06, +0.46] |
+| No Mercy 4P | 25.59% | +0.59 [+0.31, +0.88] | .1746 → .1764 | +0.40 [+0.14, +0.65] |
+| **Mean** | | **+0.33 [+0.19, +0.46]** | | +0.21 [+0.09, +0.33] |
+
+Classic 2P and 3P are too close to call on their own. The two engines played differently in only 18% to 27% of games, which is why the edge is small and the intervals are tight. The odds shown needed no refit, since no Brier score moved by more than .002. Payments alone ran beside Gen 1 to show where the gain comes from and was never a candidate.
+
+### Every idea we screened
+
+Each ran alone against Gen 0 on 1,024 development deals per format from seed 400000. Figures are the edge over even in pp with 95% intervals. The first three rejected ideas ran in 2P and 4P only.
+
+| Idea | Classic 2P | Classic 3P | Classic 4P | No Mercy 2P | No Mercy 3P | No Mercy 4P | Mean | Kept |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| Search payments | +0.44 [−0.11, +0.99] | +0.39 [−0.25, +1.03] | +0.42 [−0.13, +0.96] | +1.22 [+0.55, +1.89] | +0.36 [−0.15, +0.86] | +0.07 [−0.44, +0.58] | **+0.48 [+0.25, +0.72]** | yes |
+| Second round in tight races | +0.24 [−0.15, +0.64] | 0.00 [−0.38, +0.38] | +0.17 [−0.19, +0.53] | +0.20 [−0.33, +0.72] | −0.13 [−0.48, +0.22] | +0.24 [+0.02, +0.47] | +0.12 [−0.04, +0.28] | yes |
+| Exact search for a winning turn | 0.00 [−0.33, +0.33] | | −0.17 [−0.67, +0.32] | −0.05 [−0.49, +0.39] | | +0.49 [−0.10, +1.08] | +0.07 [−0.17, +0.30] | no |
+| Rescue candidates and narrowing worlds | −0.20 [−1.16, +0.77] | | −0.29 [−1.20, +0.61] | +0.05 [−1.07, +1.17] | | −0.12 [−0.91, +0.67] | −0.14 [−0.62, +0.34] | no |
+| Hands weighted by the network's beliefs | +0.44 [−0.83, +1.71] | | +0.12 [−0.95, +1.20] | −0.24 [−1.88, +1.39] | | −0.68 [−1.76, +0.40] | −0.09 [−0.73, +0.55] | no |
+| Second round for every close choice | −1.22 [−2.59, +0.15] | −1.24 [−2.65, +0.17] | +0.10 [−1.03, +1.23] | −0.54 [−2.20, +1.13] | −1.07 [−2.46, +0.32] | −0.81 [−1.93, +0.32] | **−0.80 [−1.35, −0.24]** | no |
+| **Gen 1: the first two together** | +0.78 [+0.13, +1.43] | +0.36 [−0.37, +1.08] | +0.71 [+0.06, +1.35] | +1.22 [+0.42, +2.02] | +0.23 [−0.38, +0.84] | +0.32 [−0.23, +0.87] | **+0.60 [+0.33, +0.88]** | |
+
+- **Development flattered Gen 1.** The mean fell from +0.60 to +0.33 on fresh deals, so judge the engine by the held-out table.
+- **The second round is the weaker half, and it helps only in No Mercy.** It entered on a positive mean its interval did not back. On the held-out deals Gen 1 beats payments alone by 0.11 points [+0.03, +0.20], compared deal by deal: +0.33, +0.18 and +0.20 in No Mercy 2P, 3P and 4P, and about zero in Classic. We looked at that split after the fact.
+- **Looking further ahead everywhere made play worse.** A second round of guessed replies adds more noise than insight unless the game is about to end.
+- **The exact winning-turn search** found almost nothing the planner had missed and made decisions 25% to 100% slower.
+
+### Browser speed
+
+Gen 0 and Gen 1 ran side by side on the same Linux virtual machine, 12 games per format, p95 in ms, Gen 0 → Gen 1. Compare within this table only. Reactions include payments, so they cost more now, but stay under the 15 ms target.
+
+| Format | Opening | Midgame | Late game | Reaction | Every coached step | Full round |
+|---|---:|---:|---:|---:|---:|---:|
+| Classic 2P | 7.8 → 7.5 | 14.0 → 13.7 | 14.9 → 17.1 | 3.0 → 7.4 | 32.7 → 36.4 | 60.4 → 64.1 |
+| Classic 3P | 9.1 → 8.9 | 13.8 → 15.2 | 13.0 → 15.2 | 5.1 → 9.7 | 62.1 → 67.3 | 82.6 → 88.4 |
+| Classic 4P | 10.2 → 10.4 | 15.5 → 16.5 | 10.5 → 11.0 | 3.6 → 8.4 | 80.8 → 90.4 | 122.8 → 150.4 |
+| No Mercy 2P | 6.9 → 7.5 | 20.9 → 21.4 | 15.4 → 22.0 | 4.8 → 6.5 | 26.5 → 26.8 | 51.5 → 53.8 |
+| No Mercy 3P | 8.3 → 8.4 | 11.8 → 11.9 | 12.1 → 12.6 | 5.3 → 6.3 | 38.0 → 40.7 | 60.2 → 56.5 |
+| No Mercy 4P | 9.6 → 9.3 | 11.3 → 11.2 | 5.6 → 6.0 | 5.3 → 6.7 | 53.0 → 62.2 | 85.1 → 94.0 |
+
+Full rounds still miss the 60 ms target in four formats.
+
+### What the disagreements teach a human player
+
+**Three rules held up on fresh deals, all of them in Classic.** We played 7,200 games from seed 510000, stopped wherever Gen 1 and Gen 0 chose differently, and played both moves out to the end in 64 shared deals. Five rules looked good there. We fixed them, then tested each once on 7,200 new games from seed 512700. A rule passed if its 99% interval stayed above zero, with positions from one game counted together.
+
+Lift is the change in win chance from following the rule, whichever engine followed it.
+
+| Rule | Found: positions, lift | Fresh deals: positions, lift [99% CI] | Verdict |
+|---|---:|---:|---|
+| Classic: with two sets already, say no in a close call | 60, +9.56 | 53, **+4.63 [+1.27, +7.99]** | passed |
+| Pay with one bill that covers the debt, not a smaller one that does not | 325, +2.63 | 303, **+2.46 [+1.64, +3.29]** | passed |
+| Pay with a lone property that covers the debt, not cash (No Mercy 2P left out) | 631, +1.67 | 629, **+1.04 [+0.35, +1.72]** | passed |
+| Give up a railroad before any other plain property | 216, +1.92 | 198, +1.10 [−0.10, +2.29] | not confirmed |
+| Give up any plain property before a wild | 371, +1.82 | 368, +1.11 [−0.21, +2.44] | not confirmed |
+
+1. **With two sets down, use your Just Say No.** Holding it for something worse costs games. The lift was largest in Classic 2P, at +7.0 points. Gen 1 itself was on the wrong side in 28 of the 53 positions, so this is also something to fix in the next version.
+2. **Pay with one big bill, even if it overpays.** Owing $5M with a $10M and a $4M, hand over the $10M. Starting with the $4M still leaves $1M to pay, so the $10M goes too. It also held on fresh deals where several small bills would have cost less in total: +2.38 [+1.22, +3.55] on 97 positions. One bill gone leaves more cards to pay the next debt with. In Classic the lift was +3.84 [+3.07, +4.61]. In No Mercy it was +0.22 [−0.71, +1.14], which is no evidence either way.
+3. **A lone property is often cheaper to lose than cash.** One card of a color you have barely started is far from a set, while cash protects the sets you do have. In Classic the lift was +1.30 [+0.73, +1.87]. In No Mercy it was −0.11 [−1.36, +1.15]. Do this only when the property covers the whole debt. Where it did not, the lift on the first set of games was negative.
+
+The Classic and No Mercy splits use ordinary 95% intervals and were made after the test, so treat them as guidance. The reasons given are our reading of the positions and were not tested.
+
+Positions to replay, all from the fresh deals. They were picked because the gap is large, so they illustrate the rules and do not measure them. `ply` counts moves from the start of the game.
+
+| Rule | Format | Seed, ply | Situation | Better move | Win rate, better against other |
+|---|---|---|---|---|---:|
+| 1 | Classic 2P | 513395, 85 | Both players have two sets | Say no | 84% against 58% |
+| 1 | Classic 4P | 512770, 146 | Two sets, two Just Say Nos in hand | Say no | 64% against 34% |
+| 1 | Classic 3P | 513817, 149 | Two sets, and a rival also has two | Say no | 36% against 9% |
+| 2 | Classic 4P | 513065, 129 | Owes $5M, banks $10M, $3M, $2M, $2M | Pay the $10M, not the $3M | 83% against 64% |
+| 2 | Classic 3P | 513806, 68 | Owes $5M, banks $10M, $4M | Pay the $10M, not the $4M | 86% against 67% |
+| 2 | Classic 2P | 513333, 10 | Owes $5M, banks $10M, $4M | Pay the $10M, not the $4M | 33% against 19% |
+| 3 | Classic 3P | 512860, 62 | Owes $1M, banks only a $5M | Give the lone Green | 56% against 25% |
+| 3 | Classic 4P | 513063, 190 | Owes $2M, banks only a $4M | Give the lone Railroad | 91% against 67% |
+| 3 | Classic 2P | 513669, 20 | Owes $2M, banks only $1M | Give the lone Green | 70% against 52% |
+
+**What limits these numbers.** The older Apex planner plays every game out, so the lift is for games finished at its level. An earlier version of this test also let the planner finish the debt being measured. It sometimes paid the last part with a property that won a rival the game, which made settling at once look too good: one move in seed 511414 seemed to gain 94 points and really gained 5. We threw that test out, let Gen 1 settle the current turn's debts on both sides, and ran everything above again on seeds the first test had not used. Later debts are still paid by the planner.
 
 ## The six shipped networks
 
@@ -42,7 +135,7 @@ No Mercy v2 looked better on its first run by a hair, so we fixed one confirmati
 
 ## Just Say No decisions
 
-DealFish already looks ahead when it decides whether to play Just Say No: the search below treats it like any other close choice. Only debt payments skip it. We tested whether a different rule does better, and **nothing did, so the bot is unchanged**.
+DealFish already looks ahead when it decides whether to play Just Say No: the search below treats it like any other close choice. Debt payments skipped it when these tests ran; Gen 1 searches them too. We tested whether a different rule does better, and **nothing did, so the bot is unchanged**.
 
 Each rule replaced DealFish's own on these decisions alone, in one seat at a time, against the current DealFish in the others. Figures are paired differences in pp with 95% intervals, on seeds from 390000 that nothing else had used.
 
@@ -74,7 +167,7 @@ On development seeds from 655000 (512 deals in 2P, 256 in 3P and 4P) we also tri
 
 ## Opponent-reply search
 
-When the leading move has close rivals, DealFish plays up to four of them out in 16 sampled deals until its own next turn, then asks the network's win head who is ahead. Every candidate meets the same sampled hands and the same reply noise, so the comparison is paired. The planner's choice stands unless a rival leads by 1 point plus one standard error plus 5% of its score gap. Samples use public information only, with a seed taken from the visible table. Payments skip the search. A leading wild flip does not: it meets the closest real plays, and always at least the best one, in the same deals. The Classic 2P veto and the one-world tactical bonus are gone.
+When the leading move has close rivals, DealFish plays up to four of them out in 16 sampled deals until its own next turn, then asks the network's win head who is ahead. Every candidate meets the same sampled hands and the same reply noise, so the comparison is paired. The planner's choice stands unless a rival leads by 1 point plus one standard error plus 5% of its score gap. Samples use public information only, with a seed taken from the visible table. Payments skipped the search until Gen 1. A leading wild flip does not: it meets the closest real plays, and always at least the best one, in the same deals. The Classic 2P veto and the one-world tactical bonus are gone.
 
 ### Held-out strength
 
@@ -211,7 +304,13 @@ target/release/md-arena dealfish-bench no_mercy 2 192 2 --model "$MODEL" --seed 
 target/release/md-arena dealfish-bench no_mercy 2 192 2 --model "$MODEL" --seed 90000
 target/release/md-arena dealfish-bench no_mercy 2 1024 2 --model "$MODEL" --seed 300000 --opponent previous
 target/release/md-arena dealfish-explain no_mercy 2 16 --model "$MODEL" --seed 51000 --out report.md
+target/release/md-arena h2h no_mercy 2 4096 4 --model "$MODEL" --champ gen1 --champ payments --base gen0 --seed 500000 --out deals.csv
+target/release/md-arena mine-alpha no_mercy 2 1200 4 --model "$MODEL" --champ gen1 --base gen0 --seed 510000 --worlds 64 --out finds.jsonl
 ```
+
+To see one position from the Gen 1 tables, run `mine-alpha` on a single game: `mine-alpha classic 4 1 1 --model "$MODEL" --champ gen1 --base gen0 --seed 513065 --out one.jsonl`. Each line holds the table, the hand, both moves and their results.
+
+`h2h` takes `gen0`, `gen1`, `payments`, `endgame` or `endgame+payments`, each with an optional `@FILE` for another network. The rejected ideas are not in the current code. Commit `7eecab1b` has every one behind a flag: `lethal`, `rescue`, `belief` and `horizon`.
 
 Each deal rotates DealFish through every seat against the same tuned Apex Champion opponents. The 95% intervals use the standard error across independent deal averages. Elo is an approximate field-relative conversion of win odds, `400 log10((players − 1) × wins / losses)`. Draws count as non-wins. Salvage counts a game once if the bot faced a choice below two sets while a rival had two. Brier is mean squared error across all non-forced DealFish decisions against the eventual binary result. Long games and repeated free flips carry more weight here. Latency times the rating call only, with machine load varying between runs.
 
