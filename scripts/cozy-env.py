@@ -309,6 +309,7 @@ def configure_registry(args):
         "docker_registry_image_name": args.image,
         "docker_registry_image_tag": args.tag,
         "docker_images_to_keep": 2,
+        "include_coolify_default_variables": False,
     }
     print(f"{app['name']} ({app['uuid']}): switch registry image reference")
     print(f"  build_pack: {current.get('build_pack')!r}")
@@ -323,6 +324,102 @@ def configure_registry(args):
             or result.get("docker_registry_image_tag") != args.tag):
         raise Failure("registry image settings did not match after update")
     print(f"Verified registry reference. Deploy with: coolify deploy uuid {app['uuid']}")
+
+
+def find_project(token, wanted):
+    projects = call(token, "GET", "/projects")
+    matches = [p for p in projects if wanted in (p["uuid"], p["name"])]
+    if len(matches) != 1:
+        names = ", ".join(sorted(p["name"] for p in projects))
+        problem = "no project is" if not matches else "more than one project is"
+        raise Failure(f"{problem} called {wanted!r}. Projects: {names}")
+    return matches[0]
+
+
+def create_dockerimage(args):
+    if not GHCR_IMAGE_RE.fullmatch(args.image):
+        raise Failure("image must match ghcr.io/cozycommons/<name>")
+    if not IMAGE_TAG_RE.fullmatch(args.tag):
+        raise Failure("tag must contain only letters, numbers, dots, underscores, and hyphens")
+    token = load_token()
+    project = find_project(token, args.project)
+    server = find_server(token, args.server)
+    payload = {
+        "project_uuid": project["uuid"],
+        "server_uuid": server["uuid"],
+        "environment_name": args.environment,
+        "name": args.name,
+        "docker_registry_image_name": args.image,
+        "docker_registry_image_tag": args.tag,
+        "ports_exposes": args.ports_exposes,
+        "instant_deploy": False,
+    }
+    if args.domains:
+        payload["domains"] = args.domains
+    print(f"Create dockerimage app {args.name!r} in {project['name']}/{args.environment} on {server['name']}:")
+    print(f"  image: {args.image}:{args.tag} ports={args.ports_exposes} domains={args.domains or '(none)'}")
+    if not args.apply:
+        return
+    created = call(token, "POST", "/applications/dockerimage", payload)
+    uuid = created.get("uuid")
+    if not uuid:
+        raise Failure("Coolify did not return a new application UUID")
+    call(
+        token,
+        "PATCH",
+        f"/applications/{urllib.parse.quote(uuid, safe='')}",
+        {
+            "is_gzip_enabled": True,
+            "is_log_drain_enabled": True,
+            "is_force_https_enabled": True,
+            "redirect": "both",
+            "docker_images_to_keep": 2,
+            "include_coolify_default_variables": False,
+        },
+    )
+    record(f"action=create-dockerimage app={uuid} name={args.name} image={args.image}:{args.tag}")
+    print(f"Created {args.name} ({uuid}). Deploy with: coolify deploy uuid {uuid}")
+
+
+def cutover_domain(args):
+    token = load_token()
+    old_app = find_app(token, args.old_app)
+    new_app = find_app(token, args.new_app)
+    if old_app["uuid"] == new_app["uuid"]:
+        raise Failure("old and new apps must be distinct")
+    old_detail = call(token, "GET", f"/applications/{urllib.parse.quote(old_app['uuid'], safe='')}")
+    new_detail = call(token, "GET", f"/applications/{urllib.parse.quote(new_app['uuid'], safe='')}")
+    if new_detail.get("build_pack") != "dockerimage":
+        raise Failure(f"new app {new_app['name']!r} build_pack is {new_detail.get('build_pack')!r}, expected 'dockerimage'")
+    domains = args.domains or old_detail.get("fqdn")
+    if not domains:
+        raise Failure("no domains specified and old app has no fqdn")
+    old_new_name = args.archive_name or f"{old_app['name']}-legacy-dockerfile"
+    new_final_name = args.canonical_name or old_app["name"]
+    print(f"Cut over {domains}:")
+    print(f"  old: {old_app['name']} ({old_app['uuid']}) -> rename={old_new_name!r}, domains='', auto_deploy=False")
+    print(f"  new: {new_app['name']} ({new_app['uuid']}) -> rename={new_final_name!r}, domains={domains!r}")
+    if not args.apply:
+        return
+    call(
+        token,
+        "PATCH",
+        f"/applications/{urllib.parse.quote(old_app['uuid'], safe='')}",
+        {"name": old_new_name, "domains": "", "is_auto_deploy_enabled": False},
+    )
+    call(
+        token,
+        "PATCH",
+        f"/applications/{urllib.parse.quote(new_app['uuid'], safe='')}",
+        {
+            "name": new_final_name,
+            "domains": domains,
+            "redirect": "both",
+            "is_force_https_enabled": True,
+        },
+    )
+    record(f"action=cutover-domain old={old_app['uuid']} new={new_app['uuid']} domains={domains}")
+    print(f"Cutover settings saved. Deploy {new_app['uuid']} then stop {old_app['uuid']}.")
 
 
 def main(argv=None):
@@ -352,6 +449,23 @@ def main(argv=None):
     registry.add_argument("--image", required=True)
     registry.add_argument("--tag", required=True)
     registry.add_argument("--apply", action="store_true", help="apply and verify the image reference")
+    create_img = commands.add_parser("create-dockerimage", help="create a GHCR dockerimage app in Coolify")
+    create_img.add_argument("--project", required=True)
+    create_img.add_argument("--server", required=True)
+    create_img.add_argument("--environment", default="production")
+    create_img.add_argument("--name", required=True)
+    create_img.add_argument("--image", required=True)
+    create_img.add_argument("--tag", required=True)
+    create_img.add_argument("--ports-exposes", default="80")
+    create_img.add_argument("--domains", default="")
+    create_img.add_argument("--apply", action="store_true")
+    cutover = commands.add_parser("cutover-domain", help="move domains from a legacy dockerfile app to a dockerimage app")
+    cutover.add_argument("--old-app", required=True)
+    cutover.add_argument("--new-app", required=True)
+    cutover.add_argument("--domains", default="")
+    cutover.add_argument("--archive-name", default="")
+    cutover.add_argument("--canonical-name", default="")
+    cutover.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:
         if args.command == "login":
@@ -366,6 +480,10 @@ def main(argv=None):
             configure_limits(args)
         elif args.command == "configure-registry":
             configure_registry(args)
+        elif args.command == "create-dockerimage":
+            create_dockerimage(args)
+        elif args.command == "cutover-domain":
+            cutover_domain(args)
         else:
             set_setting(args)
     except Failure as err:

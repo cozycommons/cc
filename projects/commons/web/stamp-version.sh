@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
-sha=${GIT_SHA:-${SOURCE_COMMIT:-${IMAGE_SHA:-unknown}}}
+commit=${SOURCE_COMMIT:-}
+if [ "$commit" = "HEAD" ]; then
+  commit=""
+fi
+sha=${GIT_SHA:-${commit:-${IMAGE_SHA:-unknown}}}
 case "$sha" in
   *[!a-zA-Z0-9._-]*) echo "Invalid release identifier" >&2; exit 1 ;;
 esac
