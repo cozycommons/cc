@@ -1,7 +1,7 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const session = { user: { id: 'u-host' }, access_token: 'jwt' };
 const supabase = { auth: { getSession: async () => ({ data: { session } }) } };
@@ -13,6 +13,13 @@ import Mw3Lobby from './Mw3Lobby.jsx';
 import { MAX_LEVEL, levelFor, progressFor, readProfile, xpForLevel } from './mw3Progress.js';
 
 const LAUNCH = { kind: 'web_bundle', game: 'mw2', launch_url: 'https://play.example.test/arcade/w/wl.tok/', profile_token: 'wp.me' };
+
+/** Runs the page's own timers ahead in small steps until `check` holds, instead of waiting for them. */
+async function skipUntil(check) {
+  for (let step = 0; step < 60 && !check(); step += 1) await act(() => vi.advanceTimersByTimeAsync(100));
+}
+
+afterEach(() => vi.useRealTimers());
 
 function makeRoom(isHost) {
   return {
@@ -269,9 +276,11 @@ describe('Mw3Lobby', () => {
   });
 
   it('gets the map files ready as soon as the room opens', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
     serve(makeRoom(false));
     open('/arcade/mw3/mw3-dome-a1b2c3');
-    await waitFor(() => expect(calls).toContainEqual(['POST', 'mw3/warm', { map: 'mp_dome' }]), { timeout: 3000 });
+    await skipUntil(() => calls.some(([, path]) => path === 'mw3/warm'));
+    expect(calls).toContainEqual(['POST', 'mw3/warm', { map: 'mp_dome' }]);
   });
 
   it('joins a friend as a guest without starting the match or adding bots', async () => {

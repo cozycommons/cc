@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { zipSync } from 'three/addons/libs/fflate.module.js';
 import { ArchiveOnlyComposer, parseScanArchive } from './usdzArchive';

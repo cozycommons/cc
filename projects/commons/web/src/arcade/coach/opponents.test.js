@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {expect, it} from 'vitest';
 import {Board} from './board.js';
 import {battleResult, chooseOpponentMove} from './opponents.js';

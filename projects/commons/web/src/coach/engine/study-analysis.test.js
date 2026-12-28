@@ -1,3 +1,4 @@
+// @vitest-environment node
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { flashPerspectives, analyze, correction, measure, sightOffset, timeline } from "./study-analysis.js";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import {it,expect} from 'vitest';
 import {contentSecurityPolicies, documentKind} from '../../csp.js';
 it('allows only the API player frame on general, adds web_bundle framing on arcade, and keeps credential documents frame-free',()=>{

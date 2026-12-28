@@ -439,6 +439,7 @@ describe('H1Lobby', () => {
     renderLobby('/arcade/h1/h1-slow');
     await screen.findByText('h1-slow');
     expect(screen.queryByRole('button', { name: 'Open private room' })).toBeNull();
+    await waitFor(() => expect(signal?.aborted).toBe(false));
     fireEvent.click(screen.getByRole('link', { name: 'Back to lobby' }));
     await screen.findByRole('button', { name: 'Open private room' });
     expect(signal.aborted).toBe(true);

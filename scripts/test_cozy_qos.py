@@ -160,6 +160,13 @@ class QosTests(unittest.TestCase):
         self.assertEqual(self.settings("coolify"), (0, "0", "max"))
         self.assertEqual((self.cgroup / "system.slice" / "memory.low").read_text(), "0\n")
 
+    def test_apply_is_an_explicit_name_for_the_default(self):
+        self.add("coolify")
+        result = self.run_script("--apply")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.settings("coolify"), (256, "0", str(384 * MIB)))
+        self.assertEqual(self.run_script("--apply", "--dry-run").returncode, 2)
+
     def test_one_missing_container_does_not_stop_the_rest(self):
         gone = self.add("coolify-proxy")
         for path in gone.iterdir():

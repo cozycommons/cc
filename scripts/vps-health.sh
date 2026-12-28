@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Show a live VPS health snapshot, or usage trends with --trend.
+# --trend lists live containers and the largest past ones. Add --all for every logged container.
 set -euo pipefail
 
 log="${VPS_METRICS_LOG:-/var/log/vps-metrics.csv}"
 fridge="/var/lib/cozy-fridge-cache"
 
 show_trend() {
+  local show_all="$1"
   if [ ! -f "$log" ]; then
     echo "No metrics logged yet ($log)."
     return
   fi
-  python3 - "$log" <<'PY'
+  python3 - "$log" "$show_all" <<'PY'
 import csv
 import re
 import sys
@@ -27,7 +29,11 @@ HOST = (
 )
 PAIR = re.compile(r"(\w+)=(-?\d+(?:\.\d+)?)(?:M|%)?(?=;|$)")
 
+TOP_BY_PEAK = 15
+show_all = sys.argv[2] == "1"
+
 containers, host = defaultdict(list), defaultdict(list)
+last_seen = {}
 first_ts = last_ts = None
 with open(sys.argv[1], newline="", errors="replace") as handle:
     for row in csv.DictReader(handle):
@@ -42,6 +48,7 @@ with open(sys.argv[1], newline="", errors="replace") as handle:
             except (TypeError, ValueError):
                 continue
             containers[row["name"]].append(sample)
+            last_seen[row["name"]] = row["ts"]
         else:
             continue
         first_ts, last_ts = first_ts or row["ts"], row["ts"]
@@ -60,15 +67,28 @@ for key, label, unit, worst in HOST:
         f"{f'{now - first:+.0f}{unit}':>9} {f'{worst(values):.0f}{unit}':>9}"
     )
 
+def peak_memory(name):
+    return max(value[0] for value in containers[name])
+
+
+shown = set(containers)
+if not show_all:
+    # Compare with the newest container sample, because a host row can be logged without any containers.
+    newest = max(last_seen.values(), default=None)
+    shown = {name for name in containers if last_seen[name] == newest}
+    shown.update(sorted(containers, key=peak_memory, reverse=True)[:TOP_BY_PEAK])
+
 print("\n--- CONTAINER MEMORY ---")
 print(f"{'CONTAINER':<46} {'SAMPLES':>7} {'FIRST':>7} {'NOW':>7} {'DELTA':>8} {'MAX':>7} {'PIDS':>5}")
-for name, values in sorted(containers.items(), key=lambda item: item[1][-1][0], reverse=True):
-    first, now = values[0][0], values[-1][0]
-    peak = max(value[0] for value in values)
+for name in sorted(shown, key=lambda name: containers[name][-1][0], reverse=True):
+    values = containers[name]
+    first, now, peak = values[0][0], values[-1][0], peak_memory(name)
     print(
         f"{name[:46]:<46} {len(values):>7} {first:>6.1f}M {now:>6.1f}M "
         f"{now - first:>+7.1f}M {peak:>6.1f}M {values[-1][1]:>5}"
     )
+if len(shown) < len(containers):
+    print(f"\n{len(containers) - len(shown)} past containers hidden. Add --all to list them.")
 PY
 }
 
@@ -124,11 +144,12 @@ show_live() {
   fi
 }
 
-case "${1:-}" in
+case "$*" in
   "") show_live ;;
-  --trend) show_trend ;;
+  --trend) show_trend 0 ;;
+  "--trend --all") show_trend 1 ;;
   *)
-    echo "Usage: vps-health.sh [--trend]" >&2
+    echo "Usage: vps-health.sh [--trend [--all]]" >&2
     exit 2
     ;;
 esac

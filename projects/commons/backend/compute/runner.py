@@ -1,6 +1,7 @@
 """One lock-guarded runner per root, rotating sources after every job."""
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 import fcntl
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -18,14 +19,37 @@ def failure_category(exc):
     return f'{type(exc).__name__} {status}' if isinstance(status, int) else type(exc).__name__
 
 
-def write_status(root, state, job=None):
-    value = {'state': state, 'pid': os.getpid(), 'updated_at': time.time(), 'job': job}
-    temporary = root / ('.status-' + uuid4().hex)
+def replace_file(path, text, prefix):
+    temporary = path.with_name(prefix + uuid4().hex)
     try:
-        temporary.write_text(json.dumps(value))
-        temporary.replace(root / 'status.json')
+        temporary.write_text(text)
+        temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+@lru_cache(maxsize=None)
+def warn_health_file(category):
+    """Report each kind of failure once, not on every poll."""
+    print(f'Could not update CC_WORKER_HEALTH_FILE: {category}', file=sys.stderr, flush=True)
+
+
+def touch_health():
+    """Refresh the liveness file read by `compute.healthcheck`, if one is configured."""
+    path = os.environ.get('CC_WORKER_HEALTH_FILE', '').strip()
+    if not path:
+        return
+    try:
+        # Replacing the file never writes through a symlink planted at its path.
+        replace_file(Path(path), f'{os.getpid()}\n', '.alive-')
+    except (OSError, ValueError) as exc:  # ValueError: the path has no file name.
+        warn_health_file(failure_category(exc))
+
+
+def write_status(root, state, job=None):
+    touch_health()
+    value = {'state': state, 'pid': os.getpid(), 'updated_at': time.time(), 'job': job}
+    replace_file(root / 'status.json', json.dumps(value), '.status-')
 
 
 def serve(root, sources, stop, slots=1):
@@ -44,6 +68,7 @@ def serve(root, sources, stop, slots=1):
         # Leaving the pool drains running jobs before the root's lock is released.
         with ThreadPoolExecutor(max_workers=slots) as pool:
             while not stop.is_set():
+                touch_health()
                 for finished in [future for future in active if future.done()]:
                     active.remove(finished)
                     finished.result()

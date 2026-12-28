@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { MISSIONS, STORIES, missionNumber, nextMission, storyOf, storyProgress } from './openbfStory.js';
 

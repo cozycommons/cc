@@ -1,10 +1,15 @@
 import contextlib
 import fcntl
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import stat
 import tempfile
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -172,6 +177,170 @@ class GhcrSyncTests(unittest.TestCase):
             ):
                 self.assertEqual(ghcr_sync.sync_app("frontend", state_dir, apply=True), 0)
             self.assertEqual(deployed, [])
+
+
+class AlertTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.topic_file = self.write_topic("example-topic\n")
+        self.sent = []
+        self.err = io.StringIO()
+
+    def write_topic(self, text, name="ntfy-topic"):
+        path = self.root / name
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as handle:
+            handle.write(text)
+        return path
+
+    def sync(self, digest, code=0, now=1000, send=None, apply=True):
+        app = {
+            "uuid": "abcdefghijklmnopqrstuvwx", "build_pack": "dockerimage",
+            "docker_registry_image_tag": "sha-000000000000",
+        }
+        with (
+            patch.object(ghcr_sync, "coolify_app", return_value=app),
+            patch.object(ghcr_sync, "latest_release", return_value=(TAG, digest)),
+            patch.object(ghcr_sync, "run_deploy", return_value=code),
+            patch.object(ghcr_sync, "send_ntfy", send or (lambda *args: self.sent.append(args))),
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(self.err),
+        ):
+            return ghcr_sync.sync_app(
+                "frontend", self.root / "state", apply=apply, now=now, alert_topic_file=self.topic_file
+            )
+
+    def state(self):
+        return json.loads((self.root / "state/frontend.json").read_text())
+
+    def test_one_alert_per_failed_release_and_one_recovery(self):
+        self.assertEqual(self.sync(DIGEST_A), 0)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.sync(DIGEST_B, code=1), 1)
+        failed = (
+            "example-topic", "Cozy deploy failed",
+            f"frontend: deploying {TAG} failed. Automatic deploys wait for a newer release.", 4,
+        )
+        self.assertEqual(self.sent, [failed])
+        for _ in range(3):
+            self.assertEqual(self.sync(DIGEST_B, code=1), 0)
+        self.assertEqual(self.sent, [failed])
+        # A newer release that also fails is a new problem.
+        self.assertEqual(self.sync(DIGEST_C, code=1), 1)
+        self.assertEqual(self.sent, [failed, failed])
+
+        self.sent.clear()
+        # A pre-deploy check that fails in between changes nothing and must not lose the recovery.
+        self.assertEqual(self.sync(DIGEST_A, code=ghcr_sync.DEPLOY_UNCHANGED), 3)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.sync(DIGEST_A, now=5000), 0)
+        recovered = (
+            "example-topic", "Cozy deploy recovered", f"frontend: {TAG} is live after an earlier failed deploy.", 3
+        )
+        self.assertEqual(self.sent, [recovered])
+        self.assertEqual(self.sync(DIGEST_B, now=5000), 0)
+        self.assertEqual(self.sent, [recovered])
+
+    def test_preview_never_alerts(self):
+        self.assertEqual(self.sync(DIGEST_B, code=1, apply=False), 0)
+        self.assertEqual(self.sent, [])
+
+    def test_delivery_failure_changes_nothing_and_is_not_repeated(self):
+        attempts = []
+
+        def unreachable(topic, *_):
+            attempts.append(topic)
+            raise OSError(f"cannot reach {topic}")
+
+        self.assertEqual(self.sync(DIGEST_B, code=1, send=unreachable), 1)
+        self.assertEqual(self.state(), {"failed_digest": DIGEST_B})
+        self.assertEqual(self.sync(DIGEST_B, code=1, send=unreachable), 0)
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(self.sync(DIGEST_C, send=unreachable), 0)
+        self.assertEqual(self.state(), {"tag": TAG, "digest": DIGEST_C})
+        self.assertIn("alert not delivered: OSError", self.err.getvalue())
+        self.assertNotIn("example-topic", self.err.getvalue())
+
+    def test_missing_topic_file_is_silent(self):
+        self.topic_file = self.root / "missing"
+        self.assertEqual(self.sync(DIGEST_B, code=1), 1)
+        self.assertEqual((self.sent, self.err.getvalue()), ([], ""))
+
+    def test_insecure_topic_files_are_refused_without_failing_the_sync(self):
+        link, pipe = self.root / "link", self.root / "pipe"
+        link.symlink_to(self.topic_file)
+        os.mkfifo(pipe, 0o600)
+        bad_topic = self.write_topic("not/a/topic", "bad")
+        for path in (link, pipe, bad_topic, self.root):
+            with self.subTest(path=path.name):
+                with self.assertRaises((OSError, ValueError)):
+                    ghcr_sync.read_private_topic(path)
+        for mode, uid in ((0o640, os.getuid()), (0o604, os.getuid()), (0o600, os.getuid() + 1)):
+            info = SimpleNamespace(st_mode=stat.S_IFREG | mode, st_uid=uid)
+            with self.subTest(mode=oct(mode)), patch.object(ghcr_sync.os, "fstat", return_value=info):
+                with self.assertRaisesRegex(ValueError, "mode-0600"):
+                    ghcr_sync.read_private_topic(self.topic_file)
+        self.topic_file = link
+        self.assertEqual(self.sync(DIGEST_B, code=1), 1)
+        self.assertEqual(self.sent, [])
+        self.assertIn("alerting disabled", self.err.getvalue())
+
+    def test_publish_sends_json_and_never_follows_a_redirect(self):
+        requests = []
+
+        class Handler(BaseHTTPRequestHandler):
+            answers = [(200, b'{"event": "message"}'), (200, b'{"error": "no"}'), (307, b""), (302, b"")]
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                status, answer = self.answers[len(requests)]
+                requests.append((self.path, json.loads(body)))
+                self.send_response(status)
+                if status >= 300:
+                    self.send_header("Location", "/elsewhere")
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def do_GET(self):
+                requests.append((self.path, None))
+                self.send_error(500)
+
+            def log_message(self, *_):
+                pass
+
+        self.assertEqual(ghcr_sync.NTFY_URL, "https://ntfy.sh/")
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        with patch.object(ghcr_sync, "NTFY_URL", f"http://127.0.0.1:{server.server_port}/"):
+            ghcr_sync.send_ntfy("example-topic", "Title", "Text", 4)
+            with self.assertRaisesRegex(RuntimeError, "rejected"):
+                ghcr_sync.send_ntfy("example-topic", "Title", "Text", 4)
+            for status in (307, 302):
+                with self.assertRaises(ghcr_sync.urllib.error.HTTPError) as caught:
+                    ghcr_sync.send_ntfy("example-topic", "Title", "Text", 4)
+                caught.exception.close()
+                self.assertEqual(caught.exception.code, status)
+        body = {"topic": "example-topic", "title": "Title", "message": "Text", "priority": 4}
+        self.assertEqual(requests, [("/", body)] * 4)
+
+    def test_topic_file_comes_from_the_flag_then_the_environment(self):
+        for argv, env, expected in (
+            ([], {}, "/etc/cozy-alerts/ntfy-topic"),
+            ([], {"COZY_ALERT_TOPIC_FILE": "/env/topic"}, "/env/topic"),
+            (["--alert-topic-file", "/flag/topic"], {"COZY_ALERT_TOPIC_FILE": "/env/topic"}, "/flag/topic"),
+        ):
+            with (
+                self.subTest(argv=argv, env=env),
+                patch.dict(os.environ, env),
+                patch.object(ghcr_sync, "sync_app", return_value=0) as sync,
+            ):
+                if not env:
+                    os.environ.pop("COZY_ALERT_TOPIC_FILE", None)
+                self.assertEqual(ghcr_sync.main(["frontend", "--state-dir", str(self.root / "state"), *argv]), 0)
+                self.assertEqual(sync.call_args.kwargs["alert_topic_file"], expected)
 
 
 if __name__ == "__main__":

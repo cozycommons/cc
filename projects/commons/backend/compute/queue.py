@@ -11,6 +11,7 @@ from uuid import uuid4
 from .jobs import LEASE_SECONDS, Resources
 
 ONLINE_SECONDS = 120
+STALLED_SECONDS = 600
 PRUNE_INTERVAL_SECONDS = 3600
 RESOURCE_KEYS = tuple(Resources.model_fields)
 logger = logging.getLogger(__name__)
@@ -33,6 +34,10 @@ class Queue:
         self.retention_seconds, self.next_prune = retention_seconds, 0.0
         Path(path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         Path(path).touch(mode=0o600, exist_ok=True)
+        # Closing the last connection checkpoints and deletes the WAL, which costs as much as the
+        # rollback journal did. Keep one idle connection open so each commit only appends to it.
+        self.keeper = self.connect(30, check_same_thread=False)
+        self.enable_wal(self.keeper)
         with self.transaction() as db:
             db.execute('''CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY, project TEXT NOT NULL, type TEXT NOT NULL,
@@ -48,10 +53,34 @@ class Queue:
                 worker TEXT PRIMARY KEY, capacity TEXT NOT NULL, types TEXT NOT NULL,
                 last_seen REAL NOT NULL, max_jobs INTEGER NOT NULL DEFAULT 1)''')
 
+    def connect(self, timeout, **options):
+        """Open a connection. `timeout` is its busy timeout; WAL mode is stored in the file itself."""
+        db = sqlite3.connect(self.path, timeout=timeout, **options)
+        db.row_factory = sqlite3.Row
+        # In WAL mode NORMAL survives a process crash. A power cut can lose the last commits, not corrupt the file.
+        db.execute('PRAGMA synchronous=NORMAL')
+        db.execute('PRAGMA cache_size=-16000')  # KiB
+        db.execute('PRAGMA temp_store=MEMORY')
+        return db
+
+    def enable_wal(self, db, timeout=30):
+        # SQLite may skip the busy timeout here, and the container being replaced can still hold a lock.
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
+                break
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+        if mode != 'wal':
+            raise RuntimeError(f'Compute queue needs WAL mode, got {mode}')
+        db.execute('SELECT 1 FROM sqlite_master').fetchall()  # The first read opens the log and holds it open.
+
     @contextmanager
     def transaction(self, *, timeout=30):
-        db = sqlite3.connect(self.path, timeout=timeout)
-        db.row_factory = sqlite3.Row
+        db = self.connect(timeout)
         try:
             db.execute('BEGIN IMMEDIATE')
             yield db
@@ -139,10 +168,8 @@ class Queue:
         spec = self.registry.jobs.get(row['type'])
         return spec and spec.resources
 
-    def free(self, db, worker, capacity, max_jobs):
+    def free(self, running, capacity, max_jobs):
         """Capacity left beside a worker's running jobs, or None if it cannot take another."""
-        running = [self.claimed_resources(row) for row in db.execute(
-            "SELECT type, claimed_resources FROM jobs WHERE state='running' AND worker=?", (worker,)).fetchall()]
         # Unknown needs cannot be accounted for, so admit nothing beside them.
         if len(running) >= max_jobs or None in running:
             return None
@@ -157,7 +184,9 @@ class Queue:
                 ON CONFLICT(worker) DO UPDATE SET capacity=excluded.capacity, types=excluded.types,
                     last_seen=excluded.last_seen, max_jobs=excluded.max_jobs''',
                        (worker, json.dumps(capacity.model_dump()), json.dumps(sorted(types)), self.clock(), max_jobs))
-            free = self.free(db, worker, capacity, max_jobs)
+            running = [self.claimed_resources(row) for row in db.execute(
+                "SELECT type, claimed_resources FROM jobs WHERE state='running' AND worker=?", (worker,)).fetchall()]
+            free = self.free(running, capacity, max_jobs)
             if free is None:
                 return None
             waiting = False
@@ -235,6 +264,8 @@ class Queue:
             for row in db.execute('SELECT state, COUNT(*) AS n FROM jobs GROUP BY state').fetchall():
                 if row['state'] in counts:
                     counts[row['state']] = int(row['n'])
+            queued_by_type = {row['type']: int(row['n']) for row in db.execute(
+                "SELECT type, COUNT(*) AS n FROM jobs WHERE state='queued' GROUP BY type ORDER BY type").fetchall()}
             oldest_row = db.execute("SELECT MIN(created) AS oldest FROM jobs WHERE state='queued'").fetchone()
             oldest_queued_seconds = (
                 round(max(0.0, now - float(oldest_row['oldest'])), 1)
@@ -261,22 +292,47 @@ class Queue:
                 worker = workers.setdefault(row['worker'], {
                     'last_seen': min(now, float(row['last_seen'])), 'capacity': None, 'types': [], 'max_jobs': None})
                 worker.update({key: int(row[key]) for key in ('running', 'succeeded', 'failed')})
+            running = {}
+            for row in db.execute("SELECT worker, type, claimed_resources FROM jobs WHERE state='running'").fetchall():
+                running.setdefault(row['worker'], []).append(self.claimed_resources(row))
             available = dict.fromkeys(('slots', *RESOURCE_KEYS), 0)
+            total, busy = dict.fromkeys(RESOURCE_KEYS, 0), dict.fromkeys(RESOURCE_KEYS, 0)
             for name, worker in workers.items():
+                jobs, capacity = running.get(name, []), worker['capacity']
+                used = {key: sum(getattr(resources, key) for resources in jobs if resources) for key in RESOURCE_KEYS}
+                worker.update({'busy_' + key: used[key] for key in RESOURCE_KEYS})
+                for key in ('cpu', 'memory_mb'):
+                    if capacity is None:
+                        worker['free_' + key] = None
+                    else:  # A job with unknown needs may be using everything.
+                        worker['free_' + key] = 0 if None in jobs else max(0, capacity[key] - used[key])
+                worker['running_jobs'] = len(jobs)
                 worker['last_seen_seconds_ago'] = round(max(0.0, now - worker['last_seen']), 1)
                 worker['online'] = worker['last_seen_seconds_ago'] <= ONLINE_SECONDS
-                if not worker['online'] or worker['capacity'] is None:
+                if not worker['online']:
                     continue
-                free = self.free(db, name, SimpleNamespace(**worker['capacity']), worker['max_jobs'])
+                for key in RESOURCE_KEYS:
+                    busy[key] += used[key]
+                if capacity is None:
+                    continue
+                for key in RESOURCE_KEYS:
+                    total[key] += capacity[key]
+                free = self.free(jobs, SimpleNamespace(**capacity), worker['max_jobs'])
                 if free is not None:
                     available['slots'] += worker['max_jobs'] - worker['running']
                     for key in RESOURCE_KEYS:
                         available[key] += free[key]
         recent = sorted(workers.items(), key=lambda item: item[1]['last_seen'], reverse=True)
+        online = sum(worker['online'] for worker in workers.values())
         return {
             'counts': counts,
+            'queued_by_type': queued_by_type,
             'oldest_queued_seconds': oldest_queued_seconds,
-            'online_workers': sum(worker['online'] for worker in workers.values()),
+            'oldest_queued_age_s': oldest_queued_seconds,
+            'stalled': oldest_queued_seconds is not None and (online == 0 or oldest_queued_seconds > STALLED_SECONDS),
+            'online_workers': online,
             'available_capacity': available,
+            'total_capacity': total,
+            'busy_capacity': busy,
             'workers': [{'worker': name, **worker} for name, worker in recent[:20]],
         }

@@ -330,7 +330,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
             backend.update(BACKEND_PROJECTS)
         elif path in {"scripts/import-arcade-package.py", "scripts/arcade-publish.py"}:
             backend.add("arcade")
-        elif path.startswith(("scripts/arcade-staging/", "scripts/systemd/cozy-firewall-guard.")):
+        elif path.startswith(("scripts/arcade-staging/", "scripts/systemd/")):
             continue
         elif path.startswith("scripts/") and path != "scripts/test_ci_selection.py" and (
             path.removeprefix("scripts/") in OPS_SCRIPTS

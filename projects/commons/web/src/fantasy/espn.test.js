@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { expect, it } from 'vitest';
 import { playerProfile } from './espn.js';
 it('encodes player IDs into a public HTTPS path without league configuration', () => {

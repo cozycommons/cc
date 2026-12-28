@@ -56,6 +56,60 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([job for job in ci.JOBS if plan[job]], [])
 
+    # Every file the VPS runs, with its suite. All of them must exist, so a rename updates this list.
+    VPS_OPS_FILES = (
+        *(f"scripts/{name}" for name in (
+            "cozy-env.py", "cozy-firewall-guard.sh", "cozy-qos-apply.sh", "cozy-rollback.py", "deploy-metrics.py",
+            "ghcr-deploy.py", "ghcr-sync.py", "offsite-backup.py", "prune-ghcr-versions.py", "verify-backups.py",
+            "vps-health.sh", "vps-metrics-log.sh", "vps-watch.py", "vps_disk.py",
+        )),
+        *(f"scripts/test_{name}.py" for name in (
+            "cozy_env", "cozy_firewall_guard", "cozy_qos", "cozy_rollback", "deploy_metrics", "ghcr_deploy",
+            "ghcr_sync", "offsite_backup", "prune_ghcr_versions", "verify_backups", "vps_disk", "vps_health_trend",
+            "vps_watch",
+        )),
+        "scripts/systemd/cozy-firewall-guard.service",
+    )
+
+    def test_vps_ops_changes_select_no_project_suites(self):
+        for path in self.VPS_OPS_FILES:
+            self.assertTrue((ROOT / path).is_file(), path)
+        for event in ("pull_request", "merge_group"):
+            for paths in (*([path] for path in self.VPS_OPS_FILES), self.VPS_OPS_FILES,
+                          ["scripts/systemd/cozy-new.timer", "docs/ops-fleet.md"]):
+                with self.subTest(paths=paths, event=event):
+                    plan = ci.select(paths, TEST_FILES, event_name=event)
+                    self.assertEqual([job for job in ci.JOBS if plan[job]], [])
+
+    def test_vps_ops_changes_do_not_hide_other_changes(self):
+        for path in ("projects/commons/web/src/dice/App.jsx", "projects/commons/backend/dice/routes.py",
+                     "projects/workout/src/worker.ts", "scripts/arcade-publish.py", "scripts/migrations.py",
+                     "scripts/ci-selection.py", "scripts/test_ci_selection.py", ".github/workflows/ci.yml",
+                     "scripts/systemd/crowdset-gpu-worker.service", "scripts/wait-apps-manifest.py"):
+            with self.subTest(path=path):
+                alone = ci.select([path], TEST_FILES)
+                self.assertTrue(any(alone[job] for job in ci.JOBS))
+                self.assertEqual(ci.select([*self.VPS_OPS_FILES, path], TEST_FILES), alone)
+                self.assertEqual(ci.select([path, *self.VPS_OPS_FILES], TEST_FILES), alone)
+        for path in ("scripts/ci-selection.py", "scripts/test_ci_selection.py"):
+            plan = ci.select([*self.VPS_OPS_FILES, path], TEST_FILES)
+            self.assertEqual([job for job in ci.JOBS if not plan[job]], ["crowdset"])
+        plan = ci.select([*self.VPS_OPS_FILES, "scripts/migrations.py"], TEST_FILES)
+        self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
+
+    def test_always_on_jobs_cover_the_vps_ops_scripts(self):
+        """No project suite runs for these scripts, so these two unconditional jobs must keep testing them."""
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        jobs = dict(re.findall(r"(?ms)^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:\n|\Z)", workflow.split("\njobs:\n", 1)[1]))
+        for name in ("changes", "lint"):
+            self.assertNotRegex(jobs[name], r"(?m)^    (?:if|needs):")
+        steps = {line.strip().removeprefix("- ") for name in ("changes", "lint") for line in jobs[name].splitlines()}
+        self.assertLessEqual({
+            "run: python3 -m unittest discover -s scripts -p 'test_*.py' -v",
+            "run: ruff check .",
+            "git ls-files -z '*.sh' | xargs -0 shellcheck",
+        }, steps)
+
     def test_scripts_with_runtime_consumers_keep_their_suites(self):
         for name in ("arcade-publish.py", "import-arcade-package.py"):
             plan = ci.select(["scripts/" + name], TEST_FILES)
