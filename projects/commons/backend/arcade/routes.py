@@ -25,7 +25,7 @@ from fridge import routes as fridge_routes
 from fridge.cache import etag_matches
 from .game_loading import first_files, theme as loading_theme, with_screen
 from fridge.routes import Reply, replies_after_thaw
-from .package import Package, SHELL_MODES, is_kids
+from .package import Package, SHELL_MODES, is_kids, is_kids_embeddable
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import frame_parents, player_origin, public_origin, public_websocket_origin
@@ -1650,22 +1650,23 @@ def _serve_web_bundle_asset(
     path, content_type = found
     headers = dict(WEB_BUNDLE_HEADERS)
     if content_type.startswith("text/html"):
-        embeddable = allow_kids_frame and is_kids(game)
+        kids_game = allow_kids_frame and is_kids(game)
+        frameable = allow_kids_frame and is_kids_embeddable(game_id, game)
         csp = web_bundle_csp(
             request,
-            frame_ancestors=frame_parents(request) if embeddable else None,
+            frame_ancestors=frame_parents(request) if frameable else None,
         )
         if rel == "index.html":
             body = page = path.read_bytes()
-            if embeddable:
+            if kids_game:
                 body, importmap_hash = _kids_head_boost(bundle, web_root, body, _is_active(bundle, request))
                 if importmap_hash:
                     csp = csp.replace("script-src 'self'", f"script-src 'self' {importmap_hash}", 1)
             headers["Content-Security-Policy"] = csp
-            monitor_src = f"{monitor_prefix}cozy-perf-auto.mjs?game={game_id}" if embeddable and monitor_prefix else f"cozy-perf-auto.mjs?game={game_id}"
+            monitor_src = f"{monitor_prefix}cozy-perf-auto.mjs?game={game_id}" if kids_game and monitor_prefix else f"cozy-perf-auto.mjs?game={game_id}"
             # Last, so that it comes after a game's import map and never delays the game.
             monitor = f'<script type="module" async src="{monitor_src}"></script>'
-            body = with_screen(bundle, game_id, game, body, first_files(bundle, web_root, page), monitor_prefix if embeddable else "")
+            body = with_screen(bundle, game_id, game, body, first_files(bundle, web_root, page), monitor_prefix if kids_game else "")
             return HTMLResponse(body + monitor.encode("ascii"), headers={"X-Content-Type-Options": "nosniff", **headers})
         headers["Content-Security-Policy"] = csp
     return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)
