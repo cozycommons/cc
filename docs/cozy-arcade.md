@@ -295,7 +295,10 @@ two boards in a row. A T resting in a T slot counts as spun.
   a row and return after a miss. Drills fade them step by step; the movie only gets
   them on or off. **Test mode** hides them.
 - **Review:** at the end of a game the deep search judges the five costliest moves
-  again and shows both moves with what the engine's replay measured.
+  again. The review counts blunders, mistakes and inaccuracies, opens at the first
+  mistake and steps through every judged piece. `[` and `]` jump between mistakes and
+  `←` and `→` between pieces once the game is over. A costly move shows what the
+  engine's replay measured.
 - **Drills:** short positions for each rank in `coach/drills.js`, played on the
   Practice page without the movie. The engine moves the pieces (`play_json`), and
   the page sends all inputs since the spawn each time, so a replaced request loses

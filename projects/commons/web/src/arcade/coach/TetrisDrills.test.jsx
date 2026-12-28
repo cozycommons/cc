@@ -346,7 +346,7 @@ it('shows both moves of a costly moment with the replayed facts', async () => {
     return report;
   };
   const report = await panel('S');
-  expect(screen.getByRole('heading', {name: `Piece 3 ${(report.estimated_advantage.score_delta / 100).toFixed(1)} lines behind`})).toBeInTheDocument();
+  expect(screen.getByRole('heading', {name: `Piece 3 of 3 Blunder, ${(report.estimated_advantage.score_delta / 100).toFixed(1)} lines behind`})).toBeInTheDocument();
   const {played: yours, best} = factRows(report).find(({kind}) => kind === 'lines_sent');
   expect([yours, best]).toEqual([0, 4]);
   expect(screen.getByRole('row', {name: 'Lines sent 0 4'})).toBeInTheDocument();

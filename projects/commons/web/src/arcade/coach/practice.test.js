@@ -3,6 +3,7 @@ import {engineWorker} from './coach.fixture.js';
 import {costOf, createGhostFade, createHintGate, factRows, friendsStatus, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';
 import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {createPracticeCoach} from './practice-coach.js';
+import {firstStop} from './review.js';
 import {createCoachClient} from './wasm-coach.js';
 
 const bags = 'TSZOLJIOITLJSZLOSTZIJJTLSOIZTOZSIL';
@@ -47,7 +48,8 @@ describe('hints during play', () => {
     await game.coach.why();
     await game.coach.review();
     if (rank === 'DC') expect(JSON.stringify([game.views.map(({hint, guide, why}) => [hint, guide, why]),
-      game.view().review.map(({report}) => [report.headline, report.bullets, factRows(report)])])).not.toMatch(/t.?spin/i);
+      game.view().review.filter(({report}) => !report.estimated_advantage.about_equal)
+        .map(({report}) => [report.headline, report.bullets, factRows(report)])])).not.toMatch(/t.?spin/i);
   }, 30000);
 
   it('says nothing while the placements are good, however many there are', async () => {
@@ -141,14 +143,15 @@ describe('ghosts', () => {
   });
 });
 
-it('reviews the costly moves of a game with the deep search and replayed facts', async () => {
+it('reviews a game in order, with the deep search and replayed facts for its costly moves', async () => {
   const game = practice('BA');
   await play(game, 10, lock => (lock === 6 ? 1 : 0));
   await game.coach.review();
   const {review, reviewing} = game.view();
   expect(reviewing).toBe(false);
-  expect(review[0].number).toBe(6);
-  const {report, played} = review[0];
+  expect(review.map(({number}) => number)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  expect(firstStop(review)).toBe(5);
+  const {report, played} = review[5];
   expect(report.estimated_advantage).toMatchObject({about_equal: false, horizon: expect.toSatisfy(n => n >= 5)});
   expect(report.played_line[0].choice).toMatchObject(played);
   expect(report.best_line[0].choice).not.toEqual(report.played_line[0].choice);
@@ -215,6 +218,73 @@ describe('answers that come late', () => {
     expect(game.view().reviewing).toBe(false);
     expect(game.view().review.map(({report}) => [report.rank, report.headline.text])).toEqual([['DC', 'This buries a hole.']]);
     expect(JSON.stringify(game.views)).not.toMatch(/t.?spin/i);
+  });
+
+  it('rewords the costly moves that the deep search skips when the rank changes', async () => {
+    const asked = [];
+    const explainMove = vi.fn(async ({rank, preset}) => {
+      asked.push([rank, preset ?? 'live']);
+      return verdict(rank);
+    });
+    const game = scripted('S', {explainMove});
+    for (let lock = 1; lock <= 7; lock++) await game.lock();
+    asked.length = 0;
+    await game.coach.review();
+    expect(asked).toEqual(Array(5).fill(['S', 'deep']));
+    asked.length = 0;
+    game.coach.setRank('DC');
+    await vi.waitFor(() => expect(game.view().review).toHaveLength(7));
+    expect(asked).toEqual([...Array(5).fill(['DC', 'deep']), ['DC', 'live'], ['DC', 'live']]);
+    expect(game.view().review.map(({number, report}) => [number, report.rank])).toEqual([1, 2, 3, 4, 5, 6, 7].map(n => [n, 'DC']));
+  });
+
+  it('keeps the first judgment of a costly move if the deep search refuses it', async () => {
+    const game = scripted('S', {explainMove: async ({rank, preset}) => {
+      if (preset === 'deep') throw failure('IllegalMove');
+      return verdict(rank, 'Poor, seen live.');
+    }});
+    await game.lock();
+    await game.coach.review();
+    expect(game.view().review.map(({report}) => report.headline.text)).toEqual(['Poor, seen live.']);
+  });
+
+  it('forgets a review when a new game starts, also after a spawn it could not read', async () => {
+    const fresh = {serial: 9, board: [], current: 'T', hold: null, queue: ['I'], canHold: true};
+    for (const broken of [false, true]) {
+      const game = scripted('S', {explainMove: async ({rank}) => verdict(rank)});
+      await game.lock();
+      await game.coach.review();
+      expect(game.view().review).toHaveLength(1);
+      if (broken) game.coach.spawn({...fresh, board: null});
+      game.coach.spawn(fresh);
+      expect(game.view()).toMatchObject({review: null, reviewing: false, locks: 0});
+    }
+  });
+
+  it('forgets a review that a new game interrupts', async () => {
+    const deep = [];
+    const game = scripted('S', {explainMove: ({rank, preset}) => preset !== 'deep' ? Promise.resolve(verdict(rank)) :
+      new Promise(done => deep.push(() => done(verdict(rank))))});
+    await game.lock();
+    game.coach.review();
+    await vi.waitFor(() => expect(deep).toHaveLength(1));
+    game.coach.spawn({serial: 9, board: [], current: 'T', hold: null, queue: ['I'], canHold: true});
+    deep[0]();
+    await game.settle();
+    expect(game.view()).toMatchObject({review: null, reviewing: false, locks: 0});
+  });
+
+  it('says nothing more once it is closed, so the next game starts clean', async () => {
+    let fail;
+    const game = scripted('S', {close: () => fail(failure('Closed')), explainMove: ({rank, preset}) =>
+      preset !== 'deep' ? Promise.resolve(verdict(rank)) : new Promise((_, reject) => {fail = reject;})});
+    await game.lock();
+    game.coach.review();
+    await vi.waitFor(() => expect(fail).toBeDefined());
+    const {length} = game.views;
+    game.coach.close();
+    await game.settle();
+    expect(game.views).toHaveLength(length);
   });
 
   it('starts that review over even if a live judgment failed meanwhile', async () => {
