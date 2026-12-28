@@ -231,16 +231,20 @@ impl Linear {
         self.weight.chunks_exact(self.input).zip(&self.bias).map(|(row, b)| dot(row, x) + b).collect()
     }
 
-    fn run_wide(&self, x: &[Wide]) -> Vec<Wide> {
-        let mut out = Vec::with_capacity(self.bias.len());
+    /// Finishes four rows for every group before it reads the next four, because the weights do not fit in cache.
+    fn run_wide(&self, groups: &[Vec<Wide>]) -> Vec<Vec<Wide>> {
+        let mut out: Vec<Vec<Wide>> = groups.iter().map(|_| Vec::with_capacity(self.bias.len())).collect();
         let blocks = self.weight.chunks_exact(4 * self.input);
         let rest = blocks.remainder().chunks_exact(self.input);
         for block in blocks {
-            out.extend(dot_wide(std::array::from_fn(|r| &block[r * self.input..][..self.input]), x));
+            let rows = std::array::from_fn(|r| &block[r * self.input..][..self.input]);
+            out.iter_mut().zip(groups).for_each(|(out, x)| out.extend(dot_wide(rows, x)));
         }
-        out.extend(rest.map(|row| row.iter().zip(x).fold([0.0; 8], |sum, (&w, x)| add_scaled(sum, w, x))));
-        for (sums, b) in out.iter_mut().zip(&self.bias) {
-            sums.iter_mut().for_each(|s| *s += b);
+        for (out, x) in out.iter_mut().zip(groups) {
+            out.extend(rest.clone().map(|row| row.iter().zip(x).fold([0.0; 8], |sum, (&w, x)| add_scaled(sum, w, x))));
+            for (sums, b) in out.iter_mut().zip(&self.bias) {
+                sums.iter_mut().for_each(|s| *s += b);
+            }
         }
         out
     }
@@ -312,9 +316,9 @@ impl Mlp {
         self.1.run(&mid)
     }
 
-    fn run_wide(&self, x: &[Wide]) -> Vec<Wide> {
-        let mut mid = self.0.run_wide(x);
-        silu(mid.as_flattened_mut());
+    fn run_wide(&self, groups: &[Vec<Wide>]) -> Vec<Vec<Wide>> {
+        let mut mid = self.0.run_wide(groups);
+        mid.iter_mut().for_each(|x| silu(x.as_flattened_mut()));
         self.1.run_wide(&mid)
     }
 }
@@ -518,33 +522,37 @@ impl SuphxNet {
 
     /// Everyone's win odds in each state, `seat` first and then clockwise.
     pub(crate) fn seat_odds(&self, states: &[&GameState], seat: usize) -> Vec<Vec<f32>> {
-        let mut out = Vec::with_capacity(states.len());
-        for group in states.chunks(8) {
-            let mut x = [[0.0; 8]; OBS_DIM];
-            for (i, state) in group.iter().enumerate() {
-                let mut obs = [0.0; OBS_DIM];
-                self.encode(state, seat, &mut obs);
-                x.iter_mut().zip(obs).for_each(|(row, v)| row[i] = v);
-            }
-            let logits = self.win_head.run_wide(&self.trunk_wide(&x));
-            out.extend((0..group.len()).map(|i| {
-                softmax(&logits.iter().map(|row| row[i]).collect::<Vec<_>>())
-            }));
-        }
-        out
+        let groups: Vec<Vec<Wide>> = states
+            .chunks(8)
+            .map(|group| {
+                let mut x = vec![[0.0; 8]; OBS_DIM];
+                for (i, state) in group.iter().enumerate() {
+                    let mut obs = [0.0; OBS_DIM];
+                    self.encode(state, seat, &mut obs);
+                    x.iter_mut().zip(obs).for_each(|(row, v)| row[i] = v);
+                }
+                x
+            })
+            .collect();
+        let logits = self.win_head.run_wide(&self.trunk_wide(&groups));
+        (0..states.len()).map(|i| softmax(&logits[i / 8].iter().map(|row| row[i % 8]).collect::<Vec<_>>())).collect()
     }
 
-    fn trunk_wide(&self, obs: &[Wide]) -> Vec<Wide> {
-        let mut x = self.input.run_wide(obs);
-        self.input_norm.run_wide(&mut x);
-        silu(x.as_flattened_mut());
-        for (norm, mlp) in &self.residual {
-            let mut y = x.clone();
-            norm.run_wide(&mut y);
-            x.as_flattened_mut().iter_mut().zip(mlp.run_wide(&y).as_flattened()).for_each(|(a, b)| *a += b);
+    fn trunk_wide(&self, obs: &[Vec<Wide>]) -> Vec<Vec<Wide>> {
+        let mut groups = self.input.run_wide(obs);
+        for x in &mut groups {
+            self.input_norm.run_wide(x);
+            silu(x.as_flattened_mut());
         }
-        self.trunk_norm.run_wide(&mut x);
-        x
+        for (norm, mlp) in &self.residual {
+            let mut inner = groups.clone();
+            inner.iter_mut().for_each(|y| norm.run_wide(y));
+            for (x, y) in groups.iter_mut().zip(mlp.run_wide(&inner)) {
+                x.as_flattened_mut().iter_mut().zip(y.as_flattened()).for_each(|(a, b)| *a += b);
+            }
+        }
+        groups.iter_mut().for_each(|x| self.trunk_norm.run_wide(x));
+        groups
     }
 
     fn trunk(&self, obs: &[f32; OBS_DIM]) -> Vec<f32> {
@@ -645,6 +653,8 @@ pub(crate) struct Upgrades {
     /// Payments are searched too.
     pub payments: bool,
     pub bar: Bar,
+    /// The bar when the player can pay off a debt chip. One round shows little of what that is worth.
+    pub debt_bar: Bar,
     /// Moves whose score trails the leader's by more than this are not searched.
     pub window: f64,
     /// Worlds in one pass and in all. Between passes, moves that are clearly beaten drop out.
@@ -652,10 +662,12 @@ pub(crate) struct Upgrades {
 }
 
 impl Upgrades {
+    const WARY: Bar = Bar { margin: 0.01, errors: 1.0, gap: 0.05, in_odds: false };
     pub(crate) const GEN0: Self = Self {
         endgame: Endgame::Off,
         payments: false,
-        bar: Bar { margin: 0.01, errors: 1.0, gap: 0.05, in_odds: false },
+        bar: Self::WARY,
+        debt_bar: Self::WARY,
         window: 0.6,
         worlds: (WORLDS, WORLDS),
     };
@@ -1008,8 +1020,10 @@ impl DealFishBot {
         let p = from_logit(base).clamp(0.05, 0.95);
         let slope = p * (1.0 - p);
         let gaps: Vec<f64> = picks.iter().map(|&i| base - score[i]).collect();
-        let share = up.bar.gap * if up.bar.in_odds { slope } else { 1.0 };
-        let lead = |(gain, error): (f64, f64), k: usize| gain - up.bar.margin - share * gaps[k] - up.bar.errors * error;
+        let settles = legal.iter().any(|a| matches!(a, Action::SettleDebt { .. }));
+        let bar = if settles { up.debt_bar } else { up.bar };
+        let share = bar.gap * if bar.in_odds { slope } else { 1.0 };
+        let lead = |(gain, error): (f64, f64), k: usize| gain - bar.margin - share * gaps[k] - bar.errors * error;
 
         let net = self.net.as_deref().filter(|_| neural);
         let (pass, most) = up.worlds;

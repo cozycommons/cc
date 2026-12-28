@@ -20,9 +20,8 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
             "payments" => up.payments = true,
             "replace" => up.endgame = Endgame::Replace,
             "pool" => up.endgame = Endgame::Pool,
-            "margin" => up.bar.margin = number()?,
-            "errors" => up.bar.errors = number()?,
-            "gap" => (up.bar.gap, up.bar.in_odds) = (number()?, true),
+            "gap" => up.bar = Bar { margin: 0.0, errors: 0.0, gap: number()?, in_odds: true },
+            "debt-gap" => up.debt_bar = Bar { margin: 0.0, errors: 0.0, gap: number()?, in_odds: true },
             "window" => up.window = number()?,
             "pass" => up.worlds.0 = number()? as usize,
             "worlds" => up.worlds.1 = number()? as usize,
@@ -119,6 +118,8 @@ struct Score {
     draws: usize,
     changed: usize,
     tally: Tally,
+    /// Each game's forecasts and whether they came true.
+    odds: Vec<(Vec<f64>, bool)>,
 }
 
 fn challenge(hero: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64, line: &Line) -> Score {
@@ -150,6 +151,7 @@ fn challenge(hero: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64, 
         score.draws += state.winner.is_none() as usize;
         score.changed += !shared as usize;
         score.tally.settle(&odds, state.winner == Some(seat));
+        score.odds.push((odds, state.winner == Some(seat)));
     }
     score
 }
@@ -176,7 +178,8 @@ pub(super) fn spread<T: Send>(count: usize, threads: usize, job: impl Fn(usize) 
 }
 
 /// Seat-rotated matches of each challenger against the base on the same deals. A deal is one observation.
-pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, deals: usize, threads: usize, seed: u64) -> (String, String) {
+/// Returns a summary, one CSV row per deal and engine, and one line of forecasts per game.
+pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, deals: usize, threads: usize, seed: u64) -> (String, String, String) {
     let n = net.num_players;
     let rows = spread(deals, threads, |i| {
         let seed = seed.wrapping_add(i as u64);
@@ -189,8 +192,13 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
     let mut edges = vec![Vec::new(); champs.len()];
     let mut totals: Vec<Score> = champs.iter().map(|_| Score::default()).collect();
     let mut csv = String::from("seed,engine,edge,changed,miss,looks,ms,base_miss,base_looks,base_ms\n");
+    let mut forecasts = String::new();
     for (i, (line, scores)) in rows.into_iter().enumerate() {
         for (score, champ) in scores.iter().zip(champs) {
+            for (seat, (odds, won)) in score.odds.iter().enumerate() {
+                let odds: Vec<String> = odds.iter().map(|p| format!("{p:.4}")).collect();
+                writeln!(forecasts, "{},{},{seat},{},{}", seed.wrapping_add(i as u64), champ.name, *won as u8, odds.join(" ")).unwrap();
+            }
             writeln!(
                 csv,
                 "{},{},{},{},{},{},{},{},{},{}",
@@ -226,7 +234,7 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
         )
         .unwrap();
     }
-    (out, csv)
+    (out, csv, forecasts)
 }
 
 #[cfg(test)]

@@ -25,7 +25,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     let games = count(args.next(), "deals or games")?;
     let threads = if bench || duel { count(args.next(), "threads")?.min(8) } else { 1 };
     let mut model = None;
-    let mut out = None;
+    let (mut out, mut odds) = (None, None);
     let mut seed = 20261226;
     let (mut champs, mut base) = (Vec::new(), "gen0");
     let mut worlds = 64;
@@ -39,6 +39,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             "--champ" if duel => champs.push(value()?),
             "--base" if duel => base = value()?,
             "--at" if auditing => at = Some(value()?),
+            "--odds" if cmd == "h2h" => odds = Some(value()?),
             "--worlds" if mining || auditing => worlds = count(Some(value()?), "worlds")?.max(2),
             "--baseline" if bench => hero = Player::Fish(Mode::Baseline),
             "--opponent" if bench => {
@@ -73,8 +74,11 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             println!("{table}");
             return out.map_or(Ok(()), |file| fs::write(file, lines).map_err(|e| e.to_string()));
         }
-        let (table, rows) = head_to_head::report(&champs, &base, &net, games, threads, seed);
+        let (table, rows, forecasts) = head_to_head::report(&champs, &base, &net, games, threads, seed);
         println!("{table}");
+        if let Some(file) = odds {
+            fs::write(file, forecasts).map_err(|e| e.to_string())?;
+        }
         return out.map_or(Ok(()), |file| fs::write(file, rows).map_err(|e| e.to_string()));
     }
     let fish = DealFishBot::new("DealFish", Some(net), ApexBot::new("Apex Champion", 0));
