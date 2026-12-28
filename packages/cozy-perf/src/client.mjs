@@ -7,7 +7,7 @@ export function createPerfClient({ endpoint, app, build, getTicket, storage = gl
   let held = [];
   let last = Promise.resolve();
   const read = () => {
-    try { return [].concat(JSON.parse(storage.getItem(OUTBOX)) ?? []); } catch { return held; }
+    try { return [].concat(JSON.parse(storage.getItem(OUTBOX)) ?? []).filter((event) => !(event.at < Date.now() - 864e5)); } catch { return held; }
   };
   const write = (events) => {
     held = events.slice(-20);

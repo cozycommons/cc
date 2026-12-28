@@ -184,7 +184,7 @@ def _percentile(values: list[float], pct: float) -> int | None:
 
 COMPLETED_OUTCOMES = {"ready", "painted", "loaded"}
 STUCK_OUTCOMES = {"stuck", "unsure"}
-ERROR_OUTCOMES = {"session_error", "session_timeout", "shelf_error"}
+ERROR_OUTCOMES = {"session_error", "session_timeout", "shelf_error", "killed"}
 ABORTED_OUTCOMES = {"aborted", "reloaded"}
 LOAD_SAMPLES_FOR_P99 = 30
 

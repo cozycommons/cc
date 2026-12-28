@@ -9,9 +9,11 @@ const ORIGIN = 'https://player.test';
 const GAME = {id: 'bath-time', title: 'Bath Time', thumb_url: '/bath.png', loading: {says: ['Running the bath', 'Finding the mud', 'Blowing bubbles']}};
 const LAUNCH = {id: 'one'};
 
+let seen;
 function Stage({launch = LAUNCH, onRetry}) {
   const frame = React.useRef(null);
   const [loading, loaded] = useGameLoading(launch, frame, ORIGIN);
+  seen = loading;
   return <>
     <iframe ref={frame} title="game" onLoad={loaded} />
     {!['ready', 'unsure'].includes(loading.stage) && <GameLoading game={GAME} loading={loading} onRetry={onRetry} />}
@@ -69,6 +71,18 @@ describe('the loading screen of a game', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Part of the game did not arrive.');
     fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it('hands on what the game knew, scrubbed, and shows a child none of it', () => {
+    const {container} = render(<Stage onRetry={() => {}} />);
+    tell({
+      type: 'cozy-game-failed', text: 'Part of the game did not arrive.', clock: 2, errorDetail: 'TypeError: no https://player.test/arcade/w/wl.abc.def/engine/love.js?t=1:2:3',
+      stack: 'boot @ index.html:3:1', failedAsset: 'engine/love.wasm', breadcrumbs: ['+1.0s res-fail:engine/love.wasm'],
+    });
+    expect(seen.evidence).toMatchObject({
+      error_detail: 'TypeError: no /arcade/w/<ticket>/engine/love.js:2:3', stack: 'boot @ index.html:3:1', failed_asset: 'engine/love.wasm', crumbs: [{said: 'res-fail:engine/love.wasm'}],
+    });
+    expect(container.textContent).not.toMatch(/TypeError|love|index\.html/);
   });
 
   it('offers another go when a game goes quiet, and stays up while it moves', () => {

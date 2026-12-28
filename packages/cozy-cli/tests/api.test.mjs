@@ -34,6 +34,14 @@ test('code orders the frame and the later probe and points at the failed request
   assert.match(out, /frame .*response start 30 ms.*prior_paint=false.*probe.*Check the frame request cz-123 .*404/s);
 });
 
+test('code says how the load failed, line by line', async (t) => {
+  const forensics = {error_detail: 'TypeError: no', failed_asset: 'engine/love.wasm', device: '390x844 dpr=3', stack: 'at a (b.js:1:2)\nat c (d.js:3:4)', breadcrumbs: ['+0.0s tap:bath-time', '+4.8s res-fail:engine/love.wasm']};
+  const api = await serve(t, () => ({json: {events: [{at: '2026-12-22T10:00:10Z', trace: TRACE, photo_code: CODE, forensics}]}}));
+  const {out} = await cozy(['code', CODE], signedIn(api));
+  assert.match(out, /Error: TypeError: no\nFailed file: engine\/love\.wasm\nDevice: 390x844 dpr=3\n {2}at a \(b\.js:1:2\)\n {2}at c \(d\.js:3:4\)\n {2}\+0\.0s tap:bath-time\n {2}\+4\.8s res-fail/);
+  assert.deepEqual((await cozyJson(['code', CODE], signedIn(api))).events[0].forensics, forensics);
+});
+
 test('a refused lookup is AUTH_ERROR and still says what the code means', async (t) => {
   const api = await commons(t);
   for (const token of ['', 'someone-else']) {

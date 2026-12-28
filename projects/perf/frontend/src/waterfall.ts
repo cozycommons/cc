@@ -21,7 +21,7 @@ export interface Launch {
 }
 
 const NEAR_MS = 60_000;
-const LOST = new Set(["stuck", "unsure", "session_error", "session_timeout", "shelf_error"]);
+const LOST = new Set(["stuck", "unsure", "session_error", "session_timeout", "shelf_error", "killed"]);
 const outcomeOf = (event: Shown) => event.outcome ?? String(event.status);
 const isBad = (event: Shown) => LOST.has(outcomeOf(event)) || event.status === "error";
 const total = (values: (number | undefined)[]) => values.reduce<number>((sum, value) => sum + (value ?? 0), 0);
