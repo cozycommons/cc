@@ -265,14 +265,19 @@
 .coach-panel h4{margin-top:16px;font-size:.9rem}
 .coach-panel h4 span{color:var(--muted);font-weight:500}
 .coach-panel .coach-line{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.coach-panel .coach-line[data-stopped]{white-space:normal}
 .coach-line[data-hint]{color:var(--accent);font-weight:800}
 .coach-steps{display:grid;grid-template-columns:1fr 1fr;margin-block:8px 14px}
-.coach-steps [aria-disabled=true]{cursor:not-allowed;opacity:.5}
+.coach-panel button[aria-disabled=true]{cursor:not-allowed;opacity:.5}
 @media (pointer:coarse){.coach-shortcuts{display:none}}
+.coach-panel button{touch-action:manipulation}
+/* Narrow enough for three buttons side by side in the 300px column, also while one says Reviewing. */
+.coach-panel .arcade-actions button{padding-inline:8px}
 .coach-boards{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0}
 .coach-boards figure{margin:0;color:var(--muted);font-size:.78rem}
 .coach-panel table{width:100%;font-size:.8rem;font-variant-numeric:tabular-nums}
 .coach-panel :is(th,td){padding:3px 0;text-align:left;font-weight:500}
+.coach-panel :is(th,td):not(:first-child){padding-left:10px}
 .coach-panel thead th{color:var(--muted)}
 .coach-board{display:block;width:100%;border:1px solid var(--line);border-radius:6px;background:var(--raised)}
 .coach-board [data-kind=stack]{fill:#8f93b8}
@@ -283,7 +288,7 @@
 .coach-board [data-kind=piece]{fill:#ffd777}
 .coach-well{width:min(100%,220px);margin:10px auto;border-radius:6px}
 .coach-well:focus-visible{outline:3px solid #fff;outline-offset:3px}
-.coach-drills [role=status]>p{margin:12px 0 0;color:var(--muted);font-size:.9rem}
+.coach-drills :is([role=status],[role=alert],[aria-live])>p{margin:12px 0 0;color:var(--muted);font-size:.9rem}
 .coach-drills .arcade-actions{flex-wrap:wrap;margin-block:8px}
 .coach-drills .coach-keys{display:grid;grid-template-columns:repeat(4,1fr)}
 

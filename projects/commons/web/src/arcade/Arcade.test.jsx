@@ -197,9 +197,16 @@ it('opens by itself when the API was restarting as the page loaded',async()=>{
   if((options.method??'GET')==='GET'&&!dropped.has(url)){dropped.add(url);return Promise.reject(new TypeError('Failed to fetch'));}
   return answer(url,options);
  });
- renderArcade();
- expect(await screen.findByRole('button',{name:'Play'},{timeout:4000})).toBeEnabled();
- expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument();
+ vi.useFakeTimers();
+ try {
+  await act(async()=>{renderArcade();});
+  await act(async()=>{await vi.runAllTimersAsync();});
+  expect(screen.getByRole('button',{name:'Play'})).toBeEnabled();
+  expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument();
+ } finally {
+  cleanup();
+  vi.useRealTimers();
+ }
 });
 it('reports a launch once, on the trace its requests carried',async()=>{
  const reports=()=>fetch.mock.calls.filter(([url])=>url.endsWith('/arcade/telemetry/load')).map(([,options])=>JSON.parse(options.body));
@@ -454,6 +461,12 @@ it('uses unscored Practice for a signed-in player and discards a late ghost', as
  expect(asked('explainMove')).toMatchObject({lane:'why',request:{rank:'SSU'}});
  fireEvent.click(screen.getByRole('button',{name:'Test mode'}));
  expect(screen.queryByText(/on ghost 1/)).toBeNull();
+ const crashed=worker;
+ await act(async()=>crashed.onerror());
+ expect(screen.getByText('The coach stopped. Review tries again.')).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Why?'}));
+ expect(worker).not.toBe(crashed);
+ expect(asked('explainMove')).toMatchObject({lane:'why',request:{rank:'SSU'}});
  expect(screen.queryByRole('button',{name:'Your runs'})).toBeNull();
  expect(fetch.mock.calls.filter(([,options])=>options.method!=='GET').map(([url])=>url)).toEqual([
   'http://localhost:8000/arcade/guest/sessions',

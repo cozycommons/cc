@@ -6,7 +6,8 @@ ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     MALLOC_ARENA_MAX=2 \
     MALLOC_TRIM_THRESHOLD_=65536 \
-    CC_COMPUTE_DB=/data/jobs.sqlite3
+    CC_COMPUTE_DB=/data/jobs.sqlite3 \
+    CC_WORKER_HEALTH_FILE=/tmp/compute-worker.alive
 WORKDIR /app
 COPY projects/commons/backend/requirements-compute.txt /app/requirements-compute.txt
 RUN --mount=type=cache,target=/root/.cache/pip \
@@ -20,6 +21,9 @@ COPY --chown=app:app projects/commons/backend/ /app/
 RUN rm -rf /app/tests /app/compute/tests && find /app -type d -name '__pycache__' -prune -exec rm -rf {} +
 USER 999:999
 EXPOSE 8011
+# This probes the API, the default command. A container that runs `python -m compute.worker`
+# has no API, so override the health command there with:
+#   python -m compute.healthcheck --mode worker --max-age 90
 HEALTHCHECK --interval=30s --timeout=4s --start-period=15s --retries=3 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8011/compute/health', timeout=3).read()"]
 CMD ["python", "-m", "uvicorn", "compute.api:configured_app", "--factory", "--host", "0.0.0.0", "--port", "8011"]

@@ -28,6 +28,10 @@ MAX_PROXY_BYTES = 512 * 1024**2
 # Stay safely under Cloudflare R2 / S3's 5 GiB single-PUT object limit.
 MAX_SINGLE_PUT_BYTES = int(4.6 * 1024**3)
 PROXY_MAXRATE_KBPS = 3500
+PROXY_MIN_KBPS = 300
+PROXY_AUDIO_KBPS = 128
+MP4_OVERHEAD_KBPS = 16
+PROXY_SIZE_MARGIN = 0.95  # Leaves room for rate-control overshoot.
 LOOPBACK_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 
 
@@ -189,6 +193,41 @@ def max_video_kbps_for_duration(duration_ms: int, width: int, height: int) -> in
     return max(1500, min(base_kbps, budget_kbps))
 
 
+def proxy_video_kbps(seconds: float) -> int:
+    """Peak proxy video bitrate that keeps the whole file under MAX_PROXY_BYTES.
+
+    The floor stops quality collapsing. It fits about 2.5 hours; a longer source
+    can still hit the size limit, and then fails the duration check.
+    """
+    budget_kbps = MAX_PROXY_BYTES * 8 * PROXY_SIZE_MARGIN / 1000 / max(1.0, seconds)
+    return max(PROXY_MIN_KBPS, min(PROXY_MAXRATE_KBPS, int(budget_kbps) - PROXY_AUDIO_KBPS - MP4_OVERHEAD_KBPS))
+
+
+def ffmpeg_threads() -> int | None:
+    """The job's thread budget, or None outside a worker, where FFmpeg chooses."""
+    for name in ('FFMPEG_THREADS', 'CC_JOB_CPU'):
+        try:
+            return max(1, int(os.environ[name]))
+        except (KeyError, ValueError):
+            continue
+    return None
+
+
+def _ffmpeg_command(*args: str) -> list[str]:
+    """An FFmpeg command whose first input and single output (the last argument) use the thread budget.
+
+    `-threads` applies to one file at a time: before an input it bounds decoding, and
+    before the output it bounds encoding. Filters have their own pools.
+    """
+    command = [_ffmpeg_bin(), '-y', '-nostdin', '-v', 'error']
+    threads = ffmpeg_threads()
+    if threads is None:
+        return [*command, *args]
+    limit = ['-threads', str(threads)]
+    return [*command, '-filter_threads', str(threads), '-filter_complex_threads', str(threads),
+            *limit, *args[:-1], *limit, args[-1]]
+
+
 def encoder_args(
     width: int,
     height: int,
@@ -278,6 +317,14 @@ def _kept_streams(info: dict) -> list[dict]:
     """The tracks a proxy keeps: the main video and the first audio, if any."""
     audio = [stream for stream in info.get('streams', []) if stream.get('codec_type') == 'audio']
     return [_video_stream(info), *audio[:1]]
+
+
+def _proxy_seconds(info: dict) -> float:
+    """How long a proxy of this source runs: its longest kept track, else the container length."""
+    kept = [_seconds(stream) for stream in _kept_streams(info)]
+    if None in kept:
+        return _seconds(info.get('format', {})) or 0.0
+    return max(kept)
 
 
 def _verify_proxy_duration(source: dict, proxy: dict) -> None:
@@ -392,7 +439,6 @@ def render_edit_job(value: RenderEditInput, workdir: Path) -> RenderEditOutput:
             fade = min(FADE_SAMPLES, samples // 2)
 
             cmd = [
-                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error',
                 '-ss', f'{clip.start_ms}ms', '-t', f'{duration_ms}ms',
                 '-i', str(src),
             ]
@@ -462,7 +508,7 @@ def render_edit_job(value: RenderEditInput, workdir: Path) -> RenderEditOutput:
                 '-c:a', 'pcm_s16le', '-ac', '2',
                 str(seg),
             ])
-            subprocess.run(cmd, stdin=subprocess.DEVNULL, check=True)
+            subprocess.run(_ffmpeg_command(*cmd), stdin=subprocess.DEVNULL, check=True)
             segments.append(seg)
 
         manifest = work / 'segments.ffconcat'
@@ -471,12 +517,11 @@ def render_edit_job(value: RenderEditInput, workdir: Path) -> RenderEditOutput:
         output = work / 'render.mp4'
         temp_files.append(output)
         subprocess.run(
-            [
-                _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error',
+            _ffmpeg_command(
                 '-f', 'concat', '-safe', '0', '-i', str(manifest),
                 '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
                 str(output),
-            ],
+            ),
             stdin=subprocess.DEVNULL,
             check=True,
         )
@@ -512,12 +557,12 @@ def generate_proxy_job(value: GenerateProxyInput, workdir: Path) -> GenerateProx
             thumb = work / 'thumb.jpg'
             temp_files.append(thumb)
             subprocess.run(
-                [
-                    _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
+                _ffmpeg_command(
+                    '-i', str(source),
                     '-map', f"0:{stream['index']}", '-map_metadata', '-1', '-map_chapters', '-1',
                     '-vf', _square_pixel_scale(640, 640), '-frames:v', '1', '-q:v', '3', '-update', '1',
                     str(thumb),
-                ],
+                ),
                 stdin=subprocess.DEVNULL,
                 check=True,
             )
@@ -528,16 +573,17 @@ def generate_proxy_job(value: GenerateProxyInput, workdir: Path) -> GenerateProx
             proxy = work / 'proxy_720p.mp4'
             temp_files.append(proxy)
             subprocess.run(
-                [
-                    _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
+                _ffmpeg_command(
+                    '-i', str(source),
                     '-map', f"0:{stream['index']}", '-map', '0:a:0?',
                     '-map_metadata', '-1', '-map_chapters', '-1',
                     '-vf', f'{_square_pixel_scale(PROXY_WIDTH, PROXY_HEIGHT)},fps={FPS}',
-                    *encoder_args(PROXY_WIDTH, PROXY_HEIGHT, encoder, maxrate_kbps=PROXY_MAXRATE_KBPS),
-                    '-c:a', 'aac', '-ac', '2', '-movflags', '+faststart',
+                    *encoder_args(PROXY_WIDTH, PROXY_HEIGHT, encoder,
+                                  maxrate_kbps=proxy_video_kbps(_proxy_seconds(info))),
+                    '-c:a', 'aac', '-b:a', f'{PROXY_AUDIO_KBPS}k', '-ac', '2', '-movflags', '+faststart',
                     '-fs', str(MAX_PROXY_BYTES),
                     str(proxy),
-                ],
+                ),
                 stdin=subprocess.DEVNULL,
                 check=True,
             )
@@ -549,12 +595,12 @@ def generate_proxy_job(value: GenerateProxyInput, workdir: Path) -> GenerateProx
             audio = work / 'audio.m4a'
             temp_files.append(audio)
             subprocess.run(
-                [
-                    _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
+                _ffmpeg_command(
+                    '-i', str(source),
                     '-vn', '-map', '0:a:0', '-ac', '1', '-ar', '16000',
                     '-c:a', 'aac', '-b:a', '64k', '-movflags', '+faststart',
                     str(audio),
-                ],
+                ),
                 stdin=subprocess.DEVNULL,
                 check=True,
             )

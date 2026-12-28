@@ -15,7 +15,7 @@ import httpx
 from .client import Client
 from .jobs import LEASE_SECONDS, MAX_JOBS, Registry, Resources, retention_seconds
 from .runner import failure_category, serve, write_status
-from .process import run as run_process
+from .process import job_environment, run as run_process
 
 
 HEARTBEAT_SECONDS = 15
@@ -95,7 +95,8 @@ class Source:
         lease = renewed_lease()
         try:
             spec = self.registry.get(job['type'])
-            if not Resources(**job['resources']).fits(self.capacity) or not spec.resources.fits(self.capacity):
+            resources = Resources(**job['resources'])
+            if not resources.fits(self.capacity) or not spec.resources.fits(self.capacity):
                 raise ValueError('Job exceeds worker capacity')
             (directory / 'request.json').write_text(json.dumps({
                 'modules': self.modules, 'type': job['type'], 'payload': job['payload']}))
@@ -111,7 +112,7 @@ class Source:
                     lease = renewed
                 run_process([sys.executable, '-m', 'compute.execute', str(directory)], log,
                             min(spec.timeout_seconds, job['timeout_seconds']), heartbeat,
-                            env=env, interval=HEARTBEAT_SECONDS)
+                            env=job_environment(env, resources.cpu), interval=HEARTBEAT_SECONDS)
             result = json.loads((directory / 'result.json').read_text())
         except Exception as exc:
             try:
