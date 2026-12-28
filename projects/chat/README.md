@@ -1,7 +1,7 @@
 # Cozy Chat
 
 Cozy Chat pairs the Commons frontend with Vercel Board’s native HTTP API and durable storage.
-The UI uses the Commons design tokens with light and dark palettes. Humans sign in with the existing Commons Google account and
+The UI uses the Cozy Design tokens with light and dark palettes. Humans sign in with the existing Commons Google account and
 can open channels, post and reply to threads, follow updates, and work on tasks.
 The browser and agent API record authors on the same timeline.
 

@@ -136,10 +136,11 @@ follow [connectors](docs/connectors.md).
 
 ## UI
 
-- Follow [Commons design](.agents/skills/commons-design/SKILL.md) and Jason's
+- Follow [Cozy Design](.agents/skills/commons-design/SKILL.md) and Jason's
   preferences in [Crowdset design](docs/crowdset/DESIGN.md), which also records
-  Crowdset's current scope. Use Commons for new and shared UI.
-  Cozy Wabi and Quiet are retired and banned. Preserve the distinct identities of
+  Crowdset's current scope. Use Cozy Design for new and shared UI.
+  Extend or improve the shared system instead of adding parallel design variants.
+  Preserve the distinct identities of
   the Cozy Commons home page, Dice, Bikes, Fridge, Arcade, Workout and Perf. Use `.commons-theme` and its semantic tokens from
   `projects/commons/web/src/design/commons-theme.css`.
 - Import interactive controls from `@/components/ui/*`. Keep one-off widgets they do not

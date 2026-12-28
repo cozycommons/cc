@@ -2,6 +2,9 @@
 
 Workout runs as a TypeScript Cloudflare Worker. Workers Static Assets serves the React app with SPA fallback. A SQLite Durable Object per signed-in Commons user stores workout history, active progress, exercise overrides, and settings. The frontend keeps its existing `/workout/*` URLs. The Worker also serves `/api/workout/*` and `/health`.
 
+Workout uses Cozy Design focus, control geometry and overlay styles. Its
+activity colors and existing Jaycee appearance are local to Workout.
+
 ## Local development
 
 Use Node.js 24 or later.

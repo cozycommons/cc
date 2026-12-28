@@ -7,7 +7,7 @@ description: Design, build, migrate, or review standalone Cozy Apps (Cloudflare 
 
 Read [the Cozy Apps architecture guide](../../../docs/apps/COZY-APP.md) before designing or wiring a standalone Cozy App, and use [`projects/workout`](../../../projects/workout/README.md) as the reference implementation.
 
-Follow [Commons design](../commons-design/SKILL.md) for every new interface. Reject any return to the retired Cozy Wabi or Quiet styles.
+Follow [Cozy Design](../commons-design/SKILL.md) for every new interface. Expand the shared system instead of adding a design variant.
 
 ## SDK workflow
 
