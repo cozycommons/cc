@@ -1,8 +1,9 @@
+import { ApiError } from "./schemas";
 import { json } from "./storage";
 
 const ROUTE_WORDS = new Set([
   "api", "_admin", "app-manifest.json", "sprout", "blobs", "release", "speech", "brief", "cards", "corpus", "course-progress", "graph", "health",
-  "known-words", "level-set", "lines", "open-bank", "phrase-packs", "prefs", "review", "saved-lines", "sql", "state",
+  "known-words", "level-set", "lines", "open-bank", "phrase-packs", "prefs", "review", "saved-lines", "state",
   "tables", "tutor", "user-prefs", "words", "agent", "bites", "completions", "event", "export", "import", "ingest",
   "invite", "join", "known", "live", "membership", "progress", "reset", "save", "score", "status", "test",
 ]);
@@ -67,6 +68,11 @@ export function logFailure(event: "request" | "startup" | "object", error: unkno
   );
 }
 
+/** Counts tables that a learner made with the old SQL tool. They are not copied, so check these before the old classes are deleted. */
+export function logExtraTables(object: "learner" | "table", count: number): void {
+  console.warn(JSON.stringify({ event: "sprout_legacy_extra_tables", object, count }));
+}
+
 /** A browser repeats a read only when it may do so soon, so a longer wait means "this was already repeated". */
 export function unavailable(retryAfterS = 1): Response {
   const response = json({ detail: "Sprout is restarting. Try again in a moment." }, 503);
@@ -80,6 +86,11 @@ export function failureResponse(error: unknown, request: Request): Response {
   return response;
 }
 
+/** A refusal keeps its own status and message. Anything else is an unexpected failure. */
+export function errorResponse(error: unknown, request: Request): Response {
+  return error instanceof ApiError ? json({ detail: error.message }, error.status) : failureResponse(error, request);
+}
+
 /** Opening storage only creates tables and applies each migration in a transaction, so a second try is safe. */
 export function startTwice<T>(start: () => T): T {
   try {
@@ -90,20 +101,23 @@ export function startTwice<T>(start: () => T): T {
   }
 }
 
-/** A read gets one more try on a new stub. A write might have been saved already, so it never does. */
-export async function askObject(stub: () => Pick<Fetcher, "fetch">, request: Request): Promise<Response> {
+/**
+ * A read gets one more try on a new stub. A write might have been saved already, so it never does.
+ * Pass `caller` when `request` was rebuilt for the object, so the log names the route the browser asked for.
+ */
+export async function askObject(stub: () => Pick<Fetcher, "fetch">, request: Request, caller = request): Promise<Response> {
   const readOnly = request.method === "GET" && !request.headers.has("Upgrade");
   try {
     return await stub().fetch(request);
   } catch (error) {
     const repeat = readOnly && !isOverloaded(error);
-    logFailure("object", error, repeat ? { retrying: true } : { status: 503 }, request);
+    logFailure("object", error, repeat ? { retrying: true } : { status: 503 }, caller);
     if (!repeat) return unavailable(readOnly ? READ_AGAIN_S : 1);
   }
   try {
     return await stub().fetch(request);
   } catch (error) {
-    logFailure("object", error, { status: 503 }, request);
+    logFailure("object", error, { status: 503 }, caller);
     return unavailable(READ_AGAIN_S);
   }
 }

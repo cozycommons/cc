@@ -1,14 +1,11 @@
 import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { describe, expect, test } from "vitest";
 import { bridges, coreGraph, coreNode, patternIdsIn, patternNotes, spokenNodeIds } from "../frontend/src/graph/core";
 import { familiesOf, filterKeys, layoutGraph } from "../frontend/src/graph/layout";
 import { coursesOf, mergeGraphs, recommend, syllablesOf, viewGraph } from "../frontend/src/graph/model";
-import { SproutApp } from "../src/app";
 import { LearningGraph } from "../src/contracts/graph";
 import { toneless } from "../src/contracts/watch";
-import { runSproutMigrations } from "../src/migrations";
-import { sproutIndexes, sproutSchemaStatements, type SproutStorage, type SqlRow, type SqlValue } from "../src/storage";
+import { LEARNER, memoryDatabase } from "./database";
 
 const NOW = Date.parse("2026-12-23T00:00:00.000Z");
 const AT = "2026-12-20T00:00:00.000Z";
@@ -17,16 +14,9 @@ const fixture = LearningGraph.parse(JSON.parse(readFileSync(new URL("./fixtures/
 const known = "word:cantonese:其實:kei4 sat6";
 
 function database() {
-  const db = new DatabaseSync(":memory:");
-  const storage: SproutStorage = {
-    query: <T extends SqlRow>(sql: string, ...bindings: SqlValue[]) => db.prepare(sql).all(...bindings).map((row) => ({ ...row })) as T[],
-    transaction: (callback) => callback(),
-  };
-  for (const statement of [...sproutSchemaStatements, ...sproutIndexes]) storage.query(statement);
-  runSproutMigrations(storage, NOW);
-  const app = new SproutApp(storage, "token", () => NOW);
+  const { storage, app } = memoryDatabase(NOW);
   const call = async (method: string, path: string, body?: unknown) => {
-    const response = await app.fetch(
+    const response = await app().fetch(
       new Request(`https://sprout.test/api/sprout${path}`, {
         method,
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -39,22 +29,24 @@ function database() {
     return Object.fromEntries(body.nodes.map((node: { node_id: string; mastery: number }) => [node.node_id, node.mastery]));
   };
   const knows = (word: string, reading: string, source: "tap" | "review" = "tap") =>
-    storage.query("INSERT INTO known_words VALUES ('cantonese', ?, ?, ?, ?)", word, reading, source, AT);
+    storage.query("INSERT INTO known_words VALUES (?, 'cantonese', ?, ?, ?, ?)", LEARNER, word, reading, source, AT);
   const card = (id: string, word: string, reading: string, { reps = 0, dueAt = NOW + 1 } = {}) => {
     storage.query(
-      `INSERT INTO ear_cards (id, source_kind, source_id, english, reps, due_at, created_at)
-       VALUES (?, 'watch', ?, 'x', ?, ?, ?)`,
+      `INSERT INTO ear_cards (user_id, id, source_kind, source_id, english, reps, due_at, created_at)
+       VALUES (?, ?, 'watch', ?, 'x', ?, ?, ?)`,
+      LEARNER,
       id,
       `cantonese:${word}:${reading}`,
       reps,
       dueAt,
       AT,
     );
-    storage.query("INSERT INTO saved_words (card_id, lane, word, reading, created_at) VALUES (?, 'cantonese', ?, ?, ?)", id, word, reading, AT);
+    storage.query("INSERT INTO saved_words (user_id, card_id, lane, word, reading, created_at) VALUES (?, ?, 'cantonese', ?, ?, ?)", LEARNER, id, word, reading, AT);
   };
   const review = (cardId: string, mode: string, hint: number) =>
     storage.query(
-      "INSERT INTO review_logs (id, card_id, rating, reviewed_at, hint, mode) VALUES (?, ?, 3, ?, ?, ?)",
+      "INSERT INTO review_logs (user_id, id, card_id, rating, reviewed_at, hint, mode) VALUES (?, ?, ?, 3, ?, ?, ?)",
+      LEARNER,
       `${cardId}-${mode}-${hint}`,
       cardId,
       AT,

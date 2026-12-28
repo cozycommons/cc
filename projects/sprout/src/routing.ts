@@ -1,9 +1,10 @@
 import { blobRoutes, type BlobEnv } from "@cozy/app/blobs";
+import { singleton } from "@cozy/app/http";
 import type { AppUser, UserId } from "@cozy/app";
-import { acceptsDirectSql, directSqlPath } from "./direct-sql";
 import { askObject, unavailable } from "./failures";
 import { appManifestRoute, isAppManifestPath } from "./routes/appManifest";
-import { SPEECH_AGENT, speechAgentPath } from "./routes/speech";
+import { under } from "./routes/context";
+import { SPEECH_AGENT, speechAgentPath, speechPath, speechRoutes } from "./routes/speech";
 import { hasMigrationToken, json, matchesFingerprint } from "./storage";
 import { refuseTestReset, testResetPath } from "./testReset";
 
@@ -11,7 +12,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface RoutingEnv extends BlobEnv {
   ASSETS: Pick<Fetcher, "fetch">;
-  SPROUT: { getByName(name: string): Pick<Fetcher, "fetch"> };
+  APP: { getByName(name: string): Pick<Fetcher, "fetch"> };
   SPEECH: { getByName(name: string): Pick<Fetcher, "fetch"> };
   MIGRATION_TOKEN?: string;
   SPROUT_SPEECH_KEY_SHA256?: string;
@@ -51,7 +52,7 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
     if (!migrationUser || !uuid.test(migrationUser)) {
       return json({ detail: "Valid X-Migration-User required" }, 400);
     }
-    return askObject(() => env.SPROUT.getByName(`user:${migrationUser.toLowerCase()}`), request);
+    return askObject(() => singleton(env.APP), request);
   }
 
   if (path === speechAgentPath) {
@@ -63,10 +64,6 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
       return json({ detail: "WebSocket upgrade required" }, 426);
     }
     return askObject(() => env.SPEECH.getByName(SPEECH_AGENT), request);
-  }
-
-  if (path === directSqlPath && !acceptsDirectSql(request)) {
-    return json({ detail: "Not Found" }, 404);
   }
 
   if (path.startsWith("/api/blobs/") || path.startsWith("/api/release/")) {
@@ -81,7 +78,8 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
     if (user instanceof Response) return user;
     const refusal = path === testResetPath ? refuseTestReset(request) : null;
     if (refusal) return refusal;
-    return askObject(() => env.SPROUT.getByName(`user:${user.id}`), request);
+    if (under(path, speechPath)) return speechRoutes(request, user.id, env.SPEECH);
+    return askObject(() => singleton(env.APP), request);
   }
 
   return env.ASSETS.fetch(request);

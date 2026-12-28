@@ -43,26 +43,29 @@ interface CardRow extends SqlRow {
   spoken_at: string | null;
 }
 
-function readEvidence(storage: SproutStorage, now: number) {
+function readEvidence(storage: SproutStorage, userId: string, now: number) {
   const evidence = new Map<string, Evidence>();
   const due = new Set<string>();
 
-  for (const row of storage.query<ProgressRow>("SELECT node_id, mastery, updated_at FROM graph_progress")) {
+  for (const row of storage.query<ProgressRow>("SELECT node_id, mastery, updated_at FROM graph_progress WHERE user_id = ?", userId)) {
     const mastery = NodeMastery.safeParse(row.mastery);
     if (NodeId.safeParse(row.node_id).success && mastery.success) raise(evidence, row.node_id, mastery.data, row.updated_at);
   }
-  for (const row of storage.query<KnownRow>("SELECT * FROM known_words")) {
+  for (const row of storage.query<KnownRow>("SELECT * FROM known_words WHERE user_id = ?", userId)) {
     raise(evidence, `word:${lexKeyOf(row)}`, row.source === "review" ? 3 : 1, row.known_at);
   }
 
   const cards = storage.query<CardRow>(
     `SELECT source.lex_key, c.reps, c.due_at, COALESCE(c.last_reviewed_at, c.created_at) AS seen_at,
        (SELECT MAX(reviewed_at) FROM review_logs r
-        WHERE r.card_id = c.id AND r.mode = 'speak' AND r.hint = 0 AND r.rating >= 3) AS spoken_at
+        WHERE r.user_id = c.user_id AND r.card_id = c.id AND r.mode = 'speak' AND r.hint = 0 AND r.rating >= 3) AS spoken_at
      FROM (
-       SELECT card_id, lane || ':' || word || ':' || reading AS lex_key FROM saved_words
-       UNION SELECT id, source_id FROM ear_cards WHERE source_kind = 'watch' AND source_id != ''
-     ) source JOIN ear_cards c ON c.id = source.card_id`,
+       SELECT card_id, lane || ':' || word || ':' || reading AS lex_key FROM saved_words WHERE user_id = ?
+       UNION SELECT id, source_id FROM ear_cards WHERE user_id = ? AND source_kind = 'watch' AND source_id != ''
+     ) source JOIN ear_cards c ON c.user_id = ? AND c.id = source.card_id`,
+    userId,
+    userId,
+    userId,
   );
   for (const card of cards) {
     const id = `word:${card.lex_key}`;
@@ -73,17 +76,17 @@ function readEvidence(storage: SproutStorage, now: number) {
   return { mastery: spread(coreGraph, evidence), due };
 }
 
-function primaryLane(storage: SproutStorage, requested: string | null): LaneType {
-  const stored = storage.query<{ primary_lane: string }>("SELECT primary_lane FROM learner_prefs WHERE id = 1")[0];
+function primaryLane(storage: SproutStorage, userId: string, requested: string | null): LaneType {
+  const stored = storage.query<{ primary_lane: string }>("SELECT primary_lane FROM learner_prefs WHERE user_id = ?", userId)[0];
   return Lane.safeParse(requested ?? stored?.primary_lane).data ?? DEFAULT_LANGUAGE;
 }
 
-function snapshot({ storage, url, now }: RouteContext) {
-  const { mastery, due } = readEvidence(storage, now());
-  const focus = readUserPrefs(storage).focus_node_ids;
+function snapshot({ storage, userId, url, now }: RouteContext) {
+  const { mastery, due } = readEvidence(storage, userId, now());
+  const focus = readUserPrefs(storage, userId).focus_node_ids;
   const nodes: GraphProgress[] = [...mastery].map(([node_id, found]) => ({ node_id, ...found }));
   const suggestions = recommend(coreGraph, {
-    lane: primaryLane(storage, url.searchParams.get("lane")),
+    lane: primaryLane(storage, userId, url.searchParams.get("lane")),
     mastery: (id) => mastery.get(id)?.mastery ?? 0,
     focus,
     due,
@@ -91,17 +94,18 @@ function snapshot({ storage, url, now }: RouteContext) {
   return { nodes, focus_node_ids: focus, due_node_ids: [...due], suggestions };
 }
 
-function write(storage: SproutStorage, node_id: string, mastery: number, updated_at: string): void {
+function write(storage: SproutStorage, userId: string, node_id: string, mastery: number, updated_at: string): void {
   storage.query(
-    "INSERT OR REPLACE INTO graph_progress (node_id, mastery, updated_at) VALUES (?, ?, ?)",
+    "INSERT OR REPLACE INTO graph_progress (user_id, node_id, mastery, updated_at) VALUES (?, ?, ?, ?)",
+    userId,
     node_id,
     mastery,
     updated_at,
   );
 }
 
-function effective(storage: SproutStorage, node_id: string, now: number): GraphProgress {
-  const found = readEvidence(storage, now).mastery.get(node_id);
+function effective(storage: SproutStorage, userId: string, node_id: string, now: number): GraphProgress {
+  const found = readEvidence(storage, userId, now).mastery.get(node_id);
   return { node_id, mastery: found?.mastery ?? 0, updated_at: found?.updated_at ?? new Date(now).toISOString() };
 }
 
@@ -115,29 +119,29 @@ function nextFocus(current: string[], input: z.infer<typeof FocusInput>): string
 }
 
 export const graphRoutes: RouteHandler = async (ctx) => {
-  const { request, path, method, storage, now } = ctx;
+  const { request, path, method, userId, storage, now } = ctx;
   if (!under(path, base)) return null;
 
   if (path === `${base}/progress` && method === "GET") return json(snapshot(ctx));
 
   if (path === `${base}/progress` && method === "PUT") {
     const { node_id, mastery } = await parseBody(request, ProgressInput);
-    write(storage, node_id, mastery, new Date(now()).toISOString());
-    return json(effective(storage, node_id, now()));
+    write(storage, userId, node_id, mastery, new Date(now()).toISOString());
+    return json(effective(storage, userId, node_id, now()));
   }
 
   if (path === `${base}/node-event` && method === "POST") {
     const { node_id, event } = await parseBody(request, NodeEventInput);
-    const current = storage.query<ProgressRow>("SELECT mastery FROM graph_progress WHERE node_id = ?", node_id)[0];
-    write(storage, node_id, Math.max(current?.mastery ?? 0, eventMastery[event]), new Date(now()).toISOString());
-    return json(effective(storage, node_id, now()));
+    const current = storage.query<ProgressRow>("SELECT mastery FROM graph_progress WHERE user_id = ? AND node_id = ?", userId, node_id)[0];
+    write(storage, userId, node_id, Math.max(current?.mastery ?? 0, eventMastery[event]), new Date(now()).toISOString());
+    return json(effective(storage, userId, node_id, now()));
   }
 
   if (path === `${base}/focus` && method === "GET") return json({ suggestions: snapshot(ctx).suggestions });
 
   if (path === `${base}/focus` && method === "POST") {
     const input = await parseBody(request, FocusInput);
-    writeUserPrefs(storage, { focus_node_ids: nextFocus(readUserPrefs(storage).focus_node_ids, input) }, now());
+    writeUserPrefs(storage, userId, { focus_node_ids: nextFocus(readUserPrefs(storage, userId).focus_node_ids, input) }, now());
     const { focus_node_ids, suggestions } = snapshot(ctx);
     return json({ focus_node_ids, suggestions });
   }
