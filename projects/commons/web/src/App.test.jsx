@@ -90,6 +90,13 @@ describe('top-level routes', () => {
     expect(window.location.pathname + window.location.hash).toBe('/chefs/sousvide#cooking');
   });
 
+  it('sends old Rhino Rush links to its own site, keeping the scene', async () => {
+    window.history.replaceState({}, '', '/arcade/cousin-game?scene=rush');
+    render(<App />);
+    expect(await screen.findByRole('link', { name: 'Open Rhino Rush' }))
+      .toHaveAttribute('href', 'https://rhino-rush.cozycommons.dev/?scene=rush');
+  });
+
   it('preserves Tape profile and replay parameters in compact links', async () => {
     window.history.replaceState({}, '', '/tape@matt?study=match');
     render(<App />);

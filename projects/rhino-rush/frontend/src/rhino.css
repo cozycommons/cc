@@ -39,6 +39,7 @@
   pointer-events: auto;
 }
 .rhino header a,
+.rhino header button,
 .rhino aside,
 .rhino section,
 .rhino footer button,
@@ -591,4 +592,26 @@
   .rhino-credits {
     right: 8px;
   }
+}
+.rhino header button {
+  cursor: pointer;
+}
+.rhino .rhino-runs {
+  top: 160px;
+}
+.rhino-runs div {
+  max-height: calc(100dvh - 210px);
+}
+.rhino-runs li {
+  display: grid;
+  grid-template-columns: 1fr 1fr 3em;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.rhino-runs li span:not(:first-child) {
+  text-align: right;
+}
+.rhino-runs ol + b {
+  display: block;
+  margin-top: 10px;
 }
