@@ -43,17 +43,22 @@ export function showKidsRetry(root, compact, retry, offline) {
     <button type="button" aria-label="Copy game report" style="position:absolute;bottom:max(10px,env(safe-area-inset-bottom));right:12px;background:#e9f7df;border:none;border-radius:13px;padding:0;cursor:pointer"></button>
   </span>`;
   const [again, stamp] = root.querySelectorAll('button');
+  const bearSvg = root.querySelector('span > svg');
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (!calm && bearSvg?.animate) {
+    bearSvg.animate([{transform: 'translateY(0)'}, {transform: 'translateY(-7px)'}], {duration: 1500, direction: 'alternate', iterations: Infinity, easing: 'ease-in-out'});
+  }
   if (!compact) {
     stamp.remove();
     const track = document.createElement('span');
     track.setAttribute('role', 'progressbar');
     track.setAttribute('aria-label', 'Loading games');
-    track.style.cssText = 'display:block;margin:auto;width:min(64vw,224px);height:16px;border:3px solid #795539;border-radius:24px;background:#fffdf5;overflow:hidden';
+    track.style.cssText = 'display:block;margin:auto;width:min(66vw,236px);height:18px;border:3px solid #795539;border-radius:24px;background:#fffdf5;overflow:hidden;box-shadow:0 4px 12px rgba(73,46,38,.12)';
     const fill = document.createElement('span');
-    fill.style.cssText = 'display:block;width:44%;height:100%;border-radius:20px;background:#ffbb41';
+    fill.style.cssText = 'display:block;width:44%;height:100%;border-radius:20px;background:repeating-linear-gradient(-55deg,rgba(255,255,255,.28) 0 8px,transparent 8px 16px),#ffbb41';
     track.append(fill);
     again.replaceWith(track);
-    if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (!calm) {
       fill.animate?.([{transform: 'translateX(0)'}, {transform: 'translateX(128%)'}], {duration: 1100, direction: 'alternate', iterations: Infinity, easing: 'ease-in-out'});
     }
     return;
