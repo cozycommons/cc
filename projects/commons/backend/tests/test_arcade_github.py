@@ -90,6 +90,24 @@ def test_github_release_publish_stores_tiny_pointer_and_loads_on_demand(monkeypa
     assert bundle.file("main/movie.swf")[0].read_bytes() == b"github-release-movie-" * 50
 
 
+@pytest.mark.parametrize("digest", [None, 42, "", "a" * 63, "A" * 64, "g" * 64, "a" * 64 + "\n"])
+def test_invalid_digests_are_rejected_before_cache_access(digest, tmp_path, monkeypatch):
+    store = PackageStore(FakeStorageClient(), cache_dir=tmp_path)
+    monkeypatch.setattr(store, "_cache_version_dir", lambda _: pytest.fail("Unexpected cache lookup"))
+    assert store.version(digest) is None
+    assert store._load_from_disk_cache(digest) is None
+    assert not store.loading
+
+
+def test_cache_version_dir_requires_a_child_of_the_configured_cache(tmp_path):
+    cache = tmp_path / "cache"
+    store = PackageStore(FakeStorageClient(), cache_dir=cache)
+    digest = "ab" * 32
+    assert store._cache_version_dir(digest) == cache.resolve() / f"v-{digest}"
+    with pytest.raises(ValueError, match="Invalid package digest"):
+        store._cache_version_dir("slot/../../cache-other")
+
+
 def test_persistent_disk_cache_survives_restart_without_refetch_and_bounds_versions(monkeypatch, tmp_path):
     archive = package_bytes(movie=b"disk-cached-movie")
     digest = hashlib.sha256(archive).hexdigest()

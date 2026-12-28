@@ -446,10 +446,20 @@ class PackageStore:
         for _, stale in dirs[CACHED_VERSIONS:]:
             shutil.rmtree(stale, ignore_errors=True)
 
+    def _cache_version_dir(self, digest: str) -> Path:
+        if self._persistent_cache is None:
+            raise ValueError("Persistent package cache is disabled")
+        base = os.path.realpath(self._persistent_cache)
+        candidate = os.path.normpath(os.path.join(base, f"v-{digest}"))
+        if not candidate.startswith(base + os.sep):
+            raise ValueError("Invalid package digest")
+        return Path(candidate)
+
     def _load_from_disk_cache(self, digest: str) -> Package | None:
-        if not self._persistent_cache:
+        if not self._persistent_cache or not isinstance(digest, str) or not DIGEST.fullmatch(digest):
             return None
-        target = self._persistent_cache / f"v-{digest}"
+        digest = bytes.fromhex(digest).hex()
+        target = self._cache_version_dir(digest)
         if not (target / "manifest.json").is_file() or not (target / "player/ruffle.js").is_file():
             return None
         try:
@@ -535,8 +545,9 @@ class PackageStore:
 
     def version(self, digest: str) -> Package | None:
         """A published version by digest, whether or not it is still active."""
-        if not DIGEST.fullmatch(digest or ""):
+        if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
             return None
+        digest = bytes.fromhex(digest).hex()
         with self.lock:
             if digest in self.loaded:
                 self.loaded.move_to_end(digest)
@@ -596,7 +607,7 @@ class PackageStore:
             bundle = unpack(content, directory)
             precompress(bundle)
             if self._persistent_cache:
-                target = self._persistent_cache / f"v-{bundle.digest}"
+                target = self._cache_version_dir(bundle.digest)
                 if target.exists():
                     shutil.rmtree(directory, ignore_errors=True)
                     return Package(target, bundle.digest)
