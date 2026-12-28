@@ -22,6 +22,7 @@ tester = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tester)
 
 API = tester.DEFAULT_API_URL
+SITE = 'https://cozycommons.dev'
 PLAYER = 'https://play.cozycommons.dev'
 INGEST = 'https://perf-ingest.cozycommons.dev'
 ONLINE = 'https://www.gstatic.com/generate_204'
@@ -68,15 +69,17 @@ def fetch(url, kind='json', key=None, data=None):
         if kind == 'online':
             return response.status == 204
         mime = response.headers.get_content_type()
-        valid = mime.startswith('image/') if kind == 'cover' else mime in TYPES[kind]
+        valid = mime.startswith('image/') if kind == 'cover' else mime in TYPES['script' if kind == 'entry' else kind]
         if not valid:
             raise Failure('wrong content type')
-        limit = 4 * 1024 * 1024 if kind in ('json', 'document') else 1024
+        limit = 4 * 1024 * 1024 if kind in ('json', 'document', 'entry') else 1024
         body = response.read(limit)
         if not body.strip():
             raise Failure('empty body')
         if kind == 'json':
             return json.loads(body)
+        if kind == 'entry':
+            return body.decode()
         if kind == 'document':
             return response.url, body.decode()
 
@@ -86,6 +89,7 @@ class Assets(HTMLParser):
         super().__init__()
         self.url = url
         self.files = {}
+        self.scripts = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -101,6 +105,28 @@ class Assets(HTMLParser):
             url = urljoin(self.url, path)
             if origin(url) == origin(self.url):
                 self.files[url] = kind
+                if tag == 'script':
+                    self.scripts.append(url)
+
+
+def check_shelf(report):
+    report['stage'] = 'document'
+    base, html = fetch(SITE + '/arcade/kids', kind='document')
+    assets = Assets(base)
+    assets.feed(html)
+    assets.close()
+    report['stage'] = 'entry'
+    entry = next((url for url in assets.scripts
+                  if re.fullmatch(r'/assets/index-[a-zA-Z0-9_-]+\.js', urlsplit(url).path)), None)
+    if not entry:
+        raise Failure('missing shelf entry')
+    source = fetch(entry, kind='entry')
+    report['stage'] = 'kids bundle'
+    chunk = re.search(r'\bKidsArcade-[a-zA-Z0-9_-]+\.js\b', source)
+    if not chunk:
+        raise Failure('missing Kids bundle reference')
+    fetch(SITE + '/assets/' + chunk.group(), kind='script')
+    del report['stage']
 
 
 def check_pager(now):
@@ -192,6 +218,7 @@ def sample(now, slot):
         run('api', lambda _: fetch(API + '/ready')['status'] == 'ready')
         run('ingest', lambda _: fetch(INGEST + '/v1/health')['ok'] is True)
         run('pager', lambda _: check_pager(now), (CONFIG / 'perf.key').is_file())
+        run('shelf', check_shelf)
         run('game', lambda report: check_game(report, slot), (CONFIG / 'tester.key').is_file())
         if any(r['status'] == 'failed' for r in checks.values()):
             run('connectivity', lambda _: fetch(ONLINE, 'online'))

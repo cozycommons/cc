@@ -55,13 +55,16 @@ class WatchTests(unittest.TestCase):
         self.topic.write_text('local-only')
         self.topic.chmod(0o600)
         self.state = self.root / 'state.json'
-        config = patch.multiple(watch, API=self.base, INGEST=self.base, PLAYER=self.base,
+        config = patch.multiple(watch, SITE=self.base, API=self.base, INGEST=self.base, PLAYER=self.base,
                                 ONLINE=self.base + '/online', NTFY=self.base + '/',
                                 STATE=self.state, CONFIG=self.root)
         config.start()
         self.addCleanup(config.stop)
         self.server.requests = []
         self.routes = self.server.routes = {
+            '/arcade/kids': (200, 'text/html', b'<script type="module" src="/assets/index-first.js"></script>'),
+            '/assets/index-first.js': (200, 'application/javascript', b'import("./KidsArcade-abc_123.js")'),
+            '/assets/KidsArcade-abc_123.js': (200, 'text/javascript', b'run()'),
             '/online': (204, 'text/plain', b''),
             '/ready': self.json({'status': 'ready'}),
             '/v1/health': self.json({'ok': True}),
@@ -120,6 +123,26 @@ class WatchTests(unittest.TestCase):
                 self.assertEqual(self.sample(minute)['checks']['game']['stage'], stage)
         choices = [json.loads(body)['game'] for p, _, body in self.server.requests if p == '/arcade/sessions']
         self.assertEqual(choices, ['a', 'b', 'b', 'b', 'b', 'b'])
+
+    def test_shelf_rollout_checks_the_advertised_files_without_credentials(self):
+        self.assertEqual(self.sample(0)['checks']['shelf']['status'], 'ok')
+        del self.routes['/assets/index-first.js']
+        self.assertEqual(self.sample(5)['checks']['shelf']['stage'], 'entry')
+        self.assertIn('shelf entry HTTP 404', self.sample(10)['message'])
+        self.routes['/assets/index-first.js'] = (200, 'text/javascript', b'["assets/KidsArcade-new.js"]')
+        self.assertEqual(self.sample(15)['checks']['shelf']['stage'], 'kids bundle')
+        self.routes['/assets/KidsArcade-new.js'] = (200, 'text/html', b'fallback')
+        self.assertEqual(self.sample(20)['checks']['shelf']['error'], 'wrong content type')
+        self.routes['/assets/KidsArcade-new.js'] = (200, 'text/javascript', b'run()')
+        self.assertIn('recovered', self.sample(25)['message'])
+        self.assertFalse(any(auth for _, auth, _ in self.server.requests))
+
+    def test_shelf_requires_a_local_entry_and_a_bundle_reference(self):
+        self.routes['/assets/index-first.js'] = (200, 'text/javascript', b'run()')
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['error'], 'missing Kids bundle reference')
+        self.routes['/arcade/kids'] = (200, 'text/html', b'<link rel="modulepreload" href="/assets/index-first.js">'
+                                        b'<script src="https://example.invalid/assets/index-first.js"></script>')
+        self.assertEqual(self.sample(5, dry=True)['checks']['shelf']['error'], 'missing shelf entry')
 
     def test_pager_and_missing_keys(self):
         checks = self.sample(0, dry=True)['checks']
