@@ -9,7 +9,7 @@ type Sent = { path: string; body: any; account: string | null; answer: (data: un
 
 const ann = '10000000-0000-4000-8000-00000000000a';
 const bob = '10000000-0000-4000-8000-00000000000b';
-const html = readFileSync('index.html', 'utf8').replace(/<script.*<\/script>/, '').replace(/<link[^>]*>/g, '');
+const rawHtml = readFileSync('index.html', 'utf8');
 const $ = (selector: string) => document.querySelector(selector);
 const film = (id: string, more = {}) => ({ ...library[0], id, title: id, personal: true, liked: false, saved: false, watched: null, ...more });
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -30,7 +30,9 @@ beforeEach(async () => {
   sent = [];
   user = ann;
   listeners = [];
-  document.documentElement.innerHTML = html;
+  const parsed = new window.DOMParser().parseFromString(rawHtml, 'text/html');
+  for (const el of parsed.querySelectorAll('script, link')) el.remove();
+  document.documentElement.innerHTML = parsed.documentElement.innerHTML;
   vi.stubGlobal('fetch', (url: string, init: any = {}) => {
     const path = url.split('?')[0];
     if (path === '/api/loop/health') return Promise.resolve(Response.json({ status: 'ok', user_id: user, role: user ? 'member' : 'public' }));
