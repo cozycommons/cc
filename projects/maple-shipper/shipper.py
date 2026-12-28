@@ -4,7 +4,9 @@
 Watches the Maple Classic EXP Overlay's log file (exp_log.json) and POSTs
 new or changed log lines to the Cozy Commons backend
 (POST /telemetry/ingest/exp-runs), where Muse can read them back over
-/telemetry and /telemetry/mcp.
+/telemetry and /telemetry/mcp. With api_base set to
+https://maple.cozycommons.dev it ships to the standalone Maple app
+(POST /api/maple/ingest/exp-runs) instead.
 
 Design:
 - Stdlib only. No dependency on the overlay's code — the only contract is
@@ -18,7 +20,7 @@ Design:
   so re-posts upsert one row instead of duplicating it.
 
 Usage:
-  shipper.py [--config PATH] [--once] [--dry-run] [--interval SECONDS]
+  shipper.py [--config PATH] [--once] [--dry-run] [--interval SECONDS] [--header NAME]
 
 Modes:
   (default)   poll the log file forever (this is what launchd runs)
@@ -35,6 +37,7 @@ import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -42,6 +45,21 @@ DEFAULT_API_BASE = "https://api.cozycommons.dev"
 DEFAULT_LOG_PATH = "~/Library/Application Support/MapleEXP/exp_log.json"
 DEFAULT_CONFIG_PATH = "~/Library/Application Support/MapleShipper/config.json"
 BATCH_LIMIT = 500  # the backend accepts at most 500 runs per request
+APP_BATCH_LIMIT = 50  # the Maple app accepts at most 50
+AUTHORIZATION = "Authorization"
+BRIDGE_HEADER = "X-Cozy-Bridge-Token"
+APP_HOST = "maple.cozycommons.dev"
+LEGACY_HOST = "api.cozycommons.dev"
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+
+class ConfigError(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
 
 
 def log(message: str) -> None:
@@ -50,7 +68,8 @@ def log(message: str) -> None:
 
 
 def run_id_for(entry: dict, install: str) -> str:
-    """Must match projects/commons/backend/maple/logic.py compute_run_id exactly."""
+    """Must match projects/commons/backend/maple/logic.py compute_run_id and
+    projects/maple/src/runs.ts runId exactly."""
     canonical = {
         "producer": "exp",
         "install": install or "",
@@ -158,13 +177,47 @@ def pending_entries(config: dict, checkpoint: dict):
     return pending
 
 
+def token_header(api_base: str, choice: str | None = None) -> str:
+    """The header that carries the token. The Cozy Apps edge in front of the
+    Maple app removes Authorization, and the shared API reads nothing else."""
+    try:
+        parts = urllib.parse.urlsplit(api_base)
+        host = parts.hostname
+    except ValueError:
+        raise ConfigError("api_base is not a valid URL.") from None
+    required = {APP_HOST: BRIDGE_HEADER, LEGACY_HOST: AUTHORIZATION}.get(host)
+    header = required or AUTHORIZATION
+    if choice:
+        names = {name.lower(): name for name in (AUTHORIZATION, BRIDGE_HEADER)}
+        header = names.get(choice.strip().lower())
+        if not header:
+            raise ConfigError(f"Choose {AUTHORIZATION} or {BRIDGE_HEADER} as the token header.")
+        if required and header != required:
+            raise ConfigError(
+                f"{host} only accepts the token in {required}. Remove --header and MAPLE_BRIDGE_HEADER."
+            )
+    if header == BRIDGE_HEADER and parts.scheme != "https" and not (parts.scheme == "http" and host in LOOPBACK):
+        raise ConfigError("The Maple app needs an https:// api_base.")
+    return header
+
+
+def ingest_url(config: dict) -> str:
+    app = config.get("header") == BRIDGE_HEADER
+    return config["api_base"] + ("/api/maple/ingest/exp-runs" if app else "/telemetry/ingest/exp-runs")
+
+
 def post_batch(config: dict, payloads: list) -> dict:
-    url = config["api_base"] + "/telemetry/ingest/exp-runs"
     body = json.dumps({"runs": payloads}).encode("utf-8")
-    request = urllib.request.Request(url, data=body, method="POST")
+    request = urllib.request.Request(ingest_url(config), data=body, method="POST")
     request.add_header("Content-Type", "application/json")
-    request.add_header("Authorization", f"Bearer {config['token']}")
-    with urllib.request.urlopen(request, timeout=30) as response:
+    send = urllib.request.urlopen
+    if config.get("header") == BRIDGE_HEADER:
+        request.add_header("User-Agent", "maple-shipper")
+        request.add_unredirected_header(BRIDGE_HEADER, config["token"])
+        send = urllib.request.build_opener(NoRedirect()).open
+    else:
+        request.add_header("Authorization", f"Bearer {config['token']}")
+    with send(request, timeout=30) as response:
         return json.loads(response.read().decode("utf-8"))
 
 
@@ -177,8 +230,9 @@ def ship_pending(config: dict, checkpoint: dict, checkpoint_path: Path) -> int:
     if not pending:
         return 0
     confirmed = 0
-    for start in range(0, len(pending), BATCH_LIMIT):
-        batch = pending[start : start + BATCH_LIMIT]
+    limit = APP_BATCH_LIMIT if config.get("header") == BRIDGE_HEADER else BATCH_LIMIT
+    for start in range(0, len(pending), limit):
+        batch = pending[start : start + limit]
         try:
             result = post_batch(config, [p for _, _, p in batch])
         except (urllib.error.URLError, OSError, ValueError) as e:
@@ -210,10 +264,22 @@ def main(argv=None) -> int:
         help="print what would be sent; no network, no checkpoint writes",
     )
     parser.add_argument("--interval", type=int, default=None, help="poll seconds (overrides config)")
+    parser.add_argument(
+        "--header",
+        metavar="NAME",
+        default=os.environ.get("MAPLE_BRIDGE_HEADER"),
+        help=f"header that carries the token, {AUTHORIZATION} or {BRIDGE_HEADER}; "
+        "chosen from api_base by default (or set MAPLE_BRIDGE_HEADER)",
+    )
     args = parser.parse_args(argv)
 
     config_path = Path(args.config)
     config = load_config(config_path)
+    try:
+        config["header"] = token_header(config["api_base"], args.header)
+    except ConfigError as e:
+        print(e, file=sys.stderr)
+        return 2
     checkpoint_path = Path(config["checkpoint_path"])
     checkpoint = load_checkpoint(checkpoint_path)
 
@@ -222,7 +288,7 @@ def main(argv=None) -> int:
         if pending is None:
             print(f"log file not readable: {config['log_path']}")
             return 1
-        print(f"{len(pending)} line(s) would be sent to {config['api_base']}/telemetry/ingest/exp-runs")
+        print(f"{len(pending)} line(s) would be sent to {ingest_url(config)}")
         for rid, _, payload in pending:
             print(json.dumps({"run_id": rid, "run": payload}, indent=1, sort_keys=True))
         return 0

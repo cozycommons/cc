@@ -77,8 +77,8 @@ order without breaking active users:
      Log route hits (path + status only, never token values), confirm zero
      active callers (or migrate any remaining client to `/mcp`), delete the
      mount, and remove it from `LEGACY_TOKEN_MCP_MOUNTS`.
-   - Move Maple telemetry onto OAuth `/mcp` (or extract it to a standalone Cozy
-     App) before removing `/telemetry/mcp`.
+   - Maple telemetry has a standalone Cozy App ([`projects/maple/`](../projects/maple/README.md)).
+     Cut over to it, and move its tools onto OAuth `/mcp`, before removing `/telemetry/mcp`.
 2. **Legacy unauthenticated `/onboard` routes (`beli`, `resy`, `partiful`,
    `espn`, `maple`):**
    - Beli, Resy, Partiful, and ESPN are already on `/account#<svc>`. Confirm no

@@ -6,6 +6,15 @@ map / level / class / party size, with EXP and mesos totals) shipped from
 the player's machine and read back by agents. The FM watcher is a planned
 second producer on the same account model.
 
+A standalone Cozy App, [`projects/maple/`](../projects/maple/README.md), has the
+same ingest contract at `maple.cozycommons.dev` and is where this moves next.
+Everything below describes the shared backend, which stays the default until
+the cutover in that README. Setting `MAPLE_APP_URL` to exactly
+`https://maple.cozycommons.dev` makes the MCP tools read from the app. MCP
+clients must then also send their Commons sign-in as `Authorization: Bearer ...`,
+because the Apps edge does not accept telemetry tokens. The REST routes here
+always use Postgres.
+
 ## Layout
 
 - `projects/commons/backend/maple/` — accounts (tokens), run logic, REST routes, MCP server.

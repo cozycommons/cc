@@ -55,10 +55,22 @@ Config (`config.json`):
 | Key | Meaning |
 | --- | --- |
 | `token` | Your `ccm_...` telemetry token. Local file only; never sent anywhere but the API. |
-| `api_base` | Backend base URL. Default `https://api.cozycommons.dev`. |
+| `api_base` | Where runs go. Default `https://api.cozycommons.dev`; `https://maple.cozycommons.dev` for the [Maple app](../maple/README.md). |
 | `log_path` | Overlay log path. Default `~/Library/Application Support/MapleEXP/exp_log.json`. |
 | `poll_seconds` | How often to check the log for changes. Default 20. |
 | `checkpoint_path` | Where shipping progress is kept. Default: `checkpoint.json` beside the config. |
+
+### Shipping to the Maple app
+
+For a token created at [maple.cozycommons.dev](https://maple.cozycommons.dev), or
+moved there by the operator, set `api_base` to `https://maple.cozycommons.dev`.
+The shipper then sends the token as `X-Cozy-Bridge-Token` instead of
+`Authorization: Bearer`, in batches of 50. Your runs, and deleting them, are on
+that page; the `curl` commands below are for the default address.
+
+The header follows from `api_base`. `--header NAME` or `MAPLE_BRIDGE_HEADER`
+sets it for another address, such as a local copy of the app. A header that the
+chosen address cannot accept is refused before anything is sent.
 
 ## Test it before you trust it
 

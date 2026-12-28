@@ -35,6 +35,7 @@ fixed-target TCP 5432 relay because libpq/psql do not use HTTP proxies.
 | `vital.cozycommons.dev` | `projects/commons/backend/vital_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller through the Apps edge to read the public VITAL Brooklyn headcount and weekly baseline. |
 | `sprout.cozycommons.dev` | `projects/commons/backend/sprout_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller to their own Sprout data through the Apps edge. |
 | `perf.cozycommons.dev` | `projects/commons/backend/perf_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller through the Apps edge to read the Perf inbox. It only sends `GET`. |
+| `maple.cozycommons.dev` | `projects/commons/backend/maple/mcp_server.py` forwards Maple MCP reads with the caller's own Commons sign-in through the Apps edge, only when `MAPLE_APP_URL` is set. It only sends `GET`. |
 | `perf-ingest.cozycommons.dev` | `projects/commons/backend/cozy_perf/ring.py` uploads slow and failed requests once a minute, signed, only when `PERF_INGEST_URL` is set. That address must stay on this host. |
 | `ntfy.sh` | `projects/commons/backend/cozy_perf/pager.py` relays signed Arcade alerts when the Worker cannot reach ntfy. It posts to the fixed HTTPS root through the configured proxy and refuses redirects. |
 | `api.partiful.com` | `projects/commons/backend/partiful/partiful_client.py:39`, `projects/commons/backend/partiful/partiful_client.py:142`. `partiful.com` is only an Origin/Referer header. |

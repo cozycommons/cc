@@ -33,6 +33,7 @@ chat.cozycommons.dev
 workout.cozycommons.dev
 sprout.cozycommons.dev
 perf.cozycommons.dev
+maple.cozycommons.dev
 perf-ingest.cozycommons.dev
 ntfy.sh
 api.github.com
