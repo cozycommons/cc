@@ -90,8 +90,9 @@ impl Export {
         }
         let mut root = [0.0f32; 4];
         let (study, k) = seen[pick].unwrap();
-        let total = study.seats[k].iter().sum::<f64>().max(1.0) * (1.0 + 1e-6);
-        root.iter_mut().zip(&study.seats[k]).for_each(|(x, p)| *x = (p / total) as f32);
+        let odds = study.odds(k);
+        let total = odds.iter().sum::<f64>().max(1.0) * (1.0 + 1e-6);
+        root.iter_mut().zip(odds).for_each(|(x, p)| *x = (p / total) as f32);
 
         let must: Vec<usize> = (0..legal.len()).filter(|&i| seen[i].is_some()).collect();
         let kept = capped_keeping(legal, self.max_actions, &must);
@@ -252,9 +253,9 @@ mod tests {
 
     #[test]
     fn exported_records_parse_and_do_not_depend_on_threads() {
-        for (ruleset, players, cap) in [(Ruleset::Classic, 3, 128), (Ruleset::NoMercy, 2, 6)] {
+        for (ruleset, players, cap, engine) in [(Ruleset::Classic, 3, 128, "gen1"), (Ruleset::NoMercy, 2, 6, "gen1+pool+pass=4+drop=1")] {
             let net = SuphxNet::from_bytes(&synthetic_model(ruleset, players, Quant::F32, 7)).unwrap();
-            let bot = contender("gen1", &Arc::new(net)).unwrap().bot;
+            let bot = contender(engine, &Arc::new(net)).unwrap().bot;
             let export = Export { seed: 5, first_game: 40, eps: 0.2, max_actions: cap };
             let file = std::env::temp_dir().join(format!("mdsx2-{}-{players}", std::process::id()));
             let path = file.to_str().unwrap();

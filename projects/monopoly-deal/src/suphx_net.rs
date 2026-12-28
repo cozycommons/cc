@@ -683,8 +683,8 @@ pub(crate) struct Study {
     pub picks: Vec<usize>,
     /// The owner's win chance per world. Entry `k` belongs to `picks[k]`.
     pub values: Vec<Vec<f64>>,
-    /// Everyone's mean win chance per pick, owner first.
-    pub seats: Vec<Vec<f64>>,
+    /// Everyone's win chances per world, owner first.
+    seats: Vec<Vec<Vec<f32>>>,
 }
 
 impl Study {
@@ -695,21 +695,26 @@ impl Study {
 
     fn add(&mut self, picks: &[usize], odds: Vec<Vec<Vec<f32>>>) {
         for (&k, worlds) in picks.iter().zip(odds) {
-            let old = self.values[k].len() as f64;
-            let all = old + worlds.len() as f64;
-            self.seats[k].resize(worlds[0].len(), 0.0);
-            for (i, mean) in self.seats[k].iter_mut().enumerate() {
-                *mean = (*mean * old + worlds.iter().map(|p| p[i] as f64).sum::<f64>()) / all;
-            }
             self.values[k].extend(worlds.iter().map(|p| p[0] as f64));
+            self.seats[k].extend(worlds);
         }
     }
 
     /// Averages pick `k` with what a later round made of it in the same worlds.
     fn pool(&mut self, k: usize, late: &Self, j: usize) {
-        self.values[k].truncate(late.values[j].len());
+        let n = late.values[j].len();
+        self.values[k].truncate(n);
         self.values[k].iter_mut().zip(&late.values[j]).for_each(|(x, y)| *x = 0.5 * (*x + y));
-        self.seats[k].iter_mut().zip(&late.seats[j]).for_each(|(x, y)| *x = 0.5 * (*x + y));
+        self.seats[k].truncate(n);
+        let (early, late) = (self.seats[k].iter_mut().flatten(), late.seats[j].iter().flatten());
+        early.zip(late).for_each(|(x, y)| *x = 0.5 * (*x + y));
+    }
+
+    /// Everyone's mean win chance after pick `k`, owner first.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn odds(&self, k: usize) -> Vec<f64> {
+        let worlds = &self.seats[k];
+        (0..worlds[0].len()).map(|i| worlds.iter().map(|p| p[i] as f64).sum::<f64>() / worlds.len() as f64).collect()
     }
 
     /// Gain of pick `a` over pick `b` in the worlds both have seen, with its standard error.
@@ -1631,6 +1636,43 @@ pub(crate) mod tests {
             }
         }
         assert!(moved > 20 && searched > 5, "{moved} {searched}");
+    }
+
+    #[test]
+    fn playouts_do_not_depend_on_how_the_worlds_are_split() {
+        let bot = fish(Ruleset::NoMercy, 3);
+        let s = GameState::new(Ruleset::NoMercy, 3, 4);
+        let legal = s.legal_actions();
+        let picks = [0, legal.len() - 1];
+        let net = bot.net.as_deref();
+        let mut whole = bot.apex.playouts(&s, &legal, &picks, 6);
+        let mut parts = bot.apex.playouts(&s, &legal, &picks, 6);
+        for _round in 0..2 {
+            let all = whole.advance(net, &[0, 1], 0..6);
+            let mut first = parts.advance(net, &[0, 1], 0..2);
+            let rest = parts.advance(net, &[0, 1], 2..6);
+            first.iter_mut().zip(rest).for_each(|(a, b)| a.extend(b));
+            assert_eq!(first, all);
+            for odds in all.iter().flatten() {
+                assert!(odds.len() == 3 && (odds.iter().sum::<f32>() - 1.0).abs() < 1e-5);
+            }
+        }
+    }
+
+    #[test]
+    fn a_study_compares_moves_in_the_worlds_both_have_seen() {
+        let odds = |values: &[f32]| values.iter().map(|&p| vec![p, 1.0 - p]).collect::<Vec<_>>();
+        let mut early = Study::new(vec![7, 3]);
+        early.add(&[0, 1], vec![odds(&[0.5, 0.25]), odds(&[0.75, 0.25])]);
+        early.add(&[0], vec![odds(&[0.0, 0.25])]);
+        assert_eq!((early.values[0].len(), early.odds(0)), (4, vec![0.25, 0.75]));
+        assert_eq!(early.gain(1, 0).0, 0.125);
+        let mut late = Study::new(vec![7, 3]);
+        late.add(&[0, 1], vec![odds(&[0.0, 0.25]), odds(&[1.0, 1.0])]);
+        early.pool(0, &late, 0);
+        early.pool(1, &late, 1);
+        assert_eq!((&early.values[0], &early.values[1]), (&vec![0.25, 0.25], &vec![0.875, 0.625]));
+        assert_eq!((early.gain(1, 0).0, early.odds(0)), (0.5, vec![0.25, 0.75]));
     }
 
     #[test]
