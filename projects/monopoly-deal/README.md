@@ -197,7 +197,7 @@ Useful bot flags for `tournament` and `matrix`: `--no-base`, `--random`, `--gree
 ### 5. DealFish Experiments and Search-Labelled Data
 
 ```bash
-# Gen 2A, a candidate, against Gen 1, the default, on the same seat-rotated deals. Engines take settings, such as gen1+worlds=32+pass=8
+# Gen 2A against Gen 1, still the default, on the same seat-rotated deals. Engines take settings, such as gen1+worlds=32+pass=8
 ./target/release/md-arena h2h classic 2 1024 4 --model classic_2p.mdsw --seed 410000 --base gen1 --champ gen2
 
 # What the search gets right and wrong, one contested decision of every kind per game
