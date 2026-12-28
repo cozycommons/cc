@@ -905,11 +905,13 @@ fn league_reasons_come_from_the_replay_and_wait_for_their_rank() {
                     assert!(backed, "{topic}: {text}");
                 }
                 let lowest = |words: &str| match words {
-                    "Surge" | "All-Mini" => 2,
-                    _ => 3,
+                    "opener" => 3,
+                    _ => 2,
                 };
                 let at = RANKS.iter().position(|each| *each == rank).unwrap();
-                for words in ["Surge", "All-Mini", "opener"] {
+                let minis = ["I", "J", "L", "O", "S", "Z"].map(|piece| format!("{piece}-Spin"));
+                let minis = minis.iter().map(String::as_str);
+                for words in ["Surge", "All-Mini", "opener"].into_iter().chain(minis) {
                     let heard = said.iter().any(|(_, text)| text.contains(words));
                     assert!(!heard || at >= lowest(words), "{words} at {rank}: {said:?}");
                 }
@@ -924,6 +926,24 @@ fn league_reasons_come_from_the_replay_and_wait_for_their_rank() {
         }
         assert!(headlines > 100, "{topic}: {headlines} for {says}");
         assert!(hinted || says.contains("stands at"), "{topic} never gave its hint");
+    }
+}
+
+/// The best move is an S-Spin Mini, and every sentence about it uses its name.
+#[test]
+fn reports_name_an_all_mini_spin_from_rank_s_on() {
+    let lessons = lessons();
+    let state = &lessons.iter().find(|lesson| lesson.0 == "all_mini").unwrap().2;
+    let config = json!({"depth": 3, "width": 60, "extension": 1});
+    let ranked = json!({"state": state, "config": config, "top": 400});
+    let moves = ask(search_json, &ranked).unwrap()["moves"].take();
+    let played = &moves.as_array().unwrap().last().unwrap()["placement"]["choice"];
+    for (rank, named) in RANKS.into_iter().zip([false, false, true, true]) {
+        let (report, said) = explained(state, played, rank);
+        assert_eq!(report["best_line"][0]["outcome"]["spin"], "mini");
+        let says = |words: &str| said.iter().any(|(_, text)| text.contains(words));
+        assert_eq!(says("S-Spin Mini"), named, "{rank}: {said:?}");
+        assert!(named || says("playing the S in columns"), "{rank}: {said:?}");
     }
 }
 
