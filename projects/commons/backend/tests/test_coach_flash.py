@@ -11,13 +11,13 @@ import tarfile
 from types import SimpleNamespace
 from uuid import uuid4
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import request_validation
 from arcade import github_releases
 from coach import assets, flash_service, flash_sim, routes
 from commons_account.routes import current_user, current_user_live
+from tests.routed_app import routed_app
 from tests.test_coach import FakeSupabase
 
 
@@ -104,10 +104,9 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
         lambda repo, asset_id, *, expected_size=None, max_bytes: archive,
     )
 
-    app = FastAPI()
+    app = routed_app((routes.router, "/coach"))
     app.state.coach_supabase = db
     app.state.coach_assets = assets.CoachMapAssetStore(db, cache_dir=tmp_path / "maps")
-    app.include_router(routes.router, prefix="/coach")
 
     user = SimpleNamespace(id=str(uuid4()), email="player@cozy.test", email_confirmed_at="2026-01-01T00:00:00Z")
     app.dependency_overrides[current_user] = lambda: user
@@ -357,12 +356,11 @@ def test_flash_sim_bounce_and_route_and_replay_download(tmp_path: Path, monkeypa
 
 
 def test_flash_routes_reject_invalid_coordinates_before_loading_maps(tmp_path: Path) -> None:
-    app = FastAPI()
+    app = routed_app((routes.router, "/coach"))
     request_validation.install(app)
     app.state.coach_supabase = FakeSupabase()
     app.state.coach_assets = assets.CoachMapAssetStore(app.state.coach_supabase, cache_dir=tmp_path)
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=str(uuid4()))
-    app.include_router(routes.router, prefix="/coach")
     client = TestClient(app, raise_server_exceptions=False)
     base = {"map_id": "bind", "origin_cm": [0, 0, 160]}
     for invalid in (

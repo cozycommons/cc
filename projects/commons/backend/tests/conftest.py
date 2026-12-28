@@ -1,6 +1,11 @@
 import os
 import pytest
 from tests.dice_test_database import is_isolated_dice_test_database
+from tests.migration_harness import database_templates
+from tests.routed_app import take_back_apps
+from tests.workers import processes
+
+__all__ = ["database_templates", "processes"]
 
 
 def pytest_sessionstart(session):
@@ -25,3 +30,9 @@ def _reset_espn_shared_state():
     espn_client.reset_shared_state()
     scoreboard.reset_cache()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _reuse_routed_apps():
+    yield
+    take_back_apps()

@@ -3,8 +3,6 @@ from datetime import datetime
 import re
 import statistics
 
-import numpy as np
-
 
 def capture_metadata(report):
     container = re.split(r'Duration:|Stream #|Output #', report, maxsplit=1)[0]
@@ -44,6 +42,8 @@ def hint_for(clip, peers, anchor_id):
 
 
 def apply_hint(reference, source, alignment, hint):
+    import numpy as np
+
     from .audio import FPS, short_scores
     if alignment['status'] != 'unmatched' or not hint:
         return alignment

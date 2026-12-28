@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from arcade import matches
@@ -16,6 +16,7 @@ from arcade.routes import current_user, router
 from arcade.shares import WebShareStore
 from arcade.store import MatchLimit, MatchRefused
 from arcade.web_profiles import issue_launch_ticket, issue_profile_token
+from tests.routed_app import routed_app
 
 API = "https://api.example.test"
 PLAYER = "https://play.example.test"
@@ -97,12 +98,11 @@ def arcade(monkeypatch):
         return SimpleNamespace(id=credentials.credentials)
     monkeypatch.setattr(matches, "current_user", session)
     state = Results()
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = None
     app.state.arcade_web_shares = WebShareStore(None)
     app.state.arcade_bo1_rooms = Bo1RoomHub()
     app.state.arcade_mw3_rooms = Mw3RoomHub()
-    app.include_router(router, prefix="/arcade")
     app.add_middleware(PlayerOriginGuard, origin=PLAYER)
     app.dependency_overrides[matches.match_store] = lambda: state
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")

@@ -7,11 +7,11 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from espn import routes, public_predictions, team_claims
 from espn.public_predictions import MAX_BODY_BYTES, MAX_LOGO_BYTES, PNG_SIGNATURE
+from tests.routed_app import routed_app
 
 PATH = "/espn/public/predictions"
 AUTH = {"Authorization": "Bearer upload-secret"}
@@ -122,10 +122,9 @@ class FakeSupabase:
 def client(monkeypatch):
     monkeypatch.setenv("ESPN_PUBLIC_PREDICTIONS_TOKEN", "upload-secret")
     monkeypatch.setattr(team_claims, "_fallback_snapshot", lambda: None)
-    app = FastAPI()
+    app = routed_app((routes.router, "/espn"))
     from espn.public_compression import PublicPredictionsCompression
     app.add_middleware(PublicPredictionsCompression)
-    app.include_router(routes.router, prefix="/espn")
     app.state.supabase = FakeSupabase()
     with TestClient(app) as client:
         yield client

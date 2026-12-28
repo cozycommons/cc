@@ -2,7 +2,7 @@
 import pytest
 
 from tests.migration_harness import (
-    checkout_release, disposable_migration_database, migrated_database, migrated_template,
+    checkout_release, disposable_migration_database, migrated_database, migrated_template, migrated_without_default_grants,
     migration_database, reconciliation_release,
 )
 
@@ -53,10 +53,8 @@ def catalog_difference(expected, actual):
     return [key for key in sorted(left.keys() | right.keys()) if left.get(key) != right.get(key)]
 
 
-def test_fresh_schema_without_legacy_supabase_default_grants(migration_database, canonical_catalog):
-    database = migration_database
-    database.sql("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT,INSERT,UPDATE,DELETE ON TABLES FROM service_role;")
-    database.release()
+def test_fresh_schema_without_legacy_supabase_default_grants(migrated_without_default_grants, canonical_catalog):
+    database = migrated_without_default_grants
     assert catalog_difference(canonical_catalog, database.catalog()) == []
     for family in ('dice', 'commons', 'beli', 'trips', 'floor_planner', 'smart_home', 'cc_mcp', 'venmo', 'fridge'):
         denied = database.sql(f"SET ROLE service_role; DELETE FROM public.{family}_schema_migrations;", check=False)

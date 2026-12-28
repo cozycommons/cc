@@ -21,7 +21,7 @@ export type SyllableTip = {
   char: string;
   reading: string;
   tone: number;
-  status: "aligned" | "high" | "low";
+  status: "aligned" | "high" | "low" | "flat";
   message: string;
 };
 
@@ -140,15 +140,18 @@ export function toneContourTargets(
     5: [48, 48],
   };
   const out: ToneTargetSlice[] = [];
-  for (const [char, reading] of units) {
-    if (!reading) continue;
-    const match = reading.match(/([1-6])$/);
-    const tone = match ? Number(match[1]) : inferMandarinTone(reading);
-    if (!tone) continue;
-    const [start, end] = (lane === "cantonese" ? cantoMap[tone] : mandoMap[tone]) ?? [50, 50];
+  const read = units.flatMap(([char, reading]) => (reading ? [{ char, reading, tone: toneOf(reading) }] : []));
+  read.forEach(({ char, reading, tone }, i) => {
+    const spoken = lane === "mandarin" && tone === 3 && read[i + 1]?.tone === 3 ? 2 : tone;
+    const [start, end] = (lane === "cantonese" ? cantoMap[tone] : mandoMap[spoken]) ?? [50, 50];
     out.push({ char, reading, tone, start, end });
-  }
+  });
   return out;
+}
+
+function toneOf(reading: string): number {
+  const digit = reading.match(/([1-6])$/);
+  return digit ? Number(digit[1]) : inferMandarinTone(reading);
 }
 
 function inferMandarinTone(syllable: string): number {
@@ -159,24 +162,95 @@ function inferMandarinTone(syllable: string): number {
   return 5;
 }
 
+const FLAT_LEVELS = 6;
+const SHORTEST = 0.45;
+const LONGEST = 1.7;
+
+/** How far the voice glides one way, up for a positive direction. A jump between two level notes is not a glide. */
+function glide(levels: readonly number[], direction: number): number {
+  let [from, moved, jump] = [Infinity, 0, 0];
+  levels.forEach((level, i) => {
+    from = Math.min(from, level * direction);
+    moved = Math.max(moved, level * direction - from);
+    if (i > 0) jump = Math.max(jump, (level - levels[i - 1]) * direction);
+  });
+  return jump > moved * 0.6 ? moved - jump : moved;
+}
+
+/** One stretch of voice per syllable: the pauses when there is one between each pair, else the split that fits the tones best. */
+function splitSyllables(track: PitchPoint[], targets: ToneTargetSlice[]): PitchPoint[][] {
+  const pause = 2.5 * median(track.slice(1).map((p, i) => p.t - track[i].t));
+  const runs: PitchPoint[][] = [];
+  track.forEach((p, i) => {
+    if (i === 0 || p.t - track[i - 1].t > pause) runs.push([]);
+    runs.at(-1)!.push(p);
+  });
+  const voiced = runs.filter((run) => run.length > 2);
+  if (voiced.length === targets.length) return voiced;
+
+  const step = 1 / targets.length;
+  const even = targets.map((_, i) => track.filter((p) => p.t >= i * step && p.t <= (i + 1) * step));
+  const { range, own } = fitVoice(even, targets);
+  const cost = (i: number, from: number, to: number) => {
+    const { start, end } = targets[i];
+    let sum = 0;
+    for (let k = from; k < to; k++) {
+      sum += Math.abs(track[k].level - own - range * (start + ((end - start) * (k - from)) / Math.max(1, to - from - 1)));
+    }
+    return sum;
+  };
+  const [least, most] = [SHORTEST, LONGEST].map((share) => (share * track.length) / targets.length);
+  let best = new Map<number, { sum: number; cuts: number[] }>([[0, { sum: 0, cuts: [0] }]]);
+  targets.forEach((_, i) => {
+    const next: typeof best = new Map();
+    for (const [from, { sum, cuts }] of best) {
+      for (let to = from + Math.max(1, Math.ceil(least)); to <= Math.min(track.length, from + most); to++) {
+        const total = sum + cost(i, from, to);
+        if (total < (next.get(to)?.sum ?? Infinity)) next.set(to, { sum: total, cuts: [...cuts, to] });
+      }
+    }
+    best = next;
+  });
+  const cuts = best.get(track.length)?.cuts;
+  return cuts ? targets.map((_, i) => track.slice(cuts[i], cuts[i + 1])) : even;
+}
+
+/** Voices differ in height and range, so the targets are fitted to this phrase before any syllable is judged. */
+function fitVoice(parts: PitchPoint[][], targets: ToneTargetSlice[]) {
+  const heard = parts.flatMap((points, i) =>
+    points.length ? [{ level: mean(points.map((p) => p.level)), wanted: (targets[i].start + targets[i].end) / 2 }] : []);
+  const [levels, wants] = [mean(heard.map(({ level }) => level)), mean(heard.map(({ wanted }) => wanted))];
+  const spread = heard.reduce((sum, { wanted }) => sum + (wanted - wants) ** 2, 0);
+  const together = heard.reduce((sum, { level, wanted }) => sum + (level - levels) * (wanted - wants), 0);
+  const range = spread > 0 ? Math.max(0.5, Math.min(1.1, together / spread)) : 1;
+  return { range, own: median(heard.map(({ level, wanted }) => level - range * wanted)) };
+}
+
 export function diagnoseSyllableTones(
   userTrack: PitchPoint[],
   targets: ToneTargetSlice[],
 ): SyllableTip[] {
   if (userTrack.length < 5 || targets.length === 0) return [];
-  const sliceMean = (track: PitchPoint[], t0: number, t1: number): number | null => {
-    const pts = track.filter((p) => p.t >= t0 && p.t <= t1);
-    if (!pts.length) return null;
-    return pts.reduce((acc, p) => acc + p.level, 0) / pts.length;
-  };
+  const parts = splitSyllables(userTrack, targets);
+  const { range, own } = fitVoice(parts, targets);
 
   const tips: SyllableTip[] = [];
-  const step = 1 / targets.length;
   for (let i = 0; i < targets.length; i++) {
-    const uMean = sliceMean(userTrack, i * step, (i + 1) * step);
-    if (uMean === null) continue;
-    const refMean = (targets[i].start + targets[i].end) / 2;
-    const delta = uMean - refMean;
+    const levels = parts[i].map((p) => p.level);
+    if (!levels.length) continue;
+    const { char, reading, tone, start, end } = targets[i];
+    const wanted = end - start;
+    if (Math.abs(wanted) >= 20 && glide(levels, Math.sign(wanted)) < FLAT_LEVELS) {
+      tips.push({
+        char,
+        reading,
+        tone,
+        status: "flat",
+        message: `${char} (${reading}, T${tone}) should ${wanted > 0 ? "rise" : "fall"}. Try moving your pitch ${wanted > 0 ? "up" : "down"}.`,
+      });
+      continue;
+    }
+    const delta = mean(levels) - (range * (start + end)) / 2 - own;
     if (Math.abs(delta) >= 16) {
       const high = delta > 0;
       tips.push({
@@ -261,6 +335,7 @@ const LINE_SYLLABLES = 4;
 const DTW_BAND = 3;
 const MONOTONE = { wantedSt: 4, share: 0.35 };
 const SLOPE_WEIGHT = 0.5;
+const OTHER_TONE_CLOSER_ST: Record<Strictness, number> = { gentle: Infinity, normal: 0.4, strict: 0.4 };
 const CLEARLY_ANOTHER_TONE_ST = { withActor: 2.5, templateOnly: 3.3, slopeOnly: 5 };
 
 type Contour = (number | null)[];
@@ -445,10 +520,11 @@ export function scoreContour(
         ...otherShapes(lane, shapes[index], levelSt).map((contour) => compareContours(said, contour, heightKnown).distance),
       );
       const margin = CLEARLY_ANOTHER_TONE_ST[!heightKnown ? "slopeOnly" : sung ? "withActor" : "templateOnly"];
+      const isOwnTone = best.distance <= nearestOther + OTHER_TONE_CLOSER_ST[strictness];
       const isWrong = shapes[index].length > 0 && (isMonotone || best.distance - nearestOther > margin);
       return {
         index,
-        match: best.distance <= THRESHOLD_ST[strictness] ? "match" : isWrong ? "off" : "unclear",
+        match: best.distance <= THRESHOLD_ST[strictness] && isOwnTone ? "match" : isWrong ? "off" : "unclear",
         reference: best.reference,
         heightSt: heightKnown ? best.heightSt : null,
         slopeSt: best.slopeSt,

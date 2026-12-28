@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -34,6 +33,7 @@ from arcade.origin import PLAYER_PATH, PlayerOriginGuard
 from arcade.package_store import PackageStore
 from arcade.routes import RelayAuthorizeRequest, current_user, internal_relay_authorize, router as arcade_router
 from arcade.web_profiles import ProfileConflict, TooManySaves, WebProfileStore, issue_launch_ticket, issue_profile_token, user_key
+from tests.routed_app import routed_app
 from tests.test_arcade_agent_tools import Client
 from tests.test_arcade_web_shares import API, PLAYER, _make_app, web_bundle_package_bytes
 
@@ -49,9 +49,7 @@ def openbf():
 
     def make(hub: OpenbfRoomHub | None = None):
         hub = hub or OpenbfRoomHub(max_rooms=4, max_players=8)
-        app = FastAPI()
-        app.include_router(rooms_router, prefix="/arcade")
-        app.include_router(relay_router, prefix="/arcade")
+        app = routed_app((rooms_router, "/arcade"), (relay_router, "/arcade"))
         app.state.arcade_openbf_rooms = hub
         active = {"user": SimpleNamespace(id="alice")}
         app.dependency_overrides[current_user] = lambda: active["user"]
@@ -222,10 +220,9 @@ def test_openbf_bundle_assets_serve_with_isolation_headers_and_relay_csp(monkeyp
         "web/openbf/openbf-audio-worklet.js": (b"registerProcessor('x', class {})", "text/javascript"),
     })
     digest = packages.publish(raw, "admin")["version"]
-    app = FastAPI()
+    app = routed_app((arcade_router, "/arcade"))
     app.state.mcp_supabase = client
     app.state.arcade_packages = packages
-    app.include_router(arcade_router, prefix="/arcade")
     app.add_middleware(PlayerOriginGuard, origin=PLAYER)
     player = TestClient(app, base_url=PLAYER)
     base = f"/arcade/w/{issue_launch_ticket('alice', 'openbf', digest)['ticket']}/"
@@ -587,8 +584,7 @@ def test_openbf_wt_ticket_sets_host_claim_and_refreshes_on_player_origin(monkeyp
 
     hub = OpenbfRoomHub(max_rooms=4, max_players=8)
     hub.engine_has_wt = True
-    app = FastAPI()
-    app.include_router(arcade_router, prefix="/arcade")
+    app = routed_app((arcade_router, "/arcade"))
     app.state.arcade_openbf_rooms = hub
     app.state.arcade_packages = PackageStore(Client())
     active = {"user": SimpleNamespace(id="alice")}
@@ -674,7 +670,7 @@ def sidecar(monkeypatch):
             self.end_headers()
 
     server = HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     monkeypatch.setenv("ARCADE_WT_RELAY_URL", "https://relay.example.test")
     monkeypatch.setenv("ARCADE_RELAY_TICKET_SECRET", "t" * 24)
     monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", f"http://127.0.0.1:{server.server_address[1]}")

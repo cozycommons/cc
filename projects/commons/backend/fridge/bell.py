@@ -7,6 +7,11 @@ class Bell:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._listeners: dict[str, list[Callable[[], object]]] = {}
+        self._generation = 0
+
+    @property
+    def generation(self) -> int:
+        return self._generation
 
     @contextmanager
     def listening(self, key: str, notify: Callable[[], object]) -> Iterator[None]:
@@ -23,6 +28,7 @@ class Bell:
 
     def ring(self, key: str) -> None:
         with self._lock:
+            self._generation += 1
             listeners = tuple(self._listeners.get(key, ()))
         for notify in listeners:
             notify()

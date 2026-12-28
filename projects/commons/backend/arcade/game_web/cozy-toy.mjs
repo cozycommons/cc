@@ -11,7 +11,7 @@ const WORDS = {
   cow: {zh: ['牛', 'niú'], yue: ['牛', 'ngau4'], en: ['cow']},
   sheep: {zh: ['羊', 'yáng'], yue: ['羊', 'joeng4'], en: ['sheep']},
   dog: {zh: ['狗', 'gǒu'], yue: ['狗', 'gau2'], en: ['dog']},
-  bird: {zh: ['鸟', 'niǎo'], yue: ['雀', 'zoek3'], en: ['bird']},
+  bird: {zh: ['鸟', 'niǎo'], yue: ['雀仔', 'zoek3 zai2'], en: ['bird']},
   flower: {zh: ['花', 'huā'], yue: ['花', 'faa1'], en: ['flower']},
   tree: {zh: ['树', 'shù'], yue: ['樹', 'syu6'], en: ['tree']},
   moon: {zh: ['月亮', 'yuèliang'], yue: ['月光', 'jyut6 gwong1'], en: ['moon']},

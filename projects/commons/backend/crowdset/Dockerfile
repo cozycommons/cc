@@ -32,7 +32,9 @@ RUN npm run build -- --base=/crowdset/ && node scripts/check-bundle-size.js
 FROM python:3.12-slim AS source
 COPY projects/commons/backend/crowdset/ /src/crowdset/
 COPY projects/commons/backend/compute/ /src/compute/
-RUN rm -rf /src/crowdset/tests /src/compute/tests
+# Bytecode checked by nothing but this build keeps the layer reproducible.
+RUN rm -rf /src/crowdset/tests /src/compute/tests \
+    && python -m compileall -q --invalidation-mode unchecked-hash -s /src -p /app /src
 
 FROM python:3.12-slim
 LABEL org.opencontainers.image.source="https://github.com/cozycommons/cc" \
@@ -46,11 +48,15 @@ ENV PYTHONUNBUFFERED=1 \
     OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
     CROWDSET_DATA_DIR=/data CROWDSET_STATIC_DIR=/static
 WORKDIR /app
+# The base image has no bytecode and the runtime never writes any. Compiling here saves CPU and memory at every
+# start and health check. The media libraries stay source only: the API never loads them.
 COPY projects/commons/backend/requirements-crowdset.txt ./requirements.txt
 RUN --mount=type=cache,target=/root/.cache/pip pip install --require-hashes --only-binary=:all: -r requirements.txt \
     && rm -rf /usr/local/lib/python3.12/site-packages/pip \
               /usr/share/doc/* /usr/share/man/* \
-    && find /usr/local/lib/python3.12/site-packages -type d \( -name '__pycache__' -o -name 'tests' \) -prune -exec rm -rf {} + \
+    && find /usr/local/lib/python3.12/site-packages -type d -name tests -prune -exec rm -rf {} + \
+    && find /usr/local/lib/python3.12 -type d -name __pycache__ -prune -exec rm -rf {} + \
+    && python -m compileall -q -x 'site-packages/(scipy|numpy|yt_dlp|Cryptodome)/' /usr/local/lib/python3.12 \
     && groupadd --system --gid 999 app && useradd --system --uid 999 --gid app --home-dir /app app \
     && mkdir /data && chown app:app /data
 # After pip, so a Node update does not rebuild the much larger Python dependency layer.

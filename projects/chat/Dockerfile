@@ -14,8 +14,10 @@ RUN npm run build:chat
 FROM node:24-alpine
 WORKDIR /app
 COPY --chmod=644 projects/chat/package.json projects/chat/package-lock.json ./
+# Node loads neither type declarations nor source maps. Remove them in this layer, so they never take up space.
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force \
-    && rm -rf /root/.npm
+    && rm -rf /root/.npm \
+    && find node_modules -type f \( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.map' \) -delete
 COPY --chmod=644 projects/chat/auth.mjs projects/chat/server.mjs ./
 COPY --from=web /repo/projects/commons/web/dist-chat /app/web
 RUN mkdir /data && chown node:node /data

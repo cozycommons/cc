@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Show a live VPS health snapshot, or usage trends with --trend.
 # --trend lists live containers and the largest past ones. Add --all for every logged container.
+# VPS_PROFILE=nano shows the limits for a small host. VPS_MEM_WARN_MB and VPS_DISK_PRESSURE_GB
+# override one each. Keep the values in step with PROFILES in vps_disk.py.
 set -euo pipefail
 
 log="${VPS_METRICS_LOG:-/var/log/vps-metrics.csv}"
@@ -92,8 +94,37 @@ if len(shown) < len(containers):
 PY
 }
 
+require_count() {
+  case "$2" in
+    *[!0-9]*) ;;
+    *[1-9]*) return 0 ;;
+  esac
+  echo "vps-health: $1 must be a whole number of at least 1" >&2
+  exit 2
+}
+
 show_live() {
-  local cpus kills
+  local cpus kills mem_warn root_warn disk_floor mem_label root_label
+  # The standard heading leaves out the free-space limit, so its output stays as it was.
+  case "${VPS_PROFILE:-standard}" in
+    standard) mem_warn=2048 root_warn=70 disk_floor="" ;;
+    nano) mem_warn=512 root_warn=75 disk_floor=4 ;;
+    *)
+      echo "vps-health: VPS_PROFILE must be standard or nano" >&2
+      exit 2
+      ;;
+  esac
+  mem_warn="${VPS_MEM_WARN_MB:-$mem_warn}"
+  disk_floor="${VPS_DISK_PRESSURE_GB:-$disk_floor}"
+  require_count VPS_MEM_WARN_MB "$mem_warn"
+  mem_label="$mem_warn MiB"
+  # 10# reads a leading zero as decimal.
+  if [ $((10#$mem_warn % 1024)) -eq 0 ]; then mem_label="$((10#$mem_warn / 1024)) GiB"; fi
+  root_label="root > $root_warn%"
+  if [ -n "$disk_floor" ]; then
+    require_count VPS_DISK_PRESSURE_GB "$disk_floor"
+    root_label="$root_label or < $disk_floor GiB free"
+  fi
   cpus="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
 
   echo "=== VPS HEALTH ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
@@ -109,11 +140,11 @@ show_live() {
   done
 
   echo
-  echo "--- MEMORY & SWAP (watch available < 2 GiB) ---"
+  echo "--- MEMORY & SWAP (watch available < $mem_label) ---"
   free -h
 
   echo
-  echo "--- DISK (watch root > 70%, Fridge > 85%) ---"
+  echo "--- DISK (watch $root_label, Fridge > 85%) ---"
   if mountpoint -q "$fridge"; then
     df -h / "$fridge"
   else

@@ -18,7 +18,9 @@ RUN npm run build:mcp-app
 FROM python:3.12-slim AS source
 COPY projects/commons/backend/ /src/
 # Crowdset has its own image. test_accounts is a runtime package, so match only directories named tests.
-RUN rm -rf /src/crowdset && find /src -type d -name tests -prune -exec rm -rf {} +
+# Bytecode checked by nothing but this build keeps the layer reproducible.
+RUN rm -rf /src/crowdset && find /src -type d -name tests -prune -exec rm -rf {} + \
+    && python -m compileall -q --invalidation-mode unchecked-hash -s /src -p /app /src
 
 FROM python:3.12-slim
 
@@ -40,13 +42,17 @@ RUN apt-get update \
 # Install Python deps first, before copying source, so unrelated code changes
 # don't bust this (expensive) layer. pip's wheel cache is mounted (not baked
 # into the image), keeping the image size the same while making rebuilds fast.
+# The base image has no bytecode and the runtime never writes any. Without compiling here, every start
+# compiles 2,000 modules and every health check compiles urllib, which costs far more CPU and memory than the disk.
 COPY projects/commons/backend/requirements.txt ./
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --require-hashes --only-binary=:all: --requirement requirements.txt \
     && rm -rf /usr/local/lib/python3.12/site-packages/pip \
               /usr/local/lib/python3.12/site-packages/_pytest \
               /usr/local/lib/python3.12/site-packages/pytest* \
-    && find /usr/local/lib/python3.12/site-packages -type d \( -name '__pycache__' -o -name 'tests' \) -prune -exec rm -rf {} +
+    && find /usr/local/lib/python3.12/site-packages -type d -name tests -prune -exec rm -rf {} + \
+    && find /usr/local/lib/python3.12 -type d -name __pycache__ -prune -exec rm -rf {} + \
+    && python -m compileall -q -x 'site-packages/(twilio|pglast)/' /usr/local/lib/python3.12
 
 # Application source comes last: changes here invalidate only this layer.
 COPY --from=source --chown=app:app /src/ /app/

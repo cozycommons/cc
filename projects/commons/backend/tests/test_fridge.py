@@ -6,11 +6,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fridge import routes
 from tests.dice_test_database import is_isolated_dice_test_database
+from tests.routed_app import routed_app
 
 needs_database = pytest.mark.skipif(
     not is_isolated_dice_test_database(os.environ) or not os.getenv('DICE_TEST_REST_URL'),
@@ -31,9 +31,8 @@ def sealed(size: int = 64) -> str:
 
 
 def api(client, user_id: str | None = None) -> TestClient:
-    app = FastAPI()
+    app = routed_app((routes.router, '/fridge'))
     app.state.fridge_supabase = client
-    app.include_router(routes.router, prefix='/fridge')
     if user_id:
         app.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=user_id)
         app.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=user_id)

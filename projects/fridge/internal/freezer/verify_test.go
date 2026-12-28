@@ -5,12 +5,16 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/cozycommons/cc/projects/fridge/internal/archive"
@@ -347,5 +351,100 @@ func TestVerifyFullDetectsCorruptPlainArchiveAndSealedTablePart(t *testing.T) {
 	rep, err = f.Verify(ctx, VerifyOptions{Ref: partSHA[:16], Full: true})
 	if err != nil || rep.Failed != 1 || rep.Results[0].ErrorCode != "integrity" {
 		t.Fatalf("corrupt sealed table part = %+v, %v", rep, err)
+	}
+}
+
+func TestVerifyFullDetectsCatalogBlockSizesThatDifferFromTheArchive(t *testing.T) {
+	k := testKeys(t)
+	cacheDir := t.TempDir()
+	f, err := Open(remote.Local{Root: t.TempDir()}, k, cacheDir, "Test Host/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { f.Close() }()
+	data := make([]byte, 1<<20)
+	rand.Read(data)
+	src := filepath.Join(t.TempDir(), "clip.mp4")
+	write(t, src, data)
+	freeze := func(name string, opts FreezeOptions) *Summary {
+		t.Helper()
+		opts.Namespace, opts.Name, opts.Class = "games/test", name, "irreplaceable"
+		s, err := f.Freeze(ctx, src, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	variable := freeze("variable", FreezeOptions{Profile: archive.ProfileVideo})
+	write(t, src, data[:len(data)-1])
+	fixed := freeze("fixed", FreezeOptions{Block: 512 << 10})
+
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(cacheDir, "catalog.sqlite"))+"?_pragma=busy_timeout(15000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	const (
+		toRuns   = "INSERT INTO member_runs SELECT object_id, path, block, lens, sealed_sha256, '%s' FROM member_blocks WHERE object_id='%s'; DELETE FROM member_blocks WHERE object_id='%[2]s'"
+		toBlocks = "INSERT INTO member_blocks SELECT object_id, path, %d, lens, sealed_sha256 FROM member_runs WHERE object_id='%s'; DELETE FROM member_runs WHERE object_id='%[2]s'"
+	)
+	verify := func(s *Summary) VerifyResult {
+		t.Helper()
+		rep, err := f.Verify(ctx, VerifyOptions{Ref: s.ID, Full: true})
+		if err != nil || len(rep.Results) != 1 {
+			t.Fatalf("verify = %+v, %v", rep, err)
+		}
+		return rep.Results[0]
+	}
+	for _, s := range []*Summary{variable, fixed} {
+		if res := verify(s); !res.OK {
+			t.Fatalf("healthy: %+v", res)
+		}
+	}
+	for _, c := range []struct {
+		name string
+		s    *Summary
+		sql  string
+	}{
+		{"swapped", variable, fmt.Sprintf("UPDATE member_runs SET runs='[[524288,1],[262144,2]]' WHERE object_id='%s'", variable.ID)},
+		{"missing", variable, fmt.Sprintf(toBlocks, 400<<10, variable.ID)},
+		{"invented", fixed, fmt.Sprintf(toRuns, "[[524287,1],[524288,1]]", fixed.ID)},
+	} {
+		if _, err := db.Exec(c.sql); err != nil {
+			t.Fatal(err)
+		}
+		layouts, err := f.Catalog.Layouts(c.s.ID)
+		if err != nil || len(layouts) != 1 {
+			t.Fatalf("%s: layouts = %v, %v", c.name, layouts, err)
+		}
+		for _, l := range layouts {
+			if err := l.Check(); err != nil {
+				t.Fatalf("%s: Check alone already catches this: %v", c.name, err)
+			}
+		}
+		if res := verify(c.s); res.OK || res.ErrorCode != "integrity" {
+			t.Fatalf("%s: %+v", c.name, res)
+		}
+	}
+
+	// A layout the backfill refuses is derived from the archive, with the archive's own block sizes.
+	if _, err := db.Exec(`DELETE FROM member_blocks WHERE object_id=?1;
+		UPDATE objects SET meta=replace(meta, '[262144,2]', '[262144,9]') WHERE id=?1`, variable.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if f, err = Open(f.Remote, k, cacheDir, "Test Host/1"); err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.Catalog.Object(variable.ID)
+	if err != nil || o == nil || !strings.Contains(string(o.Meta), "[262144,9]") {
+		t.Fatalf("object = %+v, %v", o, err)
+	}
+	l, err := f.MemberLayout(ctx, o, "clip.mp4")
+	if err != nil || l.Check() != nil || !slices.Equal(l.Runs, []archive.Run{{256 << 10, 2}, {512 << 10, 1}}) {
+		t.Fatalf("derived layout = %+v, %v", l, err)
+	}
+	if res := verify(variable); !res.OK {
+		t.Fatalf("after the fallback: %+v", res)
 	}
 }

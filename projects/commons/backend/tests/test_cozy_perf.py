@@ -3,8 +3,6 @@ import asyncio
 import json
 import os
 import re
-import subprocess
-import sys
 import threading
 from functools import partial
 from itertools import count
@@ -25,6 +23,7 @@ from cozy_perf.limiter import BackpressureMiddleware, LoadGauge
 from cozy_perf.ring import PerfRing, record_thaw
 from fridge.metrics import ThawClock
 from route_usage import RouteTemplates, RouteUsage, RouteUsageMiddleware
+from tests.workers import run_python
 
 BACKEND = Path(__file__).resolve().parents[1]
 CANONICAL = BACKEND.parents[2] / "packages/cozy-perf/schema.json"
@@ -545,32 +544,39 @@ def test_a_slow_thaw_goes_into_the_ring_in_its_three_parts():
 
 
 WIRED = '''
-import sys
+import json, sys
 sys.path.insert(0, {backend!r})
 import main
 order = [item.cls.__name__ for item in main.app.user_middleware]
 gate = next((item.kwargs for item in main.app.user_middleware if item.cls.__name__ == "BackpressureMiddleware"), {{}})
-print(main.json.dumps([order, main.app.state.perf_ring.enabled, gate.get("max_bulk"), gate.get("max_lag_ms")]))
+print(json.dumps([order, main.app.state.perf_ring.enabled, gate.get("max_bulk"), gate.get("max_lag_ms")]))
 '''
 
 
-def wired(**settings):
+@pytest.fixture(scope="module")
+def wired():
+    """What the app wires up without and with the settings, from two interpreters at once."""
     keep = {name: value for name, value in os.environ.items() if not name.startswith(("PERF_", "BACKPRESSURE_"))}
-    done = subprocess.run([sys.executable, "-c", WIRED.format(backend=str(BACKEND))], cwd=BACKEND, capture_output=True, text=True, env={
-        **keep, "DICE_LOCAL_HARNESS": "true", "SUPABASE_URL": "http://127.0.0.1:54321", "SUPABASE_SERVICE_KEY": "synthetic-local-service-key",
-        "OPENROUTER_API_KEY": "disabled-for-local-dice-testing", "ENABLE_SCHEDULER": "false", **settings})
-    assert done.returncode == 0, done.stderr[-2000:]
-    return json.loads(done.stdout.splitlines()[-1])
+    env = {**keep, "DICE_LOCAL_HARNESS": "true", "SUPABASE_URL": "http://127.0.0.1:54321", "SUPABASE_SERVICE_KEY": "synthetic-local-service-key",
+           "OPENROUTER_API_KEY": "disabled-for-local-dice-testing", "ENABLE_SCHEDULER": "false"}
+    configured = {**env, "BACKPRESSURE_MAX_BULK": "96", "BACKPRESSURE_MAX_LAG_MS": "1500", "PERF_INGEST_URL": "http://127.0.0.1:9/v1"}
+    code = WIRED.format(backend=str(BACKEND))
+    runs = run_python({"unset": (code, BACKEND, env), "configured": (code, BACKEND, configured)})
+
+    def result(name):
+        done = runs[name]
+        assert done.returncode == 0, done.stderr[-2000:]
+        return json.loads(done.stdout.splitlines()[-1])
+    return result
 
 
-def test_the_api_sheds_nothing_and_records_nothing_until_it_is_set_up():
-    order, recording, *_ = wired()
+def test_the_api_sheds_nothing_and_records_nothing_until_it_is_set_up(wired):
+    order, recording, *_ = wired("unset")
     assert "BackpressureMiddleware" not in order and recording is False
 
 
-def test_a_browser_can_read_the_503_and_a_shed_request_costs_no_route_lookup():
-    order, recording, max_bulk, max_lag_ms = wired(
-        BACKPRESSURE_MAX_BULK="96", BACKPRESSURE_MAX_LAG_MS="1500", PERF_INGEST_URL="http://127.0.0.1:9/v1")
+def test_a_browser_can_read_the_503_and_a_shed_request_costs_no_route_lookup(wired):
+    order, recording, max_bulk, max_lag_ms = wired("configured")
     assert order.index("ChefsComputeCors") < order.index("BackpressureMiddleware") < order.index("RouteUsageMiddleware")
     assert (recording, max_bulk, max_lag_ms) == (True, 96, 1500)
 

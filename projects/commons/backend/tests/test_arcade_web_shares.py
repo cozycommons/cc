@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from fastmcp.exceptions import ToolError
 
@@ -19,6 +18,7 @@ from arcade.origin import PlayerOriginGuard
 from arcade.package_store import PackageStore, unpack
 from arcade.routes import current_user, current_user_live, router, store
 from arcade.shares import SHARE_STORAGE_KEY, WebShareStore
+from tests.routed_app import routed_app
 from tests.test_arcade_agent_tools import Client
 
 PLAYER = "https://play.example.test"
@@ -147,11 +147,10 @@ def _make_app(monkeypatch, origin: str | None = PLAYER, game_id: str = "halo-ce"
     raw_pkg = web_bundle_package_bytes(game_id=game_id)
     published = pkg_store.publish(raw_pkg, admin.id)
 
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = client
     app.state.arcade_packages = pkg_store
     app.state.arcade_web_shares = share_store
-    app.include_router(router, prefix="/arcade")
     app.add_middleware(PlayerOriginGuard, origin=origin)
     app.dependency_overrides[current_user] = lambda: admin
     app.dependency_overrides[current_user_live] = lambda: admin
@@ -615,10 +614,10 @@ def test_handheld_cores_are_cached_across_launches_and_missing_ones_are_plain_40
 
 
 def test_main_middleware_preserves_cache_control_for_versioned_arcade_assets(monkeypatch):
-    import asyncio
     import importlib
     import sys
     from unittest.mock import MagicMock
+    from private_responses import PrivateResponses
     from starlette.responses import Response as StarletteResponse
 
     was_loaded = "main" in sys.modules
@@ -630,20 +629,19 @@ def test_main_middleware_preserves_cache_control_for_versioned_arcade_assets(mon
     try:
         commons_main = importlib.import_module("main")
 
-        async def _run(path: str, initial_cc: str) -> str:
-            req = SimpleNamespace(url=SimpleNamespace(path=path))
-            async def _next(_req):
-                return StarletteResponse(b"ok", headers={"Cache-Control": initial_cc})
-            resp = await commons_main.private_admin_responses(req, _next)
-            return resp.headers.get("Cache-Control", "")
+        assert PrivateResponses in [layer.cls for layer in commons_main.app.user_middleware]
+
+        def _run(path: str, initial_cc: str) -> str:
+            app = PrivateResponses(StarletteResponse(b"ok", headers={"Cache-Control": initial_cc}))
+            return TestClient(app).get(path).headers["Cache-Control"]
 
         digest = "a" * 64
-        assert asyncio.run(_run(f"/arcade/v/{digest}/assets/web/halo-ce/halo.wasm", "private, max-age=31536000, immutable")) == "private, max-age=31536000, immutable"
-        assert asyncio.run(_run("/arcade/guest/catalog", "public, max-age=30, stale-while-revalidate=300")) == "public, max-age=30, stale-while-revalidate=300"
-        assert asyncio.run(_run("/arcade/guest/sessions", "public, max-age=30")) == "private, no-store"
-        assert asyncio.run(_run(f"/arcade/v/{digest}/player/ruffle.js", "private, max-age=21600, immutable")) == "private, max-age=21600, immutable"
-        assert asyncio.run(_run(f"/arcade/v/{digest}/compat/state", "public, max-age=60")) == "private, no-store"
-        assert asyncio.run(_run("/arcade/w/wl.abc.def/halo.wasm", "public, max-age=60")) == "private, no-store"
+        assert _run(f"/arcade/v/{digest}/assets/web/halo-ce/halo.wasm", "private, max-age=31536000, immutable") == "private, max-age=31536000, immutable"
+        assert _run("/arcade/guest/catalog", "public, max-age=30, stale-while-revalidate=300") == "public, max-age=30, stale-while-revalidate=300"
+        assert _run("/arcade/guest/sessions", "public, max-age=30") == "private, no-store"
+        assert _run(f"/arcade/v/{digest}/player/ruffle.js", "private, max-age=21600, immutable") == "private, max-age=21600, immutable"
+        assert _run(f"/arcade/v/{digest}/compat/state", "public, max-age=60") == "private, no-store"
+        assert _run("/arcade/w/wl.abc.def/halo.wasm", "public, max-age=60") == "private, no-store"
     finally:
         if not was_loaded:
             sys.modules.pop("main", None)

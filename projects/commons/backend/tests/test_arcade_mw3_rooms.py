@@ -2,7 +2,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade import fridge_maps
@@ -11,6 +10,7 @@ from arcade.mw3_rooms import router as rooms_router
 from arcade.openbf_relay import router as relay_router
 from arcade.openbf_rooms import OpenbfRoomHub, room_store
 from arcade.routes import current_user
+from tests.routed_app import routed_app
 
 
 class Names:
@@ -20,9 +20,7 @@ class Names:
 
 @pytest.fixture
 def env():
-    app = FastAPI()
-    app.include_router(rooms_router, prefix="/arcade")
-    app.include_router(relay_router, prefix="/arcade")
+    app = routed_app((rooms_router, "/arcade"), (relay_router, "/arcade"))
     app.state.arcade_mw3_rooms = Mw3RoomHub(max_rooms=2, max_players=2)
     app.state.arcade_openbf_rooms = OpenbfRoomHub(max_rooms=1)
     active = {}

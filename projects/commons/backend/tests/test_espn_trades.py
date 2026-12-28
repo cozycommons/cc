@@ -20,12 +20,12 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from espn import espn_client, routes, trades
 from espn.accounts import AccountError
 from espn.espn_client import EspnClient, EspnError
+from tests.routed_app import routed_app
 
 PG, SG, SF, PF, C, G, F, UTIL, BE, IR = 0, 1, 2, 3, 4, 5, 6, 11, 12, 13
 SWID = "{SWID-1}"
@@ -574,8 +574,7 @@ def test_post_trade_transaction_wire_shape(monkeypatch):
 
 @pytest.fixture()
 def trades_app(monkeypatch):
-    application = FastAPI()
-    application.include_router(routes.router, prefix="/espn")
+    application = routed_app((routes.router, "/espn"))
     db = FakeSupabase()
     application.state.supabase = db
     client = FakeClient()

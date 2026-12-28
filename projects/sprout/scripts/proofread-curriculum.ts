@@ -25,10 +25,10 @@ const str = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 const wide = "a e ai ao ou an en ang eng ong u uo ui uan un";
 const front = "i ia ie iao iu ian in iang ing iong u ue uan un";
 const finals: Record<string, string> = {
-  "": "a o e ai ei ao ou an en ang eng er yi ya ye yao you yan yin yang ying yo yong wu wa wo wai wei wan wen wang weng yu yue yuan yun ng m hm",
+  "": "a o e ai ei ao ou an en ang eng er yi ya ye yao you yai yan yin yang ying yo yong wu wa wo wai wei wan wen wang weng yu yue yuan yun ng m hm",
   b: "a o ai ei ao an en ang eng i ie iao ian in ing u", p: "a o ai ei ao ou an en ang eng i ie iao ian in ing u",
   m: "a o e ai ei ao ou an en ang eng i ie iao iu ian in ing u", f: "a o ei ou an en ang eng u",
-  d: `${wide} ei i ie iao iu ian ing`, t: "a e ai ao ou an ang eng ong i ie iao ian ing u uo ui uan un",
+  d: `${wide} ei i ia ie iao iu ian ing`, t: "a e ai ao ou an ang eng ong i ie iao ian ing u uo ui uan un",
   n: "a e ai ei ao ou an en ang eng ong i ie iao iu ian in iang ing u uo uan ü üe",
   l: "a o e ai ei ao ou an ang eng ong i ia ie iao iu ian in iang ing u uo uan un ü üe",
   g: `${wide} ei ua uai uang`, k: `${wide} ua uai uang`, h: `${wide} ei ua uai uang`, j: front, q: front, x: front,
@@ -37,7 +37,7 @@ const finals: Record<string, string> = {
 };
 const pinyin = new Set(Object.entries(finals).flatMap(([initial, ends]) => ends.split(" ").map((end) => initial + end)));
 const jyutping =
-  /^(?:(?:ng|gw|kw|[bpmfdtnlgkhwzcsj])?(?:a(?:a?[iumnptk]|a?ng|a)?|e(?:[iumnptk]|ng)?|i(?:[umnptk]|ng)?|o(?:[iunt]|ng|k)?|oe(?:ng|k|t)?|eo[int]|u(?:[int]|ng|k)?|yu[nt]?)|m|ng)[1-6]$/;
+  /^(?:(?:ng|gw|kw|[bpmfdtnlgkhwzcsj])?(?:a(?:a?[iumnptk]|a?ng|a)?|e(?:[iumnptk]|ng)?|i(?:[umnptk]|ng)?|o(?:[iunt]|ng|k)?|oe(?:ng|k|t)?|eo[int]|u(?:[int]|ng|k)?|yu[nt]?)|h?m|h?ng)(?<!^yu[nt]?)[1-6]$/;
 
 const toneOf = (reading: string) => toneOfReading(cmn, reading);
 
@@ -56,10 +56,10 @@ function pinyinProblem(syllable: string): [Rule, string] | null {
 /** Words whose reading is often picked from the wrong entry. `at` is the character in question. */
 const words: { language: Language; pattern: RegExp; at: number; readings: string[]; rule: Rule }[] = [
   { language: cmn, pattern: /[聽听覺觉吃喝看說说講讲做寫写走跑記记認认懂捨舍曉晓來来顯显懶懒拿買买睡過过]得/g, at: 1, readings: ["de"], rule: "de" },
-  { language: cmn, pattern: /(?<![聽听吃喝看說说講讲做寫写走跑記记認认懂來来拿買买睡過过])得到|獲得|获得|取得/g, at: -1, readings: ["dé"], rule: "de" },
+  { language: cmn, pattern: /(?<![聽听覺觉吃喝看說说講讲做寫写走跑記记認认懂來来拿買买睡過过找見见用碰摸聞闻等趕赶學学抓])得到|獲得|获得|取得/g, at: -1, readings: ["dé"], rule: "de" },
   { language: cmn, pattern: /看家人/g, at: 0, readings: ["kàn"], rule: "word-reading" },
   { language: yue, pattern: /看家人/g, at: 0, readings: ["hon3"], rule: "word-reading" },
-  { language: cmn, pattern: /看(?:家(?!人)|守|護|护|管)/g, at: 0, readings: ["kān"], rule: "word-reading" },
+  { language: cmn, pattern: /看(?:家(?![人具長长裡里裏事])|守|護|护|管)/g, at: 0, readings: ["kān"], rule: "word-reading" },
   { language: cmn, pattern: /[還还](?=[有是沒没])/g, at: 0, readings: ["hái"], rule: "word-reading" },
   { language: cmn, pattern: /銀行|银行/g, at: 1, readings: ["háng"], rule: "word-reading" },
   { language: cmn, pattern: /睡覺|睡觉/g, at: 1, readings: ["jiào"], rule: "word-reading" },
@@ -161,7 +161,7 @@ export function proofread(sources: readonly Source[]) {
       const citation = char === "一" ? 1 : 4;
       const tone = toneOf(readings[i]);
       const next = after ? (/[個个]/.test(after) ? 4 : toneOf(readings[i + 1])) : 0;
-      const counting = char === "一" && (/[第十期拜週周統统唯之初零百]/.test(before) || /[月號号二三四五六七八九十]/.test(after));
+      const counting = char === "一" && (/[第十期拜週周統统唯之初零百]/.test(before) || (/[萬万]/.test(before) && !/[一二三四五六七八九十百千兩两]/.test(chars[i - 2] ?? "")) || /[月號号二三四五六七八九十零]/.test(after) || (/[加減减乘送]/.test(after) && /[一二三四五六七八九十兩两幾几]/.test(chars[i + 2] ?? "")));
       if (next === 5 || (char === "不" && tone === 5) || (char === "一" && /[樓楼年班級级]/.test(after))) return;
       const spoken = next === 0 || counting ? citation : next === 4 ? 2 : 4;
       if (tone !== spoken && tone !== citation) return report(rule, at, `${char} in ${text} is read ${readings[i]}`);
