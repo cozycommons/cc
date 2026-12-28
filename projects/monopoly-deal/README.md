@@ -79,7 +79,7 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `coach/advice.rs` | 552 | Tactical tags, the planned turn and "Why not #2?". |
 | `coach/notes.rs` | 251 | Why a rival played a card, told from the public table only. |
 | `describe.rs` | 722 | Readable names for cards, actions and decisions, shared by the web server and the WASM API. |
-| `puzzles.rs` | 547 | Eighteen fixed puzzles, each checked against the engine. |
+| `puzzles.rs` | 836 | Thirty fixed puzzles, each checked against the engine. |
 | `wasm_api.rs` | 1,823 | JSON API for the browser over a small C ABI: games, coaching, review, branches, puzzles and AI games to watch. |
 | `json.rs` | 302 | Small JSON reader and writer. |
 | `cli_play.rs` | 1,546 | Interactive terminal tabletop & live Apex Coach (`md-arena play <classic\|no_mercy> [players] [bot]`). |

@@ -1726,7 +1726,7 @@ mod tests {
         let mut engine = Engine::default();
         let info = ask(&mut engine, r#"{"cmd":"info"}"#);
         assert_eq!(rows(&info, "bot_tiers").len(), 5);
-        assert_eq!(rows(&info, "puzzles").len(), 18);
+        assert_eq!(rows(&info, "puzzles").len(), 30);
         for p in rows(&info, "puzzles") {
             let start = format!(r#"{{"cmd":"start_puzzle","puzzle_id":"{}"}}"#, p.get_str("id").unwrap());
             let snap = ask(&mut engine, &start);
