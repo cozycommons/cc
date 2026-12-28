@@ -1,7 +1,9 @@
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from contextlib import closing, contextmanager
 import json
 import os
+from pathlib import Path
+import sqlite3
 import threading
 import time
 from types import SimpleNamespace
@@ -80,6 +82,57 @@ def test_restart_dedup_and_project_isolation(queue):
         queue.submit('alpha', 'os.system@1', {})
     with pytest.raises(ValueError):
         queue.submit('alpha', job['type'], {'extra': True})
+
+
+def test_every_connection_uses_the_tuned_wal_settings(queue):
+    def setting(db, name):
+        return db.execute(f'PRAGMA {name}').fetchone()[0]
+
+    with queue.transaction() as first:
+        pass
+    with queue.transaction(timeout=2) as second:
+        assert second is not first
+        for db in (second, queue.keeper):
+            assert setting(db, 'journal_mode') == 'wal'
+            assert setting(db, 'synchronous') == 1  # NORMAL
+            assert setting(db, 'cache_size') == -16000
+            assert setting(db, 'temp_store') == 2  # MEMORY
+        # Each caller's own busy timeout still applies; the health check relies on a short one.
+        assert setting(second, 'busy_timeout') == 2000
+        assert setting(queue.keeper, 'busy_timeout') == 30000
+
+
+def test_commits_stay_in_the_wal_between_transactions(queue):
+    wal = Path(queue.path + '-wal')
+    before = Path(queue.path).read_bytes()
+    job = queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'})
+    # A checkpoint on every close would write the main file and remove the log.
+    assert wal.stat().st_size > 0
+    assert Path(queue.path).read_bytes() == before
+    assert wal.stat().st_mode & 0o077 == 0
+    # A read-only reader, such as the backup script, still sees the commit.
+    with closing(sqlite3.connect(f'file:{queue.path}?mode=ro', uri=True)) as reader:
+        assert reader.execute('SELECT id FROM jobs').fetchall() == [(job['id'],)]
+
+
+def test_existing_rollback_journal_database_becomes_wal_once_its_lock_is_released(tmp_path):
+    path = tmp_path / 'jobs.sqlite3'
+    old = sqlite3.connect(path, check_same_thread=False)
+    old.execute('CREATE TABLE kept (value TEXT)')
+    old.execute("INSERT INTO kept VALUES ('before')")
+    old.commit()
+    assert old.execute('PRAGMA journal_mode').fetchone() == ('delete',)
+    old.execute('BEGIN IMMEDIATE')
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        opening = pool.submit(Queue, path, Registry.load(MODULES))
+        with pytest.raises(FutureTimeout):
+            opening.result(timeout=0.2)
+        old.rollback()
+        old.close()
+        queue = opening.result(timeout=10)
+    with queue.transaction() as db:
+        assert db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+        assert db.execute('SELECT value FROM kept').fetchone()[0] == 'before'
 
 
 def test_concurrent_claim_and_capacity(queue):

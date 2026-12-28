@@ -1,4 +1,5 @@
 import asyncio
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from time import sleep
 from types import SimpleNamespace
@@ -57,7 +58,59 @@ def test_ready_checks_database_and_core_schema():
     response = _client(supabase).get("/ready")
     assert response.status_code == 200
     assert response.json() == {"status": "ready"}
-    assert supabase.tables == ["dice_release_readiness", "trips_release_readiness", "floor_planner_release_readiness", "cc_mcp_release_readiness", "fridge_release_readiness"]
+    # The full check runs in parallel, so only the set of schemas is fixed, not their order.
+    assert sorted(supabase.tables) == ["cc_mcp_release_readiness", "dice_release_readiness", "floor_planner_release_readiness", "fridge_release_readiness", "trips_release_readiness"]
+
+
+def test_a_full_check_runs_every_schema_at_the_same_time():
+    # Each check waits for all the others to start, so a serial check breaks the barrier and fails.
+    together = threading.Barrier(len(service_health._REQUIRED_SCHEMAS), timeout=1)
+
+    class Overlapping(_Supabase):
+        def rpc(self, name):
+            query = super().rpc(name)
+            together.wait()
+            return query
+
+    supabase = Overlapping()
+    assert _client(supabase).get("/ready").status_code == 200
+    assert sorted(supabase.tables) == sorted(service_health._REQUIRED_SCHEMAS)
+
+
+def test_the_real_client_sends_the_full_check_in_parallel():
+    together = threading.Barrier(len(service_health._REQUIRED_SCHEMAS), timeout=1)
+    paths = []
+
+    class Rest(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            paths.append(self.path)
+            try:
+                together.wait()
+                body = b"true"
+            except threading.BrokenBarrierError:
+                body = b"false"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Rest)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        supabase = service_health.readiness_client(
+            f"http://127.0.0.1:{server.server_port}", "sb_publishable_ci_placeholder")
+        assert _client(supabase).get("/ready").json() == {"status": "ready"}
+        supabase.postgrest.session.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert sorted(paths) == sorted(f"/rest/v1/rpc/{name}" for name in service_health._REQUIRED_SCHEMAS)
 
 
 def test_ready_fails_when_trips_schema_is_not_ready():
@@ -104,7 +157,7 @@ def test_readiness_client_drops_a_stalled_connection_with_the_probe():
 
 def test_ready_has_a_bounded_timeout(monkeypatch):
     monkeypatch.setattr(service_health, "_READINESS_TIMEOUT_SECONDS", 0.001)
-    monkeypatch.setattr(service_health, "_check_required_schema", lambda _client: sleep(0.05))
+    monkeypatch.setattr(service_health, "_check_schema", lambda *_: sleep(0.05))
     response = _client(_Supabase()).get("/ready")
     assert response.status_code == 503
     assert response.json() == {"status": "not_ready", "reason": "database_timeout"}
@@ -128,8 +181,9 @@ def clock(monkeypatch):
 
 
 def _probe(client, supabase):
+    """The status and the schemas checked, in `SCHEMAS` order because a full check runs in parallel."""
     supabase.tables.clear()
-    return client.get("/ready").status_code, list(supabase.tables)
+    return client.get("/ready").status_code, sorted(supabase.tables, key=SCHEMAS.index)
 
 
 def test_ready_makes_one_check_in_turn_while_the_full_result_is_fresh(clock):
@@ -203,7 +257,7 @@ def test_a_late_success_does_not_bring_back_a_cleared_result(clock):
         await late
         after = _Supabase()
         await service_health._attest(state, after)
-        return after.tables
+        return sorted(after.tables, key=SCHEMAS.index)
 
     assert asyncio.run(race()) == SCHEMAS
 
