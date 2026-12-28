@@ -1,5 +1,6 @@
 import type { BiteItem, LaneType } from "../../../src/contracts/watch.ts";
 import { hasStarterContent, starterLanguages, type StarterLanguage } from "../languages";
+import { starterAudio } from "../starterAudio";
 import { syllablesOf } from "../words/syllables";
 
 export type Pool = [BiteItem[], BiteItem[], BiteItem[]];
@@ -29,7 +30,8 @@ function base({ lane, id, title, intro, lines, patterns = [] }: Dish) {
     phrases: lines.map(([text, reading, english], i) => {
       const syllables = syllablesOf(lane, text, reading);
       if (!syllables) throw new Error(`${id}: one reading per character`);
-      return { id: `p${i + 1}`, text, english, syllables, audio: null, f0: null };
+      const phrase = `p${i + 1}`;
+      return { id: phrase, text, english, syllables, audio: starterAudio(lane, id, phrase, text), f0: null };
     }),
   };
 }
@@ -48,7 +50,8 @@ const reply = (dish: Dish): BiteItem => ({
 const yue = "cantonese" as const;
 const cmn = "mandarin" as const;
 
-export const familyWeek: Record<StarterLanguage, Pool> = {
+/** Two weeks for each slot, so a learner with no library meets nothing twice in fourteen days. */
+export const starterBites: Record<StarterLanguage, Pool> = {
   cantonese: [
     [
       learn({
@@ -104,6 +107,20 @@ export const familyWeek: Record<StarterLanguage, Pool> = {
           ["你笑起上嚟好似你爸爸。", "nei5 siu3 hei2 soeng5 lei4 hou2 ci5 nei5 baa4 baa1", "You look like your dad when you smile."],
         ],
       }),
+      learn({ lane: yue, id: "where-are-my-keys", title: "Oh, it's here · 原來", intro: "原來 marks the moment you find it.",
+        patterns: ["jyun4-loi4"], lines: [["原來喺度", "jyun4 loi4 hai2 dou6", "So it was here"], ["條鎖匙原來喺我個袋度！", "tiu4 so2 si4 jyun4 loi4 hai2 ngo5 go3 doi2 dou6", "The key was in my bag all along!"]] }),
+      learn({ lane: yue, id: "take-an-umbrella", title: "Remember to · 記得", intro: "記得 plus a verb is a kind reminder.",
+        lines: [["記得帶遮", "gei3 dak1 daai3 ze1", "Remember your umbrella"], ["聽日會落雨，記得帶遮。", "ting1 jat6 wui5 lok6 jyu5 gei3 dak1 daai3 ze1", "It'll rain tomorrow, so remember your umbrella."]] }),
+      learn({ lane: yue, id: "greens-before-dessert", title: "A bit more · 多啲", intro: "Put 多啲 after the verb to ask for more of it.",
+        lines: [["食多啲", "sik6 do1 di1", "Eat some more"], ["食多啲菜，先至有甜品。", "sik6 do1 di1 coi3 sin1 zi3 jau5 tim4 ban2", "Eat more greens, then there's dessert."]] }),
+      learn({ lane: yue, id: "table-by-the-window", title: "Table for four · 四位", intro: "位 counts guests politely.",
+        lines: [["四位，唔該", "sei3 wai2 m4 goi1", "Table for four, please"], ["四位，唔該，有冇靠窗嘅位？", "sei3 wai2 m4 goi1 jau5 mou5 kaau3 coeng1 ge3 wai2", "Four of us, please. Is there a table by the window?"]] }),
+      learn({ lane: yue, id: "wait-for-the-green-light", title: "This first · 先", intro: "先 at the end says do this before anything else.",
+        lines: [["等綠燈先", "dang2 luk6 dang1 sin1", "Wait for the green light first"], ["過馬路要等綠燈先。", "gwo3 maa5 lou6 jiu3 dang2 luk6 dang1 sin1", "Wait for the green light before you cross the road."]] }),
+      learn({ lane: yue, id: "puppy-behind-the-sofa", title: "Where is it? · 喺…後面", intro: "喺 says where, and 後面 says behind.",
+        lines: [["喺梳化後面", "hai2 so1 faa2 hau6 min6", "Behind the sofa"], ["隻狗仔喺梳化後面匿埋咗。", "zek3 gau2 zai2 hai2 so1 faa2 hau6 min6 nei1 maai4 zo2", "The puppy is hiding behind the sofa."]] }),
+      learn({ lane: yue, id: "same-as-you", title: "Same as · 同…一樣", intro: "同 comes before the person, 一樣 after.",
+        lines: [["同你一樣", "tung4 nei5 jat1 joeng6", "Same as you"], ["我要一碗雲吞麵，同你一樣。", "ngo5 jiu3 jat1 wun2 wan4 tan1 min6 tung4 nei5 jat1 joeng6", "I'll have a bowl of wonton noodles, same as you."]] }),
     ],
     [
       learn({
@@ -161,6 +178,20 @@ export const familyWeek: Record<StarterLanguage, Pool> = {
           ["其實唔辣㗎，你試吓先啦。", "kei4 sat6 m4 laat6 gaa3 nei5 si3 haa5 sin1 laa1", "It's actually not spicy, just try it first."],
         ],
       }),
+      learn({ lane: yue, id: "only-saturday", title: "I thought… · 以為…原來", intro: "以為 is what you believed, 原來 is what was true.",
+        patterns: ["ji5-wai4-jyun4-loi4"], lines: [["我以為今日係星期日", "ngo5 ji5 wai4 gam1 jat6 hai6 sing1 kei4 jat6", "I thought today was Sunday"], ["我以為今日係星期日，原來先星期六。", "ngo5 ji5 wai4 gam1 jat6 hai6 sing1 kei4 jat6 jyun4 loi4 sin1 sing1 kei4 luk6", "I thought today was Sunday, but it's only Saturday."]] }),
+      learn({ lane: yue, id: "movie-then-dessert", title: "And then · 跟住", intro: "跟住 moves the story to the next thing.",
+        patterns: ["gan1-zyu6"], lines: [["跟住去食糖水", "gan1 zyu6 heoi3 sik6 tong4 seoi2", "Then go for sweet soup"], ["我哋睇完戲，跟住去食糖水。", "ngo5 dei6 tai2 jyun4 hei3 gan1 zyu6 heoi3 sik6 tong4 seoi2", "We watched a movie, then went for sweet soup."]] }),
+      learn({ lane: yue, id: "too-hot-to-hike", title: "Meant to · 本來", intro: "本來 is the plan, 但係 is what got in the way.",
+        patterns: ["bun2-loi4", "daan6-hai6"], lines: [["本來想行山", "bun2 loi4 soeng2 haang4 saan1", "Meant to go hiking"], ["我哋本來想行山，但係太熱喇。", "ngo5 dei6 bun2 loi4 soeng2 haang4 saan1 daan6 hai6 taai3 jit6 laa3", "We meant to go hiking, but it's too hot."]] }),
+      learn({ lane: yue, id: "cheap-but-far", title: "Though · 不過", intro: "不過 agrees first, then adds the catch.",
+        patterns: ["bat1-gwo3"], lines: [["有啲遠", "jau5 di1 jyun5", "A bit far"], ["嗰間舖好平，不過有啲遠。", "go2 gaan1 pou3 hou2 peng4 bat1 gwo3 jau5 di1 jyun5", "That shop is cheap, though it's a bit far."]] }),
+      learn({ lane: yue, id: "better-every-time", title: "More and more · 越嚟越", intro: "越嚟越 plus an adjective says it keeps growing.",
+        lines: [["越嚟越叻", "jyut6 lei4 jyut6 lek1", "Better and better"], ["你煮餸越嚟越叻！", "nei5 zyu2 sung3 jyut6 lei4 jyut6 lek1", "You're getting better and better at cooking!"]] }),
+      learn({ lane: yue, id: "soup-without-sugar", title: "Soup vs. sugar · 湯 / 糖", intro: "湯 stays high and 糖 falls low. Only the tone tells them apart.",
+        lines: [["碗湯好甜", "wun2 tong1 hou2 tim4", "The soup is sweet"], ["呢碗湯冇落糖。", "ni1 wun2 tong1 mou5 lok6 tong4", "There's no sugar in this soup."]] }),
+      learn({ lane: yue, id: "five-minutes-to-go", title: "Only… left · 得返", intro: "得返 counts down what is left.",
+        lines: [["得返五分鐘", "dak1 faan1 ng5 fan1 zung1", "Only five minutes left"], ["得返五分鐘，要行快啲喇。", "dak1 faan1 ng5 fan1 zung1 jiu3 haang4 faai3 di1 laa3", "Only five minutes left, we have to walk faster."]] }),
     ],
     [
       reply({
@@ -218,6 +249,20 @@ export const familyWeek: Record<StarterLanguage, Pool> = {
           ["唔怪之得咁好飲！", "m4 gwaai3 zi1 dak1 gam3 hou2 jam2", "No wonder it's so good!"],
         ],
       }),
+      reply({ lane: yue, id: "on-the-bus", title: "Doing it now · 緊", intro: "緊 after a verb says it is happening now.",
+        lines: [["你去到邊呀？", "nei5 heoi3 dou3 bin1 aa3", "Where have you got to?"], ["我坐緊巴士，就快到。", "ngo5 co5 gan2 baa1 si2 zau6 faai3 dou3", "I'm on the bus, almost there."]] }),
+      reply({ lane: yue, id: "no-more-rice", title: "No need · 唔使", intro: "唔使 turns an offer down politely.",
+        lines: [["要唔要添飯？", "jiu3 m4 jiu3 tim1 faan6", "Want more rice?"], ["唔使喇，我好飽。", "m4 sai2 laa3 ngo5 hou2 baau2", "No thanks, I'm full."]] }),
+      reply({ lane: yue, id: "cheaper-for-two", title: "How much? · 幾多錢", intro: "蚊 is the everyday word for dollars.",
+        lines: [["呢個幾多錢？", "ni1 go3 gei2 do1 cin2", "How much is this?"], ["三十蚊，買兩個平啲。", "saam1 sap6 man1 maai5 loeng5 go3 peng4 di1", "Thirty dollars, cheaper if you buy two."]] }),
+      reply({ lane: yue, id: "free-for-dim-sum", title: "How about…? · 不如", intro: "不如 floats an idea.",
+        lines: [["星期六得唔得閒呀？", "sing1 kei4 luk6 dak1 m4 dak1 haan4 aa3", "Are you free on Saturday?"], ["得閒呀，不如去飲茶？", "dak1 haan4 aa3 bat1 jyu4 heoi3 jam2 caa4", "I am. How about dim sum?"]] }),
+      reply({ lane: yue, id: "feeling-better", title: "Better now · 好返", intro: "好返 says someone has recovered.",
+        lines: [["你好返未呀？", "nei5 hou2 faan1 mei6 aa3", "Are you better yet?"], ["好返好多喇，多謝關心。", "hou2 faan1 hou2 do1 laa3 do1 ze6 gwaan1 sam1", "Much better, thanks for asking."]] }),
+      reply({ lane: yue, id: "egg-tart-thief", title: "Actually · 其實", intro: "其實 lets the secret out.",
+        patterns: ["kei4-sat6"], lines: [["邊個食咗我個蛋撻？", "bin1 go3 sik6 zo2 ngo5 go3 daan6 taat1", "Who ate my egg tart?"], ["唔係我，其實係爺爺。", "m4 hai6 ngo5 kei4 sat6 hai6 je4 je4", "Not me. Actually, it was Grandpa."]] }),
+      reply({ lane: yue, id: "is-this-seat-taken", title: "Go ahead · 隨便", intro: "隨便 tells someone to go right ahead.",
+        lines: [["呢度有冇人呀？", "ni1 dou6 jau5 mou5 jan4 aa3", "Is anyone sitting here?"], ["冇人㗎，隨便啦！", "mou5 jan4 gaa3 ceoi4 bin2 laa1", "Nobody, go right ahead!"]] }),
     ],
   ],
   mandarin: [
@@ -258,6 +303,20 @@ export const familyWeek: Record<StarterLanguage, Pool> = {
         lines: [["不要說出來", "bú yào shuō chū lái", "Don't say it out loud"], ["奶奶的蛋糕是驚喜，不要說出來！", "nǎi nai de dàn gāo shì jīng xǐ bú yào shuō chū lái", "Grandma's cake is a surprise, so don't say a word!"]] }),
       learn({ lane: cmn, id: "bus-is-coming", title: "Hurry up · 快點", intro: "快點 hurries anyone along.",
         lines: [["快點穿鞋", "kuài diǎn chuān xié", "Hurry and put your shoes on"], ["快點穿鞋，公車快來了！", "kuài diǎn chuān xié gōng chē kuài lái le", "Hurry and put your shoes on, the bus is almost here!"]] }),
+      learn({ lane: cmn, id: "keys-in-the-bag", title: "Oh, it's here · 原來", intro: "原來 marks the moment you find it.",
+        patterns: ["yuan2-lai2"], lines: [["原來在這裡", "yuán lái zài zhè lǐ", "So it was here"], ["鑰匙原來在我的包包裡！", "yào shi yuán lái zài wǒ de bāo bāo lǐ", "The key was in my bag all along!"]] }),
+      learn({ lane: cmn, id: "rain-tomorrow", title: "Remember to · 記得", intro: "記得 plus a verb is a kind reminder.",
+        lines: [["記得帶傘", "jì de dài sǎn", "Remember your umbrella"], ["明天會下雨，記得帶傘。", "míng tiān huì xià yǔ jì de dài sǎn", "It'll rain tomorrow, so remember your umbrella."]] }),
+      learn({ lane: cmn, id: "eat-your-greens", title: "A bit more · 多…一點", intro: "多 goes before the verb and 一點 after it.",
+        lines: [["多吃一點", "duō chī yì diǎn", "Eat a little more"], ["多吃一點青菜，等一下有甜點。", "duō chī yì diǎn qīng cài děng yí xià yǒu tián diǎn", "Eat more greens, there's dessert in a bit."]] }),
+      learn({ lane: cmn, id: "window-seats", title: "By the window · 靠窗", intro: "的 ties the description to the seat.",
+        lines: [["靠窗的位子", "kào chuāng de wèi zi", "A table by the window"], ["我們四個人，有靠窗的位子嗎？", "wǒ men sì ge rén yǒu kào chuāng de wèi zi ma", "There are four of us. Is there a table by the window?"]] }),
+      learn({ lane: cmn, id: "green-light-first", title: "This first · 先", intro: "先 goes before the thing to do first.",
+        lines: [["先等綠燈", "xiān děng lǜ dēng", "Wait for the green light first"], ["過馬路要先等綠燈。", "guò mǎ lù yào xiān děng lǜ dēng", "Wait for the green light before you cross the road."]] }),
+      learn({ lane: cmn, id: "puppy-is-hiding", title: "Where is it? · 在…後面", intro: "在 says where, and 後面 says behind.",
+        lines: [["在沙發後面", "zài shā fā hòu miàn", "Behind the sofa"], ["小狗躲在沙發後面。", "xiǎo gǒu duǒ zài shā fā hòu miàn", "The puppy is hiding behind the sofa."]] }),
+      learn({ lane: cmn, id: "beef-noodles-too", title: "Same as · 跟…一樣", intro: "跟 comes before the person, 一樣 after.",
+        lines: [["跟你一樣", "gēn nǐ yí yàng", "Same as you"], ["我要一碗牛肉麵，跟你一樣。", "wǒ yào yì wǎn niú ròu miàn gēn nǐ yí yàng", "I'll have a bowl of beef noodles, same as you."]] }),
     ],
     [
       learn({
@@ -298,6 +357,20 @@ export const familyWeek: Record<StarterLanguage, Pool> = {
         patterns: ["dan4-shi4"], lines: [["差不多煮好了", "chà bu duō zhǔ hǎo le", "Almost done cooking"], ["湯差不多煮好了，但是還沒放鹽。", "tāng chà bu duō zhǔ hǎo le dàn shì hái méi fàng yán", "The soup is almost done, but I haven't added salt yet."]] }),
       learn({ lane: cmn, id: "too-sleepy-to-stop", title: "Even though · 雖然…但是", intro: "雖然 admits it, 但是 stays up anyway.",
         patterns: ["sui1-ran2", "dan4-shi4"], lines: [["還想再玩一下", "hái xiǎng zài wán yí xià", "Want to play a bit longer"], ["雖然很睏，但是我還想再玩一下。", "suī rán hěn kùn dàn shì wǒ hái xiǎng zài wán yí xià", "I'm sleepy, but I want to play a bit longer."]] }),
+      learn({ lane: cmn, id: "noodles-at-home", title: "Honestly · 說真的", intro: "說真的 makes a compliment sound sincere.",
+        patterns: ["shuo1-zhen1-de"], lines: [["比外面好吃", "bǐ wài miàn hǎo chī", "Tastier than eating out"], ["說真的，你煮的麵比外面好吃。", "shuō zhēn de nǐ zhǔ de miàn bǐ wài miàn hǎo chī", "Honestly, your noodles beat eating out."]] }),
+      learn({ lane: cmn, id: "movie-then-shaved-ice", title: "And then · 然後", intro: "然後 moves the story to the next thing.",
+        patterns: ["ran2-hou4"], lines: [["然後去吃冰", "rán hòu qù chī bīng", "Then go for shaved ice"], ["我們看完電影，然後去吃冰。", "wǒ men kàn wán diàn yǐng rán hòu qù chī bīng", "We watched a movie, then went for shaved ice."]] }),
+      learn({ lane: cmn, id: "rained-out-hike", title: "It ended up · 結果", intro: "本來 is the plan, 結果 is what happened instead.",
+        patterns: ["jie2-guo3"], lines: [["本來要去爬山", "běn lái yào qù pá shān", "Meant to go hiking"], ["我們本來要去爬山，結果下雨了。", "wǒ men běn lái yào qù pá shān jié guǒ xià yǔ le", "We meant to go hiking, but it ended up raining."]] }),
+      learn({ lane: cmn, id: "a-bit-far", title: "Though · 不過", intro: "不過 agrees first, then adds the catch.",
+        patterns: ["bu2-guo4"], lines: [["有點遠", "yǒu diǎn yuǎn", "A bit far"], ["那家店很便宜，不過有點遠。", "nà jiā diàn hěn pián yi bú guò yǒu diǎn yuǎn", "That shop is cheap, though it's a bit far."]] }),
+      learn({ lane: cmn, id: "better-and-better", title: "More and more · 越來越", intro: "越來越 plus an adjective says it keeps growing.",
+        lines: [["越來越厲害", "yuè lái yuè lì hài", "Better and better"], ["你做菜越來越厲害了！", "nǐ zuò cài yuè lái yuè lì hài le", "You're getting better and better at cooking!"]] }),
+      learn({ lane: cmn, id: "no-sugar-in-the-soup", title: "Soup vs. sugar · 湯 / 糖", intro: "湯 stays high and 糖 rises. Only the tone tells them apart.",
+        lines: [["湯很甜", "tāng hěn tián", "The soup is sweet"], ["這碗湯沒有放糖。", "zhè wǎn tāng méi yǒu fàng táng", "There's no sugar in this soup."]] }),
+      learn({ lane: cmn, id: "walk-a-little-faster", title: "Only… left · 只剩", intro: "只剩 counts down what is left.",
+        lines: [["只剩五分鐘", "zhǐ shèng wǔ fēn zhōng", "Only five minutes left"], ["只剩五分鐘，要走快一點。", "zhǐ shèng wǔ fēn zhōng yào zǒu kuài yì diǎn", "Only five minutes left, we have to walk faster."]] }),
     ],
     [
       reply({
@@ -338,12 +411,26 @@ export const familyWeek: Record<StarterLanguage, Pool> = {
         patterns: ["hao3-xiang4"], lines: [["他長高了好多！", "tā zhǎng gāo le hǎo duō", "They've gotten so tall!"], ["對啊，好像比我高了。", "duì a hǎo xiàng bǐ wǒ gāo le", "Yeah, they seem taller than me now."]] }),
       reply({ lane: cmn, id: "can-you-follow", title: "Can you follow? · 聽得懂", intro: "得 between a verb and its result says it is possible: 聽得懂, can understand. It is a light de.",
         lines: [["你聽得懂我說的話嗎？", "nǐ tīng de dǒng wǒ shuō de huà ma", "Can you understand what I'm saying?"], ["聽得懂，可是你說得有點快。", "tīng de dǒng kě shì nǐ shuō de yǒu diǎn kuài", "I can, but you speak a little fast."]] }),
+      reply({ lane: cmn, id: "almost-there", title: "Almost there · 快…了", intro: "快 and 了 wrap around what is about to happen.",
+        lines: [["你到哪裡了？", "nǐ dào nǎ lǐ le", "Where have you got to?"], ["我在公車上，快到了。", "wǒ zài gōng chē shàng kuài dào le", "I'm on the bus, almost there."]] }),
+      reply({ lane: cmn, id: "too-full-for-more", title: "No need · 不用", intro: "不用了 turns an offer down politely.",
+        lines: [["要不要再來一碗飯？", "yào bú yào zài lái yì wǎn fàn", "Want another bowl of rice?"], ["不用了，我好飽。", "bú yòng le wǒ hǎo bǎo", "No thanks, I'm full."]] }),
+      reply({ lane: cmn, id: "two-is-cheaper", title: "How much? · 多少錢", intro: "塊 is the everyday word for dollars.",
+        lines: [["這個多少錢？", "zhè ge duō shǎo qián", "How much is this?"], ["三十塊，買兩個比較便宜。", "sān shí kuài mǎi liǎng ge bǐ jiào pián yi", "Thirty dollars, cheaper if you buy two."]] }),
+      reply({ lane: cmn, id: "hot-pot-on-saturday", title: "Want to…? · 要不要", intro: "要不要 floats an idea.",
+        lines: [["你星期六有空嗎？", "nǐ xīng qí liù yǒu kòng ma", "Are you free on Saturday?"], ["有啊，要不要一起吃火鍋？", "yǒu a yào bú yào yì qǐ chī huǒ guō", "I am. Want to get hot pot together?"]] }),
+      reply({ lane: cmn, id: "much-better-now", title: "Much better · 好多了", intro: "好多了 says things have improved a lot.",
+        lines: [["你好一點了嗎？", "nǐ hǎo yì diǎn le ma", "Are you feeling better?"], ["好多了，謝謝關心。", "hǎo duō le xiè xie guān xīn", "Much better, thanks for asking."]] }),
+      reply({ lane: cmn, id: "pineapple-cake-thief", title: "Actually · 其實", intro: "其實 lets the secret out.",
+        patterns: ["qi2-shi2"], lines: [["誰吃了我的鳳梨酥？", "shéi chī le wǒ de fèng lí sū", "Who ate my pineapple cake?"], ["不是我，其實是爺爺。", "bú shì wǒ qí shí shì yé ye", "Not me. Actually, it was Grandpa."]] }),
+      reply({ lane: cmn, id: "have-a-seat", title: "Please do · 請", intro: "請 plus a verb invites someone kindly.",
+        lines: [["這裡有人坐嗎？", "zhè lǐ yǒu rén zuò ma", "Is anyone sitting here?"], ["沒有，請坐。", "méi yǒu qǐng zuò", "No, have a seat."]] }),
     ],
   ],
 };
 
 export const openPool = [0, 1, 2].map((slot) => [
-  ...new Set(starterLanguages.flatMap((lane) => familyWeek[lane][slot])),
+  ...new Set(starterLanguages.flatMap((lane) => starterBites[lane][slot])),
 ]) as Pool;
 
 const DAY_MS = 86_400_000;
@@ -351,7 +438,7 @@ const FIRST_MONDAY = 4;
 
 /** The slot's starter bites, in order from the day's own. None for a language without them. */
 export function dishesFrom(slot: number, lane: LaneType, day: string): BiteItem[] {
-  const dishes = hasStarterContent(lane) ? familyWeek[lane][slot - 1] : [];
+  const dishes = hasStarterContent(lane) ? starterBites[lane][slot - 1] : [];
   const count = Math.floor(Date.parse(day) / DAY_MS) - FIRST_MONDAY;
   const first = ((count % dishes.length) + dishes.length) % dishes.length;
   return [...dishes.slice(first), ...dishes.slice(0, first)];

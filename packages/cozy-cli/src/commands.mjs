@@ -46,6 +46,27 @@ const describe = ({normalized, stage, errorClass, tracePrefix}) => ({photo_code:
 const line = (event) => [event.at, event.game, event.outcome || event.status, event.duration_ms != null && `${event.duration_ms} ms`,
   event.request_id, event.photo_code, event.build && `build ${event.build.slice(0, 7)}`, event.error || event.error_class].filter(Boolean).join('  ');
 
+function timeline(events) {
+  const ordered = [...events].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const lines = ordered.map((event) => {
+    const details = Object.entries(event.evidence ?? {}).map(([key, value]) => `${key}=${value}`);
+    const start = event.phases_ms?.first_byte;
+    return [line(event), event.launch_step || event.stage, event.method, event.route, event.error_type,
+      start != null && `response start ${start} ms`, ...details].filter(Boolean).join('  ');
+  });
+  for (const [, group] of Map.groupBy(ordered, (event) => event.trace)) {
+    const frame = group.find((event) => event.launch_step === 'frame');
+    const probe = group.some((event) => event.launch_step === 'probe');
+    const failure = group.find((event) => event.photo_code && event.evidence);
+    if (frame?.status >= 400) lines.push(`Check the frame request ${frame.request_id} in API logs for HTTP ${frame.status}.`);
+    else if (!frame && probe) lines.push('Only a diagnostic fetch was recorded for the game page. Check the original navigation separately.');
+    else if (frame?.status === 200 && failure && failure.evidence.html_ms == null) {
+      lines.push('The API served the frame. Check browser navigation and startup assets for the missing load signal.');
+    }
+  }
+  return lines;
+}
+
 async function code({values, positionals: [raw]}, deps) {
   const days = whole(values, 'days', 90);
   const found = decode(raw);
@@ -60,7 +81,7 @@ async function code({values, positionals: [raw]}, deps) {
       throw error;
     }
     data.lookup = data.events.length ? 'found' : 'none';
-    text.push(...data.events.length ? data.events.map(line) : [`No report of it in the last ${days} days. The page may have had no network.`]);
+    text.push(...data.events.length ? timeline(data.events) : [`No report of it in the last ${days} days. The page may have had no network.`]);
   }
   return {data, text};
 }

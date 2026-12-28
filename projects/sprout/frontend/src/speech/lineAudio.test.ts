@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { clearFridgeDataCache } from "../fridgeData";
+import { starterBites } from "../table/openBites";
 import { loadLineAudio } from "./lineAudio";
 
 const ref = { label: "sprout-watch-feed", path: "clips/a/line-l1.m4a" };
@@ -39,4 +40,12 @@ test("gives up quietly when the clip or library is missing", async () => {
   replies = [];
   expect(await loadLineAudio(ref, new AbortController().signal)).toBeNull();
   expect(await loadLineAudio({ ...ref, label: "missing" }, new AbortController().signal)).toBeNull();
+});
+
+test("reads a starter phrase from the site, without asking Fridge", async () => {
+  const [bite] = starterBites.cantonese[0];
+  const starter = bite.kind === "clip" ? null : bite.phrases[0].audio;
+  replies = [new Response("sound")];
+  expect(await loadLineAudio(starter!.ref, new AbortController().signal)).not.toBeNull();
+  expect(calls).toEqual(["/starter-audio/cantonese/no-sneaking-bites-p1.mp3"]);
 });

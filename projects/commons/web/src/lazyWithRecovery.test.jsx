@@ -17,6 +17,7 @@ it('handles lazy rejection and shows an error when the reload budget is exhauste
   const Page = lazyWithRecovery(importer);
   render(<ChunkErrorBoundary><Suspense fallback={null}><Page /></Suspense></ChunkErrorBoundary>);
   expect(await screen.findByRole('alert')).toHaveTextContent('This page couldn’t load');
+  expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('viewBox', '0 0 33 33');
   expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
   const [code] = /CZ-\w{4}-\w{4}/.exec(screen.getByRole('alert').textContent);
   expect(decodePhotoCode(code)).toMatchObject({ ok: true, stage: 'chunk', errorClass: 'chunk_load' });
@@ -41,6 +42,7 @@ it('names a crash as one, makes no request, and copies the code', async () => {
   try {
     render(<ChunkErrorBoundary><Broken /></ChunkErrorBoundary>);
     const alert = screen.getByRole('alert');
+    expect(alert.querySelector('svg')).toHaveAttribute('viewBox', '0 0 33 33');
     expect(alert).toHaveTextContent('This page hit an error. (js_error)');
     fireEvent.click(screen.getByRole('button', { name: 'Copy photo code' }));
     expect(await screen.findByText('Copied')).toBeInTheDocument();

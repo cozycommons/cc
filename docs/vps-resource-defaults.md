@@ -1,6 +1,6 @@
 # Cozy VPS & Container Resource Defaults
 
-`cozy-vps` runs on a compact 4 GB RAM / 38 GB disk host shared across Cozy Commons, Coolify, and game/compute services. Every new Cozy App, shared backend module, or VPS container should adopt these defaults from day one so features stay fast, elastic, and low-footprint without requiring later cleanup.
+`cozy-vps` runs on a compact host shared across Cozy Commons, Coolify, and game/compute services. Every new Cozy App, shared backend module, or VPS container should adopt these defaults from day one so features stay fast, elastic, and low-footprint without requiring later cleanup.
 
 ## 1. Choose the lowest-footprint runtime first
 
@@ -56,4 +56,28 @@ On `cozy-vps`, containers should burst freely when the host is idle while strict
   - Global Docker log rotation (`/etc/docker/daemon.json`: `max-size: 10m`, `max-file: 2`).
   - Systemd journald cap (`SystemMaxUse=50M`, `MaxRetentionSec=7day`).
   - `zstd` `zram0` (`1.5 GiB`, priority `100`) ahead of a minimal `512 MB` emergency `/swapfile` (priority `-1`).
-  - Daily prune (`/etc/cron.daily/cozy-disk-hygiene`) of Docker build cache and unused images older than 12 hours.
+  - Hourly [release cleanup](../scripts/vps_disk.py) keeps container references,
+    one prior release per managed repository, and newer builds in flight.
+    BuildKit targets 8 GiB of private cache. Shared and busy layers can
+    push the reported total higher. Never combine this with an unconditional
+    weekly image prune, which deletes rollback releases.
+  - Every five minutes `--guard` logs root and Fridge filesystem usage.
+    Root warns at 70% and alerts at 80%. Fridge warns at 85% and alerts at
+    95% or on a missing mount. These are local journal signals.
+  - Below 20 GiB free or at 80% root usage, both jobs lower the BuildKit
+    target to 2 GiB. The guard only trims disposable build cache. If the
+    alert persists, inspect volumes and logs before taking further action.
+    The target cannot guarantee free space when busy layers or persistent
+    data account for the pressure.
+
+Install the script as root-owned `/usr/local/sbin/cozy-disk` and run it with
+`python3` without flags for a preview. The maintenance cron file uses these
+entries alongside existing host metrics and journal maintenance.
+
+```cron
+*/5 * * * * root flock -n /run/cozy-disk.lock timeout 4m python3 /usr/local/sbin/cozy-disk --guard
+12 * * * * root flock -n /run/cozy-disk.lock timeout 40m python3 /usr/local/sbin/cozy-disk --apply 2>&1 | logger -t cozy-disk-cleanup
+```
+
+Inspect `journalctl -t cozy-disk -t cozy-disk-cleanup`, `df -h /` and
+`docker system df` together. Cache and images can share bytes.

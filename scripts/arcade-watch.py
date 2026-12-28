@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""One Arcade watchdog sample. Only fixed check names and errors reach output."""
+import argparse
+from datetime import datetime
+from html.parser import HTMLParser
+import importlib.util
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import signal
+import stat
+import sys
+import time
+from urllib.parse import urljoin, urlsplit
+import urllib.request
+
+SCRIPT = Path(__file__).resolve()
+spec = importlib.util.spec_from_file_location('cozy_tester', SCRIPT.with_name('cozy-tester.py'))
+tester = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tester)
+
+API = tester.DEFAULT_API_URL
+PLAYER = 'https://play.cozycommons.dev'
+INGEST = 'https://perf-ingest.cozycommons.dev'
+ONLINE = 'https://www.gstatic.com/generate_204'
+NTFY = 'https://ntfy.sh/'
+CONFIG = tester.DEFAULT_KEY_FILE.parent
+STATE = Path.home() / '.local/state/cozy-commons/arcade-watch.json'
+INTERVAL = 300
+# The pager gathers failures of people signed out for half an hour before it tells of more.
+OVERDUE = 45 * 60
+
+
+class Failure(Exception):
+    """Safe to display."""
+
+
+def origin(url):
+    parts = urlsplit(url)
+    return f'{parts.scheme}://{parts.netloc}'
+
+
+class SameOrigin(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if req.get_method() != 'GET' or origin(newurl) != origin(req.full_url):
+            raise Failure('unexpected redirect')
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+HTTP = urllib.request.build_opener(SameOrigin)
+HTTP.addheaders = [('User-Agent', 'cozy-arcade-watch/1')]
+TYPES = {
+    'json': ('application/json',),
+    'document': ('text/html',),
+    'script': ('application/javascript', 'text/javascript', 'application/x-javascript'),
+    'style': ('text/css',),
+}
+
+
+def fetch(url, kind='json', key=None, data=None):
+    headers = {'Authorization': f'Bearer {key}'} if key else {}
+    if data is not None:
+        headers['Content-Type'] = 'application/json'
+        data = json.dumps(data).encode()
+    with HTTP.open(urllib.request.Request(url, data, headers), timeout=10) as response:
+        if kind == 'online':
+            return response.status == 204
+        mime = response.headers.get_content_type()
+        valid = mime.startswith('image/') if kind == 'cover' else mime in TYPES[kind]
+        if not valid:
+            raise Failure('wrong content type')
+        limit = 4 * 1024 * 1024 if kind in ('json', 'document') else 1024
+        body = response.read(limit)
+        if not body.strip():
+            raise Failure('empty body')
+        if kind == 'json':
+            return json.loads(body)
+        if kind == 'document':
+            return response.url, body.decode()
+
+
+class Assets(HTMLParser):
+    def __init__(self, url):
+        super().__init__()
+        self.url = url
+        self.files = {}
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'script':
+            kind, path = 'script', attrs.get('src')
+        elif tag == 'link' and 'modulepreload' in (attrs.get('rel') or '').lower().split() and attrs.get('as', 'script') == 'script':
+            kind, path = 'script', attrs.get('href')
+        elif tag == 'link' and 'stylesheet' in (attrs.get('rel') or '').lower().split():
+            kind, path = 'style', attrs.get('href')
+        else:
+            return
+        if path:
+            url = urljoin(self.url, path)
+            if origin(url) == origin(self.url):
+                self.files[url] = kind
+
+
+def check_pager(now):
+    key = (CONFIG / 'perf.key').read_text().strip()
+    if not key:
+        raise Failure('missing read key')
+    result = fetch(INGEST + '/v1/pager', key=key)
+    if result['configured'] is not True:
+        raise Failure('not configured')
+    for page in result['pages']:
+        if page['closed_at'] is not None:
+            continue
+        if page['failed_sends'] > 0:
+            raise Failure('delivery failed')
+        if page['count'] > page['told']:
+            pending = page['count'] - page['told']
+            launches = page.get('launches', [])
+            since = page['opened_at']
+            if launches:
+                since = launches[max(0, len(launches) - pending)]['at']
+            if now - datetime.fromisoformat(since.replace('Z', '+00:00')).timestamp() > OVERDUE:
+                raise Failure('delivery overdue')
+
+
+def check_game(report, slot):
+    def measure(name, fn, **kwargs):
+        report['stage'] = name
+        start = time.monotonic()
+        try:
+            return fn(**kwargs)
+        finally:
+            times = report['ms']
+            times[name] = times.get(name, 0) + round((time.monotonic() - start) * 1000)
+
+    report['stage'] = 'sign-in'
+    key = tester._read_key(CONFIG / 'tester.key')
+    token = measure('sign-in', tester.exchange, api_url=API, key=key,
+                    target='commons', mode='token')['access_token']
+    package = measure('package', fetch, url=API + '/arcade/package', key=token)
+    games = [g for g in package['games'] if g.get('kind') == 'web_bundle'
+             and g.get('group', '').strip().lower() == 'kids']
+    if not games:
+        raise Failure('no Kids games')
+    game = games[slot % len(games)]
+    launch = measure('session', fetch, url=API + '/arcade/sessions', key=token,
+                     data={'game': game['id'], 'version': package['version']})
+    url = launch['launch_url']
+    if origin(url) not in (API, PLAYER):
+        raise Failure('unexpected player origin')
+    base, html = measure('document', fetch, url=url, kind='document')
+    assets = Assets(base)
+    assets.feed(html)
+    assets.close()
+    if 'script' not in assets.files.values():
+        raise Failure('no local scripts')
+    for url, kind in assets.files.items():
+        measure(kind, fetch, url=url, kind=kind)
+    report['stage'] = 'cover'
+    cover = game.get('thumb_url') or package.get('covers', {}).get(game['id'])
+    if not cover or origin(urljoin(API, cover)) not in (API, PLAYER):
+        raise Failure('missing or invalid cover')
+    measure('cover', fetch, url=urljoin(API, cover), kind='cover')
+    del report['stage']
+
+
+def sample(now, slot):
+    checks = {}
+
+    def run(name, probe, covered=True):
+        report = checks[name] = {'status': 'not covered'}
+        if not covered:
+            return
+        start = time.monotonic()
+        report.update(status='failed', ms={})
+        try:
+            if probe(report) is False:
+                raise Failure('unhealthy')
+            report['status'] = 'ok'
+        except Failure as exc:
+            report['error'] = str(exc)
+        except urllib.error.HTTPError as exc:
+            report['error'] = f'HTTP {exc.code}'
+        except (Exception, SystemExit):
+            report['error'] = 'request or response error'
+        report['ms']['total'] = round((time.monotonic() - start) * 1000)
+
+    run('connectivity', lambda _: fetch(ONLINE, 'online'))
+    if checks['connectivity']['status'] == 'ok':
+        run('api', lambda _: fetch(API + '/ready')['status'] == 'ready')
+        run('ingest', lambda _: fetch(INGEST + '/v1/health')['ok'] is True)
+        run('pager', lambda _: check_pager(now), (CONFIG / 'perf.key').is_file())
+        run('game', lambda report: check_game(report, slot), (CONFIG / 'tester.key').is_file())
+        if any(r['status'] == 'failed' for r in checks.values()):
+            run('connectivity', lambda _: fetch(ONLINE, 'online'))
+    return checks
+
+
+def decide(state, checks, now, slot):
+    active = set(state.get('active', []))
+    if checks['connectivity']['status'] != 'ok' or time.time() - now >= INTERVAL:
+        state.pop('pending', None)
+        return 'unknown', None
+    failed = {k for k, r in checks.items() if r['status'] == 'failed'}
+    missing = {k for k, r in checks.items() if r['status'] == 'not covered'}
+    consecutive = 0 <= now - state.get('at', 0) < 2 * INTERVAL
+    confirmed = failed.intersection(state.get('pending', [])) if consecutive else set()
+    state.update(at=now, pending=sorted(failed), slot=slot if 'game' in failed else None)
+    if confirmed and (not active or now - state['sent'] >= 3600):
+        reasons = []
+        for name in sorted(confirmed):
+            r = checks[name]
+            reasons.append(' '.join(filter(None, (name, r.get('stage'), r['error']))))
+        return 'failed', 'Arcade watchdog: ' + ', '.join(reasons)
+    if active and not failed and not active.intersection(missing):
+        return 'ok', 'Arcade watchdog recovered: previously failing checks passed'
+    if failed:
+        return 'failed', None
+    return ('unknown' if active & missing else 'ok'), None
+
+
+def private_file(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW)) as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != os.getuid():
+            raise Failure('expected private file')
+        return handle.read().strip()
+
+
+def notify(message):
+    topic = private_file(CONFIG / 'arcade-watch.topic')
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', topic):
+        raise Failure('invalid topic')
+    response = fetch(NTFY, data={'topic': topic, 'message': message})
+    if response.get('event') != 'message':
+        raise Failure('publish rejected')
+
+
+def watch(dry):
+    now = int(time.time())
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    slot = state.get('slot')
+    if slot is None or now - state.get('at', 0) >= 2 * INTERVAL:
+        slot = now // INTERVAL
+    checks = sample(now, slot)
+    status, message = decide(state, checks, now, slot)
+    result = dict(status=status, checks=checks, dry_run=dry, message=message)
+    if not dry:
+        if message:
+            try:
+                notify(message)
+            except Exception:
+                result['notification'] = 'failed'
+            else:
+                active = set(state.get('active', []))
+                state['active'] = sorted(active.union(state['pending'])) if status == 'failed' else []
+                state['sent'] = now
+                result['notification'] = 'sent'
+        STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temp = STATE.with_suffix('.tmp')
+        temp.write_text(json.dumps(state))
+        temp.replace(STATE)
+    return result
+
+
+class RunExpired(BaseException):
+    """Interrupt even probes that catch ordinary request errors."""
+
+
+def timed_out(signum, frame):
+    raise RunExpired
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--print-launchd', action='store_true')
+    parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--json', action='store_true')
+    args = parser.parse_args()
+    if args.print_launchd:
+        print(plistlib.dumps(dict(Label='dev.cozycommons.arcade-watch', StartInterval=INTERVAL,
+                                  ProgramArguments=[sys.executable, str(SCRIPT), '--json'])).decode())
+        return 0
+    os.umask(0o077)
+    signal.signal(signal.SIGALRM, timed_out)
+    signal.alarm(180)
+    try:
+        result = watch(args.dry_run)
+    except RunExpired:
+        result = dict(status='unknown', error='run timed out')
+    except Exception:
+        result = dict(status='unknown', error='watchdog or state error')
+    finally:
+        signal.alarm(0)
+    print(json.dumps(result, indent=None if args.json else 2))
+    return int(result['status'] != 'ok' or result.get('notification') == 'failed')
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -29,6 +29,7 @@ import {startCoach} from './coach/wasm-coach.js';
 import ArcadeSkeleton, {THEME_KEY, savedArcadeTheme} from './ArcadeSkeleton';
 import GameCover from './GameCover.jsx';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
+import {page} from './reopenPage.js';
 import {fetchThroughRestart} from './fetchThroughRestart';
 import {useArcadeLoad} from '../perf/useArcadeLoad.jsx';
 import {takeGuestCatalog} from './guestCatalog';
@@ -254,6 +255,9 @@ export default function Arcade() {
   const frameSource = launch?.frame || api + '/arcade/frame';
   const frameOrigin = new URL(frameSource, location.href).origin;
   const [loading, frameLoaded] = useGameLoading(launch, frame, frameOrigin);
+  useEffect(() => {
+    if (launch && loading.stage === 'stuck') activeLoad.current?.fail({errorClass: 'stalled'}, 'The game did not open.');
+  }, [launch, loading.stage]);
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = Boolean(current?.shell);
   const series = SERIES.find(entry => entry.id === requestedGame && gamesIn(entry, modes).length > 0);
@@ -1007,7 +1011,7 @@ export default function Arcade() {
           style={aspectStyle(launch?.aspect || current?.aspect)}>
           <div className="arcade-board">
             <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} onLoad={frameLoaded} sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen; gamepad" />
-            {!['ready', 'unsure'].includes(loading.stage) && <GameLoading key={'loading-' + launch.id} loading={loading} onRetry={() => play()}
+            {!['ready', 'unsure'].includes(loading.stage) && <GameLoading key={'loading-' + launch.id} loading={loading} onRetry={() => (loading.blank && navigator.onLine !== false ? page.reload() : play())}
               game={{...current, title: launch.title || current?.title, loading: launch.loading}} art={current && <GameCover game={current} />} />}
             {away && !finished && <button className="arcade-refocus" onClick={refocus}>
               <span>Click to keep playing<small>The game lost keyboard focus.</small></span></button>}

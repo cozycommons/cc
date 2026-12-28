@@ -2,6 +2,7 @@
 import hmac
 import json
 import os
+import sqlite3
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -65,8 +66,11 @@ def create_app(queue, project_tokens, worker_token):
 
     @app.get('/compute/health')
     def health():
-        with queue.transaction() as db:
-            db.execute('SELECT 1')
+        try:
+            with queue.transaction(timeout=1) as db:
+                db.execute('SELECT id FROM jobs LIMIT 1').fetchone()
+        except sqlite3.Error:
+            return JSONResponse({'ok': False}, status_code=503)
         return {'ok': True}
 
     @app.post('/compute/jobs')

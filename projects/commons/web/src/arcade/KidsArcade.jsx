@@ -9,13 +9,15 @@ import {SignInLink} from './ArcadeSignIn.jsx';
 import {getUrl} from '../api';
 import KidsMeadow, {glide} from './KidsMeadow.jsx';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
+import {coverState, describeLaunch, startChecks} from './launchChecks.js';
+import {reopenPage, takeResume} from './reopenPage.js';
 import {GameArt, POKEMON} from './kidsArt.jsx';
 import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
 import {useGameEntry} from './kidsHistory.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
-import IncidentStamp from '../perf/IncidentStamp.jsx';
-import {errorClassOf, isIncident, traceIds} from '../perf/incident.js';
+import {IncidentQR} from '../perf/IncidentStamp.jsx';
+import {deviceLine, errorClassOf, isIncident, stampFor, traceIds} from '../perf/incident.js';
 import {makeLaunchId, navigationType, packageDigest, postLoadReport} from '../perf/loadFacts.js';
 import {useCozyLoad} from '../perf/useCozyLoad.js';
 import './kids-arcade.css';
@@ -38,6 +40,11 @@ const SHELF_SOUND_TAIL_MS = 900;
 const WARM_AFTER_MS = 300;
 const PROGRESS_UNITS = 10000;
 const SLOW_MS = 1200;
+// Early enough to have both answers when the screen gives up at 20 seconds.
+const CHECK_AFTER_MS = 10_000;
+// A page that does not go away in this time is not going to.
+const REOPEN_LIMIT_MS = 8000;
+const FAILURES = ['stuck', 'unsure', 'session_error', 'session_timeout', 'shelf_error'];
 const SESSION_LIMIT_MS = 30000;
 // [say it is slow, offer another go]. The launch request has its own limit, so connect only reaches the first.
 const LAUNCH_LIMITS = {connect: [4000, SESSION_LIMIT_MS + 1000], download: [7000, 20000], warm: [4000, 8000]};
@@ -68,6 +75,11 @@ function classifyCache(requestCount, cachedCount) {
   if (requestCount > 0) return 'miss';
   return 'unknown';
 }
+
+const newShelfRecord = ({trace, stageTimes}, retries) => ({
+  launchId: makeLaunchId(), stageTimes, game: '_shelf', entrySource: 'shelf', group: 'kids', requestId: null, trace, photoCode: null, tapAt: 0,
+  retries, completed: false, sentFinal: false,
+});
 
 function readPendingLoad() {
   try {
@@ -298,6 +310,8 @@ function KidsArcade({session}) {
   const retryGameRef = useRef(null);
   const telemetryRef = useRef(null);
   const shelfTelemetryRef = useRef(null);
+  // {code, at, details} of the failure that the stage shows.
+  const [failure, setFailure] = useState(null);
   const visitMetaRef = useRef(null);
   if (visitMetaRef.current === null) {
     const navType = navigationType();
@@ -396,8 +410,9 @@ function KidsArcade({session}) {
   }, [api, assetOrigin]);
 
   const sendLoadTelemetry = useCallback((record, outcome, extra = {}) => {
-    if (!record || (!guest && !session?.access_token)) return;
-    if (record.sentFinal) return;
+    if (!record) return;
+    // A failure is told whatever came before it, and without waiting for sign-in: someone is looking at it.
+    if (!FAILURES.includes(outcome) && (record.sentFinal || (!guest && !session?.access_token))) return;
     if (outcome === 'painted' || outcome === 'aborted' || outcome === 'reloaded') record.sentFinal = true;
     const visit = visitMetaRef.current;
     postLoadReport({
@@ -411,7 +426,8 @@ function KidsArcade({session}) {
         entry_source: record.entrySource || 'unknown',
         group: record.group || 'unknown',
         outcome,
-        retries: record.retries || 0,
+        retries: Math.min(20, record.retries || 0),
+        page_age_s: Math.min(2_592_000, Math.floor(performance.now() / 1000)),
         reloads: record.reloads ?? visit?.reloads ?? 0,
         nav_type: record.navType ?? visit?.navType ?? 'unknown',
         session_ms: record.sessionMs,
@@ -507,16 +523,37 @@ function KidsArcade({session}) {
       return;
     }
     if (event === 'stuck' || event === 'unsure') {
-      if (rec.photoCode === data.code) return;
+      if (rec.failedAs === event) return;
+      rec.failedAs = event;
       rec.photoCode = data.code;
+      const cover = coverState();
+      const details = describeLaunch({
+        signedIn: session === undefined ? undefined : !guest, ...rec, waitedMs: elapsed, cover, error: data.errorClass,
+      });
+      setFailure({code: data.code, at: data.at, details});
       const pending = readPendingLoad();
       if (pending?.launchId === rec.launchId) writePendingLoad({...pending, photoCode: data.code});
-      sendLoadTelemetry(rec, event);
+      const {api: server, game} = rec.checks || {};
+      const probe = server && game
+        ? (server.ok ? (game.ok ? 'both' : 'api_only') : (game.ok ? 'game_only' : 'neither'))
+        : undefined;
+      sendLoadTelemetry(rec, event, {
+        error: details.join(' · ').slice(0, 160), cover, probe,
+        api_probe_ms: server?.ms, game_probe_ms: game?.ms, game_status: game?.status,
+      });
     }
-  }, [sendLoadTelemetry]);
+  }, [guest, sendLoadTelemetry, session]);
 
   const [loading, frameLoaded] = useGameLoading(launch, frameRef, frameOrigin);
   const trackerRef = useRef(null);
+  useEffect(() => {
+    if (!launch || loading.stage !== 'opening') return undefined;
+    const timer = setTimeout(() => {
+      // The page may only ask the API's own origin.
+      if (telemetryRef.current) telemetryRef.current.checks = startChecks(api, frameOrigin === new URL(api, location.href).origin ? frameSource.split('#')[0].replace('?cz_frame=', '?cz_probe=') : null);
+    }, CHECK_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [launch, loading.stage, api, frameOrigin, frameSource]);
   // Listen in the same commit as the iframe: a cached game can say it is ready before the next paint.
   useLayoutEffect(() => {
     if (!launch) return undefined;
@@ -524,7 +561,9 @@ function KidsArcade({session}) {
       if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
       const {type, at} = event.data || {};
       if (type === 'cozy-game-progress' && Number.isFinite(at)) trackerRef.current?.progress({bytes: Math.round(at * PROGRESS_UNITS), bytesTotal: PROGRESS_UNITS});
-      if (type === 'cozy-game-failed') handleStageTelemetry('stuck', failLaunch('game_error'));
+      if (type === 'cozy-game-failed') {
+        handleStageTelemetry('stuck', failLaunch(event.data.scriptMissing === true ? 'network' : 'game_error'));
+      }
       const outcome = {'cozy-game-ready': 'ready', 'arcade-ready': 'ready', 'cozy-game-painted': 'painted'}[type];
       if (!outcome) return;
       trackerRef.current?.ready();
@@ -537,6 +576,10 @@ function KidsArcade({session}) {
   useEffect(() => {
     if (launch && load?.status === 'stuck') handleStageTelemetry(load.stage === 'warm' ? 'unsure' : 'stuck', load);
   }, [launch, load, handleStageTelemetry]);
+  // The screen itself is what counts: whatever put it up, someone sees it, so it is always reported.
+  useEffect(() => {
+    if (launch && loading.stage === 'stuck') handleStageTelemetry('stuck', isIncident(load) ? load : failLaunch('stalled'));
+  }, [launch, loading.stage, load, failLaunch, handleStageTelemetry]);
   const stageLoaded = useCallback(() => {
     frameLoaded();
     trackerRef.current?.stage('warm');
@@ -677,6 +720,17 @@ function KidsArcade({session}) {
     setShelfRetry((n) => n + 1);
   }, []);
 
+  // The shelf that never came shows a code too, so that is told as well.
+  useEffect(() => {
+    if (bundle || shelfLoad?.status !== 'stuck') return;
+    const held = shelfTelemetryRef.current;
+    const record = held?.trace === shelfLoad.trace ? held : newShelfRecord(shelfLoad, shelfRetry);
+    if (record.photoCode) return;
+    record.photoCode = shelfLoad.code;
+    shelfTelemetryRef.current = record;
+    sendLoadTelemetry(record, 'shelf_error', {error: 'shelf stuck'});
+  }, [bundle, sendLoadTelemetry, shelfLoad, shelfRetry]);
+
   // Load Kids games catalog + profile-level kids settings + optional Kids Fridge items
   useEffect(() => {
     const tracker = beginShelf();
@@ -687,22 +741,7 @@ function KidsArcade({session}) {
     let cancelled = false;
     tracker.stage('manifest', {label: 'Loading the games…'});
     const ids = traceIds(tracker.trace);
-    const shelfRecord = !guest && !visitMetaRef.current?.shelfReported
-      ? {
-        launchId: makeLaunchId(),
-        stageTimes: tracker.stageTimes,
-        game: '_shelf',
-        entrySource: 'shelf',
-        group: 'kids',
-        requestId: null,
-        trace: ids.trace,
-        photoCode: null,
-        tapAt: 0,
-        retries: shelfRetry,
-        completed: false,
-        sentFinal: false,
-      }
-      : null;
+    const shelfRecord = !guest && !visitMetaRef.current?.shelfReported ? newShelfRecord(tracker, shelfRetry) : null;
     if (shelfRecord) {
       shelfTelemetryRef.current = shelfRecord;
       if (!hadCachedBundleRef.current) {
@@ -766,17 +805,14 @@ function KidsArcade({session}) {
       } catch (err) {
         if (!cancelled) {
           const incident = failShelf(errorClassOf(err));
-          if (shelfRecord && !shelfRecord.sentFinal) {
-            shelfRecord.completed = true;
-            shelfRecord.readyMs = Math.max(0, performance.now());
-            shelfRecord.photoCode = incident.code;
-            if (err?.requestId) shelfRecord.requestId = err.requestId;
-            sendLoadTelemetry(shelfRecord, 'shelf_error', {
-              error: String(err?.message || 'shelf failed').slice(0, 160),
-            });
-          }
+          const record = shelfRecord || newShelfRecord(tracker, shelfRetry);
+          record.completed = true;
+          record.readyMs = Math.max(0, performance.now());
+          record.photoCode = incident.code;
+          if (err?.requestId) record.requestId = err.requestId;
+          sendLoadTelemetry(record, 'shelf_error', {error: String(err?.message || 'shelf failed').slice(0, 160)});
           setNotice((prev) => prev || {
-            text: err?.message || 'Could not load Cozy Kids shelf.', incident, retry: retryShelf,
+            text: 'The games did not load this time. You can try again.', incident, retry: retryShelf,
           });
         }
       }
@@ -797,14 +833,14 @@ function KidsArcade({session}) {
       if (type === 'arcade-error') {
         const incident = failLaunch('game_error');
         const rec = telemetryRef.current;
-        if (rec && !rec.completed) {
+        if (rec) {
           rec.completed = true;
           rec.photoCode = incident.code;
           writePendingLoad(null);
           sendLoadTelemetry(rec, 'stuck', {error: 'game_error'});
         }
         setNotice({
-          text: 'This game paused unexpectedly. Try it again, or tap another game.',
+          text: 'The game stopped. You can try again or pick another game.',
           incident,
           retry: () => retryGameRef.current(launch.source),
         });
@@ -886,6 +922,7 @@ function KidsArcade({session}) {
     setOpeningId(game.id);
     if (immediateCover) setSlowId(game.id);
     setNotice(null);
+    setFailure(null);
     const cacheKey = `${session?.user?.id || 'guest'}:${bundle?.version || ''}:${game.id}`;
     if (fresh) for (const cache of [launchCacheRef, warmedRef]) cache.current.delete(cacheKey);
     const warming = guest || fresh ? null : warmingRef.current.get(cacheKey);
@@ -913,6 +950,8 @@ function KidsArcade({session}) {
       htmlMs: null,
       readyMs: null,
       firstFrameMs: null,
+      checks: null,
+      failedAs: null,
       retries,
       completed: false,
       sentFinal: false,
@@ -968,13 +1007,20 @@ function KidsArcade({session}) {
       quietKidsSound(SHELF_SOUND_TAIL_MS);
       tracker.stage('download', {label: `Opening ${game.title}…`});
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
-        const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
+        const embed = new URL(next.launch_url, location.href);
+        if (/^\/arcade\/w\/[^/]+\/$/.test(embed.pathname)) embed.searchParams.set('cz_frame', record.trace);
+        if (game.id === POKEMON) {
+          embed.searchParams.set('kids', '1');
+          embed.hash = webBundleHash(next);
+        } else if (next.profile_token) {
+          embed.hash = `profile=${encodeURIComponent(next.profile_token)}`;
+        }
         setLaunch({
           ...next,
           attempt,
           source: game,
           title: game.title,
-          embed_url: game.id === POKEMON ? `${next.launch_url}?kids=1#${webBundleHash(next)}` : `${next.launch_url}${hash}`,
+          embed_url: embed.href,
         });
       } else {
         setLaunch({...next, attempt, source: game, title: game.title});
@@ -995,8 +1041,11 @@ function KidsArcade({session}) {
         error: String(err?.message || 'launch failed').slice(0, 160),
       });
       setNotice({
-        text: isTimeout ? `${game.title} is taking too long. Tap it to try again.` : err?.message || 'Could not start this game right now.',
-        incident,
+        text: isTimeout ? `${game.title} is taking too long. Tap it to try again.` : 'The game did not open this time. You can try again.',
+        incident: {
+          ...incident,
+          details: describeLaunch({signedIn: !guest, ...record, sessionMs: null, waitedMs: record.sessionMs, error: incident.errorClass}),
+        },
         retry: () => retryGameRef.current(game),
       });
     } finally {
@@ -1013,6 +1062,22 @@ function KidsArcade({session}) {
     void playGame(game, {fresh: true, immediateCover: true, retries, entrySource: 'retry'});
   }, [playGame]);
   retryGameRef.current = retryGame;
+
+  const resumeRef = useRef(undefined);
+  useEffect(() => {
+    if (resumeRef.current === undefined) resumeRef.current = takeResume();
+    const resume = resumeRef.current;
+    if (!resume || !bundle || session === undefined) return;
+    if (resume.who !== (session?.user?.id || null)) {
+      resumeRef.current = null;
+      return;
+    }
+    // Only what this child may tap on the shelf.
+    const game = visibleGames.find(({id}) => id === resume.game);
+    if (!game) return;
+    resumeRef.current = null;
+    void playGame(game, {fresh: true, immediateCover: true, retries: resume.retries, entrySource: 'retry'});
+  }, [bundle, session, playGame, visibleGames]);
 
   const openFridgeItem = useCallback(async (item) => {
     setNotice(null);
@@ -1080,14 +1145,43 @@ function KidsArcade({session}) {
   }
 
   const waiting = !launch && slowId && allKidsGames.find(({id}) => id === slowId);
+  const reopen = useCallback((byItself) => {
+    if (!launch) return false;
+    const retries = telemetryRef.current?.retries || 0;
+    // A silent frame may be playable. Only escalate on a tap after trying a fresh ticket.
+    const silentRetry = !byItself && loading.stage === 'unsure' && retries > 0;
+    if (!loading.blank && !silentRetry) return false;
+    return reopenPage(launch.source.id, {who: session?.user?.id || null, byItself, retries: retries + 1});
+  }, [launch, loading.blank, loading.stage, session?.user?.id]);
+  const [reopening, setReopening] = useState(false);
+  // After the effect that reports the failure, so the report is on its way before the page goes.
+  useEffect(() => {
+    if (loading.stage === 'stuck' && reopen(true)) setReopening(true);
+  }, [loading.stage, reopen]);
+  useEffect(() => {
+    if (!reopening) return undefined;
+    const timer = setTimeout(() => setReopening(false), REOPEN_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [reopening]);
   const retryLaunch = useCallback(() => {
     const game = launch?.source || waiting;
-    if (!game) return;
+    if (!game || reopen(false)) return;
     exitGame();
     retryGame(game);
-  }, [exitGame, launch, retryGame, waiting]);
+  }, [exitGame, launch, reopen, retryGame, waiting]);
+
+  // Retry a missing startup script once before showing the failure. Never restart a game in progress.
+  useLayoutEffect(() => {
+    if (!launch || loading.stage !== 'stuck' || !loading.scriptMissing || navigator.onLine === false) return;
+    const record = telemetryRef.current;
+    if (!record || record.completed || record.retries !== 0) return;
+    exitGame();
+    retryGame(launch.source);
+  }, [launch, loading.stage, loading.scriptMissing, exitGame, retryGame]);
 
   const [nudge, setNudge] = useState(0);
+  const gameLoading = reopening ? {stage: 'opening', at: 0, more: 'We are trying again.'}
+    : loading.stage === 'stuck' ? {...loading, more: 'The game did not open this time. You can try again.'} : loading;
   const locked = Boolean(launch) && kidsSettings.hold_to_exit && ['ready', 'unsure'].includes(loading.stage);
   useGameEntry(Boolean(launch || openingId), () => {
     if (locked) setNudge((count) => count + 1);
@@ -1110,15 +1204,15 @@ function KidsArcade({session}) {
             allow="autoplay; fullscreen; gamepad"
           />
           {!['ready', 'unsure'].includes(loading.stage) && (
-            <GameLoading game={launch.source} loading={loading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
-              {isIncident(load) && <IncidentStamp code={load.code} at={load.at} />}
+            <GameLoading game={launch.source} loading={gameLoading} art={<GameArt id={launch.source.id} />} onRetry={retryLaunch}>
+              {!reopening && failure && <KidsReport key={failure.code} {...failure} />}
             </GameLoading>
           )}
           {loading.stage === 'unsure' && (
             <div className="kids-retry" role="status">
-              <span>Can’t see the game?</span>
+              <span>Is the game still loading?</span>
               <button type="button" className="kids-pill" disabled={Boolean(openingId)} onClick={retryLaunch}>Try again</button>
-              {isIncident(load) && <IncidentStamp code={load.code} at={load.at} />}
+              {failure && <KidsReport key={failure.code} {...failure} />}
             </div>
           )}
           <HoldButton
@@ -1190,7 +1284,7 @@ function KidsArcade({session}) {
             <div className="kids-notice" role="status">
               <span>{message}</span>
               {trouble?.retry && <button type="button" className="kids-pill" onClick={trouble.retry}>Try again</button>}
-              {trouble?.incident && <IncidentStamp code={trouble.incident.code} at={trouble.incident.at} />}
+              {trouble?.incident && <KidsReport key={trouble.incident.code} {...trouble.incident} />}
             </div>
           )}
         </main>
@@ -1306,3 +1400,24 @@ function KidsArcade({session}) {
 }
 
 export default perArcadeAccount(KidsArcade);
+
+function KidsReport({code, at, details = []}) {
+  const [device] = useState(deviceLine);
+  const [copied, setCopied] = useState(false);
+  const stamp = stampFor({code, at});
+  const text = [stamp.text, ...details, device].join('\n');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+    } catch {
+      // A screenshot still carries the same report when clipboard access is unavailable.
+    }
+  };
+  return (
+    <button type="button" className="kids-incident" onClick={copy} aria-label={`Copy game report ${code}`}>
+      <IncidentQR stamp={stamp} />
+      {copied && <span role="status">Copied</span>}
+    </button>
+  );
+}

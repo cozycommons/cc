@@ -363,6 +363,21 @@ describe("JourneyView", () => {
     expect(container.textContent).toContain("Thanks, noted.");
   });
 
+  test("a starter phrase plays its own recording, with no library and no device voice", async () => {
+    const played: string[] = [];
+    const speak = vi.fn();
+    vi.stubGlobal("speechSynthesis", { speak, cancel: vi.fn(), getVoices: () => [] });
+    vi.stubGlobal("Audio", class { src = ""; pause() {} async play() { played.push(this.src); } });
+    await render();
+    await click(container.querySelector<HTMLElement>("button.jn-bite"));
+    expect(container.querySelector(".tb-silent")).toBeNull();
+    await click(container.querySelector<HTMLElement>('.tb-step [aria-label^="Play "]'));
+    expect(played).toEqual([expect.stringMatching(/^\/starter-audio\/cantonese\/[a-z-]+-p1\.mp3$/)]);
+    expect(speak).not.toHaveBeenCalled();
+    expect(requests.filter(({ url }) => url.endsWith("/ticket"))).toEqual([]);
+    expect(container.querySelector(".tb-problem")).toBeNull();
+  });
+
   test("a solo learner's finished bites come back after a reload", async () => {
     await render();
     const saved = JSON.parse(window.localStorage.getItem("sprout:u1:bites:cantonese")!);

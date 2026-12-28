@@ -344,7 +344,7 @@ Rules:
 - **Reservation before write.** Opening or warming a `cold` member reserves its
   full size inside a transaction serialized on the cache (Postgres advisory
   lock). If used plus reserved bytes would exceed `FRIDGE_CACHE_MAX_BYTES`
-  (default 10 GiB), the server evicts unpinned `hot` items in least recently
+  (default 8 GiB to leave filesystem headroom on the 10 GiB volume), the server evicts unpinned `hot` items in least recently
   accessed order until it fits; if pinned, filling and queued items still do
   not fit, it answers 507 `cache_full`. A member larger than
   `FRIDGE_CACHE_MAX_ITEM_BYTES` (default 4 GiB) is 413 `too_large`. Pinned

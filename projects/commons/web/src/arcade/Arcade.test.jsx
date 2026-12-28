@@ -182,6 +182,7 @@ it('keeps the finished game available for retry when a restart fails',async()=>{
  fireEvent.click(replay);
  expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
  expect(replay).toBeEnabled();
+ expect(screen.getByRole('alert').querySelector('.cozy-stamp svg')).toHaveAttribute('viewBox','0 0 33 33');
  expect(screen.getByRole('alert')).toHaveTextContent(/Connection lost CZ-[0-9A-Z]{4}-[0-9A-Z]{4} · \d\d:\d\d UTC/);
  const reports=fetch.mock.calls.filter(([url])=>url.endsWith('/arcade/telemetry/load')).map(([,options])=>JSON.parse(options.body));
  expect(reports).toHaveLength(1);
@@ -214,7 +215,9 @@ it('reports a launch once, on the trace its requests carried',async()=>{
  expect(reports()[0].request_id).toMatch(new RegExp(`^cz-${reports()[0].trace}-`));
  say('arcade-error');
  expect(screen.getByRole('alert')).toHaveTextContent(/Start a new game to retry\. CZ-/);
- expect(reports()).toHaveLength(1);
+ say('arcade-error');
+ expect(reports()).toHaveLength(2);
+ expect(reports()[1]).toMatchObject({outcome:'stuck',trace:reports()[0].trace,launch_id:reports()[0].launch_id,photo_code:expect.stringMatching(/^CZ-/)});
 });
 it('creates only one restart while a session request is pending',async()=>{
  renderArcade();

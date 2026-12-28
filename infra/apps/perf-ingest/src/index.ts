@@ -128,6 +128,7 @@ async function read(request: Request, env: Env, url: URL) {
     if (query.has("mine")) return refuse(400, "This inbox has no owners, so mine cannot be used");
     return json(await perf.inbox({ severity: severity as Severity | null, days, limit }));
   }
+  if (name === "pager") return json(await perf.pager());
   if (name === "events") return json(await perf.events(limit));
   if (name === "archive") return archive(env, query.get("day") ?? "");
   if (name === "code") {
@@ -141,7 +142,7 @@ async function read(request: Request, env: Env, url: URL) {
   return found ? json(found) : refuse(404, "Not found");
 }
 
-const READS = /^\/v1\/(?:inbox|events|archive\/export|code\/[\w-]+|issues\/[\w-]+(?:\/verify)?)$/;
+const READS = /^\/v1\/(?:inbox|events|pager|archive\/export|code\/[\w-]+|issues\/[\w-]+(?:\/verify)?)$/;
 
 function failed(error: unknown, headers: Headers = {}) {
   // The message can hold what someone sent, so only the kind of error is written down.

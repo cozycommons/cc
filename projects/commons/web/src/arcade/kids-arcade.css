@@ -213,6 +213,31 @@
   max-width: calc(100% - 28px);
 }
 
+.kids-stage .cozy-load-more { text-wrap: balance; }
+
+.kids-incident {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--load-to, #FFFDF7) 50%, white);
+  color: #3B322B;
+  cursor: pointer;
+}
+.kids-incident svg { display: block; }
+.kids-incident span { display: block; padding-bottom: 6px; }
+.kids-stage .cozy-load.is-failed { touch-action: pan-y; overflow-y: auto; justify-content: safe center; }
+.cozy-load .kids-incident {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+}
+@container (max-width: 480px) and (max-height: 330px) {
+  .cozy-load .kids-incident { position: relative; inset: auto; }
+}
+
 .kids-exit-btn {
   position: fixed;
   top: max(12px, env(safe-area-inset-top));

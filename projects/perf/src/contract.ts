@@ -38,12 +38,26 @@ export interface LoadEvent {
   transfer_bytes?: number;
   request_count?: number;
   cached_count?: number;
+  session_ms?: number;
+  html_ms?: number;
+  /** Whether the API and the game's page answered plain requests while the screen was still waiting. */
+  prior_paint?: boolean;
+  probe?: string;
+  api_probe_ms?: number;
+  game_probe_ms?: number;
+  game_status?: number;
+  cover?: string;
+  nav_type?: string;
+  retries?: number;
+  page_age_s?: number;
+  browser?: string;
 }
 
 export interface ServerEvent {
   v: 1;
   at: number;
-  event: "slow_request" | "server_error" | "shed_request" | "fridge_thaw";
+  launch_step?: "session" | "frame" | "probe";
+  event: "launch_request" | "slow_request" | "server_error" | "shed_request" | "fridge_thaw";
   route: string;
   status: number;
   request_id?: string;
@@ -83,6 +97,7 @@ export interface PerfService {
   verify(id: string, build: string): Promise<object | null>;
   code(code: string): Promise<object | null>;
   events(limit: number): Promise<object>;
+  pager(): Promise<object>;
   archiveCount(day: string): Promise<number>;
   archivePage(day: string, after: number): Promise<ArchivePage>;
 }
@@ -101,6 +116,7 @@ type Check = (value: unknown) => boolean;
 
 const MAX_TEXT = 200;
 const isType: Record<string, Check> = {
+  boolean: (value) => typeof value === "boolean",
   string: (value) => typeof value === "string",
   number: Number.isFinite,
   integer: Number.isSafeInteger,

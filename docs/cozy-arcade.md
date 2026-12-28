@@ -119,6 +119,26 @@ Lobbies read their session through `useArcadeSession`, which treats a Dice
 guest's anonymous session as signed out. Google sign-in everywhere on Commons
 goes through `auth/googleSignIn.js`, which always asks which account to use.
 
+## Optional laptop watchdog
+
+Run `python3 scripts/arcade-watch.py --dry-run --json` to sample API readiness,
+ingest health, pager delivery and one rotating Kids launch. Dry runs still create
+a synthetic session but never send or change state. HTTP timings include the
+document, same-origin scripts and styles, and cover. They cannot detect Safari-only
+failures, JavaScript errors or blank frames.
+
+Keep these files in `~/.config/cozy-commons/` with mode 0600. Put just the private
+ntfy.sh topic name in `arcade-watch.topic`. The optional `perf.key` holds the
+ingest read key and [tester.key](test-accounts.md) enables synthetic sign-in.
+Absent keys show as `not covered`. Keep `cozy-tester.py` beside the watchdog.
+
+`--print-launchd` emits a five-minute LaunchAgent plist using the current script
+and interpreter paths. Offline samples and sleep gaps break confirmation.
+Two consecutive failures of the same check trigger a notice, with hourly
+reminders and one recovery. A failing game is retried before rotation resumes.
+Only the latest state is kept in `~/.local/state/cozy-commons/arcade-watch.json`.
+A sleeping laptop cannot monitor Arcade or replace the server pager.
+
 ## Catalog and package versions
 
 A package's `manifest.json` (version 3) lists its games under `games`, each with
@@ -1174,6 +1194,12 @@ shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one 
 - **Photo codes.** A load that is stuck or failed shows `CZ-XXXX-XXXX · 14:02 UTC · build 5a7d1c7` next to **Try again**,
   and so does a page whose code did not download. The page makes the code itself, so it works without a network.
   `cozy perf code CZ-XXXX-XXXX` ([CLI](../packages/cozy-cli/README.md)) reads it back.
+- **Screenshots.** In every shared web build, incident QR codes carry the photo code, UTC time and build. The photo code
+  identifies the stage and error even offline. In Kids, tap the corner code to copy launch timings, checks and browser details.
+- **A frame that never comes.** On 2026-12-27 every new frame in one Safari tab stayed blank until the page was loaded again.
+  Kids now reports it, loads the page again by itself at most every 5 minutes, and comes back to the game.
+- **Someone is told.** With ntfy configured, online failures on these screens [page the team](../projects/perf/README.md#the-pager). A game that opens as its own page,
+  and the Halo and Modern Warfare lobbies, do not report their failures yet.
 - **Build.** The web image writes its commit into `<meta name="cozy-build">` in `index.html`. A local build has none, so its
   stamp shows the bundle hash and its report leaves the build out.
 - **Read by:** admins, at `GET /arcade/telemetry/load` with `game`, `trace`, `build`, `days` and `limit`, or with `cozy perf inbox`.

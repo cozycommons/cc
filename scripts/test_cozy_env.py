@@ -83,6 +83,42 @@ class CozyEnvTests(unittest.TestCase):
         self.assertNotIn(SECRET, out.getvalue() + "".join(self.log))
         return code, out.getvalue()
 
+    def test_build_profile_previews_then_updates_metadata_only(self):
+        app = {"base_directory": "/", "dockerfile_location": "/projects/commons/backend/Dockerfile",
+               "watch_paths": "custom/**", "settings": {}}
+        self.rows[0].update(is_buildtime=True, is_runtime=True)
+        self.rows.append({"key": "VITE_API_URL", "is_buildtime": True})
+        self.rows[1].update(is_buildtime=True)
+        writes = []
+
+        def api(token, method, path, body=None):
+            if path == "/applications":
+                return self.apps
+            if method == "PATCH":
+                writes.append((path, body))
+                if path.endswith("/envs"):
+                    self.rows[0].update(body)
+                else:
+                    app["settings"].update(body)
+                    app["watch_paths"] = body["watch_paths"]
+            return self.rows if path.endswith("/envs") else app
+
+        with patch.object(cozy_env, "call", api):
+            self.assertEqual(self.run_cli("configure-build", "backend")[0], 0)
+            self.assertEqual(writes, [])
+            self.assertEqual(self.run_cli("configure-build", "backend", "--apply")[0], 0)
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(writes[0], ("/applications/a1/envs", {
+            "key": "OLD", "is_preview": False, "is_buildtime": False,
+        }))
+        self.assertFalse(app["settings"]["include_source_commit_in_build"])
+        self.assertFalse(app["settings"]["inject_build_args_to_dockerfile"])
+        self.assertIn("custom/**", app["watch_paths"].splitlines())
+
+    def test_unknown_build_context_fails_closed(self):
+        with patch.object(cozy_env, "call", side_effect=[self.apps, {}]):
+            self.assertEqual(self.run_cli("configure-build", "backend", "--apply")[0], 1)
+
     def test_adds_a_runtime_only_setting(self):
         code, out = self.run_cli("set", "backend", "NEW", stdin=SECRET + "\n")
         self.assertEqual(code, 0, out)

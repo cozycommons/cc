@@ -34,8 +34,8 @@ class Queue:
             db.execute('CREATE INDEX IF NOT EXISTS jobs_state_created ON jobs(state, created)')
 
     @contextmanager
-    def transaction(self):
-        db = sqlite3.connect(self.path, timeout=30)
+    def transaction(self, *, timeout=30):
+        db = sqlite3.connect(self.path, timeout=timeout)
         db.row_factory = sqlite3.Row
         try:
             db.execute('BEGIN IMMEDIATE')

@@ -3,6 +3,7 @@ import type { MediaRef } from "../../../src/contracts/watch.ts";
 import { fridgeApi, type FridgeLibraryItem } from "../api";
 import { getFridgeTicket, peekFridgeTicket, safeFridgeMemberUrl } from "../fridgeData";
 import { newestPerLabel } from "../libraries";
+import { starterAudioUrl } from "../starterAudio";
 
 export interface ClipAudio {
   prepare: (refs: readonly MediaRef[]) => Promise<void>;
@@ -34,9 +35,18 @@ export function useClipAudio(feedLibrary: FridgeLibraryItem | null): ClipAudio {
 
   const prepare = useCallback(
     async (refs: readonly MediaRef[]) => {
-      for (const label of new Set(refs.map((ref) => ref.label))) {
+      for (const label of new Set(refs.filter((ref) => !starterAudioUrl(ref)).map((ref) => ref.label))) {
         await getFridgeTicket(await libraryId(label));
       }
+    },
+    [libraryId],
+  );
+
+  const urlOf = useCallback(
+    async (ref: MediaRef) => {
+      const known = ids.current.get(ref.label);
+      const ticket = (known && peekFridgeTicket(known)) || (await getFridgeTicket(await libraryId(ref.label)));
+      return safeFridgeMemberUrl(ticket.base_url, ref.path);
     },
     [libraryId],
   );
@@ -45,9 +55,7 @@ export function useClipAudio(feedLibrary: FridgeLibraryItem | null): ClipAudio {
     async (ref: MediaRef) => {
       stop();
       const mine = turn.current;
-      const known = ids.current.get(ref.label);
-      const ticket = (known && peekFridgeTicket(known)) || (await getFridgeTicket(await libraryId(ref.label)));
-      const url = safeFridgeMemberUrl(ticket.base_url, ref.path);
+      const url = starterAudioUrl(ref) ?? (await urlOf(ref));
       if (!url) throw new Error("Invalid clip path");
       if (turn.current !== mine) return;
       const audio = (player.current ??= new Audio());
@@ -58,7 +66,7 @@ export function useClipAudio(feedLibrary: FridgeLibraryItem | null): ClipAudio {
         if (turn.current === mine) throw error;
       }
     },
-    [libraryId, stop],
+    [urlOf, stop],
   );
 
   return { prepare, play, stop };

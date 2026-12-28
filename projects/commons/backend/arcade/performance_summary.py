@@ -141,6 +141,7 @@ def summarize(rows: list[dict]) -> dict:
             "worst": sorted(lines, key=lambda line: line["lost_ms_per_minute"] or 0, reverse=True)[:SHOWN]}
 
 
+LOAD_EVIDENCE = ("probe", "api_probe_ms", "game_probe_ms", "game_status", "cover", "page_age_s")
 LOAD_COLUMNS = "event_id,created_at,user_id,label,metadata"
 
 
@@ -188,6 +189,12 @@ ABORTED_OUTCOMES = {"aborted", "reloaded"}
 LOAD_SAMPLES_FOR_P99 = 30
 
 
+def _saw_failure(meta: dict) -> bool:
+    """A photo code exists only on a failure screen, so leaving after one is not someone giving up early."""
+    outcome = meta.get("outcome")
+    return outcome in STUCK_OUTCOMES or (outcome in ABORTED_OUTCOMES and bool(meta.get("photo_code")))
+
+
 def _load_duration(meta: dict) -> float | None:
     """How long a load that finished took. One that was abandoned or got stuck has no such time."""
     if meta.get("outcome") not in COMPLETED_OUTCOMES:
@@ -208,9 +215,9 @@ def _load_bucket(rows: list[dict]) -> dict:
     abandoned_ms = [float(m["abandoned_ms"]) for m in metas if isinstance(m.get("abandoned_ms"), (int, float))]
     transfer = [float(m["transfer_bytes"]) for m in metas if isinstance(m.get("transfer_bytes"), (int, float))]
     ok_count = sum(1 for m in metas if m.get("outcome") in COMPLETED_OUTCOMES)
-    stuck_count = sum(1 for m in metas if m.get("outcome") in STUCK_OUTCOMES)
+    stuck_count = sum(1 for m in metas if _saw_failure(m))
     error_count = sum(1 for m in metas if m.get("outcome") in ERROR_OUTCOMES)
-    aborted_count = sum(1 for m in metas if m.get("outcome") in ABORTED_OUTCOMES)
+    aborted_count = sum(1 for m in metas if m.get("outcome") in ABORTED_OUTCOMES and not _saw_failure(m))
     retried = sum(1 for m in metas if (m.get("retries") or 0) > 0)
     reloaded = sum(
         1 for m in metas
@@ -284,6 +291,7 @@ def _load_line(row: dict) -> dict:
         "photo_code": meta.get("photo_code"),
         "build": meta.get("build"),
         "error": meta.get("error"),
+        **{name: meta[name] for name in LOAD_EVIDENCE if name in meta},
     }
 
 

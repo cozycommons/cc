@@ -24,6 +24,16 @@ test('a code finds the load it came from, and only that one', async (t) => {
   assert.deepEqual([none.code, none.lookup, none.events], [0, 'none', []]);
 });
 
+test('code orders the frame and the later probe and points at the failed request', async (t) => {
+  const api = await serve(t, () => ({json: {events: [
+    {at: '2026-12-22T10:00:12Z', trace: TRACE, launch_step: 'probe', status: 200},
+    {at: '2026-12-22T10:00:10Z', trace: TRACE, photo_code: CODE, evidence: {prior_paint: false}},
+    {at: '2026-12-22T10:00:01Z', trace: TRACE, launch_step: 'frame', status: 404, request_id: 'cz-123', phases_ms: {first_byte: 30}},
+  ]}}));
+  const {out} = await cozy(['code', CODE], signedIn(api));
+  assert.match(out, /frame .*response start 30 ms.*prior_paint=false.*probe.*Check the frame request cz-123 .*404/s);
+});
+
 test('a refused lookup is AUTH_ERROR and still says what the code means', async (t) => {
   const api = await commons(t);
   for (const token of ['', 'someone-else']) {
