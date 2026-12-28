@@ -1106,3 +1106,11 @@ li[data-side="right"] .jn-traveler::after {
     font-size: 25px;
   }
 }
+
+/* Between the panel and the buddy there is no room for the greeting, so it goes above the buddy. */
+@media (min-width: 1024px) and (max-width: 1440px) {
+  .jn-buddy .cr-bubble {
+    right: 40px;
+    bottom: calc(100% - 22px);
+  }
+}

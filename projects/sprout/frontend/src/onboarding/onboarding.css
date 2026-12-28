@@ -479,6 +479,81 @@
   }
 }
 
+/* A screen lying down: the answers stand side by side. */
+@media (min-width: 600px) and (min-aspect-ratio: 5 / 4) {
+  .lc-sheet {
+    width: min(860px, 100%);
+  }
+
+  .lc {
+    min-height: min(86dvh, 600px);
+  }
+
+  .lc-list,
+  .lc-faces {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-rows: auto;
+  }
+
+  [data-surface] :is(.lc-list, .lc-faces) .lc-card {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: center;
+    justify-items: center;
+    padding: 6px;
+    font-size: 16px;
+    text-align: center;
+  }
+
+  .lc-grid:not([data-pair]) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .lc-grid .lc-picture {
+    height: min(26dvh, 190px);
+  }
+
+  .lc-stage[data-big] {
+    width: min(100%, 48dvh);
+  }
+}
+
+/* A phone lying down: the sheet takes the whole screen. */
+@media (max-height: 520px) and (min-aspect-ratio: 5 / 4) {
+  .lc-sheet {
+    width: 100%;
+    max-width: none;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .lc {
+    min-height: 100dvh;
+    padding-block: 4px 8px;
+    border-radius: 0;
+  }
+
+  .lc-body {
+    gap: 8px;
+  }
+
+  .lc-head {
+    min-height: 48px;
+  }
+
+  [data-surface] .lc-foot {
+    grid-auto-flow: column;
+  }
+
+  [data-surface] .lc-foot :is(.sf-btn, .lc-unsure, .lc-quiet) {
+    min-height: 46px;
+  }
+
+  .lc-turn {
+    min-height: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lc-body,
   .lc-stage[data-speaking],

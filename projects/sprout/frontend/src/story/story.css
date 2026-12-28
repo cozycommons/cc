@@ -82,11 +82,12 @@
   overflow-y: auto;
 }
 
+/* The picture gives way when the words and answers need the room, so that nobody scrolls to find a button. */
 .st-scene {
-  flex: none;
+  flex: 0 1 min(44dvh, calc((min(100vw, 640px) - 40px) * 3 / 4));
   align-self: center;
-  width: 100%;
-  max-width: calc(44dvh * 4 / 3);
+  min-height: 104px;
+  max-width: 100%;
   aspect-ratio: 4 / 3;
   overflow: hidden;
   border: 2px solid var(--line);
@@ -115,10 +116,16 @@
 
 .st-talk {
   display: grid;
+  flex: none;
   gap: 10px;
   align-content: start;
   justify-items: start;
   min-width: 0;
+}
+
+/* The words sit halfway between the picture and the answers, so a tall screen has no hole in it. */
+.st-stage:has(> .st-scene) > .st-talk {
+  margin-block: auto;
 }
 
 .st-actions {
@@ -137,7 +144,7 @@
   text-wrap: balance;
 }
 
-.st-tonight {
+[data-surface] .st-tonight {
   padding: 4px 14px;
   border-radius: 999px;
   background: var(--accent);
@@ -159,10 +166,18 @@
   font-weight: 600;
 }
 
+/* A note with nothing beside it is what the screen is about. */
+.st-talk > .st-note:only-child {
+  font: 700 24px/1.3 var(--font-display);
+}
+
 .st-han {
   display: block;
   color: var(--text);
   font: 700 clamp(28px, 8.4vw, 40px) / 1.25 var(--font-display);
+  /* Break after a comma, never inside a word. */
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .st-reading {
@@ -449,13 +464,24 @@
   width: 100%;
 }
 
+/* A voice nobody could follow: the microphone and the pictures to tap stand side by side. */
+.st-actions:has(> .st-said) {
+  grid-template-columns: minmax(96px, auto) minmax(0, 1fr);
+  align-items: center;
+}
+
+[data-surface] .st-actions:has(> .st-said) .st-mic {
+  width: 84px;
+  height: 84px;
+}
+
 [data-surface] .st-mic {
   position: relative;
   display: grid;
   place-items: center;
   width: 112px;
   height: 112px;
-  margin: 10px 0 30px;
+  margin: 10px 0 36px;
   border: 0;
   border-radius: 999px;
   background: var(--accent);
@@ -473,7 +499,7 @@
   inset: -8px;
   border: 4px solid var(--accent-line, var(--line));
   border-radius: 999px;
-  scale: calc(1 + var(--level, 0) * 0.28);
+  scale: calc(1 + var(--level, 0) * 0.14);
   transition: scale 80ms linear;
 }
 
@@ -490,7 +516,7 @@
 
 .st-mic-label {
   position: absolute;
-  top: calc(100% + 12px);
+  top: calc(100% + 16px);
   color: var(--text);
   font: 700 16px/1.2 var(--font-ui);
   white-space: nowrap;
@@ -620,7 +646,7 @@
   }
 
   .st-scene {
-    max-width: calc(48dvh * 4 / 3);
+    flex-basis: min(48dvh, calc((min(100vw, 720px) - 40px) * 3 / 4));
   }
 
   .st-ask {
@@ -733,29 +759,229 @@
   }
 }
 
-@media (min-width: 900px) and (min-aspect-ratio: 5 / 4) {
+/* A screen lying down: the picture on the left, the words and answers on the right, and nothing to scroll for. */
+@media (min-width: 600px) and (min-aspect-ratio: 5 / 4) {
   .st-stage:has(> .st-scene) {
     display: grid;
-    grid-template: "scene talk" 1fr "scene actions" auto / minmax(0, 1.15fr) minmax(0, 1fr);
-    gap: 20px 36px;
+    grid-template: "scene ." 1fr "scene talk" auto "scene actions" auto "scene ." 1fr / minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 8px 36px;
     align-items: center;
     width: min(100%, 1120px);
   }
 
   .st-stage > .st-scene {
     grid-area: scene;
-    max-width: none;
+    width: 100%;
+    max-width: calc((100dvh - 110px) * 4 / 3);
   }
 
   .st-stage:has(> .st-scene) > .st-talk {
     grid-area: talk;
-    align-self: end;
+    margin-block: 0;
   }
 
   .st-stage:has(> .st-scene) > .st-actions {
     grid-area: actions;
-    align-self: start;
     margin-top: 0;
+  }
+}
+
+/* A phone lying down. */
+@media (min-width: 600px) and (min-aspect-ratio: 5 / 4) and (max-height: 520px) {
+  .st-stage:has(> .st-scene) {
+    gap: 2px 20px;
+    padding-bottom: calc(8px + var(--safe-bottom));
+  }
+
+  .st-stage > .st-scene {
+    align-self: start;
+    max-width: calc((100dvh - 80px) * 4 / 3);
+  }
+
+  .st-stage {
+    gap: 8px;
+  }
+
+  .st-stage:not(:has(> .st-scene)) > .st-talk {
+    margin-top: 0;
+  }
+
+  .st-talk {
+    gap: 6px;
+  }
+
+  .st-ask,
+  .st-cover-title {
+    font-size: 21px;
+  }
+
+  .st-han,
+  .st-line[data-small] .st-han {
+    font-size: 24px;
+  }
+
+  .st-reading,
+  .st-english,
+  .st-note,
+  .st-move {
+    font-size: 15px;
+  }
+
+  [data-surface] .st-line {
+    min-height: 52px;
+    padding-block: 6px;
+  }
+
+  .st-talk:has(> .st-line ~ .st-line) > .st-line[data-small] .st-english {
+    display: none;
+  }
+
+  [data-surface] .st-mic {
+    width: 72px;
+    height: 72px;
+    margin: 4px 0;
+  }
+
+  .st-mic-label {
+    top: auto;
+    left: calc(100% + 18px);
+  }
+
+  .st-actions:has(> .st-said) .st-mic {
+    margin-bottom: 28px;
+  }
+
+  .st-actions:has(> .st-said) .st-mic-label {
+    top: calc(100% + 12px);
+    left: auto;
+  }
+
+  [data-surface] .st-text {
+    min-height: 36px;
+  }
+
+  .st-pile {
+    gap: 3px;
+  }
+
+  .st-pile li {
+    padding-block: 3px;
+    font-size: 19px;
+  }
+
+  [data-surface] .st-next {
+    min-height: 48px;
+    font-size: 18px;
+  }
+
+  .st-choice .st-picture {
+    max-width: 84px;
+  }
+
+  .st-choice > .st-word:first-child .st-han {
+    font-size: 34px;
+  }
+
+  .st-tune {
+    grid-template-columns: 76px minmax(0, 1fr);
+  }
+
+  .st-tune > .st-picture {
+    width: 76px;
+  }
+
+  .st-shelf {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+/* A tall phone has room for bigger words and answers. */
+@media (min-height: 780px) and (max-width: 599px) {
+  .st-stage {
+    gap: 18px;
+  }
+
+  .st-talk {
+    gap: 16px;
+  }
+
+  .st-ask {
+    font-size: 26px;
+  }
+
+  .st-han {
+    font-size: clamp(34px, 11vw, 46px);
+  }
+
+  .st-reading,
+  .st-english,
+  .st-note,
+  .st-move {
+    font-size: 18px;
+  }
+
+  [data-surface] .st-line {
+    padding-block: 16px;
+  }
+
+  .st-stage:has(> .st-scene) .st-choice {
+    padding-block: 16px;
+  }
+
+  [data-surface] .st-mic {
+    width: 132px;
+    height: 132px;
+  }
+}
+
+/* A short phone: a speaking turn needs its button on screen more than a large picture. */
+@media (max-height: 760px) and (max-width: 599px) {
+  .st-stage {
+    gap: 10px;
+    padding-bottom: calc(10px + var(--safe-bottom));
+  }
+
+  .st-talk,
+  .st-actions,
+  .st-speak {
+    gap: 6px;
+  }
+
+  .st-actions {
+    padding-top: 2px;
+  }
+
+  [data-surface] .st-line {
+    min-height: 56px;
+    padding-block: 6px;
+  }
+
+  [data-surface] .st-mic {
+    width: 84px;
+    height: 84px;
+    margin: 8px 0 34px;
+  }
+
+  [data-surface] .st-text {
+    min-height: 36px;
+  }
+
+  .st-tune {
+    grid-template-columns: 68px minmax(0, 1fr);
+  }
+
+  .st-tune > .st-picture {
+    width: 68px;
+  }
+
+  .st-tune .st-line .st-han {
+    font-size: 22px;
+  }
+}
+
+@media (max-height: 620px) and (max-width: 599px) {
+  .st-talk:has(> .st-line ~ .st-line) > .st-line[data-small] .st-english {
+    display: none;
   }
 }
 
@@ -816,7 +1042,7 @@
   margin-top: 4px;
 }
 
-.st-door[data-kind="tonight"] h2 {
+[data-surface] .st-door[data-kind="tonight"] h2 {
   padding: 4px 14px;
   border-radius: 999px;
   background: var(--accent);
@@ -840,6 +1066,12 @@
 
 .st-said-line .st-han {
   font-size: 26px;
+}
+
+@media (max-width: 359px) {
+  .st-door[data-kind="reply"] .st-choices {
+    --across: 2;
+  }
 }
 
 @media (min-width: 700px) {
