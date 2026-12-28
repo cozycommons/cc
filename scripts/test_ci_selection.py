@@ -1062,7 +1062,12 @@ class FrontendBuildParityTests(unittest.TestCase):
         for action in re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", text):
             self.assertRegex(action, r"^[\w./-]+@[0-9a-f]{40}$")
 
-        self._job_block(text, "detect")
+        detect_block = self._job_block(text, "detect")
+        detect_paths = {}
+        for words in self._shell_commands(detect_block):
+            if words and words[0] == "select_image" and len(words) >= 3:
+                detect_paths[words[1]] = words[2:]
+        self.assertEqual(set(detect_paths), set(self.PUBLISH_JOBS))
         for job, dockerfile in self.PUBLISH_JOBS.items():
             image = f"ghcr.io/cozycommons/commons-{job}"
             block = self._job_block(text, job)
@@ -1096,11 +1101,32 @@ class FrontendBuildParityTests(unittest.TestCase):
             self.assertIn(f"subject-name: {image}\n", step)
             self.assertIn("subject-digest: ${{ steps.push.outputs.digest }}\n", step)
             self.assertNotIn("push-to-registry", step)
+            promote_step = steps[promote[0]]
             self.assertRegex(
-                steps[promote[0]],
-                r"tip=\$\(git ls-remote --heads origin main \| awk [^\n]*print \$1[^\n]*\)\n"
-                r'\s+if \[ "\$tip" = "\$GITHUB_SHA" \]; then\n'
+                promote_step,
+                r"git fetch --no-tags --depth=50 origin main\n"
+                r'\s+if git merge-base --is-ancestor "\$GITHUB_SHA" FETCH_HEAD && \\\n'
+                r'\s+git diff --quiet --no-renames "\$GITHUB_SHA" FETCH_HEAD -- \\\n'
+                r"(?:\s+[^\n]+\\\n)*"
+                r"\s+[^\n]+; then\n"
                 rf'\s+docker push "{re.escape(image)}:main"\n\s+else\n',
+            )
+            promote_cmds = self._shell_commands(promote_step)
+            diff_line = next(
+                (words for words in promote_cmds if "diff" in words and "--" in words),
+                None,
+            )
+            self.assertIsNotNone(diff_line, f"{job} promote step must diff image paths")
+            diff_paths = diff_line[diff_line.index("--") + 1:]
+            # Strip trailing "; then" from bash `if ...; then`
+            if diff_paths and diff_paths[-1] == "then":
+                diff_paths = diff_paths[:-1]
+            if diff_paths and diff_paths[-1].endswith(";"):
+                diff_paths[-1] = diff_paths[-1][:-1]
+            self.assertEqual(
+                diff_paths,
+                [".dockerignore", ".github/workflows/publish-commons-images.yml", *detect_paths[job]],
+                f"{job} promote paths must match detect select_image paths",
             )
 
     def test_publish_commons_images_forbids_secret_build_args(self):
@@ -1113,7 +1139,7 @@ class FrontendBuildParityTests(unittest.TestCase):
         api = "--build-arg VITE_API_URL=https://api.cozycommons.dev"
         build = "      - name: Build and smoke-check backend image\n"
         attest = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
-        guard = '          if [ "$tip" = "$GITHUB_SHA" ]; then\n'
+        guard = '          if git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD && \\\n'
         changes = {
             "extra job": ("\n  backend:\n", "\n  leak:\n    runs-on: ubuntu-latest\n\n  backend:\n"),
             "quoted extra job": ("\n  backend:\n", '\n  "leak":\n    runs-on: ubuntu-latest\n\n  backend:\n'),
