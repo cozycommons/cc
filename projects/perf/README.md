@@ -117,7 +117,8 @@ the photo code and a page number. It does not wait for an issue, and people sign
 - **What the limits drop still pages.** Only a day's writes running out can leave a launch uncounted, and not while no page
   is open.
 - **When the direct ntfy connection times out or fails to connect**, the Worker immediately tries the Commons API
-  at `POST /internal/perf/page`. The deploy workflow derives a separate signing key from `PERF_INGEST_SECRET`.
+  at `POST /internal/perf/page`. On a direct HTTP 429, it waits for the scheduled retry and uses only the relay
+  on that attempt. If the relay fails, the next scheduled attempt starts with ntfy again. The deploy workflow derives a separate signing key from `PERF_INGEST_SECRET`.
   The API accepts a signed envelope for 60 seconds and posts only to ntfy.sh. It returns 204 only after a matching
   receipt. The optional ntfy bearer token stays on the Worker, so the relay requires a topic that accepts anonymous
   publishing. A lost response can result in a duplicate alert. Both paths failing leaves the page pending.
