@@ -342,8 +342,8 @@ describe('Continue Watching, multi-title resume, and watched toggle', () => {
     // OMG TBA is newest -> hero slide 0; both Bluey and Cars from SPR appear in Continue Watching rail
     await screen.findByRole('region', { name: 'OMG TBA' });
     const cw = await screen.findByRole('region', { name: 'Continue Watching' });
-    expect(within(cw).getByRole('button', { name: /Resume Bluey.*from 1:30/ })).toBeInTheDocument();
-    expect(within(cw).getByRole('button', { name: /Resume Cars.*from 5:00/ })).toBeInTheDocument();
+    expect(await within(cw).findByRole('button', { name: /Resume Bluey.*from 1:30/ })).toBeInTheDocument();
+    expect(await within(cw).findByRole('button', { name: /Resume Cars.*from 5:00/ })).toBeInTheDocument();
 
     // Dismiss Cars immediately
     fireEvent.click(within(cw).getByRole('button', { name: 'Remove Cars from Continue Watching' }));
@@ -495,15 +495,18 @@ describe('Search UX', () => {
 
   it('shows live results while watching and closes Theater on Enter', async () => {
     serveArt();
+    // Load the lazy module before starting the wait for the player controls.
+    await import('./vod/VodTheater.jsx');
     open('/fridge?library=OMG');
-    expect(await screen.findByRole('button', { name: 'Play' }, { timeout: 5000 })).toBeInTheDocument();
+    const theater = await screen.findByRole('region', { name: 'OMG TBA' });
+    expect(await within(theater).findByRole('button', { name: 'Play' })).toBeEnabled();
 
     search('totoro');
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Open My Neighbor Totoro/ })).toBeInTheDocument());
-    expect(document.querySelector('.fridge-theater')).not.toBeNull();
+    expect(await screen.findByRole('button', { name: /^Open My Neighbor Totoro/ })).toBeInTheDocument();
+    expect(theater).toBeInTheDocument();
 
     fireEvent.submit(screen.getByRole('search'));
-    await waitFor(() => expect(document.querySelector('.fridge-theater')).toBeNull());
+    await waitFor(() => expect(theater).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: /^Open My Neighbor Totoro/ })).toBeInTheDocument();
   });
 });

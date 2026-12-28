@@ -450,8 +450,11 @@ describe('Bo1Lobby', () => {
     const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
     await screen.findByText('Mason');
     await waitFor(() => expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
-    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    // The pageshow listener is installed by an effect after navigateTo returns.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    });
+    expect(navigateTo).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Opening Black Ops…' }).disabled).toBe(true);
 
     fireEvent(window, new Event('pageshow'));
@@ -1143,9 +1146,13 @@ describe('Black Ops files in a room', () => {
     vi.stubGlobal('fetch', fetchMock);
     return fetchMock;
   };
-  const frame = () => document.querySelector('iframe[title="Black Ops files"]');
-  const tell = (data, origin = 'https://api.example.test', source = frame().contentWindow) =>
-    fireEvent(window, new MessageEvent('message', { origin, source, data }));
+  async function findFilesFrame() {
+    const iframe = await screen.findByTitle('Black Ops files');
+    const sender = iframe.contentWindow;
+    const tell = (data, origin = 'https://api.example.test', source = sender) =>
+      fireEvent(window, new MessageEvent('message', { origin, source, data }));
+    return { iframe, tell };
+  }
   const webGpu = (value) => Object.defineProperty(navigator, 'gpu', { configurable: true, value });
   const chromium = (brands) => Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: brands });
 
@@ -1162,10 +1169,10 @@ describe('Black Ops files in a room', () => {
     signIn('u-guest');
     const fetchMock = serve(roomFor(false, null));
     renderAt('/arcade/bo1/mp-1a2b3c');
-    await waitFor(() => expect(frame()).toBeTruthy());
-    expect(frame().getAttribute('src')).toBe('https://api.example.test/arcade/bo1/web/keep');
-    expect(frame().hidden).toBe(true);
-    const sent = vi.spyOn(frame().contentWindow, 'postMessage');
+    const { iframe, tell } = await findFilesFrame();
+    expect(iframe.getAttribute('src')).toBe('https://api.example.test/arcade/bo1/web/keep');
+    expect(iframe.hidden).toBe(true);
+    const sent = vi.spyOn(iframe.contentWindow, 'postMessage');
     tell({ type: 'bo1-keep-open' });
     expect(sent).toHaveBeenCalledWith({ type: 'bo1-keep', token: 'bf.x', mode: 'mp', map: 'mp_nuked' }, 'https://api.example.test');
     tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 64 }, 'https://evil.example.test');
@@ -1186,12 +1193,12 @@ describe('Black Ops files in a room', () => {
     renderAt('/arcade/bo1/mp-1a2b3c');
     const get = await screen.findByRole('button', { name: 'Get maps ready while I wait' });
     expect(screen.getByText('300 to 600 MB for each map. Play loads much faster after it.')).toBeTruthy();
-    expect(frame()).toBeNull();
+    expect(screen.queryByTitle('Black Ops files')).toBeNull();
     fireEvent.click(get);
-    await waitFor(() => expect(frame()).toBeTruthy());
+    await screen.findByTitle('Black Ops files');
     expect(localStorage.getItem('cozy-bo1-early-files')).toBe('1');
     fireEvent.click(screen.getByRole('button', { name: 'Stop getting maps ready' }));
-    await waitFor(() => expect(frame()).toBeNull());
+    await waitFor(() => expect(screen.queryByTitle('Black Ops files')).toBeNull());
     expect(localStorage.getItem('cozy-bo1-early-files')).toBeNull();
   });
 
@@ -1207,14 +1214,15 @@ describe('Black Ops files in a room', () => {
     signIn('u-guest');
     serve(roomFor(false, null));
     renderAt('/arcade/bo1/mp-1a2b3c');
-    await waitFor(() => expect(frame()).toBeTruthy());
-    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
+    const first = await findFilesFrame();
+    first.tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
     expect(await screen.findByText('Nuketown is ready on this computer.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Stop getting maps ready' }));
+    await waitFor(() => expect(first.iframe).not.toBeInTheDocument());
     fireEvent.click(await screen.findByRole('button', { name: 'Get maps ready while I wait' }));
-    await waitFor(() => expect(frame()).toBeTruthy());
+    const second = await findFilesFrame();
     expect(screen.queryByText('Nuketown is ready on this computer.')).toBeNull();
-    tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
+    second.tell({ type: 'bo1-kept', map: 'mp_nuked', percent: 100 });
     expect(await screen.findByText('Nuketown is ready on this computer.')).toBeTruthy();
   });
 
@@ -1222,7 +1230,7 @@ describe('Black Ops files in a room', () => {
     signIn('u-guest');
     serve(roomFor(false, null));
     renderAt('/arcade/bo1/mp-1a2b3c');
-    await waitFor(() => expect(frame()).toBeTruthy());
+    const { tell } = await findFilesFrame();
     tell({ type: 'bo1-kept', map: 'mp_nuked', percent: null, full: true });
     expect(await screen.findByText('This browser has no room to get Nuketown ready. You can still press Play.')).toBeTruthy();
   });
@@ -1249,7 +1257,7 @@ describe('Black Ops files in a room', () => {
     serve(roomFor(false, 100, { map: 'mp_later', map_label: 'Later' }));
     renderAt('/arcade/bo1/mp-1a2b3c');
     expect((await screen.findByText('Main files ready')).className).not.toContain('ready');
-    await waitFor(() => expect(frame()).toBeTruthy());
+    const { tell } = await findFilesFrame();
     tell({ type: 'bo1-kept', map: 'mp_later', percent: 100 });
     expect(await screen.findByText('The main files for Later are on this computer. The rest loads when you play.')).toBeTruthy();
     expect(screen.queryByText(/Map ready|is ready on this computer/)).toBeNull();
@@ -1259,8 +1267,8 @@ describe('Black Ops files in a room', () => {
     signIn('u-guest');
     serve(roomFor(false, null));
     renderAt('/arcade/bo1/mp-1a2b3c');
-    await waitFor(() => expect(frame()).toBeTruthy());
-    const sent = vi.spyOn(frame().contentWindow, 'postMessage');
+    const { iframe, tell } = await findFilesFrame();
+    const sent = vi.spyOn(iframe.contentWindow, 'postMessage');
     vi.useFakeTimers();
     try {
       for (const wait of [5000, 30000, 120000, 120000]) {
@@ -1295,7 +1303,7 @@ describe('Black Ops files in a room', () => {
     renderAt('/arcade/bo1/mp-1a2b3c');
     expect(await screen.findByText('Woods')).toBeTruthy();
     await screen.findByText(/ready in your Cozy Fridge/i);
-    expect(frame()).toBeNull();
+    expect(screen.queryByTitle('Black Ops files')).toBeNull();
     expect(screen.queryByRole('button', { name: /maps ready/ })).toBeNull();
   });
 });
