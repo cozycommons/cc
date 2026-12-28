@@ -27,6 +27,8 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut seed = 20261226;
     let (mut champs, mut base) = (Vec::new(), "gen0");
     let mut worlds = 64;
+    let mut plan = mine::forks::Plan { judge: mine::forks::Judge::Apex, worlds: 0, quota: 0, topics: Vec::new(), only: None };
+    let mut scout = false;
     let (mut hero, mut field) = (Player::Fish(Mode::Search), Player::Apex);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("missing value for {flag}"));
@@ -36,6 +38,14 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             "--champ" if duel => champs.push(value()?),
             "--base" if duel => base = value()?,
             "--worlds" if mining => worlds = count(Some(value()?), "worlds")?.max(2),
+            "--forks" if mining => plan.quota = count(Some(value()?), "positions per topic")?,
+            "--blend" if mining => plan.judge = mine::forks::Judge::Blend,
+            "--scout" if mining => scout = true,
+            "--topics" if mining => plan.topics = value()?.split(',').map(String::from).collect(),
+            "--only" if mining => {
+                let file = value()?;
+                plan.only = Some(mine::forks::parse_only(&fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?)?);
+            }
             "--baseline" if bench => hero = Player::Fish(Mode::Baseline),
             "--opponent" if bench => {
                 field = match value()? {
@@ -60,6 +70,11 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         let champs = champs.into_iter().map(|spec| contender(spec, &net)).collect::<Result<Vec<_>, _>>()?;
         let base = contender(base, &net)?;
+        if plan.quota > 0 {
+            plan.worlds = if scout { 0 } else { worlds };
+            let lines = mine::forks::explore(&champs[0], &net, games, threads, seed, &plan);
+            return out.map_or(Ok(()), |file| fs::write(file, lines).map_err(|e| e.to_string()));
+        }
         if mining {
             let (table, lines) = mine::report(&champs[0], &base, &net, games, threads, seed, worlds);
             println!("{table}");

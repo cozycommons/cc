@@ -7,6 +7,8 @@ use crate::json::json_str;
 use crate::suphx::is_wild;
 use std::{collections::BTreeMap, fmt::Write};
 
+pub(super) mod forks;
+
 /// One position where the two engines part ways, with every outcome of both moves in shared worlds.
 pub(super) struct Find {
     motif: String,
