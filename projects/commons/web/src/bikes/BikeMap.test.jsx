@@ -28,7 +28,10 @@ describe('interactive map', () => {
       ? { ok: true, status: 200, json: async () => ({ chance: { bike: { '15_min': 0.9, '30_min': 0.8 } } }) }
       : { ok: false, status: 404, json: async () => ({}) })));
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
 
   it('projects and unprojects round trip', () => {
     const view = { lat: 40.75, lng: -73.99, r: 700 };
@@ -60,6 +63,7 @@ describe('interactive map', () => {
     pointer(svg, 'pointerMove', 160, 100);
     pointer(svg, 'pointerUp', 160, 100);
     await waitFor(() => expect(dotX('5')).toBeCloseTo(before + 60, 0));
+    expect(JSON.parse(localStorage.getItem('cozy-bikes.lastSpot')).lng).toBeLessThan(HOME.lng);
     const centerBefore = dotX('5');
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
     // Zooming about the center moves every point away from it by 1.5x.

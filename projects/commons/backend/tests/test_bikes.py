@@ -6,14 +6,20 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from bikes import conditions, gbfs, routes
+from bikes import conditions, gbfs, maplink, places, routes
 from bikes.wait import Dock, decide, minutes, nearby
 
+REAL_FETCH = places._fetch
 REAL_FORECAST, REAL_CACHED = conditions.forecast, conditions.cached_forecast
 
 
 @pytest.fixture(autouse=True)
-def no_live_weather(monkeypatch):
+def no_live_providers(monkeypatch):
+    monkeypatch.setattr(places, '_fetch', lambda *_: [])
+    monkeypatch.setattr(places, 'warm_index', lambda: None)
+    monkeypatch.setattr(places, '_cache', places.OrderedDict())
+    monkeypatch.setattr(places, '_failures', {})
+    maplink.expand_short_url.cache_clear()
     # Tests never call Open-Meteo; a test that wants weather passes its own Forecast.
     monkeypatch.setattr(conditions, 'forecast', lambda: None)
     monkeypatch.setattr(conditions, 'cached_forecast', lambda: None)
@@ -277,7 +283,7 @@ def test_low_odds_are_spelled_out_and_a_rarely_refilled_station_still_counts():
     # Two departures a minute and no returns: its one bike rarely survives the walk, so walk on.
     result = nearby(DRAIN, [one_left, far], 40.7495, -73.9900, five_pm)
     assert result['stations'][0]['chance'] < 0.2 and result['best']['station'] == 'Far'
-    assert result['message'].endswith('The nearest, Drain, has 1, with about 1 in 10 odds it lasts until you arrive.')
+    assert result['message'].endswith('The nearest, Drain, has 1, with about 1 in 10 odds a bike is there when you arrive.')
     quiet = nearby(DRAIN, [one_left, far], 40.7495, -73.9900, WEDNESDAY.replace(hour=3))
     assert quiet['best']['station'] == 'Drain' and quiet['message'] == 'Walk to Drain, a 1-minute walk: 1 bike now.'
 
@@ -552,6 +558,10 @@ def place_index(tmp_path, monkeypatch):
     }
     named = {('empire state bank', 'Brooklyn'): ('Empire State Bank', 'bank', 40.69, -73.99),
              ('empire state building', 'Manhattan'): ('Empire State Building', 'attraction', 40.7484, -73.9857)}
+    for i, (name, kind) in enumerate([('Target', 'shop'), ('Target Community Garden', 'garden'),
+                                      ('UPS', 'office'), ('The UPS Store', 'shop'), ('The Upside', 'park'),
+                                      ('Upstate', 'garden')]):
+        named[' '.join(places.words(name)), 'Manhattan'] = name, kind, 40.74 + i / 1000, -73.99
     path = tmp_path / 'places.tsv.gz'
     places.write(streets, named, path)
     monkeypatch.setattr(places, 'PLACES_PATH', path)
@@ -628,10 +638,10 @@ def test_resolve_map_link_parses_google_apple_and_blocks_unsafe_hosts(client, mo
     res_short = http.get('/bikes/resolve-map-link', params={'url': 'https://maps.app.goo.gl/abc123XYZ'}).json()
     assert res_short['destination']['name'] == "L'Industrie Pizzeria"
 
-    # Rejects arbitrary hosts, non-HTTPS, non-/maps goo.gl paths, and out-of-area pins
+    # Rejects arbitrary hosts, non-web schemes, non-/maps goo.gl paths, and out-of-area pins
     for bad in [
         'https://evil.example.com/maps/place/foo/@40.75,-73.99,15z',
-        'http://www.google.com/maps/place/foo/@40.75,-73.99,15z',
+        'ftp://www.google.com/maps/place/foo/@40.75,-73.99,15z',
         'https://goo.gl/not-maps',
         'https://www.google.com/maps/place/Eiffel+Tower/@48.8584,2.2945,17z',
     ]:
@@ -1367,3 +1377,428 @@ def test_live_model_uses_real_elapsed_time_across_dst_fall_back(monkeypatch):
     monkeypatch.setattr(conditions, 'with_conditions', lambda model, when, ahead=False: (seen.append(ahead), (model, {'weather': None, 'factor': 1.0, 'holiday': None}))[1])
     routes.live_model(later_est)
     assert seen == [True]
+
+
+def test_places_rank_exact_names_then_whole_tokens(place_index):
+    labels = lambda q: [p['label'] for p in place_index.search(q)]
+    assert labels('target')[:2] == ['Target', 'Target Community Garden']
+    assert labels('ups')[:2] == ['UPS', 'The UPS Store']
+    assert labels('ups store')[0] == 'The UPS Store'
+
+
+def feature(lat, **props):
+    return {'properties': props, 'geometry': {'coordinates': [-73.99, lat]}}
+
+
+def test_live_businesses_merge_by_location_and_cache(place_index, monkeypatch, client):
+    calls = []
+    def fetch(endpoint, params):
+        calls.append((endpoint, params))
+        return [feature(40.743, name='The UPS Store', housenumber='142', street='W 31 St', district='Manhattan'),
+                feature(40.74301, name='UPS Store'), feature(40.748, name='The UPS Store', street='Broadway'),
+                feature(40.75, name='Citi Bike 123'), feature(40.71, name='UPS Store', osm_value='bicycle_rental'),
+                feature(50, name='The UPS Store'), {}]
+    monkeypatch.setattr(places, '_fetch', fetch)
+    for _ in range(2):
+        rows = client[0].get('/bikes/places', params={'q': 'ups store', 'lat': 40.7481, 'lng': -73.99}).json()['places']
+        assert [r['lat'] for r in rows] == [40.748, 40.743]
+        assert rows[1]['area'] == '142 W 31 St, Manhattan'
+    assert calls == [(places.PHOTON, dict(q='ups store', lat=40.75, lon=-73.99, limit=8,
+                                          bbox='-74.30,40.45,-73.70,40.95'))]
+    monkeypatch.setattr(places, 'monotonic', lambda: float('inf'))
+    places.search('ups store', near=(40.7481, -73.99), allow_external=True)
+    assert len(calls) == 2
+
+
+def test_live_geosearch_only_for_missing_house(place_index, monkeypatch):
+    calls = []
+    def fetch(endpoint, params):
+        calls.append(endpoint)
+        if endpoint == places.PHOTON:
+            raise TimeoutError()
+        return [feature(40.738, name='123 West 14th Street', borough='Manhattan'), feature(0, name='123 W 14 St')]
+    monkeypatch.setattr(places, '_fetch', fetch)
+    assert places.search('125 w 14 st', allow_external=True)[0]['lat'] == 40.7381
+    assert calls == [places.PHOTON]
+    assert places.search('123 w 14 st', allow_external=True)[0]['label'] == '123 West 14th Street'
+    assert calls.count(places.GEOSEARCH) == 1
+    assert places.search('target', allow_external=True) == places.search('target')
+
+
+@pytest.mark.parametrize('short', ['g.co/kgs', 'g.co/maps', 'maps.apple/p', 'goo.gl/maps', 'maps.app.goo.gl'])
+def test_short_links_use_only_https_headers(short, monkeypatch, place_index):
+    from urllib.error import HTTPError
+    requests = []
+    def redirect(req, timeout):
+        assert timeout == 4
+        requests.append((req.method, req.full_url))
+        location = ('http://maps.apple.com/place?name=UPS&coordinate=40.74,-73.99' if short == 'maps.apple/p'
+                    else 'https://www.google.com/search?q=UPS+near+me')
+        raise HTTPError(req.full_url, 405 if req.method == 'HEAD' else 302, '', {'Location': location}, None)
+    monkeypatch.setattr(maplink._OPENER, 'open', redirect)
+    res = maplink.resolve_map_link(f'http://{short}/abc-123_?tracking=discard')
+    assert res['destination']['name'] == 'UPS'
+    assert requests == [(method, f'https://{short}/abc-123_') for method in ('HEAD', 'GET')]
+
+
+def test_short_links_reject_bad_paths_redirects_and_cycles(monkeypatch):
+    requests = []
+    def redirect(url):
+        requests.append(url)
+        return 'https://outside.invalid/maps' if 'exit' in url else url
+    monkeypatch.setattr(maplink, '_location', redirect)
+    for url in ['maps.apple/xxxx', 'g.co/xyz/xxxx', 'g.co/kgs/xx%2Fxx', 'share.google/a/bcd/',
+                'maps.app.goo.gl/foo;123', 'goo.gl/maps/abcd/efgh', 'user@g.co/maps/aaaa', 'g.co:443/maps/abcd']:
+        with pytest.raises(maplink.MapLinkError):
+            maplink.resolve_map_link('https://' + url)
+    assert not requests
+    for token, expected in [('exit', 1), ('loop', 4)]:
+        requests.clear()
+        with pytest.raises(maplink.MapLinkError):
+            maplink.resolve_map_link('https://share.google/' + token)
+        assert len(requests) == expected
+
+
+@pytest.mark.parametrize('link', ['m.google.com/maps?q=Park+Cafe', 'google.com/maps/place/Park+Cafe',
+                                  'maps.google.com/?query=Park+Cafe', 'www.google.com/maps?cid=42&name=Park+Cafe',
+                                  'maps.apple.com/place?address=Park+Cafe', 'maps.apple.com/?name=Park+Cafe'])
+def test_name_links_use_live_search(link, monkeypatch, place_index):
+    monkeypatch.setattr(places, '_fetch', lambda *_: [feature(40.73, name='Park Cafe')])
+    assert maplink.resolve_map_link('http://' + link)['destination']['name'] == 'Park Cafe'
+
+
+def test_bikes_telemetry_only_has_bounded_aggregates(client, place_index, monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.INFO, logger='bikes.telemetry')
+    http = client[0]
+    before = http.get('/bikes/telemetry').json()
+    monkeypatch.setattr(places, '_fetch', lambda *_: (_ for _ in ()).throw(TimeoutError('private')))
+    http.get('/bikes/places', params={'q': 'private place'})
+    for url in ['https://private.invalid/secret', 'http://maps.apple.com/?ll=40.73333,-73.99',
+                'https://google.com/maps?q=48.8584,2.2945', 'https://maps.apple.com/?id=private']:
+        http.get('/bikes/resolve-map-link', params={'url': url})
+    after = http.get('/bikes/telemetry').json()
+    for outcome, host in [('error:unsupported_host', 'other'), ('ok', 'maps.apple.com'),
+                          ('error:outside_area', 'google.com'), ('error:no_location', 'maps.apple.com')]:
+        assert after['map_link'][outcome][host] == before['map_link'].get(outcome, {}).get(host, 0) + 1
+    for outcome in ['zero_results', 'external_error']:
+        assert after['place_search'][outcome] == before['place_search'].get(outcome, 0) + 1
+    logged = [r.getMessage() for r in caplog.records if r.name == 'bikes.telemetry']
+    assert logged
+    for private in ['private', 'secret', '40.73333', '48.8584', 'https://']:
+        assert private not in str(after) + str(logged)
+
+
+def test_geocoder_response_limits(monkeypatch):
+    from io import BytesIO
+
+    class Oversized(BytesIO):
+        def read(self, size):
+            assert size == 256 * 1024 + 1
+            return b'x' * size
+
+    def open_response(request, timeout):
+        assert timeout == 2.5
+        return Oversized()
+
+    monkeypatch.setattr(places._opener, 'open', open_response)
+    with pytest.raises(ValueError, match='oversized'):
+        REAL_FETCH(places.PHOTON, {'q': 'test'})
+
+
+def test_geocoder_budget_and_cache_bound(monkeypatch, place_index):
+    for i in range(513):
+        places._lookup(places.PHOTON, {'q': str(i)})
+    assert len(places._cache) == 512
+    started = threading.Event()
+    release = threading.Event()
+
+    def blocked(*_):
+        started.set()
+        release.wait(2)
+        raise TimeoutError()
+
+    monkeypatch.setattr(places, '_fetch', blocked)
+    monkeypatch.setattr(places, 'TIMEOUT', 0.1)
+    try:
+        assert places.search('target', allow_external=True) == places.search('target')
+        assert started.is_set() and not release.is_set()
+    finally:
+        release.set()
+
+
+def test_pasted_business_address_goes_to_geosearch_without_the_store_name(monkeypatch, place_index):
+    def fetch(endpoint, params):
+        if endpoint == places.GEOSEARCH and params['text'] == '142 W 31st St, New York':
+            return [feature(40.74, name='142 West 31 Street', borough='Manhattan')]
+        return []
+    monkeypatch.setattr(places, '_fetch', fetch)
+    assert places.search('The UPS Store, 142 W 31st St, New York', allow_external=True)[0]['lat'] == 40.74
+
+
+@pytest.mark.parametrize('destination', ['/maps/place/UPS/@40.74,-73.99,16z', '/search?q=UPS+near+me'])
+def test_google_share_uses_get_headers_for_the_intermediate_only(destination, monkeypatch, place_index):
+    from urllib.error import HTTPError
+    calls = []
+    intermediate = 'https://www.google.com/share.google?q=abc-123_'
+
+    def redirect(req, timeout):
+        calls.append((req.method, req.full_url))
+        if req.full_url == intermediate:
+            assert req.method == 'GET'
+            raise HTTPError(req.full_url, 301, '', {'Location': destination}, None)
+        raise HTTPError(req.full_url, 302, '', {'Location': intermediate}, None)
+
+    monkeypatch.setattr(maplink._OPENER, 'open', redirect)
+    url = 'https://share.google/abc-123_'
+    assert maplink.resolve_map_link(url + '?tracking=discard')['destination']['name'] == 'UPS'
+    assert calls == [('HEAD', url), ('GET', intermediate)]
+
+
+@pytest.mark.parametrize('suffix', ['mismatch', 'token&next=x', 'token%2Ffoo', 'token#frag'])
+def test_google_share_does_not_fetch_untrusted_hops(suffix, monkeypatch):
+    calls = []
+    def redirect(url):
+        calls.append(url)
+        return 'https://www.google.com/share.google?q=' + suffix
+    monkeypatch.setattr(maplink, '_location', redirect)
+    with pytest.raises(maplink.MapLinkError, match='Could not expand that Google share link'):
+        maplink.resolve_map_link('https://share.google/token')
+    assert calls == ['https://share.google/token']
+    with pytest.raises(maplink.MapLinkError):
+        maplink.resolve_map_link('https://www.google.com/share.google?q=token')
+
+
+def test_local_search_switch_and_independent_provider_cooldowns(monkeypatch, place_index, client):
+    now = 100
+    calls = []
+    def fetch(endpoint, params):
+        calls.append(endpoint)
+        if endpoint == places.PHOTON:
+            raise TimeoutError()
+        return []
+    monkeypatch.setattr(places, '_fetch', fetch)
+    monkeypatch.setattr(places, 'monotonic', lambda: now)
+    http = client[0]
+    assert http.get('/bikes/places?q=target&external=false').json()['places']
+    assert not calls
+    for n in range(3):
+        assert http.get('/bikes/places', params={'q': f'{n+1} main st'}).status_code == 200
+    assert calls.count(places.PHOTON) == 2
+    assert calls.count(places.GEOSEARCH) == 3
+    now += 60
+    places.search('target', allow_external=True)
+    assert calls.count(places.PHOTON) == 3
+
+
+@pytest.mark.parametrize(('query', 'area', 'code'), [
+    ('target queens', 'Queens', '11101'), ('target brooklyn', 'Brooklyn', '11222'),
+    ('target bronx', 'Bronx', '10451'), ('target hoboken', 'Hoboken', '07030'),
+    ('target jersey city', 'Jersey City', '07302'), ('target 11222', 'Brooklyn', '11222'),
+])
+def test_live_area_filter_precedes_distance_and_limit(query, area, code, monkeypatch, place_index):
+    monkeypatch.setattr(places, '_fetch', lambda *_: [
+        feature(40.74, name='Target', district='Manhattan', postcode='10001'),
+        feature(40.70, name='Target', city='New York', postcode=code)])
+    rows = places.search(query, near=(40.74, -73.99), limit=1, allow_external=True)
+    assert [r['area'] for r in rows] == [area]
+
+
+def test_place_scope_preserves_street_and_business_names():
+    assert places.search('900 Manhattan Ave, Brooklyn, NY 11222')[0]['area'] == 'Brooklyn'
+    assert places.search('900 Manhattan Ave, Brooklyn, NY')[0]['area'] == 'Brooklyn'
+    donut = places.search('Peter Pan Donut, 727 Manhattan Ave, Brooklyn, NY 11222')[0]
+    assert (donut['label'], donut['area']) == ('Peter Pan Donut', '727 Manhattan Avenue, Brooklyn')
+    bagels = places.search('Brooklyn Bagel & Coffee Company')
+    assert {row['area'] for row in bagels} == {'Manhattan', 'Queens'}
+    assert places.search('new york')
+    assert places.search('The Met: museum')[0]['label'] == 'The Met'
+
+
+@pytest.mark.parametrize('number', ['99999', '10001'])
+def test_five_digit_house_is_not_a_zip(number):
+    assert places._scope(f'{number} Broadway')[2:] == ([number, 'broadway'], '', '')
+
+
+@pytest.mark.parametrize(('code', 'lat'), [('10001', 40.7401), ('10002', 40.715)])
+def test_explicit_zip_replaces_unverified_branches_before_dedup(code, lat, monkeypatch, place_index):
+    monkeypatch.setattr(places, '_fetch', lambda *_: [
+        feature(40.74, name='Target', district='Manhattan'),
+        feature(40.7401, name='Target', postcode='10001'),
+        feature(40.715, name='Target', postcode='10002')])
+    query = f'target {code}'
+    assert places.search(query)[0]['lat'] == 40.74
+    rows = places.search(query, near=(40.74, -73.99), allow_external=True)
+    assert [row['lat'] for row in rows] == [lat]
+    assert places.search(query, limit=1, allow_external=True) == rows
+
+
+def test_wrong_zip_cannot_return_as_a_local_duplicate(monkeypatch, place_index):
+    monkeypatch.setattr(places, '_fetch', lambda *_: [
+        feature(40.7401, name='Target', postcode='10001'),
+        feature(40.72, name='Target', district='Manhattan')])
+    assert places.search('target 10002', allow_external=True) == []
+    # External failure on a ZIP-scoped place query must not fall back to an unverified local branch.
+    monkeypatch.setattr(places, '_fetch', lambda *_: (_ for _ in ()).throw(OSError('offline')))
+    assert places.search('target 10001', allow_external=True) == []
+
+
+@pytest.mark.parametrize(('business', 'street', 'locality', 'borough', 'postcode'), [
+    ('The UPS Store', '142 W 31st St', 'New York, NY 10001', 'Manhattan', '10001'),
+    ('Whole Foods Market', '250 7th Ave', 'New York, NY 10001', 'Manhattan', '10001'),
+    ('1 Hotel Brooklyn Bridge', '60 Furman St', 'Brooklyn, NY 11201', 'Brooklyn', '11201'),
+    ('Museum of the Moving Image', '36-01 35th Ave', 'Astoria, NY 11106', 'Queens', '11106'),
+    ('MoMA PS1', '22-25 Jackson Ave', 'Long Island City, NY 11101', 'Queens', '11101'),
+    ('Empire State Building', '350 5th Ave', 'New York, NY 10118, United States', 'Manhattan', '10118'),
+    ('', '22-25 Jackson Ave', 'Long Island City, NY 11101', 'Queens', '11101'),
+    ('Peter Pan Donut', '727 Manhattan Ave #2', 'Brooklyn, NY 11222', 'Brooklyn', '11222'),
+])
+def test_imports_exact_business_address(business, street, locality, borough, postcode, monkeypatch, place_index):
+    from urllib.parse import quote_plus
+    address = f'{street}, {locality}'
+    clean_street = street.split(' #')[0]
+    calls = []
+    def fetch(endpoint, params):
+        calls.append(params.get('text') or params.get('q'))
+        if endpoint == places.PHOTON:
+            return [feature(40.75, name='71 Broadway', district=borough)]
+        return [feature(40.66958, name=clean_street, borough='Brooklyn', postalcode='11215'),
+                feature(40.72, name=clean_street, borough=borough, postalcode='10002'),
+                feature(40.745314, name=clean_street, borough=borough, postalcode=postcode)]
+    monkeypatch.setattr(places, '_fetch', fetch)
+    full_query = f'{business}, {address}' if business else address
+    link = 'https://www.google.com/search?q=' + quote_plus(full_query)
+    point = maplink.resolve_map_link(link)['destination']
+    assert places.GEOSEARCH == 'https://geosearch.planninglabs.nyc/v2/autocomplete'
+    assert calls == [address, address]
+    assert point == {'name': business or clean_street, 'lat': 40.74531, 'lng': -73.99}
+    typed = places.search(full_query, allow_external=True)
+    assert typed and typed[0]['label'] == (business or clean_street) and typed[0]['lat'] == 40.74531
+
+
+def test_zipless_neighborhood_addresses_never_pick_wrong_city(monkeypatch):
+    from urllib.parse import quote_plus
+    # Known neighborhood (Williamsburg -> Brooklyn) resolves in Brooklyn, never Jersey City or Manhattan.
+    for query in ('200 Grand St, Williamsburg, NY', '200 Grand St, Brooklyn, New York', '200 Grand St, Williamsburg, New York'):
+        hit = places.search(query)
+        assert hit and hit[0]['area'] == 'Brooklyn'
+    assert all(r['area'].endswith('Brooklyn') for r in places.search('Cafe, 200 Grand St, Williamsburg, NY'))
+    # Known neighborhood (Astoria -> Queens) never matches Manhattan Broadway, even with state spelled out.
+    for query in ('100 Broadway, Astoria, NY', '100 Broadway, Astoria, New York'):
+        assert all(r['area'] == 'Queens' for r in places.search(query))
+    # Unit segments between commas never turn New York into an unknown neighborhood.
+    for unit in ('Suite 500', 'Suite #500', 'Apt 4B', 'Apt #4B', '20th Floor', '#500', 'PH'):
+        hit = places.search(f'350 5th Ave, {unit}, New York, NY')
+        assert hit and hit[0]['area'] == 'Manhattan'
+    # New York alone still scopes to Manhattan, while Flushing + New York stays unknown.
+    assert places._scope('350 5th Ave, New York, New York')[3] == 'Manhattan'
+    assert places.search('45 Main St, Flushing, New York') == []
+    # Unknown neighborhood (Flushing, no ZIP) skips unverified Brooklyn fallback and asks GeoSearch.
+    assert places.search('45 Main St, Flushing, NY') == []
+    monkeypatch.setattr(places, '_fetch', lambda endpoint, params: (
+        [feature(40.7139, name='200 Grand St', borough='Brooklyn', postalcode='11211')]
+        if endpoint == places.GEOSEARCH and 'Grand' in params.get('text', '')
+        else [feature(40.6696, name='350 5th Ave', borough='Brooklyn', postalcode='11215'),
+              feature(40.7484, name='350 5th Ave', borough='Manhattan', postalcode='10118')]
+        if endpoint == places.GEOSEARCH and '350' in params.get('text', '')
+        else [feature(40.761, name='45 Main St', borough='Queens', postalcode='11354')]
+        if endpoint == places.GEOSEARCH else []
+    ))
+    for query in ('350 5th Ave, Suite 500, New York, NY', '350 5th Ave, Suite #500, New York, NY'):
+        suite_mn = places.search(query, near=(40.672, -73.981), limit=1, allow_external=True, require_house=True)
+        assert suite_mn and suite_mn[0]['area'] == 'Manhattan'
+    cafe = places.search('Cafe, 200 Grand St, Williamsburg, NY', allow_external=True)
+    assert cafe and cafe[0]['label'] == 'Cafe' and cafe[0]['area'].endswith('Brooklyn')
+    bk_import = maplink.resolve_map_link('https://www.google.com/search?q=' + quote_plus('200 Grand St, Brooklyn, New York'))['destination']
+    assert bk_import['lat'] == 40.7139
+    flushing = places.search('45 Main St, Flushing, NY', allow_external=True)
+    assert flushing and flushing[0]['area'] == 'Queens' and flushing[0]['lat'] == 40.761
+    imported = maplink.resolve_map_link('https://www.google.com/search?q=' + quote_plus('45 Main St, Flushing, NY'))['destination']
+    assert imported['lat'] == 40.761
+
+
+def test_import_never_substitutes_a_nearby_house(monkeypatch, place_index):
+    monkeypatch.setattr(places, '_fetch', lambda *_: [feature(40.74, name='71 Broadway')])
+    for q in ['123+W+14th+St', 'The+UPS+Store,+142+W+31st+St']:
+        with pytest.raises(maplink.MapLinkError):
+            maplink.resolve_map_link('https://www.google.com/maps?q=' + q)
+
+
+@pytest.mark.parametrize(('business', 'street'), [
+    ('Pier 17', '89 South St'), ('Studio 54', '254 W 54th St')])
+def test_numeric_business_and_house_are_not_coordinates(business, street, monkeypatch, place_index):
+    from urllib.parse import quote_plus
+    monkeypatch.setattr(places, '_fetch', lambda *_: [feature(40.75, name=street, borough='Manhattan')])
+    query = f'{business}, {street}'
+    assert places.search(query, allow_external=True)[0]['label'] == business
+    point = maplink.resolve_map_link('https://www.google.com/search?q=' + quote_plus(query))['destination']
+    assert point == {'name': business, 'lat': 40.75, 'lng': -73.99}
+
+
+@pytest.mark.parametrize('query', ['Cafe 40.75123 -73.98765', 'Cafe 40.75123,-73.98765. Meet here'])
+def test_embedded_decimal_coordinates_stay_local(query, monkeypatch, place_index):
+    from urllib.parse import quote_plus
+    monkeypatch.setattr(places, '_external', lambda *_: pytest.fail('sent coordinates to a geocoder'))
+    assert places.search(query, allow_external=True) == []
+    point = maplink.resolve_map_link('https://www.google.com/search?q=' + quote_plus(query))['destination']
+    assert (point['lat'], point['lng']) == (40.75123, -73.98765)
+
+
+def test_private_labels_and_coordinates_never_reach_geocoders(monkeypatch, place_index):
+    calls = []
+    monkeypatch.setattr(places, '_fetch', lambda *args: calls.append(args) or [])
+    link = 'https://www.google.com/search?q='
+    for q in ['store+https%3A%2F%2Fexample.org', 'ftp%3A%2F%2Fexample.org', 'geo%3A123', '48.9,2.1+(Paris)',
+              'Cafe+91.0,-73.9', 'Cafe+40.7+-181.0']:
+        with pytest.raises(maplink.MapLinkError):
+            maplink.resolve_map_link(link + q)
+    assert maplink.resolve_map_link(link + '40.75123,-73.98765+(Cafe)')['destination'] == {
+        'name': 'Cafe', 'lat': 40.75123, 'lng': -73.98765}
+    assert not calls
+
+
+def test_unified_apple_and_google_searches(monkeypatch, place_index):
+    apple = 'https://maps.apple.com/'
+    route = maplink.resolve_map_link(apple + 'directions?source=40.74,-73.99&destination=40.75,-73.98')
+    assert route['from']['lat'] == 40.74 and route['to']['lat'] == 40.75
+    assert maplink.resolve_map_link(apple + 'search?query=Target')['destination']['name'] == 'Target'
+    monkeypatch.setattr(places, '_fetch', lambda *_: [feature(40.75, name='Cafe'), feature(40.70, name='Cafe')])
+    dest = maplink.resolve_map_link('https://www.google.com/maps/search/Cafe/@40.71,-73.99,15z')['destination']
+    assert dest == {'name': 'Cafe', 'lat': 40.70, 'lng': -73.99}
+
+
+def test_chain_dedup_uses_normalized_street_and_distance(monkeypatch, place_index):
+    def store(lat, number, street):
+        return feature(lat, name='Acme', street=street, housenumber=number, district='Queens')
+    monkeypatch.setattr(places, '_fetch', lambda *_: [
+        store(40.741, '10', 'W 31 St'), store(40.7414, '10', 'West 31st Street'),
+        store(40.7411, '12', 'West 31st Street'), store(40.742, '10', 'W 31 St')])
+    assert [r['lat'] for r in places.search('acme', allow_external=True)] == [40.741, 40.7411, 40.742]
+
+
+def test_brand_prefers_a_store_over_a_post_box(monkeypatch, place_index):
+    monkeypatch.setattr(places, '_fetch', lambda *_: [
+        feature(40.74, name='UPS', osm_value='post_box'),
+        feature(40.72, name='The UPS Store', osm_value='shipping')])
+    rows = places.search('ups', near=(40.74, -73.99), allow_external=True)
+    assert next(i for i, row in enumerate(rows) if row['kind'] == 'shipping') < next(
+        i for i, row in enumerate(rows) if row['kind'] == 'post_box')
+
+
+def test_google_share_error_closes_get_without_reading_body(monkeypatch):
+    from contextlib import contextmanager
+    closed = []
+    @contextmanager
+    def response(req, timeout):
+        class HeadersOnly:
+            headers = {'Location': ('https://www.google.com/share.google?q=abc123' if req.method == 'HEAD'
+                                    else 'https://share.google/error')}
+        try:
+            yield HeadersOnly()
+        finally:
+            closed.append(req.method)
+    monkeypatch.setattr(maplink._OPENER, 'open', response)
+    with pytest.raises(maplink.MapLinkError) as exc:
+        maplink.resolve_map_link('https://share.google/abc123')
+    assert str(exc.value) == 'Could not expand that Google share link. Try copying the address instead.'
+    assert closed == ['HEAD', 'GET']

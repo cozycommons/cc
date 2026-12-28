@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { distance, isFaster, isSafer, legs, mins, spotKey, totalMin, usePolling } from './live.js';
+import { distance, isFaster, isSafer, legs, mins, spotKey, totalMin, useGeo, usePolling, useSavedPlaces, rememberedSpot, rememberSpot } from './live.js';
 
 vi.mock('../api.js', () => ({ getUrl: () => 'https://api.example.test' }));
 
@@ -116,5 +116,82 @@ describe('legs and distances', () => {
 
   it('gives feet up close, then miles', () => {
     expect([null, 5, 39, 76, 262, 300, 330, 3000].map(distance)).toEqual(['—', '50 ft', '150 ft', '250 ft', '850 ft', '0.2 mi', '0.2 mi', '1.9 mi']);
+  });
+});
+
+describe('remembering a rider', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  const home = { lat: 40.72, lng: -73.95 };
+  const fix = { coords: { latitude: 40.73, longitude: -73.96 } };
+
+  it('validates the last spot and falls back to Home without inventing an origin', () => {
+    localStorage.setItem('cozy-bikes.lastSpot', '{"lat":0,"lng":1}');
+    expect(rememberedSpot(home)).toEqual(home);
+    const { result } = renderHook(useSavedPlaces);
+    act(() => result.current[1]('home', { ...home, name: 'Private' }));
+    rememberSpot({ lat: NaN, lng: -74 });
+    expect(rememberedSpot()).toEqual(home);
+    expect(renderHook(useGeo).result.current[0].status).toBe('idle');
+  });
+
+  it.each([undefined, 'prompt', 'granted'])('relocates on revisit with permission %s', async (state) => {
+    if (state !== 'granted') localStorage.setItem('cozy-bikes.geo', '1');
+    const permissions = state && { query: async () => ({ state }) };
+    vi.stubGlobal('navigator', { permissions, geolocation: { getCurrentPosition: (ok) => ok(fix) } });
+    const { result } = renderHook(useGeo);
+    await waitFor(() => expect(result.current[0].status).toBe('ready'));
+    expect(localStorage.getItem('cozy-bikes.geo')).toBe('1');
+    expect(rememberedSpot(home)).toEqual({ lat: 40.73, lng: -73.96 });
+  });
+
+  it('keeps the last NYC spot after an out-of-area GPS fix', async () => {
+    rememberSpot(home);
+    const getCurrentPosition = (ok) => ok({ coords: { latitude: 48.86, longitude: 2.35 } });
+    vi.stubGlobal('navigator', { geolocation: { getCurrentPosition } });
+    const { result } = renderHook(useGeo);
+    await act(async () => result.current[1]());
+    expect(result.current[0].status).toBe('error');
+    expect(rememberedSpot()).toEqual(home);
+  });
+
+  it.each([2, 3])('distinguishes location error %s from denial', async (code) => {
+    vi.stubGlobal('navigator', { geolocation: { getCurrentPosition: (ok, fail) => fail({ code }) } });
+    const { result } = renderHook(useGeo);
+    await act(async () => result.current[1]());
+    expect(result.current[0].message).toBe('Could not get your location. Try again or search above.');
+  });
+
+  it('clears opt-in on denial and never asks again on a prompt revisit', async () => {
+    localStorage.setItem('cozy-bikes.geo', '1');
+    const getCurrentPosition = vi.fn((ok, fail) => fail({ code: 1 }));
+    vi.stubGlobal('navigator', { geolocation: { getCurrentPosition } });
+    const { result, unmount } = renderHook(useGeo);
+    await waitFor(() => expect(result.current[0].message).toBe('Location is off. Enable it in your browser settings, or search above.'));
+    expect(localStorage.getItem('cozy-bikes.geo')).toBeNull();
+    unmount();
+    renderHook(useGeo);
+    await act(async () => {});
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+  });
+
+  it('respects denied permission and persists watch fixes until revoked', async () => {
+    localStorage.setItem('cozy-bikes.geo', '1');
+    const getCurrentPosition = vi.fn();
+    let deny;
+    const watchPosition = (ok, fail) => { ok(fix); deny = fail; return 1; };
+    vi.stubGlobal('navigator', { permissions: { query: async () => ({ state: 'denied' }) },
+      geolocation: { getCurrentPosition, watchPosition, clearWatch: vi.fn() } });
+    const { result } = renderHook(useGeo);
+    await waitFor(() => expect(localStorage.getItem('cozy-bikes.geo')).toBeNull());
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    act(() => result.current[2].startWatch());
+    expect(localStorage.getItem('cozy-bikes.geo')).toBe('1');
+    expect(rememberedSpot().lat).toBe(40.73);
+    act(() => deny({ code: 1 }));
+    expect(localStorage.getItem('cozy-bikes.geo')).toBeNull();
   });
 });

@@ -1,17 +1,20 @@
-import { getJson } from './live.js';
+import { getJson, inServiceArea } from './live.js';
 
-const URL_RE = /https?:\/\/[^\s<>"]+/i;
+const URL_RE = /https?:\/\/[^\s<>"]+/gi;
 const COORD_RE = /^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/;
 const AT_RE = /@(-?\d+\.\d+),(-?\d+\.\d+)/;
 const PIN_3D4D_RE = /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/g;
 const WAYPOINT_1D2D_RE = /!1d(-?\d+\.\d+)!2d(-?\d+\.\d+)/g;
 const CURRENT_LOC = new Set(['', 'my location', 'current location', 'your location']);
 
-// NYC / Jersey City / Hoboken Citi Bike service area (matches backend SERVICE_AREA).
-const SERVICE_AREA = [40.45, 40.95, -74.30, -73.70];
-
-const SHORT_HOSTS = new Set(['maps.app.goo.gl', 'goo.gl']);
-const GOOGLE_HOSTS = new Set(['www.google.com', 'google.com', 'maps.google.com']);
+const SHORT_PATHS = new Map([
+  ['maps.app.goo.gl', /^\/[\w-]{4,128}\/?$/],
+  ['goo.gl', /^\/maps\/[\w-]{4,128}\/?$/],
+  ['share.google', /^\/[\w-]{4,128}\/?$/],
+  ['g.co', /^\/(?:kgs|maps)\/[\w-]{4,128}\/?$/],
+  ['maps.apple', /^\/p\/[\w-]{4,128}\/?$/],
+]);
+const GOOGLE_HOSTS = new Set(['www.google.com', 'google.com', 'm.google.com', 'maps.google.com']);
 const APPLE_HOSTS = new Set(['maps.apple.com']);
 
 export function extractMapUrl(text) {
@@ -19,25 +22,33 @@ export function extractMapUrl(text) {
   return m ? m[0].replace(/['".,);]+$/, '') : null;
 }
 
-export function isMapLink(text) {
-  const raw = extractMapUrl(text);
-  if (!raw) return false;
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== 'https:') return false;
-    const host = u.hostname.toLowerCase();
-    if (host === 'maps.app.goo.gl' || host === 'maps.apple.com' || host === 'maps.google.com') return true;
-    if (host === 'goo.gl') return u.pathname.startsWith('/maps/');
-    if (GOOGLE_HOSTS.has(host)) return u.pathname.startsWith('/maps');
-  } catch {
-    return false;
+function supportedUrl(text) {
+  for (const match of String(text || '').match(URL_RE) ?? []) {
+    const url = validateUrl(match.replace(/['".,);]+$/, ''));
+    if (url) return url;
   }
-  return false;
+  return null;
 }
 
-function inArea(lat, lng) {
-  return lat >= SERVICE_AREA[0] && lat <= SERVICE_AREA[1] && lng >= SERVICE_AREA[2] && lng <= SERVICE_AREA[3];
+function validateUrl(raw) {
+  try {
+    const u = new URL(raw);
+    const host = u.hostname;
+    const [, authority, path] = raw.match(/^https?:\/\/([^/?#]+)([^?#]*)/i) ?? [];
+    if (authority?.toLowerCase() !== host) return null;
+    const short = SHORT_PATHS.get(host);
+    const direct = APPLE_HOSTS.has(host) || host === 'maps.google.com'
+      || (host === 'www.google.com' && path === '/search' && u.searchParams.get('q')?.trim())
+      || (GOOGLE_HOSTS.has(host) && /^\/maps(?:\/|$)/.test(path));
+    if (!(short ? short.test(path) : direct)) return null;
+    u.protocol = 'https:';
+    return u;
+  } catch {
+    return null;
+  }
 }
+
+export const isMapLink = (text) => Boolean(supportedUrl(text));
 
 function parseCoord(str) {
   const m = String(str || '').match(COORD_RE);
@@ -51,24 +62,20 @@ function decodeLabel(raw) {
 }
 
 function makePoint(name, lat, lng) {
-  if (!inArea(lat, lng)) throw new Error('That Maps link is outside the Citi Bike area.');
+  if (!inServiceArea({ lat, lng })) throw new Error('That Maps link is outside the Citi Bike area.');
   return { name: (name || 'Pinned place').trim() || 'Pinned place', lat: Number(lat.toFixed(5)), lng: Number(lng.toFixed(5)) };
 }
 
 // Fast client-side parser for full Google Maps & Apple Maps URLs that already carry coordinates.
 // Returns null when server resolution is needed (short maps.app.goo.gl links or name-only URLs).
 export function parseDirectMapLink(text) {
-  const raw = extractMapUrl(text);
-  if (!raw) return null;
-  let u;
-  try { u = new URL(raw); } catch { return null; }
-  if (u.protocol !== 'https:') return null;
-  const host = u.hostname.toLowerCase();
-  if (SHORT_HOSTS.has(host)) return null;
+  const u = supportedUrl(text);
+  if (!u || SHORT_PATHS.has(u.hostname)) return null;
+  const host = u.hostname;
 
   if (APPLE_HOSTS.has(host)) {
-    const saddr = u.searchParams.get('saddr');
-    const daddr = u.searchParams.get('daddr');
+    const saddr = u.searchParams.get('saddr') || u.searchParams.get('source');
+    const daddr = u.searchParams.get('daddr') || u.searchParams.get('destination');
     if (saddr || daddr) {
       const sc = parseCoord(saddr);
       const dc = parseCoord(daddr);
@@ -81,13 +88,20 @@ export function parseDirectMapLink(text) {
       }
       return null;
     }
-    const ll = parseCoord(u.searchParams.get('ll') || u.searchParams.get('coordinate'));
-    const label = decodeLabel(u.searchParams.get('q') || u.searchParams.get('name') || u.searchParams.get('address'));
-    if (ll) return { kind: 'place', destination: makePoint(label && !parseCoord(label) ? label : 'Pinned place', ll[0], ll[1]) };
+    const values = ['name', 'q', 'query', 'address'].map((key) => u.searchParams.get(key));
+    const ll = parseCoord(u.searchParams.get('coordinate')) || parseCoord(u.searchParams.get('ll'))
+      || values.map(parseCoord).find(Boolean);
+    const label = values.find((value) => value && !parseCoord(value));
+    if (ll) return { kind: 'place', destination: makePoint(label || 'Pinned place', ll[0], ll[1]) };
     return null;
   }
 
   if (!GOOGLE_HOSTS.has(host)) return null;
+
+  if (u.pathname === '/search') {
+    const coords = parseCoord(u.searchParams.get('q'));
+    return coords ? { kind: 'place', destination: makePoint('Pinned place', ...coords) } : null;
+  }
 
   // Google Maps directions URL
   if (u.pathname.includes('/maps/dir') || u.searchParams.has('destination') || u.searchParams.has('daddr')) {
@@ -135,11 +149,12 @@ export function parseDirectMapLink(text) {
 
   // Google Maps place/pin URL
   let name = '';
-  if (u.pathname.includes('/maps/place/')) {
-    const seg = u.pathname.split('/maps/place/')[1].split('/')[0];
+  const path = u.pathname.match(/^\/maps\/(place|search)\/([^/]*)/);
+  if (path) {
+    const seg = path[2];
     if (seg && !seg.startsWith('@')) name = decodeLabel(seg);
   }
-  if (!name) name = decodeLabel(u.searchParams.get('q') || u.searchParams.get('query'));
+  if (!name) name = u.searchParams.get('q') || u.searchParams.get('query') || u.searchParams.get('name');
 
   const pins = [...u.pathname.matchAll(PIN_3D4D_RE)];
   if (pins.length) {
@@ -150,6 +165,10 @@ export function parseDirectMapLink(text) {
     const val = u.searchParams.get(key);
     const c = parseCoord(val);
     if (c) return { kind: 'place', destination: makePoint(name && name !== val ? name : 'Pinned place', c[0], c[1]) };
+  }
+  if (/^\/maps\/search(?:\/|$)/.test(u.pathname)) {
+    const coords = parseCoord(name);
+    return coords ? { kind: 'place', destination: makePoint('Pinned place', ...coords) } : null;
   }
   const at = u.pathname.match(AT_RE);
   if (at) {
@@ -163,7 +182,7 @@ export function parseDirectMapLink(text) {
 export async function importMapLink(text) {
   const direct = parseDirectMapLink(text);
   if (direct) return direct;
-  const raw = extractMapUrl(text);
-  if (!raw || !isMapLink(raw)) throw new Error('Paste a Google Maps or Apple Maps link.');
+  const raw = supportedUrl(text)?.href;
+  if (!raw) throw new Error('Paste a Google Maps or Apple Maps link, or an address.');
   return getJson('resolve-map-link', { url: raw });
 }

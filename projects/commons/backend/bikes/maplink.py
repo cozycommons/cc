@@ -1,17 +1,17 @@
 """Parse and safely expand Google Maps and Apple Maps share links into NYC coordinates.
 
-Direct URLs (google.com/maps/..., maps.apple.com/...) are parsed in memory with zero
-outbound network calls. Short mobile redirect links (maps.app.goo.gl/..., goo.gl/maps/...)
-follow ONLY strict allowlisted HTTPS Location headers (no HTML scraping, no arbitrary hosts).
+Only short links are fetched. Parse final destinations locally and resolve name-only
+links through the same NYC search as the map.
 """
 from functools import lru_cache
 import re
 import string
-from urllib.error import HTTPError, URLError
+from http.client import HTTPException
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, quote, unquote_plus, urljoin, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from . import places
+from . import places, telemetry
 from .model import SERVICE_AREA
 
 URL_RE = re.compile(r'https?://[^\s<>"]+', re.I)
@@ -20,21 +20,31 @@ AT_COORD_RE = re.compile(r'@(-?\d+\.\d+),(-?\d+\.\d+)')
 PIN_3D4D_RE = re.compile(r'!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)')
 WAYPOINT_1D2D_RE = re.compile(r'!1d(-?\d+\.\d+)!2d(-?\d+\.\d+)')
 
-SHORT_HOSTS = {'maps.app.goo.gl', 'goo.gl'}
-SHORT_APP_PATH_RE = re.compile(r'^/([A-Za-z0-9_-]{4,64})/?$')
-SHORT_GOO_PATH_RE = re.compile(r'^/maps/([A-Za-z0-9_-]{4,64})/?$')
+SHORT_ORIGINS = {
+    'maps.app.goo.gl': {'/': 'https://maps.app.goo.gl/'},
+    'goo.gl': {'/maps/': 'https://goo.gl/maps/'},
+    'share.google': {'/': 'https://share.google/'},
+    'g.co': {'/kgs/': 'https://g.co/kgs/', '/maps/': 'https://g.co/maps/'},
+    'maps.apple': {'/p/': 'https://maps.apple/p/'},
+}
+SHORT_HOSTS = set(SHORT_ORIGINS)
+SHORT_PATH = re.compile(r'(/(?:[a-z]+/)?)([A-Za-z0-9_-]{4,128})/?')
 _TOKEN_ALPHABET = {ch: ch for ch in (string.ascii_letters + string.digits + '_-')}
-GOOGLE_HOSTS = {'www.google.com', 'google.com', 'maps.google.com'}
+GOOGLE_HOSTS = {'www.google.com', 'google.com', 'm.google.com', 'maps.google.com'}
 APPLE_HOSTS = {'maps.apple.com'}
-ALLOWED_REDIRECT_HOSTS = SHORT_HOSTS | GOOGLE_HOSTS
+ALLOWED_HOSTS = SHORT_HOSTS | GOOGLE_HOSTS | APPLE_HOSTS
 CURRENT_LOC_TOKENS = {'', 'my location', 'current location', 'your location'}
 
 TIMEOUT_S = 4
-MAX_HOPS = 3
+MAX_HOPS = 4
 
 
 class MapLinkError(ValueError):
     """Raised when a URL is unsupported, unreachable, or outside the Citi Bike area."""
+
+    def __init__(self, message, reason='no_location'):
+        super().__init__(message)
+        self.reason = reason
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -54,17 +64,21 @@ def extract_url(text: str) -> str:
 
 
 def _validate_url(raw: str):
-    parsed = urlparse(raw)
-    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password or parsed.port:
-        raise MapLinkError('Only HTTPS Google Maps and Apple Maps links are supported.')
-    host = parsed.hostname.lower()
-    if host == 'goo.gl' and not parsed.path.startswith('/maps/'):
-        raise MapLinkError('Only Google Maps links are supported.')
-    if host in GOOGLE_HOSTS and host != 'maps.google.com' and not parsed.path.startswith('/maps'):
-        raise MapLinkError('Only Google Maps links are supported.')
-    if host not in (SHORT_HOSTS | GOOGLE_HOSTS | APPLE_HOSTS):
-        raise MapLinkError('Only Google Maps and Apple Maps links are supported.')
-    return parsed, host
+    try:
+        parsed = urlparse(raw)
+        host = parsed.hostname
+    except ValueError:
+        raise MapLinkError('Invalid Maps link.', 'unsupported_host') from None
+    if (parsed.scheme not in ('http', 'https') or host not in ALLOWED_HOSTS
+            or parsed.netloc.lower() != host or len(raw) > 4096):
+        raise MapLinkError('Only Google Maps and Apple Maps links are supported.', 'unsupported_host')
+    if host in SHORT_HOSTS:
+        _canonical_short_url(parsed, host)
+    if host in GOOGLE_HOSTS and host != 'maps.google.com':
+        search = host == 'www.google.com' and parsed.path == '/search' and parse_qs(parsed.query).get('q')
+        if not search and not re.match(r'^/maps(?:/|$)', parsed.path):
+            raise MapLinkError('Only Google Maps links are supported.', 'unsupported_host')
+    return parsed._replace(scheme='https'), host
 
 
 def _in_service_area(lat: float, lng: float) -> bool:
@@ -72,7 +86,7 @@ def _in_service_area(lat: float, lng: float) -> bool:
 
 
 def _parse_coord_pair(text: str):
-    m = COORD_PAIR_RE.match(text or '')
+    m = COORD_PAIR_RE.match(text or '') or places.EMBEDDED_COORD.fullmatch(text or '')
     if not m:
         return None
     lat, lng = float(m.group(1)), float(m.group(2))
@@ -84,10 +98,18 @@ def _clean_label(raw: str) -> str:
 
 
 def _resolve_name(name: str, near=None):
-    """Fallback to local NYC places index when a Maps URL carries a place name without coordinates."""
+    name = re.sub(r'\s*\bnear me\b[.,! ]*$', '', name, flags=re.I).strip()
     if not name or name.lower() in CURRENT_LOC_TOKENS:
         return None
-    found = places.search(name, limit=1, near=near)
+    if places.URL_SCHEME.search(unquote_plus(name)):
+        raise MapLinkError('Use a place name or street address instead of a nested link.')
+    if pair := places.EMBEDDED_COORD.search(name):
+        coords = _parse_coord_pair(pair[0])
+        if not coords:
+            raise MapLinkError('Invalid coordinates in that Maps link.')
+        label = (name[:pair.start()].rstrip() + name[pair.end():]).strip(' ,().')
+        return _point(label, *coords)
+    found = places.search(name[:160], limit=1, near=near, allow_external=True, require_house=True)
     if not found:
         return None
     p = found[0]
@@ -96,7 +118,7 @@ def _resolve_name(name: str, near=None):
 
 def _point(name, lat, lng):
     if not _in_service_area(lat, lng):
-        raise MapLinkError('That Maps link is outside the Citi Bike area.')
+        raise MapLinkError('That Maps link is outside the Citi Bike area.', 'outside_area')
     return {'name': (name or 'Pinned place').strip() or 'Pinned place', 'lat': round(lat, 5), 'lng': round(lng, 5)}
 
 
@@ -106,61 +128,59 @@ def _untainted_token(raw: str) -> str:
 
 
 def _canonical_short_url(parsed, host: str) -> str:
-    """Reconstruct short Google Maps URLs from literal origins and strict token paths."""
-    if host == 'maps.app.goo.gl':
-        m = SHORT_APP_PATH_RE.match(parsed.path)
-        if not m:
-            raise MapLinkError('That Google Maps short link is not valid.')
-        return 'https://maps.app.goo.gl/' + _untainted_token(m.group(1))
-    if host == 'goo.gl':
-        m = SHORT_GOO_PATH_RE.match(parsed.path)
-        if not m:
-            raise MapLinkError('Only Google Maps links are supported.')
-        return 'https://goo.gl/maps/' + _untainted_token(m.group(1))
-    raise MapLinkError('Unsupported short Maps host.')
+    match = SHORT_PATH.fullmatch(parsed.path)
+    origin = SHORT_ORIGINS.get(host, {}).get(match[1]) if match else None
+    if not origin or parsed.params:
+        raise MapLinkError('Invalid short Maps link.', 'redirect_failed')
+    return origin + _untainted_token(match[2])
+
+
+SHARE_HOP = 'https://www.google.com/share.google?q='
+SHARE_ERROR = 'Could not expand that Google share link. Try copying the address instead.'
+
+
+def _location(url):
+    # Google's intermediary returns 200 on HEAD. GET exposes the redirect without reading the body.
+    for method in (('GET',) if url.startswith(SHARE_HOP) else ('HEAD', 'GET')):
+        req = Request(url, method=method, headers={'User-Agent': 'CozyBikes/1.0'})
+        try:
+            with _OPENER.open(req, timeout=TIMEOUT_S) as response:
+                return response.headers.get('Location')
+        except HTTPError as err:
+            with err:
+                if 300 <= err.code < 400:
+                    return err.headers.get('Location')
+                if err.code != 405 or method != 'HEAD':
+                    return None
 
 
 @lru_cache(maxsize=256)
 def expand_short_url(url: str) -> str:
-    """Follow at most MAX_HOPS allowlisted HTTPS redirects, reading only Location headers."""
-    current = url
+    parsed, host = _validate_url(url)
+    error = SHARE_ERROR if host == 'share.google' else 'Could not expand that short Maps link.'
+    safe_url = _canonical_short_url(parsed, host)
     for _ in range(MAX_HOPS):
-        parsed, host = _validate_url(current)
-        if host not in SHORT_HOSTS:
-            return current
-        safe_url = _canonical_short_url(parsed, host)
-        req = Request(safe_url, method='HEAD', headers={'User-Agent': 'CozyBikes/1.0'})
-        location = None
         try:
-            with _OPENER.open(req, timeout=TIMEOUT_S) as resp:
-                location = resp.headers.get('Location')
-        except HTTPError as err:
-            if 300 <= err.code < 400:
-                location = err.headers.get('Location')
-            elif err.code == 405:
-                # Fallback to GET header read only if a redirector rejects HEAD.
-                try:
-                    with _OPENER.open(Request(safe_url, headers={'User-Agent': 'CozyBikes/1.0'}), timeout=TIMEOUT_S) as resp:
-                        location = resp.headers.get('Location')
-                except HTTPError as get_err:
-                    if 300 <= get_err.code < 400:
-                        location = get_err.headers.get('Location')
-                    else:
-                        raise MapLinkError('Could not expand that short Maps link.') from None
-                except (URLError, TimeoutError):
-                    raise MapLinkError('Could not reach Google Maps to expand that link.') from None
-            else:
-                raise MapLinkError('Could not expand that short Maps link.') from None
-        except (URLError, TimeoutError):
-            raise MapLinkError('Could not reach Google Maps to expand that link.') from None
-        if not location:
-            raise MapLinkError('That short link did not redirect to a Google Maps location.')
-        next_url = urljoin(safe_url, location)
-        next_parsed, next_host = _validate_url(next_url)
-        if next_host not in ALLOWED_REDIRECT_HOSTS:
-            raise MapLinkError('That short link redirected outside Google Maps.')
-        current = next_parsed.geturl()
-    return current
+            location = _location(safe_url)
+            if not location:
+                break
+            target = urljoin(safe_url, location)
+            if target == 'https://share.google/error':
+                break
+            if safe_url.startswith('https://share.google/'):
+                token = safe_url.rsplit('/', 1)[1]
+                # Only the original validated token, without extra parameters, can be fetched.
+                intermediate = SHARE_HOP + _untainted_token(token)
+                if target == intermediate:
+                    safe_url = intermediate
+                    continue
+            parsed, host = _validate_url(target)
+            if host not in SHORT_HOSTS:
+                return parsed.geturl()
+            safe_url = _canonical_short_url(parsed, host)
+        except (OSError, HTTPException, ValueError):
+            break
+    raise MapLinkError(error, 'redirect_failed')
 
 
 def _parse_google_dir(parsed, qs):
@@ -173,6 +193,8 @@ def _parse_google_dir(parsed, qs):
             raise MapLinkError('Could not find locations in that Google Maps route.')
         return {'kind': 'route', 'from': origin_pt, 'to': dest_pt}
 
+    if '/maps/dir/' not in parsed.path:
+        raise MapLinkError('Could not read that Google Maps route.')
     after = parsed.path.split('/maps/dir/', 1)[1]
     raw_parts = after.split('/')
     stops = []
@@ -229,12 +251,13 @@ def _resolve_endpoint(raw: str, near=None):
 
 def _parse_google_place(parsed, qs):
     name = ''
-    if '/maps/place/' in parsed.path:
-        seg = parsed.path.split('/maps/place/', 1)[1].split('/')[0]
+    search = parsed.path.rstrip('/') == '/maps/search' or parsed.path.startswith('/maps/search/')
+    if match := re.match(r'^/maps/(?:place|search)/([^/]*)', parsed.path):
+        seg = match[1]
         if seg and not seg.startswith('@'):
             name = _clean_label(seg)
     if not name:
-        name = _clean_label((qs.get('q') or qs.get('query') or [''])[0])
+        name = (qs.get('q') or qs.get('query') or qs.get('name') or [''])[0].strip()
 
     # Prefer exact pin (!3d/!4d), then explicit coord query, then viewport center (@lat,lng).
     m_pin = PIN_3D4D_RE.findall(parsed.path)
@@ -249,45 +272,70 @@ def _parse_google_place(parsed, qs):
             return {'kind': 'place', 'destination': _point(name if name != val else 'Pinned place', *c)}
 
     m_at = AT_COORD_RE.search(parsed.path)
+    near = None
     if m_at:
         lat, lng = float(m_at.group(1)), float(m_at.group(2))
-        return {'kind': 'place', 'destination': _point(name or 'Pinned place', lat, lng)}
+        if not search:
+            return {'kind': 'place', 'destination': _point(name or 'Pinned place', lat, lng)}
+        if _in_service_area(lat, lng):
+            near = (lat, lng)
 
     if name:
-        found = _resolve_name(name)
+        found = _resolve_name(name, near=near)
         if found:
             return {'kind': 'place', 'destination': found}
     raise MapLinkError('Could not find a location in that Google Maps link.')
 
 
 def _parse_apple(parsed, qs):
-    saddr = (qs.get('saddr') or [''])[0]
-    daddr = (qs.get('daddr') or [''])[0]
+    saddr = (qs.get('saddr') or qs.get('source') or [''])[0]
+    daddr = (qs.get('daddr') or qs.get('destination') or [''])[0]
     if saddr or daddr:
         from_pt = _resolve_endpoint(saddr)
         to_pt = _resolve_endpoint(daddr, near=(from_pt['lat'], from_pt['lng']) if from_pt else None)
         if from_pt or to_pt:
             return {'kind': 'route', 'from': from_pt, 'to': to_pt}
-    ll = (qs.get('ll') or qs.get('coordinate') or [''])[0]
-    name = _clean_label((qs.get('q') or qs.get('name') or qs.get('address') or [''])[0])
-    c = _parse_coord_pair(ll) or _parse_coord_pair(name)
-    if c:
-        return {'kind': 'place', 'destination': _point(name if not _parse_coord_pair(name) else 'Pinned place', *c)}
-    if name:
-        found = _resolve_name(name)
-        if found:
+    names = [qs[key][0].strip() for key in ('name', 'q', 'query', 'address') if key in qs]
+    label = next((name for name in names if name and not _parse_coord_pair(name)), 'Pinned place')
+    for value in [qs.get('coordinate', [''])[0], qs.get('ll', [''])[0], *names]:
+        if coord := _parse_coord_pair(value):
+            return {'kind': 'place', 'destination': _point(label, *coord)}
+    # An address distinguishes branches of a chain.
+    if 'address' in qs:
+        address = qs['address'][0]
+        names = [f'{label}, {address}' if label != address else address]
+    for name in dict.fromkeys(names):
+        if found := _resolve_name(name):
             return {'kind': 'place', 'destination': found}
     raise MapLinkError('Could not find a location in that Apple Maps link.')
 
 
 def resolve_map_link(raw_text: str):
     """Extract, optionally expand, and parse a Google Maps or Apple Maps link."""
-    url = extract_url(raw_text)
-    parsed, host = _validate_url(url)
-    if host in SHORT_HOSTS:
-        url = expand_short_url(url)
-        parsed, host = _validate_url(url)
+    bucket = 'other'
+    try:
+        url = extract_url(raw_text)
+        parsed, bucket = _validate_url(url)
+        if bucket in SHORT_HOSTS:
+            url = expand_short_url(_canonical_short_url(parsed, bucket))
+            parsed, _ = _validate_url(url)
+        result = _parse_destination(parsed)
+    except MapLinkError as error:
+        telemetry.map_link('error:' + error.reason, bucket)
+        if bucket == 'share.google' and error.reason in ('redirect_failed', 'no_location'):
+            raise MapLinkError(SHARE_ERROR, error.reason) from None
+        raise
+    telemetry.map_link('ok', bucket)
+    return result
+
+
+def _parse_destination(parsed):
+    host = parsed.hostname
     qs = parse_qs(parsed.query)
+    if host == 'www.google.com' and parsed.path == '/search':
+        if found := _resolve_name(qs['q'][0]):
+            return {'kind': 'place', 'destination': found}
+        raise MapLinkError('Could not find a location in that Google search.')
     if host in APPLE_HOSTS:
         return _parse_apple(parsed, qs)
     if '/maps/dir' in parsed.path or 'daddr' in qs or 'destination' in qs:

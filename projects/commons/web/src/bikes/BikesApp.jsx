@@ -5,7 +5,7 @@ import { BikesIcon } from '../projects/ProjectIcons.jsx';
 import Explore from './Explore.jsx';
 import NearMe from './NearMe.jsx';
 import { useNeed } from './Mode.jsx';
-import { decodePlaceParam, useGeo, usePolling } from './live.js';
+import { decodePlaceParam, inServiceArea, rememberSpot, useGeo, usePolling } from './live.js';
 import '@cozy/design-system/commons/components.css';
 import './bikes.css';
 
@@ -15,7 +15,7 @@ const TABS = [{ key: 'near', label: 'Map' }, { key: 'explore', label: 'Explore' 
 function initialFocus() {
   const query = new URLSearchParams(window.location.search);
   const lat = Number(query.get('lat')), lng = Number(query.get('lng'));
-  if (!query.has('lat') || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (!inServiceArea({ lat, lng })) return null;
   const radius = Number(query.get('radius'));
   return { lat, lng, radius: Number.isFinite(radius) && radius > 0 ? radius : undefined, station: query.get('station')?.split(',')[0] || null };
 }
@@ -101,7 +101,7 @@ export default function BikesApp() {
       <main className="bk-main">
         {mapSeen && (
           <NearMe active={tab === 'near'} onExplore={(place) => { setTypical(place.station); setTab('explore'); }} origin={origin} you={you} geo={geo} watching={gps.watching}
-            locate={locateHere} onStartWatch={gps.startWatch} onOrigin={setPlace}
+            locate={locateHere} onStartWatch={gps.startWatch} onOrigin={(next) => { rememberSpot(next); setPlace(next); }}
             need={need} setNeed={setNeed} live={live} focus={focus}
             initialTrip={start.trip} initialTripFrom={start.from} initialTripTo={start.to}
             initialEbike={start.ebike} initialImport={start.imported} />

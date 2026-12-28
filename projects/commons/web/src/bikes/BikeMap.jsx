@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Minus, Navigation, Plus, MapPin } from 'lucide-react';
 import { useBasemap } from './basemap.js';
 import LocateButton from './LocateButton.jsx';
-import { mins } from './live.js';
+import { mins, rememberSpot } from './live.js';
 
 // Default drawing size; the map takes its container's size once measured.
 const W = 360;
@@ -227,9 +227,11 @@ export default function BikeMap({
   const commit = useCallback(() => {
     const t = live.current;
     if (t.s === 1 && t.tx === 0 && t.ty === 0) return;
-    setView((old) => ({ ...unproject({ ...old, w, h }, (w / 2 - t.tx) / t.s, (h / 2 - t.ty) / t.s), r: clampR(old.r / t.s) }));
+    const next = unproject(v, (w / 2 - t.tx) / t.s, (h / 2 - t.ty) / t.s);
+    rememberSpot(next);
+    setView({ ...next, r: clampR(v.r / t.s) });
     setTransform({ tx: 0, ty: 0, s: 1 });
-  }, [setTransform, w, h]);
+  }, [setTransform, v, w, h]);
 
   const svgPoint = (event) => {
     const box = svg.current.getBoundingClientRect();
