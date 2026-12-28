@@ -152,6 +152,10 @@ def agent_oauth(request):
     """The connector's OAuth proxy, or 503 when agent access is not configured."""
     oauth = getattr(request.app.state, 'cc_mcp_oauth', None)
     if oauth is None:
+        loader = getattr(request.app.state, 'cc_mcp_oauth_loader', None)
+        if loader is not None:
+            oauth = loader()
+    if oauth is None:
         raise HTTPException(503, 'Agent connections are unavailable.')
     return oauth
 
