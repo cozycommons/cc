@@ -15,9 +15,9 @@ export const GAMES = [
 const ACCOUNT_GAMES = [
   bundle('halo-ce', 'Halo: Combat Evolved', {coop: true}), bundle('openbf', 'Star Wars: Battlefront', {coop: true}), bundle('mw2', 'Modern Warfare 3', {coop: true}),
   bundle('handheld', 'Game Boy & DS', {group: 'Handheld Games'}), bundle('pokemon-gen1', 'Creature Quest', {group: 'Handheld Games'}),
-  bundle('bath-time', 'Bath Time', {group: 'Kids', thumb_url: '/art/bath-time.svg'}), bundle('snack-time', 'Snack Time', {group: 'Kids', thumb_url: '/art/snack-time.svg'}),
+  bundle('dino-eggs', 'Dino Eggs', {group: 'Kids', thumb_url: '/art/dino-eggs.svg'}), bundle('pizza-oven', 'Pizza Oven', {group: 'Kids', thumb_url: '/art/pizza-oven.svg'}),
 ];
-const COVERS = Object.fromEntries(['bath-time', 'snack-time'].map(id => [id, `/art/${id}.svg`]));
+const COVERS = Object.fromEntries(['dino-eggs', 'pizza-oven'].map(id => [id, `/art/${id}.svg`]));
 
 const options = entries => Object.entries(entries).map(([id, label]) => ({id, label}));
 const day = days => new Date(Date.now() - days * 86_400_000).toISOString();
