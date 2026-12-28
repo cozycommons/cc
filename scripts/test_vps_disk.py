@@ -11,23 +11,28 @@ from unittest.mock import patch
 import urllib.error
 
 from scripts import vps_disk
-from scripts.vps_disk import GIB, obsolete
+from scripts.vps_disk import GIB, MIB, PROFILES, load_limits, obsolete, pressure
 
 
 def row(number, repo="a" * 24):
     return f"{repo}:{number:040x} image{number} 2026-01-{number:02d} 00:00:00 +0000 UTC"
 
 
+# An empty variable counts as unset, so a developer's own VPS_* settings cannot change these tests.
+CLEAN_ENV = dict.fromkeys(["VPS_PROFILE", *vps_disk.LIMIT_VARIABLES], "")
+
+
 class PressureTests(unittest.TestCase):
-    def run_guard(self, used, free, flag="--guard", avail_mem=4 * GIB, unhealthy=()):
+    def run_guard(self, used, free, flag="--guard", avail_mem=4 * GIB, unhealthy=(), args=(), env=None):
         disk = SimpleNamespace(used=used * GIB, free=free * GIB)
         with (
-            patch("sys.argv", ["cozy-disk", flag, "--ntfy-topic-file", "/nonexistent"]),
+            patch("sys.argv", ["cozy-disk", flag, "--ntfy-topic-file", "/nonexistent", *args]),
+            patch.dict(os.environ, {**CLEAN_ENV, **(env or {})}),
             patch.object(vps_disk.shutil, "disk_usage", return_value=disk),
             patch.object(vps_disk.os.path, "ismount", return_value=True),
             patch.object(vps_disk, "available_memory_bytes", return_value=avail_mem),
             patch.object(vps_disk, "unhealthy_containers", return_value=list(unhealthy)),
-            patch.object(vps_disk, "syslog"),
+            patch.object(vps_disk, "syslog") as self.syslog,
             patch.object(vps_disk, "docker") as docker,
             patch.object(vps_disk, "dispatch_alerts") as self.dispatch,
         ):
@@ -54,6 +59,91 @@ class PressureTests(unittest.TestCase):
             self.run_guard(used, free).assert_called_once_with(
                 "buildx", "prune", "-af", "--max-used-space", "2gb"
             )
+
+    def alerts(self, *args, **kwargs):
+        self.run_guard(*args, **kwargs)
+        return self.dispatch.call_args[0][0]
+
+    def logged(self):
+        return [call.args for call in self.syslog.syslog.call_args_list]
+
+    def test_standard_limits_and_messages_are_unchanged(self):
+        self.assertEqual(self.alerts(52, 20, avail_mem=GIB - 1), {"memory": "1023 MiB available (<1 GiB)"})
+        self.assertEqual(self.alerts(52, 20, avail_mem=GIB), {})
+        self.assertIn((self.syslog.LOG_WARNING, "memory tight: 1024 MiB available"), self.logged())
+        self.assertEqual(self.alerts(52, 20, avail_mem=2 * GIB), {})
+        self.assertFalse([args for args in self.logged() if "memory" in args[1]])
+        self.assertEqual(self.alerts(53, 19), {"root_disk": "73.6% used, 19456 MiB free after cache trim"})
+        self.assertIn(
+            (self.syslog.LOG_ALERT, "Pressure cleanup targeted 2gb, 19456 MiB available"), self.logged()
+        )
+
+    def test_standard_pressure_matches_the_original_rule(self):
+        for free in range(1, 60):
+            for used in range(0, 240, 3):
+                disk = SimpleNamespace(used=used * GIB, free=free * GIB)
+                self.assertEqual(pressure(disk), disk.free < 20 * GIB or disk.used >= 4 * disk.free, (used, free))
+
+    def test_nano_stays_quiet_on_a_healthy_small_host(self):
+        healthy = {"used": 18, "free": 7, "avail_mem": 700 * MIB}
+        self.assertEqual(set(self.alerts(**healthy)), {"memory", "root_disk"})
+        for choice in ({"args": ["--profile", "nano"]}, {"env": {"VPS_PROFILE": "nano"}}):
+            with self.subTest(choice=choice):
+                self.run_guard(**healthy, **choice).assert_not_called()
+                self.assertEqual(self.dispatch.call_args[0][0], {})
+                self.assertFalse([args for args in self.logged() if args[0] != self.syslog.LOG_INFO])
+
+    def test_nano_still_alerts_when_the_host_is_in_trouble(self):
+        nano = {"args": ["--profile", "nano"]}
+        self.assertEqual(self.alerts(15, 10, avail_mem=400 * MIB, **nano), {})
+        self.assertIn((self.syslog.LOG_WARNING, "memory tight: 400 MiB available"), self.logged())
+        self.assertEqual(self.alerts(15, 10, avail_mem=200 * MIB, **nano), {"memory": "200 MiB available (<256 MiB)"})
+        docker = self.run_guard(22, 3, **nano)
+        docker.assert_called_once_with("buildx", "prune", "-af", "--max-used-space", "1gb")
+        self.assertEqual(self.dispatch.call_args[0][0], {"root_disk": "88.0% used, 3072 MiB free after cache trim"})
+
+    def test_the_flag_beats_the_variable_and_single_limits_beat_both(self):
+        nano = PROFILES["nano"]
+        self.assertEqual(load_limits(env={}), PROFILES["standard"])
+        self.assertEqual(load_limits(env=CLEAN_ENV), PROFILES["standard"])
+        self.assertEqual(load_limits(env={"VPS_PROFILE": "nano"}), nano)
+        self.assertEqual(load_limits("standard", {"VPS_PROFILE": "nano"}), PROFILES["standard"])
+        custom = load_limits("nano", {
+            "VPS_DISK_PRESSURE_GB": "6", "VPS_MEM_WARN_MB": "600", "VPS_MEM_CRIT_MB": "300", "VPS_BUILDKIT_KEEP_GB": "3",
+        })
+        self.assertEqual(custom, nano._replace(
+            disk_pressure_gb=6, mem_warn_mb=600, mem_crit_mb=300, buildkit_keep_gb=3,
+        ))
+        # Cleaning up under pressure never keeps more than an ordinary run does.
+        self.assertEqual((custom.pressure_target_gb, nano.pressure_target_gb), (2, 1))
+
+    def test_bad_limits_stop_the_run(self):
+        for env, message in (
+            ({"VPS_PROFILE": "tiny"}, "VPS_PROFILE must be one of: standard, nano"),
+            ({"VPS_DISK_PRESSURE_GB": "0"}, "VPS_DISK_PRESSURE_GB must be a whole number"),
+            ({"VPS_MEM_WARN_MB": "1.5"}, "VPS_MEM_WARN_MB must be a whole number"),
+            ({"VPS_BUILDKIT_KEEP_GB": "-1"}, "VPS_BUILDKIT_KEEP_GB must be a whole number"),
+            ({"VPS_MEM_WARN_MB": "512"}, "set VPS_MEM_WARN_MB and VPS_MEM_CRIT_MB together"),
+        ):
+            with self.subTest(env=env), patch("sys.stderr", io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as stopped:
+                    self.run_guard(52, 20, env=env)
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
+
+    def test_apply_keeps_the_build_cache_its_profile_allows(self):
+        for used, free, args, env, target in (
+            (52, 20, [], {}, "8gb"),
+            (53, 19, [], {}, "2gb"),
+            (15, 10, ["--profile", "nano"], {}, "1gb"),
+            (22, 3, ["--profile", "nano"], {}, "1gb"),
+            (52, 20, [], {"VPS_BUILDKIT_KEEP_GB": "5"}, "5gb"),
+        ):
+            with self.subTest(target=target, free=free), patch("sys.stdout", io.StringIO()):
+                docker = self.run_guard(
+                    used, free, "--apply", args=["--coolify-backup-dir", "/nonexistent", *args], env=env
+                )
+                docker.assert_called_with("buildx", "prune", "-af", "--max-used-space", target)
 
 
 class AlertingTests(unittest.TestCase):
