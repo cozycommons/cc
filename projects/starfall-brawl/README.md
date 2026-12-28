@@ -27,12 +27,37 @@ Pair the Switch Pro Controllers or Joy-Cons with the computer over Bluetooth (or
 - Aerials have landing lag that is skipped if the move has finished (auto-cancel).
 - No post-processing passes and a low-latency canvas, so a frame is on screen as soon as it is drawn.
 
+## Accounts and match stats
+
+Starfall Brawl is a public [Cozy App](../../docs/apps/COZY-APP.md) at `https://starfall-brawl.cozycommons.dev`.
+Anyone can play without an account. The game runs entirely in the browser and plays the same offline.
+
+Players who sign in from the menu also save each finished match. The page sends the two fighters, the winner,
+the CPU level, the stage and the length once, and ignores any failure. These are results the browser reports,
+so treat the stats as casual.
+
+| Route | Access | What it does |
+| --- | --- | --- |
+| `GET /health` | Anyone | Checks the Worker |
+| `GET /api/starfall/health` | Anyone | Returns the signed-in user ID and role, or `null` and `public` |
+| `GET /api/starfall/stats` | Anyone | Matches played, appearances and wins per fighter, and the latest 20 matches |
+| `POST /api/starfall/matches` | Signed-in players | Records one match, up to 30 per player in 10 minutes and 1 KiB each |
+
+One SQLite Durable Object (`StarfallDO`) keeps the latest 500 matches and running totals per fighter. A CPU
+opponent counts as an appearance for its fighter. Matches are stored without a user ID. The rate limit keeps
+user IDs in a separate table and clears expired ones when the next match is recorded.
+
 ## Develop
 
 ```
-npm install
-npm run dev      # play locally
-npm test         # simulation and input tests
-npm run build    # production build in dist/
+npm ci --ignore-scripts
+npm run dev            # play locally, without the API
+npm test               # simulation, input, account and Worker tests
+npm run deploy:check   # typecheck, all tests and the production build in dist/
+npm run build          # production build and a Wrangler dry run
 node scripts/botmatch.mjs 5   # CPU-vs-CPU balance run
 ```
+
+Merging to `main` deploys the Worker. The [edge manifest](../../infra/apps/edge/apps.json) registers the app, and
+the [edge Worker config](../../infra/apps/edge/wrangler.jsonc) supplies its domain and service binding.
+three.js and the game are static assets, so they do not count toward the Worker size limit.

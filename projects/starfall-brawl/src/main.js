@@ -3,11 +3,13 @@ import { ROSTER } from './fighters.js';
 import { createInput } from './input.js';
 import { createRenderer } from './render.js';
 import { initAudio, audioLocked, sfx, music } from './audio.js';
+import { createAccount } from './account.js';
 
 const $ = s => document.querySelector(s);
 const canvas = $('#stage'), screen = $('#screen'), hud = $('#hud'), banner = $('#banner'), debugEl = $('#debug'), padsEl = $('#pads');
 const view = createRenderer(canvas);
 const input = createInput();
+const account = createAccount($('#account'));
 const STEP = 1000 / 60;
 const CPU_LEVELS = [0, 3, 6, 9];
 const STOCKS = [3, 2, 1, 5], TIMES = [0, 180, 300, 420];
@@ -44,6 +46,7 @@ function go(state) {
   g.state = state; g.menuI = 0;
   document.body.classList.remove('final');
   hud.hidden = state !== 'fight' && state !== 'pause' && state !== 'over';
+  account.showInMenu(state !== 'fight' && state !== 'pause');
   if (state === 'title') {
     preview();
     show(`<h1 class="logo">STARFALL<small>BRAWL</small></h1><div class="press">PRESS ANY BUTTON</div>
@@ -154,7 +157,7 @@ function onEvents(m) {
       case 'ko': sfx.ko(); input.rumble(e.id, 1, 400); document.body.classList.remove('final'); break;
       case 'count': sfx.count(); setBanner(e.n, '', 55); break;
       case 'go': sfx.go(); setBanner('GO!', 'go', 45); break;
-      case 'game': sfx.game(); setBanner(m.timed && m.time <= 0 ? 'TIME!' : 'GAME!', 'game', 150); music('off'); break;
+      case 'game': sfx.game(); setBanner(m.timed && m.time <= 0 ? 'TIME!' : 'GAME!', 'game', 150); music('off'); account.report(m); break;
       case 'land': sfx.land(e.hard); break;
       case 'shoot': sfx.shoot(e.kind); break;
       default: if (sfx[e.type]) sfx[e.type]();
@@ -237,4 +240,5 @@ addEventListener('gamepadconnected', () => { g.padT = 0; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && g.state === 'fight' && g.match.countdown === 0 && !g.match.over) { g.pausedBy = 0; go('pause'); } });
 window.__game = { g, stats, perf, view };
 go('title');
+account.load();
 requestAnimationFrame(t => { g.last = t; frame(t); });
