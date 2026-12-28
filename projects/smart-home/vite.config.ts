@@ -36,6 +36,7 @@ export default defineConfig({
       { find: '@commons', replacement: commons.replace(/\/$/, '') },
       { find: '@cozy/apartment-3d', replacement: path('../../packages/apartment-3d') },
       { find: '@cozy/design-system', replacement: path('../../packages/design-system') },
+      { find: '@cozy/perf', replacement: path('../../packages/cozy-perf/src') },
       { find: /^@\//, replacement: commons },
     ],
   },
