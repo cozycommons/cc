@@ -64,7 +64,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
         }
         let champs = champs.into_iter().map(|spec| contender(spec, &net)).collect::<Result<Vec<_>, _>>()?;
         if auditing {
-            let lines = audit::report(&champs[0].bot, &net, games, threads, seed, worlds, at);
+            let lines = audit::report(&champs, &net, games, threads, seed, worlds, at);
             return out.map_or(Ok(()), |file| fs::write(file, lines).map_err(|e| e.to_string()));
         }
         let base = contender(base, &net)?;

@@ -52,7 +52,7 @@
 //! The target projection reads the largest belief and the mean board over the opponents the action hits. These
 //! networks see `features_v2.rs` instead of `features.rs`.
 
-use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, Style, WORLDS};
+use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, WORLDS};
 use crate::bots::Bot;
 use crate::cards::Ruleset;
 use crate::coach::opponent_radar;
@@ -647,7 +647,6 @@ pub(crate) struct Upgrades {
     pub bar: Bar,
     /// Moves whose score trails the leader's by more than this are not searched.
     pub window: f64,
-    pub style: Style,
     /// Worlds in one pass and in all. Between passes, moves that are clearly beaten drop out.
     pub worlds: (usize, usize),
 }
@@ -658,7 +657,6 @@ impl Upgrades {
         payments: false,
         bar: Bar { margin: 0.01, errors: 1.0, gap: 0.05, in_odds: false },
         window: 0.6,
-        style: Style::STREAM,
         worlds: (WORLDS, WORLDS),
     };
     pub(crate) const GEN1: Self = Self { endgame: Endgame::Replace, payments: true, ..Self::GEN0 };
@@ -1015,7 +1013,7 @@ impl DealFishBot {
 
         let net = self.net.as_deref().filter(|_| neural);
         let (pass, most) = up.worlds;
-        let mut games = self.apex.playouts(state, legal, &picks, most, up.style);
+        let mut games = self.apex.playouts(state, legal, &picks, most);
         let mut study = Study::new(picks.clone());
         let mut live: Vec<usize> = (0..picks.len()).collect();
         let mut dealt = 0;
@@ -1069,7 +1067,7 @@ impl DealFishBot {
     pub(crate) fn study_alone(&self, state: &GameState, legal: &[Action], pick: usize) -> Study {
         let worlds = self.up.worlds.1;
         let mut study = Study::new(vec![pick]);
-        let mut games = self.apex.playouts(state, legal, &[pick], worlds, self.up.style);
+        let mut games = self.apex.playouts(state, legal, &[pick], worlds);
         study.add(&[0], games.advance(self.net.as_deref(), &[0], 0..worlds));
         study
     }

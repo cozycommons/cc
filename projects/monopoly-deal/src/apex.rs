@@ -3642,7 +3642,7 @@ impl ApexBot {
     }
 
     /// Sets up the hidden hands and planned lines on which `picks` are compared.
-    pub(crate) fn playouts(&self, state: &GameState, legal: &[Action], picks: &[usize], worlds: usize, style: Style) -> Playouts<'_> {
+    pub(crate) fn playouts(&self, state: &GameState, legal: &[Action], picks: &[usize], worlds: usize) -> Playouts<'_> {
         let me = state.decision_player();
         let read = Read::new(state, me, self.table_profile(state), self.use_public_memory);
         let blind = blind_state(state, me);
@@ -3663,7 +3663,7 @@ impl ApexBot {
             })
             .collect();
         let runs = picks.iter().map(|_| Vec::new()).collect();
-        Playouts { bot: self, me, read, lines, worlds, runs, style }
+        Playouts { bot: self, me, read, lines, worlds, runs }
     }
 
     /// Win-odds logit for a planner utility. The planner is too hopeful, more so at bigger tables, so
@@ -4498,50 +4498,6 @@ fn select_move(moves: &[RootMove], effort: &Effort) -> Action {
 /// Hidden hands sampled for each search. Every candidate meets the same ones.
 pub(crate) const WORLDS: usize = 16;
 
-/// How the players in a playout err.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Style {
-    /// Points of noise on every play.
-    pub noise: f64,
-    /// Ties the noise to the turn and the play instead of a running stream, so lines that differ early still
-    /// meet the same whims later.
-    pub shared: bool,
-}
-
-impl Style {
-    pub(crate) const STREAM: Self = Self { noise: 2.5, shared: false };
-}
-
-/// Mixes what is written to it the same way on every target.
-struct Whim(u64);
-
-impl std::hash::Hasher for Whim {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        bytes.iter().for_each(|&b| self.write_u8(b));
-    }
-
-    fn write_u8(&mut self, x: u8) {
-        self.0 = (self.0.rotate_left(9) ^ x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-
-    fn write_isize(&mut self, x: isize) {
-        self.write_u8(x as u8);
-    }
-}
-
-/// Noise in `0..1` that depends only on `seed`, the turn, the plays left and the play itself.
-fn whim(s: &GameState, a: Action, seed: u64) -> f64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = Whim(seed ^ (s.turn_number as u64) << 8 ^ s.plays_left as u64);
-    hand_slot(a).0.hash(&mut h);
-    let card = action_card(s, a).unwrap_or(0);
-    (mix(h.finish() ^ card as u64) >> 11) as f64 / (1u64 << 53) as f64
-}
-
 /// Picks to compare and the worlds they share.
 pub(crate) struct Playouts<'a> {
     bot: &'a ApexBot,
@@ -4551,12 +4507,10 @@ pub(crate) struct Playouts<'a> {
     worlds: Vec<(GameState, u64)>,
     /// One game per pick and world, as far as it has been played.
     runs: Vec<Vec<Run>>,
-    style: Style,
 }
 
 struct Run {
     world: GameState,
-    seed: u64,
     rng: Rng,
     /// Moves of the planned line already made.
     made: usize,
@@ -4579,9 +4533,9 @@ impl Playouts<'_> {
                     let mut world = world.clone();
                     world.step(self.lines[k][0]);
                     let left = world.active_player != me;
-                    self.runs[k].push(Run { world, seed: *seed, rng: Rng::from_seed(*seed), made: 1, on_plan: true, left });
+                    self.runs[k].push(Run { world, rng: Rng::from_seed(*seed), made: 1, on_plan: true, left });
                 }
-                play_round(&mut self.runs[k][w], &self.lines[k], me, &self.read, self.style);
+                play_round(&mut self.runs[k][w], &self.lines[k], me, &self.read);
             }
         }
         let ends: Vec<&GameState> = span.flat_map(|w| picks.iter().map(move |&k| (k, w))).map(|(k, w)| &self.runs[k][w].world).collect();
@@ -4607,7 +4561,7 @@ impl Playouts<'_> {
 }
 
 /// Follows the planned `line` while it is legal. Every other choice is a quick noisy one.
-fn play_round(run: &mut Run, line: &[Action], me: usize, read: &Read, style: Style) {
+fn play_round(run: &mut Run, line: &[Action], me: usize, read: &Read) {
     let world = &mut run.world;
     for _ in 0..240 {
         run.left |= world.active_player != me;
@@ -4627,15 +4581,7 @@ fn play_round(run: &mut Run, line: &[Action], me: usize, read: &Read, style: Sty
         run.made += next.is_some() as usize;
         let planned = next.filter(|a| legal.contains(a));
         run.on_plan &= !mine || planned.is_some();
-        let a = planned.copied().unwrap_or_else(|| {
-            if is_card_play(world) {
-                let tactics = Tactics::new(world, read);
-                let mut err = |a| if style.shared { whim(world, a, run.seed) } else { run.rng.next_f64() };
-                best_by(&legal, |a| tactics.score(a) + style.noise * err(a)).unwrap_or(legal[0])
-            } else {
-                reply_policy(world, &legal, read)
-            }
-        });
+        let a = planned.copied().unwrap_or_else(|| rollout_policy(world, &legal, read, &mut run.rng));
         world.step(a);
     }
 }

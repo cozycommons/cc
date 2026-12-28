@@ -159,6 +159,14 @@ pub(super) fn wins(judge: &ApexBot, champ: &DealFishBot, mut s: GameState, first
     (s.winner == Some(me)) as u8 as f64
 }
 
+/// The planner that finishes measured games. A small budget changes both sides alike.
+pub(super) fn judge() -> ApexBot {
+    ApexBot::new("judge", 0).with_plan_budget(48)
+}
+
+/// Positions measured per game, so one long game cannot crowd out the others.
+const PER_GAME: usize = 4;
+
 struct Split {
     state: GameState,
     ply: usize,
@@ -167,7 +175,7 @@ struct Split {
     odds: f64,
 }
 
-/// Plays one game between copies of the champion and measures one random disagreement of every kind in it.
+/// Plays one game between copies of the champion and measures up to `PER_GAME` of its disagreements, each of another kind.
 fn mine_game(champ: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64, worlds: usize) -> (Vec<Find>, BTreeMap<String, usize>) {
     let mut s = GameState::new(net.ruleset, net.num_players, seed);
     let mut pick = Rng::from_seed(!seed);
@@ -195,7 +203,11 @@ fn mine_game(champ: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64,
         }
         s.step(legal[ours]);
     }
-    let judge = ApexBot::new("judge", 0);
+    while kept.len() > PER_GAME {
+        let drop = kept.keys().nth(pick.gen_range(kept.len())).unwrap().clone();
+        kept.remove(&drop);
+    }
+    let judge = judge();
     let finds = kept
         .into_iter()
         .map(|(motif, split)| {
