@@ -9,7 +9,6 @@ the first time any agent route is touched.
 from __future__ import annotations
 
 import asyncio
-from contextlib import AsyncExitStack
 import importlib
 import threading
 from collections.abc import Callable
@@ -25,8 +24,14 @@ _AGENT_EXACT_PATHS = frozenset({
     "/revoke",
     "/consent",
     "/auth/callback",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/oauth-protected-resource",
 })
-_AGENT_PREFIXES = ("/mcp/", "/.well-known/")
+_AGENT_PREFIXES = (
+    "/mcp/",
+    "/.well-known/oauth-authorization-server/",
+    "/.well-known/oauth-protected-resource/",
+)
 
 
 def is_agent_path(path: str) -> bool:
@@ -66,12 +71,17 @@ class LazyStreamableMcpMount:
             async with self._async_lock:
                 app = self._app
                 if app is None:
-                    app = self._build()
+                    app = await asyncio.to_thread(self._build)
         await app(scope, receive, send)
 
 
 class LazyAgentApp:
-    """ASGI proxy for the shared ``cc_mcp`` app with lazy single-flight lifespan."""
+    """ASGI proxy for the shared ``cc_mcp`` app with a single owner-task lifespan.
+
+    FastMCP's lifespan binds an anyio cancel scope and ContextVar token to the task that
+    enters it, so entry and exit MUST run inside the same asyncio Task. A dedicated
+    long-lived owner task owns the lifespan from the first agent request until ``aclose()``.
+    """
 
     def __init__(self, factory: Callable[[], tuple[ASGIApp, tuple]]) -> None:
         self._factory = factory
@@ -79,7 +89,8 @@ class LazyAgentApp:
         self._providers: tuple = ()
         self._build_lock = threading.Lock()
         self._start_lock: asyncio.Lock | None = None
-        self._stack: AsyncExitStack | None = None
+        self._owner_task: asyncio.Task[None] | None = None
+        self._stop_event: asyncio.Event | None = None
         self._started = False
 
     @property
@@ -101,38 +112,65 @@ class LazyAgentApp:
             return self._app
 
     async def ensure_started(self) -> ASGIApp:
-        app = self.ensure_loaded()
+        app = self._app
+        if app is None:
+            app = await asyncio.to_thread(self.ensure_loaded)
         if self._started:
             return app
         if self._start_lock is None:
             self._start_lock = asyncio.Lock()
         async with self._start_lock:
             if not self._started:
-                stack = AsyncExitStack()
-                try:
-                    router = getattr(app, "router", None)
-                    lifespan_ctx = getattr(router, "lifespan_context", None)
-                    if lifespan_ctx is not None:
-                        await stack.enter_async_context(lifespan_ctx(app))
-                except BaseException:
-                    await stack.aclose()
-                    raise
-                self._stack = stack
+                router = getattr(app, "router", None)
+                lifespan_ctx = getattr(router, "lifespan_context", None)
+                if lifespan_ctx is not None:
+                    ready = asyncio.Event()
+                    stop = asyncio.Event()
+                    startup_error: list[BaseException] = []
+
+                    async def _owner() -> None:
+                        try:
+                            async with lifespan_ctx(app):
+                                ready.set()
+                                await stop.wait()
+                        except BaseException as exc:
+                            if not ready.is_set():
+                                startup_error.append(exc)
+                                ready.set()
+                            else:
+                                raise
+
+                    owner_task = asyncio.create_task(_owner(), name="cc-mcp-lifespan")
+                    await ready.wait()
+                    if startup_error:
+                        await asyncio.gather(owner_task, return_exceptions=True)
+                        raise startup_error[0]
+                    self._owner_task = owner_task
+                    self._stop_event = stop
                 self._started = True
         return app
 
     async def aclose(self) -> None:
-        stack = self._stack
-        self._stack = None
+        stop = self._stop_event
+        owner_task = self._owner_task
+        self._stop_event = None
+        self._owner_task = None
         self._started = False
-        if stack is not None:
-            await stack.aclose()
+        if stop is not None:
+            stop.set()
+        if owner_task is not None:
+            await owner_task
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "lifespan":
+        scope_type = scope["type"]
+        if scope_type == "lifespan":
             return
-        if scope["type"] == "http" and not is_agent_path(scope.get("path", "")):
-            await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
+        path = scope.get("path", "")
+        if not is_agent_path(path):
+            if scope_type == "http":
+                await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
+            elif scope_type == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
             return
         app = await self.ensure_started()
         await app(scope, receive, send)

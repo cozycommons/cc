@@ -125,7 +125,10 @@ async def lifespan(_app: FastAPI):
             await cc_mcp_app.ensure_started()
         yield
     finally:
-        await cc_mcp_app.aclose()
+        try:
+            await cc_mcp_app.aclose()
+        except Exception:
+            logger.exception("Lazy MCP lifespan shutdown failed")
         for task in (usage_task, *background_tasks):
             task.cancel()
         await asyncio.gather(usage_task, *background_tasks, return_exceptions=True)

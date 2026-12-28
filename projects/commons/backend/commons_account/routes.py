@@ -171,7 +171,7 @@ def list_connections(request: Request, user=Depends(current_user)):
 async def disconnect(connection_id: str, request: Request, user=Depends(current_user_live)):
     """Revoke one connection's access and refresh tokens. Repeating it deletes them again."""
     require_live_user(user)
-    oauth = agent_oauth(request)
+    oauth = await run_in_threadpool(agent_oauth, request)
     try:
         connection_id = str(UUID(connection_id))
     except ValueError:
