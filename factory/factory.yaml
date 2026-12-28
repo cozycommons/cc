@@ -8,7 +8,6 @@ repositories:
     name: cc
 workerDefaults:
   model: custom:gpt-6.2-sol
-  computerUseModel: custom:gpt-6.2-sol
   runner: default
   secrets:
     - COZYCOMMONS_ADMIN_URL
