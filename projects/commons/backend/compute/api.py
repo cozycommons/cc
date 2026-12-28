@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from .jobs import Registry, Resources
+from .jobs import MAX_JOBS, Registry, Resources, retention_seconds
 from .queue import Conflict, Queue
 
 
@@ -23,6 +23,7 @@ class Claim(BaseModel):
     worker: str = Field(min_length=1, max_length=100)
     types: list[str] = Field(max_length=1000)
     capacity: Resources
+    max_jobs: int = Field(default=1, ge=1, le=MAX_JOBS)
 
 
 class Update(BaseModel):
@@ -64,6 +65,14 @@ def create_app(queue, project_tokens, worker_token):
         if not hmac.compare_digest(authorization, 'Bearer ' + worker_token):
             raise HTTPException(401, 'Invalid worker token')
 
+    def observer(authorization: str = Header(default='')):
+        if hmac.compare_digest(authorization, 'Bearer ' + worker_token):
+            return 'worker'
+        for project, token in project_tokens.items():
+            if hmac.compare_digest(authorization, 'Bearer ' + token):
+                return project
+        raise HTTPException(401, 'Invalid token')
+
     @app.get('/compute/health')
     def health():
         try:
@@ -72,6 +81,13 @@ def create_app(queue, project_tokens, worker_token):
         except sqlite3.Error:
             return JSONResponse({'ok': False}, status_code=503)
         return {'ok': True}
+
+    @app.get('/compute/status', dependencies=[Depends(observer)])
+    def queue_status():
+        try:
+            return queue.summary()
+        except sqlite3.Error:
+            return JSONResponse({'ok': False}, status_code=503)
 
     @app.post('/compute/jobs')
     def submit(body: Submit, project=Depends(producer)):
@@ -89,7 +105,7 @@ def create_app(queue, project_tokens, worker_token):
 
     @app.post('/compute/worker/claim', dependencies=[Depends(worker)])
     def claim(body: Claim):
-        return queue.claim(body.worker, body.types, body.capacity)
+        return queue.claim(body.worker, body.types, body.capacity, body.max_jobs)
 
     @app.post('/compute/worker/heartbeat', dependencies=[Depends(worker)])
     def heartbeat(body: Update):
@@ -104,5 +120,6 @@ def create_app(queue, project_tokens, worker_token):
 
 def configured_app():
     registry = Registry.load(os.environ['CC_JOB_MODULES'].split(','))
-    queue = Queue(os.environ.get('CC_COMPUTE_DB', '/data/jobs.sqlite3'), registry)
+    queue = Queue(os.environ.get('CC_COMPUTE_DB', '/data/jobs.sqlite3'), registry,
+                  retention_seconds=retention_seconds('CC_COMPUTE_JOB_RETENTION_DAYS', 30))
     return create_app(queue, json.loads(os.environ['CC_COMPUTE_PROJECT_TOKENS']), os.environ['CC_COMPUTE_WORKER_TOKEN'])

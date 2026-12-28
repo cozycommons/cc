@@ -1,0 +1,29 @@
+name: Production uptime monitor
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime-monitor
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/vps-watch.py
+      - name: Probe Cozy Commons production endpoints
+        env:
+          VPS_ALERT_NTFY_TOPIC: ${{ secrets.VPS_ALERT_NTFY_TOPIC }}
+        run: |
+          python3 scripts/vps-watch.py --once --ntfy-topic-env VPS_ALERT_NTFY_TOPIC

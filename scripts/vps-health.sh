@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Show a live VPS health snapshot, or usage trends with --trend.
+set -euo pipefail
+
+log="${VPS_METRICS_LOG:-/var/log/vps-metrics.csv}"
+fridge="/var/lib/cozy-fridge-cache"
+
+show_trend() {
+  if [ ! -f "$log" ]; then
+    echo "No metrics logged yet ($log)."
+    return
+  fi
+  python3 - "$log" <<'PY'
+import csv
+import re
+import sys
+from collections import defaultdict
+
+# Host samples hold key=value pairs. Older rows have no disk keys.
+HOST = (
+    ("avail", "Memory available", "M", min),
+    ("swap", "Swap used", "M", max),
+    ("root", "Root disk used", "%", max),
+    ("root_avail", "Root disk available", "M", min),
+    ("fridge", "Fridge used", "%", max),
+    ("fridge_avail", "Fridge available", "M", min),
+)
+PAIR = re.compile(r"(\w+)=(-?\d+(?:\.\d+)?)(?:M|%)?(?=;|$)")
+
+containers, host = defaultdict(list), defaultdict(list)
+first_ts = last_ts = None
+with open(sys.argv[1], newline="", errors="replace") as handle:
+    for row in csv.DictReader(handle):
+        kind = row.get("kind")
+        if kind == "host":
+            for field in ("cpu_pct", "mem_mib", "pids"):
+                for key, value in PAIR.findall(row.get(field) or ""):
+                    host[key].append(float(value))
+        elif kind == "ctr":
+            try:
+                sample = float(row["mem_mib"]), int(row["pids"])
+            except (TypeError, ValueError):
+                continue
+            containers[row["name"]].append(sample)
+        else:
+            continue
+        first_ts, last_ts = first_ts or row["ts"], row["ts"]
+
+print(f"=== TRENDS {first_ts or '-'} -> {last_ts or '-'} ({sys.argv[1]}) ===")
+print("\n--- HOST MEMORY, DISK & FRIDGE ---")
+print(f"{'METRIC':<20} {'SAMPLES':>7} {'FIRST':>9} {'NOW':>9} {'DELTA':>9} {'WORST':>9}")
+for key, label, unit, worst in HOST:
+    values = host.get(key)
+    if not values:
+        print(f"{label:<20} {0:>7} {'no data':>9}")
+        continue
+    first, now = values[0], values[-1]
+    print(
+        f"{label:<20} {len(values):>7} {f'{first:.0f}{unit}':>9} {f'{now:.0f}{unit}':>9} "
+        f"{f'{now - first:+.0f}{unit}':>9} {f'{worst(values):.0f}{unit}':>9}"
+    )
+
+print("\n--- CONTAINER MEMORY ---")
+print(f"{'CONTAINER':<46} {'SAMPLES':>7} {'FIRST':>7} {'NOW':>7} {'DELTA':>8} {'MAX':>7} {'PIDS':>5}")
+for name, values in sorted(containers.items(), key=lambda item: item[1][-1][0], reverse=True):
+    first, now = values[0][0], values[-1][0]
+    peak = max(value[0] for value in values)
+    print(
+        f"{name[:46]:<46} {len(values):>7} {first:>6.1f}M {now:>6.1f}M "
+        f"{now - first:>+7.1f}M {peak:>6.1f}M {values[-1][1]:>5}"
+    )
+PY
+}
+
+show_live() {
+  echo "=== VPS HEALTH ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
+  uptime
+
+  echo
+  echo "--- CPU & PRESSURE (watch load above the CPU count, wa>10, st>5) ---"
+  echo "CPUs: $(nproc)"
+  vmstat 1 2 | awk 'NR == 2 || NR == 4'
+  for resource in cpu memory io; do
+    if [ -r "/proc/pressure/$resource" ]; then
+      printf '%-7s %s\n' "$resource" "$(head -n 1 "/proc/pressure/$resource")"
+    fi
+  done
+
+  echo
+  echo "--- MEMORY & SWAP (watch available < 2 GiB) ---"
+  free -h
+
+  echo
+  echo "--- DISK (watch root > 70%, Fridge > 85%) ---"
+  if mountpoint -q "$fridge"; then
+    df -h / "$fridge"
+  else
+    df -h /
+    echo "Fridge cache is not mounted"
+  fi
+
+  echo
+  echo "--- BUILDKIT CACHE ---"
+  sudo -n timeout 60 docker buildx du 2>/dev/null |
+    grep -E '^(Shared|Private|Reclaimable|Total):' || echo "Unavailable"
+
+  echo
+  echo "--- TOP CONTAINERS BY MEMORY ---"
+  sudo -n timeout 60 docker stats --no-stream \
+    --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.PIDs}}' |
+    { read -r heading; echo "$heading"; sort -k3 -hr | awk 'NR <= 15'; } || echo "Unavailable"
+
+  echo
+  echo "--- RECENT OOM KILLS (30d) ---"
+  if kernel="$(sudo -n journalctl -k --since '30 days ago' 2>/dev/null)"; then
+    printf '%s\n' "$kernel" | grep -iE 'oom-killer|killed process' | tail -n 5 || echo "None"
+  else
+    echo "Unavailable"
+  fi
+}
+
+case "${1:-}" in
+  "") show_live ;;
+  --trend) show_trend ;;
+  *)
+    echo "Usage: vps-health.sh [--trend]" >&2
+    exit 2
+    ;;
+esac

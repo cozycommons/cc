@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 
 const cwd = resolve(import.meta.dirname, '..')
 const git = { cwd, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
-const retired = 'cozy-wabi|commons-quiet|quiet[.]css'
+const retired = ['cozy', 'wa' + 'bi'].join('[ _-]+') + '|commons-quiet|quiet[.]css'
 const names = new RegExp(retired, 'i')
 const preserved = /^(?:projects\/(?:commons\/web\/src\/)?|packages\/design-system\/)(?:dice|workout|bikes|fridge|arcade|perf)\//
 const artwork = new Set([
@@ -40,7 +40,7 @@ function checkStyles(path, source) {
     ? source.replace(/^[ \t]*\.commons-theme:is\(\.jk-dice, \.dice-v2\)(?:\[data-theme="dark"\]|:not\(\[data-theme="light"\]\))?\s*\{[^{}]*\}/gm,
         block => block.replace(/[^\n]/g, ' '))
     : source
-  for (const match of colors.matchAll(oldColors)) report(match, 'Use a Commons semantic color')
+  for (const match of colors.matchAll(oldColors)) report(match, 'Use a Cozy Design semantic color')
   const radius = /(?:\bborder-radius|\bborderRadius|--radius[\w-]*)["']?\s*:\s*(?:(["'`])([^"'`]+)\1|([^;}"'`]+))/gi
   for (const match of source.matchAll(radius)) {
     const value = (match[2] ?? match[3]).replace(/!important|\/\*[\s\S]*?\*\//gi, '').trim()
@@ -62,5 +62,5 @@ if (errors.length) {
   console.error(errors.join('\n'))
   process.exitCode = 1
 } else {
-  console.log('Commons design drift check passed.')
+  console.log('Cozy Design drift check passed.')
 }

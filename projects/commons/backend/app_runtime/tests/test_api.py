@@ -182,7 +182,7 @@ def test_portal_manifest_owner_is_locked_and_default_route_is_editable(manager, 
     csrf = api.hosted_auth.sessions.get(key)["csrf"]
     origin = api.settings.url(api.settings.portal)
     browser = {"Cookie": f"{SESSION}={key}", "Origin": origin}
-    page = client.get("/?app=workout", headers=browser)
+    page = client.get("/manage?app=workout", headers=browser)
     assert 'id="app-workout"' in page.text
     assert "Owner (manifest)" in page.text
     assert "Default: Public" in page.text
@@ -193,5 +193,5 @@ def test_portal_manifest_owner_is_locked_and_default_route_is_editable(manager, 
     assert 'name="service" value="tools"' in page.text
     response = client.post("/apps/workout/routes", headers=browser, follow_redirects=False,
                            data={"csrf": csrf, "service": "default", "action": "save"})
-    assert response.headers["location"] == "/?app=workout&notice=route_saved#app-workout"
+    assert response.headers["location"] == "/manage?app=workout&notice=route_saved#app-workout"
     assert api.store.get("workout")["routes"]["default"]["public"] is False

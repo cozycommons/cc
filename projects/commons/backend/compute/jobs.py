@@ -8,6 +8,16 @@ from typing import Callable
 from pydantic import BaseModel, ConfigDict, Field
 
 
+MAX_JOBS = 64  # Upper bound on one worker's concurrent jobs, enforced on both sides.
+
+
+def retention_seconds(name, default_days):
+    days = float(os.environ.get(name, str(default_days)))
+    if not days > 0:
+        raise ValueError(f'{name} must be a positive number of days')
+    return days * 86400
+
+
 class Resources(BaseModel):
     model_config = ConfigDict(extra='forbid', frozen=True)
     cpu: int = Field(default=1, ge=1, le=256)

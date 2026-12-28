@@ -494,6 +494,8 @@ function SignedInAs({ profile, onSwitch }) {
   };
   return <section aria-label="Signed in" className="cc-account-section cc-account-session">
     <p>Signed in as <strong>{profile.email || profile.display_name}</strong></p>
+    <p>Commons user ID: <code>{profile.user_id}</code></p>
+    <p><a href="https://apps.cozycommons.dev/manage">Manage Cozy Apps you own</a></p>
     <div className="cc-account-confirm">
       <button type="button" className="cc-button cc-button--secondary" disabled={busy} onClick={() => run(onSwitch, 'Could not start sign-in.')}>Switch account</button>
       <button type="button" className="cc-button cc-button--ghost" disabled={busy} onClick={() => run(signOutOfCommons, 'Could not sign out.')}>Sign out</button>

@@ -270,7 +270,7 @@ def owner_forms(path, record, csrf, who, profiles, caller_is_admin, selected, no
     placeholder = "name@example.com or UUID" if caller_is_admin else "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
     hint_id = f'hint-{escape(record["name"])}'
     hint = "" if caller_is_admin else (
-        f'<p class="muted" id="{hint_id}">Ask the person for the Commons user ID shown at the bottom of apps.cozycommons.dev.</p>'
+        f'<p class="muted" id="{hint_id}">Ask the person for the Commons user ID shown on their Cozy Commons account page.</p>'
     )
     description = "" if caller_is_admin else f'aria-describedby="{hint_id}"'
     public_note = ('<p class="muted">Because this app is public, removing an explicit role leaves signed-in users '
@@ -341,7 +341,7 @@ def dashboard(records, csrf=None, who=None, *, profiles=None, caller_is_admin=Fa
               open_app=None, notice=None, error=None, revision=None):
     profiles = profiles or {}
     cards = "".join(app_card(record, csrf, who, profiles, caller_is_admin, open_app, notice, error)
-                    for record in records) or '<p class="card">No apps are available to your account.</p>'
+                    for record in records) or '<p class="card">You do not own any Cozy Apps.</p>'
     logout = footer = admin_links = admin_callout = ""
     if csrf and who:
         logout = f"""
@@ -369,7 +369,7 @@ def dashboard(records, csrf=None, who=None, *, profiles=None, caller_is_admin=Fa
         </aside>
         """
     nav = f'<nav class="cluster" aria-label="Apps"><a href="/connect">Connect an agent</a>{admin_links}{logout}</nav>'
-    intro = '<p class="intro">Open your apps and manage access to the apps you own.</p>'
+    intro = '<p class="intro">Manage access to the apps you own.</p>' if records else ''
     if revision:
         footer += f'<script defer src="/directory.js" data-revision="{escape(revision)}"></script>'
-    return page("Cozy Apps", f'{intro}{admin_callout}<div class="stack">{cards}</div>', nav=nav, footer=footer)
+    return page("Manage Cozy Apps", f'{intro}{admin_callout}<div class="stack">{cards}</div>', nav=nav, footer=footer)

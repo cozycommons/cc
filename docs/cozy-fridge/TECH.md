@@ -194,7 +194,7 @@ the API reaches them only with the service role.
 
 ## Why not the shared compute queue
 
-`compute/queue.py` allows one running job across every project and worker, and
+`compute/queue.py` gives each worker one job at a time by default, and
 `compute/api.py` accepts one shared worker token while trusting the job types a
 worker reports. Long transfers would block Crowdset, and any worker could claim
 any member's jobs. Fridge keeps its own lease table with the same lease and

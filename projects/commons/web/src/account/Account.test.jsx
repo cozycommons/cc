@@ -44,6 +44,8 @@ it('says which account is signed in, and lets the player switch, sign out or go 
   open();
   const session = screen.getByRole('region', { name: 'Signed in' });
   expect(session).toHaveTextContent('sam@example.test');
+  expect(session).toHaveTextContent('Commons user ID: u1');
+  expect(within(session).getByRole('link', { name: 'Manage Cozy Apps you own' })).toHaveAttribute('href', 'https://apps.cozycommons.dev/manage');
   expect(screen.getByRole('link', { name: '← Back to Cozy Arcade' })).toHaveAttribute('href', '/arcade?game=mw2');
   fireEvent.click(within(session).getByRole('button', { name: 'Switch account' }));
   await waitFor(() => expect(mocked.signIn).toHaveBeenCalledWith('/arcade?game=mw2'));

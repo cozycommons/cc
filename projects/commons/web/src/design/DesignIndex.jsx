@@ -299,7 +299,7 @@ export default function DesignIndex() {
     () => ({
       name: "list_commons_design_components",
       description:
-        "List Commons design system components, palette tokens, and active theme.",
+        "List Cozy Design components, palette tokens, and active theme.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       annotations: { readOnlyHint: true },
       execute: () => ({
@@ -327,7 +327,7 @@ export default function DesignIndex() {
         <header className="flex flex-wrap items-end justify-between gap-6 border-b border-border pb-8">
           <div className="max-w-2xl space-y-3">
             <h1 className="text-3xl font-[650] tracking-tight sm:text-4xl">
-              Cozy Commons Design System
+              Cozy Design
             </h1>
             <p className="text-base leading-relaxed max-w-[65ch] [text-wrap:pretty] text-muted-foreground">
               Shared shadcn visual primitives and{" "}
@@ -403,7 +403,7 @@ export default function DesignIndex() {
         <Foundations palette={palette} />
       </main>
 
-      <ToastViewport aria-label="Commons design notifications" toaster={toaster} />
+      <ToastViewport aria-label="Cozy Design notifications" toaster={toaster} />
     </div>
   )
 }
