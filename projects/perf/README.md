@@ -140,7 +140,7 @@ twentieth or a minute behind.
 
 ## Look
 
-A dark workbench: an approved exception to the default Commons design, because it is a dense tool that stays open
+A dark workbench: an approved exception to the default Cozy Design, because it is a dense tool that stays open
 beside a terminal. It has no light theme and does not load `commons-theme.css`. Its colours are at the top of
 `frontend/src/style.css`. Chart colours were checked for colour blindness on `--panel`, so check again before changing one.
 Status is never shown by colour alone. The 10 second target is the dashed amber line, in the same place on every scale.

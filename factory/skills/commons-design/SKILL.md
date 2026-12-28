@@ -4,7 +4,7 @@ description: Design, implement, and review Cozy Commons interfaces using Commons
 user-invocable: false
 ---
 
-# Commons design
+# Cozy Design
 
 Start with the route, the user's task, and the patterns already on that surface.
 Order content around what people need to read or do first, keep main content
@@ -12,7 +12,13 @@ above the fold on a 14-inch laptop, and carry that hierarchy through to a 360px
 viewport. Apply every shared improvement across all sibling pages. See also the
 [Crowdset copy guidance](../../../docs/crowdset/DESIGN.md).
 
-## Commons
+## One shared system
+
+Extend Cozy Design rather than creating another design variant. Reuse shared
+tokens and components first. When several surfaces need the same new behavior
+or visual role, add it to the shared system and document it in `/design`.
+Keep existing product identity scoped to the product: artwork, domain-specific
+colors and local widgets are not separate shared themes.
 
 Use `.commons-theme` and the [Commons tokens](../../../packages/design-system/commons/tokens.css).
 Keep the distinct identities of the Cozy Commons home page, Dice, Bikes, Fridge, Arcade, Workout and Perf.
@@ -30,7 +36,7 @@ needed. Only menus, dialogs and toasts use `--shadow-overlay`.
 
 ## Banned Patterns
 
-Reject Cozy Wabi and Quiet styling. No olive or moss primaries, muddy legacy
+Do not reintroduce retired design variants. No olive or moss primaries, muddy legacy
 paper palettes, Georgia, Trebuchet or Courier UI fonts, uneven four-value or
 slash radii, tilted cards, 3D key shadows, inset wells or walnut shelves.
 

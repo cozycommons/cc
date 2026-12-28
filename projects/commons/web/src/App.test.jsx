@@ -119,7 +119,7 @@ describe('top-level routes', () => {
 
     render(<App />);
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: /Cozy Commons Design System/i })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('heading', { name: /^Cozy Design$/i })).toBeInTheDocument());
     expect(screen.getByRole('link', { name: 'Back to Commons' })).toHaveAttribute('href', '/');
     expect(screen.getByRole('heading', { name: /Commons palette/i })).toBeInTheDocument();
   });

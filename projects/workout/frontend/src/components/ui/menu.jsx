@@ -15,7 +15,7 @@ export function MenuContent({ className, ...props }) {
       sideOffset={6}
       {...props}
       className={cn(
-        'max-h-[var(--available-height,calc(100dvh-1.5rem))] min-w-40 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-[var(--radius-lg)] border border-border bg-popover p-1 text-popover-foreground shadow-(--shadow-md) outline-none',
+        'max-h-[var(--available-height,calc(100dvh-1.5rem))] min-w-40 max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-[var(--radius-lg)] border border-border bg-popover p-1 text-popover-foreground shadow-(--shadow-overlay) outline-none',
         'data-[presentation=sheet]:inset-x-0 data-[presentation=sheet]:max-w-none data-[presentation=sheet]:rounded-b-none data-[presentation=sheet]:pb-[max(0.25rem,env(safe-area-inset-bottom))] [--sheet-backdrop:var(--backdrop)]',
         className,
       )}

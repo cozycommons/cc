@@ -116,7 +116,7 @@ describe("Commons semantic colors", () => {
   })
 })
 
-describe("Cozy Commons design system", () => {
+describe("Cozy Design", () => {
   afterEach(() => {
     cleanup()
     window.localStorage.removeItem("cc-design-theme")

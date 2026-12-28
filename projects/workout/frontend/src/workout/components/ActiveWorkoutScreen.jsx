@@ -192,7 +192,7 @@ function WorkoutClock({
   const { elapsedSeconds } = timers;
 
   return (
-    <header className="mb-2 rounded-[var(--radius-lg)] border border-[color:var(--border-subtle)] bg-card px-3.5 py-3 shadow-(--shadow-sm) [@media(min-height:420px)]:sticky [@media(min-height:420px)]:top-0 [@media(min-height:420px)]:z-20">
+    <header className="mb-2 rounded-[var(--radius-lg)] border border-[color:var(--border-subtle)] bg-card px-3.5 py-3 [@media(min-height:420px)]:sticky [@media(min-height:420px)]:top-0 [@media(min-height:420px)]:z-20">
       <div className="flex items-start justify-between gap-2">
         <TopTimer isResting={isResting} timers={timers} activeExerciseName={activeExerciseName} />
         <div className="flex shrink-0 flex-wrap justify-end gap-1">
