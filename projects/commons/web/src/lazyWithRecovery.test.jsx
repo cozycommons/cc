@@ -1,13 +1,13 @@
 import React, { Suspense } from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { lazyWithRecovery } from './lazyWithRecovery.js';
 import ChunkErrorBoundary from './ChunkErrorBoundary.jsx';
-import { recoverChunkLoad } from './chunkRecovery.js';
+import { recoverChunkLoad, reloadFresh } from './chunkRecovery.js';
 import { decodePhotoCode } from '@cozy/perf/photoCode.mjs';
 import { sender } from './perf/perfClient.js';
 
-vi.mock('./chunkRecovery.js', () => ({ recoverChunkLoad: vi.fn(() => false) }));
+vi.mock('./chunkRecovery.js', () => ({ recoverChunkLoad: vi.fn(() => false), reloadFresh: vi.fn() }));
 afterEach(() => { vi.restoreAllMocks(); });
 it('handles lazy rejection and shows an error when the reload budget is exhausted', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -18,7 +18,8 @@ it('handles lazy rejection and shows an error when the reload budget is exhauste
   render(<ChunkErrorBoundary><Suspense fallback={null}><Page /></Suspense></ChunkErrorBoundary>);
   expect(await screen.findByRole('alert')).toHaveTextContent('This page couldn’t load');
   expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('viewBox', '0 0 33 33');
-  expect(screen.getByRole('button', { name: 'Reload page' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Reload page' }));
+  expect(reloadFresh).toHaveBeenCalledOnce();
   const [code] = /CZ-\w{4}-\w{4}/.exec(screen.getByRole('alert').textContent);
   expect(decodePhotoCode(code)).toMatchObject({ ok: true, stage: 'chunk', errorClass: 'chunk_load' });
   expect(screen.getByRole('alert')).toHaveTextContent(/ · \d\d:\d\d UTC · build [0-9a-f]{7}/);
@@ -53,5 +54,22 @@ it('names a crash as one, makes no request, and copies the code', async () => {
     document.head.querySelector('meta[name="cozy-build"]').remove();
     delete navigator.clipboard;
     vi.unstubAllGlobals();
+  }
+});
+it('keeps the loading screen up while a reload is on its way, and gives up if the page never goes', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  recoverChunkLoad.mockReturnValue(true);
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const Page = lazyWithRecovery(() => Promise.reject(new Error('Unable to preload CSS for /assets/old.css')));
+    render(<ChunkErrorBoundary><Suspense fallback={<p>Loading Cozy Kids…</p>}><Page /></Suspense></ChunkErrorBoundary>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(screen.getByText('Loading Cozy Kids…')).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('chunk_load');
+  } finally {
+    vi.useRealTimers();
+    recoverChunkLoad.mockReturnValue(false);
   }
 });

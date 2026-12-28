@@ -17,10 +17,13 @@ async function probe(url) {
 }
 
 /** Asks the API and the game's page the plain way, while the screen still waits. `found` fills in as the answers come. */
-export function startChecks(api, gameUrl) {
+export function startChecks(api, gameUrl, onRefused = () => {}) {
   const found = {api: null, game: null};
   void probe(api + '/health').then((answer) => { found.api = answer; });
-  if (gameUrl) void probe(gameUrl).then((answer) => { found.game = answer; });
+  if (gameUrl) void probe(gameUrl).then((answer) => {
+    found.game = answer;
+    if (answer.status >= 400) onRefused(answer.status);
+  });
   return found;
 }
 

@@ -228,9 +228,16 @@ old shelf navigation and bundle references across a deployment. CI checks that
 header on Commons, Dice and Trips document/deep-link routes. Content-hashed Vite
 scripts, styles, fonts and images under `/assets/` send
 `Cache-Control: public, max-age=31536000, immutable`; HTML, manifests and unhashed
-files revalidate. Missing hashes return 404 rather than the SPA document. A failed
-lazy chunk import triggers at most one full reload per build, guarded in
-`sessionStorage`; a persistent failure shows an error instead of looping.
+files revalidate. Missing hashes return 404 rather than the SPA document.
+
+During a rolling release, a page from one server can name files that only the other
+has. A missing file reloads the page at most three times in 10 minutes per tab: at
+once, after 5 seconds and after 15 seconds. The count is in `sessionStorage`, and
+after that the page shows an error instead of looping. `chunkRecovery.js` handles lazy
+chunks and their styles. `public/assets/boot.js` handles the entry script and
+stylesheet of `index.html`, since nothing in a missing file can run. Both ask for
+every `modulepreload` file again before reloading: Safari otherwise answers the import
+in the new page with the 404 it remembers, whatever its `Cache-Control`.
 The stock nginx image supports
 gzip (level 6 for scripts and styles), but has no Brotli module.
 

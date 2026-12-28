@@ -1207,6 +1207,8 @@ shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one 
   identifies the stage and error even offline. In Kids, tap the corner code to copy launch timings, checks and browser details.
 - **A frame that never comes.** On 2026-12-27 every new frame in one Safari tab stayed blank until the page was loaded again.
   Kids now reports it, loads the page again by itself at most every 5 minutes, and comes back to the game.
+- **An error page in the frame.** A frame that loads without a word is asked for again after 2 seconds. If the server refuses
+  the page, Kids gets a fresh ticket once by itself and keeps the loading screen up. It never shows the error page to a child.
 - **Someone is told.** With ntfy configured, online failures on these screens [page the team](../projects/perf/README.md#the-pager). A game that opens as its own page,
   and the Halo and Modern Warfare lobbies, do not report their failures yet.
 - **Build.** The web image writes its commit into `<meta name="cozy-build">` in `index.html`. A local build has none, so its

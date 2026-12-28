@@ -42,6 +42,8 @@ const PROGRESS_UNITS = 10000;
 const SLOW_MS = 1200;
 // Early enough to have both answers when the screen gives up at 20 seconds.
 const CHECK_AFTER_MS = 10_000;
+// A game's page speaks before it has loaded, so one that loaded in silence is asked for again soon.
+const CHECK_SILENT_AFTER_MS = 2000;
 // A page that does not go away in this time is not going to.
 const REOPEN_LIMIT_MS = 8000;
 const FAILURES = ['stuck', 'unsure', 'session_error', 'session_timeout', 'shelf_error'];
@@ -544,16 +546,23 @@ function KidsArcade({session}) {
     }
   }, [guest, sendLoadTelemetry, session]);
 
-  const [loading, frameLoaded] = useGameLoading(launch, frameRef, frameOrigin);
+  const [loading, frameLoaded, frameRefused] = useGameLoading(launch, frameRef, frameOrigin);
   const trackerRef = useRef(null);
   useEffect(() => {
-    if (!launch || loading.stage !== 'opening') return undefined;
+    if (!launch || !['opening', 'loaded'].includes(loading.stage)) return undefined;
+    let over = false;
     const timer = setTimeout(() => {
+      if (!telemetryRef.current) return;
       // The page may only ask the API's own origin.
-      if (telemetryRef.current) telemetryRef.current.checks = startChecks(api, frameOrigin === new URL(api, location.href).origin ? frameSource.split('#')[0].replace('?cz_frame=', '?cz_probe=') : null);
-    }, CHECK_AFTER_MS);
-    return () => clearTimeout(timer);
-  }, [launch, loading.stage, api, frameOrigin, frameSource]);
+      const page = frameOrigin === new URL(api, location.href).origin ? frameSource.split('#')[0].replace('?cz_frame=', '?cz_probe=') : null;
+      telemetryRef.current.checks = startChecks(api, page, (status) => {
+        if (over || loading.stage !== 'loaded') return;
+        handleStageTelemetry('stuck', failLaunch(errorClassOf({status})));
+        frameRefused();
+      });
+    }, loading.stage === 'loaded' ? CHECK_SILENT_AFTER_MS : CHECK_AFTER_MS);
+    return () => { over = true; clearTimeout(timer); };
+  }, [launch, loading.stage, api, frameOrigin, frameSource, failLaunch, frameRefused, handleStageTelemetry]);
   // Listen in the same commit as the iframe: a cached game can say it is ready before the next paint.
   useLayoutEffect(() => {
     if (!launch) return undefined;
@@ -572,13 +581,14 @@ function KidsArcade({session}) {
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
   }, [launch, frameOrigin, failLaunch, handleStageTelemetry]);
+  // An automatic retry has already begun its own record when these run, and must not inherit this launch's failure.
   // A page that loads but never says it is ready may still be playing, so that only offers a retry below it.
   useEffect(() => {
-    if (launch && load?.status === 'stuck') handleStageTelemetry(load.stage === 'warm' ? 'unsure' : 'stuck', load);
+    if (launch && load?.status === 'stuck' && telemetryRef.current?.attempt === launch.attempt) handleStageTelemetry(load.stage === 'warm' ? 'unsure' : 'stuck', load);
   }, [launch, load, handleStageTelemetry]);
   // The screen itself is what counts: whatever put it up, someone sees it, so it is always reported.
   useEffect(() => {
-    if (launch && loading.stage === 'stuck') handleStageTelemetry('stuck', isIncident(load) ? load : failLaunch('stalled'));
+    if (launch && loading.stage === 'stuck' && telemetryRef.current?.attempt === launch.attempt) handleStageTelemetry('stuck', isIncident(load) ? load : failLaunch('stalled'));
   }, [launch, loading.stage, load, failLaunch, handleStageTelemetry]);
   const stageLoaded = useCallback(() => {
     frameLoaded();
@@ -952,6 +962,7 @@ function KidsArcade({session}) {
       firstFrameMs: null,
       checks: null,
       failedAs: null,
+      attempt: null,
       retries,
       completed: false,
       sentFinal: false,
@@ -1004,6 +1015,7 @@ function KidsArcade({session}) {
       }
       attemptRef.current += 1;
       const attempt = attemptRef.current;
+      record.attempt = attempt;
       quietKidsSound(SHELF_SOUND_TAIL_MS);
       tracker.stage('download', {label: `Opening ${game.title}…`});
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
@@ -1170,14 +1182,14 @@ function KidsArcade({session}) {
     retryGame(game);
   }, [exitGame, launch, reopen, retryGame, waiting]);
 
-  // Retry a missing startup script once before showing the failure. Never restart a game in progress.
+  // Retry a missing page or startup script once before showing the failure. Never restart a game in progress.
   useLayoutEffect(() => {
-    if (!launch || loading.stage !== 'stuck' || !loading.scriptMissing || navigator.onLine === false) return;
+    if (!launch || loading.stage !== 'stuck' || !(loading.scriptMissing || loading.refused) || navigator.onLine === false) return;
     const record = telemetryRef.current;
     if (!record || record.completed || record.retries !== 0) return;
     exitGame();
     retryGame(launch.source);
-  }, [launch, loading.stage, loading.scriptMissing, exitGame, retryGame]);
+  }, [launch, loading.stage, loading.scriptMissing, loading.refused, exitGame, retryGame]);
 
   const [nudge, setNudge] = useState(0);
   const gameLoading = reopening ? {stage: 'opening', at: 0, more: 'We are trying again.'}

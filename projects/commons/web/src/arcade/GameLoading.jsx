@@ -55,7 +55,9 @@ export function useGameLoading(launch, frameRef, frameOrigin) {
     return () => clearTimeout(timer);
   }, [launch, stage, loading.at]);
   const loaded = useCallback(() => setLoading((now) => (now.stage === 'opening' ? {...now, stage: 'loaded'} : now)), []);
-  return [loading, loaded];
+  // The server refused the game's page, so the frame holds an error page and not a silent game.
+  const refused = useCallback(() => setLoading((now) => (now.stage === 'loaded' ? {...now, stage: 'stuck', refused: true, again: true} : now)), []);
+  return [loading, loaded, refused];
 }
 
 export default function GameLoading({game, loading = WAITING, art = null, onRetry, children}) {

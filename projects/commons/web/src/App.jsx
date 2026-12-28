@@ -4,7 +4,8 @@ import { lazyWithRecovery } from './lazyWithRecovery.js';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import ArcadeSkeleton from './arcade/ArcadeSkeleton.jsx';
 const ArcadeShareBridge = lazyWithRecovery(() => import('./arcade/ArcadeShareBridge.jsx'));
-const RouteAnalytics = React.lazy(() => import('./analytics/RouteAnalytics.jsx'));
+// Counting visits must never take a page down.
+const RouteAnalytics = React.lazy(() => import('./analytics/RouteAnalytics.jsx').catch(() => ({ default: () => null })));
 const SupabaseProvider = lazyWithRecovery(() => import('./contexts/LazySupabaseProvider.jsx'));
 // One shared import per chunk, used by both the route preload and the lazy
 // component; a failed load is forgotten so the next attempt can retry.

@@ -1,5 +1,5 @@
 import React from 'react';
-import { recoverChunkLoad } from './chunkRecovery.js';
+import { recoverChunkLoad, reloadFresh } from './chunkRecovery.js';
 import { errorClassOf, makeIncident } from './perf/incident.js';
 import { sender } from './perf/perfClient.js';
 import IncidentStamp from './perf/IncidentStamp.jsx';
@@ -32,7 +32,7 @@ export default class ChunkErrorBoundary extends React.Component {
         <p style={{ marginBottom: '0.75rem' }}>This page couldn’t load. Please try again later.</p>
         <button
           type="button"
-          onClick={() => window.location.reload()}
+          onClick={() => { void reloadFresh(); }}
           style={{
             padding: '0.5rem 1rem',
             borderRadius: '0.5rem',
