@@ -22,7 +22,8 @@ export default class ChunkErrorBoundary extends React.Component {
       const { code, trace, errorClass } = this.state.incident;
       sender.emit({ trace, stage: 'chunk', status: 'error', error_class: errorClass, photo_code: code, surface: 'commons' });
     }
-    recoverChunkLoad(error);
+    // Someone may be reading or copying the code, so this screen never goes away by itself later on.
+    recoverChunkLoad(error, { fullPage: false });
   }
   render() {
     if (!this.state.failed) return this.props.children;

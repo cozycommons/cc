@@ -1,24 +1,15 @@
 import React from 'react';
 import CspBoundary from './CspBoundary.jsx';
 import { lazyWithRecovery } from './lazyWithRecovery.js';
+import { optionalImport } from './optionalImport.js';
+import { sharedImport } from './sharedImport.js';
+import { recoverChunkLoad } from './chunkRecovery.js';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import ArcadeSkeleton from './arcade/ArcadeSkeleton.jsx';
 const ArcadeShareBridge = lazyWithRecovery(() => import('./arcade/ArcadeShareBridge.jsx'));
 // Counting visits must never take a page down.
-const RouteAnalytics = React.lazy(() => import('./analytics/RouteAnalytics.jsx').catch(() => ({ default: () => null })));
+const RouteAnalytics = React.lazy(() => optionalImport(() => import('./analytics/RouteAnalytics.jsx')).catch(() => ({ default: () => null })));
 const SupabaseProvider = lazyWithRecovery(() => import('./contexts/LazySupabaseProvider.jsx'));
-// One shared import per chunk, used by both the route preload and the lazy
-// component; a failed load is forgotten so the next attempt can retry.
-function sharedImport(importer) {
-  let pending = null;
-  return () => {
-    pending ??= importer().catch((error) => {
-      pending = null;
-      throw error;
-    });
-    return pending;
-  };
-}
 const loadDiceApp = sharedImport(() => import('./dice/App.jsx'));
 const loadTripsApp = sharedImport(() => import('./trips/TripsApp.jsx'));
 const loadFloorPlannerApp = sharedImport(() => import('./floor-planner/App.jsx'));
@@ -36,7 +27,7 @@ const loadArcadeProfile = sharedImport(() => import('./arcade/ArcadeProfile.jsx'
 const loadArcadeSaves = sharedImport(() => import('./arcade/ArcadeSaves.jsx'));
 const loadKidsArcade = sharedImport(() => import('./arcade/KidsArcade.jsx'));
 function loadArcadeWithCatalog() {
-  import('./arcade/guestCatalog.js').then(catalog => catalog.prefetchGuestCatalog()).catch(() => {});
+  optionalImport(() => import('./arcade/guestCatalog.js')).then(catalog => catalog.prefetchGuestCatalog()).catch(() => {});
   return loadArcade();
 }
 const CommonsHome = lazyWithRecovery(() => import('./design/CommonsHome.jsx'));
@@ -77,9 +68,9 @@ const CanvasEntry = lazyWithRecovery(() => import('./canvas/CanvasEntry.jsx'));
 
 // The app chunk would otherwise only start downloading after the lazy Supabase
 // provider resolves and renders it; start both together. Load errors surface
-// (and recover) through the lazy component itself.
+// through the lazy component itself. Only the loading screen shows until then.
 function PreloadedSupabaseRoute({ load, children }) {
-  load().catch(() => {});
+  load().catch(error => { recoverChunkLoad(error); });
   return <SupabaseProvider>{children}</SupabaseProvider>;
 }
 

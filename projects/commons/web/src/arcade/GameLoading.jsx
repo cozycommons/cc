@@ -15,21 +15,25 @@ const COLOURS = ['from', 'to', 'accent', 'ink', 'ring', 'on'];
 const WAITING = {stage: 'opening', at: 0, label: '', more: '', again: false};
 
 // Follows one game from its launch to its first picture. The game's own page measures the progress.
-export function useGameLoading(launch, frameRef, frameOrigin) {
+// `speaks`: every page this launcher opens talks to it before it has loaded, so one that never says a word is an error page.
+export function useGameLoading(launch, frameRef, frameOrigin, {speaks = false} = {}) {
   const [loading, setLoading] = useState(WAITING);
+  const heard = useRef(false);
   const {stage} = loading;
   useLayoutEffect(() => {
     setLoading(WAITING);
+    heard.current = false;
     if (!launch) return undefined;
     const receive = ({origin, source, data}) => {
       if (origin !== frameOrigin || source !== frameRef.current?.contentWindow) return;
+      heard.current = true;
       if (data?.type === 'cozy-game-ready' || data?.type === 'cozy-game-painted') {
         setLoading((now) => {
-          if (data.type === 'cozy-game-painted' && (now.stage === 'ready' || (now.stage === 'stuck' && !now.blank))) return now;
-          return {...now, stage: 'ready', at: 1, blank: false};
+          if (data.type === 'cozy-game-painted' && (now.stage === 'ready' || (now.stage === 'stuck' && !now.blank && !now.silent))) return now;
+          return {...now, stage: 'ready', at: 1, blank: false, silent: false};
         });
       }
-      if (data?.type === 'cozy-game-failed') setLoading((now) => ({...now, stage: 'stuck', blank: false, scriptMissing: data.scriptMissing === true, more: String(data.text || ''), again: true}));
+      if (data?.type === 'cozy-game-failed') setLoading((now) => ({...now, stage: 'stuck', blank: false, silent: false, scriptMissing: data.scriptMissing === true, errorClass: data.scriptMissing === true ? 'network' : 'game_error', more: String(data.text || ''), again: true}));
       if (data?.type === 'cozy-game-progress' && Number.isFinite(data.at)) {
         setLoading((now) => (now.stage === 'ready' ? now : {
           stage: data.failed ? 'stuck' : 'loading',
@@ -48,15 +52,16 @@ export function useGameLoading(launch, frameRef, frameOrigin) {
     const limits = {opening: [OPEN_LIMIT_MS, 'stuck'], loaded: [SILENT_LIMIT_MS, 'unsure'], loading: [FROZEN_LIMIT_MS, 'loading']};
     if (!limits[stage]) return undefined;
     const [wait, next] = limits[stage];
+    const silent = () => stage === 'loaded' && speaks && !heard.current;
     // `blank`: not even the page of the game came, which another frame in this tab may not get either.
     const timer = setTimeout(() => setLoading((now) => (
-      now.stage === stage ? {...now, stage: next, again: true, blank: stage === 'opening'} : now
+      now.stage === stage ? {...now, stage: silent() ? 'stuck' : next, again: true, blank: stage === 'opening', silent: silent()} : now
     )), wait);
     return () => clearTimeout(timer);
-  }, [launch, stage, loading.at]);
+  }, [launch, stage, loading.at, speaks]);
   const loaded = useCallback(() => setLoading((now) => (now.stage === 'opening' ? {...now, stage: 'loaded'} : now)), []);
   // The server refused the game's page, so the frame holds an error page and not a silent game.
-  const refused = useCallback(() => setLoading((now) => (now.stage === 'loaded' ? {...now, stage: 'stuck', refused: true, again: true} : now)), []);
+  const refused = useCallback((errorClass) => setLoading((now) => (now.stage === 'loaded' && !heard.current ? {...now, stage: 'stuck', silent: true, errorClass, again: true} : now)), []);
   return [loading, loaded, refused];
 }
 
