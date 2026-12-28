@@ -82,7 +82,7 @@ def replay_peak(section, oven, minutes, reverse=False):
         if section.T[0][centre] < peak:
             return peak
         peak = section.T[0][centre]
-    pytest.fail('2D reference did not converge')
+    raise AssertionError('2D reference did not converge')
 
 
 ROASTS = [(51, 95, 121), (51, 95, 163), (76, 90, 163), (51, 140, 121)]

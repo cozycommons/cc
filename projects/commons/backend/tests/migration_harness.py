@@ -57,7 +57,7 @@ class MigrationDatabase:
         while int(self.sql("""SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
                 AND backend_type = 'client backend' AND wait_event_type = 'Lock';""").stdout) < sessions:
             assert time.monotonic() < deadline, f"{sessions} sessions never waited for a lock"
-            time.sleep(0.01)
+            time.sleep(0.05)
 
     def catalog(self):
         source = (REPO / "projects/commons/backend/schema_catalog_v1.sql").read_text()

@@ -22,9 +22,12 @@ def processes():
 
 def run_python(programs):
     """Run each named (code, cwd, env) in its own interpreter, all at once. Return the finished processes by name."""
+    if not programs:
+        return {}
+
     def run(program):
         code, cwd, env = program
-        return subprocess.run([sys.executable, "-c", code], cwd=cwd, env=env, capture_output=True, text=True, check=False)
+        return subprocess.run([sys.executable, "-c", code], cwd=cwd, env=env, capture_output=True, text=True, check=False, timeout=60)
 
     with ThreadPoolExecutor(len(programs)) as threads:
         return dict(zip(programs, threads.map(run, programs.values())))

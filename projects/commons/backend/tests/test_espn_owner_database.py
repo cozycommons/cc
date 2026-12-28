@@ -225,16 +225,24 @@ def test_opposite_claims_over_the_same_rows_never_deadlock(db):
         return session("-c", f"""SET ROLE service_role; SELECT public.espn_claim_account_proven('{target}','{claimant}',
             'enc','hash-{uuid4().hex}','cce_x',true,true,ARRAY['{duplicate}']::uuid[]);""")
     holder = session()
-    holder.stdin.write(f"BEGIN; SELECT 1 FROM public.espn_accounts WHERE id='{first}' FOR UPDATE;\n")
-    holder.stdin.flush()
-    assert holder.stdout.readline().strip() == "1"
-    runs = [claim(first, second, sam)]
-    db.wait_until_blocked(1)
-    runs.append(claim(second, first, pat))
-    db.wait_until_blocked(2)
-    for run, sql in [(holder, "COMMIT;"), (runs[0], None), (runs[1], None)]:
-        _out, err = run.communicate(sql, timeout=30)
-        assert run.returncode == 0 and "deadlock" not in err, err
+    runs = []
+    try:
+        holder.stdin.write(f"BEGIN; SELECT 1 FROM public.espn_accounts WHERE id='{first}' FOR UPDATE;\n")
+        holder.stdin.flush()
+        assert holder.stdout.readline().strip() == "1"
+        runs.append(claim(first, second, sam))
+        db.wait_until_blocked(1)
+        runs.append(claim(second, first, pat))
+        db.wait_until_blocked(2)
+        for run, sql in [(holder, "COMMIT;"), (runs[0], None), (runs[1], None)]:
+            _out, err = run.communicate(sql, timeout=30)
+            assert run.returncode == 0 and "deadlock" not in err, err
+    finally:
+        for run in [holder, *runs]:  # The holder first, so that the claims it blocks can end.
+            if run.poll() is None:
+                run.terminate()
+            run.stdin.close()
+            run.wait(timeout=10)
     assert owner(db, first) == sam and proven(db, first) == "t"
     assert owner(db, second) == pat and proven(db, second) == "t"  # detached by the first claim, then linked
 

@@ -42,4 +42,7 @@ def take_back_apps() -> None:
         app.user_middleware = []
         app.middleware_stack = None
         app.exception_handlers = handlers
+        app.openapi_schema = None
+        app._openapi_routes_version = None
+        app.debug = False
         _idle[key].append(app)
