@@ -37,6 +37,8 @@ type MatchRow = {
   seconds: number;
   played_at: number;
 };
+const roleSchema = z.enum(["member", "contributor", "owner"]);
+
 type FighterTotals = { fighter: string; played: number; wins: number };
 type Outcome = { kind: "recorded" } | { kind: "limited"; retryAfterS: number };
 
@@ -62,9 +64,17 @@ export class StarfallDO extends sqliteObject<Env>({
       window_started_at INTEGER NOT NULL,
       matches INTEGER NOT NULL
     );
+    CREATE INDEX idx_recorders_window ON recorders (window_started_at);
   `,
 }) {
+  #assertSingleton() {
+    if (!this.ctx.id.equals(this.env.STARFALL.idFromName("singleton"))) {
+      throw new Error("Not the Starfall Brawl stats object.");
+    }
+  }
+
   record(user: string, match: Match, now = Date.now()): Outcome {
+    this.#assertSingleton();
     return this.db.transaction(() => {
       this.db.query("DELETE FROM recorders WHERE window_started_at <= ?", now - LIMITS.windowMs);
       const allowed = this.db.query(
@@ -97,24 +107,35 @@ export class StarfallDO extends sqliteObject<Env>({
   }
 
   stats() {
+    this.#assertSingleton();
     const totals = new Map(this.db.query<FighterTotals>("SELECT fighter, played, wins FROM fighter_totals")
       .toArray().map((row) => [row.fighter, row]));
     const fighters = fighterIds.map((id) => ({
       id, played: totals.get(id)?.played ?? 0, wins: totals.get(id)?.wins ?? 0,
     }));
+    // Every match adds one appearance for each side.
+    const { matches } = this.db.query<{ matches: number }>(
+      "SELECT COALESCE(SUM(played), 0) / 2 AS matches FROM fighter_totals",
+    ).one();
     const recent = this.db.query<MatchRow>(
       `SELECT p1, p2, winner, cpu, stage, seconds, played_at FROM matches ORDER BY id DESC LIMIT ?`,
       LIMITS.recentMatches,
     ).toArray().map(({ p1, p2, played_at, ...match }) => ({
       fighters: [p1, p2], ...match, played_at: new Date(played_at).toISOString(),
     }));
-    // Every match adds one appearance for each side.
-    return { matches: fighters.reduce((sum, { played }) => sum + played, 0) / 2, fighters, recent };
+    return { matches, fighters, recent };
   }
 }
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}) {
   return Response.json(data, { status, headers: { "Cache-Control": "no-store", ...headers } });
+}
+
+/** The signed-in player the edge vouches for: a user ID together with a signed-in role. */
+function verifiedPlayer(headers: Headers) {
+  const id = userId(headers.get("X-Commons-App-User"));
+  const role = roleSchema.safeParse(headers.get("X-Commons-App-Role"));
+  return id && role.success ? { id, role: role.data } : null;
 }
 
 async function readBody(request: Request) {
@@ -138,13 +159,16 @@ function parseJson(text: string): unknown {
 }
 
 async function recordMatch(request: Request, env: Env) {
-  const user = userId(request.headers.get("X-Commons-App-User"));
-  if (!user) return json({ detail: "Sign in to record matches." }, 401);
+  const player = verifiedPlayer(request.headers);
+  if (!player) return json({ detail: "Sign in to record matches." }, 401);
+  // A page left open while another tab changed accounts must not record for the new one.
+  const expected = request.headers.get("X-Starfall-Account");
+  if (expected !== null && expected !== player.id) return json({ detail: "Your account changed." }, 409);
   const text = await readBody(request);
   if (text === null) return json({ detail: "Match is too large." }, 413);
   const match = matchSchema.safeParse(parseJson(text));
   if (!match.success) return json({ detail: "Invalid match." }, 400);
-  const outcome = await singleton(env.STARFALL).record(user, match.data);
+  const outcome = await singleton(env.STARFALL).record(player.id, match.data);
   if (outcome.kind === "limited") {
     return json({ detail: "Too many matches. Try again later." }, 429, { "Retry-After": String(outcome.retryAfterS) });
   }
@@ -154,11 +178,10 @@ async function recordMatch(request: Request, env: Env) {
 export default publicRoutes<Env>({
   "/health": { GET: () => json({ ok: true, app: "starfall-brawl" }) },
   "/api/starfall/health": {
-    GET: (request) => json({
-      status: "ok",
-      user_id: userId(request.headers.get("X-Commons-App-User")),
-      role: request.headers.get("X-Commons-App-Role"),
-    }),
+    GET: (request) => {
+      const player = verifiedPlayer(request.headers);
+      return json({ status: "ok", user_id: player?.id ?? null, role: player?.role ?? "public" });
+    },
   },
   "/api/starfall/stats": { GET: async (_, env) => json(await singleton(env.STARFALL).stats()) },
   "/api/starfall/matches": { POST: recordMatch },

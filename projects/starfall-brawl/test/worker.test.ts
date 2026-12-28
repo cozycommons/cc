@@ -52,10 +52,12 @@ function get(path: string, headers?: Record<string, string>) {
   return runtime.dispatchFetch("https://starfall.test" + path, { headers });
 }
 
-function post(body: unknown, id: string | null = user) {
+const identity = (id: string, role = "member") => ({ "X-Commons-App-User": id, "X-Commons-App-Role": role });
+
+function post(body: unknown, headers: Record<string, string> = identity(user)) {
   return runtime.dispatchFetch("https://starfall.test/api/starfall/matches", {
     method: "POST",
-    headers: id ? { "X-Commons-App-User": id, "X-Commons-App-Role": "member" } : { "X-Commons-App-Role": "public" },
+    headers,
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 }
@@ -110,12 +112,43 @@ test("the report built from a finished simulation is accepted", async () => {
   expect((await stats()).recent[0]).toMatchObject({ fighters: ["solene", "nix"], stage: "zenith", cpu: 6 });
 });
 
-test.each([null, "", "not-a-uuid", `${user}x`])("refuses to record for identity %j", async (id) => {
-  const response = await runtime.dispatchFetch("https://starfall.test/api/starfall/matches", {
-    method: "POST", headers: id === null ? {} : { "X-Commons-App-User": id }, body: JSON.stringify(match),
-  });
-  expect(response.status).toBe(401);
+test("health and recording agree that a player needs both a user ID and a signed-in role", async () => {
+  const refused: Record<string, string>[] = [
+    {}, { "X-Commons-App-Role": "public" }, { "X-Commons-App-Role": "member" }, { "X-Commons-App-User": user },
+    identity(user, "public"), identity(user, "admin"), identity(user, "Owner"), identity(user, ""),
+    identity("", "member"), identity("not-a-uuid"), identity(`${user}x`),
+  ];
+  for (const headers of refused) {
+    expect((await post(match, headers)).status, JSON.stringify(headers)).toBe(401);
+    expect(await (await get("/api/starfall/health", headers)).json(), JSON.stringify(headers))
+      .toEqual({ status: "ok", user_id: null, role: "public" });
+  }
   expect((await stats()).matches).toBe(0);
+
+  for (const role of ["member", "contributor", "owner"]) {
+    expect((await post(match, identity(user, role))).status).toBe(201);
+    expect(await (await get("/api/starfall/health", identity(user, role))).json())
+      .toEqual({ status: "ok", user_id: user, role });
+  }
+  expect((await stats()).matches).toBe(3);
+});
+
+test("refuses a match from a page that was opened for another account", async () => {
+  const switched = await post(match, { ...identity(player(2)), "X-Starfall-Account": user });
+  expect(switched.status).toBe(409);
+  expect(switched.headers.get("Cache-Control")).toBe("no-store");
+  expect((await stats()).matches).toBe(0);
+  expect((await post(match, { ...identity(user), "X-Starfall-Account": user })).status).toBe(201);
+  expect((await stats()).matches).toBe(1);
+});
+
+test("only the singleton Durable Object records or reads stats", async () => {
+  const namespace: any = await runtime.getDurableObjectNamespace("STARFALL");
+  const other = namespace.getByName("other");
+  await expect(other.record(user, match)).rejects.toThrow("Not the Starfall Brawl stats object.");
+  await expect(other.stats()).rejects.toThrow("Not the Starfall Brawl stats object.");
+  expect(await other.stored()).toEqual({ count: 0, oldest: null });
+  expect(await namespace.getByName("singleton").record(user, match)).toEqual({ kind: "recorded" });
 });
 
 test("rejects malformed, unknown and oversized matches without storing them", async () => {
@@ -149,7 +182,7 @@ test("limits each player separately and lets them record again in the next windo
   expect(retryAfter).toBeGreaterThan(0);
   expect(retryAfter).toBeLessThanOrEqual(600);
   expect((await stats()).matches).toBe(30);
-  expect((await post(match, player(2))).status).toBe(201);
+  expect((await post(match, identity(player(2)))).status).toBe(201);
 
   const namespace: any = await runtime.getDurableObjectNamespace("STARFALL");
   const object = namespace.getByName("singleton");

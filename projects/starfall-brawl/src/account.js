@@ -9,14 +9,26 @@ export function matchReport(m) {
 }
 
 export function createAccount(el, { fetch = globalThis.fetch.bind(globalThis), reload = () => location.reload() } = {}) {
-  // 'unknown' until the API answers, so offline and local play show no control.
-  let session = 'unknown', inMenu = true, note = '';
+  // 'unknown' until the API answers, so offline and local play show no control. 'in' always has a userId.
+  let session = 'unknown', userId = null, inMenu = true, note = '', shown = '', loading = null;
 
   function render() {
     el.hidden = session === 'unknown' || !inMenu;
-    el.innerHTML = session === 'in' ? `<span>${note || 'SAVING MATCH RESULTS'}</span><button type="button">SIGN OUT</button>`
+    const markup = session === 'in' ? `<span>${note || 'SAVING MATCH RESULTS'}</span><button type="button">SIGN OUT</button>`
       : session === 'out' ? '<a href="/_commons/login">SIGN IN TO SAVE MATCH RESULTS</a>' : '';
+    if (markup !== shown) el.innerHTML = shown = markup;
   }
+
+  async function check() {
+    session = 'unknown'; userId = null;
+    try {
+      const response = await fetch('/api/starfall/health', { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
+      const health = response.ok ? await response.json() : null;
+      if (health?.status === 'ok') { userId = health.user_id; session = userId ? 'in' : 'out'; }
+    } catch { /* offline play needs no account */ }
+    render();
+  }
+  const load = () => (loading ??= check().finally(() => { loading = null; }));
 
   async function signOut() {
     try {
@@ -32,22 +44,22 @@ export function createAccount(el, { fetch = globalThis.fetch.bind(globalThis), r
   render();
 
   return {
-    async load() {
-      try {
-        const response = await fetch('/api/starfall/health', { cache: 'no-store', signal: AbortSignal.timeout(TIMEOUT_MS) });
-        const health = response.ok ? await response.json() : null;
-        if (health?.status === 'ok') session = health.user_id ? 'in' : 'out';
-      } catch { /* offline play needs no account */ }
-      render();
-    },
+    load,
     showInMenu(value) { inMenu = value; render(); },
     async report(m) {
+      const body = JSON.stringify(matchReport(m));
+      if (session === 'unknown') await load();
       if (session !== 'in') return;
+      let status = 0;
       try {
-        const response = await fetch('/api/starfall/matches', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(matchReport(m)), keepalive: true, signal: AbortSignal.timeout(TIMEOUT_MS) });
-        if (response.status === 401) { session = 'out'; render(); }
+        const response = await fetch('/api/starfall/matches', { method: 'POST', body, keepalive: true, signal: AbortSignal.timeout(TIMEOUT_MS),
+          headers: { 'Content-Type': 'application/json', 'X-Starfall-Account': userId } });
+        status = response.status;
       } catch { /* a lost result must not disturb the game */ }
+      note = status === 201 ? '' : 'LAST MATCH NOT SAVED';
+      // The session ended or another tab changed accounts. This match is not sent again for the new account.
+      if (status === 401 || status === 409) await load();
+      else render();
     },
   };
 }

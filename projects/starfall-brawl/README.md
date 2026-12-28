@@ -33,8 +33,14 @@ Starfall Brawl is a public [Cozy App](../../docs/apps/COZY-APP.md) at `https://s
 Anyone can play without an account. The game runs entirely in the browser and plays the same offline.
 
 Players who sign in from the menu also save each finished match. The page sends the two fighters, the winner,
-the CPU level, the stage and the length once, and ignores any failure. These are results the browser reports,
-so treat the stats as casual.
+the CPU level, the stage and the length once. If that fails, the menu says the last match was not saved and
+play goes on. These are results the browser reports, so treat the stats as casual.
+
+The length is simulated time, like the match timer on screen: it leaves out the countdown, pauses and the short
+freeze on every hit, so it is a little less than real time.
+
+Each report names the account the page was opened for. If another tab has since changed accounts, the Worker
+answers 409, the match is dropped, and the page checks again who is signed in.
 
 | Route | Access | What it does |
 | --- | --- | --- |
@@ -60,4 +66,7 @@ node scripts/botmatch.mjs 5   # CPU-vs-CPU balance run
 
 Merging to `main` deploys the Worker. The [edge manifest](../../infra/apps/edge/apps.json) registers the app, and
 the [edge Worker config](../../infra/apps/edge/wrangler.jsonc) supplies its domain and service binding.
+`Cozy Commons Apps Pilot` in Coolify must also deploy the same revision: on startup it reads the manifest and
+registers the app as public at `apps.cozycommons.dev`. The deployment workflow waits for that before it deploys
+the edge Worker, so the domain does not work until then. See [Apps hosting](../../docs/apps/HOSTING.md).
 three.js and the game are static assets, so they do not count toward the Worker size limit.
