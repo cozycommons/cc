@@ -81,6 +81,8 @@ Events of the same app, page, stage, error class, and game or route share one is
 - one Fridge request of more than 30 seconds. The time includes sending the file, so a very slow connection can cause one
 - a 24 hour p99 over 10 seconds, with at least 30 loads. With fewer, slow loads are only listed
 
+Automatic chunk retries without a photo code stay in the event history. They do not open an issue or send a page.
+
 **Someone signed out can never open or reopen an issue.** Their events are counted on one line of their own and can be
 found by photo code. A device without a network does not open one either.
 
@@ -100,6 +102,12 @@ Storage can be cleared or unavailable. Missing server rows can reflect sampling 
 interval. Compare request IDs and timestamps before attributing a failure to a first visit.
 
 ## The pager
+
+Reports with browser timestamps more than five minutes behind receipt still page with the browser time.
+The delay may reflect an offline queue or clock skew. The pager API includes the latest delivery
+error (HTTP status, timeout, network or missing topic) until a successful send clears it.
+These reports cannot confirm a current outage or trigger the fixer. If delivery fails repeatedly, the
+laptop watchdog includes the outstanding count and latest valid photo code in its own alert.
 
 Every failure screen that someone saw pages a phone through [ntfy](https://ntfy.sh), with the game, what the browser saw,
 the photo code and a page number. It does not wait for an issue, and people signed out count too.

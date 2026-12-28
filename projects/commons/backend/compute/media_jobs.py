@@ -24,6 +24,9 @@ SAMPLE_RATE = 48000
 FADE_SAMPLES = SAMPLE_RATE * 15 // 1000
 MAX_SOURCE_BYTES = 5 * 1024**3
 MAX_PROXY_BYTES = 512 * 1024**2
+# Stay safely under Cloudflare R2 / S3's 5 GiB single-PUT object limit.
+MAX_SINGLE_PUT_BYTES = int(4.6 * 1024**3)
+PROXY_MAXRATE_KBPS = 3500
 LOOPBACK_HOSTS = {'127.0.0.1', 'localhost', '::1'}
 
 
@@ -175,18 +178,38 @@ def select_encoder() -> str:
     raise ValueError(f'Unsupported CC_MEDIA_VIDEO_ENCODER: {configured}')
 
 
-def encoder_args(width: int, height: int, encoder: str) -> list[str]:
+def max_video_kbps_for_duration(duration_ms: int, width: int, height: int) -> int:
+    """Cap average/peak video bitrate so final MP4 stays under R2's 5 GiB single-PUT limit."""
+    high_res = width * height > 1920 * 1080
+    base_kbps = 24000 if high_res else 8000
+    seconds = max(1.0, duration_ms / 1000.0)
+    # Reserve 256 kbps for 128k AAC audio + MP4 container overhead.
+    budget_kbps = int((MAX_SINGLE_PUT_BYTES * 8) / seconds / 1000.0) - 256
+    return max(1500, min(base_kbps, budget_kbps))
+
+
+def encoder_args(
+    width: int,
+    height: int,
+    encoder: str,
+    *,
+    maxrate_kbps: int | None = None,
+) -> list[str]:
     high_res = width * height > 1920 * 1080
     if encoder == 'h264_nvenc':
-        return [
+        args = [
             '-c:v', 'h264_nvenc', '-pix_fmt', 'yuv420p',
             '-preset', 'p4', '-rc', 'vbr',
-            '-cq', '20' if high_res else '23', '-b:v', '0',
+            '-cq', '22' if high_res else '23', '-b:v', '0',
         ]
-    return [
-        '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
-        '-preset', 'fast', '-crf', '20' if high_res else '23',
-    ]
+    else:
+        args = [
+            '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+            '-preset', 'fast', '-crf', '22' if high_res else '23',
+        ]
+    if maxrate_kbps is not None:
+        args.extend(['-maxrate', f'{maxrate_kbps}k', '-bufsize', f'{maxrate_kbps * 2}k'])
+    return args
 
 
 def _download_file(url: str, destination: Path, *, max_bytes: int = MAX_SOURCE_BYTES) -> Path:
@@ -307,6 +330,8 @@ def render_edit_job(value: RenderEditInput, workdir: Path) -> RenderEditOutput:
                 overlay_images[idx] = img_path
 
         segments: list[Path] = []
+        total_duration_ms = sum(max(0, c.end_ms - c.start_ms) for c in value.clips)
+        video_maxrate_kbps = max_video_kbps_for_duration(total_duration_ms, width, height)
         elapsed_ms = 0
         frame_count = 0
         for index, clip in enumerate(value.clips):
@@ -397,7 +422,7 @@ def render_edit_job(value: RenderEditInput, workdir: Path) -> RenderEditOutput:
                     f'aresample={SAMPLE_RATE}:async=1:first_pts=0,apad=whole_len={samples},atrim=end_sample={samples},'
                     f'afade=t=in:ns={fade},afade=t=out:ss={samples - fade}:ns={fade}'
                 ),
-                *encoder_args(width, height, encoder),
+                *encoder_args(width, height, encoder, maxrate_kbps=video_maxrate_kbps),
                 '-c:a', 'pcm_s16le', '-ac', '2',
                 str(seg),
             ])
@@ -471,8 +496,8 @@ def generate_proxy_job(value: GenerateProxyInput, workdir: Path) -> GenerateProx
                     _ffmpeg_bin(), '-y', '-nostdin', '-v', 'error', '-i', str(source),
                     '-map', f"0:{stream['index']}", '-map', '0:a:0?',
                     '-map_metadata', '-1', '-map_chapters', '-1',
-                    '-vf', _square_pixel_scale(PROXY_WIDTH, PROXY_HEIGHT),
-                    *encoder_args(PROXY_WIDTH, PROXY_HEIGHT, encoder),
+                    '-vf', f'{_square_pixel_scale(PROXY_WIDTH, PROXY_HEIGHT)},fps={FPS}',
+                    *encoder_args(PROXY_WIDTH, PROXY_HEIGHT, encoder, maxrate_kbps=PROXY_MAXRATE_KBPS),
                     '-c:a', 'aac', '-ac', '2', '-movflags', '+faststart',
                     '-fs', str(MAX_PROXY_BYTES),
                     str(proxy),

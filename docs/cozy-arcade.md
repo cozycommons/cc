@@ -122,8 +122,11 @@ goes through `auth/googleSignIn.js`, which always asks which account to use.
 ## Optional laptop watchdog
 
 Run `python3 scripts/arcade-watch.py --dry-run --json` to sample API readiness,
-ingest health, pager delivery and one rotating Kids launch. Dry runs still create
-a synthetic session but never send or change state. HTTP timings include the
+ingest health, pager delivery, the Kids shelf and one rotating Kids launch.
+The shelf check follows the page to its Vite entry script, local scripts, module
+preloads, styles and KidsArcade bundle. It can detect mismatched files before
+sign-in. Dry runs create a synthetic session but never notify or change state.
+HTTP timings include the
 document, same-origin scripts and styles, and cover. They cannot detect Safari-only
 failures, JavaScript errors or blank frames.
 
@@ -1205,6 +1208,9 @@ shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one 
   identifies the stage and error even offline. In Kids, tap the corner code to copy launch timings, checks and browser details.
 - **A frame that never comes.** On 2026-12-27 every new frame in one Safari tab stayed blank until the page was loaded again.
   Kids now reports it, loads the page again by itself at most every 5 minutes, and comes back to the game.
+- **A silent frame.** If the frame loads without a startup message, Kids can check the game page again on the API origin.
+  A refusal triggers one fresh ticket while the loading screen stays up. A successful check only proves that the later
+  request worked. The browser may have received an error on the first request.
 - **Someone is told.** With ntfy configured, online failures on these screens [page the team](../projects/perf/README.md#the-pager). A game that opens as its own page,
   and the Halo and Modern Warfare lobbies, do not report their failures yet.
 - **Build.** The web image writes its commit into `<meta name="cozy-build">` in `index.html`. A local build has none, so its

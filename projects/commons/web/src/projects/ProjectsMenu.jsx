@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { LayoutGrid } from 'lucide-react';
-import { lazyWithRecovery } from '../lazyWithRecovery.js';
+import { lazyPartWithRecovery } from '../lazyWithRecovery.js';
 import './ProjectsMenu.css';
 
-const ProjectsMenuPanel = lazyWithRecovery(() => import('./ProjectsMenuPanel.jsx'));
+const ProjectsMenuPanel = lazyPartWithRecovery(() => import('./ProjectsMenuPanel.jsx'));
 
 export default function ProjectsMenu({ disabled = false }) {
   const [open, setOpen] = useState(false);

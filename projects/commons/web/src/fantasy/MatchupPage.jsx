@@ -7,9 +7,9 @@ import { finished, matchupRead, notableSwings, playerSwings } from './analysis.j
 import { COLORS, Manager, TeamLogo, WinChart, longDay, round, weekday, winPct } from './parts.jsx';
 
 import { PlayerLink, MatchupLink, TeamLinks } from './EspnLink.jsx';
-import { lazyWithRecovery } from '../lazyWithRecovery.js';
+import { lazyPartWithRecovery } from '../lazyWithRecovery.js';
 
-const ScorePath = lazyWithRecovery(() => import('./ScorePath.jsx'));
+const ScorePath = lazyPartWithRecovery(() => import('./ScorePath.jsx'));
 
 const observed = day => day.state !== 'projected' && Array.isArray(day.actual) && day.actual.some(Number.isFinite);
 

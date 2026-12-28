@@ -1,23 +1,16 @@
+import {KidsOpening} from './KidsOpening.jsx';
 import React from 'react';
 import CspBoundary from './CspBoundary.jsx';
 import { lazyWithRecovery } from './lazyWithRecovery.js';
+import { optionalImport } from './optionalImport.js';
+import { sharedImport } from './sharedImport.js';
+import { recoverChunkLoad } from './chunkRecovery.js';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import ArcadeSkeleton from './arcade/ArcadeSkeleton.jsx';
 const ArcadeShareBridge = lazyWithRecovery(() => import('./arcade/ArcadeShareBridge.jsx'));
-const RouteAnalytics = React.lazy(() => import('./analytics/RouteAnalytics.jsx'));
+// Counting visits must never take a page down.
+const RouteAnalytics = React.lazy(() => optionalImport(() => import('./analytics/RouteAnalytics.jsx')).catch(() => ({ default: () => null })));
 const SupabaseProvider = lazyWithRecovery(() => import('./contexts/LazySupabaseProvider.jsx'));
-// One shared import per chunk, used by both the route preload and the lazy
-// component; a failed load is forgotten so the next attempt can retry.
-function sharedImport(importer) {
-  let pending = null;
-  return () => {
-    pending ??= importer().catch((error) => {
-      pending = null;
-      throw error;
-    });
-    return pending;
-  };
-}
 const loadDiceApp = sharedImport(() => import('./dice/App.jsx'));
 const loadTripsApp = sharedImport(() => import('./trips/TripsApp.jsx'));
 const loadFloorPlannerApp = sharedImport(() => import('./floor-planner/App.jsx'));
@@ -35,7 +28,7 @@ const loadArcadeProfile = sharedImport(() => import('./arcade/ArcadeProfile.jsx'
 const loadArcadeSaves = sharedImport(() => import('./arcade/ArcadeSaves.jsx'));
 const loadKidsArcade = sharedImport(() => import('./arcade/KidsArcade.jsx'));
 function loadArcadeWithCatalog() {
-  import('./arcade/guestCatalog.js').then(catalog => catalog.prefetchGuestCatalog()).catch(() => {});
+  optionalImport(() => import('./arcade/guestCatalog.js')).then(catalog => catalog.prefetchGuestCatalog()).catch(() => {});
   return loadArcade();
 }
 const CommonsHome = lazyWithRecovery(() => import('./design/CommonsHome.jsx'));
@@ -76,9 +69,9 @@ const CanvasEntry = lazyWithRecovery(() => import('./canvas/CanvasEntry.jsx'));
 
 // The app chunk would otherwise only start downloading after the lazy Supabase
 // provider resolves and renders it; start both together. Load errors surface
-// (and recover) through the lazy component itself.
+// through the lazy component itself. Only the loading screen shows until then.
 function PreloadedSupabaseRoute({ load, children }) {
-  load().catch(() => {});
+  load().catch(error => { recoverChunkLoad(error); });
   return <SupabaseProvider>{children}</SupabaseProvider>;
 }
 
@@ -132,7 +125,7 @@ export default function App() {
           <Route path="/arcade/launcher" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LauncherPage /></React.Suspense>} />
           <Route path="/arcade/profile/:handle?" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeProfile}><ArcadeProfile /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/saves" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeSaves}><ArcadeSaves /></PreloadedSupabaseRoute></React.Suspense>} />
-          <Route path="/arcade/kids" element={<React.Suspense fallback={<div role="status" style={{position: 'fixed', inset: 0, display: 'grid', placeItems: 'center', background: 'linear-gradient(#8FD3F0, #D9F1F4 52%, #9CCB78 52%)', color: '#3B322B', font: '800 22px system-ui, sans-serif'}}>Loading Cozy Kids…</div>}><PreloadedSupabaseRoute load={loadKidsArcade}><KidsArcade /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/arcade/kids" element={<React.Suspense fallback={<KidsOpening />}><PreloadedSupabaseRoute load={loadKidsArcade}><KidsArcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><PreloadedSupabaseRoute load={loadHaloLobby}><HaloLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/h1/:code?" element={<React.Suspense fallback={<p>Opening Cozy MWR…</p>}><PreloadedSupabaseRoute load={loadH1Lobby}><H1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><PreloadedSupabaseRoute load={loadOpenbfLobby}><OpenbfLobby /></PreloadedSupabaseRoute></React.Suspense>} />

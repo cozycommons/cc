@@ -31,6 +31,7 @@ export default defineConfig({
     dedupe: ['react', 'react-dom', 'react-router-dom', 'lucide-react', '@ui-sdk/react', '@ui-sdk/core'],
     alias: [
       { find: '@commons', replacement: commons },
+      { find: '@cozy/perf', replacement: path('../../packages/cozy-perf/src/') },
       { find: '@cozy/design-system', replacement: path('../../packages/design-system/') },
       { find: '@cozy/canvas/mount', replacement: path('../../packages/canvas/mount.jsx') },
       { find: '@cozy/canvas', replacement: path('../../packages/canvas/') },
