@@ -6,7 +6,7 @@ import argparse
 import sys
 from typing import List, Optional
 
-from . import evaluate, pretrain, train_ppo, v2_check, v2_export, v2_train
+from . import evaluate, pretrain, train_ppo, v2_check, v2_export, v2_scorecard, v2_train
 
 STAGES = {
     "pretrain": (pretrain, "learn from an MDSX1 export of the champion's games"),
@@ -15,6 +15,7 @@ STAGES = {
     "train-v2": (v2_train, "distil searched MDSX2 decisions into the v2 network"),
     "export-v2": (v2_export, "pack a v2 checkpoint into an MDSW2 file"),
     "check-v2": (v2_check, "validate MDSX2 shards and MDSW2 files"),
+    "scorecard-v2": (v2_scorecard, "compare networks per kind of decision on held-out MDSX2 rows"),
 }
 
 

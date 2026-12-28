@@ -3,18 +3,35 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import ctypes
+import http.server
+import io
+import itertools
 import json
+import os
+import re
+import shutil
+import signal
 import struct
+import subprocess
+import sys
 import tempfile
+import threading
+import time
+import tracemalloc
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 
-from . import cli, export_weights, v2_dataset, v2_export, v2_layout as v2, v2_train
+from . import cli, export_weights, v2_dataset, v2_export, v2_scorecard, v2_train
+from . import v2_fleet_export as fleet
+from . import v2_layout as v2
 from .model import MASKED, DealSuphxNet, ModelConfig
 from .model import save_checkpoint as save_v1
 from .v2_check import check_shards, compare, probe_batch
@@ -23,6 +40,7 @@ from .v2_model import FUSION, DealSuphxNetV2, ModelConfigV2, load_checkpoint, sa
 
 CPU = torch.device("cpu")
 SMALL = {"hidden": 32, "num_blocks": 1, "act_hidden": 16}
+PROJECT = Path(__file__).resolve().parents[2]
 
 
 class Case(unittest.TestCase):
@@ -174,6 +192,46 @@ class DatasetTest(Case):
             data = ShardDataset.open([packed], self.dir / "cache")
         self.assertEqual(len(data), len(ShardDataset.open([path], self.dir)))
         self.assertEqual(len(list((self.dir / "cache").iterdir())), 1)
+
+
+    def test_streaming_many_shards_stays_within_the_buffers(self) -> None:
+        paths = [write_synthetic(self.dir / f"{i}.mdsx2", games=250, seed=i) for i in range(4)]
+        total = sum(p.stat().st_size for p in paths)
+        buffer = 2 << 20
+        self.assertGreater(total, 8 * buffer)
+        with mock.patch.object(v2_dataset, "_SCAN_BYTES", 1 << 18), \
+                mock.patch.object(v2_dataset, "_PARSE_BYTES", 1 << 18):
+            tracemalloc.start()
+            self.addCleanup(tracemalloc.stop)
+            data = ShardDataset.open(paths, self.dir)
+            self.assertLess(tracemalloc.get_traced_memory()[1], 2 << 20)
+            index = sum(a.nbytes for a in (data.starts, data.game, data.num_actions, data.flags, data.relative_winner))
+            self.assertEqual(index, 17 * len(data))
+            data.buffer_bytes = buffer
+            plan = data.plan(np.arange(len(data)), 64, seed=(1,))
+            tracemalloc.reset_peak()
+            seen = sum(len(batch.index) for batch in plan.batches(CPU))
+            peak = tracemalloc.get_traced_memory()[1]
+        self.assertEqual(seen, len(data))
+        self.assertLess(peak, 2 * buffer + (2 << 20))
+
+    def test_a_stop_ends_loading_early(self) -> None:
+        data = ShardDataset.open([write_synthetic(self.dir / "a.mdsx2")], self.dir)
+        rows = np.arange(len(data))
+        self.assertIsNone(data.load(rows, lambda: True))
+        self.assertEqual(list(data.plan(rows, 100).batches(CPU, stopping=lambda: True)), [])
+
+    def test_peak_memory(self) -> None:
+        self.assertGreater(v2_dataset.peak_ram_gb(), 0.01)
+        self.assertEqual(ctypes.sizeof(v2_dataset._ProcessMemory), 72)
+
+        def query(_: object, counters: object, size: int) -> int:
+            self.assertEqual(size, 72)
+            counters._obj.PeakWorkingSetSize = 3 << 30
+            return 1
+
+        kernel32 = SimpleNamespace(GetCurrentProcess=mock.Mock(return_value=-1), K32GetProcessMemoryInfo=query)
+        self.assertEqual(v2_dataset._windows_peak(kernel32), 3 << 30)
 
 
 class ModelTest(Case):
@@ -390,6 +448,117 @@ class TrainTest(Case):
         with self.assertRaisesRegex(ValueError, "tau"):
             v2_train.run(parts)
 
+    def _assert_same_weights(self, one: Path, two: Path) -> None:
+        for name in ("last", "best_value", "best_ship"):
+            a, b = (load_checkpoint(out / f"{name}.pt", CPU)[0].state_dict() for out in (one, two))
+            for key, value in a.items():
+                self.assertTrue(torch.equal(value, b[key]), f"{name} {key}")
+
+    def _rows(self, out: Path, kind: str) -> list:
+        rows = [json.loads(line) for line in (out / "train-v2.jsonl").read_text().splitlines()]
+        return [row for row in rows if row["kind"] == kind]
+
+    def test_signals_save_and_resume_changes_nothing(self) -> None:
+        common = [*self.data(), "--epochs", "2", "--stage2-policy-epochs", "1"]
+        whole = self.args(*common, "--out", str(self.dir / "whole"))
+        v2_train.run(whole)
+        step, validate = v2_train.Trainer._step, v2_train.validate
+        for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+            if not hasattr(signal, name):
+                continue
+            number = getattr(signal, name)
+            with self.subTest(name):
+                before = signal.getsignal(number)
+                parts = self.args(*common, "--out", str(self.dir / name), "--resume")
+
+                def step_then_signal(trainer: v2_train.Trainer, *args: object) -> None:
+                    step(trainer, *args)
+                    if trainer.steps == 3:
+                        signal.raise_signal(number)
+                        signal.raise_signal(number)
+
+                with mock.patch.object(v2_train.Trainer, "_step", step_then_signal):
+                    self.assertEqual(v2_train.run(parts), parts.out / "last.pt")
+                paused = self._rows(parts.out, "paused")
+                self.assertEqual([(row["step"], row["reason"]) for row in paused], [(3, name)])
+                self.assertIs(signal.getsignal(number), before)
+
+                def signal_in_validation(*args: object) -> object:
+                    signal.raise_signal(number)
+                    return validate(*args)
+
+                with mock.patch.object(v2_train, "validate", signal_in_validation):
+                    v2_train.run(parts)
+                self.assertEqual(len(self._rows(parts.out, "paused")), 2)
+                self.assertFalse(load_checkpoint(parts.out / "last.pt", CPU)[1]["training"]["state"]["evaluated"])
+                v2_train.run(parts)
+                self.assertEqual(len(self._rows(parts.out, "done")), 1)
+                self._assert_same_weights(whole.out, parts.out)
+
+    def test_timed_saves_survive_a_kill(self) -> None:
+        common = [*self.data(), "--epochs", "2", "--stage2-policy-epochs", "1"]
+        whole = self.args(*common, "--out", str(self.dir / "whole"))
+        v2_train.run(whole)
+        parts = self.args(*common, "--out", str(self.dir / "parts"), "--resume", "--save-every-minutes", "1e-9")
+        step = v2_train.Trainer._step
+
+        def die(trainer: v2_train.Trainer, *args: object) -> None:
+            if trainer.steps == 4:
+                raise MemoryError
+            step(trainer, *args)
+
+        with mock.patch.object(v2_train.Trainer, "_step", die), self.assertRaises(MemoryError):
+            v2_train.run(parts)
+        self.assertEqual(load_checkpoint(parts.out / "last.pt", CPU)[1]["training"]["state"]["batch"], 4)
+        v2_train.run(parts)
+        self._assert_same_weights(whole.out, parts.out)
+
+    def test_a_signal_while_loading_exits_cleanly(self) -> None:
+        def scan(*_: object) -> None:
+            signal.raise_signal(signal.SIGINT)
+
+        args = self.args(*self.data(10))
+        with mock.patch.object(v2_dataset, "_scan", scan):
+            v2_train.run(args)
+        self.assertFalse((args.out / "last.pt").exists())
+
+    def test_a_real_signal_ends_the_process_with_code_0(self) -> None:
+        out = self.dir / "run"
+        command = [sys.executable, "-m", "python.suphx.cli", "train-v2", *self.data(200), "--out", str(out),
+                   "--device", "cpu", "--epochs", "100000", "--batch-size", "32", "--resume"]
+        group = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}
+        child = subprocess.Popen(command, cwd=PROJECT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                 **group)
+        self.addCleanup(child.stdout.close)
+        self.addCleanup(child.kill)
+        deadline = time.monotonic() + 60
+        while not (out / "last.pt").exists() and child.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.3)
+        sent = time.monotonic()
+        child.send_signal(signal.CTRL_BREAK_EVENT if os.name == "nt" else signal.SIGTERM)
+        text = child.communicate(timeout=30)[0]
+        self.assertEqual(child.returncode, 0, text)
+        self.assertLess(time.monotonic() - sent, 5.0)
+        row = self._rows(out, "paused")[0]
+        self.assertEqual(row["reason"], "SIGBREAK" if os.name == "nt" else "SIGTERM")
+        self.assertGreater(row["step"], 0)
+        state = load_checkpoint(out / "last.pt", CPU)[1]["training"]["state"]
+        self.assertEqual((state["epoch"], state["batch"]), (row["epoch"], row["step"]))
+
+    def test_saving_waits_for_a_locked_file(self) -> None:
+        model, path = DealSuphxNetV2(ModelConfigV2(2, **SMALL)), self.dir / "a.pt"
+        replace, tries = os.replace, itertools.count()
+
+        def locked(*args: object) -> None:
+            if next(tries) < 2:
+                raise PermissionError
+            replace(*args)
+
+        with mock.patch.object(os, "replace", locked):
+            save_checkpoint(path, model, {}, {})
+        load_checkpoint(path, CPU)
+
     def test_ablations_export_without_the_inputs_they_never_saw(self) -> None:
         data = self.data(20)
         for name, (_, features, fusion) in v2_train.ABLATIONS.items():
@@ -456,6 +625,381 @@ class ExportTest(Case):
         self.assertEqual(cli.main(["export-v2", str(out / "best_ship.pt"), weights]), 0)
         self.assertEqual(cli.main(["check-v2", "--data", str(out / "synthetic.mdsx2"), "--weights", weights,
                                    "--checkpoint", str(out / "best_ship.pt")]), 0)
+
+
+class ScorecardTest(Case):
+    def shard(self, name: str = "s.mdsx2", games: int = 40) -> Path:
+        """Every phase in turn: main, respond, pay, settle (a main turn with a debt), discard, pick a card."""
+        rng, records = np.random.default_rng(5), []
+        for game in range(games):
+            for i, slot in enumerate((0, 1, 2, 0, 7, 3)):
+                obs, acts = rng.random(256), rng.random((3, 64)) * 0.4
+                obs[8:16] = np.arange(8) == slot
+                acts[1, v2_scorecard.SETTLE_DEBT] = float(i == 3)
+                search = np.array([(q, 0.02, 32, k) for k, q in enumerate(rng.random(3))], v2.SEARCH)
+                records.append(pack_record(
+                    obs, acts, np.zeros((3, 5)), search, np.full(3, 1 / 3), game_id=game, chosen=0, winner=game % 2,
+                    flags=v2.SEARCHED | v2.TIGHT_RACE * (i == 1), belief=int(rng.integers(2**32)),
+                    belief_mask=0xFFFF, root_value=[0.5, 0.5, 0, 0]))
+        return write_shard(self.dir / name, "no_mercy", 2, records)
+
+    def score(self, *extra: str) -> dict:
+        parser = argparse.ArgumentParser()
+        v2_scorecard.add_args(parser)
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            result = v2_scorecard.run(parser.parse_args([*extra, "--device", "cpu"]))
+        self.text = text.getvalue()
+        return result
+
+    def models(self) -> list:
+        old = DealSuphxNet(ModelConfig(2, **SMALL)).eval()
+        base, new = self.dir / "v1.mdsw", self.dir / "run" / "best_ship.pt"
+        base.write_bytes(export_weights.pack(old.state_dict(), old.config, "no_mercy", "fp32"))
+        model = random_fusion(DealSuphxNetV2(ModelConfigV2(2, **SMALL)))
+        with torch.no_grad():
+            for head in (model.scorer, model.value_head, model.belief_head):
+                head[-1].weight.normal_(std=0.5)
+        save_checkpoint(new, model, {"ruleset": "no_mercy", "val_fraction": 0.1, "split_seed": 0}, {})
+        return [str(base), str(new)]
+
+    def test_phases_and_metrics_by_hand(self) -> None:
+        path, models = self.shard(), self.models()
+        result = self.score("--data", str(path), "--models", *models, "--all-rows", "--batch-size", "50",
+                            "--json", str(self.dir / "out.json"))
+        table = result["phases"]
+        self.assertEqual(result["baseline"], "v1.mdsw")
+        self.assertEqual({name: row["decisions"] for name, row in table.items()},
+                         {"overall": 240, **{name: 40 for name in v2_scorecard.PHASES}, "tight_race": 40})
+        self.assertEqual(table["tight_race"]["models"], table["RespondJsn"]["models"])
+
+        data = ShardDataset.open([path], self.dir)
+        batch = next(data.plan(np.arange(240), 240).batches(CPU))
+        model, _ = load_checkpoint(Path(models[1]), CPU)
+        out = model(batch.obs, batch.acts, batch.codes, batch.act_mask)
+        on = np.arange(240) % 6 == 3
+        got = table["SettleDebt"]["models"]["run/best_ship"]
+        chance = out.win_logits.softmax(-1)[:, 0].detach().numpy()[on].astype(np.float64)
+        won = (np.arange(40) % 2 == 0).astype(float)
+        self.assertAlmostEqual(got["val_brier"], float(np.mean((chance - won) ** 2)), places=6)
+        q, pick = batch.q.numpy()[on], out.logits.argmax(1).numpy()[on]
+        self.assertAlmostEqual(got["val_regret_pp"], 100 * float((q.max(1) - q[np.arange(40), pick]).mean()), places=4)
+        self.assertAlmostEqual(got["val_top1_search"], float((pick == q.argmax(1)).mean()), places=6)
+        bits = min(int(p * 10) for p in chance), max(int(p * 10) for p in chance)
+        want = sum(abs((chance[s] - won[s]).sum()) / 40 for s in
+                   ((chance * 10).astype(int) == b for b in range(bits[0], bits[1] + 1)))
+        self.assertAlmostEqual(got["val_ece"], float(want), places=5)
+        bce = F.binary_cross_entropy_with_logits(out.belief_logits, batch.belief, reduction="none")[on, :16].mean()
+        self.assertAlmostEqual(got["val_belief_bce"], float(bce), places=5)
+
+        delta = table["overall"]["gaps"]["run/best_ship"]["val_brier"]["mean"]
+        a, b = (table["overall"]["models"][name]["val_brier"] for name in ("run/best_ship", "v1.mdsw"))
+        self.assertAlmostEqual(delta, a - b, places=6)
+        self.assertEqual(json.loads((self.dir / "out.json").read_text()), result)
+        for word in (*v2_scorecard.ROWS, *v2_scorecard.METRICS):
+            self.assertIn(word, self.text)
+
+    def test_overall_matches_training_validation(self) -> None:
+        path = write_synthetic(self.dir / "d.mdsx2", games=80)
+        args = self.args("--data", str(path), "--epochs", "1")
+        v2_train.run(args)
+        _, payload = load_checkpoint(args.out / "best_value.pt", CPU)
+        got = self.score("--data", str(path), "--models", str(args.out / "best_value.pt"))["phases"]["overall"]
+        values = got["models"]["run/best_value"]
+        for name in ("val_brier", "val_ece", "val_policy_kl", "val_top1_search"):
+            self.assertAlmostEqual(values[name], payload["metrics"][name], places=5)
+        self.assertAlmostEqual(values["val_regret_pp"], 100 * payload["metrics"]["val_regret"], places=3)
+        self.assertAlmostEqual(values["val_belief_bce"], payload["metrics"]["val_belief"], places=5)
+
+    def test_it_refuses_rows_a_network_was_trained_on(self) -> None:
+        path, models = self.shard(), self.models()
+        with self.assertRaisesRegex(ValueError, "--split-seed 0"):
+            self.score("--data", str(path), "--models", *models, "--split-seed", "3")
+        with self.assertRaisesRegex(ValueError, "another table"):
+            classic = write_shard(self.dir / "c.mdsx2", "classic", 2, [])
+            classic.write_bytes(path.read_bytes()[:6] + b"\0" + path.read_bytes()[7:])
+            self.score("--data", str(classic), "--models", *models)
+
+
+FAKE_BOAT = """
+import hashlib, json, os, re, sys, time
+from pathlib import Path
+root, args = Path(sys.argv[1]), sys.argv[3:]
+faults = json.loads((root / "faults.json").read_text())
+
+def claim(name):
+    for i in range(faults.get(name, 0)):
+        try:
+            os.close(os.open(root / f"{name}.{i}", os.O_CREAT | os.O_EXCL))
+            return True
+        except FileExistsError:
+            pass
+
+def fail(**said):
+    print(json.dumps({"event": "error", **said}))
+    sys.exit(1)
+
+def disk(vm, path):
+    if not (root / "vms" / vm).exists():
+        fail(code="not_found")
+    return root / "vms" / vm / Path(path).name
+
+assert sys.argv[2] == "--json"
+with open(root / "calls.jsonl", "a") as handle:
+    handle.write(json.dumps(args) + "\\n")
+command = args[0]
+if command == "fork":
+    if claim("rate_limited"):
+        fail(code="rate_limited", retryAfterSeconds=0.01)
+    vm = "bx_" + os.urandom(6).hex()
+    (root / "vms" / vm).mkdir(parents=True)
+    print(json.dumps({"event": "created", "id": vm}), flush=True)
+    if claim("never_ready"):
+        fail(code="no_machine")
+    print(json.dumps({"event": "ready", "id": vm}))
+elif command == "stop":
+    if claim("stop_fails"):
+        fail(code="busy")
+    (root / "vms" / args[1]).rename(root / "erased" / args[1])
+elif command == "list":
+    print(json.dumps({"sandboxes": [{"id": p.name} for p in (root / "vms").iterdir()]}))
+elif command == "exec":
+    if faults.get("hang"):
+        time.sleep(60)
+    vm = args[3]
+    for line in disk(vm, "inputs.sha256").read_text().splitlines():
+        want, name = line.split()
+        assert hashlib.sha256(disk(vm, name).read_bytes()).hexdigest() == want
+    games, first = re.search(r"no_mercy 2 (\\d+) .*--first-game (\\d+)", disk(vm, "run.sh").read_text()).groups()
+    if first in faults.get("broken_games", []) or claim("exec_fails"):
+        fail(exitCode=1)
+    data = f"shard {first} {games}".encode()
+    disk(vm, "shard.mdsx2.zst").write_bytes(data)
+    disk(vm, "shard.sha256").write_text(hashlib.sha256(data).hexdigest() + "  shard.mdsx2.zst\\n")
+    disk(vm, "report.txt").write_text(json.dumps({"games": int(games), "samples": 7}) + "\\n")
+elif args[1] == "put":
+    disk(args[2], args[4]).write_bytes(Path(args[3]).read_bytes())
+elif args[1] == "get":
+    data = disk(args[2], args[3]).read_bytes()
+    if args[3].endswith(".zst") and claim("corrupt"):
+        data = data[:-1] + b"?"
+    Path(args[4]).write_bytes(data)
+"""
+
+
+class FleetTest(Case):
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("vms", "erased"):
+            (self.dir / name).mkdir()
+        (self.dir / "boat.py").write_text(FAKE_BOAT)
+        (self.dir / "md-arena").write_bytes(b"\x7fELF" + bytes(14) + b"\x3e\0" + bytes(40))
+        (self.dir / "m.mdsw").write_bytes(b"MDSW1" + bytes([1, 1, 2, 2]))
+        self.faults()
+        self.answers, self.asked = [], []
+        test = self
+
+        class Rig(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                test.asked.append((self.path, len(test.calls("fork"))))
+                answer = test.answers.pop(0) if test.answers else {"admit": True, "fork_admit": True}
+                self.send_response(200 if isinstance(answer, dict) else 500)
+                self.end_headers()
+                self.wfile.write(json.dumps(answer).encode())
+
+            def log_message(self, *_: object) -> None:
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Rig)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.rig = f"http://127.0.0.1:{server.server_port}"
+
+    def faults(self, **faults: object) -> None:
+        for name in faults:
+            for used in self.dir.glob(f"{name}.*"):
+                used.unlink()
+        (self.dir / "faults.json").write_text(json.dumps(faults))
+
+    def calls(self, command: str = "") -> list:
+        log = self.dir / "calls.jsonl"
+        rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [row for row in rows if command in ("", row[0])]
+
+    def run_fleet(self, *extra: str, games: int = 10, shards: int = 3) -> int:
+        parser = argparse.ArgumentParser()
+        fleet.add_args(parser)
+        args = parser.parse_args([
+            "no_mercy", "2", str(games), "--shards", str(shards), "--binary", str(self.dir / "md-arena"),
+            "--model", str(self.dir / "m.mdsw"), "--out", str(self.dir / "out"), "--template", "bx_template",
+            "--rig-url", self.rig, *extra])
+        with contextlib.redirect_stdout(io.StringIO()) as text:
+            try:
+                return fleet.run(args, (sys.executable, str(self.dir / "boat.py"), str(self.dir)))
+            finally:
+                self.text = text.getvalue()
+
+    def assert_no_vm_left(self) -> None:
+        self.assertEqual(list((self.dir / "vms").iterdir()), [], self.text)
+
+    def shards(self) -> dict:
+        return json.loads((self.dir / "out" / "manifest.json").read_text())["shards"]
+
+    def test_shards_never_share_a_game(self) -> None:
+        for games, shards, first in ((10, 3, 0), (15_000, 12, 40_000), (16, 16, 7)):
+            plan = fleet.plan_shards("no_mercy", 2, games, shards, 5, first)
+            ids = [i for s in plan for i in range(s.first_game, s.first_game + s.games)]
+            self.assertEqual(ids, list(range(first, first + games)))
+            self.assertEqual(len({s.name for s in plan}), shards)
+            self.assertLessEqual(max(s.games for s in plan) - min(s.games for s in plan), 1)
+        for bad in ((2, 3, 0), (10, 0, 0), (10, 2, 2**32 - 5), (10, 2, -1)):
+            with self.assertRaises(ValueError):
+                fleet.plan_shards("no_mercy", 2, *bad[:2], 5, bad[2])
+
+    def test_a_whole_run(self) -> None:
+        self.assertEqual(self.run_fleet(), 0, self.text)
+        ranges = sorted((s["first_game"], s["games"]) for s in self.shards().values())
+        self.assertEqual(ranges, [(0, 4), (4, 3), (7, 3)])
+        for name, facts in self.shards().items():
+            path = self.dir / "out" / name
+            self.assertEqual(path.read_text(), f"shard {facts['first_game']} {facts['games']}")
+            self.assertEqual(fleet.file_sha256(path), facts["sha256"])
+        self.assert_no_vm_left()
+        self.assertEqual(len(self.calls("stop")), 3)
+        self.assertEqual(self.calls("delete"), [])
+        for fork in self.calls("fork"):
+            self.assertEqual(fork[:5], ["fork", "bx_template", "--no-snapshots", "--ttl", "3600"])
+            self.assertIn("ephemeral=1", fork)
+            self.assertIn("job=md-export-v2", fork)
+            self.assertEqual(fork[-1], "--wait")
+        self.assertEqual([n for _, n in self.asked], [0, 1, 2])
+        self.assertIn("project=cozy-commons&kind=dev&need_vms=1", self.asked[0][0])
+        for row in self.calls():
+            self.assertNotIn("-", row)
+
+        self.assertEqual(self.run_fleet(), 0)
+        self.assertEqual(len(self.calls("fork")), 3)
+        next((self.dir / "out").glob("*g000000004*")).write_text("damaged")
+        self.assertEqual(self.run_fleet(), 0)
+        self.assertEqual(len(self.calls("fork")), 4)
+        with self.assertRaisesRegex(ValueError, "seed"):
+            self.run_fleet("--seed", "9")
+
+    def test_it_never_forks_when_rig_says_no(self) -> None:
+        for answer in ({"admit": False, "fork_admit": False, "reason": "46 of 48 VM-hours"},
+                       {"admit": True, "fork_admit": False, "fork_reason": "use a running one"},
+                       {"admit": "yes"}, {}, None):
+            with self.subTest(answer):
+                self.answers = [answer] * 9
+                self.asked.clear()
+                self.assertEqual(self.run_fleet(), fleet.NOT_ADMITTED)
+                self.assertEqual(len(self.asked), 1)
+                self.assertIn("Rig refuses new VMs", self.text)
+        self.rig = "http://127.0.0.1:1"
+        self.assertEqual(self.run_fleet(), fleet.NOT_ADMITTED)
+        self.rig = ""
+        with self.assertRaisesRegex(ValueError, "--rig-url"):
+            self.run_fleet()
+        self.assertEqual(self.calls(), [])
+
+    def test_a_late_no_keeps_what_already_runs(self) -> None:
+        self.answers = [{"admit": True}, {"admit": False, "reason": "enough"}]
+        self.assertEqual(self.run_fleet(), fleet.NOT_ADMITTED)
+        self.assertEqual((len(self.calls("fork")), len(self.shards())), (1, 1))
+        self.assert_no_vm_left()
+        self.assertEqual(self.run_fleet(), 0)
+        self.assertEqual(len(self.shards()), 3)
+
+    def test_a_damaged_download_is_fetched_again(self) -> None:
+        self.faults(corrupt=2)
+        self.assertEqual(self.run_fleet(shards=1), 0, self.text)
+        self.assertEqual((len(self.calls("fork")), self.text.count("SHA-256 mismatch")), (1, 2))
+        self.faults(corrupt=99)
+        shutil.rmtree(self.dir / "out")
+        self.assertEqual(self.run_fleet("--retries", "1", shards=1), fleet.FAILED)
+        self.assertEqual(len(self.calls("fork")), 3)
+        self.assertEqual([p.name for p in (self.dir / "out").iterdir()], [])
+        self.assert_no_vm_left()
+
+    def test_one_broken_shard_does_not_spoil_the_rest(self) -> None:
+        self.faults(broken_games=["4"])
+        self.assertEqual(self.run_fleet("--retries", "2"), fleet.FAILED)
+        self.assertEqual(sorted(s["first_game"] for s in self.shards().values()), [0, 7])
+        self.assertEqual(len(self.calls("fork")), 5)
+        self.assert_no_vm_left()
+
+    def test_trouble_with_starting_and_stopping(self) -> None:
+        self.faults(rate_limited=1, never_ready=1, stop_fails=1, exec_fails=1)
+        with mock.patch.object(fleet.time, "sleep", lambda _, nap=time.sleep: nap(0.02)):
+            self.assertEqual(self.run_fleet(), 0, self.text)
+        self.assertEqual(len(self.shards()), 3)
+        self.assertEqual((len(self.calls("fork")), len(self.asked)), (6, 6))
+        self.assert_no_vm_left()
+
+    def test_a_signal_stops_every_vm(self) -> None:
+        self.faults(hang=True)
+
+        def wait_or_interrupt(jobs: object, timeout: float, wait: object = fleet.wait) -> object:
+            if len(self.calls("exec")) == 3:
+                signal.raise_signal(signal.SIGINT)
+            return wait(jobs, timeout)
+
+        with mock.patch.object(fleet, "wait", wait_or_interrupt):
+            self.assertEqual(self.run_fleet(), fleet.INTERRUPTED)
+        self.assertEqual(len(list((self.dir / "erased").iterdir())), 3)
+        self.assert_no_vm_left()
+        self.assertEqual(len(self.calls("fork")), 3)
+
+    def test_the_sweep_finds_a_vm_that_never_told_its_id(self) -> None:
+        def quiet(boat: fleet.Boat, *args: str, call: object = fleet.Boat.call, **kwargs: object) -> str:
+            if args[0] == "fork":
+                kwargs["watch"] = None
+            return call(boat, *args, **kwargs)
+
+        with mock.patch.object(fleet.Boat, "call", quiet):
+            self.assertEqual(self.run_fleet("--retries", "0", shards=1), fleet.FAILED)
+        self.assertEqual(len(self.calls("stop")), 1)
+        self.assert_no_vm_left()
+
+    def test_start_limits(self) -> None:
+        now = [0.0]
+        limiter = fleet.StartLimiter({60.0: 2, 3600.0: 5}, lambda: now[0])
+        starts = []
+        for _ in range(12):
+            now[0] += limiter.delay()
+            limiter.note()
+            starts.append(now[0])
+        self.assertEqual(starts[:6], [0, 0, 60, 60, 120, 3600])
+        for window, most in ((60, 2), (3600, 5)):
+            self.assertTrue(all(b - a >= window for a, b in zip(starts, starts[most:])))
+
+    def test_bad_inputs_start_nothing(self) -> None:
+        (self.dir / "md-arena").write_bytes(b"\xcf\xfa\xed\xfe" + bytes(60))
+        with self.assertRaisesRegex(ValueError, "Linux"):
+            self.run_fleet()
+        with self.assertRaisesRegex(ValueError, "placeholder"):
+            self.run_fleet("--export-command", "export-gen3 {rules}")
+        with self.assertRaisesRegex(ValueError, "4-player"):
+            fleet.check_model(self.dir / "m.mdsw", "no_mercy", 4)
+        self.assertEqual((self.calls(), self.asked), ([], []))
+
+    def test_dry_run_touches_nothing(self) -> None:
+        with mock.patch.object(subprocess, "Popen", side_effect=AssertionError):
+            self.assertEqual(self.run_fleet("--dry-run", "--export-flags", "--engine gen2", games=1200, shards=12), 0)
+        self.assertEqual((self.calls(), self.asked, (self.dir / "out").exists()), ([], [], False))
+        self.assertIn("boat --json fork bx_template --no-snapshots --ttl 3600", self.text)
+        self.assertIn("export-gen2 no_mercy 2 100", self.text)
+        self.assertEqual([int(n) for n in re.findall(r"games (\d+) to", self.text)], list(range(0, 1200, 100)))
+
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "needs bash")
+    def test_the_remote_scripts_parse(self) -> None:
+        parser = argparse.ArgumentParser()
+        fleet.add_args(parser)
+        for source in ("--binary", "--source"):
+            args = parser.parse_args(["no_mercy", "2", "9", source, "x", "--model", "m", "--out", "o"])
+            text = fleet.run_script(args, fleet.Shard("s", 0, 9))
+            subprocess.run(["bash", "-n"], input=text, text=True, check=True)
+            self.assertIn(f"{'./source/target/release/' if source == '--source' else './'}md-arena", text)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ def add_args(parser: argparse.ArgumentParser) -> None:
 
 def check_shards(data: ShardDataset) -> Dict[str, Any]:
     """Reads every record once, which also runs the loader's range checks."""
-    actions = searched_actions = twins = searched = prior_off = 0
+    actions = searched_actions = twins = searched = prior_off = rooted = 0
     for batch in data.plan(np.arange(len(data)), 4096).batches(torch.device("cpu")):
         first = torch.arange(batch.twin.shape[1])
         actions += int(batch.act_mask.sum())
@@ -36,7 +36,8 @@ def check_shards(data: ShardDataset) -> Dict[str, Any]:
         twins += int((batch.act_mask & (batch.twin != first)).sum())
         searched += int(((batch.worlds > 0).sum(1) >= 2).sum())
         prior_off += int(((batch.prior.sum(1) - 1.0).abs() > 0.02).sum())
-    flags = data.head["flags"]
+        rooted += int((batch.root.sum(1) > 1e-3).sum())
+    flags = data.flags
     train, val = data.split(0.1)
     return {
         "ruleset": data.ruleset, "players": data.num_players, "decisions": len(data),
@@ -45,7 +46,7 @@ def check_shards(data: ShardDataset) -> Dict[str, Any]:
         "searched_actions": searched_actions / actions, "twin_actions": twins / actions,
         "explored": float(np.mean((flags & v2.EXPLORED) != 0)),
         "tight_race": float(np.mean((flags & v2.TIGHT_RACE) != 0)),
-        "with_root_value": float(np.mean(data.head["root_value"].sum(1) > 1e-3)),
+        "with_root_value": rooted / len(data),
         "prior_not_summing_to_1": prior_off / len(data), "train_rows": len(train), "val_rows": len(val),
         "shared_games": len(np.intersect1d(data.game[train], data.game[val])),
     }

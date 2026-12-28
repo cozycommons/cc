@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import ctypes
 import functools
 import hashlib
 import os
 import shutil
 import sys
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, fields
+import threading
+from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Any, Iterator, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Callable, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -25,7 +27,8 @@ _OBS_BYTES = 2 * OBS_DIM
 _ACT_BYTES = 2 * ACT_DIM
 _FIXED = v2.RECORD.itemsize + _OBS_BYTES
 _PER_ACTION = _ACT_BYTES + v2.CODE_WIDTH + v2.SEARCH.itemsize + 2
-_SCAN_BYTES = 64 << 20
+_SCAN_BYTES = 16 << 20
+_PARSE_BYTES = 32 << 20
 _STAGING_BYTES = 64 << 20
 _BLOCK_ROWS = 512
 
@@ -44,8 +47,8 @@ class _Shard:
     path: Path
     ruleset: int
     num_players: int
-    starts: np.ndarray
-    head: np.ndarray
+    count: int
+    wanted: int
 
 
 def plain_shard(path: Path, cache: Path) -> Path:
@@ -69,45 +72,70 @@ def plain_shard(path: Path, cache: Path) -> Path:
     return out
 
 
-def _scan(path: Path, limit: Optional[int]) -> _Shard:
-    size = path.stat().st_size
+def _open_shard(path: Path, limit: Optional[int]) -> _Shard:
     with open(path, "rb") as handle:
         head = handle.read(v2.SHARD_HEADER.size)
-        if len(head) < v2.SHARD_HEADER.size or head[:5] != v2.SHARD_MAGIC:
-            raise ValueError(f"{path} is not an MDSX2 file")
-        _, version, ruleset, players, obs, act, belief, flags, count = v2.SHARD_HEADER.unpack(head)
-        if (version, obs, act, belief, flags) != (v2.VERSION, OBS_DIM, ACT_DIM, BELIEF_DIM, 0):
-            raise ValueError(f"{path}: unsupported version {version}, dims {(obs, act, belief)} or flags {flags}")
-        if ruleset >= len(RULESETS) or not 2 <= players <= v2.MAX_PLAYERS:
-            raise ValueError(f"{path}: unknown ruleset {ruleset} or {players} players")
-        if count * record_bytes(1) > size:
-            raise ValueError(f"{path} is truncated: {count} samples cannot fit")
-        wanted = min(count, limit) if limit else count
-        starts = np.empty(wanted, np.int64)
-        heads = np.empty(wanted, v2.RECORD)
+    if len(head) < v2.SHARD_HEADER.size or head[:5] != v2.SHARD_MAGIC:
+        raise ValueError(f"{path} is not an MDSX2 file")
+    _, version, ruleset, players, obs, act, belief, flags, count = v2.SHARD_HEADER.unpack(head)
+    if (version, obs, act, belief, flags) != (v2.VERSION, OBS_DIM, ACT_DIM, BELIEF_DIM, 0):
+        raise ValueError(f"{path}: unsupported version {version}, dims {(obs, act, belief)} or flags {flags}")
+    if ruleset >= len(RULESETS) or not 2 <= players <= v2.MAX_PLAYERS:
+        raise ValueError(f"{path}: unknown ruleset {ruleset} or {players} players")
+    if count * record_bytes(1) > path.stat().st_size:
+        raise ValueError(f"{path} is truncated: {count} samples cannot fit")
+    return _Shard(path, ruleset, players, count, count if limit is None else min(count, limit))
+
+
+@dataclass
+class _Index:
+    """The few fields needed without reading a record, 17 bytes per decision."""
+
+    starts: np.ndarray
+    game: np.ndarray
+    num_actions: np.ndarray
+    flags: np.ndarray
+    winner: np.ndarray
+
+    @staticmethod
+    def empty(rows: int) -> "_Index":
+        return _Index(*(np.empty(rows, dtype) for dtype in (np.int64, np.uint32, np.uint16, np.uint16, np.int8)))
+
+
+def _scan(shard: _Shard, index: _Index, first: int) -> None:
+    """Fills `index[first:first + shard.wanted]` in one pass over the file."""
+    path, wanted = shard.path, shard.wanted
+    with open(path, "rb") as handle:
+        handle.seek(v2.SHARD_HEADER.size)
         base, tail, i = v2.SHARD_HEADER.size, b"", 0
         while i < wanted:
             fresh = handle.read(_SCAN_BYTES)
             if not fresh:
-                raise ValueError(f"{path} is truncated: header says {count} samples, found {i}")
+                raise ValueError(f"{path} is truncated: header says {shard.count} samples, found {i}")
             data = tail + fresh
-            at, first = 0, i
-            while i < wanted and at + v2.RECORD.itemsize <= len(data):
+            del fresh
+            at, found = 0, []
+            while i + len(found) < wanted and at + v2.RECORD.itemsize <= len(data):
                 end = at + record_bytes(data[at + 4] | data[at + 5] << 8)
                 if end > len(data):
                     break
-                starts[i] = at
+                found.append(at)
                 at = end
-                i += 1
-            if i > first:
-                raw = np.frombuffer(data, np.uint8)
-                heads[first:i] = _windows(raw, starts[first:i], v2.RECORD.itemsize, v2.RECORD)[:, 0]
-                starts[first:i] += base
+            if found:
+                starts = np.array(found, np.int64)
+                heads = _windows(np.frombuffer(data, np.uint8), starts, v2.RECORD.itemsize, v2.RECORD)[:, 0]
+                _check_heads(path, heads, shard.num_players)
+                part = slice(first + i, first + i + len(found))
+                index.starts[part] = starts + base
+                index.game[part] = heads["game_id"]
+                index.num_actions[part] = heads["num_actions"]
+                index.flags[part] = heads["flags"]
+                index.winner[part] = relative_winner(heads["winner"], heads["seat"], shard.num_players)
+                i += len(found)
             base, tail = base + at, data[at:]
-        if wanted == count and base != size:
+        size = path.stat().st_size
+        if wanted == shard.count and base != size:
             raise ValueError(f"{path} has {size - base} bytes after its last sample")
-    _check_heads(path, heads, players)
-    return _Shard(path, ruleset, players, starts, heads)
 
 
 def _check_heads(path: Path, heads: np.ndarray, players: int) -> None:
@@ -212,6 +240,15 @@ def make_batch(rows: Rows, pick: Tensor) -> BatchV2:
         _bits(rows.belief_mask[pick]))
 
 
+def _first_twin(label: np.ndarray, owner: np.ndarray, within: np.ndarray, offsets: np.ndarray) -> np.ndarray:
+    """Position of the first action in each decision that carries the same twin label."""
+    twin = label.astype(np.int64)
+    if (twin <= within).all() and (twin[offsets[owner] + twin] == twin).all():
+        return twin
+    _, first, group = np.unique(owner * 65536 + twin, return_index=True, return_inverse=True)
+    return first[group.reshape(-1)] - offsets[owner]
+
+
 def _hash(ids: np.ndarray, seed: int) -> np.ndarray:
     """SplitMix64, scaled to `[0, 1)`."""
     with np.errstate(over="ignore"):
@@ -221,25 +258,20 @@ def _hash(ids: np.ndarray, seed: int) -> np.ndarray:
     return ((x ^ (x >> np.uint64(31))) >> np.uint64(11)).astype(np.float64) / 2.0**53
 
 
-@dataclass
 class ShardDataset:
     """Index over one or more shards. Row numbers run across the shards in the given order."""
 
-    shards: List[_Shard]
-    buffer_bytes: int = 384 << 20
-    ruleset: str = field(init=False)
-    num_players: int = field(init=False)
-
-    def __post_init__(self) -> None:
-        if len({(s.ruleset, s.num_players) for s in self.shards}) != 1:
+    def __init__(self, shards: List[_Shard], buffer_bytes: int = 384 << 20):
+        if len({(s.ruleset, s.num_players) for s in shards}) != 1:
             raise ValueError("the shards must hold samples of one ruleset and player count")
-        self.ruleset, self.num_players = RULESETS[self.shards[0].ruleset], self.shards[0].num_players
-        self.first = np.cumsum([0, *(len(s.starts) for s in self.shards)])
-        self.head = np.concatenate([s.head for s in self.shards])
-        self.starts = np.concatenate([s.starts for s in self.shards])
-        self.sizes = record_bytes(self.head["num_actions"].astype(np.int64))
-        self.game = self.head["game_id"]
-        self.shards = [_Shard(s.path, s.ruleset, s.num_players, s.starts[:0], s.head[:0]) for s in self.shards]
+        self.shards, self.buffer_bytes = shards, buffer_bytes
+        self.ruleset, self.num_players = RULESETS[shards[0].ruleset], shards[0].num_players
+        self.first = np.cumsum([0, *(s.wanted for s in shards)])
+        index = _Index.empty(int(self.first[-1]))
+        for shard, first in zip(shards, self.first):
+            _scan(shard, index, int(first))
+        self.starts, self.game, self.num_actions = index.starts, index.game, index.num_actions
+        self.flags, self.relative_winner = index.flags, index.winner
 
     @staticmethod
     def open(paths: Sequence[Path], cache: Path, max_samples: Optional[int] = None,
@@ -249,73 +281,94 @@ class ShardDataset:
         for path in paths:
             if left == 0:
                 break
-            shard = _scan(plain_shard(Path(path), cache), left)
-            if len(shard.starts):
+            shard = _open_shard(plain_shard(Path(path), cache), left)
+            if shard.wanted:
                 shards.append(shard)
-            left = left - len(shard.starts) if left is not None else None
+            left = left - shard.wanted if left is not None else None
         if not shards:
             raise ValueError("no samples found")
         return ShardDataset(shards, buffer_mb << 20)
 
     def __len__(self) -> int:
-        return len(self.head)
+        return len(self.game)
 
-    @property
-    def relative_winner(self) -> np.ndarray:
-        return relative_winner(self.head["winner"], self.head["seat"], self.num_players)
+    def bytes_of(self, rows: Any = slice(None)) -> int:
+        counts = self.num_actions[rows]
+        return record_bytes(0) * len(counts) + _PER_ACTION * int(counts.sum(dtype=np.int64))
 
     def split(self, val_fraction: float, seed: int = 0) -> Tuple[np.ndarray, np.ndarray]:
         """Rows for training and validation. A game id lands on one side in every shard that uses it."""
-        games = np.unique(self.game)
-        if len(games) < 2:
+        if (self.game == self.game[0]).all():
             raise ValueError("the dataset needs at least two games")
-        score = _hash(games, seed)
-        held = score < val_fraction
-        if not held.any():
-            held[score.argmin()] = True
-        if held.all():
-            held[score.argmax()] = False
-        val = np.isin(self.game, games[held])
+        score = np.empty(len(self), np.float64)
+        for lo in range(0, len(self), 1 << 20):
+            score[lo:lo + (1 << 20)] = _hash(self.game[lo:lo + (1 << 20)], seed)
+        val = score < val_fraction
+        if not val.any():
+            val = self.game == self.game[score.argmin()]
+        elif val.all():
+            val = self.game != self.game[score.argmax()]
         return np.flatnonzero(~val), np.flatnonzero(val)
 
-    def load(self, rows: np.ndarray) -> Rows:
-        """Reads the given ascending rows. Neighbours in the file are read together."""
-        head = self.head[rows]
-        sizes = self.sizes[rows]
-        ends = np.cumsum(sizes)
-        raw = np.empty(int(ends[-1]), np.uint8)
-        at = ends - sizes
+    def load(self, rows: np.ndarray, stopping: Callable[[], bool] = lambda: False) -> Optional[Rows]:
+        """Reads the given ascending rows, or returns None if told to stop.
+
+        Records are parsed in small pieces straight into their final arrays, so this needs little more
+        memory than its result.
+        """
+        counts = self.num_actions[rows].astype(np.int64)
+        offsets = np.concatenate([[0], np.cumsum(counts)])
+        sizes = record_bytes(counts)
+        n, total = len(rows), int(offsets[-1])
+        out = Rows(
+            index=rows, offsets=offsets, obs=np.empty((n, OBS_DIM), "<f2"), chosen=np.empty(n, np.int64),
+            winner=np.empty(n, np.int64), explored=np.empty(n, bool), root=np.empty((n, self.num_players), np.float32),
+            belief=np.empty(n, np.int64), belief_mask=np.empty(n, np.int64), acts=np.empty((total, ACT_DIM), "<f2"),
+            codes=np.empty((total, v2.CODE_WIDTH), np.uint8), q=np.empty(total, np.float32),
+            se=np.empty(total, np.float32), worlds=np.empty(total, np.int32), twin=np.empty(total, np.int32),
+            prior=np.empty(total, "<f2"))
+        cuts = np.flatnonzero(np.diff((np.cumsum(sizes) - sizes) // _PARSE_BYTES)) + 1
+        pieces = list(zip([0, *cuts], [*cuts, n]))
+        scratch = np.empty(max(int(sizes[lo:hi].sum()) for lo, hi in pieces), np.uint8)
+        handles: List[Any] = [None] * len(self.shards)
+        try:
+            for lo, hi in pieces:
+                if stopping():
+                    return None
+                at = np.cumsum(sizes[lo:hi]) - sizes[lo:hi]
+                self._read(handles, rows[lo:hi], sizes[lo:hi], at, scratch)
+                self._parse(scratch, at, counts[lo:hi], out, lo, int(offsets[lo]))
+        finally:
+            for handle in handles:
+                if handle:
+                    handle.close()
+        return out
+
+    def _read(self, handles: List[Any], rows: np.ndarray, sizes: np.ndarray, at: np.ndarray, raw: np.ndarray) -> None:
+        """Reads the records into `raw` back to back. Neighbours in a file are read together."""
         shard = np.searchsorted(self.first, rows, "right") - 1
         starts = self.starts[rows]
         breaks = np.flatnonzero((starts[1:] != starts[:-1] + sizes[:-1]) | (shard[1:] != shard[:-1])) + 1
         view = memoryview(raw)
-        handle, opened = None, -1
-        try:
-            for lo, hi in zip([0, *breaks], [*breaks, len(rows)]):
-                if shard[lo] != opened:
-                    if handle:
-                        handle.close()
-                    opened = shard[lo]
-                    handle = open(self.shards[opened].path, "rb", buffering=0)
-                handle.seek(int(starts[lo]))
-                part = view[int(at[lo]):int(ends[hi - 1])]
-                while len(part):
-                    got = handle.readinto(part)
-                    if not got:
-                        raise ValueError(f"{self.shards[opened].path} shrank while it was being read")
-                    part = part[got:]
-        finally:
-            if handle:
-                handle.close()
-        return self._parse(raw, at, rows, head)
+        for lo, hi in zip([0, *breaks], [*breaks, len(rows)]):
+            which = int(shard[lo])
+            handle = handles[which] = handles[which] or open(self.shards[which].path, "rb", buffering=0)
+            handle.seek(int(starts[lo]))
+            part = view[int(at[lo]):int(at[hi - 1] + sizes[hi - 1])]
+            while len(part):
+                got = handle.readinto(part)
+                if not got:
+                    raise ValueError(f"{self.shards[which].path} shrank while it was being read")
+                part = part[got:]
 
-    def _parse(self, raw: np.ndarray, at: np.ndarray, rows: np.ndarray, head: np.ndarray) -> Rows:
-        counts = head["num_actions"].astype(np.int64)
+    def _parse(self, raw: np.ndarray, at: np.ndarray, counts: np.ndarray, out: Rows, row: int, action: int) -> None:
+        """Unpacks the records at `at` into `out`, from decision `row` and action `action` on."""
         offsets = np.concatenate([[0], np.cumsum(counts)])
-        owner = np.repeat(np.arange(len(rows)), counts)
+        here, moves = slice(row, row + len(at)), slice(action, action + int(offsets[-1]))
+        owner = np.repeat(np.arange(len(at)), counts)
         within = np.arange(offsets[-1]) - offsets[owner]
         section = at + _FIXED
-        acts = _windows(raw, section[owner] + within * _ACT_BYTES, _ACT_BYTES, "<f2")
+        out.acts[moves] = _windows(raw, section[owner] + within * _ACT_BYTES, _ACT_BYTES, "<f2")
         section = section + counts * _ACT_BYTES
         codes = _windows(raw, section[owner] + within * v2.CODE_WIDTH, v2.CODE_WIDTH, np.uint8)
         section = section + counts * v2.CODE_WIDTH
@@ -329,15 +382,17 @@ class ShardDataset:
         q, se = (np.where(searched, search[name], 0.0).astype(np.float32) for name in ("q", "se"))
         if not (np.isfinite(q).all() and np.isfinite(se).all() and np.isfinite(prior).all() and (prior >= 0).all()):
             raise ValueError("a search value or prior is not a usable number")
-        _, first, group = np.unique(owner * 65536 + search["twin"], return_index=True, return_inverse=True)
-        winner = relative_winner(head["winner"], head["seat"], self.num_players)
-        return Rows(
-            index=rows, obs=_windows(raw, at + v2.RECORD.itemsize, _OBS_BYTES, "<f2"), offsets=offsets,
-            chosen=head["chosen"].astype(np.int64), winner=winner, explored=(head["flags"] & v2.EXPLORED) != 0,
-            root=head["root_value"][:, :self.num_players].copy(), belief=head["belief"].astype(np.int64),
-            belief_mask=head["belief_mask"].astype(np.int64), acts=acts, codes=codes, q=q, se=se,
-            worlds=search["worlds"].astype(np.int32), twin=(first[group.reshape(-1)] - offsets[owner]).astype(np.int32),
-            prior=prior)
+        out.codes[moves], out.q[moves], out.se[moves], out.prior[moves] = codes, q, se, prior
+        out.worlds[moves] = search["worlds"]
+        out.twin[moves] = _first_twin(search["twin"], owner, within, offsets)
+
+        head = _windows(raw, at, v2.RECORD.itemsize, v2.RECORD)[:, 0]
+        out.obs[here] = _windows(raw, at + v2.RECORD.itemsize, _OBS_BYTES, "<f2")
+        out.chosen[here] = head["chosen"]
+        out.winner[here] = relative_winner(head["winner"], head["seat"], self.num_players)
+        out.explored[here] = (head["flags"] & v2.EXPLORED) != 0
+        out.root[here] = head["root_value"][:, :self.num_players]
+        out.belief[here], out.belief_mask[here] = head["belief"].astype(np.int64), head["belief_mask"].astype(np.int64)
 
     def plan(self, rows: np.ndarray, batch_size: int, seed: Optional[Tuple[int, ...]] = None) -> "Plan":
         """Splits rows into buffers and batches, shuffled if a seed is given."""
@@ -345,7 +400,7 @@ class ShardDataset:
         if seed is not None:
             order = np.random.default_rng(seed).permutation(len(blocks))
             blocks = [blocks[i] for i in order]
-        sizes = np.array([self.sizes[b].sum() for b in blocks])
+        sizes = np.array([self.bytes_of(b) for b in blocks])
         owner = (np.cumsum(sizes) - sizes) // self.buffer_bytes
         cuts = np.flatnonzero(np.diff(owner)) + 1
         buffers = [np.sort(np.concatenate(blocks[lo:hi])) for lo, hi in zip([0, *cuts], [*cuts, len(blocks)])]
@@ -367,32 +422,69 @@ class Plan:
     def __len__(self) -> int:
         return sum(self._batches_in(b) for b in self.buffers)
 
-    def batches(self, device: torch.device, skip: int = 0) -> Iterator[BatchV2]:
-        """Yields the batches after the first `skip`, loading one buffer ahead."""
+    def batches(self, device: torch.device, skip: int = 0,
+                stopping: Callable[[], bool] = lambda: False) -> Iterator[BatchV2]:
+        """Yields the batches after the first `skip`, loading one buffer ahead. Ends early if told to stop."""
         todo: List[Tuple[int, int]] = []
         for i, buffer in enumerate(self.buffers):
             n = self._batches_in(buffer)
             if skip < n:
                 todo.append((i, skip))
             skip = max(0, skip - n)
+        closed = threading.Event()
+
+        def quitting() -> bool:
+            return closed.is_set() or stopping()
+
         with ThreadPoolExecutor(1) as pool:
-            ahead = pool.submit(self.data.load, self.buffers[todo[0][0]]) if todo else None
-            for turn, (i, done) in enumerate(todo):
-                rows = ahead.result().to(device)
-                following = turn + 1 < len(todo)
-                ahead = pool.submit(self.data.load, self.buffers[todo[turn + 1][0]]) if following else None
-                order = np.arange(len(rows))
-                if self.seed is not None:
-                    order = np.random.default_rng((*self.seed, i)).permutation(len(rows))
-                for pick in np.array_split(order, self._batches_in(self.buffers[i]))[done:]:
-                    yield make_batch(rows, torch.from_numpy(pick).to(device))
+            try:
+                ahead = pool.submit(self.data.load, self.buffers[todo[0][0]], quitting) if todo else None
+                for turn, (i, done) in enumerate(todo):
+                    # Windows cannot interrupt a wait without a timeout.
+                    while not wait([ahead], 0.1).done:
+                        if quitting():
+                            return
+                    loaded = ahead.result()
+                    if loaded is None:
+                        return
+                    rows, ahead = None, None
+                    rows, loaded = loaded.to(device), None
+                    if turn + 1 < len(todo):
+                        ahead = pool.submit(self.data.load, self.buffers[todo[turn + 1][0]], quitting)
+                    order = np.arange(len(rows))
+                    if self.seed is not None:
+                        order = np.random.default_rng((*self.seed, i)).permutation(len(rows))
+                    for pick in np.array_split(order, self._batches_in(self.buffers[i]))[done:]:
+                        yield make_batch(rows, torch.from_numpy(pick).to(device))
+            finally:
+                closed.set()
+
+
+class _ProcessMemory(ctypes.Structure):
+    """`PROCESS_MEMORY_COUNTERS` of the Windows API."""
+
+    _fields_ = [("cb", ctypes.c_uint32), ("PageFaultCount", ctypes.c_uint32),
+                *((name, ctypes.c_size_t) for name in (
+                    "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                    "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage"))]
+
+
+def _windows_peak(kernel32: Any) -> Optional[int]:
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    query = kernel32.K32GetProcessMemoryInfo
+    query.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    counters = _ProcessMemory(cb=ctypes.sizeof(_ProcessMemory))
+    if not query(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+        return None
+    return counters.PeakWorkingSetSize
 
 
 def peak_ram_gb() -> Optional[float]:
-    try:
-        import resource
-    except ImportError:
-        return None
+    if os.name == "nt":
+        peak = _windows_peak(ctypes.WinDLL("kernel32"))
+        return peak / 2**30 if peak is not None else None
+    import resource
+
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return peak / (2**30 if sys.platform == "darwin" else 2**20)
 

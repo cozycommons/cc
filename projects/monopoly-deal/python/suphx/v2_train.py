@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import argparse
 import math
+import signal
+import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 import numpy as np
 import torch
@@ -45,6 +47,54 @@ PLAN_ARGS = ("ablation", "batch_size", "buffer_mb", "epochs", "evals_per_epoch",
              "belief_coef")
 
 
+class Stopped(BaseException):
+    """A stop signal arrived before training began, so there is nothing to save."""
+
+
+class StopSignals:
+    """Turns Ctrl-C, Ctrl-Break and SIGTERM into a flag, so training can save before it exits.
+
+    While `loading` is set the first signal raises `Stopped` instead. Later signals are ignored, because
+    whoever stops a run often sends several.
+    """
+
+    def __init__(self) -> None:
+        self.received: Optional[str] = None
+        self.loading = True
+        self._old: Dict[int, Any] = {}
+
+    def __bool__(self) -> bool:
+        return self.received is not None
+
+    def __enter__(self) -> "StopSignals":
+        if threading.current_thread() is threading.main_thread():
+            for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+                if hasattr(signal, name):
+                    number = getattr(signal, name)
+                    self._old[number] = signal.signal(number, self._note)
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        for number, handler in self._old.items():
+            signal.signal(number, handler)
+
+    def _note(self, number: int, _: Any) -> None:
+        if self.received is None:
+            self.received = signal.Signals(number).name
+            if self.loading:
+                raise Stopped
+
+
+def add_target_args(parser: argparse.ArgumentParser) -> Any:
+    group = parser.add_argument_group("targets")
+    group.add_argument("--eb-s2", type=float, default=0.0025, help="prior variance of the gaps between moves")
+    group.add_argument("--tau", type=float, default=0.02, help="softmax temperature over shrunk Q")
+    group.add_argument("--prior-mix", type=float, default=0.05, help="share of the v1 prior in the soft target")
+    group.add_argument("--unsearched-floor", type=float, default=0.0,
+                       help="how much of that prior share unsearched moves keep, from 0 to 1")
+    return group
+
+
 def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--data", type=Path, nargs="+", help="MDSX2 shards, plain or .zst (synthetic with --smoke)")
     parser.add_argument("--out", type=Path, required=True, help="directory for checkpoints and train-v2.jsonl")
@@ -52,9 +102,11 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--resume", action="store_true", help="continue from <out>/last.pt if it exists")
     parser.add_argument("--ablation", choices=tuple(ABLATIONS), default="full")
     parser.add_argument("--max-minutes", type=float, help="save and stop cleanly before this much time has passed")
+    parser.add_argument("--save-every-minutes", type=float, default=5.0,
+                        help="also save last.pt this often, for kills that cannot be caught (0: only at evaluations)")
     parser.add_argument("--max-samples", type=int)
     parser.add_argument("--cache", type=Path, help="where .zst shards are unpacked (default <out>/cache)")
-    parser.add_argument("--buffer-mb", type=int, default=384, help="records per shuffle buffer; about 3 are alive")
+    parser.add_argument("--buffer-mb", type=int, default=384, help="records per shuffle buffer; about 2 are alive")
     parser.add_argument("--val-fraction", type=float, default=0.1, help="share of games held out")
     parser.add_argument("--split-seed", type=int, default=0, help="keep this fixed across runs you compare")
     parser.add_argument("--epochs", type=int, default=6)
@@ -65,12 +117,8 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--stage2-lr", type=float, default=5e-4)
     parser.add_argument("--weight-decay", type=float, default=0.02)
     parser.add_argument("--warmup", type=float, default=0.03, help="share of each stage spent warming up")
-    group = parser.add_argument_group("targets and losses")
-    group.add_argument("--eb-s2", type=float, default=0.0025, help="prior variance of the gaps between moves")
-    group.add_argument("--tau", type=float, default=0.02, help="softmax temperature over shrunk Q")
-    group.add_argument("--prior-mix", type=float, default=0.05, help="share of the v1 prior in the soft target")
-    group.add_argument("--unsearched-floor", type=float, default=0.0,
-                       help="how much of that prior share unsearched moves keep, from 0 to 1")
+    add_target_args(parser)
+    group = parser.add_argument_group("losses")
     group.add_argument("--unsearched-weight", type=float, default=0.25, help="policy weight of unsearched decisions")
     group.add_argument("--root-weight", type=float, default=0.6, help="search value against the game result")
     group.add_argument("--policy-coef", type=float, default=1.0)
@@ -167,10 +215,26 @@ def _coefs(args: argparse.Namespace, stage: int) -> Dict[str, float]:
     return {"policy": args.policy_coef, "value": args.value_coef, "belief": args.belief_coef}
 
 
+def decision_scores(out: OutputV2, batch: BatchV2, args: argparse.Namespace) -> Dict[str, Tuple[Tensor, Tensor]]:
+    """Value and weight of each policy metric per decision. The value is 0 wherever the weight is."""
+    target = policy_target(batch, args)
+    pooled = pool_logits(out.logits, batch.twin, batch.act_mask)
+    pick = pooled.argmax(1, keepdim=True)
+    soft = target.soft.float()
+    best = target.q.masked_fill(~target.searched, -math.inf)
+    rated = soft * target.searched.gather(1, pick)[:, 0]
+    gap = best.amax(1) - target.q.gather(1, pick)[:, 0]
+    same = pick == batch.twin.gather(1, batch.chosen[:, None])
+    return {"policy_kl": (policy_kl(target.pi, pooled) * soft, soft),
+            "top1": (same[:, 0].float(), torch.ones_like(soft)),
+            "top1_search": ((pick[:, 0] == best.argmax(1)) * soft, soft),
+            "regret": (torch.where(rated > 0, gap, 0.0), rated)}
+
+
 @torch.no_grad()
 def validate(model: DealSuphxNetV2, data: ShardDataset, rows: np.ndarray, args: argparse.Namespace,
-             device: torch.device) -> Dict[str, Any]:
-    """Soft-target metrics are reported for every ablation, so runs can be compared."""
+             device: torch.device, stopping: Callable[[], bool] = lambda: False) -> Optional[Dict[str, Any]]:
+    """Soft-target metrics are reported for every ablation, so runs can be compared. None if told to stop."""
     model.eval()
     sums: Dict[str, List[Tensor]] = {}
     kept: List[List[np.ndarray]] = []
@@ -179,24 +243,18 @@ def validate(model: DealSuphxNetV2, data: ShardDataset, rows: np.ndarray, args: 
         pair = torch.stack([total.double(), weight.double()])
         sums[name] = sums[name] + pair if name in sums else pair
 
-    for batch in data.plan(rows, args.batch_size).batches(device):
+    for batch in data.plan(rows, args.batch_size).batches(device, stopping=stopping):
+        if stopping():
+            break
         # Full precision: bf16 logits tie often enough to inflate top-1 accuracy.
         out = model(batch.obs, batch.acts, batch.codes, batch.act_mask)
         for name, (total, weight) in losses(out, batch, args).items():
             add(name, total, weight)
-        target = policy_target(batch, args)
-        pooled = pool_logits(out.logits, batch.twin, batch.act_mask)
-        pick = pooled.argmax(1, keepdim=True)
-        soft = target.soft.float()
-        everyone = torch.ones_like(soft)
-        add("policy_kl", (policy_kl(target.pi, pooled) * soft).sum(), soft.sum())
-        add("top1", (pick == batch.twin.gather(1, batch.chosen[:, None]))[:, 0].float().sum(), everyone.sum())
-        best = target.q.masked_fill(~target.searched, -math.inf)
-        rated = soft * target.searched.gather(1, pick)[:, 0]
-        add("top1_search", ((pick[:, 0] == best.argmax(1)) * soft).sum(), soft.sum())
-        gap = best.amax(1) - target.q.gather(1, pick)[:, 0]
-        add("regret", torch.where(rated > 0, gap, 0.0).sum(), rated.sum())
+        for name, (values, weights) in decision_scores(out, batch, args).items():
+            add(name, values.sum(), weights.sum())
         kept.append([t.cpu().numpy() for t in (batch.index, out.win_logits.softmax(-1)[:, 0])])
+    if stopping():
+        return None
     row: Dict[str, Any] = {}
     for name, pair in sums.items():
         total, weight = pair.tolist()
@@ -204,7 +262,7 @@ def validate(model: DealSuphxNetV2, data: ShardDataset, rows: np.ndarray, args: 
     row["val_total"] = sum(c * (row[f"val_{name}"] or 0.0) for name, c in _coefs(args, 1).items())
     index, prob = (np.concatenate(c) for c in zip(*kept))
     winner = data.relative_winner[index]
-    decided = (winner >= 0) & ((data.head["flags"][index] & v2.EXPLORED) == 0)
+    decided = (winner >= 0) & ((data.flags[index] & v2.EXPLORED) == 0)
     report = calibration(prob[decided].astype(np.float64), (winner[decided] == 0).astype(np.float64),
                          data.game[index][decided])
     row.update({"val_brier": report["brier"], "val_brier_base": report["base_rate_brier"], "val_ece": report["ece"],
@@ -214,7 +272,8 @@ def validate(model: DealSuphxNetV2, data: ShardDataset, rows: np.ndarray, args: 
 
 class Trainer:
     def __init__(self, args: argparse.Namespace, data: ShardDataset, model: DealSuphxNetV2, meta: Dict[str, Any],
-                 device: torch.device, started: float):
+                 device: torch.device, started: float, stop: StopSignals):
+        self.stop = stop
         self.args, self.data, self.model, self.meta = args, data, model, meta
         self.device, self.started = device, started
         self.train_rows, self.val_rows = data.split(args.val_fraction, args.split_seed)
@@ -222,6 +281,7 @@ class Trainer:
         self.state: Dict[str, Any] = {"stage": 1, "epoch": 0, "batch": 0, "evaluated": False, "best": {}}
         self.val_seconds: Optional[float] = None
         self.steps = 0
+        self.saved_at = time.monotonic()
         self.running: Dict[str, Tensor] = {}
         self.optimizer = self._optimizer()
 
@@ -250,7 +310,7 @@ class Trainer:
 
     def _fingerprint(self) -> Dict[str, Any]:
         settings = {name: getattr(self.args, name) for name in PLAN_ARGS}
-        return plain({**settings, "samples": len(self.data), "record_bytes": int(self.data.sizes.sum())})
+        return plain({**settings, "samples": len(self.data), "record_bytes": self.data.bytes_of()})
 
     def _save(self, name: str, row: Dict[str, Any], training: bool = False) -> None:
         extra = None
@@ -260,10 +320,12 @@ class Trainer:
                      "rng": torch.get_rng_state(), "cuda_rng": cuda}
         where = {k: self.state[k] for k in ("stage", "epoch", "batch")}
         save_checkpoint(self.args.out / f"{name}.pt", self.model, {**self.meta, **where}, row, extra)
+        if training:
+            self.saved_at = time.monotonic()
 
     def _train_metrics(self) -> Dict[str, float]:
+        """Mean losses since the last evaluation. Fails if one is not finite, so call it before saving."""
         row = {name: (pair[0] / pair[1].clamp(min=1e-9)).item() for name, pair in self.running.items()}
-        self.running = {}
         if not all(math.isfinite(v) for v in row.values()):
             raise RuntimeError("the loss is not finite, lower --lr")
         return row
@@ -272,10 +334,19 @@ class Trainer:
         limit = self.args.max_minutes
         return limit is not None and time.monotonic() - self.started + needed > 60.0 * limit - 5.0
 
-    def _evaluate(self) -> None:
+    def _save_due(self) -> bool:
+        every = self.args.save_every_minutes
+        return every > 0 and time.monotonic() - self.saved_at >= 60.0 * every
+
+    def _evaluate(self) -> bool:
+        """Returns false if a stop signal cut it short. The evaluation then runs again after a resume."""
         begun = time.monotonic()
         row = self._train_metrics()
-        row.update(validate(self.model, self.data, self.val_rows, self.args, self.device))
+        scores = validate(self.model, self.data, self.val_rows, self.args, self.device, lambda: bool(self.stop))
+        if scores is None:
+            return False
+        self.running = {}
+        row.update(scores)
         self.val_seconds = time.monotonic() - begun
         self.state["evaluated"] = True
         stage, best = self.state["stage"], self.state["best"]
@@ -287,6 +358,7 @@ class Trainer:
         self.log.write(f"stage{stage}", self.state["batch"], {
             "epoch": self.state["epoch"], **row, "val_seconds": round(self.val_seconds, 1),
             "peak_ram_gb": peak_ram_gb()})
+        return True
 
     def _step(self, batch: BatchV2, progress: float) -> None:
         stage, args = self.state["stage"], self.args
@@ -310,18 +382,20 @@ class Trainer:
 
     def _pause(self) -> bool:
         self._save("last", self._train_metrics(), training=True)
-        self.log.write("paused", self.state["batch"], {k: self.state[k] for k in ("stage", "epoch")})
-        print("paused before the time limit, run the same command with --resume to continue")
+        reason = self.stop.received or "time limit"
+        self.log.write("paused", self.state["batch"], {**{k: self.state[k] for k in ("stage", "epoch")},
+                                                       "reason": reason, "peak_ram_gb": peak_ram_gb()})
+        print(f"paused ({reason}), run the same command with --resume to continue", flush=True)
         return False
 
     def _run_epoch(self) -> bool:
-        """Returns false if time ran out first."""
+        """Returns false if time ran out or a stop signal came first."""
         state, args = self.state, self.args
         plan = self.data.plan(self.train_rows, args.batch_size, (args.seed, state["stage"], state["epoch"]))
         marks = {math.ceil(len(plan) * k / args.evals_per_epoch) for k in range(1, args.evals_per_epoch + 1)}
         if state["epoch"] == 0:
             marks.add(0)
-        batches: Iterator[BatchV2] = plan.batches(self.device, state["batch"])
+        batches: Iterator[BatchV2] = plan.batches(self.device, state["batch"], lambda: bool(self.stop))
         begun, first = time.monotonic(), self.steps
         try:
             while True:
@@ -330,22 +404,29 @@ class Trainer:
                     guess = per_step * len(self.val_rows) / args.batch_size
                     if self.steps and self._out_of_time(1.2 * (self.val_seconds or guess)):
                         return self._pause()
-                    self._evaluate()
+                    if not self._evaluate():
+                        return self._pause()
                     self.model.train()
                 if state["batch"] == len(plan):
                     return True
-                if self._out_of_time():
+                if self.stop or self._out_of_time():
                     return self._pause()
-                self._step(next(batches), (state["epoch"] + state["batch"] / len(plan)) / self._epochs())
+                batch = next(batches, None)
+                if batch is None:
+                    return self._pause()
+                self._step(batch, (state["epoch"] + state["batch"] / len(plan)) / self._epochs())
                 state["batch"] += 1
                 state["evaluated"] = False
+                if self._save_due():
+                    self._save("last", self._train_metrics(), training=True)
         finally:
             batches.close()
 
     def run(self) -> bool:
         while True:
             if self.state["epoch"] == 0 and self._epochs() == 0 and self.state["stage"] == 1:
-                self._evaluate()
+                if not self._evaluate():
+                    return self._pause()
             while self.state["epoch"] < self._epochs():
                 self.model.train()
                 if not self._run_epoch():
@@ -376,6 +457,8 @@ def _check_args(args: argparse.Namespace) -> None:
     for name in ("eb_s2", "tau", "batch_size", "buffer_mb", "evals_per_epoch"):
         if getattr(args, name) <= 0:
             raise ValueError(f"--{name.replace('_', '-')} must be above 0")
+    if args.save_every_minutes < 0:
+        raise ValueError("--save-every-minutes must not be negative")
 
 
 def _build(args: argparse.Namespace, data: ShardDataset) -> DealSuphxNetV2:
@@ -390,6 +473,15 @@ def _build(args: argparse.Namespace, data: ShardDataset) -> DealSuphxNetV2:
 
 
 def run(args: argparse.Namespace) -> Path:
+    with StopSignals() as stop:
+        try:
+            return _run(args, stop)
+        except Stopped:
+            print(f"stopped ({stop.received}) before training, nothing to save", flush=True)
+            return args.out / "last.pt"
+
+
+def _run(args: argparse.Namespace, stop: StopSignals) -> Path:
     started = time.monotonic()
     if args.smoke:
         _apply_smoke(args)
@@ -405,16 +497,19 @@ def run(args: argparse.Namespace) -> Path:
         model, payload = load_checkpoint(last, device)
     else:
         model = _build(args, data).to(device)
-    searched = (data.head["flags"] & v2.SEARCHED) != 0
+    searched = (data.flags & v2.SEARCHED) != 0
     meta = {"ruleset": data.ruleset, "ablation": args.ablation, "data": [p.name for p in args.data],
-            "samples": len(data), "init": args.init.name if args.init else None}
-    trainer = Trainer(args, data, model, meta, device, started)
+            "samples": len(data), "val_fraction": args.val_fraction, "split_seed": args.split_seed,
+            "init": args.init.name if args.init else None}
+    trainer = Trainer(args, data, model, meta, device, started, stop)
     if payload:
         trainer.resume(payload)
     print(f"{len(data):,} decisions of {data.num_players}-player {data.ruleset}, {searched.mean():.0%} searched, "
-          f"{data.sizes.sum() / 2**30:.2f} GiB, {len(trainer.val_rows):,} held out, "
+          f"{data.bytes_of() / 2**30:.2f} GiB, {len(trainer.val_rows):,} held out, "
           f"{sum(p.numel() for p in model.parameters()):,} parameters on {device}")
-    trainer.run()
+    stop.loading = False
+    if not trainer.run():
+        return last
     ship = args.out / ("best_ship.pt" if args.stage2_policy_epochs else "best_joint.pt")
     print(ship if ship.exists() else last)
     return ship

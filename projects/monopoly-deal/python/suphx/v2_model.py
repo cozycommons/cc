@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Dict, NamedTuple, Optional, Tuple
@@ -138,9 +139,19 @@ def save_checkpoint(path: Path, model: DealSuphxNetV2, meta: Dict[str, Any], met
                     training: Optional[Dict[str, Any]] = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(path.name + ".partial")
-    torch.save({"format": CHECKPOINT_FORMAT, "config": asdict(model.config), "state": model.state_dict(),
-                "meta": plain(meta), "metrics": plain(metrics), "training": training}, partial)
-    os.replace(partial, path)
+    with open(partial, "wb") as handle:
+        torch.save({"format": CHECKPOINT_FORMAT, "config": asdict(model.config), "state": model.state_dict(),
+                    "meta": plain(meta), "metrics": plain(metrics), "training": training}, handle)
+        handle.flush()
+        os.fsync(handle.fileno())
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, None):
+        try:
+            return os.replace(partial, path)
+        except PermissionError:
+            # Windows refuses while a virus scanner or another reader has the old file open.
+            if wait is None:
+                raise
+            time.sleep(wait)
 
 
 def load_checkpoint(path: Path, device: torch.device) -> Tuple[DealSuphxNetV2, Dict[str, Any]]:
