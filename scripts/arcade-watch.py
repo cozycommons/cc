@@ -130,6 +130,10 @@ def check_shelf(report):
     if not chunk:
         raise Failure('missing Kids bundle reference')
     fetch(SITE + '/assets/' + chunk.group(), kind='script')
+    dependencies = re.findall(r'\b(?:KidsArcade-[a-zA-Z0-9_-]+\.css|LazySupabaseProvider-[a-zA-Z0-9_-]+\.js)\b', source)
+    for name in sorted(set(dependencies)):
+        report['stage'] = 'kids style' if name.endswith('.css') else 'sign-in module'
+        fetch(SITE + '/assets/' + name, kind='style' if name.endswith('.css') else 'script')
     del report['stage']
 
 

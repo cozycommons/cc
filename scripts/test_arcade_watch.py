@@ -150,6 +150,18 @@ class WatchTests(unittest.TestCase):
             self.routes['/assets/' + name] = (200, mime, b'content')
         self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['status'], 'ok')
 
+    def test_shelf_checks_lazy_styles_and_sign_in_when_listed(self):
+        self.routes['/assets/index-first.js'] = (200, 'text/javascript', b'["assets/KidsArcade-abc_123.js",'
+                                                 b'"assets/KidsArcade-style.css","assets/LazySupabaseProvider-first.js",'
+                                                 b'"assets/LazySupabaseProvider-first.js","assets/Unrelated-other.js"]')
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['stage'], 'kids style')
+        self.routes['/assets/KidsArcade-style.css'] = (200, 'text/css', b'body{}')
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['stage'], 'sign-in module')
+        self.routes['/assets/LazySupabaseProvider-first.js'] = (200, 'text/javascript', b'run()')
+        self.server.requests.clear()
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['status'], 'ok')
+        self.assertEqual(sum('LazySupabaseProvider' in path for path, _, _ in self.server.requests), 1)
+
     def test_shelf_requires_a_local_entry_and_a_bundle_reference(self):
         self.routes['/assets/index-first.js'] = (200, 'text/javascript', b'run()')
         self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['error'], 'missing Kids bundle reference')

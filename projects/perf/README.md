@@ -81,6 +81,8 @@ Events of the same app, page, stage, error class, and game or route share one is
 - one Fridge request of more than 30 seconds. The time includes sending the file, so a very slow connection can cause one
 - a 24 hour p99 over 10 seconds, with at least 30 loads. With fewer, slow loads are only listed
 
+Automatic chunk retries without a photo code stay in the event history. They do not open an issue or send a page.
+
 **Someone signed out can never open or reopen an issue.** Their events are counted on one line of their own and can be
 found by photo code. A device without a network does not open one either.
 

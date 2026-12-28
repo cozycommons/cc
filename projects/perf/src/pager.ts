@@ -52,7 +52,6 @@ export type Page = {
 /** Whether someone saw a failure screen. A photo code is only made for one, so leaving with a code counts too. */
 export function sawFailure({ issue, shown, stuck, failed, trace }: Row) {
   if (!trace || shown.surface === "api" || shown.error_class === "offline") return false;
-  if (shown.stage === "chunk" && shown.status === "retry" && !shown.photo_code) return false;
   return stuck || failed || issue?.kind === "chunk" || issue?.kind === "integrity" || shown.photo_code !== null;
 }
 

@@ -98,6 +98,7 @@ function loadIssue(event: LoadEvent, outcome: string, slow: boolean): Row["issue
   const { stage } = event;
   // A device without a network says nothing about the app.
   if (errorClass === "offline") return null;
+  if (stage === "chunk" && outcome === "retry" && !event.photo_code) return null;
   if (stage === "chunk" || errorClass === "chunk_load") return { kind: "chunk", stage, errorClass };
   if (errorClass === "bad_data") return { kind: "integrity", stage, errorClass };
   if (outcome === "stuck") return { kind: "stuck", stage, errorClass };
