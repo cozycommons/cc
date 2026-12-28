@@ -1,6 +1,7 @@
 // Opens every arcade page in Chrome and clicks its links, cards and buttons.
 //   node e2e/arcade-pages.mjs                                    made-up data, signed out and signed in
 //   node e2e/arcade-pages.mjs --visitor desktop-signed-in --shard 1/3   one shard, as CI runs
+//   node e2e/arcade-pages.mjs --smoke                            the main pages and a few clicks on each, as the merge queue runs
 //   node e2e/arcade-pages.mjs --live https://cozycommons.dev     the live site, signed out, links only
 import {mkdir, writeFile} from 'node:fs/promises';
 import {availableParallelism} from 'node:os';
@@ -10,12 +11,18 @@ import {parseArgs} from 'node:util';
 import {USER, reply, session} from './arcade-pages-api.mjs';
 import {ensureBuild, listen, openChrome, servePages} from './chrome.mjs';
 
-const {values: flags} = parseArgs({options: {live: {type: 'string'}, shots: {type: 'string'}, chrome: {type: 'string'}, visitor: {type: 'string'}, shard: {type: 'string'}, build: {type: 'boolean'}}});
+const {values: flags} = parseArgs({options: {live: {type: 'string'}, shots: {type: 'string'}, chrome: {type: 'string'}, visitor: {type: 'string'}, shard: {type: 'string'}, smoke: {type: 'boolean'}, build: {type: 'boolean'}}});
 const PATIENCE = 20_000;
 const TIME_LIMIT = 10 * 60_000;
 const SIZES = {desktop: [1280, 900], phone: [390, 844]};
 const EVERYONE = Object.keys(SIZES).flatMap(size => (flags.live ? [false] : [false, true]).map(signedIn => ({name: `${size}-${signedIn ? 'signed-in' : 'signed-out'}`, size, signedIn})));
-const VISITORS = EVERYONE.filter(({name}) => !flags.visitor || name === flags.visitor);
+// The pages a smoke run opens. It fails if one of them has nothing left to press.
+const SMOKE = {
+  'desktop-signed-out': ['/arcade', '/arcade/kids', '/arcade/profile', '/arcade/saves'],
+  'desktop-signed-in': ['/arcade', '/arcade/kids', '/arcade/profile', '/arcade/saves', '/arcade/bo1', '/arcade/mw2', '/arcade/halo', '/arcade/openbf', '/arcade/h1', '/arcade/minecraft'],
+};
+if (flags.smoke && (flags.live || flags.visitor || flags.shard)) throw new Error('--smoke chooses its own visitors, so it does not combine with --live, --visitor or --shard.');
+const VISITORS = EVERYONE.filter(({name}) => (flags.smoke ? SMOKE[name] : !flags.visitor || name === flags.visitor));
 if (!VISITORS.length) throw new Error(`--visitor must be one of ${EVERYONE.map(({name}) => name).join(', ')}.`);
 function parseShard(raw) {
   if (!raw) return null;
@@ -32,7 +39,26 @@ function inShard(key) {
   for (let i = 0; i < key.length; i += 1) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619);
   return (hash >>> 0) % SHARD.total === SHARD.index;
 }
-const TABS = Math.min(4, Math.max(1, Math.floor(availableParallelism() / VISITORS.length)));
+// Roughly how many steps each known page takes signed in and signed out on a desktop, and signed in on a phone, so
+// shards can split them evenly. An old number here only makes one shard slower. A page that is missing or 0 goes to
+// whichever shard finds it, so nothing is skipped.
+const PAGES = {
+  '/arcade/profile': [42, 2, 42], '/arcade/bo1': [33, 1, 33], '/arcade?game=boxhead-rooms': [32, 21, 32],
+  '/arcade/openbf': [30, 1, 30], '/arcade/profile/bo': [30, 0, 30], '/arcade/bo1/zm-bo1234': [29, 0, 29],
+  '/arcade?game=practice': [27, 28, 26], '/arcade?game=boxhead-2play': [25, 21, 1], '/arcade?game=boxhead-halloween': [23, 21, 1],
+  '/arcade?game=boxhead-more-rooms': [23, 21, 1], '/arcade?game=boxhead-zombie-wars': [23, 21, 1], '/arcade/halo': [21, 1, 21],
+  '/arcade/saves': [21, 1, 21], '/arcade/minecraft': [20, 6, 20], '/arcade?game=rstris': [19, 17, 18],
+  '/arcade/kids': [14, 15, 14], '/arcade/launcher': [14, 14, 14], '/arcade?game=sprint': [13, 0, 1],
+  '/arcade?game=bejeweled-2': [12, 12, 4], '/arcade?game=bejeweled-blitz': [12, 12, 1],
+  '/arcade?game=bejeweled-twist': [12, 12, 1], '/arcade?game=armor-mayhem': [9, 9, 1], '/arcade?game=plants-vs-zombies': [9, 9, 1],
+  '/arcade?game=strike-force-heroes-2': [9, 9, 1], '/arcade?show=worlds': [8, 7, 1], '/arcade?game=bejeweled': [7, 7, 7],
+  '/arcade?show=friends': [7, 7, 1], '/arcade?show=kids': [7, 7, 1], '/arcade?show=pc': [7, 7, 1], '/arcade?show=play': [7, 7, 1],
+  '/arcade/h1/h1-ann123': [6, 0, 6], '/arcade/halo/blood-bo1234': [6, 0, 6], '/arcade/mw2': [6, 1, 6],
+  '/arcade/openbf/tat2-bo1234': [5, 0, 5], '/arcade?game=boxhead': [5, 11, 5], '/arcade?game=battle-practice': [4, 3, 1],
+  '/arcade/h1': [3, 1, 3], '/arcade?game=handheld': [2, 0, 2], '/arcade?game=pokemon-gen1': [2, 0, 2],
+};
+// A tab spends about half of each step waiting for its page to go quiet, so there can be more tabs than cores.
+const TABS = Math.min(6, Math.max(1, Math.floor(1.5 * availableParallelism() / VISITORS.length)));
 // Tetris Friends opens on its own mode menu, under the name its package gives it.
 const SAME_GAME = {'Blocks and Friends': 'Tetris Friends'};
 
@@ -64,9 +90,13 @@ function helpers() {
   const seen = element => element.checkVisibility({opacityProperty: true, visibilityProperty: true}) && element.getClientRects().length > 0;
   const name = element => (element.getAttribute('aria-label') || element.innerText || element.title || '').trim().replace(/\s+/g, ' ');
   const canvas = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+  const colors = new Map();
   const rgba = color => {
-    canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1);
-    return [...canvas.getImageData(0, 0, 1, 1).data];
+    if (!colors.has(color)) {
+      canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1);
+      colors.set(color, [...canvas.getImageData(0, 0, 1, 1).data]);
+    }
+    return colors.get(color);
   };
   const light = ([r, g, b]) => [r, g, b].map(v => v / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
   // The best contrast the text has against anything painted behind it, or null over a picture.
@@ -76,9 +106,9 @@ function helpers() {
     for (let at = element; at; at = at.parentElement) {
       const {backgroundColor, backgroundImage} = getComputedStyle(at);
       if (backgroundImage.includes('url(')) return null;
-      const colors = [backgroundColor, ...(backgroundImage.match(/(?:rgba?|color|oklch|oklab|hsla?)\([^()]*\)/g) || [])].map(rgba);
-      behind.push(...colors.filter(color => color[3] > 60));
-      if (colors.some(color => color[3] > 250)) break;
+      const layers = [backgroundColor, ...(backgroundImage.match(/(?:rgba?|color|oklch|oklab|hsla?)\([^()]*\)/g) || [])].map(rgba);
+      behind.push(...layers.filter(color => color[3] > 60));
+      if (layers.some(color => color[3] > 250)) break;
     }
     return Math.max(0, ...behind.map(light).map(back => (Math.max(text, back) + 0.05) / (Math.min(text, back) + 0.05)));
   };
@@ -116,7 +146,7 @@ function helpers() {
     // A slow computer can leave gaps between updates, so this waits for a free moment first.
     async busy(quietMs) {
       if (this.unfinished()) return true;
-      await new Promise(resolve => requestIdleCallback(resolve, {timeout: 2000}));
+      await new Promise(resolve => requestIdleCallback(resolve, {timeout: 500}));
       return performance.now() - changed < quietMs || this.unfinished();
     },
     problems() {
@@ -235,6 +265,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
       spot = await find();
       if (Array.isArray(spot) && String(spot) === before) break;
     }
+    if (spot === 'covered' && brief) return 'covered';
     if (!Array.isArray(spot)) {if (spot || !brief) problems.push(`${step}: ${spot ? 'something covers it' : 'it is gone'}`); return false;}
     errors = [];
     lastEvent = performance.now();
@@ -248,12 +279,49 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
   return {run, where, open, settle, until, check, click};
 }
 
+// What a smoke run presses: the site header and one card of each kind on /arcade, one button on every other page.
+function sample(path, targets) {
+  const own = targets.filter(target => !target.shared);
+  if (path !== '/arcade') return [own.find(({kind, label}) => kind === 'control' && (path !== '/arcade/kids' || label.startsWith('Play '))) || own.find(({kind}) => kind === 'control' || kind === 'link')].filter(Boolean);
+  const cards = [own.find(target => target.card && target.starts), own.find(target => target.card && !target.starts)];
+  return cards.every(Boolean) ? [...cards, ...targets.filter(target => target.shared)] : [];
+}
+
+// This shard's part of the known pages: the longest ones first, each to the shard with the least to do.
+function share({size, signedIn}) {
+  const column = size === 'phone' ? 2 : Number(!signedIn);
+  const groups = new Map();
+  for (const [path, steps] of Object.entries(PAGES)) {
+    if (!steps[column]) continue;
+    // Phone presses each button once per route, so splitting one route's pages would repeat its buttons.
+    const name = size === 'phone' ? path.split('?')[0] : path;
+    const group = groups.get(name) || {name, steps: 0, paths: []};
+    group.steps += steps[column];
+    group.paths.push(path);
+    groups.set(name, group);
+  }
+  const shards = Array.from({length: SHARD.total}, () => ({steps: 0, paths: []}));
+  for (const {steps, paths} of [...groups.values()].sort((a, b) => b.steps - a.steps || (a.name < b.name ? -1 : 1))) {
+    const least = shards.reduce((best, shard) => (shard.steps < best.steps ? shard : best));
+    least.steps += steps;
+    least.paths.push(...paths);
+  }
+  return {mine: shards[SHARD.index].paths, all: shards.flatMap(({paths}) => paths)};
+}
+
+const isPage = path => path.startsWith('/arcade') && !/[?&]play=1/.test(path);
+
 async function visit(chrome, base, visitor) {
   const found = {problems: [], reached: new Set()};
   const clicked = new Set();
+  // A drawer can cover a button that another button shows in the clear, so a covered button is tried each way it appears.
+  const otherWays = new Map();
+  const covered = new Map();
   let clicks = 0;
-  const opened = new Set(['/arcade']);
-  const work = [{path: '/arcade'}];
+  const known = SHARD ? share(visitor) : {mine: [], all: []};
+  const pages = flags.smoke ? SMOKE[visitor.name] : ['/arcade'];
+  const opened = new Set([...pages, ...known.all]);
+  const work = pages.map(path => ({path}));
   let busy = 0;
 
   // Desktop presses every button on every page. Phone presses each once per route, which is enough to test the layout.
@@ -261,12 +329,17 @@ async function visit(chrome, base, visitor) {
     const route = visitor.size === 'desktop' ? here.pathname + here.search : here.pathname;
     for (const target of targets) {
       const key = target.kind === 'link' ? `${target.href.startsWith('/account') ? '/account' : target.href} ${target.card}` : `${target.shared ? '' : route} ${target.label}`;
-      if (clicked.has(key)) continue;
+      if (clicked.has(key)) {
+        if (via && covered.delete(key)) work.push({path, target, via, key});
+        else if (via) otherWays.set(key, [...(otherWays.get(key) || []), {path, target, via, key}]);
+        continue;
+      }
       clicked.add(key);
-      const owner = target.shared ? 'shared' : route;
-      if (SHARD && target.kind === 'control' && !via && owner !== '/arcade' && !inShard(owner)) continue;
+      // Every shard opens /arcade and sees the same targets there, so they split those by name. A shard presses
+      // everything on any other page it opens, because no other shard opens it.
+      if (path === '/arcade' && !via && !inShard(key)) continue;
       clicks += 1;
-      work.push({path, target, via});
+      work.push({path, target, via, key});
     }
   }
 
@@ -281,10 +354,21 @@ async function visit(chrome, base, visitor) {
     if (flags.live || !settled) await sleep(500);
     await tab.check(path, await tab.settle());
     const here = new URL(await tab.where());
-    if (here.origin === base) add(path, await targetsOn(tab), here);
+    if (here.origin !== base) return;
+    const targets = await targetsOn(tab);
+    if (flags.smoke) {
+      if (here.pathname !== path) found.problems.push(`${path}: went to ${here.pathname}`);
+      const chosen = sample(path, targets);
+      if (!chosen.length) found.problems.push(`${path}: has nothing for a smoke run to press`);
+      add(path, chosen, here);
+      return;
+    }
+    add(path, targets, here);
+    // These wait for /arcade, so that no shard presses what it shares with other pages twice.
+    if (path === '/arcade') work.push(...known.mine.map(page => ({path: page})));
   }
 
-  async function press(tab, path, target, via) {
+  async function press(tab, {path, target, via, key}) {
     const step = [path, ...(via ? [via] : []), target].map((part, n) => (n ? `“${part.label.slice(0, 50)}”` : part)).join(' → ');
     let result = 'missed';
     // The page can move just as the click lands, so a miss starts the step again.
@@ -298,6 +382,11 @@ async function visit(chrome, base, visitor) {
       // A button a click reveals may be there only briefly, such as “Copied”.
       result = await tab.click(target.kind, target, step, Boolean(via));
       if (!result) return;
+    }
+    if (result === 'covered') {
+      const other = otherWays.get(key)?.shift();
+      if (other) work.push(other); else covered.set(key, `${step}: something covers it`);
+      return;
     }
     if (result === 'missed') {found.problems.push(`${step}: three clicks did not reach it`); return;}
     if (target.kind === 'link') await tab.until(async () => {const now = await tab.where(); return target.href.startsWith('/account') ? now.includes('/auth/v1/authorize') : /[?&]play=1/.test(target.href) || now.split('#')[0] === base + target.href;});
@@ -316,7 +405,8 @@ async function visit(chrome, base, visitor) {
       else if (landed !== target.href && !opensBundle && !/[?&]play=1/.test(target.href)) report(`went to ${landed || at}, not ${target.href}`);
     }
     if (!inside) return;
-    if (landed.startsWith('/arcade') && !/[?&]play=1/.test(landed) && !opened.has(landed)) {opened.add(landed); work.push({path: landed});}
+    if (flags.smoke) return;
+    if (isPage(landed) && !opened.has(landed)) {opened.add(landed); work.push({path: landed});}
     if (target.kind === 'control' && !via && landed === path) add(path, await targetsOn(tab), new URL(at), target);
   }
 
@@ -326,11 +416,12 @@ async function visit(chrome, base, visitor) {
       const next = work.shift();
       if (!next) {await sleep(50); continue;}
       busy += 1;
-      try {await (next.target ? press(tab, next.path, next.target, next.via) : look(tab, next.path));}
+      try {await (next.target ? press(tab, next) : look(tab, next.path));}
       catch (err) {found.problems.push(`${next.path} → “${next.target?.label || ''}”: ${err.message.split('\n')[0]}`);}
       busy -= 1;
     }
   }));
+  found.problems.push(...covered.values());
   if (work.length) found.problems.push(`ran out of time after ${TIME_LIMIT / 60_000} minutes with ${work.length} clicks left`);
   return {name: SHARD ? `${visitor.name} (shard ${SHARD.label})` : visitor.name, problems: [...new Set(found.problems)].sort(), reached: [...found.reached].sort(), clicks};
 }

@@ -66,8 +66,7 @@ class SelectionTests(unittest.TestCase):
             self.assertIn("projects/commons/backend/tests/test_migration_runner.py", plan["backend_files"])
 
     def test_arcade_matrix_distinguishes_direct_shared_and_unrelated_edits(self):
-        full = ["desktop-signed-out", "desktop-signed-in 1/3", "desktop-signed-in 2/3", "desktop-signed-in 3/3",
-                "phone-signed-out", "phone-signed-in 1/2", "phone-signed-in 2/2"]
+        full = ci.ARCADE_FULL
         for path in [
             ci.WEB + "src/arcade/Arcade.jsx", ci.WEB + "public/arcade.webmanifest",
             ci.WEB + "e2e/arcade-pages.mjs", ci.WEB + "e2e/arcade-pages-api.mjs",
@@ -83,15 +82,44 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(ci.select([path], TEST_FILES)["arcade_shards"], full)
                 queue = ci.select([path], TEST_FILES, event_name="merge_group")
-                self.assertEqual(queue["arcade_shards"], ["desktop-signed-out"])
+                self.assertEqual(queue["arcade_shards"], ["smoke"])
         for relative in ("src/account/App.jsx", "src/components/Header.jsx", "src/design/commons-theme.css",
                          "src/fridge/App.jsx", "src/dice/App.jsx", "src/bikes/App.jsx"):
             for event in ("pull_request", "merge_group"):
                 with self.subTest(path=relative, event=event):
                     plan = ci.select([ci.WEB + relative], TEST_FILES, event_name=event)
-                    self.assertEqual(plan["arcade_shards"], ["desktop-signed-out"])
+                    self.assertEqual(plan["arcade_shards"], ["smoke"])
                     self.assertTrue(plan["frontend-container"])
         self.assertEqual(ci.select([], TEST_FILES, event_name="workflow_dispatch")["arcade_shards"], full)
+
+    def test_full_arcade_matrix_covers_every_shard_of_every_visitor(self):
+        shards = {}
+        for label in ci.ARCADE_FULL:
+            visitor, _, shard = label.partition(" ")
+            shards.setdefault(visitor, []).append(shard or "1/1")
+        self.assertEqual(set(shards), {"desktop-signed-out", "desktop-signed-in", "phone-signed-out", "phone-signed-in"})
+        for visitor, labels in shards.items():
+            with self.subTest(visitor=visitor):
+                self.assertEqual(labels, [f"{i}/{len(labels)}" for i in range(1, len(labels) + 1)])
+
+    def test_crowdset_image_edits_build_it_without_the_media_tests(self):
+        dockerfile = "projects/commons/backend/crowdset/Dockerfile"
+        arcade_pr_921 = [
+            dockerfile, ".github/workflows/publish-commons-images.yml", ci.WEB + "Dockerfile", ci.WEB + "vite.config.js",
+            ci.WEB + "src/arcade/WaitingRoomGame.jsx", ci.WEB + "src/bikes/BikesApp.test.jsx",
+            "projects/commons/backend/arcade/matches.py", "projects/commons/backend/arcade/game_web/cozy-toy.mjs",
+            "scripts/cozy-env.py",
+        ]
+        for paths in ([dockerfile], arcade_pr_921):
+            for event in ("pull_request", "merge_group"):
+                with self.subTest(paths=len(paths), event=event):
+                    plan = ci.select(paths, TEST_FILES, event_name=event)
+                    self.assertFalse(plan["crowdset"])
+                    self.assertTrue(plan["crowdset-container"])
+        for path in (".github/images/crowdset-tests.Dockerfile", "scripts/crowdset-ci-image.sh", "projects/commons/backend/crowdset/video.py",
+                     "projects/commons/backend/crowdset/tests/test_video.py", "projects/commons/backend/requirements-crowdset.txt"):
+            with self.subTest(path=path):
+                self.assertTrue(ci.select([dockerfile, path], TEST_FILES)["crowdset"])
 
     def test_crowdset_build_follows_shared_inputs_and_combines_changes(self):
         for path in [ci.WEB + "Dockerfile", ci.WEB + "vite.config.js", "packages/design-system/commons/tokens.css",
@@ -994,9 +1022,18 @@ class DiffTests(unittest.TestCase):
         env["CI_NEEDS"] = json.dumps({"changes": {"result": "success", "outputs": outputs},
                                       "frontend-tests": {"result": "success"},
                                       "frontend-container": {"result": "success", "outputs": {"docker-smoke": "success"}},
-                                      "arcade-pages": {"result": "success", "outputs": {"shard_0": "desktop-signed-out"}}})
+                                      "arcade-pages": {"result": "success", "outputs": {"shard_0": "smoke"}},
+                                      "lint": {"result": "success"}})
         result = subprocess.run(["python3", script, "gate", "frontend"], cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+        for lint in ({"result": "failure"}, {"result": "cancelled"}, {"result": "skipped"}, None):
+            needs = json.loads(env["CI_NEEDS"])
+            needs["lint"] = lint or {}
+            result = subprocess.run(["python3", script, "gate", "frontend"], cwd=self.root, capture_output=True, text=True,
+                                    env=dict(env, CI_NEEDS=json.dumps(needs)))
+            with self.subTest(lint=lint):
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("lint: required check did not succeed", result.stderr)
 
 
 class GateTests(unittest.TestCase):
@@ -1024,11 +1061,11 @@ class GateTests(unittest.TestCase):
                     ci.check_gate(needs, [job], event_name="merge_group")
 
     def test_smoke_ignores_empty_matrix_outputs_but_requires_the_selected_shard(self):
-        outputs = {"arcade-pages": "true", "arcade_shards": json.dumps(["desktop-signed-out"])}
-        completed = {f"shard_{i}": "" for i in range(7)}
+        outputs = {"arcade-pages": "true", "arcade_shards": json.dumps(["smoke"])}
+        completed = {f"shard_{i}": "" for i in range(len(ci.ARCADE_FULL))}
         with self.assertRaisesRegex(ValueError, "arcade-pages"):
             ci.check_arcade_shards(outputs, completed, "merge_group")
-        completed["shard_0"] = "desktop-signed-out"
+        completed["shard_0"] = "smoke"
         ci.check_arcade_shards(outputs, completed, "merge_group")
         with self.assertRaisesRegex(ValueError, "arcade-pages"):
             ci.check_arcade_shards({"frontend-tests": "true", "arcade-pages": "false", "arcade_shards": "[]"}, {}, "merge_group")
@@ -1058,6 +1095,116 @@ class GateTests(unittest.TestCase):
         """
         subprocess.run(["node", "--input-type=module"], input=open_tab + harness, text=True, check=True)
 
+    def test_arcade_shards_press_everything_once_between_them(self):
+        source = (ROOT / ci.WEB / "e2e/arcade-pages.mjs").read_text()
+        sharding = source[source.index("function parseShard("):source.index("// Roughly how many steps")]
+        crawl = source[source.index("// What a smoke run presses"):source.index("const began =")]
+        harness = """
+            import assert from 'node:assert/strict';
+            import {setTimeout as sleep} from 'node:timers/promises';
+            const base = 'http://app', TABS = 3, TIME_LIMIT = 5000, began = 0, SAME_GAME = {};
+            const link = (href, more) => ({kind: 'link', label: href, href, card: false, shared: false, starts: false, ...more});
+            const button = (label, more) => ({kind: 'control', label, shared: false, ...more});
+            const header = [link('/arcade/saves', {shared: true}), button('Menu', {shared: true})];
+            const games = Array.from({length: 12}, (_, n) => `/arcade?game=g${n}`);
+            // Room pages are reached only through a button, and /arcade/hidden only through one of them.
+            const site = {
+              '/arcade': [...header, ...games.map(game => link(game, {card: true})), link('/arcade/lobby'), button('Filter', {reveals: ['Newest', 'Oldest']})],
+              '/arcade/saves': [...header, button('Export')],
+              '/arcade/lobby': [...header, button('Create room', {goes: '/arcade/lobby/room'}), button('Rules')],
+              '/arcade/lobby/room': [...header, button('Ready'), button('Leave', {reveals: ['Yes']}), link('/arcade/hidden')],
+              '/arcade/hidden': [...header, button('Secret')],
+              ...Object.fromEntries(games.map((game, n) => [game, [...header, button(`Play ${n}`), button('Mute')]])),
+            };
+            const covered = label => button(label, {covered: true});
+            // The Co-op drawer covers Swap, which Start shows in the clear.
+            site['/arcade/lobby'].push(button('Co-op', {reveals: [covered('Swap')]}), button('Start', {reveals: ['Swap']}));
+            // Some pages are listed and some are not, and the list may be wrong or empty.
+            const listed = {'/arcade/lobby': [9, 0, 9], '/arcade/hidden': [1, 0, 1], ...Object.fromEntries(games.slice(0, 8).map((game, n) => [game, [n + 1, 0, n + 1]]))};
+            function run(flags, pages = listed, size = 'desktop', name = 'desktop-signed-in') {
+              const pressed = [], looked = [];
+              const openTab = async () => {
+                let at = '/arcade', shown = [], fresh = false;
+                const go = path => {at = path; shown = [...site[path]];};
+                return {
+                  open: async path => {go(path); fresh = true; return true;}, settle: async () => {await sleep(1); return true;},
+                  until: async () => {}, where: async () => base + at,
+                  check: async step => {if (fresh && step === at) looked.push(at); return base + at;},
+                  run: async what => (what === 'links' ? shown.filter(({kind}) => kind === 'link').map(item => ({...item}))
+                    : what === 'controls' ? shown.filter(({kind}) => kind === 'control').map(item => ({...item})) : null),
+                  click: async (kind, {label}, step, brief) => {
+                    const target = shown.find(item => item.kind === kind && item.label === label);
+                    assert(target, `${label} is not on ${at}`);
+                    fresh = false;
+                    if (target.covered) {assert(brief); return 'covered';}
+                    pressed.push(`${target.shared ? '' : at} ${label}`);
+                    if (kind === 'link') go(target.href); else if (target.goes) go(target.goes);
+                    else shown = [...shown, ...(target.reveals || []).map(revealed => (revealed.kind ? revealed : button(revealed)))];
+                    return 'hit';
+                  },
+                };
+              };
+              const visit = new Function('flags', 'openTab', 'base', 'TABS', 'TIME_LIMIT', 'began', 'SAME_GAME', 'sleep', 'SMOKE', 'PAGES',
+                `${SHARDING}\n${CRAWL}\nreturn visit;`)(flags, openTab, base, TABS, TIME_LIMIT, performance.now(), SAME_GAME, sleep,
+                {'desktop-signed-in': ['/arcade', '/arcade/lobby']}, pages);
+              return visit({}, base, {name, size, signedIn: true}).then(result => ({...result, pressed: new Set(pressed), looked: new Set(looked), count: pressed.length}));
+            }
+            for (const size of ['desktop', 'phone']) {
+              const all = await run({}, {}, size);
+              assert.deepEqual(all.problems, []);
+              assert.deepEqual([...all.looked].sort(), Object.keys(site).sort());
+              // Phone presses a button once per route, on whichever of its pages comes first.
+              const names = keys => [...new Set([...keys].map(key => (size === 'phone' ? key.replace(/\\?\\S+/, '') : key)))].sort();
+              for (const name of ['Create room', 'Ready', 'Yes', 'Secret', 'Newest', 'Oldest', 'Mute', 'Swap']) assert([...all.pressed].some(key => key.endsWith(` ${name}`)), name);
+              for (const pages of [listed, {}]) for (let total = 2; total <= 6; total += 1) {
+                const shards = [];
+                for (let index = 1; index <= total; index += 1) shards.push(await run({shard: `${index}/${total}`}, pages, size));
+                const union = key => shards.flatMap(shard => [...shard[key]]);
+                assert.deepEqual(shards.flatMap(({problems}) => problems), []);
+                assert.deepEqual(names(union('pressed')), names(all.pressed), `${total} ${size} shards miss a press`);
+                assert.deepEqual([...new Set(union('looked'))].sort(), [...all.looked].sort(), `${total} ${size} shards miss a page`);
+                for (const page of Object.keys(pages)) assert.equal(shards.filter(({looked}) => looked.has(page)).length, 1, `${page} belongs to one of ${total} shards`);
+              }
+            }
+            const lobby = site['/arcade/lobby'];
+            site['/arcade/lobby'] = [...lobby.slice(0, -2), ...lobby.slice(-2).reverse()];
+            assert.deepEqual((await run({})).problems, []);
+            site['/arcade/lobby'] = [...lobby.slice(0, -1), button('Start', {reveals: [covered('Swap')]})];
+            assert.match((await run({})).problems.join(), /Swap”: something covers it/);
+            site['/arcade/lobby'] = lobby;
+            const smoke = await run({smoke: true});
+            assert.deepEqual(smoke.problems, ['/arcade: has nothing for a smoke run to press'], 'no card starts a game on this site');
+            site['/arcade'].push(link('/arcade?game=g1&now', {card: true, starts: true, label: 'g1'}));
+            site['/arcade?game=g1&now'] = site['/arcade?game=g1'];
+            assert.deepEqual([...(await run({smoke: true})).looked].sort(), ['/arcade', '/arcade/lobby']);
+            delete site['/arcade/lobby'];
+            site['/arcade/lobby'] = [];
+            assert((await run({smoke: true})).problems.some(problem => problem.startsWith('/arcade/lobby: has nothing')));
+        """
+        script = f"const SHARDING = {json.dumps(sharding)}, CRAWL = {json.dumps(crawl)};\n{textwrap.dedent(harness)}"
+        result = subprocess.run(["node", "--input-type=module"], input=script, text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+
+    def test_known_arcade_pages_split_evenly_between_shards(self):
+        source = (ROOT / ci.WEB / "e2e/arcade-pages.mjs").read_text()
+        pages = source[source.index("const PAGES = {"):source.index("// A tab spends")]
+        share = source[source.index("function share("):source.index("const isPage =")]
+        for column, visitor in enumerate(("desktop-signed-in", "desktop-signed-out", "phone-signed-in")):
+            total = sum(label.startswith(visitor + " ") for label in ci.ARCADE_FULL)
+            size, signed_in = visitor.split("-", 1)[0], json.dumps(visitor.endswith("-in"))
+            script = f'''{pages}{share}
+                let SHARD;
+                const parts = [];
+                for (let index = 0; index < {total}; index += 1) {{SHARD = {{index, total: {total}}}; parts.push(share({{size: '{size}', signedIn: {signed_in}}}).mine);}}
+                console.log(JSON.stringify({{PAGES, parts}}));'''
+            with self.subTest(visitor=visitor):
+                self.assertGreater(total, 1)
+                output = json.loads(subprocess.run(["node", "--input-type=module"], input=script, text=True, capture_output=True, check=True).stdout)
+                known = {path: steps[column] for path, steps in output["PAGES"].items() if steps[column]}
+                self.assertEqual(sorted(path for part in output["parts"] for path in part), sorted(known))
+                steps = [sum(known[path] for path in part) for part in output["parts"]]
+                self.assertLess(max(steps) - min(steps), 0.15 * max(steps), steps)
+
     def test_pr_and_queue_require_exact_builds_tests_and_shard_results(self):
         paths = [ci.WEB + "src/arcade/App.jsx", "projects/commons/backend/crowdset/hosting.py",
                  "scripts/migrations.py", "projects/ping/wrangler.jsonc"]
@@ -1067,8 +1214,8 @@ class GateTests(unittest.TestCase):
         self.assertEqual({job for job in ci.JOBS if pr[job] != queue[job]}, containers - {"frontend-container"})
         self.assertTrue(all(pr[job] for job in containers))
         self.assertTrue(queue["frontend-container"])
-        self.assertEqual(len(pr["arcade_shards"]), 7)
-        self.assertEqual(queue["arcade_shards"], ["desktop-signed-out"])
+        self.assertEqual(pr["arcade_shards"], ci.ARCADE_FULL)
+        self.assertEqual(queue["arcade_shards"], ["smoke"])
         for key in ("frontend_files", "backend_files", "cozy_app_dirs", "backend_shards", "frontend_shards"):
             self.assertTrue(queue[key])
             self.assertEqual(pr[key], queue[key])
@@ -1092,7 +1239,7 @@ class GateTests(unittest.TestCase):
                     for result in ("failure", "cancelled", "skipped" if plan.get(job, True) else "success"):
                         with patch.dict(needs[job], result=result), self.assertRaisesRegex(ValueError, job):
                             ci.check_gate(needs, ci.JOBS, ci.BACKEND_REQUIRED_JOBS, event_name=event)
-                for bad in ({}, {"shard_0": "phone-signed-out"}, {**needs["arcade-pages"]["outputs"], "shard_7": "extra"}):
+                for bad in ({}, {"shard_0": "phone-signed-out"}, {**needs["arcade-pages"]["outputs"], "shard_99": "extra"}):
                     with patch.dict(needs["arcade-pages"], outputs=bad), self.assertRaisesRegex(ValueError, "arcade-pages"):
                         ci.check_gate(needs, ci.FRONTEND_JOBS, event_name=event)
                 for bad in (None, [], ["desktop-signed-in 2/3"]):
@@ -1113,7 +1260,7 @@ class GateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "outputs"
             command = 'npm() { echo "$@"; return "$STATUS"; }\n' + step
-            for i, label in enumerate(ci.ARCADE_FULL):
+            for i, label in [*enumerate(ci.ARCADE_FULL), *enumerate(ci.ARCADE_SMOKE)]:
                 self.assertIn(f"shard_{i}: ${{{{ steps.click.outputs.shard_{i} }}}}", job)
                 env = dict(os.environ, LABEL=label, INDEX=str(i), GITHUB_OUTPUT=str(output))
                 for status in ("1", "0"):
@@ -1121,8 +1268,8 @@ class GateTests(unittest.TestCase):
                     result = subprocess.run(["bash", "-e", "-c", command], env=dict(env, STATUS=status),
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, int(status), result.stderr)
-                    args = label.replace(" ", " --shard ")
-                    self.assertEqual(result.stdout.strip(), f"run test:arcade-pages -- --visitor {args}")
+                    args = "--smoke" if label == "smoke" else "--visitor " + label.replace(" ", " --shard ")
+                    self.assertEqual(result.stdout.strip(), f"run test:arcade-pages -- {args}")
                     self.assertEqual(output.read_text(), f"shard_{i}={label}\n" if status == "0" else "")
 
     def test_only_deliberately_unselected_jobs_may_skip(self):
@@ -1228,6 +1375,22 @@ class FrontendBuildParityTests(unittest.TestCase):
         crowdset = self._job_block(workflow, "crowdset-container")
         self.assertIn("--cache-from=type=gha,scope=commons-crowdset", crowdset)
         self.assertNotIn("--cache-to", crowdset)
+
+    def test_lint_runs_every_script_test_for_both_required_checks(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn("python3 -m unittest discover -s scripts -p {} -v", self._job_block(workflow, "lint"))
+        for gate in ("frontend", "backend"):
+            self.assertRegex(self._job_block(workflow, gate), r"needs: \[changes, .*\blint\b.*\]")
+
+    def test_every_python_install_is_hash_locked_and_wheels_only(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        installs = [line for line in workflow.splitlines() if "pip install" in line]
+        self.assertGreaterEqual(len(installs), 6)
+        for line in installs:
+            with self.subTest(line=line.strip()):
+                self.assertIn("--require-hashes --only-binary=:all:", line)
+        for block in workflow.split("- uses: astral-sh/setup-uv@")[1:]:
+            self.assertRegex(block.split("      - ", 1)[0], r"checksum: [0-9a-f]{64}\n")
 
     def test_ci_production_frontend_builds_use_production_shaped_synthetic_env_vars(self):
         ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
