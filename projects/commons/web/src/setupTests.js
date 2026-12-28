@@ -97,25 +97,35 @@ if (typeof document !== 'undefined') {
   // getByRole asks for the computed style of every candidate and its ancestors, but only reads `display` and
   // `visibility`. jsdom resolves all other properties up front, which was the largest cost in page tests. Resolve these
   // two with jsdom's own resolver, and the full style only when a test reads something else.
-  const requireJsdom = createRequire(import.meta.url);
-  const { getResolvedValue } = requireJsdom('jsdom/lib/jsdom/living/helpers/style-rules.js');
-  const { implForWrapper } = requireJsdom('jsdom/lib/jsdom/living/generated/utils.js');
-  const fullComputedStyle = window.getComputedStyle;
-  window.getComputedStyle = (element, pseudoElement) => {
-    const node = pseudoElement ? null : implForWrapper(element);
-    if (!node) return fullComputedStyle(element, pseudoElement);
-    let style;
-    const full = () => (style ??= fullComputedStyle(element));
-    const read = (property) => (
-      property === 'display' || property === 'visibility' ? getResolvedValue(node, property) : full().getPropertyValue(property)
-    );
-    return new Proxy({}, {
-      get(_, name) {
-        if (name === 'display' || name === 'visibility') return read(name);
-        if (name === 'getPropertyValue') return read;
-        const value = full()[name];
-        return typeof value === 'function' ? value.bind(full()) : value;
-      },
-    });
-  };
+  let getResolvedValue;
+  let implForWrapper;
+  try {
+    const requireJsdom = createRequire(import.meta.url);
+    ({ getResolvedValue } = requireJsdom('jsdom/lib/jsdom/living/helpers/style-rules.js'));
+    ({ implForWrapper } = requireJsdom('jsdom/lib/jsdom/living/generated/utils.js'));
+  } catch {
+    // Fall back to jsdom's built-in getComputedStyle if internal module paths change.
+  }
+  if (typeof getResolvedValue === 'function' && typeof implForWrapper === 'function') {
+    const fullComputedStyle = window.getComputedStyle;
+    window.getComputedStyle = (element, pseudoElement) => {
+      const node = !pseudoElement && element instanceof window.Element ? implForWrapper(element) : null;
+      if (!node) return fullComputedStyle(element, pseudoElement);
+      let style;
+      const full = () => (style ??= fullComputedStyle(element));
+      const read = (property) => (
+        property === 'display' || property === 'visibility' ? getResolvedValue(node, property) : full().getPropertyValue(property)
+      );
+      return new Proxy({}, {
+        get(_, name) {
+          if (name === 'display' || name === 'visibility') return read(name);
+          if (name === 'getPropertyValue') return read;
+          const value = full()[name];
+          return typeof value === 'function' ? value.bind(full()) : value;
+        },
+        has(_, name) { return name in full(); },
+        getPrototypeOf() { return Reflect.getPrototypeOf(full()); },
+      });
+    };
+  }
 }
