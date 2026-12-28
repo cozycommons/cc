@@ -539,6 +539,12 @@ def promote_shared(args):
         print(f"Wired {target['name']} to {{{{environment.*}}}} (added={added}, updated={updated}, skipped={skipped}).")
 
 
+def persistent_storages(raw):
+    if isinstance(raw, dict):
+        return raw.get("persistent_storages") or []
+    return raw or []
+
+
 def add_storage(args):
     single_line(name=args.name, mount_path=args.mount_path, host_path=args.host_path)
     if not STORAGE_NAME_RE.fullmatch(args.name):
@@ -553,7 +559,7 @@ def add_storage(args):
     token = load_token()
     app = find_app(token, args.app)
     path = f"/applications/{urllib.parse.quote(app['uuid'], safe='')}/storages"
-    existing = call(token, "GET", path) or []
+    existing = persistent_storages(call(token, "GET", path))
     if any(row.get("mount_path") == args.mount_path for row in existing):
         print(f"{app['name']}: storage for {args.mount_path} already configured (unchanged).")
         return
@@ -567,7 +573,7 @@ def add_storage(args):
         "host_path": args.host_path,
     })
     record(f"action=add-storage app={app['uuid']} name={args.name} mount={args.mount_path} host={args.host_path}")
-    verified = call(token, "GET", path) or []
+    verified = persistent_storages(call(token, "GET", path))
     if not any(row.get("mount_path") == args.mount_path and row.get("host_path") == args.host_path for row in verified):
         raise Failure("storage did not appear after update")
     print(f"Verified storage {args.host_path} -> {args.mount_path} on {app['name']}.")

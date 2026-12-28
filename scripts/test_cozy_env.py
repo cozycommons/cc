@@ -854,7 +854,7 @@ class CozyEnvTests(unittest.TestCase):
                 return self.apps
             if path == "/applications/a1/storages":
                 if method == "GET":
-                    return storages
+                    return {"file_storages": [], "persistent_storages": storages}
                 writes.append(body)
                 storages.append(body)
                 return {"id": 1}
