@@ -1333,13 +1333,13 @@ def test_content_head_etag_304_owned_image_cache_non_ascii_download_and_edges(tm
     assert head_full.headers['accept-ranges'] == 'bytes'
     assert head_full.headers['content-type'] == 'video/mp4'
     assert head_full.headers['cache-control'] == 'private, no-store'
-    assert 'bytes_served' not in fake.usage_calls[-1]
+    assert all('bytes_served' not in c for c in fake.usage_calls)
 
     head_range = reader.head(f'/fridge/c/{alice_ticket}/clip.mp4', headers={'Range': 'bytes=0-9'})
     assert head_range.status_code == 206 and head_range.content == b''
     assert head_range.headers['content-length'] == '10'
     assert head_range.headers['content-range'] == f'bytes 0-9/{len(video_bytes)}'
-    assert 'bytes_served' not in fake.usage_calls[-1]
+    assert all('bytes_served' not in c for c in fake.usage_calls)
 
     # 2. Owned image/* 200 OK -> private, max-age=3600; download=1, 206, shared, errors -> private, no-store
     poster_ok = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg')
