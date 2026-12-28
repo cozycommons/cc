@@ -161,6 +161,7 @@ WEB_INPUTS = (
     "projects/commons/backend/arcade/bo1_web/**",
     "projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs",
     "projects/commons/backend/arcade/game_web/cozy-load.css",
+    "projects/commons/backend/arcade/game_web/cozy-toy.mjs",
     "projects/commons/backend/fridge/share_games.json",
 )
 BACKEND_INPUTS = (
