@@ -34,6 +34,10 @@ class Queue:
         self.retention_seconds, self.next_prune = retention_seconds, 0.0
         Path(path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         Path(path).touch(mode=0o600, exist_ok=True)
+        # Closing the last connection checkpoints and deletes the WAL, which costs as much as the
+        # rollback journal did. Keep one idle connection open so each commit only appends to it.
+        self.keeper = self.connect(30, check_same_thread=False)
+        self.enable_wal(self.keeper)
         with self.transaction() as db:
             db.execute('''CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY, project TEXT NOT NULL, type TEXT NOT NULL,
@@ -49,10 +53,34 @@ class Queue:
                 worker TEXT PRIMARY KEY, capacity TEXT NOT NULL, types TEXT NOT NULL,
                 last_seen REAL NOT NULL, max_jobs INTEGER NOT NULL DEFAULT 1)''')
 
+    def connect(self, timeout, **options):
+        """Open a connection. `timeout` is its busy timeout; WAL mode is stored in the file itself."""
+        db = sqlite3.connect(self.path, timeout=timeout, **options)
+        db.row_factory = sqlite3.Row
+        # In WAL mode NORMAL survives a process crash. A power cut can lose the last commits, not corrupt the file.
+        db.execute('PRAGMA synchronous=NORMAL')
+        db.execute('PRAGMA cache_size=-16000')  # KiB
+        db.execute('PRAGMA temp_store=MEMORY')
+        return db
+
+    def enable_wal(self, db, timeout=30):
+        # SQLite may skip the busy timeout here, and the container being replaced can still hold a lock.
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                mode = db.execute('PRAGMA journal_mode=WAL').fetchone()[0]
+                break
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.01)
+        if mode != 'wal':
+            raise RuntimeError(f'Compute queue needs WAL mode, got {mode}')
+        db.execute('SELECT 1 FROM sqlite_master').fetchall()  # The first read opens the log and holds it open.
+
     @contextmanager
     def transaction(self, *, timeout=30):
-        db = sqlite3.connect(self.path, timeout=timeout)
-        db.row_factory = sqlite3.Row
+        db = self.connect(timeout)
         try:
             db.execute('BEGIN IMMEDIATE')
             yield db
