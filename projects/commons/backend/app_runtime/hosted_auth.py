@@ -646,6 +646,8 @@ class HostedAuth:
             session = self.new_session(self.settings.portal, **tokens)
             destination = '/'
             app_state = pending.get('app_state')
+            if app_state is None:
+                destination = '/manage'
             continuation = self.pending.get(app_state) if isinstance(app_state, str) else None
             if continuation and continuation.get('host'):
                 destination = '/_commons/authorize?' + urlencode({

@@ -17,6 +17,7 @@ describe('projects menu', () => {
     const trips = await screen.findByRole('link', { name: 'Trips' });
     expect(trips).toHaveAttribute('href', '/trips');
     expect(screen.getByRole('link', { name: 'Sprout' })).toHaveAttribute('href', 'https://sprout.cozycommons.dev');
+    expect(screen.queryByRole('link', { name: 'Cozy Apps directory' })).not.toBeInTheDocument();
     fireEvent.click(trips);
     expect(screen.queryByRole('navigation', { name: 'All projects' })).not.toBeInTheDocument();
   });
