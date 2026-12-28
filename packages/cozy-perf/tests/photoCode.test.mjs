@@ -135,7 +135,7 @@ test('errors sort into classes', () => {
   const cases = [
     [{ status: 401 }, 'auth_expired'], [{ status: 404 }, 'not_found'], [{ status: 503 }, 'overloaded'], [{ status: 429 }, 'overloaded'],
     [{ status: 422 }, 'http_4xx'], [{ status: 500 }, 'http_5xx'], [{ code: 'timeout' }, 'timeout'], [named('AbortError'), 'timeout'],
-    [new TypeError('Failed to fetch dynamically imported module: /a.js'), 'chunk_load'], [new TypeError('Failed to fetch'), 'network'],
+    [new TypeError('Failed to fetch dynamically imported module: /a.js'), 'chunk_load'], [new Error('Unable to preload CSS for /assets/a.css'), 'chunk_load'], [new TypeError('Failed to fetch'), 'network'],
     [new TypeError('Load failed'), 'network'], [named('QuotaExceededError'), 'storage'], [named('SyntaxError'), 'bad_data'],
     [new TypeError('x is undefined'), 'unknown'], [undefined, 'unknown'],
   ];

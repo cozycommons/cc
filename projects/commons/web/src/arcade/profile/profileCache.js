@@ -1,3 +1,5 @@
+import {optionalImport} from '../../optionalImport.js';
+
 const DEFAULT_TTL_MS = 60_000;
 
 const bucketsByFetch = new WeakMap();
@@ -122,7 +124,7 @@ export function invalidateUserCache(userId, prefix = '') {
 
 export function prefetchProfilePage() {
   if (!profilePagePromise) {
-    profilePagePromise = import('../ArcadeProfile.jsx').catch(() => {
+    profilePagePromise = optionalImport(() => import('../ArcadeProfile.jsx')).catch(() => {
       profilePagePromise = null;
     });
   }

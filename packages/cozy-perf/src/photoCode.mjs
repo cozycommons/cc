@@ -69,7 +69,7 @@ export function classifyError({ status, name, code, message } = {}) {
       ?? (status < 500 ? 'http_4xx' : 'http_5xx');
   }
   if (code === 'timeout' || /Abort|Timeout/.test(name)) return 'timeout';
-  if (/ChunkLoad|imported module|module script/i.test(name + message)) return 'chunk_load';
+  if (/ChunkLoad|imported module|module script|preload CSS/i.test(name + message)) return 'chunk_load';
   if (/Quota/.test(name)) return 'storage';
   if (/Syntax/.test(name)) return 'bad_data';
   return /fetch|network|load failed/i.test(message) ? 'network' : 'unknown';

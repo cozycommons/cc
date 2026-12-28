@@ -55,13 +55,16 @@ class WatchTests(unittest.TestCase):
         self.topic.write_text('local-only')
         self.topic.chmod(0o600)
         self.state = self.root / 'state.json'
-        config = patch.multiple(watch, API=self.base, INGEST=self.base, PLAYER=self.base,
+        config = patch.multiple(watch, SITE=self.base, API=self.base, INGEST=self.base, PLAYER=self.base,
                                 ONLINE=self.base + '/online', NTFY=self.base + '/',
                                 STATE=self.state, CONFIG=self.root)
         config.start()
         self.addCleanup(config.stop)
         self.server.requests = []
         self.routes = self.server.routes = {
+            '/arcade/kids': (200, 'text/html', b'<script type="module" src="/assets/index-first.js"></script>'),
+            '/assets/index-first.js': (200, 'application/javascript', b'import("./KidsArcade-abc_123.js")'),
+            '/assets/KidsArcade-abc_123.js': (200, 'text/javascript', b'run()'),
             '/online': (204, 'text/plain', b''),
             '/ready': self.json({'status': 'ready'}),
             '/v1/health': self.json({'ok': True}),
@@ -121,6 +124,51 @@ class WatchTests(unittest.TestCase):
         choices = [json.loads(body)['game'] for p, _, body in self.server.requests if p == '/arcade/sessions']
         self.assertEqual(choices, ['a', 'b', 'b', 'b', 'b', 'b'])
 
+    def test_shelf_rollout_checks_the_advertised_files_without_credentials(self):
+        self.assertEqual(self.sample(0)['checks']['shelf']['status'], 'ok')
+        del self.routes['/assets/index-first.js']
+        self.assertEqual(self.sample(5)['checks']['shelf']['stage'], 'entry')
+        self.assertIn('shelf entry HTTP 404', self.sample(10)['message'])
+        self.routes['/assets/index-first.js'] = (200, 'text/javascript', b'["assets/KidsArcade-new.js"]')
+        self.assertEqual(self.sample(15)['checks']['shelf']['stage'], 'kids bundle')
+        self.routes['/assets/KidsArcade-new.js'] = (200, 'text/html', b'fallback')
+        self.assertEqual(self.sample(20)['checks']['shelf']['error'], 'wrong content type')
+        self.routes['/assets/KidsArcade-new.js'] = (200, 'text/javascript', b'run()')
+        self.assertIn('recovered', self.sample(25)['message'])
+        self.assertFalse(any(auth for _, auth, _ in self.server.requests))
+
+    def test_shelf_checks_shared_assets_before_the_kids_bundle(self):
+        self.routes['/arcade/kids'] = (200, 'text/html', b'<script src="/assets/index-first.js"></script>'
+                                       b'<script defer src="/assets/boot.js"></script>'
+                                       b'<link rel="modulepreload" href="/assets/react-vendor.js">'
+                                       b'<link rel="stylesheet" href="/assets/app.css">')
+        for name, kind, mime in [('boot.js', 'script', 'text/javascript'),
+                                 ('react-vendor.js', 'script', 'text/javascript'),
+                                 ('app.css', 'style', 'text/css')]:
+            shelf = self.sample(0, dry=True)['checks']['shelf']
+            self.assertEqual((shelf['stage'], shelf['error']), (kind, 'HTTP 404'))
+            self.routes['/assets/' + name] = (200, mime, b'content')
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['status'], 'ok')
+
+    def test_shelf_checks_lazy_styles_and_sign_in_when_listed(self):
+        self.routes['/assets/index-first.js'] = (200, 'text/javascript', b'["assets/KidsArcade-abc_123.js",'
+                                                 b'"assets/KidsArcade-style.css","assets/LazySupabaseProvider-first.js",'
+                                                 b'"assets/LazySupabaseProvider-first.js","assets/Unrelated-other.js"]')
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['stage'], 'kids style')
+        self.routes['/assets/KidsArcade-style.css'] = (200, 'text/css', b'body{}')
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['stage'], 'sign-in module')
+        self.routes['/assets/LazySupabaseProvider-first.js'] = (200, 'text/javascript', b'run()')
+        self.server.requests.clear()
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['status'], 'ok')
+        self.assertEqual(sum('LazySupabaseProvider' in path for path, _, _ in self.server.requests), 1)
+
+    def test_shelf_requires_a_local_entry_and_a_bundle_reference(self):
+        self.routes['/assets/index-first.js'] = (200, 'text/javascript', b'run()')
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['error'], 'missing Kids bundle reference')
+        self.routes['/arcade/kids'] = (200, 'text/html', b'<link rel="modulepreload" href="/assets/index-first.js">'
+                                        b'<script src="https://example.invalid/assets/index-first.js"></script>')
+        self.assertEqual(self.sample(5, dry=True)['checks']['shelf']['error'], 'missing shelf entry')
+
     def test_pager_and_missing_keys(self):
         checks = self.sample(0, dry=True)['checks']
         self.assertFalse(self.state.exists())
@@ -144,6 +192,18 @@ class WatchTests(unittest.TestCase):
         self.assertIn('recovered', self.sample(31)['message'])
         pager['configured'] = False
         self.assertEqual(self.sample(36)['status'], 'failed')
+
+    def test_failed_pager_relays_only_pending_count_and_photo_code(self):
+        (self.root / 'perf.key').write_text('private-read')
+        launch = dict(name='private-name', code='CZ-TT6H-CYW2')
+        page = dict(count=8, told=2, failed_sends=4, closed_at=None, launches=[launch])
+        self.routes['/v1/pager'] = self.json(dict(configured=True, pages=[page]))
+        self.assertIsNone(self.sample(0)['message'])
+        self.sample(5)
+        self.assertEqual(self.notices(), ['Arcade watchdog: pager delivery failed, 6 unreported, latest CZ-TT6H-CYW2'])
+        launch['code'] = 'private-data'
+        self.assertEqual(self.sample(10)['checks']['pager']['error'], 'delivery failed, 6 unreported')
+        self.assertEqual(len(self.notices()), 1)
 
     def test_offline_sleep_confirmation_repeat_and_recovery(self):
         with patch.dict(self.routes, {'/ready': (503, 'text/plain', b'private-error')}):

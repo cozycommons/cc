@@ -26,7 +26,9 @@ import {
 import { followSession } from '../auth/sessionSync.js';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { useSupabase } from '../contexts/SupabaseContext';
-import { lazyWithRecovery } from '../lazyWithRecovery.js';
+import { lazyPartWithRecovery } from '../lazyWithRecovery.js';
+import { optionalImport } from '../optionalImport.js';
+import { sharedImport } from '../sharedImport.js';
 import {
   addMatchNote,
   deleteMatchNote,
@@ -79,9 +81,10 @@ import '../design/commons-theme.css';
 import './coach.css';
 import './habit.css';
 
-const loadViewerChunk = () => import('./CoachViewer3D.jsx');
+const loadViewerChunk = sharedImport(() => import('./CoachViewer3D.jsx'));
+const preloadViewerChunk = () => { optionalImport(loadViewerChunk).catch(() => {}); };
 const matchNotesApi = { addMatchNote, deleteMatchNote, listMatchNotes };
-const CoachViewer3D = lazyWithRecovery(loadViewerChunk);
+const CoachViewer3D = lazyPartWithRecovery(loadViewerChunk);
 
 const TAB_ORDER = ['today', 'review', 'week', 'matches', 'lab'];
 const OWNER_PAGES = [...TAB_ORDER, 'queue', 'reels', 'trends', 'maps', 'playbooks'];
@@ -1109,7 +1112,7 @@ function CoachWorkspace({ token, userId }) {
   }
 
   function warm3D(mapMeta, matchId = null, replaySha256 = null) {
-    loadViewerChunk().catch(() => {});
+    preloadViewerChunk();
     prefetchCoach3DSession({
       token: tokenRef.current,
       gameId,
@@ -1134,7 +1137,7 @@ function CoachWorkspace({ token, userId }) {
     if (isCloudMatch) {
       warm3D(mapMeta, matchId, replaySha256);
     } else {
-      loadViewerChunk().catch(() => {});
+      preloadViewerChunk();
     }
     const cleanRound = initialRound != null && Number.isFinite(Number(initialRound)) ? Math.max(0, Number(initialRound)) : null;
     dismissedStudyRef.current = null;
@@ -3002,7 +3005,7 @@ function SharedCoachView() {
     let active = true;
     setLoading(true);
     setError('');
-    loadViewerChunk().catch(() => {});
+    preloadViewerChunk();
     getSharedCoachMatch(shareToken || '')
       .then((data) => {
         if (!active) return;
