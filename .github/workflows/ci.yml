@@ -65,6 +65,9 @@ jobs:
           python3 -m unittest discover -s scripts -p test_prune_ghcr_versions.py -v
           python3 -m unittest discover -s scripts -p test_cozy_rollback.py -v
           python3 -m unittest discover -s scripts -p test_verify_backups.py -v
+          python3 -m unittest discover -s scripts -p test_offsite_backup.py -v
+          python3 -m unittest discover -s scripts -p test_cozy_qos.py -v
+          python3 -m unittest discover -s scripts -p test_cozy_firewall_guard.py -v
           python3 -m unittest discover -s scripts -p test_deploy_metrics.py -v
           python3 -m unittest discover -s scripts -p test_ghcr_deploy.py -v
           python3 -m unittest discover -s scripts -p test_ghcr_sync.py -v

@@ -39,13 +39,29 @@ Follow the placement order before adding any new container on `cozy-vps`:
 
 ## 4. Elasticity & cgroup v2 QoS prioritization
 
-On `cozy-vps`, containers should burst freely when the host is idle while strictly protecting interactive latency under load (`/usr/local/sbin/cozy-qos-apply.sh` + `cozy-qos.timer`):
+On `cozy-vps`, containers should burst freely when the host is idle while strictly protecting interactive latency under load ([`cozy-qos-apply.sh`](../scripts/cozy-qos-apply.sh), installed in `/usr/local/sbin` and run by `cozy-qos.timer`):
 
 | Tier | Workload examples | CPU shares | Memory policy |
 | --- | --- | ---: | --- |
-| **Tier 0 — Real-Time / Interactive** | `coolify-proxy`, `cozy-commons` API & web, `cozy-halo-server` (when awake), `cc-apps-hosted-proxy` | `2048` | Protected `memory.low` floor (`32–64 MiB`) + elastic burst |
-| **Tier 1 — Elastic Batch / Secondary** | `crowdset`, `chat`, `cc-apps-hosted-manager` | `256` | Soft throttle `memory.high` (`128 MiB–1 GiB`) so cold pages smoothly compress into `zram0` before hitting hard limits |
+| **Tier 0 — Real-Time / Interactive** | `coolify-proxy`, `backend`, `frontend`, `cozy-halo-server` and `cozy-mcbeta-server` (when awake), `cc-apps-hosted-proxy` | `2048` | Protected `memory.low` floor (`16–64 MiB`) + elastic burst |
+| **Tier 1 — Elastic Batch / Secondary** | `Crowdset`, `Compute`, `chat-*`, `cc-apps-hosted-manager` | `256` | Soft throttle `memory.high` (`128 MiB–1 GiB`) so cold pages smoothly compress into `zram0` before hitting hard limits |
 | **Tier 2 — Control Plane & Builders** | `coolify`, `coolify-db`, `coolify-redis`, `coolify-sentinel`, `coolify-log-drain` | `256` | Soft throttle `memory.high` (`64–384 MiB`) so background jobs never add latency to live traffic |
+
+The script matches container names and the `coolify.resourceName` or `coolify.name` label,
+so a redeploy or a new app UUID keeps its tier. It lists containers without a tier and leaves
+them alone. It also raises `memory.low` on the parent slice to the sum of the container floors,
+because the kernel ignores a child's floor above its parent's. To add or move a workload, edit the two
+`profile_for_` functions, then preview with `sudo cozy-qos-apply.sh --dry-run`.
+
+Hard limits are separate. `cozy-env configure-limits <app>` sets them from the Dockerfile
+path, or from the image name for GHCR apps:
+
+| GHCR image | Memory | CPUs | Images kept |
+| --- | ---: | ---: | ---: |
+| `commons-web` | `256m` | `1` | 2 |
+| `commons-compute` | `512m` | `1` | 2 |
+| `commons-crowdset` | `2g` | `2` | 2 |
+| `commons-backend` | unchanged | unchanged | 2 |
 
 ## 5. Disk, storage & host hygiene defaults
 

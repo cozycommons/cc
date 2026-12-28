@@ -176,6 +176,50 @@ class CozyEnvTests(unittest.TestCase):
         self.assertEqual(app["limits_memory"], "512m")
         self.assertEqual(app["limits_cpus"], "1")
 
+    def test_configure_limits_uses_the_image_for_registry_apps(self):
+        expected = {
+            "commons-web": {"limits_memory": "256m", "limits_cpus": "1", "docker_images_to_keep": 2},
+            "commons-compute": {"limits_memory": "512m", "limits_cpus": "1", "docker_images_to_keep": 2},
+            "commons-crowdset": {"limits_memory": "2g", "limits_cpus": "2", "docker_images_to_keep": 2},
+            "commons-backend": {"docker_images_to_keep": 2},
+        }
+        for image, limits in expected.items():
+            with self.subTest(image=image):
+                # A converted app can keep its old Dockerfile path. The image must win.
+                app = {
+                    "build_pack": "dockerimage",
+                    "docker_registry_image_name": f"ghcr.io/cozycommons/{image}",
+                    "dockerfile_location": "/projects/commons/backend/crowdset/Dockerfile",
+                    "settings": {},
+                }
+                writes = []
+
+                def api(token, method, path, body=None):
+                    if path == "/applications":
+                        return self.apps
+                    if method == "PATCH":
+                        writes.append((path, body))
+                        app.update(body)
+                        app["settings"].update(body)
+                    return app
+
+                with patch.object(cozy_env, "call", api):
+                    self.assertEqual(self.run_cli("configure-limits", "backend")[0], 0)
+                    self.assertEqual(writes, [])
+                    self.assertEqual(self.run_cli("configure-limits", "backend", "--apply")[0], 0)
+                self.assertEqual(writes, [("/applications/a1", limits)])
+
+    def test_configure_limits_refuses_unknown_sources(self):
+        dockerfile = "/projects/commons/backend/compute/Dockerfile"
+        for app in (
+            {"build_pack": "dockerimage", "docker_registry_image_name": "ghcr.io/cozycommons/other",
+             "dockerfile_location": dockerfile},
+            {"build_pack": "dockerimage", "dockerfile_location": dockerfile},
+            {"build_pack": "dockerfile", "docker_registry_image_name": "ghcr.io/cozycommons/commons-web"},
+        ):
+            with self.subTest(app=app), patch.object(cozy_env, "call", side_effect=[self.apps, app]):
+                self.assertEqual(self.run_cli("configure-limits", "backend", "--apply")[0], 1)
+
     def test_configure_registry_validates_ghcr_and_applies(self):
         app = {"build_pack": "dockerimage", "docker_registry_image_name": None, "docker_registry_image_tag": None}
         writes = []

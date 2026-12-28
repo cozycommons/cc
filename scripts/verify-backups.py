@@ -122,13 +122,13 @@ def snapshot_and_verify_sqlite(db_path, snapshot_dir=None, keep=7):
         }
 
 
-def verify_volume_archive(volume_dir):
-    """Extract newest volume tarball into a temp dir safely and verify structure/SQLite integrity."""
+def verify_volume_archive(volume_dir, pattern="*.tar.gz"):
+    """Extract newest matching volume tarball into a temp dir safely and verify structure/SQLite integrity."""
     volume_dir = Path(volume_dir)
     if not volume_dir.is_dir():
         return {"ok": True, "skipped": True, "reason": "no volume backup directory"}
     archives = sorted(
-        volume_dir.rglob("*.tar.gz"),
+        volume_dir.rglob(pattern),
         key=lambda p: (p.stat().st_mtime, p.name),
         reverse=True,
     )

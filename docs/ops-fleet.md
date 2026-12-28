@@ -75,7 +75,7 @@ The token itself can change more in Coolify than this command does, and anyone w
    - `coolify-cli` does **not** have a dry-run mode — verify the target UUID with `coolify app list` before restarting or deploying.
    - For Cozy Arcade MCP tools (`arcade_publish_github`, `arcade_prune`, `arcade_activate`), always run `dry_run=true` first and inspect the exact digest, games, or reclaimed bytes before executing with `dry_run=false`.
 4. **Never inspect Coolify's internal database or dump container secret values:** Treat Coolify's Postgres DB and `APP_KEY` as off-limits to agents. When checking whether an env var is present on a container, list **key names only**.
-5. **Per-machine SSH keys & passwordless SSH hardening:** Prefer one SSH key per workstation in `authorized_keys` (commented with hostname for single-machine revocation) with `PasswordAuthentication no`, 2FA enabled on Coolify admin accounts, and Coolify's raw HTTP port (`8000`) restricted from the public interface.
+5. **Per-machine SSH keys & passwordless SSH hardening:** Prefer one SSH key per workstation in `authorized_keys` (commented with hostname for single-machine revocation) with `PasswordAuthentication no`, 2FA enabled on Coolify admin accounts, and Coolify's raw ports (`8000`, `6001`, `6002`) blocked on the public interface by the [firewall guard](#firewall-guard-for-coolifys-raw-ports).
 
 ---
 
@@ -202,3 +202,58 @@ health probes and mounts. A registry cutover is a separate deployment change.
   backup + `PRAGMA integrity_check` restore drill on Compute's `jobs.sqlite3` (retaining 7
   rolling snapshots), and verifies Cozy Chat volume backup archives in an isolated temporary
   directory.
+
+## Firewall guard for Coolify's raw ports
+
+UFW does not filter ports that Docker publishes.
+[`scripts/cozy-firewall-guard.sh`](../scripts/cozy-firewall-guard.sh) drops new TCP connections
+to `8000`, `6001` and `6002` that arrive on the public interface, for IPv4 and IPv6. HTTPS
+through Traefik, loopback, Tailscale and Docker bridges are unaffected.
+
+Before installing it, confirm that the Coolify dashboard, its live updates and its terminal work
+through their HTTPS domain. Then, on the server, from a checkout of `main`:
+
+```bash
+sudo install -m 0755 scripts/cozy-firewall-guard.sh /usr/local/sbin/cozy-firewall-guard
+sudo install -m 0644 scripts/systemd/cozy-firewall-guard.service /etc/systemd/system/
+sudo cozy-firewall-guard                 # preview, check the interface it found
+sudo systemctl daemon-reload
+sudo systemctl enable --now cozy-firewall-guard
+```
+
+- The unit runs again after a reboot or a Docker restart. On boot, the ports are open for the few
+  seconds between Docker starting its containers and the unit finishing.
+- Confirm from a machine outside Tailscale that the ports time out, and on the server that
+  `curl -I http://127.0.0.1:8000` still answers.
+- Pass `--iface NAME` if the public interface does not hold the default route.
+- To undo it, disable the unit and run `sudo iptables -F COZY-FW-GUARD` and
+  `sudo ip6tables -F COZY-FW-GUARD`.
+
+## Encrypted off-host backups
+
+[`scripts/offsite-backup.py`](../scripts/offsite-backup.py) bundles a fresh, checked snapshot of
+Compute's database and the newest Cozy Chat volume archive into one encrypted file. It never
+reads Coolify's database or its dumps. Install it as `/usr/local/sbin/cozy-offsite-backup` next to
+`cozy-verify-backups`, and create the passphrase once:
+
+```bash
+sudo install -d -m 0700 /etc/cozy-backups
+sudo sh -c 'umask 077; set -C; openssl rand -hex 32 > /etc/cozy-backups/passphrase'
+sudo cozy-offsite-backup --verify-decrypt
+```
+
+- **Store the passphrase in a password manager.** Without a copy off the server, the bundles
+  cannot be read after the server is lost.
+- Bundles go to `/var/backups/cozy-offsite`, and the newest 7 are kept. A missing source, a failed
+  check or a Chat archive older than 8 days (`--max-chat-age-hours`) fails the run.
+- `--fridge-cmd 'COMMAND {bundle}'` uploads the new bundle. It runs without a shell, and a failed
+  upload exits 1 and keeps the bundle. Without this option nothing leaves the server.
+- Check a downloaded bundle with `--verify-decrypt BUNDLE`. It compares the HMAC and every
+  file's SHA-256 without writing the decrypted files to disk.
+
+To restore without the script, unpack the bundle with `tar`, then:
+
+```bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 \
+  -in payload.tar.gz.enc -out payload.tar.gz -pass file:passphrase
+```

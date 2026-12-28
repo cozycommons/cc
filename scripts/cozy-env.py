@@ -227,6 +227,27 @@ APP_LIMITS = {
         "docker_images_to_keep": 2,
     },
 }
+# Image-based apps have no Dockerfile path, so the image name selects their profile.
+REGISTRY_LIMITS = {
+    "ghcr.io/cozycommons/commons-web": {
+        "limits_memory": "256m",
+        "limits_cpus": "1",
+        "docker_images_to_keep": 2,
+    },
+    "ghcr.io/cozycommons/commons-compute": {
+        "limits_memory": "512m",
+        "limits_cpus": "1",
+        "docker_images_to_keep": 2,
+    },
+    "ghcr.io/cozycommons/commons-crowdset": {
+        "limits_memory": "2g",
+        "limits_cpus": "2",
+        "docker_images_to_keep": 2,
+    },
+    "ghcr.io/cozycommons/commons-backend": {
+        "docker_images_to_keep": 2,
+    },
+}
 CLEANUP_PROFILE = {
     "force_docker_cleanup": False,
     "docker_cleanup_threshold": 80,
@@ -276,11 +297,14 @@ def configure_limits(args):
     app = find_app(token, args.app)
     path = f"/applications/{urllib.parse.quote(app['uuid'], safe='')}"
     current = call(token, "GET", path)
-    location = current.get("dockerfile_location")
-    if location not in APP_LIMITS:
-        raise Failure("unsupported Dockerfile for resource limits profile")
-    desired = APP_LIMITS[location]
-    print(f"{app['name']} {location}: apply resource guardrails")
+    if current.get("build_pack") == "dockerimage":
+        source, profiles = current.get("docker_registry_image_name"), REGISTRY_LIMITS
+    else:
+        source, profiles = current.get("dockerfile_location"), APP_LIMITS
+    if source not in profiles:
+        raise Failure("unsupported Dockerfile or image for resource limits profile")
+    desired = profiles[source]
+    print(f"{app['name']} {source}: apply resource guardrails")
     for key, value in desired.items():
         cur = current.get("settings", {}).get(key) if key == "docker_images_to_keep" else current.get(key)
         print(f"  {key}: {cur!r} -> {value!r}")

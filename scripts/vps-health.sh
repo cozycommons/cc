@@ -73,12 +73,14 @@ PY
 }
 
 show_live() {
+  local cpus
+  cpus="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+
   echo "=== VPS HEALTH ($(date -u +%Y-%m-%dT%H:%M:%SZ)) ==="
   uptime
 
   echo
-  echo "--- CPU & PRESSURE (watch load above the CPU count, wa>10, st>5) ---"
-  echo "CPUs: $(nproc)"
+  echo "--- CPU & PRESSURE ($cpus vCPU; watch load>$cpus, wa>10, st>5) ---"
   vmstat 1 2 | awk 'NR == 2 || NR == 4'
   for resource in cpu memory io; do
     if [ -r "/proc/pressure/$resource" ]; then
