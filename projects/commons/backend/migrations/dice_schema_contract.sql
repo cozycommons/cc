@@ -471,3 +471,6 @@ SELECT public.commons_test_connect_readiness();
 
 -- 0126: Agent traffic told apart from people in the analytics views.
 SELECT public.analytics_agents_readiness();
+
+-- 0127: A receipt for each live-room match, so one that is sent again is counted once.
+-- arcade_readiness() above now attests the receipts table, its grants and the function grants.

@@ -262,14 +262,24 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     const quiet = page.count === page.told;
     const message = quiet ? quietMessage(page) : failureMessage(page, JSON.parse(page.launches));
     const pageBody = { topic: topic?.trim(), ...message };
-    let failure = pageBody.topic
-      ? await this.post(NTFY_URL, pageBody, token ? { Authorization: `Bearer ${token.trim()}` } : {})
-      : "topic_missing";
     const key = this.env.PAGER_RELAY_KEY;
-    if (key && (failure === "timeout" || failure === "network")) {
+    const relay = async (signingKey: string) => {
       const envelope = { sent: Math.floor(this.now() / SECOND), page: pageBody };
-      const relay = await this.post(RELAY_URL, envelope, { "X-Cozy-Page": await signPage(key, envelope) });
-      failure = relay ? `${failure}_relay_${relay}` : null;
+      return this.post(RELAY_URL, envelope, { "X-Cozy-Page": await signPage(signingKey, envelope) });
+    };
+    let failure: string | null;
+    if (!pageBody.topic) {
+      failure = "topic_missing";
+    } else if (key && page.delivery_error === "http_429") {
+      // The previous alarm recorded the rate limit. Only try the relay after dueAt's backoff.
+      const error = await relay(key);
+      failure = error ? `relay_${error}` : null;
+    } else {
+      failure = await this.post(NTFY_URL, pageBody, token ? { Authorization: `Bearer ${token.trim()}` } : {});
+      if (key && (failure === "timeout" || failure === "network")) {
+        const error = await relay(key);
+        failure = error ? `${failure}_relay_${error}` : null;
+      }
     }
     if (failure) {
       console.error(JSON.stringify({

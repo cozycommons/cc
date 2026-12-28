@@ -1,6 +1,6 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import StudioControls from '../apartment-3d/StudioControls';
+import StudioControls from '@cozy/apartment-3d/StudioControls.jsx';
 import FloorPlanOverlay from './FloorPlanOverlay';
 
 const Apartment3DView = React.forwardRef(function Apartment3DView(
@@ -121,7 +121,7 @@ const Apartment3DView = React.forwardRef(function Apartment3DView(
         aria-label="Interactive 3D apartment dollhouse. Drag or use arrows to orbit, scroll or use plus and minus to zoom, press F to fit."
       />
       {webglReady && (
-        <StudioControls engine={engineRef} rooms={layout?.rooms ?? []} hidden={lost}
+        <StudioControls Button={Button} engine={engineRef} rooms={layout?.rooms ?? []} hidden={lost}
           onFocus={devices.some((device) => device.entity_id === selectedId)
             ? () => engineRef.current?.focusDevice(selectedId) : null} />
       )}

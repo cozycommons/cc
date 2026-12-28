@@ -234,3 +234,28 @@ test("a timeout uses the API relay and only a receipt clears pending loads", asy
   await ring(11 * MINUTE);
   expect(await perf.pager()).toMatchObject({ pages: [{ closed_at: expect.any(String) }] });
 });
+
+test("a direct 429 waits for backoff before the relay takes the next attempt", async () => {
+  const env = { NTFY_TOPIC: "topic", PAGER_RELAY_KEY: "k".repeat(64) };
+  await perf.setPager(env, true);
+  await send([stuck()]);
+  expect(await ring()).toMatchObject({ posts: [{ url: NTFY }], wake: NOW + MINUTE / 2 });
+  await perf.forget();
+  expect((await ring(MINUTE / 2 - 1)).posts).toEqual([]);
+  await perf.setPager(env);
+  expect((await ring(MINUTE / 2)).posts.map(p => p.url)).toEqual(["https://api.cozycommons.dev/internal/perf/page"]);
+  expect(await perf.pager()).toMatchObject({ pages: [{ told: 1, failed_sends: 0, delivery_error: null }] });
+});
+
+test("a rejected relay after 429 keeps the batch and retries directly after the next backoff", async () => {
+  const env = { NTFY_TOPIC: "topic", PAGER_RELAY_KEY: "k".repeat(64) };
+  await perf.setPager(env, true);
+  await send([stuck()]);
+  await ring();
+  expect(await ring(MINUTE / 2)).toMatchObject({
+    posts: [{ url: "https://api.cozycommons.dev/internal/perf/page" }], wake: NOW + 1.5 * MINUTE,
+  });
+  expect(await perf.pager()).toMatchObject({ pages: [{ told: 0, failed_sends: 2, delivery_error: "relay_http_429" }] });
+  await perf.setPager(env);
+  expect((await ring(1.5 * MINUTE)).posts.map(p => p.url)).toEqual([NTFY]);
+});

@@ -21,6 +21,7 @@ COPY projects/commons/web/ ./
 # Keep that path available in the build image as new systems are added.
 COPY packages/design-system/ /repo/packages/design-system/
 COPY packages/canvas/ /repo/packages/canvas/
+COPY packages/apartment-3d/ /repo/packages/apartment-3d/
 COPY projects/workout/frontend/src/ /repo/projects/workout/frontend/src/
 COPY packages/cozy-perf/src/ /repo/packages/cozy-perf/src/
 # The Black Ops page and the game page share these save rules.

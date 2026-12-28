@@ -63,7 +63,7 @@ from .web_profiles import (
     verify_launch_ticket,
     verify_profile_token,
 )
-from . import controls, external_services, github_releases, guest, kids_files, practice, wire
+from . import controls, external_services, github_releases, guest, kids_files, practice, rooms_worker, wire
 from .bo1_fridge import router as bo1_fridge_router
 from .bo1_relay import router as bo1_relay_router
 from .bo1_rooms import router as bo1_rooms_router
@@ -85,6 +85,7 @@ from .vault_routes import router as vault_router
 
 router = APIRouter()
 router.include_router(rooms_router)
+router.include_router(rooms_worker.router)
 router.include_router(matches_router)
 router.include_router(performance_router)
 router.include_router(recipes_router)
@@ -449,7 +450,7 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
 SHELL_PRACTICE = "shell-practice"
 SHELL_HUB = "rstris"
 # The address a movie's flash.net.Socket connects to for live rooms. It never
-# resolves: the frame maps it to /arcade/rooms/stream through Ruffle's socketProxy.
+# resolves: the frame maps it to /arcade/rooms/stream, or to the rooms Worker, through Ruffle's socketProxy.
 ROOMS_SOCKET = {"host": "arcade-rooms.invalid", "port": 443}
 
 
@@ -488,7 +489,8 @@ def with_rooms(request: Request, payload: dict, state, user_id: str, profile: di
         rooms["room"] = choice.room
         if choice.rejoin:
             rooms["rejoin"] = True
-    return {**payload, "rooms": rooms}
+    live = rooms_worker.live_worker(request.app)
+    return {**payload, "rooms": rooms, **(rooms_worker.launch_fields(live, payload, user_id) if live else {})}
 
 
 def shell_mode(bundle: Package, game_id: str) -> str | None:
@@ -1013,6 +1015,8 @@ def frame(request: Request):
     # 'self' covers a same-origin WebSocket in current browsers; naming the stream
     # keeps the socket proxy working where 'self' does not match ws(s) schemes.
     rooms = " " + rooms_stream_url(request) if getattr(request.app.state, "arcade_rooms", None) else ""
+    if live := rooms_worker.live_worker(request.app):
+        rooms += " " + live.stream_url
     policy = ("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
               f"connect-src 'self'{rooms}; img-src 'self' data: blob:; media-src 'self' blob: data:; "
               "object-src 'none'; base-uri 'none'; form-action 'none'; "

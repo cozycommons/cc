@@ -197,6 +197,72 @@ class CozyEnvTests(unittest.TestCase):
         self.assertEqual(app["docker_registry_image_name"], "ghcr.io/cozycommons/commons-backend")
         self.assertEqual(app["docker_registry_image_tag"], "sha-123456789abc")
 
+    def test_create_dockerimage_and_cutover_domain(self):
+        projects = [{"uuid": "p1", "name": "Cozy Commons"}]
+        servers = [{"uuid": "s1", "name": "Production VPS"}]
+        apps = [
+            {"uuid": "old1", "name": "frontend", "build_pack": "dockerfile", "fqdn": "https://cozycommons.dev"},
+            {"uuid": "new1", "name": "frontend-ghcr", "build_pack": "dockerimage", "fqdn": ""},
+        ]
+        writes = []
+
+        def api(token, method, path, body=None):
+            if path == "/projects":
+                return projects
+            if path == "/servers":
+                return servers
+            if path == "/applications":
+                return apps
+            if path == "/applications/old1" and method == "GET":
+                return apps[0]
+            if path == "/applications/new1" and method == "GET":
+                return apps[1]
+            if method == "POST" and path == "/applications/dockerimage":
+                writes.append((method, path, body))
+                return {"uuid": "new1"}
+            if method == "PATCH":
+                writes.append((method, path, body))
+                return {}
+            raise AssertionError(f"unexpected {method} {path}")
+
+        with patch.object(cozy_env, "call", api):
+            code, _ = self.run_cli(
+                "create-dockerimage",
+                "--project", "Cozy Commons",
+                "--server", "Production VPS",
+                "--name", "frontend-ghcr",
+                "--image", "ghcr.io/cozycommons/commons-web",
+                "--tag", "sha-711f9a9b27b8",
+                "--apply",
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(writes[0][0], "POST")
+            self.assertEqual(writes[1][0], "PATCH")
+            writes.clear()
+
+            # Preview cutover makes no writes
+            code, _ = self.run_cli("cutover-domain", "--old-app", "frontend", "--new-app", "frontend-ghcr")
+            self.assertEqual((code, writes), (0, []))
+
+            # Apply cutover archives old app and moves domain to new app
+            code, _ = self.run_cli(
+                "cutover-domain", "--old-app", "frontend", "--new-app", "frontend-ghcr", "--apply"
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(writes[0], (
+                "PATCH", "/applications/old1",
+                {"name": "frontend-legacy-dockerfile", "domains": "", "is_auto_deploy_enabled": False},
+            ))
+            self.assertEqual(writes[1], (
+                "PATCH", "/applications/new1",
+                {
+                    "name": "frontend",
+                    "domains": "https://cozycommons.dev",
+                    "redirect": "both",
+                    "is_force_https_enabled": True,
+                },
+            ))
+
     def test_adds_a_runtime_only_setting(self):
         code, out = self.run_cli("set", "backend", "NEW", stdin=SECRET + "\n")
         self.assertEqual(code, 0, out)

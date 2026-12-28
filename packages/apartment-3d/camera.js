@@ -1,4 +1,4 @@
-import { clipWall } from './architecture';
+import { clipWall } from './architecture.js';
 import { Box3, MathUtils, Vector3 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 

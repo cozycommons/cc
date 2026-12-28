@@ -34,6 +34,7 @@ jobs:
       chat: ${{ steps.select.outputs.chat }}
       fridge: ${{ steps.select.outputs.fridge }}
       arcade-relay: ${{ steps.select.outputs.arcade-relay }}
+      arcade-rooms: ${{ steps.select.outputs.arcade-rooms }}
       crowdset: ${{ steps.select.outputs.crowdset }}
       crowdset-container: ${{ steps.select.outputs.crowdset-container }}
       frontend_files: ${{ steps.select.outputs.frontend_files }}
@@ -67,6 +68,7 @@ jobs:
           python3 -m unittest discover -s scripts -p test_verify_backups.py -v
           python3 -m unittest discover -s scripts -p test_deploy_metrics.py -v
           python3 -m unittest discover -s scripts -p test_ghcr_deploy.py -v
+          python3 -m unittest discover -s scripts -p test_ghcr_sync.py -v
           python3 -m unittest discover -s scripts -p test_vps_health_trend.py -v
           python3 -m unittest discover -s scripts -p test_fridge_vod_prep.py -v
           python3 -m unittest discover -s scripts -p test_migrations.py -v
@@ -266,6 +268,27 @@ jobs:
           test -z "$(gofmt -l .)"
           go vet ./...
           go test -race -count=1 ./...
+
+  arcade-rooms:
+    needs: changes
+    if: needs.changes.outputs.arcade-rooms == 'true'
+    timeout-minutes: 5
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: projects/arcade-rooms/package-lock.json
+      - name: Verify the arcade rooms Worker
+        working-directory: projects/arcade-rooms
+        run: |
+          npm ci --ignore-scripts
+          npm run deploy:check
+          npx wrangler deploy --dry-run
 
   compute:
     needs: changes
@@ -919,7 +942,7 @@ jobs:
           CI_NEEDS: ${{ toJSON(needs) }}
 
   backend:
-    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, cozy-apps, app-edge, chat, clients, fridge, arcade-relay, supply-chain, lint]
+    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, cozy-apps, app-edge, chat, clients, fridge, arcade-relay, arcade-rooms, supply-chain, lint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
