@@ -115,6 +115,7 @@ SMART_HOME_SOURCES = (*COMMONS_SHELL, "packages/apartment-3d/", *(WEB + name for
     "sandboxConstants.js", "src/auth/authHint.js", "src/auth/sessionSync.js", "src/lib/", "src/runtimeConfig.js", "src/smart-home/",
 )))
 BUNDLED_SOURCES = {"projects/chefs": COMMONS_SHELL, "projects/smart-home": SMART_HOME_SOURCES}
+TEST_FILE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
 SHARED_WEB_DIRS = ("src/json-render/", "src/components/ui/", "src/lib/")
 SHARED_WEB_FILES = {
     "src/design/commons-theme.css", "src/design/shadcn-theme.css",
@@ -268,10 +269,12 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
             project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"projects/commons/web/src/{p}/", f"projects/commons/web/public/{p}/"))), None)
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
             arcade = relative.startswith(ARCADE_WEB)
-            full_arcade |= arcade or relative.startswith(("src/auth/", "src/contexts/")) or relative in ARCADE_SHARED_FILES
-            crowdset_build |= project in {"crowdset", "design"} or (
-                project is None and not arcade and not relative.startswith("e2e/")
-            )
+            # No page imports a test, so the arcade smoke and one frontend build cover a test-only edit.
+            if not TEST_FILE.search(relative):
+                full_arcade |= arcade or relative.startswith(("src/auth/", "src/contexts/")) or relative in ARCADE_SHARED_FILES
+                crowdset_build |= project in {"crowdset", "design"} or (
+                    project is None and not arcade and not relative.startswith("e2e/")
+                )
         elif path.startswith("packages/apartment-3d/"):
             frontend.add("floor-planner")
         elif path.startswith("packages/design-system/"):
@@ -381,7 +384,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
     frontend_tests = sorted(
         path.removeprefix("projects/commons/web/") for path in test_files
         if path.startswith("projects/commons/web/") and not path.startswith("projects/commons/web/e2e/")
-        and re.search(r"\.(test|spec)\.[cm]?[jt]sx?$", path)
+        and TEST_FILE.search(path)
         and frontend and (
             not any(path.startswith(f"projects/commons/web/src/{p}/") for p in FRONTEND_PROJECTS)
             or any(path.startswith(f"projects/commons/web/src/{p}/") for p in frontend)

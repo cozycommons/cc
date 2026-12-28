@@ -98,6 +98,7 @@ jobs:
           DEPENDENCY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         id: osv
+        if: github.event_name != 'merge_group'
         with:
           path: ${{ runner.temp }}/osv-scanner
           key: linux-amd64-osv-scanner-v2.7.0
@@ -158,6 +159,7 @@ jobs:
       - run: npx --no-install oxlint -c .oxlintrc.json .
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         id: linters
+        if: github.event_name != 'merge_group'
         with:
           path: |
             ${{ runner.temp }}/hadolint
@@ -254,6 +256,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: projects/fridge/go.mod
+          cache: ${{ github.event_name != 'merge_group' }}
           cache-dependency-path: projects/fridge/go.sum
       - name: Format, vet and test
         working-directory: projects/fridge
@@ -274,6 +277,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: projects/arcade-relay/go.mod
+          cache: ${{ github.event_name != 'merge_group' }}
           cache-dependency-path: projects/arcade-relay/go.sum
       - name: Format, vet and test
         working-directory: projects/arcade-relay
@@ -294,7 +298,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ github.event_name != 'merge_group' && 'npm' || '' }}
           cache-dependency-path: projects/arcade-rooms/package-lock.json
       - name: Verify the arcade rooms Worker
         working-directory: projects/arcade-rooms
@@ -610,7 +614,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.event_name != 'merge_group' && 'npm' || '' }}
           cache-dependency-path: projects/commons/web/package-lock.json
       - run: npm ci
       - name: Test affected frontend projects
@@ -640,7 +644,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.event_name != 'merge_group' && 'npm' || '' }}
           cache-dependency-path: projects/commons/web/package-lock.json
       - run: npm ci
       - run: npm run lint
@@ -944,7 +948,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ github.event_name != 'merge_group' && 'npm' || '' }}
           cache-dependency-path: projects/commons/web/package-lock.json
       - run: npm ci
       - run: npm run build

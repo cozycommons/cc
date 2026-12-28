@@ -147,6 +147,20 @@ class SelectionTests(unittest.TestCase):
                     self.assertTrue(plan["frontend-container"])
         self.assertEqual(ci.select([], TEST_FILES, event_name="workflow_dispatch")["arcade_shards"], full)
 
+    def test_test_only_edits_keep_the_smoke_but_skip_the_full_arcade_and_crowdset_builds(self):
+        for relative in ("src/arcade/Arcade", "src/auth/sessionSync", "src/components/Header", "src/crowdset/uploads"):
+            for suffix in (".test.js", ".test.jsx", ".spec.ts"):
+                with self.subTest(path=relative + suffix):
+                    plan = ci.select([ci.WEB + relative + suffix], TEST_FILES)
+                    self.assertEqual(plan["arcade_shards"], ci.ARCADE_SMOKE)
+                    self.assertTrue(plan["frontend-tests"] and plan["frontend-container"])
+                    self.assertFalse(plan["crowdset-container"])
+        # Fixtures and test setup are not test files, and a source edit beside a test still counts.
+        for paths in (["src/arcade/gen3Save.fixture.js"], ["src/arcade/Arcade.test.jsx", "src/arcade/Arcade.jsx"]):
+            self.assertEqual(ci.select([ci.WEB + p for p in paths], TEST_FILES)["arcade_shards"], ci.ARCADE_FULL)
+        for paths in (["src/setupTests.js"], ["src/crowdset/uploads.test.js", "src/crowdset/uploads.js"]):
+            self.assertTrue(ci.select([ci.WEB + p for p in paths], TEST_FILES)["crowdset-container"])
+
     def test_full_arcade_matrix_covers_every_shard_of_every_visitor(self):
         shards = {}
         for label in ci.ARCADE_FULL:
@@ -1473,6 +1487,20 @@ class FrontendBuildParityTests(unittest.TestCase):
                 self.assertIn("--require-hashes --only-binary=:all:", line)
         for block in workflow.split("- uses: astral-sh/setup-uv@")[1:]:
             self.assertRegex(block.split("      - ", 1)[0], r"checksum: [0-9a-f]{64}\n")
+
+    def test_merge_queue_does_not_save_caches_that_nothing_can_read(self):
+        """Main never saves these, so a queue run always misses them and its own copy dies with its ref."""
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        npm = "cache: ${{ github.event_name != 'merge_group' && 'npm' || '' }}\n"
+        for job in ("frontend-tests", "frontend-container", "arcade-pages", "arcade-rooms"):
+            self.assertIn(npm, self._job_block(workflow, job))
+        for job in ("fridge", "arcade-relay"):
+            self.assertIn("cache: ${{ github.event_name != 'merge_group' }}\n", self._job_block(workflow, job))
+        for job, tool in (("supply-chain", "osv"), ("lint", "linters")):
+            block = self._job_block(workflow, job)
+            self.assertIn(f"id: {tool}\n        if: github.event_name != 'merge_group'\n", block)
+            self.assertIn(f"steps.{tool}.outputs.cache-hit != 'true'", block)
+            self.assertIn("sha256sum --check", block)
 
     def test_ci_production_frontend_builds_use_production_shaped_synthetic_env_vars(self):
         ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
