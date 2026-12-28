@@ -68,11 +68,11 @@ class VpsWatchTests(unittest.TestCase):
         self.assertEqual(sent[0][0], "cozy-topic-99")
         self.assertIn("compute_health (HTTP 503)", sent[0][1])
 
-    def test_read_topic_rejects_world_readable_file(self):
+    def test_read_topic_rejects_non_0600_file(self):
         with tempfile.TemporaryDirectory() as folder:
             p = Path(folder) / "topic"
             p.write_text("good-topic\n")
-            os.chmod(p, 0o644)
+            os.chmod(p, 0o700)
             with self.assertRaises(vps_watch.Failure):
                 vps_watch.read_topic(topic_file=p)
 

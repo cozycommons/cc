@@ -94,11 +94,11 @@ class AlertingTests(unittest.TestCase):
             self.assertIn("recovered", sent[-1][1].lower())
             self.assertEqual(json.loads(state_file.read_text())["active"], [])
 
-    def test_topic_file_rejects_loose_permissions(self):
+    def test_topic_file_rejects_non_0600_permissions(self):
         with tempfile.TemporaryDirectory() as folder:
             topic_file = Path(folder) / "topic"
             topic_file.write_text("valid-topic\n")
-            os.chmod(topic_file, 0o644)
+            os.chmod(topic_file, 0o700)
             with self.assertRaises(ValueError):
                 vps_disk.read_private_topic(topic_file)
 
