@@ -51,15 +51,15 @@ use std::sync::Arc;
 pub mod experiments;
 #[cfg(not(target_arch = "wasm32"))]
 mod head_to_head;
+mod kernels;
 #[cfg(not(target_arch = "wasm32"))]
 mod mine;
 mod probes;
+use kernels::{sigmoid, silu, Linear, Norm, HALF, LANES};
 pub(crate) use probes::{Concept, Probe};
 
 const MAGIC: &[u8; 5] = b"MDSW1";
 const VERSION: u8 = 1;
-/// PyTorch's default `LayerNorm` epsilon.
-const NORM_EPS: f32 = 1e-5;
 /// Far above any trained size, so a corrupt header cannot ask for a huge allocation.
 const MAX_WIDTH: usize = 4096;
 const MAX_BLOCKS: usize = 64;
@@ -150,97 +150,6 @@ fn finite(values: Vec<f32>) -> Result<Vec<f32>, String> {
     }
 }
 
-/// Explicit lanes, because strict float order blocks auto-vectorization.
-#[inline]
-fn dot(a: &[f32], b: &[f32]) -> f32 {
-    let mut lanes = [0.0f32; 8];
-    let (ac, bc) = (a.chunks_exact(8), b.chunks_exact(8));
-    let tail: f32 = ac.remainder().iter().zip(bc.remainder()).map(|(x, y)| x * y).sum();
-    for (x, y) in ac.zip(bc) {
-        for i in 0..8 {
-            lanes[i] += x[i] * y[i];
-        }
-    }
-    lanes.iter().sum::<f32>() + tail
-}
-
-/// The same number from eight positions. Reading each weight once for all of them is about twice as fast.
-type Wide = [f32; 8];
-
-fn dot_wide<const ROWS: usize>(rows: [&[f32]; ROWS], x: &[Wide]) -> [Wide; ROWS] {
-    let mut out = [[0.0; 8]; ROWS];
-    for (k, x) in x.iter().enumerate() {
-        for (sum, row) in out.iter_mut().zip(&rows) {
-            let w = row[k];
-            sum.iter_mut().zip(x).for_each(|(s, x)| *s += w * x);
-        }
-    }
-    out
-}
-
-struct Linear {
-    input: usize,
-    weight: Vec<f32>,
-    bias: Vec<f32>,
-}
-
-impl Linear {
-    fn run(&self, x: &[f32]) -> Vec<f32> {
-        self.weight.chunks_exact(self.input).zip(&self.bias).map(|(row, b)| dot(row, x) + b).collect()
-    }
-
-    fn run_wide(&self, x: &[Wide]) -> Vec<Wide> {
-        let mut out = Vec::with_capacity(self.bias.len());
-        let blocks = self.weight.chunks_exact(4 * self.input);
-        let rest = blocks.remainder().chunks_exact(self.input);
-        for block in blocks {
-            out.extend(dot_wide::<4>(std::array::from_fn(|r| &block[r * self.input..][..self.input]), x));
-        }
-        out.extend(rest.flat_map(|row| dot_wide([row], x)));
-        for (sums, b) in out.iter_mut().zip(&self.bias) {
-            sums.iter_mut().for_each(|s| *s += b);
-        }
-        out
-    }
-}
-
-struct Norm {
-    gain: Vec<f32>,
-    bias: Vec<f32>,
-}
-
-impl Norm {
-    fn run(&self, x: &mut [f32]) {
-        let n = x.len() as f32;
-        let mean = x.iter().sum::<f32>() / n;
-        let variance = x.iter().map(|v| (v - mean) * (v - mean)).sum::<f32>() / n;
-        let scale = 1.0 / (variance + NORM_EPS).sqrt();
-        for ((v, g), b) in x.iter_mut().zip(&self.gain).zip(&self.bias) {
-            *v = (*v - mean) * scale * g + b;
-        }
-    }
-
-    fn run_wide(&self, x: &mut [Wide]) {
-        let n = x.len() as f32;
-        let (mut mean, mut scale) = ([0.0f32; 8], [0.0f32; 8]);
-        x.iter().for_each(|row| mean.iter_mut().zip(row).for_each(|(m, v)| *m += v));
-        mean.iter_mut().for_each(|m| *m /= n);
-        x.iter().for_each(|row| (0..8).for_each(|i| scale[i] += (row[i] - mean[i]) * (row[i] - mean[i])));
-        scale.iter_mut().for_each(|s| *s = 1.0 / (*s / n + NORM_EPS).sqrt());
-        for ((row, g), b) in x.iter_mut().zip(&self.gain).zip(&self.bias) {
-            (0..8).for_each(|i| row[i] = (row[i] - mean[i]) * scale[i] * g + b);
-        }
-    }
-}
-
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
-
-fn silu(x: &mut [f32]) {
-    x.iter_mut().for_each(|v| *v *= sigmoid(*v));
-}
-
 fn softmax(logits: &[f32]) -> Vec<f32> {
     let max = logits.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     let mut out: Vec<f32> = logits.iter().map(|&l| (l - max).exp()).collect();
@@ -259,7 +168,7 @@ impl Mlp {
         self.1.run(&mid)
     }
 
-    fn run_wide(&self, x: &[Wide]) -> Vec<Wide> {
+    fn run_wide<const L: usize>(&self, x: &[[f32; L]]) -> Vec<[f32; L]> {
         let mut mid = self.0.run_wide(x);
         silu(mid.as_flattened_mut());
         self.1.run_wide(&mid)
@@ -383,24 +292,56 @@ impl SuphxNet {
 
     /// `seat`'s win odds in each state.
     pub(crate) fn win_probs(&self, states: &[GameState], seat: usize) -> Vec<f64> {
-        let mut out = Vec::with_capacity(states.len());
-        for group in states.chunks(8) {
-            let mut x = [[0.0; 8]; OBS_DIM];
-            for (i, state) in group.iter().enumerate() {
-                let mut obs = [0.0; OBS_DIM];
-                encode_obs(state, seat, &mut obs);
-                x.iter_mut().zip(obs).for_each(|(row, v)| row[i] = v);
-            }
-            let logits = self.win_head.run_wide(&self.trunk_wide(&x));
-            out.extend((0..group.len()).map(|i| {
-                softmax(&logits.iter().map(|row| row[i]).collect::<Vec<_>>())[0] as f64
-            }));
-        }
-        out
+        self.win_probs_of(&states.iter().map(|state| Self::view(state, seat)).collect::<Vec<_>>())
     }
 
-    fn trunk_wide(&self, obs: &[Wide]) -> Vec<Wide> {
-        let mut x = self.input.run_wide(obs);
+    /// What `seat` sees of a state, for `win_probs_of`.
+    pub(crate) fn view(state: &GameState, seat: usize) -> [f32; OBS_DIM] {
+        let mut obs = [0.0; OBS_DIM];
+        encode_obs(state, seat, &mut obs);
+        obs
+    }
+
+    /// Win odds of the seat behind each view.
+    pub(crate) fn win_probs_of(&self, seen: &[[f32; OBS_DIM]]) -> Vec<f64> {
+        // Lines that differ only in the order of their plays often end on the same table.
+        let mut views: Vec<[f32; OBS_DIM]> = Vec::with_capacity(seen.len());
+        let mut view_of = Vec::with_capacity(seen.len());
+        for obs in seen {
+            view_of.push(views.iter().position(|view| view == obs).unwrap_or_else(|| {
+                views.push(*obs);
+                views.len() - 1
+            }));
+        }
+        let last = views.len() % LANES;
+        let (whole, rest) = views.split_at(views.len() - if last <= HALF { last } else { 0 });
+        let mut odds = self.odds_of::<LANES>(whole);
+        odds.extend(self.odds_of::<HALF>(rest));
+        view_of.into_iter().map(|i| odds[i]).collect()
+    }
+
+    /// The first seat's win odds in each view, `L` views to a panel.
+    fn odds_of<const L: usize>(&self, views: &[[f32; OBS_DIM]]) -> Vec<f64> {
+        if views.is_empty() {
+            return Vec::new();
+        }
+        let mut x = vec![[0.0; L]; views.len().div_ceil(L) * OBS_DIM];
+        for (i, obs) in views.iter().enumerate() {
+            x[i / L * OBS_DIM..][..OBS_DIM].iter_mut().zip(obs).for_each(|(row, &v)| row[i % L] = v);
+        }
+        let logits = self.win_head.run_wide(&self.trunk_wide(&x));
+        (0..views.len())
+            .map(|i| {
+                let mut one = [0.0; MAX_PLAYERS];
+                let panel = &logits[i / L * self.num_players..][..self.num_players];
+                one.iter_mut().zip(panel).for_each(|(v, row)| *v = row[i % L]);
+                softmax(&one[..self.num_players])[0] as f64
+            })
+            .collect()
+    }
+
+    fn trunk_wide<const L: usize>(&self, obs: &[[f32; L]]) -> Vec<[f32; L]> {
+        let mut x = self.input.run_sparse(obs);
         self.input_norm.run_wide(&mut x);
         silu(x.as_flattened_mut());
         for (norm, mlp) in &self.residual {
@@ -412,7 +353,8 @@ impl SuphxNet {
         x
     }
 
-    fn trunk(&self, obs: &[f32; OBS_DIM]) -> Vec<f32> {
+    /// `obs` may hold several positions one after another.
+    fn trunk(&self, obs: &[f32]) -> Vec<f32> {
         let mut x = self.input.run(obs);
         self.input_norm.run(&mut x);
         silu(&mut x);
@@ -438,19 +380,29 @@ impl SuphxNet {
         }
         x.extend_from_slice(&belief_probs);
         let query = self.state_proj.run(&x);
-        let action_logits: Vec<f32> = acts
+        // Copies of a card make moves the network cannot tell apart.
+        let mut rows: Vec<&[f32; ACT_DIM]> = Vec::with_capacity(acts.len());
+        let row_of: Vec<usize> = acts
             .iter()
             .map(|act| {
-                let key = self.act_proj.run(act);
-                let mut joint = Vec::with_capacity(3 * query.len());
-                joint.extend_from_slice(&query);
-                joint.extend_from_slice(&key);
-                joint.extend(query.iter().zip(&key).map(|(q, k)| q * k));
-                self.scorer_norm.run(&mut joint);
-                silu(&mut joint);
-                self.scorer.run(&joint)[0]
+                rows.iter().position(|seen| *seen == act).unwrap_or_else(|| {
+                    rows.push(act);
+                    rows.len() - 1
+                })
             })
             .collect();
+        let flat: Vec<f32> = rows.iter().flat_map(|row| row.iter().copied()).collect();
+        let keys = self.act_proj.run(&flat);
+        let mut joint = Vec::with_capacity(3 * keys.len());
+        for key in keys.chunks_exact(query.len()) {
+            joint.extend_from_slice(&query);
+            joint.extend_from_slice(key);
+            joint.extend(query.iter().zip(key).map(|(q, k)| q * k));
+        }
+        self.scorer_norm.run(&mut joint);
+        silu(&mut joint);
+        let scores = self.scorer.run(&joint);
+        let action_logits: Vec<f32> = row_of.into_iter().map(|i| scores[i]).collect();
         SuphxEval {
             win_prob: seat_win_probs[0],
             seat_win_probs,

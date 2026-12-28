@@ -52,30 +52,31 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | --- | ---: | --- |
 | `cards.rs` | 431 | Card definitions, rent schedules, and official decks for Classic (106 cards) and No Mercy G3071 (115 cards + 15 Debt Chips). |
 | `card_list.rs` | 140 | Fixed-capacity inline card list, so cloning a `GameState` in search does not allocate. |
-| `state.rs` | 830 | `GameState`, `Action`, continuation stack, `PendingDecision`/`PendingEffect`, and full card-conservation invariant checker. |
-| `engine.rs` | 1,808 | Legal move generation and exact rules transitions for Classic & No Mercy (including `Super Sly Deal` wild sweeps, `Shack` pre-double rent, `Tough Luck`, `Market Crash`, `Repossession`, `Unfair Trade`, `Tax Collector`, Debt Chips, and JSN chains). |
+| `state.rs` | 867 | `GameState`, `Action`, continuation stack, `PendingDecision`/`PendingEffect`, and full card-conservation invariant checker. |
+| `engine.rs` | 1,820 | Legal move generation and exact rules transitions for Classic & No Mercy (including `Super Sly Deal` wild sweeps, `Shack` pre-double rent, `Tough Luck`, `Market Crash`, `Repossession`, `Unfair Trade`, `Tax Collector`, Debt Chips, and JSN chains). |
 | `rng.rs` | 77 | Deterministic Xoshiro256++ PRNG (zero external dependencies) for reproducible deals, search, and training. |
-| `features.rs` | 943 | Strictly information-set-safe state observation (`OBS_DIM = 256`) and per-legal-action (`ACT_DIM = 64`) feature extraction for Rust ML/RL and Python C-ABI. |
+| `features.rs` | 931 | Strictly information-set-safe state observation (`OBS_DIM = 256`) and per-legal-action (`ACT_DIM = 64`) feature extraction for Rust ML/RL and Python C-ABI. |
 | `ffi.rs` | 273 | C-ABI (`cdylib`) bridge exposing `md_env_*` functions for zero-drift Python / PyTorch stepping. |
 | `bots.rs` | 1,124 | `Bot` trait, `RandomBot`, `GreedyBot`, 24-weight `StrategyGenome` & `GenomeBot` archetypes, `TurnBeamBot`, determinized `IsMctsBot`, and `MlpPolicyBot` (`MDN1` loader/evaluator). |
 | `linear_policy.rs` | 182 | Gated linear policy scoring (`MDL1`), without the trainer. |
 | `arena.rs` | 564 | Multi-threaded tournament runner, duplicate-deal seat rotation, Elo/win-rate stats, game telemetry, and lightweight `train-es` helper. |
 | `analytics.rs` | 1,269 | Thread-count-independent pairwise round-robin matrices, Bradley-Terry MLE Elo with Wilson/paired 95% CIs, card/color lift tables, and controlled strategy ablations. |
 | `search_pro.rs` | 2,714 | Zero-leak belief search: `GrandmasterBot` (full-turn expectimax planner on redacted states) and `AlphaDealMctsBot` (belief-determinized IS-MCTS). |
-| `apex.rs` | 5,443 | `ApexBot` hybrid turn planner + Bayesian IS-MCTS with `PublicMemory` card-tracking belief v2, tunable 24-field `ApexProfile`, optional `MDN1` MLP + `MDL1` linear policy priors, and live coaching (`ApexAdvice`). |
+| `apex.rs` | 5,549 | `ApexBot` hybrid turn planner + Bayesian IS-MCTS with `PublicMemory` card-tracking belief v2, tunable 24-field `ApexProfile`, optional `MDN1` MLP + `MDL1` linear policy priors, and live coaching (`ApexAdvice`). |
 | `apex_tune.rs` | 730 | Antithetic OpenAI-ES co-evolution (`train-apex`) for `ApexProfile` weights against `ApexBot(0)`, `GrandmasterBot`, `TurnBeamBot`, optional PPO, and self-snapshots. |
 | `rl_trainer.rs` | 2,730 | Deterministic pure-Rust training stack: sparse actor-critic PPO + PFSP (`train-ppo`, `train-ppo-pro`), 8-gate `LinearPolicyBot` (`MDL1`, 576 weights) OpenAI-ES (`train-linear`), and `StrategyGenome` Hall-of-Fame co-evolution (`train-genome`). |
 | `distill.rs` | 1,227 | Wave 3.5 pure-Rust AlphaZero teacher-distillation pipeline (`train-distill`): Stage 1 `ApexBot`+`GrandmasterBot` trajectory generation -> Stage 2 AdamW label-smoothed policy distillation + value MSE -> Stage 3 warm-started PPO+PFSP RL. |
 | `cfr_micro.rs` | 2,496 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
 | `web_server.rs` | 3,175 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded local UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
-| `suphx_net.rs` | 1,361 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
+| `suphx_net.rs` | 1,313 | Runs exported DealSuphx networks (`MDSW1`, layout documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
 | `suphx_net/experiments.rs` | 425 | `dealfish-bench`, `dealfish-explain`, `h2h` and `mine-alpha`: held-out matches, calibration and disagreement tests. |
 | `suphx_net/head_to_head.rs` | 238 | Two engines on the same seat-rotated deals, with paired edges and intervals. |
 | `suphx_net/mine.rs` | 264 | Finds positions where two engines disagree and plays both moves out to the end in shared deals. |
-| `suphx_net/probes.rs` | 203 | Input groups that the coach and the audit switch off one at a time. |
+| `suphx_net/kernels.rs` | 420 | Matrix, `LayerNorm` and SiLU kernels for WASM `simd128`, AVX2 and plain Rust. All three give the same bits. |
+| `suphx_net/probes.rs` | 211 | Input groups that the coach and the audit switch off one at a time. |
 | `suphx.rs` | 616 | Oracle critic features and hidden-hand belief targets for the DealSuphx trainer. |
 | `suphx_env.rs` | 548 | Batched training environment and the `MDSX1` dataset exporter. |
-| `coach.rs` | 1,274 | Move grades, plain-English reasons and opponent hand reads. |
+| `coach.rs` | 1,273 | Move grades, plain-English reasons and opponent hand reads. |
 | `coach/advice.rs` | 552 | Tactical tags, the planned turn and "Why not #2?". |
 | `coach/notes.rs` | 251 | Why a rival played a card, told from the public table only. |
 | `describe.rs` | 722 | Readable names for cards, actions and decisions, shared by the web server and the WASM API. |
