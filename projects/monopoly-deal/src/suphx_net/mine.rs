@@ -15,7 +15,7 @@ pub(super) struct Find {
     error: f64,
 }
 
-fn move_class(s: &GameState, a: Action) -> &'static str {
+pub(super) fn move_class(s: &GameState, a: Action) -> &'static str {
     use Action::*;
     let me = &s.players[s.decision_player()];
     let cat = &s.catalog;
@@ -129,7 +129,7 @@ fn position(s: &GameState) -> String {
     )
 }
 
-fn phase(s: &GameState, me: usize) -> &'static str {
+pub(super) fn phase(s: &GameState, me: usize) -> &'static str {
     let sets = |p: usize| s.players[p].complete_sets_count(&s.catalog).min(2);
     let rival = (0..s.num_players).filter(|&o| o != me).map(sets).max().unwrap_or(0);
     match (sets(me), rival) {
@@ -141,7 +141,7 @@ fn phase(s: &GameState, me: usize) -> &'static str {
 }
 
 /// The champion settles what the player still owes this turn, because the planner can pay in parts and hand over the game.
-fn wins(judge: &ApexBot, champ: &DealFishBot, mut s: GameState, first: Action, me: usize, seed: u64) -> f64 {
+pub(super) fn wins(judge: &ApexBot, champ: &DealFishBot, mut s: GameState, first: Action, me: usize, seed: u64) -> f64 {
     let mut rng = Rng::from_seed(seed);
     let turn = s.turn_number;
     s.step(first);

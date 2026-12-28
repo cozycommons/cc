@@ -1657,7 +1657,7 @@ fn hand_slot(mut action: Action) -> (Action, Option<u8>) {
     (action, Some(slot))
 }
 
-fn action_card(s: &GameState, action: Action) -> Option<u16> {
+pub(crate) fn action_card(s: &GameState, action: Action) -> Option<u16> {
     let slot = hand_slot(action).1?;
     if let PendingDecision::DebtCardPlay { card_id, .. } = s.decision {
         return Some(card_id);
@@ -3642,7 +3642,7 @@ impl ApexBot {
     }
 
     /// Sets up the hidden hands and planned lines on which `picks` are compared.
-    pub(crate) fn playouts(&self, state: &GameState, legal: &[Action], picks: &[usize]) -> Playouts<'_> {
+    pub(crate) fn playouts(&self, state: &GameState, legal: &[Action], picks: &[usize], worlds: usize) -> Playouts<'_> {
         let me = state.decision_player();
         let read = Read::new(state, me, self.table_profile(state), self.use_public_memory);
         let blind = blind_state(state, me);
@@ -3656,7 +3656,7 @@ impl ApexBot {
             })
             .collect();
         let seed = state_key(&blind, &read.belief.jsn) ^ state.turn_number as u64;
-        let worlds = (0..WORLDS)
+        let worlds = (0..worlds)
             .map(|w| {
                 let mut rng = Rng::from_seed(mix(seed ^ w as u64));
                 (read.sample_world(state, &mut rng), rng.next_u64())

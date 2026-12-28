@@ -7,7 +7,8 @@ use std::{collections::BTreeMap, fmt::Write, fs, time::Instant};
 pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     let bench = cmd == "dealfish-bench";
     let mining = cmd == "mine-alpha";
-    let duel = cmd == "h2h" || mining;
+    let auditing = cmd == "audit";
+    let duel = cmd == "h2h" || mining || auditing;
     let mut args = args.iter().map(String::as_str);
     let ruleset = match args.next() {
         Some("classic") => Ruleset::Classic,
@@ -27,6 +28,7 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
     let mut seed = 20261226;
     let (mut champs, mut base) = (Vec::new(), "gen0");
     let mut worlds = 64;
+    let mut at = None;
     let (mut hero, mut field) = (Player::Fish(Mode::Search), Player::Apex);
     while let Some(flag) = args.next() {
         let mut value = || args.next().ok_or_else(|| format!("missing value for {flag}"));
@@ -35,7 +37,8 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             "--seed" => seed = value()?.parse().map_err(|_| "invalid seed")?,
             "--champ" if duel => champs.push(value()?),
             "--base" if duel => base = value()?,
-            "--worlds" if mining => worlds = count(Some(value()?), "worlds")?.max(2),
+            "--at" if auditing => at = Some(value()?),
+            "--worlds" if mining || auditing => worlds = count(Some(value()?), "worlds")?.max(2),
             "--baseline" if bench => hero = Player::Fish(Mode::Baseline),
             "--opponent" if bench => {
                 field = match value()? {
@@ -59,6 +62,10 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             return Err("--champ ENGINE is required".into());
         }
         let champs = champs.into_iter().map(|spec| contender(spec, &net)).collect::<Result<Vec<_>, _>>()?;
+        if auditing {
+            let lines = audit::report(&champs[0].bot, &net, games, threads, seed, worlds, at);
+            return out.map_or(Ok(()), |file| fs::write(file, lines).map_err(|e| e.to_string()));
+        }
         let base = contender(base, &net)?;
         if mining {
             let (table, lines) = mine::report(&champs[0], &base, &net, games, threads, seed, worlds);

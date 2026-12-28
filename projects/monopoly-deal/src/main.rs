@@ -33,7 +33,7 @@ fn main() {
     let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("help");
 
     match cmd {
-        "dealfish-bench" | "dealfish-explain" | "h2h" | "mine-alpha" => {
+        "dealfish-bench" | "dealfish-explain" | "h2h" | "mine-alpha" | "audit" => {
             if let Err(message) = monopoly_deal::suphx_net::experiments::run(cmd, &args[2..]) {
                 eprintln!("{message}");
                 std::process::exit(2);
