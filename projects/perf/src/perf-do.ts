@@ -76,7 +76,7 @@ function apiSummary(events: Shown[]) {
   const tally = (list: Shown[]) => ({
     slow_request: count(list, "slow_request"), server_error: count(list, "server_error"), shed_request: count(list, "shed_request"),
   });
-  const requests = events.filter(({ stage }) => stage !== "fridge_thaw");
+  const requests = events.filter(({ stage }) => stage !== "fridge_thaw" && stage !== "launch_request");
   const routes = [...Map.groupBy(requests, ({ route }) => route ?? "")].map(([route, list]) => ({
     route, ...tally(list), worst_ms: Math.max(...list.map(({ duration_ms: ms }) => ms ?? 0)), last_at: list[0].at,
   }));
@@ -258,7 +258,9 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     const message = quiet ? quietMessage(page) : failureMessage(page, JSON.parse(page.launches));
     const sent = Boolean(topic) && await this.post(NTFY_URL, { topic, ...message }, token ? { Authorization: `Bearer ${token}` } : {});
     if (!sent) {
-      console.error(topic ? "A page could not be sent" : "A page has nowhere to go: NTFY_TOPIC is not set");
+      console.error(JSON.stringify({
+        event: "pager_delivery_failed", page: page.id, attempt: page.failed_sends + 1, quiet, reason: topic ? "send_failed" : "topic_missing",
+      }));
       this.write("UPDATE pages SET tried_at = ?, failed_sends = failed_sends + 1 WHERE id = ?", now, page.id);
     } else if (quiet) this.write("UPDATE pages SET closed_at = ? WHERE id = ? AND count = ?", now, page.id, page.count);
     else this.write("UPDATE pages SET told = ?, tried_at = ?, failed_sends = 0 WHERE id = ?", page.count, now, page.id);
@@ -271,6 +273,7 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     if (n >= PAGER.fixesPerDay) return;
     // Only a number: what players send must never reach an agent as words.
     const called = await this.post(url, { event: "arcade_failure_confirmed", page: page.id });
+    if (!called) console.error(JSON.stringify({ event: "pager_fixer_failed", page: page.id, attempt: page.fixer_tries + 1 }));
     this.write("UPDATE pages SET fixer_tries = fixer_tries + 1, fixer_at = ? WHERE id = ?", called ? now : null, page.id);
   }
 
@@ -547,10 +550,12 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     const loads = ["", "anonymous:"].flatMap((sender) => this.db.query<{ body: string }>(
       "SELECT body FROM events WHERE key >= ? AND key < ? LIMIT 20", sender + prefix, `${sender}${prefix}g`).toArray());
     const events = parsed<Shown>([...new Set([...incidents, ...loads].map(({ body }) => body))].map((body) => ({ body })));
+    const matching = new Set(events.filter((event) => event.photo_code === found.normalized && event.trace).map((event) => event.trace));
+    const related = matching.size ? events.filter(({ trace }) => matching.has(trace)) : events;
     return {
       photo_code: found.normalized, stage: found.stage, error_class: found.errorClass, trace_prefix: prefix,
       // What the page said comes first, because only that names the game.
-      events: events.sort((a, b) => Number(a.surface === "api") - Number(b.surface === "api") || b.at.localeCompare(a.at)),
+      events: related.sort((a, b) => Number(a.surface === "api") - Number(b.surface === "api") || b.at.localeCompare(a.at)),
     };
   }
 

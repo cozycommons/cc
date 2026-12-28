@@ -87,6 +87,18 @@ found by photo code. A device without a network does not open one either.
 A resolved issue reopens when it happens on a build that was first seen after the last one that had it. An old tab on the broken
 build does not count. It then has status `new`, one more in `reopened_count`, and twice the `impact_score`.
 
+## Investigating a launch
+
+Run `cozy perf code <photo-code>` from the alert or screenshot. The timeline joins browser reports to
+API request IDs. Look up the full request ID in the structured API logs. A session can be preloaded
+before the tap or reused without another POST. The original frame ends in `-900001` and the later
+diagnostic fetch ends in `-900002`. A successful probe only tells you the game page answered later.
+The server measures response start and total duration. A 200 cannot prove the browser displayed a frame.
+
+`prior_paint=false` means the browser has no stored paint for this game and package in its recent history.
+Storage can be cleared or unavailable. Missing server rows can reflect sampling or the one-minute upload
+interval. Compare request IDs and timestamps before attributing a failure to a first visit.
+
 ## The pager
 
 Every failure screen that someone saw pages a phone through [ntfy](https://ntfy.sh), with the game, what the browser saw,

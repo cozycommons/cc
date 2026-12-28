@@ -75,9 +75,10 @@ const PROBES: Record<string, string> = {
   both: "server and game page answer", api_only: "server answers, game page does not", game_only: "game page answers, server does not", neither: "nothing answers",
 };
 
-function evidenceLine({ html_ms: html, probe, game_status: status, cover, nav_type: from, retries, page_age_s: age, browser }: Evidence) {
+function evidenceLine({ html_ms: html, probe, game_status: status, cover, nav_type: from, retries, page_age_s: age, browser, prior_paint: prior }: Evidence) {
   return [
-    browser, html === undefined && "game page never came", probe && PROBES[probe], status !== undefined && status >= 400 && `game page said ${status}`,
+    prior === undefined ? null : prior ? "previously painted" : "no previous paint recorded",
+    browser, html === undefined && "no frame load recorded", probe && PROBES[probe], status !== undefined && status >= 400 && `game page said ${status}`,
     cover === "missing" && "picture missing", retries && `try ${retries + 1}`,
     from && !["navigate", "unknown"].includes(from) && `page opened by ${from}`, age !== undefined && `tab open ${Math.round(age / 60)} min`,
   ].filter(Boolean).join(", ");
@@ -93,7 +94,7 @@ export function failureMessage({ id, count, told }: Page, launches: Launch[]) {
       [...names].slice(0, 6).map(([name, list]) => `${name} ×${list.length}`).join(", "),
       `${last.error} in ${last.stage}${last.build ? `, build ${last.build.slice(0, 7)}` : ""}${signedOut ? `, ${signedOut} signed out` : ""}`,
       last.evidence && evidenceLine(last.evidence),
-      `${last.code ?? "No photo code"} · page ${id}`,
+      last.code ? `cozy perf code ${last.code} · page ${id}` : `No photo code · page ${id}`,
     ].filter(Boolean).join("\n"),
     priority: confirmed(launches) ? 5 : launches.some(({ sure }) => sure) ? 4 : 3,
     tags: ["rotating_light"],

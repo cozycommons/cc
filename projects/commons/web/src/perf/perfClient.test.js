@@ -121,6 +121,15 @@ describe('the second copy of a load report', () => {
     expect(beacons().map((beacon) => beacon.ticket)).toEqual(['pt1.a.b', 'pt1.a.b', 'pt1.b.b']);
   });
 
+  it('distinguishes the first observed paint from failed tries and repeat launches', async () => {
+    const reporter = make();
+    for (const [id, outcome] of [[1, 'stuck'], [2, 'ready'], [2, 'painted'], [3, 'stuck']]) {
+      reporter.loadReport({api: API, report: report({outcome, trace: String(id).padStart(16, '0'), package: VERSION})});
+    }
+    await settle();
+    expect(events().map((event) => event.prior_paint)).toEqual([false, false, false, true]);
+  });
+
   it('says a package was thrown out of the cache only when this browser had it', async () => {
     const reporter = make();
     const send = (trace, cache, extra) => reporter.loadReport({api: API, token: null, report: report({trace, cache, package: VERSION, ...extra})});

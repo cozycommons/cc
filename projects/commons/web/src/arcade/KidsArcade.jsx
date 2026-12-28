@@ -550,7 +550,7 @@ function KidsArcade({session}) {
     if (!launch || loading.stage !== 'opening') return undefined;
     const timer = setTimeout(() => {
       // The page may only ask the API's own origin.
-      if (telemetryRef.current) telemetryRef.current.checks = startChecks(api, frameOrigin === new URL(api, location.href).origin ? frameSource.split('#')[0] : null);
+      if (telemetryRef.current) telemetryRef.current.checks = startChecks(api, frameOrigin === new URL(api, location.href).origin ? frameSource.split('#')[0].replace('?cz_frame=', '?cz_probe=') : null);
     }, CHECK_AFTER_MS);
     return () => clearTimeout(timer);
   }, [launch, loading.stage, api, frameOrigin, frameSource]);
@@ -1007,13 +1007,20 @@ function KidsArcade({session}) {
       quietKidsSound(SHELF_SOUND_TAIL_MS);
       tracker.stage('download', {label: `Opening ${game.title}…`});
       if (next?.kind === 'web_bundle' && typeof next.launch_url === 'string') {
-        const hash = next.profile_token ? `#profile=${encodeURIComponent(next.profile_token)}` : '';
+        const embed = new URL(next.launch_url, location.href);
+        if (/^\/arcade\/w\/[^/]+\/$/.test(embed.pathname)) embed.searchParams.set('cz_frame', record.trace);
+        if (game.id === POKEMON) {
+          embed.searchParams.set('kids', '1');
+          embed.hash = webBundleHash(next);
+        } else if (next.profile_token) {
+          embed.hash = `profile=${encodeURIComponent(next.profile_token)}`;
+        }
         setLaunch({
           ...next,
           attempt,
           source: game,
           title: game.title,
-          embed_url: game.id === POKEMON ? `${next.launch_url}?kids=1#${webBundleHash(next)}` : `${next.launch_url}${hash}`,
+          embed_url: embed.href,
         });
       } else {
         setLaunch({...next, attempt, source: game, title: game.title});

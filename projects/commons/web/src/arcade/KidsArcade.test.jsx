@@ -97,7 +97,9 @@ describe('KidsArcade', () => {
 
     fireEvent.click(playBtn);
     const frame = await screen.findByTitle('Bubble Meadow game');
-    expect(frame.getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.abc.def/');
+    expect(new URL(frame.src).pathname).toBe('/arcade/w/wl.abc.def/');
+    const sessionCall = fetch.mock.calls.find(([url]) => url.endsWith('/arcade/sessions'));
+    expect(new URL(frame.src).searchParams.get('cz_frame')).toBe(sessionCall[1].headers['X-Request-ID'].split('-')[1]);
 
     // Exit returns cleanly to the shelf
     fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
@@ -346,7 +348,8 @@ describe('KidsArcade', () => {
       expect(within(screen.getByRole('list', {name: 'Game train'})).queryByRole('button', {name: 'Play Pokémon'})).toBeNull();
       fireEvent.click(screen.getByRole('button', {name: 'Play Pokémon'}));
       const url = new URL((await screen.findByTitle('Pokémon game')).src);
-      expect(url.search).toBe('?kids=1');
+      expect(url.searchParams.get('kids')).toBe('1');
+      expect(url.searchParams.get('cz_frame')).toMatch(/^[0-9a-f]{16}$/);
       const hash = new URLSearchParams(url.hash.slice(1));
       expect(hash.get('profile')).toBe('wp.a.b');
       expect(hash.get('fridge_api')).toBe('/arcade/w/wl.abc.def/arcade/pokemon-gen1/fridge');
@@ -492,6 +495,7 @@ describe('KidsArcade', () => {
       expect(shownCode()).toMatchObject({stage: 'download', errorClass: 'stalled'});
       const stuck = reports().find((sent) => sent.outcome === 'stuck');
       expect(stuck.photo_code).toBe(shownCode().normalized);
+      expect(fetch.mock.calls.some(([url]) => url.endsWith('?cz_probe=' + stuck.trace))).toBe(true);
       expect(stuck.trace.startsWith(decodePhotoCode(stuck.photo_code).tracePrefix)).toBe(true);
       const writeText = vi.fn().mockResolvedValue(undefined);
       vi.stubGlobal('navigator', Object.create(navigator, {clipboard: {value: {writeText}}}));
@@ -726,7 +730,7 @@ describe('KidsArcade', () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
     const first = await screen.findByTitle('Bath Time game');
-    expect(first.getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.ticket1.sig/');
+    expect(new URL(first.src).pathname).toBe('/arcade/w/wl.ticket1.sig/');
     expect(sessionCalls).toBe(1);
 
     fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
@@ -737,7 +741,8 @@ describe('KidsArcade', () => {
     try {
       fireEvent.click(screen.getByRole('button', {name: 'Play Bath Time'}));
       const second = await screen.findByTitle('Bath Time game');
-      expect(second.getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.ticket1.sig/');
+      expect(new URL(second.src).pathname).toBe('/arcade/w/wl.ticket1.sig/');
+      expect(new URL(second.src).searchParams.get('cz_frame')).not.toBe(firstTrace);
       expect(sessionCalls).toBe(1);
 
       // The page came but never said it was ready, so a new frame can help.
@@ -748,7 +753,7 @@ describe('KidsArcade', () => {
     } finally {
       vi.useRealTimers();
     }
-    await waitFor(() => expect(screen.getByTitle('Bath Time game').getAttribute('src')).toBe('http://localhost:8000/arcade/w/wl.ticket2.sig/'));
+    await waitFor(() => expect(new URL(screen.getByTitle('Bath Time game').src).pathname).toBe('/arcade/w/wl.ticket2.sig/'));
     expect(sessionCalls).toBe(2);
   });
 

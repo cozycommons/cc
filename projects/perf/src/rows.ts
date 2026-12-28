@@ -25,6 +25,7 @@ export interface Shown {
   request_id: string | null;
   build: string | null;
   verified: boolean;
+  launch_step?: ServerEvent["launch_step"];
   method?: string;
   error_type?: string;
   transfer_bytes?: number;
@@ -38,7 +39,7 @@ export interface Shown {
 
 /** What the browser knew about a load. Numbers and words from fixed lists only. */
 const EVIDENCE = [
-  "session_ms", "html_ms", "probe", "api_probe_ms", "game_probe_ms", "game_status", "cover", "nav_type", "retries", "page_age_s", "browser",
+  "session_ms", "html_ms", "prior_paint", "probe", "api_probe_ms", "game_probe_ms", "game_status", "cover", "nav_type", "retries", "page_age_s", "browser",
 ] as const;
 export type Evidence = Pick<LoadEvent, (typeof EVIDENCE)[number]>;
 
@@ -138,7 +139,9 @@ function serverRow(event: ServerEvent, build: string | null): Row {
   const failed = event.status >= 500;
   const thaw = event.event === "fridge_thaw";
   const phases = timesOf(event, THAW_PHASES);
-  const errorClass = event.event === "shed_request" ? "overloaded" : failed ? "http_5xx" : thaw ? null : "stalled";
+  const fastLaunch = event.event === "launch_request" && event.status < 400;
+  const errorClass = event.event === "shed_request" ? "overloaded" : failed ? "http_5xx"
+    : event.status >= 400 ? "http_4xx" : thaw || fastLaunch ? null : "stalled";
   const stalled = !failed && !thaw && (event.duration_ms ?? 0) > STALL_MS && FRIDGE_ROUTE.test(event.route);
   const trace = TRACE_OF_REQUEST.exec(event.request_id ?? "")?.[1] ?? null;
   const kind = failed ? "server" : stalled ? "stall" : null;
@@ -147,7 +150,7 @@ function serverRow(event: ServerEvent, build: string | null): Row {
     key: `api:${sha256(JSON.stringify(event)).slice(0, 24)}`,
     at: event.at, verified: true, player: null, app: "commons-api", surface: "api", name: event.route, build, trace,
     outcome: event.event, duration: null, stuck: false, failed,
-    priority: failed || stalled ? "fatal" : "notable",
+    priority: failed || stalled ? "fatal" : fastLaunch ? "success" : "notable",
     issue: kind && { kind, stage: event.event, errorClass: errorClass ?? "unknown" },
     // So that a photo code also finds the slow requests of its load.
     incident: trace !== null,
@@ -155,6 +158,7 @@ function serverRow(event: ServerEvent, build: string | null): Row {
       at: iso(event.at), app: "commons-api", surface: "api", game: null, route: event.route, trace, parent_trace: null,
       stage: event.event, status: event.status, outcome: null, error_class: errorClass, duration_ms: event.duration_ms ?? null,
       cache: null, photo_code: null, request_id: event.request_id ?? null, build, verified: true,
+      ...(event.launch_step && { launch_step: event.launch_step }),
       ...(event.method === undefined ? {} : { method: event.method }),
       ...(event.error_type === undefined ? {} : { error_type: event.error_type }),
       ...(phases && { phases_ms: phases }),

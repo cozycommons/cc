@@ -36,10 +36,11 @@ const ring = async (after = 0) => {
 const titles = ({ posts }: Awaited<ReturnType<typeof ring>>) => posts.map(({ url, body }) => (url === NTFY ? body.title : url));
 
 test.each([["signed in", "aaaaaaaaaaaaaaaa"], ["signed out", null]])("the first failure of someone %s pages at once", async (_, player) => {
-  await send([stuck()], player);
+  await send([stuck({ prior_paint: false })], player);
   const { posts: [page] } = await ring();
   expect(page).toMatchObject({ url: NTFY, body: { topic: "topic", title: "snow-friends did not open", priority: 4 } });
-  expect(page.body.message).toContain(CODE);
+  expect(page.body.message).toContain(`cozy perf code ${CODE}`);
+  expect(page.body.message).toContain("no previous paint recorded");
   expect(JSON.stringify(page)).not.toContain("aaaaaaaaaaaaaaaa");
 });
 
@@ -162,7 +163,7 @@ test("the page says what the browser saw", async () => {
     browser: "Safari 27", probe: "both", game_status: 200, cover: "missing", retries: 1, nav_type: "back_forward", page_age_s: 720, session_ms: 345,
   })]);
   const { posts: [{ body }] } = await ring();
-  expect(body.message).toContain("Safari 27, game page never came, server and game page answer, picture missing, try 2, page opened by back_forward, tab open 12 min");
+  expect(body.message).toContain("Safari 27, no frame load recorded, server and game page answer, picture missing, try 2, page opened by back_forward, tab open 12 min");
   expect(await perf.pager()).toMatchObject({ pages: [{ launches: [{ evidence: { session_ms: 345 } }] }] });
 });
 

@@ -70,6 +70,7 @@
       "cached_count": { "type": "integer", "minimum": 0 },
       "session_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
       "html_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
+      "prior_paint": { "type": "boolean" },
       "probe": { "x-enum": "probes" },
       "api_probe_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
       "game_probe_ms": { "type": "number", "minimum": 0, "maximum": 300000 },
@@ -88,8 +89,9 @@
     "properties": {
       "v": { "const": 1 },
       "at": { "type": "integer", "minimum": 0 },
-      "event": { "enum": ["slow_request", "server_error", "shed_request", "fridge_thaw"] },
+      "event": { "enum": ["launch_request", "slow_request", "server_error", "shed_request", "fridge_thaw"] },
       "request_id": { "type": "string", "pattern": "^[A-Za-z0-9._-]{4,64}$" },
+      "launch_step": { "enum": ["session", "frame", "probe"] },
       "route": { "type": "string" },
       "method": { "type": "string" },
       "status": { "type": "integer", "minimum": 100, "maximum": 599 },
