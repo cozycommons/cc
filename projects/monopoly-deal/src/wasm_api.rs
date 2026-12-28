@@ -1243,20 +1243,30 @@ mod tests {
                 let mut engine = Engine::default();
                 engine.models.insert(SuphxNet::from_bytes(&synthetic_model(r, players, Quant::F32, seed)).unwrap());
                 let mut snap = new_game(&mut engine, ruleset, players, 4, seed, true);
+                // The turn in which a wild moved back to win for certain.
+                let mut winning = None;
                 for _ in 0..80 {
                     if over(&snap) {
                         break;
                     }
                     let best = num(&rows(snap.get("coach").unwrap(), "top_moves")[0], "action_idx") as usize;
-                    let state = &engine.session.as_ref().unwrap().state;
+                    let session = engine.session.as_ref().unwrap();
+                    let state = &session.state;
+                    assert!(winning.is_none_or(|turn| turn == state.turn_number), "the certain win never came");
                     let action = state.legal_actions()[best];
-                    assert!(!state.retraces(action), "{action:?}");
+                    if state.retraces(action) {
+                        assert_eq!(session.view.as_ref().unwrap().rating.lethal, Some((best, 1.0)), "{action:?}");
+                        winning = Some(state.turn_number);
+                    } else {
+                        let plan = ApexBot::new("coach", 0).plan(state, action);
+                        assert!(plan.iter().all(|(s, a)| !s.retraces(*a)), "{plan:?}");
+                        plans += (plan.len() > 1) as usize;
+                    }
                     flips += matches!(action, Action::FlipWild { .. }) as usize;
-                    let plan = ApexBot::new("coach", 0).plan(state, action);
-                    assert!(plan.iter().all(|(s, a)| !s.retraces(*a)), "{plan:?}");
-                    plans += (plan.len() > 1) as usize;
                     snap = step(&mut engine, best);
                 }
+                let state = &engine.session.as_ref().unwrap().state;
+                assert!(winning.is_none() || state.winner == Some(0), "the certain win never came");
             }
         }
         assert!(flips > 0 && plans > 0, "{flips} {plans}");
