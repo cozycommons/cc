@@ -10,6 +10,12 @@ max_lines=42000
 keep_lines=40000
 header="ts,kind,name,cpu_pct,mem_mib,pids"
 
+# Root appends to this path, so a planted link must not redirect the write.
+if [ -L "$log" ]; then
+  echo "vps-metrics-log: refusing to write through a symlink" >&2
+  exit 1
+fi
+
 cpu_ticks() {
   awk '/^cpu / { total = 0; for (i = 2; i <= 9; i++) total += $i; print total, $5 + $6; exit }' "$proc/stat"
 }

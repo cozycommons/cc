@@ -1,12 +1,8 @@
 """HTTP routes for creating, sharing with, and signing into isolated test accounts."""
 from __future__ import annotations
 
-from collections import OrderedDict
 import hmac
-from ipaddress import ip_address, ip_network
 import os
-import threading
-import time
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -16,6 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from admin.routes import require_admin
+from sign_in import client_ip as _client_ip, rate_limit as _rate_limit
 from commons_account.routes import current_user
 from project_access import NO_STORE
 
@@ -48,48 +45,13 @@ REDEEM_LIMIT = 30
 REDEEM_WINDOW_S = 3600
 INTERNAL_HOST_LIMIT = 60
 INTERNAL_GLOBAL_LIMIT = 600
-MAX_RATE_BUCKETS = 2048
-_RATE_LOCK = threading.Lock()
-_RATE_BUCKETS: OrderedDict[str, list[float]] = OrderedDict()
-
-
-def _rate_limit(key: str, *, limit: int, window_s: int) -> None:
-    now = time.monotonic()
-    with _RATE_LOCK:
-        recent = [t for t in _RATE_BUCKETS.get(key, []) if now - t < window_s]
-        if len(recent) >= limit:
-            _RATE_BUCKETS[key] = recent
-            _RATE_BUCKETS.move_to_end(key)
-            raise HTTPException(429, 'Too many sign-in requests. Try again later.', headers=NO_STORE)
-        _RATE_BUCKETS[key] = [*recent, now]
-        _RATE_BUCKETS.move_to_end(key)
-        while len(_RATE_BUCKETS) > MAX_RATE_BUCKETS:
-            _RATE_BUCKETS.popitem(last=False)
-
-
-def _rate_address(raw: str) -> str:
-    # One IPv6 household holds a whole /64, so count it as one address.
-    try:
-        address = ip_address(raw)
-    except ValueError:
-        return raw
-    address = getattr(address, 'ipv4_mapped', None) or address
-    return str(ip_network((address, 64), strict=False)) if address.version == 6 else str(address)
-
-
-def _client_ip(request: Request) -> str:
-    # Traefik adds the last address itself. No Cloudflare stands before the API, so other values are the caller's word.
-    hop = (request.headers.get('x-forwarded-for') or '').split(',')[-1].strip()
-    if hop and len(hop) <= 64 and hop.isascii():
-        return _rate_address(hop)
-    return request.client.host if request.client and request.client.host else 'unknown'
 
 
 def _store(request: Request) -> TestAccountStore:
     return TestAccountStore(request.app.state.analytics_supabase)
 
 
-def _commons_origin() -> str:
+def commons_origin() -> str:
     for var in ('COMMONS_PUBLIC_ORIGIN', 'SITE_URL'):
         configured = os.environ.get(var, '').strip().rstrip('/')
         if configured.startswith('https://') or configured.startswith('http://127.0.0.1') or configured.startswith('http://localhost'):
@@ -98,7 +60,7 @@ def _commons_origin() -> str:
 
 
 def _allowed_commons_origins() -> set[str]:
-    origins = {_commons_origin(), 'http://localhost:8080', 'http://127.0.0.1:8080'}
+    origins = {commons_origin(), 'http://localhost:8080', 'http://127.0.0.1:8080'}
     for raw in os.environ.get('CORS_EXTRA_ORIGINS', '').split(','):
         cleaned = raw.strip().rstrip('/')
         if cleaned:
@@ -256,7 +218,7 @@ def mint_sign_in_link(
             raise TestAccountError(404, 'Test account not found.')
         target_host, base_url = resolve_target(
             payload.target,
-            commons_origin=_commons_origin(),
+            commons_origin=commons_origin(),
             apps_domain=_apps_domain(),
         )
         next_path = safe_next_path(payload.next) if payload.target.strip().lower() == 'commons' else None
@@ -290,7 +252,7 @@ def start_connect(payload: ConnectStart, request: Request, response: Response):
     response.headers.update(NO_STORE)
     _rate_limit(f'connect-ip:{_client_ip(request)}', limit=CONNECT_STARTS, window_s=CONNECT_WINDOW_S)
     ask = _handle(lambda: _store(request).start_connect(payload.name, payload.accounts))
-    link = f"{_commons_origin()}/admin?section=testers&connect={ask['code']}"
+    link = f"{commons_origin()}/admin?section=testers&connect={ask['code']}"
     return {**ask, 'approve_url': link}
 
 
@@ -325,7 +287,7 @@ def exchange_agent_key(
         if payload.mode == 'link':
             target_host, base_url = resolve_target(
                 payload.target,
-                commons_origin=_commons_origin(),
+                commons_origin=commons_origin(),
                 apps_domain=_apps_domain(),
             )
             next_path = safe_next_path(payload.next) if payload.target.strip().lower() == 'commons' else None

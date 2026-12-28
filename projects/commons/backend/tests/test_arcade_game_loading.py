@@ -90,3 +90,13 @@ def test_every_drawn_kids_game_has_its_own_theme():
 def test_the_files_the_screen_is_built_from_are_plain_text():
     assert "</style" not in game_loading.STYLE.lower()
     assert "`" not in json.dumps(game_loading.THEMES)
+
+
+def test_pokemon_gets_waiting_room_and_ambient_sky_while_other_games_get_sky_only(bundle):
+    pok = with_screen(bundle, "pokemon-gen1", game(title="Pokémon", group="Handheld Games"), PAGE, {}).decode()
+    bath = with_screen(bundle, "bath-time", game(), PAGE, {}).decode()
+    assert 'class="cozy-load has-room"' in pok
+    assert 'class="cozy-room"' in pok
+    assert 'class="cozy-load-sky"' in pok
+    assert 'class="cozy-load-sky"' in bath
+    assert 'class="cozy-room"' not in bath

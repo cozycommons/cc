@@ -114,10 +114,10 @@ function helpers() {
     started: () => document.querySelector('.arcade-board iframe, .kids-frame')?.title.replace(/ game$/, '') || null,
     unfinished: () => document.readyState !== 'complete' || Boolean(document.querySelector('.arcade-skel, .is-opening')) || /^(Opening|Loading|Starting)\b.*…$/im.test(document.querySelector('#root')?.innerText || ''),
     // A slow computer can leave gaps between updates, so this waits for a free moment first.
-    async busy() {
+    async busy(quietMs) {
       if (this.unfinished()) return true;
       await new Promise(resolve => requestIdleCallback(resolve, {timeout: 2000}));
-      return performance.now() - changed < 350 || this.unfinished();
+      return performance.now() - changed < quietMs || this.unfinished();
     },
     problems() {
       const found = [];
@@ -160,7 +160,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
       // Chrome never says how the last page's unfinished requests ended.
       for (const [id, {loaderId}] of pending) if (loaderId !== params.frame.loaderId) pending.delete(id);
     }
-    if (method === 'Network.requestWillBeSent' && ['Fetch', 'XHR', 'Script', 'Stylesheet'].includes(params.type) && !params.request.url.includes('worker')) pending.set(params.requestId, {url: params.request.url.split('?')[0], loaderId: params.loaderId});
+    if (method === 'Network.requestWillBeSent' && ['Document', 'Image', 'Fetch', 'XHR', 'Script', 'Stylesheet'].includes(params.type) && !params.request.url.includes('worker')) pending.set(params.requestId, {url: params.request.url.split('?')[0], loaderId: params.loaderId});
     if (method === 'Network.loadingFailed' && !params.canceled && params.errorText !== 'net::ERR_ABORTED') errors.push(`${params.errorText} from ${pending.get(params.requestId)?.url}`);
     if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') pending.delete(params.requestId);
     if (method === 'Inspector.targetCrashed') errors.push('the tab crashed');
@@ -187,10 +187,10 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
 
   async function settle() {
     const deadline = performance.now() + PATIENCE;
+    const quiet = () => loaded && (flags.live || !pending.size) && performance.now() - lastEvent > (flags.live ? 400 : 200);
     await sleep(60);
     while (performance.now() < deadline) {
-      const quiet = performance.now() - lastEvent > (flags.live ? 400 : 200);
-      if (quiet && loaded && (flags.live || !pending.size) && !(await run('busy').catch(() => true))) return true;
+      if (quiet() && await run('busy', flags.live ? 350 : 250).catch(() => true) === false && quiet()) return true;
       await sleep(40);
     }
     return false;
@@ -276,9 +276,9 @@ async function visit(chrome, base, visitor) {
   }
 
   async function look(tab, path) {
-    await tab.open(path);
-    // Look again after a moment, so nothing that arrives late is missed.
-    await sleep(500);
+    const settled = await tab.open(path);
+    // Local replies are tracked through completion. Live pages can still have outstanding requests.
+    if (flags.live || !settled) await sleep(500);
     await tab.check(path, await tab.settle());
     const here = new URL(await tab.where());
     if (here.origin === base) add(path, await targetsOn(tab), here);

@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -28,7 +29,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def _psql(sql: str) -> subprocess.CompletedProcess[str]:
+def _psql(sql: str, *, timeout: float | None = None) -> subprocess.CompletedProcess[str]:
     database_url = os.environ.get("DB_URL")
     if not database_url:
         pytest.skip("DB_URL is required for PostgreSQL transaction tests")
@@ -36,6 +37,7 @@ def _psql(sql: str) -> subprocess.CompletedProcess[str]:
         ["psql", database_url, "-X", "-v", "ON_ERROR_STOP=1"],
         cwd=ROOT,
         input=sql,
+        timeout=timeout,
         capture_output=True,
         text=True,
         check=False,
@@ -416,10 +418,8 @@ def test_completed_live_ranked_settings_bound_cross_process_lock_contention():
 begin;
 select pg_advisory_xact_lock(hashtextextended('dice:elo:canonical', 0));
 \echo LOCK_ACQUIRED
-select pg_sleep(3);
-commit;
 """)
-    writer.stdin.close()
+    writer.stdin.flush()
     assert writer.stdout is not None
     while True:
         line = writer.stdout.readline()
@@ -428,7 +428,8 @@ commit;
             break
 
     started = time.monotonic()
-    contender = _psql("""
+    try:
+        contender = _psql("""
 set request.jwt.claims = '{"role":"service_role"}';
 select public.dice_live_apply_ranked_rating_mutation(
   '76000000-0000-0000-0000-000000000099',
@@ -444,9 +445,16 @@ select public.dice_live_apply_ranked_rating_mutation(
   null,
   null
 );
-""")
-    elapsed = time.monotonic() - started
-    writer.wait(timeout=5)
+""", timeout=5)
+        elapsed = time.monotonic() - started
+    finally:
+        try:
+            _, error = writer.communicate("commit;\n", timeout=5)
+            assert writer.returncode == 0, error
+        finally:
+            if writer.poll() is None:
+                writer.kill()
+                writer.wait(timeout=5)
 
     assert contender.returncode != 0
     assert "lock timeout" in contender.stderr
@@ -662,10 +670,8 @@ select pg_advisory_xact_lock(hashtextextended('dice:elo:canonical', 0));
 update public.dice_live_matches set deleted_at = now(), deleted_by = '{owner_id}'
 where id = '{match_id}';
 \echo TOMBSTONED
-select pg_sleep(1);
-commit;
 """)
-    deleter.stdin.close()
+    deleter.stdin.flush()
     assert deleter.stdout is not None
     while True:
         line = deleter.stdout.readline()
@@ -674,7 +680,7 @@ commit;
             break
 
     try:
-        contender = _psql(f"""
+        command = f"""
 set request.jwt.claims = '{{"role":"service_role"}}';
 select public.dice_live_append_command(
   '{match_id}', '{owner_id}', 'late-command', 0, '{{}}',
@@ -682,8 +688,28 @@ select public.dice_live_append_command(
   '{{"score":[1,0],"status":"active","coverage":"complete","observations":1,"stats":{{}}}}',
   array[1,0]::smallint[], 'active', 'complete'
 );
+"""
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(_psql, command, timeout=10)
+            deadline = time.monotonic() + 5
+            while True:
+                deleter.stdin.write(r"""
+select exists (
+  select from pg_locks where not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+) as blocked \gset
+\echo :blocked
 """)
-        deleter.wait(timeout=5)
+                deleter.stdin.flush()
+                blocked = deleter.stdout.readline().strip()
+                if blocked == "t":
+                    break
+                assert blocked == "f", "deleter exited while checking lock contention"
+                assert not pending.done(), pending.result().stderr
+                assert time.monotonic() < deadline, "live command never waited on the delete"
+                time.sleep(0.01)
+            _, error = deleter.communicate("commit;\n", timeout=5)
+            assert deleter.returncode == 0, error
+            contender = pending.result()
         assert contender.returncode != 0
         assert "dice_live.match_not_found" in contender.stderr
         counts = _psql(rf"""

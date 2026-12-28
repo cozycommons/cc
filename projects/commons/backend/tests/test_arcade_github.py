@@ -21,7 +21,7 @@ from tests.test_arcade_package import package_bytes
 
 def _mock_github(monkeypatch, *, archive: bytes, tag: str = "v2026.12.12", asset_id: int = 4242,
                  asset_name: str = "cozy-arcade.tar.gz", redirect_url: str | None = None,
-                 token: str = "ghp_test_secret_token", missing: bool = False):
+                 token: str = "ghp_test_secret_token", missing: bool = False, prerelease: bool = False):
     calls: list[dict] = []
     cdn_url = redirect_url or f"https://objects.githubusercontent.com/assets/{asset_id}"
 
@@ -37,7 +37,7 @@ def _mock_github(monkeypatch, *, archive: bytes, tag: str = "v2026.12.12", asset
                 return httpx.Response(404, json={"message": "Not Found"})
             if request.url.path == f"/repos/cozycommons/arcade-games/releases/tags/{tag}":
                 return httpx.Response(200, json={
-                    "tag_name": tag,
+                    "tag_name": tag, "prerelease": prerelease,
                     "assets": [{"id": asset_id, "name": asset_name, "size": len(archive)}],
                 })
             if request.url.path == f"/repos/cozycommons/arcade-games/releases/assets/{asset_id}":
@@ -88,6 +88,24 @@ def test_github_release_publish_stores_tiny_pointer_and_loads_on_demand(monkeypa
     bundle = cold.current()
     assert bundle is not None and bundle.digest == digest
     assert bundle.file("main/movie.swf")[0].read_bytes() == b"github-release-movie-" * 50
+
+
+@pytest.mark.parametrize("digest", [None, 42, "", "a" * 63, "A" * 64, "g" * 64, "a" * 64 + "\n"])
+def test_invalid_digests_are_rejected_before_cache_access(digest, tmp_path, monkeypatch):
+    store = PackageStore(FakeStorageClient(), cache_dir=tmp_path)
+    monkeypatch.setattr(store, "_cache_version_dir", lambda _: pytest.fail("Unexpected cache lookup"))
+    assert store.version(digest) is None
+    assert store._load_from_disk_cache(digest) is None
+    assert not store.loading
+
+
+def test_cache_version_dir_requires_a_child_of_the_configured_cache(tmp_path):
+    cache = tmp_path / "cache"
+    store = PackageStore(FakeStorageClient(), cache_dir=cache)
+    digest = "ab" * 32
+    assert store._cache_version_dir(digest) == cache.resolve() / f"v-{digest}"
+    with pytest.raises(ValueError, match="Invalid package digest"):
+        store._cache_version_dir("slot/../../cache-other")
 
 
 def test_persistent_disk_cache_survives_restart_without_refetch_and_bounds_versions(monkeypatch, tmp_path):
@@ -187,3 +205,46 @@ def test_github_publish_route_requires_verified_admin(monkeypatch):
 
     live = client.post("/arcade/package/github", json={**body, "dry_run": False})
     assert live.status_code == 200 and live.json()["installed"] is True and live.json()["version"] == digest
+
+
+def test_auto_prune_keeps_previous_live_build_across_staging(monkeypatch):
+    db = FakeStorageClient()
+    store = PackageStore(db)
+    live = store.publish(package_bytes(), "admin")["version"]
+    for n in range(4):
+        archive = package_bytes(movie=f"build-{n}".encode())
+        digest = hashlib.sha256(archive).hexdigest()
+        _mock_github(monkeypatch, archive=archive, asset_id=4200 + n, prerelease=n < 3)
+        store.publish_github("cozycommons/arcade-games", "v2026.12.12", "admin", sha256=digest, activate=n == 3)
+    assert store.confirm_active(digest)
+    assert live + ".tar.gz" in db.objects
+    assert PackageStore(db).activate(live, "admin")["version"] == live
+
+
+def test_prune_reads_live_pointer_and_aborts_on_change_or_read_failure(monkeypatch):
+    db = FakeStorageClient()
+    store = PackageStore(db)
+    first = store.publish(package_bytes(), "admin")["version"]
+    other = PackageStore(db)
+    second = other.publish(package_bytes(movie=b"new"), "admin")["version"]
+    assert store.active == first
+    assert store.prune(keep_recent=0)["pruned_versions"] == [first]
+    before = db.objects.copy()
+
+    def unavailable():
+        raise RuntimeError("database unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "live_digest", unavailable)
+        with pytest.raises(RuntimeError, match="unavailable"):
+            store.prune(keep_recent=0, dry_run=False)
+    assert db.objects == before
+    digests = iter([second, first])
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "live_digest", lambda: next(digests))
+        with pytest.raises(ValueError, match="changed"):
+            store.prune(keep_recent=0, dry_run=False)
+    assert db.objects == before
+    store.prune(keep_recent=0, dry_run=False)
+    assert store.active_digest() == second
+    assert first + ".tar.gz" not in db.objects and second + ".tar.gz" in db.objects

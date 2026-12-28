@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import syslog
+import tempfile
 import time
 import urllib.request
 
@@ -21,6 +22,21 @@ DEFAULT_COOLIFY_BACKUP_DIR = Path("/data/coolify/backups/coolify/coolify-db-host
 NTFY_URL = "https://ntfy.sh/"
 TOPIC_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 ALERT_COOLDOWN_SECONDS = 3600
+RECOVERY_POLLS = 2
+SOURCE_RELEASE_RE = re.compile(r"[a-z0-9]{24}(?:_[a-z0-9_-]+)?:[0-9a-f]{40}")
+GHCR_RELEASE_RE = re.compile(
+    r"ghcr\.io/cozycommons/commons-(?:backend|web|compute|crowdset):sha-[0-9a-f]{7,40}"
+)
+UUID_RE = re.compile(r"(?<![a-z0-9])[a-z0-9]{24}(?![a-z0-9])")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+# The request body holds the private topic, so never resend it to another host.
+HTTP = urllib.request.build_opener(NoRedirect())
 
 
 def docker(*args):
@@ -28,21 +44,25 @@ def docker(*args):
 
 
 def obsolete(rows, protected):
-    releases = defaultdict(list)
+    """Yield release tags older than each repository's active image and the one before it.
+
+    Several tags can share an image, so retention counts distinct image IDs. Counting tags
+    could keep two names for the active image and delete the only one to roll back to.
+    """
+    releases = defaultdict(lambda: defaultdict(list))
     for row in rows:
         ref, image, created = row.split(maxsplit=2)
-        if re.fullmatch(r"[a-z0-9]{24}(?:_[a-z0-9_-]+)?:[0-9a-f]{40}", ref):
-            releases[ref.split(":")[0]].append((created, image, ref))
-    for versions in releases.values():
-        versions.sort(reverse=True)
-        active = next(
-            (i for i, (_, image, _) in enumerate(versions) if image in protected), None
-        )
+        if SOURCE_RELEASE_RE.fullmatch(ref) or GHCR_RELEASE_RE.fullmatch(ref):
+            releases[ref.split(":")[0]][image].append((created, ref))
+    for images in releases.values():
+        newest_first = sorted(images, key=lambda image: (max(images[image]), image), reverse=True)
+        active = next((i for i, image in enumerate(newest_first) if image in protected), None)
         if active is None:
             continue
-        for _, image, ref in versions[active + 2 :]:
+        for image in newest_first[active + 2 :]:
             if image not in protected:
-                yield ref
+                for _, ref in sorted(images[image], reverse=True):
+                    yield ref
 
 
 def report(label, disk, warning, critical):
@@ -84,10 +104,10 @@ def unhealthy_containers():
 
 
 def read_private_topic(path):
-    path = Path(path)
-    if not path.exists():
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
         return None
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd, "r", encoding="utf-8") as handle:
         info = os.fstat(handle.fileno())
         if (
@@ -96,7 +116,7 @@ def read_private_topic(path):
             or info.st_uid != os.getuid()
         ):
             raise ValueError("ntfy topic file must be a mode-0600 regular file owned by current user")
-        topic = handle.read().strip()
+        topic = handle.read(256).strip()
     if not TOPIC_RE.fullmatch(topic):
         raise ValueError("invalid ntfy topic")
     return topic
@@ -114,10 +134,25 @@ def send_ntfy(topic, message, priority="high", title="Cozy VPS alert"):
         data=payload,
         headers={"Content-Type": "application/json", "User-Agent": "cozy-disk/1"},
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with HTTP.open(req, timeout=10) as resp:
         body = json.loads(resp.read(64 * 1024))
     if body.get("event") != "message":
         raise RuntimeError("ntfy publish rejected")
+
+
+def save_state(state_path, state):
+    state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        "w", dir=state_path.parent, prefix=".alert-state-", delete=False
+    ) as handle:
+        try:
+            handle.write(json.dumps(state))
+            handle.flush()
+            os.chmod(handle.name, 0o600)
+            os.replace(handle.name, state_path)
+        except BaseException:
+            os.unlink(handle.name)
+            raise
 
 
 def dispatch_alerts(alerts, topic_file, state_file, now=None):
@@ -132,62 +167,77 @@ def dispatch_alerts(alerts, topic_file, state_file, now=None):
 
     state_path = Path(state_file)
     try:
-        state = json.loads(state_path.read_text()) if state_path.exists() else {}
+        saved = json.loads(state_path.read_text())
     except (OSError, ValueError):
-        state = {}
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
 
-    prev_active = state.get("active", [])
-    last_sent = int(state.get("sent", 0))
-    current_keys = sorted(alerts.keys())
+    # A value near its limit can pass one check and fail the next, so an alert clears only
+    # after several healthy checks in a row.
+    was_active = saved.get("active", [])
+    healthy = {key: saved.get("healthy", {}).get(key, 0) + 1 for key in was_active if key not in alerts}
+    active = [key for key in was_active if healthy.get(key, 0) < RECOVERY_POLLS]
+    state = {
+        "active": active,
+        "sent": int(saved.get("sent", 0)),
+        "healthy": {key: count for key, count in healthy.items() if key in active},
+    }
     outcome = None
 
-    if current_keys:
-        new_issue = not set(current_keys).issubset(set(prev_active))
-        if new_issue or now - last_sent >= ALERT_COOLDOWN_SECONDS:
-            summary = "; ".join(f"{k}: {alerts[k]}" for k in current_keys)
+    if alerts:
+        if not set(alerts).issubset(active) or now - state["sent"] >= ALERT_COOLDOWN_SECONDS:
+            summary = "; ".join(f"{k}: {alerts[k]}" for k in sorted(alerts))
             try:
                 send_ntfy(topic, f"cozy-vps alert — {summary}", priority="high", title="Cozy VPS Alert")
             except Exception as exc:
                 syslog.syslog(syslog.LOG_WARNING, f"External alert delivery failed: {type(exc).__name__}")
                 return "failed"
-            state = {"active": current_keys, "sent": now}
+            state["active"] = sorted({*active, *alerts})
+            state["sent"] = now
             outcome = "sent"
-    elif prev_active:
+    elif was_active and not active:
         try:
             send_ntfy(
                 topic,
-                f"cozy-vps recovered — cleared: {', '.join(prev_active)}",
+                f"cozy-vps recovered — cleared: {', '.join(was_active)}",
                 priority="default",
                 title="Cozy VPS Recovered",
             )
         except Exception as exc:
             syslog.syslog(syslog.LOG_WARNING, f"Recovery alert delivery failed: {type(exc).__name__}")
             return "failed"
-        state = {"active": [], "sent": now}
+        state["sent"] = now
         outcome = "recovered"
 
-    if outcome in ("sent", "recovered"):
-        state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state))
-        tmp.replace(state_path)
+    if state != saved and (saved or outcome):
+        save_state(state_path, state)
     return outcome
 
 
 def prune_old_backups(backup_dir, keep=14, apply=False):
+    if keep < 1:
+        raise ValueError("keep must be at least 1")
     backup_dir = Path(backup_dir)
     if not backup_dir.is_dir():
         return []
-    dumps = sorted(
-        backup_dir.glob("pg-dump-coolify-*.dmp"),
-        key=lambda p: (p.stat().st_mtime, p.name),
-        reverse=True,
-    )
-    stale = dumps[keep:]
+    dumps = []
+    for path in backup_dir.glob("pg-dump-coolify-*.dmp"):
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode):
+            dumps.append((info.st_mtime, path.name, path))
+    dumps.sort(reverse=True)
+    stale = [path for _, _, path in dumps[keep:]]
     if apply:
         for path in stale:
             path.unlink(missing_ok=True)
     return stale
+
+
+def positive_int(value):
+    if not value.isdigit() or int(value) < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return int(value)
 
 
 def main():
@@ -205,8 +255,9 @@ def main():
     parser.add_argument("--ntfy-topic-file", default=str(DEFAULT_NTFY_TOPIC_FILE))
     parser.add_argument("--state-file", default=str(DEFAULT_STATE_FILE))
     parser.add_argument("--coolify-backup-dir", default=str(DEFAULT_COOLIFY_BACKUP_DIR))
-    parser.add_argument("--max-coolify-backups", type=int, default=14)
+    parser.add_argument("--max-coolify-backups", type=positive_int, default=14)
     args = parser.parse_args()
+    os.umask(0o077)
     disk = shutil.disk_usage("/")
     syslog.openlog("cozy-disk")
     if args.check or args.guard:
@@ -233,7 +284,9 @@ def main():
         unhealthy = unhealthy_containers()
         if unhealthy:
             syslog.syslog(syslog.LOG_ALERT, f"unhealthy containers: {', '.join(unhealthy)}")
-            alerts["containers"] = f"unhealthy: {', '.join(unhealthy)}"
+            # ntfy.sh is a public service, so the live service UUIDs stay in the local log.
+            names = UUID_RE.sub("<uuid>", ", ".join(unhealthy))
+            alerts["containers"] = f"unhealthy: {names}"
 
         if args.check:
             return

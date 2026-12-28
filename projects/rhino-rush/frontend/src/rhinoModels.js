@@ -7,7 +7,7 @@ import dragon from './rhinoDragon.glb?url';
 
 const models = { bram, lyra, kito, dragon };
 const loader = new GLTFLoader();
-// Embedded GLB textures become blob URLs. Commons permits these for images
+// Embedded GLB textures become blob URLs. The page CSP permits these for images
 // but excludes them from fetch, which Three's ImageBitmapLoader normally uses.
 loader.register((parser) => {
   parser.textureLoader = new T.TextureLoader(parser.options.manager);

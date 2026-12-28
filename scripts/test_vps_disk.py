@@ -1,10 +1,14 @@
+import io
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
 import tempfile
+import threading
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import urllib.error
 
 from scripts import vps_disk
 from scripts.vps_disk import GIB, obsolete
@@ -25,9 +29,23 @@ class PressureTests(unittest.TestCase):
             patch.object(vps_disk, "unhealthy_containers", return_value=list(unhealthy)),
             patch.object(vps_disk, "syslog"),
             patch.object(vps_disk, "docker") as docker,
+            patch.object(vps_disk, "dispatch_alerts") as self.dispatch,
         ):
+            self.addCleanup(os.umask, os.umask(0o022))
             vps_disk.main()
             return docker
+
+    def test_service_uuids_never_reach_the_public_alert(self):
+        uuid = "abcdefghijklmnopqrstuvwx"
+        self.run_guard(52, 20, unhealthy=[f"{uuid}-180512", f"api_{uuid}", "cozy-halo-server"])
+        self.assertEqual(
+            self.dispatch.call_args[0][0],
+            {"containers": "unhealthy: <uuid>-180512, api_<uuid>, cozy-halo-server"},
+        )
+
+    def test_files_are_private_by_default(self):
+        self.run_guard(52, 20)
+        self.assertEqual(os.umask(0o077), 0o077)
 
     def test_guard_only_reclaims_build_cache_under_pressure(self):
         self.run_guard(52, 20).assert_not_called()
@@ -81,7 +99,9 @@ class AlertingTests(unittest.TestCase):
                     ),
                     "sent",
                 )
-                # Recovery clears active set and notifies once
+                # Recovery needs two healthy checks in a row, then notifies once
+                self.assertIsNone(vps_disk.dispatch_alerts({}, topic_file, state_file, now=6350))
+                self.assertEqual(json.loads(state_file.read_text())["active"], ["containers", "memory"])
                 self.assertEqual(
                     vps_disk.dispatch_alerts({}, topic_file, state_file, now=6500),
                     "recovered",
@@ -93,6 +113,90 @@ class AlertingTests(unittest.TestCase):
             self.assertEqual(len(sent), 4)
             self.assertIn("recovered", sent[-1][1].lower())
             self.assertEqual(json.loads(state_file.read_text())["active"], [])
+            self.assertEqual(state_file.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["state.json", "topic"])
+
+    def polls(self, *alert_sets, start=None, fail=()):
+        """Poll every five minutes. Return the outcomes and the final state."""
+        with tempfile.TemporaryDirectory() as folder:
+            state_file = Path(folder) / "state.json"
+            if start is not None:
+                state_file.write_text(start)
+            outcomes = []
+            for index, keys in enumerate(alert_sets):
+                error = OSError() if index in fail else None
+                with patch.object(vps_disk, "send_ntfy", side_effect=error), patch.object(vps_disk, "syslog"), \
+                        patch.object(vps_disk, "read_private_topic", return_value="topic"):
+                    outcomes.append(vps_disk.dispatch_alerts(
+                        dict.fromkeys(keys, "bad"), "unused", state_file, now=10_000 + 300 * index
+                    ))
+            return outcomes, json.loads(state_file.read_text()) if state_file.exists() else None
+
+    def test_value_flapping_at_its_limit_alerts_once(self):
+        outcomes, state = self.polls(["disk"], [], ["disk"], [], ["disk"], [])
+        self.assertEqual(outcomes, ["sent", None, None, None, None, None])
+        self.assertEqual((state["active"], state["healthy"]), (["disk"], {"disk": 1}))
+
+    def test_each_alert_clears_on_its_own(self):
+        # One healthy check does not clear b, so its return is quiet. Two do, so its return alerts.
+        self.assertEqual(self.polls("ab", "a", "ab")[0], ["sent", None, None])
+        self.assertEqual(self.polls("ab", "a", "a", "ab")[0], ["sent", None, None, "sent"])
+
+    def test_failed_recovery_notice_is_sent_later(self):
+        outcomes, state = self.polls("a", "", "", "", fail=[2])
+        self.assertEqual(outcomes, ["sent", None, "failed", "recovered"])
+        self.assertEqual(state["active"], [])
+
+    def test_old_and_damaged_state_files(self):
+        self.assertEqual(self.polls("", "", start='{"active": ["a"], "sent": 9000}')[0], [None, "recovered"])
+        self.assertEqual(self.polls("a", start="[]")[0], ["sent"])
+        self.assertEqual(self.polls("a", start="{")[0], ["sent"])
+        self.assertEqual(self.polls("", ""), ([None, None], None))
+
+    def test_topic_file_missing_linked_pipe_or_too_long(self):
+        with tempfile.TemporaryDirectory() as folder:
+            topic_file = Path(folder) / "topic"
+            self.assertIsNone(vps_disk.read_private_topic(topic_file))
+            topic_file.write_text("valid-topic\n")
+            os.chmod(topic_file, 0o600)
+            self.assertEqual(vps_disk.read_private_topic(topic_file), "valid-topic")
+            link, pipe = Path(folder) / "link", Path(folder) / "pipe"
+            link.symlink_to(topic_file)
+            with self.assertRaises(OSError):
+                vps_disk.read_private_topic(link)
+            os.mkfifo(pipe, 0o600)
+            # Without O_NONBLOCK this would wait forever for a writer.
+            with self.assertRaises(ValueError):
+                vps_disk.read_private_topic(pipe)
+            topic_file.write_text("x" * 100_000)
+            with self.assertRaises(ValueError):
+                vps_disk.read_private_topic(topic_file)
+
+    def test_topic_is_never_resent_to_a_redirect(self):
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                seen.append(self.path)
+                self.send_response(test_status)
+                self.send_header("Location", "/stolen")
+                self.end_headers()
+
+            do_GET = do_POST
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with patch.object(vps_disk, "NTFY_URL", f"http://127.0.0.1:{server.server_port}/"):
+            for test_status in (301, 302, 307, 308):
+                with self.subTest(status=test_status), self.assertRaises(urllib.error.HTTPError):
+                    vps_disk.send_ntfy("private-topic", "message")
+        self.assertEqual(seen, ["/"] * 4)
 
     def test_topic_file_rejects_non_0600_permissions(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -130,6 +234,25 @@ class BackupRetentionTests(unittest.TestCase):
             self.assertIn("pg-dump-coolify-1005-abc.dmp", remaining)
             self.assertTrue((root / "unrelated.txt").exists())
 
+    def test_links_and_folders_do_not_count_and_one_dump_always_stays(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for number in (1, 2):
+                path = root / f"pg-dump-coolify-{number}.dmp"
+                path.write_bytes(b"x")
+                os.utime(path, (number, number))
+            (root / "pg-dump-coolify-8.dmp").symlink_to(root / "missing")
+            (root / "pg-dump-coolify-9.dmp").mkdir()
+            pruned = vps_disk.prune_old_backups(root, keep=1, apply=True)
+            self.assertEqual([path.name for path in pruned], ["pg-dump-coolify-1.dmp"])
+            self.assertEqual(len(list(root.iterdir())), 3)
+            for keep in (0, -1):
+                with self.assertRaises(ValueError):
+                    vps_disk.prune_old_backups(root, keep=keep, apply=True)
+                with patch("sys.argv", ["cozy-disk", f"--max-coolify-backups={keep}"]), \
+                        patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
+                    vps_disk.main()
+
 
 class RetentionTests(unittest.TestCase):
     def test_keep_newer_active_previous_and_stopped(self):
@@ -152,6 +275,37 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(len(list(obsolete(rows, {"image3"}))), 2)
 
 
+    def ghcr(self, tag, image, day, name="web"):
+        return f"ghcr.io/cozycommons/commons-{name}:{tag} {image} 2026-01-{day:02d} 00:00:00 +0000 UTC"
+
+    def test_ghcr_releases_keep_the_active_and_one_prior_image(self):
+        rows = [self.ghcr(f"sha-{day:012x}", f"image{day}", day) for day in range(1, 6)]
+        self.assertEqual(
+            list(obsolete(rows, {"image5"})),
+            [f"ghcr.io/cozycommons/commons-web:sha-{day:012x}" for day in (3, 2, 1)],
+        )
+        # Another repository has its own history, and an unused one is left alone.
+        other = [self.ghcr(f"sha-{day:012x}", f"api{day}", day, "backend") for day in range(1, 6)]
+        self.assertEqual(len(list(obsolete(rows + other, {"image5"}))), 3)
+
+    def test_tags_that_share_an_image_do_not_use_up_the_rollback_slot(self):
+        rows = [
+            self.ghcr("sha-0000005", "active", 5), self.ghcr("sha-0000004", "active", 4),
+            self.ghcr("sha-0000003", "active", 3), self.ghcr("sha-0000002", "prior", 2),
+            self.ghcr("sha-0000001", "oldest", 1), self.ghcr("sha-0000000", "oldest", 1),
+        ]
+        self.assertEqual(
+            sorted(ref.rsplit(":")[-1] for ref in obsolete(rows, {"active"})), ["sha-0000000", "sha-0000001"]
+        )
+
+    def test_other_ghcr_references_are_never_removed(self):
+        for ref in ("commons-web:main", "commons-web:latest", "commons-web:<none>", "commons-other:sha-0123456",
+                    "commons-web:sha-012345", "commons-web:sha-0123456-build"):
+            rows = [f"ghcr.io/cozycommons/{ref} image{day} 2026-01-0{day}" for day in range(1, 6)]
+            with self.subTest(ref=ref):
+                self.assertEqual(list(obsolete(rows, {"image5"})), [])
+
+
 class ReleaseStampTests(unittest.TestCase):
     def test_stamp_replaces_baked_version_and_rejects_markup(self):
         import subprocess
@@ -162,14 +316,14 @@ class ReleaseStampTests(unittest.TestCase):
             pages = [root / page for page in ("index.html", "fantasy.html")]
             for page in pages:
                 page.write_text((web / page.name).read_text())
-            for commit in ("", "HEAD", "runtime"):
+            for commit in ("", "HEAD", "runtime", 'bad"markup', "two words", "line\nbreak", "caf\u00e9"):
                 subprocess.run(
                     ["sh", web / "stamp-version.sh"],
                     cwd=root,
-                    env={"IMAGE_SHA": "built", "SOURCE_COMMIT": commit},
-                    check=True,
+                    env={"IMAGE_SHA": "built", "SOURCE_COMMIT": commit, "LC_ALL": "en_US.UTF-8"},
+                    check=True, capture_output=True,
                 )
-                expected = "built" if commit in ("", "HEAD") else commit
+                expected = commit if commit == "runtime" else "built"
                 version = json.loads((root / "version.json").read_text())
                 self.assertEqual(version["git_sha"], expected)
                 for page in pages:
@@ -177,10 +331,17 @@ class ReleaseStampTests(unittest.TestCase):
                         f'name="cozy-build" content="{expected}"',
                         page.read_text(),
                     )
-            result = subprocess.run(
-                ["sh", web / "stamp-version.sh"],
-                cwd=root,
-                env={"SOURCE_COMMIT": 'bad"markup'},
-                capture_output=True,
-            )
-            self.assertNotEqual(result.returncode, 0)
+            stamped = (root / "version.json").read_text()
+            for env in (
+                {"SOURCE_COMMIT": 'bad"markup'},
+                {"SOURCE_COMMIT": 'bad"markup', "IMAGE_SHA": "unknown"},
+                {"SOURCE_COMMIT": 'bad"markup', "IMAGE_SHA": "also bad"},
+                {"IMAGE_SHA": "also bad"},
+                {"GIT_SHA": "a|b"},
+            ):
+                with self.subTest(env=env):
+                    result = subprocess.run(
+                        ["sh", web / "stamp-version.sh"], cwd=root, env=env, capture_output=True
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual((root / "version.json").read_text(), stamped)

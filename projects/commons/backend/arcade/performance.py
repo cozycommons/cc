@@ -14,11 +14,12 @@ from time import monotonic
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, Security
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user, current_user_live, require_live_user
+from cli_auth.auth import CliIdentity
 from commons_roles import user_role
 from cozy_perf import ticket as perf_ticket
 from cozy_perf.schema import BUILD_PATTERN, TRACE_PATTERN, decode_photo_code
@@ -314,12 +315,13 @@ async def get_load_telemetry(
     trace: Annotated[str | None, Query(pattern=r"^[0-9a-f]{7,16}$")] = None,
     build: Annotated[str | None, Query(pattern=BUILD_PATTERN)] = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 8,
-    user=Depends(current_user_live),
+    user=Security(current_user_live, scopes=["perf:read"]),
 ):
     """Admin-only p50/p95/p99 load-time SLO summary across Arcade/Kids launches."""
-    require_live_user(user)
-    if not getattr(user, "email_confirmed_at", None) or user_role(request.app.state.mcp_supabase, user.id) != "admin":
-        raise HTTPException(403, "Only a Commons admin can view load telemetry")
+    if not isinstance(user, CliIdentity):
+        require_live_user(user)
+        if not getattr(user, "email_confirmed_at", None) or user_role(request.app.state.mcp_supabase, user.id) != "admin":
+            raise HTTPException(403, "Only a Commons admin can view load telemetry")
     if game is not None and not re.fullmatch(LOAD_GAME_PATTERN, game):
         raise HTTPException(400, "Invalid game")
     clamped_days = max(1, min(KEEP.days, days))

@@ -55,6 +55,30 @@
       "project_dir": "projects/perf",
       "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
       "visibility": "private"
+    },
+    {
+      "slug": "starfall-brawl",
+      "host": "starfall-brawl.cozycommons.dev",
+      "binding": "STARFALL_BRAWL",
+      "project_dir": "projects/starfall-brawl",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "public"
+    },
+    {
+      "slug": "maple",
+      "host": "maple.cozycommons.dev",
+      "binding": "MAPLE",
+      "project_dir": "projects/maple",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "public"
+    },
+    {
+      "slug": "rhino-rush",
+      "host": "rhino-rush.cozycommons.dev",
+      "binding": "RHINO_RUSH",
+      "project_dir": "projects/rhino-rush",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "public"
     }
   ]
 }

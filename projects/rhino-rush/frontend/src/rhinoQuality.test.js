@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import * as T from 'three';
 import { batchScenery, breakableWall } from './rhinoBatches';

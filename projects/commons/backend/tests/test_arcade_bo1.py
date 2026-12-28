@@ -475,7 +475,7 @@ def test_bo1_room_expiry_and_host_grace_cleanup(bo1):
     assert code not in hub.rooms
 
     # 2. Live WebSocket host grace teardown notifies connected guests and cleans up room state.
-    env = bo1(Bo1RoomHub(max_rooms=4, host_grace_s=0.15))
+    env = bo1(Bo1RoomHub(max_rooms=4))
     room_code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()["code"]
     alice_ticket = env.as_user("alice").get(f"/arcade/bo1/rooms/{room_code}").json()["relay"]["ticket"]
     bob_ticket = env.as_user("bob").get(f"/arcade/bo1/rooms/{room_code}").json()["relay"]["ticket"]
@@ -485,6 +485,8 @@ def test_bo1_room_expiry_and_host_grace_cleanup(bo1):
     _bob_ctx, bob_ws, h_bob = connect_bo1(env, room_code, bob_ticket)
     assert h_bob["ip"] == "10.36.0.2"
 
+    # Only shorten the disconnect timer once both sockets are attached.
+    env.hub.host_grace_s = 0.15
     host_ctx.__exit__(None, None, None)
     closed_msg = bob_ws.receive_json()
     assert closed_msg == {"type": "closed", "reason": "host_left"}

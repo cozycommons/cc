@@ -47,7 +47,6 @@ const LegacyChefsSignIn = lazyWithRecovery(() => import('./chefs/LegacyChefsSign
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
 const CoachApp = lazyWithRecovery(loadCoachApp);
 const Arcade = lazyWithRecovery(loadArcade);
-const CousinGame = lazyWithRecovery(() => import('./arcade/CousinGame.jsx'));
 const LauncherPage = lazyWithRecovery(() => import('./arcade/LauncherPage.jsx'));
 const ArcadeProfile = lazyWithRecovery(loadArcadeProfile);
 const ArcadeSaves = lazyWithRecovery(loadArcadeSaves);
@@ -89,6 +88,19 @@ function LegacyVitalRedirect() {
   return <main><a href={target}>Open VITAL Brooklyn live headcount</a></main>;
 }
 
+function LegacyRhinoRushRedirect() {
+  const { search } = useLocation();
+  // Sign-in can return here with session tokens in the address, so only the scene goes to the other site.
+  const scene = new URLSearchParams(search).get('scene');
+  const url = new URL('https://rhino-rush.cozycommons.dev/');
+  if (scene) url.searchParams.set('scene', scene);
+  const target = url.href;
+  React.useEffect(() => {
+    window.location.replace(target);
+  }, [target]);
+  return <main><a href={target}>Open Rhino Rush</a></main>;
+}
+
 function LegacyChefsRedirect({ sousVide = false }) {
   const { pathname, search, hash } = useLocation();
   if (window.location.hostname !== 'cozycommons.dev') {
@@ -121,7 +133,7 @@ export default function App() {
         <Routes>
           <Route path="/arcade" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeWithCatalog}><Arcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/lobbies" element={<Navigate replace to="/arcade?show=friends" />} />
-          <Route path="/arcade/cousin-game" element={<React.Suspense fallback={<ArcadeSkeleton page />}><CousinGame /></React.Suspense>} />
+          <Route path="/arcade/cousin-game" element={<LegacyRhinoRushRedirect />} />
           <Route path="/arcade/launcher" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LauncherPage /></React.Suspense>} />
           <Route path="/arcade/profile/:handle?" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeProfile}><ArcadeProfile /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/saves" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeSaves}><ArcadeSaves /></PreloadedSupabaseRoute></React.Suspense>} />

@@ -42,7 +42,10 @@ Fantasy to another project load that project from the server. Links into Fantasy
 shared app stay in the shared document.
 
 Credential documents allow connections only to the exact configured API's
-`/account` and `/account/` subtree, the Cozy Fridge browser routes
+`/account` and `/account/` subtree, the CLI auth browser routes
+(`/cli/auth/challenge`, `/cli/auth/approve`, `/cli/auth/deny`, `/cli/tokens`,
+and `/cli/tokens/`; never the terminal-only `/cli/auth/start` or
+`/cli/auth/poll` routes), the Cozy Fridge browser routes
 (`/fridge/nodes`, `/fridge/nodes/`, `/fridge/enrollments/` and
 `/fridge/settings`; never the node routes under `/fridge/node/` or
 `/fridge/enroll`), and Supabase auth/storage. They omit analytics,

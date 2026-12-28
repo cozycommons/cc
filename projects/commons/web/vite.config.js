@@ -156,7 +156,14 @@ export default defineConfig(({ mode }) => {
       globals: true,
       setupFiles: "./src/setupTests.js",
       testTimeout: 10000,
-      css: true,
+      css: {
+        include: [
+          /\.css\?raw$/, // DesignIndex parses the theme and token sources.
+          // Block layout separates the map note and catcher label in accessible names.
+          /\/arcade\/cod-lobby\.css$/,
+          /\/dice\/v2\/live\/referee\.css$/,
+        ],
+      },
       exclude: ['e2e/**', 'node_modules/**'],
     },
     build: {

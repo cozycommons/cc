@@ -24,10 +24,16 @@ APPS = {
     "Compute": "ghcr.io/cozycommons/commons-compute",
     "Crowdset": "ghcr.io/cozycommons/commons-crowdset",
 }
+UUID_RE = re.compile(r"(?<![a-z0-9])[a-z0-9]{24}(?![a-z0-9])")
 SIZE_UNITS = {
     "B": 1, "KB": 10**3, "MB": 10**6, "GB": 10**9, "TB": 10**12,
     "KIB": 1 << 10, "MIB": 1 << 20, "GIB": 1 << 30, "TIB": 1 << 40,
 }
+
+
+def redact(text):
+    """Hide live Coolify service UUIDs."""
+    return UUID_RE.sub("<uuid>", text)
 
 
 def run(*args):
@@ -35,8 +41,7 @@ def run(*args):
         args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60
     )
     if result.returncode:
-        # Name the command only: its arguments hold live service UUIDs.
-        raise RuntimeError(f"{' '.join(args[:4])} failed with exit code {result.returncode}")
+        raise RuntimeError(redact(f"{' '.join(args)} failed with exit code {result.returncode}"))
     return result.stdout
 
 
@@ -202,7 +207,7 @@ def collect(limit):
             return function(*args)
         except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as err:
             detail = "timed out" if isinstance(err, subprocess.TimeoutExpired) else err
-            errors.append(f"{label}: {detail}")
+            errors.append(redact(f"{label}: {detail}"))
             return None
 
     with ThreadPoolExecutor(max_workers=6) as pool:

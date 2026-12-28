@@ -3,7 +3,6 @@ import { quests } from './rhinoStory';
 import RidgeRhythm from './RidgeRhythm';
 import { takeSnapshot, watchPreview } from './rhinoPreview';
 import React, { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   Volume2,
   VolumeX,
@@ -15,9 +14,11 @@ import {
   Zap,
   RotateCcw,
 } from 'lucide-react';
-import { registerPageAgent } from '@/components/ui/agent';
-import { ArcadeAccount } from './ArcadeSignIn';
+import { rememberScene, reportRun, signOut, useAccount } from './account.js';
+import RunBoard from './RunBoard.jsx';
+import { playClock, trackRuns } from './runs.js';
 import { startRhino } from './rhino';
+import { registerPageAgent } from './webmcp.js';
 import './rhino.css';
 
 // Vite replaces the module, but Three owns a long-lived animation loop outside React.
@@ -31,7 +32,30 @@ if (import.meta.hot) {
   });
 }
 
+function Account({ user }) {
+  const [failed, setFailed] = useState(false);
+  if (user === undefined) return null;
+  if (!user)
+    return (
+      <a href="/_commons/login" onClick={rememberScene}>
+        Sign in
+      </a>
+    );
+  return (
+    <button
+      onClick={() => {
+        setFailed(false);
+        signOut().catch(() => setFailed(true));
+      }}
+    >
+      <span role="status">{failed ? 'Couldn’t sign out. Try again' : 'Sign out'}</span>
+    </button>
+  );
+}
+
 export default function CousinGame() {
+  const user = useAccount();
+  const [now] = useState(playClock);
   const canvas = useRef(null);
   const game = useRef(null);
   const resume = useRef(null);
@@ -47,7 +71,12 @@ export default function CousinGame() {
       stop?.();
       const saved = import.meta.hot ? (game.current?.snapshot?.() ?? resume.current ?? takeSnapshot()) : null;
       game.current?.dispose();
-      game.current = startScene(canvas.current, setHud, saved);
+      const track = trackRuns(reportRun, now);
+      function report(next) {
+        setHud(next);
+        track(next);
+      }
+      game.current = startScene(canvas.current, report, saved);
       game.current.sound.mute(muteRef.current);
       if (import.meta.hot) stop = watchPreview(game);
     }
@@ -63,7 +92,7 @@ export default function CousinGame() {
       game.current.dispose();
       game.current = null;
     };
-  }, [controls]);
+  }, [controls, now]);
   function toggleSound() {
     muteRef.current = !muteRef.current;
     game.current.sound.mute(muteRef.current);
@@ -112,6 +141,7 @@ export default function CousinGame() {
           </nav>
         </details>
       )}
+      <RunBoard signedIn={!!user} />
       <details className="rhino-credits">
         <summary aria-label="Model credits" title="Model credits">
           ⓘ
@@ -190,10 +220,10 @@ export default function CousinGame() {
       ) : (
         <>
           <header>
-            <Link to="/arcade">
+            <a href="https://cozycommons.dev/arcade">
               <ArrowLeft size={18} /> Rhino Rush
-            </Link>
-            <ArcadeAccount />
+            </a>
+            <Account user={user} />
           </header>
           {!hud.hunt && hud.story && (
             <button className="quest-note" onClick={() => game.current.toggleJournal()}>

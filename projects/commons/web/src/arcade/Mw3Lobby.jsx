@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
+import { useArcadeNavigate, usePreviewDigest } from './PackagePreview.jsx';
 import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { MW3_MAPS } from './games';
 import { rememberGame } from './recentGames';
@@ -106,7 +107,8 @@ function fitSettings(meta, maps, firstMap, saved) {
 function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location.assign(url) }) {
   const { id: gameId, title, base, matchKey, firstMap, lede, experimental } = GAMES[game];
   const { code = '' } = useParams();
-  const navigate = useNavigate();
+  const navigate = useArcadeNavigate();
+  const preview = usePreviewDigest();
   const { supabase } = useSupabase();
   const coverOf = useArcadeCovers();
   const account = session?.user.id;
@@ -209,7 +211,7 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
   const play = () => run(async (send, signal) => {
     const id = room ? room.code : (await hostRoom(send, 'mw3', settings)).code;
     const path = `mw3/rooms/${encodeURIComponent(id)}`;
-    const [launch, current] = await Promise.all([send('sessions', 'POST', { game: 'mw2' }), send(path)]);
+    const [launch, current] = await Promise.all([send('sessions', 'POST', { game: 'mw2', version: preview || undefined }), send(path)]);
     if (current.is_host) await send(`${path}/start`, 'POST');
     await send(`${path}/launch`, 'POST').catch(() => {});
     signal.throwIfAborted();

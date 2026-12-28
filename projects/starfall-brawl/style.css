@@ -87,4 +87,8 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 6px; margin: 0 1px; b
 
 #pads { position: fixed; top: 10px; right: 14px; font: 700 12px system-ui; letter-spacing: 1px; color: #dfe6ff; text-shadow: 0 1px 3px #000; opacity: .85; }
 #pads b { color: #7dffa0; }
+#account { position: fixed; top: 6px; left: 14px; display: flex; align-items: center; gap: 8px; font: 700 12px system-ui; letter-spacing: 1px; color: #dfe6ff; text-shadow: 0 1px 3px #000; }
+#account[hidden] { display: none; }
+#account :is(a, button) { padding: 6px 10px; border: 1px solid #fff5; border-radius: 6px; background: rgba(10, 12, 26, .82); color: inherit; font: inherit; letter-spacing: inherit; text-decoration: none; cursor: pointer; }
+#account :is(a, button):is(:hover, :focus-visible) { border-color: #ffd24a; color: #ffd24a; outline: none; }
 #debug { position: fixed; top: 8px; left: 8px; margin: 0; padding: 8px 10px; font: 12px/1.4 ui-monospace, monospace; background: #000b; border-radius: 6px; color: #9effc0; pointer-events: none; }

@@ -5,6 +5,7 @@ for each tool, and either arguments that target another user's resource or a
 stated reason the tool has none. Calls go through the full server, so the access
 middleware, scope checks and the tool's own ownership checks all run.
 """
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from typing import Callable
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
@@ -434,8 +436,24 @@ CASES = [pytest.param(provider, tool, level, id=f'{provider.name}.{tool}')
 PROJECTS = [provider for provider in PROVIDERS if provider.name != COMMONS]
 
 
-@pytest.fixture
-def server(monkeypatch):
+@pytest.fixture(scope="module")
+def registered_server():
+    current = ContextVar("mcp_safety_case")
+
+    class DatabaseProxy:
+        __slots__ = ()
+
+        def __getattr__(self, name):
+            return getattr(current.get().db, name)
+
+    mcp = build_server(DatabaseProxy(), PROVIDERS)
+    return mcp, current, mcp.local_provider._components.copy()
+
+
+@pytest_asyncio.fixture
+async def server(monkeypatch, registered_server):
+    mcp, current, registered = registered_server
+    assert current.get(None) is None
     db = Database()
     db.user.email_confirmed_at = '2026-01-01T00:00:00Z'
     monkeypatch.setenv('CHAT_MEMBER_EMAILS', '')
@@ -457,8 +475,7 @@ def server(monkeypatch):
     for provider in PROJECTS:
         db.settings[(db.user.id, provider.name)] = {'user_id': db.user.id, 'project_id': provider.name, 'enabled': True}
     holder = SimpleNamespace(token=AccessToken(token='synthetic', client_id='test', scopes=[READ_SCOPE, EDIT_SCOPE]))
-    monkeypatch.setattr('cc_mcp.server.get_access_token', lambda: holder.token)
-    mcp = build_server(db, PROVIDERS)
+    monkeypatch.setattr('cc_mcp.server.get_access_token', lambda: current.get().holder.token)
 
     async def call(tool, arguments):
         async with Client(mcp) as client:
@@ -468,7 +485,17 @@ def server(monkeypatch):
         async with Client(mcp) as client:
             return {tool.name for tool in await client.list_tools()}
 
-    return SimpleNamespace(db=db, holder=holder, call=call, listed=listed)
+    case = SimpleNamespace(db=db, holder=holder, call=call, listed=listed, mcp=mcp)
+    binding = current.set(case)
+    try:
+        yield case
+    finally:
+        current.reset(binding)
+        assert current.get(None) is None
+        assert mcp.local_provider._components == registered
+        assert mcp._lifespan_ref_count == 0
+        for collection in await mcp._state_storage.collections():
+            assert not await mcp._state_storage.keys(collection)
 
 
 def unchanged(db, settings):
@@ -676,8 +703,7 @@ FORBIDDEN_SECRET_PARAMS = frozenset({
 
 @pytest.mark.asyncio
 async def test_no_mcp_tool_accepts_secret_parameters(server):
-    mcp = build_server(server.db, PROVIDERS)
-    async with Client(mcp) as client:
+    async with Client(server.mcp) as client:
         tools = await client.list_tools()
     violations = []
     for tool in tools:

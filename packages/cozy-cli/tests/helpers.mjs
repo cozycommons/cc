@@ -12,7 +12,7 @@ export const BIN = fileURLToPath(new URL('../bin/cozy.mjs', import.meta.url));
 export async function cozy(args, {env = {}, ...given} = {}) {
   const text = {out: '', err: ''};
   const sink = (name) => ({write: (part) => { text[name] += part; }});
-  const code = await main(['perf', ...args], {out: sink('out'), err: sink('err'), env, ...given});
+  const code = await main(['perf', ...args], {out: sink('out'), err: sink('err'), env, store: {load: () => null}, ...given});
   return {code, ...text};
 }
 

@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
+import { useArcadeNavigate, usePreviewDigest } from './PackagePreview.jsx';
 import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
@@ -100,7 +101,8 @@ const people = (count) => `${count} ${count === 1 ? 'player' : 'players'}`;
 
 function HaloLobby({ session, navigateTo = openGame }) {
   const { code = '' } = useParams();
-  const navigate = useNavigate();
+  const navigate = useArcadeNavigate();
+  const preview = usePreviewDigest();
   const route = useLocation();
   const { supabase } = useSupabase();
   const coverOf = useArcadeCovers();
@@ -177,7 +179,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
   });
 
   const openHalo = (query = {}) => run(async () => {
-    const launch = await request('sessions', 'POST', { game: 'halo-ce' });
+    const launch = await request('sessions', 'POST', { game: 'halo-ce', version: preview || undefined });
     if (!launch?.launch_url) throw new Error('Halo is not available right now. Try again in a minute.');
     const url = new URL(launch.launch_url);
     Object.entries(query).forEach(([key, value]) => url.searchParams.set(key, value));

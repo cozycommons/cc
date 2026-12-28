@@ -35,14 +35,14 @@ it('fades the ghost while the player is right, and repeats a missed piece', asyn
   const {press, key, ghost} = open();
   await press('Build a T slot');
   expect(ghost()).toBe('0.75');
-  // The J upside down on the left leaves the slot.
-  await key('ArrowUp', 'ArrowUp', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'Space');
+  // The Z two columns to the right hangs over the gap and leaves the slot.
+  await key('ArrowRight', 'ArrowRight', 'Space');
   expect(screen.getByText(/^1 of 1 placements/)).toBeInTheDocument();
   expect(ghost()).toBe('0.45');
-  expect(screen.getByText('Hold – · Next T S O Z I')).toBeInTheDocument();
+  expect(screen.getByText('Hold – · Next L I J O S · Hold first for the ghost')).toBeInTheDocument();
   await key('ArrowUp', 'Space');
   expect(screen.getByText(/^1 of 2 placements/)).toBeInTheDocument();
-  expect(screen.getByText('Hold – · Next T S O Z I')).toBeInTheDocument();
+  expect(screen.getByText('Hold – · Next L I J O S · Hold first for the ghost')).toBeInTheDocument();
   expect(ghost()).toBe('0.75');
 });
 
@@ -53,10 +53,10 @@ it('hides ghosts and moves on after a miss in test mode', async () => {
   expect(ghost()).toBeNull();
   await key('KeyZ', 'Space');
   expect(screen.getByText(/^0 of 1 placements/)).toBeInTheDocument();
-  expect(screen.getByText(/Next T S O Z I/)).toBeInTheDocument();
+  expect(screen.getByText(/Next L I J O S/)).toBeInTheDocument();
   expect(ghost()).toBeNull();
   await key('KeyC');
-  expect(screen.getByText(/Next T S O Z I/)).toBeInTheDocument();
+  expect(screen.getByText(/Next L I J O S/)).toBeInTheDocument();
 });
 
 it('offers the drills of the chosen rank and says when the coach cannot start', async () => {
