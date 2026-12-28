@@ -73,12 +73,29 @@ class VerifyBackupsTests(unittest.TestCase):
             self.assertTrue(res["ok"])
             self.assertEqual(res["sqlite_integrity"], {"data/board.sqlite": "ok"})
 
-    def test_find_compute_db_prefers_host_bind_mount(self):
+    def test_find_compute_db_prefers_host_bind_mount_and_fails_on_ambiguity(self):
         with tempfile.TemporaryDirectory() as folder:
-            bind_db = Path(folder) / "jobs.sqlite3"
+            root = Path(folder)
+            bind_db = root / "bind" / "jobs.sqlite3"
+            bind_db.parent.mkdir()
             bind_db.write_bytes(b"db")
-            with patch.object(verify_backups, "DEFAULT_COMPUTE_DB", bind_db):
+            vol_root = root / "volumes"
+            vol_root.mkdir()
+            with (
+                patch.object(verify_backups, "DEFAULT_COMPUTE_DB", bind_db),
+                patch.object(verify_backups, "DEFAULT_VOLUMES_ROOT", vol_root),
+            ):
+                self.assertEqual(verify_backups.resolve_compute_db(), (bind_db, None))
                 self.assertEqual(verify_backups.find_compute_db(), bind_db)
+                # If both bind mount and old Docker volume exist, fail closed until cleaned up or --compute-db passed
+                vol_db = vol_root / "abc-compute-data" / "_data" / "jobs.sqlite3"
+                vol_db.parent.mkdir(parents=True)
+                vol_db.write_bytes(b"old")
+                path, err = verify_backups.resolve_compute_db()
+                self.assertIsNone(path)
+                self.assertIn("ambiguous", err)
+                self.assertIsNone(verify_backups.find_compute_db())
+                self.assertEqual(verify_backups.resolve_compute_db(str(bind_db)), (bind_db, None))
 
 
 def make_db(path, *statements):

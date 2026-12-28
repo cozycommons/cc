@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import getpass
+import http.client
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ API = "http://127.0.0.1:8000/api/v1"
 TOKEN_PATH = Path("/etc/cozy-env/token")
 KEY_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 ENV_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-SHARED_REF_RE = re.compile(r"^\{\{(?:environment|project|team|server|vault)\.[A-Za-z_][A-Za-z0-9_]*\}\}$")
+SHARED_REF_RE = re.compile(r"\{\{\s*\w+\.[^{}\s]+\s*\}\}")
 MAX_READ_TOKEN_BYTES = 4096
 
 
@@ -49,7 +50,7 @@ def call(token, method, path, body=None):
     except urllib.error.HTTPError as err:
         hints = {401: "Coolify rejected the token", 403: "the token lacks a permission it needs"}
         raise Failure(f"{hints.get(err.code, 'Coolify refused the request')} (HTTP {err.code})") from None
-    except (urllib.error.URLError, TimeoutError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ValueError):
         raise Failure("Coolify did not give a usable answer") from None
 
 
@@ -126,74 +127,138 @@ def live_settings(token, app):
     return [row for row in call(token, "GET", envs_path(app)) if not row.get("is_preview")]
 
 
-def migratable_settings(rows):
-    """Return user-managed live env rows sorted by key, skipping Coolify built-ins."""
-    selected = []
-    for row in rows:
+def assert_standing_token_blind(rows):
+    """Fail if the standing /etc/cozy-env/token can read plaintext secret values."""
+    if any(row.get("value") is not None for row in rows):
+        raise Failure(
+            "the standing token in /etc/cozy-env/token can read secret values; "
+            "rotate it with a read+write-only token via `cozy-env login`"
+        )
+
+
+def split_migratable_settings(rows, runtime_only=False):
+    """Return (selected, skipped_reasons) for live env rows, never dropping keys silently."""
+    selected, skipped = [], []
+    for row in sorted(rows, key=lambda r: r.get("key") or ""):
         key = row.get("key") or ""
-        if row.get("is_preview") or row.get("is_coolify_default") or key.startswith("COOLIFY_"):
+        if row.get("is_preview"):
+            continue
+        if row.get("is_coolify") or row.get("is_coolify_default") or key.startswith("COOLIFY_"):
+            skipped.append((key or "<empty>", "coolify-managed"))
             continue
         if not KEY_RE.fullmatch(key):
+            skipped.append((key or "<empty>", "unsupported-key-name"))
+            continue
+        if runtime_only and row.get("is_runtime") is False:
+            skipped.append((key, "build-only"))
             continue
         selected.append(row)
-    return sorted(selected, key=lambda r: r["key"])
+    return selected, skipped
+
+
+def verify_app_in_environment(token, project, environment, app):
+    """Refuse to wire {{environment.*}} pointers unless the app actually lives in that environment."""
+    if not ENV_NAME_RE.fullmatch(environment or ""):
+        raise Failure("invalid environment name")
+    proj = urllib.parse.quote(project["uuid"], safe="")
+    env = urllib.parse.quote(environment, safe="")
+    detail = call(token, "GET", f"/projects/{proj}/{env}")
+    apps = detail.get("applications") if isinstance(detail, dict) else None
+    if not isinstance(apps, list) or not any(a.get("uuid") == app["uuid"] for a in apps):
+        raise Failure(
+            f"app {app['name']!r} is not in {project['name']}/{environment}; "
+            "{{environment.*}} pointers would not resolve, nothing changed"
+        )
 
 
 def load_read_token(path, standing_token):
-    """Load a one-time read:sensitive token without accepting argv or touching /etc/cozy-env/token."""
+    """Load a one-time read:sensitive token from a private 0600 file or interactive prompt."""
     if path:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         try:
             fd = os.open(path, flags)
         except OSError:
             raise Failure("cannot open read token file (must exist and not be a symlink)") from None
-        with os.fdopen(fd, "r", encoding="utf-8") as handle:
+        try:
             st = os.fstat(fd)
-            if stat.S_ISREG(st.st_mode):
-                if st.st_mode & 0o077:
-                    raise Failure("read token file must be private (mode 0600)")
-                if st.st_uid not in (0, os.geteuid()):
-                    raise Failure("read token file must be owned by root or the current user")
-                try:
-                    standing_st = os.stat(TOKEN_PATH)
-                    if (st.st_dev, st.st_ino) == (standing_st.st_dev, standing_st.st_ino):
-                        raise Failure("read token file must not be the standing token file")
-                except FileNotFoundError:
-                    pass
-            elif not stat.S_ISFIFO(st.st_mode):
-                raise Failure("read token file must be a regular file or pipe")
-            raw = handle.read(MAX_READ_TOKEN_BYTES + 1)
+            if not stat.S_ISREG(st.st_mode):
+                raise Failure("read token file must be a regular file (mode 0600)")
+            if st.st_mode & 0o077:
+                raise Failure("read token file must be private (mode 0600)")
+            if st.st_uid not in (0, os.geteuid()):
+                raise Failure("read token file must be owned by root or the current user")
+            try:
+                standing_st = os.stat(TOKEN_PATH)
+                if (st.st_dev, st.st_ino) == (standing_st.st_dev, standing_st.st_ino):
+                    raise Failure("read token file must not be the standing token file")
+            except FileNotFoundError:
+                pass
+        except BaseException:
+            os.close(fd)
+            raise
+        try:
+            with os.fdopen(fd, "r", encoding="utf-8") as handle:
+                raw = handle.read(MAX_READ_TOKEN_BYTES + 1)
+        except (OSError, UnicodeDecodeError):
+            raise Failure("cannot read token file as UTF-8 text") from None
         if len(raw) > MAX_READ_TOKEN_BYTES:
             raise Failure("read token is too long")
-        token = raw.rstrip("\r\n")
-        if not token.strip() or any(ord(char) < 32 or ord(char) == 127 for char in token):
+        token = raw.rstrip("\r\n").strip()
+        if not token or any(ord(char) < 32 or ord(char) == 127 for char in token):
             raise Failure("read token must be a single line of text, nothing changed")
     else:
-        token = read_private("One-time Coolify read:sensitive token: ")
-    if token == standing_token:
+        token = read_private("One-time Coolify read:sensitive token: ").strip()
+    if token == standing_token.strip():
         raise Failure("read token must be a separate one-time token, not the standing write-only token")
     return token
 
 
-def write_shared_refs(token, target, pairs, replace=False):
-    """Wire KEY={{environment.<SHARED_KEY>}} pointers onto an app using the write-only token."""
+def extract_readable_values(rows, app_name):
+    """Validate read:sensitive capability and return {key: (str_value, row)} without leaking values."""
+    locked = [row["key"] for row in rows if row.get("is_shown_once") and row.get("value") is None]
+    if locked:
+        raise Failure(
+            f"locked is_shown_once keys on {app_name} cannot be read via API ({', '.join(locked)}), nothing changed"
+        )
+    if rows and not any(row.get("value") is not None for row in rows):
+        raise Failure("read token cannot read secret values (needs read:sensitive scope), nothing changed")
+    values = {}
+    for row in rows:
+        raw = row.get("value")
+        # Coolify stores empty string values as null once read:sensitive capability is confirmed.
+        values[row["key"]] = ("" if raw is None else str(raw), row)
+    return values
+
+
+def write_shared_refs(token, target, pairs, shared_meta, replace=False):
+    """Wire KEY={{environment.<SHARED_KEY>}} pointers with is_literal=True so Compose preserves '$'."""
     existing = {row["key"] for row in live_settings(token, target)}
-    added = updated = skipped = 0
+    written_keys, added, updated, skipped = [], 0, 0, 0
     for key, shared_key in pairs:
         exists = key in existing
         if exists and not replace:
             skipped += 1
             continue
+        meta = shared_meta.get(shared_key) or {}
         body = {
             "key": key,
             "value": f"{{{{environment.{shared_key}}}}}",
             "is_preview": False,
-            "is_literal": False,
-            "is_multiline": False,
+            # Coolify resolves {{environment.*}} even when is_literal=True, and uses the app row's
+            # is_literal flag to escape '$' in Docker Compose env files.
+            "is_literal": True,
+            "is_multiline": bool(meta.get("is_multiline")),
             "is_runtime": True,
             "is_buildtime": False,
         }
-        call(token, "PATCH" if exists else "POST", envs_path(target), body)
+        try:
+            call(token, "PATCH" if exists else "POST", envs_path(target), body)
+        except Failure as err:
+            raise Failure(
+                f"partial write on {target['name']} at key {key} ({err}); "
+                f"written={','.join(written_keys) or 'none'}"
+            ) from None
+        written_keys.append(key)
         if exists:
             updated += 1
         else:
@@ -202,7 +267,7 @@ def write_shared_refs(token, target, pairs, replace=False):
     missing = [key for key, _ in pairs if key not in actual]
     if missing:
         raise Failure(f"wired keys missing on {target['name']} after update: {', '.join(missing)}")
-    return added, updated, skipped
+    return added, updated, skipped, written_keys
 
 
 def copy_envs(args):
@@ -213,30 +278,33 @@ def copy_envs(args):
         raise Failure("source and destination apps must be distinct")
     dst_detail = call(write_token, "GET", f"/applications/{urllib.parse.quote(dst['uuid'], safe='')}")
     dst_is_image = dst_detail.get("build_pack") == "dockerimage"
-    src_meta = migratable_settings(live_settings(write_token, src))
+    src_blind = live_settings(write_token, src)
+    assert_standing_token_blind(src_blind)
+    src_meta, src_skipped = split_migratable_settings(src_blind, runtime_only=dst_is_image)
     dst_existing = {row["key"] for row in live_settings(write_token, dst)}
     print(f"Blind env copy {src['name']} ({src['uuid']}) -> {dst['name']} ({dst['uuid']}):")
     for row in src_meta:
         key = row["key"]
         action = ("replace" if args.replace else "skip (exists)") if key in dst_existing else "add"
         print(f"  {key}: {action}")
+    for key, reason in src_skipped:
+        print(f"  {key}: skipped ({reason})")
     if not args.apply:
         print(f"Preview only ({len(src_meta)} keys). Re-run with --apply and a one-time read:sensitive token.")
         return
     read_token = load_read_token(args.read_token_file, write_token)
-    src_rows = migratable_settings(live_settings(read_token, src))
-    if any(row.get("value") is None for row in src_rows):
-        raise Failure("read token cannot read secret values (needs read:sensitive scope), nothing changed")
-    added = updated = skipped = 0
+    src_rows, _ = split_migratable_settings(live_settings(read_token, src), runtime_only=dst_is_image)
+    readable = extract_readable_values(src_rows, src["name"])
+    written_keys, added, updated, skipped = [], 0, 0, 0
     for row in src_rows:
         key = row["key"]
         exists = key in dst_existing
         if exists and not args.replace:
             skipped += 1
             continue
-        value = row["value"]
+        value, _ = readable[key]
         is_multiline = bool(row.get("is_multiline")) or ("\n" in value)
-        is_buildtime = False if (dst_is_image and not key.startswith("VITE_")) else bool(row.get("is_buildtime"))
+        is_buildtime = False if dst_is_image else bool(row.get("is_buildtime"))
         body = {
             "key": key,
             "value": value,
@@ -246,7 +314,17 @@ def copy_envs(args):
             "is_runtime": bool(row.get("is_runtime", True)),
             "is_buildtime": is_buildtime,
         }
-        call(write_token, "PATCH" if exists else "POST", envs_path(dst), body)
+        try:
+            call(write_token, "PATCH" if exists else "POST", envs_path(dst), body)
+        except Failure as err:
+            record(
+                f"action=copy-envs partial=1 src={src['uuid']} dst={dst['uuid']} "
+                f"failed_key={key} written={','.join(written_keys) or 'none'}"
+            )
+            raise Failure(
+                f"partial copy at key {key} ({err}); already written: {', '.join(written_keys) or 'none'}"
+            ) from None
+        written_keys.append(key)
         if exists:
             updated += 1
         else:
@@ -255,7 +333,10 @@ def copy_envs(args):
     missing = [row["key"] for row in src_rows if row["key"] not in actual]
     if missing:
         raise Failure(f"copied keys missing on {dst['name']} after update: {', '.join(missing)}")
-    record(f"action=copy-envs src={src['uuid']} dst={dst['uuid']} added={added} updated={updated} skipped={skipped}")
+    record(
+        f"action=copy-envs src={src['uuid']} dst={dst['uuid']} added={added} updated={updated} "
+        f"skipped={skipped} keys={','.join(written_keys) or 'none'}"
+    )
     print(f"Copied envs to {dst['name']}: added={added}, updated={updated}, skipped={skipped}.")
 
 
@@ -268,9 +349,18 @@ def promote_shared(args):
     src = find_app(write_token, args.src_app)
     project = find_project(write_token, args.project)
     target = find_app(write_token, args.target_app) if args.target_app else None
+    target_is_image = False
+    if target:
+        verify_app_in_environment(write_token, project, args.environment, target)
+        target_detail = call(write_token, "GET", f"/applications/{urllib.parse.quote(target['uuid'], safe='')}")
+        target_is_image = target_detail.get("build_pack") == "dockerimage"
     shared_path = shared_envs_path(project, args.environment)
-    existing_shared = {row["key"]: row for row in call(write_token, "GET", shared_path)}
-    src_meta = migratable_settings(live_settings(write_token, src))
+    existing_shared_rows = call(write_token, "GET", shared_path)
+    assert_standing_token_blind(existing_shared_rows)
+    existing_shared = {row["key"]: row for row in existing_shared_rows}
+    src_blind = live_settings(write_token, src)
+    assert_standing_token_blind(src_blind)
+    src_meta, src_skipped = split_migratable_settings(src_blind, runtime_only=target_is_image)
     plan = []
     for row in src_meta:
         key = row["key"]
@@ -281,36 +371,50 @@ def promote_shared(args):
     collisions = [sk for _, sk in plan if sk in existing_shared]
     print(f"Promote {src['name']} ({src['uuid']}) -> {project['name']}/{args.environment} shared-env:")
     for key, shared_key in plan:
-        status = ("replace" if args.replace else "COLLISION") if shared_key in existing_shared else "create"
+        status = ("check/replace" if args.replace else "exists") if shared_key in existing_shared else "create"
         arrow = f" -> {target['name']}:{key}={{{{environment.{shared_key}}}}}" if target else ""
         print(f"  {key} -> {shared_key} ({status}){arrow}")
+    for key, reason in src_skipped:
+        print(f"  {key}: skipped ({reason})")
     if not args.apply:
         if collisions and not args.replace:
-            print(f"Note: {len(collisions)} shared key(s) already exist; pass --replace or --prefix when applying.")
+            print(
+                f"Note: {len(collisions)} shared key(s) already exist; matching values are kept as no-ops, "
+                "differing values require --replace or --prefix."
+            )
         print(f"Preview only ({len(plan)} keys). Re-run with --apply and a one-time read:sensitive token.")
         return
-    if collisions and not args.replace:
-        raise Failure(
-            f"shared keys already exist ({', '.join(collisions)}), pass --replace or --prefix, nothing changed"
-        )
     read_token = load_read_token(args.read_token_file, write_token)
-    src_rows = migratable_settings(live_settings(read_token, src))
-    if any(row.get("value") is None for row in src_rows):
-        raise Failure("read token cannot read secret values (needs read:sensitive scope), nothing changed")
-    for row in src_rows:
-        if SHARED_REF_RE.fullmatch(row["value"].strip()):
+    src_rows, _ = split_migratable_settings(live_settings(read_token, src), runtime_only=target_is_image)
+    readable = extract_readable_values(src_rows, src["name"])
+    for key, (value, _) in readable.items():
+        if SHARED_REF_RE.search(value):
             raise Failure(
-                f"{row['key']} on {src['name']} already references a shared/vault variable; "
+                f"{key} on {src['name']} already contains a shared/vault reference; "
                 "use wire-shared instead, nothing changed"
             )
-    created = replaced = 0
+    existing_shared_values = {}
+    if collisions:
+        for row in call(read_token, "GET", shared_path):
+            existing_shared_values[row["key"]] = "" if row.get("value") is None else str(row["value"])
+        differing = [
+            sk for key, sk in plan
+            if sk in existing_shared and existing_shared_values.get(sk) != readable[key][0]
+        ]
+        if differing and not args.replace:
+            raise Failure(
+                f"shared keys already exist with different values ({', '.join(differing)}); "
+                "pass --replace or choose --prefix, nothing changed"
+            )
+    written_shared, created, replaced, unchanged = [], 0, 0, 0
     promoted_pairs = []
+    shared_meta = {k: dict(v) for k, v in existing_shared.items()}
     for row in src_rows:
         key = row["key"]
         shared_key = f"{prefix}{key}"
         if not KEY_RE.fullmatch(shared_key):
             raise Failure(f"invalid shared key name {shared_key!r}")
-        value = row["value"]
+        value, _ = readable[key]
         is_multiline = bool(row.get("is_multiline")) or ("\n" in value)
         body = {
             "key": shared_key,
@@ -320,30 +424,68 @@ def promote_shared(args):
             "is_shown_once": False,
         }
         if shared_key in existing_shared:
-            if not args.replace:
-                raise Failure(f"shared key {shared_key} already exists, nothing changed")
+            if existing_shared_values.get(shared_key) == value and bool(existing_shared[shared_key].get("is_multiline")) == is_multiline:
+                unchanged += 1
+                shared_meta[shared_key] = {"key": shared_key, "is_multiline": is_multiline}
+                promoted_pairs.append((key, shared_key))
+                continue
             env_id = existing_shared[shared_key].get("id")
             if env_id is None:
                 raise Failure(f"Coolify did not return an id for existing shared key {shared_key}")
-            call(write_token, "PATCH", f"{shared_path}/{urllib.parse.quote(str(env_id), safe='')}", body)
+            try:
+                call(write_token, "PATCH", f"{shared_path}/{urllib.parse.quote(str(env_id), safe='')}", body)
+            except Failure as err:
+                record(
+                    f"action=promote-shared partial=1 src={src['uuid']} project={project['uuid']} "
+                    f"env={args.environment} failed_key={shared_key} written={','.join(written_shared) or 'none'}"
+                )
+                raise Failure(
+                    f"partial promote at key {shared_key} ({err}); already written: {', '.join(written_shared) or 'none'}"
+                ) from None
             replaced += 1
         else:
-            call(write_token, "POST", shared_path, body)
+            try:
+                call(write_token, "POST", shared_path, body)
+            except Failure as err:
+                record(
+                    f"action=promote-shared partial=1 src={src['uuid']} project={project['uuid']} "
+                    f"env={args.environment} failed_key={shared_key} written={','.join(written_shared) or 'none'}"
+                )
+                raise Failure(
+                    f"partial promote at key {shared_key} ({err}); already written: {', '.join(written_shared) or 'none'}"
+                ) from None
             created += 1
+        written_shared.append(shared_key)
+        shared_meta[shared_key] = {"key": shared_key, "is_multiline": is_multiline}
         promoted_pairs.append((key, shared_key))
-    verified_shared = {row["key"] for row in call(write_token, "GET", shared_path)}
+    verified_rows = call(write_token, "GET", shared_path)
+    verified_shared = {row["key"]: row for row in verified_rows}
     missing_shared = [sk for _, sk in promoted_pairs if sk not in verified_shared]
     if missing_shared:
         raise Failure(f"promoted shared keys missing after update: {', '.join(missing_shared)}")
     wired_note = ""
     if target:
-        added, updated, skipped = write_shared_refs(write_token, target, promoted_pairs, replace=args.replace)
-        wired_note = f" target={target['uuid']} wired_added={added} wired_updated={updated} wired_skipped={skipped}"
+        try:
+            added, updated, skipped, wired_keys = write_shared_refs(
+                write_token, target, promoted_pairs, shared_meta, replace=args.replace
+            )
+        except Failure as err:
+            record(
+                f"action=promote-shared partial=1 src={src['uuid']} project={project['uuid']} "
+                f"env={args.environment} created={created} replaced={replaced} target={target['uuid']} "
+                f"shared_keys={','.join(written_shared) or 'none'}"
+            )
+            raise err
+        wired_note = (
+            f" target={target['uuid']} wired_added={added} wired_updated={updated} "
+            f"wired_skipped={skipped} wired_keys={','.join(wired_keys) or 'none'}"
+        )
     record(
         f"action=promote-shared src={src['uuid']} project={project['uuid']} env={args.environment} "
-        f"created={created} replaced={replaced}{wired_note}"
+        f"created={created} replaced={replaced} unchanged={unchanged} "
+        f"keys={','.join(written_shared) or 'none'}{wired_note}"
     )
-    print(f"Promoted {len(promoted_pairs)} keys (created={created}, replaced={replaced}).")
+    print(f"Promoted {len(promoted_pairs)} keys (created={created}, replaced={replaced}, unchanged={unchanged}).")
     if target:
         print(f"Wired {target['name']} to {{{{environment.*}}}} (added={added}, updated={updated}, skipped={skipped}).")
 
@@ -356,11 +498,20 @@ def wire_shared(args):
     write_token = load_token()
     target = find_app(write_token, args.app)
     project = find_project(write_token, args.project)
+    verify_app_in_environment(write_token, project, args.environment, target)
+    target_detail = call(write_token, "GET", f"/applications/{urllib.parse.quote(target['uuid'], safe='')}")
+    target_is_image = target_detail.get("build_pack") == "dockerimage"
     shared_path = shared_envs_path(project, args.environment)
-    shared_keys = {row["key"] for row in call(write_token, "GET", shared_path)}
+    shared_rows = call(write_token, "GET", shared_path)
+    assert_standing_token_blind(shared_rows)
+    shared_by_key = {row["key"]: row for row in shared_rows}
+    skipped_source = []
     if args.from_app:
         source = find_app(write_token, args.from_app)
-        keys = [row["key"] for row in migratable_settings(live_settings(write_token, source))]
+        src_blind = live_settings(write_token, source)
+        assert_standing_token_blind(src_blind)
+        selected, skipped_source = split_migratable_settings(src_blind, runtime_only=target_is_image)
+        keys = [row["key"] for row in selected]
     else:
         keys = [part.strip() for part in (args.keys or "").split(",") if part.strip()]
     if not keys:
@@ -371,7 +522,7 @@ def wire_shared(args):
         if not KEY_RE.fullmatch(key) or not KEY_RE.fullmatch(shared_key):
             raise Failure(f"invalid key name {key!r}")
         pairs.append((key, shared_key))
-    missing = [sk for _, sk in pairs if sk not in shared_keys]
+    missing = [sk for _, sk in pairs if sk not in shared_by_key]
     if missing:
         raise Failure(f"shared keys missing in {project['name']}/{args.environment}: {', '.join(missing)}")
     existing = {row["key"] for row in live_settings(write_token, target)}
@@ -379,13 +530,21 @@ def wire_shared(args):
     for key, shared_key in pairs:
         action = ("replace" if args.replace else "skip (exists)") if key in existing else "add"
         print(f"  {key}={{{{environment.{shared_key}}}}} ({action})")
+    for key, reason in skipped_source:
+        print(f"  {key}: skipped ({reason})")
     if not args.apply:
         print(f"Preview only ({len(pairs)} keys). Re-run with --apply to wire references.")
         return
-    added, updated, skipped = write_shared_refs(write_token, target, pairs, replace=args.replace)
+    try:
+        added, updated, skipped, wired_keys = write_shared_refs(
+            write_token, target, pairs, shared_by_key, replace=args.replace
+        )
+    except Failure as err:
+        record(f"action=wire-shared partial=1 app={target['uuid']} project={project['uuid']} env={args.environment}")
+        raise err
     record(
         f"action=wire-shared app={target['uuid']} project={project['uuid']} env={args.environment} "
-        f"added={added} updated={updated} skipped={skipped}"
+        f"added={added} updated={updated} skipped={skipped} keys={','.join(wired_keys) or 'none'}"
     )
     print(f"Wired {target['name']}: added={added}, updated={updated}, skipped={skipped}.")
 
@@ -812,7 +971,7 @@ def main(argv=None):
     copy_cmd.add_argument("src_app")
     copy_cmd.add_argument("dst_app")
     copy_cmd.add_argument("--read-token-file", default="",
-                          help="0600 file or pipe containing a one-time read:sensitive token")
+                          help="0600 regular file containing a one-time read:sensitive token (or omit to prompt)")
     copy_cmd.add_argument("--replace", action="store_true", help="replace existing keys on the destination app")
     copy_cmd.add_argument("--apply", action="store_true")
     promote_cmd = commands.add_parser(
@@ -824,7 +983,7 @@ def main(argv=None):
     promote_cmd.add_argument("--target-app", default="", help="optional app to wire to {{environment.*}}")
     promote_cmd.add_argument("--prefix", default="", help="optional shared key prefix to avoid collisions")
     promote_cmd.add_argument("--read-token-file", default="",
-                             help="0600 file or pipe containing a one-time read:sensitive token")
+                             help="0600 regular file containing a one-time read:sensitive token (or omit to prompt)")
     promote_cmd.add_argument("--replace", action="store_true", help="replace existing shared/target keys")
     promote_cmd.add_argument("--apply", action="store_true")
     wire_cmd = commands.add_parser(
