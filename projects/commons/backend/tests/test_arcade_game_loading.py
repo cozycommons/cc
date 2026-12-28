@@ -96,7 +96,7 @@ def test_pokemon_gets_waiting_room_and_ambient_sky_while_other_games_get_sky_onl
     pok = with_screen(bundle, "pokemon-gen1", game(title="Pokémon", group="Handheld Games"), PAGE, {}).decode()
     bath = with_screen(bundle, "bath-time", game(), PAGE, {}).decode()
     assert 'class="cozy-load has-room"' in pok
-    assert 'class="cozy-room"' in pok
+    assert 'class="cozy-room cozy-stage"' in pok
     assert 'class="cozy-load-sky"' in pok
     assert 'class="cozy-load-sky"' in bath
-    assert 'class="cozy-room"' not in bath
+    assert 'class="cozy-room cozy-stage"' not in bath

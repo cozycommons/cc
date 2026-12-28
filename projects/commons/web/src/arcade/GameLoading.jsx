@@ -7,6 +7,7 @@ const OPEN_LIMIT_MS = 20000;
 const SILENT_LIMIT_MS = 8000;
 const FROZEN_LIMIT_MS = 45000;
 const SLOW_MS = 9000;
+const PLAY_WAIT_MS = 3500;
 const FIRST_STEP = 0.04;
 const PLAIN = {
   from: '#8FD3F0', to: '#D9F1F4', accent: '#EFA63A', ink: '#3B322B', ring: '#FFFDF7', on: '#2B211B',
@@ -94,8 +95,9 @@ export default function GameLoading({game, loading = WAITING, art = null, muted 
   useEffect(() => {
     const began = performance.now();
     const creep = setInterval(() => setAsked(FIRST_STEP * (1 - Math.exp((began - performance.now()) / 1500))), 200);
+    const playTimer = setTimeout(() => setRoomOpen(true), PLAY_WAIT_MS);
     const timer = setTimeout(() => setSlow(true), SLOW_MS);
-    return () => { clearInterval(creep); clearTimeout(timer); };
+    return () => { clearInterval(creep); clearTimeout(playTimer); clearTimeout(timer); };
   }, []);
   const spawnPop = useCallback((event) => {
     if (stuck || event.target?.closest?.('button')) return;

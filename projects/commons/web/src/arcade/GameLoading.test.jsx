@@ -101,23 +101,21 @@ describe('the loading screen of a game', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Could not start.');
   });
 
-  it('shows the Chinese/English language waiting room for Pokémon, scores matches, switches languages, and hides on failure', () => {
+  it('shows the Bubble Pop waiting game for Pokémon, scores pops and +3 bonuses, switches languages, and hides on failure', () => {
     const pokemon = {id: 'pokemon-gen1', title: 'Pokémon', thumb_url: '/pokemon.png'};
     const {rerender} = render(<GameLoading game={pokemon} loading={{stage: 'loading', at: 0.3, label: 'Setting up FireRed'}} muted />);
-    expect(screen.getByRole('region', {name: 'Language waiting room'})).toBeInTheDocument();
+    expect(screen.getByRole('region', {name: 'Bubble pop waiting game'})).toBeInTheDocument();
     expect(screen.getByText('★ 0')).toBeInTheDocument();
-    expect(screen.getByRole('button', {name: 'Speak 太阳'})).toBeInTheDocument();
 
-    // Tapping a non-target card teaches its word without failing
-    fireEvent.click(screen.getByRole('button', {name: '花 (Flower)'}));
-    expect(screen.getByText('★ 0')).toBeInTheDocument();
-    expect(screen.getByText(/花 · huā · Flower/)).toBeInTheDocument();
-
-    // Tapping the matching target scores and advances to the next round
-    fireEvent.click(screen.getByRole('button', {name: '太阳 (Sun)'}));
+    // Popping any normal bubble scores +1 and pops a floating word badge
+    fireEvent.click(screen.getByRole('button', {name: 'Pop 星星 (Star)'}));
     expect(screen.getByText('★ 1')).toBeInTheDocument();
-    act(() => { vi.advanceTimersByTime(1100); });
-    expect(screen.getByRole('button', {name: 'Speak 树'})).toBeInTheDocument();
+    expect(screen.getByText('星星')).toBeInTheDocument();
+
+    // Popping the picture-only bonus target (+3) scores +3 and shows combo badge
+    fireEvent.click(screen.getByRole('button', {name: 'Pop 太阳 (Sun)'}));
+    expect(screen.getByText('★ 4')).toBeInTheDocument();
+    expect(screen.getByText('×2')).toBeInTheDocument();
 
     // Switching language cycles Mandarin -> Cantonese -> English
     fireEvent.click(screen.getByRole('button', {name: 'Switch language'}));
@@ -125,16 +123,16 @@ describe('the loading screen of a game', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Switch language'}));
     expect(screen.getByRole('button', {name: 'Switch language'})).toHaveTextContent('EN');
 
-    // Waiting room hides on failure so the retry screen stays clean
+    // Waiting game hides on failure so the retry screen stays clean
     rerender(<GameLoading game={pokemon} loading={{stage: 'stuck', at: 0.3}} muted onRetry={() => {}} />);
-    expect(screen.queryByRole('region', {name: 'Language waiting room'})).toBeNull();
+    expect(screen.queryByRole('region', {name: 'Bubble pop waiting game'})).toBeNull();
   });
 
-  it('keeps the waiting room off initially for non-Pokémon games until a load is slow', () => {
+  it('keeps the waiting game off initially for non-Pokémon games and opens after a short wait', () => {
     render(<GameLoading game={GAME} loading={{stage: 'loading', at: 0.4}} />);
-    expect(screen.queryByRole('region', {name: 'Language waiting room'})).toBeNull();
-    act(() => { vi.advanceTimersByTime(9500); });
-    expect(screen.getByRole('region', {name: 'Language waiting room'})).toBeInTheDocument();
+    expect(screen.queryByRole('region', {name: 'Bubble pop waiting game'})).toBeNull();
+    act(() => { vi.advanceTimersByTime(3600); });
+    expect(screen.getByRole('region', {name: 'Bubble pop waiting game'})).toBeInTheDocument();
   });
 
   it('starts over for the next launch', () => {
@@ -287,25 +285,24 @@ describe('cozy-load.js in a game page', () => {
     expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
   });
 
-  it('wires the interactive Chinese/English waiting room in standalone web bundles', () => {
+  it('wires the interactive Bubble Pop waiting game in standalone web bundles', () => {
     document.body.innerHTML = '<div id="cozy-load"><template><div class="cozy-load has-room">'
       + '<div class="cozy-load-pops"></div><div class="cozy-load-bar"></div>'
       + '<p class="cozy-load-step"><span></span><b></b></p><p class="cozy-load-more"></p>'
-      + '<section class="cozy-room"><div class="cozy-room-head">'
-      + '<button type="button" class="cozy-room-target"><span class="cozy-room-ask"></span><strong class="cozy-room-hanzi"></strong><span class="cozy-room-pinyin"></span><span class="cozy-room-en"></span></button>'
-      + '<div class="cozy-room-controls"><button type="button" class="cozy-room-lang">中</button><span class="cozy-room-score">★ 0</span></div></div>'
-      + '<div class="cozy-room-grid"></div><p class="cozy-room-say"></p></section>'
+      + '<section class="cozy-room cozy-stage"><div class="cozy-stage-hud">'
+      + '<button type="button" class="cozy-stage-bonus"><span class="cozy-stage-bonus-art"></span><span class="cozy-stage-bonus-pts">+3</span></button>'
+      + '<div class="cozy-stage-right"><span class="cozy-stage-combo" hidden></span><span class="cozy-room-score">★ 0</span><button type="button" class="cozy-room-lang">中</button></div></div>'
+      + '<div class="cozy-stage-field"></div></section>'
       + '<button class="cozy-load-again" hidden></button></div></template></div>';
     const tag = document.createElement('script');
     Object.assign(tag.dataset, {game: 'pokemon-gen1', files: '{}', says: '["Finding tall grass"]', root: '/v/'});
     vi.spyOn(document, 'currentScript', 'get').mockReturnValue(tag);
     new Function(script)();
     const shadow = document.getElementById('cozy-load').shadowRoot;
-    const cards = shadow.querySelectorAll('.cozy-room-card');
-    expect(cards).toHaveLength(4);
-    expect(shadow.querySelector('.cozy-room-hanzi').textContent).toBe('太阳');
-    cards[0].click();
-    expect(shadow.querySelector('.cozy-room-score').textContent).toBe('★ 1');
-    expect(shadow.querySelector('.cozy-room-say').textContent).toContain('太阳');
+    const bubbles = shadow.querySelectorAll('.cozy-bubble');
+    expect(bubbles).toHaveLength(6);
+    bubbles[0].click(); // target sun bubble (+3)
+    expect(shadow.querySelector('.cozy-room-score').textContent).toBe('★ 3');
+    expect(shadow.querySelector('.cozy-wordpop strong').textContent).toBe('太阳');
   });
 });

@@ -91,20 +91,21 @@ SKY = (
     "</div><div class=\"cozy-load-pops\" aria-hidden=\"true\"></div>"
 )
 WAITING_ROOM = (
-    '<section class="cozy-room" aria-label="Language waiting room">'
-    '<div class="cozy-room-head">'
-    '<button type="button" class="cozy-room-target">'
-    '<span class="cozy-room-ask">找一找</span>'
-    '<strong class="cozy-room-hanzi">太阳</strong>'
-    '<span class="cozy-room-pinyin">tàiyáng</span>'
-    '<span class="cozy-room-en">Sun</span>'
+    '<section class="cozy-room cozy-stage" aria-label="Bubble pop waiting game">'
+    '<div class="cozy-stage-clouds" aria-hidden="true">'
+    '<span class="cozy-cloud c1"></span><span class="cozy-cloud c2"></span>'
+    "</div>"
+    '<div class="cozy-stage-meadow" aria-hidden="true"></div>'
+    '<div class="cozy-stage-hud">'
+    '<button type="button" class="cozy-stage-bonus" aria-label="Bonus (+3)">'
+    '<span class="cozy-stage-bonus-art"></span><span class="cozy-stage-bonus-pts">+3</span>'
     "</button>"
-    '<div class="cozy-room-controls">'
-    '<button type="button" class="cozy-room-lang" aria-label="Switch language">中</button>'
+    '<div class="cozy-stage-right">'
+    '<span class="cozy-stage-combo" hidden></span>'
     '<span class="cozy-room-score" aria-live="polite">★ 0</span>'
+    '<button type="button" class="cozy-room-lang" aria-label="Switch language">中</button>'
     "</div></div>"
-    '<div class="cozy-room-grid"></div>'
-    '<p class="cozy-room-say" aria-live="polite">点一点图片，一边等一边学中文！</p>'
+    '<div class="cozy-stage-field"></div>'
     "</section>"
 )
 
