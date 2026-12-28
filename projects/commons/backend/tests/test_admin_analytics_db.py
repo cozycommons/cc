@@ -79,11 +79,22 @@ def test_parameters_preserve_literals(database, monkeypatch):
 
 
 def test_statement_timeout_recovers(database, monkeypatch):
+    import psycopg
     from admin.query import execute_query
     from fastapi import HTTPException
     monkeypatch.setenv('ANALYTICS_DATABASE_URL', database[1])
     start = datetime(2026,10,25,tzinfo=timezone.utc)
-    with pytest.raises(HTTPException) as caught:
+
+    execute = psycopg.ServerCursor.execute
+
+    def short_timeout(cursor, *args, **kwargs):
+        assert cursor.connection.execute('SHOW statement_timeout').fetchone() == ('5s',)
+        cursor.connection.execute("SET LOCAL statement_timeout = '200ms'")
+        return execute(cursor, *args, **kwargs)
+
+    with monkeypatch.context() as patch, pytest.raises(HTTPException) as caught:
+        patch.setattr(psycopg.ServerCursor, 'execute', short_timeout)
         execute_query('SELECT sum(n) AS total FROM generate_series(1,1000000000) AS n',start,start,None)
     assert caught.value.status_code == 408
+    assert isinstance(caught.value.__context__, psycopg.errors.QueryCanceled)
     assert execute_query('SELECT 1 AS ok',start,start,None)['rows']==[{'ok':1}]
