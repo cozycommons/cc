@@ -1,8 +1,8 @@
 import { ACESFilmicToneMapping, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
-import { studioLights } from './lighting';
-import { createStudioMaterials } from './materials';
-import { createCameraRig } from './camera';
-import { ResourcePool } from './resources';
+import { studioLights } from './lighting.js';
+import { createStudioMaterials } from './materials.js';
+import { createCameraRig } from './camera.js';
+import { ResourcePool } from './resources.js';
 
 export function createScheduler(draw) {
   let frame = null;

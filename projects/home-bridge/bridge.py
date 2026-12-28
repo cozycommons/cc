@@ -28,6 +28,14 @@ SERVICES = {
 LAN = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
 MAX_BYTES = 4 * 1024 * 1024
 MAX_DEVICES = 120
+AUTHORIZATION = "Authorization"
+BRIDGE_HEADER = "X-Cozy-Bridge-Token"
+APP_HOST = "smart-home.cozycommons.dev"
+LEGACY_HOST = "api.cozycommons.dev"
+MIN_INTERVAL, MAX_INTERVAL = 3, 60
+# Cloud requests outlast the Cozy Apps edge's 2 second retry window. Both limits stay under
+# the 10 seconds a claimed command remains valid.
+CLOUD_TIMEOUT, HA_TIMEOUT = 6, 3
 
 
 class Revoked(Exception):
@@ -76,18 +84,51 @@ def origin(url, *, ha=False):
     return f"{parsed.scheme}://{authority}"
 
 
+def token_header(url, choice=None):
+    """The header that carries the home token. The Cozy Apps edge removes Authorization."""
+    host = urlsplit(url).hostname
+    if not choice:
+        return BRIDGE_HEADER if host == APP_HOST else AUTHORIZATION
+    header = next((h for h in (AUTHORIZATION, BRIDGE_HEADER) if choice.strip().lower() == h.lower()), None)
+    if not header:
+        raise ConfigError(f"Choose {AUTHORIZATION} or {BRIDGE_HEADER} as the token header.")
+    required = {APP_HOST: BRIDGE_HEADER, LEGACY_HOST: AUTHORIZATION}.get(host, header)
+    if header != required:
+        raise ConfigError(f"{host} only accepts the token in {required}. Remove --header and COZY_BRIDGE_HEADER.")
+    return header
+
+
+def poll_interval(url, choice=None):
+    """Seconds between polls. Every poll of the Cozy App counts against a daily request limit."""
+    if not choice:
+        return 5 if urlsplit(url).hostname == APP_HOST else 3
+    try:
+        seconds = float(choice)
+    except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds):
+        raise ConfigError(f"Set the interval to a number of seconds from {MIN_INTERVAL} to {MAX_INTERVAL}.")
+    return min(max(seconds, MIN_INTERVAL), MAX_INTERVAL)
+
+
 class Client:
-    def __init__(self, url, token, *, ha=False):
+    def __init__(self, url, token, *, ha=False, header=AUTHORIZATION):
         self.url = origin(url, ha=ha)
         self.token = token
+        self.header = header
+        self.timeout = HA_TIMEOUT if ha else CLOUD_TIMEOUT
+        # The Cozy App serves the bridge under /api. The shared Commons API does not.
+        self.prefix = "/api" if header == BRIDGE_HEADER else ""
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
 
     def request(self, path, payload=None):
         data = None if payload is None else json.dumps(payload, allow_nan=False).encode()
-        request = Request(self.url + path, data, {"Content-Type": "application/json"})
-        request.add_unredirected_header("Authorization", "Bearer " + self.token)
+        request = Request(self.url + self.prefix + path, data,
+                          {"Content-Type": "application/json", "User-Agent": "cozy-home-bridge"})
+        request.add_unredirected_header(
+            self.header, self.token if self.header == BRIDGE_HEADER else "Bearer " + self.token)
         try:
-            with self.opener.open(request, timeout=3) as response:
+            with self.opener.open(request, timeout=self.timeout) as response:
                 raw = response.read(MAX_BYTES + 1)
                 if len(raw) > MAX_BYTES:
                     raise Unavailable()
@@ -321,8 +362,14 @@ class Bridge:
 def main(argv=None):
     parser = Parser(description=__doc__, allow_abbrev=False)
     modes = parser.add_subparsers(dest="mode", required=True)
-    modes.add_parser("mock")
+    mock = modes.add_parser("mock", allow_abbrev=False)
     ha = modes.add_parser("ha", allow_abbrev=False)
+    for mode in (mock, ha):
+        mode.add_argument("--header", choices=(AUTHORIZATION, BRIDGE_HEADER),
+                          help="header name for the home token; chosen from the address by default")
+        mode.add_argument("--interval", metavar="SECONDS",
+                          help=f"seconds between polls, {MIN_INTERVAL} to {MAX_INTERVAL}; "
+                               "3 by default, or 5 for the standalone app")
     ha.add_argument("--list", action="store_true")
     ha.add_argument("--config", type=Path, default=CONFIG / "home-bridge.json")
     args = parser.parse_args(argv)
@@ -338,7 +385,10 @@ def main(argv=None):
             apartment = Apartment(local, load_config(args.config))
         else:
             apartment = Apartment()
-        cloud = Client(os.getenv("COZY_API_URL", "https://api.cozycommons.dev"), home_token())
+        url = os.getenv("COZY_API_URL", "https://api.cozycommons.dev")
+        header = token_header(url, args.header or os.getenv("COZY_BRIDGE_HEADER"))
+        interval = poll_interval(url, args.interval or os.getenv("COZY_BRIDGE_INTERVAL"))
+        cloud = Client(url, home_token(), header=header)
         bridge = Bridge(cloud, apartment)
         print("Bridge started", apartment.mode, flush=True)
         while True:
@@ -346,7 +396,7 @@ def main(argv=None):
                 bridge.tick()
             except Unavailable:
                 print("Bridge connection unavailable.", file=sys.stderr)
-            time.sleep(3)
+            time.sleep(interval)
     except Revoked:
         print("Authorization refused. Check local credentials.", file=sys.stderr)
     except ConfigError as error:

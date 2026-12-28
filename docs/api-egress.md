@@ -34,6 +34,7 @@ fixed-target TCP 5432 relay because libpq/psql do not use HTTP proxies.
 | `gbfs.lyft.com` | `projects/commons/backend/bikes/gbfs.py:15`, `projects/commons/backend/bikes/gbfs.py:30`, Citi Bike's public GBFS station feeds via urllib, cached 60 s (status) and 1 h (locations). |
 | `vital.cozycommons.dev` | `projects/commons/backend/vital_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller through the Apps edge to read the public VITAL Brooklyn headcount and weekly baseline. |
 | `sprout.cozycommons.dev` | `projects/commons/backend/sprout_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller to their own Sprout data through the Apps edge. |
+| `smart-home.cozycommons.dev` | `projects/commons/backend/smart_home/agent_tools.py` forwards the signed-in Commons OAuth caller to their own Smart Home data through the Apps edge, only when `SMART_HOME_APP_URL` is set. That address must stay on this host. |
 | `perf.cozycommons.dev` | `projects/commons/backend/perf_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller through the Apps edge to read the Perf inbox. It only sends `GET`. |
 | `perf-ingest.cozycommons.dev` | `projects/commons/backend/cozy_perf/ring.py` uploads slow and failed requests once a minute, signed, only when `PERF_INGEST_URL` is set. That address must stay on this host. |
 | `api.partiful.com` | `projects/commons/backend/partiful/partiful_client.py:39`, `projects/commons/backend/partiful/partiful_client.py:142`. `partiful.com` is only an Origin/Referer header. |

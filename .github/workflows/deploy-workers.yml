@@ -7,6 +7,31 @@ on:
       - projects/**
       - '!projects/commons/**'
       - projects/commons/web/src/design/commons-theme.css
+      - packages/apartment-3d/**
+      - projects/commons/web/csp.js
+      - projects/commons/web/sandboxConstants.js
+      - projects/commons/web/src/auth/accountsHere.js
+      - projects/commons/web/src/auth/authHint.js
+      - projects/commons/web/src/auth/googleSignIn.js
+      - projects/commons/web/src/auth/sessionSync.js
+      - projects/commons/web/src/base.css
+      - projects/commons/web/src/chunkRecovery.js
+      - projects/commons/web/src/coach/TapeMark.jsx
+      - projects/commons/web/src/components/**
+      - projects/commons/web/src/credentialImages.js
+      - projects/commons/web/src/design/shadcn-theme.css
+      - projects/commons/web/src/dice/anonymous.js
+      - projects/commons/web/src/dice/components/PlayerAvatar.jsx
+      - projects/commons/web/src/dice/playerIdentity.js
+      - projects/commons/web/src/lazyWithRecovery.js
+      - projects/commons/web/src/lib/**
+      - projects/commons/web/src/projects/**
+      - projects/commons/web/src/runtimeConfig.js
+      - projects/commons/web/src/smart-home/**
+      - '!projects/commons/web/**/*.md'
+      - '!projects/commons/web/**/*.test.*'
+      - '!packages/apartment-3d/**/*.md'
+      - '!packages/apartment-3d/**/*.test.*'
       - '!projects/chat/**'
       - '!projects/coach-client/**'
       - '!projects/courtside/**'
@@ -111,11 +136,40 @@ jobs:
                       "packages/cozy-app/package.json", "projects/commons/web/src/design/commons-theme.css"
                   } for path in changed
               )
+              # The same lists as scripts/ci-selection.py, which its tests compare.
+              commons_shell = (
+                  "projects/commons/web/csp.js",
+                  "projects/commons/web/src/auth/accountsHere.js",
+                  "projects/commons/web/src/auth/googleSignIn.js",
+                  "projects/commons/web/src/base.css",
+                  "projects/commons/web/src/chunkRecovery.js",
+                  "projects/commons/web/src/coach/TapeMark.jsx",
+                  "projects/commons/web/src/components/",
+                  "projects/commons/web/src/credentialImages.js",
+                  "projects/commons/web/src/design/shadcn-theme.css",
+                  "projects/commons/web/src/dice/anonymous.js",
+                  "projects/commons/web/src/dice/components/PlayerAvatar.jsx",
+                  "projects/commons/web/src/dice/playerIdentity.js",
+                  "projects/commons/web/src/lazyWithRecovery.js",
+                  "projects/commons/web/src/projects/",
+              )
+              bundled_sources = {"chefs": commons_shell, "smart-home": (
+                  *commons_shell,
+                  "packages/apartment-3d/",
+                  "projects/commons/web/sandboxConstants.js",
+                  "projects/commons/web/src/auth/authHint.js",
+                  "projects/commons/web/src/auth/sessionSync.js",
+                  "projects/commons/web/src/lib/",
+                  "projects/commons/web/src/runtimeConfig.js",
+                  "projects/commons/web/src/smart-home/",
+              )}
+              bundled = [path for path in changed if not path.endswith(".md") and ".test." not in path]
               selected = [
                   directory for slug, directory in projects.items()
                   if deploy_all or slug in new_slugs or (slug == "vital" and commons_design_changed)
                   or (sdk_changed and "@cozy/app" in json.loads(Path(directory, "package.json").read_text()).get("dependencies", {}))
                   or any(path.startswith(directory + "/") for path in changed)
+                  or any(path.startswith(bundled_sources.get(slug, ())) for path in bundled)
                   or (slug == "perf" and any(path.startswith("packages/cozy-perf/") for path in changed))
               ]
               perf_ingest = deploy_all or any(

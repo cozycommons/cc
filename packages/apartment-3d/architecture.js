@@ -1,8 +1,8 @@
 import { ExtrudeGeometry, Group, Mesh, Shape, Vector2 } from 'three';
-import { box, floorTop } from './materials';
-import { worldUVs } from './textures';
-import { splitWalls } from './segments';
-import { buildFurniture } from './furniture';
+import { box, floorTop } from './materials.js';
+import { worldUVs } from './textures.js';
+import { splitWalls } from './segments.js';
+import { buildFurniture } from './furniture.js';
 
 const detailLimit = 800;
 

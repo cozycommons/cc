@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { buildArchitecture } from '../apartment-3d/architecture';
-import { localLights } from '../apartment-3d/lighting';
-import { floorTop } from '../apartment-3d/materials';
-import { bindPicking, createPicker } from '../apartment-3d/picking';
-import { mountRuntime } from '../apartment-3d/runtime';
+import { buildArchitecture } from '@cozy/apartment-3d/architecture.js';
+import { localLights } from '@cozy/apartment-3d/lighting.js';
+import { floorTop } from '@cozy/apartment-3d/materials.js';
+import { bindPicking, createPicker } from '@cozy/apartment-3d/picking.js';
+import { mountRuntime } from '@cozy/apartment-3d/runtime.js';
 import { home3DAdapter, toWorldX, toWorldZ } from './home3DAdapter';
 
 function kelvinToHex(kelvin = 3200) {

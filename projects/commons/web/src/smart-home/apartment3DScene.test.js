@@ -2,11 +2,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { buildDeviceMesh, mountApartment3D } from './apartment3DScene';
 import { home3DAdapter } from './home3DAdapter';
 import { DEFAULT_SANDBOX_LAYOUT } from './sandboxEngine';
-import { ResourcePool } from '../apartment-3d/resources';
-import { createStudioMaterials } from '../apartment-3d/materials';
-import { splitWalls } from '../apartment-3d/segments';
-import { bindPicking, pickable } from '../apartment-3d/picking';
-import { mountRuntime } from '../apartment-3d/runtime';
+import { ResourcePool } from '@cozy/apartment-3d/resources.js';
+import { createStudioMaterials } from '@cozy/apartment-3d/materials.js';
+import { splitWalls } from '@cozy/apartment-3d/segments.js';
+import { bindPicking, pickable } from '@cozy/apartment-3d/picking.js';
+import { mountRuntime } from '@cozy/apartment-3d/runtime.js';
 
 const renderers = vi.hoisted(() => []);
 vi.mock('three', async (importOriginal) => {

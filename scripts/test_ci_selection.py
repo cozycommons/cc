@@ -134,6 +134,70 @@ class SelectionTests(unittest.TestCase):
                     self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
                     self.assertEqual(plan["cozy_app_dirs"], [project])
 
+    def test_smart_home_app_is_checked_with_the_shared_source_it_bundles(self):
+        for path, frontend in {
+            "packages/apartment-3d/runtime.js": ["floor-planner"],
+            "projects/commons/web/src/smart-home/smartHomeApi.js": sorted(ci.FRONTEND_PROJECTS),
+        }.items():
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual(plan["cozy_app_dirs"], ["projects/smart-home"])
+                self.assertEqual(plan["frontend_projects"], frontend)
+                self.assertFalse(plan["backend-tests"])
+
+    def test_cozy_apps_are_checked_with_the_commons_shell_they_bundle(self):
+        both = ["projects/chefs", "projects/smart-home"]
+        for source in ci.SMART_HOME_SOURCES:
+            self.assertTrue((ROOT / source).exists(), source)
+            with self.subTest(source=source):
+                path = source + "example.js" if source.endswith("/") else source
+                expected = both if source in ci.COMMONS_SHELL else both[1:]
+                self.assertEqual(ci.select([path], TEST_FILES)["cozy_app_dirs"], expected)
+        for path in ("packages/apartment-3d/README.md", *(ci.WEB + name for name in (
+            "src/smart-home/SmartHomeApp.test.jsx", "src/components/SiteHeader.test.jsx", "src/projects/README.md",
+            "src/dice/App.jsx", "src/auth/OAuthConsent.jsx",
+        ))):
+            with self.subTest(path=path):
+                self.assertEqual(ci.select([path], TEST_FILES)["cozy_app_dirs"], [])
+
+    def test_worker_deploy_follows_the_bundled_commons_sources(self):
+        workflow = (ROOT / ".github/workflows/deploy-workers.yml").read_text(encoding="utf-8")
+        filters = [line.strip()[2:].strip("'") for line in workflow.split("    paths:\n", 1)[1].split("  workflow_dispatch:", 1)[0].splitlines()]
+        commons = filters.index("!projects/commons/**")
+        excluded = [filters.index(f"!{root}/**/*.{kind}") for root in ("projects/commons/web", "packages/apartment-3d") for kind in ("md", "test.*")]
+        for source in ci.SMART_HOME_SOURCES:
+            position = filters.index(source + "**" if source.endswith("/") else source)
+            self.assertTrue(commons < position < min(excluded), source)
+
+        script = textwrap.dedent(workflow.split("python3 - <<'PYTHON'\n", 1)[1].split("\n          PYTHON\n", 1)[0])
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            for app in ("infra/apps/edge/apps.json", *(f"{app}/package.json" for app in [*APP_DIRS, "projects/workout"])):
+                (repo / app).parent.mkdir(parents=True, exist_ok=True)
+                (repo / app).write_bytes((ROOT / app).read_bytes())
+
+            # One stand-in for `git diff`, so that no commit is needed for each path.
+            def deployed(*changed):
+                def run(command, **_):
+                    self.assertEqual(command[:2], ["git", "diff"])
+                    return subprocess.CompletedProcess(command, 0, os.fsencode("\0".join(changed) + "\0"))
+                output = repo / "output"
+                output.write_text("")
+                env = {"EVENT_NAME": "push", "BEFORE_SHA": "a", "HEAD_SHA": "b", "GITHUB_OUTPUT": str(output)}
+                with patch.dict(os.environ, env), patch.object(subprocess, "run", run), contextlib.chdir(repo):
+                    exec(compile(script, "deploy-workers.yml", "exec"), {"__name__": "__main__"})
+                return json.loads(dict(line.split("=", 1) for line in output.read_text().splitlines())["projects"])
+
+            for source in ci.SMART_HOME_SOURCES:
+                path = source + "example.js" if source.endswith("/") else source
+                with self.subTest(path=path):
+                    self.assertEqual(sorted(deployed(path)), ci.select([path], TEST_FILES)["cozy_app_dirs"])
+            for path in ("packages/apartment-3d/README.md", ci.WEB + "src/smart-home/smartHomeApi.test.js",
+                         ci.WEB + "src/components/SiteHeader.test.jsx", ci.WEB + "src/dice/App.jsx"):
+                with self.subTest(path=path):
+                    self.assertEqual(deployed(path), [])
+            self.assertEqual(deployed(ci.WEB + "src/smart-home/smartHomeApi.test.js", "projects/ping/src/worker.ts"), ["projects/ping"])
+
     def test_cozy_sdk_and_scaffold_select_app_checks(self):
         for path in ("packages/cozy-app/src/worker.ts", "scripts/cozy-app-template/src/app.ts",
                      "scripts/create-cozy-app.mjs", "scripts/cozy-sync.mjs"):

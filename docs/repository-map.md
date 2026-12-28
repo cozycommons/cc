@@ -18,7 +18,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Bikes | `bikes/` at `/bikes` | `/bikes` | [Cozy Bikes](cozy-bikes.md) |
 | Chefs compatibility | `chefs/` at `/chefs` | `/chefs` redirects to the standalone app | [Cozy Chefs](cozy-chefs.md) |
 | Instagram logger | `ig_logger/` at `/ig-logger` | | [Beli](beli.md) |
-| Smart Home | `smart_home/` at `/smart-home` | `/smart-home`, `/smart-home/simulator` | |
+| Smart Home | `smart_home/` at `/smart-home` | `/smart-home`, `/smart-home/simulator` | [Standalone app](../projects/smart-home/README.md) |
 | Sous vide compute | `sousvide/` at `/sousvide` | [`chefs.cozycommons.dev/chefs/sousvide`](https://chefs.cozycommons.dev/chefs/sousvide) | [Sous vide](cozy-sous-vide.md) |
 | Tape | `coach/` | [`/tape`](https://cozycommons.dev/tape), in `web/src/coach` | [Tape](tape-architecture.md) |
 
@@ -83,12 +83,14 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `coach-client/` | [Tape's](tape-architecture.md) replay importer, read-only Source node and Tape Client app. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. |
 | `espn-connector/` | Browser extension that connects ESPN to Commons ([ESPN](espn.md)) |
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
+| `home-bridge/` | [Smart Home bridge](../projects/home-bridge/README.md): a Python script for a trusted computer at home that sends Home Assistant or simulated readings out and carries out permitted commands |
 | `loop/` | [Loop](../projects/loop/README.md) |
 | `maple-shipper/` | [Maple EXP Shipper](../projects/maple-shipper/README.md) |
 | `monopoly-deal/` | [Monopoly Deal engine](../projects/monopoly-deal/README.md): Rust rules, search bots and network inference for Classic and No Mercy, built to WebAssembly |
 | `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
 | `ping/` | [Minimal Cozy App canary and starter](../projects/ping/README.md) |
 | `remote/` | [Browser console gateway](../projects/remote/README.md) |
+| `smart-home/` | [Smart Home](../projects/smart-home/README.md), a public Cozy App with user-scoped homes in a singleton SQLite Durable Object. It bundles the pages from `projects/commons/web/src/smart-home/`, and the shared API keeps serving `/smart-home` until its data moves |
 | `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md), a Cozy App with user-scoped storage in a singleton SQLite Durable Object and a separate speech broker |
 | `starfall-brawl/` | [Two-player platform fighter](../projects/starfall-brawl/README.md) |
 | `tetris-engine/` | [Rust and WebAssembly rules kernel, placement search and move explanations](../projects/tetris-engine/README.md) for Tetris Friends battles and TETRA LEAGUE Season 2. A library with no UI; the Arcade coach and its drills run it in a worker |
@@ -101,6 +103,8 @@ Courtside, the self-hosted fantasy basketball lab, lives in a standalone reposit
 ## Shared packages and infrastructure
 
 - `packages/design-system/`: shared design styles and explorations. `packages/cozy-app/`: [Cozy App SDK](apps/SDK.md).
+- `packages/apartment-3d/`: [3D apartment renderer](../packages/apartment-3d/README.md) used by Floor Planner and Smart Home. Its tests are in
+  `projects/commons/web/src/apartment-3d/`.
 - `packages/cozy-perf/`: [load tracking and photo codes](../packages/cozy-perf/README.md), used by `projects/commons/web/src/perf/`
   and `projects/commons/backend/cozy_perf/`. `packages/cozy-cli/`: [the `cozy perf` command](../packages/cozy-cli/README.md).
 - `infra/apps/edge/`: shared Cloudflare ingress Worker and the [Cozy App manifest](../infra/apps/edge/apps.json).

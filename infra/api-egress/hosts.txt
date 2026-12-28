@@ -32,6 +32,7 @@ apps.cozycommons.dev
 chat.cozycommons.dev
 workout.cozycommons.dev
 sprout.cozycommons.dev
+smart-home.cozycommons.dev
 perf.cozycommons.dev
 perf-ingest.cozycommons.dev
 api.github.com

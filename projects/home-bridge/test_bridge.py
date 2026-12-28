@@ -200,6 +200,124 @@ class SecurityTests(unittest.TestCase):
             self.assertNotIn("Authorization", req.headers)
             self.assertEqual(req.unredirected_hdrs["Authorization"], "Bearer " + SECRET)
 
+    def test_token_header_follows_the_address_unless_chosen(self):
+        app, legacy = "https://smart-home.cozycommons.dev", "https://api.cozycommons.dev"
+        for url, choice, expected in (
+            (legacy, None, "Authorization"), (legacy, "", "Authorization"), ("http://localhost:8787", None, "Authorization"),
+            ("https://smart-home.cozycommons.dev.example.org", None, "Authorization"),
+            (app, None, bridge.BRIDGE_HEADER), (app + "/", None, bridge.BRIDGE_HEADER),
+            ("https://SMART-HOME.cozycommons.dev", None, bridge.BRIDGE_HEADER),
+            ("http://localhost:8787", "x-cozy-bridge-token", bridge.BRIDGE_HEADER), (legacy, "Authorization", "Authorization"),
+            (app, bridge.BRIDGE_HEADER, bridge.BRIDGE_HEADER), ("http://localhost:8787", "Authorization", "Authorization"),
+        ):
+            with self.subTest(url=url, choice=choice):
+                self.assertEqual(bridge.token_header(url, choice), expected)
+        with self.assertRaises(bridge.ConfigError) as error:
+            bridge.token_header(app, SECRET)
+        self.assertNotIn(SECRET, str(error.exception))
+
+    def test_each_target_gets_the_token_in_one_header(self):
+        for header, path, name, value in (
+            ("Authorization", "/smart-home/ingest", "Authorization", "Bearer " + SECRET),
+            (bridge.BRIDGE_HEADER, "/api/smart-home/ingest", "X-cozy-bridge-token", SECRET),
+        ):
+            with self.subTest(header=header):
+                client = bridge.Client("https://example.test", SECRET, header=header)
+                with patch.object(client.opener, "open", return_value=io.BytesIO(b"{}")) as send:
+                    client.request("/smart-home/ingest", {})
+                request = send.call_args.args[0]
+                self.assertEqual(request.full_url, "https://example.test" + path)
+                self.assertEqual(request.unredirected_hdrs, {name: value})
+                self.assertNotIn(SECRET, str(request.headers))
+
+    def test_run_selects_the_header_and_never_changes_home_assistant(self):
+        app = "https://smart-home.cozycommons.dev"
+        for argv, env, header, path in (
+            (["mock"], {}, "Authorization", "https://api.cozycommons.dev/smart-home/"),
+            (["mock"], {"COZY_API_URL": app}, "X-cozy-bridge-token", app + "/api/smart-home/"),
+            (["mock", "--header", "X-Cozy-Bridge-Token"], {"COZY_API_URL": "http://localhost:8787"},
+             "X-cozy-bridge-token", "http://localhost:8787/api/smart-home/"),
+            (["mock", "--header", "Authorization"],
+             {"COZY_API_URL": "http://localhost:8787", "COZY_BRIDGE_HEADER": bridge.BRIDGE_HEADER},
+             "Authorization", "http://localhost:8787/smart-home/"),
+        ):
+            error = HTTPError(app, 401, "", {}, io.BytesIO())
+            with self.subTest(argv=argv, env=env), \
+                    patch.dict(os.environ, {"COZY_HOME_TOKEN": SECRET, **env}, clear=True), \
+                    patch("urllib.request.OpenerDirector.open", side_effect=error) as send, \
+                    redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                self.assertEqual(bridge.main(argv), 1)
+                request = send.call_args.args[0]
+                self.assertTrue(request.full_url.startswith(path), request.full_url)
+                self.assertEqual(list(request.unredirected_hdrs), [header])
+        with patch.dict(os.environ, {"HA_URL": "http://localhost:8123", "HA_TOKEN": SECRET,
+                                     "COZY_BRIDGE_HEADER": bridge.BRIDGE_HEADER}, clear=True), \
+                patch("urllib.request.OpenerDirector.open", return_value=io.BytesIO(b"[]")) as send, \
+                redirect_stdout(io.StringIO()):
+            self.assertEqual(bridge.main(["ha", "--list"]), 0)
+        request = send.call_args.args[0]
+        self.assertEqual(request.full_url, "http://localhost:8123/api/states")
+        self.assertEqual(request.unredirected_hdrs, {"Authorization": "Bearer " + SECRET})
+
+    def test_bad_header_choices_stop_before_sending(self):
+        with patch("urllib.request.OpenerDirector.open") as send, redirect_stderr(io.StringIO()) as errors:
+            with self.assertRaises(SystemExit):
+                bridge.main(["mock", "--header", SECRET])
+            with patch.dict(os.environ, {"COZY_HOME_TOKEN": SECRET, "COZY_BRIDGE_HEADER": SECRET}, clear=True):
+                self.assertEqual(bridge.main(["mock"]), 1)
+        send.assert_not_called()
+        self.assertNotIn(SECRET, errors.getvalue())
+
+    def test_headers_the_address_cannot_accept_stop_before_sending(self):
+        app, legacy = "https://smart-home.cozycommons.dev", "https://api.cozycommons.dev"
+        for url, header, required in (
+            (app, "Authorization", bridge.BRIDGE_HEADER), ("https://SMART-HOME.cozycommons.dev/", "authorization", bridge.BRIDGE_HEADER),
+            (legacy, bridge.BRIDGE_HEADER, "Authorization"),
+        ):
+            for argv, env in ((["mock"], {"COZY_BRIDGE_HEADER": header}),
+                              (["mock", "--header", {"authorization": "Authorization"}.get(header, header)], {})):
+                with self.subTest(url=url, argv=argv), \
+                        patch.dict(os.environ, {"COZY_HOME_TOKEN": SECRET, "COZY_API_URL": url, **env}, clear=True), \
+                        patch("urllib.request.OpenerDirector.open") as send, redirect_stderr(io.StringIO()) as errors:
+                    self.assertEqual(bridge.main(argv), 1)
+                    self.assertIn(f"only accepts the token in {required}", errors.getvalue())
+                    self.assertNotIn(SECRET, errors.getvalue())
+                    send.assert_not_called()
+
+    def test_poll_interval_is_bounded_and_follows_the_address(self):
+        app, legacy = "https://smart-home.cozycommons.dev", "https://api.cozycommons.dev"
+        for url, choice, expected in (
+            (legacy, None, 3), (legacy, "", 3), ("http://localhost:8787", None, 3), (app, None, 5),
+            (app, "3", 3), (app, "0", 3), (app, "-5", 3), (legacy, "2.9", 3), (legacy, "7.5", 7.5), (legacy, "60", 60), (app, "3600", 60),
+        ):
+            with self.subTest(url=url, choice=choice):
+                self.assertEqual(bridge.poll_interval(url, choice), expected)
+        for bad in ("soon", "nan", "inf", "-inf", SECRET):
+            with self.subTest(bad=bad), self.assertRaises(bridge.ConfigError) as error:
+                bridge.poll_interval(app, bad)
+            self.assertNotIn(SECRET, str(error.exception))
+
+    def test_run_waits_for_the_chosen_interval(self):
+        app = "https://smart-home.cozycommons.dev"
+        for argv, env, expected in (
+            (["mock"], {}, 3), (["mock"], {"COZY_API_URL": app}, 5), (["mock"], {"COZY_BRIDGE_INTERVAL": "20"}, 20),
+            (["mock", "--interval", "10"], {"COZY_BRIDGE_INTERVAL": "20"}, 10), (["mock", "--interval", "999"], {}, 60),
+        ):
+            with self.subTest(argv=argv, env=env), \
+                    patch.dict(os.environ, {"COZY_HOME_TOKEN": SECRET, **env}, clear=True), \
+                    patch.object(bridge.Bridge, "tick"), \
+                    patch.object(bridge.time, "sleep", side_effect=KeyboardInterrupt) as sleep, \
+                    redirect_stdout(io.StringIO()):
+                self.assertEqual(bridge.main(argv), 0)
+                sleep.assert_called_once_with(expected)
+
+    def test_cloud_requests_wait_longer_than_home_assistant_requests(self):
+        for ha, seconds in ((False, 6), (True, 3)):
+            client = bridge.Client("http://localhost", SECRET, ha=ha)
+            with patch.object(client.opener, "open", return_value=io.BytesIO(b"{}")) as send:
+                client.request("/test")
+            self.assertEqual(send.call_args.kwargs["timeout"], seconds)
+
     def test_missing_ha_never_simulates(self):
         for env in ({}, {"HA_URL": "http://localhost"}, {"HA_TOKEN": SECRET},
                     {"HA_URL": "http://localhost", "HA_TOKEN": SECRET}):

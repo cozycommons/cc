@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { BoxGeometry, Mesh, MeshStandardMaterial, PerspectiveCamera, Texture, WebGLRenderTarget } from 'three';
-import { ResourcePool } from './resources';
-import { createScheduler } from './runtime';
-import { createCameraRig } from './camera';
+import { ResourcePool } from '@cozy/apartment-3d/resources.js';
+import { createScheduler } from '@cozy/apartment-3d/runtime.js';
+import { createCameraRig } from '@cozy/apartment-3d/camera.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();

@@ -73,6 +73,17 @@ MCP_PROVIDER_TESTS = {
 
 
 WEB = "projects/commons/web/"
+# The page header and styles that Cozy Apps bundle from Commons. deploy-workers.yml repeats both lists.
+COMMONS_SHELL = tuple(WEB + name for name in (
+    "csp.js", "src/auth/accountsHere.js", "src/auth/googleSignIn.js", "src/base.css", "src/chunkRecovery.js",
+    "src/coach/TapeMark.jsx", "src/components/", "src/credentialImages.js", "src/design/shadcn-theme.css",
+    "src/dice/anonymous.js", "src/dice/components/PlayerAvatar.jsx", "src/dice/playerIdentity.js",
+    "src/lazyWithRecovery.js", "src/projects/",
+))
+SMART_HOME_SOURCES = (*COMMONS_SHELL, "packages/apartment-3d/", *(WEB + name for name in (
+    "sandboxConstants.js", "src/auth/authHint.js", "src/auth/sessionSync.js", "src/lib/", "src/runtimeConfig.js", "src/smart-home/",
+)))
+BUNDLED_SOURCES = {"projects/chefs": COMMONS_SHELL, "projects/smart-home": SMART_HOME_SOURCES}
 SHARED_WEB_DIRS = ("src/json-render/", "src/components/ui/", "src/lib/")
 SHARED_WEB_FILES = {
     "src/design/commons-theme.css", "src/design/shadcn-theme.css",
@@ -135,6 +146,8 @@ def select(paths, test_files):
                     cozy_app_dirs.add(directory)
         if path.startswith("packages/design-system/commons/"):
             cozy_app_dirs.update({"projects/sprout", "projects/vital"} & cozy_apps)
+        if not path.endswith(".md") and ".test." not in path:
+            cozy_app_dirs.update(app for app, sources in BUNDLED_SOURCES.items() if app in cozy_apps and path.startswith(sources))
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/", "factory/")) or path in {"LICENSE", ".gitignore"}:
             continue
         if path.startswith(".github/workflows/") and path != ".github/workflows/ci.yml":
@@ -200,6 +213,8 @@ def select(paths, test_files):
                 backend.add("cc_mcp")
             project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"projects/commons/web/src/{p}/", f"projects/commons/web/public/{p}/"))), None)
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
+        elif path.startswith("packages/apartment-3d/"):
+            frontend.add("floor-planner")
         elif path.startswith("packages/design-system/"):
             frontend.update(FRONTEND_PROJECTS)
             if path.startswith("packages/design-system/commons/"):

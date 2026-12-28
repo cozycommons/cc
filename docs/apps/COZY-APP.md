@@ -23,7 +23,7 @@ Choose the runtime that matches the app's data model and workload (see also [Pro
 
 | App characteristics | Recommended architecture | Examples |
 | --- | --- | --- |
-| Standalone TS/JS + React app with app-scoped state (singleton DO by default; selective per-user or per-resource DO), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App (`projects/<slug>/`)** — Cloudflare Worker + SQLite DO | Perf, Ping, Sprout, VITAL (`singleton DO`); Workout (`1 DO/user`); Arcade live rooms (`1 DO/room`) |
+| Standalone TS/JS + React app with app-scoped state (singleton DO by default; selective per-user or per-resource DO), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App (`projects/<slug>/`)** — Cloudflare Worker + SQLite DO | Perf, Ping, Smart Home, Sprout, VITAL (`singleton DO`); Workout (`1 DO/user`); Arcade live rooms (`1 DO/room`) |
 | Commons-wide relational features (shared Postgres coupling across Commons features) or Commons Account credential linking / OAuth fan-out | **Shared Commons (`projects/commons/`)** | Dice, Beli/IG Logger, Partiful, Resy, Spotify, Venmo |
 | >10 ms CPU compute, Python ML/scientific libraries, large media/native binaries (FFmpeg/GPU), or an upstream non-Worker server | **Separate VPS / Compute (`projects/<slug>/` on Coolify or GPU)** | Crowdset + Compute, [Courtside](../cozy-courtside.md) (standalone repository), Sous Vide thermal solver, Cozy Chat |
 
@@ -120,12 +120,53 @@ owner has made the app private in the portal, the edge asks again with the cooki
   - Register the provider in [`projects/commons/backend/cc_mcp/registry.py`](../../projects/commons/backend/cc_mcp/registry.py), update the project inventory in [`projects/commons/backend/tests/test_commons_agent_tools.py`](../../projects/commons/backend/tests/test_commons_agent_tools.py), and add the exact hostname `<slug>.cozycommons.dev` to [`infra/api-egress/hosts.txt`](../../infra/api-egress/hosts.txt) and [`docs/api-egress.md`](../api-egress.md).
   - **Direct DO SQL (`POST /api/<slug>/sql`):** Prefer typed domain actions (`@cozy/app` `action({ mcp })`) over raw SQL. Because SQLite has no Row-Level Security, only expose direct SQL to **members** on **1-DO-per-user** personal apps; on a **singleton DO**, gate any raw SQL endpoint strictly to `role === "owner"` (or omit it). Always gate on `X-Commons-App-Caller: mcp`, with parameterized queries, row and byte caps (500 rows / 256 KiB), `transactionSync` rollback on error, write-mode defaulting to preview in MCP, and pre-write `storage.getCurrentBookmark()` PITR bookmarks. Reference: [`projects/workout/src/direct-sql.ts`](../../projects/workout/src/direct-sql.ts).
 
-### 4. Build and deploy
+### 4. Connect a device (`X-Cozy-Bridge-Token`)
+
+A home bridge, sensor or script has no browser session, so it signs its requests with a token the app issued. Use this
+pattern on a `public` app. Reference: [`projects/smart-home`](../../projects/smart-home/README.md) and its client,
+[`projects/home-bridge`](../../projects/home-bridge/README.md).
+
+```text
+Device ── X-Cozy-Bridge-Token: cch_… ──► cc-app-edge ──► app Worker ──► DO finds the token's hash, then its owner
+```
+
+`cc-app-edge` removes `Authorization` from every request before it reaches an app, because that header carries Commons
+sign-ins. Keep it that way. Other custom headers pass through, so the device token travels in `X-Cozy-Bridge-Token`, and
+to the edge the request is an ordinary anonymous one. That means the app alone authenticates it:
+
+- **Issue** at least 32 random bytes from `crypto.getRandomValues()` or `node:crypto` `randomBytes()` to a signed-in member,
+  with a fixed prefix so that secret scanners and log filters can spot it. Show the token once and store only its SHA-256 hash and a short prefix.
+- **Check** the token on named device routes only. Hash what arrived, look the hash up, and compare it in constant time.
+  Answer a missing, malformed, unknown or revoked token with the same `401`.
+- **Scope** everything the request reads or writes to the owner stored beside that hash. Ignore any owner or home ID in
+  the body, and never accept the token on browser routes or a browser session on device routes.
+- **Rotate** by replacing the hash, so the old token stops at once. Check it again after reading the body, because a slow
+  upload can outlive its token.
+- **Bound** each device route: a body limit enforced while streaming (`413`) and a rate limit per device (`429` with
+  `Retry-After`). Anyone can reach these routes.
+- **Send** the token only over HTTPS, never in a URL, and turn redirects off in the client.
+- **Count the requests.** Workers Free allows 100,000 Worker requests a day and, separately, 100,000 Durable Object
+  requests, each shared by every app. A device polling every 5 seconds uses about 17,300 of both, and an open tab
+  refreshing every 15 seconds about 5,800. Let the operator lengthen the interval, and watch `/admin` → **Usage**.
+- **Expect the VPS hop.** For every request, device polls included, the edge first calls
+  `https://apps.cozycommons.dev/api/internal/edge/authorize` and retries it for up to 2 seconds. Give the client a timeout
+  of about 6 seconds, and expect the app to be unavailable while the Apps manager is.
+
+Private apps cannot use this pattern: the edge refuses anonymous requests before the app sees them.
+
+### 5. Build and deploy
 
 1. In the app's `package.json`, provide `build:frontend` and `deploy:check`. The latter runs typecheck, app tests, and `npm run build:frontend`.
 2. The [PR CI workflow](../../.github/workflows/ci.yml) reads the manifest and runs `deploy:check` and a credential-free Wrangler dry run in the `cozy-apps` job. Workout has a dedicated job with Playwright checks.
 3. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
 4. Deploy `Cozy Commons Apps Pilot` in Coolify from the same revision. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. See [Apps hosting](HOSTING.md) for the control-plane release checks and default route visibility behavior.
+
+### 6. Move an existing Commons feature
+
+A feature that already lives at `cozycommons.dev/<slug>` keeps its old page until its data has moved. The last step is to
+replace that route in `projects/commons/web/src/App.jsx` with a redirect that keeps the path, query and hash, and to point its
+`href` in `projects/commons/web/src/projects/projectCatalog.js` at the new host. Do both in one pull request, after the data
+and the agent tools have moved. [Smart Home](../../projects/smart-home/README.md#move-the-data-from-postgres) lists its steps.
 
 ## Local verification & WebMCP review
 

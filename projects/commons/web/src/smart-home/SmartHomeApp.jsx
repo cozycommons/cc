@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useCozyAuth } from '../auth/useCozyAuth';
 import SiteHeader from '../components/SiteHeader.jsx';
@@ -28,7 +28,7 @@ function Page({ children }) {
   );
 }
 
-function Connect({ supabase, hasToken }) {
+function Connect({ supabase, hasToken, onAccountChanged }) {
   const [token, setToken] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -39,6 +39,7 @@ function Connect({ supabase, hasToken }) {
     try {
       setToken((await rotateHomeToken(supabase)).token);
     } catch (reason) {
+      if (reason.accountChanged) onAccountChanged(reason);
       setError(reason.message || 'Couldn’t create a key. Try again.');
     } finally {
       setBusy(false);
@@ -65,16 +66,31 @@ function Connect({ supabase, hasToken }) {
   );
 }
 
-function useHomeState({ sample, user, supabase }) {
+function useHomeState({ sample, user, supabase, refreshIdentity }) {
   const [result, setResult] = useState({ owner: null, state: null, error: '', at: 0 });
   const owner = sample ? 'sample' : user?.id ?? null;
+  // Raised when the account is refused, so answers to earlier requests cannot bring its home back.
+  const refusals = useRef(0);
+
+  const forget = useCallback((reason) => {
+    refusals.current += 1;
+    setResult({ owner, state: null, error: reason.message, at: Date.now() });
+    // The standalone app has to ask who is signed in. On Commons the Supabase client reports it.
+    void refreshIdentity?.();
+  }, [owner, refreshIdentity]);
 
   const load = useCallback(async (isCurrent = () => true) => {
+    const started = refusals.current;
+    const wanted = () => isCurrent() && started === refusals.current;
     try {
       const state = await (sample ? loadSample() : fetchHomeState(supabase));
-      if (isCurrent()) setResult({ owner, state, error: '', at: Date.now() });
+      if (wanted()) setResult({ owner, state, error: '', at: Date.now() });
     } catch (reason) {
-      if (!isCurrent()) return;
+      if (!wanted()) return;
+      if (reason.accountChanged) {
+        forget(reason);
+        return;
+      }
       setResult((previous) => ({
         owner,
         state: previous.owner === owner ? previous.state : null,
@@ -82,7 +98,7 @@ function useHomeState({ sample, user, supabase }) {
         at: Date.now(),
       }));
     }
-  }, [owner, sample, supabase]);
+  }, [forget, owner, sample, supabase]);
 
   useEffect(() => {
     if (!owner) {
@@ -99,15 +115,15 @@ function useHomeState({ sample, user, supabase }) {
     };
   }, [load, owner, sample]);
 
-  return { ...(result.owner === owner ? result : { state: null, error: '', at: 0 }), reload: load };
+  return { ...(result.owner === owner ? result : { state: null, error: '', at: 0 }), reload: load, forget };
 }
 
 export default function SmartHomeApp() {
-  const { loading, user, supabase, signIn } = useCozyAuth();
+  const { loading, user, supabase, signIn, refreshIdentity } = useCozyAuth();
   const [params, setParams] = useSearchParams();
   const sample = params.has('sample');
   const signedOut = !loading && !user;
-  const { state, error, at, reload } = useHomeState({ sample: sample || signedOut, user, supabase });
+  const { state, error, at, reload, forget } = useHomeState({ sample: sample || signedOut, user, supabase, refreshIdentity });
   const home = useMemo(() => readHome(state, at), [state, at]);
   const room = home.rooms.find(({ id }) => id === params.get('room')) ?? home.rooms[0];
 
@@ -154,7 +170,7 @@ export default function SmartHomeApp() {
     return (
       <Page>
         <h1>Connect your home</h1>
-        <Connect key={user?.id} supabase={supabase} hasToken={state.profile.has_ingest_token} />
+        <Connect key={user?.id} supabase={supabase} hasToken={state.profile.has_ingest_token} onAccountChanged={forget} />
         <div className="sh-actions"><Link to="?sample">View a sample apartment</Link></div>
       </Page>
     );

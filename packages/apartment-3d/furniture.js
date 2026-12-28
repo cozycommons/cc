@@ -1,7 +1,7 @@
 import { CylinderGeometry, Group, Mesh, SphereGeometry } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { worldUVs } from './textures';
-import { box, floorTop } from './materials';
+import { worldUVs } from './textures.js';
+import { box, floorTop } from './materials.js';
 
 const heights = {
   bed: 0.98, sofa: 0.82, sectional: 0.82, desk: 0.75, chair: 0.86, table: 0.76, dining: 0.92, coffee: 0.42,
