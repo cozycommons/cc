@@ -263,6 +263,52 @@ export const sproutMigrations: readonly SproutMigration[] = [
       "CREATE INDEX migration_skips_user_idx ON migration_skips(user_id, table_name)",
     ],
   },
+  {
+    // The old bands stay in level_profiles. `readLevels` turns them into lines when a learner has none here,
+    // which also covers someone whose rows are still in their old object or a backup.
+    id: 2,
+    name: "level_lines",
+    statements: [
+      `CREATE TABLE level_lines (
+        user_id TEXT NOT NULL,
+        lane TEXT NOT NULL,
+        line TEXT NOT NULL CHECK (line IN ('ear', 'mouth', 'tune', 'eyes')),
+        level INTEGER NOT NULL CHECK (level BETWEEN 0 AND 6),
+        source TEXT NOT NULL CHECK (source IN ('measured', 'told', 'unknown')),
+        note TEXT NOT NULL DEFAULT '',
+        changed_day TEXT NOT NULL DEFAULT '',
+        next_level INTEGER CHECK (next_level BETWEEN 0 AND 6),
+        next_day TEXT,
+        reach_day TEXT,
+        floor_day TEXT,
+        revisit TEXT NOT NULL DEFAULT '[]',
+        mixed_until TEXT,
+        PRIMARY KEY (user_id, lane, line)
+      )`,
+      `CREATE TABLE level_checks (
+        user_id TEXT NOT NULL,
+        lane TEXT NOT NULL,
+        player TEXT NOT NULL CHECK (player IN ('adult', 'child', 'several')),
+        background TEXT NOT NULL CHECK (background IN ('a_lot', 'a_little', 'none', 'unasked')),
+        speaks_other INTEGER NOT NULL DEFAULT 0,
+        day TEXT NOT NULL,
+        PRIMARY KEY (user_id, lane)
+      )`,
+      `CREATE TABLE level_events (
+        user_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        lane TEXT NOT NULL,
+        line TEXT NOT NULL,
+        kind TEXT NOT NULL CHECK (kind IN ('reach', 'floor', 'said_back', 'too_easy', 'too_hard', 'moved', 'mixed')),
+        level INTEGER NOT NULL,
+        item TEXT NOT NULL DEFAULT '',
+        hit INTEGER NOT NULL DEFAULT 1,
+        day TEXT NOT NULL,
+        PRIMARY KEY (user_id, seq)
+      )`,
+      "CREATE INDEX level_events_line_idx ON level_events(user_id, lane, line, seq)",
+    ],
+  },
 ];
 
 export function runSproutMigrations(

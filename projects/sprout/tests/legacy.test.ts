@@ -24,6 +24,9 @@ beforeEach(() => {
   [a, b, table] = ["a", "b", "c"].map((who) => `30000000-0000-4000-8000-0000000${String((next += 1)).padStart(4, "0")}${who}`);
 });
 
+/** What the copy leaves in SproutDO. The old objects are older than the four level lines, so those start empty. */
+const copiedBackup = (owner: string) => ({ ...backupOf(owner, 2), level_lines: [], level_checks: [], level_events: [] });
+
 /** See `wait` in fixtures/legacy-worker.ts. */
 const slow = (id: string) => id.replace("-8000-", "-9000-");
 const storage = (className: string, name: string) => runtime.unsafeGetDurableObjectStorage("sprout", className, { name });
@@ -97,7 +100,7 @@ test("the first request copies the learner and their family table, and seals the
 
   const state = await send(a, "/api/sprout/state");
   expect(state).toMatchObject({ status: 200, body: { user_id: a, stats: { total_cards: 2, total_reviews: 1, personal_corpus_count: 1 }, completed_lessons: ["lesson-1"] } });
-  expect(sorted(await backup(a))).toEqual(sorted(backupOf("owner-a", 2)));
+  expect(sorted(await backup(a))).toEqual(sorted(copiedBackup("owner-a")));
   expect((await send(a, "/api/sprout/tables")).body).toEqual({ tables: [{ id: table, name: "Sunday yum cha", tz: "UTC", joinedAt: AT }] });
   expect((await send(a, `/api/sprout/tables/${table}`)).body).toMatchObject({
     createdBy: a, createdAt: AT, members: [{ userId: a, seat: 1 }, { userId: b, seat: 2 }],
@@ -255,7 +258,7 @@ test("a family table that cannot be read blocks only itself, and is copied once 
 
   expect(await send(a, "/api/sprout/state")).toMatchObject({ status: 200, body: { stats: { total_cards: 2, total_reviews: 1 } } });
   expect((await send(a, "/api/sprout/cards")).body.cards).toHaveLength(2);
-  expect(sorted(await backup(a))).toEqual(sorted(backupOf("owner-a", 2)));
+  expect(sorted(await backup(a))).toEqual(sorted(copiedBackup("owner-a")));
   expect((await newCard(a)).status).toBe(201);
   expect(await tableIds(a)).toEqual([healthy]);
   expect((await send(a, `/api/sprout/tables/${healthy}`)).status).toBe(200);
@@ -357,7 +360,7 @@ test("an old row that the new tables refuse is recorded and left behind, and eve
   await family.exec("INSERT INTO table_completions (day, slot, user_id, score, completed_at) VALUES ('2026-01-01', 1, x'02', 1, ?)", AT);
 
   expect(await send(a, "/api/sprout/state")).toMatchObject({ status: 200, body: { stats: { total_cards: 2, total_reviews: 1 }, completed_lessons: ["lesson-1"] } });
-  expect(sorted(await backup(a))).toEqual(sorted(backupOf("owner-a", 2)));
+  expect(sorted(await backup(a))).toEqual(sorted(copiedBackup("owner-a")));
   expect((await send(a, `/api/sprout/tables/${table}`)).body.members).toHaveLength(2);
   expect(await skips(a)).toEqual([
     { table_name: "level_profiles", reason: "constraint" }, { table_name: "ear_cards", reason: "invalid_value" },

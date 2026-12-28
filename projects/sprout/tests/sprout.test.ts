@@ -258,7 +258,8 @@ describe("Sprout Worker + singleton SQLite Durable Object", () => {
     const briefRes = await req("/api/sprout/brief", { user: USER_A });
     expect(briefRes.status).toBe(200);
     const brief = (await briefRes.json()) as { markdown: string };
-    expect(brief.markdown).toContain("Ear L2");
+    expect(brief.markdown).toContain("Ear 1 of 6 (they told us)");
+    expect(brief.markdown).not.toContain("**Measured");
     expect(brief.markdown).toContain("Coffee chat");
 
     const progAdd = await req("/api/sprout/course-progress", {
