@@ -93,7 +93,8 @@ fn a_run_is_reproducible_byte_for_byte() {
     assert_ne!(summary.candidate, WEIGHTS);
     let pairs = WEIGHTS.named().into_iter().zip(summary.candidate.named());
     for ((name, old), (_, new)) in pairs {
-        let most = if name == "top_out" { 0.0 } else { 0.3 * f64::from(old.abs()) + 0.5 };
+        let fixed = ["top_out", "attack_sent"].contains(&name);
+        let most = if fixed { 0.0 } else { 0.3 * f64::from(old.abs()) + 0.5 };
         assert!(f64::from((new - old).abs()) <= most, "{name} moved from {old} to {new}");
     }
     let text = serde_json::to_string(&summary.candidate).unwrap();

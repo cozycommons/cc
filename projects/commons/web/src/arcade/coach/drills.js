@@ -15,7 +15,7 @@ export const DRILLS = [
     topic: 'garbage_access', board: ['......##..', '..########', '#.########', ...well(2, '####.#####')],
     queue: 'LJOTISZ', garbage_rows: 2},
   {id: 'tslot', rank: 'S', title: 'Build a T slot', goal: 'Shape the overhang, then spin the T in.',
-    topic: 't_slot', board: ['##......##', '####.#####'], queue: 'JLTSOZI'},
+    topic: 't_slot', board: ['##......##', '####.#####'], queue: 'ZTLIJOS'},
   {id: 'b2b', rank: 'S', title: 'Keep back-to-back', goal: 'Clear four rows or a T-Spin at a time.',
     topic: 'back_to_back', board: ['#######...', ...well(4)], queue: 'JIOSZTL', b2b: 1},
   {id: 'defend', rank: 'SSU', title: 'Survive the attack', goal: 'Six rows are about to rise. Stay under the top.',
