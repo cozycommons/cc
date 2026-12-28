@@ -1,4 +1,5 @@
 use super::*;
+use crate::apex::{ApexProfile, FIX_FALSE_WINS, FIX_GO_AGAIN, FIX_LAST_BLOCK, FIX_PLAN_CARDS};
 use std::{fmt::Write, fs, time::Instant};
 
 /// One version of DealFish: its upgrades and its network.
@@ -8,15 +9,21 @@ pub(super) struct Contender {
 }
 
 /// Reads `gen0`, `gen1` or upgrades joined with `+`, then an optional `@FILE` for another network.
+/// The planner repairs are off unless named.
 pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender, String> {
     let (parts, file) = spec.split_once('@').map_or((spec, None), |(a, b)| (a, Some(b)));
     let mut up = Upgrades::GEN0;
+    let mut fixes = 0;
     for part in parts.split('+') {
         match part {
             "gen0" => up = Upgrades::GEN0,
             "gen1" => up = Upgrades::GEN1,
             "endgame" => up.endgame = true,
             "payments" => up.payments = true,
+            "go_again" => fixes |= FIX_GO_AGAIN,
+            "last_block" => fixes |= FIX_LAST_BLOCK,
+            "false_wins" => fixes |= FIX_FALSE_WINS,
+            "plan_cards" => fixes |= FIX_PLAN_CARDS,
             _ => return Err(format!("unknown engine {part}")),
         }
     }
@@ -30,7 +37,10 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
         }
         None => shared.clone(),
     };
-    let mut bot = DealFishBot::new(spec, Some(net), ApexBot::new("planner", 0));
+    let mut profile = ApexProfile::for_table(shared.ruleset, shared.num_players);
+    profile.fixes &= !(FIX_GO_AGAIN | FIX_LAST_BLOCK | FIX_FALSE_WINS | FIX_PLAN_CARDS);
+    profile.fixes |= fixes;
+    let mut bot = DealFishBot::new(spec, Some(net), ApexBot::new("planner", 0).with_profile(profile));
     bot.up = up;
     Ok(Contender { name: spec.into(), bot })
 }

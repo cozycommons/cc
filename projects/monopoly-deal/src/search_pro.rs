@@ -1543,6 +1543,8 @@ struct Planner<'a> {
     plan_memo: HashMap<u64, f64>,
     lethal_memo: HashMap<u64, f64>,
     pay_for_counters: bool,
+    /// Whether the lethal search may play Go Again for three more plays.
+    extra_turns: bool,
 }
 
 fn mix(mut z: u64) -> u64 {
@@ -1597,6 +1599,7 @@ impl<'a> Planner<'a> {
             limit: usize::MAX,
             plan_memo: HashMap::new(),
             pay_for_counters: false,
+            extra_turns: false,
             lethal_memo: HashMap::new(),
         }
     }
@@ -1840,7 +1843,12 @@ impl<'a> Planner<'a> {
         if needed == 0 {
             return true;
         }
-        let plays = s.plays_left as usize;
+        let extra = if self.extra_turns && s.plays_left > 0 {
+            2 * ps.hand.iter().filter(|&&id| cat[id as usize].kind == CardKind::GoAgain).count()
+        } else {
+            0
+        };
+        let plays = s.plays_left as usize + extra;
         let mut deficits = [usize::MAX; NUM_COLORS];
         for c in Color::ALL {
             if !ps.is_complete_set(c, cat) {
@@ -1925,6 +1933,7 @@ impl<'a> Planner<'a> {
                     baiting || strips_table(target, rent << double_count.min(2))
                 }
                 Action::PlayToughLuck { category, .. } => baiting && category == CardCategory::Action,
+                Action::PlayGoAgain { .. } => self.extra_turns,
                 _ => false,
             })
             .collect();
@@ -2072,10 +2081,10 @@ impl GrandmasterBot {
 
     /// Best line that wins this turn: its first action and its estimated success probability.
     pub fn find_lethal(&self, state: &GameState) -> Option<(Action, f64)> {
-        self.find_lethal_with(state, false)
+        self.find_lethal_with(state, false, false)
     }
 
-    pub(crate) fn find_lethal_with(&self, state: &GameState, pay_for_counters: bool) -> Option<(Action, f64)> {
+    pub(crate) fn find_lethal_with(&self, state: &GameState, pay_for_counters: bool, extra_turns: bool) -> Option<(Action, f64)> {
         if !matches!(state.decision, PendingDecision::MainTurn) {
             return None;
         }
@@ -2083,6 +2092,7 @@ impl GrandmasterBot {
         let blind = blind_state(state, state.active_player);
         let mut planner = Planner::new(&belief);
         planner.pay_for_counters = pay_for_counters;
+        planner.extra_turns = extra_turns;
         self.lethal_from(&mut planner, &blind)
     }
 

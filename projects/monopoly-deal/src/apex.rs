@@ -28,6 +28,12 @@ const MIN_PAIRED_SAMPLES: usize = 6;
 const PAY_PLANS: usize = 8;
 const UNKNOWN_KIND: CardKind = CardKind::Money(0);
 
+/// `ApexProfile::fixes` bits for the playout repairs, one per group measured on its own.
+pub(crate) const FIX_GO_AGAIN: u32 = 1 << 15;
+pub(crate) const FIX_LAST_BLOCK: u32 = 1 << 16;
+pub(crate) const FIX_FALSE_WINS: u32 = 1 << 17;
+pub(crate) const FIX_PLAN_CARDS: u32 = 1 << 18;
+
 type JsnDist = [f64; 4];
 type JsnBeliefs = [JsnDist; MAX_PLAYERS];
 
@@ -1260,22 +1266,47 @@ fn remove_value(p: &ApexProfile, ps: &PlayerState, cat: &[CardDef], color: Color
     v
 }
 
-/// Attacker gain, victim harm, and cards taken when `color`'s matching cards are swept.
-fn super_sly_swing(p: &ApexProfile, attacker: &PlayerState, victim: &PlayerState, cat: &[CardDef], color: Color) -> (f64, f64, usize) {
+/// The table in front of `ps`, without the rest of the position.
+fn table_of(ps: &PlayerState) -> PlayerState {
+    PlayerState {
+        hand: Vec::new(),
+        bank: Vec::new(),
+        sets: ps.sets,
+        buildings: ps.buildings,
+        debt_chips_available: ps.debt_chips_available,
+        debt_owed_to: Vec::new(),
+    }
+}
+
+/// Attacker gain and weighted harm when `color`'s matching cards are swept from every victim.
+fn super_sly_swing<'a>(
+    p: &ApexProfile,
+    attacker: &PlayerState,
+    victims: impl Iterator<Item = (&'a PlayerState, f64)>,
+    cat: &[CardDef],
+    color: Color,
+) -> (f64, f64) {
     let mut taken = 0;
     let mut harm = 0.0;
-    for c in Color::ALL {
-        let mut broke_set = false;
-        for &id in &victim.sets[c.idx()] {
-            if !cat[id as usize].kind.can_sit_on_color(color) {
-                continue;
-            }
-            taken += 1;
-            if !victim.is_complete_set(c, cat) {
-                harm += remove_value(p, victim, cat, c, id).min(8.0);
-            } else if !broke_set {
-                harm += remove_value(p, victim, cat, c, id);
-                broke_set = true;
+    let mut best_wild = 0.0f64;
+    for (victim, weight) in victims {
+        for c in Color::ALL {
+            let mut broke_set = false;
+            for &id in &victim.sets[c.idx()] {
+                let kind = cat[id as usize].kind;
+                if !kind.can_sit_on_color(color) {
+                    continue;
+                }
+                taken += 1;
+                if p.fix(FIX_PLAN_CARDS) && !matches!(kind, CardKind::Property(_)) {
+                    best_wild = best_wild.max(add_value(p, attacker, cat, kind));
+                }
+                if !victim.is_complete_set(c, cat) {
+                    harm += weight * remove_value(p, victim, cat, c, id).min(8.0);
+                } else if !broke_set {
+                    harm += weight * remove_value(p, victim, cat, c, id);
+                    broke_set = true;
+                }
             }
         }
     }
@@ -1285,7 +1316,7 @@ fn super_sly_swing(p: &ApexProfile, attacker: &PlayerState, victim: &PlayerState
     if taken > 0 && before < size && before + taken >= size {
         gain += completion_bonus(p, attacker.complete_sets_count(cat));
     }
-    (gain, harm, taken)
+    (gain.max(best_wild), harm)
 }
 
 struct HandView<'a> {
@@ -1805,6 +1836,39 @@ impl<'a> Tactics<'a> {
             .fold(0.0, f64::max)
     }
 
+    /// Worth of taking the best card from each victim in turn, each pick building on the last.
+    fn crash_haul(&self) -> f64 {
+        let cat = &self.s.catalog;
+        let mut mine = table_of(&self.s.players[self.p]);
+        let mut total = 0.0;
+        for o in (1..self.s.num_players).map(|i| (self.p + i) % self.s.num_players) {
+            let victim = &self.s.players[o];
+            let mut best: Option<(f64, u16)> = None;
+            for c in Color::ALL {
+                for &id in &victim.sets[c.idx()] {
+                    let v = add_value(self.profile, &mine, cat, cat[id as usize].kind)
+                        + self.weight[o] * remove_value(self.profile, victim, cat, c, id);
+                    if best.is_none_or(|(b, _)| v > b) {
+                        best = Some((v, id));
+                    }
+                }
+            }
+            let Some((v, id)) = best else { continue };
+            total += v;
+            let kind = cat[id as usize].kind;
+            let complete = mine.complete_sets_count(cat);
+            let worth = |c: Color| marginal(self.profile, &mine, cat, c, kind.is_rainbow_wild(), complete);
+            let to = Color::ALL
+                .into_iter()
+                .filter(|&c| kind.can_sit_on_color(c))
+                .max_by(|&a, &b| worth(a).total_cmp(&worth(b)));
+            if let Some(c) = to {
+                mine.sets[c.idx()].push(id);
+            }
+        }
+        total
+    }
+
     /// Estimated point swing of `a`, net of the card it spends.
     fn score(&self, a: Action) -> f64 {
         let s = self.s;
@@ -1826,7 +1890,8 @@ impl<'a> Tactics<'a> {
             Action::FlipWild { from_color, card_idx, to_color } => {
                 let id = ps.sets[from_color.idx()][card_idx as usize];
                 let k = cat[id as usize].kind;
-                marginal(p, ps, cat, to_color, k.is_rainbow_wild(), self.view.complete)
+                let broken = p.fix(FIX_FALSE_WINS) && ps.breaks_set(from_color, card_idx as usize, cat);
+                marginal(p, ps, cat, to_color, k.is_rainbow_wild(), self.view.complete - broken as u8)
                     + wild_premium(k)
                     - remove_value(p, ps, cat, from_color, id)
                     - 0.3
@@ -1891,7 +1956,14 @@ impl<'a> Tactics<'a> {
                 let t = target as usize;
                 let mine = ps.sets[my_color.idx()][my_card_idx as usize];
                 let theirs = s.players[t].sets[target_color.idx()][target_card_idx as usize];
-                self.theft(t, target_color, theirs)
+                let kind = cat[theirs as usize].kind;
+                let mut gain = add_value(p, ps, cat, kind);
+                if p.fix(FIX_FALSE_WINS) && gain >= WIN_POINTS {
+                    let mut after = table_of(ps);
+                    after.sets[my_color.idx()].remove(my_card_idx as usize);
+                    gain = add_value(p, &after, cat, kind);
+                }
+                gain + self.weight[t] * remove_value(p, &s.players[t], cat, target_color, theirs)
                     - remove_value(p, ps, cat, my_color, mine)
                     - self.weight[t] * add_value(p, &s.players[t], cat, cat[mine as usize].kind)
                     - cost
@@ -1933,6 +2005,7 @@ impl<'a> Tactics<'a> {
                     + self.weight[target as usize] * rest as f64 * 0.9
                     - cost
             }
+            Action::PlayMarketCrash { .. } if p.fix(FIX_PLAN_CARDS) => self.crash_haul() - cost,
             Action::PlayMarketCrash { .. } => {
                 (0..s.num_players)
                     .filter(|&o| o != self.p)
@@ -1941,10 +2014,15 @@ impl<'a> Tactics<'a> {
                     - cost
             }
             Action::PlaySuperSlyDeal { color, .. } => {
+                let victims = s.players.iter().enumerate().filter(|&(o, _)| o != self.p).map(|(o, os)| (os, self.weight[o]));
+                if p.fix(FIX_PLAN_CARDS) {
+                    let (gain, harm) = super_sly_swing(p, ps, victims, cat, color);
+                    return gain + harm - cost;
+                }
                 let mut v = -cost;
-                for (o, os) in s.players.iter().enumerate().filter(|&(o, _)| o != self.p) {
-                    let (gain, harm, _) = super_sly_swing(p, ps, os, cat, color);
-                    v += gain + harm * self.weight[o];
+                for victim in victims {
+                    let (gain, harm) = super_sly_swing(p, ps, std::iter::once(victim), cat, color);
+                    v += gain + harm;
                 }
                 v
             }
@@ -2137,7 +2215,7 @@ fn effect_severity(p: &ApexProfile, s: &GameState, attacker: usize, defender: us
             .map(|(c, id)| theft_swing(p, s, attacker, defender, c, id, 1.0))
             .fold(0.0, f64::max),
         PendingEffect::SuperSlyDeal { color } => {
-            let (gain, harm, _) = super_sly_swing(p, atk, def, cat, *color);
+            let (gain, harm) = super_sly_swing(p, atk, std::iter::once((def, 1.0)), cat, *color);
             0.7 * gain + harm
         }
         PendingEffect::Repossession => {
@@ -2580,15 +2658,40 @@ pub(crate) fn pay_everything(s: &GameState, payer: usize, due: usize, legal: &[A
 // Reply and rollout policies
 // ---------------------------------------------------------------------------
 
+/// Whether `effect` takes `me`'s Just Say Nos, so that holding one back saves nothing.
+fn strips_jsn(me: usize, defender: usize, effect: &PendingEffect) -> bool {
+    me == defender && matches!(effect, PendingEffect::ToughLuck { category: CardCategory::Action })
+}
+
+/// Whether letting the pending action through hands somebody else the game at once.
+fn accepting_loses(s: &GameState, me: usize, attacker: usize, read: &Read) -> bool {
+    if s.players[attacker].complete_sets_count(&s.catalog) < 2 {
+        return false;
+    }
+    let mut next = s.clone();
+    next.continuations.clear();
+    next.step(Action::AcceptEffect);
+    settle_replies(&mut next, read);
+    next.winner.is_some_and(|w| w != me)
+}
+
 /// Policy for every decision except choosing a card play.
 fn reply_policy(s: &GameState, legal: &[Action], read: &Read) -> Action {
     let p = &read.profile;
     let cat = &s.catalog;
     let choice = match &s.decision {
-        PendingDecision::RespondJsn { attacker, defender, effect, .. } => {
-            let severe = !s.is_jsn_bystander() && effect_severity(p, s, *attacker, *defender, effect)
-                > p.jsn_threshold(is_bomb(s, *defender, effect), Phase::of(s, s.decision_player()));
-            best_by(legal, |a| (matches!(a, Action::PlayJsn { .. }) == severe) as u8 as f64)
+        PendingDecision::RespondJsn { attacker, defender, jsn_count, effect, .. } => {
+            let me = s.decision_player();
+            let severe = || !s.is_jsn_bystander() && effect_severity(p, s, *attacker, *defender, effect)
+                > p.jsn_threshold(is_bomb(s, *defender, effect), Phase::of(s, me));
+            let answer = if p.fix(FIX_LAST_BLOCK) && me != *attacker {
+                // Another No from anyone but the attacker would undo a block that already stands.
+                jsn_count % 2 == 0
+                    && (strips_jsn(me, *defender, effect) || severe() || accepting_loses(s, me, *attacker, read))
+            } else {
+                severe()
+            };
+            best_by(legal, |a| (matches!(a, Action::PlayJsn { .. }) == answer) as u8 as f64)
         }
         PendingDecision::PayDebt { payer, creditor, amount, paid } => {
             let due = amount.saturating_sub(*paid) as usize;
@@ -2664,11 +2767,25 @@ fn is_card_play(s: &GameState) -> bool {
 }
 
 fn rollout_policy(s: &GameState, legal: &[Action], read: &Read, rng: &mut Rng) -> Action {
-    if is_card_play(s) {
-        let tactics = Tactics::new(s, read);
-        return best_by(legal, |a| tactics.score(a) + 2.5 * rng.next_f64()).unwrap_or(legal[0]);
+    const NOISE: f64 = 2.5;
+    if !is_card_play(s) {
+        return reply_policy(s, legal, read);
     }
-    reply_policy(s, legal, read)
+    let tactics = Tactics::new(s, read);
+    let tidy = read.profile.fix(FIX_FALSE_WINS);
+    let pick = best_by(legal, |a| match tidy && s.retraces(a) {
+        true => f64::NEG_INFINITY,
+        false => tactics.score(a) + NOISE * rng.next_f64(),
+    });
+    let pick = pick.unwrap_or(legal[0]);
+    if pick == Action::EndTurn && read.profile.fix(FIX_GO_AGAIN) {
+        return go_again(legal).unwrap_or(pick);
+    }
+    pick
+}
+
+fn go_again(legal: &[Action]) -> Option<Action> {
+    legal.iter().copied().find(|a| matches!(a, Action::PlayGoAgain { .. }))
 }
 
 /// Resolves reactions, payments and picks until the next card-play decision.
@@ -2988,7 +3105,11 @@ impl<'a> Planner<'a> {
                 out.push((a, slot));
             }
         }
-        out.into_iter().map(|(a, _)| a).collect()
+        let mut out: Vec<Action> = out.into_iter().map(|(a, _)| a).collect();
+        if self.read.profile.fix(FIX_GO_AGAIN) {
+            out.extend(go_again(legal).filter(|a| !out.contains(a)));
+        }
+        out
     }
 
     /// Expected utility of the best continuation of this turn; ending it now is always an option.
@@ -3111,31 +3232,33 @@ impl<'a> Planner<'a> {
         let refused = self.simulate(s, jsn);
         let accept = self.utility(&accepted);
         let refuse = self.utility(&refused);
-        let countered = if self.read.profile.fix(1) {
+        let profile = &self.read.profile;
+        let stuck = opponent == s.active_player && s.plays_left == 0;
+        let doomed = profile.fix(FIX_LAST_BLOCK) && jsn_count % 2 == 0 && strips_jsn(self.me, *defender, effect);
+        let countered = if stuck && profile.fix(1 | FIX_FALSE_WINS) {
+            0.0
+        } else if profile.fix(1) {
             let spare = refused.players[self.me]
                 .hand
                 .iter()
                 .filter(|&&id| s.catalog[id as usize].kind == CardKind::JustSayNo)
                 .count()
                 .min(self.jsn_plays(s, &refused));
-            if opponent == s.active_player && s.plays_left == 0 {
-                0.0
-            } else {
-                at_least(&self.read.belief.jsn[opponent], 1 + spare)
-            }
+            at_least(&self.read.belief.jsn[opponent], 1 + spare)
         } else {
             self.read.belief.p_has_jsn(opponent)
         };
-        let play = (1.0 - countered) * refuse + countered * (accept - 0.06).max(-1.0);
+        let lost_card = if doomed { 0.0 } else { 0.06 };
+        let play = (1.0 - countered) * refuse + countered * (accept - lost_card).max(-1.0);
         let decisive = accepted.is_terminal() || refused.winner == Some(self.me);
-        let reserve = if decisive || is_bomb(s, *defender, effect) {
+        let reserve = if decisive || doomed || is_bomb(s, *defender, effect) {
             0.0
         } else {
             self.read.profile.reserve(Phase::of(s, self.me)) / SCALE
         };
         Some(JsnReply {
             accept,
-            play: play - reserve - 0.012,
+            play: play - reserve + if doomed { 1e-3 } else { -0.012 },
             jsn,
             decisive,
             reserve,
@@ -3504,7 +3627,7 @@ impl ApexBot {
             }
             planner.limit = usize::MAX;
 
-            out.lethal = self.lethal.find_lethal_with(state, read.profile.fix(64));
+            out.lethal = self.lethal.find_lethal_with(state, read.profile.fix(64), read.profile.fix(FIX_GO_AGAIN));
             if let Some((action, p)) = out.lethal {
                 if let Some(c) = legal.iter().position(|&a| a == action).and_then(|i| class_of(&classes, i)) {
                     let gamble = p + (1.0 - p) * (planner.utility(&blind) - 0.12);
@@ -3615,6 +3738,9 @@ impl ApexBot {
                 }
             }
             planner.limit = usize::MAX;
+            if next == Action::EndTurn && planner.read.profile.fix(FIX_GO_AGAIN) {
+                next = go_again(&legal).unwrap_or(next);
+            }
         }
     }
 
@@ -3651,8 +3777,8 @@ impl ApexBot {
         let lines = picks
             .iter()
             .map(|&i| match main {
-                true => self.line(&mut planner, &blind, legal[i]).into_iter().map(|(_, a)| a).collect(),
-                false => vec![legal[i]],
+                true => self.line(&mut planner, &blind, legal[i]).into_iter().map(|(s, a)| (a, action_card(&s, a))).collect(),
+                false => vec![(legal[i], None)],
             })
             .collect();
         let seed = state_key(&blind, &read.belief.jsn) ^ state.turn_number as u64;
@@ -3691,7 +3817,7 @@ impl ApexBot {
     fn main_turn(&self, state: &GameState, blind: &GameState, legal: &[Action], planner: &mut Planner, rng: &mut Rng) -> ApexDecision {
         let read = planner.read;
         // `find_lethal` plans on its own blinded copy of the state.
-        let lethal = self.lethal.find_lethal_with(state, read.profile.fix(64));
+        let lethal = self.lethal.find_lethal_with(state, read.profile.fix(64), read.profile.fix(FIX_GO_AGAIN));
         if let Some((action, p)) = lethal {
             if p >= LETHAL_THRESHOLD {
                 return ApexDecision {
@@ -4502,7 +4628,8 @@ pub(crate) struct Playouts<'a> {
     bot: &'a ApexBot,
     me: usize,
     read: Read,
-    lines: Vec<Vec<Action>>,
+    /// Each pick's planned turn, with the hand card every move is meant to play.
+    lines: Vec<Vec<(Action, Option<u16>)>>,
     worlds: Vec<(GameState, u64)>,
 }
 
@@ -4533,12 +4660,12 @@ impl Playouts<'_> {
         (0..picks.len()).map(|k| values.iter().skip(k).step_by(picks.len()).copied().collect()).collect()
     }
 
-    /// Follows the planned `line` while it is legal. Every other choice is a quick noisy one.
-    fn play_out(&self, world: &mut GameState, line: &[Action], rng: &mut Rng, mut rounds: usize) {
-        const NOISE: f64 = 2.5;
+    /// Follows the planned `line` while its cards are still where the plan left them. Every other choice is a
+    /// quick noisy one.
+    fn play_out(&self, world: &mut GameState, line: &[(Action, Option<u16>)], rng: &mut Rng, mut rounds: usize) {
         let (me, read) = (self.me, &self.read);
         let mut line = line.iter();
-        world.step(*line.next().unwrap());
+        world.step(line.next().unwrap().0);
         let mut left = world.active_player != me;
         let mut on_plan = true;
         for _ in 0..240 * rounds {
@@ -4555,16 +4682,11 @@ impl Playouts<'_> {
             if legal.is_empty() {
                 return;
             }
-            let planned = (mine && on_plan).then(|| line.next()).flatten().filter(|a| legal.contains(a));
-            on_plan &= !mine || planned.is_some();
-            let a = planned.copied().unwrap_or_else(|| {
-                if is_card_play(world) {
-                    let tactics = Tactics::new(world, read);
-                    best_by(&legal, |a| tactics.score(a) + NOISE * rng.next_f64()).unwrap_or(legal[0])
-                } else {
-                    reply_policy(world, &legal, read)
-                }
+            let planned = (mine && on_plan).then(|| line.next()).flatten().filter(|(a, card)| {
+                legal.contains(a) && (!read.profile.fix(FIX_PLAN_CARDS) || action_card(world, *a) == *card)
             });
+            on_plan &= !mine || planned.is_some();
+            let a = planned.map_or_else(|| rollout_policy(world, &legal, read, rng), |&(a, _)| a);
             world.step(a);
         }
     }
@@ -5424,7 +5546,7 @@ mod tests {
     #[test]
     fn apex_structural_fixes_never_read_hidden_cards() {
         for (ruleset, players) in [(Ruleset::Classic, 3), (Ruleset::NoMercy, 2), (Ruleset::NoMercy, 4)] {
-            let profile = with_fixes(ruleset, players, 2048 | 4096 | 8192 | 16384);
+            let profile = with_fixes(ruleset, players, FIX_PLAN_CARDS * 2 - 1);
             let bot = ApexBot::new("fixed", 6).with_profile(profile);
             let mut step = 0;
             walk(ruleset, players, 43, 80, |s, legal, rng| {
@@ -5439,5 +5561,272 @@ mod tests {
                 assert!(legal.contains(&a.action));
             });
         }
+    }
+
+    fn tactic(s: &GameState, me: usize, fixes: u32, a: Action) -> f64 {
+        let read = Read::new(s, me, with_fixes(s.ruleset, s.num_players, fixes), true);
+        Tactics::new(s, &read).score(a)
+    }
+
+    #[test]
+    fn go_again_stays_in_view_while_plays_are_left() {
+        let s = Setup::new(Ruleset::NoMercy, 2)
+            .hand(0, &[natural(Color::Red), CardKind::GoAgain])
+            .hand(1, &[CardKind::Money(1)])
+            .done();
+        assert_eq!(s.plays_left, 3);
+        let again = Action::PlayGoAgain { hand_idx: 1 };
+        let legal = s.legal_actions();
+        for (fixes, seen) in [(0, false), (FIX_GO_AGAIN, true)] {
+            let read = Read::new(&s, 0, with_fixes(Ruleset::NoMercy, 2, fixes), true);
+            let kept = Planner::new(&read).candidates(&s, &legal, 1, 1);
+            assert_eq!(kept.contains(&again), seen);
+
+            let bot = ApexBot::new("planner", 0).with_profile(with_fixes(Ruleset::NoMercy, 2, fixes));
+            let games = bot.playouts(&s, &legal, &[legal.iter().position(|&a| a == Action::PlayProperty { hand_idx: 0, color: Color::Red }).unwrap()]);
+            assert_eq!(matches!(games.lines[0].last(), Some((Action::PlayGoAgain { .. }, _))), seen, "{:?}", games.lines);
+        }
+
+        let alone = Setup::new(Ruleset::NoMercy, 2).hand(0, &[CardKind::GoAgain]).done();
+        let legal = [Action::EndTurn, Action::PlayGoAgain { hand_idx: 0 }];
+        for (fixes, want) in [(0, legal[0]), (FIX_GO_AGAIN, legal[1])] {
+            let read = Read::new(&alone, 0, with_fixes(Ruleset::NoMercy, 2, fixes), true);
+            for seed in 0..20 {
+                assert_eq!(rollout_policy(&alone, &legal, &read, &mut Rng::from_seed(seed)), want);
+            }
+        }
+    }
+
+    #[test]
+    fn lethal_search_goes_again_for_the_last_set() {
+        for plays in [1, 2] {
+            let mut s = Setup::new(Ruleset::NoMercy, 2)
+                .set(0, Color::Brown, &[natural(Color::Brown); 2])
+                .set(0, Color::Utility, &[natural(Color::Utility); 2])
+                .set(0, Color::Red, &vec![natural(Color::Red); 2 - plays as usize])
+                .hand(0, &vec![natural(Color::Red); 1 + plays as usize])
+                .hand(0, &[CardKind::GoAgain])
+                .done();
+            s.plays_left = plays;
+            let finder = GrandmasterBot::new("lethal");
+            assert!(finder.find_lethal_with(&s, false, false).is_none());
+            let (_, p) = finder.find_lethal_with(&s, false, true).expect("a line through Go Again");
+            assert!(p > 0.999, "{p}");
+            let bot = ApexBot::new("planner", 0).with_profile(with_fixes(Ruleset::NoMercy, 2, FIX_GO_AGAIN));
+            while s.winner.is_none() && s.active_player == 0 {
+                let a = decide(&bot, &s).action;
+                s.step(a);
+            }
+            assert_eq!(s.winner, Some(0));
+        }
+    }
+
+    #[test]
+    fn a_no_that_tough_luck_would_take_is_always_played() {
+        let facing = |category| {
+            Setup::new(Ruleset::NoMercy, 2)
+                .hand(0, &[CardKind::JustSayNo, CardKind::Heist, CardKind::Money(3)])
+                .bank(1, &[2])
+                .facing(0, PendingEffect::ToughLuck { category })
+        };
+        let s = facing(CardCategory::Action);
+        let legal = s.legal_actions();
+        let read = |s: &GameState, fixes| Read::new(s, 0, with_fixes(Ruleset::NoMercy, 2, fixes), true);
+        let block = Action::PlayJsn { hand_idx: 0 };
+        assert_eq!(reply_policy(&s, &legal, &read(&s, 0)), Action::AcceptEffect);
+        assert_eq!(reply_policy(&s, &legal, &read(&s, FIX_LAST_BLOCK)), block);
+
+        let [old, new] = [0, FIX_LAST_BLOCK].map(|fixes| {
+            let read = read(&s, fixes);
+            Planner::new(&read).respond_jsn(&blind_state(&s, 0), &legal).unwrap()
+        });
+        assert!(new.play > new.accept && new.play > old.play + 0.012);
+        assert_eq!(new.reserve, 0.0);
+
+        let other = facing(CardCategory::Money);
+        assert_eq!(reply_policy(&other, &legal, &read(&other, FIX_LAST_BLOCK)), Action::AcceptEffect);
+    }
+
+    /// Seat 1 is about to take a third set from seat 0. Every other seat holds one Just Say No.
+    fn stolen_win() -> GameState {
+        Setup::new(Ruleset::Classic, 4)
+            .set(0, Color::DarkBlue, &[natural(Color::DarkBlue); 2])
+            .set(1, Color::Brown, &[natural(Color::Brown); 2])
+            .set(1, Color::Utility, &[natural(Color::Utility); 2])
+            .hand(0, &[CardKind::JustSayNo])
+            .hand(1, &[CardKind::JustSayNo])
+            .hand(3, &[CardKind::JustSayNo])
+            .facing(0, PendingEffect::DealBreaker { color: Color::DarkBlue })
+    }
+
+    #[test]
+    fn a_bystander_stops_a_winning_deal_breaker_in_playouts() {
+        for (fixes, winner) in [(0, Some(1)), (FIX_LAST_BLOCK, None)] {
+            let mut s = stolen_win();
+            let read = Read::new(&s, 0, with_fixes(Ruleset::Classic, 4, fixes), true);
+            settle_replies(&mut s, &read);
+            assert_eq!(s.winner, winner);
+            // Seats 0 and 1 spent theirs on each other, and seat 3 answered last.
+            assert_eq!(s.players[3].hand.is_empty(), winner.is_none());
+        }
+    }
+
+    #[test]
+    fn nobody_undoes_a_block_that_saved_them() {
+        let mut s = stolen_win();
+        s.players[1].hand.clear();
+        s.decision = PendingDecision::RespondJsn {
+            attacker: 1,
+            defender: 0,
+            whose_turn: 0,
+            jsn_count: 1,
+            passed: 1 << 3,
+            effect: PendingEffect::DealBreaker { color: Color::DarkBlue },
+        };
+        let legal = s.legal_actions();
+        let reply = |fixes| reply_policy(&s, &legal, &Read::new(&s, 0, with_fixes(Ruleset::Classic, 4, fixes), true));
+        assert!(matches!(reply(0), Action::PlayJsn { .. }));
+        assert_eq!(reply(FIX_LAST_BLOCK), Action::AcceptEffect);
+    }
+
+    #[test]
+    fn an_attacker_without_plays_cannot_answer_a_no() {
+        let mut s = Setup::new(Ruleset::Classic, 2)
+            .set(0, Color::DarkBlue, &[natural(Color::DarkBlue); 2])
+            .set(1, Color::Brown, &[natural(Color::Brown); 2])
+            .set(1, Color::Utility, &[natural(Color::Utility); 2])
+            .hand(0, &[CardKind::JustSayNo])
+            .hand(1, &[CardKind::JustSayNo])
+            .facing(0, PendingEffect::DealBreaker { color: Color::DarkBlue });
+        let no = s.players[1].hand[0];
+        s.public_memory.reveal_in_hand(1, no);
+        s.plays_left = 0;
+        assert!(!s.can_play_jsn(1));
+        let choice = |s: &GameState, fixes| {
+            decide(&ApexBot::new("planner", 0).with_profile(with_fixes(Ruleset::Classic, 2, fixes)), s).action
+        };
+        assert_eq!(choice(&s, 0), Action::AcceptEffect);
+        assert_eq!(choice(&s, FIX_FALSE_WINS), Action::PlayJsn { hand_idx: 0 });
+    }
+
+    #[test]
+    fn moving_a_set_is_not_a_third_set() {
+        let brown_blue = CardKind::DualWild(Color::LightBlue, Color::Brown);
+        let two_sets = |brown: &[CardKind]| {
+            Setup::new(Ruleset::Classic, 2)
+                .set(0, Color::Brown, brown)
+                .set(0, Color::Utility, &[natural(Color::Utility); 2])
+        };
+        let s = two_sets(&[natural(Color::Brown), brown_blue])
+            .set(0, Color::LightBlue, &[natural(Color::LightBlue); 2])
+            .done();
+        let flip = Action::FlipWild { from_color: Color::Brown, card_idx: 1, to_color: Color::LightBlue };
+        assert!(s.legal_actions().contains(&flip));
+        assert!(tactic(&s, 0, 0, flip) > 900.0);
+        assert!(tactic(&s, 0, FIX_FALSE_WINS, flip) < 50.0);
+
+        let spare = two_sets(&[natural(Color::Brown), natural(Color::Brown), brown_blue])
+            .set(0, Color::LightBlue, &[natural(Color::LightBlue); 2])
+            .done();
+        let win = Action::FlipWild { from_color: Color::Brown, card_idx: 2, to_color: Color::LightBlue };
+        assert!(tactic(&spare, 0, FIX_FALSE_WINS, win) > 900.0);
+
+        let s = two_sets(&[natural(Color::Brown); 2])
+            .set(0, Color::Red, &[natural(Color::Red), CardKind::DualWild(Color::Red, Color::Yellow)])
+            .set(0, Color::Green, &[natural(Color::Green)])
+            .set(1, Color::Red, &[natural(Color::Red)])
+            .hand(0, &[CardKind::ForcedDeal])
+            .done();
+        let swap = |my_color, my_card_idx| Action::PlayForcedDeal {
+            hand_idx: 0,
+            my_color,
+            my_card_idx,
+            target: 1,
+            target_color: Color::Red,
+            target_card_idx: 0,
+        };
+        for (a, wins) in [(swap(Color::Brown, 0), false), (swap(Color::Red, 1), false), (swap(Color::Green, 0), true)] {
+            assert!(s.legal_actions().contains(&a));
+            assert!(tactic(&s, 0, 0, a) > 900.0);
+            assert_eq!(tactic(&s, 0, FIX_FALSE_WINS, a) > 900.0, wins, "{a:?}");
+            let mut next = s.clone();
+            next.step(a);
+            assert_eq!(next.winner == Some(0), wins, "{a:?}");
+        }
+    }
+
+    #[test]
+    fn playouts_do_not_flip_a_wild_back() {
+        let mut s = Setup::new(Ruleset::Classic, 2)
+            .set(0, Color::Red, &[CardKind::DualWild(Color::Red, Color::Yellow)])
+            .done();
+        s.step(Action::FlipWild { from_color: Color::Red, card_idx: 0, to_color: Color::Yellow });
+        let legal = s.legal_actions();
+        let back = Action::FlipWild { from_color: Color::Yellow, card_idx: 0, to_color: Color::Red };
+        let undone = |fixes| {
+            let read = Read::new(&s, 0, with_fixes(Ruleset::Classic, 2, fixes), true);
+            (0..40).filter(|&seed| rollout_policy(&s, &legal, &read, &mut Rng::from_seed(seed)) == back).count()
+        };
+        assert!(undone(0) > 0);
+        assert_eq!(undone(FIX_FALSE_WINS), 0);
+    }
+
+    #[test]
+    fn a_plan_stops_when_its_card_has_moved() {
+        let s = Setup::new(Ruleset::Classic, 2)
+            .set(1, Color::DarkBlue, &[natural(Color::DarkBlue); 2])
+            .hand(0, &[CardKind::JustSayNo, CardKind::DealBreaker, CardKind::Money(5), CardKind::DealBreaker])
+            .hand(1, &[CardKind::JustSayNo])
+            .done();
+        let steal = Action::PlayDealBreaker { hand_idx: 1, target: 1, color: Color::DarkBlue };
+        let legal = s.legal_actions();
+        let pick = legal.iter().position(|&a| a == steal).unwrap();
+        let hand = s.players[0].hand.clone();
+        for (fixes, banked) in [(0, true), (FIX_PLAN_CARDS, false)] {
+            let bot = ApexBot::new("planner", 0).with_profile(with_fixes(Ruleset::Classic, 2, fixes));
+            let mut games = bot.playouts(&s, &legal, &[pick]);
+            assert_eq!(games.lines[0][0], (steal, Some(hand[1])));
+            // The plan banks the $5M. Once the Just Say No is spent, that slot holds the second Deal Breaker.
+            games.lines[0].truncate(1);
+            games.lines[0].push((Action::BankCard { hand_idx: 1 }, Some(hand[2])));
+            let mut world = s.clone();
+            games.play_out(&mut world, &games.lines[0], &mut Rng::from_seed(5), 1);
+            assert!(world.players[0].sets[Color::DarkBlue.idx()].len() == 2, "the counter lands the steal");
+            assert_eq!(world.players[0].bank.contains(&hand[3]), banked);
+        }
+    }
+
+    #[test]
+    fn sweeps_add_up_across_victims() {
+        let red = natural(Color::Red);
+        let table = |card| {
+            Setup::new(Ruleset::NoMercy, 3)
+                .set(0, Color::Brown, &[natural(Color::Brown); 2])
+                .set(0, Color::Utility, &[natural(Color::Utility); 2])
+                .hand(0, &[card])
+        };
+        let sweep = Action::PlaySuperSlyDeal { hand_idx: 0, color: Color::Red };
+        let both = |card| table(card).set(0, Color::Red, &[red]).set(1, Color::Red, &[red]).set(2, Color::Red, &[red]).done();
+        let crash = Action::PlayMarketCrash { hand_idx: 0 };
+        for (card, a) in [(CardKind::SuperSlyDeal, sweep), (CardKind::MarketCrash, crash)] {
+            let s = both(card);
+            assert!(s.legal_actions().contains(&a));
+            assert!(tactic(&s, 0, 0, a) < 900.0);
+            assert!(tactic(&s, 0, FIX_PLAN_CARDS, a) > 900.0);
+            let mut next = s.clone();
+            next.step(a);
+            settle_replies(&mut next, &Read::new(&s, 0, with_fixes(Ruleset::NoMercy, 3, 0), true));
+            assert_eq!(next.winner, Some(0));
+        }
+
+        let s = table(CardKind::SuperSlyDeal)
+            .set(0, Color::DarkBlue, &[natural(Color::DarkBlue)])
+            .set(1, Color::Yellow, &[natural(Color::Yellow), CardKind::RainbowWild])
+            .done();
+        assert!(tactic(&s, 0, 0, sweep) < 900.0);
+        assert!(tactic(&s, 0, FIX_PLAN_CARDS, sweep) > 900.0);
+        let mut next = s.clone();
+        next.step(sweep);
+        assert_eq!(next.winner, Some(0));
     }
 }
