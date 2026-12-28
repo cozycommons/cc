@@ -20,7 +20,7 @@ spec = importlib.util.spec_from_file_location("offsite_backup", SCRIPT)
 offsite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(offsite)
 
-PASSPHRASE = "synthetic-test-passphrase-only"
+TEST_FIXTURE_INPUT = "synthetic-test-fixture-value-only"
 
 
 def database(path, table):
@@ -38,9 +38,9 @@ class OffsiteBackupTests(unittest.TestCase):
         self.addCleanup(os.umask, os.umask(0o077))
         self.root = Path(folder.name).resolve()
         self.out = self.root / "out"
-        self.passphrase = self.root / "passphrase"
-        self.passphrase.write_text(PASSPHRASE + "\n")
-        self.passphrase.chmod(0o600)
+        self.input_file = self.root / "fixture"
+        self.input_file.write_text(TEST_FIXTURE_INPUT + "\n")
+        self.input_file.chmod(0o600)
         self.compute = self.root / "jobs.sqlite3"
         database(self.compute, "jobs")
         self.volumes = self.root / "volumes"
@@ -63,10 +63,10 @@ class OffsiteBackupTests(unittest.TestCase):
         out = io.StringIO()
         with redirect_stdout(out):
             code = offsite.main([
-                "--passphrase-file", str(self.passphrase), "--out-dir", str(self.out),
+                "--passphrase-file", str(self.input_file), "--out-dir", str(self.out),
                 "--compute-db", str(self.compute), "--volume-dir", str(self.volumes), *args,
             ])
-        self.assertNotIn(PASSPHRASE, out.getvalue())
+        self.assertNotIn(TEST_FIXTURE_INPUT, out.getvalue())
         return code, json.loads(out.getvalue())
 
     def refused(self, text, *args):
@@ -93,7 +93,7 @@ class OffsiteBackupTests(unittest.TestCase):
         self.assertEqual(chat, f"chat/{self.chat.name}")
         self.assertRegex(compute, r"^compute/compute-jobs-\w+\.sqlite3$")
         self.assertEqual(report["files"][chat]["sha256"], hashlib.sha256(self.chat.read_bytes()).hexdigest())
-        for plaintext in (b"CREATE TABLE", b"compute-jobs", b"manifest.json", PASSPHRASE.encode()):
+        for plaintext in (b"CREATE TABLE", b"compute-jobs", b"manifest.json", TEST_FIXTURE_INPUT.encode()):
             self.assertNotIn(plaintext, bundle.read_bytes())
 
         code, report = self.run_cli("--verify-decrypt", str(bundle))
@@ -108,7 +108,7 @@ class OffsiteBackupTests(unittest.TestCase):
         subprocess.run(
             ["openssl", "enc", "-d", "-aes-256-cbc", "-pbkdf2", "-iter", "600000", "-md", "sha256",
              "-in", str(folder / "payload.tar.gz.enc"), "-out", str(folder / "payload.tar.gz"),
-             "-pass", f"file:{self.passphrase}"], check=True,
+             "-pass", f"file:{self.input_file}"], check=True,
         )
         with tarfile.open(folder / "payload.tar.gz") as tar:
             self.assertEqual(tar.extractfile(f"chat/{self.chat.name}").read(), self.chat.read_bytes())
@@ -125,23 +125,23 @@ class OffsiteBackupTests(unittest.TestCase):
         bundle.write_bytes(good[: offset + 10])
         self.refused("not readable", "--verify-decrypt", str(bundle))
         bundle.write_bytes(good)
-        self.passphrase.write_text("another-synthetic-passphrase\n")
+        self.input_file.write_text("another-synthetic-fixture-value\n")
         self.refused("wrong passphrase", "--verify-decrypt", str(bundle))
 
     def test_passphrase_file_must_be_private(self):
-        self.passphrase.chmod(0o640)
+        self.input_file.chmod(0o640)
         self.refused("mode-0600")
-        self.passphrase.chmod(0o600)
-        for text in ("short\n", "", PASSPHRASE + "\nsecond line\n", PASSPHRASE + "\r\n"):
-            self.passphrase.write_text(text)
+        self.input_file.chmod(0o600)
+        for text in ("short\n", "", TEST_FIXTURE_INPUT + "\nsecond line\n", TEST_FIXTURE_INPUT + "\r\n"):
+            self.input_file.write_text(text)
             self.refused("one line")
-        self.passphrase.write_text(PASSPHRASE)
+        self.input_file.write_text(TEST_FIXTURE_INPUT)
         with patch.object(offsite.os, "geteuid", return_value=os.geteuid() + 1):
             self.refused("owned by")
         target = self.root / "real"
-        self.passphrase.rename(target)
+        self.input_file.rename(target)
         self.refused("cannot open")
-        self.passphrase.symlink_to(target)
+        self.input_file.symlink_to(target)
         self.refused("cannot open")
         self.assertEqual(self.bundles(), [])
 
@@ -156,7 +156,7 @@ class OffsiteBackupTests(unittest.TestCase):
         with patch.object(offsite.subprocess, "Popen", spy):
             self.assertEqual(self.run_cli("--verify-decrypt")[0], 0)
         self.assertEqual(len(calls), 2)
-        self.assertNotIn(PASSPHRASE, repr(calls))
+        self.assertNotIn(TEST_FIXTURE_INPUT, repr(calls))
 
     def test_keeps_seven_bundles_and_other_files(self):
         self.out.mkdir(mode=0o700)
@@ -232,7 +232,7 @@ class OffsiteBackupTests(unittest.TestCase):
         shutil.copy(SCRIPT, installed / "cozy-offsite-backup")
         shutil.copy(SCRIPT.with_name("verify-backups.py"), installed / "cozy-verify-backups")
         result = subprocess.run(
-            [sys.executable, str(installed / "cozy-offsite-backup"), "--passphrase-file", str(self.passphrase),
+            [sys.executable, str(installed / "cozy-offsite-backup"), "--passphrase-file", str(self.input_file),
              "--out-dir", str(self.out), "--compute-db", str(self.compute), "--volume-dir", str(self.volumes)],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60,
         )
