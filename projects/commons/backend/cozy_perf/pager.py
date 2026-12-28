@@ -41,7 +41,7 @@ async def relay(request: Request):
         raise HTTPException(400) from None
 
     try:
-        async with httpx.AsyncClient(timeout=6, follow_redirects=False, trust_env=False) as client:
+        async with httpx.AsyncClient(timeout=6, follow_redirects=False) as client:
             result = await client.post(NTFY, json=payload)
             result.raise_for_status()
             receipt = result.json()
