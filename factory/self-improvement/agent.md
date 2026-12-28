@@ -1,4 +1,5 @@
 ---
+model: custom:gpt-6.2-sol
 ---
 # Self-Improvement Guidance
 

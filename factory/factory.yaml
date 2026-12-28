@@ -8,6 +8,7 @@ repositories:
     name: cc
 workerDefaults:
   model: custom:gpt-6.2-sol
+  computerUseModel: custom:gpt-6.2-sol
   runner: default
   secrets:
     - COZYCOMMONS_ADMIN_URL
@@ -19,7 +20,7 @@ workerDefaults:
     CozyCommons Admin:
       warpId: 01a2abe5-744a-7ace-bb29-4b07b25de2b5
 scorerDefaults:
-  model: auto
+  model: custom:gpt-6.2-sol
 selfImprovement:
   failedRunThreshold: 3
   reviewerType: admins
