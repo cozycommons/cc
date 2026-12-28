@@ -16,9 +16,9 @@ const shared = vi.hoisted(() => ({
     games: [
       {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash', group: 'Classic Games'},
       {id: 'halo-ce', title: 'Halo: Combat Evolved', kind: 'web_bundle', group: 'Xbox Games'},
-      {id: 'bubble-meadow', title: 'Bubble Meadow', kind: 'web_bundle', group: 'Kids', description: 'Aim and match bubbles.'},
+      {id: 'marble-run', title: 'Marble Run', kind: 'web_bundle', group: 'Kids', description: 'Aim and match bubbles.'},
       {id: 'feed-toy', title: 'Silly Head', kind: 'flash', group: 'Kids', description: 'Tap and discover.'},
-      {id: 'bath-time', title: 'Bath Time', kind: 'web_bundle', group: 'Kids', age_band: 'toddler'},
+      {id: 'pizza-oven', title: 'Big Kitchen', kind: 'web_bundle', group: 'Kids', age_band: 'toddler'},
     ],
   },
   profile: {
@@ -61,7 +61,7 @@ beforeEach(() => {
       if (url.endsWith('/fridge/library')) return {items: []};
       if (url.endsWith('/arcade/sessions') && options.method === 'POST') {
         const body = JSON.parse(options.body);
-        if (['bubble-meadow', 'bath-time'].includes(body.game)) {
+        if (['marble-run', 'pizza-oven'].includes(body.game)) {
           return {id: 'sess-1', game: body.game, kind: 'web_bundle', launch_url: 'http://localhost:8000/arcade/w/wl.abc.def/'};
         }
         return {id: 'sess-2', game: body.game, kind: 'flash'};
@@ -80,7 +80,7 @@ describe('KidsArcade', () => {
   it('injects the dedicated /arcade-kids.webmanifest and filters strictly to group: Kids', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
 
-    expect(await screen.findByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+    expect(await screen.findByRole('button', {name: 'Play Marble Run'})).toBeInTheDocument();
     expect(screen.getByRole('button', {name: 'Play Silly Head'})).toBeInTheDocument();
     expect(screen.queryByText(/Boxhead/)).toBeNull();
     expect(screen.queryByText(/Halo/)).toBeNull();
@@ -94,27 +94,27 @@ describe('KidsArcade', () => {
     shared.profile.kids.hidden_ids = ['feed-toy'];
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
 
-    const playBtn = await screen.findByRole('button', {name: 'Play Bubble Meadow'});
+    const playBtn = await screen.findByRole('button', {name: 'Play Marble Run'});
     expect(screen.queryByRole('button', {name: 'Play Silly Head'})).toBeNull();
 
     fireEvent.click(playBtn);
-    const frame = await screen.findByTitle('Bubble Meadow game');
+    const frame = await screen.findByTitle('Marble Run game');
     expect(new URL(frame.src).pathname).toBe('/arcade/w/wl.abc.def/');
     const sessionCall = fetch.mock.calls.find(([url]) => url.endsWith('/arcade/sessions'));
     expect(new URL(frame.src).searchParams.get('cz_frame')).toBe(sessionCall[1].headers['X-Request-ID'].split('-')[1]);
 
     // Exit returns cleanly to the shelf
     fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
-    await waitFor(() => expect(screen.queryByTitle('Bubble Meadow game')).toBeNull());
-    expect(screen.getByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTitle('Marble Run game')).toBeNull());
+    expect(screen.getByRole('button', {name: 'Play Marble Run'})).toBeInTheDocument();
   });
 
-  it('gives toddler games a place in the meadow and puts the others on the train', async () => {
+  it('gives the big games a place in the meadow and puts the others on the train', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     const train = await screen.findByRole('list', {name: 'Game train'});
-    await screen.findByRole('button', {name: 'Play Bath Time'});
-    expect(within(train).queryByRole('button', {name: 'Play Bath Time'})).toBeNull();
-    expect(within(train).getByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+    await screen.findByRole('button', {name: 'Play Big Kitchen'});
+    expect(within(train).queryByRole('button', {name: 'Play Big Kitchen'})).toBeNull();
+    expect(within(train).getByRole('button', {name: 'Play Marble Run'})).toBeInTheDocument();
     expect(within(train).getByRole('button', {name: 'Play Silly Head'})).toBeInTheDocument();
   });
 
@@ -217,16 +217,16 @@ describe('KidsArcade', () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (url.endsWith('/fridge/library') ? new Promise(() => {}) : answer(url, options)));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    expect(await screen.findByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+    expect(await screen.findByRole('button', {name: 'Play Big Kitchen'})).toBeInTheDocument();
   });
 
   it('shows the last known games before the server answers', async () => {
     const {unmount} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    await screen.findByRole('button', {name: 'Play Bath Time'});
+    await screen.findByRole('button', {name: 'Play Big Kitchen'});
     unmount();
     fetch.mockImplementation(() => new Promise(() => {}));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    expect(screen.getByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Play Big Kitchen'})).toBeInTheDocument();
     expect(screen.queryByText(/Halo/)).toBeNull();
   });
 
@@ -237,7 +237,7 @@ describe('KidsArcade', () => {
     fetch.mockImplementation((url, options) => (url.endsWith('/guest/catalog') ? Promise.resolve({ok: true, json: async () => ({games: []})}) : answer(url, options)));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     expect(await screen.findByText(/hold Parents to open the games/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', {name: 'Barn'})).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Oven'})).toBeInTheDocument();
     fireEvent.pointerDown(screen.getByRole('list', {name: 'Game train'}));
     expect(document.querySelectorAll('.km-sprinkle')).toHaveLength(1);
     fireEvent.pointerDown(screen.getByRole('button', {name: 'Toot the train'}));
@@ -259,7 +259,7 @@ describe('KidsArcade', () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     expect(await screen.findByText(/hold Parents to open the games/i)).toBeInTheDocument();
     await switchTo({user: {id: 'alice'}, access_token: 'test-token'});
-    expect(await screen.findByRole('button', {name: 'Play Bubble Meadow'})).toBeInTheDocument();
+    expect(await screen.findByRole('button', {name: 'Play Marble Run'})).toBeInTheDocument();
   });
 
   it.each([
@@ -267,18 +267,18 @@ describe('KidsArcade', () => {
     ['switches account', {user: {id: 'bob'}, access_token: 'bob-token'}],
   ])('closes the open game when another tab %s, but not when the same account is reported again', async (_name, next) => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bubble Meadow'}));
-    const frame = await screen.findByTitle('Bubble Meadow game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Marble Run'}));
+    const frame = await screen.findByTitle('Marble Run game');
     await switchTo({user: {id: 'alice'}, access_token: 'refreshed-token'});
-    expect(screen.getByTitle('Bubble Meadow game')).toBe(frame);
+    expect(screen.getByTitle('Marble Run game')).toBe(frame);
     await switchTo(next);
-    expect(screen.queryByTitle('Bubble Meadow game')).toBeNull();
+    expect(screen.queryByTitle('Marble Run game')).toBeNull();
   });
 
   it('plays through the iPad silent switch unless muted, and hands the setting back on leaving', async () => {
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {audioSession: {type: 'auto'}}));
     const {unmount} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    await screen.findByRole('button', {name: 'Play Bath Time'});
+    await screen.findByRole('button', {name: 'Play Big Kitchen'});
     expect(navigator.audioSession.type).toBe('playback');
     fireEvent.click(screen.getByRole('button', {name: 'Mute sound'}));
     expect(navigator.audioSession.type).toBe('auto');
@@ -295,7 +295,7 @@ describe('KidsArcade', () => {
     expect(frame.getAttribute('src')).toBe('http://localhost:8000/arcade/frame');
   });
 
-  const cover = () => screen.queryByRole('progressbar', {name: 'Loading Bath Time'});
+  const cover = () => screen.queryByRole('progressbar', {name: 'Loading Big Kitchen'});
   const reports = () => fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/telemetry/load')).map(([, options]) => JSON.parse(options.body));
   // What pages the team: a failure outcome, or any report with a photo code.
   const seen = () => reports().filter((sent) => sent.photo_code || ['stuck', 'unsure'].includes(sent.outcome));
@@ -304,8 +304,8 @@ describe('KidsArcade', () => {
 
   it('covers a game until it opens, and offers another go when it does not', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const frame = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    const frame = await screen.findByTitle('Big Kitchen game');
     vi.useFakeTimers();
     try {
       expect(cover()).toBeInTheDocument();
@@ -382,7 +382,7 @@ describe('KidsArcade', () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (url.endsWith('/arcade/sessions') ? new Promise(() => {}) : answer(url, options)));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    const game = await screen.findByRole('button', {name: 'Play Bath Time'});
+    const game = await screen.findByRole('button', {name: 'Play Big Kitchen'});
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
       fireEvent.click(game);
@@ -392,7 +392,7 @@ describe('KidsArcade', () => {
       expect(screen.getByText(/Still loading/)).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(21000); });
       expect(cover()).toBeNull();
-      expect(screen.getByText('Bath Time is taking too long. Tap it to try again.')).toBeInTheDocument();
+      expect(screen.getByText('Big Kitchen is taking too long. Tap it to try again.')).toBeInTheDocument();
       expect(shownCode()).toMatchObject({stage: 'connect', errorClass: 'timeout'});
       const report = reports().find((sent) => sent.outcome === 'session_timeout');
       expect(shownCode().normalized).toBe(report.photo_code);
@@ -400,9 +400,9 @@ describe('KidsArcade', () => {
       const emit = vi.spyOn(sender, 'emit');
       fetch.mockImplementation(answer);
       fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
-      expect(emit).toHaveBeenCalledWith(expect.objectContaining({trace: report.trace, status: 'retry', game: 'bath-time'}));
+      expect(emit).toHaveBeenCalledWith(expect.objectContaining({trace: report.trace, status: 'retry', game: 'pizza-oven'}));
       emit.mockRestore();
-      expect(await screen.findByTitle('Bath Time game')).toBeInTheDocument();
+      expect(await screen.findByTitle('Big Kitchen game')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -410,20 +410,20 @@ describe('KidsArcade', () => {
 
   it('loads the page again by itself once when no frame opens, telling Perf quietly, and comes back to the game', async () => {
     const {unmount} = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
-      await screen.findByTitle('Bath Time game');
+      await screen.findByTitle('Big Kitchen game');
       page.reload.mockImplementation(() => { expect(reports().some((sent) => sent.outcome === 'reloaded')).toBe(true); });
       act(() => { vi.advanceTimersByTime(20500); });
       expect(page.reload).toHaveBeenCalledOnce();
       expect(screen.queryByText(/did not open/)).toBeNull();
       act(() => { window.dispatchEvent(new Event('pagehide')); });
       expect(seen()).toEqual([]);
-      expect(reports().filter((sent) => sent.game === 'bath-time').map((sent) => sent.outcome)).toEqual(['reloaded']);
+      expect(reports().filter((sent) => sent.game === 'pizza-oven').map((sent) => sent.outcome)).toEqual(['reloaded']);
       unmount();
       render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-      await screen.findByTitle('Bath Time game');
+      await screen.findByTitle('Big Kitchen game');
       act(() => { vi.advanceTimersByTime(20500); });
       expect(page.reload).toHaveBeenCalledOnce();
       expect(screen.getByText(/did not open/)).toBeInTheDocument();
@@ -437,14 +437,14 @@ describe('KidsArcade', () => {
 
   it('offers a page reload only on request after a fresh frame also loads silently', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const first = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    const first = await screen.findByTitle('Big Kitchen game');
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
       fireEvent.load(first);
       act(() => { vi.advanceTimersByTime(8500); });
       expect(screen.queryByText(/did not open/)).toBeNull();
-      const second = await screen.findByTitle('Bath Time game');
+      const second = await screen.findByTitle('Big Kitchen game');
       expect(second).not.toBe(first);
       expect(seen()).toEqual([]);
       fireEvent.load(second);
@@ -455,7 +455,7 @@ describe('KidsArcade', () => {
       expect(page.reload).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
       expect(page.reload).toHaveBeenCalledOnce();
-      expect(JSON.parse(sessionStorage.getItem('cozy.kids.resume.v1'))).toMatchObject({game: 'bath-time', retries: 2});
+      expect(JSON.parse(sessionStorage.getItem('cozy.kids.resume.v1'))).toMatchObject({game: 'pizza-oven', retries: 2});
     } finally {
       vi.useRealTimers();
     }
@@ -463,8 +463,8 @@ describe('KidsArcade', () => {
 
   it('uncovers a painted frame even when its ready message was missed', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const frame = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    const frame = await screen.findByTitle('Big Kitchen game');
     vi.useFakeTimers();
     try {
       act(() => {
@@ -484,10 +484,10 @@ describe('KidsArcade', () => {
   it('never loads the page again without a network', async () => {
     vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
-      await screen.findByTitle('Bath Time game');
+      await screen.findByTitle('Big Kitchen game');
       act(() => { vi.advanceTimersByTime(20500); });
       expect(screen.getByText(/did not open/)).toBeInTheDocument();
       expect(page.reload).not.toHaveBeenCalled();
@@ -500,10 +500,10 @@ describe('KidsArcade', () => {
   it('keeps the loading page and offers Try again when a game never loads', async () => {
     sessionStorage.setItem(REOPENED, String(Date.now()));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
-      await screen.findByTitle('Bath Time game');
+      await screen.findByTitle('Big Kitchen game');
       expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
       await act(async () => { await vi.advanceTimersByTimeAsync(20500); });
       expect(screen.getByText(/did not open/)).toBeInTheDocument();
@@ -538,10 +538,10 @@ describe('KidsArcade', () => {
 
   it('brings Try again back if the page does not go away', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
-      await screen.findByTitle('Bath Time game');
+      await screen.findByTitle('Big Kitchen game');
       act(() => { vi.advanceTimersByTime(20500); });
       expect(screen.getByText('We are trying again.')).toBeInTheDocument();
       expect(seen()).toEqual([]);
@@ -554,32 +554,32 @@ describe('KidsArcade', () => {
     }
   });
 
-  it.each([['another player', {who: 'bob', game: 'bath-time'}], ['a hidden game', {who: 'alice', game: 'feed-toy'}]])('does not come back to a game for %s', async (_, resume) => {
+  it.each([['another player', {who: 'bob', game: 'pizza-oven'}], ['a hidden game', {who: 'alice', game: 'feed-toy'}]])('does not come back to a game for %s', async (_, resume) => {
     shared.profile.kids.hidden_ids = ['feed-toy'];
     sessionStorage.setItem('cozy.kids.resume.v1', JSON.stringify({...resume, retries: 1, at: Date.now()}));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    await screen.findByRole('button', {name: 'Play Bath Time'});
+    await screen.findByRole('button', {name: 'Play Big Kitchen'});
     await act(async () => {});
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/arcade/sessions'))).toBe(false);
   });
 
   it('retries a missing startup script once with a fresh ticket and shows a photo code only for the second', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
     const missing = (frame) => act(() => {
       window.dispatchEvent(new MessageEvent('message', {
         origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-failed', scriptMissing: true},
       }));
     });
-    const first = await screen.findByTitle('Bath Time game');
+    const first = await screen.findByTitle('Big Kitchen game');
     fireEvent.load(first);
     missing(first);
-    const second = await screen.findByTitle('Bath Time game');
+    const second = await screen.findByTitle('Big Kitchen game');
     expect(second).not.toBe(first);
     expect(screen.queryByText(/did not open/)).toBeNull();
     // Nobody saw the first one fail, so Perf hears of it and nobody is paged.
     expect(seen()).toEqual([]);
-    expect(reports().filter((sent) => sent.game === 'bath-time')).toMatchObject([{outcome: 'reloaded', retries: 0, error: expect.stringContaining('network')}]);
+    expect(reports().filter((sent) => sent.game === 'pizza-oven')).toMatchObject([{outcome: 'reloaded', retries: 0, error: expect.stringContaining('network')}]);
     missing(second);
     expect(screen.getByText(/did not open/)).toBeVisible();
     expect(shownCode().errorClass).toBe('network');
@@ -591,13 +591,13 @@ describe('KidsArcade', () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, options) => (url.includes('?cz_probe=') ? {ok: false, status: 502} : answer(url, options)));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const first = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    const first = await screen.findByTitle('Big Kitchen game');
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
       fireEvent.load(first);
       await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
-      const second = await screen.findByTitle('Bath Time game');
+      const second = await screen.findByTitle('Big Kitchen game');
       expect(second).not.toBe(first);
       fireEvent.load(second);
       await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
@@ -620,13 +620,13 @@ describe('KidsArcade', () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (url.includes('?cz_probe=') ? probed() : answer(url, options)));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const first = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    const first = await screen.findByTitle('Big Kitchen game');
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
       fireEvent.load(first);
       await act(async () => { await vi.advanceTimersByTimeAsync(8500); });
-      const second = await screen.findByTitle('Bath Time game');
+      const second = await screen.findByTitle('Big Kitchen game');
       expect(second).not.toBe(first);
       expect(cover()).toBeInTheDocument();
       const say = (data) => act(() => { window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: second.contentWindow, data})); });
@@ -636,19 +636,19 @@ describe('KidsArcade', () => {
       say({type: 'cozy-game-painted'});
       expect(cover()).toBeNull();
       await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
-      expect(screen.getByTitle('Bath Time game')).toBe(second);
+      expect(screen.getByTitle('Big Kitchen game')).toBe(second);
       expect(page.reload).not.toHaveBeenCalled();
       expect(seen()).toEqual([]);
-      expect(reports().filter((sent) => sent.game === 'bath-time').map((sent) => sent.outcome)).toEqual(['reloaded', 'ready', 'painted']);
+      expect(reports().filter((sent) => sent.game === 'pizza-oven').map((sent) => sent.outcome)).toEqual(['reloaded', 'ready', 'painted']);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it('uncovers a frame it had given up on if a game paints in it after all', async () => {
-    sessionStorage.setItem('cozy.kids.resume.v1', JSON.stringify({who: 'alice', game: 'bath-time', retries: 1, at: Date.now()}));
+    sessionStorage.setItem('cozy.kids.resume.v1', JSON.stringify({who: 'alice', game: 'pizza-oven', retries: 1, at: Date.now()}));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    const frame = await screen.findByTitle('Bath Time game');
+    const frame = await screen.findByTitle('Big Kitchen game');
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
       fireEvent.load(frame);
@@ -656,7 +656,7 @@ describe('KidsArcade', () => {
       expect(screen.getByText(/did not open/)).toBeVisible();
       act(() => { window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-painted'}})); });
       expect(cover()).toBeNull();
-      expect(screen.getByTitle('Bath Time game')).toBe(frame);
+      expect(screen.getByTitle('Big Kitchen game')).toBe(frame);
     } finally {
       vi.useRealTimers();
     }
@@ -667,8 +667,8 @@ describe('KidsArcade', () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => (url.includes('?cz_probe=') ? new Promise((resolve) => { refuse = () => resolve({ok: false, status: 404}); }) : answer(url, options)));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const frame = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    const frame = await screen.findByTitle('Big Kitchen game');
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
       fireEvent.load(frame);
@@ -677,7 +677,7 @@ describe('KidsArcade', () => {
         window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-ready'}}));
       });
       await act(async () => { refuse(); });
-      expect(screen.getByTitle('Bath Time game')).toBe(frame);
+      expect(screen.getByTitle('Big Kitchen game')).toBe(frame);
       expect(cover()).toBeNull();
       expect(reports().some((sent) => sent.outcome === 'stuck')).toBe(false);
     } finally {
@@ -687,8 +687,8 @@ describe('KidsArcade', () => {
 
   it('reports a game that fails after its first picture', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const frame = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    const frame = await screen.findByTitle('Big Kitchen game');
     const say = (type) => act(() => { window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type}})); });
     say('cozy-game-painted');
     say('cozy-game-failed');
@@ -710,17 +710,17 @@ describe('KidsArcade', () => {
   it.each([true, false])('tells a web bundle game whether the shelf is muted (%s)', async (muted) => {
     shared.profile.kids.muted = muted;
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const frame = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    const frame = await screen.findByTitle('Big Kitchen game');
     const post = vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
     fireEvent.load(frame);
     expect(post).toHaveBeenCalledWith({type: 'cozy-mute', muted}, 'http://localhost:8000');
   });
 
   it.each([
-    ['toddler', ['Play Bath Time']],
-    ['older', ['Play Bubble Meadow', 'Play Silly Head']],
-    ['all', ['Play Bath Time', 'Play Bubble Meadow', 'Play Silly Head']],
+    ['toddler', ['Play Big Kitchen']],
+    ['older', ['Play Marble Run', 'Play Silly Head']],
+    ['all', ['Play Big Kitchen', 'Play Marble Run', 'Play Silly Head']],
   ])('shows only the games that fit the %s age setting', async (preset, names) => {
     shared.profile.kids.preset = preset;
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
@@ -824,8 +824,8 @@ describe('KidsArcade', () => {
       return answer(url, options);
     });
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    expect(await screen.findByTitle('Bath Time game')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    expect(await screen.findByTitle('Big Kitchen game')).toBeInTheDocument();
     expect(sessionCalls).toBe(2);
   });
 
@@ -840,7 +840,7 @@ describe('KidsArcade', () => {
           ok: true,
           json: async () => ({
             id: `sess-${sessionCalls}`,
-            game: 'bath-time',
+            game: 'pizza-oven',
             kind: 'web_bundle',
             launch_url: `http://localhost:8000/arcade/w/wl.ticket${sessionCalls}.sig/`,
             expires_at: futureExp,
@@ -850,19 +850,19 @@ describe('KidsArcade', () => {
       return answer(url, options);
     });
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const first = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    const first = await screen.findByTitle('Big Kitchen game');
     expect(new URL(first.src).pathname).toBe('/arcade/w/wl.ticket1.sig/');
     expect(sessionCalls).toBe(1);
 
     fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
-    await waitFor(() => expect(screen.queryByTitle('Bath Time game')).toBeNull());
+    await waitFor(() => expect(screen.queryByTitle('Big Kitchen game')).toBeNull());
     const firstTrace = reports().find((sent) => sent.outcome === 'aborted').trace;
 
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
-      fireEvent.click(screen.getByRole('button', {name: 'Play Bath Time'}));
-      const second = await screen.findByTitle('Bath Time game');
+      fireEvent.click(screen.getByRole('button', {name: 'Play Big Kitchen'}));
+      const second = await screen.findByTitle('Big Kitchen game');
       expect(new URL(second.src).pathname).toBe('/arcade/w/wl.ticket1.sig/');
       expect(new URL(second.src).searchParams.get('cz_frame')).not.toBe(firstTrace);
       expect(sessionCalls).toBe(1);
@@ -876,7 +876,7 @@ describe('KidsArcade', () => {
     } finally {
       vi.useRealTimers();
     }
-    await waitFor(() => expect(new URL(screen.getByTitle('Bath Time game').src).pathname).toBe('/arcade/w/wl.ticket2.sig/'));
+    await waitFor(() => expect(new URL(screen.getByTitle('Big Kitchen game').src).pathname).toBe('/arcade/w/wl.ticket2.sig/'));
     expect(sessionCalls).toBe(2);
   });
 
@@ -899,7 +899,7 @@ describe('KidsArcade', () => {
     expect(new Set(packageIds).size).toBe(2);
     expect(reports().find((sent) => sent.outcome === 'shelf_error').request_id).toBe(packageIds[1]);
     fireEvent.click(retryBtn);
-    expect(await screen.findByRole('button', {name: 'Play Bath Time'})).toBeInTheDocument();
+    expect(await screen.findByRole('button', {name: 'Play Big Kitchen'})).toBeInTheDocument();
   });
 
   it('stamps a crash in the middle of play and lets the game be opened again', async () => {
@@ -957,23 +957,23 @@ describe('KidsArcade', () => {
     });
     try {
       render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-      const playBtn = await screen.findByRole('button', {name: 'Play Bath Time'});
+      const playBtn = await screen.findByRole('button', {name: 'Play Big Kitchen'});
       // pointerDown warms the session ticket; subsequent click reuses the in-flight/cached ticket (1 POST total).
       fireEvent.pointerDown(playBtn);
       fireEvent.click(playBtn);
-      const frame = await screen.findByTitle('Bath Time game');
+      const frame = await screen.findByTitle('Big Kitchen game');
       expect(sessionCalls).toBe(1);
 
       act(() => {
         window.dispatchEvent(new MessageEvent('message', {
           origin: 'http://localhost:8000',
           source: frame.contentWindow,
-          data: {type: 'cozy-game-painted', game: 'bath-time', transferBytes: 4096, requestCount: 0, cachedCount: 52},
+          data: {type: 'cozy-game-painted', game: 'pizza-oven', transferBytes: 4096, requestCount: 0, cachedCount: 52},
         }));
       });
       await waitFor(() => expect(telemetryPosts.some((p) => p.outcome === 'painted')).toBe(true));
       const painted = telemetryPosts.find((p) => p.outcome === 'painted');
-      expect(painted.game).toBe('bath-time');
+      expect(painted.game).toBe('pizza-oven');
       expect(painted.surface).toBe('kids');
       expect(painted.cache).toBe('hit');
       expect(painted.cached_count).toBe(52);
@@ -999,21 +999,21 @@ describe('KidsArcade', () => {
     });
 
     const firstMount = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    await screen.findByTitle('Big Kitchen game');
 
     // User hits browser refresh before the game finishes loading.
     act(() => { window.dispatchEvent(new Event('pagehide')); });
-    await waitFor(() => expect(telemetryPosts.some((p) => p.game === 'bath-time' && p.outcome === 'aborted')).toBe(true));
-    const aborted = telemetryPosts.find((p) => p.game === 'bath-time' && p.outcome === 'aborted');
+    await waitFor(() => expect(telemetryPosts.some((p) => p.game === 'pizza-oven' && p.outcome === 'aborted')).toBe(true));
+    const aborted = telemetryPosts.find((p) => p.game === 'pizza-oven' && p.outcome === 'aborted');
     expect(typeof aborted.abandoned_ms).toBe('number');
     firstMount.unmount();
 
     // Next mount after the refresh sees the unfinished breadcrumb and counts the reload.
     telemetryPosts.length = 0;
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    await waitFor(() => expect(telemetryPosts.some((p) => p.game === 'bath-time' && p.outcome === 'reloaded')).toBe(true));
-    const reloaded = telemetryPosts.find((p) => p.game === 'bath-time' && p.outcome === 'reloaded');
+    await waitFor(() => expect(telemetryPosts.some((p) => p.game === 'pizza-oven' && p.outcome === 'reloaded')).toBe(true));
+    const reloaded = telemetryPosts.find((p) => p.game === 'pizza-oven' && p.outcome === 'reloaded');
     expect(reloaded.launch_id).toBe(aborted.launch_id);
     expect(reloaded.trace).toBe(aborted.trace);
     expect(reloaded.reloads).toBeGreaterThanOrEqual(1);

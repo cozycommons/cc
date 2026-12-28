@@ -14,7 +14,7 @@ const supabase = vi.hoisted(() => ({
 vi.mock('../contexts/SupabaseContext', () => ({useSupabase: () => ({supabase})}));
 vi.mock('../api', () => ({getUrl: () => 'http://localhost:8000'}));
 
-const GAMES = ['bath-time', ...Array.from({length: 20}, (_, i) => `game-${i}`)]
+const GAMES = ['pizza-oven', ...Array.from({length: 20}, (_, i) => `game-${i}`)]
   .map((id) => ({id, title: id, kind: 'web_bundle', group: 'Kids'}));
 const PRELOAD = [`/arcade/b/${'b'.repeat(64)}.js`, `/arcade/b/${'c'.repeat(64)}.js`];
 
@@ -92,16 +92,16 @@ async function openShelf() {
   );
   await wait();
   await wait(400);
-  expect(play('bath-time')).toBeInTheDocument();
+  expect(play('pizza-oven')).toBeInTheDocument();
   return view;
 }
 
 describe('opening a game', () => {
   it('opens a game whose ticket is ready without waiting', async () => {
     await openShelf();
-    fireEvent.pointerDown(play('bath-time'));
+    fireEvent.pointerDown(play('pizza-oven'));
     await wait();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await act(async () => {});
     expect(frames()).toHaveLength(1);
     expect(launches).toHaveLength(1);
@@ -128,7 +128,7 @@ describe('opening a game', () => {
     expect(warm.getAttribute('src')).toBe(`http://localhost:8000/arcade/w/kids-warm#${PRELOAD.join()}`);
     expect(warm.hidden).toBe(true);
     expect(document.head.querySelector('link[rel="prefetch"]')).toBeNull();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait();
     expect(document.querySelector('.kids-warm')).toBe(warm);
   });
@@ -138,7 +138,7 @@ describe('a launch that hangs or fails', () => {
   it('has a way home from the moment the cover shows, and a late answer opens nothing', async () => {
     serve = null;
     await openShelf();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait(1300);
     expect(waitingCover()).toBeInTheDocument();
     const late = launches[0];
@@ -159,13 +159,13 @@ describe('a launch that hangs or fails', () => {
   it('lets go of a touch-warmed request that never answered', async () => {
     serve = null;
     await openShelf();
-    fireEvent.pointerDown(play('bath-time'));
-    fireEvent.click(play('bath-time'));
+    fireEvent.pointerDown(play('pizza-oven'));
+    fireEvent.click(play('pizza-oven'));
     await wait(1300);
     fireEvent.click(homeButton());
     await wait();
     serve = (launch) => launch.answer();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait();
     expect(launches).toHaveLength(2);
     expect(frames()).toHaveLength(1);
@@ -178,9 +178,9 @@ describe('a launch that hangs or fails', () => {
   ])('calls off a touch-warmed request on %s', async (_name, leave, stillOpen) => {
     serve = null;
     const view = await openShelf();
-    fireEvent.pointerDown(play('bath-time'));
+    fireEvent.pointerDown(play('pizza-oven'));
     await wait();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait(4500);
     expect(launches).toHaveLength(1);
     leave(view);
@@ -193,14 +193,14 @@ describe('a launch that hangs or fails', () => {
     serve = null;
     const view = await openShelf();
     fireEvent.pointerDown(play('game-1'));
-    fireEvent.pointerDown(play('bath-time'));
+    fireEvent.pointerDown(play('pizza-oven'));
     await wait();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait();
-    expect(launches.filter(({open}) => open).map(({game}) => game)).toEqual(['bath-time']);
+    expect(launches.filter(({open}) => open).map(({game}) => game)).toEqual(['pizza-oven']);
     launches[1].answer();
     await wait();
-    expect(frames().map((frame) => frame.title)).toEqual(['bath-time game']);
+    expect(frames().map((frame) => frame.title)).toEqual(['pizza-oven game']);
     fireEvent.pointerDown(homeButton());
     await wait();
     fireEvent.pointerDown(play('game-2'));
@@ -219,9 +219,9 @@ describe('a launch that hangs or fails', () => {
       return Promise.resolve({ok: true, json: () => new Promise(() => {})});
     });
     await openShelf();
-    if (touched) fireEvent.pointerDown(play('bath-time'));
+    if (touched) fireEvent.pointerDown(play('pizza-oven'));
     await wait();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait(1300);
     expect(signal.aborted).toBe(false);
     fireEvent.click(homeButton());
@@ -235,21 +235,21 @@ describe('a launch that hangs or fails', () => {
     const usual = fetch.getMockImplementation();
     fetch.mockImplementation((url, options) => {
       if (late || !url.endsWith('/arcade/sessions')) return usual(url, options);
-      return Promise.resolve({ok: true, json: () => new Promise((resolve) => { late = async () => resolve(await ticket('bath-time', 'old').json()); })});
+      return Promise.resolve({ok: true, json: () => new Promise((resolve) => { late = async () => resolve(await ticket('pizza-oven', 'old').json()); })});
     });
     await openShelf();
-    if (touched) fireEvent.pointerDown(play('bath-time'));
+    if (touched) fireEvent.pointerDown(play('pizza-oven'));
     await wait();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait(1300);
     fireEvent.click(homeButton());
     await wait();
-    serve = (launch) => launch.answer(ticket('bath-time', 'new'));
-    fireEvent.pointerDown(play('bath-time'));
+    serve = (launch) => launch.answer(ticket('pizza-oven', 'new'));
+    fireEvent.pointerDown(play('pizza-oven'));
     await wait();
     await act(late);
     await wait();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait();
     expect(launches).toHaveLength(1);
     expect(frames()[0].getAttribute('src')).toContain('/wl.new.x/');
@@ -258,7 +258,7 @@ describe('a launch that hangs or fails', () => {
   it('offers another go on the cover once it is slow, with one request at a time', async () => {
     serve = null;
     await openShelf();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait(1300);
     expect(again()).toBeUndefined();
     await wait(3000);
@@ -275,7 +275,7 @@ describe('a launch that hangs or fails', () => {
   it('comes back to the shelf after a 503, and a mashed Try again opens the game once', async () => {
     serve = (launch) => launch.answer(busy());
     await openShelf();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait(1000);
     expect(screen.queryByText('Busy')).toBeNull();
     expect(screen.getByText(/The game did not open/)).toBeInTheDocument();
@@ -293,12 +293,12 @@ describe('a launch that hangs or fails', () => {
 describe('Back', () => {
   it('leaves the game for the meadow, and only then the shelf', async () => {
     await openShelf();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait();
     expect(frames()).toHaveLength(1);
     await goBack();
     expect(frames()).toHaveLength(0);
-    expect(play('bath-time')).toBeInTheDocument();
+    expect(play('pizza-oven')).toBeInTheDocument();
     await goBack();
     expect(screen.getByText('Portal')).toBeInTheDocument();
   });
@@ -306,17 +306,17 @@ describe('Back', () => {
   it('calls off a game that is still being asked for', async () => {
     serve = null;
     await openShelf();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait(1300);
     await goBack();
     expect(waitingCover()).toBeNull();
     expect(launches[0].open).toBe(false);
-    expect(play('bath-time')).toBeInTheDocument();
+    expect(play('pizza-oven')).toBeInTheDocument();
   });
 
   it('takes the game’s entry away again on Home, so the next Back leaves the shelf', async () => {
     await openShelf();
-    for (const id of ['bath-time', 'game-1', 'game-2']) {
+    for (const id of ['pizza-oven', 'game-1', 'game-2']) {
       fireEvent.click(play(id));
       await wait();
       fireEvent.pointerDown(homeButton());
@@ -330,7 +330,7 @@ describe('Back', () => {
   it('keeps a locked game open while it is played, and says how to leave', async () => {
     locked = true;
     await openShelf();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait();
     await say('cozy-game-ready');
     const frame = frames()[0];
@@ -352,7 +352,7 @@ describe('Back', () => {
   it('does not lock a child into a game that never opened', async () => {
     locked = true;
     await openShelf();
-    fireEvent.click(play('bath-time'));
+    fireEvent.click(play('pizza-oven'));
     await wait();
     await goBack();
     expect(frames()).toHaveLength(0);
@@ -375,7 +375,7 @@ it('tells parents how long the hold really is', async () => {
   await wait(1300);
   const seconds = Number(/Require holding Home for ([\d.]+)s/.exec(screen.getByText(/Require holding Home/).textContent)[1]);
   fireEvent.click(screen.getByLabelText('Close Parent Corner'));
-  fireEvent.click(play('bath-time'));
+  fireEvent.click(play('pizza-oven'));
   await wait();
   fireEvent.pointerDown(homeButton());
   await wait(seconds * 1000 - 50);
