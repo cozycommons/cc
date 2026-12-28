@@ -677,8 +677,7 @@ impl Upgrades {
     };
     pub(crate) const GEN1: Self = Self { endgame: Endgame::Replace, payments: true, ..Self::GEN0 };
     /// Without the standard error a real gain is no longer vetoed for being noisy. The gap weight comes from
-    /// regressing long playouts on the score gap. Not the default until it passes on held-out deals.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    /// regressing long playouts on the score gap.
     pub(crate) const GEN2: Self = Self { bar: Self::FAIR, debt_bar: Self::FAIR, ..Self::GEN1 };
     const FAIR: Bar = Bar { margin: 0.0, errors: 0.0, gap: 0.38, in_odds: true };
 }
@@ -854,7 +853,7 @@ pub struct DealFishBot {
 
 impl DealFishBot {
     pub fn new(label: impl Into<String>, net: Option<Arc<SuphxNet>>, apex: ApexBot) -> Self {
-        Self { label: label.into(), net, apex, up: Upgrades::GEN1 }
+        Self { label: label.into(), net, apex, up: Upgrades::GEN2 }
     }
 
     /// Win-odds logit a move gains per nat of policy log-probability. The network beat ApexBot in No

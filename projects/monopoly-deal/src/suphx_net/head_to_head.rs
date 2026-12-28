@@ -257,7 +257,7 @@ mod tests {
         assert!(contender("gen1", &net).unwrap().bot.up == Upgrades::GEN1);
         let parts = "gen1+gap=0.38+debt-gap=0.38";
         assert!(contender(parts, &net).unwrap().bot.up == Upgrades::GEN2);
-        assert!(DealFishBot::new("", None, ApexBot::new("", 0)).up == Upgrades::GEN1);
+        assert!(DealFishBot::new("", None, ApexBot::new("", 0)).up == Upgrades::GEN2);
         assert!(contender("nonsense", &net).is_err() && contender("gen1+pass=1", &net).is_err());
     }
 }
