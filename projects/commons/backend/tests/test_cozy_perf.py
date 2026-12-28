@@ -545,12 +545,12 @@ def test_a_slow_thaw_goes_into_the_ring_in_its_three_parts():
 
 
 WIRED = '''
-import sys
+import json, sys
 sys.path.insert(0, {backend!r})
 import main
 order = [item.cls.__name__ for item in main.app.user_middleware]
 gate = next((item.kwargs for item in main.app.user_middleware if item.cls.__name__ == "BackpressureMiddleware"), {{}})
-print(main.json.dumps([order, main.app.state.perf_ring.enabled, gate.get("max_bulk"), gate.get("max_lag_ms")]))
+print(json.dumps([order, main.app.state.perf_ring.enabled, gate.get("max_bulk"), gate.get("max_lag_ms")]))
 '''
 
 

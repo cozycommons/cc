@@ -9,6 +9,7 @@ import httpx
 from fastapi import HTTPException
 
 from . import video
+from .storage import write_json
 
 INTERVAL = 10
 WIDTH, HEIGHT = 160, 90
@@ -17,8 +18,6 @@ SHEET_BYTES = 2 * 1024 ** 2
 
 
 def prepare(clips, timeline, data, originals, directory, limits, progress):
-    from .worker import write_json
-
     previews = {}
     selected = {segment['clip_id'] for segment in timeline['segments']}
     for clip in clips:

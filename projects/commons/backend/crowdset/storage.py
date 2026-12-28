@@ -1,10 +1,25 @@
 from pathlib import Path
 import json
+import os
 import shutil
 
 from fastapi import HTTPException
 
 from .blobs import digest
+
+
+def write_json(path, value):
+    temporary = path.with_suffix('.tmp')
+    with temporary.open('w') as output:
+        json.dump(value, output, allow_nan=False)
+        output.flush()
+        os.fsync(output.fileno())
+    temporary.replace(path)
+    descriptor = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 class OriginalStore:
@@ -64,7 +79,6 @@ class OriginalStore:
 
     def record_blob(self, key, size):
         import hashlib
-        from .worker import write_json
         folder = self.root / 'objects'
         folder.mkdir(exist_ok=True, mode=0o700)
         write_json(folder / (hashlib.sha256(key.encode()).hexdigest() + '.json'), {'key': key, 'bytes': size})
