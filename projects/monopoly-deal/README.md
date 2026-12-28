@@ -69,10 +69,10 @@ See [STRATEGY_GUIDE.md](STRATEGY_GUIDE.md) for the empirical strategy playbook, 
 | `distill.rs` | 1,227 | Wave 3.5 pure-Rust AlphaZero teacher-distillation pipeline (`train-distill`): Stage 1 `ApexBot`+`GrandmasterBot` trajectory generation -> Stage 2 AdamW label-smoothed policy distillation + value MSE -> Stage 3 warm-started PPO+PFSP RL. |
 | `cfr_micro.rs` | 2,496 | Exact Counterfactual Regret Minimization (`CFR+`) solvers for Monopoly Deal's 3 canonical imperfect-information subgames (JSN Stack/Baiting, `Tough Luck` Category Nash, No Mercy Debt-Chip Leverage) plus `CfrReactionBot<B>`. |
 | `web_server.rs` | 3,175 | Pure-stdlib multi-session HTTP server (`md-arena serve`) serving the embedded local UI (`web/index.html`) — both the playable table and the real-world **Tabletop Advisor** (`POST /api/advise-custom` with ApexBot + PPO v2 + CFR+). |
-| `suphx_net.rs` | 1,703 | Runs exported DealSuphx networks (`MDSW1` and `MDSW2`, layouts documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
+| `suphx_net.rs` | 1,708 | Runs exported DealSuphx networks (`MDSW1` and `MDSW2`, layouts documented in the file) in pure Rust, and `DealFishBot`, which steers the Apex planner with one and plays close moves out against sampled hands. `md-arena dealfish-bench` measures it against `apex` or the `previous` version. |
 | `suphx_net/audit.rs` | 116 | Compares the first guess, the reply search and long playouts on one contested decision of every kind per game. |
 | `suphx_net/experiments.rs` | 437 | `dealfish-bench`, `dealfish-explain`, `h2h`, `mine-alpha` and `audit`: held-out matches, calibration and disagreement tests. |
-| `suphx_net/export.rs` | 307 | `export-gen2`, the `MDSX2` dataset exporter. The byte layout is documented in the file. |
+| `suphx_net/export.rs` | 347 | `export-gen2`, the `MDSX2` dataset exporter. The byte layout is documented in the file. |
 | `suphx_net/head_to_head.rs` | 263 | Two engines on the same seat-rotated deals, with paired edges and intervals. |
 | `suphx_net/mine.rs` | 276 | Finds positions where two engines disagree and plays both moves out to the end in shared deals. |
 | `suphx_net/probes.rs` | 200 | Input groups that the coach and the audit switch off one at a time. |
@@ -204,7 +204,7 @@ Useful bot flags for `tournament` and `matrix`: `--no-base`, `--random`, `--gree
 ./target/release/md-arena audit no_mercy 3 24 4 --model no_mercy_3p.mdsw --seed 430000 --champ gen2 --worlds 96 --out audit.jsonl
 
 # Decisions with the search's verdict on every move it tried, for the PyTorch trainer
-./target/release/md-arena export-gen2 classic 4 2000 4 classic_4p.mdsx2 --model classic_4p.mdsw --seed 1 --first-game 0
+./target/release/md-arena export-gen2 classic 4 2000 4 classic_4p.mdsx2 --model classic_4p.mdsw --seed 20261228 --first-game 0
 ```
 
 Networks (`.mdsw`) are not in this repository. To split an export over several machines, keep the seed and give each one its own `--first-game`.

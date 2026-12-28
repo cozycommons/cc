@@ -692,12 +692,16 @@ pub(crate) struct Study {
     pub values: Vec<Vec<f64>>,
     /// Everyone's win chances per world, owner first.
     seats: Vec<Vec<Vec<f32>>>,
+    /// The search's verdict: each pick's gain over the first one, with its standard error. Both sides always saw
+    /// the same worlds for the same number of rounds, which their plain means may not have.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub gains: Vec<(f64, f64)>,
 }
 
 impl Study {
     fn new(picks: Vec<usize>) -> Self {
         let n = picks.len();
-        Self { picks, values: vec![Vec::new(); n], seats: vec![Vec::new(); n] }
+        Self { picks, values: vec![Vec::new(); n], seats: vec![Vec::new(); n], gains: vec![(0.0, 0.0); n] }
     }
 
     fn add(&mut self, picks: &[usize], odds: Vec<Vec<Vec<f32>>>) {
@@ -1076,6 +1080,7 @@ impl DealFishBot {
             };
             finalists = k..k + 1;
         }
+        study.gains = gains.clone();
         let mut winner = (0, 0.0);
         for k in finalists {
             let sure = lead(gains[k], k);

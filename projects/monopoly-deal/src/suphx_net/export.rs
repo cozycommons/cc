@@ -36,8 +36,11 @@
 //! | search: mean_q `f32`, se_q `f32`, worlds `u16`, twin_id `u16` | `[12 bytes; n]` |
 //! | prior, the network's policy | `[f16; n]` |
 //!
-//! `mean_q` is the seat's win chance over `worlds` sampled worlds and `se_q` its standard error. Both are 0 where
-//! `worlds` is 0. `twin_id` is the first row that plays the same as this one.
+//! `mean_q` is the seat's win chance after the network and planner's first choice, plus this move's gain over that
+//! choice. `se_q` is the standard error of the gain, so it is 0 for the first choice itself. The gain only compares
+//! the `worlds` both moves were played in, for the same number of rounds. Rank moves by `mean_q` within a decision,
+//! but read win chances from `root_value`: the sum can leave `0..1`. All three are 0 for moves not searched.
+//! `twin_id` is the first row that plays the same as this one.
 
 use super::head_to_head::contender;
 use super::*;
@@ -78,23 +81,22 @@ impl Export {
         let rating = bot.rate(state, legal, &[]);
         let pick = rating.best;
         let searched = rating.study.as_ref().is_some_and(|s| s.picks.len() > 1);
-        let mut studies: Vec<Study> = rating.study.into_iter().collect();
-        if !studies.iter().any(|s| s.picks.contains(&pick)) {
-            studies.push(bot.study_alone(state, legal, pick));
-        }
+        let study = rating.study.unwrap_or_else(|| bot.study_alone(state, legal, pick));
         let mut seen = vec![None; legal.len()];
-        for study in &studies {
-            for (k, &i) in study.picks.iter().enumerate() {
-                seen[i] = Some((study, k));
-            }
+        let lead = study.odds(0)[0];
+        for (k, &i) in study.picks.iter().enumerate() {
+            let worlds = study.values[k].len().min(study.values[0].len());
+            seen[i] = Some((lead + study.gains[k].0, study.gains[k].1, worlds));
         }
         let mut root = [0.0f32; 4];
-        let (study, k) = seen[pick].unwrap();
-        let odds = study.odds(k);
+        let odds = match study.picks.iter().position(|&i| i == pick) {
+            Some(k) => study.odds(k),
+            None => bot.study_alone(state, legal, pick).odds(0),
+        };
         let total = odds.iter().sum::<f64>().max(1.0) * (1.0 + 1e-6);
         root.iter_mut().zip(odds).for_each(|(x, p)| *x = (p / total) as f32);
 
-        let must: Vec<usize> = (0..legal.len()).filter(|&i| seen[i].is_some()).collect();
+        let must: Vec<usize> = (0..legal.len()).filter(|&i| i == pick || seen[i].is_some()).collect();
         let kept = capped_keeping(legal, self.max_actions, &must);
         let row_of = |i: usize| kept.iter().position(|&j| j == i).unwrap();
         let (mine, rival) = set_counts(state, seat);
@@ -123,11 +125,7 @@ impl Export {
         }
         kept.iter().for_each(|&i| bytes.extend(encode_action_codes(state, seat, legal[i])));
         for &i in &kept {
-            let (mean, error, worlds) = seen[i].map_or((0.0, 0.0, 0), |(study, k)| {
-                let values = &study.values[k];
-                let (mean, error) = paired(values, &vec![0.0; values.len()]);
-                (mean, error, values.len())
-            });
+            let (mean, error, worlds) = seen[i].unwrap_or((0.0, 0.0, 0));
             let twin = kept.iter().position(|&j| rating.twin[j] == rating.twin[i]).unwrap();
             bytes.extend((mean as f32).to_le_bytes());
             bytes.extend((error as f32).to_le_bytes());
@@ -184,7 +182,7 @@ impl Export {
 }
 
 pub fn run_export(args: &[String]) -> Result<(), String> {
-    let usage = "export-gen2 <classic|no_mercy> <2..4> <games> <threads> <out.mdsx2> --model m.mdsw [--engine gen2] [--seed 20261226] [--first-game 0] [--eps 0.05] [--max-actions 128]";
+    let usage = "export-gen2 <classic|no_mercy> <2..4> <games> <threads> <out.mdsx2> --model m.mdsw [--engine gen2] [--seed 20261228] [--first-game 0] [--eps 0.05] [--max-actions 128]";
     let [ruleset, players, games, threads, out, flags @ ..] = args else {
         return Err(usage.into());
     };
@@ -193,7 +191,7 @@ pub fn run_export(args: &[String]) -> Result<(), String> {
     }
     let ruleset = Ruleset::from_str(ruleset).ok_or(usage)?;
     let (players, games, threads): (usize, usize, usize) = (number(players)?, number(games)?, number(threads)?);
-    let mut export = Export { seed: 20_261_226, first_game: 0, eps: 0.05, max_actions: 128 };
+    let mut export = Export { seed: 20_261_228, first_game: 0, eps: 0.05, max_actions: 128 };
     let (mut model, mut engine) = (None, "gen2");
     for pair in flags.chunks(2) {
         let [flag, value] = pair else {
@@ -251,6 +249,43 @@ mod tests {
         f32::from_le_bytes(bytes[..4].try_into().unwrap())
     }
 
+    /// Lines from different numbers of worlds or rounds must not be ranked by their plain means.
+    #[test]
+    fn search_columns_hold_paired_gains_over_the_first_choice() {
+        let net = SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 2, Quant::F32, 7)).unwrap();
+        let bot = contender("gen1+gap=0+pool+pass=4+drop=0.5", &Arc::new(net)).unwrap().bot;
+        let export = Export { seed: 5, first_game: 0, eps: 0.0, max_actions: 128 };
+        let (mut checked, mut uneven, mut late) = (0, 0, 0);
+        for seed in 1..=6 {
+            let mut state = GameState::new(Ruleset::Classic, 2, seed);
+            while !state.is_terminal() {
+                let legal = state.legal_actions();
+                if legal.len() < 2 {
+                    state.step(legal[0]);
+                    continue;
+                }
+                let mut bytes = Vec::new();
+                let (_, pick, _) = export.record(&bot, &state, &legal, &mut bytes);
+                if let Some(study) = bot.rate(&state, &legal, &[]).study {
+                    let search = &bytes[HEAD + 2 * OBS_DIM + (2 * ACT_DIM + CODE_DIM) * legal.len()..];
+                    let lead = study.odds(0)[0];
+                    for (k, &i) in study.picks.iter().enumerate() {
+                        let row = &search[12 * i..];
+                        assert!((float(row) as f64 - lead - study.gains[k].0).abs() < 1e-6);
+                        assert!((float(&row[4..]) as f64 - study.gains[k].1).abs() < 1e-6);
+                        assert_eq!(word(&row[8..]), study.values[k].len().min(study.values[0].len()));
+                        uneven += (study.values[k].len() != study.values[0].len()) as usize;
+                        late += (study.gain(k, 0).0 - study.gains[k].0).abs().gt(&1e-9) as usize;
+                    }
+                    assert_eq!(study.gains[0], (0.0, 0.0));
+                    checked += 1;
+                }
+                state.step(legal[pick]);
+            }
+        }
+        assert!(checked > 100 && uneven > 20 && late > 0, "{checked} {uneven} {late}");
+    }
+
     #[test]
     fn exported_records_parse_and_do_not_depend_on_threads() {
         for (ruleset, players, cap, engine) in [(Ruleset::Classic, 3, 128, "gen1"), (Ruleset::NoMercy, 2, 6, "gen1+pool+pass=4+drop=1")] {
@@ -287,11 +322,16 @@ mod tests {
                 let tried = search.iter().filter(|row| word(&row[8..]) > 0).count();
                 let flags = word(&head[14..]) as u16;
                 assert_eq!(flags & SEARCHED != 0, tried > 1);
-                assert!((float(search[chosen]) - root[0]).abs() < 1e-4 && word(&search[chosen][8..]) > 1);
+                assert!(word(&search[chosen][8..]) > 1);
+                let leads = |row: &&&[u8]| word(&row[8..]) > 0 && float(&row[4..]) == 0.0;
+                assert!(search.iter().any(|row| leads(&row)));
+                if tried == 1 {
+                    assert!((float(search[chosen]) - root[0]).abs() < 1e-4);
+                }
                 for (i, row) in search.iter().enumerate() {
                     let twin = word(&row[10..]);
                     assert!(twin <= i && word(&search[twin][10..]) == twin);
-                    assert!((0.0..=1.0).contains(&float(row)) && (0.0..=0.5).contains(&float(&row[4..])));
+                    assert!((-1.0..=2.0).contains(&float(row)) && (0.0..=1.0).contains(&float(&row[4..])));
                 }
                 let prior: f32 = codes[17 * n..19 * n].chunks(2).map(half).sum();
                 assert!((prior - 1.0).abs() < 0.01, "{prior}");

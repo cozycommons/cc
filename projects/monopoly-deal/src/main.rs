@@ -104,7 +104,7 @@ fn main() {
             eprintln!("  study <format|rules|challenge|salvage-challenge|situations|matrix|power|remove-one|remove-all> <classic|no_mercy> <2..5> <deals> <threads> <out.jsonl> [--profile p.json] [--budget plays] [--rollouts n] [--seed n] [--without Kind,...] [--only name,... | p.json,... | name=p.json,...]");
             eprintln!("  trace <classic|no_mercy> <2..5> <games> <seed> <out.jsonl>   Record games for an outside rules check");
             eprintln!("  export-suphx <classic|no_mercy> <2..5> <games> <threads> <out.suphx> [--profile p.json] [--budget 40] [--rollouts 0] [--seed 20261226] [--eps 0.05] [--max-actions 64]");
-            eprintln!("  export-gen2 <classic|no_mercy> <2..4> <games> <threads> <out.mdsx2> --model m.mdsw [--engine gen2] [--seed 20261226] [--first-game 0] [--eps 0.05] [--max-actions 128]");
+            eprintln!("  export-gen2 <classic|no_mercy> <2..4> <games> <threads> <out.mdsx2> --model m.mdsw [--engine gen2] [--seed 20261228] [--first-game 0] [--eps 0.05] [--max-actions 128]");
             eprintln!("\nOptional bot flags for tournament/matrix:");
             eprintln!("  --no-base                 Skip default baseline bots");
             eprintln!("  --gm                      Include GrandmasterBot");
