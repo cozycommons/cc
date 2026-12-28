@@ -123,8 +123,9 @@ goes through `auth/googleSignIn.js`, which always asks which account to use.
 
 Run `python3 scripts/arcade-watch.py --dry-run --json` to sample API readiness,
 ingest health, pager delivery, the Kids shelf and one rotating Kids launch.
-The shelf check follows the page to its Vite entry script and KidsArcade bundle
-so a release serving mismatched files can be detected before sign-in. Dry runs still create
+The shelf check follows the page to its Vite entry script, local scripts, module
+preloads, styles and KidsArcade bundle. It can detect mismatched files before
+sign-in. Dry runs still create
 a synthetic session but never send or change state. HTTP timings include the
 document, same-origin scripts and styles, and cover. They cannot detect Safari-only
 failures, JavaScript errors or blank frames.

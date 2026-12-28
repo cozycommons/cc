@@ -137,6 +137,19 @@ class WatchTests(unittest.TestCase):
         self.assertIn('recovered', self.sample(25)['message'])
         self.assertFalse(any(auth for _, auth, _ in self.server.requests))
 
+    def test_shelf_checks_shared_assets_before_the_kids_bundle(self):
+        self.routes['/arcade/kids'] = (200, 'text/html', b'<script src="/assets/index-first.js"></script>'
+                                       b'<script defer src="/assets/boot.js"></script>'
+                                       b'<link rel="modulepreload" href="/assets/react-vendor.js">'
+                                       b'<link rel="stylesheet" href="/assets/app.css">')
+        for name, kind, mime in [('boot.js', 'script', 'text/javascript'),
+                                 ('react-vendor.js', 'script', 'text/javascript'),
+                                 ('app.css', 'style', 'text/css')]:
+            shelf = self.sample(0, dry=True)['checks']['shelf']
+            self.assertEqual((shelf['stage'], shelf['error']), (kind, 'HTTP 404'))
+            self.routes['/assets/' + name] = (200, mime, b'content')
+        self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['status'], 'ok')
+
     def test_shelf_requires_a_local_entry_and_a_bundle_reference(self):
         self.routes['/assets/index-first.js'] = (200, 'text/javascript', b'run()')
         self.assertEqual(self.sample(0, dry=True)['checks']['shelf']['error'], 'missing Kids bundle reference')

@@ -121,6 +121,10 @@ def check_shelf(report):
     if not entry:
         raise Failure('missing shelf entry')
     source = fetch(entry, kind='entry')
+    for url, kind in assets.files.items():
+        if url != entry:
+            report['stage'] = kind
+            fetch(url, kind=kind)
     report['stage'] = 'kids bundle'
     chunk = re.search(r'\bKidsArcade-[a-zA-Z0-9_-]+\.js\b', source)
     if not chunk:
