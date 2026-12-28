@@ -308,6 +308,40 @@ describe('drills', () => {
     expect(placed).toBeGreaterThanOrEqual(drill.queue.length - 1);
   }, 20000);
 
+  it.each(DRILLS.map(drill => [drill.id, drill]))('%s has a best first move live and in review that the other accepts', async (_, drill) => {
+    const state = startPosition(drill);
+    for (const [preset, other] of [['live', 'deep'], ['deep', 'live']]) {
+      const {moves: [{placement: {choice: played}}]} = await client.search({state, top: 1, preset});
+      const {estimated_advantage} = await client.explainMove({state, played, spins: [played.spin], rank: drill.rank, preset: other});
+      expect(estimated_advantage, `${other} judges the best ${preset} move`).toMatchObject({about_equal: true});
+    }
+  }, 20000);
+
+  it('take several first moves from a beginner who keeps it flat, and none that buries a hole or that review regrets', async () => {
+    const drill = DRILLS.find(({id}) => id === 'flat'), state = startPosition(drill);
+    const {moves} = await client.search({state, top: 400});
+    let good = 0;
+    for (const {placement: {choice: played}} of moves) {
+      const request = {state, played, spins: [played.spin], rank: drill.rank};
+      const report = await client.explainMove(request);
+      if (!report.estimated_advantage.about_equal) continue;
+      good += 1;
+      expect(report.proven_facts.find(({kind}) => kind === 'covered_holes')).toMatchObject({before: 0, played: 0});
+      const {estimated_advantage: {grade}} = await client.explainMove({...request, preset: 'deep'});
+      expect(['mistake', 'blunder']).not.toContain(grade);
+    }
+    expect(good).toBeGreaterThanOrEqual(6);
+  }, 20000);
+
+  it.each([['live', true], ['live', false], ['deep', true], ['deep', false]])(
+    'warn about a broken back-to-back chain with the %s search and hold %s', async (preset, hold_available) => {
+      const drill = DRILLS.find(({id}) => id === 'b2b'), state = {...startPosition(drill), hold_available};
+      const played = {piece: 'J', rotation: 'south', x: 8, y: 5, hold: false};
+      const {headline, bullets, estimated_advantage: {grade}} = await client.explainMove({state, played, rank: drill.rank, preset});
+      expect(['mistake', 'blunder']).toContain(grade);
+      expect([headline, ...bullets].map(({topic}) => topic)).toEqual(expect.arrayContaining(['quad', 'back_to_back']));
+    });
+
   const league = id => {
     const drill = DRILLS.find(each => each.id === id);
     return {rank: drill.rank, state: startPosition(drill)};

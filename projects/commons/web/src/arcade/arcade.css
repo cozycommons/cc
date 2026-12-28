@@ -281,6 +281,7 @@
 .coach-board [data-kind=piece]{fill:#ffd777}
 .coach-well{width:min(100%,220px);margin:10px auto;border-radius:6px}
 .coach-well:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.coach-drills [role=status]>p{margin:12px 0 0;color:var(--muted);font-size:.9rem}
 .coach-drills .arcade-actions{flex-wrap:wrap;margin-block:8px}
 .coach-drills .coach-keys{display:grid;grid-template-columns:repeat(4,1fr)}
 

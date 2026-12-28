@@ -2,31 +2,32 @@ const well = (rows, row = '#########.') => Array(rows).fill(row);
 
 /**
  * Boards run from the top row down. Each was checked with the engine: every piece of its queue
- * has a legal best move, and `topic` is the main reason it gives against some first move.
+ * has a legal best move, `topic` is the main reason it gives against some first move, and the
+ * live search and the deeper review each accept the other's best first move.
  */
 export const DRILLS = [
   {id: 'flat', rank: 'DC', title: 'Keep it flat', goal: 'Fill the dips without burying a hole.',
-    topic: 'holes', board: ['##........', '####..####'], queue: 'OLJSTZI'},
+    topic: 'holes', board: ['##........', '####..####'], queue: 'OISTZJL'},
   {id: 'well', rank: 'DC', title: 'Clean well', goal: 'Leave column 10 open until the I arrives.',
     topic: 'quad', board: ['####.####.', ...well(3)], queue: 'TIOLJSZ'},
   {id: 'downstack', rank: 'BA', title: 'Clean downstack', goal: 'Clear the rows over the buried holes.',
-    topic: 'holes', board: ['###.......', '####..####', '##.#######', '#########.'], queue: 'JLTOISZ'},
+    topic: 'holes', board: ['###.......', '####..####', '##.#######', '#########.'], queue: 'JSOZTLI'},
   {id: 'uncover', rank: 'BA', title: 'Open the garbage hole', goal: 'Dig to the gap in the garbage and keep it open.',
     topic: 'garbage_access', board: ['......##..', '..########', '#.########', ...well(2, '####.#####')],
-    queue: 'LJOTISZ', garbage_rows: 2},
+    queue: 'LSIOJTZ', garbage_rows: 2},
   {id: 'tslot', rank: 'S', title: 'Build a T slot', goal: 'Shape the overhang, then spin the T in.',
     topic: 't_slot', board: ['##......##', '####.#####'], queue: 'ZTLIJOS'},
   {id: 'b2b', rank: 'S', title: 'Keep back-to-back', goal: 'Clear four rows or a T-Spin at a time.',
-    topic: 'back_to_back', board: ['#######...', ...well(4)], queue: 'JIOSZTL', b2b: 1},
+    topic: 'back_to_back', board: ['#######...', ...well(4)], queue: 'JIZTLOS', b2b: 1},
   {id: 'defend', rank: 'SSU', title: 'Survive the attack', goal: 'Six rows are about to rise. Stay under the top.',
     topic: 'height', board: [...well(4, '#####..###'), ...well(9)], queue: 'OITLJSZ',
     garbage: [{lines: 6, grace_ms: 0, hole_hint: 3}]},
   {id: 'cheese', rank: 'SSU', title: 'Dig the cheese', goal: 'Every garbage hole moves. Take the quickest way down.',
-    topic: 'garbage_access', queue: 'TJLIOSZ', garbage_rows: 8,
+    topic: 'garbage_access', queue: 'TJSLIZO', garbage_rows: 8,
     board: ['##......##', '###.######', '#######.##', '#.########', '#####.####', '##.#######', '########.#', '####.#####', '######.###']},
 
   {id: 'half-turn', rules: 'league', rank: 'DC', title: '180° turn', goal: 'Drop the J into the gap, then turn it 180° under the edge.',
-    topic: 'half_turn', board: ['##.....###', '###.######', '##..######'], queue: 'JOISZTL'},
+    topic: 'half_turn', board: ['##.....###', '###.######', '##..######'], queue: 'JOLSIZT'},
   {id: 'timing', rules: 'league', rank: 'BA', title: 'Hold back garbage', goal: 'Five rows have arrived. They rise when a piece locks without a clear.',
     topic: 'garbage_timing', board: ['###....###', '####...###', ...well(10, '###.######')], queue: 'LOISZTJ',
     garbage_rows: 10, garbage: [{lines: 5, grace_ms: 0, hole_hint: 7}, {lines: 3, grace_ms: 900, hole_hint: 5}]},

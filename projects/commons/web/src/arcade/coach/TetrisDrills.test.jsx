@@ -156,6 +156,16 @@ async function engineWorkerSearch(id) {
   return placement;
 }
 
+it('names the broken chain even when a lost Quad is the main reason', async () => {
+  const {press, key} = open('S');
+  await press('Keep back-to-back');
+  // The J upside down in the last three columns clears a Double and fills the well.
+  await key('ArrowUp', 'ArrowUp', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'Space');
+  const said = [...screen.getByRole('status').children].map(({textContent}) => textContent);
+  expect(said).toEqual([expect.stringMatching(/leads to a Quad 1 piece later/), expect.stringMatching(/^Your move breaks your back-to-back chain/)]);
+  expect(screen.getByText(/^0 of 1 placements/)).toBeInTheDocument();
+});
+
 it('ignores the 180° key under Friends rules', async () => {
   const {press, key} = open();
   await press('Build a T slot');

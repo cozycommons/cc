@@ -43,6 +43,18 @@ impl Default for SearchConfig {
     }
 }
 
+impl SearchConfig {
+    /// What the Arcade coach searches with, as in `PRESETS` of its `wasm-coach.js`: `live` during
+    /// play and in drills, `review` for the game review, which that file calls `deep`.
+    pub fn preset(name: &str) -> Option<Self> {
+        match name {
+            "live" => Some(Self { depth: 3, width: 60, extension: 1, ..Self::default() }),
+            "review" => Some(Self { depth: 5, width: 200, extension: 2, ..Self::default() }),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RootMove {
     pub placement: Placement,

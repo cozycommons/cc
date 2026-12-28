@@ -1,5 +1,6 @@
 //! Times the search on the frozen corpus: `cargo run --release --example bench -- --depth 5`.
-//! The first table completes that depth. The second also stops after 50 ms.
+//! The first table completes that depth. The second also stops after 50 ms. `--preset live` or
+//! `--preset review` searches as the Arcade coach does, and `--width` keeps that many lines of play.
 
 #[path = "../tests/corpus/mod.rs"]
 mod corpus;
@@ -14,18 +15,28 @@ const REPEATS: u32 = 4;
 
 fn main() -> Result<(), String> {
     let mut config = SearchConfig::default();
-    match &std::env::args().skip(1).collect::<Vec<_>>()[..] {
-        [] => {}
-        [option, depth] if option == "--depth" => {
-            config.depth =
-                depth.parse::<u8>().map_err(|error| format!("--depth {depth}: {error}"))?;
+    let (mut depth, mut width) = (None, None);
+    let mut args = std::env::args().skip(1);
+    while let Some(option) = args.next() {
+        let value = args.next().ok_or(format!("{option} needs a value"))?;
+        let number =
+            || value.parse::<usize>().map_err(|error| format!("{option} {value}: {error}"));
+        match &*option {
+            "--preset" => {
+                config = SearchConfig::preset(&value).ok_or("--preset is live or review")?;
+            }
+            "--depth" => depth = Some(number()?),
+            "--width" => width = Some(number()?),
+            _ => return Err("the options are --preset live|review, --depth N and --width N".into()),
         }
-        _ => return Err("the only option is --depth N".into()),
     }
-    if !(1..=32).contains(&config.depth) {
-        return Err("depth must be 1 to 32".into());
+    let depth = depth.unwrap_or(config.depth.into());
+    config.width = width.unwrap_or(config.width);
+    if !(1..=32).contains(&depth) || config.width == 0 {
+        return Err("depth must be 1 to 32 and width at least 1".into());
     }
-    let full = format!("depth {}", config.depth);
+    config.depth = depth as u8;
+    let full = format!("depth {}, width {}", config.depth, config.width);
     for (label, limit) in [(&*full, Duration::MAX), ("50 ms", Duration::from_millis(50))] {
         println!(
             "\n| {label} | p50 ms | p95 ms | p99 ms | depth min/p50 | nodes p50 | nodes/s | \

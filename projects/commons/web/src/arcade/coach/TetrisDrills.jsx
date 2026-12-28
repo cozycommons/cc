@@ -11,6 +11,12 @@ const BUTTONS = {left: ['←', 'Left'], right: ['→', 'Right'], rotate_ccw: ['�
 // The engine takes 2,048 inputs for one piece, and the last one has to be the drop.
 const MOST_INPUTS = 2047;
 
+/** The main reason, and what the drill is about if that is a different one. */
+function reasonsFor({headline, bullets}, topic) {
+  const lesson = headline.topic !== topic && bullets.find(reason => reason.topic === topic);
+  return [headline, ...(lesson ? [lesson] : [])].map(({text}) => text);
+}
+
 /**
  * Drills for one rank, played on a small board. The engine moves the pieces, so both rulesets work
  * the same here. `connect` starts the coach's worker.
@@ -144,8 +150,9 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
       {!game.over ? <div className="arcade-actions coach-keys">{Object.entries(BUTTONS).filter(([action]) => offered(action)).map(([action, [label, name]]) =>
         <button type="button" key={action} aria-label={name} onClick={() => act(action)}>{label}</button>)}</div> :
         <button type="button" onClick={() => begin(drill)}>Again</button>}
-      <p role="status">{game.report ? game.report.headline.text :
-        `Click the board, then use the arrow keys, Z, X, C and Space.${league ? ' A turns the piece 180°.' : ''}`}</p>
+      <div role="status">{(game.report ? reasonsFor(game.report, drill.topic) :
+        [`Click the board, then use the arrow keys, Z, X, C and Space.${league ? ' A turns the piece 180°.' : ''}`])
+        .map(text => <p key={text}>{text}</p>)}</div>
       {facts[1].length > 0 && <p className="arcade-note">Your last lock: {facts[1].join(' · ')}</p>}
       {game.tries > 0 && <p className="arcade-note">{game.good} of {game.tries} placements were as good as the best.</p>}
     </>}
