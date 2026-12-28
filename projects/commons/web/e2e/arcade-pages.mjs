@@ -45,6 +45,7 @@ async function api(req, res) {
   const json = value => send(200, 'application/json', JSON.stringify(value));
   if (req.method === 'OPTIONS') return send(204, 'text/plain');
   if (url.pathname === '/favicon.ico') return send(204, 'image/x-icon');
+  if (req.method === 'GET' && url.pathname === '/health') return json({status: 'ok', git_sha: 'unknown', uptime_seconds: 60});
   if (url.pathname === '/fridge/library') return json({items: []});
   if (url.pathname.startsWith('/art/')) return send(200, 'image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#36648b"/></svg>');
   if (/^\/arcade\/(frame|w\/|bo1\/web)/.test(url.pathname)) return send(200, 'text/html', '<!doctype html><title>Made-up game</title><p>Game</p>');
