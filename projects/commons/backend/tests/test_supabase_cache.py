@@ -1,8 +1,11 @@
+import asyncio
+
 from supabase_cache import (
     CachedSupabaseClient,
     SupabaseTTLCacheStore,
     forget_snapshot_rpc,
     read_snapshot_rpc,
+    run_cache_expiry,
 )
 from dice.repository import _player_profiles
 
@@ -132,3 +135,18 @@ def test_player_profiles_skip_the_read_for_no_players():
     raw = _Client()
     assert _player_profiles(raw, []) == {}
     assert raw.table_reads == []
+
+
+def test_expired_responses_are_freed_without_another_write():
+    store = SupabaseTTLCacheStore(ttl_seconds=0.01)
+
+    async def quiet_server():
+        task = asyncio.create_task(run_cache_expiry(store))
+        store.cache["key"] = object()
+        held = store.cache._Cache__data
+        assert held
+        await asyncio.sleep(0.1)
+        task.cancel()
+        return held
+
+    assert not asyncio.run(quiet_server())

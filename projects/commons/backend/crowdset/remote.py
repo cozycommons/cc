@@ -13,7 +13,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from .blobs import BlobError
-from .worker import write_json
+from .storage import write_json
 from .youtube import canonical_url
 from .compute_jobs import resources
 

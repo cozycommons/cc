@@ -32,7 +32,8 @@ FRONTEND_SHARD_LIMITS = (30, 100)
 FRONTEND_JOBS = ("frontend-tests", "frontend-container", "arcade-pages")
 JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "chat", "clients", "fridge", "arcade-relay", "arcade-rooms")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
-BACKEND_REQUIRED_JOBS = ("supply-chain", "lint", "script-tests")
+BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
+FRONTEND_REQUIRED_JOBS = ("lint",)  # lint also runs the tests of this script
 CONTAINER_SUITES = {
     "frontend-container": "frontend-tests",
     "backend-container": "backend-tests",
@@ -89,10 +90,11 @@ ARCADE_SHARED_FILES = {
     "src/supabase.js", "e2e/chrome.mjs", "csp.js", "package.json", "package-lock.json", "vite.config.js", "index.html",
 }
 ARCADE_PLAYER = tuple("projects/commons/backend/arcade/" + path for path in ("bo1_web/", "game_web/", "frame."))
-ARCADE_SMOKE = ["desktop-signed-out 1/2", "desktop-signed-out 2/2"]
+ARCADE_SMOKE = ["smoke"]
 ARCADE_FULL = [
-    *ARCADE_SMOKE, "desktop-signed-in 1/3", "desktop-signed-in 2/3", "desktop-signed-in 3/3",
-    "phone-signed-out", "phone-signed-in 1/2", "phone-signed-in 2/2",
+    "desktop-signed-out 1/2", "desktop-signed-out 2/2",
+    "desktop-signed-in 1/5", "desktop-signed-in 2/5", "desktop-signed-in 3/5", "desktop-signed-in 4/5", "desktop-signed-in 5/5",
+    "phone-signed-out", "phone-signed-in 1/3", "phone-signed-in 2/3", "phone-signed-in 3/3",
 ]
 STANDALONE_PROJECTS = ("projects/loop/", "projects/monopoly-deal/", "projects/tetris-engine/", "projects/vpn/")
 OPS_SCRIPTS = {
@@ -227,6 +229,8 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
         elif path in BIKES_SHARED:
             bikes = True
             backend.add("bikes")
+        elif path in CONTAINER_INPUTS["crowdset-container"]:
+            crowdset_build = True  # the media tests run in their own image, .github/images/crowdset-tests.Dockerfile
         elif path in {".github/images/crowdset-tests.Dockerfile", "scripts/test_crowdset_ci_image.py"} or path.startswith("projects/commons/backend/crowdset/") or path in {"projects/commons/backend/requirements-crowdset.in", "projects/commons/backend/requirements-crowdset.txt"} or path.startswith(("scripts/crowdset-", "scripts/systemd/crowdset-")):
             crowdset = True
         elif path.startswith("projects/workout/"):
@@ -613,7 +617,7 @@ def main():
         jobs = FRONTEND_JOBS if args.target == "frontend" else JOBS[len(FRONTEND_JOBS):]
         check_gate(json.loads(os.environ["CI_NEEDS"]), jobs,
                    event_name=os.environ.get("GITHUB_EVENT_NAME", "pull_request"),
-                   required_jobs=BACKEND_REQUIRED_JOBS if args.target == "backend" else ())
+                   required_jobs=BACKEND_REQUIRED_JOBS if args.target == "backend" else FRONTEND_REQUIRED_JOBS)
 
 
 if __name__ == "__main__":

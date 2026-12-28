@@ -11,6 +11,11 @@ export const NodeId = z
   .regex(/^(?:pattern|word|char|tone_pair|clip|course_lesson):.+$/)
   .describe("<kind>:<ref>. The same id is used for saved progress.");
 
+/** Words whose reading was corrected. Saved progress keeps the old id, so ids are read through this. */
+const correctedIds: Record<string, string> = { "word:mandarin:差不多:chà bù duō": "word:mandarin:差不多:chà bu duō" };
+export const currentNodeId = (id: string) => correctedIds[id] ?? id;
+export const earlierNodeIds = (id: string) => Object.keys(correctedIds).filter((earlier) => correctedIds[earlier] === id);
+
 const base = {
   id: NodeId,
   label: z.string().min(1).max(200),

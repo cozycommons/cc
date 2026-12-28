@@ -1,12 +1,14 @@
-"""One deterministic visual cut on the compiled audio's clock."""
+"""One deterministic visual cut on the compiled audio's clock.
+
+The API imports this module, so it must not load numpy, scipy or imageio_ffmpeg: `test_startup_imports.py` checks.
+"""
 import math
 import re
 import subprocess
 import tempfile
 from pathlib import Path
 
-import imageio_ffmpeg
-
+from .limits import Limits
 from .timestamps import capture_metadata
 
 FORMATS = 'wav,mov,mp3,aac,flac,ogg,matroska,webm'
@@ -61,9 +63,37 @@ def output_bound(timeline, clips):
     return max(byte_bound(timeline['duration']), copy_bound(candidate, timeline['duration'])) if candidate else byte_bound(timeline['duration'])
 
 
+def ffmpeg_exe():
+    import imageio_ffmpeg
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
 def command():
-    return [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-hide_banner', '-y',
+    return [ffmpeg_exe(), '-nostdin', '-hide_banner', '-y',
             '-max_alloc', '67108864', '-threads', '1', '-filter_threads', '1']
+
+
+def probe_duration(source: Path, *, limits=None):
+    limits = limits or Limits.environment()
+    command = [ffmpeg_exe(), '-nostdin', '-hide_banner', '-v', 'info',
+               '-max_alloc', '67108864', '-threads', '1', '-protocol_whitelist', 'file',
+               '-format_whitelist', FORMATS,
+               '-i', str(source), '-map', '0:a:0', '-t', '0', '-f', 'null', '-']
+    try:
+        with tempfile.TemporaryFile() as log:
+            result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=log, timeout=30)
+            log.seek(0)
+            report = log.read(65536).decode('utf-8', errors='replace')
+        match = re.search(r'Duration: (\d+):(\d+):(\d+(?:\.\d+)?)', report)
+        if result.returncode or not match:
+            raise ValueError('Cannot read this recording’s duration and audio. Export it as MP4, M4A or WAV and retry.')
+        hours, minutes, seconds = map(float, match.groups())
+        duration = hours * 3600 + minutes * 60 + seconds
+        if not 1 <= duration <= limits.recording_seconds:
+            raise ValueError(f'Recordings must be between 1 second and {limits.recording_seconds // 60} minutes.')
+        return duration
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError('Reading the recording timed out. Try another export.') from exc
 
 
 def run(args, timeout, *, progress=None):

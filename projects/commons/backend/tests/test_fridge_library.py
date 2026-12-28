@@ -17,6 +17,7 @@ from fridge import cache, routes, shares
 from fridge.cache import CacheConfig
 from fridge.origin import ContentOriginGuard
 from fridge.store import Store, StoreRefusal
+from tests.routed_app import routed_app
 from tests.test_fridge import age_key, enroll, enrolled_node, fridge, needs_database, sealed
 
 SECRET = b'test-ticket-secret'
@@ -28,10 +29,9 @@ def config(tmp_path, max_bytes=100, max_item_bytes=60, content_origin=None, secr
 
 
 def app(client, settings: CacheConfig, user_id: str | None = None, guarded: bool = False):
-    application = FastAPI()
+    application = routed_app((routes.router, '/fridge'))
     application.state.fridge_supabase = client
     application.state.fridge_cache = settings
-    application.include_router(routes.router, prefix='/fridge')
     if user_id:
         application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=user_id)
         application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=user_id)

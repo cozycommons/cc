@@ -6,11 +6,11 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fridge import cache, metrics, routes
 from fridge.cache import CacheConfig
+from tests.routed_app import routed_app
 
 SECRET = b'test-metrics-ticket-secret'
 GIB = 1 << 30
@@ -225,9 +225,8 @@ def test_warm_upload_and_content_routes_record_endpoint_metrics(tmp_path):
     fake_store.objects_by_owner[alice] = {'object_count': 1, 'unpacked_bytes': 50 * GIB, 'packed_bytes': 48 * GIB}
 
     settings = CacheConfig(tmp_path, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET, content_origin=None)
-    application = FastAPI()
+    application = routed_app((routes.router, '/fridge'))
     application.state.fridge_cache = settings
-    application.include_router(routes.router, prefix='/fridge')
     application.dependency_overrides[routes.store] = lambda: fake_store
     application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=alice)
     application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=alice)
@@ -287,9 +286,8 @@ class BrokenMetricsStore(FakeMetricsStore):
 def metrics_client(fake_store, owner):
     settings = CacheConfig(fake_store.cache_dir, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET,
                            content_origin=None)
-    application = FastAPI()
+    application = routed_app((routes.router, '/fridge'))
     application.state.fridge_cache = settings
-    application.include_router(routes.router, prefix='/fridge')
     application.dependency_overrides[routes.store] = lambda: fake_store
     application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=owner)
     application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=owner)

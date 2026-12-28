@@ -4,7 +4,6 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade import kids_files
@@ -13,6 +12,7 @@ from arcade.package_store import check_games, summary
 from arcade.routes import current_user, package, router, store
 from arcade.store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, upgrade
 from arcade.web_profiles import issue_launch_ticket
+from tests.routed_app import routed_app
 from tests.test_arcade_agent_tools import Client
 
 
@@ -92,8 +92,7 @@ def build_kids_and_adult_bundle(tmp_path) -> Package:
 
 
 def test_kids_profile_endpoint_updates_only_kids_and_survives_desktop_saves():
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     state = FakeProfiles()
     app.dependency_overrides[store] = lambda: state
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
@@ -145,8 +144,7 @@ def test_kids_web_bundle_allows_frame_ancestors_on_member_ticket_only(tmp_path, 
     monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(bundle.root))
     monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://app.example.test")
 
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = Client()
     app.dependency_overrides[package] = lambda: bundle
 
@@ -193,8 +191,7 @@ def test_pokemon_allows_kids_frame_on_member_ticket_without_kids_boost_and_block
     monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(bundle.root))
     monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://app.example.test")
 
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = Client()
     app.dependency_overrides[package] = lambda: bundle
 
@@ -227,8 +224,7 @@ def test_pokemon_allows_kids_frame_on_member_ticket_without_kids_boost_and_block
 def test_kids_launch_link_is_https_behind_the_tls_proxy(tmp_path, monkeypatch):
     monkeypatch.delenv("ARCADE_PLAYER_ORIGIN", raising=False)
     bundle = build_kids_and_adult_bundle(tmp_path)
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.dependency_overrides[package] = lambda: bundle
     app.dependency_overrides[store] = lambda: SimpleNamespace(display_name=lambda user_id: "Alice")
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
@@ -272,8 +268,7 @@ def test_a_package_holds_up_to_64_games(tmp_path):
 
 def test_kids_web_bundle_injects_immutable_base_href_and_keeps_monitor_on_ticket(tmp_path, monkeypatch):
     bundle = build_kids_and_adult_bundle(tmp_path)
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = Client()
     app.dependency_overrides[package] = lambda: bundle
     from arcade import routes as arcade_routes
@@ -295,8 +290,7 @@ def test_kids_web_bundle_injects_immutable_base_href_and_keeps_monitor_on_ticket
 
 def test_kids_session_launch_skips_display_name_db_lookup(tmp_path):
     bundle = build_kids_and_adult_bundle(tmp_path)
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.dependency_overrides[package] = lambda: bundle
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
     calls = []
@@ -324,9 +318,8 @@ def test_package_catalog_falls_back_when_role_lookup_is_temporarily_unavailable(
         raise HTTPException(503, "Account roles are temporarily unavailable.")
 
     monkeypatch.setattr(arcade_routes, "user_role", failing_role)
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = Client()
-    app.include_router(router, prefix="/arcade")
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
     client = TestClient(app)
     res = client.get("/arcade/package")
@@ -391,9 +384,8 @@ def test_kids_shared_blobs_importmap_boost_and_blob_isolation(tmp_path, monkeypa
     bundle = Package(root, digest="b" * 64)
     precompress(bundle)
 
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = Client()
-    app.include_router(router, prefix="/arcade")
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
     monkeypatch.setattr(arcade_routes, "local_package", lambda: bundle)
     monkeypatch.setattr(arcade_routes, "user_role", lambda _c, _u: "member")

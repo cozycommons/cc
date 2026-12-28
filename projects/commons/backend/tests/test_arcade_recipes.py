@@ -4,13 +4,13 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
 from arcade.recipes import compute_recipe_id
 from arcade.routes import router
 from tests.jwt_helpers import JwtTestIssuer
+from tests.routed_app import routed_app
 from tests.test_coach import FakeSupabase
 
 JWT = JwtTestIssuer()
@@ -33,8 +33,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("ARCADE_PREVIEW_TOKEN", "ci-secret-token")
     monkeypatch.delenv("ARCADE_PACKAGE_PATH", raising=False)
     monkeypatch.setattr("arcade.recipes.user_role", lambda db, uid: "admin" if uid == USER_IDS["admin"] else "member")
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     db = FakeSupabase()
     db.tables["arcade_package_versions"] = [{"digest": value * 64} for value in "bcd"]
     app.state.supabase_jwt = JWT.verifier()

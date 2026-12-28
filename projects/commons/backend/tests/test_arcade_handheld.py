@@ -7,12 +7,12 @@ from datetime import datetime
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade import guest, handheld, save_vault, vault_routes, web_profiles
 from arcade.routes import router
 from arcade.web_profiles import issue_launch_ticket, issue_profile_token, verify_launch_ticket
+from tests.routed_app import routed_app
 from tests.test_arcade_db import players
 from tests.test_arcade_gen3_save import gen3
 from tests.test_arcade_vault import API, CARTRIDGE, ROM, real_database, send, storage_links, world
@@ -76,9 +76,8 @@ REQUESTS = [("GET", "/games"), ("GET", "/games/1/rom"), ("GET", "/games/1/cover"
 
 
 def test_only_a_live_handheld_launch_works():
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = None
-    app.include_router(router, prefix="/arcade")
     good = issue_launch_ticket("u-1", "handheld", DIGEST)["ticket"]
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(web_profiles.time, "time", lambda: time.time_ns() / 1e9 - 90000)
@@ -542,9 +541,8 @@ def test_a_removed_member_cannot_renew(world, page, change):
 def test_an_account_check_that_fails_can_be_tried_again(monkeypatch):
     def down(*_):
         raise httpx.ConnectError("down")
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = None
-    app.include_router(router, prefix="/arcade")
     monkeypatch.setattr(save_vault.SaveVault, "account_live", down)
     reply = Page(app, "u-1").http.post(base(issue_launch_ticket("u-1", "handheld", DIGEST)["ticket"]) + "/renew")
     assert reply.status_code == 503 and reply.headers["retry-after"] == "5"
@@ -561,9 +559,8 @@ def test_the_profile_token_is_not_logged(world, page, storage_links, caplog):
 
 
 def test_a_ticket_renews_for_a_week_after_the_launch_and_never_outlives_its_profile_token(monkeypatch):
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = None
-    app.include_router(router, prefix="/arcade")
     monkeypatch.setattr(save_vault.SaveVault, "account_live", lambda *_: True)
     now = [time.time()]
     monkeypatch.setattr(web_profiles.time, "time", lambda: now[0])

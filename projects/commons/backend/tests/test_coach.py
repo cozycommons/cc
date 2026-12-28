@@ -12,7 +12,6 @@ import tarfile
 from types import SimpleNamespace
 from uuid import uuid4
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
@@ -21,6 +20,7 @@ from coach import agent_tools, assets, compute_jobs, replays, routes
 from coach.aimkit import model as aim_model, spray as aim_spray
 from commons_account.routes import current_user, current_user_live
 from tests.jwt_helpers import JwtTestIssuer
+from tests.routed_app import routed_app
 
 
 def _build_map_tar_gz(game_id: str = "valorant", map_id: str = "bind", display_name: str = "Bind") -> tuple[bytes, str]:
@@ -335,7 +335,7 @@ def tape_devices(tmp_path):
     from coach import devices
 
     devices.attempts.cache_clear()
-    app = FastAPI()
+    app = routed_app((routes.router, "/coach"))
     db = FakeSupabase()
     issuer = JwtTestIssuer()
     owner = str(uuid4())
@@ -350,7 +350,6 @@ def tape_devices(tmp_path):
     app.state.supabase_jwt = issuer.verifier()
     app.state.coach_supabase = app.state.mcp_supabase = db
     app.state.coach_assets = assets.CoachMapAssetStore(db, cache_dir=tmp_path / "cache")
-    app.include_router(routes.router, prefix="/coach")
     client = TestClient(app, base_url="https://testserver/coach/")
     response = client.post("devices/enroll", json={"name": "Study PC", "platform": "windows"})
     assert response.status_code == 201
@@ -528,10 +527,9 @@ def test_coach_routes_auth_assets_and_profile(tmp_path: Path, monkeypatch):
         lambda repo, asset_id, *, expected_size=None, max_bytes: bind_raw,
     )
 
-    app = FastAPI()
+    app = routed_app((routes.router, "/coach"))
     app.state.coach_supabase = db
     app.state.coach_assets = assets.CoachMapAssetStore(db, cache_dir=tmp_path / "cache")
-    app.include_router(routes.router, prefix="/coach")
 
     user = SimpleNamespace(id=str(uuid4()), email="player@cozy.test", email_confirmed_at="2026-01-01T00:00:00Z")
     app.dependency_overrides[current_user] = lambda: user
@@ -797,10 +795,9 @@ def test_public_assets_validate_before_cold_load(tmp_path: Path, monkeypatch: py
         "manifest_json": assets.validate_map_archive_bytes(raw)["manifest"],
     }
     db.tables["coach_map_packages"] = [row]
-    app = FastAPI()
+    app = routed_app((routes.router, "/coach"))
     store = assets.CoachMapAssetStore(db, cache_dir=tmp_path)
     app.state.coach_assets = store
-    app.include_router(routes.router, prefix="/coach")
     client = TestClient(app)
     root = f"/coach/public/assets/v/{sha}/valorant/bind"
     downloads = []
@@ -833,11 +830,10 @@ def test_public_assets_validate_before_cold_load(tmp_path: Path, monkeypatch: py
 def test_replay_work_shares_slots_across_http_and_mcp() -> None:
     db = FakeSupabase()
     user = SimpleNamespace(id=str(uuid4()))
-    app = FastAPI()
+    app = routed_app((routes.router, "/coach"))
     app.state.coach_supabase = db
     app.dependency_overrides[current_user] = lambda: user
     app.dependency_overrides[current_user_live] = lambda: user
-    app.include_router(routes.router, prefix="/coach")
     client = TestClient(app)
     upload_id = uuid4().hex
     slot = routes.flash_service._REPLAY_PREP_SEMAPHORE
@@ -855,9 +851,8 @@ def test_replay_work_shares_slots_across_http_and_mcp() -> None:
 
 def test_public_replays_and_player_names_do_not_cross_owners() -> None:
     db = FakeSupabase()
-    app = FastAPI()
+    app = routed_app((routes.router, "/coach"))
     app.state.coach_supabase = db
-    app.include_router(routes.router, prefix="/coach")
     client = TestClient(app)
     first, second = str(uuid4()), str(uuid4())
     db.tables["commons_profiles"] = [
@@ -927,9 +922,8 @@ def test_stats_writes_do_not_undo_a_concurrent_visibility_change() -> None:
 
 def test_collaborative_film_review_notes_permissions_and_sanitization() -> None:
     db = FakeSupabase()
-    app = FastAPI()
+    app = routed_app((routes.router, "/coach"))
     app.state.coach_supabase = db
-    app.include_router(routes.router, prefix="/coach")
 
     matt_id, jason_id, stranger_id = str(uuid4()), str(uuid4()), str(uuid4())
     db.tables["commons_profiles"] = [
@@ -1024,11 +1018,9 @@ def test_hardening_public_duplicate_dates_device_schema_and_shared_sim_order(tmp
     from coach.store import CoachStore
 
     db = FakeSupabase()
-    app = FastAPI()
+    app = routed_app((routes.router, "/coach"), (coach_devices.router, "/coach"))
     app.state.coach_supabase = db
     app.state.coach_assets = assets.CoachMapAssetStore(db, cache_dir=tmp_path / "maps")
-    app.include_router(routes.router, prefix="/coach")
-    app.include_router(coach_devices.router, prefix="/coach")
 
     user_a = str(uuid4())
     user_b = str(uuid4())

@@ -226,7 +226,7 @@ class Storage(BaseHTTPRequestHandler):
 @pytest.fixture
 def storage():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Storage)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     Storage.objects = {"/in": swf.demo_movie(CLASSES)}
     yield f"http://127.0.0.1:{server.server_address[1]}"
     server.shutdown()

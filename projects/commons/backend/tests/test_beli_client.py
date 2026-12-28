@@ -78,7 +78,7 @@ def mock_beli(monkeypatch):
     Handler.flipped = False
     Handler.refreshes_used = []
     server = HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
     base = f"http://127.0.0.1:{server.server_port}"
     monkeypatch.setattr(beli_client, "ONBOARD_HOST", base)
     monkeypatch.setattr(beli_client, "API_HOST", base)

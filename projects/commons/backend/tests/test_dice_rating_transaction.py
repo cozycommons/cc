@@ -2,11 +2,13 @@ import json
 import os
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 from tests.dice_test_database import is_isolated_dice_test_database
+from tests.migration_harness import MigrationDatabase
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -242,10 +244,8 @@ select jsonb_build_object(
 begin;
 update public.dice_games set ranked = not ranked where id = '{game['id']}'::uuid;
 \\echo LOCKED
-select pg_sleep(1);
-commit;
 """)
-    writer.stdin.close()
+    writer.stdin.flush()
     while True:
         line = writer.stdout.readline()
         if not line or line.strip() == "LOCKED":
@@ -255,7 +255,8 @@ commit;
     def json_arg(value):
         return "$payload$" + json.dumps(value, separators=(",", ":")) + "$payload$::jsonb"
 
-    commit = _psql(f"""
+    with ThreadPoolExecutor(1) as other_session:
+        waiting = other_session.submit(_psql, f"""
 set request.jwt.claims = '{{"role":"service_role"}}';
 select public.dice_rating_commit(
   {json_arg(payload['source'])},
@@ -263,6 +264,12 @@ select public.dice_rating_commit(
   {json_arg(payload['state']['profiles'])}
 );
 """)
+        try:
+            MigrationDatabase(DB_URL).wait_until_blocked(1)
+        finally:
+            writer.stdin.write("commit;\n")
+            writer.stdin.close()
+        commit = waiting.result()
     writer.wait(timeout=5)
     writer_stderr = writer.stderr.read() if writer.stderr is not None else ""
     try:

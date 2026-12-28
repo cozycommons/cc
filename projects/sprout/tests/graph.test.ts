@@ -287,6 +287,18 @@ describe("recommendations", () => {
   });
 });
 
+test("adding a phrase pack again brings its cards up to date and keeps their reviews", async () => {
+  const { storage, call } = database();
+  const [pack] = (await call("GET", "/phrase-packs")).body.packs;
+  await call("POST", "/phrase-packs/import", { pack_id: pack.id });
+  const cards = () => storage.query("SELECT mando_pinyin, english, reps FROM ear_cards WHERE user_id = ? ORDER BY source_id", LEARNER);
+  storage.query("UPDATE ear_cards SET reps = 4 WHERE user_id = ?", LEARNER);
+  const fresh = cards();
+  storage.query("UPDATE ear_cards SET mando_pinyin = 'old', english = 'old' WHERE user_id = ?", LEARNER);
+  await call("POST", "/phrase-packs/import", { pack_id: pack.id });
+  expect(cards()).toEqual(fresh);
+});
+
 describe("focus", () => {
   test("toggles, sets and persists in the learner's preferences", async () => {
     const { call } = database();
@@ -302,6 +314,18 @@ describe("focus", () => {
       node_id,
     ]);
     expect((await call("GET", "/graph/progress")).body.focus_node_ids).toEqual(["char:實", node_id]);
+  });
+
+  test("a pinned word whose reading was corrected stays pinned, keeps its progress and can be unpinned", async () => {
+    const { storage, call, masteryOf } = database();
+    const [before, after] = ["word:mandarin:差不多:chà bù duō", "word:mandarin:差不多:chà bu duō"];
+    storage.query("INSERT INTO graph_progress (user_id, node_id, mastery, updated_at) VALUES (?, ?, 2, ?)", LEARNER, before, AT);
+    await call("POST", "/graph/focus", { node_id: "pattern:kei4-sat6" });
+    storage.query("UPDATE user_prefs SET focus_node_ids = ? WHERE user_id = ?", JSON.stringify([before]), LEARNER);
+    expect((await call("GET", "/user-prefs")).body.focus_node_ids).toEqual([after]);
+    expect((await masteryOf())[after]).toBe(2);
+    expect((await call("POST", "/graph/focus", { node_id: after })).body.focus_node_ids).toEqual([]);
+    expect((await call("PUT", "/graph/progress", { node_id: after, mastery: 0 })).body.mastery).toBe(0);
   });
 
   test("names a pinned word it has no curriculum entry for", async () => {

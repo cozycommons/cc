@@ -12,8 +12,6 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# A merge queue run can only read caches saved by main or by itself. Where main has no copy, a queue run
-# would always miss, then upload one that nothing can read, so those steps turn caching off in the queue.
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -67,17 +65,6 @@ jobs:
       - id: select
         name: Select affected project suites
         run: python3 scripts/ci-selection.py plan
-
-  # Separate from "changes" because every other job waits for that one. The backend gate requires both.
-  script-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Verify project selection and required-check gates
-        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
   supply-chain:
     runs-on: ubuntu-latest
@@ -160,6 +147,13 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: 'pip install --require-hashes --only-binary=:all: -r requirements-ci.txt'
       - run: ruff check .
+      - name: Verify project selection, required-check gates and other scripts
+        run: |
+          cd scripts
+          set -- test_*.py
+          test -e "$1"
+          cd ..
+          printf '%s\n' "$@" | xargs -P 4 -I{} python3 -m unittest discover -s scripts -p {} -v
       - run: npm ci --ignore-scripts
       - run: node --test scripts/test_check_design_drift.mjs
       - run: npx --no-install oxlint -c .oxlintrc.json .
@@ -518,11 +512,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: projects/commons/backend/requirements.txt
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.7"
+          checksum: c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83
+          enable-cache: false
       - run: npm ci
-      - run: python -m venv projects/commons/backend/.venv
-      - run: 'projects/commons/backend/.venv/bin/python -m pip install --require-hashes --only-binary=:all: -r projects/commons/backend/requirements.txt'
+      - run: uv venv --no-python-downloads --python 3.12 projects/commons/backend/.venv
+      - run: 'uv pip install --python projects/commons/backend/.venv/bin/python --require-hashes --only-binary=:all: --compile-bytecode -r projects/commons/backend/requirements.txt'
       - name: Start isolated Supabase Auth and Trips database
         run: projects/commons/backend/.venv/bin/python scripts/trips-dev.py setup
       - name: Require real Supabase Trips integration tests
@@ -773,8 +770,8 @@ jobs:
           version: "0.13.7"
           checksum: c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83
           enable-cache: false
-      - run: uv venv --no-python-downloads --python python projects/commons/backend/.venv
-      - run: 'uv pip install --python projects/commons/backend/.venv/bin/python --require-hashes --only-binary=:all: -r projects/commons/backend/requirements.txt'
+      - run: uv venv --no-python-downloads --python 3.12 projects/commons/backend/.venv
+      - run: 'uv pip install --python projects/commons/backend/.venv/bin/python --require-hashes --only-binary=:all: --compile-bytecode -r projects/commons/backend/requirements.txt'
       - name: Bootstrap isolated database
         run: bash scripts/bootstrap-dice-test-db.sh
       - name: Start real PostgREST
@@ -934,6 +931,9 @@ jobs:
       shard_5: ${{ steps.click.outputs.shard_5 }}
       shard_6: ${{ steps.click.outputs.shard_6 }}
       shard_7: ${{ steps.click.outputs.shard_7 }}
+      shard_8: ${{ steps.click.outputs.shard_8 }}
+      shard_9: ${{ steps.click.outputs.shard_9 }}
+      shard_10: ${{ steps.click.outputs.shard_10 }}
     strategy:
       fail-fast: false
       matrix:
@@ -960,7 +960,7 @@ jobs:
         id: click
         run: |
           read -r visitor shard <<< "$LABEL"
-          args=(--visitor "$visitor")
+          if [[ "$visitor" == smoke ]]; then args=(--smoke); else args=(--visitor "$visitor"); fi
           if [[ -n "$shard" ]]; then args+=(--shard "$shard"); fi
           npm run test:arcade-pages -- "${args[@]}"
           echo "shard_${INDEX}=$LABEL" >> "$GITHUB_OUTPUT"
@@ -969,7 +969,7 @@ jobs:
           INDEX: ${{ strategy.job-index }}
 
   frontend:
-    needs: [changes, frontend-tests, frontend-container, arcade-pages]
+    needs: [changes, frontend-tests, frontend-container, arcade-pages, lint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -983,7 +983,7 @@ jobs:
           CI_NEEDS: ${{ toJSON(needs) }}
 
   backend:
-    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, cozy-apps, app-edge, chat, clients, fridge, arcade-relay, arcade-rooms, supply-chain, lint, script-tests]
+    needs: [changes, backend-tests, backend-container, trips, crowdset, crowdset-container, compute, bikes, apps, workout, cozy-apps, app-edge, chat, clients, fridge, arcade-relay, arcade-rooms, supply-chain, lint]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

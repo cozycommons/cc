@@ -12,7 +12,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from supabase import create_client
 
@@ -21,6 +20,7 @@ from arcade.origin import PlayerOriginGuard
 from arcade.routes import current_user, current_user_live, router
 from fridge import cache as fridge_cache
 from tests.dice_test_database import is_isolated_dice_test_database
+from tests.routed_app import routed_app
 from tests.test_arcade_db import players
 from tests.test_arcade_fridge_maps import FakeFridgeStore
 from tests.test_arcade_gen3_save import gen3
@@ -95,13 +95,11 @@ def world(players, tmp_path):
                                                  ("notes.txt", b"hi", "text/plain")])
     fridge.add_library(bob, "roms", "arcade", [("Crystal.gbc", b"BOB", "application/octet-stream")], shared_with=[alice])
     fridge.add_library(alice, "photos", "arcade", [("Not a rom library.gba", b"NO", "application/octet-stream")])
-    app = FastAPI()
+    app = routed_app((router, "/arcade"), (vault_routes.manic_covers, ""))
     app.state.mcp_supabase = Database(client)
     app.state.fridge_store = fridge
     app.state.fridge_cache = fridge_cache.CacheConfig(
         directory=tmp_path, max_bytes=10 << 20, max_item_bytes=4 << 20, ticket_secret=b"test-secret-32-bytes-long-enough", content_origin=None)
-    app.include_router(router, prefix="/arcade")
-    app.include_router(vault_routes.manic_covers)
     app.add_middleware(PlayerOriginGuard, origin="https://play.example.test")
     who = SimpleNamespace(id=alice)
     app.dependency_overrides[current_user] = app.dependency_overrides[current_user_live] = lambda: who
@@ -114,9 +112,8 @@ def world(players, tmp_path):
 
 @pytest.mark.parametrize("header", [None, "Bearer nope", "Basic !!", "Bearer cozysave_" + "a" * 42, "Bearer é"])
 def test_bad_passwords_never_reach_the_database(header):
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = None
-    app.include_router(router, prefix="/arcade")
     headers = {} if header is None else {"Authorization": header.encode("latin-1")}
     for method, path in [("GET", "/platforms"), ("GET", "/saves?rom_id=1"), ("POST", "/saves?rom_id=1"), ("PUT", "/roms/1")]:
         assert TestClient(app).request(method, ROMM + path, headers=headers).status_code == 401
@@ -964,8 +961,7 @@ def test_carry_over_route_checks_without_database(monkeypatch):
                 return {"save": row, "stored": True, "current": True}
 
     fake = FakeVault()
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
     monkeypatch.setattr(vault_routes, "vault", lambda _request: fake)
     http = TestClient(app)

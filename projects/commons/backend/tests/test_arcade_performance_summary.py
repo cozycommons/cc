@@ -7,6 +7,7 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from arcade import agent_tools, performance, performance_summary
+from tests.routed_app import routed_app
 
 NVIDIA, APPLE = "ANGLE (NVIDIA, GeForce RTX 4090)", "ANGLE (Apple, M2)"
 ADMIN = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
@@ -273,13 +274,11 @@ def test_leaving_a_failure_screen_still_counts_as_stuck(outcome):
 
 
 def test_a_photo_code_or_a_build_finds_its_loads(monkeypatch):
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     client = Client([load("stuck", trace="4f3a91c07be2d568", photo_code="CZ-CJF7-A8W5", build="46c7eee", package="a" * 64)] * 20)
-    app = FastAPI()
+    app = routed_app((performance.router, "/arcade"))
     app.state.analytics_supabase = app.state.mcp_supabase = client
-    app.include_router(performance.router, prefix="/arcade")
     app.dependency_overrides[performance.current_user_live] = lambda: ADMIN
     monkeypatch.setattr(performance, "require_live_user", lambda _user: None)
     monkeypatch.setattr(performance, "user_role", lambda *_: "admin")

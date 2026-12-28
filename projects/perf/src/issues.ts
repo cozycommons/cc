@@ -30,7 +30,7 @@ export type Issue = {
   recent: string;
 };
 
-const WEIGHT: Record<Kind, number> = { stuck: 10, chunk: 10, integrity: 10, server: 8, stall: 5, reload: 5, slow: 3 };
+const WEIGHT: Record<Kind, number> = { stuck: 10, chunk: 10, integrity: 10, server: 8, stall: 5, reload: 5, killed: 5, slow: 3 };
 const MOST_PLAYERS = 50;
 const MOST_SAMPLES = 10;
 const RECENT_HOURS = 24;
@@ -94,6 +94,7 @@ function titleOf({ kind, name, stage, error_class: errorClass }: Issue) {
     chunk: `${what} could not load a part of itself (${errorClass})`,
     integrity: `${what} got bad data in ${stage}`,
     reload: `${what} was reloaded again and again`,
+    killed: `${what} was closed by the device during play`,
     server: `${what} failed (${errorClass})`,
     stall: `${what} took more than 30 s`,
     slow: `${what} is slow to start`,

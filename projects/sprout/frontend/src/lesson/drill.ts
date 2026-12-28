@@ -58,9 +58,13 @@ export async function loadDrill(libraryId: string, path: string, signal: AbortSi
   return parseDrill((await fetchFridgeJson<unknown>(libraryId, path, { signal })).data);
 }
 
-const SAME_SOUND = ["他她它牠祂", "的得地", "你妳", "在再", "做作", "坐座", "哪那"];
-const soundAlike = new Map(SAME_SOUND.flatMap((group) => Array.from(group, (char) => [char, group[0]] as const)));
-const plainHan = (char: string) => soundAlike.get(char) ?? char;
+const soundAlike = (...groups: string[]) =>
+  new Map(groups.flatMap((group) => Array.from(group, (char) => [char, group[0]] as const)));
+const SAME_SOUND: Partial<Record<LaneType, Map<string, string>>> = {
+  mandarin: soundAlike("他她它牠祂", "的得地", "你妳", "在再", "做作", "坐座"),
+  cantonese: soundAlike("他她它牠祂", "你妳"),
+};
+const plainHan = (lane: LaneType, char: string) => SAME_SOUND[lane]?.get(char) ?? char;
 const plainReading = (value: string) =>
   value
     .toLowerCase()
@@ -68,20 +72,24 @@ const plainReading = (value: string) =>
     .replace(/u:|v/g, "u")
     .replace(/[^a-z]/g, "");
 
-function plainAnswer(answer: string): string {
-  return Array.from(answer.normalize("NFC"), (char) => (hanOf(char) ? plainHan(char) : plainReading(char) || " "))
+function plainAnswer(lane: LaneType, answer: string): string {
+  return Array.from(answer.normalize("NFC"), (char) => (hanOf(char) ? plainHan(lane, char) : plainReading(char) || " "))
     .join("")
     .replace(/ +/g, " ");
 }
 
-export function heardSyllables(line: Pick<DrillLine, "text" | "simplified" | "reading">, answer: string): boolean[] {
+export function heardSyllables(
+  lane: LaneType,
+  line: Pick<DrillLine, "text" | "simplified" | "reading">,
+  answer: string,
+): boolean[] {
   const traditional = Array.from(hanOf(line.text));
   const simplified = Array.from(hanOf(line.simplified));
   const readings = line.reading.split(/\s+/).filter(Boolean);
   const accepted = traditional.map((char, index) => [
-    ...new Set([plainHan(char), plainHan(simplified[index] ?? char), plainReading(readings[index] ?? "")].filter(Boolean)),
+    ...new Set([plainHan(lane, char), plainHan(lane, simplified[index] ?? char), plainReading(readings[index] ?? "")].filter(Boolean)),
   ]);
-  const said = plainAnswer(answer.replace(/u:/gi, "v"));
+  const said = plainAnswer(lane, answer.replace(/u:/gi, "v"));
   const best = Array.from({ length: accepted.length + 1 }, () => Array.from({ length: said.length + 1 }, () => 0));
   const matched = (syllable: number, at: number) =>
     accepted[syllable].filter((form) => said.startsWith(form, at)).map((form) => at + form.length);
