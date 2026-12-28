@@ -258,6 +258,7 @@ class CozyEnvTests(unittest.TestCase):
                 {
                     "name": "frontend",
                     "domains": "https://cozycommons.dev",
+                    "force_domain_override": True,
                     "redirect": "both",
                     "is_force_https_enabled": True,
                 },

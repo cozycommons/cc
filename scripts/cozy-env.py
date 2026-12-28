@@ -414,6 +414,7 @@ def cutover_domain(args):
         {
             "name": new_final_name,
             "domains": domains,
+            "force_domain_override": True,
             "redirect": "both",
             "is_force_https_enabled": True,
         },
