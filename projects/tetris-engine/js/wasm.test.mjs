@@ -32,7 +32,7 @@ const POSITIONS = {
   'breaks back-to-back and gives up the next Quad': {
     state: position(['#######...', ...well(4)], 'J', 'IOSZT', { b2b: 1 }),
     move: { x: 8, y: 5, rotation: 'south' }, rank: 'BA', topic: 'quad', says: /leads to a Quad 1 piece later/, fact: ['back_to_back', -1],
-    then: 'back_to_back',
+    next: 'back_to_back',
   },
   'misses a T-Spin Double': {
     state: position(['####......', '###...####', '####.#####'], 'T', 'SZOZS'),
@@ -49,14 +49,14 @@ const POSITIONS = {
 }
 const played = (state, { x, y, rotation = 'north' }) => ({ piece: state.active, x, y, rotation })
 
-for (const [name, { state, move, rank, topic, says, fact, then }] of Object.entries(POSITIONS)) {
+for (const [name, { state, move, rank, topic, says, fact, next }] of Object.entries(POSITIONS)) {
   test(`explains a move that ${name}`, (t) => {
     const request = { state, played: played(state, move) }
     const report = engine.explainMove({ ...request, rank })
     t.diagnostic(`${report.headline.text} [${report.live_hint}]`)
     assert.equal(report.headline.topic, topic)
     assert.match(report.headline.text, says)
-    if (then) assert.equal(report.bullets[0].topic, then)
+    if (next) assert.equal(report.bullets[0].topic, next)
     const proven = report.proven_facts.find(({ kind }) => kind === fact[0])
     assert.equal(Math.sign(proven.delta), Math.sign(fact[1]))
     if (topic === 'verdict') assert.deepEqual([report.bullets, report.live_hint], [[], null])
