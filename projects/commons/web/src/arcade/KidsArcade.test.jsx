@@ -4,6 +4,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MemoryRouter} from 'react-router-dom';
 import KidsArcade from './KidsArcade.jsx';
 import {page} from './reopenPage.js';
+import {sender} from '../perf/perfClient.js';
 import {reporter} from '../perf/perfReports.js';
 import {readQr} from '../perf/readQr.js';
 import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
@@ -396,8 +397,11 @@ describe('KidsArcade', () => {
       const report = reports().find((sent) => sent.outcome === 'session_timeout');
       expect(shownCode().normalized).toBe(report.photo_code);
       expect(report.request_id).toBe(`cz-${report.trace}-2`);
+      const emit = vi.spyOn(sender, 'emit');
       fetch.mockImplementation(answer);
       fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+      expect(emit).toHaveBeenCalledWith(expect.objectContaining({trace: report.trace, status: 'retry', game: 'bath-time'}));
+      emit.mockRestore();
       expect(await screen.findByTitle('Bath Time game')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();

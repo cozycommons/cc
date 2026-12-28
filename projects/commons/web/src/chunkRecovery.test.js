@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readQr } from './perf/readQr.js';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { decodePhotoCode } from '@cozy/perf/photoCode.mjs';
@@ -10,7 +11,7 @@ const FAILED = 'cozy.boot.failed.v1';
 const BUILD = 'd54c3c16575291890d1af3bf2b4c17f03df530e9';
 const ENDPOINT = 'https://perf.test/v1/ingest';
 const MISSING = new Error('Failed to fetch dynamically imported module: /assets/old.js');
-const bootScript = readFileSync(resolve(process.cwd(), 'public/assets/boot.js'), 'utf8');
+const bootScript = execFileSync(resolve(process.cwd(), 'node_modules/.bin/esbuild'), ['src/boot.js', '--bundle', '--minify', '--format=iife', '--target=es2019'], { encoding: 'utf8' });
 
 let reload;
 // What a reload gives the page: every module starts over, and only storage stays.
@@ -30,7 +31,8 @@ function bootDocument({ styles = '', pathname = '/arcade/kids' } = {}) {
   const entry = Object.assign(document.createElement('script'), { type: 'module' });
   return { entryMissing: () => on.error({ target: entry }), error: target => on.error({ target }), loaded: () => on.load() };
 }
-const bootText = () => document.getElementById('boot').textContent;
+const bootText = () => document.getElementById('boot').textContent.trim().replace(/\s+/g, ' ');
+const bootStamp = () => readQr(document.querySelector('#boot button svg'));
 const spendReloads = () => sessionStorage.setItem(RELOADS, JSON.stringify([1, 2, 3].map(() => Date.now())));
 const kept = () => JSON.parse(localStorage.getItem(FAILED)) ?? [];
 
@@ -122,7 +124,7 @@ it('reloads when the entry script is missing, then shows a way to try again', as
     const { entryMissing } = bootDocument();
     entryMissing();
     entryMissing();
-    expect(bootText()).toBe('Still loading…');
+    expect(bootText()).toBe('Loading your games');
     await vi.advanceTimersByTimeAsync(wait);
     await vi.advanceTimersByTimeAsync(60_000 - wait);
     expect(reload).toHaveBeenCalledOnce();
@@ -131,8 +133,12 @@ it('reloads when the entry script is missing, then shows a way to try again', as
   bootDocument().entryMissing();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(reload).not.toHaveBeenCalled();
-  expect(bootText()).toMatch(/^This page did not open this time\.Try againCZ-\w{4}-\w{4} · \d\d:\d\d UTC · build d54c3c1$/);
+  expect(bootText()).toBe('Let’s give it another go! Try again');
+  expect(bootStamp()).toMatch(/^CZ-\w{4}-\w{4} \d\d:\d\dZ d54c3c1$/);
+  const failure = kept().at(-1);
   document.querySelector('#boot button').click();
+  expect(kept().at(-1)).toMatchObject({ status: 'retry', trace: failure.trace });
+  expect(document.querySelector('#boot [role=progressbar]')).not.toBeNull();
   await vi.advanceTimersByTimeAsync(0);
   expect(reload).toHaveBeenCalledOnce();
 });
@@ -143,7 +149,7 @@ it('shares one budget between the entry script and later files', async () => {
   expect((await freshDocument()).recoverChunkLoad(MISSING, { reload })).toBe(true);
   expect((await freshDocument()).recoverChunkLoad(MISSING, { reload })).toBe(false);
   bootDocument().entryMissing();
-  expect(bootText()).toContain('did not open');
+  expect(bootText()).toContain('Try again');
 });
 
 it('does not count files that the reload of the entry script cut off', async () => {
@@ -163,7 +169,7 @@ it('leaves a started app, images and an offline page alone', async () => {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
   bootDocument().entryMissing();
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(bootText()).toContain('No internet right now.');
+  expect(bootText()).toContain('We need internet to play.');
   expect(reload).not.toHaveBeenCalled();
 });
 
@@ -207,7 +213,7 @@ it('shows a photo code for a page that did not open, tells Perf at once, and for
   fetch.mockResolvedValue({ ok: true });
   spendReloads();
   bootDocument().entryMissing();
-  const [code] = /CZ-\w{4}-\w{4}/.exec(bootText());
+  const [code] = /CZ-\w{4}-\w{4}/.exec(bootStamp());
   expect(fetch).toHaveBeenCalledOnce();
   const [url, options] = fetch.mock.calls[0];
   expect([url, options.credentials, options.headers]).toEqual([ENDPOINT, 'omit', { 'Content-Type': 'text/plain' }]);
@@ -232,7 +238,7 @@ it('makes the same codes as the shared encoder', () => {
     vi.spyOn(crypto, 'getRandomValues').mockImplementation(bytes => { bytes.set(trace.match(/../g).map(pair => parseInt(pair, 16))); return bytes; });
     spendReloads();
     bootDocument().entryMissing();
-    expect([stage, bootText()]).toEqual(['chunk', expect.stringContaining(code)]);
+    expect([stage, bootStamp()]).toEqual(['chunk', expect.stringContaining(code)]);
   }
   expect.assertions(1);
 });
@@ -240,7 +246,7 @@ it('makes the same codes as the shared encoder', () => {
 it.each([['with a retry to report', true], ['with none', false]])('tells Perf later what it could not tell at once, %s', async (_, missed) => {
   spendReloads();
   bootDocument().entryMissing();
-  const [code] = /CZ-\w{4}-\w{4}/.exec(bootText());
+  const [code] = /CZ-\w{4}-\w{4}/.exec(bootStamp());
   await vi.advanceTimersByTimeAsync(60_000);
   const [held] = kept();
   expect(held).toMatchObject({ photo_code: code, build: BUILD });
@@ -266,13 +272,13 @@ it('waits for another page where the policy allows no Perf address, and counts o
   bootDocument().entryMissing();
   expect(fetch).not.toHaveBeenCalled();
   expect(kept().map(event => event.error_class)).toEqual(['chunk_load', 'chunk_load', 'chunk_load', 'offline']);
-  expect(decodePhotoCode(/CZ-\w{4}-\w{4}/.exec(bootText())[0])).toMatchObject({ errorClass: 'offline' });
+  expect(decodePhotoCode(/CZ-\w{4}-\w{4}/.exec(bootStamp())[0])).toMatchObject({ errorClass: 'offline' });
 });
 
 it('shows and tells a failure even when storage is refused', () => {
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('denied'); });
   bootDocument().entryMissing();
-  expect(bootText()).toMatch(/did not open this time.*CZ-/);
+  expect(bootStamp()).toMatch(/^CZ-/);
   expect(fetch).toHaveBeenCalledOnce();
 });
 
@@ -283,7 +289,7 @@ it('covers an app without its styles until the reload, and reports it without a 
   const { loaded } = bootDocument({ styles: STYLES });
   startApp();
   loaded();
-  expect(document.querySelector('body > [role="status"]')).toHaveTextContent('Still loading…');
+  expect(document.querySelector('body > [role="status"]')).toHaveTextContent('Loading your games');
   expect(document.getElementById('root').inert).toBe(true);
   await vi.advanceTimersByTimeAsync(0);
   expect(reload).toHaveBeenCalledOnce();

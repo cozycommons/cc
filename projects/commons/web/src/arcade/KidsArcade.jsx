@@ -16,6 +16,8 @@ import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
 import {useGameEntry} from './kidsHistory.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
+import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
+import {sender} from '../perf/perfClient.js';
 import {IncidentQR} from '../perf/IncidentStamp.jsx';
 import {deviceLine, errorClassOf, isIncident, stampFor, traceIds} from '../perf/incident.js';
 import {makeLaunchId, navigationType, packageDigest, postLoadReport} from '../perf/loadFacts.js';
@@ -1195,12 +1197,17 @@ function KidsArcade({session}) {
     }, REOPEN_LIMIT_MS);
     return () => clearTimeout(timer);
   }, [reopening]);
+  const reportRetry = useCallback((record) => {
+    if (!record?.photoCode) return;
+    sender.emit({trace: record.trace, game: record.game, surface: 'kids', stage: decodePhotoCode(record.photoCode).stage, status: 'retry'});
+  }, []);
   const retryLaunch = useCallback(() => {
+    reportRetry(telemetryRef.current);
     const game = launch?.source || waiting;
     if (!game || reopen(false)) return;
     exitGame();
     retryGame(game);
-  }, [exitGame, launch, reopen, retryGame, waiting]);
+  }, [exitGame, launch, reopen, reportRetry, retryGame, waiting]);
 
   // Retry a missing page or startup script once before showing the failure. Never restart a game in progress.
   useLayoutEffect(() => {
@@ -1315,8 +1322,12 @@ function KidsArcade({session}) {
 
           {message && (
             <div className="kids-notice" role="status">
+              {!bundle && !trouble && <span className="kids-loading-wheel" aria-hidden="true" />}
               <span>{message}</span>
-              {trouble?.retry && <button type="button" className="kids-pill" onClick={trouble.retry}>Try again</button>}
+              {trouble?.retry && <button type="button" className="kids-pill" onClick={() => {
+                reportRetry(trouble.incident?.trace === shelfTelemetryRef.current?.trace ? shelfTelemetryRef.current : telemetryRef.current);
+                trouble.retry();
+              }}>Try again</button>}
               {trouble?.incident && <KidsReport key={trouble.incident.code} {...trouble.incident} />}
             </div>
           )}

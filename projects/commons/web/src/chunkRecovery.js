@@ -2,7 +2,7 @@ import { newTraceId } from '@cozy/perf/trace.mjs';
 import { sender } from './perf/perfClient.js';
 import { wasOptional } from './optionalImport.js';
 
-// The same budget as public/assets/boot.js, which does this job when the entry script itself is missing.
+// The same budget as boot.js, which does this job when the entry script itself is missing.
 const RELOADS = 'cozy.reloads.v1';
 const MISSED = 'cozy.boot.missed.v1';
 const FAILED = 'cozy.boot.failed.v1';

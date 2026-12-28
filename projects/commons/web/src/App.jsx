@@ -1,3 +1,4 @@
+import {KidsOpening} from './KidsOpening.jsx';
 import React from 'react';
 import CspBoundary from './CspBoundary.jsx';
 import { lazyWithRecovery } from './lazyWithRecovery.js';
@@ -124,7 +125,7 @@ export default function App() {
           <Route path="/arcade/launcher" element={<React.Suspense fallback={<ArcadeSkeleton page />}><LauncherPage /></React.Suspense>} />
           <Route path="/arcade/profile/:handle?" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeProfile}><ArcadeProfile /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/saves" element={<React.Suspense fallback={<ArcadeSkeleton page />}><PreloadedSupabaseRoute load={loadArcadeSaves}><ArcadeSaves /></PreloadedSupabaseRoute></React.Suspense>} />
-          <Route path="/arcade/kids" element={<React.Suspense fallback={<div role="status" style={{position: 'fixed', inset: 0, display: 'grid', placeItems: 'center', background: 'linear-gradient(#8FD3F0, #D9F1F4 52%, #9CCB78 52%)', color: '#3B322B', font: '800 22px system-ui, sans-serif'}}>Loading Cozy Kids…</div>}><PreloadedSupabaseRoute load={loadKidsArcade}><KidsArcade /></PreloadedSupabaseRoute></React.Suspense>} />
+          <Route path="/arcade/kids" element={<React.Suspense fallback={<KidsOpening />}><PreloadedSupabaseRoute load={loadKidsArcade}><KidsArcade /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/halo/:code?" element={<React.Suspense fallback={<p>Opening Cozy Halo…</p>}><PreloadedSupabaseRoute load={loadHaloLobby}><HaloLobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/h1/:code?" element={<React.Suspense fallback={<p>Opening Cozy MWR…</p>}><PreloadedSupabaseRoute load={loadH1Lobby}><H1Lobby /></PreloadedSupabaseRoute></React.Suspense>} />
           <Route path="/arcade/openbf/:code?" element={<React.Suspense fallback={<p>Opening Battlefront lobby…</p>}><PreloadedSupabaseRoute load={loadOpenbfLobby}><OpenbfLobby /></PreloadedSupabaseRoute></React.Suspense>} />

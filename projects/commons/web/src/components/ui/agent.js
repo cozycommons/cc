@@ -1,4 +1,4 @@
-import { optionalImport } from "@/optionalImport"
+import { optionalImport } from "../../optionalImport.js"
 
 export { getPageAgent } from "./page-agent"
 

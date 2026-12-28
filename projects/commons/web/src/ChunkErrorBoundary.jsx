@@ -28,6 +28,8 @@ export default class ChunkErrorBoundary extends React.Component {
   render() {
     if (!this.state.failed) return this.props.children;
     const { incident } = this.state;
+    const custom = this.props.renderIncident?.(incident);
+    if (custom) return custom;
     return (
       <div role="alert" style={{ padding: '2rem 1rem', textAlign: 'center', fontFamily: 'system-ui, sans-serif' }}>
         <p style={{ marginBottom: '0.75rem' }}>This page couldn’t load. Please try again later.</p>

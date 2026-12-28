@@ -236,7 +236,7 @@ minutes. The first can run immediately. Later attempts wait five and fifteen
 seconds. The tab records attempts in `sessionStorage` before reloading. Automatic
 recovery stops if storage is blocked or the browser reports it is offline.
 
-`chunkRecovery.js` handles lazy chunks and their styles. `public/assets/boot.js`
+`chunkRecovery.js` handles lazy chunks and their styles. `src/boot.js`
 handles the entry script and stylesheet of `index.html`. Both revalidate module
 preloads before reloading because WebKit can reuse a previous preload failure.
 If the browser cannot fetch the recovery script itself, the shelf watchdog can

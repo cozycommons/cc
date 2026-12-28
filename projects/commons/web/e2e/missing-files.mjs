@@ -6,6 +6,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {parseArgs} from 'node:util';
+import {readQr} from '../src/perf/readQr.js';
 import {decodePhotoCode} from '../../../../packages/cozy-perf/src/photoCode.mjs';
 import {ensureBuild, listen, openChrome, servePages} from './chrome.mjs';
 
@@ -66,11 +67,16 @@ async function visit({path = '/arcade/kids', size = [390, 664], gone = () => fal
   return {seen, js, until, shot, tab, origin};
 }
 
-const FAILED = "document.getElementById('boot')?.textContent.includes('did not open')";
+const FAILED = "Boolean(document.querySelector('#boot button svg'))";
+const readStamp = async page => {
+  const svg = await page.js(`document.querySelector('#boot button svg').getAttribute('viewBox')`);
+  const path = await page.js(`document.querySelector('#boot button svg path').getAttribute('d')`);
+  return readQr({getAttribute: () => svg, querySelector: () => ({getAttribute: () => path})});
+};
 const OPEN = "!document.getElementById('boot') && Boolean(document.querySelector('.kids-shell'))";
 // What a person sees, not only what is in the document: the last screenshot of this screen was blank.
 const VISIBLE = `(() => {
-  const all = [document.getElementById('boot'), ...document.querySelectorAll('#boot button, #boot small')];
+  const all = [document.getElementById('boot'), ...document.querySelectorAll('#boot button')];
   return all.length === 3 && all.every((each) => {
     const box = each.getBoundingClientRect();
     const top = document.elementFromPoint(box.x + box.width / 2, box.y + Math.min(box.height / 2, innerHeight - 1));
@@ -86,7 +92,7 @@ const checks = {
     assert.equal(page.seen.documents, 4);
     assert.equal(await page.js(VISIBLE), true);
     await page.shot('entry-missing-phone');
-    const [code] = /CZ-\w{4}-\w{4}/.exec(await page.js("document.getElementById('boot').textContent"));
+    const [code] = /CZ-\w{4}-\w{4}/.exec(await readStamp(page));
     await sleep(300);
     assert.equal(page.seen.events.length, 1);
     const [event] = page.seen.events;
@@ -106,7 +112,7 @@ const checks = {
     let down = true;
     const page = await visit({before: SPENT, gone: (file, documents) => documents < 2 && file === ENTRY, perfDown: () => down});
     await page.until(FAILED, 'the failure screen');
-    const [code] = /CZ-\w{4}-\w{4}/.exec(await page.js("document.getElementById('boot').textContent"));
+    const [code] = /CZ-\w{4}-\w{4}/.exec(await readStamp(page));
     await sleep(300);
     assert.equal(page.seen.refused, 1);
     down = false;
@@ -119,6 +125,8 @@ const checks = {
   },
   async 'the entry script comes back: the page opens and nothing is told as a failure'() {
     const page = await visit({gone: (file, documents) => documents < 3 && file === ENTRY});
+    await page.until("document.querySelector('#boot [role=progressbar]')", 'loading bar');
+    await page.shot('loading');
     await page.until(OPEN, 'Cozy Kids');
     await sleep(500);
     assert.equal(page.seen.documents, 3);
@@ -127,7 +135,7 @@ const checks = {
   },
   async 'the styles are missing: the app is covered until the reload that brings them'() {
     const page = await visit({gone: (file, documents) => documents < 3 && file === STYLE});
-    await page.until("document.querySelector('body > [role=status]')?.textContent === 'Still loading…' && document.getElementById('root').inert", 'the cover');
+    await page.until("document.querySelector('body > [role=status] [role=progressbar]') && document.getElementById('root').inert", 'the cover');
     await page.until(`${OPEN} && !document.getElementById('root').inert && document.readyState === 'complete' && [...document.styleSheets].length > 0`, 'Cozy Kids with its styles');
     assert.equal(page.seen.documents, 3);
   },

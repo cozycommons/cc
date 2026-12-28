@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client'
 import '@cozy/design-system/commons/tokens.css'
 import './index.css'
 import App from './App.jsx'
+import {KidsOpening} from './KidsOpening.jsx'
+import {isKids} from './kidsRetry.js'
 import ChunkErrorBoundary from './ChunkErrorBoundary.jsx'
 import { installChunkRecovery } from './chunkRecovery.js'
 
@@ -24,7 +26,7 @@ async function boot() {
 
   ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
-      <ChunkErrorBoundary><App /></ChunkErrorBoundary>
+      <ChunkErrorBoundary renderIncident={incident => isKids(location.pathname) ? <KidsOpening incident={incident} /> : null}><App /></ChunkErrorBoundary>
     </React.StrictMode>,
   )
 }

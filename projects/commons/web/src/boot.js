@@ -1,3 +1,6 @@
+import {encodePhotoCode} from '../../../../packages/cozy-perf/src/photoCode.mjs';
+import {isKids, showKidsRetry} from './kidsRetry.js';
+
 // Runs beside the entry script, because nothing in it can help when it is the file that is missing: during a release
 // one server's page can name files that only the other server has. `chunkRecovery.js` shares this budget for later files.
 (() => {
@@ -10,10 +13,6 @@
   const FAILED_KEPT = 5;
   // Pages whose connect-src has no Perf address (`documentKind` in csp.js). Their report waits for another page.
   const SILENT = /^\/(account|oauth\/consent|fridge)(\/|$)/i;
-  // From packages/cozy-perf/src/photoCode.mjs, which this file cannot import. A test reads these codes back with it.
-  const SYMBOLS = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-  const CHUNK_STAGE = 6;
-  const ERROR_CLASSES = {offline: 3, chunk_load: 10};
   const styles = [...document.querySelectorAll('link[rel="stylesheet"]')].filter(({href}) => href.startsWith(new URL('/assets/', document.baseURI)));
   // React replaces this text, so it is only there while the app has not started.
   const boot = () => document.getElementById('boot');
@@ -43,17 +42,6 @@
 
   const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 
-  function photoCode(errorClass, trace) {
-    const all = (CHUNK_STAGE * 16 + ERROR_CLASSES[errorClass]).toString(2).padStart(7, '0') + parseInt(trace.slice(0, 7), 16).toString(2).padStart(28, '0');
-    const values = all.match(/.{5}/g).map((five) => parseInt(five, 2));
-    const sum = values.reduce((sofar, value) => {
-      const next = (sofar ^ value) << 1;
-      return next > 31 ? next ^ 37 : next;
-    }, 0);
-    const body = [...values, sum].map((value) => SYMBOLS[value]).join('');
-    return `CZ-${body.slice(0, 4)}-${body.slice(4)}`;
-  }
-
   function changeFailed(change) {
     try {
       localStorage.setItem(FAILED, JSON.stringify(change([].concat(JSON.parse(localStorage.getItem(FAILED)) ?? []))));
@@ -79,9 +67,17 @@
       ...(/^[0-9a-f]{7,40}$/.test(build) && {build}),
     };
     // Without `text` the app is up and only its styles are missing, so there is no code on the screen to report.
-    if (text) event.photo_code = photoCode(errorClass, event.trace);
+    if (text) event.photo_code = encodePhotoCode({stage: 'chunk', errorClass, trace: event.trace});
     tell(event);
     if (!text) return;
+    if (isKids(location.pathname)) {
+      const compact = `${event.photo_code} ${new Date(event.at).toISOString().slice(11, 16)}Z ${build.slice(0, 7) || 'local'}`;
+      showKidsRetry(text, compact, () => {
+        tell({...event, id: newId(), at: Date.now(), status: 'retry', photo_code: undefined});
+        void askAgain().then(() => location.reload());
+      }, errorClass === 'offline');
+      return;
+    }
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = 'Try again';
@@ -104,6 +100,7 @@
     over.setAttribute('role', 'status');
     over.textContent = 'Still loading…';
     over.style.cssText = 'position:fixed;inset:0;z-index:2147483647;margin:0;padding:45vh 20px 0;background:#D9F1F4;color:#3B322B;text-align:center;font:800 22px system-ui,sans-serif';
+    if (isKids(location.pathname)) showKidsRetry(over);
     document.body.append(over);
   }
 
@@ -118,11 +115,13 @@
       return;
     }
     window.cozyReloading = true;
-    if (text) text.textContent = 'Still loading…';
+    if (text && isKids(location.pathname)) showKidsRetry(text);
+    else if (text) text.textContent = 'Still loading…';
     else cover();
     setTimeout(() => { void askAgain().then(() => location.reload()); }, wait);
   }
 
+  if (boot() && isKids(location.pathname)) showKidsRetry(boot());
   addEventListener('error', ({target}) => {
     if (boot() && target?.tagName === 'SCRIPT' && target.type === 'module') missing(boot());
   }, true);

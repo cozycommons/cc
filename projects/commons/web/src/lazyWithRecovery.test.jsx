@@ -2,6 +2,7 @@ import React, { Suspense } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { lazyPartWithRecovery, lazyWithRecovery } from './lazyWithRecovery.js';
+import {KidsOpening} from './KidsOpening.jsx';
 import ChunkErrorBoundary from './ChunkErrorBoundary.jsx';
 import { recoverChunkLoad, reloadFresh } from './chunkRecovery.js';
 import { decodePhotoCode } from '@cozy/perf/photoCode.mjs';
@@ -96,4 +97,18 @@ it.each([
     vi.useRealTimers();
     recoverChunkLoad.mockReturnValue(false);
   }
+});
+
+it('uses the Kids retry screen with a scannable report and records a tap on the same trace', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const emit = vi.spyOn(sender, 'emit');
+  const Broken = () => { throw new TypeError('failed'); };
+  render(<ChunkErrorBoundary renderIncident={incident => <KidsOpening incident={incident} />}><Broken /></ChunkErrorBoundary>);
+  const alert = screen.getByRole('alert');
+  expect(alert.textContent).not.toMatch(/CZ-|UTC|build|js_error/);
+  const [event] = emit.mock.calls[0];
+  expect(readQr(screen.getByRole('button', {name: 'Copy game report'}).querySelector('svg'))).toContain(event.photo_code);
+  fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
+  expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({status: 'retry', trace: event.trace}));
+  expect(screen.getByRole('progressbar')).toBeVisible();
 });
