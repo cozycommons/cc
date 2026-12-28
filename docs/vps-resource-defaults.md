@@ -39,13 +39,29 @@ Follow the placement order before adding any new container on `cozy-vps`:
 
 ## 4. Elasticity & cgroup v2 QoS prioritization
 
-On `cozy-vps`, containers should burst freely when the host is idle while strictly protecting interactive latency under load (`/usr/local/sbin/cozy-qos-apply.sh` + `cozy-qos.timer`):
+On `cozy-vps`, containers should burst freely when the host is idle while strictly protecting interactive latency under load ([`cozy-qos-apply.sh`](../scripts/cozy-qos-apply.sh), installed in `/usr/local/sbin` and run by `cozy-qos.timer`):
 
 | Tier | Workload examples | CPU shares | Memory policy |
 | --- | --- | ---: | --- |
-| **Tier 0 — Real-Time / Interactive** | `coolify-proxy`, `cozy-commons` API & web, `cozy-halo-server` (when awake), `cc-apps-hosted-proxy` | `2048` | Protected `memory.low` floor (`32–64 MiB`) + elastic burst |
-| **Tier 1 — Elastic Batch / Secondary** | `crowdset`, `chat`, `cc-apps-hosted-manager` | `256` | Soft throttle `memory.high` (`128 MiB–1 GiB`) so cold pages smoothly compress into `zram0` before hitting hard limits |
+| **Tier 0 — Real-Time / Interactive** | `coolify-proxy`, `backend`, `frontend`, `cozy-halo-server` and `cozy-mcbeta-server` (when awake), `cc-apps-hosted-proxy` | `2048` | Protected `memory.low` floor (`16–64 MiB`) + elastic burst |
+| **Tier 1 — Elastic Batch / Secondary** | `Crowdset`, `Compute`, `chat-*`, `cc-apps-hosted-manager` | `256` | Soft throttle `memory.high` (`128 MiB–1 GiB`) so cold pages smoothly compress into `zram0` before hitting hard limits |
 | **Tier 2 — Control Plane & Builders** | `coolify`, `coolify-db`, `coolify-redis`, `coolify-sentinel`, `coolify-log-drain` | `256` | Soft throttle `memory.high` (`64–384 MiB`) so background jobs never add latency to live traffic |
+
+The script matches container names and the `coolify.resourceName` or `coolify.name` label,
+so a redeploy or a new app UUID keeps its tier. It lists containers without a tier and leaves
+them alone. It also raises `memory.low` on the parent slice to the sum of the container floors,
+because the kernel ignores a child's floor above its parent's. To add or move a workload, edit the two
+`profile_for_` functions, then preview with `sudo cozy-qos-apply.sh --dry-run`.
+
+Hard limits are separate. `cozy-env configure-limits <app>` sets them from the Dockerfile
+path, or from the image name for GHCR apps:
+
+| GHCR image | Memory | CPUs | Images kept |
+| --- | ---: | ---: | ---: |
+| `commons-web` | `256m` | `1` | 2 |
+| `commons-compute` | `512m` | `1` | 2 |
+| `commons-crowdset` | `2g` | `2` | 2 |
+| `commons-backend` | unchanged | unchanged | 2 |
 
 ## 5. Disk, storage & host hygiene defaults
 
@@ -58,6 +74,10 @@ On `cozy-vps`, containers should burst freely when the host is idle while strict
   - `zstd` `zram0` (`1.5 GiB`, priority `100`) ahead of a minimal `512 MB` emergency `/swapfile` (priority `-1`).
   - Hourly [release cleanup](../scripts/vps_disk.py) keeps container references,
     one prior release per managed repository, and newer builds in flight.
+    It covers source-built Coolify images and the `sha-` tags of the four
+    `ghcr.io/cozycommons/commons-*` images. It counts distinct image IDs, so
+    several tags on one image never use up the rollback slot. It never removes
+    `main` or any other tag.
     BuildKit targets 8 GiB of private cache. Shared and busy layers can
     push the reported total higher. Never combine this with an unconditional
     weekly image prune, which deletes rollback releases.
@@ -66,7 +86,9 @@ On `cozy-vps`, containers should burst freely when the host is idle while strict
     80%. Fridge warns at 85% and alerts at 95% or on a missing mount. Memory
     warns below 2 GiB and alerts below 1 GiB. When `/etc/cozy-alerts/ntfy-topic`
     (root-only mode `0600`) is present, critical conditions and recoveries also
-    dispatch external alerts with a one-hour re-alert cooldown.
+    dispatch external alerts with a one-hour re-alert cooldown. An alert clears
+    after two healthy checks in a row, so a value near its limit does not flap.
+    Coolify service UUIDs are removed from container names in external alerts.
   - Hourly `--apply` also caps local Coolify database dumps to the newest 14
     files without inspecting their contents, and daily `cozy-verify-backups`
     (06:40 UTC) verifies backup freshness and runs non-destructive SQLite/volume

@@ -3,16 +3,36 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.js\" && vitest run",
+    "build:frontend": "vite build",
+    "deploy:check": "npm run typecheck && npm test && npm run build:frontend",
+    "build": "npm run build:frontend && npx wrangler deploy --dry-run"
   },
+  "cozy": { "api": "http" },
   "dependencies": {
-    "three": "^0.180.0"
+    "@cozy/app": "file:../../packages/cozy-app",
+    "three": "0.180.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "vite": "^6.4.1"
+    "@cloudflare/workers-types": "5.20261129.1",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261127.1-beta",
+    "typescript": "5.9.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.169.1"
+  },
+  "overrides": {
+    "miniflare": {
+      "ws": "8.23.0"
+    }
   }
 }

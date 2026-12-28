@@ -6,6 +6,7 @@ as short-lived presigned HTTPS GET/PUT URLs.
 
 from functools import lru_cache
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -264,6 +265,41 @@ def _has_audio(info: dict) -> bool:
     return any(stream.get('codec_type') == 'audio' for stream in info.get('streams', []))
 
 
+def _seconds(entry: dict) -> float | None:
+    """A probed format or stream duration, or None if it is absent or unusable."""
+    try:
+        seconds = float(entry['duration'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return seconds if math.isfinite(seconds) and seconds > 0 else None
+
+
+def _kept_streams(info: dict) -> list[dict]:
+    """The tracks a proxy keeps: the main video and the first audio, if any."""
+    audio = [stream for stream in info.get('streams', []) if stream.get('codec_type') == 'audio']
+    return [_video_stream(info), *audio[:1]]
+
+
+def _verify_proxy_duration(source: dict, proxy: dict) -> None:
+    """Reject a proxy that `-fs` or a damaged source cut short; ffmpeg still exits 0 for both."""
+    actual = _seconds(proxy.get('format', {}))
+    if actual is None:
+        raise RuntimeError('Proxy has no playable duration')
+    # `-fs` can end one track long before the other, so compare tracks when their lengths are
+    # known. The container length also counts source tracks that the proxy leaves out.
+    expected = [_seconds(stream) for stream in _kept_streams(source)]
+    produced = [_seconds(stream) or actual for stream in _kept_streams(proxy)]
+    if None in expected or len(expected) != len(produced):
+        expected, produced = [_seconds(source.get('format', {}))], [actual]
+    for want, got in zip(expected, produced):
+        if want is None:
+            continue
+        # Allow for frame rounding and audio padding, not for a missing ending.
+        tolerance = max(0.5, min(2.0, want * 0.01))
+        if got < want - tolerance:
+            raise RuntimeError(f'Proxy is truncated: {got:.1f}s of {want:.1f}s')
+
+
 def _display_dims(stream: dict) -> tuple[int, int]:
     width, height = int(stream.get('width', 0)), int(stream.get('height', 0))
     if not (0 < width <= 8192 and 0 < height <= 8192):
@@ -505,6 +541,7 @@ def generate_proxy_job(value: GenerateProxyInput, workdir: Path) -> GenerateProx
                 stdin=subprocess.DEVNULL,
                 check=True,
             )
+            _verify_proxy_duration(info, _probe(proxy))
             _upload_file(value.outputs['proxy'].url, value.outputs['proxy'].headers, proxy)
             uploaded.append('proxy')
 

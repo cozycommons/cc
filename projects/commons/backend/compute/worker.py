@@ -10,14 +10,23 @@ import sys
 import threading
 import time
 
+import httpx
+
 from .client import Client
-from .jobs import MAX_JOBS, Registry, Resources, retention_seconds
-from .runner import serve, write_status
+from .jobs import LEASE_SECONDS, MAX_JOBS, Registry, Resources, retention_seconds
+from .runner import failure_category, serve, write_status
 from .process import run as run_process
 
 
 HEARTBEAT_SECONDS = 15
 PRUNE_INTERVAL_SECONDS = 3600
+PUBLISH_RETRY_SECONDS = (1, 2, 4, 8)  # Waits between attempts to publish a finished result.
+
+
+def is_transient(exc):
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500
+    return isinstance(exc, (httpx.TransportError, ConnectionError, TimeoutError))
 
 
 class Source:
@@ -78,6 +87,12 @@ class Source:
 
     def execute(self, job, directory):
         identity = {'job': job['id'], 'claim': job['claim']}
+        started = time.monotonic()
+
+        def renewed_lease():
+            return min(time.monotonic() + LEASE_SECONDS, started + job['timeout_seconds'])
+
+        lease = renewed_lease()
         try:
             spec = self.registry.get(job['type'])
             if not Resources(**job['resources']).fits(self.capacity) or not spec.resources.fits(self.capacity):
@@ -89,18 +104,39 @@ class Source:
                    if key not in ('CC_COMPUTE_WORKER_TOKEN', 'CC_COMPUTE_PROJECT_TOKENS', 'CROWDSET_WORKER_TOKEN')}
             with (directory / 'worker.log').open('wb') as log:
                 def heartbeat():
+                    nonlocal lease
                     write_status(self.root, 'rendering', job['id'])
+                    renewed = renewed_lease()  # Measured before the call, so never later than the server's.
                     self.client.call('worker/heartbeat', {**identity, 'progress': {'stage': 'running'}})
+                    lease = renewed
                 run_process([sys.executable, '-m', 'compute.execute', str(directory)], log,
                             min(spec.timeout_seconds, job['timeout_seconds']), heartbeat,
                             env=env, interval=HEARTBEAT_SECONDS)
             result = json.loads((directory / 'result.json').read_text())
-            self.client.call('worker/finish', {**identity, 'result': result})
         except Exception as exc:
             try:
                 self.client.call('worker/finish', {**identity, 'error': str(exc)[:1000]})
             except Exception:
                 pass  # Expiry recovers the job if the server cannot be reached.
+            return
+        self.publish(identity, result, lease)
+
+    def publish(self, identity, result, lease):
+        """Send a finished result, retrying transient failures while the lease lasts.
+
+        The server replays an identical result, so a lost response is safe to repeat.
+        The job itself succeeded, so a failure here is never reported as a job error.
+        """
+        for delay in (*PUBLISH_RETRY_SECONDS, None):
+            try:
+                self.client.call('worker/finish', {**identity, 'result': result})
+                return
+            except Exception as exc:
+                if delay is None or not is_transient(exc) or time.monotonic() + delay >= lease:
+                    print(f"Could not publish the result of job {identity['job']}: {failure_category(exc)}",
+                          file=sys.stderr, flush=True)
+                    return
+            time.sleep(delay)
 
 
 def configured_max_jobs():

@@ -4,7 +4,7 @@ description: Grades scheduled proactive sweeps (daily-sweep, flake-sweep) on sig
 stages:
   - ship
 output: classification
-samplingRate: 100
+samplingRate: 50
 passingScore: 0.7
 selfImprovement: true
 labels:

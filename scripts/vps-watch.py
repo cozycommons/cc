@@ -2,6 +2,7 @@
 """External uptime watchdog for Cozy Commons production services."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -29,7 +30,7 @@ PROBES = (
     ("web_healthz", "https://cozycommons.dev/healthz", "text_ok"),
     ("web_version", "https://cozycommons.dev/version.json", "json_sha"),
     ("compute_health", "https://compute.cozycommons.dev/compute/health", "json_ok"),
-    ("crowdset_health", "https://cozycommons.dev/crowd-set/health", "status_200"),
+    ("crowdset_health", "https://cozycommons.dev/crowd-set/health", "json_status_ok"),
 )
 
 
@@ -63,11 +64,14 @@ def probe_url(url, kind, timeout=10):
         body = response.read(64 * 1024)
         if status != 200:
             raise Failure(f"HTTP {status}")
-        if kind == "status_200":
-            return
+        # The web app answers unknown paths with a 200 page, so a status alone proves nothing.
+        media_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        expected = "text/plain" if kind == "text_ok" else "application/json"
+        if media_type != expected:
+            raise Failure(f"expected {expected}")
         if kind == "text_ok":
-            if not body.strip():
-                raise Failure("empty body")
+            if body.strip() != b"ok":
+                raise Failure("unexpected body")
             return
         data = json.loads(body)
         if kind == "json_ready":
@@ -75,6 +79,9 @@ def probe_url(url, kind, timeout=10):
                 raise Failure("not ready")
         elif kind == "json_ok":
             if data.get("ok") is not True:
+                raise Failure("not ok")
+        elif kind == "json_status_ok":
+            if data.get("status") != "ok":
                 raise Failure("not ok")
         elif kind == "json_sha":
             sha = str(data.get("git_sha") or "").strip()
@@ -108,14 +115,22 @@ def sample(retries=1, retry_delay=2):
 
     run("connectivity", ONLINE_URL, "online", attempts=1)
     if checks["connectivity"]["status"] == "ok":
-        for name, url, kind in PROBES:
-            run(name, url, kind, attempts=retries)
+        pool = ThreadPoolExecutor(max_workers=len(PROBES))
+        try:
+            for future in [pool.submit(run, *probe, attempts=retries) for probe in PROBES]:
+                future.result()
+        finally:
+            # A stuck probe must not hold up the timeout alarm.
+            pool.shutdown(wait=False, cancel_futures=True)
+        checks = {name: checks[name] for name in ("connectivity", *(probe[0] for probe in PROBES))}
         if any(r["status"] == "failed" for r in checks.values()):
             run("connectivity", ONLINE_URL, "online", attempts=1)
     return checks
 
 
 def decide(state, checks, now, finished=None):
+    """Return (status, message). With a failure message, state["alerting"] names the probes it reports."""
+    state.pop("alerting", None)
     active = set(state.get("active", []))
     elapsed = (time.time() if finished is None else finished) - now
     if checks["connectivity"]["status"] != "ok" or elapsed >= INTERVAL:
@@ -125,8 +140,9 @@ def decide(state, checks, now, finished=None):
     consecutive = 0 <= now - state.get("at", 0) < 2 * INTERVAL
     confirmed = failed.intersection(state.get("pending", [])) if consecutive else set()
     state.update(at=now, pending=sorted(failed))
-    if confirmed and (not active or now - state.get("sent", 0) >= COOLDOWN):
+    if confirmed and (not confirmed.issubset(active) or now - state.get("sent", 0) >= COOLDOWN):
         reasons = [f"{k} ({checks[k].get('error', 'failed')})" for k in sorted(confirmed)]
+        state["alerting"] = sorted(confirmed)
         return "failed", "Cozy VPS uptime alert: " + ", ".join(reasons)
     if active and not failed:
         return "ok", "Cozy VPS uptime recovered: all production probes passed"
@@ -145,10 +161,11 @@ def read_topic(topic_file=None, topic_env=None):
         return raw
     if not topic_file:
         return None
-    path = Path(topic_file)
-    if not path.exists():
+    try:
+        fd = os.open(topic_file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
         return None
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW)) as handle:
+    with os.fdopen(fd) as handle:
         info = os.fstat(handle.fileno())
         if (
             not stat.S_ISREG(info.st_mode)
@@ -156,7 +173,7 @@ def read_topic(topic_file=None, topic_env=None):
             or info.st_uid != os.getuid()
         ):
             raise Failure("expected private topic file")
-        topic = handle.read().strip()
+        topic = handle.read(256).strip()
     if not TOPIC_RE.fullmatch(topic):
         raise Failure("invalid topic")
     return topic
@@ -211,9 +228,10 @@ def run_watch(dry, once, topic_file, topic_env, state_file):
                     result["notification"] = "sent"
             except Exception:
                 result["notification"] = "failed"
-            if result.get("notification") != "failed":
-                active = set(state.get("active", []))
-                state["active"] = sorted(active.union(state["pending"])) if status == "failed" else []
+            alerting = state.pop("alerting", [])
+            if result.get("notification") == "sent":
+                # Only probes named in a delivered alert count as active, so the rest still alert.
+                state["active"] = sorted({*state.get("active", []), *alerting}) if status == "failed" else []
                 state["sent"] = now
         state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         temp = state_path.with_suffix(".tmp")
@@ -249,7 +267,7 @@ def main(argv=None):
         return 0
     os.umask(0o077)
     signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(RunExpired()))
-    signal.alarm(120)
+    signal.alarm(180)
     try:
         result = run_watch(
             dry=args.dry_run,
@@ -269,4 +287,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    code = main()
+    sys.stdout.flush()
+    # A normal exit would wait for a probe thread that is still stuck after the alarm.
+    os._exit(code)

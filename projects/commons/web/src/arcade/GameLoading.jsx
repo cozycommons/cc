@@ -84,7 +84,7 @@ export default function GameLoading({game, loading = WAITING, art = null, onRetr
   const best = useRef(0);
   best.current = Math.max(best.current, asked, loading.at);
   const at = best.current;
-  const whole = Math.round(at * 100);
+  const whole = loading.stage === 'ready' ? 100 : Math.min(99, Math.round(at * 100));
   const step = loading.label || look.says[Math.min(look.says.length - 1, Math.floor(at * look.says.length))];
   const more = loading.more
     || (stuck ? 'The game did not open. Check your internet, then try again.' : slow && 'Still loading. The first time takes the longest.');

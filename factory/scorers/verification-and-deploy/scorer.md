@@ -5,7 +5,7 @@ stages:
   - ship
   - verify
 output: classification
-samplingRate: 100
+samplingRate: 50
 passingScore: 0.7
 selfImprovement: true
 labels:

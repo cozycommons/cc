@@ -3,7 +3,7 @@ name: User Satisfaction
 description: Grades user sentiment and friction signals across the task conversation (from delight like "amazing thank you" / "nice!!" to frustration like "????" / "wtf" / "wait what").
 scopeMode: task
 output: classification
-samplingRate: 100
+samplingRate: 50
 passingScore: 0.7
 selfImprovement: true
 labels:

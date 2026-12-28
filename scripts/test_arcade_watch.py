@@ -25,11 +25,15 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         body = self.rfile.read(int(self.headers.get('Content-Length', 0)))
         server.requests.append((self.path, self.headers.get('Authorization'), body))
-        status, mime, data = server.routes.get(self.path, (404, 'text/plain', b'private-error'))
+        entry = server.routes.get(self.path, (404, 'text/plain', b'private-error'))
+        status, mime, data = entry[:3]
+        extra = entry[3] if len(entry) > 3 else {}
         if isinstance(data, dict):
             data = json.dumps(data).encode()
         self.send_response(status)
         self.send_header('Content-Type', mime)
+        for name, value in extra.items():
+            self.send_header(name, value)
         if status == 307:
             self.send_header('Location', data.decode())
         self.end_headers()
@@ -272,6 +276,36 @@ class WatchTests(unittest.TestCase):
         with patch.dict(self.routes, {'/': (503, 'text/plain', b'private-error')}):
             self.assertEqual(self.sample(15)['notification'], 'failed')
         self.assertIn('recovered', self.sample(20)['message'])
+
+    def test_game_check_covers_pokemon_and_rejects_blocked_frame_ancestors(self):
+        (self.root / 'tester.key').write_text('cct_private-key')
+        (self.root / 'tester.key').chmod(0o600)
+        games = [
+            dict(id='pokemon-gen1', kind='web_bundle', group='Handheld Games', thumb_url='/cover'),
+            dict(id='halo-ce', kind='web_bundle', group='Xbox Games', thumb_url='/cover'),
+        ]
+        self.routes.update({
+            '/account/test-accounts/exchange': self.json({'access_token': 'private-token'}),
+            '/arcade/package': self.json({'games': games, 'version': '1'}),
+            '/arcade/sessions': self.json({'launch_url': self.base + '/arcade/w/private-ticket/'}),
+            '/arcade/w/private-ticket/': (
+                200, 'text/html', b'<script src="play.js"></script>',
+                {'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'"},
+            ),
+            '/arcade/w/private-ticket/play.js': (200, 'text/javascript', b'run()'),
+            '/cover': (200, 'image/png', b'image'),
+        })
+        failed = self.sample(0, dry=True)['checks']['game']
+        self.assertEqual((failed['status'], failed['stage'], failed['error']),
+                         ('failed', 'frame policy', 'frame-ancestors blocks Kids'))
+        choices = [json.loads(body)['game'] for p, _, body in self.server.requests if p == '/arcade/sessions']
+        self.assertEqual(choices, ['pokemon-gen1'])
+
+        self.routes['/arcade/w/private-ticket/'] = (
+            200, 'text/html', b'<script src="play.js"></script>',
+            {'Content-Security-Policy': f"default-src 'none'; frame-ancestors {self.base}"},
+        )
+        self.assertEqual(self.sample(5, dry=True)['checks']['game']['status'], 'ok')
 
     def test_plist(self):
         plist = plistlib.loads(subprocess.check_output([sys.executable, SCRIPT, '--print-launchd']))
