@@ -58,7 +58,6 @@ def bradley_terry_elo(names: List[str], wins: np.ndarray, games: np.ndarray) -> 
 def analyze_tournament_json(path: Path) -> Dict:
     data = json.loads(path.read_text())
     names = data["bots"]
-    n = len(names)
     wins = np.array(data["wins_matrix"], dtype=np.float64)
     games = np.array(data["games_matrix"], dtype=np.float64)
     wr = np.divide(wins, np.maximum(games, 1.0))
