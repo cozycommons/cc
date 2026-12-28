@@ -31,8 +31,9 @@ _SCAN_BYTES = 16 << 20
 _PARSE_BYTES = 32 << 20
 _STAGING_BYTES = 64 << 20
 _BLOCK_ROWS = 512
-# Mean Q is a win chance. The margin only forgives rounding in the exporter.
-_Q_RANGE = (-0.05, 1.05)
+# Mean Q is the first choice's win chance plus a paired gain. The gain may come from a later round, so the sum can
+# reach -1 or 2. The margin forgives rounding in the exporter.
+_Q_RANGE = (-1.05, 2.05)
 
 
 def record_bytes(num_actions: Any) -> Any:

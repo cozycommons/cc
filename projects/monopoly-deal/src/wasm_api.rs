@@ -959,6 +959,7 @@ pub unsafe extern "C" fn md_wasm_call(ptr: *const u8, len: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::apex::CERTAIN_WIN;
     use crate::puzzles::Board;
     use crate::suphx_net::{tests::synthetic_model, Quant};
 
@@ -1254,14 +1255,16 @@ mod tests {
                     let state = &session.state;
                     assert!(winning.is_none_or(|turn| turn == state.turn_number), "the certain win never came");
                     let action = state.legal_actions()[best];
-                    if state.retraces(action) {
-                        assert_eq!(session.view.as_ref().unwrap().rating.lethal, Some((best, 1.0)), "{action:?}");
+                    let back = state.retraces(action);
+                    if back {
+                        let lethal = session.view.as_ref().unwrap().rating.lethal;
+                        assert!(lethal.is_some_and(|(i, p)| i == best && p >= CERTAIN_WIN), "{action:?} {lethal:?}");
                         winning = Some(state.turn_number);
-                    } else {
-                        let plan = ApexBot::new("coach", 0).plan(state, action);
-                        assert!(plan.iter().all(|(s, a)| !s.retraces(*a)), "{plan:?}");
-                        plans += (plan.len() > 1) as usize;
                     }
+                    // Nothing after that first move may go back as well.
+                    let plan = ApexBot::new("coach", 0).plan(state, action);
+                    assert!(plan.iter().skip(back as usize).all(|(s, a)| !s.retraces(*a)), "{plan:?}");
+                    plans += (plan.len() > 1) as usize;
                     flips += matches!(action, Action::FlipWild { .. }) as usize;
                     snap = step(&mut engine, best);
                 }

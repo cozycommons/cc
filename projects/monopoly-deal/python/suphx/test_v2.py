@@ -186,10 +186,11 @@ class DatasetTest(Case):
                      for i in range(2)]
             check_shards(ShardDataset.open([write_shard(self.dir / "q.mdsx2", "classic", 2, blobs)], self.dir))
 
-        for q in (7.0, 1.06, -0.06):
-            with self.subTest(q), self.assertRaisesRegex(ValueError, "not a win chance"):
+        for q in (7.0, 2.5, 2.06, -1.06, -1.5, np.nan, np.inf):
+            message = "not a win chance" if np.isfinite(q) else "not a usable number"
+            with self.subTest(q), self.assertRaisesRegex(ValueError, message):
                 check(q, 9)
-        for q, worlds in ((1.04, 9), (-0.04, 9), (7.0, 0)):
+        for q, worlds in ((1.2, 9), (2.0, 9), (-1.0, 9), (7.0, 0)):
             with self.subTest(q, worlds=worlds):
                 check(q, worlds)
 

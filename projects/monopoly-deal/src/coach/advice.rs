@@ -275,7 +275,7 @@ impl Coach<'_> {
     }
 
     fn draws(&self) -> String {
-        let n = if self.no_mercy() { 7usize.saturating_sub(self.mine().hand.len() - 1) } else { 2 };
+        let n = self.pass_go_draw();
         format!("{n} card{}", if n == 1 { "" } else { "s" })
     }
 

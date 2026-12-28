@@ -52,7 +52,7 @@
 //! The target projection reads the largest belief and the mean board over the opponents the action hits. These
 //! networks see `features_v2.rs` instead of `features.rs`.
 
-use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, WORLDS};
+use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, CERTAIN_WIN, WORLDS};
 use crate::bots::Bot;
 use crate::cards::Ruleset;
 use crate::coach::opponent_radar;
@@ -162,11 +162,8 @@ impl<'a> Reader<'a> {
         let weight = if self.quant == Quant::Int8PerRow {
             let scale = self.f32s(output)?;
             let steps = self.take(input * output)?;
-            steps
-                .chunks_exact(input)
-                .zip(&scale)
-                .flat_map(|(row, &s)| row.iter().map(move |&q| s * (q as i8) as f32))
-                .collect()
+            let rows = steps.chunks_exact(input).zip(&scale);
+            finite(rows.flat_map(|(row, &s)| row.iter().map(move |&q| s * (q as i8) as f32)).collect())?
         } else {
             self.floats(input * output)?
         };
@@ -606,6 +603,9 @@ pub(crate) struct Study {
     pub picks: Vec<usize>,
     /// The owner's win chance per world. Entry `k` belongs to `picks[k]`.
     pub values: Vec<Vec<f64>>,
+    /// How many worlds each pick has shared with the first one. Pooling a later round keeps only some of the values.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub shared: Vec<usize>,
     /// Everyone's win chances per world, owner first.
     seats: Vec<Vec<Vec<f32>>>,
     /// The search's verdict: each pick's gain over the first one, with its standard error. Both sides always saw
@@ -617,7 +617,7 @@ pub(crate) struct Study {
 impl Study {
     fn new(picks: Vec<usize>) -> Self {
         let n = picks.len();
-        Self { picks, values: vec![Vec::new(); n], seats: vec![Vec::new(); n], gains: vec![(0.0, 0.0); n] }
+        Self { picks, values: vec![Vec::new(); n], shared: vec![0; n], seats: vec![Vec::new(); n], gains: vec![(0.0, 0.0); n] }
     }
 
     fn add(&mut self, picks: &[usize], odds: Vec<Vec<Vec<f32>>>) {
@@ -625,6 +625,8 @@ impl Study {
             self.values[k].extend(worlds.iter().map(|p| p[0] as f64));
             self.seats[k].extend(worlds);
         }
+        let first = self.values[0].len();
+        self.shared.iter_mut().zip(&self.values).for_each(|(n, v)| *n = v.len().min(first));
     }
 
     /// Averages pick `k` with what a later round made of it in the same worlds.
@@ -1090,6 +1092,8 @@ impl DealFishBot {
             .lethal
             .filter(|&(a, _)| !(flips && is_flip(a)))
             .and_then(|(a, p)| Some((apex.twin[legal.iter().position(|&b| b == a)?], p)));
+        // A line this good is played without asking the network. Moving a wild back takes a certain win.
+        let sure = lethal.filter(|&(i, p)| p >= if stale[i] { CERTAIN_WIN } else { SURE_LETHAL });
         let leader = |scores: &[f64]| {
             let mut best = 0;
             for i in 1..legal.len() {
@@ -1101,7 +1105,7 @@ impl DealFishBot {
         };
         let mut best = leader(&score);
         if let Some(e) = eval.as_ref().filter(|_| mode == Mode::Previous && legal.len() > 1
-            && !lethal.is_some_and(|(_, p)| p >= SURE_LETHAL)) {
+            && sure.is_none()) {
             let mut adjusted = score.clone();
             self.tactics(state, legal, &apex, e, &mut adjusted);
             let next = leader(&adjusted);
@@ -1126,16 +1130,15 @@ impl DealFishBot {
         }
         let mut study = None;
         let settled_play = roams && !is_flip(legal[best]);
-        if matches!(mode, Mode::Search | Mode::Roam) && !settled_play && !lethal.is_some_and(|(_, p)| p >= SURE_LETHAL) && apex.utility[best].abs() < 0.9999 {
+        if matches!(mode, Mode::Search | Mode::Roam) && !settled_play && sure.is_none() && apex.utility[best].abs() < CERTAIN_WIN {
             (best, study) = self.search(state, legal, &apex, best, &mut score, eval.is_some(), mode == Mode::Search);
         }
-        if let Some((i, p)) = lethal.filter(|&(_, p)| p >= SURE_LETHAL) {
+        if let Some((i, p)) = sure {
             score[i] = score[i].max(score[best] + 0.01).max(logit(p));
             best = i;
         }
         // Only a finished game is certain, and then the planner knows better than the network.
-        let settled = apex.utility.get(best).is_some_and(|u| u.abs() >= 0.9999)
-            || lethal.is_some_and(|(_, p)| p >= SURE_LETHAL);
+        let settled = apex.utility.get(best).is_some_and(|u| u.abs() >= CERTAIN_WIN) || sure.is_some();
         let planner = score.get(best).copied().unwrap_or(0.0);
         let (slope, bias) = if baseline || eval.is_none() || settled {
             (1.0, 0.0)
@@ -1206,6 +1209,8 @@ fn calibration(ruleset: Ruleset, players: usize, mode: Mode) -> (f64, f64) {
 pub(crate) mod tests {
     use super::*;
     use crate::cards::CardKind;
+    use crate::puzzles::Board;
+    use crate::state::Flip;
 
     struct Writer {
         out: Vec<u8>,
@@ -1406,6 +1411,49 @@ pub(crate) mod tests {
                 });
             }
         }
+    }
+
+    #[test]
+    fn int8_weights_that_overflow_are_refused() {
+        let good = synthetic_model(Ruleset::NoMercy, 2, Quant::Int8PerRow, 1);
+        for (scale, loads) in [(0.01, true), (f32::MAX, false), (f32::NAN, false)] {
+            let mut model = good.clone();
+            model[36..40].copy_from_slice(&f32::to_le_bytes(scale));
+            assert_eq!(SuphxNet::from_bytes(&model).is_ok(), loads, "{scale}");
+        }
+    }
+
+    #[test]
+    fn a_gamble_never_moves_a_wild_back() {
+        use crate::cards::Color::*;
+        // Super Sly Deal may take the last Light Blue card, unless it is blocked.
+        let mut s = Board::new(Ruleset::NoMercy, 2)
+            .group(0, Orange, &[CardKind::Property(Orange), CardKind::Property(Orange), CardKind::Property(Orange), CardKind::DualWild(Pink, Orange)])
+            .props(0, Railroad, 3)
+            .props(0, LightBlue, 2)
+            .group(0, DarkBlue, &[CardKind::Property(DarkBlue), CardKind::DualWild(Green, DarkBlue)])
+            .props(0, Pink, 1)
+            .group(1, LightBlue, &[CardKind::Property(LightBlue), CardKind::DualWild(LightBlue, Brown)])
+            .hand(0, &[CardKind::SuperSlyDeal])
+            .hidden(1, 2)
+            .done();
+        let legal = s.legal_actions();
+        let apex = ApexBot::new("apex", 0);
+        let lethal = |s: &GameState| apex.rate_moves(s, &legal, &[]).lethal.unwrap();
+        let (flip, p) = lethal(&s);
+        assert!(is_flip(flip) && (SURE_LETHAL..CERTAIN_WIN).contains(&p), "{flip:?} {p}");
+        let choices = |s: &GameState| {
+            let fish = [fish(Ruleset::NoMercy, 2), DealFishBot::new("fish", None, ApexBot::new("apex", 0))];
+            let [a, b] = fish.map(|bot| legal[bot.rate(s, &legal, &[]).best]);
+            [apex.decide(s, &legal, &mut Rng::from_seed(1)).action, a, b]
+        };
+        assert_eq!(choices(&s), [flip; 3]);
+        // Now the wild has been there before.
+        let mut there = s.clone();
+        there.step(flip);
+        s.flip_trail.push(Flip { left: there.layout_key(0), sets: 4, placed: 0 });
+        assert!(s.retraces(flip) && lethal(&s) == (flip, p));
+        assert!(choices(&s).iter().all(|&a| a != flip && !s.retraces(a)), "{:?}", choices(&s));
     }
 
     #[test]
@@ -1617,6 +1665,14 @@ pub(crate) mod tests {
         early.pool(1, &late, 1);
         assert_eq!((&early.values[0], &early.values[1]), (&vec![0.25, 0.25], &vec![0.875, 0.625]));
         assert_eq!((early.gain(1, 0).0, early.odds(0)), (0.5, vec![0.25, 0.75]));
+
+        // Pooling a round of two worlds leaves the third pick's four alone.
+        let mut early = Study::new(vec![7, 3, 5]);
+        early.add(&[0, 1, 2], vec![odds(&[0.5; 2]); 3]);
+        early.add(&[0, 2], vec![odds(&[0.5; 2]); 2]);
+        early.pool(0, &late, 0);
+        early.pool(1, &late, 1);
+        assert_eq!((early.values[0].len(), early.shared), (2, vec![4, 2, 4]));
     }
 
     #[test]

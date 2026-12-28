@@ -271,16 +271,20 @@ fn cues(state: &GameState, me: usize, read: &OpponentRead, known: &[u16], neural
     out
 }
 
+/// Cards and plays `a` takes. Each Double The Rent is one more, but a No Mercy 2x Rent is a single card.
+pub(crate) fn cards_spent(s: &GameState, a: Action) -> usize {
+    match a {
+        Action::PlayRent { double_count, .. } if s.ruleset == Ruleset::Classic => 1 + double_count as usize,
+        _ => 1,
+    }
+}
+
 pub(crate) fn empties_hand(s: &GameState, a: Action) -> bool {
     if !matches!(s.decision, PendingDecision::MainTurn) || crate::apex::action_kind(s, a).is_none() {
         return false;
     }
-    let spent = match a {
-        Action::PlayPassGo { .. } | Action::PlayToughLuck { .. } => return false,
-        Action::PlayRent { double_count, .. } => 1 + double_count as usize,
-        _ => 1,
-    };
-    s.players[s.decision_player()].hand.len() == spent
+    !matches!(a, Action::PlayPassGo { .. } | Action::PlayToughLuck { .. })
+        && s.players[s.decision_player()].hand.len() == cards_spent(s, a)
 }
 
 /// The most valuable group one card short of a full set.
@@ -698,8 +702,7 @@ impl Coach<'_> {
             if shield >= 0.2 {
                 tags.push("JSN Risk");
                 risk = if shield >= 0.5 { 2 } else { 1 };
-                let cost = match a { Action::PlayRent { double_count, .. } => 1 + double_count, _ => 1 };
-                if s.active_player == self.me && s.plays_left <= cost {
+                if s.active_player == self.me && s.plays_left as usize <= cards_spent(s, a) {
                     tags.push("Last-Play Trap");
                     risk = 2;
                 } else if matches!(a, Action::PlayRent { .. } | Action::PlayBirthday { .. } | Action::PlayDebtCollector { .. })
@@ -803,6 +806,15 @@ impl Coach<'_> {
         humanize(&out, &[])
     }
 
+    /// Cards a Pass Go draws now. One that settles a debt never was in the hand.
+    fn pass_go_draw(&self) -> usize {
+        let played = !matches!(self.state.decision, PendingDecision::DebtCardPlay { .. }) as usize;
+        match self.no_mercy() {
+            true => (7 + played).saturating_sub(self.mine().hand.len()),
+            false => 2,
+        }
+    }
+
     fn reason(&self, index: usize) -> String {
         let action = self.legal[index];
         let mut f = [0.0f32; ACT_DIM];
@@ -839,7 +851,10 @@ impl Coach<'_> {
                 format!("Moving a wild is free. {} It leaves {}.", self.set_note(to_color, 1), color_name(from_color))
             }
             Action::PlayPassGo { .. } => {
-                let drawn = if self.no_mercy() { 7usize.saturating_sub(self.mine().hand.len() - 1) } else { 2 };
+                let drawn = self.pass_go_draw();
+                if matches!(self.state.decision, PendingDecision::DebtCardPlay { .. }) {
+                    return format!("Draws {} without using a play.", count(drawn, "card"));
+                }
                 let mut out = format!("Draws {drawn} card{} for one play.", if drawn == 1 { "" } else { "s" });
                 if self.state.plays_left > 1 {
                     let left = if self.state.plays_left == 2 { "last play" } else { "other 2 plays" };
@@ -1760,8 +1775,7 @@ impl Coach<'_> {
         }
         if matches!(a, Action::PlayPassGo { .. }) && self.state.plays_left > 1 {
             let left = if self.state.plays_left == 2 { "last play" } else { "other 2 plays" };
-            let held = self.mine().hand.len() - 1;
-            let drawn = if self.no_mercy() { 7usize.saturating_sub(held) } else { 2 };
+            let drawn = self.pass_go_draw();
             return Some(format!("drawing {} first opens better combos before you commit your {left}", count(drawn, "card")));
         }
         if matches!((a, b), (Action::BankCard { .. }, Action::PlayProperty { .. })) && bank < 5 && Phase::of(self.state, self.me).opening {
@@ -2048,6 +2062,30 @@ mod tests {
             assert_eq!(coach.sharp_tag(coach.legal[lone]), Some("Lone Property"));
             has(&coach.why(lone), &["lone Railroad", "settles the $2M bill", "$3M Bank intact"]);
             has(&coach.sharp_reason(coach.legal[lone], coach.legal[cash]).unwrap(), &["lone Railroad", "keeps your $3M Bank intact"]);
+        });
+    }
+
+    #[test]
+    fn a_pass_go_that_settles_a_debt_was_never_in_the_hand() {
+        for (held, drawn) in [(0, "7 cards"), (3, "4 cards"), (6, "1 card "), (7, "0 cards")] {
+            let cards = [Color::Red, Color::Yellow, Color::Orange].map(|c| [CardKind::Property(c); 3]).concat();
+            let mut state = Board::new(Ruleset::NoMercy, 2).hand(0, &cards[..held]).hidden(1, 5).done();
+            let at = state.draw_pile.iter().position(|&id| state.catalog[id as usize].kind == CardKind::PassGoGoGo).unwrap();
+            let card_id = state.draw_pile.remove(at);
+            state.active_player = 1;
+            state.decision = PendingDecision::DebtCardPlay { creditor: 0, debtor: 1, card_id };
+            coached(&state, |coach, _| {
+                let i = coach.legal.iter().position(|a| matches!(a, Action::PlayPassGo { .. })).unwrap();
+                has(&coach.reason(i), &["Draws", drawn, "without using a play"]);
+                let mut after = state.clone();
+                after.step(coach.legal[i]);
+                assert_eq!(after.players[0].hand.len(), held + coach.pass_go_draw());
+            });
+        }
+        let hand = [CardKind::PassGoGoGo, CardKind::Money(1)];
+        coached(&Board::new(Ruleset::NoMercy, 2).hand(0, &hand).hidden(1, 5).done(), |coach, _| {
+            let i = coach.legal.iter().position(|a| matches!(a, Action::PlayPassGo { .. })).unwrap();
+            has(&coach.reason(i), &["Draws 6 cards for one play"]);
         });
     }
 

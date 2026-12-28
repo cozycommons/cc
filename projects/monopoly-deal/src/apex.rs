@@ -24,6 +24,8 @@ const WIN_POINTS: f64 = 1000.0;
 const SECOND_SET_BONUS: f64 = 18.0;
 const FRESH_TURN_POINTS: f64 = 16.0;
 const LETHAL_THRESHOLD: f64 = 0.55;
+/// Odds or utility that count as a finished game. Only such a line may start by moving a wild back.
+pub(crate) const CERTAIN_WIN: f64 = 0.9999;
 const MIN_PAIRED_SAMPLES: usize = 6;
 /// Payments compared on the whole position by `hand_aware_payment`.
 const PAY_PLANS: usize = 8;
@@ -3794,7 +3796,7 @@ impl ApexBot {
     fn main_turn(&self, state: &GameState, blind: &GameState, legal: &[Action], planner: &mut Planner, rng: &mut Rng) -> ApexDecision {
         let read = planner.read;
         // `find_lethal` plans on its own blinded copy of the state.
-        let lethal = self.lethal.find_lethal_with(state, read.profile.fix(64));
+        let lethal = self.lethal.find_lethal_with(state, read.profile.fix(64)).filter(|&(a, p)| p >= CERTAIN_WIN || !state.retraces(a));
         if let Some((action, p)) = lethal {
             if p >= LETHAL_THRESHOLD {
                 return ApexDecision {

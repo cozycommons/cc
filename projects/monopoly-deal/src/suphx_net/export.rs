@@ -85,8 +85,7 @@ impl Export {
         let mut seen = vec![None; legal.len()];
         let lead = study.odds(0)[0];
         for (k, &i) in study.picks.iter().enumerate() {
-            let worlds = study.values[k].len().min(study.values[0].len());
-            seen[i] = Some((lead + study.gains[k].0, study.gains[k].1, worlds));
+            seen[i] = Some((lead + study.gains[k].0, study.gains[k].1, study.shared[k]));
         }
         let mut root = [0.0f32; 4];
         let odds = match study.picks.iter().position(|&i| i == pick) {
@@ -255,7 +254,7 @@ mod tests {
         let net = SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 2, Quant::F32, 7)).unwrap();
         let bot = contender("gen1+gap=0+pool+pass=4+drop=0.5", &Arc::new(net)).unwrap().bot;
         let export = Export { seed: 5, first_game: 0, eps: 0.0, max_actions: 128 };
-        let (mut checked, mut uneven, mut late) = (0, 0, 0);
+        let (mut checked, mut uneven, mut late, mut kept) = (0, 0, 0, 0);
         for seed in 1..=6 {
             let mut state = GameState::new(Ruleset::Classic, 2, seed);
             while !state.is_terminal() {
@@ -273,7 +272,8 @@ mod tests {
                         let row = &search[12 * i..];
                         assert!((float(row) as f64 - lead - study.gains[k].0).abs() < 1e-6);
                         assert!((float(&row[4..]) as f64 - study.gains[k].1).abs() < 1e-6);
-                        assert_eq!(word(&row[8..]), study.values[k].len().min(study.values[0].len()));
+                        assert_eq!(word(&row[8..]), study.shared[k]);
+                        kept += (study.shared[k] > study.values[0].len()) as usize;
                         uneven += (study.values[k].len() != study.values[0].len()) as usize;
                         late += (study.gain(k, 0).0 - study.gains[k].0).abs().gt(&1e-9) as usize;
                     }
@@ -283,7 +283,7 @@ mod tests {
                 state.step(legal[pick]);
             }
         }
-        assert!(checked > 100 && uneven > 20 && late > 0, "{checked} {uneven} {late}");
+        assert!(checked > 100 && uneven > 20 && late > 0 && kept > 0, "{checked} {uneven} {late} {kept}");
     }
 
     #[test]

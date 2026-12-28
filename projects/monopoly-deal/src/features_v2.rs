@@ -17,7 +17,7 @@
 
 use crate::apex::{action_card, attack_targets, one_card_short};
 use crate::cards::{CardKind, Color};
-use crate::coach::empties_hand;
+use crate::coach::{cards_spent, empties_hand};
 use crate::features::{encode_obs, OBS_DIM};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect};
 
@@ -257,12 +257,14 @@ pub fn encode_action_codes(s: &GameState, me: usize, a: Action) -> [u8; CODE_DIM
         raise(fills, COMPLETES_PAYEE_SET);
         raise(fills && ps.complete_sets_count(cat) >= 2, GIVES_PAYEE_WIN);
     }
-    if let PendingDecision::PayDebt { amount, paid, .. } = s.decision {
-        raise(card.is_some_and(|id| cat[id as usize].bank_value >= amount.saturating_sub(paid)), COVERS_DEBT);
+    if let PendingDecision::PayDebt { payer, creditor, amount, paid } = s.decision {
+        // The engine's own count, since a Shack leaves with its last property.
+        let value = s.clone().hand_over(payer, creditor, a);
+        raise(value >= amount.saturating_sub(paid) as u32, COVERS_DEBT);
     }
     raise(empties_hand(s, a), EMPTIES_HAND);
     let plays = matches!(s.decision, PendingDecision::MainTurn) && !matches!(a, Action::SettleDebt { .. }) && action_card(s, a).is_some();
-    raise(plays && s.plays_left == 1, LAST_PLAY);
+    raise(plays && s.plays_left as usize <= cards_spent(s, a), LAST_PLAY);
     let answers = matches!(s.decision, PendingDecision::RespondJsn { jsn_count: 1.., .. });
     raise(answers && matches!(a, Action::PlayJsn { .. }), COUNTERS_JSN);
 
@@ -276,6 +278,7 @@ pub fn encode_action_codes(s: &GameState, me: usize, a: Action) -> [u8; CODE_DIM
 mod tests {
     use super::*;
     use crate::cards::Ruleset;
+    use crate::puzzles::Board;
     use crate::rng::Rng;
     use std::collections::HashMap;
 
@@ -369,5 +372,41 @@ mod tests {
         assert_eq!(obs[244..247], [0.5, 1.0, 0.2]);
         assert_eq!(least_overpay(3, [2, 2].into_iter()), 1);
         assert_eq!(least_overpay(9, [2, 2].into_iter()), 0);
+    }
+
+    /// Your code for the first legal move that `pick` accepts.
+    fn flags(s: &GameState, pick: impl Fn(Action) -> bool) -> u8 {
+        let a = s.legal_actions().into_iter().find(|&a| pick(a)).expect("a legal move");
+        encode_action_codes(s, 0, a)[4]
+    }
+
+    #[test]
+    fn a_shack_that_leaves_with_its_property_helps_cover_the_debt() {
+        for (amount, cards, covers) in [(5, 1, true), (7, 1, true), (8, 1, false), (5, 2, false), (4, 2, true)] {
+            let board = Board::new(Ruleset::NoMercy, 2).props(0, Color::Green, cards).shack(0, Color::Green);
+            let mut s = board.bank(0, &[CardKind::Money(10)]).done();
+            s.active_player = 1;
+            s.decision = PendingDecision::PayDebt { payer: 0, creditor: 1, amount, paid: 0 };
+            let code = flags(&s, |a| matches!(a, Action::PayProp { .. }));
+            assert_eq!(code & COVERS_DEBT != 0, covers, "{amount} {cards}");
+        }
+    }
+
+    #[test]
+    fn only_a_classic_double_takes_a_second_card_and_a_second_play() {
+        let rent = |double: u8| move |a: Action| matches!(a, Action::PlayRent { double_count, .. } if double_count == double);
+        let (pair, both) = (CardKind::DualRent(Color::Red, Color::Yellow), LAST_PLAY | EMPTIES_HAND);
+        for (plays, plain, doubled) in [(3, 0, EMPTIES_HAND), (2, 0, both), (1, LAST_PLAY, 0)] {
+            let s = Board::new(Ruleset::Classic, 2).props(0, Color::Red, 1).hand(0, &[pair, CardKind::DoubleTheRent]).turn(12, plays).done();
+            assert_eq!(flags(&s, rent(0)) & both, plain, "{plays}");
+            if plays > 1 {
+                assert_eq!(flags(&s, rent(1)) & both, doubled, "{plays}");
+            }
+        }
+        for (plays, spare, want) in [(2, 0, EMPTIES_HAND), (1, 0, both), (2, 1, 0), (1, 1, LAST_PLAY)] {
+            let board = Board::new(Ruleset::NoMercy, 2).props(0, Color::Red, 1).hand(0, &[CardKind::WildDoubleRent]);
+            let s = board.hand(0, &vec![CardKind::JustSayNo; spare]).turn(12, plays).done();
+            assert_eq!(flags(&s, rent(1)) & both, want, "{plays} {spare}");
+        }
     }
 }

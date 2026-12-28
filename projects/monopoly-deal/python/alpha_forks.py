@@ -135,8 +135,8 @@ def banks(names):
 
 
 def quiet(s, a):
-    """Anything that keeps the attack cards in hand, except moving a wild."""
-    return a["card"] not in ATTACKS | {"Tough Luck"} and not a["targets"] and a["class"] != "move a wild"
+    """Anything that keeps the attack cards and Go Again in hand, except moving a wild."""
+    return a["card"] not in ATTACKS | {"Tough Luck", "Go Again"} and not a["targets"] and a["class"] != "move a wild"
 
 
 def hits(names, leader):
