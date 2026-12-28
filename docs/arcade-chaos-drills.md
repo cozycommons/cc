@@ -22,7 +22,7 @@ failures, so the script refuses such a build instead of passing it.
 | 2 | A script error, a WebAssembly trap and a lost WebGL context, each during play | The same screen each time, a report with the error, the stack and the steps before it, and **Try again** opens the game |
 | 3 | The browser's page process dies during play | The next visit reports one `killed` load with `oom_or_kill:` and `play_ms`. A page that is left the normal way reports none |
 | 4 | The Kids chunk answers 404 until the page loads again, as during a release | One reload by itself, no failure screen, no empty page, and a `retry` in Perf without a photo code |
-| 5 | The package and the launch ticket each answer 502 once | Each is asked for twice, the game opens, and neither the child nor Perf sees a failure |
+| 5 | The package and the launch ticket each answer 502 once | The load that got the 502 asks exactly once more, the game opens, and neither the child nor Perf sees a failure |
 | 6 | A crash whose message, stack and console lines hold a token, a ticket, an email, an IP address and a user name | None of them in the game's message, on the wire, in Perf, in the QR code, on the screen or in storage |
 
 Every drill also fails if an event breaks the Perf contract, if a sign-in token or launch ticket is sent with a report, or if

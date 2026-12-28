@@ -24,6 +24,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {USER, session} from '../projects/commons/web/e2e/arcade-pages-api.mjs';
+import {parseTraceFromRequestId} from '../packages/cozy-perf/src/trace.mjs';
 import {readQr} from '../projects/commons/web/src/perf/readQr.js';
 import {findPlaywright, judgeFailureScreen} from './arcade-browser-canary.mjs';
 
@@ -292,7 +293,7 @@ const GAMES = [['bath-time', 'Bath Time'], ['snack-time', 'Snack Time']].map(([i
 
 async function openWorld(build) {
   const state = {
-    online: true, sessions: [], packages: [], missing: null, refused: 0, hits: [], strays: [], loadReports: [], tickets: [],
+    online: true, sessions: [], packages: [], missing: null, refused: 0, hits: [], asked: [], strays: [], loadReports: [], tickets: [],
   };
   const page = {style: readFileSync(join(GAME_WEB, 'cozy-load.css'), 'utf8'), policy: gamePolicy()};
   const gameFiles = new Map(readdirSync(GAME_WEB).filter((name) => /\.m?js$/.test(name)).map((name) => [name, readFileSync(join(GAME_WEB, name))]));
@@ -362,6 +363,7 @@ async function openWorld(build) {
     const json = (value, status = 200) => response.writeHead(status, {...headers, 'Content-Type': 'application/json'}).end(JSON.stringify(value));
     if (method === 'OPTIONS') return response.writeHead(204, headers).end();
     state.hits.push(`${method} ${pathname}`);
+    const asked = (status = 200) => state.asked.push({pathname, status, trace: parseTraceFromRequestId(request.headers['x-request-id'])?.trace});
     if (pathname === '/health') return json({ok: true});
     if (pathname === '/fridge/library') return json({items: []});
     if (pathname.startsWith('/auth/v1/')) return json(pathname.endsWith('/user') ? USER : signedIn);
@@ -374,11 +376,13 @@ async function openWorld(build) {
     }
     if (pathname === '/arcade/package') {
       const status = state.packages.shift();
+      asked(status);
       if (status) return json({detail: 'Bad gateway'}, status);
       return json({installed: true, can_install: false, version: 'a'.repeat(64), games: GAMES, covers: {}, recipes: [], coop_rooms: []});
     }
     if (pathname === '/arcade/sessions' && method === 'POST') {
       const status = state.sessions.shift();
+      asked(status);
       if (status) return json({detail: 'Bad gateway'}, status);
       const {game} = JSON.parse(body.toString('utf8'));
       const ticket = `wl.${Buffer.from(JSON.stringify({g: game})).toString('base64url')}.${randomBytes(12).toString('base64url')}`;
@@ -501,7 +505,7 @@ async function openChromium() {
   const {product} = await send('Browser.getVersion');
 
   async function openTab(browserContextId, {before, api}) {
-    const {targetId} = await send('Target.createTarget', {url: 'about:blank', browserContextId, width: 390, height: 844});
+    const {targetId} = await send('Target.createTarget', {url: 'about:blank', browserContextId, newWindow: true});
     const {sessionId: top} = await send('Target.attachToTarget', {targetId, flatten: true});
     const [sessions, contexts] = [new Set([top]), new Map()];
     let crashed = null;
@@ -818,24 +822,35 @@ async function missingChunk(drill) {
   Object.assign(evidence, {chunk: world.chunk, documents: seen.documents, blank_ms: seen.blankMs});
 }
 
+/** The load that got the 502 asks once more and gets its answer. The shelf can load twice when sign-in settles, so the trace tells them apart. */
+async function askedAgain({world, check}, who, pathname) {
+  const ofBrokenLoad = () => {
+    const all = world.state.asked.filter((each) => each.pathname === pathname);
+    const {trace} = all.find(({status}) => status === 502) ?? {};
+    return all.filter((each) => each.trace === trace).map(({status}) => status);
+  };
+  await until(() => ofBrokenLoad().length > 1, `${who} to ask again after a 502`);
+  check(`${who} asked again after a 502`, ofBrokenLoad().join() === '502,200', {answers: ofBrokenLoad()});
+}
+
 async function badGateway(drill) {
   const {visitor, world, check, evidence} = drill;
   world.state.packages.push(502);
   world.state.sessions.push(502);
   const tab = drill.tab = await visitor.tab();
   await openShelf(tab, world);
-  check('the shelf asked again after a 502', world.count('GET /arcade/package') === 2, {requests: world.count('GET /arcade/package')});
+  await askedAgain(drill, 'the shelf', '/arcade/package');
   await play(tab, world);
   // The loading screen of the game fades out first.
   await sleep(700);
   await drill.shot('playing');
   const seen = await tab.js(SEEN);
-  check('the game asked again after a 502', world.count('POST /arcade/sessions') === 2, {requests: world.count('POST /arcade/sessions')});
+  await askedAgain(drill, 'the game', '/arcade/sessions');
   check('the child saw no failure and no reload', seen.failures.length === 0 && seen.documents === 1, {failures: seen.failures, documents: seen.documents});
   const events = await until(async () => { const found = await world.perf.events(); return found.some(({outcome, game}) => outcome === 'painted' && game === 'bath-time') ? found : null; }, 'the report of the good load');
   const bad = events.filter(({status, photo_code: code}) => status !== 'ready' || code);
   check('Perf has a good load and no failure', bad.length === 0, events.map(({game, outcome}) => `${game} ${outcome}`));
-  Object.assign(evidence, {package_requests: 2, session_requests: 2, failures_seen: 0});
+  Object.assign(evidence, {asked: world.state.asked, failures_seen: 0});
 }
 
 async function secretScrubbing(drill) {
