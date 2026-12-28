@@ -69,14 +69,17 @@ describe('Black Ops shell boot', () => {
     const ok = (url) => ({ ok: true, status: 200, headers: new Headers(), body: { data: pack(magicOf(url)) } });
     const status = (code, headers = {}) => ({ ok: false, status: code, headers: new Headers(headers), body: null });
 
-    // Runs the page's own staging code. `answer` gives the reply to the nth request of a pack.
-    async function seed(answer) {
+    // Runs the page's own staging code on a made-up clock. `answer` gives the reply to the nth request of a pack.
+    async function seed(answer, { stopAt = Infinity, opfsMs = 0 } = {}) {
       const files = new Map();
       const waits = [];
       const log = [];
       const asked = [];
       const marks = {};
       let now = 0;
+      let timers = [];
+      const later = (done, ms) => { const timer = { done, at: now + ms }; timers.push(timer); return timer; };
+      const cancel = (timer) => { timers = timers.filter((one) => one !== timer); };
       const dir = {
         getDirectoryHandle: async () => dir,
         removeEntry: async (name) => { files.delete(name); },
@@ -90,26 +93,37 @@ describe('Black Ops shell boot', () => {
         },
       };
       let entry;
-      const nativeFetch = async (url) => {
+      const nativeFetch = async (url, { signal }) => {
+        if (signal.aborted) throw new Error('aborted');
         const nth = asked.filter((one) => one === url).length;
         asked.push(url);
         const reply = await answer(url, nth, entry);
         if (reply instanceof Error) throw reply;
         if (reply.body) {
           const { data, broken } = reply.body;
-          reply.body = { pipeThrough: () => ({ pipeTo: async (out) => { if (broken) throw new TypeError('network error'); out.write(data); } }) };
+          reply.body = { pipeThrough: () => ({ pipeTo: async (out, options) => { if (options.signal !== signal) throw new Error('cannot be stopped'); if (broken) throw new TypeError('network error'); out.write(data); } }) };
         }
         return reply;
       };
       const start = new Function('packMap', 'fridgeToken', 'opfsRoot', 'shaderCacheDir', 'localStorage', 'shaderPackMarkerKey', 'shaderPackVersion', 'packMarks',
-        'isSameOriginFridgeUrl', 'nativeFetch', 'DecompressionStream', 'appendLog', 'formatBytes', 'bootMark', 'performance', 'setTimeout',
+        'isSameOriginFridgeUrl', 'nativeFetch', 'DecompressionStream', 'appendLog', 'formatBytes', 'bootMark', 'performance', 'setTimeout', 'clearTimeout',
         `${shellSlice('var shaderSeedKey = null;', 'var matchModulePromise = null;')} return { start: startShaderPackSeed, marks: () => packMarks };`)(
-        () => 'mp_nuked', 't', async () => dir, 'cache', { getItem: () => null, setItem: () => {}, removeItem: () => {} }, 'key', 'v8', null,
+        () => 'mp_nuked', 't', async () => { if (opfsMs) await new Promise((done) => { later(done, opfsMs); }); return dir; }, 'cache', { getItem: () => null, setItem: () => {}, removeItem: () => {} }, 'key', 'v8', null,
         () => true, nativeFetch, function DecompressionStream() {}, (line) => log.push(line), String, (stage) => { marks[stage] = now; },
-        { now: () => now }, (done, ms) => { waits.push(ms); queueMicrotask(() => { now += ms; done(); }); },
+        { now: () => now }, (done, ms) => { waits.push(ms); return later(done, ms); }, cancel,
       );
       entry = start.start('bo1mp', '/bin/');
-      await entry.promise;
+      let over = false;
+      entry.promise.then(() => { over = true; });
+      later(() => entry.stop.abort(), stopAt);
+      while (!over) {
+        for (let i = 0; i < 40 && !over; i += 1) await Promise.resolve();
+        if (over) break;
+        timers.sort((a, b) => a.at - b.at);
+        const next = timers.shift();
+        now = next.at;
+        next.done();
+      }
       return { files: [...files.keys()].sort(), marked: Object.keys(start.marks() ?? {}).length, waits, log, asked, ended: marks.packs };
     }
     const all = ['seed-pack-common.bin', 'seed-pack-map.bin', 'seed-pipelines-mp_nuked.bin'];
@@ -132,16 +146,24 @@ describe('Black Ops shell boot', () => {
     it('waits as long as Fridge asks, but gives up within 8 seconds', async () => {
       expect((await seed((url, nth) => (nth === 0 ? status(503, { 'Retry-After': '3' }) : ok(url)))).waits).toEqual([3000, 3000, 3000]);
       const down = await seed(() => status(503));
-      expect(down).toMatchObject({ files: [], marked: 0 });
-      expect(down.ended).toBeGreaterThan(0);
+      expect(down).toMatchObject({ files: [], marked: 0, asked: { length: 15 }, ended: 7500 });
       expect(down.log).toHaveLength(3);
+      expect((await seed(() => status(503), { opfsMs: 5000 })).ended).toBe(6500); // The 8 seconds count from the start.
       expect((await seed(() => status(503, { 'Retry-After': '60' }))).waits).toEqual([]);
     });
 
     it('does not ask again for a pack that is not there, or once the game stops waiting', async () => {
       expect(await seed(() => status(404))).toMatchObject({ files: [], waits: [], asked: { length: 3 } });
       const stopped = await seed((url, nth, entry) => { entry.stop.abort(); return new Error('aborted'); });
-      expect(stopped).toMatchObject({ files: [], waits: [], asked: { length: 3 } });
+      expect(stopped).toMatchObject({ files: [], waits: [], asked: { length: 1 } });
+      // Between two tries: it ends there and then, without waiting for the next one.
+      expect(await seed(() => status(503), { stopAt: 2000 })).toMatchObject({ files: [], marked: 0, asked: { length: 9 }, ended: 2000 });
+    });
+
+    it('leaves no half a file when a broken download cannot be had again', async () => {
+      const { files, marked } = await seed((url, nth) => (nth === 0 ? { ...ok(url), body: { broken: true } } : status(404)));
+      expect(files).toEqual([]);
+      expect(marked).toBe(0);
     });
   });
 

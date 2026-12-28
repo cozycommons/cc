@@ -846,6 +846,7 @@
       if (shaderSeedEntry && shaderSeedKey === key) return shaderSeedEntry;
       shaderSeedKey = key;
       var packStop = new AbortController();
+      var retryUntil = performance.now() + 8000; // A game without its packs still plays, so this does not hold it up for long.
       var promise = (async function() {
         if (typeof DecompressionStream !== 'function') return;
         var d2 = null;
@@ -862,10 +863,12 @@
             try { localStorage.removeItem(shaderPackMarkerKey); } catch (e) {}
           }
           var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
-          var retryUntil = performance.now() + 8000; // A game without its packs still plays, so this does not hold it up for long.
           var again = async function(wait) {
             if (packStop.signal.aborted || performance.now() + wait > retryUntil) return false;
-            await new Promise(function(resolve) { setTimeout(resolve, wait); });
+            await new Promise(function(resolve) {
+              var timer = setTimeout(resolve, wait);
+              packStop.signal.addEventListener('abort', function() { clearTimeout(timer); resolve(); }, { once: true });
+            });
             return !packStop.signal.aborted;
           };
           var fetchPack = async function(url) {
@@ -889,7 +892,7 @@
               var file = null;
               for (;;) {
                 var resp = await fetchPack(url);
-                if (!resp.ok || !resp.body) { appendLog('[cozy] no ' + pack + ' (HTTP ' + resp.status + ')'); return; }
+                if (!resp.ok || !resp.body) throw new Error('HTTP ' + resp.status);
                 file = file || await d2.getFileHandle(name, { create: true });
                 try {
                   await resp.body.pipeThrough(new DecompressionStream('gzip')).pipeTo(await file.createWritable(), { signal: packStop.signal });

@@ -736,6 +736,7 @@ it('sends a match one trimmed performance report, and a later one in its place',
 });
 
 it('names the graphics card in letters the server takes', () => {
+  expect(graphicsCard(() => '')).toBe(undefined); // Asked again next time.
   expect(graphicsCard(() => 'ANGLE (NVIDIA, NVIDIA GeForce RTX™ 4090 Direct3D11)')).toBe('ANGLE (NVIDIA, NVIDIA GeForce RTX  4090 Direct3D11)');
 });
 
@@ -802,7 +803,8 @@ function monitored(perf) {
   const page = Object.assign(new EventTarget(), {
     document: Object.assign(new EventTarget(), { hidden: false }), innerWidth: 800, innerHeight: 600, devicePixelRatio: 2,
     requestAnimationFrame: (tick) => frames.push(tick), cancelAnimationFrame: () => { frames.length = 0; },
-    setInterval: () => 1, clearInterval: vi.fn(), requestIdleCallback: (call) => { page.idle = call; },
+    setInterval: () => 1, clearInterval: vi.fn(), 
+    requestIdleCallback: (call) => { page.idle = call; return 7; }, cancelIdleCallback: vi.fn(),
   });
   const readCard = vi.fn(() => 'RTX 4090');
   if (perf) globalThis.__cozyPerf = perf;
@@ -865,6 +867,13 @@ it('reads the graphics card while the game loads, and not for a game that report
   page.dispatchEvent(new Event('pagehide'));
   expect(sent[0].gpu).toBe('RTX 4090');
   stop();
+  expect(page.cancelIdleCallback).toHaveBeenCalledWith(7);
+
+  const playing = monitored();
+  playing.check();
+  playing.page.idle();
+  expect(playing.readCard).not.toHaveBeenCalled();
+  playing.stop();
 
   const other = monitored({ ready: false, frameDrops: () => ({}) });
   other.page.idle();

@@ -132,6 +132,7 @@ export function startMonitor({ game, token, url, page = window, readCard = graph
   let late = NaN;
   let sentSeconds = 0;
   let raf = 0;
+  let early = 0;
   let stopped = false;
 
   // Handled once the browser is done with the frame that the message was sent in.
@@ -241,6 +242,7 @@ export function startMonitor({ game, token, url, page = window, readCard = graph
     stopped = true;
     page.clearInterval(timer);
     page.cancelAnimationFrame(raf);
+    page.cancelIdleCallback?.(early);
     channel.port1.close();
     for (const observer of observers) observer.disconnect();
     for (const [target, type, listener] of listeners) target.removeEventListener(type, listener);
@@ -251,10 +253,11 @@ export function startMonitor({ game, token, url, page = window, readCard = graph
   observe('resource', ({ responseEnd }) => monitor.loaded(responseEnd));
   const timer = page.setInterval(check, CHECK_MS);
   raf = page.requestAnimationFrame(tick);
-  // Read now and kept: this opens a drawing context, which a report sent at a map change would do in the middle of play.
-  const early = () => { if (!stopped && typeof own()?.frameDrops !== 'function') quietly(readCard); };
-  if (typeof page.requestIdleCallback === 'function') page.requestIdleCallback(early, { timeout: 3000 });
-  else page.setTimeout(early, 1000);
+  // Read while the page loads and kept: this opens a drawing context, which a report sent at a map change would do in
+  // the middle of play. A page that is already being played is left alone.
+  if (typeof page.requestIdleCallback === 'function') {
+    early = page.requestIdleCallback(() => { if (!counting && typeof own()?.frameDrops !== 'function') quietly(readCard); });
+  }
   return { monitor, check, send, stop };
 }
 
