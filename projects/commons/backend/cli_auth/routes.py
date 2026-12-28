@@ -10,7 +10,8 @@ from pydantic import BaseModel
 
 from commons_account.routes import client, current_user_live, require_live_user
 from commons_roles import user_role
-from sign_in import client_ip, commons_origin, rate_limit
+from sign_in import client_ip, rate_limit
+from test_accounts.routes import commons_origin
 from .auth import SCOPES, CliIdentity, digest, now, require_admin
 
 router = APIRouter()

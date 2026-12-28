@@ -1,6 +1,9 @@
 import {spawnSync} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {
+  closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync,
+  readFileSync, renameSync, rmSync, writeFileSync,
+} from 'node:fs';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
 import {CliError} from './result.mjs';
@@ -11,6 +14,8 @@ const unavailable = () => new CliError('AUTH_ERROR', 'Cannot read the saved logi
 export function authStore({home = homedir(), platform = process.platform, execute = spawnSync} = {}) {
   const dir = join(home, '.config', 'cozy');
   const file = join(dir, 'credentials.json');
+  const posix = platform !== 'win32';
+  const readFlags = constants.O_RDONLY | (posix ? constants.O_NOFOLLOW | constants.O_NONBLOCK : 0);
   const security = (args, input) => {
     const result = execute('/usr/bin/security', args, {encoding: 'utf8', input, timeout: 5000});
     return result.status === 0 ? result.stdout.trim() : null;
@@ -20,13 +25,34 @@ export function authStore({home = homedir(), platform = process.platform, execut
     if (id && platform === 'darwin') security(['delete-generic-password', '-a', id, '-s', SERVICE]);
   };
   function record() {
+    let fd;
     try {
-      const stat = lstatSync(file);
-      if (!stat.isFile() || (platform !== 'win32' && (stat.mode & 0o077))) throw unavailable();
-      return JSON.parse(readFileSync(file, 'utf8'));
+      fd = openSync(file, readFlags);
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || (posix && (stat.mode & 0o077))) throw unavailable();
+      if (!posix && lstatSync(file).isSymbolicLink()) throw unavailable();
+      return JSON.parse(readFileSync(fd, 'utf8'));
     } catch (error) {
       if (error.code === 'ENOENT') return null;
       throw unavailable();
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  }
+  function prepareDirectory() {
+    mkdirSync(dir, {recursive: true, mode: 0o700});
+    if (!posix) {
+      if (!lstatSync(dir).isDirectory()) throw unavailable();
+      return;
+    }
+    let fd;
+    try {
+      fd = openSync(dir, readFlags | constants.O_DIRECTORY);
+      fchmodSync(fd, 0o700);
+    } catch {
+      throw unavailable();
+    } finally {
+      if (fd !== undefined) closeSync(fd);
     }
   }
   function previousKeychain() {
@@ -48,9 +74,7 @@ export function authStore({home = homedir(), platform = process.platform, execut
     },
     save({token, ...details}) {
       if (!/^czc_[\w-]{43}$/.test(token)) throw new CliError('AUTH_ERROR', 'Invalid key from the sign-in service.');
-      mkdirSync(dir, {recursive: true, mode: 0o700});
-      if (!lstatSync(dir).isDirectory()) throw unavailable();
-      if (platform !== 'win32') chmodSync(dir, 0o700);
+      prepareDirectory();
       const previous = previousKeychain();
       const id = randomUUID();
       const temp = join(dir, id + '.tmp');

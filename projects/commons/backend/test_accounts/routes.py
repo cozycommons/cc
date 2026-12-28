@@ -12,7 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from admin.routes import require_admin
-from sign_in import client_ip as _client_ip, commons_origin as _commons_origin, rate_limit as _rate_limit
+from sign_in import client_ip as _client_ip, rate_limit as _rate_limit
 from commons_account.routes import current_user
 from project_access import NO_STORE
 
@@ -51,8 +51,16 @@ def _store(request: Request) -> TestAccountStore:
     return TestAccountStore(request.app.state.analytics_supabase)
 
 
+def commons_origin() -> str:
+    for var in ('COMMONS_PUBLIC_ORIGIN', 'SITE_URL'):
+        configured = os.environ.get(var, '').strip().rstrip('/')
+        if configured.startswith('https://') or configured.startswith('http://127.0.0.1') or configured.startswith('http://localhost'):
+            return configured
+    return 'https://cozycommons.dev'
+
+
 def _allowed_commons_origins() -> set[str]:
-    origins = {_commons_origin(), 'http://localhost:8080', 'http://127.0.0.1:8080'}
+    origins = {commons_origin(), 'http://localhost:8080', 'http://127.0.0.1:8080'}
     for raw in os.environ.get('CORS_EXTRA_ORIGINS', '').split(','):
         cleaned = raw.strip().rstrip('/')
         if cleaned:
@@ -210,7 +218,7 @@ def mint_sign_in_link(
             raise TestAccountError(404, 'Test account not found.')
         target_host, base_url = resolve_target(
             payload.target,
-            commons_origin=_commons_origin(),
+            commons_origin=commons_origin(),
             apps_domain=_apps_domain(),
         )
         next_path = safe_next_path(payload.next) if payload.target.strip().lower() == 'commons' else None
@@ -244,7 +252,7 @@ def start_connect(payload: ConnectStart, request: Request, response: Response):
     response.headers.update(NO_STORE)
     _rate_limit(f'connect-ip:{_client_ip(request)}', limit=CONNECT_STARTS, window_s=CONNECT_WINDOW_S)
     ask = _handle(lambda: _store(request).start_connect(payload.name, payload.accounts))
-    link = f"{_commons_origin()}/admin?section=testers&connect={ask['code']}"
+    link = f"{commons_origin()}/admin?section=testers&connect={ask['code']}"
     return {**ask, 'approve_url': link}
 
 
@@ -279,7 +287,7 @@ def exchange_agent_key(
         if payload.mode == 'link':
             target_host, base_url = resolve_target(
                 payload.target,
-                commons_origin=_commons_origin(),
+                commons_origin=commons_origin(),
                 apps_domain=_apps_domain(),
             )
             next_path = safe_next_path(payload.next) if payload.target.strip().lower() == 'commons' else None

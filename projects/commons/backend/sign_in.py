@@ -2,7 +2,6 @@ from collections import OrderedDict
 from ipaddress import ip_address, ip_network
 import threading
 import time
-import os
 
 from fastapi import HTTPException, Request
 
@@ -43,11 +42,3 @@ def client_ip(request: Request) -> str:
     if hop and len(hop) <= 64 and hop.isascii():
         return _rate_address(hop)
     return request.client.host if request.client and request.client.host else 'unknown'
-
-
-def commons_origin() -> str:
-    for var in ('COMMONS_PUBLIC_ORIGIN', 'SITE_URL'):
-        configured = os.environ.get(var, '').strip().rstrip('/')
-        if configured.startswith('https://') or configured.startswith('http://127.0.0.1') or configured.startswith('http://localhost'):
-            return configured
-    return 'https://cozycommons.dev'

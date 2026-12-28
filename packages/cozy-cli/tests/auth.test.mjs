@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash, randomBytes} from 'node:crypto';
-import {chmodSync, readFileSync, statSync, writeFileSync} from 'node:fs';
+import {chmodSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import test from 'node:test';
 import {authStore} from '../src/authStore.mjs';
@@ -36,6 +36,34 @@ test('file login replaces credentials atomically with private permissions, then 
   }
   store.clear();
   assert.equal(store.load(), null);
+});
+
+test('login refuses a linked credential file and replaces only the link on save', {skip: process.platform === 'win32'}, async t => {
+  const home = await folder(t);
+  const store = authStore({home});
+  const target = join(home, 'other.json');
+  const dir = join(home, '.config', 'cozy');
+  mkdirSync(dir, {recursive: true});
+  chmodSync(dir, 0o755);
+  writeFileSync(target, JSON.stringify({...login, label: 'Other'}), {mode: 0o600});
+  symlinkSync(target, file(home));
+  assert.throws(() => store.load(), /saved login/);
+  store.save(login);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(JSON.parse(readFileSync(target, 'utf8')).label, 'Other');
+  assert.deepEqual(store.load(), login);
+});
+
+test('saving through a linked credential directory leaves its target untouched', {skip: process.platform === 'win32'}, async t => {
+  const home = await folder(t);
+  const target = join(home, 'other');
+  mkdirSync(target);
+  chmodSync(target, 0o755);
+  mkdirSync(join(home, '.config'));
+  symlinkSync(target, join(home, '.config', 'cozy'));
+  assert.throws(() => authStore({home}).save(login), /saved login/);
+  assert.equal(statSync(target).mode & 0o777, 0o755);
+  assert.throws(() => readFileSync(join(target, 'credentials.json')), {code: 'ENOENT'});
 });
 
 test('Keychain uses stdin, never a secret argument, and a locked keychain falls back to a private file', async t => {
