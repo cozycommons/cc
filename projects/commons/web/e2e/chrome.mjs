@@ -7,8 +7,14 @@ import {tmpdir} from 'node:os';
 import {extname, join, normalize} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-// The addresses CI builds with. The test server swaps them for its own.
-const BUILT_FOR = ['http://127.0.0.1:8000', 'http://127.0.0.1:54321'];
+// CI can reuse the budget-checked bundle. Only the in-memory responses get loopback URLs.
+const REUSE_BUILD = process.env.COZY_E2E_REUSE_BUILD === '1';
+const BUILT_FOR = REUSE_BUILD
+  ? [process.env.VITE_API_URL, process.env.VITE_SUPABASE_URL]
+  : ['http://127.0.0.1:8000', 'http://127.0.0.1:54321'];
+if (REUSE_BUILD && !BUILT_FOR.every(url => /^https:\/\/[a-z0-9.-]+\.invalid$/.test(url))) {
+  throw new Error('Reusing a CI build requires synthetic API and Supabase origins.');
+}
 const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2'};
 const WEB_ROOT = fileURLToPath(new URL('..', import.meta.url));
 const DIST = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -25,7 +31,7 @@ export const listen = handler => new Promise(resolve => {
   const server = createServer(handler).listen(0, '127.0.0.1', () => resolve({server, origin: `http://127.0.0.1:${server.address().port}`}));
 });
 
-function hasLoopbackBuild() {
+function hasMatchingBuild() {
   if (!existsSync(join(DIST, 'index.html')) || !existsSync(ASSETS)) return false;
   const remaining = new Set(BUILT_FOR);
   for (const name of readdirSync(ASSETS)) {
@@ -38,7 +44,8 @@ function hasLoopbackBuild() {
 }
 
 export function ensureBuild({rebuild = false} = {}) {
-  if (!rebuild && hasLoopbackBuild()) return;
+  if (!rebuild && hasMatchingBuild()) return;
+  if (REUSE_BUILD) throw new Error('Expected the budget-checked build with both synthetic origins.');
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   const result = spawnSync(npm, ['run', 'build'], {
     cwd: WEB_ROOT,

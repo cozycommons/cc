@@ -19,7 +19,9 @@ jobs:
     outputs:
       frontend-tests: ${{ steps.select.outputs.frontend-tests }}
       frontend-container: ${{ steps.select.outputs.frontend-container }}
+      container_inputs: ${{ steps.select.outputs.container_inputs }}
       arcade-pages: ${{ steps.select.outputs.arcade-pages }}
+      arcade_shards: ${{ steps.select.outputs.arcade_shards }}
       backend-tests: ${{ steps.select.outputs.backend-tests }}
       backend-container: ${{ steps.select.outputs.backend-container }}
       trips: ${{ steps.select.outputs.trips }}
@@ -56,25 +58,8 @@ jobs:
           docker compose --project-directory . -f infra/api-egress/compose.yaml config --format json |
             python3 scripts/check-api-egress-compose.py .
       - name: Verify project selection and required-check gates
-        run: |
-          python3 -m unittest discover -s scripts -p test_ci_selection.py -v
-          python3 -m unittest discover -s scripts -p test_crowdset_ci_image.py -v
-          python3 -m unittest discover -s scripts -p test_cozy_env.py -v
-          python3 -m unittest discover -s scripts -p test_arcade_watch.py -v
-          python3 -m unittest discover -s scripts -p test_vps_disk.py -v
-          python3 -m unittest discover -s scripts -p test_vps_watch.py -v
-          python3 -m unittest discover -s scripts -p test_prune_ghcr_versions.py -v
-          python3 -m unittest discover -s scripts -p test_cozy_rollback.py -v
-          python3 -m unittest discover -s scripts -p test_verify_backups.py -v
-          python3 -m unittest discover -s scripts -p test_offsite_backup.py -v
-          python3 -m unittest discover -s scripts -p test_cozy_qos.py -v
-          python3 -m unittest discover -s scripts -p test_cozy_firewall_guard.py -v
-          python3 -m unittest discover -s scripts -p test_deploy_metrics.py -v
-          python3 -m unittest discover -s scripts -p test_ghcr_deploy.py -v
-          python3 -m unittest discover -s scripts -p test_ghcr_sync.py -v
-          python3 -m unittest discover -s scripts -p test_vps_health_trend.py -v
-          python3 -m unittest discover -s scripts -p test_fridge_vod_prep.py -v
-          python3 -m unittest discover -s scripts -p test_migrations.py -v
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - run: scripts/test-supabase-db-url.sh
       - name: Verify migration files against the base branch
         run: python3 scripts/migrations.py check --base "$MIGRATION_BASE_REF"
         env:
@@ -113,18 +98,27 @@ jobs:
         run: python3 scripts/check-dependency-age.py --if-changed "$DEPENDENCY_BASE"
         env:
           DEPENDENCY_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: osv
+        with:
+          path: ${{ runner.temp }}/osv-scanner
+          key: linux-amd64-osv-scanner-v2.7.0
+      - name: Download pinned OSV scanner
+        if: ${{ !cancelled() && steps.osv.outputs.cache-hit != 'true' }}
+        working-directory: ${{ runner.temp }}
+        timeout-minutes: 2
+        run: |
+          curl --fail --silent --show-error --location --max-time 30 \
+            --retry 4 --retry-delay 5 --retry-all-errors \
+            https://github.com/google/osv-scanner/releases/download/v2.7.0/osv-scanner_linux_amd64 \
+            --output osv-scanner
       - name: Scan every Python and npm lock for advisories
         if: ${{ !cancelled() }}
         timeout-minutes: 2
         run: |
-          # Release downloads sometimes return 5xx; retry rather than fail the gate.
-          curl --fail --silent --show-error --location --max-time 30 \
-            --retry 4 --retry-delay 5 --retry-all-errors \
-            https://github.com/google/osv-scanner/releases/download/v2.7.0/osv-scanner_linux_amd64 \
-            --output /tmp/osv-scanner
-          echo '160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b  /tmp/osv-scanner' | sha256sum --check
-          chmod +x /tmp/osv-scanner
-          OSV_SCANNER=/tmp/osv-scanner scripts/scan-dependencies.sh
+          echo "160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b  $RUNNER_TEMP/osv-scanner" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          OSV_SCANNER="$RUNNER_TEMP/osv-scanner" scripts/scan-dependencies.sh
       - name: Audit workflow security
         if: ${{ !cancelled() }}
         uses: zizmorcore/zizmor-action@53290badfa369cb0bf7ad16342cb62c2fa47ac7b # v0.8.0
@@ -157,7 +151,15 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node --test scripts/test_check_design_drift.mjs
       - run: npx --no-install oxlint -c .oxlintrc.json .
-      - name: Install pinned Dockerfile and workflow linters
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: linters
+        with:
+          path: |
+            ${{ runner.temp }}/hadolint
+            ${{ runner.temp }}/actionlint.tar.gz
+          key: linux-amd64-hadolint-v2.15.1-actionlint-v1.7.12
+      - name: Download pinned Dockerfile and workflow linters
+        if: steps.linters.outputs.cache-hit != 'true'
         working-directory: ${{ runner.temp }}
         run: |
           curl --fail --silent --show-error --location --retry 3 \
@@ -166,6 +168,9 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 \
             https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
             --output actionlint.tar.gz
+      - name: Verify and install linters
+        working-directory: ${{ runner.temp }}
+        run: |
           sha256sum --check <<'EOF'
           c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507  hadolint
           8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  actionlint.tar.gz
@@ -399,6 +404,10 @@ jobs:
           node-version: 24
           cache: npm
           cache-dependency-path: projects/workout/package-lock.json
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ubuntu-24.04-playwright-${{ hashFiles('projects/workout/package-lock.json') }}
       - name: Verify workout Worker and frontend
         working-directory: projects/workout
         run: |
@@ -426,7 +435,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          package-manager-cache: false
+          cache: npm
+          cache-dependency-path: projects/*/package-lock.json
       - name: Verify selected Cozy Apps
         env:
           COZY_APP_DIRS: ${{ needs.changes.outputs.cozy-app-dirs }}
@@ -540,10 +550,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: bash scripts/ci-docker-mirror.sh
+      - run: docker logout >/dev/null 2>&1 || true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
       - name: Build Crowdset container
         run: >-
-          docker build --tag crowdset-ci -f projects/commons/backend/crowdset/Dockerfile
+          docker buildx build --load
+          --cache-from=type=gha,scope=commons-crowdset
+          --tag crowdset-ci -f projects/commons/backend/crowdset/Dockerfile
           --build-arg VITE_API_URL=https://api-q7x9m2v4k8.cozycommons.invalid
           --build-arg VITE_SUPABASE_URL=https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
           --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z .
@@ -597,6 +616,10 @@ jobs:
   frontend-container:
     needs: changes
     if: needs.changes.outputs.frontend-container == 'true'
+    outputs:
+      docker-smoke: ${{ steps.smoke.outcome }}
+    env:
+      BUILD_IMAGE: ${{ github.event_name != 'merge_group' || contains(fromJSON(needs.changes.outputs.container_inputs), 'frontend-container') }}
     timeout-minutes: 15
     runs-on: ubuntu-latest
     defaults:
@@ -613,22 +636,27 @@ jobs:
           cache-dependency-path: projects/commons/web/package-lock.json
       - run: npm ci
       - run: npm run lint
-      - run: npm run build:check
+      - name: Check bundle budgets and cross-tab sign-in, account switch and sign-out
+        run: |
+          npm run build:check
+          COZY_E2E_REUSE_BUILD=1 npm run test:cross-tab-auth
         env:
           VITE_API_URL: https://api-q7x9m2v4k8.cozycommons.invalid
           VITE_SUPABASE_URL: https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
           VITE_SUPABASE_ANON_KEY: sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
-      - name: Check that open tabs follow sign-in, account switch and sign-out
-        run: npm run test:cross-tab-auth
       - run: docker logout >/dev/null 2>&1 || true
+        if: env.BUILD_IMAGE == 'true'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: env.BUILD_IMAGE == 'true'
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
           buildkitd-config-inline: |
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
       - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+        if: env.BUILD_IMAGE == 'true'
       - name: Build frontend container
+        if: env.BUILD_IMAGE == 'true'
         working-directory: .
         run: >-
           docker buildx build --load
@@ -642,6 +670,8 @@ jobs:
           --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
           .
       - name: Smoke test frontend container
+        id: smoke
+        if: env.BUILD_IMAGE == 'true'
         run: |
           set -euo pipefail
           container=cozy-commons-frontend-ci
@@ -774,7 +804,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: scripts/test-supabase-db-url.sh
       - run: docker logout >/dev/null 2>&1 || true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
@@ -878,29 +907,18 @@ jobs:
     if: needs.changes.outputs.arcade-pages == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      shard_0: ${{ steps.click.outputs.shard_0 }}
+      shard_1: ${{ steps.click.outputs.shard_1 }}
+      shard_2: ${{ steps.click.outputs.shard_2 }}
+      shard_3: ${{ steps.click.outputs.shard_3 }}
+      shard_4: ${{ steps.click.outputs.shard_4 }}
+      shard_5: ${{ steps.click.outputs.shard_5 }}
+      shard_6: ${{ steps.click.outputs.shard_6 }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - label: desktop-signed-out
-            visitor: desktop-signed-out
-          - label: desktop-signed-in 1/3
-            visitor: desktop-signed-in
-            shard: 1/3
-          - label: desktop-signed-in 2/3
-            visitor: desktop-signed-in
-            shard: 2/3
-          - label: desktop-signed-in 3/3
-            visitor: desktop-signed-in
-            shard: 3/3
-          - label: phone-signed-out
-            visitor: phone-signed-out
-          - label: phone-signed-in 1/2
-            visitor: phone-signed-in
-            shard: 1/2
-          - label: phone-signed-in 2/2
-            visitor: phone-signed-in
-            shard: 2/2
+        label: ${{ fromJSON(needs.changes.outputs.arcade_shards) }}
     defaults:
       run:
         working-directory: projects/commons/web
@@ -920,15 +938,16 @@ jobs:
           VITE_SUPABASE_URL: http://127.0.0.1:54321
           VITE_SUPABASE_ANON_KEY: sb_publishable_ci_placeholder
       - name: Click through every arcade page
+        id: click
         run: |
-          if [ -n "$SHARD" ]; then
-            npm run test:arcade-pages -- --visitor "$VISITOR" --shard "$SHARD"
-          else
-            npm run test:arcade-pages -- --visitor "$VISITOR"
-          fi
+          read -r visitor shard <<< "$LABEL"
+          args=(--visitor "$visitor")
+          if [[ -n "$shard" ]]; then args+=(--shard "$shard"); fi
+          npm run test:arcade-pages -- "${args[@]}"
+          echo "shard_${INDEX}=$LABEL" >> "$GITHUB_OUTPUT"
         env:
-          VISITOR: ${{ matrix.visitor }}
-          SHARD: ${{ matrix.shard || '' }}
+          LABEL: ${{ matrix.label }}
+          INDEX: ${{ strategy.job-index }}
 
   frontend:
     needs: [changes, frontend-tests, frontend-container, arcade-pages]
