@@ -21,6 +21,8 @@ its `PerfIngest` entrypoint.
 - **Signatures and the key** are compared in constant time. A secret that is missing or shorter than 32 characters
   shuts its routes with 503.
 - **Statuses tell the page what to do.** After 400, 413 or 422 it forgets the events. After 429 or 503 it keeps them.
+- **Free text is scrubbed here**, by the perf app's `readLoadEvent`, whatever the page already did. Text that is too long is cut, and
+  the failure still counts. An event with a field that the schema does not have is refused, so deploy this before a page that sends a new one.
 - **Nothing sent is repeated** in an answer or a log. The log gets only the class of an error.
 - **Addresses** become a keyed hash that changes every day and lives only in memory.
 

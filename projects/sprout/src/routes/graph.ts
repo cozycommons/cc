@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { coreGraph } from "../../frontend/src/graph/core.ts";
 import { FOCUS_LIMIT, raise, recommend, spread, type Evidence } from "../../frontend/src/graph/model.ts";
-import { NodeId, NodeMastery, type GraphProgress } from "../contracts/graph.ts";
+import { currentNodeId, earlierNodeIds, NodeId, NodeMastery, type GraphProgress } from "../contracts/graph.ts";
 import { Lane, lexKeyOf, type LaneType } from "../contracts/watch.ts";
 import { DEFAULT_LANGUAGE } from "../languages.ts";
 import { ApiError } from "../schemas";
@@ -11,15 +11,17 @@ import { readUserPrefs, writeUserPrefs } from "./words";
 
 const base = "/api/sprout/graph";
 
-const ProgressInput = z.strictObject({ node_id: NodeId, mastery: NodeMastery });
+const NodeInput = NodeId.transform(currentNodeId);
+
+const ProgressInput = z.strictObject({ node_id: NodeInput, mastery: NodeMastery });
 
 const FocusInput = z.union([
-  z.strictObject({ node_id: NodeId, focused: z.boolean().optional() }),
-  z.strictObject({ node_ids: z.array(NodeId).max(FOCUS_LIMIT) }),
+  z.strictObject({ node_id: NodeInput, focused: z.boolean().optional() }),
+  z.strictObject({ node_ids: z.array(NodeInput).max(FOCUS_LIMIT) }),
 ]);
 
 const eventMastery = { exposed: 0, recognized: 1, spoken: 2, mastered: 3 } as const;
-const NodeEventInput = z.strictObject({ node_id: NodeId, event: z.enum(["exposed", "recognized", "spoken", "mastered"]) });
+const NodeEventInput = z.strictObject({ node_id: NodeInput, event: z.enum(["exposed", "recognized", "spoken", "mastered"]) });
 
 interface ProgressRow extends SqlRow {
   node_id: string;
@@ -49,10 +51,10 @@ function readEvidence(storage: SproutStorage, userId: string, now: number) {
 
   for (const row of storage.query<ProgressRow>("SELECT node_id, mastery, updated_at FROM graph_progress WHERE user_id = ?", userId)) {
     const mastery = NodeMastery.safeParse(row.mastery);
-    if (NodeId.safeParse(row.node_id).success && mastery.success) raise(evidence, row.node_id, mastery.data, row.updated_at);
+    if (NodeId.safeParse(row.node_id).success && mastery.success) raise(evidence, currentNodeId(row.node_id), mastery.data, row.updated_at);
   }
   for (const row of storage.query<KnownRow>("SELECT * FROM known_words WHERE user_id = ?", userId)) {
-    raise(evidence, `word:${lexKeyOf(row)}`, row.source === "review" ? 3 : 1, row.known_at);
+    raise(evidence, currentNodeId(`word:${lexKeyOf(row)}`), row.source === "review" ? 3 : 1, row.known_at);
   }
 
   const cards = storage.query<CardRow>(
@@ -68,7 +70,7 @@ function readEvidence(storage: SproutStorage, userId: string, now: number) {
     userId,
   );
   for (const card of cards) {
-    const id = `word:${card.lex_key}`;
+    const id = currentNodeId(`word:${card.lex_key}`);
     raise(evidence, id, card.reps >= 3 ? 3 : card.spoken_at ? 2 : 1, card.seen_at);
     if (card.due_at <= now) due.add(id);
   }
@@ -95,6 +97,7 @@ function snapshot({ storage, userId, url, now }: RouteContext) {
 }
 
 function write(storage: SproutStorage, userId: string, node_id: string, mastery: number, updated_at: string): void {
+  for (const earlier of earlierNodeIds(node_id)) storage.query("DELETE FROM graph_progress WHERE user_id = ? AND node_id = ?", userId, earlier);
   storage.query(
     "INSERT OR REPLACE INTO graph_progress (user_id, node_id, mastery, updated_at) VALUES (?, ?, ?, ?)",
     userId,
@@ -132,8 +135,9 @@ export const graphRoutes: RouteHandler = async (ctx) => {
 
   if (path === `${base}/node-event` && method === "POST") {
     const { node_id, event } = await parseBody(request, NodeEventInput);
-    const current = storage.query<ProgressRow>("SELECT mastery FROM graph_progress WHERE user_id = ? AND node_id = ?", userId, node_id)[0];
-    write(storage, userId, node_id, Math.max(current?.mastery ?? 0, eventMastery[event]), new Date(now()).toISOString());
+    const current = [node_id, ...earlierNodeIds(node_id)].flatMap((id) =>
+      storage.query<ProgressRow>("SELECT mastery FROM graph_progress WHERE user_id = ? AND node_id = ?", userId, id).map((row) => row.mastery));
+    write(storage, userId, node_id, Math.max(0, ...current, eventMastery[event]), new Date(now()).toISOString());
     return json(effective(storage, userId, node_id, now()));
   }
 

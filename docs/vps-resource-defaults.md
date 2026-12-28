@@ -121,6 +121,34 @@ entries alongside existing host metrics and journal maintenance.
 12 * * * * root flock -n /run/cozy-disk.lock timeout 40m python3 /usr/local/sbin/cozy-disk --apply 2>&1 | logger -t cozy-disk-cleanup
 ```
 
+#### Small hosts: `--profile nano`
+
+The limits above are the `standard` profile, which is the default. On a host with about 2 GiB
+of RAM and a 25 GiB disk they alert all the time, so use `nano` there:
+
+| Limit | `standard` | `nano` | Override |
+| --- | ---: | ---: | --- |
+| Free root space that counts as pressure | 20 GiB | 4 GiB | `VPS_DISK_PRESSURE_GB` |
+| Root usage: warn / alert and pressure | 70% / 80% | 75% / 85% | none |
+| Available memory: warn | 2 GiB | 512 MiB | `VPS_MEM_WARN_MB` |
+| Available memory: alert | 1 GiB | 256 MiB | `VPS_MEM_CRIT_MB` |
+| BuildKit cache kept by `--apply` | 8 GiB | 1 GiB | `VPS_BUILDKIT_KEEP_GB` |
+| BuildKit cache kept under pressure | 2 GiB | 1 GiB | never above the row before |
+
+Pass `--profile nano`, or set `VPS_PROFILE=nano`. The flag wins over the variable, and the
+override variables win over both. Values are whole numbers of at least 1, and an empty variable
+counts as unset. A bad value stops the run with exit code 2. Fridge limits do not change.
+
+Cron does not read your shell profile, so set the variable at the top of the maintenance cron
+file, or add the flag to both `cozy-disk` entries:
+
+```cron
+VPS_PROFILE=nano
+```
+
+`vps-health.sh` prints these limits in its live headings. It reads `VPS_PROFILE`,
+`VPS_MEM_WARN_MB` and `VPS_DISK_PRESSURE_GB`, for example `VPS_PROFILE=nano ./vps-health.sh`.
+
 Inspect `journalctl -t cozy-disk -t cozy-disk-cleanup`, `df -h /` and
 `docker system df` together. Cache and images can share bytes.
 

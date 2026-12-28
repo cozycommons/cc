@@ -1,8 +1,9 @@
 from datetime import datetime, timedelta, timezone
 import logging
-from queue import SimpleQueue
+from queue import Empty, SimpleQueue
 import re
 import threading
+import time
 
 from postgrest.exceptions import APIError
 from supabase import Client
@@ -80,19 +81,36 @@ def iso(moment: datetime) -> str:
     return moment.isoformat()
 
 
+_USAGE_COUNTER_KEYS = (
+    'p_hot_hits',
+    'p_cold_thaws',
+    'p_evictions',
+    'p_bytes_thawed',
+    'p_bytes_served',
+    'p_thaw_ms',
+    'p_thaw_samples',
+)
+MAX_PENDING_USAGE = 4096
+USAGE_BATCH_MAX = 256
+
+
 class UsageWriter:
-    """Saves usage counts on its own thread.
+    """Saves usage counts on its own thread with bounded memory and batch coalescing.
 
     A stream reports its bytes when it closes. For a dropped download that can happen
     inside garbage collection, on a thread that already holds the database client's
     lock, so the caller must never touch the database or take a lock. SimpleQueue.put
-    is safe there.
+    and qsize are safe there.
     """
 
-    def __init__(self):
+    def __init__(self, *, max_pending: int = MAX_PENDING_USAGE, batch_max: int = USAGE_BATCH_MAX):
         self._pending = SimpleQueue()
         self._start_lock = threading.Lock()
         self._thread = None
+        self.max_pending = max(1, int(max_pending))
+        self.batch_max = max(1, int(batch_max))
+        self.dropped = 0
+        self._last_drop_log = 0.0
 
     def start(self) -> None:
         if self._thread is not None:
@@ -103,6 +121,13 @@ class UsageWriter:
                 self._thread.start()
 
     def put(self, client: Client, counts: dict) -> None:
+        if self._pending.qsize() >= self.max_pending:
+            self.dropped += 1
+            now_mono = time.monotonic()
+            if now_mono - self._last_drop_log >= 60.0:
+                self._last_drop_log = now_mono
+                logger.warning('fridge usage writer queue full (%d); dropped=%d', self.max_pending, self.dropped)
+            return
         self._pending.put((client, counts))
 
     def flush(self, timeout: float = 5) -> bool:
@@ -111,16 +136,54 @@ class UsageWriter:
         self._pending.put((None, done))
         return done.wait(timeout)
 
-    def _run(self) -> None:
-        while True:
-            client, counts = self._pending.get()
-            if client is None:
-                counts.set()
-                continue
+    def _flush_batch(self, batch: list[tuple[Client, dict]]) -> None:
+        if not batch:
+            return
+        merged: dict[tuple[int, str, str, str, str], tuple[Client, dict]] = {}
+        for client, counts in batch:
+            try:
+                key = (
+                    id(client),
+                    counts['p_owner_user_id'],
+                    counts['p_app'],
+                    counts['p_endpoint'],
+                    counts['p_library_label'],
+                )
+                existing = merged.get(key)
+                if existing is None:
+                    merged[key] = (client, dict(counts))
+                else:
+                    target = existing[1]
+                    for field in _USAGE_COUNTER_KEYS:
+                        target[field] += counts.get(field, 0)
+            except Exception as error:
+                logger.warning('fridge usage metric merge skipped malformed entry: %s', error)
+        for client, counts in merged.values():
             try:
                 client.rpc('fridge_record_usage', counts).execute()
             except Exception as error:
                 logger.warning('fridge usage metric write failed for endpoint=%s: %s', counts['p_endpoint'], error)
+
+    def _run(self) -> None:
+        while True:
+            client, payload = self._pending.get()
+            if client is None:
+                payload.set()
+                continue
+            batch: list[tuple[Client, dict]] = [(client, payload)]
+            flushes: list[threading.Event] = []
+            while len(batch) < self.batch_max:
+                try:
+                    next_client, next_payload = self._pending.get_nowait()
+                except Empty:
+                    break
+                if next_client is None:
+                    flushes.append(next_payload)
+                    break
+                batch.append((next_client, next_payload))
+            self._flush_batch(batch)
+            for done in flushes:
+                done.set()
 
 
 usage_writer = UsageWriter()

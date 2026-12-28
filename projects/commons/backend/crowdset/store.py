@@ -19,12 +19,11 @@ from uuid import uuid4
 from fastapi import HTTPException
 import httpx
 
-from .worker import write_json
 from .config import env
 from .limits import Limits
-from .storage import OriginalStore
+from .storage import OriginalStore, write_json
 from .blobs import BlobError, environment, digest
-from .audio import probe
+from .video import probe_duration as probe
 from .youtube import canonical_url
 from .progress import snapshot
 

@@ -37,10 +37,15 @@ error logs.
 
 `createPerfClient({ endpoint, app, build, getTicket })` sends events as `text/plain`, so there is no CORS preflight, in
 beacons of at most 4096 bytes. The newest 20 that were not sent wait in `localStorage` for the next start, event or
-`online`. The ticket goes in the body, and never into the outbox.
+`online`, for at most 24 hours. The ticket goes in the body, and never into the outbox.
 
 `connect_ms`, `auth_ms`, `manifest_ms`, `download_ms` and `warm_ms` say how long a load spent in each stage. A
 `fridge_thaw` event has `queue_ms`, `first_byte_ms` and `transfer_ms`. All are optional.
+
+A failure can also carry `error_detail`, `stack`, `failed_asset`, `breadcrumbs` and `device`. Their lengths are in the schema,
+and they are for failures only: a good load never has them. Whoever writes them takes out tickets, tokens, addresses, query
+strings, emails and long ids first. The perf app does it again before it stores anything, and that copy is the one that
+counts. `tests/scrub-vectors.json` holds the cases that all of them are tested with.
 
 `x-enum` in `schema.json` names the list at the top of the file that a field's value comes from.
 

@@ -161,7 +161,7 @@ export function proofread(sources: readonly Source[]) {
       const citation = char === "一" ? 1 : 4;
       const tone = toneOf(readings[i]);
       const next = after ? (/[個个]/.test(after) ? 4 : toneOf(readings[i + 1])) : 0;
-      const counting = char === "一" && (/[第十期拜週周統统唯之初零百]/.test(before) || (/[萬万]/.test(before) && !/[一二三四五六七八九十百千兩两]/.test(chars[i - 2] ?? "")) || /[月號号二三四五六七八九十零加減减乘送]/.test(after));
+      const counting = char === "一" && (/[第十期拜週周統统唯之初零百]/.test(before) || (/[萬万]/.test(before) && !/[一二三四五六七八九十百千兩两]/.test(chars[i - 2] ?? "")) || /[月號号二三四五六七八九十零]/.test(after) || (/[加減减乘送]/.test(after) && /[一二三四五六七八九十兩两幾几]/.test(chars[i + 2] ?? "")));
       if (next === 5 || (char === "不" && tone === 5) || (char === "一" && /[樓楼年班級级]/.test(after))) return;
       const spoken = next === 0 || counting ? citation : next === 4 ? 2 : 4;
       if (tone !== spoken && tone !== citation) return report(rule, at, `${char} in ${text} is read ${readings[i]}`);

@@ -112,6 +112,19 @@ def fresh_database():
         yield database, ids
 
 
+@pytest.fixture(scope="module")
+def pre_profile_template(tmp_path_factory):
+    with disposable_migration_database() as database:
+        database.release(checkout_release(PRE_PROFILE_RELEASE, tmp_path_factory.mktemp("pre-profile") / "release"))
+        yield database
+
+
+@pytest.fixture
+def pre_profile_database(pre_profile_template):
+    with disposable_migration_database(template=pre_profile_template) as database:
+        yield database
+
+
 def service(database, statement, *, check=True):
     return database.sql("SET ROLE service_role; " + statement, check=check)
 
@@ -125,9 +138,8 @@ def test_fresh_install_backfills_from_account_metadata(fresh_database):
     database.sql(CONTRACT)
 
 
-def test_upgrade_from_86_backfills_and_leaves_sources_untouched(migration_database, tmp_path):  # noqa: F811
-    database = migration_database
-    database.release(checkout_release(PRE_PROFILE_RELEASE, tmp_path / "previous"))
+def test_upgrade_from_86_backfills_and_leaves_sources_untouched(pre_profile_database):
+    database = pre_profile_database
     assert database.sql("SELECT max(version) FROM public.dice_schema_migrations;").stdout.strip() == "86"
     ids = seed_users(database, with_dice=True)
     sources = ("SELECT id,email,raw_user_meta_data::text,raw_app_meta_data::text FROM auth.users ORDER BY id;"
@@ -140,10 +152,9 @@ def test_upgrade_from_86_backfills_and_leaves_sources_untouched(migration_databa
     assert service(database, "SELECT public.dice_release_readiness();").stdout.strip().endswith("t")
 
 
-def test_upgrade_from_87_keeps_edits_the_old_writers_made(migration_database, tmp_path):  # noqa: F811
+def test_upgrade_from_87_keeps_edits_the_old_writers_made(pre_profile_database, tmp_path):
     """0087 shipped before the API wrote commons_profiles: Dice names and Venmo kept going to the old stores."""
-    database = migration_database
-    database.release(checkout_release(PRE_PROFILE_RELEASE, tmp_path / "pre-profile"))
+    database = pre_profile_database
     player = str(uuid4())
     database.sql(f"""INSERT INTO auth.users(id,raw_user_meta_data) VALUES ('{player}','{{"full_name":"Google Pat"}}');
         INSERT INTO public.dice_profiles(user_id,display_name,avatar_url) VALUES ('{player}','Dice Pat',NULL);""")

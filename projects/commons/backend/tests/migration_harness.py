@@ -3,11 +3,12 @@ import io
 import json
 import os
 import re
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import time
 from urllib.parse import urlparse, urlunparse
 from uuid import uuid4
 
@@ -27,7 +28,10 @@ def checkout_release(ref, destination):
     backend_path = "projects/commons/backend"
     if not subprocess.check_output(["git", "ls-tree", commit, "--", backend_path], cwd=REPO):
         backend_path = "backend"
-    archive = subprocess.check_output(["git", "archive", commit, backend_path], cwd=REPO)
+    # Only what the release's migration_runner.py reads. The whole backend is 25 MB.
+    files = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", commit, "--", backend_path], cwd=REPO, text=True)
+    needed = [name for name in files.splitlines() if "/migrations/" in name or name.endswith((".sql", "/migration_runner.py"))]
+    archive = subprocess.check_output(["git", "archive", commit, "--", *needed], cwd=REPO)
     destination.mkdir()
     with tarfile.open(fileobj=io.BytesIO(archive)) as source:
         source.extractall(destination, filter="data")
@@ -46,6 +50,14 @@ class MigrationDatabase:
         if check:
             assert result.returncode == 0, result.stdout + result.stderr
         return result
+
+    def wait_until_blocked(self, sessions, *, seconds=15):
+        """Return once this many clients of this database wait for a lock, instead of guessing how long that takes."""
+        deadline = time.monotonic() + seconds
+        while int(self.sql("""SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+                AND backend_type = 'client backend' AND wait_event_type = 'Lock';""").stdout) < sessions:
+            assert time.monotonic() < deadline, f"{sessions} sessions never waited for a lock"
+            time.sleep(0.05)
 
     def catalog(self):
         source = (REPO / "projects/commons/backend/schema_catalog_v1.sql").read_text()
@@ -90,6 +102,42 @@ def disposable_migration_database(*, template=None):
         admin.sql(f'DROP DATABASE "{name}" WITH (FORCE);')
 
 
+class DatabaseTemplates:
+    """Databases several test files start from, each built on first use and copied for every reader.
+
+    A template is never handed to a test that writes. ``disposable_migration_database(template=...)``
+    gives each one its own copy, in the state the build left.
+    """
+
+    def __init__(self, stack):
+        self._stack = stack
+        self._ready = {}
+
+    def _get(self, name, build):
+        if name not in self._ready:
+            database = self._stack.enter_context(disposable_migration_database())
+            build(database)
+            self._ready[name] = database
+        return self._ready[name]
+
+    def released(self):
+        """Every family's migrations, applied by the release command."""
+        return self._get("released", MigrationDatabase.release)
+
+    def released_without_default_grants(self):
+        """A release onto a server that never gave service_role Supabase's legacy default table grants."""
+        def build(database):
+            database.sql("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT,INSERT,UPDATE,DELETE ON TABLES FROM service_role;")
+            database.release()
+        return self._get("released without default grants", build)
+
+
+@pytest.fixture(scope="session")
+def database_templates():
+    with ExitStack() as stack:
+        yield DatabaseTemplates(stack)
+
+
 @pytest.fixture
 def migration_database():
     with disposable_migration_database() as database:
@@ -97,15 +145,19 @@ def migration_database():
 
 
 @pytest.fixture(scope="module")
-def migrated_template():
-    with disposable_migration_database() as database:
-        database.release()
-        yield database
+def migrated_template(database_templates):
+    return database_templates.released()
 
 
 @pytest.fixture
 def migrated_database(migrated_template):
     with disposable_migration_database(template=migrated_template) as database:
+        yield database
+
+
+@pytest.fixture
+def migrated_without_default_grants(database_templates):
+    with disposable_migration_database(template=database_templates.released_without_default_grants()) as database:
         yield database
 
 

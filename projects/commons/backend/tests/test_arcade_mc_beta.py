@@ -7,11 +7,12 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from arcade import mc_beta, mc_beta_sprout
 from commons_account.routes import current_user
+from tests.routed_app import routed_app
 
 
 class _FakeQuery:
@@ -129,8 +130,7 @@ def test_minecraft_allowlist_link_uniqueness_wake_and_unlink():
     alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
     bob = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
 
-    app = FastAPI()
-    app.include_router(mc_beta.router, prefix="/arcade")
+    app = routed_app((mc_beta.router, "/arcade"))
     app.state.mcp_supabase = _FakeSupabase({alice.id: "Alice", bob.id: "Bob"})
     srv = FakeMcBetaServer()
     app.state.arcade_mc_beta_server = srv
@@ -185,8 +185,7 @@ def test_minecraft_allowlist_link_uniqueness_wake_and_unlink():
 
 
 def test_prism_pack_zip_contains_babric_mojangfix_and_valid_servers_dat():
-    app = FastAPI()
-    app.include_router(mc_beta.router, prefix="/arcade")
+    app = routed_app((mc_beta.router, "/arcade"))
     app.state.arcade_mc_beta_server = mc_beta.McBetaServerClient(
         wake_url="",
         token="",
@@ -342,8 +341,7 @@ def test_sprout_companion_events_sse_and_fsrs_proxy():
     alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
     bob = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
 
-    app = FastAPI()
-    app.include_router(mc_beta.router, prefix="/arcade")
+    app = routed_app((mc_beta.router, "/arcade"))
     app.state.mcp_supabase = _FakeSupabase({alice.id: "Alice", bob.id: "Bob"})
     srv = FakeMcBetaServer()
     srv.token = "secret-wake-token-123"

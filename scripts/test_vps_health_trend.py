@@ -152,14 +152,19 @@ class LoggerTests(Sandbox):
         self.assertEqual(victim.read_text(), "keep")
         self.assertFalse((self.root / "missing").exists())
 
-    def live_oom_section(self, journal):
-        """Run the live report with a stand-in journalctl and return its last section."""
+    def live(self, journal="exit 1", **env):
+        """Run the live report with stand-in system commands."""
         self.stub("sudo", 'shift; exec "$@"')
         for name in ("vmstat", "free", "uptime"):
             self.stub(name, "echo ok")
         self.stub("nproc", "echo 2")
         self.stub("journalctl", f'echo "$*" >>"{self.root}/journal-calls"\n{journal}')
-        result = self.run_script("vps-health.sh", PATH=f"{self.bin}:{os.environ['PATH']}")
+        # An empty variable counts as unset.
+        clean = dict.fromkeys(["VPS_PROFILE", "VPS_MEM_WARN_MB", "VPS_DISK_PRESSURE_GB"], "")
+        return self.run_script("vps-health.sh", PATH=f"{self.bin}:{os.environ['PATH']}", **{**clean, **env})
+
+    def live_oom_section(self, journal):
+        result = self.live(journal)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.split("--- RECENT OOM KILLS (30d) ---\n")[1].splitlines()
 
@@ -171,6 +176,50 @@ class LoggerTests(Sandbox):
         # journalctl exits 1 both when nothing matches and when it cannot read the journal.
         self.assertEqual(self.live_oom_section('case "$*" in *--grep*) exit 1 ;; esac'), ["None"])
         self.assertEqual(self.live_oom_section("exit 1"), ["Unavailable"])
+
+    def test_live_headings_show_the_limits_of_the_profile(self):
+        standard = ["--- MEMORY & SWAP (watch available < 2 GiB) ---", "--- DISK (watch root > 70%, Fridge > 85%) ---"]
+        nano = [
+            "--- MEMORY & SWAP (watch available < 512 MiB) ---",
+            "--- DISK (watch root > 75% or < 4 GiB free, Fridge > 85%) ---",
+        ]
+        custom = [
+            "--- MEMORY & SWAP (watch available < 3 GiB) ---",
+            "--- DISK (watch root > 75% or < 6 GiB free, Fridge > 85%) ---",
+        ]
+        for env, expected in (
+            ({}, standard),
+            ({"VPS_PROFILE": "standard"}, standard),
+            ({"VPS_PROFILE": "nano"}, nano),
+            ({"VPS_PROFILE": "nano", "VPS_MEM_WARN_MB": "3072", "VPS_DISK_PRESSURE_GB": "6"}, custom),
+        ):
+            with self.subTest(env=env):
+                result = self.live(**env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                headings = [line for line in result.stdout.splitlines() if line.startswith(("--- MEMORY", "--- DISK"))]
+                self.assertEqual(headings, expected)
+
+    def test_live_limits_match_the_guard(self):
+        from scripts.vps_disk import PROFILES
+
+        script = (SCRIPTS / "vps-health.sh").read_text()
+        nano, standard = PROFILES["nano"], PROFILES["standard"]
+        self.assertIn(f"standard) mem_warn={standard.mem_warn_mb} root_warn={standard.root_warn_pct} ", script)
+        self.assertIn(
+            f"nano) mem_warn={nano.mem_warn_mb} root_warn={nano.root_warn_pct} disk_floor={nano.disk_pressure_gb} ", script
+        )
+
+    def test_bad_live_limits_are_refused(self):
+        for env, name in (
+            ({"VPS_PROFILE": "tiny"}, "VPS_PROFILE"),
+            ({"VPS_MEM_WARN_MB": "0"}, "VPS_MEM_WARN_MB"),
+            ({"VPS_MEM_WARN_MB": "2G"}, "VPS_MEM_WARN_MB"),
+            ({"VPS_DISK_PRESSURE_GB": "-1"}, "VPS_DISK_PRESSURE_GB"),
+        ):
+            with self.subTest(env=env):
+                result = self.live(**env)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertIn(f"{name} must be", result.stderr)
 
     def test_log_is_trimmed_to_the_newest_lines(self):
         old = [f"t{number},ctr,api,0,1.0,1" for number in range(41997)]

@@ -163,6 +163,41 @@ class EphemeralAssetCache:
         except OSError:
             pass
 
+    def _discover_game_files_locked(self, game_id: str) -> dict[str, tuple[str, str, Path, os.stat_result]]:
+        """Walk only ``<root>/<game_id>/maps/`` without following symlinks."""
+        found: dict[str, tuple[str, str, Path, os.stat_result]] = {}
+        if not self.root.is_dir() or not controls.GAME_ID.fullmatch(game_id):
+            return found
+        game_dir = self.root / game_id
+        if game_dir.is_symlink() or not game_dir.is_dir():
+            return found
+        maps_dir = game_dir / "maps"
+        if maps_dir.is_symlink() or not maps_dir.is_dir():
+            return found
+        try:
+            resolved_maps = maps_dir.resolve()
+        except OSError:
+            return found
+        if not resolved_maps.is_relative_to(self.root):
+            return found
+        try:
+            entries = sorted(resolved_maps.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return found
+        for entry in entries:
+            if entry.is_symlink() or not entry.is_file():
+                continue
+            name = entry.name
+            if not is_allowed_asset_name(name, game_id):
+                continue
+            try:
+                st = entry.stat()
+            except OSError:
+                continue
+            key = f"{game_id}/{name}"
+            found[key] = (game_id, name, entry, st)
+        return found
+
     def _discover_files_locked(self) -> dict[str, tuple[str, str, Path, os.stat_result]]:
         """Walk ``<root>/<game_id>/maps/`` without following symlinks."""
         found: dict[str, tuple[str, str, Path, os.stat_result]] = {}
@@ -178,32 +213,35 @@ class EphemeralAssetCache:
             game_id = game_dir.name
             if not controls.GAME_ID.fullmatch(game_id):
                 continue
-            maps_dir = game_dir / "maps"
-            if maps_dir.is_symlink() or not maps_dir.is_dir():
-                continue
-            try:
-                resolved_maps = maps_dir.resolve()
-            except OSError:
-                continue
-            if not resolved_maps.is_relative_to(self.root):
-                continue
-            try:
-                entries = sorted(resolved_maps.iterdir(), key=lambda p: p.name.lower())
-            except OSError:
-                continue
-            for entry in entries:
-                if entry.is_symlink() or not entry.is_file():
-                    continue
-                name = entry.name
-                if not is_allowed_asset_name(name, game_id):
-                    continue
-                try:
-                    st = entry.stat()
-                except OSError:
-                    continue
-                key = f"{game_id}/{name}"
-                found[key] = (game_id, name, entry, st)
+            found.update(self._discover_game_files_locked(game_id))
         return found
+
+    def _reconcile_game_locked(self, game_id: str, now: float) -> dict[str, tuple[str, str, Path, os.stat_result]]:
+        index = self._load_index_locked()
+        disk = self._discover_game_files_locked(game_id)
+        prefix = f"{game_id}/"
+        for key in list(index.keys()):
+            if key.startswith(prefix) and key not in disk:
+                del index[key]
+                self._dirty = True
+        for key, (gid, name, _path, st) in disk.items():
+            existing = index.get(key)
+            if existing is None:
+                seeded = min(now, st.st_mtime) if st.st_mtime > 0 else now
+                index[key] = {
+                    "game": gid,
+                    "name": name,
+                    "size": st.st_size,
+                    "first_seen_at": seeded,
+                    "last_accessed_at": seeded,
+                    "hits": 0,
+                }
+                self._dirty = True
+            elif existing["size"] != st.st_size:
+                existing["size"] = st.st_size
+                existing["last_accessed_at"] = max(existing["last_accessed_at"], min(now, st.st_mtime))
+                self._dirty = True
+        return disk
 
     def _reconcile_locked(self, now: float) -> dict[str, tuple[str, str, Path, os.stat_result]]:
         index = self._load_index_locked()
@@ -435,7 +473,8 @@ class EphemeralAssetCache:
                 self._last_sweep = ts
                 self._flush_index_locked(ts, force=self._dirty)
             else:
-                disk = self._reconcile_locked(ts)
+                disk = self._reconcile_game_locked(game_id, ts)
+                self._flush_index_locked(ts, force=False)
             return {
                 name: path
                 for _key, (gid, name, path, _st) in sorted(disk.items(), key=lambda kv: kv[1][1].lower())

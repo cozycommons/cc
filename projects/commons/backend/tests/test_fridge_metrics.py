@@ -6,11 +6,11 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from fridge import cache, metrics, routes
 from fridge.cache import CacheConfig
+from tests.routed_app import routed_app
 
 SECRET = b'test-metrics-ticket-secret'
 GIB = 1 << 30
@@ -192,7 +192,8 @@ def test_compute_metrics_calculates_hit_rate_and_cost_savings():
             {'app': 'arcade', 'bytes': 2 * GIB},
         ],
         objects_summary={'object_count': 60, 'unpacked_bytes': 60 * GIB, 'packed_bytes': 58 * GIB},
-        cache_usage={'used_bytes': 4 * GIB, 'reserved_bytes': 0, 'pinned_bytes': GIB},
+        cache_usage={'used_bytes': 4 * GIB, 'reserved_bytes': 0, 'pinned_bytes': GIB, 'small_hot_bytes': GIB,
+                     'bulk_bytes': 3 * GIB},
         cap_bytes=10 * GIB,
         days=30,
     )
@@ -208,6 +209,7 @@ def test_compute_metrics_calculates_hit_rate_and_cost_savings():
         'avg_thaw_ms': 3000,
     }
     assert result['storage']['cold_offloaded_bytes'] == 56 * GIB
+    assert (result['storage']['hot_small_bytes'], result['storage']['hot_bulk_bytes']) == (GIB, 3 * GIB)
     # 56 GiB offloaded * $0.10 = $5.60/mo vs VPS block; 12 GiB served * $0.09 = $1.08 egress avoided.
     assert result['savings']['monthly_storage_saved_usd']['vps_block'] == 5.6
     assert result['savings']['window_egress_saved_usd']['s3_standard'] == 1.08
@@ -225,9 +227,8 @@ def test_warm_upload_and_content_routes_record_endpoint_metrics(tmp_path):
     fake_store.objects_by_owner[alice] = {'object_count': 1, 'unpacked_bytes': 50 * GIB, 'packed_bytes': 48 * GIB}
 
     settings = CacheConfig(tmp_path, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET, content_origin=None)
-    application = FastAPI()
+    application = routed_app((routes.router, '/fridge'))
     application.state.fridge_cache = settings
-    application.include_router(routes.router, prefix='/fridge')
     application.dependency_overrides[routes.store] = lambda: fake_store
     application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=alice)
     application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=alice)
@@ -287,9 +288,8 @@ class BrokenMetricsStore(FakeMetricsStore):
 def metrics_client(fake_store, owner):
     settings = CacheConfig(fake_store.cache_dir, max_bytes=10 * GIB, max_item_bytes=4 * GIB, ticket_secret=SECRET,
                            content_origin=None)
-    application = FastAPI()
+    application = routed_app((routes.router, '/fridge'))
     application.state.fridge_cache = settings
-    application.include_router(routes.router, prefix='/fridge')
     application.dependency_overrides[routes.store] = lambda: fake_store
     application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=owner)
     application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=owner)
@@ -502,3 +502,40 @@ def test_metrics_show_the_split_of_a_real_upload(tmp_path, monkeypatch):
     assert phases['samples'] == 1
     assert parts[0] >= 1500 and parts[1] >= 40 and parts[2] >= 40, parts
     assert abs(sum(parts) - report['totals']['avg_thaw_ms']) <= 2
+
+
+def test_usage_writer_coalesces_batches_and_bounds_queue():
+    from fridge.store import UsageWriter
+
+    rpc_calls = []
+
+    class FakeClient:
+        def rpc(self, name, payload):
+            rpc_calls.append((name, dict(payload)))
+            return SimpleNamespace(execute=lambda: None)
+
+    client = FakeClient()
+    writer = UsageWriter(max_pending=5, batch_max=64)
+    sample = {
+        'p_owner_user_id': 'u1',
+        'p_app': 'arcade',
+        'p_endpoint': 'fridge_content',
+        'p_library_label': 'clips',
+        'p_hot_hits': 1,
+        'p_cold_thaws': 0,
+        'p_evictions': 0,
+        'p_bytes_thawed': 0,
+        'p_bytes_served': 100,
+        'p_thaw_ms': 0,
+        'p_thaw_samples': 0,
+    }
+    # Enqueue 8 identical items before starting the worker thread: max_pending=5 bounds queue and drops 3.
+    for _ in range(8):
+        writer.put(client, dict(sample))
+    assert writer.dropped == 3
+    assert writer.flush(timeout=2) is True
+    # All 5 accepted entries coalesce into a single RPC with summed counters.
+    assert len(rpc_calls) == 1
+    assert rpc_calls[0][0] == 'fridge_record_usage'
+    assert rpc_calls[0][1]['p_hot_hits'] == 5
+    assert rpc_calls[0][1]['p_bytes_served'] == 500

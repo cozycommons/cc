@@ -5,7 +5,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -37,6 +36,7 @@ from arcade.bo1_rooms import (
 from arcade.bo1_rooms import router as rooms_router
 from arcade.origin import PLAYER_PATH
 from arcade.routes import current_user
+from tests.routed_app import routed_app
 
 
 class Names:
@@ -58,9 +58,7 @@ def bo1():
     def make(hub: Bo1RoomHub | None = None, limits: Bo1RelayLimits | None = None):
         hub = hub or Bo1RoomHub(max_rooms=8)
         relay = Bo1Relay(hub, limits=limits)
-        app = FastAPI()
-        app.include_router(rooms_router, prefix="/arcade")
-        app.include_router(relay_router, prefix="/arcade")
+        app = routed_app((rooms_router, "/arcade"), (relay_router, "/arcade"))
         app.state.arcade_bo1_rooms = hub
         active = {"user": SimpleNamespace(id="alice")}
         app.dependency_overrides[current_user] = lambda: active["user"]

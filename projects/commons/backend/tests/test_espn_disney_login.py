@@ -18,11 +18,11 @@ import pytest
 os.environ.setdefault("ESPN_CREDENTIALS_KEY", "")
 
 from cryptography.fernet import Fernet
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from espn import accounts, disney_login, routes
 from espn.espn_client import EspnClient
+from tests.routed_app import routed_app
 
 PASSWORD = "Sup3r-Secret-Pass!"
 
@@ -374,8 +374,7 @@ LEAGUE_PAYLOAD = {
 def env(monkeypatch):
     monkeypatch.setenv("ESPN_CREDENTIALS_KEY", Fernet.generate_key().decode())
     db = FakeSupabase()
-    app = FastAPI()
-    app.include_router(routes.router, prefix="/espn")
+    app = routed_app((routes.router, "/espn"))
     app.state.supabase = db
     routes._ONBOARD_ATTEMPTS.clear()
     monkeypatch.setattr(

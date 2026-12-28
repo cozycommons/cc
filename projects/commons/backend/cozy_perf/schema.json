@@ -11,7 +11,7 @@
   "statuses": ["loading", "slow", "stuck", "error", "retry", "ready"],
   "outcomes": [
     "ready", "painted", "loaded", "stuck", "unsure",
-    "session_error", "session_timeout", "shelf_error", "aborted", "reloaded"
+    "session_error", "session_timeout", "shelf_error", "aborted", "reloaded", "killed"
   ],
   "cacheStates": ["hit", "partial", "miss", "evicted", "unknown"],
   "navTypes": ["navigate", "reload", "back_forward", "prerender", "restored", "unknown"],
@@ -79,7 +79,13 @@
       "nav_type": { "x-enum": "navTypes" },
       "retries": { "type": "integer", "minimum": 0, "maximum": 20 },
       "page_age_s": { "type": "integer", "minimum": 0, "maximum": 2592000 },
-      "browser": { "type": "string", "pattern": "^[A-Za-z ]{2,20} [0-9]{1,4}$" }
+      "browser": { "type": "string", "pattern": "^[A-Za-z ]{2,20} [0-9]{1,4}$" },
+      "play_ms": { "type": "number", "minimum": 0, "maximum": 86400000 },
+      "error_detail": { "type": "string", "maxLength": 240 },
+      "stack": { "type": "string", "maxLength": 700 },
+      "failed_asset": { "type": "string", "maxLength": 160 },
+      "breadcrumbs": { "type": "array", "maxItems": 12, "items": { "type": "string", "maxLength": 120 } },
+      "device": { "type": "string", "maxLength": 120 }
     }
   },
   "ServerEvent": {

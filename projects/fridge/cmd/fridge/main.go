@@ -63,7 +63,7 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
   fridge usage [NAMESPACE] [--unused-days N]
                             retrievals per object on every machine, largest first;
                             --unused-days keeps objects not stored or read in N days
-  fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB] [--ttl DURATION] [--compression fast|default|better|best]
+  fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--chunk-profile auto|video|archive|small|fixed] [--block-size 2MiB] [--ttl DURATION] [--compression fast|default|better|best]
                 [--publish [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG] [--share-like REF]]
   fridge prune [NAMESPACE] [--apply] [--gc-grace DURATION]
                             list (or with --apply, delete) expired regenerable/cited objects past their --ttl
@@ -188,6 +188,7 @@ var codes = []struct {
 	{freezer.ErrBlockSize, "bad_block_size", 64},
 	{freezer.ErrPublishTTL, "publish_ttl", 64},
 	{archive.ErrCompression, "bad_compression", 64},
+	{archive.ErrProfile, "bad_chunk_profile", 64},
 	{drive.ErrAmbiguous, "ambiguous_path", 3},
 	{freezer.ErrBadTTL, "bad_ttl", 64},
 	{freezer.ErrIrreplaceableTTL, "irreplaceable_ttl", 64},
@@ -654,7 +655,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		})
 	case "freeze":
 		rest, publish := withoutFlag(args[1:], "--publish")
-		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "app", "share-like", "block-size", "ttl", "compression")
+		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "app", "share-like", "block-size", "chunk-profile", "ttl", "compression")
 		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" {
 			return nil, errUsage
 		}
@@ -665,6 +666,11 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		opts := freezer.FreezeOptions{Namespace: a.one("ns", ""), Name: name, Class: a.one("class", "cited"), Purpose: a.one("purpose", "")}
 		if b := a.one("block-size", ""); b != "" {
 			if opts.Block, err = freezer.ParseBlock(b); err != nil {
+				return nil, err
+			}
+		}
+		if len(a.flags["chunk-profile"]) > 0 {
+			if opts.Profile, err = archive.ParseProfile(a.one("chunk-profile", "")); err != nil {
 				return nil, err
 			}
 		}

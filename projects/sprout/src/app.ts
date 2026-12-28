@@ -432,13 +432,21 @@ export class SproutApp {
           this.userId,
           item.id,
         );
+        const texts = bundledTexts(item);
+        const note = formatBridgeNotes(item.bridge_notes, item.note || "");
         if (existing.length > 0) {
+          this.storage.query(
+            `UPDATE ear_cards SET canto_trad = ?, canto_jyutping = ?, mando_trad = ?, mando_pinyin = ?, english = ?, bridge_note = ?
+             WHERE user_id = ? AND id = ?`,
+            texts.cantonese?.text ?? "", texts.cantonese?.reading ?? "", texts.mandarin?.text ?? "", texts.mandarin?.reading ?? "",
+            item.english, note, this.userId, existing[0].id,
+          );
           skipped += 1;
           continue;
         }
         insertCard(this.storage, this.userId, {
-          source_kind: "phrase-pack", source_id: item.id, pack_id: pack.id, texts: bundledTexts(item),
-          english: item.english, bridge_note: formatBridgeNotes(item.bridge_notes, item.note || ""),
+          source_kind: "phrase-pack", source_id: item.id, pack_id: pack.id, texts,
+          english: item.english, bridge_note: note,
         }, nowMs);
         inserted += 1;
       }

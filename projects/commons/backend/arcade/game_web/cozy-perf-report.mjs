@@ -26,10 +26,10 @@ export function browserName(agent = navigator.userAgent) {
   return name ? `${names[name] ?? name} ${version}` : undefined;
 }
 
-// Asked when a report is sent, not while a match runs: it opens a drawing context.
+// Opens a drawing context the first time, so ask while the game loads. After that the answer is kept.
 let card;
 export function graphicsCard(detect = detectWebGlRenderer) {
-  card ??= detect().replace(/[^A-Za-z0-9 ()[\],.:;/_+@#&-]/g, ' ').trim().slice(0, 160);
+  card ||= detect().replace(/[^A-Za-z0-9 ()[\],.:;/_+@#&-]/g, ' ').trim().slice(0, 160);
   return card || undefined;
 }
 

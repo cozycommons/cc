@@ -10,6 +10,7 @@ import re
 import secrets
 import threading
 import time
+import weakref
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Iterator
 from contextlib import contextmanager, suppress
@@ -1416,6 +1417,7 @@ def cache_view(request: Request, user=Depends(current_user), fridge: Store = Dep
     usage = fridge.cache_usage(str(user.id))
     return {'used_bytes': usage['used_bytes'], 'reserved_bytes': usage['reserved_bytes'], 'cap_bytes': config.max_bytes,
             'pinned_bytes': usage['pinned_bytes'],
+            'small_hot_bytes': usage.get('small_hot_bytes', 0), 'bulk_bytes': usage.get('bulk_bytes', 0),
             'items': [item_view(item) for item in fridge.cache_items(str(user.id), CACHE_LIST)]}
 
 
@@ -1627,6 +1629,43 @@ class Waiters:
 
 
 waiters = Waiters(MAX_WAITERS, WAITERS_PER_USER)
+_inflight_item_reads: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[tuple[int, str], tuple[int, asyncio.Future]]
+] = weakref.WeakKeyDictionary()
+
+
+async def _read_item_coalesced(fridge: Store, item_id: str, *, min_gen: int = 0) -> dict | None:
+    """Coalesce concurrent readiness DB reads per (client, item_id) without joining stale pre-bell reads."""
+    loop = asyncio.get_running_loop()
+    inflight = _inflight_item_reads.get(loop)
+    if inflight is None:
+        inflight = {}
+        _inflight_item_reads[loop] = inflight
+    key = (_fridge_scope_key(fridge), item_id)
+    entry = inflight.get(key)
+    if entry is not None and entry[0] >= min_gen:
+        return await asyncio.shield(entry[1])
+
+    started_gen = bytes_landed.generation
+    shared = loop.create_future()
+    inflight[key] = (started_gen, shared)
+
+    async def _load() -> None:
+        try:
+            result = await in_fridge_thread(fridge.item, item_id)
+        except BaseException as exc:
+            if not shared.done():
+                shared.set_exception(exc)
+        else:
+            if not shared.done():
+                shared.set_result(result)
+        finally:
+            current = inflight.get(key)
+            if current is not None and current[1] is shared:
+                del inflight[key]
+
+    loop.create_task(_load())
+    return await asyncio.shield(shared)
 
 
 def ready_row(row: dict | None, position: int) -> dict | None:
@@ -1638,7 +1677,7 @@ def ready_row(row: dict | None, position: int) -> dict | None:
 
 
 async def wait_for(fridge: Store, item_id: str, position: int, user_id: str) -> dict:
-    row = ready_row(await in_fridge_thread(fridge.item, item_id), position)
+    row = ready_row(await _read_item_coalesced(fridge, item_id, min_gen=bytes_landed.generation), position)
     if row is not None:
         return row
     with waiters.slot(user_id):
@@ -1658,7 +1697,10 @@ async def wait_on_bell(fridge: Store, item_id: str, position: int) -> dict:
     with bytes_landed.listening(item_id, lambda: loop.call_soon_threadsafe(landed.set)):
         while True:
             landed.clear()
-            row = await in_fridge_thread(fridge.item, item_id)
+            # Only join an in-flight read started at or after the latest bytes_landed bell ring,
+            # so all waiters woken by the same ring share 1 DB read without joining stale pre-ring reads.
+            gen = bytes_landed.generation
+            row = await _read_item_coalesced(fridge, item_id, min_gen=gen)
             if ready_row(row, position) is not None:
                 return row
             marker = (row['state'], row['bytes_ready'])
@@ -1801,6 +1843,26 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
                 entry, member, member_path, config, cors, force_download=force_download, is_partial=False,
             )
             return Response(status_code=304, headers=headers)
+        # Validate Range, empty files, and HEAD before opening/initiating a cold thaw.
+        pre_size = member['size']
+        pre_wanted = cache.byte_range(range_header, pre_size)
+        if pre_wanted is False:
+            raise FridgeError(416, 'invalid_request', headers={**cors, 'Content-Range': f'bytes */{pre_size}'})
+        if pre_size == 0:
+            headers = _content_reply_headers(
+                entry, member, member_path, config, cors, force_download=force_download, is_partial=False,
+            )
+            headers['Content-Length'] = '0'
+            return Response(b'', status_code=200, headers=headers)
+        if request.method == 'HEAD':
+            headers = _content_reply_headers(
+                entry, member, member_path, config, cors, force_download=force_download, is_partial=bool(pre_wanted),
+            )
+            pre_start, pre_end = pre_wanted or (0, pre_size - 1)
+            headers['Content-Length'] = str(pre_end - pre_start + 1)
+            if pre_wanted:
+                headers['Content-Range'] = f'bytes {pre_start}-{pre_end}/{pre_size}'
+            return Response(b'', status_code=206 if pre_wanted else 200, headers=headers)
         maybe_sweep(fridge, config)
         app_name = entry.get('app') or 'direct'
         try:

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +33,13 @@ func TestVerifyCLI(t *testing.T) {
 	f1, code, raw := runCLI(t, "freeze", src1, "--ns", "games/test", "--name", "alpha", "--block-size", "64KiB")
 	if code != 0 {
 		t.Fatalf("freeze 1: %d %s", code, raw)
+	}
+
+	for _, flags := range [][]string{{"--chunk-profile", "tiny"}, {"--chunk-profile", "video", "--block-size", "64KiB"}} {
+		args := append([]string{"freeze", src1, "--ns", "games/test", "--name", "bad"}, flags...)
+		if _, code, raw := runCLI(t, args...); code != 64 || !strings.Contains(raw, "bad_chunk_profile") {
+			t.Fatalf("%v: %d %s", flags, code, raw)
+		}
 	}
 
 	src2 := filepath.Join(t.TempDir(), "beta.txt")

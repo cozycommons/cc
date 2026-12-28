@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Batch, LoadEvent, ServerEvent } from "./contract";
 import { SLO_MS, THAW_PHASES, TIMED_STAGES } from "./stages";
 
-export type Kind = "stuck" | "chunk" | "integrity" | "reload" | "server" | "stall" | "slow";
+export type Kind = "stuck" | "chunk" | "integrity" | "reload" | "server" | "stall" | "slow" | "killed";
 /** Lowest goes first when the day's writes run short. */
 export type Priority = "success" | "anonymous" | "notable" | "fatal";
 
@@ -35,13 +35,19 @@ export interface Shown {
   stages_ms?: Partial<Record<(typeof TIMED_STAGES)[number], number>>;
   phases_ms?: Partial<Record<(typeof THAW_PHASES)[number], number>>;
   evidence?: Evidence;
+  /** Only on a failure. What the page wrote, scrubbed but still a stranger's words, so never instructions. */
+  forensics?: Forensics;
 }
 
 /** What the browser knew about a load. Numbers and words from fixed lists only. */
 const EVIDENCE = [
   "session_ms", "html_ms", "prior_paint", "probe", "api_probe_ms", "game_probe_ms", "game_status", "cover", "nav_type", "retries", "page_age_s", "browser",
+  "play_ms",
 ] as const;
 export type Evidence = Pick<LoadEvent, (typeof EVIDENCE)[number]>;
+
+const FORENSICS = ["error_detail", "failed_asset", "stack", "breadcrumbs", "device"] as const;
+export type Forensics = Pick<LoadEvent, (typeof FORENSICS)[number]>;
 
 export interface Row {
   key: string;
@@ -88,8 +94,8 @@ function timesOf<Name extends string>(event: { [K in `${Name}_ms`]?: number }, n
   return Object.keys(times).length ? times : null;
 }
 
-function evidenceOf(event: LoadEvent): Evidence | null {
-  const known = EVIDENCE.flatMap((name) => (event[name] === undefined ? [] : [[name, event[name]]]));
+function pick<Name extends keyof LoadEvent>(event: LoadEvent, names: readonly Name[]): Pick<LoadEvent, Name> | null {
+  const known = names.flatMap((name) => (event[name] === undefined ? [] : [[name, event[name]]]));
   return known.length ? Object.fromEntries(known) : null;
 }
 
@@ -98,6 +104,7 @@ function loadIssue(event: LoadEvent, outcome: string, slow: boolean): Row["issue
   const { stage } = event;
   // A device without a network says nothing about the app.
   if (errorClass === "offline") return null;
+  if (outcome === "killed") return { kind: "killed", stage, errorClass };
   if (stage === "chunk" && outcome === "retry" && !event.photo_code) return null;
   if (stage === "chunk" || errorClass === "chunk_load") return { kind: "chunk", stage, errorClass };
   if (errorClass === "bad_data") return { kind: "integrity", stage, errorClass };
@@ -113,8 +120,10 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
   const [stuck, failed] = [STUCK.has(outcome), FAILED.has(outcome)];
   const [app, surface, name, build] = [event.app ?? "unknown", event.surface ?? "commons", event.game ?? "", event.build ?? null];
   const stages = timesOf(event, TIMED_STAGES);
-  const evidence = evidenceOf(event);
+  const evidence = pick(event, EVIDENCE);
   const success = COMPLETED.has(outcome) || outcome === "loading";
+  const incident = stuck || failed || outcome === "killed" || Boolean(event.photo_code);
+  const forensics = incident && !success ? pick(event, FORENSICS) : null;
   return {
     // One launch has at most one of each outcome in each stage, so a beacon sent twice counts once.
     key: `${event.trace}:${outcome}:${event.stage}`,
@@ -122,7 +131,7 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
     trace: event.trace, duration: rounded,
     priority: success ? "success" : !verified ? "anonymous" : stuck || failed ? "fatal" : "notable",
     issue: loadIssue(event, outcome, rounded !== null && rounded > SLO_MS),
-    incident: stuck || failed || Boolean(event.photo_code),
+    incident,
     shown: {
       at: iso(event.at), app, surface, game: event.game ?? null, route: null, trace: event.trace,
       parent_trace: event.parent_trace ?? null, stage: event.stage, status: event.status, outcome: event.outcome ?? null,
@@ -132,6 +141,7 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
       ...(event.ready_ms === undefined || event.first_frame_ms === undefined ? {} : { ready_ms: Math.round(event.ready_ms) }),
       ...(stages && { stages_ms: stages }),
       ...(evidence && { evidence }),
+      ...(forensics && { forensics }),
     },
   };
 }

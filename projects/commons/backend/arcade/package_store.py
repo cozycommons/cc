@@ -59,6 +59,8 @@ DIGEST = re.compile(r"^[0-9a-f]{64}$")
 HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+")
 # Unpacked versions kept on local disk at once; older ones are fetched again when needed.
 CACHED_VERSIONS = 3
+# Aggregate byte ceiling for unpacked versions + precompressed sidecars on disk (0 disables).
+DEFAULT_CACHE_MAX_BYTES = 1024 * 1024 * 1024
 # Agents upload an archive to a signed Storage URL, then publish it by id. Uploads
 # live under the publisher's own prefix and are swept after the URL can no longer be used.
 UPLOADS = "uploads"
@@ -316,11 +318,35 @@ def check_covers(bundle: Package) -> None:
             raise ValueError("Invalid game cover asset")
 
 
-def unpack(content: bytes, destination: Path) -> Package:
-    if len(content) > MAX_UPLOAD:
-        raise ValueError("Game package exceeds size limit")
+def _dir_bytes(root: Path) -> int:
     total = 0
-    with tarfile.open(fileobj=io.BytesIO(content), mode="r|gz") as archive:
+    try:
+        for dirpath, _dirnames, filenames in os.walk(root):
+            for name in filenames:
+                try:
+                    total += os.lstat(os.path.join(dirpath, name)).st_size
+                except OSError:
+                    continue
+    except OSError:
+        return total
+    return total
+
+
+def _parse_cache_max_bytes(override: int | None) -> int:
+    if override is not None:
+        return max(0, int(override))
+    raw = os.environ.get("ARCADE_CACHE_MAX_BYTES", "").strip()
+    if not raw:
+        return DEFAULT_CACHE_MAX_BYTES
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return DEFAULT_CACHE_MAX_BYTES
+
+
+def _unpack_stream(stream: BinaryIO, digest: str, destination: Path) -> Package:
+    total = 0
+    with tarfile.open(fileobj=stream, mode="r|gz") as archive:
         for count, member in enumerate(archive):
             if count > 10000:
                 raise ValueError("Too many package files")
@@ -342,7 +368,7 @@ def unpack(content: bytes, destination: Path) -> Package:
                 shutil.copyfileobj(source, output)
     if not (destination / "manifest.json").is_file():
         raise ValueError("Missing package manifest")
-    bundle = Package(destination, hashlib.sha256(content).hexdigest())
+    bundle = Package(destination, digest)
     manifest = bundle.manifest
     if not isinstance(manifest, dict) or manifest.get("version", 2) not in (2, 3):
         raise ValueError("Invalid package manifest")
@@ -363,15 +389,28 @@ def unpack(content: bytes, destination: Path) -> Package:
     for key, entry in manifest["assets"].items():
         if not isinstance(entry, dict):
             raise ValueError("Invalid asset entry")
-        digest = entry.get("file", "")
-        if not DIGEST.fullmatch(digest):
+        asset_digest = entry.get("file", "")
+        if not DIGEST.fullmatch(asset_digest):
             raise ValueError("Invalid asset digest")
         found = bundle.file(key)
-        if not found or hashlib.sha256(found[0].read_bytes()).hexdigest() != digest:
+        if not found or hashlib.sha256(found[0].read_bytes()).hexdigest() != asset_digest:
             raise ValueError("Game asset is missing or damaged")
     drop_false_sidecars(destination)
     _ = bundle.shell
     return bundle
+
+
+def unpack_archive(archive_path: Path, digest: str, destination: Path) -> Package:
+    if archive_path.stat().st_size > MAX_UPLOAD:
+        raise ValueError("Game package exceeds size limit")
+    with archive_path.open("rb") as stream:
+        return _unpack_stream(stream, digest, destination)
+
+
+def unpack(content: bytes, destination: Path) -> Package:
+    if len(content) > MAX_UPLOAD:
+        raise ValueError("Game package exceeds size limit")
+    return _unpack_stream(io.BytesIO(content), hashlib.sha256(content).hexdigest(), destination)
 
 
 def summary(bundle: Package) -> list[dict]:
@@ -395,8 +434,9 @@ def shared_store(client) -> "PackageStore":
 
 
 class PackageStore:
-    def __init__(self, client, *, cache_dir: str | Path | None = None):
+    def __init__(self, client, *, cache_dir: str | Path | None = None, max_cache_bytes: int | None = None):
         self.client = client
+        self.max_cache_bytes = _parse_cache_max_bytes(max_cache_bytes)
         configured = cache_dir if cache_dir is not None else os.environ.get("ARCADE_CACHE_DIR")
         if configured:
             self._persistent_cache = Path(configured).resolve()
@@ -421,7 +461,7 @@ class PackageStore:
         self.loading: dict[str, tuple[threading.Lock, int]] = {}
 
     def _sweep_disk_cache(self) -> None:
-        """Bound persistent disk cache to CACHED_VERSIONS newest unpacked bundles."""
+        """Bound persistent disk cache by CACHED_VERSIONS count and max_cache_bytes."""
         if not self._persistent_cache:
             return
         dirs = []
@@ -443,8 +483,17 @@ class PackageStore:
                     mtime = 0.0
                 dirs.append((mtime, entry))
         dirs.sort(key=lambda item: item[0], reverse=True)
+        kept = dirs[:CACHED_VERSIONS]
         for _, stale in dirs[CACHED_VERSIONS:]:
             shutil.rmtree(stale, ignore_errors=True)
+        if self.max_cache_bytes > 0 and len(kept) > 1:
+            used = 0
+            for idx, (_, entry) in enumerate(kept):
+                size = _dir_bytes(entry)
+                if idx == 0 or used + size <= self.max_cache_bytes:
+                    used += size
+                else:
+                    shutil.rmtree(entry, ignore_errors=True)
 
     def _cache_version_dir(self, digest: str) -> Path:
         if self._persistent_cache is None:
@@ -571,10 +620,18 @@ class PackageStore:
                     return None
                 bundle = self._load_from_disk_cache(digest)
                 if bundle is None:
-                    content = self._download_archive(digest)
-                    if content is None:
-                        return None
-                    bundle = self.prepare(content)
+                    fd, tmp_archive = tempfile.mkstemp(prefix="tmp-dl-", suffix=".tar.gz", dir=str(self._cache_root))
+                    os.close(fd)
+                    archive_path = Path(tmp_archive)
+                    try:
+                        if not self._download_archive_to_file(digest, archive_path):
+                            return None
+                        bundle = self.prepare_file(archive_path, digest)
+                    finally:
+                        try:
+                            archive_path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                 with self.lock:
                     if digest in self.loaded:
                         # Publishing may have cached this version during the download.
@@ -590,30 +647,73 @@ class PackageStore:
                 else:
                     self.loading[digest] = loading, users - 1
 
+    def _retire_dir(self, root: Path) -> None:
+        self.retired.append(root)
+        while len(self.retired) > CACHED_VERSIONS:
+            shutil.rmtree(self.retired.pop(0), ignore_errors=True)
+
+    def _evict_oldest_loaded(self, keep_digest: str) -> bool:
+        for candidate in list(self.loaded.keys()):
+            if candidate == keep_digest or candidate == self.active:
+                continue
+            old = self.loaded.pop(candidate)
+            self._retire_dir(old.root)
+            return True
+        return False
+
     def keep(self, bundle: Package) -> Package:
         self.loaded[bundle.digest] = bundle
         self.loaded.move_to_end(bundle.digest)
         while len(self.loaded) > CACHED_VERSIONS:
-            _, old = self.loaded.popitem(last=False)
-            self.retired.append(old.root)
-            while len(self.retired) > CACHED_VERSIONS:
+            if not self._evict_oldest_loaded(bundle.digest):
+                _, old = self.loaded.popitem(last=False)
+                self._retire_dir(old.root)
+        if self.max_cache_bytes > 0 and len(self.loaded) > 1:
+            sizes = {d: _dir_bytes(pkg.root) for d, pkg in self.loaded.items()}
+            total = sum(sizes.values())
+            while total > self.max_cache_bytes and len(self.loaded) > 1:
+                evicted_digest = next(
+                    (d for d in self.loaded.keys() if d != bundle.digest and d != self.active),
+                    None,
+                )
+                if evicted_digest is None:
+                    break
+                old = self.loaded.pop(evicted_digest)
+                total -= sizes.pop(evicted_digest, 0)
+                self._retire_dir(old.root)
+            # Reclaim retired directories immediately once total disk usage exceeds the cap,
+            # keeping the most recently retired dir for any in-flight stream when possible.
+            while len(self.retired) > 1 and total + sum(_dir_bytes(p) for p in self.retired) > self.max_cache_bytes:
                 shutil.rmtree(self.retired.pop(0), ignore_errors=True)
         return bundle
+
+    def _finalize_prepared(self, bundle: Package, directory: Path) -> Package:
+        precompress(bundle)
+        if self._persistent_cache:
+            target = self._cache_version_dir(bundle.digest)
+            if target.exists():
+                shutil.rmtree(directory, ignore_errors=True)
+                return Package(target, bundle.digest)
+            directory.rename(target)
+            return Package(target, bundle.digest)
+        return bundle
+
+    def prepare_file(self, archive_path: Path, digest: str) -> Package:
+        prefix = "tmp-" if self._persistent_cache else ""
+        directory = Path(tempfile.mkdtemp(prefix=prefix, dir=str(self._cache_root)))
+        try:
+            bundle = unpack_archive(archive_path, digest, directory)
+            return self._finalize_prepared(bundle, directory)
+        except (ValueError, OSError, tarfile.TarError, KeyError, TypeError):
+            shutil.rmtree(directory, ignore_errors=True)
+            raise
 
     def prepare(self, content: bytes) -> Package:
         prefix = "tmp-" if self._persistent_cache else ""
         directory = Path(tempfile.mkdtemp(prefix=prefix, dir=str(self._cache_root)))
         try:
             bundle = unpack(content, directory)
-            precompress(bundle)
-            if self._persistent_cache:
-                target = self._cache_version_dir(bundle.digest)
-                if target.exists():
-                    shutil.rmtree(directory, ignore_errors=True)
-                    return Package(target, bundle.digest)
-                directory.rename(target)
-                return Package(target, bundle.digest)
-            return bundle
+            return self._finalize_prepared(bundle, directory)
         except (ValueError, OSError, tarfile.TarError, KeyError, TypeError):
             shutil.rmtree(directory, ignore_errors=True)
             raise
@@ -641,16 +741,17 @@ class PackageStore:
         bucket.upload(digest + ".tar.gz", manifest_bytes, file_options=opts)
         return {"chunked": True, "parts": len(parts)}
 
-    def _download_archive(self, digest: str) -> bytes | None:
+    def _download_archive_to_file(self, digest: str, destination: Path) -> bool:
         bucket = self.client.storage.from_(BUCKET)
         try:
             raw = bucket.download(digest + ".tar.gz")
         except Exception as exc:
             if _is_missing_blob_error(exc):
-                return None
+                return False
             raise
         if hashlib.sha256(raw).hexdigest() == digest:
-            return raw
+            destination.write_bytes(raw)
+            return True
         gh_meta = _parse_github_manifest(raw, digest)
         if gh_meta is not None:
             try:
@@ -659,30 +760,48 @@ class PackageStore:
                     expected_size=gh_meta["size"], max_bytes=MAX_UPLOAD,
                 )
             except github_releases.MissingAssetError:
-                return None
+                return False
             if hashlib.sha256(content).hexdigest() != digest:
                 raise ValueError("GitHub release package digest mismatch")
-            return content
+            destination.write_bytes(content)
+            return True
         meta = _parse_chunk_manifest(raw, digest)
         if meta is None:
             raise ValueError("Stored game package is damaged")
-        assembled = bytearray()
-        for part in meta["parts"]:
-            try:
-                chunk = bucket.download(f"{PARTS_PREFIX}/{part['sha256']}.tar.gz")
-            except Exception as exc:
-                if _is_missing_blob_error(exc):
-                    return None
-                raise
-            if len(chunk) != part["size"] or hashlib.sha256(chunk).hexdigest() != part["sha256"]:
-                raise ValueError("Stored game package part is damaged")
-            assembled.extend(chunk)
-            if len(assembled) > MAX_UPLOAD:
-                raise ValueError("Stored game package exceeds size limit")
-        content = bytes(assembled)
-        if hashlib.sha256(content).hexdigest() != digest:
+        hasher = hashlib.sha256()
+        total = 0
+        with destination.open("wb") as out:
+            for part in meta["parts"]:
+                try:
+                    chunk = bucket.download(f"{PARTS_PREFIX}/{part['sha256']}.tar.gz")
+                except Exception as exc:
+                    if _is_missing_blob_error(exc):
+                        return False
+                    raise
+                if len(chunk) != part["size"] or hashlib.sha256(chunk).hexdigest() != part["sha256"]:
+                    raise ValueError("Stored game package part is damaged")
+                total += len(chunk)
+                if total > MAX_UPLOAD:
+                    raise ValueError("Stored game package exceeds size limit")
+                hasher.update(chunk)
+                out.write(chunk)
+        if hasher.hexdigest() != digest:
             raise ValueError("Stored game package is damaged")
-        return content
+        return True
+
+    def _download_archive(self, digest: str) -> bytes | None:
+        fd, tmp_archive = tempfile.mkstemp(prefix="tmp-dl-", suffix=".tar.gz", dir=str(self._cache_root))
+        os.close(fd)
+        archive_path = Path(tmp_archive)
+        try:
+            if not self._download_archive_to_file(digest, archive_path):
+                return None
+            return archive_path.read_bytes()
+        finally:
+            try:
+                archive_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def _blob_exists(self, digest: str) -> bool:
         try:

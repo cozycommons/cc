@@ -62,7 +62,7 @@ const fine: [string, unknown[]][] = [
     cmn("一杯", "yì bēi"), cmn("一個", "yí ge"), cmn("第一次", "dì yī cì"), cmn("一月", "yī yuè"), cmn("星期一", "xīng qí yī"), cmn("看一看", "kàn yi kàn"),
   ]],
   ["一 as a number between spoken lines", [
-    cmn("一杯", "yì bēi"), cmn("一個", "yí ge"), cmn("一份", "yí fèn"), cmn("加一個", "jiā yí ge"), cmn("送一份", "sòng yí fèn"),
+    cmn("一杯", "yì bēi"), cmn("一個", "yí ge"), cmn("一份", "yí fèn"), cmn("加一個", "jiā yí ge"), cmn("一加侖", "yì jiā lún"), cmn("送一份", "sòng yí fèn"),
     cmn("萬一下雨", "wàn yī xià yǔ"), cmn("一零一", "yī líng yī"), cmn("一加一", "yī jiā yī"), cmn("買一送一", "mǎi yī sòng yī"),
   ]],
   ["得到 after a verb", [cmn("找得到", "zhǎo de dào"), cmn("見得到", "jiàn de dào"), cmn("我感覺得到", "wǒ gǎn jué de dào")]],

@@ -7,11 +7,11 @@ exist in v1.
 """
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from espn import routes
 from espn.accounts import AccountError
+from tests.routed_app import routed_app
 
 FAKE_ACCOUNT = {
     "id": "acc-1",
@@ -95,8 +95,7 @@ CURRENT_SNAP = {
 
 @pytest.fixture()
 def app(monkeypatch):
-    application = FastAPI()
-    application.include_router(routes.router, prefix="/espn")
+    application = routed_app((routes.router, "/espn"))
     application.state.supabase = object()  # never touched; boundaries faked
 
     def fake_get_account(supabase, token):

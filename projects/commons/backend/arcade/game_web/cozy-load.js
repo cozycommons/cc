@@ -55,6 +55,104 @@
   let toy = null;
   let toyTimer = 0;
 
+  // The last things that happened here, for the report of a failure. They stay in this page until there is one.
+  // The secrets are the list of projects/perf/src/contract.ts, held to the same packages/cozy-perf/tests/scrub-vectors.json.
+  const SECRETS = [
+    [/\b(blob|data):[^\s"'`)]+/gi, '$1:'],
+    [/\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/"'`)?#]*/gi, ''],
+    [/\?(?=[^\s"'`)>.])[^\s"'`)]*?(?=(?::\d+){1,2}(?:[\s"'`)]|$)|[\s"'`)]|$)/g, ''],
+    [/([\w/.-])#(?=[^\s"'`)])[^\s"'`)]*?(?=(?::\d+){1,2}(?:[\s"'`)]|$)|[\s"'`)]|$)/g, '$1'],
+    [/(\/arcade\/[ws]|\/fridge\/c)\/[^/\s"'`):]+/gi, '$1/<ticket>'],
+    [/\bBearer\s+[^\s"'`,;)]+/gi, 'Bearer <secret>'],
+    [/\beyJ[\w-]+(?:\.[\w-]+)*/g, '<secret>'],
+    [/(^|[^a-z0-9]|%2F)(?:(?:wl|wp|pt1)\.[\w.-]{6,}|cc[a-z]_[\w-]{6,})/gi, '$1<secret>'],
+    [/\b([\w-]{0,20}(?:token|ticket|secret|password|session|signature|profile|auth|code|key))=[^\s"'`&,;)]+/gi, '$1=<secret>'],
+    [/\b([\w-]{0,20}(?:token|ticket|secret|password|authorization|cookie|api_?key)["']?\s*:\s*["']?)(?!Bearer)[^\s"'`,;)}]+/gi, '$1<secret>'],
+    [/[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+/g, '<email>'],
+    [/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<ip>'],
+    [/\b(?:(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}(?::[0-9a-f]{1,4}){1,7})\b/gi, '<ip>'],
+    [/([\\/](?:Users|home)[\\/])[^\\/\s]+/g, '$1<user>'],
+  ];
+  const FILE_NAME = /^(?:[a-z]+\d{0,3}|\d{1,4})(?:[_-](?:[a-z]+\d{0,3}|\d{1,4}))+$/i;
+  const BUILT_FILE = /^[a-z_]+-[\w-]{8}$/i;
+  const MOST_CRUMBS = 12;
+  const MOST_SAID = 4;
+  const SAID_MS = 250;
+  const FAULT_MS = 5000;
+  const crumbs = [];
+  let fault = null;
+  let lostFile = '';
+  let saidAt = -Infinity;
+
+  function scrub(value, most) {
+    const text = String(value);
+    let clean = text.length > 4000 ? text.slice(0, 4000).replace(/\S+$/, '') : text;
+    clean = clean.replace(/[^\x20-\x7e\n]/g, ' ');
+    for (const [secret, instead] of SECRETS) clean = clean.replace(secret, instead);
+    return clean.replace(/[\w-]{20,}/g, (run, at, all) => {
+      const named = FILE_NAME.test(run) || (BUILT_FILE.test(run) && /^\.(?:m?js|css|wasm)/.test(all.slice(at + run.length)));
+      return run.length >= 40 || (/\d/.test(run) && !named) ? '<id>' : run;
+    }).replace(/ {2,}/g, ' ').trim().slice(0, most);
+  }
+
+  // Says files the way the game does: a shared file by its name, and the game's own ones without its address.
+  function local(text) {
+    return String(text).slice(0, 4000).replace(/@(?=[a-z]{2,20}:|\[)/gi, ' @ ')
+      .replace(/[^\s"'()]{0,300}\/b\/([0-9a-f]{64})\.\w{1,8}/g, (_all, hash) => blobs[hash] || 'b/<id>')
+      .split(versioned).join('').split(base).join('');
+  }
+
+  function crumb(kind, text = '') {
+    const said = scrub(`${kind}${text && ':'}${local(text)}`.replace(/\n/g, ' '), 105);
+    if (crumbs[crumbs.length - 1]?.said === said) return;
+    const lines = crumbs.filter((each) => each.kind === 'console.error');
+    if (kind === 'console.error' && lines.length >= MOST_SAID) crumbs.splice(crumbs.indexOf(lines[0]), 1);
+    crumbs.push({ kind, said, at: performance.now() });
+    if (crumbs.length > MOST_CRUMBS) crumbs.shift();
+  }
+
+  function framesOf(stack) {
+    const lines = local(stack || '').split('\n');
+    const frames = lines.filter((line) => /^\s*at /.test(line));
+    return (frames.length ? frames : lines.filter((line) => /@|:\d+(?::\d+)?\)?$/.test(line)))
+      .slice(0, 6).map((line) => scrub(line, 115)).join('\n');
+  }
+
+  function blame(error, where = '') {
+    const words = typeof error === 'string' ? error : `${error?.name || 'Error'}: ${error?.message || 'no message'}`;
+    fault = { at: performance.now(), detail: scrub(local(`${words} ${where}`).replace(/\n/g, ' '), 240), stack: framesOf(typeof error === 'object' ? error?.stack : '') };
+    return words;
+  }
+
+  // Watching a game must never be what breaks it.
+  const quietly = (work) => (...args) => { try { work(...args); } catch {} };
+
+  const lose = quietly((url, matters) => {
+    const name = scrub(fileOf(url) || local(url), 160);
+    if (matters || !lostFile) lostFile = name;
+    crumb('res-fail', name);
+  });
+
+  function evidence(text) {
+    const now = performance.now();
+    const known = fault && (broken || now - fault.at < FAULT_MS) ? fault : null;
+    crumb('failed', `${text} at ${Math.round(shown * 100)}%`);
+    return {
+      errorDetail: known?.detail || scrub(local(text), 240),
+      ...(known?.stack && { stack: known.stack }),
+      ...(lostFile && { failedAsset: lostFile }),
+      breadcrumbs: crumbs.map(({ at, said }) => `+${(at / 1000).toFixed(1)}s ${said}`),
+      clock: now / 1000,
+    };
+  }
+
+  // A report without its evidence is still a report.
+  function report(more_) {
+    let found = {};
+    try { found = evidence(failed); } catch {}
+    tell('cozy-game-failed', { text: failed, ...more_, ...found });
+  }
+
   function sparkle(event) {
     if (failed || cover.classList.contains('has-room') || event.target.closest('button')) return;
     const pops = cover.querySelector('.cozy-load-pops');
@@ -145,6 +243,7 @@
     const now = performance.now();
     if (current) took[current] = Math.round(now - currentAt);
     [current, currentAt, counted] = [name, now, false];
+    if (name) crumb('stage', name);
   }
 
   function guess() {
@@ -196,6 +295,7 @@
     aside = '';
     label = '';
     draw();
+    crumb('ready');
     tell('cozy-game-ready');
     dispatchEvent(new Event('cozy-load-ready'));
     enter('');
@@ -208,14 +308,14 @@
     failed = String(text || 'The game did not load.').slice(0, 200);
     closeToy();
     draw();
-    tell('cozy-game-failed', { text: failed, scriptMissing });
+    report({ scriptMissing });
   }
 
   function crash(text) {
     if (!done) return fail(text);
     if (failed) return;
     failed = String(text || 'The game stopped unexpectedly.').slice(0, 200);
-    tell('cozy-game-failed', { text: failed, scriptMissing: false, midPlay: true });
+    report({ scriptMissing: false, midPlay: true });
     if (page) return;
     if (!host.isConnected) {
       host = blank[0].cloneNode(false);
@@ -248,6 +348,7 @@
     plan(next, text = '') {
       held = true;
       parts = { page: 1, ...next };
+      crumb('plan', Object.keys(next || {}).join(' '));
       aside = text;
       measure();
     },
@@ -295,7 +396,10 @@
   }
   performance.getEntriesByType('resource').forEach(({ name }) => note(name));
   const observer = typeof PerformanceObserver === 'function' ? new PerformanceObserver((list) => {
-    list.getEntries().forEach(({ name }) => note(name));
+    list.getEntries().forEach(({ name, responseStatus }) => {
+      note(name);
+      if (responseStatus >= 400) lose(name);
+    });
     tick();
   }) : null;
   observer?.observe({ type: 'resource' });
@@ -310,7 +414,30 @@
       || (typeof WebAssembly !== 'undefined' && (err instanceof WebAssembly.RuntimeError || err instanceof WebAssembly.CompileError || err instanceof WebAssembly.LinkError));
   };
 
+  const witness = quietly((event) => {
+    const { target } = event;
+    if (event instanceof ErrorEvent) {
+      const where = event.filename ? `${event.filename}:${event.lineno}:${event.colno}` : '';
+      crumb('error', blame(event.error || event.message, where));
+    } else if (target?.src || target?.href) lose(target.src || target.href, target.tagName === 'SCRIPT');
+  });
+  const hear = quietly((args) => {
+    const now = performance.now();
+    if (now - saidAt < SAID_MS) return;
+    saidAt = now;
+    const error = args.find((each) => each instanceof Error);
+    if (error && !(fault && now - fault.at < SAID_MS)) blame(error);
+    const words = args.slice(0, 6).filter((each) => each instanceof Error || ['string', 'number'].includes(typeof each));
+    crumb('console.error', words.map((each) => (each instanceof Error ? `${each.name}: ${each.message}` : each)).join(' ') || 'something');
+  });
+  const complain = console.error;
+  console.error = function heard(...args) {
+    hear(args);
+    return complain.apply(this, args);
+  };
+
   addEventListener('error', (event) => {
+    witness(event);
     const { target } = event;
     if (!done) {
       if (target?.tagName === 'SCRIPT') {
@@ -327,16 +454,18 @@
     }
   }, true);
   addEventListener('unhandledrejection', (event) => {
+    quietly(() => crumb('rejection', blame(event.reason)))();
     if (failed || !isWasmCrash(event.reason)) return;
     crash('The game stopped unexpectedly.');
   });
   let glLostTimer = 0;
   document.addEventListener('webglcontextlost', () => {
+    quietly(() => crumb(blame('webgl-lost')))();
     if (failed) return;
     clearTimeout(glLostTimer);
     glLostTimer = setTimeout(() => crash('Graphics stopped on this device.'), 3000);
   }, true);
-  document.addEventListener('webglcontextrestored', () => { clearTimeout(glLostTimer); }, true);
+  document.addEventListener('webglcontextrestored', () => { clearTimeout(glLostTimer); fault = null; crumb('webgl-restored'); }, true);
   addEventListener('load', async () => {
     if (held || done) return;
     reached.page = 1 - START / 2;
@@ -345,7 +474,9 @@
     if (broken) fail(broken);
     else ready();
   });
-  addEventListener('online', () => { slow = ''; });
+  addEventListener('online', () => { slow = ''; crumb('online'); });
+  addEventListener('offline', () => crumb('offline'));
+  document.addEventListener('visibilitychange', () => crumb(document.hidden ? 'hidden' : 'visible'));
   addEventListener('pagehide', () => {
     if (!held || done || failed) return;
     try { sessionStorage.setItem(KEPT, JSON.stringify({ path: location.pathname, at: shown, when: Date.now() })); } catch {}

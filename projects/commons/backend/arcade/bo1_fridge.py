@@ -746,10 +746,34 @@ def bo1_fridge_stream_file(
                 fridge, owner_user_id, ARCADE_APP_SLUG, "arcade_map", library_label, **counters,
             )
 
-    async def _stream_chunks(ready_rows: list[tuple[dict[str, Any], int, int]]) -> AsyncIterator[bytes]:
+    async def _resolve_slice(member_path: str, s_start: int, s_end: int) -> dict[str, Any] | None:
+        row = rows[member_path]
+        if row is not None:
+            return row
+        item_id = fridge_cache.item_id(library_id, member_path)
+        row = await fridge_routes.wait_for_range(fridge, item_id, s_start, s_end, owner_user_id)
+        if not await in_fridge_thread(config.item_path(item_id).is_file):
+            return None
+        if row["state"] == "hot":
+            fridge_routes._hot_cache_put(
+                fridge, owner_user_id, library_id, member_path, {"label": library_label}, {"size": row["size"]}, item_id,
+            )
+        rows[member_path] = row
+        return row
+
+    async def _stream_chunks(first_row: dict[str, Any], first_start: int, first_end: int) -> AsyncIterator[bytes]:
         sent = 0
         try:
-            for row, s_start, s_end in ready_rows:
+            async for block in fridge_routes.stream(fridge, config, first_row, first_start, first_end, owner_user_id):
+                sent += len(block)
+                yield block
+            for member_path, s_start, s_end in slices[1:]:
+                try:
+                    row = await _resolve_slice(member_path, s_start, s_end)
+                except fridge_routes.FridgeError:
+                    return
+                if row is None:
+                    return
                 async for block in fridge_routes.stream(fridge, config, row, s_start, s_end, owner_user_id):
                     sent += len(block)
                     yield block
@@ -757,33 +781,30 @@ def bo1_fridge_stream_file(
             record(sent)
 
     async def answer() -> Response:
-        ready_rows: list[tuple[dict[str, Any], int, int]] = []
-        for member_path, s_start, s_end in slices:
-            row = rows[member_path]
-            if row is None:
-                item_id = fridge_cache.item_id(library_id, member_path)
-                try:
-                    row = await fridge_routes.wait_for_range(fridge, item_id, s_start, s_end, owner_user_id)
-                except fridge_routes.FridgeError as error:
-                    record()
-                    return JSONResponse(
-                        {"error": {"code": error.code}},
-                        status_code=error.status,
-                        headers={**base_headers, **error.headers},
-                    )
-                if not await in_fridge_thread(config.item_path(item_id).is_file):
-                    record()
-                    return JSONResponse(
-                        {"error": {"code": "thawing"}},
-                        status_code=503,
-                        headers={**base_headers, "Retry-After": "3"},
-                    )
-                if row["state"] == "hot":
-                    fridge_routes._hot_cache_put(
-                        fridge, owner_user_id, library_id, member_path, {"label": library_label}, {"size": row["size"]}, item_id,
-                    )
-            ready_rows.append((row, s_start, s_end))
-        return StreamingResponse(_stream_chunks(ready_rows), status_code=206 if wanted else 200, headers=headers)
+        # Prepare only the leading slice before starting the response so already-ready
+        # leading slices stream immediately while subsequent slices thaw in parallel.
+        first_path, first_start, first_end = slices[0]
+        try:
+            first_row = await _resolve_slice(first_path, first_start, first_end)
+        except fridge_routes.FridgeError as error:
+            record()
+            return JSONResponse(
+                {"error": {"code": error.code}},
+                status_code=error.status,
+                headers={**base_headers, **error.headers},
+            )
+        if first_row is None:
+            record()
+            return JSONResponse(
+                {"error": {"code": "thawing"}},
+                status_code=503,
+                headers={**base_headers, "Retry-After": "3"},
+            )
+        return StreamingResponse(
+            _stream_chunks(first_row, first_start, first_end),
+            status_code=206 if wanted else 200,
+            headers=headers,
+        )
 
     return answer
 

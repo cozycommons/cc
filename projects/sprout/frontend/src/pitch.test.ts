@@ -220,14 +220,15 @@ describe("syllable spans", () => {
 
 describe("tone mirror tips", () => {
   const packs = phrasePacks.packs.flatMap(({ items }) => items);
-  const mirrored = (lane: ScoredLanguage, units: [string, string][], stPerLevel: number, sayAs = (tone: number) => tone) => {
+  const mirrored = (lane: ScoredLanguage, units: [string, string][], stPerLevel: number, sayAs = (tone: number) => tone, lasts: (index: number) => number = () => 1) => {
     const targets = toneContourTargets(units, lane);
     const track = targets.flatMap((target, i) => {
+      const start = targets.slice(0, i).reduce((sum, _, before) => sum + lasts(before), 0);
       const spoken = lane === "mandarin" && target.tone === 3 && targets[i + 1]?.tone === 3 ? 2 : target.tone;
       const chao = lane === "mandarin" && spoken === 3 ? [2, 1] : tones[lane][sayAs(spoken) - 1].chao;
       return Array.from({ length: 12 }, (_, k) => {
         const level = chao[0] + ((chao.at(-1) ?? chao[0]) - chao[0]) * (k / 11);
-        return { t: i * 0.25 + k * 0.02, hz: 180 * 2 ** ((level * stPerLevel) / 12) };
+        return { t: start * 0.25 + k * 0.02 * lasts(i), hz: 180 * 2 ** ((level * stPerLevel) / 12) };
       });
     });
     return diagnoseSyllableTones(normalizePitchTrack(track), targets);
@@ -246,5 +247,34 @@ describe("tone mirror tips", () => {
     expect(mirrored("mandarin", thanks, 2)).toEqual([]);
     expect(mirrored("mandarin", thanks, 2, () => 1).map(({ status }) => status)).toEqual(["flat", "flat"]);
     expect(mirrored("mandarin", [["你", "nǐ"], ["好", "hǎo"]], 2)).toEqual([]);
+  });
+
+  test("a phrase said right gets no tip when a light last syllable is short", () => {
+    const say: [string, string][] = [["你", "nǐ"], ["說", "shuō"], ["什", "shén"], ["麼", "me"]];
+    expect(mirrored("mandarin", say, 2, undefined, (i) => (i === 3 ? 0.5 : 1))).toEqual([]);
+  });
+
+  test("syllables of uneven length are not taken for wrong tones", () => {
+    const lengths = [0.7, 1.2, 0.9, 1.3, 0.8];
+    const wrong = packs.flatMap((item) => [0, 1, 2, 3, 4].flatMap((turn) => [
+      ...mirrored("cantonese", item.canto_units as [string, string][], 2, undefined, (i) => lengths[(i + turn) % 5]),
+      ...mirrored("mandarin", item.mando_units as [string, string][], 2, undefined, (i) => lengths[(i + turn) % 5]),
+    ]));
+    expect(wrong.map(({ message }) => message)).toEqual([]);
+  });
+
+  test.each([0.1, 0.02])("level notes with a jump between them are not taken for moving tones, %s seconds apart", (gap) => {
+    const notes = (units: [string, string][], hz: number[]) =>
+      diagnoseSyllableTones(
+        normalizePitchTrack(hz.flatMap((note, i) => Array.from({ length: 12 }, (_, k) => ({ t: i * (0.22 + gap) + k * 0.02, hz: note })))),
+        toneContourTargets(units, "mandarin"),
+      ).map(({ char, status }) => `${char} ${status}`);
+    expect(notes([["謝", "xiè"], ["謝", "xiè"]], [200, 180])).toEqual(["謝 flat", "謝 flat"]);
+    expect(notes([["明", "míng"], ["天", "tiān"]], [180, 200])).toContain("明 flat");
+  });
+
+  test("a phrase said on one note is still caught", () => {
+    const say: [string, string][] = [["你", "nǐ"], ["說", "shuō"], ["什", "shén"], ["麼", "me"]];
+    expect(mirrored("mandarin", say, 2, () => 1).length).toBeGreaterThan(0);
   });
 });

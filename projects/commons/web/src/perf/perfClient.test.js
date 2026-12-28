@@ -158,6 +158,83 @@ describe('the second copy of a load report', () => {
   });
 });
 
+describe('how a load failed', () => {
+  const forensics = {error_detail: 'TypeError: no', failed_asset: 'engine/love.wasm', stack: undefined, breadcrumbs: ['+0.0s tap:bath-time'], device: '390x844'};
+  const FAILED = {outcome: 'stuck', photo_code: 'CZ-CJF7-A8W5'};
+
+  it('goes to the inbox with a failure, never with a good load, and never to the API', async () => {
+    const reporter = make();
+    reporter.loadReport({api: API, report: report(FAILED), forensics});
+    reporter.loadReport({api: API, report: report(), forensics});
+    await settle();
+    expect(events()[0]).toMatchObject({photo_code: 'CZ-CJF7-A8W5', error_detail: 'TypeError: no', failed_asset: 'engine/love.wasm', breadcrumbs: ['+0.0s tap:bath-time'], device: '390x844'});
+    expect(events()[0]).not.toHaveProperty('stack');
+    expect(events()[1]).not.toHaveProperty('error_detail');
+    postLoadReport({api: API, token: 'secret', report: report(FAILED), forensics});
+    const [[, {body}]] = calls(`${API}/arcade/telemetry/load`);
+    expect(body).not.toMatch(/TypeError|breadcrumbs|390x844/);
+  });
+
+  it('says which game the device closed, on the build it was played on', async () => {
+    make().loadReport({api: API, report: {outcome: 'killed', surface: 'kids', game: 'bath-time', trace: TRACE, build: 'abc1234', play_ms: 7_200_000}, forensics: {error_detail: 'oom_or_kill: x'}});
+    await settle();
+    expect(events()).toMatchObject([{outcome: 'killed', status: 'error', stage: 'play', error_class: 'unknown', build: 'abc1234', play_ms: 7_200_000, error_detail: 'oom_or_kill: x', trace: TRACE}]);
+  });
+
+  it('waits without a network, and goes with its ticket and the same photo code when it is back', async () => {
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+    make().loadReport({api: API, token: token('a'), report: report(FAILED), forensics});
+    await settle();
+    expect(outbox()).toMatchObject([{photo_code: 'CZ-CJF7-A8W5', error_detail: 'TypeError: no'}]);
+    expect(JSON.stringify(outbox())).not.toContain('pt1.');
+    fetch.mockReset().mockImplementation(answer);
+    online.mockReturnValue(true);
+    window.dispatchEvent(new Event('online'));
+    await settle();
+    expect(beacons()).toMatchObject([{ticket: 'pt1.a.b', events: [{photo_code: 'CZ-CJF7-A8W5'}]}]);
+    expect(outbox()).toEqual([]);
+    online.mockRestore();
+  });
+
+  it('is sent on the next visit, and nothing is asked when nothing waits', async () => {
+    make().flush({api: API, token: token('a')});
+    await settle();
+    expect(fetch).not.toHaveBeenCalled();
+    const old = {v: 1, id: 'a'.repeat(16), app: 'commons', trace: TRACE, status: 'stuck', stage: 'warm', photo_code: 'CZ-CJF7-A8W5'};
+    localStorage.setItem('cozy.perf.outbox.v1', JSON.stringify([{...old, at: Date.now() - 1000}, {...old, id: 'b'.repeat(16), at: Date.now() - 90_000_000}]));
+    make().flush({api: API, token: token('a')});
+    await settle();
+    expect(beacons()).toMatchObject([{ticket: 'pt1.a.b', events: [{id: 'a'.repeat(16), photo_code: 'CZ-CJF7-A8W5'}]}]);
+    expect(events()).toHaveLength(1);
+    expect(outbox()).toEqual([]);
+  });
+
+  it('outlives any number of good loads without a network', async () => {
+    fetch.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+    const reporter = make();
+    reporter.loadReport({api: API, report: report(FAILED)});
+    for (let n = 0; n < 30; n += 1) reporter.loadReport({api: API, report: report()});
+    await settle();
+    expect(outbox()).toHaveLength(20);
+    expect(outbox()[0].photo_code).toBe('CZ-CJF7-A8W5');
+  });
+
+  it('fits a closing page: what is too large for one beacon waits for the next visit', () => {
+    const large = Array.from({length: 4}, (_, n) => ({id: String(n), stack: 'x'.repeat(1500)}));
+    localStorage.setItem('cozy.perf.outbox.v1', JSON.stringify(large));
+    const sendBeacon = vi.fn();
+    vi.stubGlobal('navigator', {sendBeacon});
+    const sender = createSender(INGEST);
+    sender.leave();
+    const [[, body]] = sendBeacon.mock.calls;
+    expect(body.length).toBeLessThanOrEqual(4096);
+    expect(JSON.parse(body).events.map(({id}) => id)).toEqual(['2', '3']);
+    expect(outbox()).toHaveLength(4);
+  });
+});
+
 it('still sends the first copy to the API, with only what the API knows', () => {
   postLoadReport({api: API, token: 'secret', report: {...report(), launch_id: 'x', ready_ms: 800.4, game: 'bath-time', error: null}});
   postLoadReport({api: API, token: null, report: report()});

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade import kids_files
@@ -18,6 +17,7 @@ from arcade.package import Package
 from arcade.package_store import PackageStore
 from arcade.routes import current_user, router
 from arcade.web_profiles import issue_launch_ticket
+from tests.routed_app import routed_app
 from tests.test_arcade_agent_tools import Client
 
 JS = "text/javascript"
@@ -69,10 +69,9 @@ def arcade(tmp_path):
     loaded = {before.digest: before, after.digest: after}
     packages = SimpleNamespace(loaded=loaded, active=before.digest, version=loaded.get, current=lambda: loaded.get(packages.active),
                                confirm_active=lambda digest: digest == packages.active)
-    app = FastAPI()
+    app = routed_app((router, "/arcade"))
     app.state.mcp_supabase = Client()
     app.state.arcade_packages = packages
-    app.include_router(router, prefix="/arcade")
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
     return SimpleNamespace(client=TestClient(app), packages=packages, before=before, after=after)
 

@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 import pytest
+from tests.routed_app import routed_app
 
 
 @pytest.mark.parametrize("use_override", [False, True])
@@ -259,7 +260,6 @@ def test_package_validates_raster_thumbnails_and_catalog_emits_versioned_thumb_u
 def test_covers_reach_guests_for_launcher_games_and_web_bundles(tmp_path, monkeypatch):
     import io
     import tarfile
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from arcade import routes
     from arcade.package_store import unpack
@@ -287,8 +287,7 @@ def test_covers_reach_guests_for_launcher_games_and_web_bundles(tmp_path, monkey
 
     bundle = unpack(build({"bo1": "thumbs/bo1.jpg"}), tmp_path / "ok")
     monkeypatch.setattr(routes, "local_package", lambda: bundle)
-    app = FastAPI()
-    app.include_router(routes.router, prefix="/arcade")
+    app = routed_app((routes.router, "/arcade"))
     catalog = TestClient(app).get("/arcade/guest/catalog").json()
     root = f"/arcade/v/{bundle.digest}/assets/thumbs/"
     assert catalog["covers"] == {"mw2": root + "mw2.jpg", "bo1": root + "bo1.jpg"}

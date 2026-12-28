@@ -120,3 +120,24 @@ def test_mcp_ephemeral_cache_tools_require_admin(monkeypatch, tmp_path):
     sw = agent_tools.ephemeral_cache_sweep(client, admin, dry_run=True)
     assert sw["dry_run"] is True
     assert "next_step" in sw
+
+
+def test_game_maps_between_sweeps_scans_only_requested_game(monkeypatch, tmp_path):
+    now = 1_700_000_000.0
+    _write_map(tmp_path, "halo-ce", "ui.map", 128, now - 10)
+    _write_map(tmp_path, "mw2", "mp_rust.ff", 256, now - 10)
+    cache = EphemeralAssetCache(tmp_path, max_bytes=10_000, ttl_seconds=86400, sweep_interval_seconds=300)
+
+    # First call triggers the initial sweep.
+    first = cache.game_maps("halo-ce", now=now)
+    assert set(first.keys()) == {"ui.map"}
+
+    # Add a new map under halo-ce and assert full-tree discovery is skipped before sweep_interval elapses.
+    _write_map(tmp_path, "halo-ce", "bloodgulch.map", 512, now + 1)
+
+    def fail_full_scan():
+        raise AssertionError("full-tree discovery should not run between sweeps")
+
+    monkeypatch.setattr(cache, "_discover_files_locked", fail_full_scan)
+    second = cache.game_maps("halo-ce", now=now + 10)
+    assert set(second.keys()) == {"ui.map", "bloodgulch.map"}

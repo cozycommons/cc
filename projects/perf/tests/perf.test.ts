@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { Miniflare, type ReplaceWorkersTypes } from "miniflare";
 import { parseConfigFileTextToJson } from "typescript";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { dayStart, readLoadEvent, readServerEvent, type LoadEvent, type ServerEvent } from "../src/contract";
+import { dayStart, readLoadEvent, readServerEvent, scrub, type LoadEvent, type ServerEvent } from "../src/contract";
+import scrubbing from "../../../packages/cozy-perf/tests/scrub-vectors.json";
 import { bucketOf, bucketPercentile, burst, emptyBuckets, percentile } from "../src/rows";
 import type { PerfDO } from "./fixture";
 import { CODE, NEW, NOW, OLD, TRACE, perfWorker, trace } from "./runtime";
@@ -33,6 +34,8 @@ const load = (extra: Partial<LoadEvent> = {}): LoadEvent => ({
 const stuck = (extra: Partial<LoadEvent> = {}) => load({
   stage: "download", status: "stuck", outcome: "stuck", error_class: "stalled", ready_ms: undefined, first_frame_ms: undefined, ...extra,
 });
+/** As it arrives, without the names that have no value. */
+const sent = (): object => JSON.parse(JSON.stringify(stuck()));
 const failure = (extra: Partial<ServerEvent> = {}): ServerEvent => ({
   v: 1, at: NOW, event: "server_error", route: "/arcade/package", method: "GET", status: 500, duration_ms: 12, project: "arcade", ...extra,
 });
@@ -68,6 +71,42 @@ describe("the contract", () => {
   test("cuts and cleans the free text of an API event", () => {
     expect(readServerEvent(failure({ route: `/x\n\u001b[31m${"y".repeat(400)}` }))?.route).toMatch(/^\/x {2}\[31my{192}$/);
     expect(readServerEvent(failure({ status: 999 }))).toBeNull();
+  });
+
+  test("takes secrets, addresses and people out of what a page wrote, and does it once", () => {
+    for (const { in: text, out } of scrubbing.vectors) {
+      expect(scrub(text, 240)).toBe(out);
+      expect(scrub(out, 240)).toBe(out);
+    }
+  });
+
+  test("never leaves half a secret at a cut, and stays quick on text made to be slow", () => {
+    const secret = "wl.abcdefghijklmnop.qrstuvwxyz012345";
+    for (let pad = 180; pad < 260; pad += 1) expect(scrub(`${"x ".repeat(pad / 2)}/arcade/w/${secret}/a.js`, 240)).not.toMatch(/wl\.|abcdef/);
+    expect(scrub(`${"a ".repeat(1990)}${secret}${"b".repeat(200)}`, 4000)).not.toContain("wl.");
+    const started = performance.now();
+    for (const evil of ["?", "a@", "0:", ":", "token", "a-", "a_1", "/arcade/w/", "eyJ.", "://", "?:1", "1.", "\n"]) scrub(evil.repeat(100_000), 700);
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  test("cuts what says how a load failed, and never drops the failure for it", () => {
+    const event = readLoadEvent({
+      ...sent(), error_detail: `Error: no\nmore ${"e ".repeat(300)}`, stack: `boot@https://x.test/arcade/w/wl.abc.def/a.js?t=1:2:3\n${"f ".repeat(600)}`,
+      failed_asset: `https://x.test/arcade/w/wl.abc.def/${"d/".repeat(200)}`, breadcrumbs: Array.from({ length: 40 }, (_, n) => `+${n}.0s stage:${"s ".repeat(90)}`), device: "d ".repeat(200),
+    });
+    expect(event?.error_detail).toMatch(/^Error: no more e/);
+    expect(event?.stack).toMatch(/^boot@\/arcade\/w\/<ticket>\/a\.js:2:3\nf/);
+    expect([event?.error_detail, event?.stack, event?.failed_asset, event?.device].map((text) => text?.length)).toEqual([240, 700, 160, 120]);
+    expect(event?.breadcrumbs).toHaveLength(12);
+    expect(event?.breadcrumbs?.at(-1)).toMatch(/^\+39\.0s/);
+    expect(Math.max(...event?.breadcrumbs?.map(({ length }) => length) ?? [])).toBe(120);
+  });
+
+  test("refuses the wrong kind of value for them", () => {
+    for (const wrong of [{ error_detail: 5 }, { stack: ["a"] }, { breadcrumbs: "a" }, { breadcrumbs: [1] }, { breadcrumbs: [["a"]] }, { device: {} }, { play_ms: -1 }, { play_ms: 86_400_001 }]) {
+      expect(readLoadEvent({ ...sent(), ...wrong })).toBeNull();
+    }
+    expect(readLoadEvent({ ...sent(), breadcrumbs: [], play_ms: 3_600_000 })).toMatchObject({ breadcrumbs: [], play_ms: 3_600_000 });
   });
 
   test("knows a real day", () => {
@@ -509,6 +548,36 @@ describe("reading", () => {
     expect(found?.events[1].stages_ms).toEqual({ connect: 90, download: 20_000 });
   });
 
+  const FORENSICS = {
+    error_detail: "TypeError: no", failed_asset: "engine/love.wasm", stack: "boot@index.html:1:2", breadcrumbs: ["+0.0s tap:bath-time", "+1.2s res-fail:engine/love.wasm"],
+    device: "390x844 dpr=3 pwa=1 mem=4g conn=4g online=1",
+  };
+
+  test("a code and an issue say how the load failed. The summary and good loads do not", async () => {
+    await browser([stuck({ trace: TRACE, photo_code: CODE, ...FORENSICS }), load(FORENSICS)]);
+    expect((await perf.code(CODE))?.events).toMatchObject([{ forensics: FORENSICS }]);
+    expect((await perf.issue("PERF-1"))?.issue.reports).toMatchObject([{ photo_code: CODE, forensics: FORENSICS }]);
+    const { body } = await perf.snapshot();
+    expect(JSON.parse(body).incidents).toMatchObject([{ photo_code: CODE }]);
+    expect(body).not.toContain("forensics");
+    expect((await perf.events(10)).events.map((event) => "forensics" in event)).toEqual([false, true]);
+  });
+
+  test("a failure with everything on it writes no more rows than a bare one", async () => {
+    await browser([stuck()]);
+    const bare = Number((await today()).row_writes);
+    await browser([stuck()], "bbbbbbbbbbbbbbbb");
+    const second = Number((await today()).row_writes) - bare;
+    await browser([stuck(FORENSICS)], "cccccccccccccccc");
+    expect(Number((await today()).row_writes) - bare - second).toBeLessThanOrEqual(second);
+  });
+
+  test("a game that the device closed is an issue of its own, and a miss for its build", async () => {
+    await browser([load({ trace: TRACE }), load({ trace: TRACE, stage: "play", status: "error", outcome: "killed", error_class: "unknown", error_detail: "oom_or_kill", play_ms: 7_200_000, ready_ms: undefined, first_frame_ms: undefined })]);
+    expect(await inbox()).toMatchObject([{ kind: "killed", stage: "play", title: "bath-time was closed by the device during play" }]);
+    expect((await perf.issue("PERF-1"))?.issue.reports).toMatchObject([{ evidence: { play_ms: 7_200_000 }, forensics: { error_detail: "oom_or_kill" } }]);
+  });
+
   test("the summary stays small in a day full of trouble", async () => {
     await perf.setLimits({ verified: { burst: 1e6, perMinute: 30 } });
     const name = (n: number) => `${"long-name-".repeat(3)}${n}`;
@@ -602,6 +671,13 @@ describe("the app's own routes", () => {
     for (const [path, status] of [["issues/PERF-2", 404], ["issues/1", 404], ["issues/PERF-1%20OR%201", 404], ["code/CZ-CJF7-A8W6", 422], ["issues", 404]] as const) {
       expect([path, (await request(`/api/perf/${path}`)).status]).toEqual([path, status]);
     }
+  });
+
+  test("a code and an issue bring how the load failed", async () => {
+    await browser([stuck({ trace: TRACE, photo_code: CODE, error_detail: "TypeError: no", device: "390x844" })]);
+    const forensics = { error_detail: "TypeError: no", device: "390x844" };
+    expect(await (await request(`/api/perf/code/${CODE}`)).json()).toMatchObject({ events: [{ forensics }] });
+    expect(await (await request("/api/perf/issues/PERF-1")).json()).toMatchObject({ issue: { reports: [{ forensics }] } });
   });
 
   test("a contributor can change an issue and a member cannot", async () => {
