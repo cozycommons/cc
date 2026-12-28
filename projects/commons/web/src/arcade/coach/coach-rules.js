@@ -20,6 +20,8 @@ export const RULES = {
 };
 export const isLeague = position => position.ruleset === 'tetrio_league';
 
+export const isMistake = report => ['mistake', 'blunder'].includes(report.estimated_advantage.grade);
+
 const LOCKS_PER_HINT = 10;
 const HINT_LOCKS = 3;
 
@@ -28,8 +30,7 @@ export function createHintGate() {
   let shownAt = -Infinity;
   return {
     offer(lock, report) {
-      const salient = ['mistake', 'blunder'].includes(report.estimated_advantage.grade);
-      if (!salient || !report.live_hint || lock - shownAt < LOCKS_PER_HINT) return null;
+      if (!isMistake(report) || !report.live_hint || lock - shownAt < LOCKS_PER_HINT) return null;
       shownAt = lock;
       return report.live_hint;
     },
@@ -156,6 +157,14 @@ export function factRows(report) {
 export function costOf({score_delta: delta, terms}) {
   const loses = terms.some(([name, points]) => name === 'top_out' && points > 0);
   return loses ? 'loses sooner' : `${(delta / 100).toFixed(1)} lines behind`;
+}
+
+const VERDICTS = {optimal: 'Best move', near_equal: 'As good as the best', inaccuracy: 'Inaccuracy', mistake: 'Mistake', blunder: 'Blunder'};
+
+/** The grade of a move, and what it cost if that matters. */
+export function verdictOf({estimated_advantage: estimate}) {
+  const verdict = VERDICTS[estimate.grade];
+  return estimate.about_equal ? verdict : `${verdict}, ${costOf(estimate)}`;
 }
 
 /** What a League lock did, from the engine's outcome and worded for `rank`. */

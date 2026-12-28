@@ -1,4 +1,5 @@
-// Builds the real `.wasm` and plays tactical positions through it: `node --test js/wasm.test.mjs`.
+// Plays tactical positions through the `.wasm` that the Arcade ships: `node --test js/wasm.test.mjs`.
+// With `ENGINE_WASM=build` it builds the current source with cargo and tests that instead.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
@@ -6,14 +7,22 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { loadEngine } from '../../commons/web/src/arcade/coach/tetris-engine.mjs'
 
-const root = fileURLToPath(new URL('..', import.meta.url))
-const target = 'wasm32-unknown-unknown'
-execFileSync('cargo', ['build', '--locked', '--release', '--target', target, '-j', '2'], {
-  cwd: root,
-  env: { ...process.env, CARGO_TARGET_DIR: `${root}target` },
-  stdio: 'inherit',
-})
-const engine = await loadEngine(await readFile(`${root}target/${target}/release/tetris_engine.wasm`))
+const SHIPPED = fileURLToPath(new URL('../../commons/web/src/arcade/coach/tetris-engine.wasm', import.meta.url))
+
+function build() {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const target = 'wasm32-unknown-unknown'
+  execFileSync('cargo', ['build', '--locked', '--release', '--target', target, '-j', '2'], {
+    cwd: root,
+    env: { ...process.env, CARGO_TARGET_DIR: `${root}target` },
+    stdio: 'inherit',
+  })
+  return `${root}target/${target}/release/tetris_engine.wasm`
+}
+
+const { ENGINE_WASM: source = 'shipped' } = process.env
+assert.ok(['shipped', 'build'].includes(source), 'ENGINE_WASM must be shipped or build')
+const engine = await loadEngine(await readFile(source === 'build' ? build() : SHIPPED))
 
 const well = (rows, row = '#########.') => Array(rows).fill(row)
 const position = (board, active, queue, more) => ({
@@ -107,6 +116,29 @@ test('refuses bad requests and keeps working', () => {
   const buried = { state, played: played(state, { x: 1, y: 0 }), rank: 'S' }
   assert.throws(() => engine.explainMove(buried), /IllegalMove/)
   assert.equal(engine.search({ state, top: 3 }).moves.length, 3)
+})
+
+test('refuses search settings that cannot work, in every call', () => {
+  const { state, move } = POSITIONS['misses a T-Spin Double']
+  const calls = {
+    search: { state },
+    analyzeChoice: { state, played: played(state, move) },
+    explainMove: { state, played: played(state, move), rank: 'S' },
+    play: { state, inputs: [] },
+  }
+  const refused = [
+    [{ depth: 0 }, /depth must be 1 to 32/],
+    [{ depth: 33 }, /depth must be 1 to 32/],
+    [{ width: 0 }, /width must be at least 1/],
+    [{ extension: 33 }, /extension is above 32/],
+    [{ hole_samples: 11 }, /hole_samples is above 10/],
+  ]
+  for (const [name, request] of Object.entries(calls)) {
+    for (const [config, message] of refused) {
+      assert.throws(() => engine[name]({ ...request, config }), message, `${name} ${JSON.stringify(config)}`)
+    }
+    assert.ok(engine[name]({ ...request, config: { depth: 1, width: 1, extension: 0, hole_samples: 1 } }))
+  }
 })
 
 test('measures warm latency', (t) => {

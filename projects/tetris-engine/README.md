@@ -112,7 +112,8 @@ the built `.wasm` and `tetris-engine.mjs`, which loads it in a browser worker or
 ```sh
 cargo test --locked
 cargo run --release --example bench -- --preset live   # or review, or --depth N --width N
-node --test js/wasm.test.mjs   # builds the .wasm; needs the wasm32-unknown-unknown target
+node --test js/wasm.test.mjs   # tests the .wasm the Arcade ships; needs no Rust
+ENGINE_WASM=build node --test js/wasm.test.mjs   # builds src/ first; needs the wasm32-unknown-unknown target
 scripts/build-wasm.sh          # rebuilds the copy the Arcade ships; --check only compares it
 ```
 
