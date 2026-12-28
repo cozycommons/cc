@@ -85,7 +85,7 @@ class GhcrDeployTests(unittest.TestCase):
     def run_main(self, host, *argv):
         out, err = io.StringIO(), io.StringIO()
         free = iter([5000, 5000, 4800])
-        with patch.object(ghcr, "run", host.run), patch.object(ghcr.time, "sleep"), patch.object(
+        with patch.object(ghcr, "run", host.run), patch.object(ghcr, "fetch_attestation_bundles", lambda _d: [{"mediaType": "application/vnd.dev.sigstore.bundle+json"}]), patch.object(ghcr.time, "sleep"), patch.object(
             ghcr.shutil, "disk_usage", lambda path: SimpleNamespace(free=next(free) * ghcr.MIB)
         ), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = ghcr.main(["backend", *argv])
@@ -160,11 +160,15 @@ class GhcrDeployTests(unittest.TestCase):
     def test_provenance_is_required_before_coolify(self):
         host = Host()
         self.assertEqual(self.run_main(host, "--tag", TAG, "--apply")[0], 0)
-        self.assertEqual(host.called("gh"), [[
-            "gh", "attestation", "verify", f"oci://{IMAGE}@{DIGEST}", "--repo", "cozycommons/cc",
+        gh_calls = host.called("gh")
+        self.assertEqual(len(gh_calls), 1)
+        self.assertEqual(gh_calls[0][:5], ["gh", "attestation", "verify", f"oci://{IMAGE}@{DIGEST}", "--bundle"])
+        self.assertTrue(gh_calls[0][5].endswith("/bundle.jsonl"))
+        self.assertEqual(gh_calls[0][6:], [
+            "--repo", "cozycommons/cc",
             "--signer-workflow", "cozycommons/cc/.github/workflows/publish-commons-images.yml",
             "--source-ref", "refs/heads/main",
-        ]])
+        ])
         order = [call[0] for call in host.calls]
         self.assertLess(order.index("gh"), order.index("coolify"))
         host = Host(attestation=(1, "Error: no attestations found\n"))

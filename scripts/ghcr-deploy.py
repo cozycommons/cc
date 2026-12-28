@@ -8,11 +8,15 @@ anything changed.
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import urllib.error
+import urllib.request
 
 IMAGES = {
     "backend": "ghcr.io/cozycommons/commons-backend",
@@ -102,14 +106,54 @@ def resolve_digest(image, tag):
     return digest
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Failure("unexpected redirect fetching attestation bundle")
+
+
+_HTTP = urllib.request.build_opener(_NoRedirect)
+
+
+def fetch_attestation_bundles(digest):
+    """Fetch public GitHub attestation bundles for a digest without requiring gh auth."""
+    url = f"https://api.github.com/repos/{REPO}/attestations/{digest}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "cozy-ghcr-deploy/1",
+    }
+    token = os.environ.get("GH_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    try:
+        with _HTTP.open(urllib.request.Request(url, headers=headers), timeout=30) as resp:
+            payload = json.loads(resp.read(2 * MIB))
+    except urllib.error.HTTPError as err:
+        raise Failure(f"could not fetch attestation for {digest} (HTTP {err.code})") from None
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        raise Failure(f"could not fetch attestation for {digest}") from None
+    bundles = [row["bundle"] for row in payload.get("attestations") or [] if isinstance(row.get("bundle"), dict)]
+    if not bundles:
+        raise Failure(f"no build provenance attestation found for {digest}")
+    return bundles
+
+
 def verify_attestation(image, digest):
-    """Prove that the publish workflow built this digest from main."""
-    checked(
-        ["gh", "attestation", "verify", f"oci://{image}@{digest}", "--repo", REPO,
-         "--signer-workflow", SIGNER_WORKFLOW, "--source-ref", SOURCE_REF],
-        f"no valid build provenance for {image}@{digest}",
-        timeout=120,
-    )
+    """Prove that the publish workflow built this digest from main (works without gh auth)."""
+    bundles = fetch_attestation_bundles(digest)
+    with tempfile.TemporaryDirectory(prefix="cozy-attest-") as tmpdir:
+        bundle_path = Path(tmpdir) / "bundle.jsonl"
+        fd = os.open(bundle_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            for bundle in bundles:
+                handle.write(json.dumps(bundle) + "\n")
+        checked(
+            ["gh", "attestation", "verify", f"oci://{image}@{digest}",
+             "--bundle", str(bundle_path), "--repo", REPO,
+             "--signer-workflow", SIGNER_WORKFLOW, "--source-ref", SOURCE_REF],
+            f"no valid build provenance for {image}@{digest}",
+            timeout=120,
+        )
 
 
 def find_app(name):
