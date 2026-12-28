@@ -1,18 +1,19 @@
 import type { BiteAudio, LaneType, MediaRef } from "../../src/contracts/watch.ts";
-import durations from "./starterAudio.json";
+import manifest from "./starterAudio.json";
 
 /** The label of recordings that ship with the site. No Fridge library has it. */
 const STARTER_AUDIO_LABEL = "sprout-starter-audio";
 
-const recorded: Partial<Record<LaneType, Record<string, number>>> = durations;
+const recordings: Partial<Record<string, { text: string; durationMs: number }>> = manifest;
 
-/** Looked up by the exact text, so an edited phrase goes silent and fails the tests instead of playing its old words. */
+/** Each recording names the words it says, so an edited or swapped phrase goes silent and fails the tests instead of playing the wrong words. */
 export function starterAudio(lane: LaneType, biteId: string, phraseId: string, text: string): BiteAudio | null {
-  const durationMs = recorded[lane]?.[text];
-  if (!durationMs) return null;
+  const id = `${lane}/${biteId}-${phraseId}`;
+  const recording = recordings[id];
+  if (recording?.text !== text) return null;
   return {
-    ref: { label: STARTER_AUDIO_LABEL, path: `${lane}/${biteId}-${phraseId}.mp3` },
-    speakerId: `starter-${lane}`, source: "neural", leadMs: 0, durationMs,
+    ref: { label: STARTER_AUDIO_LABEL, path: `${id}.mp3` },
+    speakerId: `starter-${lane}`, source: "neural", leadMs: 0, durationMs: recording.durationMs,
   };
 }
 
