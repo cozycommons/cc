@@ -15,6 +15,7 @@ SCRIPT = Path(__file__).resolve().with_name('arcade-watch.py')
 SPEC = importlib.util.spec_from_file_location('arcade_watch', SCRIPT)
 watch = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(watch)
+OLD, NEW = 'a1b2c3d4' * 5, 'e5f60718' * 5
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -60,7 +61,7 @@ class WatchTests(unittest.TestCase):
         self.topic.chmod(0o600)
         self.state = self.root / 'state.json'
         config = patch.multiple(watch, SITE=self.base, API=self.base, INGEST=self.base, PLAYER=self.base,
-                                ONLINE=self.base + '/online', NTFY=self.base + '/',
+                                ONLINE=self.base + '/online', NTFY=self.base + '/ntfy', COMPARE=self.base + '/compare/',
                                 STATE=self.state, CONFIG=self.root)
         config.start()
         self.addCleanup(config.stop)
@@ -72,8 +73,19 @@ class WatchTests(unittest.TestCase):
             '/online': (204, 'text/plain', b''),
             '/ready': self.json({'status': 'ready'}),
             '/v1/health': self.json({'ok': True}),
-            '/': self.json({'event': 'message'}),
+            '/ntfy': self.json({'event': 'message'}),
+            '/health': self.json({'git_sha': OLD, 'uptime_seconds': 86400}),
+            '/': self.page(OLD),
         }
+
+    def page(self, sha):
+        return 200, 'text/html', f'<!doctype html><meta name="cozy-build" content="{sha}">'.encode()
+
+    def compare(self, old, new, files=(), status='ahead', at='2027-01-15T07:00:00Z', before=()):
+        self.routes[f'/compare/{old}...{new}'] = self.json({
+            'status': status, 'files': [dict(filename=name) for name in files], 'commits': [
+                {'sha': sha, 'parents': parents, 'commit': {'committer': {'date': date}}} for sha, parents, date in [*before, (new, [1, 2], at)]],
+        })
 
     def json(self, obj):
         return 200, 'application/json', obj
@@ -87,7 +99,7 @@ class WatchTests(unittest.TestCase):
         return result
 
     def notices(self):
-        messages = [json.loads(body) for path, _, body in self.server.requests if path == '/']
+        messages = [json.loads(body) for path, _, body in self.server.requests if path == '/ntfy']
         for message in messages:
             self.assertEqual(message['topic'], 'local-only')
         return [message['message'] for message in messages]
@@ -215,7 +227,7 @@ class WatchTests(unittest.TestCase):
         self.routes['/v1/pager'] = self.json(dict(configured=True, pages=[page]))
         self.assertIn('2 unreported', self.sample(0, dry=True)['message'])
         self.assertFalse(self.notices())
-        with patch.dict(self.routes, {'/': (502, 'text/plain', b'failed')}):
+        with patch.dict(self.routes, {'/ntfy': (502, 'text/plain', b'failed')}):
             self.assertEqual(self.sample(0)['notification'], 'failed')
         self.assertEqual(self.sample(5)['notification'], 'sent')
         self.assertIsNone(self.sample(10)['message'])
@@ -273,7 +285,7 @@ class WatchTests(unittest.TestCase):
             self.assertFalse(self.notices())
             self.topic.chmod(0o600)
             self.assertEqual(self.sample(10)['notification'], 'sent')
-        with patch.dict(self.routes, {'/': (503, 'text/plain', b'private-error')}):
+        with patch.dict(self.routes, {'/ntfy': (503, 'text/plain', b'private-error')}):
             self.assertEqual(self.sample(15)['notification'], 'failed')
         self.assertIn('recovered', self.sample(20)['message'])
 
@@ -306,6 +318,83 @@ class WatchTests(unittest.TestCase):
             {'Content-Security-Policy': f"default-src 'none'; frame-ancestors {self.base}"},
         )
         self.assertEqual(self.sample(5, dry=True)['checks']['game']['status'], 'ok')
+
+    def drift(self, minute=0):
+        return self.sample(minute, dry=True)['checks']['drift']
+
+    def test_drift_is_a_missed_deploy_and_not_just_another_commit(self):
+        self.assertEqual(self.drift()['status'], 'ok')
+        self.assertFalse([path for path, _, _ in self.server.requests if path.startswith('/compare')])
+
+        # Only the frontend had to be deployed.
+        self.routes['/'] = self.page(NEW)
+        self.compare(OLD, NEW, ['projects/commons/web/src/arcade/KidsArcade.jsx', 'docs/cozy-arcade.md'])
+        self.compare(NEW, OLD, status='behind')
+        self.assertEqual(self.drift()['status'], 'ok')
+
+        self.compare(OLD, NEW, ['projects/commons/backend/arcade/game_web/cozy-toy.mjs'])
+        failed = self.drift()
+        self.assertEqual((failed['status'], failed['error']), ('failed', 'backend missed a deploy (a1b2c3d and e5f6071)'))
+        # A build that is still on its way is no failure, however long the old process has been up.
+        self.compare(OLD, NEW, ['projects/commons/backend/app.py'], at='2027-01-15T07:45:00Z')
+        self.assertEqual(self.drift()['status'], 'ok')
+        # It does not hide an older one that never came, however often main moves. A commit within a branch is not on main yet.
+        merged, branch = 'c' * 40, 'd' * 40
+        self.compare(OLD, NEW, ['projects/commons/backend/app.py'], at='2027-01-15T07:45:00Z',
+                     before=[(merged, [1, 2], '2027-01-15T05:00:00Z'), (branch, [1], '2027-01-15T06:00:00Z')])
+        self.compare(OLD, merged, ['docs/cozy-arcade.md'])
+        self.assertEqual(self.drift()['status'], 'ok')
+        self.compare(OLD, merged, ['projects/commons/backend/app.py'])
+        self.assertEqual(self.drift()['status'], 'failed')
+        self.compare(OLD, NEW, [f'docs/{n}.md' for n in range(300)])
+        self.assertEqual(self.drift()['status'], 'failed')
+
+    def test_drift_the_other_way_waits_for_the_new_backend_to_settle(self):
+        self.compare(NEW, OLD, status='behind')
+        self.compare(OLD, NEW, ['packages/cozy-perf/src/client.mjs'])
+        self.routes['/health'] = self.json({'git_sha': NEW, 'uptime_seconds': 1800})
+        self.assertEqual(self.drift()['status'], 'ok')
+        self.routes['/health'] = self.json({'git_sha': NEW, 'uptime_seconds': 1801})
+        self.assertIn('frontend missed a deploy', self.drift()['error'])
+        self.sample(5)
+        self.assertIn('Arcade watchdog: drift frontend missed a deploy', self.sample(10)['message'])
+
+    def test_drift_needs_both_builds_and_no_answer_from_github_is_no_alarm(self):
+        self.routes['/'] = self.page(NEW)
+        for answer in [(403, 'text/plain', b'limit'), self.json({'status': 'ahead'}), (200, 'application/json', b'[]'), (200, 'application/json', b'{"cut')]:
+            self.routes[f'/compare/{OLD}...{NEW}'] = answer
+            drift = self.drift()
+            self.assertEqual((drift['status'], drift['compared']), ('ok', False))
+        self.routes['/'] = (200, 'text/html', b'<!doctype html>')
+        self.assertEqual((self.drift()['stage'], self.drift()['error']), ('frontend build', 'missing'))
+        self.routes['/health'] = self.json({'git_sha': None, 'uptime_seconds': 1})
+        self.assertEqual(self.drift()['stage'], 'backend build')
+        self.routes['/ready'] = (503, 'text/plain', b'')
+        self.assertEqual(self.drift()['status'], 'not covered')
+
+    def test_the_paths_of_each_service_are_the_documented_ones(self):
+        documented = SCRIPT.parents[1].joinpath('docs/deployment.md').read_text()
+        for paths in watch.WATCHED.values():
+            for path in paths:
+                self.assertIn(path.rstrip('/').split('/')[-1], documented)
+
+    def test_a_game_with_the_loading_screen_must_serve_its_meadow(self):
+        (self.root / 'tester.key').write_text('cct_private-key')
+        (self.root / 'tester.key').chmod(0o600)
+        self.routes.update({
+            '/account/test-accounts/exchange': self.json({'access_token': 'private-token'}),
+            '/arcade/package': self.json({'games': [dict(id='a', kind='web_bundle', group='Kids', thumb_url='/cover')], 'version': '1'}),
+            '/arcade/sessions': self.json({'launch_url': self.base + '/arcade/w/private-ticket/'}),
+            '/arcade/w/private-ticket/': (200, 'text/html', b'<script src="cozy-load.js" data-game="a"></script>'),
+            '/arcade/w/private-ticket/cozy-load.js': (200, 'text/javascript', b'run()'),
+            '/cover': (200, 'image/png', b'image'),
+        })
+        game = self.sample(0, dry=True)['checks']['game']
+        self.assertEqual((game['stage'], game['error']), ('meadow', 'HTTP 404'))
+        self.routes['/arcade/w/private-ticket/cozy-toy.mjs'] = (200, 'text/javascript', b'export {}')
+        self.assertEqual(self.sample(0, dry=True)['checks']['game']['status'], 'ok')
+        del self.routes['/arcade/w/private-ticket/cozy-load.js']
+        self.assertEqual(self.sample(0, dry=True)['checks']['game']['stage'], 'script')
 
     def test_plist(self):
         plist = plistlib.loads(subprocess.check_output([sys.executable, SCRIPT, '--print-launchd']))

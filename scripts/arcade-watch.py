@@ -27,11 +27,29 @@ PLAYER = 'https://play.cozycommons.dev'
 INGEST = 'https://perf-ingest.cozycommons.dev'
 ONLINE = 'https://www.gstatic.com/generate_204'
 NTFY = 'https://ntfy.sh/'
+COMPARE = 'https://api.github.com/repos/cozycommons/cc/compare/'
 CONFIG = tester.DEFAULT_KEY_FILE.parent
 STATE = Path.home() / '.local/state/cozy-commons/arcade-watch.json'
 INTERVAL = 300
 # The pager gathers failures of people signed out for half an hour before it tells of more.
 OVERDUE = 45 * 60
+# Longer than Coolify takes to build and swap either container.
+ROLLOUT = 30 * 60
+# What Coolify redeploys each container for. Keep it the same as docs/deployment.md.
+WATCHED = {
+    'backend': (
+        'projects/commons/backend/', '.dockerignore', 'projects/commons/web/mcp-view.html', 'projects/commons/web/vite.mcp-app.config.js',
+        'projects/commons/web/package.json', 'projects/commons/web/package-lock.json', 'projects/commons/web/postcss.config.js',
+        'projects/commons/web/src/mcp-app/', 'projects/commons/web/src/json-render/', 'projects/commons/web/src/components/ui/',
+        'projects/commons/web/src/lib/', 'projects/commons/web/src/design/commons-theme.css',
+        'projects/commons/web/src/design/shadcn-theme.css', 'packages/design-system/commons/',
+    ),
+    'frontend': (
+        'projects/commons/web/', 'packages/design-system/', 'packages/canvas/', 'packages/apartment-3d/', 'packages/cozy-perf/',
+    ),
+}
+# GitHub lists no more files than this in one comparison.
+MOST_FILES = 300
 
 
 class Failure(Exception):
@@ -140,6 +158,55 @@ def check_shelf(report):
     del report['stage']
 
 
+def missed_deploy(old, new, service, now):
+    """Whether `service`, still on `old`, should have been deployed for a commit up to `new`. None if GitHub cannot say."""
+    try:
+        found = fetch(f'{COMPARE}{old}...{new}')
+        if found['status'] == 'behind':
+            return False
+        if found['status'] == 'diverged':
+            return True
+        # `main` moves by merges. What came in just now may still be building, so only what came before that counts.
+        merges = [commit for commit in found['commits'] if len(commit['parents']) > 1] or found['commits']
+        due = [commit['sha'] for commit in merges
+               if now - datetime.fromisoformat(commit['commit']['committer']['date'].replace('Z', '+00:00')).timestamp() >= ROLLOUT]
+        if not due:
+            return False
+        if due[-1] != merges[-1]['sha']:
+            found = fetch(f'{COMPARE}{old}...{due[-1]}')
+        names = [name for file in found['files'] for name in (file['filename'], file.get('previous_filename')) if name]
+        return len(found['files']) >= MOST_FILES or any(name.startswith(WATCHED[service]) for name in names)
+    except (Failure, OSError, KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+def check_drift(report, now):
+    """The page and the API are deployed apart, so one can stay behind without either being down."""
+    report['stage'] = 'backend build'
+    health = fetch(API + '/health')
+    backend, uptime = health.get('git_sha'), health.get('uptime_seconds')
+    if not re.fullmatch(r'[0-9a-f]{40}', str(backend)) or type(uptime) not in (int, float):
+        raise Failure('missing')
+    report['stage'] = 'frontend build'
+    page = fetch(SITE + '/', kind='document')[1]
+    meta = re.search(r'<meta name="cozy-build" content="([0-9a-f]{40})"', page)
+    if not meta:
+        raise Failure('missing')
+    frontend = meta.group(1)
+    del report['stage']
+    report.update(backend=backend[:7], frontend=frontend[:7])
+    # A new process may be the deploy that ends the difference.
+    if backend == frontend or uptime <= ROLLOUT:
+        return
+    # Most merges change only one of the two, which leaves the other rightly on an older commit.
+    answers = {'backend': missed_deploy(backend, frontend, 'backend', now), 'frontend': missed_deploy(frontend, backend, 'frontend', now)}
+    behind = [service for service, missed in answers.items() if missed]
+    if behind:
+        raise Failure(f"{' and '.join(behind)} missed a deploy ({backend[:7]} and {frontend[:7]})")
+    if None in answers.values():
+        report['compared'] = False
+
+
 def delivery_failure(page, reason):
     # Relay only a bounded count and a lookup code. Never forward free text from the browser.
     pending = page['count'] - page['told']
@@ -226,6 +293,10 @@ def check_game(report, slot):
         raise Failure('no local scripts')
     for url, kind in assets.files.items():
         measure(kind, fetch, url=url, kind=kind)
+    # The loading screen imports the meadow only when a child has to wait, so nothing in the page names it.
+    loader = next((url for url in assets.scripts if urlsplit(url).path.endswith('/cozy-load.js')), None)
+    if loader:
+        measure('meadow', fetch, url=urljoin(loader, 'cozy-toy.mjs'), kind='script')
     report['stage'] = 'cover'
     cover = game.get('thumb_url') or package.get('covers', {}).get(game['id'])
     if not cover or origin(urljoin(API, cover)) not in (API, PLAYER):
@@ -261,6 +332,7 @@ def sample(now, slot):
         run('ingest', lambda _: fetch(INGEST + '/v1/health')['ok'] is True)
         run('pager', lambda report: check_pager(now, report), (CONFIG / 'perf.key').is_file())
         run('shelf', check_shelf)
+        run('drift', lambda report: check_drift(report, now), checks['api']['status'] == 'ok')
         run('game', lambda report: check_game(report, slot), (CONFIG / 'tester.key').is_file())
         if any(r['status'] == 'failed' for r in checks.values()):
             run('connectivity', lambda _: fetch(ONLINE, 'online'))

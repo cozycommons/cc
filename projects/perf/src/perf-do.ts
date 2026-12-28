@@ -366,7 +366,7 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
 
     for (const row of rows) {
       const kind = row.issue?.kind;
-      if (kind === "stuck" || kind === "chunk" || kind === "integrity" || kind === "stall") raise(row);
+      if (kind === "stuck" || kind === "chunk" || kind === "integrity" || kind === "stall" || kind === "killed") raise(row);
     }
     for (const group of this.groups(rows, "reload", (row) => [row.player, row.surface, row.name])) {
       const [{ player, surface, name }] = group;
@@ -602,7 +602,7 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     const times = launches.flatMap(({ duration }) => (duration === null ? [] : [duration]));
     const reloads = Map.groupBy(launches.filter(({ outcome }) => outcome === "reloaded"), ({ player }) => player);
     const rage = [...reloads.values()].filter((each) => burst(each.map(({ at }) => ({ at, fresh: true })), RELOADS.count, RELOADS.windowMs)).length;
-    const [stuck, errors, p99] = [count("stuck", "unsure"), count("session_error", "session_timeout", "shelf_error", "error", "server_error", "shed_request"), percentile(times, 0.99)];
+    const [stuck, errors, p99] = [count("stuck", "unsure"), count("session_error", "session_timeout", "shelf_error", "error", "killed", "server_error", "shed_request"), percentile(times, 0.99)];
     return {
       id, filters: { build },
       stats: {
@@ -726,7 +726,9 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
       hours: [...Map.groupBy(known, (rollup) => rollup.hour)].sort(([a], [b]) => a - b).map(([at, group]) => ({ at: iso(at * HOUR), ...add(group) })),
       anonymous_last_day: add(lastDay.filter(({ verified }) => !verified)),
       slow_launches: slow,
-      incidents: parsed<Shown>(this.db.query<{ body: string }>("SELECT body FROM incidents ORDER BY seq DESC LIMIT 10").toArray()),
+      incidents: parsed<Shown>(this.db.query<{ body: string }>("SELECT body FROM incidents ORDER BY seq DESC LIMIT 10").toArray())
+        // Ten of these could fill the summary by themselves. An issue or a code has them.
+        .map(({ forensics: _forensics, ...event }) => event),
     };
     for (const list of [summary.slow_launches, summary.last_day, summary.issues, summary.incidents, summary.hours, summary.closed]) {
       while (JSON.stringify(summary).length > SNAPSHOT_BYTES && list.length > 5) list.length = Math.ceil(list.length / 2);

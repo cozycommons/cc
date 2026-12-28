@@ -51,6 +51,14 @@ export interface LoadEvent {
   retries?: number;
   page_age_s?: number;
   browser?: string;
+  /** How long a game had been open when the device closed the page. */
+  play_ms?: number;
+  /** What the page knew about a failure. Free text, so `readLoadEvent` scrubs and cuts it. */
+  error_detail?: string;
+  stack?: string;
+  failed_asset?: string;
+  breadcrumbs?: string[];
+  device?: string;
 }
 
 export interface ServerEvent {
@@ -109,6 +117,9 @@ interface Rule {
   enum?: string[];
   minimum?: number;
   maximum?: number;
+  maxLength?: number;
+  maxItems?: number;
+  items?: Rule;
   "x-enum"?: string;
 }
 type Shape = { required: string[]; properties: Record<string, Rule> };
@@ -121,7 +132,44 @@ const isType: Record<string, Check> = {
   number: Number.isFinite,
   integer: Number.isSafeInteger,
   null: (value) => value === null,
+  array: Array.isArray,
 };
+
+const LONGEST_READ = 4000;
+// `cozy-load.js` and `web/src/perf/forensics.js` do the same before anything is sent, and all three are held to
+// packages/cozy-perf/tests/scrub-vectors.json. This one decides, because a page can send whatever it likes.
+const SECRETS: [RegExp, string][] = [
+  [/\b(blob|data):[^\s"'`)]+/gi, "$1:"],
+  [/\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/"'`)?#]*/gi, ""],
+  [/\?(?=[^\s"'`)>.])[^\s"'`)]*?(?=(?::\d+){1,2}(?:[\s"'`)]|$)|[\s"'`)]|$)/g, ""],
+  [/([\w/.-])#(?=[^\s"'`)])[^\s"'`)]*?(?=(?::\d+){1,2}(?:[\s"'`)]|$)|[\s"'`)]|$)/g, "$1"],
+  [/(\/arcade\/[ws]|\/fridge\/c)\/[^/\s"'`):]+/gi, "$1/<ticket>"],
+  [/\bBearer\s+[^\s"'`,;)]+/gi, "Bearer <secret>"],
+  [/\beyJ[\w-]+(?:\.[\w-]+)*/g, "<secret>"],
+  [/(^|[^a-z0-9]|%2F)(?:(?:wl|wp|pt1)\.[\w.-]{6,}|cc[a-z]_[\w-]{6,})/gi, "$1<secret>"],
+  [/\b([\w-]{0,20}(?:token|ticket|secret|password|session|signature|profile|auth|code|key))=[^\s"'`&,;)]+/gi, "$1=<secret>"],
+  [/\b([\w-]{0,20}(?:token|ticket|secret|password|authorization|cookie|api_?key)["']?\s*:\s*["']?)(?!Bearer)[^\s"'`,;)}]+/gi, "$1<secret>"],
+  [/[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+/g, "<email>"],
+  [/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, "<ip>"],
+  [/\b(?:(?:[0-9a-f]{1,4}:){3,7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:){1,7}(?::[0-9a-f]{1,4}){1,7})\b/gi, "<ip>"],
+  [/([\\/](?:Users|home)[\\/])[^\\/\s]+/g, "$1<user>"],
+];
+
+// `KidsArcade-B3xk9a2f.js` and `meadow_sprite_sheet_2` say what failed. A token of the same length does not look like either.
+const FILE_NAME = /^(?:[a-z]+\d{0,3}|\d{1,4})(?:[_-](?:[a-z]+\d{0,3}|\d{1,4}))+$/i;
+const BUILT_FILE = /^[a-z_]+-[\w-]{8}$/i;
+
+/** Text without addresses, tickets, tokens, emails or ids. It is cut last, so half a secret is never left at the end. */
+export function scrub(text: string, most: number): string {
+  let clean = text.length > LONGEST_READ ? text.slice(0, LONGEST_READ).replace(/\S+$/, "") : text;
+  clean = clean.replace(/[^\x20-\x7e\n]/g, " ");
+  for (const [secret, instead] of SECRETS) clean = clean.replace(secret, instead);
+  return clean.replace(/[\w-]{20,}/g, (run, at: number, all: string) => {
+    const named = FILE_NAME.test(run) || (BUILT_FILE.test(run) && /^\.(?:m?js|css|wasm)/.test(all.slice(at + run.length)));
+    return run.length >= 40 || (/\d/.test(run) && !named) ? "<id>" : run;
+  })
+    .replace(/ {2,}/g, " ").trim().slice(0, most);
+}
 
 function checkFor(rule: Rule): Check {
   const types = rule.type === undefined ? [] : [rule.type].flat();
@@ -131,6 +179,7 @@ function checkFor(rule: Rule): Check {
     if (value === null) return types.includes("null");
     if (types.length && !types.some((type) => isType[type](value))) return false;
     if ("const" in rule && value !== rule.const) return false;
+    if (Array.isArray(value)) return !rule.items || value.every(checkFor(rule.items));
     if (pattern && !(typeof value === "string" && pattern.test(value))) return false;
     if (Array.isArray(allowed) && !allowed.includes(value)) return false;
     return !(typeof value === "number" && (value < (rule.minimum ?? -Infinity) || value > (rule.maximum ?? Infinity)));
@@ -143,13 +192,20 @@ function reader<Event>({ required, properties }: Shape) {
     const { type, pattern, enum: list } = properties[name];
     return [type].flat().includes("string") && !pattern && !list;
   }));
+  // Text with a length of its own says what went wrong. Too much of it is cut, because the failure still counts.
+  const clean = (name: string, value: unknown) => {
+    const { maxLength, maxItems, items } = properties[name];
+    if (Array.isArray(value)) return value.slice(-(maxItems ?? 0)).map((each) => scrub(each.replace(/\n/g, " "), items?.maxLength ?? MAX_TEXT));
+    if (typeof value !== "string" || !free.has(name)) return value;
+    return maxLength ? scrub(name === "stack" ? value : value.replace(/\n/g, " "), maxLength) : value.replace(/[^\x20-\x7e]/g, " ").slice(0, MAX_TEXT);
+  };
   return (input: unknown): Event | null => {
     if (typeof input !== "object" || input === null || Array.isArray(input)) return null;
     const event: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(input)) {
       const check = checks.get(name);
       if (!check?.(value)) return null;
-      event[name] = free.has(name) && typeof value === "string" ? value.replace(/[^\x20-\x7e]/g, " ").slice(0, MAX_TEXT) : value;
+      event[name] = clean(name, value);
     }
     return required.every((name) => event[name] !== undefined && event[name] !== null) ? event as Event : null;
   };

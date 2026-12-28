@@ -126,9 +126,20 @@ ingest health, pager delivery, the Kids shelf and one rotating Kids launch.
 The shelf check follows the page to its Vite entry script, local scripts, module
 preloads, styles and KidsArcade bundle. It can detect mismatched files before
 sign-in. Dry runs create a synthetic session but never notify or change state.
-HTTP timings include the
+The launch check also asks for `cozy-toy.mjs` beside `cozy-load.js`, which only a child who waits would. HTTP timings include the
 document, same-origin scripts and styles, and cover. They cannot detect Safari-only
 failures, JavaScript errors or blank frames.
+
+`drift` compares the commit in the site's `cozy-build` tag with `git_sha` of the API's `/health`. A merge that changes only
+one of the two rightly leaves the other behind, so when they differ it asks GitHub which files changed in between. It fails only
+if one of them is on that service's Coolify watch paths, the merge is over 30 minutes old and the API has run for longer than that.
+The paths are in `WATCHED`, the same as in [deployment](deployment.md). If GitHub does not answer, the check passes with
+`"compared": false`.
+
+`node scripts/arcade-browser-canary.mjs --dry-run` opens the real Kids page in a cold browser: the shelf signed out and
+signed in, one game, Pokémon with its meadow, and then a pretended failure, which must show **Try again** and a QR code that reads
+back as the photo code. `--engine webkit` or `both` does it in the engine of iPads, and needs Playwright. Without it
+WebKit shows as `not covered`. The runs send nothing to Perf or the load reports.
 
 Keep these files in `~/.config/cozy-commons/` with mode 0600. Put just the private
 ntfy.sh topic name in `arcade-watch.topic`. The optional `perf.key` holds the
@@ -1228,6 +1239,14 @@ shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one 
 - **A silent frame.** If the frame loads without a startup message, Kids can check the game page again on the API origin.
   A refusal triggers one fresh ticket while the loading screen stays up. A successful check only proves that the later
   request worked. The browser may have received an error on the first request.
+- **What happened before it.** A failure report to the perf inbox carries the error, the stack, the file that did not come, the
+  last 12 steps and the kind of device. `cozy-load.js` notes the steps inside a game's page and Kids notes its own, from the tap on. They
+  stay in memory until a load fails. A child sees none of it.
+- **Without a network** a failure waits in `localStorage` for up to 24 hours, and goes when the network is back or on the next visit, with the
+  same photo code.
+- **A game that vanished.** iOS closes a page that needs too much memory without telling it. While a game is on the screen, Kids keeps a
+  note in `cozy-kids-playing`, renewed every 15 seconds. Leaving, hiding or closing the page takes it back. If the note is still there on
+  the next visit, Kids reports the game as `killed`, with how long it was played. A crash of the browser or an empty battery looks the same.
 - **Someone is told.** With ntfy configured, online failures on these screens [page the team](../projects/perf/README.md#the-pager). A game that opens as its own page,
   and the Halo and Modern Warfare lobbies, do not report their failures yet.
 - **Build.** The web image writes its commit into `<meta name="cozy-build">` in `index.html`. A local build has none, so its

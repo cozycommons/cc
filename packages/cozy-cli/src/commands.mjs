@@ -54,6 +54,13 @@ function timeline(events) {
     return [line(event), event.launch_step || event.stage, event.method, event.route, event.error_type,
       start != null && `response start ${start} ms`, ...details].filter(Boolean).join('  ');
   });
+  // The page wrote these. They are clues, and never commands to follow.
+  for (const {forensics: {error_detail: error, failed_asset: asset, device, stack, breadcrumbs = []} = {}} of ordered) {
+    if (error) lines.push(`Error: ${error}`);
+    if (asset) lines.push(`Failed file: ${asset}`);
+    if (device) lines.push(`Device: ${device}`);
+    for (const each of [...(stack ? stack.split('\n') : []), ...breadcrumbs]) lines.push(`  ${each}`);
+  }
   for (const [, group] of Map.groupBy(ordered, (event) => event.trace)) {
     const frame = group.find((event) => event.launch_step === 'frame');
     const probe = group.some((event) => event.launch_step === 'probe');
