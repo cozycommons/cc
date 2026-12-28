@@ -19,6 +19,15 @@ class Failure(Exception):
     pass
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+# The token must only ever reach loopback, so ignore proxy settings and never follow a redirect.
+HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
 def call(token, method, path, body=None):
     request = urllib.request.Request(
         API + path,
@@ -31,7 +40,7 @@ def call(token, method, path, body=None):
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
+        with HTTP.open(request, timeout=30) as response:
             return json.load(response)
     except urllib.error.HTTPError as err:
         hints = {401: "Coolify rejected the token", 403: "the token lacks a permission it needs"}
@@ -72,9 +81,17 @@ def save_token(token):
     os.replace(pending, TOKEN_PATH)
 
 
+def single_line(**values):
+    """Refuse control characters, which could forge a second line in the audit log."""
+    for name, value in values.items():
+        if value and not value.isprintable():
+            raise Failure(f"--{name.replace('_', '-')} must be a single line of printable text, nothing changed")
+
+
 def record(message):
     import syslog
 
+    message = "".join(char if char.isprintable() else "?" for char in message)
     syslog.openlog("cozy-env", 0, syslog.LOG_AUTH)
     syslog.syslog(syslog.LOG_NOTICE, f"{message} by={os.environ.get('SUDO_USER', 'root')}")
 
@@ -255,8 +272,8 @@ CLEANUP_PROFILE = {
     "delete_unused_networks": False,
     "disable_application_image_retention": False,
 }
-GHCR_IMAGE_RE = re.compile(r"ghcr\.io/cozycommons/[a-z0-9][a-z0-9._-]{0,63}")
-IMAGE_TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+GHCR_IMAGE_RE = re.compile(r"ghcr\.io/cozycommons/commons-(?:backend|web|compute|crowdset)")
+IMAGE_TAG_RE = re.compile(r"sha-[0-9a-f]{7,40}|main")
 
 
 def find_server(token, wanted):
@@ -320,11 +337,15 @@ def configure_limits(args):
     print("Verified resource limits. Restart or redeploy the app to enforce new container limits.")
 
 
+def check_image(image, tag):
+    if not GHCR_IMAGE_RE.fullmatch(image):
+        raise Failure("image must be ghcr.io/cozycommons/commons-{backend,web,compute,crowdset}")
+    if not IMAGE_TAG_RE.fullmatch(tag):
+        raise Failure("tag must be sha-<7 to 40 hex digits> or main")
+
+
 def configure_registry(args):
-    if not GHCR_IMAGE_RE.fullmatch(args.image):
-        raise Failure("image must match ghcr.io/cozycommons/<name>")
-    if not IMAGE_TAG_RE.fullmatch(args.tag):
-        raise Failure("tag must contain only letters, numbers, dots, underscores, and hyphens")
+    check_image(args.image, args.tag)
     token = load_token()
     app = find_app(token, args.app)
     path = f"/applications/{urllib.parse.quote(app['uuid'], safe='')}"
@@ -361,10 +382,9 @@ def find_project(token, wanted):
 
 
 def create_dockerimage(args):
-    if not GHCR_IMAGE_RE.fullmatch(args.image):
-        raise Failure("image must match ghcr.io/cozycommons/<name>")
-    if not IMAGE_TAG_RE.fullmatch(args.tag):
-        raise Failure("tag must contain only letters, numbers, dots, underscores, and hyphens")
+    check_image(args.image, args.tag)
+    single_line(name=args.name, environment=args.environment, ports_exposes=args.ports_exposes,
+                domains=args.domains)
     token = load_token()
     project = find_project(token, args.project)
     server = find_server(token, args.server)
@@ -405,14 +425,25 @@ def create_dockerimage(args):
     print(f"Created {args.name} ({uuid}). Deploy with: coolify deploy uuid {uuid}")
 
 
+def domain_set(text):
+    return {part.strip().rstrip("/").lower() for part in (text or "").split(",") if part.strip()}
+
+
+def app_setting(app, key):
+    return (app.get("settings") or {}).get(key, app.get(key))
+
+
 def cutover_domain(args):
+    single_line(domains=args.domains, archive_name=args.archive_name, canonical_name=args.canonical_name)
     token = load_token()
     old_app = find_app(token, args.old_app)
     new_app = find_app(token, args.new_app)
     if old_app["uuid"] == new_app["uuid"]:
         raise Failure("old and new apps must be distinct")
-    old_detail = call(token, "GET", f"/applications/{urllib.parse.quote(old_app['uuid'], safe='')}")
-    new_detail = call(token, "GET", f"/applications/{urllib.parse.quote(new_app['uuid'], safe='')}")
+    old_path = f"/applications/{urllib.parse.quote(old_app['uuid'], safe='')}"
+    new_path = f"/applications/{urllib.parse.quote(new_app['uuid'], safe='')}"
+    old_detail = call(token, "GET", old_path)
+    new_detail = call(token, "GET", new_path)
     if new_detail.get("build_pack") != "dockerimage":
         raise Failure(f"new app {new_app['name']!r} build_pack is {new_detail.get('build_pack')!r}, expected 'dockerimage'")
     domains = args.domains or old_detail.get("fqdn")
@@ -423,27 +454,36 @@ def cutover_domain(args):
     print(f"Cut over {domains}:")
     print(f"  old: {old_app['name']} ({old_app['uuid']}) -> rename={old_new_name!r}, domains='', auto_deploy=False")
     print(f"  new: {new_app['name']} ({new_app['uuid']}) -> rename={new_final_name!r}, domains={domains!r}")
+    if args.force_domain_override:
+        print("  domain conflicts with other apps will be overridden (--force-domain-override)")
     if not args.apply:
         return
-    call(
-        token,
-        "PATCH",
-        f"/applications/{urllib.parse.quote(old_app['uuid'], safe='')}",
-        {"name": old_new_name, "domains": "", "is_auto_deploy_enabled": False},
-    )
-    call(
-        token,
-        "PATCH",
-        f"/applications/{urllib.parse.quote(new_app['uuid'], safe='')}",
-        {
-            "name": new_final_name,
-            "domains": domains,
-            "redirect": "both",
-            "is_force_https_enabled": True,
-        },
-    )
-    record(f"action=cutover-domain old={old_app['uuid']} new={new_app['uuid']} domains={domains}")
-    print(f"Cutover settings saved. Deploy {new_app['uuid']} then stop {old_app['uuid']}.")
+    call(token, "PATCH", old_path, {"name": old_new_name, "domains": "", "is_auto_deploy_enabled": False})
+    record(f"action=cutover-domain-release old={old_app['uuid']} domains={domains}")
+    result = call(token, "GET", old_path)
+    if (result.get("name") != old_new_name or domain_set(result.get("fqdn"))
+            or app_setting(result, "is_auto_deploy_enabled") is not False):
+        raise Failure("the old app's settings did not match after update, the new app was not changed")
+    body = {
+        "name": new_final_name,
+        "domains": domains,
+        "redirect": "both",
+        "is_force_https_enabled": True,
+    }
+    if args.force_domain_override:
+        body["force_domain_override"] = True
+    try:
+        call(token, "PATCH", new_path, body)
+        record(f"action=cutover-domain old={old_app['uuid']} new={new_app['uuid']} domains={domains}")
+        result = call(token, "GET", new_path)
+        if result.get("name") != new_final_name or domain_set(result.get("fqdn")) != domain_set(domains):
+            raise Failure("its settings did not match after update")
+    except Failure as err:
+        raise Failure(
+            f"the old app has released {domains} but the new app may not hold it: {err}. "
+            "Fix the domains in Coolify before deploying either app"
+        ) from None
+    print(f"Verified cutover settings. Deploy {new_app['uuid']} then stop {old_app['uuid']}.")
 
 
 def main(argv=None):
@@ -489,6 +529,8 @@ def main(argv=None):
     cutover.add_argument("--domains", default="")
     cutover.add_argument("--archive-name", default="")
     cutover.add_argument("--canonical-name", default="")
+    cutover.add_argument("--force-domain-override", action="store_true",
+                         help="take the domains even if Coolify says another app still uses them")
     cutover.add_argument("--apply", action="store_true")
     args = parser.parse_args(argv)
     try:

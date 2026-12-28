@@ -15,6 +15,7 @@ cozy_env = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cozy_env)
 
 SECRET = "synthetic-secret=$value"
+REAL_RECORD = cozy_env.record
 
 
 class Terminal(io.StringIO):
@@ -56,7 +57,7 @@ class CozyEnvTests(unittest.TestCase):
                 pass
 
         server = HTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         folder = tempfile.TemporaryDirectory()
@@ -266,6 +267,11 @@ class CozyEnvTests(unittest.TestCase):
                 return {"uuid": "new1"}
             if method == "PATCH":
                 writes.append((method, path, body))
+                if path == "/applications/old1" or "domains" in body:
+                    app = apps[0] if path == "/applications/old1" else apps[1]
+                    app.update(name=body["name"], fqdn=body["domains"])
+                    if "is_auto_deploy_enabled" in body:
+                        app["settings"] = {"is_auto_deploy_enabled": body["is_auto_deploy_enabled"]}
                 return {}
             raise AssertionError(f"unexpected {method} {path}")
 
@@ -306,6 +312,141 @@ class CozyEnvTests(unittest.TestCase):
                     "is_force_https_enabled": True,
                 },
             ))
+
+    def cutover(self, *argv, stuck=()):
+        """Run cutover-domain against two apps. Changes to a stuck app are accepted but not saved."""
+        apps = [
+            {"uuid": "old1", "name": "frontend", "fqdn": "https://cozycommons.dev"},
+            {"uuid": "new1", "name": "frontend-ghcr", "build_pack": "dockerimage", "fqdn": ""},
+        ]
+        requests = []
+
+        def api(token, method, path, body=None):
+            requests.append((method, path, body))
+            if path == "/applications":
+                return apps
+            app = next(app for app in apps if path.endswith(app["uuid"]))
+            if method == "PATCH" and app["uuid"] not in stuck:
+                app.update(name=body["name"], fqdn=body["domains"].upper() + "/" if body["domains"] else None)
+                app["settings"] = {"is_auto_deploy_enabled": body.get("is_auto_deploy_enabled", True)}
+            return app
+
+        with patch.object(cozy_env, "call", api):
+            code, out = self.run_cli(
+                "cutover-domain", "--old-app", "frontend", "--new-app", "frontend-ghcr", *argv
+            )
+        return code, out, [request for request in requests if request[0] == "PATCH"], requests
+
+    def test_cutover_checks_both_apps_and_overrides_domains_only_on_request(self):
+        code, _, writes, requests = self.cutover("--apply")
+        self.assertEqual(code, 0)
+        self.assertNotIn("force_domain_override", writes[1][2])
+        self.assertEqual([request[:2] for request in requests[-4:]], [
+            ("PATCH", "/applications/old1"), ("GET", "/applications/old1"),
+            ("PATCH", "/applications/new1"), ("GET", "/applications/new1"),
+        ])
+        code, _, writes, _ = self.cutover("--apply", "--force-domain-override")
+        self.assertEqual(code, 0)
+        self.assertNotIn("force_domain_override", writes[0][2])
+        self.assertIs(writes[1][2]["force_domain_override"], True)
+
+    def test_cutover_reports_changes_that_did_not_stick(self):
+        code, out, writes, _ = self.cutover("--apply", stuck=("old1",))
+        self.assertEqual((code, len(writes)), (1, 1))
+        self.assertIn("the new app was not changed", out)
+        code, out, writes, _ = self.cutover("--apply", stuck=("new1",))
+        self.assertEqual((code, len(writes)), (1, 2))
+        self.assertIn("the old app has released https://cozycommons.dev", out)
+
+    def test_control_characters_are_refused_before_any_request(self):
+        create = {"--project": "p", "--server": "s", "--name": "web", "--image": "ghcr.io/cozycommons/commons-web",
+                  "--tag": "main", "--environment": "production", "--ports-exposes": "80", "--domains": ""}
+        cutover = {"--old-app": "frontend", "--new-app": "backend"}
+        with patch.object(cozy_env, "call", side_effect=AssertionError("no request expected")):
+            for command, base, option in (
+                *(("create-dockerimage", create, option)
+                  for option in ("--name", "--environment", "--ports-exposes", "--domains")),
+                *(("cutover-domain", cutover, option)
+                  for option in ("--domains", "--archive-name", "--canonical-name")),
+            ):
+                for bad in ("x\naction=login by=root", "x\r", "x\x1b[2K", "x\u2028y"):
+                    with self.subTest(option=option, bad=bad):
+                        argv = [word for pair in {**base, option: bad}.items() for word in pair]
+                        code, out = self.run_cli(command, *argv, "--apply")
+                        self.assertEqual(code, 1)
+                        self.assertIn(f"{option} must be a single line", out)
+        self.assertEqual(self.log, [])
+
+    def test_audit_lines_stay_on_one_line(self):
+        import syslog
+
+        lines = []
+        with patch.object(syslog, "openlog"), patch.object(syslog, "syslog", lambda level, line: lines.append(line)), \
+                patch.dict(os.environ, {"SUDO_USER": "operator"}):
+            REAL_RECORD("action=x name=a\nb")
+        self.assertEqual(lines, ["action=x name=a?b by=operator"])
+
+    def test_only_the_published_images_and_tags_are_accepted(self):
+        for image, tag, accepted in (
+            *((f"ghcr.io/cozycommons/commons-{name}", "sha-0123456", True)
+              for name in ("backend", "web", "compute", "crowdset")),
+            ("ghcr.io/cozycommons/commons-web", "main", True),
+            ("ghcr.io/cozycommons/other", "main", False),
+            ("ghcr.io/cozycommons/commons-web-evil", "main", False),
+            ("ghcr.io/cozycommons/commons-web\n", "main", False),
+            ("ghcrXio/cozycommons/commons-web", "main", False),
+            ("ghcr.io/cozycommons/commons-web", "latest", False),
+            ("ghcr.io/cozycommons/commons-web", "sha-012345", False),
+            ("ghcr.io/cozycommons/commons-web", "sha-" + "a" * 41, False),
+            ("ghcr.io/cozycommons/commons-web", "main\n", False),
+        ):
+            with self.subTest(image=image, tag=tag):
+                with patch.object(cozy_env, "call", side_effect=[self.apps, {}]):
+                    code, _ = self.run_cli("configure-registry", "backend", "--image", image, "--tag", tag)
+                self.assertEqual(code, 0 if accepted else 1)
+
+    def test_token_never_follows_a_redirect_or_a_proxy(self):
+        seen = []
+
+        class Elsewhere(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers["Authorization"]))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"[]")
+
+            def log_message(self, *args):
+                pass
+
+        other = HTTPServer(("127.0.0.1", 0), Elsewhere)
+        threading.Thread(target=other.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        elsewhere = f"http://127.0.0.1:{other.server_port}"
+
+        class Redirect(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", elsewhere + "/stolen")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        redirect = HTTPServer(("127.0.0.1", 0), Redirect)
+        threading.Thread(target=redirect.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(redirect.server_close)
+        self.addCleanup(redirect.shutdown)
+        with patch.object(cozy_env, "API", f"http://127.0.0.1:{redirect.server_port}"):
+            with self.assertRaisesRegex(cozy_env.Failure, "HTTP 302"):
+                cozy_env.call("good", "GET", "/applications")
+        # The opener is built at import, so load the module again under a hostile environment.
+        with patch.dict(os.environ, {"http_proxy": elsewhere, "HTTP_PROXY": elsewhere, "no_proxy": ""}):
+            fresh = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(fresh)
+            fresh.API = cozy_env.API
+            self.assertEqual(fresh.call("good", "GET", "/applications"), self.apps)
+        self.assertEqual(seen, [])
 
     def test_adds_a_runtime_only_setting(self):
         code, out = self.run_cli("set", "backend", "NEW", stdin=SECRET + "\n")

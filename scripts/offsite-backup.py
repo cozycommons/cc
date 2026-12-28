@@ -292,7 +292,9 @@ def create(args, passphrase):
         snapshot = backups.snapshot_and_verify_sqlite(database, snapshot_dir=work)
         if not snapshot["ok"] or not snapshot.get("snapshot"):
             raise Failure("the Compute snapshot failed its integrity check")
-        checked = backups.verify_volume_archive(archive.parent, archive.name)
+        checked = backups.verify_volume_archive(
+            archive.parent, archive.name, max_age_hours=args.max_chat_age_hours
+        )
         if not checked["ok"] or checked.get("skipped"):
             raise Failure("the Cozy Chat archive failed its restore check")
         files = {

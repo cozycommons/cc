@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -188,6 +189,14 @@ class OffsiteBackupTests(unittest.TestCase):
         self.refused("no Cozy Chat volume archive", "--chat-glob", "nothing-*")
         os.utime(self.chat, (1, 1))
         self.refused("old, the limit is 192h")
+        # Raising the limit must also reach the restore check, which has its own default.
+        weeks = time.time() - 300 * 3600
+        os.utime(self.chat, (weeks, weeks))
+        checked = offsite.load_verify_backups().verify_volume_archive
+        self.assertFalse(checked(self.chat.parent, self.chat.name)["ok"])
+        self.assertEqual(self.run_cli("--max-chat-age-hours", "400")[0], 0)
+        for bundle in self.bundles():
+            (self.out / bundle).unlink()
         self.chat.unlink()
         self.archive(self.chat.name, content=b"")
         empty = self.root / "empty.sqlite3"

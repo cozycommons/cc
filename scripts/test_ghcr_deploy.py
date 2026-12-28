@@ -29,15 +29,24 @@ class Host:
         self.guard = (0, "backend: healthy (status=ready)\n")
         self.running_digest = DIGEST
         self.configure_code = 0
+        self.attestation = (0, "")
+        self.digest_output = (DIGEST + "\n", "")
+        self.rollback_code = 0
         for name, value in changes.items():
             setattr(self, name, value)
 
     def run(self, args, timeout=60):
         args = [arg for arg in args if arg not in ("sudo", "-n")]
         self.calls.append(args)
+        answer = self.answer(args)
+        return answer if len(answer) == 3 else (*answer, "")
+
+    def answer(self, args):
         head = args[:3]
         if head == ["docker", "buildx", "imagetools"]:
-            return (0, DIGEST + "\n") if self.pullable else (1, "ERROR: denied\n")
+            return (0, *self.digest_output) if self.pullable else (1, "", "ERROR: denied\n")
+        if head == ["gh", "attestation", "verify"]:
+            return self.attestation[0], "", self.attestation[1]
         if head == ["docker", "manifest", "inspect"]:
             return 0, "{}"
         if head == ["docker", "image", "ls"]:
@@ -62,6 +71,8 @@ class Host:
             ])
         if head[:2] == ["cozy-env", "configure-registry"]:
             return self.configure_code, "cozy-env: refused\n" if self.configure_code else "Verified\n"
+        if head[:2] == ["cozy-rollback", "--rollback"]:
+            return self.rollback_code, "Post-rollback health: ok (status=ready)\n"
         if head[:1] == ["cozy-rollback"]:
             return self.guard
         raise AssertionError(args)
@@ -84,6 +95,13 @@ class GhcrDeployTests(unittest.TestCase):
         self.assertEqual(host.called("cozy-env"), [])
         self.assertEqual(host.called("coolify", "deploy"), [])
 
+    def assert_restored(self, host):
+        self.assertEqual(
+            host.called("cozy-env")[-1],
+            ["cozy-env", "configure-registry", "backend", "--image", IMAGE, "--tag", "sha-ba9876543210", "--apply"],
+        )
+        self.assertEqual(len(host.called("cozy-env")), 2)
+
     def test_app_names_map_to_their_images(self):
         self.assertEqual(ghcr.app_name("CROWDSET"), "Crowdset")
         self.assertEqual(ghcr.IMAGES["frontend"], "ghcr.io/cozycommons/commons-web")
@@ -101,7 +119,7 @@ class GhcrDeployTests(unittest.TestCase):
         ):
             with self.subTest(argv=argv):
                 host = Host()
-                self.assertEqual(self.run_main(host, *argv, "--apply")[0], 1)
+                self.assertEqual(self.run_main(host, *argv, "--apply")[0], ghcr.UNCHANGED)
                 self.assertEqual(host.calls, [])
 
     def test_preview_is_the_default_and_changes_nothing(self):
@@ -117,19 +135,56 @@ class GhcrDeployTests(unittest.TestCase):
     def test_unpullable_image_stops_before_coolify(self):
         host = Host(pullable=False)
         code, _, err = self.run_main(host, "--tag", TAG, "--apply")
-        self.assertEqual(code, 1)
+        self.assertEqual(code, ghcr.UNCHANGED)
         self.assertIn("denied", err)
         self.assertEqual(host.called("coolify"), [])
 
     def test_unexpected_digest_stops_before_coolify(self):
         host = Host()
-        self.assertEqual(self.run_main(host, "--tag", TAG, "--digest", OTHER, "--apply")[0], 1)
+        self.assertEqual(self.run_main(host, "--tag", TAG, "--digest", OTHER, "--apply")[0], ghcr.UNCHANGED)
         self.assertEqual(host.called("coolify"), [])
+
+    def test_digest_must_be_the_whole_of_stdout(self):
+        for stdout in ("", f"warning {OTHER}\n{DIGEST}\n", f"{DIGEST}0\n"):
+            with self.subTest(stdout=stdout):
+                host = Host(digest_output=(stdout, DIGEST))
+                code, _, err = self.run_main(host, "--tag", TAG, "--apply")
+                self.assertEqual(code, ghcr.UNCHANGED)
+                self.assertIn("no digest", err)
+                self.assertEqual(host.called("coolify"), [])
+        host = Host(digest_output=(DIGEST + "\n", f"warning: {OTHER}\n"))
+        code, out, _ = self.run_main(host, "--tag", TAG)
+        self.assertEqual(code, 0)
+        self.assertIn(f"Digest: {DIGEST}\n", out)
+
+    def test_provenance_is_required_before_coolify(self):
+        host = Host()
+        self.assertEqual(self.run_main(host, "--tag", TAG, "--apply")[0], 0)
+        self.assertEqual(host.called("gh"), [[
+            "gh", "attestation", "verify", f"oci://{IMAGE}@{DIGEST}", "--repo", "cozycommons/cc",
+            "--signer-workflow", "cozycommons/cc/.github/workflows/publish-commons-images.yml",
+            "--source-ref", "refs/heads/main",
+        ]])
+        order = [call[0] for call in host.calls]
+        self.assertLess(order.index("gh"), order.index("coolify"))
+        host = Host(attestation=(1, "Error: no attestations found\n"))
+        code, _, err = self.run_main(host, "--tag", TAG, "--apply")
+        self.assertEqual(code, ghcr.UNCHANGED)
+        self.assertIn("no valid build provenance", err)
+        self.assertEqual(host.called("coolify"), [])
+        self.assert_unchanged(host)
+
+    def test_skipping_provenance_is_explicit_and_loud(self):
+        host = Host(attestation=(1, "Error: no attestations found\n"))
+        code, _, err = self.run_main(host, "--tag", TAG, "--apply", "--skip-attestation")
+        self.assertEqual(code, 0)
+        self.assertIn("provenance was NOT checked", err)
+        self.assertEqual(host.called("gh"), [])
 
     def test_app_that_still_builds_from_source_is_refused(self):
         host = Host(build_pack="dockerfile")
         code, _, err = self.run_main(host, "--tag", TAG, "--apply")
-        self.assertEqual(code, 1)
+        self.assertEqual(code, ghcr.UNCHANGED)
         self.assertIn("nothing changed", err)
         self.assert_unchanged(host)
 
@@ -151,31 +206,82 @@ class GhcrDeployTests(unittest.TestCase):
 
     def test_recovered_rollback_is_still_a_failed_deploy(self):
         output = "backend: triggering automatic rollback to sha-ba98765\nbackend: rollback recovery ok\n"
-        code, _, err = self.run_main(Host(guard=(0, output)), "--tag", TAG, "--apply")
+        # cozy-rollback reports the rollback on stderr.
+        host = Host(guard=(0, "", output))
+        code, _, err = self.run_main(host, "--tag", TAG, "--apply")
         self.assertEqual(code, 1)
         self.assertIn("rollback recovered", err)
-        self.assertIn(f"--image {IMAGE} --tag sha-ba9876543210 --apply", err)
+        self.assert_restored(host)
+        self.assertEqual(host.called("cozy-rollback", "--rollback"), [])
 
     def test_failed_or_stuck_deployment_is_not_hidden_by_the_old_healthy_release(self):
-        code, _, err = self.run_main(Host(statuses=["failed"]), "--tag", TAG, "--apply")
+        host = Host(statuses=["failed"])
+        code, _, err = self.run_main(host, "--tag", TAG, "--apply")
         self.assertEqual(code, 1)
         self.assertIn("deployment failed", err)
+        self.assert_restored(host)
         host = Host(statuses=["in_progress"])
         code, _, err = self.run_main(host, "--tag", TAG, "--apply", "--deploy-timeout", "0")
         self.assertEqual(code, 1)
         self.assertIn("still in_progress after 0s", err)
         self.assertTrue(host.called("cozy-rollback"))
 
-    def test_tag_that_moved_during_the_deploy_fails(self):
-        code, _, err = self.run_main(Host(running_digest=OTHER), "--tag", "main", "--apply")
+    def test_tag_that_moved_during_the_deploy_rolls_back_and_restores(self):
+        host = Host(running_digest=OTHER)
+        code, _, err = self.run_main(host, "--tag", TAG, "--apply")
         self.assertEqual(code, 1)
         self.assertIn("no longer matches", err)
+        self.assertEqual(host.called("cozy-rollback", "--rollback"), [[
+            "cozy-rollback", "--rollback", "backend", "--commit", "sha-ba9876543210",
+            "--apply", "--timeout", "90",
+        ]])
+        self.assert_restored(host)
+        self.assertGreater(len(host.calls) - 1, host.calls.index(host.called("cozy-rollback", "--rollback")[0]))
+
+    def test_mismatch_without_an_immutable_previous_tag_uses_the_newest_other_release(self):
+        for previous in ("main", TAG, "", None):
+            with self.subTest(previous=previous):
+                host = Host(running_digest=OTHER, previous_tag=previous, rollback_code=1)
+                code, _, err = self.run_main(host, "--tag", TAG, "--apply")
+                self.assertEqual(code, 1)
+                self.assertIn("rollback failed", err)
+                self.assertNotIn("--commit", host.called("cozy-rollback", "--rollback")[0])
+
+    def test_reference_is_reviewed_by_hand_when_it_cannot_be_restored(self):
+        host = Host(statuses=["failed"], previous_tag=TAG)
+        _, _, err = self.run_main(host, "--tag", TAG, "--apply")
+        self.assertIn(f"Coolify still points at {IMAGE}:{TAG}", err)
+        self.assertEqual(len(host.called("cozy-env")), 1)
+
+    def test_unexpected_error_after_the_switch_still_restores(self):
+        for error in (ValueError("odd"), KeyboardInterrupt()):
+            with self.subTest(error=error):
+                host = Host()
+                with patch.object(ghcr, "wait_for_deployment", side_effect=error):
+                    code, _, err = self.run_main(host, "--tag", TAG, "--apply")
+                self.assertEqual(code, 1)
+                self.assertIn(type(error).__name__, err)
+                self.assert_restored(host)
+
+    def test_errors_hide_service_uuids(self):
+        uuid = "abcdefghijklmnopqrstuvwx"
+        failed = SimpleNamespace(returncode=1, stdout="", stderr=f"no app {uuid}\n")
+        with patch.object(ghcr.subprocess, "run", return_value=failed):
+            with self.assertRaises(ghcr.Failure) as caught:
+                ghcr.coolify("deploy", "uuid", uuid)
+        self.assertNotIn(uuid, str(caught.exception))
+        expired = ghcr.subprocess.TimeoutExpired("coolify", 60)
+        with patch.object(ghcr.subprocess, "run", side_effect=expired):
+            with self.assertRaises(ghcr.Failure) as caught:
+                ghcr.coolify("deploy", "uuid", uuid)
+        self.assertNotIn(uuid, str(caught.exception))
 
     def test_refused_configuration_never_deploys(self):
         host = Host(configure_code=1)
         code, _, err = self.run_main(host, "--tag", TAG, "--apply")
         self.assertEqual(code, 1)
         self.assertIn("refused", err)
+        self.assertIn(f"--image {IMAGE} --tag sha-ba9876543210 --apply", err)
         self.assertEqual(host.called("coolify", "deploy"), [])
 
 

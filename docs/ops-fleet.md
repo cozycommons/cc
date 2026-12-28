@@ -119,20 +119,27 @@ to the old frontend needs the build-time commit setting restored first.
 ### Deploy a published image
 
 [`scripts/ghcr-deploy.py`](../scripts/ghcr-deploy.py) deploys `backend`, `frontend`,
-`Compute` or `Crowdset` from GHCR. Install it on the VPS as `/usr/local/bin/ghcr-deploy`
-next to `cozy-env` and `cozy-rollback`. Run it as your normal SSH user, which holds the
-Coolify CLI login. It uses `sudo` for Docker and `cozy-env`.
+`Compute` or `Crowdset` from GHCR. Install it on the VPS as `/usr/local/bin/cozy-ghcr-deploy`,
+the name `cozy-ghcr-sync` calls, next to `cozy-env` and `cozy-rollback`. Run it as your normal
+SSH user, which holds the Coolify CLI login. It uses `sudo` for Docker and `cozy-env`. It also
+needs the GitHub CLI (`gh`), signed in for that user with a token that has no extra permissions.
 
 ```bash
-ssh cozy-vps ghcr-deploy backend --tag sha-<12-hex>                           # preview
-ssh cozy-vps ghcr-deploy backend --tag sha-<12-hex> --digest sha256:<64-hex> --apply
+ssh cozy-vps cozy-ghcr-deploy backend --tag sha-<12-hex>                      # preview
+ssh cozy-vps cozy-ghcr-deploy backend --tag sha-<12-hex> --digest sha256:<64-hex> --apply
 ```
 
 - Before touching Coolify it confirms that root on the VPS can read the image and resolves
   its digest. `--digest` refuses any other digest. Copy it from the publish summary.
+- It then runs `gh attestation verify` to prove that the publish workflow built that digest from
+  `main`. Images published before attestations were added fail this check. `--skip-attestation`
+  turns it off for an emergency manual deploy only, and `cozy-ghcr-sync` never passes it.
 - It sets the tag, waits for the Coolify deployment to finish, runs the 90-second health
   gate with automatic rollback, and checks the pulled digest. It prints elapsed seconds
   and the change in free disk. A rollback counts as a failed deploy, even if it recovers.
+- After any failed deploy it points Coolify back at the previous image and tag. If the pulled
+  digest is wrong, it rolls the running release back first.
+- It exits 1 when a deploy failed after it started, and 3 when a check failed before anything changed.
 - It deploys the `sha-` tag, not a digest pin. Coolify cannot list a digest-pinned image
   as a rollback target. Avoid `main` for the same reason: the tag moves.
 - `--apply` refuses an app whose Coolify build pack is not `dockerimage`, because Coolify
@@ -143,7 +150,12 @@ ssh cozy-vps ghcr-deploy backend --tag sha-<12-hex> --digest sha256:<64-hex> --a
 The GHCR workflow selects `backend`, `web`, `compute`, and `crowdset` images independently over the push
 range. If the shallow checkout lacks the base, all matching images build. Separate
 concurrency groups let a web change queue without displacing a pending API
-build. Each summary records build seconds and the published digest, and prunes
+build. Each job pushes the `sha-` tag, attests its digest, and only then moves `:main`, so the
+sync never sees a release without provenance. `:main` moves only when the job's commit is still
+the tip of `main`, so rerunning an old job cannot downgrade production. If another commit
+merges during a build, that build leaves `:main` alone and says so in its summary. When the later
+commit does not rebuild the same image, run the workflow by hand on `main` to publish it.
+Each summary records build seconds and the published digest. The job then prunes
 old GHCR package versions beyond the latest 10 tagged releases via
 [`scripts/prune-ghcr-versions.py`](../scripts/prune-ghcr-versions.py). Use
 the digest associated with the intended release when testing candidates. Before switching a
@@ -190,18 +202,24 @@ health probes and mounts. A registry cutover is a separate deployment change.
   `dockerimage`-backed app (`frontend`, etc.), it checks GHCR’s public `:main`
   manifest digest and 4 KB OCI image config to resolve the immutable `sha-<12>`
   tag without pulling layers, and automatically calls `cozy-ghcr-deploy --apply`
-  whenever a new release is published.
+  whenever a new release is published. It never deploys the moving `main` tag: if the
+  `sha-` tag is missing or has another digest, it stops with an error. A release that fails
+  after its deploy started is recorded as `failed_digest` in
+  `~/.local/state/cozy-ghcr-sync/<app>.json` and skipped until `:main` moves. To try the same
+  release again, run `cozy-ghcr-deploy` by hand. A second run exits while the first holds the lock.
 - **Health-gated verification and automated rollback:** [`scripts/cozy-rollback.py`](../scripts/cozy-rollback.py)
   (installed on `cozy-vps` as `/usr/local/bin/cozy-rollback`) checks all four core services and
   their local rollback candidates (`cozy-rollback --check`), previews or executes rollbacks
   (`cozy-rollback --rollback <app> [--apply]`), and supports automatic rollback after a failed
-  deploy (`cozy-rollback --guard <app> --auto-rollback`).
+  deploy (`cozy-rollback --guard <app> --auto-rollback`). `--commit` takes the full image tag that
+  `--check` prints. Apps without a registered health endpoint are refused.
 - **Automated backup freshness and restore drills:** [`scripts/verify-backups.py`](../scripts/verify-backups.py)
   (installed as `/usr/local/sbin/cozy-verify-backups`, run daily at 06:40 UTC) checks Coolify
   database dump freshness/size without inspecting Coolify's DB contents, runs an online SQLite
   backup + `PRAGMA integrity_check` restore drill on Compute's `jobs.sqlite3` (retaining 7
   rolling snapshots), and verifies Cozy Chat volume backup archives in an isolated temporary
-  directory.
+  directory. It unpacks regular files only, up to 50,000 members and 2 GiB, and fails when the
+  newest archive is older than 8 days (`--max-volume-age-hours`).
 
 ## Firewall guard for Coolify's raw ports
 

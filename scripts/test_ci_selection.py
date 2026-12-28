@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -862,46 +863,176 @@ class FrontendBuildParityTests(unittest.TestCase):
         for failure in failures:
             self.assertIn(failure, bundle_script)
 
+    PUBLISH_JOBS = {
+        "backend": "projects/commons/backend/Dockerfile",
+        "web": "projects/commons/web/Dockerfile",
+        "compute": "projects/commons/backend/compute/Dockerfile",
+        "crowdset": "projects/commons/backend/crowdset/Dockerfile",
+    }
+    PUBLISH_BUILD_ARGS = {
+        "GIT_SHA",
+        "VITE_API_URL",
+        "VITE_PERF_INGEST_URL",
+        "VITE_SUPABASE_URL",
+        "VITE_SUPABASE_ANON_KEY",
+    }
+    PUBLISH_EXPRESSIONS = {
+        *(f"steps.filter.outputs.{job}" for job in PUBLISH_JOBS),
+        "github.event.before",
+        "github.event_name",
+        "inputs.target",
+        "secrets.GITHUB_TOKEN",
+        "steps.push.outputs.digest",
+    }
+    # Every option takes a value except --load. Anything else, such as --secret, is refused.
+    PUBLISH_BUILD_OPTIONS = {"--cache-from", "--cache-to", "--build-arg", "--label", "-t", "-f"}
+
+    @staticmethod
+    def _shell_commands(step):
+        """Return a step's script as argv lists, with continued lines joined."""
+        script = re.search(r"(?m)^        run: \|\n((?:          .*\n?|\s*\n)*)", step)
+        if not script:
+            return []
+        lines = textwrap.dedent(script.group(1)).replace("\\\n", " ").splitlines()
+        # Multi-line quotes would hide words from this check, so shlex must accept every line alone.
+        return [shlex.split(line) for line in lines if line.strip()]
+
+    def _check_build_command(self, words, dockerfile):
+        self.assertEqual(words[:3], ["docker", "buildx", "build"])
+        options, positional = {}, []
+        rest = iter(words[3:])
+        for word in rest:
+            if word == "--load":
+                continue
+            if not word.startswith("-"):
+                positional.append(word)
+                continue
+            name, joined, value = word.partition("=")
+            self.assertIn(name, self.PUBLISH_BUILD_OPTIONS, "Build option is not allowed")
+            options.setdefault(name, []).append(value if joined else next(rest))
+        self.assertEqual(positional, ["."], "The build context must be the repository root")
+        self.assertEqual(words[-1], ".")
+        self.assertEqual(options.get("-f"), [dockerfile])
+        for item in options.get("--build-arg", []):
+            key, explicit, value = item.partition("=")
+            self.assertIn(key, self.PUBLISH_BUILD_ARGS, "Build arg is not allowed")
+            self.assertTrue(explicit and value, f"--build-arg {key} would inherit the runner's environment")
+        # Runner variables include live tokens, so only the public commit may be expanded.
+        variables = set(re.findall(r"\$\{?(\w+|.)", " ".join(words)))
+        self.assertLessEqual(variables, {"GITHUB_SHA", "short_sha"}, "Build expands another variable")
+        self.assertNotIn("`", " ".join(words))
+        return options
+
+    def _check_publish_workflow(self, text):
+        """Fail unless the publish workflow can only build public images and prove their origin."""
+        self.assertNotIn("\t", text)
+        for pattern in (
+            r"--secret\b", r"--ssh\b", r"--build-context\b", r"\bvars\s*[.\[]", r"github\s*\.\s*token",
+            r"github\s*\[", r"toJSON\s*\(", r"secrets\s*\[", r"secrets\s*\.\s*(?!GITHUB_TOKEN\b)\w+",
+        ):
+            self.assertNotRegex(text, re.compile(pattern, re.IGNORECASE))
+        expressions = {" ".join(found.split()) for found in re.findall(r"\$\{\{(.*?)\}\}", text, re.S)}
+        self.assertLessEqual(expressions, self.PUBLISH_EXPRESSIONS, "Workflow expression is not allowed")
+
+        # Exact keys also refuse a workflow-wide env, which every build step would inherit.
+        top_level = [line.split(":")[0] for line in re.findall(r"(?m)^[^\s#].*$", text)]
+        self.assertEqual(top_level, ["name", "on", "permissions", "jobs"])
+        jobs = re.findall(r"(?m)^  ([^\s#].*)$", text[text.index("\njobs:\n"):])
+        self.assertEqual(jobs, ["detect:", *(f"{job}:" for job in self.PUBLISH_JOBS)])
+        self.assertEqual(len(re.findall(r"docker\s+(?:buildx\s+|image\s+|builder\s+|compose\s+)?(?:build|bake)\b", text)), 4)
+        self.assertNotRegex(text, r"docker/(?:build-push|bake)-action")
+        for action in re.findall(r"(?m)^\s*(?:- )?uses:\s*(\S+)", text):
+            self.assertRegex(action, r"^[\w./-]+@[0-9a-f]{40}$")
+
+        self._job_block(text, "detect")
+        for job, dockerfile in self.PUBLISH_JOBS.items():
+            image = f"ghcr.io/cozycommons/commons-{job}"
+            block = self._job_block(text, job)
+            keys = re.findall(r"(?m)^    ([^\s#-][^:]*):", block)
+            self.assertEqual(
+                keys, ["concurrency", "needs", "if", "runs-on", "timeout-minutes", "permissions", "steps"]
+            )
+            permissions = re.search(r"(?m)^    permissions:\n((?:      .*\n)+)", block).group(1).split("\n")
+            self.assertEqual(
+                sorted(line.strip() for line in permissions if line.strip()),
+                ["attestations: write", "contents: read", "id-token: write", "packages: write"],
+            )
+            steps = re.split(r"(?m)^      - ", block)[1:]
+            build = [i for i, step in enumerate(steps) if re.search(r"docker\s+buildx\s+build\b", step)]
+            attest = [i for i, step in enumerate(steps) if "uses: actions/attest-build-provenance@" in step]
+            promote = [i for i, step in enumerate(steps) if f'docker push "{image}:main"' in step]
+            self.assertEqual([len(build), len(attest), len(promote)], [1, 1, 1], job)
+            # The VPS follows :main, so it must not move before the attestation exists.
+            self.assertLess(build[0], attest[0])
+            self.assertLess(attest[0], promote[0])
+
+            step = steps[build[0]]
+            self.assertNotRegex(step, r"(?m)^\s*['\"]?env['\"]?\s*:", f"The {job} build step must not set env")
+            self.assertNotIn("secrets", step)
+            commands = [words for words in self._shell_commands(step) if words[:2] == ["docker", "buildx"]]
+            self.assertEqual(len(commands), 1)
+            self._check_build_command(commands[0], dockerfile)
+
+            step = steps[attest[0]]
+            self.assertRegex(step, r"actions/attest-build-provenance@[0-9a-f]{40}(?:\s|$)")
+            self.assertIn(f"subject-name: {image}\n", step)
+            self.assertIn("subject-digest: ${{ steps.push.outputs.digest }}\n", step)
+            self.assertNotIn("push-to-registry", step)
+            self.assertRegex(
+                steps[promote[0]],
+                r"tip=\$\(git ls-remote --heads origin main \| awk [^\n]*print \$1[^\n]*\)\n"
+                r'\s+if \[ "\$tip" = "\$GITHUB_SHA" \]; then\n'
+                rf'\s+docker push "{re.escape(image)}:main"\n\s+else\n',
+            )
+
     def test_publish_commons_images_forbids_secret_build_args(self):
         """Public GHCR builds must never receive secrets or non-public build args."""
-        publish_text = (ROOT / ".github/workflows/publish-commons-images.yml").read_text()
-        allowed_build_args = {
-            "GIT_SHA",
-            "VITE_API_URL",
-            "VITE_PERF_INGEST_URL",
-            "VITE_SUPABASE_URL",
-            "VITE_SUPABASE_ANON_KEY",
+        self._check_publish_workflow((ROOT / ".github/workflows/publish-commons-images.yml").read_text())
+
+    def test_publish_commons_images_check_catches_each_bypass(self):
+        text = (ROOT / ".github/workflows/publish-commons-images.yml").read_text()
+        arg = '            --build-arg "GIT_SHA=${GITHUB_SHA}" \\\n'
+        api = "--build-arg VITE_API_URL=https://api.cozycommons.dev"
+        build = "      - name: Build and smoke-check backend image\n"
+        attest = "actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8"
+        guard = '          if [ "$tip" = "$GITHUB_SHA" ]; then\n'
+        changes = {
+            "extra job": ("\n  backend:\n", "\n  leak:\n    runs-on: ubuntu-latest\n\n  backend:\n"),
+            "quoted extra job": ("\n  backend:\n", '\n  "leak":\n    runs-on: ubuntu-latest\n\n  backend:\n'),
+            "secret flag": (arg, arg + "            --secret id=token,env=GHCR_TOKEN \\\n"),
+            "ssh flag": (arg, arg + "            --ssh default \\\n"),
+            "build context flag": (arg, arg + "            --build-context extra=/tmp \\\n"),
+            "joined build arg": (arg, arg + "            --build-arg=TOKEN=value \\\n"),
+            "single-quoted build arg": (arg, arg + "            --build-arg 'TOKEN=value' \\\n"),
+            "double-quoted build arg": (arg, arg + '            --build-arg "TOKEN=value" \\\n'),
+            "build arg split over lines": (arg, arg + "            --build-arg \\\n            TOKEN=value \\\n"),
+            "bare allowed build arg": (arg, arg + "            --build-arg VITE_API_URL \\\n"),
+            "runner token in an allowed arg": (api, "--build-arg VITE_API_URL=$ACTIONS_RUNTIME_TOKEN"),
+            "repository variable": (api, "--build-arg VITE_API_URL=${{ vars.API }}"),
+            "github.token": (api, "--build-arg VITE_API_URL=${{ github.token }}"),
+            "all secrets": (api, "--build-arg VITE_API_URL=${{ toJSON(secrets) }}"),
+            "indexed secret": (api, "--build-arg VITE_API_URL=${{ secrets['OTHER'] }}"),
+            "other secret": ("GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}", "GHCR_TOKEN: ${{ secrets.OTHER }}"),
+            "other secret in capitals": ("GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}", "GHCR_TOKEN: ${{ SECRETS.OTHER }}"),
+            "build step env": (build, build + "        env:\n          VITE_API_URL: value\n"),
+            "inline build step env": (build, build + "        env: {VITE_API_URL: value}\n"),
+            "workflow env": ("\njobs:\n", "\nenv:\n  VITE_API_URL: value\n\njobs:\n"),
+            "job env": ("    concurrency: publish-commons-backend\n",
+                        "    concurrency: publish-commons-backend\n    env:\n      VITE_API_URL: value\n"),
+            "other context": ("-f projects/commons/backend/Dockerfile .", "-f projects/commons/backend/Dockerfile /home"),
+            "other Dockerfile": ("-f projects/commons/backend/Dockerfile .", "-f infra/Dockerfile ."),
+            "second build": (build, "      - run: docker build /home\n" + build),
+            "build action": (build, "      - uses: docker/build-push-action@" + "a" * 40 + "\n" + build),
+            "missing attestation": (attest, "actions/checkout@" + "a" * 40),
+            "unpinned attestation": (attest, "actions/attest-build-provenance@v4"),
+            "unguarded main push": (guard, "          if true; then\n"),
+            "missing permission": ("      id-token: write\n", ""),
         }
-        allowed_dockerfiles = {
-            "projects/commons/backend/Dockerfile",
-            "projects/commons/web/Dockerfile",
-            "projects/commons/backend/compute/Dockerfile",
-            "projects/commons/backend/crowdset/Dockerfile",
-        }
-
-        # Only GITHUB_TOKEN may appear in publish-commons-images.yml (strictly for GHCR push/prune).
-        secret_refs = set(re.findall(r"secrets\.([A-Za-z0-9_]+)", publish_text))
-        self.assertEqual(secret_refs, {"GITHUB_TOKEN"}, f"Unexpected secrets in publish-commons-images.yml: {secret_refs}")
-
-        # No buildx --secret flags or non-allowlisted --build-arg keys anywhere in the workflow.
-        self.assertNotRegex(publish_text, r"docker\s+buildx?\s+[^\n]*--secret\b")
-        build_args = re.findall(r'--build-arg\s+"?([A-Za-z_][A-Za-z0-9_]*)=', publish_text)
-        self.assertTrue(build_args, "Expected public --build-arg entries in publish-commons-images.yml")
-        unexpected_args = set(build_args) - allowed_build_args
-        self.assertEqual(unexpected_args, set(), f"Non-allowlisted GHCR build args: {unexpected_args}")
-
-        # Each image job's build step must never reference secrets.* and must use only allowed Dockerfiles.
-        for job_name in ("backend", "web", "compute", "crowdset"):
-            job_block = self._job_block(publish_text, job_name)
-            steps = re.split(r"(?m)^      - ", job_block)
-            build_steps = [step for step in steps if "docker buildx build" in step or "docker build " in step]
-            self.assertEqual(len(build_steps), 1, f"Expected one build step in {job_name}")
-            self.assertNotIn("secrets.", build_steps[0], f"Build step in {job_name} must not access secrets")
-            build_cmd = re.search(r"docker buildx? build[\s\S]*?(?=\n\s+(?:echo|docker run)\b|\Z)", build_steps[0])
-            self.assertIsNotNone(build_cmd, f"Expected docker build command in {job_name}")
-            dockerfiles = re.findall(r"(?:^|\s)(?:-f|--file)\s+(\S+)", build_cmd.group(0))
-            self.assertEqual(len(dockerfiles), 1, f"Expected explicit Dockerfile in {job_name}")
-            self.assertIn(dockerfiles[0], allowed_dockerfiles)
+        for name, (old, new) in changes.items():
+            with self.subTest(bypass=name):
+                self.assertIn(old, text)
+                with self.assertRaises(AssertionError):
+                    self._check_publish_workflow(text.replace(old, new, 1))
 
 
 if __name__ == "__main__":

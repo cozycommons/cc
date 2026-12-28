@@ -74,6 +74,10 @@ path, or from the image name for GHCR apps:
   - `zstd` `zram0` (`1.5 GiB`, priority `100`) ahead of a minimal `512 MB` emergency `/swapfile` (priority `-1`).
   - Hourly [release cleanup](../scripts/vps_disk.py) keeps container references,
     one prior release per managed repository, and newer builds in flight.
+    It covers source-built Coolify images and the `sha-` tags of the four
+    `ghcr.io/cozycommons/commons-*` images. It counts distinct image IDs, so
+    several tags on one image never use up the rollback slot. It never removes
+    `main` or any other tag.
     BuildKit targets 8 GiB of private cache. Shared and busy layers can
     push the reported total higher. Never combine this with an unconditional
     weekly image prune, which deletes rollback releases.
@@ -82,7 +86,9 @@ path, or from the image name for GHCR apps:
     80%. Fridge warns at 85% and alerts at 95% or on a missing mount. Memory
     warns below 2 GiB and alerts below 1 GiB. When `/etc/cozy-alerts/ntfy-topic`
     (root-only mode `0600`) is present, critical conditions and recoveries also
-    dispatch external alerts with a one-hour re-alert cooldown.
+    dispatch external alerts with a one-hour re-alert cooldown. An alert clears
+    after two healthy checks in a row, so a value near its limit does not flap.
+    Coolify service UUIDs are removed from container names in external alerts.
   - Hourly `--apply` also caps local Coolify database dumps to the newest 14
     files without inspecting their contents, and daily `cozy-verify-backups`
     (06:40 UTC) verifies backup freshness and runs non-destructive SQLite/volume

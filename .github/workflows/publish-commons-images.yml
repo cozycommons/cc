@@ -92,6 +92,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,19 +120,38 @@ jobs:
           echo "Backend build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-backend:sha-${short_sha}" -ec \
             'psql --version && python -c "import fastapi, httpx, arcade.routes, arcade.halo_rooms"'
-      - name: Push backend image to GHCR and prune old versions
+      - name: Push backend image to GHCR
+        id: push
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           short_sha="${GITHUB_SHA:0:12}"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "ghcr.io/cozycommons/commons-backend:sha-${short_sha}"
-          docker push "ghcr.io/cozycommons/commons-backend:main"
           image="ghcr.io/cozycommons/commons-backend:sha-${short_sha}"
           digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Published $image as ghcr.io/cozycommons/commons-backend@$digest" >> "$GITHUB_STEP_SUMMARY"
-          python3 scripts/prune-ghcr-versions.py --package commons-backend --keep 10 --keep-digest "$digest" --apply --soft-fail
+      - name: Attest backend image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cozycommons/commons-backend
+          subject-digest: ${{ steps.push.outputs.digest }}
+      # The VPS deploys whatever :main points at, so move it only after the attestation exists.
+      - name: Promote backend image to main and prune old versions
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tip=$(git ls-remote --heads origin main | awk '$2 == "refs/heads/main" {print $1}')
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            docker push "ghcr.io/cozycommons/commons-backend:main"
+          else
+            echo "::warning::commons-backend:main was not moved because $GITHUB_SHA is not the tip of main"
+            echo "Left commons-backend:main unchanged: this commit is not the tip of main. Run the workflow on main to publish the tip." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 scripts/prune-ghcr-versions.py --package commons-backend --keep 10 --keep-digest "$DIGEST" --apply --soft-fail
 
   web:
     concurrency: publish-commons-web
@@ -141,6 +162,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,19 +194,38 @@ jobs:
           echo "Web build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-web:sha-${short_sha}" -ec \
             'test -f /usr/share/nginx/html/index.html && test -f /usr/share/nginx/html/version.json && test -f /etc/nginx/templates/default.conf.template'
-      - name: Push web image to GHCR and prune old versions
+      - name: Push web image to GHCR
+        id: push
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           short_sha="${GITHUB_SHA:0:12}"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "ghcr.io/cozycommons/commons-web:sha-${short_sha}"
-          docker push "ghcr.io/cozycommons/commons-web:main"
           image="ghcr.io/cozycommons/commons-web:sha-${short_sha}"
           digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Published $image as ghcr.io/cozycommons/commons-web@$digest" >> "$GITHUB_STEP_SUMMARY"
-          python3 scripts/prune-ghcr-versions.py --package commons-web --keep 10 --keep-digest "$digest" --apply --soft-fail
+      - name: Attest web image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cozycommons/commons-web
+          subject-digest: ${{ steps.push.outputs.digest }}
+      # The VPS deploys whatever :main points at, so move it only after the attestation exists.
+      - name: Promote web image to main and prune old versions
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tip=$(git ls-remote --heads origin main | awk '$2 == "refs/heads/main" {print $1}')
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            docker push "ghcr.io/cozycommons/commons-web:main"
+          else
+            echo "::warning::commons-web:main was not moved because $GITHUB_SHA is not the tip of main"
+            echo "Left commons-web:main unchanged: this commit is not the tip of main. Run the workflow on main to publish the tip." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 scripts/prune-ghcr-versions.py --package commons-web --keep 10 --keep-digest "$DIGEST" --apply --soft-fail
 
   compute:
     concurrency: publish-commons-compute
@@ -194,6 +236,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -220,19 +264,38 @@ jobs:
           echo "Compute build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-compute:sha-${short_sha}" -ec \
             'python -c "import compute.api, compute.queue, compute.media_jobs"'
-      - name: Push compute image to GHCR and prune old versions
+      - name: Push compute image to GHCR
+        id: push
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           short_sha="${GITHUB_SHA:0:12}"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "ghcr.io/cozycommons/commons-compute:sha-${short_sha}"
-          docker push "ghcr.io/cozycommons/commons-compute:main"
           image="ghcr.io/cozycommons/commons-compute:sha-${short_sha}"
           digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Published $image as ghcr.io/cozycommons/commons-compute@$digest" >> "$GITHUB_STEP_SUMMARY"
-          python3 scripts/prune-ghcr-versions.py --package commons-compute --keep 10 --keep-digest "$digest" --apply --soft-fail
+      - name: Attest compute image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cozycommons/commons-compute
+          subject-digest: ${{ steps.push.outputs.digest }}
+      # The VPS deploys whatever :main points at, so move it only after the attestation exists.
+      - name: Promote compute image to main and prune old versions
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tip=$(git ls-remote --heads origin main | awk '$2 == "refs/heads/main" {print $1}')
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            docker push "ghcr.io/cozycommons/commons-compute:main"
+          else
+            echo "::warning::commons-compute:main was not moved because $GITHUB_SHA is not the tip of main"
+            echo "Left commons-compute:main unchanged: this commit is not the tip of main. Run the workflow on main to publish the tip." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 scripts/prune-ghcr-versions.py --package commons-compute --keep 10 --keep-digest "$DIGEST" --apply --soft-fail
 
   crowdset:
     concurrency: publish-commons-crowdset
@@ -243,6 +306,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -272,16 +337,35 @@ jobs:
           echo "Crowdset build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-crowdset:sha-${short_sha}" -ec \
             'python -c "import crowdset.app" && test -f /static/index.html'
-      - name: Push crowdset image to GHCR and prune old versions
+      - name: Push crowdset image to GHCR
+        id: push
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           short_sha="${GITHUB_SHA:0:12}"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "ghcr.io/cozycommons/commons-crowdset:sha-${short_sha}"
-          docker push "ghcr.io/cozycommons/commons-crowdset:main"
           image="ghcr.io/cozycommons/commons-crowdset:sha-${short_sha}"
           digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Published $image as ghcr.io/cozycommons/commons-crowdset@$digest" >> "$GITHUB_STEP_SUMMARY"
-          python3 scripts/prune-ghcr-versions.py --package commons-crowdset --keep 10 --keep-digest "$digest" --apply --soft-fail
+      - name: Attest crowdset image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/cozycommons/commons-crowdset
+          subject-digest: ${{ steps.push.outputs.digest }}
+      # The VPS deploys whatever :main points at, so move it only after the attestation exists.
+      - name: Promote crowdset image to main and prune old versions
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tip=$(git ls-remote --heads origin main | awk '$2 == "refs/heads/main" {print $1}')
+          if [ "$tip" = "$GITHUB_SHA" ]; then
+            docker push "ghcr.io/cozycommons/commons-crowdset:main"
+          else
+            echo "::warning::commons-crowdset:main was not moved because $GITHUB_SHA is not the tip of main"
+            echo "Left commons-crowdset:main unchanged: this commit is not the tip of main. Run the workflow on main to publish the tip." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python3 scripts/prune-ghcr-versions.py --package commons-crowdset --keep 10 --keep-digest "$DIGEST" --apply --soft-fail
