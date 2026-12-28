@@ -109,8 +109,8 @@ export const chapters: readonly Chapter[] = [
         mandarin: {
           label: "差不多",
           mark: "差不多",
-          nodes: ["word:mandarin:差不多:chà bù duō"],
-          lines: [["差不多好了。", "chà bù duō hǎo le", "Almost ready."]],
+          nodes: ["word:mandarin:差不多:chà bu duō"],
+          lines: [["差不多好了。", "chà bu duō hǎo le", "Almost ready."]],
         },
       },
       {

@@ -275,7 +275,7 @@ export const starterBites: Record<StarterLanguage, Pool> = {
         ],
       }),
       learn({
-        lane: cmn, id: "wash-hands-first", title: "Don't… · 別", intro: "別 plus a verb means don't you dare.",
+        lane: cmn, id: "wash-hands-first", title: "Don't… · 別", intro: "別 plus a verb means don't.",
         patterns: ["bie2"],
         lines: [
           ["別偷吃！", "bié tōu chī", "No sneaking bites!"],

@@ -67,11 +67,20 @@ test("typed answers count in Pinyin or either script, with or without tones and 
   if (line.kind === "write") throw new Error("expected lines");
   const all = [true, true, true, true, true];
   for (const answer of ["tā zài hē lǜ chá", "ta1 zai4 he1 lü4 cha2", "tazaihelvcha", "Ta zai he lu: cha!", "她在喝綠茶", "他再喝绿茶", "tā zài hē lǜ chá".normalize("NFD")]) {
-    expect(heardSyllables(line.lines[0], answer), answer).toEqual(all);
+    expect(heardSyllables("mandarin", line.lines[0], answer), answer).toEqual(all);
   }
-  expect(heardSyllables(line.lines[0], "ta he cha")).toEqual([true, false, true, false, true]);
-  expect(heardSyllables(line.lines[0], "cha he ta")).toHaveLength(5);
-  expect(heardSyllables(line.lines[0], "")).toEqual([false, false, false, false, false]);
+  expect(heardSyllables("mandarin", line.lines[0], "ta he cha")).toEqual([true, false, true, false, true]);
+  expect(heardSyllables("mandarin", line.lines[0], "cha he ta")).toHaveLength(5);
+  expect(heardSyllables("mandarin", line.lines[0], "")).toEqual([false, false, false, false, false]);
+});
+
+test("only words that sound the same count as heard", () => {
+  const where = { text: "你在哪裡", simplified: "你在哪里", reading: "nǐ zài nǎ lǐ" };
+  expect(heardSyllables("mandarin", where, "妳再哪裡")).toEqual([true, true, true, true]);
+  expect(heardSyllables("mandarin", where, "你在那裡")).toEqual([true, true, false, true]);
+  const work = { text: "做嘢", simplified: "做嘢", reading: "zou6 je5" };
+  expect(heardSyllables("cantonese", work, "作嘢")).toEqual([false, true]);
+  expect(heardSyllables("cantonese", work, "做嘢")).toEqual([true, true]);
 });
 
 test("a lesson with practice is a lesson, and an unsafe or unknown pointer is dropped", () => {

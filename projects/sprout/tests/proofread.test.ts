@@ -39,6 +39,7 @@ const defects: [string, unknown[], Rule][] = [
   ["覺得 with a full dé", [cmn("我覺得很好", "wǒ jué dé hěn hǎo")], "de"],
   ["吃得 with a full dé", [cmn("吃得好飽", "chī dé hǎo bǎo")], "de"],
   ["得到 with a light de", [cmn("得到禮物", "de dào lǐ wù")], "de"],
+  ["Yale spelling in Jyutping", [yue("月", "yut6")], "syllable"],
   ["看家人 read as guarding the house", [cmn("我回去看家人", "wǒ huí qù kān jiā rén")], "word-reading"],
   ["看家人 read as guarding the house in Cantonese", [yue("看家人", "hon1 gaa1 jan4")], "word-reading"],
   ["看家 read as seeing the family", [cmn("狗會看家", "gǒu huì kàn jiā")], "word-reading"],
@@ -60,6 +61,13 @@ const fine: [string, unknown[]][] = [
   ["一 as spoken, counted, dated, last and repeated", [
     cmn("一杯", "yì bēi"), cmn("一個", "yí ge"), cmn("第一次", "dì yī cì"), cmn("一月", "yī yuè"), cmn("星期一", "xīng qí yī"), cmn("看一看", "kàn yi kàn"),
   ]],
+  ["一 as a number between spoken lines", [
+    cmn("一杯", "yì bēi"), cmn("一個", "yí ge"), cmn("一份", "yí fèn"), cmn("加一個", "jiā yí ge"), cmn("一加侖", "yì jiā lún"), cmn("送一份", "sòng yí fèn"),
+    cmn("萬一下雨", "wàn yī xià yǔ"), cmn("一零一", "yī líng yī"), cmn("一加一", "yī jiā yī"), cmn("買一送一", "mǎi yī sòng yī"),
+  ]],
+  ["得到 after a verb", [cmn("找得到", "zhǎo de dào"), cmn("見得到", "jiàn de dào"), cmn("我感覺得到", "wǒ gǎn jué de dào")]],
+  ["看 before home things", [cmn("去看家具", "qù kàn jiā jù"), cmn("狗會看家", "gǒu huì kān jiā")]],
+  ["Taiwan and rare syllables", [cmn("懸崖", "xuán yái"), cmn("嗲", "diǎ")]],
   ["一 in dictionary form throughout", [cmn("一杯", "yī bēi"), cmn("一份", "yī fèn")]],
   ["得 in all three readings", [cmn("你得走了", "nǐ děi zǒu le"), cmn("得到", "dé dào"), cmn("聽得到", "tīng de dào")]],
   ["a light 不 and an r ending", [cmn("差不多", "chà bu duō"), cmn("這兒", "zhèr")]],
