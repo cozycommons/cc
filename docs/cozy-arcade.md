@@ -311,8 +311,8 @@ two boards in a row. A T resting in a T slot counts as spun.
 
 A newer request replaces a waiting one of the same kind, and an answer about a piece
 that has locked is dropped. No work runs per frame and the coach never sends
-gameplay inputs. If the coach's worker crashes, the panel keeps the review, and
-**Why?**, **Review**, a new game or the next drill starts another worker.
+gameplay inputs. If the coach's worker crashes, the panel keeps the last finished
+review, and **Why?**, **Review**, a new game or the next drill starts another worker.
 
 Battle Practice is a separate unranked match using Classic solid garbage.
 The Sprinter builds a four-line well, the Architect looks for T-spins, and
