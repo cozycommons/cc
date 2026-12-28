@@ -4,7 +4,7 @@ import type { Beat, Choice, Lesson, Story, StoryLane } from "../types";
 const lines = {
   cantonese: {
     work: line("返工呀？", "faan1 gung1 aa4", "Off to work?"),
-    shop: line("買餸呀？", "maai5 sung3 aa4", "Food shopping?"),
+    shop: line("買餸呀？", "maai5 sung3 aa4", "Been grocery shopping?"),
     school: line("放學呀？", "fong3 hok6 aa4", "School's out?"),
     rain: line("落雨呀？", "lok6 jyu5 aa4", "Raining, is it?"),
     toilet: line("買馬桶呀？", "maai5 maa5 tung2 aa4", "Bought a toilet?"),
@@ -14,7 +14,7 @@ const lines = {
   },
   mandarin: {
     work: line("上班喔？", "shàngbān o", "Off to work?"),
-    shop: line("買菜喔？", "mǎi cài o", "Food shopping?"),
+    shop: line("買菜喔？", "mǎi cài o", "Been grocery shopping?"),
     school: line("放學啦？", "fàngxué la", "School's out?"),
     rain: line("下雨喔？", "xiàyǔ o", "Raining, is it?"),
     toilet: line("買馬桶喔？", "mǎi mǎtǒng o", "Bought a toilet?"),

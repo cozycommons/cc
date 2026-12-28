@@ -145,7 +145,7 @@ describe.each(named)("%s", (_, { lesson, lane, story }) => {
 describe("pinyin written as whole words", () => {
   test.each([
     ["wǒ yào shuǐjiǎo", "wǒ yào shuǐ jiǎo"],
-    ["shì ěrduo", "shì ěr duo"],
+    ["shì ěrduǒ", "shì ěr duǒ"],
     ["bīngqílín yào jiārè ma", "bīng qí lín yào jiā rè ma"],
     ["huānyíng guānglín", "huān yíng guāng lín"],
     ["nín hǎo, qǐngwèn yào diǎn shénme", "nín hǎo qǐng wèn yào diǎn shén me"],

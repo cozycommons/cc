@@ -2,15 +2,15 @@ import { line } from "../lines";
 import type { Choice, GuessBeat, Lesson, Story } from "../types";
 
 const hold = line("唔該！", "m4 goi1", "Hold it! Thanks!");
-const waiter = line("唔該！", "m4 goi1", "Waiter!");
+const waiter = line("唔該！", "m4 goi1", "Excuse me!");
 const thanks = line("唔該。", "m4 goi1", "Thanks.");
 const through = line("唔該借借！", "m4 goi1 ze3 ze3", "Excuse me, let me through!");
-const stop = line("前面有落，唔該！", "cin4 min6 jau5 lok6, m4 goi1", "I'm getting off up ahead, please!");
+const stop = line("前面有落，唔該！", "cin4 min6 jau5 lok6, m4 goi1", "Let me off up ahead, please!");
 const forOrange = line("唔該！", "m4 goi1", "Thanks!");
 const sayDoZe = line("要講多謝㗎！", "jiu3 gong2 do1 ze6 gaa3", 'You say "do ze" for that!');
 const gift = line("多謝。", "do1 ze6", "Thank you (for a gift).");
 const tonight = line("唔該。", "m4 goi1", "Thanks. / Excuse me.");
-const noNeed = line("唔使。", "m4 sai2", "No need.");
+const noNeed = line("唔使。", "m4 sai2", "Don't mention it.");
 
 const jobs = {
   hold: { id: "hold", picture: "t-hold-door", name: "Hold the door" },

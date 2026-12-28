@@ -33,10 +33,10 @@ interface LaneItems {
 export const items: Record<StarterLanguage, LaneItems> = {
   cantonese: {
     ear: [
-      [{ text: "飲水啊。", reading: "jam2 seoi2 aa3", english: "Drink some water." }],
-      [{ text: "出面好凍啊，著多件衫啦。", reading: "ceot1 min6 hou2 dung3 aa3, zoek3 do1 gin6 saam1 laa1", english: "It's cold out, put on another layer." }],
+      [{ text: "飲啲水啦。", reading: "jam2 di1 seoi2 laa1", english: "Drink some water." }],
+      [{ text: "出面好凍啊，著多件衫啦。", reading: "ceot1 min6 hou2 dung3 aa3, zoek3 do1 gin6 saam1 laa1", english: "It's cold out, so put on another layer." }],
       [{ text: "聽日唔使返學，不過要去婆婆度食飯。", reading: "ting1 jat6 m4 sai2 faan1 hok6, bat1 gwo3 jiu3 heoi3 po4 po2 dou6 sik6 faan6", english: "No school tomorrow, but we have to go to Grandma's for a meal." }],
-      [{ text: "我去到先發現唔記得帶銀包，好彩撞到阿May，佢借咗一百蚊畀我。", reading: "ngo5 heoi3 dou3 sin1 faat3 jin6 m4 gei3 dak1 daai3 ngan4 baau1, hou2 coi2 zong6 dou2 aa3 May, keoi5 ze3 zo2 jat1 baak3 man1 bei2 ngo5", english: "I only noticed when I got there that I'd forgotten my wallet. Luckily I bumped into May, and she lent me a hundred." }],
+      [{ text: "我去到先發現唔記得帶銀包，好彩撞到阿May，佢借咗一百蚊畀我。", reading: "ngo5 heoi3 dou3 sin1 faat3 jin6 m4 gei3 dak1 daai3 ngan4 baau1, hou2 coi2 zong6 dou2 aa3 mei1, keoi5 ze3 zo2 jat1 baak3 man1 bei2 ngo5", english: "I only noticed when I got there that I'd forgotten my wallet. Luckily I bumped into May, and she lent me a hundred." }],
       [{ text: "你覺得佢煮嘅嘢點啊？", reading: "nei5 gok3 dak1 keoi5 zyu2 ge3 je5 dim2 aa3", english: "What did you think of their cooking?" }, { text: "嗯……佢個人幾好㗎。", reading: "ng6, keoi5 go3 jan4 gei2 hou2 gaa3", english: "Hmm... they're a nice person." }],
     ],
     mouth: [
@@ -44,7 +44,7 @@ export const items: Record<StarterLanguage, LaneItems> = {
       { text: "夠喇，我好飽喇，唔該。", reading: "gau3 laa3, ngo5 hou2 baau2 laa3, m4 goi1", english: "That's enough, I'm really full, thanks." },
       { text: "呢個幾多錢啊？我要兩個。", reading: "ni1 go3 gei2 do1 cin2 aa3? ngo5 jiu3 loeng5 go3", english: "How much is this one? I want two." },
       { text: "唔好意思啊，架巴士等極都唔嚟，我行過嚟㗎。", reading: "m4 hou2 ji3 si1 aa3, gaa3 baa1 si2 dang2 gik6 dou1 m4 lei4, ngo5 haang4 gwo3 lei4 gaa3", english: "Sorry, I waited forever and the bus never came, so I walked here." },
-      { text: "我知你好攰，不過諗清楚先啦，搵到新工先辭都未遲㗎。", reading: "ngo5 zi1 nei5 hou2 gui6, bat1 gwo3 nam2 cing1 co2 sin1 laa1, wan2 dou2 san1 gung1 sin1 ci4 dou1 mei6 ci4 gaa3", english: "I know you're worn out, but think it through first. It's not too late to quit once you've found a new job." },
+      { text: "我知你好攰，不過諗清楚先啦，搵到新工先辭都未遲㗎。", reading: "ngo5 zi1 nei5 hou2 gui6, bat1 gwo3 nam2 cing1 co2 sin1 laa1, wan2 dou2 san1 gung1 sin1 ci4 dou1 mei6 ci4 gaa3", english: "I know you're worn out, but think it through first. You can always quit once you've found another job." },
     ],
     tune: [
       {
@@ -73,7 +73,7 @@ export const items: Record<StarterLanguage, LaneItems> = {
   mandarin: {
     ear: [
       [{ text: "喝水喔。", reading: "hē shuǐ o", english: "Drink some water, okay?" }],
-      [{ text: "外面很冷喔，多穿一件衣服。", reading: "wàimiàn hěn lěng o, duō chuān yí jiàn yīfú", english: "It's cold out, put on another layer." }],
+      [{ text: "外面很冷喔，多穿一件衣服。", reading: "wàimiàn hěn lěng o, duō chuān yí jiàn yīfú", english: "It's cold out, so put on another layer." }],
       [{ text: "明天不用上學，可是要去外婆家吃飯。", reading: "míngtiān búyòng shàngxué, kěshì yào qù wàipó jiā chīfàn", english: "No school tomorrow, but we have to go to Grandma's for a meal." }],
       [{ text: "我到了才發現忘了帶錢包，還好遇到小美，她先借我一百塊。", reading: "wǒ dào le cái fāxiàn wàng le dài qiánbāo, hái hǎo yùdào Xiǎoměi, tā xiān jiè wǒ yì bǎi kuài", english: "I only noticed when I got there that I'd forgotten my wallet. Luckily I bumped into Xiaomei, and she lent me a hundred." }],
       [{ text: "你覺得他煮的菜怎麼樣？", reading: "nǐ juéde tā zhǔ de cài zěnmeyàng", english: "What did you think of their cooking?" }, { text: "嗯……他人很好啦。", reading: "en, tā rén hěn hǎo la", english: "Hmm... they're a nice person." }],
@@ -83,7 +83,7 @@ export const items: Record<StarterLanguage, LaneItems> = {
       { text: "不用了，我吃飽了，謝謝。", reading: "búyòng le, wǒ chībǎo le, xièxie", english: "No need, I'm full, thank you." },
       { text: "這個多少錢？我要兩個。", reading: "zhège duōshǎo qián? wǒ yào liǎng ge", english: "How much is this one? I want two." },
       { text: "不好意思，公車一直等不到，我是走過來的。", reading: "bù hǎoyìsi, gōngchē yìzhí děng bú dào, wǒ shì zǒu guòlái de", english: "Sorry, I waited forever and the bus never came, so I walked here." },
-      { text: "我知道你很累，可是你再想一下啦，找到新工作再辭也不遲。", reading: "wǒ zhīdào nǐ hěn lèi, kěshì nǐ zài xiǎng yíxià la, zhǎodào xīn gōngzuò zài cí yě bù chí", english: "I know you're worn out, but think it over. It's not too late to quit once you've found a new job." },
+      { text: "我知道你很累，可是你再想一下啦，找到新工作再辭也不遲。", reading: "wǒ zhīdào nǐ hěn lèi, kěshì nǐ zài xiǎng yíxià la, zhǎodào xīn gōngzuò zài cí yě bù chí", english: "I know you're worn out, but think it over. You can always quit once you've found another job." },
     ],
     tune: [
       {

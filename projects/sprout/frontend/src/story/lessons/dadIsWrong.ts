@@ -4,11 +4,11 @@ import type { SceneId } from "../art/Picture";
 
 const nose = line("這是鼻子。", "zhè shì bízi", "This is my nose.");
 const notSo = line("不是啦！", "bú shì la", "No it isn't!");
-const ear = line("是耳朵！", "shì ěrduo", "It's your ear!");
+const ear = line("是耳朵！", "shì ěrduǒ", "It's your ear!");
 const hand = line("這是手。", "zhè shì shǒu", "This is my hand.");
 const foot = line("是腳！", "shì jiǎo", "It's your foot!");
 const eye = line("這是眼睛。", "zhè shì yǎnjīng", "This is my eye.");
-const mouth = line("是嘴巴！", "shì zuǐba", "It's your mouth!");
+const mouth = line("是嘴巴！", "shì zuǐbā", "It's your mouth!");
 const hat = line("這是帽子。", "zhè shì màozi", "This is a hat.");
 const shoe = line("是鞋子！", "shì xiézi", "It's a shoe!");
 const soItIs = line("喔，對喔！", "ō, duì o", "Oh, so it is!");
