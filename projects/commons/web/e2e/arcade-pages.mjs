@@ -113,6 +113,8 @@ function helpers() {
     return Math.max(0, ...behind.map(light).map(back => (Math.max(text, back) + 0.05) / (Math.min(text, back) + 0.05)));
   };
   const CONTROLS = 'button:not([disabled]),[role=tab]:not([data-disabled]),[role=radio]:not([data-disabled]),summary';
+  // A full-width phone drawer covers the page behind it until closed, so only controls inside it are interactive.
+  const activeScope = () => [...document.querySelectorAll('.arcade-drawer')].findLast(d => seen(d) && d.getBoundingClientRect().width >= innerWidth - 1) || document;
   let aim = null;
   addEventListener('pointerdown', ({target}) => console.debug('arcade-press', Boolean(aim?.contains(target) || target.contains(aim) || target.closest('label')?.contains(aim))), true);
   // The Kids page turns from night to day at 6, which would swap its sun button halfway through.
@@ -120,12 +122,18 @@ function helpers() {
   let changed = performance.now();
   new MutationObserver(() => {changed = performance.now();}).observe(document, {childList: true, subtree: true});
   window.arcadeCheck = {
-    links: () => [...document.querySelectorAll('a[href]')].map((a, n) => ({n, label: name(a), href: a.origin === location.origin && !a.target ? a.pathname + a.search : null, card: a.matches('.home-card-link, .home-play'), shown: seen(a),
-      shared: Boolean(a.closest('header')), starts: a.matches('.home-card-link') && a.closest('.home-card').querySelector('.home-card-foot > span').textContent === 'Play'}))
-      .filter(link => link.shown && /^\/(arcade|account\?next=)/.test(link.href || '')),
-    controls: () => [...document.querySelectorAll(CONTROLS)].map((b, n) => ({n, label: name(b), shown: seen(b), shared: Boolean(b.closest('header'))}))
-      // Full screen would take over the window every tab shares.
-      .filter(b => b.shown && b.label !== 'Fullscreen'),
+    links: () => {
+      const scope = activeScope();
+      return [...document.querySelectorAll('a[href]')].map((a, n) => ({n, label: name(a), href: a.origin === location.origin && !a.target ? a.pathname + a.search : null, card: a.matches('.home-card-link, .home-play'), shown: seen(a) && scope.contains(a),
+        shared: Boolean(a.closest('header')), starts: a.matches('.home-card-link') && a.closest('.home-card').querySelector('.home-card-foot > span').textContent === 'Play'}))
+        .filter(link => link.shown && /^\/(arcade|account\?next=)/.test(link.href || ''));
+    },
+    controls: () => {
+      const scope = activeScope();
+      return [...document.querySelectorAll(CONTROLS)].map((b, n) => ({n, label: name(b), shown: seen(b) && scope.contains(b), shared: Boolean(b.closest('header'))}))
+        // Full screen would take over the window every tab shares.
+        .filter(b => b.shown && b.label !== 'Fullscreen');
+    },
     async point(kind, {n, label}, wait) {
       const same = () => {
         const all = [...document.querySelectorAll(kind === 'link' ? 'a[href]' : CONTROLS)];
