@@ -318,6 +318,12 @@ class Store:
             "p_user_id": user_id, "p_opponent_id": opponent_id, "p_outcome": outcome,
         }).execute()
 
+    def record_room_match(self, match_id: str, first: str, second: str, outcome: str) -> bool:
+        """Counts a live-room match, unless this match id was counted before. True when this call did."""
+        return bool(self.client.rpc("arcade_record_room_match", {
+            "p_match_id": match_id, "p_first_user": first, "p_second_user": second, "p_outcome": outcome,
+        }).execute().data)
+
     def leaderboard(self, game: str, user_id: str, friends: bool, limit: int) -> list[dict]:
         return self.client.rpc("arcade_leaderboard", {
             "p_game": game, "p_user_id": user_id, "p_friends": friends, "p_limit": limit,

@@ -76,9 +76,10 @@ impl Position {
         let garbage_rows = self.garbage_rows.unwrap_or(0);
         let most_garbage = self.board.len().min(rules.spawn_row() as usize);
         let opener = self.pieces_placed.is_some() || self.lines_sent.is_some();
+        let chain = self.b2b.max(self.combo.map(|combo| combo.max(0) as u16));
         let problems = [
             (league && self.speed_milli.is_some(), "speed_milli is for tetris_friends"),
-            (league && self.b2b.max(self.combo.map(|n| n.max(0) as u16)) > Some(1000), "too high"),
+            (league && chain > Some(Rules::LEAGUE_CHAIN_CAP), "combo or b2b is too high"),
             (!league && opener, "pieces_placed and lines_sent are for tetrio_league"),
             (self.board.len() > BOARD_HEIGHT, "the board has more than 64 rows"),
             (state.board.clear_full_rows() != 0, "the board has a full row"),
@@ -313,4 +314,48 @@ mod abi {
     }
 
     export!(search_json analyze_choice_json explain_move_json play_json);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    fn play(state: &Value, inputs: &[&str]) -> Result<Value, String> {
+        let request = json!({"state": state, "inputs": inputs}).to_string();
+        let mut reply: Value = serde_json::from_str(&play_json(&request)).unwrap();
+        reply["error"].as_str().map_or(Ok(()), |error| Err(error.to_owned()))?;
+        Ok(reply["ok"].take())
+    }
+
+    #[test]
+    fn chains_at_their_cap_play_on_from_every_returned_position() {
+        let cap = Rules::LEAGUE_CHAIN_CAP;
+        let mut board = vec!["#########."; 12];
+        board.insert(0, "#.........");
+        let quad = ["rotate_cw", "right", "right", "right", "right", "right", "hard_drop"];
+        for (combo, b2b) in [(cap, cap), (cap - 1, cap - 1), (cap, 0), (0, cap)] {
+            let mut state = json!({
+                "ruleset": "tetrio_league", "ruleset_version": 2, "board": board, "active": "I",
+                "queue": ["I", "I", "O"], "combo": combo, "b2b": b2b, "pieces_placed": 14,
+            });
+            for clears in 1..=3 {
+                let after = play(&state, &quad).unwrap();
+                state = after["lock"]["position"].clone();
+                let counts = [combo, b2b].map(|count| json!(cap.min(count + clears)));
+                assert_eq!([&state["combo"], &state["b2b"]], [&counts[0], &counts[1]]);
+                let again = play(&state, &[]).unwrap();
+                for level in ["b2b_level", "surge_charge"] {
+                    assert_eq!(again[level], after[level], "{level} survives the round trip");
+                }
+            }
+            assert_eq!(state["active"], "O");
+        }
+        for chain in ["combo", "b2b"] {
+            let mut state = json!({"ruleset": "tetrio_league", "ruleset_version": 2, "board": [],
+                "active": "I", "queue": []});
+            state[chain] = json!(cap + 1);
+            assert_eq!(play(&state, &[]).unwrap_err(), "combo or b2b is too high");
+        }
+    }
 }

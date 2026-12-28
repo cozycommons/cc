@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import AccountMenu from './AccountMenu.jsx';
 import CozyMascot from './CozyMascot.jsx';
 import ProjectsMenu from '../projects/ProjectsMenu.jsx';
+import { onStandaloneApp } from '../projects/standaloneApp.js';
 import './SiteHeader.css';
 
 // BrowserRouter records each entry's position in history.state.idx: 0 for the
@@ -61,13 +62,13 @@ export default function SiteHeader({
   product, to, icon, children, onProductClick, productDisabled = false, back = true, backFallback,
   projects = true, accountItems, onSignIn, returnTo, reloadHome = false,
 }) {
-  const chefsApp = window.location.hostname === 'chefs.cozycommons.dev';
-  const HomeLink = chefsApp ? 'a' : Link;
+  const standalone = onStandaloneApp();
+  const HomeLink = standalone ? 'a' : Link;
   return (
     <header className={`cc-sitebar${product ? ' cc-sitebar--product' : ''}`}>
       <div className="cc-sitebar-lockup">
         {product && to && back && <BackButton home={to} fallback={backFallback} disabled={productDisabled} />}
-        <HomeLink {...(chefsApp ? { href: 'https://cozycommons.dev/' } : { to: '/', reloadDocument: reloadHome })} className="cc-sitebar-home" aria-label="Cozy Commons home">
+        <HomeLink {...(standalone ? { href: 'https://cozycommons.dev/' } : { to: '/', reloadDocument: reloadHome })} className="cc-sitebar-home" aria-label="Cozy Commons home">
           <CozyMascot size={32} tone="light" animated className="cc-sitebar-mascot" />
           {!product && <span className="cc-sitebar-site">Cozy Commons</span>}
         </HomeLink>

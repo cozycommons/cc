@@ -80,6 +80,21 @@ test('plays League Season 2 inputs that the explanation then judges', () => {
   assert.throws(() => engine.play({ state: { ...state, ruleset_version: 1 }, inputs: [] }), /unsupported/)
 })
 
+test('replays the position after a clear with combo and b2b at their cap', () => {
+  const quad = ['rotate_cw', ...Array(5).fill('right'), 'hard_drop']
+  for (const chain of [{ combo: 1000 }, { b2b: 1000 }, { combo: 1000, b2b: 1000 }]) {
+    const state = {
+      ruleset: 'tetrio_league', ruleset_version: 2, board: ['#.........', ...well(8)],
+      active: 'I', queue: [...'IOSZ'], pieces_placed: 14, ...chain,
+    }
+    const first = engine.play({ state, inputs: quad })
+    const { position } = first.lock
+    for (const [name, count] of Object.entries(chain)) assert.equal(position[name], count)
+    assert.equal(engine.play({ state: position, inputs: [] }).surge_charge, first.surge_charge)
+    assert.equal(engine.play({ state: position, inputs: quad }).lock.position.active, 'O')
+  }
+})
+
 test('refuses bad requests and keeps working', () => {
   const { state } = POSITIONS['misses a T-Spin Double']
   assert.throws(() => engine.search({}), /missing field/)

@@ -1,5 +1,5 @@
 import { BoxGeometry, Mesh, MeshStandardMaterial } from 'three';
-import { surfaceMaps, worldUVs } from './textures';
+import { surfaceMaps, worldUVs } from './textures.js';
 
 export const floorTop = 0.025;
 

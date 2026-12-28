@@ -113,6 +113,7 @@ Use Coolify's GitHub App source for `cozycommons/cc` and enable deploy-on-push f
 projects/commons/web/**
 packages/design-system/**
 packages/canvas/**
+packages/apartment-3d/**
 packages/cozy-perf/**
 projects/commons/backend/crowdset/**
 projects/commons/backend/compute/**

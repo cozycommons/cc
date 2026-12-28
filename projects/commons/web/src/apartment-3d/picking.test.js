@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { bindPicking } from './picking';
+import { bindPicking } from '@cozy/apartment-3d/picking.js';
 
 it('keeps the last touch hit through pointerleave but drops it on cancellation', () => {
   const canvas = document.createElement('canvas');

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
+import { onStandaloneApp } from '../projects/standaloneApp.js';
 import { accountsHere } from '../auth/accountsHere.js';
 import { signInToCommons, signOutOfCommons, useCommonsIdentity } from './commonsIdentity.js';
 import './AccountMenu.css';
@@ -18,7 +19,7 @@ export default function AccountMenu({ items = [], onSignIn, returnTo, showName =
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
   const root = useRef(null);
-  const accountUrl = window.location.hostname === 'chefs.cozycommons.dev' ? 'https://cozycommons.dev/account' : '/account';
+  const accountUrl = onStandaloneApp() ? 'https://cozycommons.dev/account' : '/account';
 
   useEffect(() => {
     if (!open) return undefined;

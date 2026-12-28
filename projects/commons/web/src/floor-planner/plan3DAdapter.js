@@ -1,5 +1,5 @@
 import { SNAP_TOLERANCE_INCHES, sceneBounds } from './geometry';
-import { alignOpenings, axisOf } from '../apartment-3d/segments';
+import { alignOpenings, axisOf } from '@cozy/apartment-3d/segments.js';
 import template from './floorplan.json';
 
 const inch = 0.0254;

@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { Button } from '@/components/ui/button';
 import './studio.css';
 
-export default function StudioControls({ engine, rooms, onFocus, hidden }) {
+export default function StudioControls({ Button, engine, rooms, onFocus, hidden }) {
   const [full, setFull] = useState(false);
   const preset = (id) => engine.current?.setCameraPreset(id);
   function toggle() {

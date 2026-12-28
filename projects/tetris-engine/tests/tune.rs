@@ -34,6 +34,41 @@ fn incoming_attacks_depend_on_the_seed_alone() {
 }
 
 #[test]
+fn win_rates_leave_ties_out_and_carry_a_wilson_interval() {
+    assert_eq!(WinRate::of(0, 0), None);
+    let close = |found: Option<WinRate>, wanted: [f64; 3]| {
+        let found = found.unwrap();
+        let pairs = [found.rate, found.low, found.high].into_iter().zip(wanted);
+        assert!(pairs.into_iter().all(|(a, b)| (a - b).abs() < 5e-5), "{found:?}");
+    };
+    // The shares p with (p - rate)^2 = 1.96^2 p (1 - p) / n, solved numerically.
+    close(WinRate::of(50, 50), [0.5, 0.40383, 0.59617]);
+    close(WinRate::of(8, 2), [0.8, 0.49016, 0.94332]);
+    close(WinRate::of(0, 10), [0.0, 0.0, 0.27754]);
+    close(WinRate::of(10, 0), [1.0, 0.72246, 1.0]);
+}
+
+#[test]
+fn a_depth_5_comparison_is_held_out_and_reproducible() {
+    let config = TuneConfig { depth: 5, eval_games: 4, pieces: 8, first_game: 40, ..quick() };
+    assert_eq!(config.held_out(), 46, "after three steps of two games");
+    let summary = spsa(&WEIGHTS, &config).unwrap();
+    let compared = |threads| {
+        let config = TuneConfig { threads, ..config };
+        compare(46, [&WEIGHTS, &summary.candidate], &config).unwrap()
+    };
+    assert_eq!(summary.comparison, compared(1));
+    assert_eq!(summary.comparison, compared(3));
+    let Comparison { first_game, games, wins, ties, losses, pieces, .. } = summary.comparison;
+    assert_eq!((first_game, games, wins + ties + losses, pieces), (46, 4, 4, 2 * 4 * 8));
+    assert!(summary.steps.iter().all(|step| step.pieces == 2 * 2 * 8));
+    let shallow = compare(46, [&WEIGHTS; 2], &TuneConfig { depth: 1, ..config }).unwrap();
+    let deep = compare(46, [&WEIGHTS; 2], &config).unwrap();
+    assert_ne!(shallow.score.baseline, deep.score.baseline, "the depth matters");
+    assert_eq!((deep.ties, deep.win_rate), (4, None));
+}
+
+#[test]
 fn a_comparison_recognizes_much_worse_weights() {
     let worse = Weights { covered_holes: 70, bumpiness: 9, ..WEIGHTS };
     let found = compare(100, [&WEIGHTS, &worse], &quick()).unwrap();

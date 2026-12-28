@@ -11,6 +11,7 @@ on:
       - projects/commons/web/**
       - packages/design-system/**
       - packages/canvas/**
+      - packages/apartment-3d/**
       - packages/cozy-perf/**
       - projects/workout/frontend/src/**
   workflow_dispatch:
@@ -73,12 +74,12 @@ jobs:
           select_image backend projects/commons/backend packages/design-system/commons \
             projects/commons/web/{package.json,package-lock.json,mcp-view.html,vite.mcp-app.config.js,postcss.config.js} \
             projects/commons/web/src/{mcp-app,json-render,components/ui,lib,design}
-          select_image web projects/commons/web projects/workout/frontend/src packages/{canvas,design-system,cozy-perf} \
+          select_image web projects/commons/web projects/workout/frontend/src packages/{apartment-3d,canvas,design-system,cozy-perf} \
             projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
             projects/commons/backend/fridge/share_games.json
           select_image compute projects/commons/backend/compute projects/commons/backend/requirements-compute.txt \
             ':(glob)projects/commons/backend/**/compute_jobs.py'
-          select_image crowdset projects/commons/web projects/workout/frontend/src packages/{canvas,design-system,cozy-perf} \
+          select_image crowdset projects/commons/web projects/workout/frontend/src packages/{apartment-3d,canvas,design-system,cozy-perf} \
             projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
             projects/commons/backend/fridge/share_games.json \
             projects/commons/backend/crowdset projects/commons/backend/compute projects/commons/backend/requirements-crowdset.txt
