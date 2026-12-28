@@ -1,1 +1,266 @@
-{}
+{
+  "cantonese/captain-obvious-cooking": {
+    "text": "煮飯呀？",
+    "durationMs": 1128
+  },
+  "cantonese/captain-obvious-out": {
+    "text": "出街呀？",
+    "durationMs": 1032
+  },
+  "cantonese/captain-obvious-rain": {
+    "text": "落雨呀？",
+    "durationMs": 1080
+  },
+  "cantonese/captain-obvious-shop": {
+    "text": "買餸呀？",
+    "durationMs": 1080
+  },
+  "cantonese/captain-obvious-toilet": {
+    "text": "買馬桶呀？",
+    "durationMs": 1248
+  },
+  "cantonese/captain-obvious-work": {
+    "text": "返工呀？",
+    "durationMs": 1056
+  },
+  "cantonese/captain-obvious-yep": {
+    "text": "係啊。",
+    "durationMs": 672
+  },
+  "cantonese/check-e1": {
+    "text": "飲啲水啦。",
+    "durationMs": 1272
+  },
+  "cantonese/check-e2": {
+    "text": "出面好凍啊，著多件衫啦。",
+    "durationMs": 2808
+  },
+  "cantonese/check-e3": {
+    "text": "聽日唔使返學，不過要去婆婆度食飯。",
+    "durationMs": 3888
+  },
+  "cantonese/check-e4": {
+    "text": "我去到先發現唔記得帶銀包，好彩撞到阿May，佢借咗一百蚊畀我。",
+    "durationMs": 6432
+  },
+  "cantonese/check-e5-1": {
+    "text": "你覺得佢煮嘅嘢點啊？",
+    "durationMs": 1488
+  },
+  "cantonese/check-e5-2": {
+    "text": "嗯……佢個人幾好㗎。",
+    "durationMs": 2280
+  },
+  "cantonese/check-m1": {
+    "text": "唔該婆婆。",
+    "durationMs": 1296
+  },
+  "cantonese/check-m2": {
+    "text": "夠喇，我好飽喇，唔該。",
+    "durationMs": 2808
+  },
+  "cantonese/check-m3": {
+    "text": "呢個幾多錢啊？我要兩個。",
+    "durationMs": 2592
+  },
+  "cantonese/check-m4": {
+    "text": "唔好意思啊，架巴士等極都唔嚟，我行過嚟㗎。",
+    "durationMs": 4632
+  },
+  "cantonese/check-m5": {
+    "text": "我知你好攰，不過諗清楚先啦，搵到新工先辭都未遲㗎。",
+    "durationMs": 5472
+  },
+  "cantonese/check-t1-1": {
+    "text": "湯",
+    "durationMs": 744
+  },
+  "cantonese/check-t1-1-other": {
+    "text": "湯",
+    "durationMs": 648
+  },
+  "cantonese/check-t1-2": {
+    "text": "糖",
+    "durationMs": 744
+  },
+  "cantonese/check-t1-2-other": {
+    "text": "糖",
+    "durationMs": 600
+  },
+  "cantonese/check-t2-1": {
+    "text": "蟹",
+    "durationMs": 720
+  },
+  "cantonese/check-t2-2": {
+    "text": "鞋",
+    "durationMs": 744
+  },
+  "cantonese/check-t3-1": {
+    "text": "凍",
+    "durationMs": 648
+  },
+  "cantonese/check-t3-2": {
+    "text": "洞",
+    "durationMs": 672
+  },
+  "cantonese/one-word-for-orange": {
+    "text": "唔該！",
+    "durationMs": 624
+  },
+  "cantonese/one-word-gift": {
+    "text": "多謝。",
+    "durationMs": 696
+  },
+  "cantonese/one-word-hold": {
+    "text": "唔該！",
+    "durationMs": 696
+  },
+  "cantonese/one-word-no-need": {
+    "text": "唔使。",
+    "durationMs": 936
+  },
+  "cantonese/one-word-say-do-ze": {
+    "text": "要講多謝㗎！",
+    "durationMs": 1368
+  },
+  "cantonese/one-word-stop": {
+    "text": "前面有落，唔該！",
+    "durationMs": 1680
+  },
+  "cantonese/one-word-thanks": {
+    "text": "唔該。",
+    "durationMs": 768
+  },
+  "cantonese/one-word-tonight": {
+    "text": "唔該。",
+    "durationMs": 720
+  },
+  "cantonese/one-word-waiter": {
+    "text": "唔該！",
+    "durationMs": 648
+  },
+  "mandarin/captain-obvious-cooking": {
+    "text": "煮飯喔？",
+    "durationMs": 1224
+  },
+  "mandarin/captain-obvious-out": {
+    "text": "出門喔？",
+    "durationMs": 936
+  },
+  "mandarin/captain-obvious-rain": {
+    "text": "下雨喔？",
+    "durationMs": 1104
+  },
+  "mandarin/captain-obvious-school": {
+    "text": "放學啦？",
+    "durationMs": 888
+  },
+  "mandarin/captain-obvious-shop": {
+    "text": "買菜喔？",
+    "durationMs": 1104
+  },
+  "mandarin/captain-obvious-toilet": {
+    "text": "買馬桶喔？",
+    "durationMs": 1152
+  },
+  "mandarin/captain-obvious-work": {
+    "text": "上班喔？",
+    "durationMs": 1128
+  },
+  "mandarin/captain-obvious-yep": {
+    "text": "對啊。",
+    "durationMs": 648
+  },
+  "mandarin/check-e1": {
+    "text": "喝水喔。",
+    "durationMs": 1080
+  },
+  "mandarin/check-e2": {
+    "text": "外面很冷喔，多穿一件衣服。",
+    "durationMs": 3144
+  },
+  "mandarin/check-e3": {
+    "text": "明天不用上學，可是要去外婆家吃飯。",
+    "durationMs": 3456
+  },
+  "mandarin/check-e4": {
+    "text": "我到了才發現忘了帶錢包，還好遇到小美，她先借我一百塊。",
+    "durationMs": 6264
+  },
+  "mandarin/check-e5-1": {
+    "text": "你覺得他煮的菜怎麼樣？",
+    "durationMs": 1848
+  },
+  "mandarin/check-e5-2": {
+    "text": "嗯……他人很好啦。",
+    "durationMs": 1896
+  },
+  "mandarin/check-m1": {
+    "text": "謝謝阿嬤。",
+    "durationMs": 1488
+  },
+  "mandarin/check-m2": {
+    "text": "不用了，我吃飽了，謝謝。",
+    "durationMs": 2544
+  },
+  "mandarin/check-m3": {
+    "text": "這個多少錢？我要兩個。",
+    "durationMs": 2424
+  },
+  "mandarin/check-m4": {
+    "text": "不好意思，公車一直等不到，我是走過來的。",
+    "durationMs": 3816
+  },
+  "mandarin/check-m5": {
+    "text": "我知道你很累，可是你再想一下啦，找到新工作再辭也不遲。",
+    "durationMs": 5928
+  },
+  "mandarin/check-t1-1": {
+    "text": "書",
+    "durationMs": 768
+  },
+  "mandarin/check-t1-1-other": {
+    "text": "書",
+    "durationMs": 720
+  },
+  "mandarin/check-t1-2": {
+    "text": "樹",
+    "durationMs": 696
+  },
+  "mandarin/check-t1-2-other": {
+    "text": "樹",
+    "durationMs": 552
+  },
+  "mandarin/check-t2-1": {
+    "text": "湯",
+    "durationMs": 672
+  },
+  "mandarin/check-t2-1-other": {
+    "text": "湯",
+    "durationMs": 624
+  },
+  "mandarin/check-t2-2": {
+    "text": "糖",
+    "durationMs": 792
+  },
+  "mandarin/check-t2-2-other": {
+    "text": "糖",
+    "durationMs": 792
+  },
+  "mandarin/check-t3-1": {
+    "text": "魚",
+    "durationMs": 744
+  },
+  "mandarin/check-t3-1-other": {
+    "text": "魚",
+    "durationMs": 648
+  },
+  "mandarin/check-t3-2": {
+    "text": "雨",
+    "durationMs": 864
+  },
+  "mandarin/check-t3-2-other": {
+    "text": "雨",
+    "durationMs": 624
+  }
+}

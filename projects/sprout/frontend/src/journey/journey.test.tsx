@@ -23,6 +23,9 @@ import { syllablesOf } from "../words/syllables";
 import { JourneyView } from "./JourneyView";
 import { journeyOf, phrasesOf, stops } from "./stops";
 
+/** jsdom cannot play a recording, so stories use the device voice here. */
+vi.mock("../spokenLines.json", () => ({ default: {} }));
+
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const lanes = ["cantonese", "mandarin"] as const;

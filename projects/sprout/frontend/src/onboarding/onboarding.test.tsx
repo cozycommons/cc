@@ -14,6 +14,8 @@ import { OnboardingModal } from "./OnboardingModal";
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mic = vi.hoisted(() => ({ open: vi.fn(), hear: vi.fn(), close: vi.fn(), syllables: 0, copied: "yes" }));
+/** With nothing recorded, the device voice says every line, and the tests can read what it said. */
+vi.mock("../spokenLines.json", () => ({ default: {} }));
 vi.mock("./listener", () => ({ openListener: mic.open }));
 vi.mock("./hear", async (original) => ({
   ...(await original<typeof import("./hear")>()),

@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { starterLanguages, type StarterLanguage } from "./languages";
 import { expectRecording } from "./mp3.testing";
-import { spokenCheckLines } from "./onboarding/items";
+import { checkIsRecorded, spokenCheckLines } from "./onboarding/items";
 import { stopSpeaking } from "./speech";
 import { lineAudioUrl, sayLine, type SpokenLine } from "./spokenLines";
 import manifest from "./spokenLines.json";
@@ -45,6 +45,10 @@ describe("recordings of the check and the stories", () => {
     expect(files.sort()).toEqual(names);
   });
 
+  test("the whole check is recorded, so it works on a device with no Chinese voice", () => {
+    for (const lane of starterLanguages) expect(checkIsRecorded(lane), lane).toBe(true);
+  });
+
   test("a recording plays only while its words match exactly", () => {
     const recordings: Recordings = {
       "cantonese/check-t1-2": { text: "糖", durationMs: 600 },
@@ -82,7 +86,7 @@ describe("playing a line", () => {
   });
 
   test("the device voice reads a line with no recording, in the tone it is said with", async () => {
-    await sayLine({ id: "check-t1-2", text: "糖", sounds: "躺" }, "cantonese");
+    await sayLine({ id: "never-recorded", text: "糖", sounds: "躺" }, "cantonese");
     await sayLine({ id: "one-word-nothing", text: "唔該！" }, "cantonese");
     expect(read).toEqual(["躺", "唔該！"]);
   });
