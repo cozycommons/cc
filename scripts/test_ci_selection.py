@@ -207,14 +207,32 @@ class SelectionTests(unittest.TestCase):
                 subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=env, check=True, capture_output=True)
                 return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
-        self.assertEqual(outputs("perf-ingest"), {"projects": "[]", "edge": "false", "perf_ingest": "true"})
-        self.assertEqual(outputs("perf"), {"projects": '["projects/perf"]', "edge": "false", "perf_ingest": "false"})
-        self.assertEqual(outputs("edge"), {"projects": "[]", "edge": "true", "perf_ingest": "false"})
+        self.assertEqual(outputs("perf-ingest"), {"projects": "[]", "edge": "false", "perf_ingest": "true", "arcade_rooms": "false"})
+        self.assertEqual(outputs("perf"), {"projects": '["projects/perf"]', "edge": "false", "perf_ingest": "false", "arcade_rooms": "false"})
+        self.assertEqual(outputs("edge"), {"projects": "[]", "edge": "true", "perf_ingest": "false", "arcade_rooms": "false"})
+        self.assertEqual(outputs("arcade-rooms"), {"projects": "[]", "edge": "false", "perf_ingest": "false", "arcade_rooms": "true"})
         everything = outputs("all")
         self.assertIn("projects/perf", json.loads(everything["projects"]))
-        self.assertEqual((everything["edge"], everything["perf_ingest"]), ("true", "true"))
+        self.assertEqual([everything[name] for name in ("edge", "perf_ingest", "arcade_rooms")], ["true"] * 3)
         with self.assertRaises(subprocess.CalledProcessError):
             outputs("nothing-like-it")
+
+        def pushed(path):
+            # Only the diff is made up. Everything else reads the real repository.
+            with tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                env = {**os.environ, "EVENT_NAME": "push", "BEFORE_SHA": "a", "HEAD_SHA": "b", "GITHUB_OUTPUT": str(output)}
+                diff = ("import subprocess\nsubprocess.run = lambda *_, **__: "
+                        f"subprocess.CompletedProcess([], 0, stdout={(path + chr(0)).encode()!r})\n")
+                subprocess.run([sys.executable, "-c", diff + script], cwd=ROOT, env=env, check=True, capture_output=True)
+                return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+        for name in ("src/hub.ts", "wrangler.jsonc", "package.json", "package-lock.json", "tsconfig.json"):
+            with self.subTest(name=name):
+                self.assertEqual(pushed(f"projects/arcade-rooms/{name}"), {"projects": "[]", "edge": "false", "perf_ingest": "false", "arcade_rooms": "true"})
+        for name in ("README.md", "tests/rooms.test.ts", "vitest.config.ts", ".gitignore"):
+            with self.subTest(name=name):
+                self.assertEqual(pushed(f"projects/arcade-rooms/{name}")["arcade_rooms"], "false")
 
     def test_worker_deploy_waits_for_the_manager_manifest(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/deploy-workers.yml").read_text()
@@ -269,6 +287,42 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["arcade-relay"])
+
+    def test_arcade_rooms_changes_select_only_the_arcade_rooms_suite(self):
+        for path in ["projects/arcade-rooms/src/hub.ts", "projects/arcade-rooms/wrangler.jsonc", "projects/arcade-rooms/package-lock.json", "projects/arcade-rooms/tests/rooms.test.ts"]:
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["arcade-rooms"])
+        for path in ["projects/arcade-rooms/README.md", "projects/arcade-relay/hub.go", "projects/commons/backend/arcade/rooms_worker.py", "projects/perf/wrangler.jsonc", "infra/apps/perf-ingest/src/index.ts"]:
+            with self.subTest(path=path):
+                self.assertFalse(ci.select([path], TEST_FILES)["arcade-rooms"])
+
+    def test_the_arcade_frame_runs_the_page_tests_that_load_it(self):
+        plan = ci.select(["projects/commons/backend/arcade/frame.js"], TEST_FILES)
+        self.assertEqual(plan["frontend_projects"], ["arcade"])
+        self.assertEqual(plan["backend_projects"], ["arcade"])
+        self.assertTrue(plan["frontend-tests"] and plan["backend-tests"])
+        self.assertNotIn("arcade", ci.select(["projects/commons/backend/arcade/rooms.py"], TEST_FILES)["frontend_projects"])
+
+    def test_the_signatures_that_arcade_rooms_and_the_api_share_are_checked_on_both_sides(self):
+        plan = ci.select(["projects/arcade-rooms/tests/vectors.json"], TEST_FILES)
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["backend-tests", "backend-container", "arcade-rooms"])
+        self.assertEqual(plan["backend_projects"], ["arcade"])
+
+    def test_arcade_rooms_deploys_before_the_wait_for_the_vps(self):
+        workflow = (ROOT / ".github/workflows/deploy-workers.yml").read_text()
+        steps = workflow.split("\n      - name: ")[1:]
+        names = [step.split("\n", 1)[0] for step in steps]
+        order = [names.index(name) for name in (
+            "Build and verify cc-arcade-rooms Worker", "Deploy Cozy App Workers", "Deploy cc-arcade-rooms Worker",
+            "Wait for Apps Pilot manifest reconciliation")]
+        self.assertEqual(order, sorted(order))
+        for index in (order[0], order[2]):
+            self.assertIn("if: steps.select.outputs.arcade_rooms == 'true'\n", steps[index])
+        # Setting the secret deploys the Worker again, which drops every socket a second time.
+        deploy = steps[order[2]]
+        self.assertLess(deploy.index("wrangler secret list"), deploy.index("wrangler secret put"))
+        self.assertIn('! jq -e \'any(.[]; .name == "ARCADE_ROOMS_SECRET")\'', deploy)
 
     def test_bikes_offline_and_api_suites(self):
         for path in ["projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py", *(f"projects/commons/backend/bikes/{name}.py" for name in ("status_history", "backtest", "metrics", "synthetic", "benchmark")), "projects/commons/backend/bikes/tests/test_ingest.py", "projects/commons/backend/requirements-bikes.txt"]:

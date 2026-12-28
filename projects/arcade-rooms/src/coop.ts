@@ -1,0 +1,279 @@
+import { DurableObject } from "cloudflare:workers";
+import { CALLER, type Env } from "./env";
+import { byteLength, isRecord, parse } from "./protocol";
+
+const MINUTE = 60_000;
+export const COOP = {
+  idleMs: 15 * MINUTE,
+  rooms: 200,
+  roomsPerUser: 5,
+  signals: 256,
+  signalBytes: 32 * 1024,
+  /** A poll every second must not be a row written every second. */
+  touchMs: MINUTE,
+};
+export type CoopLimits = typeof COOP;
+export type Role = "host" | "guest";
+export type SignalKind = "offer" | "answer" | "ice";
+export interface Signal { from: Role; kind: SignalKind; payload: Record<string, unknown> | null }
+export interface Refusal { status: number; detail: string }
+export type Reply<T> = { ok: T } | { refused: Refusal };
+export interface Entry { code: string; game: string; host: string; name: string; guest: string | null; createdAt: number; touchedAt: number; signals: number }
+
+const refuse = (status: number, detail: string) => ({ refused: { status, detail } });
+const UNKNOWN = refuse(404, "Unknown co-op room");
+const LIMIT = refuse(429, "Co-op room limit reached for this player");
+const TAKEN = refuse(403, "Guest seat unavailable");
+const EXISTS = refuse(409, "Co-op room already exists");
+export const SIGNAL_KINDS: readonly string[] = ["offer", "answer", "ice"];
+export const isKind = (value: unknown): value is SignalKind => typeof value === "string" && SIGNAL_KINDS.includes(value);
+
+export const summary = ({ code, game, name, createdAt, signals }: Entry) => (
+  { room: code, game_id: game, host_name: name, created_at: Math.floor(createdAt / 1000), signals });
+
+type Row = { code: string; game: string; host: string; name: string; guest: string | null; created_at: number; touched_at: number; signals: number };
+const fromRow = ({ created_at: createdAt, touched_at: touchedAt, ...row }: Row): Entry => ({ ...row, createdAt, touchedAt });
+
+/** Which rooms there are, for the lobby and the limits. Each room is the truth about itself, and repairs its row here. */
+export class CoopIndexDO extends DurableObject<Env> {
+  protected limits: CoopLimits = COOP;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS rooms (
+      code TEXT PRIMARY KEY, game TEXT NOT NULL, host TEXT NOT NULL, name TEXT NOT NULL, guest TEXT,
+      created_at INTEGER NOT NULL, touched_at INTEGER NOT NULL, signals INTEGER NOT NULL
+    ) WITHOUT ROWID`);
+  }
+
+  /** At most 200 rows, so every question reads them all. */
+  private rows() {
+    const { sql } = this.ctx.storage;
+    sql.exec("DELETE FROM rooms WHERE touched_at < ?", Date.now() - this.limits.idleMs);
+    return sql.exec<Row>("SELECT * FROM rooms").toArray().map(fromRow);
+  }
+
+  private full(rows: Entry[], user: string) {
+    return rows.filter(({ host, guest }) => host === user || guest === user).length >= this.limits.roomsPerUser;
+  }
+
+  reserve(entry: Entry): Reply<true> {
+    const rows = this.rows();
+    if (rows.some(({ code }) => code === entry.code)) return EXISTS;
+    if (this.full(rows, entry.host)) return LIMIT;
+    if (rows.length >= this.limits.rooms) return refuse(503, "Co-op room limit reached");
+    this.report(entry);
+    return { ok: true };
+  }
+
+  /** Gives the one guest seat to whoever asks first. */
+  claim(entry: Entry, user: string): Reply<true> {
+    const rows = this.rows();
+    const row = rows.find(({ code }) => code === entry.code);
+    // A newer room took the code while this call was on its way.
+    if (row && row.createdAt > entry.createdAt) return UNKNOWN;
+    const guest = row?.createdAt === entry.createdAt ? row.guest : null;
+    if (guest !== null) return guest === user ? { ok: true } : TAKEN;
+    if (this.full(rows, user)) return LIMIT;
+    this.report({ ...entry, guest: user });
+    return { ok: true };
+  }
+
+  /**
+   * What a room says about itself. It may have been sent before the guest came, so it never empties a seat, and one
+   * from an older room with this code changes nothing.
+   */
+  report({ code, game, host, name, guest, createdAt, touchedAt, signals }: Entry): void {
+    this.ctx.storage.sql.exec(`INSERT INTO rooms (code, game, host, name, guest, created_at, touched_at, signals) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (code) DO UPDATE SET game = excluded.game, host = excluded.host, name = excluded.name,
+        guest = CASE WHEN excluded.created_at = rooms.created_at THEN COALESCE(excluded.guest, rooms.guest) ELSE excluded.guest END,
+        created_at = excluded.created_at, touched_at = excluded.touched_at, signals = excluded.signals
+      WHERE excluded.created_at >= rooms.created_at`,
+      code, game, host, name, guest, createdAt, touchedAt, signals);
+  }
+
+  /** Forgets one room, and not a newer one that has its code by now. */
+  release(code: string, createdAt: number): void {
+    this.ctx.storage.sql.exec("DELETE FROM rooms WHERE code = ? AND created_at = ?", code, createdAt);
+  }
+
+  list(game: string | null) {
+    return this.rows().filter((row) => row.guest === null && (game === null || row.game === game))
+      .sort((a, b) => b.createdAt - a.createdAt).map(summary);
+  }
+}
+
+export interface CoopCaller { user: string; role: Role; since: number }
+
+const ROOM = "room";
+const signalKey = (seq: number) => `signal:${String(seq).padStart(4, "0")}`;
+const PING = JSON.stringify({ t: "ping" });
+const PONG = JSON.stringify({ t: "pong" });
+
+/** One WebRTC introduction. Its storage is empty until the room opens and again once it closes, so a wrong code costs none. */
+export class CoopRoomDO extends DurableObject<Env> {
+  protected limits: CoopLimits = COOP;
+  private touchedAt = 0;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(PING, PONG));
+  }
+
+  private get index() { return this.env.COOP_INDEX.getByName("index"); }
+
+  /** The room, unless there is none or it has been idle too long. */
+  private room() {
+    const room = this.ctx.storage.kv.get<Entry>(ROOM);
+    return room && this.activeAt(room) + this.limits.idleMs > Date.now() ? room : null;
+  }
+
+  /** An open socket counts for as long as its page keeps pinging. */
+  private activeAt(room: Entry) {
+    const pings = this.ctx.getWebSockets().map((ws) => this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? 0);
+    return Math.max(room.touchedAt, this.touchedAt, ...pings);
+  }
+
+  private touch(room: Entry) {
+    this.touchedAt = Date.now();
+    if (this.touchedAt - room.touchedAt >= this.limits.touchMs) this.ctx.storage.kv.put(ROOM, { ...room, touchedAt: this.touchedAt });
+  }
+
+  async open(entry: Entry): Promise<Reply<true>> {
+    const existing = this.room();
+    if (existing) {
+      // The index had forgotten this room. Put it back in place of the one that was just refused.
+      await this.index.release(entry.code, entry.createdAt);
+      await this.index.report(existing);
+      return EXISTS;
+    }
+    // An idle room is closed by its alarm, and this code can be used again before that rings.
+    const { kv } = this.ctx.storage;
+    for (const ws of this.ctx.getWebSockets()) this.shut(ws, 4408, "idle");
+    for (const key of Array.from(kv.list({ prefix: "signal:" }), ([name]) => name)) kv.delete(key);
+    this.touchedAt = entry.touchedAt;
+    kv.put(ROOM, entry);
+    await this.ctx.storage.setAlarm(Date.now() + this.limits.idleMs / 3);
+    return { ok: true };
+  }
+
+  private async seat(role: Role, user: string): Promise<Reply<Entry>> {
+    const room = this.room();
+    if (!room) return UNKNOWN;
+    if (role === "host") return room.host === user ? { ok: room } : refuse(403, "Only the room host can signal as host");
+    if (room.host === user || (room.guest !== null && room.guest !== user)) return TAKEN;
+    if (room.guest === user) return { ok: room };
+    const claimed = await this.index.claim(room, user);
+    if ("refused" in claimed) return claimed;
+    // Other requests ran during that call: the room may have closed, or made way for another with the same code.
+    const now = this.room();
+    if (now?.createdAt !== room.createdAt) {
+      await this.index.release(room.code, room.createdAt);
+      return UNKNOWN;
+    }
+    // The index can forget a room and then give its seat away twice. The first one stored here has it.
+    const seated = { ...now, guest: now.guest ?? user };
+    if (now.guest === null) this.ctx.storage.kv.put(ROOM, seated);
+    this.ctx.waitUntil(this.index.report(seated).catch(() => {}));
+    return seated.guest === user ? { ok: seated } : TAKEN;
+  }
+
+  async post(user: string, signal: Signal): Promise<Reply<number>> {
+    const seat = await this.seat(signal.from, user);
+    return "refused" in seat ? seat : this.add(signal);
+  }
+
+  private add(signal: Signal): Reply<number> {
+    const room = this.room();
+    if (!room) return UNKNOWN;
+    if (room.signals >= this.limits.signals) return refuse(429, "Room signaling buffer full");
+    const { kv } = this.ctx.storage;
+    const seq = room.signals + 1;
+    this.touchedAt = Date.now();
+    const saved = { ...room, signals: seq, touchedAt: this.touchedAt };
+    kv.put(signalKey(seq), signal);
+    kv.put(ROOM, saved);
+    for (const ws of this.ctx.getWebSockets(signal.from === "host" ? "guest" : "host")) this.push(ws, { t: "signal", seq, ...signal });
+    // The lobby shows only rooms that still wait for a guest.
+    if (saved.guest === null) this.ctx.waitUntil(this.index.report(saved).catch(() => {}));
+    return { ok: seq };
+  }
+
+  async poll(user: string, role: Role, since: number): Promise<Reply<{ messages: Signal[]; next: number }>> {
+    const seat = await this.seat(role, user);
+    if ("refused" in seat) return seat;
+    this.touch(seat.ok);
+    return { ok: { messages: this.signalsFor(role, since).map(([, signal]) => signal), next: seat.ok.signals } };
+  }
+
+  private signalsFor(role: Role, since: number): [number, Signal][] {
+    const found = this.ctx.storage.kv.list<Signal>({ prefix: "signal:", start: signalKey(Math.min(since, this.limits.signals) + 1) });
+    return Array.from(found).filter(([, { from }]) => from !== role).map(([key, signal]) => [Number(key.slice("signal:".length)), signal]);
+  }
+
+  // Sockets: the same signals, sent at once instead of polled.
+
+  async fetch(request: Request): Promise<Response> {
+    const { user, role, since }: CoopCaller = JSON.parse(request.headers.get(CALLER) ?? "null");
+    const seat = await this.seat(role, user);
+    if ("refused" in seat) return Response.json({ detail: seat.refused.detail }, { status: seat.refused.status });
+    this.touch(seat.ok);
+    for (const previous of this.ctx.getWebSockets(role)) this.shut(previous, 4409, "replaced by a newer connection");
+    const { 0: client, 1: ws } = new WebSocketPair();
+    this.ctx.acceptWebSocket(ws, [role]);
+    ws.serializeAttachment({ user, role });
+    this.push(ws, { t: "hello", role, next: seat.ok.signals });
+    for (const [seq, signal] of this.signalsFor(role, since)) this.push(ws, { t: "signal", seq, ...signal });
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer): Promise<void> {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    if (typeof data !== "string") return this.shut(ws, 4400, "text frames only");
+    if (byteLength(data) > this.limits.signalBytes) return this.shut(ws, 4413, "frame too large");
+    const message = parse(data) ?? { t: "" };
+    if (message.t === "ping") return this.push(ws, { t: "pong" });
+    const { kind, payload = null } = message;
+    if (message.t !== "signal" || !isKind(kind) || (payload !== null && !isRecord(payload))) return this.shut(ws, 4400, "invalid envelope");
+    const { user, role }: Pick<CoopCaller, "user" | "role"> = ws.deserializeAttachment();
+    const id = typeof message.id === "string" && message.id.length <= 64 ? message.id : null;
+    const reply = await this.post(user, { from: role, kind, payload });
+    this.push(ws, "ok" in reply ? { t: "ack", id, seq: reply.ok } : { t: "error", id, ...reply.refused });
+  }
+
+  webSocketClose(): void {}
+
+  webSocketError(): void {}
+
+  private push(ws: WebSocket, message: Record<string, unknown>) {
+    try {
+      ws.send(JSON.stringify(message));
+    } catch {
+      // It is closing. The page asks again with `since`.
+    }
+  }
+
+  private shut(ws: WebSocket, code: number, reason: string) {
+    try {
+      ws.close(code, reason);
+    } catch {
+      // It closed first.
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const room = this.ctx.storage.kv.get<Entry>(ROOM);
+    if (!room) return;
+    if (this.room()) {
+      const current = { ...room, touchedAt: this.activeAt(room) };
+      if (current.touchedAt !== room.touchedAt) this.ctx.storage.kv.put(ROOM, current);
+      await this.ctx.storage.setAlarm(Math.min(Date.now() + this.limits.idleMs / 3, current.touchedAt + this.limits.idleMs));
+      await this.index.report(current).catch(() => {});
+      return;
+    }
+    for (const ws of this.ctx.getWebSockets()) this.shut(ws, 4408, "idle");
+    await this.ctx.storage.deleteAll();
+    // The index forgets idle rooms by itself too, so a failure here heals.
+    await this.index.release(room.code, room.createdAt).catch(() => {});
+  }
+}

@@ -25,6 +25,10 @@ PLAYER_PATH = re.compile(
     r"|(v/[0-9a-f]{64}/)?(compat/(api|state)|player/[^/]+|assets/.+|b/[0-9a-f]{64}\.[a-z0-9]+|cozy-kids-(boost\.js|voices\.json|active)))$"
 )
 
+# The frame asks here for its rooms ticket with the launch capability, and a Commons page for a co-op
+# ticket with its bearer. On the player host the bearer is stripped, so only a capability works there.
+SHARED_PATH = re.compile(r"^/arcade/rooms/ticket$")
+
 
 def player_origin(value: str | None = None) -> str | None:
     """The configured player origin, or None. Invalid configuration fails loudly."""
@@ -76,7 +80,8 @@ class PlayerOriginGuard:
         headers = scope.get("headers", [])
         host = next((value.decode("latin-1").lower() for name, value in headers if name == b"host"), "")
         on_player = host == self.host
-        if on_player != bool(PLAYER_PATH.match(scope.get("path", ""))):
+        path = scope.get("path", "")
+        if on_player != bool(PLAYER_PATH.match(path)) and not SHARED_PATH.match(path):
             # Commons routes do not exist on the player host, and player routes do
             # not exist on the API host, so a movie never runs with API-origin standing.
             if scope["type"] == "websocket":
