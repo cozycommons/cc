@@ -45,8 +45,11 @@ describe("recordings of the check and the stories", () => {
     expect(files.sort()).toEqual(names);
   });
 
-  test("the whole check is recorded, so it works on a device with no Chinese voice", () => {
-    for (const lane of starterLanguages) expect(checkIsRecorded(lane), lane).toBe(true);
+  test("every line is recorded, so a device with no Chinese voice can play them all", () => {
+    for (const lane of starterLanguages) {
+      expect(checkIsRecorded(lane), lane).toBe(true);
+      expect(linesOf(lane).filter((line) => !lineAudioUrl(lane, line)).map(({ id }) => id), lane).toEqual([]);
+    }
   });
 
   test("a recording plays only while its words match exactly", () => {

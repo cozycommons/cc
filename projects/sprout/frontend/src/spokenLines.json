@@ -11,6 +11,10 @@
     "text": "落雨呀？",
     "durationMs": 1080
   },
+  "cantonese/captain-obvious-school": {
+    "text": "放學呀？",
+    "durationMs": 1152
+  },
   "cantonese/captain-obvious-shop": {
     "text": "買餸呀？",
     "durationMs": 1080
@@ -130,6 +134,10 @@
   "cantonese/one-word-thanks": {
     "text": "唔該。",
     "durationMs": 768
+  },
+  "cantonese/one-word-through": {
+    "text": "唔該借借！",
+    "durationMs": 1128
   },
   "cantonese/one-word-tonight": {
     "text": "唔該。",
