@@ -88,8 +88,9 @@ automatically on push to `main` via
 [`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml)
 using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 The workflow selects apps from [the manifest](../infra/apps/edge/apps.json).
-It also deploys [`cc-perf-ingest`](../infra/apps/perf-ingest/README.md), which has its own setup steps.
-For a manual redeploy, choose `all`, `edge`, `perf-ingest`, or an app slug in **Actions →
+It also deploys [`cc-perf-ingest`](../infra/apps/perf-ingest/README.md) and
+[`cc-arcade-rooms`](../projects/arcade-rooms/README.md), which have their own setup steps.
+For a manual redeploy, choose `all`, `edge`, `perf-ingest`, `arcade-rooms`, or an app slug in **Actions →
 Deploy Cloudflare Workers**. Release the Apps manager from the same revision
 so it reconciles the bundled manifest on startup. See [Apps hosting](apps/HOSTING.md).
 

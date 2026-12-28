@@ -24,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Target to deploy (all, edge, perf-ingest, or a Cozy App slug)
+        description: Target to deploy (all, edge, perf-ingest, arcade-rooms, or a Cozy App slug)
         type: string
         default: all
 
@@ -72,20 +72,21 @@ jobs:
               slug = app["slug"]
               directory = app["project_dir"]
               if (not re.fullmatch(r"[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}", slug)
-                      or slug in projects or slug in {"all", "edge", "perf-ingest"}
+                      or slug in projects or slug in {"all", "edge", "perf-ingest", "arcade-rooms"}
                       or directory != f"projects/{slug}"):
                   raise SystemExit(f"Invalid deployment target: {slug!r}")
               projects[slug] = directory
 
           if os.environ["EVENT_NAME"] == "workflow_dispatch":
               target = os.environ["INPUT_TARGET"] or "all"
-              if target not in {"all", "edge", "perf-ingest"} and target not in projects:
+              if target not in {"all", "edge", "perf-ingest", "arcade-rooms"} and target not in projects:
                   raise SystemExit(f"Unknown deployment target: {target!r}")
               selected = list(projects.values()) if target == "all" else (
-                  [] if target in {"edge", "perf-ingest"} else [projects[target]]
+                  [] if target in {"edge", "perf-ingest", "arcade-rooms"} else [projects[target]]
               )
               edge = target in {"all", "edge"}
               perf_ingest = target in {"all", "perf-ingest"}
+              arcade_rooms = target in {"all", "arcade-rooms"}
           else:
               before, head = os.environ["BEFORE_SHA"], os.environ["HEAD_SHA"]
               diff = subprocess.run(
@@ -122,16 +123,23 @@ jobs:
                   path.startswith("infra/apps/perf-ingest/") or path in {"projects/perf/src/contract.ts", "packages/cozy-perf/schema.json"}
                   for path in changed
               )
+              # Each deploy drops every room socket, so notes and tests do not start one.
+              arcade_rooms = deploy_all or any(
+                  path.startswith("projects/arcade-rooms/src/") or path in {
+                      f"projects/arcade-rooms/{name}" for name in ("wrangler.jsonc", "package.json", "package-lock.json", "tsconfig.json")
+                  } for path in changed
+              )
               edge = deploy_all or any(path.startswith("infra/apps/edge/") for path in changed)
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
               print(f"projects={json.dumps(selected)}", file=output)
               print(f"edge={str(edge).lower()}", file=output)
               print(f"perf_ingest={str(perf_ingest).lower()}", file=output)
+              print(f"arcade_rooms={str(arcade_rooms).lower()}", file=output)
           PYTHON
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true' || steps.select.outputs.perf_ingest == 'true'
+        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true' || steps.select.outputs.perf_ingest == 'true' || steps.select.outputs.arcade_rooms == 'true'
         with:
           node-version: 24
 
@@ -159,6 +167,13 @@ jobs:
         run: |
           (cd projects/perf && npm ci --ignore-scripts)
           cd infra/apps/perf-ingest
+          npm ci --ignore-scripts
+          npm run deploy:check
+
+      - name: Build and verify cc-arcade-rooms Worker
+        if: steps.select.outputs.arcade_rooms == 'true'
+        working-directory: projects/arcade-rooms
+        run: |
           npm ci --ignore-scripts
           npm run deploy:check
 
@@ -212,6 +227,23 @@ jobs:
               printf '%s' "$value" | npx wrangler secret put "$name"
             fi
           done
+
+      # A new version drops every room socket. The rooms are stored, so players take their seats back within the grace period.
+      # Setting a secret makes one more version, so it is set only when it is missing. To change it, see the README.
+      - name: Deploy cc-arcade-rooms Worker
+        if: steps.select.outputs.arcade_rooms == 'true'
+        working-directory: projects/arcade-rooms
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ARCADE_ROOMS_SECRET: ${{ secrets.ARCADE_ROOMS_SECRET }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy
+          secrets=$(npx wrangler secret list --format json)
+          if [ -n "${ARCADE_ROOMS_SECRET:-}" ] && ! jq -e 'any(.[]; .name == "ARCADE_ROOMS_SECRET")' <<< "$secrets" > /dev/null; then
+            printf '%s' "$ARCADE_ROOMS_SECRET" | npx wrangler secret put ARCADE_ROOMS_SECRET
+          fi
 
       - name: Wait for Apps Pilot manifest reconciliation
         if: steps.select.outputs.edge == 'true'

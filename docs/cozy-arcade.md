@@ -662,6 +662,18 @@ refuses the handshake (HTTP 403). Rooms are in-memory and end when their last
 member leaves or the process restarts; only decided match results reach the
 database.
 
+With `ARCADE_ROOMS_WORKER_URL` and `ARCADE_ROOMS_SECRET` set, the
+[rooms Worker](../projects/arcade-rooms/README.md) serves the same protocol
+instead, so rooms outlive a deploy of the API. Its README lists what differs. A
+launch then carries `roomsStreamUrl` and `roomsTicket`, and the frame connects
+the movie there. `POST /arcade/rooms/ticket` (both hosts) trades a launch
+capability for a new ticket, also after another package is activated.
+`GET /arcade/rooms/held` asks the Worker, and the Worker reports decided matches to
+`POST /arcade/rooms/internal/match-result`, signed. `arcade_record_room_match` keeps a
+receipt for each match id, so a repeated report counts once. The Worker takes room
+sockets from the Commons, player and API origins, so rooms also work while
+`ARCADE_PLAYER_ORIGIN` is unset. Co-op signaling still runs in the API.
+
 ### Connection and identity
 
 Connect to `wss://<api>/arcade/rooms/socket`. The first text frame must be

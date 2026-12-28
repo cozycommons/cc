@@ -581,7 +581,7 @@ it.each([
   })).toThrow();
 });
 
-it.each(["cc-app-edge", "api", "www", "chat", "admin", "apps"])("rejects reserved slug %s", (slug) => {
+it.each(["cc-app-edge", "api", "www", "chat", "admin", "apps", "arcade-rooms", "perf-ingest"])("rejects reserved slug %s", (slug) => {
   expect(() => parseManifest({ apps: [{
     ...workout, slug, host: `${slug}.cozycommons.dev`, project_dir: `projects/${slug}`,
   }] })).toThrow(/Reserved Cozy App slug/);
