@@ -10,7 +10,8 @@ export class CliError extends Error {
 }
 
 // Sign-in links, tickets and keys can sit in any URL or message a page or a child process gives back.
-export const redact = (text) => String(text ?? '')
+export const redactCliTokens = text => String(text ?? '').replace(/czc_[\w-]{7,}/g, '…');
+export const redact = text => redactCliTokens(text)
   .replace(/\bhttps?:\/\/[^\s"'<>)\]}]+/gi, (url) => {
     try {
       const {origin, pathname} = new URL(url);

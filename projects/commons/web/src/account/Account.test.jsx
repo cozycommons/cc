@@ -8,7 +8,10 @@ const mocked = vi.hoisted(() => ({ identity: null, request: vi.fn(), shown: vi.f
 vi.mock('../components/commonsIdentity.js', () => ({
   useCommonsIdentity: () => mocked.identity,
   accountRequest: (...args) => mocked.request(...args),
-  commonsRequest: async (path) => (path === '/fridge/nodes' ? { nodes: [] } : null),
+  commonsRequest: async (path) => {
+    if (path === '/cli/auth/challenge?code=ABCD-EFGH') return {status: 'pending', label: 'Studio', scopes: ['perf:read']};
+    return path === '/fridge/nodes' ? { nodes: [] } : null;
+  },
   showCommonsProfile: (...args) => mocked.shown(...args),
   signInToCommons: (...args) => mocked.signIn(...args),
   signOutOfCommons: (...args) => mocked.signOut(...args),
@@ -375,4 +378,17 @@ it('drops the last account\'s connections when another tab switches account', as
   mocked.identity = { status: 'signed-in', user: { id: 'u2' }, profile: { ...sam, user_id: 'u2', display_name: 'Bo' } };
   view.rerender(<MemoryRouter initialEntries={['/account']}><Account /></MemoryRouter>);
   expect(screen.getByText('Loading connections…')).toBeInTheDocument();
+});
+
+it('restores the approval fragment after Google sign-in and opens the requested key', async () => {
+  mocked.request.mockResolvedValue([]);
+  const navigate = vi.fn();
+  sessionStorage.setItem('cli-approval', 'ABCD-EFGH');
+  const view = render(<MemoryRouter initialEntries={['/account']}><Account navigate={navigate} /></MemoryRouter>);
+  expect(navigate).toHaveBeenCalledWith('/account#cli-approve?code=ABCD-EFGH');
+  expect(sessionStorage.getItem('cli-approval')).toBeNull();
+  view.unmount();
+  render(<MemoryRouter initialEntries={['/account#cli-approve?code=ABCD-EFGH']}><Account /></MemoryRouter>);
+  expect(await screen.findByRole('button', {name: 'Approve'})).toBeVisible();
+  expect(screen.getByText('ABCD-EFGH')).toBeVisible();
 });

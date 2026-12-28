@@ -1055,3 +1055,19 @@ it('auto-enters full-height portrait immersive mode and configures iOS PWA head 
   titleEl.remove();
  }
 });
+
+it('pins the staged catalog and launch while Exit preview keeps the game', async () => {
+ const version = 'a'.repeat(64);
+ const answer = fetch.getMockImplementation();
+ fetch.mockImplementation((url, options) => url.endsWith('/arcade/package?v=' + version)
+  ? Promise.resolve({ok: true, json: async () => ({...shared.bundle, version, staged: true, preview_digest: version})})
+  : answer(url, options));
+ renderArcade('/arcade?game=sprint&v=' + version);
+ expect(await screen.findByText('aaaaaaaa')).toBeVisible();
+ expect(screen.getByRole('link', {name: 'Exit preview'})).toHaveAttribute('href', '/arcade?game=sprint');
+ expect(screen.getByRole('link', {name: 'All games'})).toHaveAttribute('href', '/arcade?v=' + version);
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ await screen.findByTitle('Sprint game');
+ const call = fetch.mock.calls.find(([url]) => url.endsWith('/arcade/sessions'));
+ expect(JSON.parse(call[1].body)).toMatchObject({game: 'sprint', version});
+});

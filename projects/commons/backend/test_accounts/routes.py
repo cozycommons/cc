@@ -1,12 +1,8 @@
 """HTTP routes for creating, sharing with, and signing into isolated test accounts."""
 from __future__ import annotations
 
-from collections import OrderedDict
 import hmac
-from ipaddress import ip_address, ip_network
 import os
-import threading
-import time
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -16,6 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from admin.routes import require_admin
+from sign_in import client_ip as _client_ip, commons_origin as _commons_origin, rate_limit as _rate_limit
 from commons_account.routes import current_user
 from project_access import NO_STORE
 
@@ -48,53 +45,10 @@ REDEEM_LIMIT = 30
 REDEEM_WINDOW_S = 3600
 INTERNAL_HOST_LIMIT = 60
 INTERNAL_GLOBAL_LIMIT = 600
-MAX_RATE_BUCKETS = 2048
-_RATE_LOCK = threading.Lock()
-_RATE_BUCKETS: OrderedDict[str, list[float]] = OrderedDict()
-
-
-def _rate_limit(key: str, *, limit: int, window_s: int) -> None:
-    now = time.monotonic()
-    with _RATE_LOCK:
-        recent = [t for t in _RATE_BUCKETS.get(key, []) if now - t < window_s]
-        if len(recent) >= limit:
-            _RATE_BUCKETS[key] = recent
-            _RATE_BUCKETS.move_to_end(key)
-            raise HTTPException(429, 'Too many sign-in requests. Try again later.', headers=NO_STORE)
-        _RATE_BUCKETS[key] = [*recent, now]
-        _RATE_BUCKETS.move_to_end(key)
-        while len(_RATE_BUCKETS) > MAX_RATE_BUCKETS:
-            _RATE_BUCKETS.popitem(last=False)
-
-
-def _rate_address(raw: str) -> str:
-    # One IPv6 household holds a whole /64, so count it as one address.
-    try:
-        address = ip_address(raw)
-    except ValueError:
-        return raw
-    address = getattr(address, 'ipv4_mapped', None) or address
-    return str(ip_network((address, 64), strict=False)) if address.version == 6 else str(address)
-
-
-def _client_ip(request: Request) -> str:
-    # Traefik adds the last address itself. No Cloudflare stands before the API, so other values are the caller's word.
-    hop = (request.headers.get('x-forwarded-for') or '').split(',')[-1].strip()
-    if hop and len(hop) <= 64 and hop.isascii():
-        return _rate_address(hop)
-    return request.client.host if request.client and request.client.host else 'unknown'
 
 
 def _store(request: Request) -> TestAccountStore:
     return TestAccountStore(request.app.state.analytics_supabase)
-
-
-def _commons_origin() -> str:
-    for var in ('COMMONS_PUBLIC_ORIGIN', 'SITE_URL'):
-        configured = os.environ.get(var, '').strip().rstrip('/')
-        if configured.startswith('https://') or configured.startswith('http://127.0.0.1') or configured.startswith('http://localhost'):
-            return configured
-    return 'https://cozycommons.dev'
 
 
 def _allowed_commons_origins() -> set[str]:

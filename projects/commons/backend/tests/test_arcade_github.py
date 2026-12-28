@@ -21,7 +21,7 @@ from tests.test_arcade_package import package_bytes
 
 def _mock_github(monkeypatch, *, archive: bytes, tag: str = "v2026.12.12", asset_id: int = 4242,
                  asset_name: str = "cozy-arcade.tar.gz", redirect_url: str | None = None,
-                 token: str = "ghp_test_secret_token", missing: bool = False):
+                 token: str = "ghp_test_secret_token", missing: bool = False, prerelease: bool = False):
     calls: list[dict] = []
     cdn_url = redirect_url or f"https://objects.githubusercontent.com/assets/{asset_id}"
 
@@ -37,7 +37,7 @@ def _mock_github(monkeypatch, *, archive: bytes, tag: str = "v2026.12.12", asset
                 return httpx.Response(404, json={"message": "Not Found"})
             if request.url.path == f"/repos/cozycommons/arcade-games/releases/tags/{tag}":
                 return httpx.Response(200, json={
-                    "tag_name": tag,
+                    "tag_name": tag, "prerelease": prerelease,
                     "assets": [{"id": asset_id, "name": asset_name, "size": len(archive)}],
                 })
             if request.url.path == f"/repos/cozycommons/arcade-games/releases/assets/{asset_id}":

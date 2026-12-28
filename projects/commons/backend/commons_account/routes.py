@@ -8,12 +8,13 @@ from uuid import UUID
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer, SecurityScopes
 from route_usage import mark_verified_user
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from cc_mcp import connections
+from cli_auth.auth import SCOPES, CliIdentity, authenticate_cli_token
 from commons_account import profile
 from espn import accounts as espn_accounts, disney_login
 from espn.espn_client import EspnAuthError, EspnError
@@ -64,7 +65,7 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
 def require_live_user(user):
     """Runtime invariant: fail closed if a sensitive operation receives a locally
     verified `SessionUser` instead of a live-checked user from `current_user_live`."""
-    if user is None or isinstance(user, SessionUser):
+    if user is None or isinstance(user, (SessionUser, CliIdentity)):
         raise HTTPException(403, 'Live session verification is required for this action.')
     app_metadata = getattr(user, 'app_metadata', None)
     email = getattr(user, 'email', None)
@@ -76,12 +77,19 @@ def require_live_user(user):
     return user
 
 
-def current_user_live(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+def current_user_live(request: Request, security_scopes: SecurityScopes,
+                      credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
     """Verify the JWT locally first, then confirm the live session with Supabase Auth.
 
     Use for session revocation, third-party credential writes/deletes, device
     approval/revocation, and verified-email admin guards (`email_confirmed_at`).
     """
+    if credentials and credentials.credentials.startswith("czc_"):
+        scopes = security_scopes.scopes
+        if len(scopes) != 1 or scopes[0] not in SCOPES | {"cli:self"}:
+            raise HTTPException(401, SIGN_IN)
+        return authenticate_cli_token(client(request), credentials.credentials,
+                                      None if scopes[0] == "cli:self" else scopes[0])
     local = _verify_bearer(request, credentials)
     user = confirm_live(client(request), credentials.credentials, local.id)
     if getattr(user, 'is_anonymous', False):

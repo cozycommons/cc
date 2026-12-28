@@ -899,3 +899,22 @@ describe('KidsArcade', () => {
     expect(shelfReport.reloads).toBeGreaterThanOrEqual(1);
   });
 });
+
+it('launches the staged Kids package without caching its catalog', async () => {
+  const version = 'b'.repeat(64);
+  const answer = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => url.endsWith('/arcade/package?v=' + version)
+    ? Promise.resolve({ok: true, json: async () => ({...shared.bundle, version, staged: true, preview_digest: version})})
+    : answer(url, options));
+  render(<MemoryRouter initialEntries={['/arcade/kids?v=' + version]}><KidsArcade /></MemoryRouter>);
+  expect(await screen.findByText('bbbbbbbb')).toBeVisible();
+  expect(screen.getByRole('link', {name: 'Exit preview'})).toHaveAttribute('href', '/arcade/kids');
+  const play = await screen.findByRole('button', {name: 'Play Bubble Meadow'});
+  fireEvent.pointerEnter(play);
+  fireEvent.click(play);
+  await screen.findByTitle('Bubble Meadow game');
+  const calls = fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/sessions'));
+  expect(calls.length).toBeGreaterThan(0);
+  for (const [, options] of calls) expect(JSON.parse(options.body).version).toBe(version);
+  expect(JSON.stringify(localStorage)).not.toContain('Bubble Meadow');
+});

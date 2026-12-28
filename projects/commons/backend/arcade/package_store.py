@@ -714,10 +714,13 @@ class PackageStore:
                 result["parts"] = store_info["parts"]
             return result
 
-    def _fetch_github_bundle(self, repo: str, tag: str, *, sha256: str, asset_name: str | None = None):
+    def _fetch_github_bundle(self, repo: str, tag: str, *, sha256: str, asset_name: str | None,
+                             activate: bool, allow_prerelease: bool):
         if not DIGEST.fullmatch(sha256 or ""):
             raise ValueError("Invalid expected sha256 digest")
         asset = github_releases.resolve_release_asset(repo, tag=tag, asset_name=asset_name, max_bytes=MAX_UPLOAD)
+        if activate and asset.prerelease and not allow_prerelease:
+            raise ValueError("Activating a GitHub prerelease requires allow_prerelease")
         content = github_releases.download_release_asset(
             asset.repo, asset.asset_id, expected_size=asset.size, max_bytes=MAX_UPLOAD,
         )
@@ -726,12 +729,15 @@ class PackageStore:
             raise ValueError(f"GitHub release asset has sha256 {actual}, not {sha256}")
         return asset, content
 
-    def check_github(self, repo: str, tag: str, *, sha256: str, asset_name: str | None = None) -> dict:
+    def check_github(self, repo: str, tag: str, *, sha256: str, asset_name: str | None = None,
+                     activate: bool = True, allow_prerelease: bool = False) -> dict:
         """Fetch and validate a GitHub Release archive without storing or activating it."""
-        asset, content = self._fetch_github_bundle(repo, tag, sha256=sha256, asset_name=asset_name)
+        asset, content = self._fetch_github_bundle(
+            repo, tag, sha256=sha256, asset_name=asset_name, activate=activate, allow_prerelease=allow_prerelease,
+        )
         info = self.check(content)
         return {
-            **info,
+            **info, "digest": info["version"],
             "source": "github",
             "repo": asset.repo,
             "tag": asset.tag,
@@ -740,9 +746,12 @@ class PackageStore:
             "size": asset.size,
         }
 
-    def publish_github(self, repo: str, tag: str, user_id: str, *, sha256: str, asset_name: str | None = None) -> dict:
-        """Validate a GitHub Release archive, store only a tiny pointer in Storage, and activate it."""
-        asset, content = self._fetch_github_bundle(repo, tag, sha256=sha256, asset_name=asset_name)
+    def publish_github(self, repo: str, tag: str, user_id: str, *, sha256: str, asset_name: str | None = None,
+                       activate: bool = True, allow_prerelease: bool = False) -> dict:
+        """Validate a GitHub Release archive, store only a tiny pointer in Storage, and optionally activate it."""
+        asset, content = self._fetch_github_bundle(
+            repo, tag, sha256=sha256, asset_name=asset_name, activate=activate, allow_prerelease=allow_prerelease,
+        )
         with self.lock:
             digest = hashlib.sha256(content).hexdigest()
             bundle = self.loaded.get(digest) or self.prepare(content)
@@ -752,10 +761,11 @@ class PackageStore:
                 digest, asset.size, repo=asset.repo, asset_id=asset.asset_id,
                 tag=asset.tag, asset_name=asset.asset_name,
             )
-            # Always store/refresh the tiny (~250 B) pointer so Storage holds zero binary bytes.
-            self.client.storage.from_(BUCKET).upload(digest + ".tar.gz", pointer, file_options={
-                "content-type": "application/gzip", "upsert": "true",
-            })
+            # Staging an existing digest must never replace the backing object of a live build.
+            if activate or not self._blob_exists(digest):
+                self.client.storage.from_(BUCKET).upload(digest + ".tar.gz", pointer, file_options={
+                    "content-type": "application/gzip", "upsert": "true" if activate else "false",
+                })
             if not existing:
                 now = datetime.now(timezone.utc).isoformat()
                 self.client.table("arcade_package_versions").upsert({
@@ -763,19 +773,20 @@ class PackageStore:
                     "manifest_version": int(bundle.manifest.get("version", 2)),
                     "published_by": user_id, "published_at": now,
                 }, on_conflict="digest", ignore_duplicates=True).execute()
-            self.client.table("arcade_package").upsert({
-                "singleton": True, "digest": digest, "installed_by": user_id,
-                "installed_at": datetime.now(timezone.utc).isoformat(),
-            }).execute()
             self.keep(bundle)
-            self._active_epoch += 1
-            self.active, self.checked_at = digest, time.monotonic()
-            try:
-                self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, sweep_uploads=True)
-            except Exception:
-                logger.warning("Best-effort arcade storage prune after github publish failed", exc_info=True)
+            if activate:
+                self.client.table("arcade_package").upsert({
+                    "singleton": True, "digest": digest, "installed_by": user_id,
+                    "installed_at": datetime.now(timezone.utc).isoformat(),
+                }).execute()
+                self._active_epoch += 1
+                self.active, self.checked_at = digest, time.monotonic()
+                try:
+                    self.prune(keep_recent=AUTO_PRUNE_KEEP, dry_run=False, sweep_uploads=True)
+                except Exception:
+                    logger.warning("Best-effort arcade storage prune after github publish failed", exc_info=True)
             return {
-                "version": digest,
+                "version": digest, "digest": digest, "active": activate, "staged": not activate,
                 "games": summary(bundle),
                 "created": not existing,
                 "source": "github",
@@ -940,13 +951,22 @@ class PackageStore:
                 "active": digest == self.active_digest()}
 
     def versions(self) -> list[dict]:
-        rows = self.client.table("arcade_package_versions").select("digest,games,size,published_at")             .order("published_at", desc=True).limit(20).execute().data or []
+        stored = {row["name"] for row in _list_bucket(self.client.storage.from_(BUCKET)) if row.get("name")}
+        rows = (self.client.table("arcade_package_versions").select("digest,games,size,published_at")
+                .order("published_at", desc=True).execute().data or [])
         active = self.active_digest()
-        return [{**row, "active": row["digest"] == active} for row in rows]
+        return [{**row, "active": row["digest"] == active} for row in rows
+                if row["digest"] + ".tar.gz" in stored]
+
+    def stored_version(self, digest: str) -> Package | None:
+        """Pruning leaves SQL history and may leave running players with a cached copy."""
+        if not DIGEST.fullmatch(digest) or not self._blob_exists(digest):
+            return None
+        return self.version(digest)
 
     def activate(self, digest: str, user_id: str) -> dict:
         """Make an already published version the one new launches get (rollback)."""
-        bundle = self.version(digest)
+        bundle = self.stored_version(digest)
         if bundle is None:
             raise ValueError("No published version has that digest")
         with self.lock:

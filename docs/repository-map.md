@@ -102,7 +102,10 @@ Courtside, the self-hosted fantasy basketball lab, lives in a standalone reposit
 
 - `packages/design-system/`: shared design styles and explorations. `packages/cozy-app/`: [Cozy App SDK](apps/SDK.md).
 - `packages/cozy-perf/`: [load tracking and photo codes](../packages/cozy-perf/README.md), used by `projects/commons/web/src/perf/`
-  and `projects/commons/backend/cozy_perf/`. `packages/cozy-cli/`: [the `cozy perf` command](../packages/cozy-cli/README.md).
+  and `projects/commons/backend/cozy_perf/`.
+- [Cozy CLI](../packages/cozy-cli/README.md) in `packages/cozy-cli/` provides `cozy auth`, `cozy arcade` and `cozy perf`.
+  `projects/commons/backend/cli_auth/` serves device approval and revocable keys at `/cli`.
+  Manage them on `/account`. Admins preview stored Arcade versions at `/arcade?v=<digest>`.
 - `infra/apps/edge/`: shared Cloudflare ingress Worker and the [Cozy App manifest](../infra/apps/edge/apps.json).
 - `infra/apps/perf-ingest/`: [public Worker](../infra/apps/perf-ingest/README.md) that takes perf events and answers `cozy perf`, apart from the edge and the VPS.
 - `infra/api-egress/`: [outbound access](api-egress.md) for the shared API.

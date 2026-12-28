@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
+import {ArcadeLink as Link} from './PackagePreview.jsx';
 import { Gamepad2, Rocket, Save, UserRound } from 'lucide-react';
 
 const TABS = [

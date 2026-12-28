@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {Link, useLocation, useNavigate, useSearchParams} from 'react-router-dom';
+import {useLocation, useNavigate, useSearchParams} from 'react-router-dom';
+import {ArcadeLink as Link, PackagePreview, usePreviewDigest} from './PackagePreview.jsx';
 import {House, Moon, Settings, Sun} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
@@ -154,6 +155,7 @@ export default function Arcade() {
   const [session, setSession] = useState(undefined);
   const owner = useRef(undefined);
   const guest = session === null;
+  const signedInId = session?.user.id;
   const [settings, setSettings] = useState(null);
   const {profile: identity} = useCommonsIdentity();
   const photo = session ? identity?.avatar_url : null;
@@ -179,10 +181,11 @@ export default function Arcade() {
   const route = useLocation();
   const navigate = useNavigate();
   const signInHref = '/account?next=' + encodeURIComponent(route.pathname + route.search);
+  const preview = usePreviewDigest();
   const requestedGame = search.get('game');
   // A challenge link's join code (the frame builds the link as ?game=...&room={code}).
   const joinRoom = search.get('room');
-  const listing = bundle ?? catalog;
+  const listing = bundle ?? (preview ? null : catalog);
   const ready = guest ? Boolean(bundle) : Boolean(session && settings && bundle);
   const modes = listing?.games?.length ? listing.games : listing?.installed ? [{id: 'sprint', title: 'Sprint'}] : [];
   const rstrisHub = rstrisHubFor(modes);
@@ -434,11 +437,13 @@ export default function Arcade() {
     else if (catalogError) setError(catalogError);
   }, [guest, catalog, catalogError]);
   useEffect(() => {
-    if (!session) return;
+    if (!signedInId) return;
     let cancelled = false;
+    setBundle(null);
+    setError('');
     Promise.all([
       request('profile'),
-      request('package'),
+      request(preview ? 'package?v=' + preview : 'package'),
       request('external').catch(() => ({services: []})),
     ]).then(([profile, installed, ext]) => {
       if (cancelled) return;
@@ -447,7 +452,7 @@ export default function Arcade() {
       setExternalServices(Array.isArray(ext?.services) ? ext.services : []);
     }).catch(err => {if (!cancelled) setError(err.message);});
     return () => {cancelled = true;};
-  }, [session?.user.id]);
+  }, [signedInId, request, preview]);
   async function launchExternal(serviceId) {
     if (!session || launchingExternal) return;
     setLaunchingExternal(serviceId); setError('');
@@ -575,7 +580,7 @@ export default function Arcade() {
     routeVersion.current += 1;
     returnToModes();
     setPanel(null); setCoopRoom(null);
-  }, [requestedGame, invite]);
+  }, [requestedGame, invite, preview]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
   const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
   const shooter = launch?.kind === 'flash' && Boolean(launch.input?.targets?.jump);
@@ -636,7 +641,7 @@ export default function Arcade() {
     const launchRoute = routeVersion.current;
     const stillHere = () => owner.current === launchOwner && routeVersion.current === launchRoute;
     const targetGame = options?.game || game;
-    const targetVersion = options?.version || null;
+    const targetVersion = options?.version || bundle?.preview_digest || null;
     activeLoad.current?.abandoned();
     const load = beginLoad(targetGame, targetVersion || bundle?.version);
     activeLoad.current = load;
@@ -651,10 +656,10 @@ export default function Arcade() {
       const payload = {game: targetGame};
       if (room) payload.room = room;
       if (room && options.rejoin === true) payload.rejoin = true;
-      if (targetVersion && !ephemeral) payload.version = targetVersion;
+      if (targetVersion && !guest) payload.version = targetVersion;
       const target = bundle?.games?.find(item => item.id === targetGame);
       if (target?.kind === 'web_bundle') setOpening(target);
-      const next = await request(ephemeral ? 'guest/sessions' : 'sessions', 'POST', payload, load.nextId());
+      const next = await request(ephemeral && !payload.version ? 'guest/sessions' : 'sessions', 'POST', payload, load.nextId());
       if (!stillHere()) {setOpening(null); return;}
       load.session();
       rememberGame(targetGame);
@@ -722,7 +727,7 @@ export default function Arcade() {
         headers:{Authorization:'Bearer ' + data.session.access_token, 'Content-Type':'application/gzip'}, body:file});
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || 'Unable to install the game package.');
-      setBundle(await request('package'));
+      setBundle(await request(preview ? 'package?v=' + preview : 'package'));
     } catch (err) {setError(err.message);}
     finally {setInstalling(false);}
   }
@@ -851,7 +856,7 @@ export default function Arcade() {
       return next;
     });
   }
-  const installer = bundle?.can_install && <label className="arcade-install">Install game package
+  const installer = !preview && bundle?.can_install && <label className="arcade-install">Install game package
     <input type="file" accept=".tar.gz,application/gzip" disabled={installing} onChange={event => install(event.target.files[0])}/>
     {installing && <span role="status">Installing…</span>}</label>;
   const recentBest = runs.reduce((best, run) => {
@@ -970,6 +975,7 @@ export default function Arcade() {
           onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
       </div>
     </div>}
+    {!launch && <PackagePreview bundle={bundle} />}
     {error && <p className="arcade-error" role="alert">{error}{stamp(error)}</p>}
     {opening && <div className="arcade-opening"><GameLoading game={opening} art={<GameCover game={opening} />} /></div>}
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
