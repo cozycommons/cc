@@ -1,6 +1,7 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, it, expect } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { describe, it, expect, vi } from 'vitest';
 import {
   computeFlowLayout,
   defineFixture,
@@ -20,9 +21,13 @@ import {
 import CanvasEntry from './CanvasEntry.jsx';
 import {
   DiceCanvasProject,
+  PlayerProfileScreen,
   diceLiveTiedFixture,
   dicePlayerFixture,
 } from '../dice/dice.canvas.js';
+import PlayerProfile from '../dice/pages/PlayerProfile.jsx';
+
+vi.mock('../contexts/SupabaseContext', () => ({ useSupabase: () => ({ supabase: null }) }));
 
 describe('@cozy/canvas SDK & Dice pilot', () => {
   it('matches HTTP fixture handlers and lets extended fixtures override base handlers', async () => {
@@ -91,6 +96,28 @@ describe('@cozy/canvas SDK & Dice pilot', () => {
     expect(screen.getByRole('heading', { name: 'Live Referee Scoring' })).toBeInTheDocument();
     expect(screen.getByText('PLANNED SCREEN')).toBeInTheDocument();
     expect(DiceCanvasProject.flows).toHaveLength(3);
+  });
+
+  it('renders the Dice profile artboard with fixture-backed partner and rating data', async () => {
+    const { fixture } = PlayerProfileScreen.states.default;
+    vi.stubGlobal('fetch', createFixtureFetch(fixture));
+    try {
+      render(
+        <MemoryRouter initialEntries={[PlayerProfileScreen.route]}>
+          <Routes>
+            <Route path="/dice/profile/:userId" element={<PlayerProfile auth={fixture.auth} />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      const partner = await screen.findByRole('link', { name: 'Best partner' });
+      expect(partner).toHaveTextContent(/Bea · 9–3 together/);
+      const progress = screen.getByLabelText('Rating progress');
+      expect(within(progress).getByText('+14')).toBeInTheDocument();
+      expect(screen.queryByText(/undefined/)).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('loads every Workout artboard from the same-origin synthetic preview', () => {

@@ -156,6 +156,20 @@ describe('the second copy of a load report', () => {
     expect(events()).toMatchObject([CHUNK, {outcome: 'painted'}]);
     expect(outbox()).toEqual([]);
   });
+
+  it('never sends or queues events on Canvas preview routes or fixtures', async () => {
+    for (const url of ['/__canvas', '/canvas/dice', '/dice?__canvas_fixture=dice.player']) {
+      window.history.replaceState(null, '', url);
+      const sender = createSender(INGEST);
+      senders.push(sender);
+      sender.emit(CHUNK);
+      sender.flush();
+      sender.leave();
+    }
+    await settle();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(outbox()).toEqual([]);
+  });
 });
 
 describe('how a load failed', () => {

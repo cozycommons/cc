@@ -30,10 +30,10 @@ it('handles lazy rejection and shows an error when the reload budget is exhauste
   expect(importer).toHaveBeenCalledOnce();
   // The loading screen may wait for a later reload. The error screen, which someone may be reading, may not.
   expect(recoverChunkLoad.mock.calls).toEqual([[error, { fullPage: true }], [error, { fullPage: false }]]);
-  // Sent by a page that knows no session.
-  expect(emit.mock.calls).toEqual([[{
+  // Sent synchronously by a page that knows no session (chunk failures must not depend on another import).
+  expect(emit.mock.calls).toEqual([[expect.objectContaining({
     trace: expect.stringMatching(/^[0-9a-f]{16}$/), stage: 'chunk', status: 'error', error_class: 'chunk_load', photo_code: code, surface: 'commons',
-  }]]);
+  })]]);
 });
 
 it('names a crash as one, makes no request, and copies the code', async () => {
@@ -99,16 +99,37 @@ it.each([
   }
 });
 
-it('uses the Kids retry screen with a scannable report and records a tap on the same trace', () => {
+it('uses the Kids retry screen with a scannable report and records a tap on the same trace', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const emit = vi.spyOn(sender, 'emit');
   const Broken = () => { throw new TypeError('failed'); };
   render(<ChunkErrorBoundary renderIncident={incident => <KidsOpening incident={incident} />}><Broken /></ChunkErrorBoundary>);
   const alert = screen.getByRole('alert');
   expect(alert.textContent).not.toMatch(/CZ-|UTC|build|js_error/);
+  await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(1));
   const [event] = emit.mock.calls[0];
   expect(readQr(screen.getByRole('button', {name: 'Copy game report'}).querySelector('svg'))).toContain(event.photo_code);
   fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
   expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({status: 'retry', trace: event.trace}));
   expect(screen.getByRole('progressbar')).toBeVisible();
+});
+
+it('attaches scrubbed error_detail, stack, device, and route breadcrumb on render crashes', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const emit = vi.spyOn(sender, 'emit');
+  window.history.replaceState(null, '', '/dice/match?token=secret123');
+  const Broken = () => { throw new TypeError('Cannot read foo with Bearer eyJhbGciOiJIUzI1NiJ9.abc.def'); };
+  try {
+    render(<ChunkErrorBoundary><Broken /></ChunkErrorBoundary>);
+    await vi.waitFor(() => expect(emit).toHaveBeenCalledTimes(1));
+    const [event] = emit.mock.calls[0];
+    expect(event.error_class).toBe('js_error');
+    expect(event.error_detail).toBe('TypeError: Cannot read foo with Bearer <secret>');
+    expect(event.stack).toContain('Broken');
+    expect(event.device).toMatch(/^\d+x\d+ dpr=/);
+    expect(event.breadcrumbs).toEqual(['+0.0s route:/dice/match']);
+    expect(JSON.stringify(event)).not.toMatch(/secret123|eyJhbGci/);
+  } finally {
+    window.history.replaceState(null, '', '/');
+  }
 });
