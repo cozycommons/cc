@@ -160,3 +160,38 @@ test('a server that is down, slow to parse or strange is INCONCLUSIVE', async (t
   const bare = await serve(t, () => null);
   assert.match((await cozyJson(['tail'], signedIn(bare))).error, /neither/);
 });
+
+test('pager reads only open page counts and safe delivery errors', async t => {
+  const page = {id: 2, count: 3, told: 1, failed_sends: 1, closed_at: null, launches: [{name: 'private-name'}], delivery_error: 'http_429_relay_http_502'};
+  const api = await serve(t, () => ({json: {configured: true, relay_configured: true, fixer: true, pages: [page, {...page, closed_at: 'yesterday'}]}}));
+  const status = await cozyJson(['pager'], signedIn(api));
+  assert.equal(status.code, 1);
+  assert.deepEqual(status.pages, [{id: 2, count: 3, told: 1, failed_sends: 1, delivery_error: 'http_429_relay_http_502'}]);
+  assert.equal(status.relay_configured, true);
+  assert.equal(api.asked[0].method, 'GET');
+  assert.equal(api.asked[0].path, '/v1/pager');
+  page.delivery_error = 'private-name';
+  assert.equal((await cozyJson(['pager'], signedIn(api))).pages[0].delivery_error, 'unknown');
+  page.closed_at = 'now';
+  assert.equal((await cozyJson(['pager'], signedIn(api))).code, 0);
+});
+
+test('only --test posts a pager probe and a failed probe exits 1', async t => {
+  const result = {configured: true, relay_configured: true, channel: 'relay', direct_error: 'http_503', delivery_error: null, ok: true, topic: 'private-topic'};
+  const api = await serve(t, () => ({json: result}));
+  const deps = signedIn(api);
+  assert.equal((await cozyJson(['pager', '--via', 'relay'], deps)).code, 2);
+  assert.equal((await cozyJson(['pager', '--test', '--via', 'bad'], deps)).code, 2);
+  assert.equal(api.asked.length, 0);
+  const probe = await cozyJson(['pager', '--test'], deps);
+  assert.equal(probe.code, 0);
+  assert.equal(probe.direct_error, 'http_503');
+  assert.equal(probe.channel, 'relay');
+  assert.doesNotMatch(JSON.stringify(probe), /private|admin-token/);
+  assert.deepEqual(api.asked[0], {method: 'POST', path: '/v1/pager/test', auth: 'Bearer admin-token', query: {}, body: '{}'});
+  Object.assign(result, {ok: false, direct_error: null, delivery_error: 'relay_http_429'});
+  const failure = await cozy(['pager', '--test', '--via', 'relay'], deps);
+  assert.equal(failure.code, 1);
+  assert.match(failure.out, /relay_http_429/);
+  assert.deepEqual(JSON.parse(api.asked[1].body), {via: 'relay'});
+});

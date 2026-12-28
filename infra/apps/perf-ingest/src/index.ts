@@ -11,6 +11,7 @@ export interface Env {
   PERF_TICKET_SECRET?: string;
   PERF_INGEST_SECRET?: string;
   PERF_CLI_READ_KEY?: string;
+  PERF_PAGER_ADMIN_KEY?: string;
 }
 
 const MOST_BEACON_BYTES = 4096;
@@ -107,13 +108,35 @@ async function archive(env: Env, day: string) {
   return new Response(stream, { headers: { ...HEADERS, "Content-Type": "application/x-ndjson", "X-Cozy-Perf-Count": String(rows) } });
 }
 
-async function read(request: Request, env: Env, url: URL) {
-  if (request.method !== "GET") return refuse(405, "Method not allowed", { Allow: "GET" });
-  const key = usable(env.PERF_CLI_READ_KEY);
+async function authorize(request: Request, secret: string | undefined) {
+  const key = usable(secret);
   if (!key) return refuse(503, "Not set up");
   const token = /^Bearer ([\x21-\x7e]{1,512})$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
   if (!token || !await sameText(token, key)) return refuse(401, "Authentication required", { "WWW-Authenticate": "Bearer" });
 
+  return null;
+}
+
+async function testPager(request: Request, env: Env) {
+  if (request.method !== "POST") return refuse(405, "Method not allowed", { Allow: "POST" });
+  const denied = await authorize(request, env.PERF_PAGER_ADMIN_KEY);
+  if (denied) return denied;
+  const raw = await readBody(request, 256);
+  if (!raw) return refuse(413, "Too large");
+  if (raw.length && request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+    return refuse(415, "Send application/json");
+  }
+  const body = raw.length ? record(parseJson(raw)) : {};
+  if (!body || Object.keys(body).some(key => key !== "via")) return refuse(422, "Expected a pager test request");
+  const { via = "auto" } = body;
+  if (via !== "auto" && via !== "relay") return refuse(422, "Choose auto or relay");
+  return json(await env.PERF_APP.testPager(via));
+}
+
+async function read(request: Request, env: Env, url: URL) {
+  if (request.method !== "GET") return refuse(405, "Method not allowed", { Allow: "GET" });
+  const denied = await authorize(request, env.PERF_CLI_READ_KEY);
+  if (denied) return denied;
   const { PERF_APP: perf } = env;
   const { searchParams: query } = url;
   const [name, id, action] = url.pathname.slice("/v1/".length).split("/");
@@ -157,6 +180,7 @@ export default {
       if (url.pathname === "/v1/health") {
         return request.method === "GET" ? json({ ok: true, app: "perf-ingest" }) : refuse(405, "Method not allowed", { Allow: "GET" });
       }
+      if (url.pathname === "/v1/pager/test") return await testPager(request, env);
       if (url.pathname === "/v1/events" && request.method === "POST") {
         const type = request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase();
         if (type === "text/plain") return await beacon(request, env);
