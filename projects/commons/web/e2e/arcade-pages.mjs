@@ -57,8 +57,9 @@ const PAGES = {
   '/arcade/openbf/tat2-bo1234': [5, 0, 5], '/arcade?game=boxhead': [5, 11, 5], '/arcade?game=battle-practice': [4, 3, 1],
   '/arcade/h1': [3, 1, 3], '/arcade?game=handheld': [2, 0, 2], '/arcade?game=pokemon-gen1': [2, 0, 2],
 };
-// A tab spends about half of each step waiting for its page to go quiet, so there can be more tabs than cores.
-const TABS = Math.min(6, Math.max(1, Math.floor(1.5 * availableParallelism() / VISITORS.length)));
+// A tab spends most of each step waiting for its page to go quiet, so there can be more tabs than cores: nine tabs keep
+// four cores about 70% busy.
+const TABS = Math.min(9, Math.max(1, Math.floor(2.25 * availableParallelism() / VISITORS.length)));
 // Tetris Friends opens on its own mode menu, under the name its package gives it.
 const SAME_GAME = {'Blocks and Friends': 'Tetris Friends'};
 
@@ -152,10 +153,13 @@ function helpers() {
     started: () => document.querySelector('.arcade-board iframe, .kids-frame')?.title.replace(/ game$/, '') || null,
     unfinished: () => document.readyState !== 'complete' || Boolean(document.querySelector('.arcade-skel, .is-opening')) || /^(Opening|Loading|Starting)\b.*…$/im.test(document.querySelector('#root')?.innerText || ''),
     // A slow computer can leave gaps between updates, so this waits for a free moment first.
+    // Reading the page's text is slow, so it waits out the last change before it looks.
     async busy(quietMs) {
-      if (this.unfinished()) return true;
+      const changing = () => performance.now() - changed < quietMs;
+      if (changing()) await new Promise(resolve => setTimeout(resolve, quietMs - (performance.now() - changed)));
+      if (changing() || this.unfinished()) return true;
       await new Promise(resolve => requestIdleCallback(resolve, {timeout: 500}));
-      return performance.now() - changed < quietMs || this.unfinished();
+      return changing() || this.unfinished();
     },
     problems() {
       const found = [];
@@ -223,25 +227,26 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
   const seed = signedIn ? `localStorage.setItem('sb-127-auth-token', ${JSON.stringify(JSON.stringify(session()))});localStorage.setItem('arcade.recent', ${JSON.stringify(JSON.stringify([{id: 'boxhead-rooms', at: Date.now()}, {id: 'mw2-maps', at: Date.now()}]))});` : '';
   await send('Page.addScriptToEvaluateOnNewDocument', {source: `if (location.origin === ${JSON.stringify(base)}) {localStorage.clear();sessionStorage.clear();${seed}}\n(${helpers})()`});
 
-  async function settle() {
+  // With "toPress" the page only has to be ready for a click, which checks its own target. What the click does gets the full wait.
+  async function settle(toPress = false) {
     const deadline = performance.now() + PATIENCE;
-    const quiet = () => loaded && (flags.live || !pending.size) && performance.now() - lastEvent > (flags.live ? 400 : 200);
-    await sleep(60);
+    const [network, page] = flags.live ? [400, 350] : toPress ? [80, 100] : [200, 250];
+    const quiet = () => loaded && (flags.live || !pending.size) && performance.now() - lastEvent > network;
     while (performance.now() < deadline) {
-      if (quiet() && await run('busy', flags.live ? 350 : 250).catch(() => true) === false && quiet()) return true;
-      await sleep(40);
+      if (quiet() && await run('busy', page).catch(() => true) === false && quiet()) return true;
+      await sleep(20);
     }
     return false;
   }
   async function until(ready) {
     for (const deadline = performance.now() + PATIENCE; performance.now() < deadline; await sleep(50)) if (await ready().catch(() => false)) return;
   }
-  async function open(path) {
+  async function open(path, toPress = false) {
     errors = [];
     loaded = false;
     pending.clear();
     await send('Page.navigate', {url: base + path});
-    return settle();
+    return settle(toPress);
   }
   async function check(step, settled) {
     const at = await where();
@@ -250,9 +255,9 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
     const path = at.slice(base.length);
     if (!settled) problems.push(`${step}: still loading after ${PATIENCE / 1000} seconds`);
     let wrong = await run('problems');
-    if (wrong.length) {
-      // Look twice: something can still be on its way in.
-      await sleep(1000);
+    // Look again for a second: something can still be on its way in.
+    for (let looks = 0; wrong.length && looks < 5; looks += 1) {
+      await sleep(200);
       const again = await run('problems');
       wrong = wrong.filter(problem => again.includes(problem));
     }
@@ -269,18 +274,19 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
     let spot = await find();
     for (const deadline = performance.now() + PATIENCE / 2; spot && performance.now() < deadline;) {
       const before = String(spot);
-      await sleep(80);
+      await sleep(40);
       spot = await find();
       if (Array.isArray(spot) && String(spot) === before) break;
     }
     if (spot === 'covered' && brief) return 'covered';
     if (!Array.isArray(spot)) {if (spot || !brief) problems.push(`${step}: ${spot ? 'something covers it' : 'it is gone'}`); return false;}
     errors = [];
-    lastEvent = performance.now();
     pressed = null;
     const [x, y] = spot;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', {type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1});
     for (let tries = 0; pressed === null && tries < 50; tries += 1) await sleep(20);
+    // The quiet wait starts once the press has landed, so an error that follows it is still caught.
+    lastEvent = performance.now();
     return pressed ? 'hit' : 'missed';
   }
 
@@ -386,7 +392,7 @@ async function visit(chrome, base, visitor) {
   // The page can move just as the click lands, so a miss starts the step again.
   async function reach(tab, {path, target, via}, step) {
     for (let tries = 0; tries < 3; tries += 1) {
-      await tab.open(path);
+      await tab.open(path, true);
       if (via) {
         const shown = await tab.click(via.kind, via, step);
         if (!shown || !await tab.settle()) return null;
