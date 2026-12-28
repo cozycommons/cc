@@ -55,8 +55,29 @@ it('hides ghosts and moves on after a miss in test mode', async () => {
   expect(screen.getByText(/^0 of 1 placements/)).toBeInTheDocument();
   expect(screen.getByText(/Next L I J O S/)).toBeInTheDocument();
   expect(ghost()).toBeNull();
+  // Still the same piece's turn, but the T is in hold now and the L is in play.
   await key('KeyC');
-  expect(screen.getByText(/Next L I J O S/)).toBeInTheDocument();
+  expect(screen.getByText('Hold T · Next I J O S')).toBeInTheDocument();
+  expect(screen.getByText(/^0 of 1 placements/)).toBeInTheDocument();
+});
+
+it('takes the ghost away with the piece it was for', async () => {
+  const {press, key, ghost} = open();
+  await press('Build a T slot');
+  expect(ghost()).toBe('0.75');
+  expect(screen.getByText('Hold – · Next T L I J O S')).toBeInTheDocument();
+  await key('KeyC');
+  expect(ghost()).toBeNull();
+  expect(screen.getByText('Hold Z · Next L I J O S')).toBeInTheDocument();
+});
+
+it('keeps the ghost of a hold after the hold', async () => {
+  const {press, key, ghost} = open('BA');
+  await press('Open the garbage hole');
+  expect(screen.getByText(/Hold first for the ghost/)).toBeInTheDocument();
+  await key('KeyC');
+  expect(ghost()).toBe('0.75');
+  expect(screen.queryByText(/Hold first/)).toBeNull();
 });
 
 it('offers the drills of the chosen rank and says when the coach cannot start', async () => {
@@ -361,4 +382,57 @@ it('remembers the rank and starts at B–A', () => {
   expect(savedRank()).toBe('SSU');
   localStorage.setItem('arcade.coach.rank', 'constructor');
   expect(savedRank()).toBe('BA');
+});
+
+it('keeps the drill when its own rank or rules are picked again', async () => {
+  const {press, key} = open();
+  await press('Build a T slot');
+  await key('Space');
+  await press('S');
+  await press('Friends');
+  expect(screen.getByRole('application')).toBeInTheDocument();
+  expect(screen.getByText(/of 1 placements/)).toBeInTheDocument();
+});
+
+it('leaves the keyboard on the board when a move button is clicked', async () => {
+  const {press} = open();
+  await press('Build a T slot');
+  for (const name of ['Left', 'Rotate right', 'Drop']) {
+    expect(fireEvent.mouseDown(screen.getByRole('button', {name}))).toBe(false);
+  }
+});
+
+/** Every piece of a test ends where it spawned, so the drill ends one way or the other. */
+async function finish(page, name, place = () => page.press('Drop')) {
+  await page.press(name);
+  await page.press('Test mode (no ghosts)');
+  for (let drop = 0; drop < 12 && !screen.queryByRole('button', {name: 'Again'}); drop++) await place();
+  expect(screen.getByRole('button', {name: 'Again'})).toBeInTheDocument();
+}
+
+it('says that a drill is over and does not lose the keyboard with the Drop button', async () => {
+  const page = open('DC');
+  let live;
+  await finish(page, 'Keep it flat', () => {
+    screen.getByRole('button', {name: 'Drop'}).focus();
+    live ??= screen.getByRole('application').parentElement.querySelector(':scope > [aria-live]');
+    return page.press('Drop');
+  });
+  expect(live).toHaveTextContent(/^Drill finished\.\d of 7 placements/);
+  expect(screen.getByRole('application')).toHaveFocus();
+  await page.press('Again');
+  expect(screen.queryByText('Drill finished.')).toBeNull();
+}, 20000);
+
+it('says when a drill was lost', async () => {
+  const page = open('SSU');
+  await finish(page, 'Survive the attack');
+  expect(screen.getByText('You topped out.')).toBeInTheDocument();
+  expect(screen.queryByText('Drill finished.')).toBeNull();
+}, 20000);
+
+it('announces that drills stopped and how to go on', () => {
+  render(<TetrisDrills rank="DC" onRank={() => {}} connect={() => {throw new Error('no workers');}} />);
+  fireEvent.click(screen.getByRole('button', {name: 'Keep it flat'}));
+  expect(screen.getByRole('alert')).toHaveTextContent(/unavailable in this browser\..*Choose a drill to try again\./);
 });

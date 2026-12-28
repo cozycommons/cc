@@ -4,10 +4,12 @@ from pathlib import Path
 import sys
 
 from .jobs import Registry
+from .process import lower_priority
 from .queue import encode
 
 
 def main():
+    lower_priority()
     directory = Path(sys.argv[1])
     request = json.loads((directory / 'request.json').read_text())
     job = Registry.load(request['modules']).get(request['type'])

@@ -1,6 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {createGhostFade, friendsStatus, isLeague, leagueStatus, lockFacts, moveCells} from './coach-rules.js';
-import {CoachBoard, RankPicker, RulesPicker} from './CoachPanel.jsx';
+import {CoachBoard, keepFocus, RankPicker, RulesPicker} from './CoachPanel.jsx';
 import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {startCoach} from './wasm-coach.js';
 
@@ -15,6 +15,12 @@ const MOST_INPUTS = 2047;
 function reasonsFor({headline, bullets}, topic) {
   const lesson = headline.topic !== topic && bullets.find(reason => reason.topic === topic);
   return [headline, ...(lesson ? [lesson] : [])].map(({text}) => text);
+}
+
+/** Hold and the queue as they are now. A piece that came in with a hold has already changed them. */
+function shownQueue({active, hold, queue}, pose) {
+  if (!pose?.held) return {hold, queue};
+  return {hold: active, queue: hold ? queue : queue.slice(1)};
 }
 
 /**
@@ -56,7 +62,7 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
       // An input that did nothing is not worth repeating.
       if (pose.blocked && asked.inputs.length === length) asked.inputs.pop();
       if (pose.top_out) turn.current = null;
-      setGame(now => ({...now, pose, over: Boolean(pose.top_out)}));
+      setGame(now => ({...now, pose, over: Boolean(pose.top_out), lost: Boolean(pose.top_out)}));
     } catch (error) {failed(asked, error);}
   }
   function take(position) {
@@ -74,13 +80,16 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
     }
     const position = startPosition(next);
     setDrill(next); setTest(unaided);
-    setGame({position, pose: null, over: false, fade: createGhostFade(), tries: 0, good: 0, report: null, outcome: null, best: null});
+    setGame({position, pose: null, over: false, lost: false, fade: createGhostFade(), tries: 0, good: 0, report: null, outcome: null, best: null});
     take(position);
   }
   const position = game?.position;
   // Each start has its own fade. The board only exists once the first one is on the page.
   const started = game?.fade;
   useEffect(() => {if (started) well.current?.focus();}, [started]);
+  // The last drop takes its button off the page, and the focus with it.
+  const over = game?.over;
+  useEffect(() => {if (over && document.activeElement === document.body) well.current?.focus();}, [over]);
   useEffect(() => {
     if (!position?.active) return;
     let current = true;
@@ -94,14 +103,14 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
   async function drop(asked) {
     asked.judging = true;
     try {
-      const {lock} = await client.current.play({state: asked.position, inputs: [...asked.inputs, 'hard_drop']});
+      const {lock, top_out: lost} = await client.current.play({state: asked.position, inputs: [...asked.inputs, 'hard_drop']});
       if (asked !== turn.current) return;
       const {played, outcome, position: next} = lock;
       const report = await client.current.explainMove({state: asked.position, played, spins: [played.spin], rank});
       if (asked !== turn.current) return;
       const good = report.estimated_advantage.about_equal;
       // Outside a test the piece comes back until it is placed well.
-      const moved = good || test ? {position: next, best: null, over: !next.active} : {};
+      const moved = good || test ? {position: next, best: null, over: !next.active, lost: Boolean(lost)} : {};
       game.fade.record(report);
       setGame(now => ({...now, report, outcome, tries: now.tries + 1, good: now.good + good, pose: null, ...moved}));
       take(good || test ? next : asked.position);
@@ -124,8 +133,11 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
   }
   const pose = game?.pose;
   const opacity = game?.fade?.opacity(test) ?? 0;
+  // Hold works once per piece, so after it a ghost for the piece that went away is out of reach.
+  const ghost = opacity > 0 && game.best && (game.best.hold || !pose?.held) ? game.best : null;
+  const shown = position && shownQueue(position, pose);
   const layers = !pose?.active ? [] : [
-    ...(opacity && game.best ? [{kind: 'ghost', cells: moveCells(game.best), opacity}] : []),
+    ...(ghost ? [{kind: 'ghost', cells: moveCells(ghost), opacity}] : []),
     {kind: 'shadow', cells: pose.landing},
     {kind: 'piece', cells: pose.cells},
   ];
@@ -139,7 +151,7 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
       {DRILLS.filter(each => each.rank === rank && rulesOf(each) === rules).map(each => <button type="button" key={each.id}
         aria-pressed={drill?.id === each.id} onClick={() => begin(each)}>{each.title}</button>)}
     </div>
-    {game?.failed && <p>Drills are unavailable in this browser.</p>}
+    {game?.failed && <div role="alert"><p>Drills are unavailable in this browser.</p><p className="arcade-note">Choose a drill to try again.</p></div>}
     {position && <>
       <p>{drill.goal}</p>
       <div className="arcade-actions"><button type="button" aria-pressed={test} onClick={() => begin(drill, !test)}>Test mode (no ghosts)</button></div>
@@ -152,18 +164,21 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
         }}>
         <CoachBoard position={position} layers={layers} rows={22} label={`${drill.title} well`} />
       </div>
-      <p className="arcade-note">Hold {position.hold ?? '–'} · Next {position.queue.join(' ') || '–'}
+      <p className="arcade-note">Hold {shown.hold ?? '–'} · Next {shown.queue.join(' ') || '–'}
         {!league && friendsStatus(position, rank).map(text => ` · ${text}`)}
-        {opacity > 0 && game.best?.hold && !pose?.held && ' · Hold first for the ghost'}</p>
+        {ghost?.hold && !pose?.held && ' · Hold first for the ghost'}</p>
       {facts[0].length > 0 && <p className="arcade-note">{facts[0].join(' · ')}</p>}
       {!game.over ? <div className="arcade-actions coach-keys">{Object.entries(BUTTONS).filter(([action]) => offered(action)).map(([action, [label, name]]) =>
-        <button type="button" key={action} aria-label={name} onClick={() => act(action)}>{label}</button>)}</div> :
+        <button type="button" key={action} aria-label={name} onMouseDown={keepFocus} onClick={() => act(action)}>{label}</button>)}</div> :
         <button type="button" onClick={() => begin(drill)}>Again</button>}
       <div role="status">{(game.report ? reasonsFor(game.report, drill.topic) :
         [`Use the arrow keys, Z, X, C and Space while the board is selected.${league ? ' A turns the piece 180°.' : ''}`])
         .map(text => <p key={text}>{text}</p>)}</div>
       {facts[1].length > 0 && <p className="arcade-note">Your last lock: {facts[1].join(' · ')}</p>}
-      {game.tries > 0 && <p className="arcade-note">{game.good} of {game.tries} placements were as good as the best.</p>}
+      <div aria-live="polite">
+        {game.over && <p>{game.lost ? 'You topped out.' : 'Drill finished.'}</p>}
+        {game.tries > 0 && <p className="arcade-note">{game.good} of {game.tries} placements were as good as the best.</p>}
+      </div>
     </>}
   </section>;
 }

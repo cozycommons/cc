@@ -5,6 +5,23 @@ import subprocess
 import threading
 import time
 
+NICE_INCREMENT = 5
+THREAD_VARIABLES = ('CC_JOB_CPU', 'OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS', 'FFMPEG_THREADS')
+
+
+def job_environment(base, cpu):
+    """A handler environment whose thread pools default to the job's CPU budget."""
+    return {**base, **dict.fromkeys(THREAD_VARIABLES, str(max(1, int(cpu))))}
+
+
+def lower_priority():
+    """Yield to interactive work on the host. Runs inside the handler process, because
+    a Popen preexec_fn can deadlock in a worker that has other threads."""
+    try:
+        os.nice(NICE_INCREMENT)
+    except (AttributeError, OSError):
+        pass  # Unsupported or not permitted: run at the inherited priority.
+
 
 def run(command, log, timeout, heartbeat, *, env=None, interval=15):
     stopped = threading.Event()
