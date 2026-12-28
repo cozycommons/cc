@@ -24,6 +24,7 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
             "debt-gap" => up.debt_bar = Bar { margin: 0.0, errors: 0.0, gap: number()?, in_odds: true },
             "window" => up.window = number()?,
             "pass" => up.worlds.0 = number()? as usize,
+            "drop" => up.drop = number()?,
             "worlds" => up.worlds.1 = number()? as usize,
             _ => return Err(format!("unknown engine {part}")),
         }

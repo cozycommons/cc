@@ -659,6 +659,8 @@ pub(crate) struct Upgrades {
     pub window: f64,
     /// Worlds in one pass and in all. Between passes, moves that are clearly beaten drop out.
     pub worlds: (usize, usize),
+    /// Standard errors a move must trail by to drop out.
+    pub drop: f64,
 }
 
 impl Upgrades {
@@ -670,6 +672,7 @@ impl Upgrades {
         debt_bar: Self::WARY,
         window: 0.6,
         worlds: (WORLDS, WORLDS),
+        drop: 2.0,
     };
     pub(crate) const GEN1: Self = Self { endgame: Endgame::Replace, payments: true, ..Self::GEN0 };
 }
@@ -1038,7 +1041,7 @@ impl DealFishBot {
             if dealt < most {
                 let ahead = |a: usize, b: usize| {
                     let (gain, error) = study.gain(a, b);
-                    gain - share * (gaps[a] - gaps[b]) > 2.0 * error.max(0.01)
+                    gain - share * (gaps[a] - gaps[b]) > up.drop * error.max(0.01)
                 };
                 live = live.iter().copied().filter(|&b| !live.iter().any(|&a| ahead(a, b))).collect();
             }
