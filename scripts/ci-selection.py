@@ -38,6 +38,11 @@ CONTAINER_SUITES = {
     "backend-container": "backend-tests",
     "crowdset-container": "crowdset",
 }
+CONTAINER_INPUTS = {
+    "frontend-container": {"projects/commons/web/Dockerfile", "projects/commons/web/nginx.conf"},
+    "backend-container": {"projects/commons/backend/Dockerfile", "projects/commons/backend/release.py"},
+    "crowdset-container": {"projects/commons/backend/crowdset/Dockerfile"},
+}
 MIGRATION_TESTS = {
     "test_migration_convergence.py",
     "test_migration_runner.py",
@@ -78,7 +83,11 @@ MCP_PROVIDER_TESTS = {
 
 
 WEB = "projects/commons/web/"
-ARCADE_WEB = ("src/arcade/", "public/arcade", "e2e/arcade-pages", "src/KidsOpening.", "src/kidsRetry.")
+ARCADE_WEB = ("src/arcade/", "public/arcade", "e2e/arcade-pages", "src/KidsOpening.", "src/kidsRetry.", "src/perf/useArcadeLoad.")
+ARCADE_SHARED_FILES = {
+    "src/api.js", "src/components/AccountMenu.jsx", "src/App.jsx", "src/main.jsx", "src/boot.js",
+    "src/supabase.js", "e2e/chrome.mjs", "csp.js", "package.json", "package-lock.json", "vite.config.js", "index.html",
+}
 ARCADE_PLAYER = tuple("projects/commons/backend/arcade/" + path for path in ("bo1_web/", "game_web/", "frame."))
 ARCADE_SMOKE = ["desktop-signed-out"]
 ARCADE_FULL = [
@@ -87,7 +96,7 @@ ARCADE_FULL = [
 ]
 STANDALONE_PROJECTS = ("projects/loop/", "projects/monopoly-deal/", "projects/tetris-engine/", "projects/vpn/")
 OPS_SCRIPTS = {
-    "arcade-browser-canary.mjs", "arcade-watch.py", "bo1-boot-budget.mjs", "check-dependency-age.py",
+    "arcade-watch.py", "bo1-boot-budget.mjs", "check-dependency-age.py",
     "cozy-env.py", "cozy-firewall-guard.sh", "cozy-qos-apply.sh", "cozy-rollback.py", "cozy-tester.py",
     "deploy-metrics.py", "offsite-backup.py", "prune-ghcr-versions.py", "scan-dependencies.sh",
     "test-perf-platform.sh", "test_bo1_boot_budget.mjs", "test_verify_live.mjs", "verify-backups.py",
@@ -136,6 +145,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
     retired = tuple(f"projects/{slug}/" for slug in previous if f"projects/{slug}" not in cozy_apps and slug != "workout")
     cozy_app_dirs = set()
     merge_group = event_name == "merge_group"
+    container_inputs = set()
     full_arcade = event_name == "workflow_dispatch"
     crowdset_build = False
     frontend, backend = set(), set()
@@ -150,6 +160,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
     arcade_relay = arcade_rooms = False
 
     for path in paths:
+        container_inputs.update(job for job, inputs in CONTAINER_INPUTS.items() if path in inputs)
         app_dirs = {directory for directory in cozy_apps if path.startswith(f"{directory}/")}
         cozy_app_dirs.update(app_dirs)
         if path.startswith(("packages/cozy-app/", "scripts/cozy-app-template/")) or path in {
@@ -176,7 +187,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
         if path in ENV_EXAMPLES | LINT_INPUTS or path.endswith(".md") or path.startswith(("docs/", ".agents/", "factory/")) or path in {"LICENSE", ".gitignore"}:
             continue
         # These standalone projects don't build into Commons. The coach tests use the checked-in web WASM.
-        if path.startswith(STANDALONE_PROJECTS):
+        if not app_dirs and path.startswith(STANDALONE_PROJECTS):
             continue
         if path.startswith(".github/workflows/") and path != ".github/workflows/ci.yml":
             if path == ".github/workflows/ci-images.yml":
@@ -253,7 +264,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
             project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"projects/commons/web/src/{p}/", f"projects/commons/web/public/{p}/"))), None)
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
             arcade = relative.startswith(ARCADE_WEB)
-            full_arcade |= arcade or relative in {"src/App.jsx", "src/main.jsx", "src/boot.js"}
+            full_arcade |= arcade or relative.startswith(("src/auth/", "src/contexts/")) or relative in ARCADE_SHARED_FILES
             crowdset_build |= project in {"crowdset", "design"} or (
                 project is None and not arcade and not relative.startswith("e2e/")
             )
@@ -279,7 +290,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
             project = next((p for p in BACKEND_PROJECTS if path.startswith(f"projects/commons/backend/{p}/")), None)
             if path.startswith("projects/commons/backend/app_runtime/"):
                 apps = True
-                backend.add("commons")
+                backend.update({"commons", "cc_mcp"})
             elif path in {"projects/commons/backend/credential_keys.py", "projects/commons/backend/request_validation.py"}:
                 apps = True
                 backend.update(BACKEND_PROJECTS)
@@ -341,6 +352,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
             elif path.startswith("infra/supabase/"):
                 backend.update(BACKEND_PROJECTS)
             else:
+                full_arcade = True
                 crowdset_build = True
                 frontend.update(FRONTEND_PROJECTS)
                 backend.update(BACKEND_PROJECTS)
@@ -349,6 +361,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
                 cozy_app_dirs.update(cozy_apps)
         elif not app_dirs and not path.startswith(retired):
             # Shared checks cover unmapped infrastructure; media tests need a runtime input.
+            full_arcade = True
             crowdset_build = True
             frontend.update(FRONTEND_PROJECTS)
             backend.update(BACKEND_PROJECTS)
@@ -359,7 +372,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
     if event_name == "workflow_dispatch":
         frontend.update(FRONTEND_PROJECTS)
     arcade_shards = []
-    if "arcade" in frontend or "design" in frontend:
+    if frontend:
         arcade_shards = ARCADE_FULL if full_arcade and not merge_group else ARCADE_SMOKE
     frontend_tests = sorted(
         path.removeprefix("projects/commons/web/") for path in test_files
@@ -386,11 +399,12 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
             raise ValueError(f"Selected {label} projects have no test files")
     return {
         "frontend-tests": bool(frontend),
-        "frontend-container": bool(frontend) and not merge_group,
+        "frontend-container": bool(frontend),
+        "container_inputs": sorted(container_inputs),
         "arcade-pages": bool(arcade_shards),
         "arcade_shards": arcade_shards,
         "backend-tests": bool(backend),
-        "backend-container": bool(backend) and not merge_group,
+        "backend-container": bool(backend) and (not merge_group or "backend-container" in container_inputs),
         "trips": trips,
         "crowdset": crowdset,
         "compute": compute,
@@ -405,7 +419,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
         "fridge": fridge,
         "arcade-relay": arcade_relay,
         "arcade-rooms": arcade_rooms,
-        "crowdset-container": (crowdset or crowdset_build) and not merge_group,
+        "crowdset-container": (crowdset or crowdset_build) and (not merge_group or "crowdset-container" in container_inputs),
         "frontend_files": frontend_tests,
         "frontend_shards": shard_list(len(frontend_tests), FRONTEND_SHARD_LIMITS),
         "backend_files": backend_tests,
@@ -448,8 +462,13 @@ def event_plan(event_name, event):
             base = event["merge_group"]["base_sha"]
         else:
             base = event["before"]
-        if base != "0" * 40 and subprocess.check_output(["git", "ls-tree", base, "--", str(COZY_APP_MANIFEST)]):
-            previous_apps = json.loads(subprocess.check_output(["git", "show", f"{base}:{COZY_APP_MANIFEST}"]))["apps"]
+        try:
+            if base != "0" * 40 and subprocess.check_output(["git", "ls-tree", base, "--", str(COZY_APP_MANIFEST)]):
+                previous_apps = json.loads(subprocess.check_output(["git", "show", f"{base}:{COZY_APP_MANIFEST}"]))["apps"]
+                if not isinstance(previous_apps, list) or not all(isinstance(app["slug"], str) for app in previous_apps):
+                    previous_apps = None
+        except (subprocess.CalledProcessError, json.JSONDecodeError, KeyError, TypeError):
+            previous_apps = None
     return select(paths, git_paths("ls-files", "-z"), event_name=event_name, previous_apps=previous_apps)
 
 
@@ -457,6 +476,8 @@ def check_arcade_shards(outputs, completed, event_name):
     shards = json.loads(outputs.get("arcade_shards", "null"))
     if event_name == "workflow_dispatch" and shards != ARCADE_FULL:
         raise ValueError("Manual runs require all arcade-pages shards")
+    if outputs.get("frontend-tests") == "true" and outputs["arcade-pages"] != "true":
+        raise ValueError("Missing arcade-pages coverage for frontend tests")
     if outputs["arcade-pages"] == "false":
         allowed = [[]]
     elif event_name == "merge_group":
@@ -465,6 +486,7 @@ def check_arcade_shards(outputs, completed, event_name):
         allowed = [ARCADE_SMOKE, ARCADE_FULL]
     if shards not in allowed:
         raise ValueError("Invalid arcade-pages matrix")
+    completed = {k: v for k, v in completed.items() if v != ""}
     if completed != {f"shard_{i}": label for i, label in enumerate(shards)}:
         raise ValueError("Missing or unexpected arcade-pages shard results")
 
@@ -487,9 +509,15 @@ def check_gate(needs, jobs, required_jobs=(), *, event_name="pull_request"):
         if job == "arcade-pages":
             check_arcade_shards(outputs, needs[job].get("outputs", {}), event_name)
         if job in CONTAINER_SUITES:
-            if event_name == "merge_group" and selected != "false":
-                raise ValueError(f"{job}: unexpected merge queue build")
-            if event_name != "merge_group" and outputs.get(CONTAINER_SUITES[job]) == "true" and selected != "true":
+            build = event_name != "merge_group" or job in json.loads(outputs["container_inputs"])
+            if job == "frontend-container" and selected == "true":
+                smoke = needs[job].get("outputs", {}).get("docker-smoke")
+                if smoke != ("success" if build else "skipped"):
+                    raise ValueError(f"{job}: unexpected Docker smoke result {smoke}")
+            if event_name == "merge_group" and job != "frontend-container":
+                if (selected == "true") != build:
+                    raise ValueError(f"{job}: inconsistent merge queue build")
+            elif outputs.get(CONTAINER_SUITES[job]) == "true" and selected != "true":
                 raise ValueError(f"{job}: missing container build")
         print(f"{job}: {actual}")
 

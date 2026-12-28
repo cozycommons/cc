@@ -160,7 +160,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
       // Chrome never says how the last page's unfinished requests ended.
       for (const [id, {loaderId}] of pending) if (loaderId !== params.frame.loaderId) pending.delete(id);
     }
-    if (method === 'Network.requestWillBeSent' && ['Fetch', 'XHR', 'Script', 'Stylesheet'].includes(params.type) && !params.request.url.includes('worker')) pending.set(params.requestId, {url: params.request.url.split('?')[0], loaderId: params.loaderId});
+    if (method === 'Network.requestWillBeSent' && ['Document', 'Image', 'Fetch', 'XHR', 'Script', 'Stylesheet'].includes(params.type) && !params.request.url.includes('worker')) pending.set(params.requestId, {url: params.request.url.split('?')[0], loaderId: params.loaderId});
     if (method === 'Network.loadingFailed' && !params.canceled && params.errorText !== 'net::ERR_ABORTED') errors.push(`${params.errorText} from ${pending.get(params.requestId)?.url}`);
     if (method === 'Network.loadingFinished' || method === 'Network.loadingFailed') pending.delete(params.requestId);
     if (method === 'Inspector.targetCrashed') errors.push('the tab crashed');

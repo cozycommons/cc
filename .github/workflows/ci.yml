@@ -19,6 +19,7 @@ jobs:
     outputs:
       frontend-tests: ${{ steps.select.outputs.frontend-tests }}
       frontend-container: ${{ steps.select.outputs.frontend-container }}
+      container_inputs: ${{ steps.select.outputs.container_inputs }}
       arcade-pages: ${{ steps.select.outputs.arcade-pages }}
       arcade_shards: ${{ steps.select.outputs.arcade_shards }}
       backend-tests: ${{ steps.select.outputs.backend-tests }}
@@ -58,6 +59,7 @@ jobs:
             python3 scripts/check-api-egress-compose.py .
       - name: Verify project selection and required-check gates
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - run: scripts/test-supabase-db-url.sh
       - name: Verify migration files against the base branch
         run: python3 scripts/migrations.py check --base "$MIGRATION_BASE_REF"
         env:
@@ -560,7 +562,6 @@ jobs:
         run: >-
           docker buildx build --load
           --cache-from=type=gha,scope=commons-crowdset
-          --cache-to=type=gha,scope=commons-crowdset,mode=max
           --tag crowdset-ci -f projects/commons/backend/crowdset/Dockerfile
           --build-arg VITE_API_URL=https://api-q7x9m2v4k8.cozycommons.invalid
           --build-arg VITE_SUPABASE_URL=https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
@@ -615,6 +616,10 @@ jobs:
   frontend-container:
     needs: changes
     if: needs.changes.outputs.frontend-container == 'true'
+    outputs:
+      docker-smoke: ${{ steps.smoke.outcome }}
+    env:
+      BUILD_IMAGE: ${{ github.event_name != 'merge_group' || contains(fromJSON(needs.changes.outputs.container_inputs), 'frontend-container') }}
     timeout-minutes: 15
     runs-on: ubuntu-latest
     defaults:
@@ -640,14 +645,18 @@ jobs:
           VITE_SUPABASE_URL: https://z9k4m2p7q8x1v5n3w6r0.supabase.invalid
           VITE_SUPABASE_ANON_KEY: sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
       - run: docker logout >/dev/null 2>&1 || true
+        if: env.BUILD_IMAGE == 'true'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: env.BUILD_IMAGE == 'true'
         with:
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
           buildkitd-config-inline: |
             [registry."docker.io"]
               mirrors = ["mirror.gcr.io"]
       - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+        if: env.BUILD_IMAGE == 'true'
       - name: Build frontend container
+        if: env.BUILD_IMAGE == 'true'
         working-directory: .
         run: >-
           docker buildx build --load
@@ -661,6 +670,8 @@ jobs:
           --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_9K4mX7qR2vT8nL5wP3yH6b_J1cF0dG8z
           .
       - name: Smoke test frontend container
+        id: smoke
+        if: env.BUILD_IMAGE == 'true'
         run: |
           set -euo pipefail
           container=cozy-commons-frontend-ci
@@ -793,7 +804,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: scripts/test-supabase-db-url.sh
       - run: docker logout >/dev/null 2>&1 || true
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
