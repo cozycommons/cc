@@ -89,7 +89,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
 | `ping/` | [Minimal Cozy App canary and starter](../projects/ping/README.md) |
 | `remote/` | [Browser console gateway](../projects/remote/README.md) |
-| `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md) |
+| `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md), a Cozy App with user-scoped storage in a singleton SQLite Durable Object and a separate speech broker |
 | `starfall-brawl/` | [Two-player platform fighter](../projects/starfall-brawl/README.md) |
 | `tetris-engine/` | [Rust and WebAssembly rules kernel, placement search and move explanations](../projects/tetris-engine/README.md) for Tetris Friends battles and TETRA LEAGUE Season 2. A library with no UI; the Arcade coach and its drills run it in a worker |
 | `vital/` | VITAL Brooklyn occupancy at `https://vital.cozycommons.dev`: a public Cozy App with a singleton SQLite Durable Object for the live headcount and a bundled weekly baseline ([doc](cozy-vital.md)) |

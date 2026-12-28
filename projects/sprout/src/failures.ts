@@ -68,6 +68,11 @@ export function logFailure(event: "request" | "startup" | "object", error: unkno
   );
 }
 
+/** Counts tables that a learner made with the old SQL tool. They are not copied, so check these before the old classes are deleted. */
+export function logExtraTables(object: "learner" | "table", count: number): void {
+  console.warn(JSON.stringify({ event: "sprout_legacy_extra_tables", object, count }));
+}
+
 /** A browser repeats a read only when it may do so soon, so a longer wait means "this was already repeated". */
 export function unavailable(retryAfterS = 1): Response {
   const response = json({ detail: "Sprout is restarting. Try again in a moment." }, 503);

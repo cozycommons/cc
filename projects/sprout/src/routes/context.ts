@@ -4,8 +4,12 @@ import { json, type SproutStorage } from "../storage";
 
 export type ObjectNamespace = { getByName(name: string): Pick<Fetcher, "fetch"> };
 
-export interface SproutServices {
-  tables?: ObjectNamespace;
+/** Copies family tables from their old objects if that has not happened yet. */
+export interface OpenTables {
+  /** Call it before reading or writing the table. It throws when the old object cannot answer. */
+  one(tableId: string): Promise<void>;
+  /** The learner's tables that could not be copied before. One that fails again is left out, and stays for next time. */
+  pending(): Promise<void>;
 }
 
 export interface RouteContext {
@@ -15,7 +19,7 @@ export interface RouteContext {
   method: string;
   userId: string;
   storage: SproutStorage;
-  services: SproutServices;
+  openTables: OpenTables;
   now: () => number;
 }
 

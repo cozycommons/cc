@@ -1,4 +1,5 @@
 import { blobRoutes, type BlobEnv } from "@cozy/app/blobs";
+import { singleton } from "@cozy/app/http";
 import type { AppUser, UserId } from "@cozy/app";
 import { askObject, unavailable } from "./failures";
 import { appManifestRoute, isAppManifestPath } from "./routes/appManifest";
@@ -11,7 +12,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface RoutingEnv extends BlobEnv {
   ASSETS: Pick<Fetcher, "fetch">;
-  SPROUT: { getByName(name: string): Pick<Fetcher, "fetch"> };
+  APP: { getByName(name: string): Pick<Fetcher, "fetch"> };
   SPEECH: { getByName(name: string): Pick<Fetcher, "fetch"> };
   MIGRATION_TOKEN?: string;
   SPROUT_SPEECH_KEY_SHA256?: string;
@@ -51,7 +52,7 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
     if (!migrationUser || !uuid.test(migrationUser)) {
       return json({ detail: "Valid X-Migration-User required" }, 400);
     }
-    return askObject(() => env.SPROUT.getByName(`user:${migrationUser.toLowerCase()}`), request);
+    return askObject(() => singleton(env.APP), request);
   }
 
   if (path === speechAgentPath) {
@@ -78,7 +79,7 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
     const refusal = path === testResetPath ? refuseTestReset(request) : null;
     if (refusal) return refusal;
     if (under(path, speechPath)) return speechRoutes(request, user.id, env.SPEECH);
-    return askObject(() => env.SPROUT.getByName(`user:${user.id}`), request);
+    return askObject(() => singleton(env.APP), request);
   }
 
   return env.ASSETS.fetch(request);

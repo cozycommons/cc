@@ -118,7 +118,7 @@ describe("speech routes in the Worker", () => {
     const broker = vi.fn((_name: string) => ({ fetch: (request: Request) => answer(request) }));
     const env = {
       ASSETS: { fetch: async () => new Response("asset") },
-      SPROUT: { getByName: learner },
+      APP: { getByName: learner },
       SPEECH: { getByName: broker },
     } as unknown as RoutingEnv;
     const send = async (path: string, init: RequestInit = {}, userId: string | null = user(1)) => {
@@ -161,7 +161,7 @@ describe("speech routes in the Worker", () => {
     expect(learner).not.toHaveBeenCalled();
 
     await send("/api/sprout/state");
-    expect(learner).toHaveBeenCalledWith(`user:${user(1)}`);
+    expect(learner).toHaveBeenCalledWith("singleton");
   });
 
   test("the caller is checked before anything is read or any object is opened", async () => {

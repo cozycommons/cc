@@ -40,7 +40,7 @@ test("FSRS scheduling grows interval on Good/Easy and resets on Again", () => {
   expect(lapsed.interval_days).toBeLessThan(0.1);
 });
 
-describe("Sprout Worker + per-user SQLite Durable Object", () => {
+describe("Sprout Worker + singleton SQLite Durable Object", () => {
   let runtime: Miniflare;
 
   beforeAll(async () => {
@@ -152,7 +152,7 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     ).toBe(401);
   });
 
-  test("isolates Durable Object state per user and runs core Phrase Pack, Review, Level-Set, Corpus & Brief flows", async () => {
+  test("keeps each user's state apart and runs core Phrase Pack, Review, Level-Set, Corpus & Brief flows", async () => {
     const healthA = await req("/api/sprout/health", { user: USER_A });
     expect(healthA.status).toBe(200);
     expect(await healthA.json()).toMatchObject({ status: "ok", user_id: USER_A });

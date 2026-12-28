@@ -1,40 +1,15 @@
-import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { describe, expect, test } from "vitest";
 import { defaultUserPrefs } from "../src/contracts/defaults";
 import { runSproutMigrations, sproutMigrations } from "../src/migrations";
-import { SproutApp } from "../src/app";
-import { sproutIndexes, sproutSchemaStatements, type SproutStorage, type SqlRow, type SqlValue } from "../src/storage";
+import type { SproutStorage, SqlRow } from "../src/storage";
+import { LEARNER, memoryDatabase, NEIGHBOR, TOKEN } from "./database";
 
-const TOKEN = "test-token";
 const NOW = Date.parse("2026-12-23T00:00:00.000Z");
 
-function database({ migrated = true } = {}) {
-  const db = new DatabaseSync(":memory:");
-  const inserts = new Map<string, StatementSync>();
-  const prepare = (sql: string) => {
-    const statement = inserts.get(sql) ?? db.prepare(sql);
-    if (sql.startsWith("INSERT")) inserts.set(sql, statement);
-    return statement;
-  };
-  const storage: SproutStorage = {
-    query: <T extends SqlRow>(sql: string, ...bindings: SqlValue[]) => prepare(sql).all(...bindings).map((row) => ({ ...row })) as T[],
-    transaction(callback) {
-      db.exec("BEGIN");
-      try {
-        const result = callback();
-        db.exec("COMMIT");
-        return result;
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
-    },
-  };
-  for (const statement of [...sproutSchemaStatements, ...sproutIndexes]) storage.query(statement);
-  if (migrated) runSproutMigrations(storage, NOW);
-  const app = new SproutApp(storage, TOKEN, () => NOW);
-  const call = async (method: string, path: string, body?: unknown) => {
-    const response = await app.fetch(
+function database() {
+  const { storage, app } = memoryDatabase(NOW);
+  const call = async (method: string, path: string, body?: unknown, userId = LEARNER) => {
+    const response = await app(userId).fetch(
       new Request(`https://sprout.test${path}`, {
         method,
         headers: { Authorization: `Bearer ${TOKEN}` },
@@ -43,48 +18,34 @@ function database({ migrated = true } = {}) {
     );
     return { status: response.status, body: await response.json() };
   };
-  const load = async (tables: object) => (await call("POST", "/_admin/import", { tables })).status;
+  const load = async (tables: object, userId = LEARNER) => (await call("POST", "/_admin/import", { tables }, userId)).status;
   return { storage, call, load };
 }
 
-function seedOldAccount(storage: SproutStorage) {
+function seedAccount(storage: SproutStorage, userId = LEARNER) {
   storage.query(
-    `INSERT INTO ear_cards (id, source_kind, source_id, canto_trad, english, due_at, created_at)
-     VALUES ('card-1', 'custom', '', '其實', 'actually', 0, '2026-01-01T00:00:00.000Z')`,
+    `INSERT INTO ear_cards (user_id, id, source_kind, source_id, canto_trad, english, due_at, created_at)
+     VALUES (?, 'card-1', 'custom', '', '其實', 'actually', 0, '2026-01-01T00:00:00.000Z')`,
+    userId,
   );
-  storage.query("INSERT INTO review_logs (id, card_id, rating, reviewed_at) VALUES ('log-1', 'card-1', 3, '2026-01-02T00:00:00.000Z')");
+  storage.query("INSERT INTO review_logs (user_id, id, card_id, rating, reviewed_at) VALUES (?, 'log-1', 'card-1', 3, '2026-01-02T00:00:00.000Z')", userId);
   for (const n of [1, 2, 3]) {
-    storage.query("INSERT INTO course_progress VALUES (?, 'course-1', ?)", `lesson-${n}`, `2026-01-0${n}T00:00:00.000Z`);
+    storage.query("INSERT INTO course_progress VALUES (?, ?, 'course-1', ?)", userId, `lesson-${n}`, `2026-01-0${n}T00:00:00.000Z`);
   }
 }
 
-const progressOf = (storage: SproutStorage) => storage.query("SELECT * FROM course_progress ORDER BY lesson_id");
+const progressOf = (storage: SproutStorage) => storage.query("SELECT lesson_id, course_id, completed_at FROM course_progress ORDER BY lesson_id");
 
 describe("migrations", () => {
-  test("upgrade an existing account once and leave course_progress and history alone", () => {
-    const { storage } = database({ migrated: false });
-    seedOldAccount(storage);
-    const before = { progress: progressOf(storage), cards: storage.query("SELECT * FROM ear_cards") };
-
-    runSproutMigrations(storage, NOW);
+  test("run once and leave the data alone", () => {
+    const { storage } = database();
+    seedAccount(storage);
+    const before = storage.query("SELECT * FROM ear_cards");
     runSproutMigrations(storage, NOW + 1);
-
-    expect(progressOf(storage)).toEqual(before.progress);
-    expect(storage.query("SELECT * FROM ear_cards")).toEqual(before.cards);
-    expect(storage.query("SELECT * FROM review_logs")).toEqual([
-      { id: "log-1", card_id: "card-1", rating: 3, reviewed_at: "2026-01-02T00:00:00.000Z", hint: 0, mode: "flip" },
-    ]);
-    expect(storage.query("SELECT id, applied_at FROM _sprout_migrations ORDER BY id")).toEqual(
-      sproutMigrations.map(({ id }) => ({ id, applied_at: "2026-12-23T00:00:00.000Z" })),
+    expect(storage.query("SELECT * FROM ear_cards")).toEqual(before);
+    expect(storage.query("SELECT id, name, applied_at FROM _sprout_migrations ORDER BY id")).toEqual(
+      sproutMigrations.map(({ id, name }) => ({ id, name, applied_at: "2026-12-23T00:00:00.000Z" })),
     );
-  });
-
-  test("run over new tables that already exist", () => {
-    const { storage } = database({ migrated: false });
-    for (const statement of sproutMigrations[0].statements) storage.query(statement);
-    storage.query("INSERT INTO known_words VALUES ('cantonese', '其實', 'kei4 sat6', 'tap', '2026-12-20T00:00:00.000Z')");
-    expect(() => runSproutMigrations(storage, NOW)).not.toThrow();
-    expect(storage.query("SELECT word FROM known_words")).toEqual([{ word: "其實" }]);
   });
 
   test("roll back a failed migration and refuse a renamed one", () => {
@@ -97,64 +58,49 @@ describe("migrations", () => {
 });
 
 describe("card_texts", () => {
-  const texts = (storage: SproutStorage) => storage.query("SELECT card_id, lang, text, reading, notes, audio_ref FROM card_texts ORDER BY card_id, lang");
+  const texts = (storage: SproutStorage, userId = LEARNER) =>
+    storage.query("SELECT card_id, lang, text, reading, notes, audio_ref FROM card_texts WHERE user_id = ? ORDER BY card_id, lang", userId);
   const row = (card_id: string, lang: string, text: string, reading = "") => ({ card_id, lang, text, reading, notes: "", audio_ref: null });
-  const reads = async ({ call }: ReturnType<typeof database>) => Promise.all(
-    ["state", "cards", "words", "graph/progress", "brief", "phrase-packs", "corpus"].map(async (path) => (await call("GET", `/api/sprout/${path}`)).body));
 
-  /** An account as migration 4 left it, with a card of every shape, reviews, known words and a locked day. */
-  function shipped() {
-    const db = database({ migrated: false });
-    const { storage } = db;
-    runSproutMigrations(storage, NOW, sproutMigrations.slice(0, 4));
+  /** A card of every shape, for the learner and with the same IDs for their neighbor. */
+  function everyShape() {
+    const db = database();
     const at = "2026-12-01T00:00:00.000Z";
     const cards = [["both", "其實", "kei4 sat6", "其實", "qí shí", 3, 9.5], ["canto", "唔該", "m4 goi1", "", "", 1, 2.5], ["mando", "", "", "謝謝", "xiè xie", 0, 1], ["none", "", "", "", "", 0, 1]];
-    for (const [id, canto, jyutping, mando, pinyin, reps, stability] of cards) {
-      storage.query("INSERT INTO ear_cards VALUES (?, 'custom', '', '', ?, ?, ?, ?, 'meaning', 'note', ?, 5.5, ?, 1, 0, NULL, ?)", id, canto, jyutping, mando, pinyin, stability, reps, at);
+    for (const userId of [LEARNER, NEIGHBOR]) {
+      for (const [id, canto, jyutping, mando, pinyin, reps, stability] of cards) {
+        db.storage.query("INSERT INTO ear_cards VALUES (?, ?, 'custom', '', '', ?, ?, ?, ?, 'meaning', 'note', ?, 5.5, ?, 1, 0, NULL, ?)", userId, id, canto, jyutping, mando, pinyin, stability, reps, at);
+      }
     }
-    storage.query("INSERT INTO review_logs VALUES ('log', 'both', 3, ?, 0, 'speak')", at);
-    storage.query("INSERT INTO known_words VALUES ('cantonese', '唔該', 'm4 goi1', 'tap', ?)", at);
-    storage.query("INSERT INTO saved_words (card_id, lane, word, reading, created_at) VALUES ('canto', 'cantonese', '唔該', 'm4 goi1', ?)", at);
-    storage.query("INSERT INTO graph_progress VALUES ('char:實', 2, ?)", at);
-    storage.query("INSERT INTO level_profiles VALUES ('mandarin', 2, 60, 1, 3, '', ?)", at);
-    storage.query("INSERT INTO bite_history (bite_id, day, lane, seen_at) VALUES ('tea', '2026-12-20', 'mandarin', ?)", at);
-    storage.query("INSERT INTO solo_days VALUES ('mandarin', '2026-12-20', '[]')");
-    storage.query("INSERT INTO course_progress VALUES ('lesson-1', 'course-1', ?)", at);
     return db;
   }
+  const copied = [
+    row("both", "cantonese", "其實", "kei4 sat6"), row("both", "mandarin", "其實", "qí shí"), row("canto", "cantonese", "唔該", "m4 goi1"), row("mando", "mandarin", "謝謝", "xiè xie"),
+  ];
 
-  test("an upgrade copies both languages and changes nothing a learner already had", async () => {
-    const db = shipped();
-    const { storage } = db;
-    const tables = ["ear_cards", "review_logs", "known_words", "saved_words", "graph_progress", "level_profiles", "bite_history", "solo_days", "course_progress"];
-    const dump = () => tables.map((table) => storage.query(`SELECT * FROM ${table}`));
-    const before = dump();
-    runSproutMigrations(storage, NOW);
-    runSproutMigrations(storage, NOW + 1);
-    expect(dump()).toEqual(before);
-    expect(texts(storage)).toEqual([
-      row("both", "cantonese", "其實", "kei4 sat6"), row("both", "mandarin", "其實", "qí shí"), row("canto", "cantonese", "唔該", "m4 goi1"), row("mando", "mandarin", "謝謝", "xiè xie"),
-    ]);
-    const [state, { cards }] = (await reads(db)) as [Record<string, unknown>, { cards: SqlRow[] }];
-    expect(cards).toEqual(storage.query("SELECT * FROM ear_cards ORDER BY id"));
-    expect(state).toMatchObject({ stats: { total_cards: 4, due_cards: 3, mastered_cards: 1 }, recent_bites: [{ id: "tea", day: "2026-12-20" }], completed_lessons: ["lesson-1"] });
-    expect(state.ear_cards).toEqual(expect.arrayContaining(cards));
+  test("a new card copies both languages for its own learner", () => {
+    const { storage } = everyShape();
+    expect(texts(storage)).toEqual(copied);
+    expect(texts(storage, NEIGHBOR)).toEqual(copied);
   });
 
   const recursion = ["OFF", "ON"].map((mode) => `PRAGMA recursive_triggers = ${mode}`);
   test.each(recursion)("both tables follow every writer, and keep notes and audio: %s", async (pragma) => {
-    const { storage, call } = shipped();
-    runSproutMigrations(storage, NOW);
+    const { storage, call } = everyShape();
+    const neighbor = () => [texts(storage, NEIGHBOR), storage.query("SELECT * FROM ear_cards WHERE user_id = ?", NEIGHBOR)];
+    const before = neighbor();
     storage.query(pragma);
-    storage.query("INSERT INTO card_texts (card_id, lang, text) VALUES ('canto', 'spanish', 'gracias')");
-    storage.query("UPDATE card_texts SET text = '乙', notes = 'polite' WHERE card_id = 'canto' AND lang = 'cantonese'");
-    storage.query("UPDATE ear_cards SET canto_jyutping = 'jyut6', reps = 5 WHERE id = 'canto'");
-    storage.query("INSERT INTO card_texts (card_id, lang, text) VALUES ('canto', 'mandarin', '甲')");
-    storage.query("UPDATE card_texts SET text = '丙' WHERE card_id = 'canto' AND lang = 'mandarin'");
-    storage.query("UPDATE ear_cards SET canto_trad = '' WHERE id = 'both'");
-    storage.query("DELETE FROM card_texts WHERE card_id = 'both'");
-    storage.query("DELETE FROM ear_cards WHERE id = 'mando'");
+    storage.query("INSERT INTO card_texts (user_id, card_id, lang, text) VALUES (?, 'canto', 'spanish', 'gracias')", LEARNER);
+    storage.query("UPDATE card_texts SET text = '乙', notes = 'polite' WHERE user_id = ? AND card_id = 'canto' AND lang = 'cantonese'", LEARNER);
+    storage.query("UPDATE ear_cards SET canto_jyutping = 'jyut6', reps = 5 WHERE user_id = ? AND id = 'canto'", LEARNER);
+    storage.query("INSERT INTO card_texts (user_id, card_id, lang, text) VALUES (?, 'canto', 'mandarin', '甲')", LEARNER);
+    storage.query("UPDATE card_texts SET text = '丙' WHERE user_id = ? AND card_id = 'canto' AND lang = 'mandarin'", LEARNER);
+    storage.query("UPDATE ear_cards SET canto_trad = '' WHERE user_id = ? AND id = 'both'", LEARNER);
+    storage.query("DELETE FROM card_texts WHERE user_id = ? AND card_id = 'both'", LEARNER);
+    storage.query("DELETE FROM ear_cards WHERE user_id = ? AND id = 'mando'", LEARNER);
     expect(() => storage.query("UPDATE card_texts SET card_id = 'both'")).toThrow("Insert");
+    expect(() => storage.query("UPDATE card_texts SET user_id = 'someone'")).toThrow("Insert");
+    expect(neighbor()).toEqual(before);
     const cantonese = { ...row("canto", "cantonese", "乙", "jyut6"), notes: "polite" };
     expect(texts(storage)).toEqual([cantonese, row("canto", "mandarin", "丙"), row("canto", "spanish", "gracias")]);
     expect((await call("GET", "/api/sprout/cards")).body).toMatchObject({ cards: [
@@ -168,7 +114,7 @@ describe("card_texts", () => {
     storage.query(pragma);
     await load({ ear_cards: [card("a", "s")] });
     storage.query("UPDATE card_texts SET notes = 'n', audio_ref = '{}'");
-    storage.query("INSERT INTO card_texts VALUES ('a', 'spanish', 'hola', '', 'n', '{}')");
+    storage.query("INSERT INTO card_texts VALUES (?, 'a', 'spanish', 'hola', '', 'n', '{}')", LEARNER);
     const kept = texts(storage);
     expect(await load({ ear_cards: [card("a", "s")] })).toBe(200);
     expect(texts(storage)).toEqual(kept);
@@ -176,7 +122,7 @@ describe("card_texts", () => {
     expect(storage.query("SELECT source_id, canto_trad FROM ear_cards ORDER BY source_id")).toEqual([{ source_id: "s", canto_trad: "甲" }, { source_id: "t", canto_trad: "乙" }]);
     expect(texts(storage)).toEqual(expect.arrayContaining(kept));
     expect(storage.query("SELECT card_id FROM review_logs")).toEqual([{ card_id: "a" }]);
-    expect(storage.query("SELECT card_id FROM card_texts WHERE card_id NOT IN (SELECT id FROM ear_cards)")).toEqual([]);
+    expect(storage.query("SELECT card_id FROM card_texts WHERE (user_id, card_id) NOT IN (SELECT user_id, id FROM ear_cards)")).toEqual([]);
   });
 
   test("an import with an unknown language, no card or text its card contradicts changes nothing, whichever ID a text names", async () => {
@@ -192,7 +138,7 @@ describe("card_texts", () => {
       expect(await call("GET", "/_admin/export")).toEqual(before);
     }
     expect(await again(row("stored", "cantonese", "乙"))).toBe(200);
-    expect(storage.query("SELECT id, canto_trad, lang, text FROM ear_cards JOIN card_texts ON card_id = id WHERE source_id = 's' ORDER BY lang"))
+    expect(storage.query("SELECT id, canto_trad, lang, text FROM ear_cards JOIN card_texts USING (user_id) WHERE card_id = id AND source_id = 's' ORDER BY lang"))
       .toEqual([{ id: "stored", canto_trad: "乙", lang: "cantonese", text: "乙" }, { id: "stored", canto_trad: "乙", lang: "spanish", text: "sí" }]);
   });
 
@@ -250,29 +196,32 @@ describe("backups", () => {
     expect(storage.query("SELECT * FROM review_logs")).toEqual([]);
   });
 
-  test("round-trip every new table", async () => {
+  test("round-trip into another account, and ignore a user_id or a family table in the file", async () => {
     const source = database();
     const at = "2026-12-23T00:00:00.000Z";
     const audio = JSON.stringify({ label: "sprout-watch-feed", path: "clips/a/line-l1.m4a" });
-    seedOldAccount(source.storage);
-    source.storage.query("INSERT INTO known_words VALUES ('cantonese', '其實', 'kei4 sat6', 'tap', ?)", at);
-    source.storage.query("INSERT INTO saved_words VALUES ('card-1', 'cantonese', '其實', 'kei4 sat6', 'a', 'l1', 'l1w1', 'x', 'y', ?, 'trick', ?)", audio, at);
-    source.storage.query("INSERT INTO saved_lines VALUES ('a', 'l1', 'cantonese', 'x', 'y', NULL, ?)", at);
-    source.storage.query("INSERT INTO my_tables VALUES ('t-1', 'Family', ?)", at);
-    source.storage.query("INSERT INTO graph_progress VALUES ('char:實', 2, ?)", at);
+    seedAccount(source.storage);
+    source.storage.query("INSERT INTO known_words VALUES (?, 'cantonese', '其實', 'kei4 sat6', 'tap', ?)", LEARNER, at);
+    source.storage.query("INSERT INTO saved_words VALUES (?, 'card-1', 'cantonese', '其實', 'kei4 sat6', 'a', 'l1', 'l1w1', 'x', 'y', ?, 'trick', ?)", LEARNER, audio, at);
+    source.storage.query("INSERT INTO saved_lines VALUES (?, 'a', 'l1', 'cantonese', 'x', 'y', NULL, ?)", LEARNER, at);
+    source.storage.query("INSERT INTO graph_progress VALUES (?, 'char:實', 2, ?)", LEARNER, at);
     await source.call("PATCH", "/api/sprout/user-prefs", { focus_node_ids: ["char:實"], avatar_id: "frog", journey_marks: { "aha-moments": "known" } });
 
     const dump = await source.call("GET", "/_admin/export");
-    const target = database();
-    expect((await target.call("POST", "/_admin/import", dump.body)).status).toBe(200);
-    expect((await target.call("GET", "/_admin/export")).body).toEqual(dump.body);
+    expect(JSON.stringify(dump.body)).not.toContain("user_id");
+    const { tables } = dump.body as { tables: Record<string, SqlRow[]> };
+    const claimed = Object.fromEntries(Object.entries(tables).map(([table, rows]) => [table, rows.map((entry) => ({ ...entry, user_id: LEARNER }))]));
+    expect(await source.load({ ...claimed, my_tables: [{ table_id: "t-1", name: "Family", joined_at: at }] }, NEIGHBOR)).toBe(200);
+    expect((await source.call("GET", "/_admin/export", undefined, NEIGHBOR)).body).toEqual(dump.body);
+    expect((await source.call("GET", "/_admin/export")).body).toEqual(dump.body);
+    expect(source.storage.query("SELECT * FROM table_members")).toEqual([]);
   });
 });
 
 test("deleting a card removes its saved word", async () => {
   const { storage, call } = database();
-  seedOldAccount(storage);
-  storage.query("INSERT INTO saved_words (card_id, lane, word, reading, created_at) VALUES ('card-1', 'cantonese', '其實', 'kei4 sat6', '')");
+  seedAccount(storage);
+  storage.query("INSERT INTO saved_words (user_id, card_id, lane, word, reading, created_at) VALUES (?, 'card-1', 'cantonese', '其實', 'kei4 sat6', '')", LEARNER);
   expect((await call("DELETE", "/api/sprout/cards/card-1")).status).toBe(200);
   expect(storage.query("SELECT * FROM saved_words")).toEqual([]);
   expect(progressOf(storage)).toHaveLength(3);
@@ -280,7 +229,7 @@ test("deleting a card removes its saved word", async () => {
 
 test("reviews record the hint and the mode", async () => {
   const { storage, call } = database();
-  seedOldAccount(storage);
+  seedAccount(storage);
   expect((await call("POST", "/api/sprout/review", { card_id: "card-1", rating: 3, hint: true, mode: "speak" })).status).toBe(200);
   expect((await call("POST", "/api/sprout/review", { card_id: "card-1", rating: 3 })).status).toBe(200);
   expect(storage.query("SELECT hint, mode FROM review_logs WHERE id != 'log-1' ORDER BY hint")).toEqual([
@@ -320,7 +269,7 @@ describe("user-prefs", () => {
 
   test("fall back field by field when a stored value is not readable", async () => {
     const { storage, call } = database();
-    storage.query("INSERT INTO user_prefs (id, strictness, display_opts, voice_ref, focus_node_ids, avatar_id, journey_marks, updated_at) VALUES (1, 'strict', 'nope', '{}', '[1]', 'dragon', '[]', '')");
+    storage.query("INSERT INTO user_prefs (user_id, strictness, display_opts, voice_ref, focus_node_ids, avatar_id, journey_marks, updated_at) VALUES (?, 'strict', 'nope', '{}', '[1]', 'dragon', '[]', '')", LEARNER);
     expect((await call("GET", path)).body).toEqual({ ...defaultUserPrefs, strictness: "strict", updated_at: "" });
   });
 });
@@ -339,7 +288,7 @@ test("every feature route is implemented, and speech is not one of them", async 
     ["POST", "/graph/node-event"],
   ]) {
     const { status } = await call(method, `/api/sprout${path}`, method === "GET" ? undefined : {});
-    expect([200, 422, 503], `${method} ${path} answered ${status}`).toContain(status);
+    expect([200, 422], `${method} ${path} answered ${status}`).toContain(status);
   }
   expect((await call("GET", "/api/sprout/speech/status")).status).toBe(404);
   expect((await call("POST", "/api/sprout/speech/score", {})).status).toBe(404);
