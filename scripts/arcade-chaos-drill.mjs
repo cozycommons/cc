@@ -284,7 +284,7 @@ function gamePolicy() {
   return unquote(found).replace('{relay}', '');
 }
 
-const GAMES = [['bath-time', 'Bath Time'], ['snack-time', 'Snack Time']].map(([id, title]) => ({
+const GAMES = [['dino-eggs', 'Dino Eggs'], ['pizza-oven', 'Pizza Oven']].map(([id, title]) => ({
   id, title, kind: 'web_bundle', group: 'Kids', age_band: '1-3', frame_rates: [0],
 }));
 
@@ -685,7 +685,7 @@ export const leaksIn = (text, needles = SECRETS.map(({needle}) => needle)) => ne
 /** Opens the shelf, taps a game with the mouse and waits until it plays. */
 async function openShelf(tab, world) {
   await tab.goto(`${world.origins.app}/arcade/kids`);
-  await until(findButton(tab, 'Play Bath Time'), 'the Kids shelf', 25_000);
+  await until(findButton(tab, 'Play Dino Eggs'), 'the Kids shelf', 25_000);
 }
 async function tap(tab, where, label) {
   const {x, y} = await until(typeof where === 'function' ? where : () => tab.js(where), `${label} to be free to tap`);
@@ -699,7 +699,7 @@ async function untilPlaying(tab, world, what) {
     return trace && (await world.perf.events()).some((event) => event.trace === trace && event.outcome === 'painted');
   }, `${what} and show its first picture`);
 }
-async function play(tab, world, label = 'Play Bath Time') {
+async function play(tab, world, label = 'Play Dino Eggs') {
   await tap(tab, findButton(tab, label), label);
   await untilPlaying(tab, world, 'the game to play');
 }
@@ -741,7 +741,7 @@ async function offlineFailure(drill) {
   const before = world.perf.beacons.length;
   world.state.online = false;
   await tab.offline(true);
-  await tap(tab, findButton(tab, 'Play Bath Time'), 'Play Bath Time');
+  await tap(tab, findButton(tab, 'Play Dino Eggs'), 'Play Dino Eggs');
   const {qr, code} = await readFailure(drill, 'offline');
   const held = await until(async () => (await tab.js(OUTBOX)).find((event) => event.photo_code === code), 'the report to be kept');
   check('the report waits on the device', held.photo_code === code && world.perf.beacons.length === before, {photo_code: held.photo_code, sent: world.perf.beacons.length - before});
@@ -804,7 +804,7 @@ async function killedTab(drill) {
   const [event] = await until(async () => { const found = await killed(); return found.length ? found : null; }, 'the report of the killed game');
   await sleep(300);
   check('the next visit reports it once', (await killed()).length === 1, {how});
-  check('it says that the device ended the game', event.forensics?.error_detail?.startsWith('oom_or_kill:') && event.stage === 'play' && event.game === 'bath-time', event.forensics?.error_detail);
+  check('it says that the device ended the game', event.forensics?.error_detail?.startsWith('oom_or_kill:') && event.stage === 'play' && event.game === 'dino-eggs', event.forensics?.error_detail);
   check('it says how long the game was played', event.evidence?.play_ms >= 0, event.evidence?.play_ms);
   Object.assign(evidence, {how, play_ms: event.evidence.play_ms, forensics: event.forensics});
 }
@@ -852,7 +852,7 @@ async function badGateway(drill) {
   const seen = await tab.js(SEEN);
   await askedAgain(drill, 'the game', '/arcade/sessions');
   check('the child saw no failure and no reload', seen.failures.length === 0 && seen.documents === 1, {failures: seen.failures, documents: seen.documents});
-  const events = await until(async () => { const found = await world.perf.events(); return found.some(({outcome, game}) => outcome === 'painted' && game === 'bath-time') ? found : null; }, 'the report of the good load');
+  const events = await until(async () => { const found = await world.perf.events(); return found.some(({outcome, game}) => outcome === 'painted' && game === 'dino-eggs') ? found : null; }, 'the report of the good load');
   const bad = events.filter(({status, photo_code: code}) => status !== 'ready' || code);
   check('Perf has a good load and no failure', bad.length === 0, events.map(({game, outcome}) => `${game} ${outcome}`));
   Object.assign(evidence, {asked: world.state.asked, failures_seen: 0});
