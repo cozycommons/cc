@@ -27,19 +27,23 @@ Use the `station_id` anywhere a station is accepted below.
 ## Find an address or place
 
 GET /places?q=123 w 14th st
-GET /places?q=barclays center
+GET /places?q=barclays center&external=false   local index only
 GET /places?q=37-10 30th st queens            borough words narrow it
 GET /places?q=350 5th ave&lat=40.75&lng=-73.99  ties nearest the user first
 -> places: [{label, area, kind (address|street|transit|park|...), lat, lng}], best first
 
-From OpenStreetMap, built into the API: only addresses and places within about
-a kilometer of a Citi Bike station.
+Local OpenStreetMap results may be supplemented by Photon (text and approximate
+location bias) and NYC GeoSearch (address queries). Results stay in the service area.
+
+GET /telemetry
+-> map_link and place_search counts on this worker, grouped by outcome and known
+   link host bucket. No query, coordinates, full URL or user identifiers.
 
 ## Import a Google Maps or Apple Maps link
 
 GET /resolve-map-link?url=https://maps.app.goo.gl/...
 -> {kind: "route", from, to} or {kind: "place", destination}
-   Each point is {name, lat, lng}. Expands short Google Maps share links via
+   Each point is {name, lat, lng}. Expands short Google and Apple Maps share links via
    allowlisted HTTPS redirects only.
 
 ## One station now and soon

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HeroPick from './HeroPick.jsx';
 import StationHours, { flowOf, habit, impact, outlook, typicalWeek, usualWait, waitLine, waits, weatherChoices } from './StationHours.jsx';
-import { classicCue, OddsPill } from './StationParts.jsx';
+import { arrivalOdds, classicCue, OddsPill } from './StationParts.jsx';
 import StationSheet from './StationSheet.jsx';
 
 vi.mock('../api.js', () => ({ getUrl: () => 'https://api.example.test' }));
@@ -186,15 +186,15 @@ describe('parking in words', () => {
   });
 
   it.each([
-    [true, ['Better betSafer250 ftState StVery likely', 'This station500 ft1 open dock'], '500 ft away'],
-    [false, ['Better betSafer1 minState St1 min walk from dockVery likely', 'This station~3 min2 min walk from dock'], '2 min walk from dock'],
+    [true, ['Better betSafer250 ftState StHigh chance', 'This station500 ft1 open dock'], '500 ft away'],
+    [false, ['Better betSafer1 minState St1 min walk from dockHigh chance', 'This station~3 min2 min walk from dock'], '2 min walk from dock'],
   ])('compares docks to ride to, never to walk to (from you: %s)', (fromYou, sides, way) => {
     const here = at({ status: 'available', open_docks: 1, chance: 0.5, distance_m: 150, walk_min: 2.4, expected_min: 3, verdict: { tone: 'risky' } });
     const { region } = sheet(here, [], here, { need: 'dock', arrival: here, nearBest: dock({ chance: 1 }), fromYou });
     const said = [...region.querySelectorAll('.bk-decide__side')].map((n) => n.textContent);
     sides.forEach((side, i) => expect(said[i].startsWith(side), said[i]).toBe(true));
     expect([go('Directions to State St'), go('Directions to Broadway & Morris St')]).toEqual(['bicycling', 'bicycling']);
-    expect(within(region).getByText(`${way} · about 5 in 10 a dock stays open`)).toBeTruthy();
+    expect(within(region).getByText(`${way} · ~50% chance of a dock`)).toBeTruthy();
     expect(region.textContent).not.toMatch(/Walk \d/);
   });
 
@@ -563,4 +563,24 @@ describe('typical hours', () => {
     expect(await screen.findByText(/^Busy around the clock \(~4 rides\/hr\) · steady all day$/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+});
+
+it.each([
+  ['bike', 'available', 0.90, 'High chance a bike is there'],
+  ['ebike', 'available', 0.70, 'Likely an e-bike is there (~70%)'],
+  ['dock', 'available', 0.55, '~55% chance of a dock'],
+  ['bike', 'available', 0.25, 'Low: ~25% chance of a bike'],
+  ['bike', 'empty', 0.6, 'About a 60% chance a bike arrives in time'],
+  ['bike', 'empty', 0.08, 'About an 8% chance a bike arrives in time'],
+  ['bike', 'empty', 0.11, 'About an 11% chance a bike arrives in time'],
+  ['bike', 'empty', 0.18, 'About an 18% chance a bike arrives in time'],
+  ['dock', 'full', 0.80, 'About an 80% chance a dock opens in time'],
+  ['dock', 'full', 0.89, 'About an 89% chance a dock opens in time'],
+  ['dock', 'full', 0.90, 'About a 90% chance a dock opens in time'],
+  ['ebike', 'available', 0.4, '~40% chance of an e-bike'],
+  ['ebike', 'empty', 0.6, 'About a 60% chance an e-bike arrives in time'],
+  ['dock', 'full', 0.05, 'About a 5% chance a dock opens in time'],
+  ['dock', 'full', 0.04, 'Next dock in about 4 min'],
+])('describes a %s at a station that is %s with chance %s', (need, status, chance, expected) => {
+  expect(arrivalOdds({ status, chance, wait_min: 4 }, need)).toBe(expected);
 });

@@ -1,9 +1,8 @@
 import React from 'react';
 import { Bike, CircleHelp, ShieldCheck, SquareParking, TriangleAlert, Zap } from 'lucide-react';
-import { mins, odds, reportedLabel } from './live.js';
+import { mins, reportedLabel } from './live.js';
 
 const LABELS = { go: 'Go', likely: 'Likely', risky: 'Risky', skip: 'Unlikely', unknown: 'Not reporting' };
-const sentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}`;
 
 // The API's own thresholds, for odds that come without a verdict (trip legs).
 export const toneOf = (p) => (p == null ? 'unknown' : p >= 0.9 ? 'go' : p >= 0.7 ? 'likely' : p >= 0.4 ? 'risky' : 'skip');
@@ -25,17 +24,31 @@ export function VerdictPill({ station, waitHere = false }) {
 }
 
 export const NOUN = { bike: 'bike', ebike: 'e-bike', dock: 'dock' };
-const LASTS = { bike: 'a bike lasts', ebike: 'an e-bike lasts', dock: 'a dock stays open' };
-const RETURNS = { bike: 'a bike is back in time', ebike: 'an e-bike is back in time', dock: 'a dock opens in time' };
+const AVAILABLE = { bike: 'a bike is there', ebike: 'an e-bike is there', dock: 'a dock is open' };
+const RETURNS = { bike: 'a bike arrives', ebike: 'an e-bike arrives', dock: 'a dock opens' };
+const percent = (p) => `~${Math.min(99, Math.round(p * 100))}%`;
+const OBJECT = { bike: 'a bike', ebike: 'an e-bike', dock: 'a dock' };
 
-// The arrival odds in words: one lasts, or one is back in time, or when the next one comes.
 export function arrivalOdds(station, need) {
+  const p = station.chance;
   const gone = station.status === 'empty' || station.status === 'full';
-  if (gone && (station.chance ?? 0) < 0.05) {
+  if (gone && (p ?? 0) < 0.05) {
     return station.wait_min == null ? 'Rarely any at this hour' : `Next ${NOUN[need]} in about ${mins(station.wait_min)}`;
   }
-  if (station.chance == null) return 'No live odds';
-  return `${sentence(odds(station.chance))} ${(gone ? RETURNS : LASTS)[need]}`;
+  if (p == null) return 'No live odds';
+  if (gone) {
+    const pct = Math.round(p * 100);
+    const article = [8, 11, 18].includes(pct) || (pct >= 80 && pct <= 89) ? 'an' : 'a';
+    return `About ${article} ${pct}% chance ${RETURNS[need]} in time`;
+  }
+  if (p >= 0.90) return `High chance ${AVAILABLE[need]}`;
+  if (p >= 0.70) return `Likely ${AVAILABLE[need]} (${percent(p)})`;
+  return p >= 0.40 ? legOdds(p, need) : `Low: ${legOdds(p, need)}`;
+}
+
+function legOdds(p, need) {
+  if (p == null) return 'No live odds yet';
+  return `${percent(p)} chance of ${OBJECT[need]}`;
 }
 
 // "Get a bike" can mean paying e-bike rates: say so when few classic bikes are left among them.
@@ -47,13 +60,13 @@ export function classicCue(station, need) {
   return classic === 1 ? 'Only 1 classic' : classic === 2 ? 'Mostly e-bikes' : null;
 }
 
-export function OddsPill({ p, children }) {
+export function OddsPill({ p, need, children }) {
   const tone = toneOf(p);
   const Icon = tone === 'unknown' ? CircleHelp : tone === 'risky' || tone === 'skip' ? TriangleAlert : ShieldCheck;
   return (
     <span className={`bk-odds bk-tone--${tone}`}>
       <Icon size={13} aria-hidden="true" />
-      {children ?? (p == null ? 'No live odds yet' : `${sentence(odds(p))} on arrival`)}
+      {children ?? legOdds(p, need)}
     </span>
   );
 }

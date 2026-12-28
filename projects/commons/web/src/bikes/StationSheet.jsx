@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import { ArrowUpRight, Bike, Briefcase, ChartColumn, Home, MapPin, Navigation, Route, SquareParking, X, Zap } from 'lucide-react';
 import Conditions from './Conditions.jsx';
 import DecisionCard from './DecisionCard.jsx';
-import { isFaster, isSafer, legs, mapsDirectionsUrl, mins, odds, reportedLabel, totalMin, wayTo } from './live.js';
+import { isFaster, isSafer, legs, mapsDirectionsUrl, mins, reportedLabel, totalMin, wayTo } from './live.js';
 import StationHours from './StationHours.jsx';
 import { arrivalOdds, Counts, NOUN, OddsPill, StationWarnings, VerdictPill } from './StationParts.jsx';
 
@@ -30,7 +30,7 @@ function Option({ option, need, onSelect }) {
     riding ? `Ride ${go}, walk ${back} back` : `Walk ${go}`,
     `${plural(option[KEY[need]], NOUN[need])} now`,
   ];
-  if (option.chance != null && option.status === 'available') facts.push(`${odds(option.chance)} one is left`);
+  if (option.chance != null && option.status === 'available') facts.push(arrivalOdds(option, need).toLowerCase());
   if (option.status === 'unknown') facts.push('not reporting');
   if (option.status === 'closed') facts.push('closed');
   if ((option.status === 'empty' || option.status === 'full') && option.wait_min == null) facts.push('rarely any at this hour');

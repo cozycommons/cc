@@ -190,12 +190,12 @@ describe('Cozy Bikes', () => {
     expect(rows.map((r) => r.querySelector('b').textContent)).toEqual(['W 31 St & 7 Ave']);
     const hero = screen.getByRole('article', { name: 'Best to get a bike: W 37 St & Broadway' });
     expect(within(hero).getByText('Go')).toBeTruthy();
-    expect(within(hero).getByText('Very likely a bike lasts')).toBeTruthy();
+    expect(within(hero).getByText('High chance a bike is there')).toBeTruthy();
     expect(hero.querySelector('.bk-hero__time').textContent).toBe('7 minwalk');
     expect(within(hero).getByText('Mostly e-bikes')).toBeTruthy();
     expect([...hero.querySelectorAll('.bk-stat')].map((n) => n.textContent)).toEqual(['2Classic', '4E-bikes', '2Docks']);
     expect(within(hero).getByText(/^The nearest, W 31 St & 7 Ave, is empty/)).toBeTruthy();
-    expect(within(rows[0]).getByText('1 min walk · 0 classic, 0 e-bikes, 40 docks · about 2 in 10 a bike is back in time')).toBeTruthy();
+    expect(within(rows[0]).getByText('1 min walk · 0 classic, 0 e-bikes, 40 docks · about a 20% chance a bike arrives in time')).toBeTruthy();
     await waitFor(() => expect(document.querySelectorAll('.bk-route')).toHaveLength(2));
     expect(document.querySelectorAll('.bk-route.is-best')).toHaveLength(1);
     expect(document.querySelectorAll('.bk-local__unknown')).toHaveLength(1);
@@ -233,8 +233,8 @@ describe('Cozy Bikes', () => {
     fireEvent.click(await result('W 37 St & Broadway'));
 
     await waitFor(() => expect(calls.some((u) => u.startsWith('https://api.example.test/bikes/plan?from_lat=40.75021&from_lng=-73.99161&to_lat=40.7546&to_lng=-73.9876'))).toBe(true));
-    expect(await tripLeg('start')).toBe('W 37 St & Broadway6 bikes now, mostly e-bikes Very likely on arrival');
-    expect(await tripLeg('end')).toBe('Washington Pl & Greene St9 docks now About 8 in 10 on arrival');
+    expect(await tripLeg('start')).toBe('W 37 St & Broadway6 bikes now, mostly e-bikes ~97% chance of a bike');
+    expect(await tripLeg('end')).toBe('Washington Pl & Greene St9 docks now ~81% chance of a dock');
     expect(document.querySelector('.bk-compare__line').textContent).toBe('21 min by bike saves 17 min vs walking');
     expect(screen.getByRole('link', { name: 'Maps directions to W 37 St & Broadway' }).getAttribute('href')).toContain('travelmode=walking&origin=40.75021%2C-73.99161');
     // Route legs and local NYC one-way riding tips render cleanly.
@@ -244,7 +244,7 @@ describe('Cozy Bikes', () => {
 
     // Selecting an alternative dock pair updates the timeline.
     fireEvent.click(screen.getByText('W 31 St & 7 Ave → Washington Pl & Greene St').closest('button'));
-    await waitFor(async () => expect(await tripLeg('start')).toBe('W 31 St & 7 Ave5 bikes now About 9 in 10 on arrival'));
+    await waitFor(async () => expect(await tripLeg('start')).toBe('W 31 St & 7 Ave5 bikes now ~91% chance of a bike'));
 
     // "Watch docks" on the dropoff leg hands off to live Dock mode around the destination.
     fireEvent.click(screen.getByRole('button', { name: 'Watch docks at your destination' }));
@@ -283,7 +283,7 @@ describe('Cozy Bikes', () => {
     expect(within(decide).getByText('About 6 min in all, vs about 13 min waiting here.')).toBeTruthy();
     const sides = [...decide.querySelectorAll('.bk-decide__side')].map((n) => n.textContent);
     expect(sides).toEqual([
-      'Best moveFaster6 min totalWalk 4 min → W 31 St & 7 AveAbout 8 in 10 a bike lasts',
+      'Best moveFaster6 min totalWalk 4 min → W 31 St & 7 AveLikely a bike is there (~83%)',
       'Wait here~13 minNext bike in about 13 min Usual time at this hour',
     ]);
     expect(within(decide).getByRole('link', { name: 'Directions to W 31 St & 7 Ave' }).getAttribute('href')).toContain('40.74916%2C-73.9916');
@@ -339,12 +339,36 @@ describe('Cozy Bikes', () => {
     expect(await tripLeg('start')).toContain('6 bikes now');
   });
 
+  it.each([
+    [null, null],
+    [null, { lat: 40.74916, lng: -73.9916 }],
+    [{ lat: 40.7318, lng: -73.9963 }, { lat: 40.74916, lng: -73.9916 }],
+  ])('opens on the last spot %j before Home %j without requesting directions', async (last, home) => {
+    const calls = api();
+    localStorage.setItem('cozy-bikes.saved', JSON.stringify({ home }));
+    localStorage.setItem('cozy-bikes.lastSpot', JSON.stringify(last));
+    view();
+    await screen.findByRole('img', { name: /^Map of Citi Bike stations/ });
+    const dot = document.querySelector('.bk-dot circle');
+    expect(Math.abs(Number(dot.getAttribute('cx')) - 180)).toBeLessThan(last || home ? 1 : 50);
+    expect(Math.abs(Number(dot.getAttribute('cy')) - 210)).toBeLessThan(last || home ? 1 : 50);
+    expect(calls.some((url) => url.includes('/bikes/wait'))).toBe(false);
+  });
+
+  it('gives a shared location priority over saved history', async () => {
+    const calls = api();
+    localStorage.setItem('cozy-bikes.lastSpot', JSON.stringify({ lat: 40.7318, lng: -73.9963 }));
+    window.history.replaceState({}, '', '/bikes?lat=40.74916&lng=-73.9916');
+    view();
+    await waitFor(() => expect(calls.some((url) => url.includes('/bikes/wait?lat=40.74916&lng=-73.9916'))).toBe(true));
+  });
+
   it('explains a blocked location', async () => {
     api();
     locate(null);
     view();
     fireEvent.click((await screen.findAllByText('Use my location'))[0].closest('button'));
-    expect((await screen.findAllByRole('alert'))[0].textContent).toBe('Allow location to find stations near you.');
+    expect((await screen.findAllByRole('alert'))[0].textContent).toBe('Could not get your location. Try again or search above.');
   });
 });
 
@@ -378,7 +402,7 @@ describe('rider stories in three taps or fewer', () => {
     const handle = screen.getByRole('button', { name: 'Raise the panel' });
     fireEvent.click(handle, { detail: 0 });
     fireEvent.click(handle, { detail: 0 });
-    expect(document.querySelector('.bk-sheet2__peek').textContent).toBe('GoBike at: W 37 St & Broadway7 min6 bikes · mostly e-bikes · very likely a bike lasts');
+    expect(document.querySelector('.bk-sheet2__peek').textContent).toBe('GoBike at: W 37 St & Broadway7 min6 bikes · mostly e-bikes · high chance a bike is there');
   });
 
   it('answers wait or move at an empty station in one tap', async () => {
@@ -669,14 +693,14 @@ describe('rider stories in three taps or fewer', () => {
       const directions = within(await hero()).getByRole('link', { name: 'Directions' }).href;
       expect(directions).toContain('travelmode=bicycling');
       expect(document.querySelector('.bk-station').textContent).toContain('200 ft away · 40 open docks, 0 bikes');
-      expect(pills()).toContain('0.3 mi');
+      await waitFor(() => expect(pills()).toContain('0.3 mi'));
       expect(document.querySelector('.bk-results').textContent).not.toMatch(/min walk|Walk to/);
       const search = screen.getByLabelText('Search an address, place or station');
       fireEvent.change(search, { target: { value: '350 5th' } });
       fireEvent.click(await result('350 5th Avenue'));
       await waitFor(async () => expect((await hero()).querySelector('.bk-hero__time').textContent).toBe('7 minwalk from dock'));
       expect(document.querySelector('.bk-station').textContent).toContain('1 min walk from dock · 40 open docks');
-      expect(pills()).toContain('7 min');
+      await waitFor(() => expect(pills()).toContain('7 min'));
       expect(lower()).toContain('2 open docks · 7 min walk from dock');
     });
 
@@ -724,7 +748,7 @@ describe('rider stories in three taps or fewer', () => {
         await trip(start);
         const card = await inspect('start');
         expect(card.getByText('Take an e-bike here')).toBeTruthy();
-        expect(card.getByText('7 min walk · very likely an e-bike lasts')).toBeTruthy();
+        expect(card.getByText('7 min walk · high chance an e-bike is there')).toBeTruthy();
         expect(travel(card, 'W 37 St & Broadway')).toBe('walking');
         expect(await card.findByText(/if empty \(any bike\)/)).toBeTruthy();
         expect([mode(), ebikeSwitch().getAttribute('aria-checked'), kept()]).toEqual([['Get a bike'], 'true', start]);
@@ -737,7 +761,7 @@ describe('rider stories in three taps or fewer', () => {
         const card = await inspect('end');
         expect(card.getByText('Dock here')).toBeTruthy();
         // The trip's own odds, for when you get there: not a walk from where you are now.
-        expect(card.getByText('2 min walk from dock · about 8 in 10 a dock stays open')).toBeTruthy();
+        expect(card.getByText('2 min walk from dock · likely a dock is open (~81%)')).toBeTruthy();
         expect(travel(card, 'Washington Pl & Greene St')).toBe('bicycling');
         expect(await card.findByText(/~\d+ min if full/)).toBeTruthy();
         expect(calls.length).toBeGreaterThan(0);
@@ -762,8 +786,8 @@ describe('rider stories in three taps or fewer', () => {
         // Live, the same dock is half a mile off and likely to fill; the trip said 8 in 10.
         const low = station({ station: NAME, station_id: '5492.05', distance_m: 800, walk_min: 10, bikes: 12, ebikes: 5, open_docks: 9,
           status: 'available', chance: 0.3, wait_min: 12, expected_min: 18, lat: 40.7318, lng: -73.9963, verdict: { tone: 'skip', text: 'Unlikely' } });
-        const TRIP = '2 min walk from dock · about 8 in 10 a dock stays open';
-        const LIVE_ODDS = '0.5 mi away · about 3 in 10 a dock stays open';
+        const TRIP = '2 min walk from dock · likely a dock is open (~81%)';
+        const LIVE_ODDS = '0.5 mi away · low: ~30% chance of a dock';
         const sheet = () => within(screen.getByRole('region', { name: `At ${NAME}` }));
         const better = () => screen.queryByRole('region', { name: 'This station or a better bet' });
         const dropoff = async (before = () => {}) => {
@@ -811,7 +835,7 @@ describe('rider stories in three taps or fewer', () => {
           fireEvent.change(search, { target: { value: 'washington greene' } });
           fireEvent.click(await result(NAME));
           expect(screen.queryByText(TRIP)).toBeNull();
-          await expectLive('10 min walk from dock · about 3 in 10 a dock stays open');
+          await expectLive('10 min walk from dock · low: ~30% chance of a dock');
         });
 
         it('answers live from where you are after leaving a searched place', async () => {
@@ -860,7 +884,7 @@ describe('rider stories in three taps or fewer', () => {
     }));
     open();
     const other = await screen.findByRole('button', { name: /E-bike instead/ });
-    expect(other.textContent).toBe('E-bike instead4 at W 37 St & Broadway\u00a0· very likely an e-bike lasts7 min');
+    expect(other.textContent).toBe('E-bike instead4 at W 37 St & Broadway\u00a0· high chance an e-bike is there7 min');
     tap(other);
     expect(ebikeSwitch().getAttribute('aria-checked')).toBe('true');
     expect(taps).toBe(1);

@@ -304,9 +304,9 @@ def nearby_message(stations, best, need, live, when):
 
         elif nearest[key] > 0:
             words = odds(nearest['chance'])
-            reason = (f"has {nearest[key]}, {words} to last until you arrive" if words.startswith('very')
-                      else f"has {nearest[key]}, with {words} odds {'it lasts' if nearest[key] == 1 else 'they last'} "
-                           'until you arrive')
+            available = {'bike': 'a bike is there', 'ebike': 'an e-bike is there', 'dock': 'a dock is open'}[need]
+            reason = (f"has {nearest[key]}. It is {words} that {available} when you arrive" if words.startswith('very')
+                      else f"has {nearest[key]}, with {words} odds {available} when you arrive")
         elif nearest['wait_min'] is None:
             reason = f"is {nearest['status']} and rarely refills at this hour"
         else:

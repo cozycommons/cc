@@ -204,8 +204,10 @@ are the darker `--bk-solid` step, for contrast.
   silent station's age. When a station is empty, full or closed, it leads with
   **wait or move**: both times side by side and directions to the better one.
   When it will likely run out before you arrive, it names a safer or faster one.
-  Verdicts come from the API (`verdict`), and odds are said as "about N in 10",
-  never percents.
+  The API supplies the verdict. For a stocked station the app says "High chance a
+  bike is there" at 90% or more, gives approximate percentages below that, and
+  labels each percentage as a chance of finding a bike or an open dock. At an empty or full station,
+  it estimates the chance of a return or opening in time, or the wait below 5%.
 
   Under the buttons the same card shows how busy the station usually is, and which way
   its bikes go (**Typical hours** scrolls there; **Citywide Explore** opens Explore on it):
@@ -249,16 +251,20 @@ are the darker `--bk-solid` step, for contrast.
   tracking (`watchPosition`).
 - **Home and Work**: the strip under the mode switch plans a trip to either in one
   tap, from the place on screen or your location. Set them there (search, or tap a
-  station on the map) or on a station card; they stay on the device. Revisiting `/bikes` locates you silently when
-  geolocation permission is already granted.
+  station on the map) or on a station card; they stay on the device. A shared map view takes priority
+  over the last in-area GPS fix, pan or selection, then Home, then Midtown. The
+  remembered view alone never sets a trip origin. A previous successful location
+  request enables automatic location on revisit unless permission is denied.
 - **Import from Google Maps & Apple Maps**: paste any Google Maps or Apple Maps
   route/place link directly into the search bar or Trip `From`/`To` fields, open
   `/bikes?import=<url>` (via Android's installed PWA Share Sheet from
   `bikes.webmanifest`, or an iOS Share Sheet Shortcut using *Expand URL → Open
-  URL*). Direct URLs parse client-side; short `maps.app.goo.gl` / `goo.gl/maps`
-  links expand via `GET /bikes/resolve-map-link` using strict allowlisted HTTPS
-  `Location` headers only (`maps.app.goo.gl` and `goo.gl` in
-  `infra/api-egress/hosts.txt`).
+  URL*). Coordinate links parse locally. Short links from `share.google`,
+  `g.co`, `maps.apple`, `maps.app.goo.gl` and `goo.gl/maps` expand through
+  `GET /bikes/resolve-map-link` using only HTTPS redirect headers. For a matching
+  `share.google` redirect, Bikes reconstructs the token URL on `www.google.com`
+  and reads GET headers only. Name-only
+  links use place search. Pasting plain text searches for it.
 - **Explore**: every dock by hour, a station's typical hours, and trips per month (below).
 
 On a wide screen the search/trip bar and sheet form a 400 px column on the left.
@@ -304,16 +310,27 @@ selected: answers link it as `map_url`.
 ### Address and place search
 
 `/bikes/places?q=` finds addresses ("123 w 14th st", "37-10 30th st queens"),
-streets and named places ("barclays center", "moma") without a geocoding
-service: what people type stays on our server, and there is no new outbound
-host. `projects/commons/backend/bikes/places.tsv.gz` (2.9 MB) holds 460,000 OpenStreetMap
+streets and named places ("barclays center", "moma"). The UI requests local results first with
+`external=false`, then supplements queries of three or more characters using
+`external=true` (the API default). When local coverage is
+limited or a business needs street details, Photon can receive the query and a
+location bias rounded to 0.01 degrees. NYC GeoSearch
+(`geosearch.planninglabs.nyc`) can also receive address
+queries without an exact house match. Both are keyless. Responses are limited to
+256 KiB each, filtered to the service area and cached in memory for ten minutes
+(up to 512 entries). After 2.5 seconds search returns available results.
+Two consecutive failures pause that provider for 60 seconds.
+`GET /bikes/telemetry` exposes only per-process counts by outcome and known
+link host bucket. It never includes queries, URLs, coordinates or identifiers.
+
+`projects/commons/backend/bikes/places.tsv.gz` (2.9 MB) holds 460,000 OpenStreetMap
 addresses on 4,600 streets and 50,000 places within about a kilometer of a
 station, built by `python -m bikes.places` (bikes venv, about 4 minutes) from
 the basemap's BBBike extract. The API loads it on first search (about 40 MB, a
 fifth of a second) and answers from a word index in a few milliseconds. A missing
 house number falls back to the nearest on the same side of the street; borough
 words narrow results; equally good matches come nearest `lat`/`lng` first;
-landmarks (transit, parks, museums) outrank shops. Entries without a city or
+exact names and whole words outrank prefixes before landmark preference. Entries without a city or
 postcode take the most common borough of their kilometer cell. Rebuild with the
 basemap.
 
@@ -344,7 +361,7 @@ cross streets (street words folded: "west 31st street" finds "W 31 St"), and
 `/bikes/stations/{id}` gives live counts plus the chance a bike, e-bike or dock
 is still there in 15, 30 and 60 minutes. `/bikes/wait` takes `station=` and
 `/bikes/plan` takes `from_station=`/`to_station=` in place of coordinates.
-Landmarks and addresses are the agent's to geocode.
+Use `/bikes/places` for landmarks and addresses.
 
 ### Integrating an agent client
 

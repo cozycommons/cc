@@ -3,9 +3,8 @@ import { ArrowLeft, ArrowUpDown, Bike, Briefcase, Check, Clock, Compass, Externa
 import Conditions from './Conditions.jsx';
 import Freshness from './Freshness.jsx';
 import { mapsDirectionsUrl, mins } from './live.js';
-import { isMapLink } from './mapLink.js';
 import { EbikeToggle } from './Mode.jsx';
-import { PasteLinkRow, usePlaceResults } from './PlaceSearch.jsx';
+import { PasteLinkRow, useSearchInput } from './PlaceSearch.jsx';
 import { classicCue, OddsPill, toneOf } from './StationParts.jsx';
 import { ridingTips } from './tips.js';
 
@@ -24,8 +23,6 @@ function TripField({
   const [focused, setFocused] = useState(false);
   const wrap = useRef(null);
   const input = useRef(null);
-  const linkDetected = Boolean(onImportLink && isMapLink(text));
-  const results = usePlaceResults(linkDetected ? '' : text, stations, near);
 
   useEffect(() => {
     if (value) {
@@ -58,6 +55,9 @@ function TripField({
     input.current?.blur();
   };
 
+  const { linkDetected, results, status, empty, paste, onPaste, enter, cancelEnter } = useSearchInput({
+    input, text, setText, setFocused, stations, near, onImport: onImportLink && importText, onPick: choose,
+  });
   const savedEntries = [
     saved.home ? { slot: 'home', label: 'Home', Icon: Home, place: saved.home } : null,
     saved.work ? { slot: 'work', label: 'Work', Icon: Briefcase, place: saved.work } : null,
@@ -67,8 +67,8 @@ function TripField({
   const showSaved = focused && !text && savedEntries.length > 0;
   const showRecents = focused && !text && recents.length > 0;
   const showResults = focused && results.length > 0;
-  const showPaste = focused && !text && Boolean(onImportLink);
-  const showDropdown = linkDetected || showMyLocation || showSaved || showRecents || showResults || showPaste;
+  const showPaste = focused && (!text || empty) && Boolean(onImportLink);
+  const showDropdown = (focused && (linkDetected || status)) || showMyLocation || showSaved || showRecents || showResults || showPaste;
   const shown = value?.kind === 'you' ? 'My location' : value?.name;
 
   return (
@@ -84,16 +84,10 @@ function TripField({
           aria-label={label} placeholder={placeholder} value={text}
           onFocus={() => setFocused(true)}
           onChange={(e) => { setText(e.target.value); setFocused(true); }}
-          onPaste={(e) => {
-            const pasted = e.clipboardData?.getData('text');
-            if (onImportLink && isMapLink(pasted)) {
-              e.preventDefault();
-              importText(pasted);
-            }
-          }}
+          onBlur={cancelEnter} onPaste={onPaste} enterKeyHint="go"
           onKeyDown={(e) => {
             if (e.key === 'Escape') { setFocused(false); input.current?.blur(); }
-            else if (e.key === 'Enter' && linkDetected) { e.preventDefault(); importText(text); }
+            else enter(e);
           }} />
       )}
       {value && !focused && (
@@ -104,6 +98,7 @@ function TripField({
       )}
       {showDropdown && (
         <div className="bk-dropdown bk-dropdown--trip" role="region" aria-label={`${label} suggestions`}>
+          {status && <p className="bk-search__status" role="status">{status}</p>}
           <ul className="bk-search__results">
             {linkDetected && (
               <li className="bk-search__item">
@@ -133,10 +128,10 @@ function TripField({
                 </button>
               </li>
             ))}
-            {showPaste && <PasteLinkRow onImport={importText} />}
+            {showPaste && <PasteLinkRow onPaste={paste} />}
             {(showResults ? results : showRecents ? recents : []).map((r) => (
-              <li key={`${r.station ?? ''}${r.name}${r.lat}`} className="bk-search__item">
-                <button type="button" className="bk-search__pick" onClick={() => choose(r)}>
+              <li key={`${r.station ?? ''}${r.name}${r.lat},${r.lng}`} className="bk-search__item">
+                <button type="button" className="bk-search__pick bk-search__result" onClick={() => choose(r)}>
                   {showResults ? <MapPin size={14} aria-hidden="true" /> : <Clock size={14} aria-hidden="true" />}
                   <span className="bk-search__name">{r.name}</span>
                   {r.detail && <small className={r.station ? 'is-station' : undefined}>{r.detail}</small>}
@@ -197,7 +192,7 @@ function TripLeg({ kind, station, noun, onInspect, action }) {
       <div className="bk-step__row">
         <button type="button" className="bk-step__btn" onClick={() => onInspect?.(station, noun)}>
           <b>{station.station}</b>
-          <span className="bk-step__facts">{count} {what} now{cue && `, ${cue[0].toLowerCase()}${cue.slice(1)}`} <OddsPill p={station.chance} /></span>
+          <span className="bk-step__facts">{count} {what} now{cue && `, ${cue[0].toLowerCase()}${cue.slice(1)}`} <OddsPill p={station.chance} need={noun} /></span>
         </button>
         {action}
       </div>

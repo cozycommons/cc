@@ -119,3 +119,9 @@ def test_offline_rollout_preflight():
     ]:
         with pytest.raises(ValueError):
             preflight.check(values | override, 'synthetic.supabase.co', 'synthetic.pooler.supabase.com')
+
+
+def test_bikes_map_providers_are_inventoried():
+    hosts = set((DEPLOY / 'hosts.txt').read_text().splitlines())
+    assert {'geosearch.planninglabs.nyc', 'photon.komoot.io', 'share.google', 'www.google.com'} <= hosts
+    assert 'geosearch.planning.nyc.gov' not in hosts

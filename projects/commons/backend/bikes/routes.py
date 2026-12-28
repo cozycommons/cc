@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from . import conditions, gbfs, maplink, places, render
+from . import conditions, gbfs, maplink, places, render, telemetry
 from .forecast import HORIZON_MIN, availability
 from .features import weather_factors
 from .model import DAY_GROUPS, SERVICE_AREA, day_profiles
@@ -153,15 +153,20 @@ def resolve_map_link(url: str = Query(..., min_length=8, max_length=2000,
         raise HTTPException(422, str(error)) from None
 
 
+@router.get('/telemetry')
+def search_summary():
+    return telemetry.summary()
+
+
 @router.get('/places')
 def find_places(q: str = Query(..., min_length=2, max_length=80,
                                description='An address, street or place: "123 w 14th st", "barclays center"'),
                 lat: float | None = Query(None, **LAT), lng: float | None = Query(None, **LNG),
-                limit: int = Query(8, ge=1, le=20)):
-    """Addresses and named places near Citi Bike, from OpenStreetMap (no outside service);
-    with lat and lng, equally good matches nearest first. Answer from one with /bikes/wait?lat=&lng=."""
+                limit: int = Query(8, ge=1, le=20), external: bool = True):
+    """Search local OpenStreetMap data, optionally supplemented by Photon and NYC GeoSearch.
+    With lat and lng, equally good matches nearest first. Answer from one with /bikes/wait?lat=&lng=."""
     near = (lat, lng) if lat is not None and lng is not None else None
-    return {'places': places.search(q, limit, near), 'attribution': '© OpenStreetMap contributors'}
+    return {'places': places.search(q, limit, near, allow_external=external), 'attribution': '© OpenStreetMap contributors'}
 
 
 @router.get('/stations/{station_id}')
@@ -286,6 +291,7 @@ def weather():
 @router.get('/live')
 def live():
     """Every station in service now, columnar, for the live map. `weather` waits for no forecast: null until one is in hand."""
+    places.warm_index()
     docks, now = live_docks(), datetime.now(NEW_YORK)
     _, summary = conditions.with_conditions(load_model(), now, conditions.cached_forecast)
     return {

@@ -12,6 +12,13 @@ cdn.nba.com
 gbfs.lyft.com
 maps.app.goo.gl
 goo.gl
+share.google
+# Bikes only reads redirect headers from /share.google?q=<validated token>.
+www.google.com
+g.co
+maps.apple
+photon.komoot.io
+geosearch.planninglabs.nyc
 vital.cozycommons.dev
 api.open-meteo.com
 api.partiful.com

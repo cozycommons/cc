@@ -12,7 +12,7 @@ import { arrivalOdds, classicCue, toneOf, VerdictPill } from './StationParts.jsx
 import StationHours from './StationHours.jsx';
 import StationSheet from './StationSheet.jsx';
 import { TripBar, TripSheet } from './TripPlanner.jsx';
-import { encodePlaceParam, mins, reach, reportedLabel, spotKey, totalMin, usePolling, useRecents, useSavedPlaces, wayTo } from './live.js';
+import { encodePlaceParam, mins, reach, rememberedSpot, rememberSpot, reportedLabel, spotKey, totalMin, usePolling, useRecents, useSavedPlaces, wayTo } from './live.js';
 import { importMapLink } from './mapLink.js';
 
 export { reportedLabel };
@@ -135,6 +135,7 @@ export default function NearMe({
   const [importState, setImportState] = useState({ status: 'idle', message: null });
   const [recents, addRecent] = useRecents();
   const [saved, savePlace] = useSavedPlaces();
+  const [initialCenter] = useState(() => rememberedSpot(saved.home));
   // 'home' or 'work' while the next place picked is to be saved there.
   const [pinning, setPinning] = useState(null);
   // The day, hour and weather chosen for the open station's typical hours: they outlast a mode switch, not the station.
@@ -365,22 +366,22 @@ export default function NearMe({
 
   const handleMapSelect = (id) => {
     const stations = live.data?.stations;
-    if (pinning && stations) {
-      const idx = stations.id.indexOf(id);
-      if (idx >= 0) {
-        savePin({ name: stations.name[idx], lat: stations.lat[idx], lng: stations.lng[idx], station: id });
+    const idx = stations?.id.indexOf(id);
+    if (idx >= 0) {
+      const picked = { name: stations.name[idx], lat: stations.lat[idx], lng: stations.lng[idx], station: id };
+      rememberSpot(picked);
+      if (pinning) {
+        savePin(picked);
         return;
       }
-    }
-    if (tripMode && stations) {
-      const idx = stations.id.indexOf(id);
-      if (idx >= 0) {
-        const picked = { name: stations.name[idx], lat: stations.lat[idx], lng: stations.lng[idx], station: id };
+      if (tripMode) {
         if (!effectiveFrom) { setTripFrom(picked); setSnap('half'); return; }
         if (!tripTo) { setTripTo(picked); setSnap('half'); return; }
         const altMatch = allTripOptions.findIndex((o) => o.start.station_id === id || o.end.station_id === id);
         if (altMatch >= 0) { setAltIndex(altMatch); setSnap('half'); return; }
       }
+    }
+    if (tripMode) {
       setTripMode(false);
       matchTrip();
     }
@@ -498,7 +499,9 @@ export default function NearMe({
   }, [activeTripOption, arrival, atStation, ebike, effectiveFrom, fromYou, need, plan.message, plan.status, planResult, result, tripMode, tripTo]);
 
   const sheetClass = `bk-sheet2 is-${snap}`;
-  const sheetHeightVar = snap === 'collapsed' ? '104px' : snap === 'full' ? '78%' : 'var(--bk-half)';
+  const peekHeight = geo.status === 'error' ? 184 : 104;
+  const sheetHeightVar = snap === 'collapsed' ? `calc(${peekHeight}px + env(safe-area-inset-bottom))`
+    : snap === 'full' ? '78%' : 'var(--bk-half)';
 
   return (
     <section className={`bk-mapview${tripMode ? ' is-trip' : ''}`} aria-label="Near me" hidden={!active}
@@ -509,7 +512,7 @@ export default function NearMe({
           stations={live.data.stations}
           home={tripMode ? null : origin}
           you={you}
-          center={MIDTOWN}
+          center={initialCenter ?? MIDTOWN}
           focus={focus}
           need={need}
           highlight={!tripMode && result ? result.stations.map((s) => s.station_id) : []}
@@ -558,6 +561,7 @@ export default function NearMe({
             <PlaceSearch
               stations={live.data?.stations}
               origin={origin}
+              near={origin ?? initialCenter}
               need={need}
               recents={recents}
               saved={saved}

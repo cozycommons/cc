@@ -1,8 +1,6 @@
-"""Address and place search for /bikes, from OpenStreetMap, served in house.
+"""Address and place search for /bikes, with optional Photon and NYC GeoSearch fallback.
 
-Look up "123 w 14th st", "barclays center" or "37-10 30th st queens" without a
-geocoding service: what people type stays on our server, and there is no new
-outbound host. Like the basemap, the index is built offline from BBBike's New
+Like the basemap, the local index is built offline from BBBike's New
 York extract and committed; addresses and places farther than about a kilometer
 from any Citi Bike station are left out.
 
@@ -21,7 +19,8 @@ Data © OpenStreetMap contributors, ODbL.
 """
 import argparse
 import bisect
-from collections import Counter
+from collections import Counter, OrderedDict
+from concurrent.futures import ThreadPoolExecutor, wait
 from functools import lru_cache
 import gzip
 import json
@@ -30,7 +29,13 @@ from pathlib import Path
 import re
 import shutil
 import tempfile
+from threading import BoundedSemaphore, Lock
+from time import monotonic
+from urllib.parse import urlencode
 import urllib.request
+
+from . import telemetry
+from .model import SERVICE_AREA
 
 PLACES_PATH = Path(__file__).with_name('places.tsv.gz')
 Q = 1e5
@@ -163,7 +168,7 @@ def index():
             if not tokens:
                 continue
             key = ('P', len(places))
-            places.append((len(tokens), label, area, what, lat, lng, True))
+            places.append((tokens, label, area, what, lat, lng, True))
             for word in set(tokens):
                 vocab.setdefault(word, []).append(key)
     if PLACES_PATH.exists():
@@ -178,7 +183,7 @@ def index():
                     if what == 'bicycle_rental' or OSM_CITIBIKE.match(name):
                         continue
                     key = ('P', len(places))
-                    places.append((len(norm.split()), name, area, what, int(lat) / Q, int(lng) / Q, False))
+                    places.append((norm.split(), name, area, what, int(lat) / Q, int(lng) / Q, False))
                 for word in set(norm.split()):
                     vocab.setdefault(word, []).append(key)
     return streets, places, (vocab, sorted(vocab))
@@ -228,16 +233,319 @@ def result(label, area, kind, lat, lng):
     return {'label': label, 'area': area, 'kind': kind, 'lat': round(lat, 5), 'lng': round(lng, 5)}
 
 
-def search(text, limit=LIMIT, near=None):
-    """Addresses, streets and named places matching `text`, best first; equally good
-    matches nearest `near` (lat, lng) first, so "350 5th ave" finds Manhattan's from Midtown."""
-    query = words(text)
-    area = next((AREAS[w] for w in query if w in AREAS), None)
-    if area:
-        found = _search([w for w in query if w not in AREAS and w not in ('city', 'ny', 'nyc', 'nj')], area, limit, near)
-        if found:
-            return found
-    return _search(query, None, limit, near)
+PHOTON = 'https://photon.komoot.io/api'
+GEOSEARCH = 'https://geosearch.planninglabs.nyc/v2/autocomplete'
+TIMEOUT = 2.5
+MAX_BYTES = 256 * 1024
+_cache = OrderedDict()
+_cache_lock = Lock()
+_failures = {}
+URL_SCHEME = re.compile(r'\b(?:(?:https?|ftp|file|maps)://|(?:geo|mailto|javascript|data):)|(?:^|\s)www\.', re.I)
+EMBEDDED_COORD = re.compile(r'(?<![\d.])(-?\d+\.\d+)(?:\s*,\s*|\s+)(-?\d+\.\d+)(?!\d|\.\d)')
+HOUSE_START = re.compile(r'^\d+[a-z]?(?:-\d+[a-z]?)?\s+\S', re.I)
+ZIP = re.compile(r'\b((?:10[0-4]|11[0-6]|073)\d{2}|07030)(?:-\d{4})?\b')
+_workers = ThreadPoolExecutor(max_workers=8)
+_slots = BoundedSemaphore(8)
+STREET_WORDS = {'st', 'ave', 'blvd', 'rd', 'ln', 'dr', 'pkwy', 'pl', 'way', 'broadway', 'nyc', 'ny'}
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+@lru_cache(maxsize=1)
+def warm_index():
+    """Start loading the offline index when the map opens, before the rider types."""
+    _workers.submit(index)
+
+
+def _fetch(endpoint, params):
+    request = urllib.request.Request(endpoint + '?' + urlencode(params), headers={'User-Agent': 'CozyBikes/1.0'})
+    with _opener.open(request, timeout=TIMEOUT) as response:
+        raw = response.read(MAX_BYTES + 1)
+    if len(raw) > MAX_BYTES:
+        raise ValueError('oversized response')
+    return json.loads(raw)['features']
+
+
+def _feature(feature, address_only):
+    props = feature['properties']
+    lng, lat = map(float, feature['geometry']['coordinates'])
+    south, north, west, east = SERVICE_AREA
+    if not (south <= lat <= north and west <= lng <= east):
+        return None
+    def field(key):
+        value = props.get(key)
+        return value.strip()[:120] if isinstance(value, str) else ''
+    address = ' '.join(filter(None, [field('housenumber'), field('street')]))
+    kind = 'address' if address_only or not field('name') else field('osm_value') or 'place'
+    name = field('name') or address or field('label')
+    if not name or field('osm_value') == 'bicycle_rental' or OSM_CITIBIKE.match(name):
+        return None
+    postcode = (field('postcode') or field('postalcode'))[:5]
+    district = field('borough') or field('district')
+    city = field('city') or field('locality') or field('county')
+    area = area_of(district, postcode) or area_of(city, '') or district or city
+    if address and kind != 'address' and words(name) != words(address):
+        area = ', '.join(filter(None, [address, area]))
+    return dict(result(name, area, kind, lat, lng), _postcode=postcode)
+
+
+def _lookup(endpoint, params):
+    # Cache only successful, filtered results. The rounded bias avoids one entry per GPS update.
+    key = (endpoint, tuple(params.items()))
+    with _cache_lock:
+        cached = _cache.get(key)
+        if cached and cached[0] > monotonic():
+            _cache.move_to_end(key)
+            return cached[1]
+    features = _fetch(endpoint, params)
+    if not isinstance(features, list):
+        raise ValueError('invalid features')
+    rows = []
+    for feature in features[:LIMIT]:
+        try:
+            row = _feature(feature, endpoint == GEOSEARCH)
+        except (TypeError, KeyError, ValueError, OverflowError, AttributeError):
+            continue
+        if row:
+            rows.append(row)
+    with _cache_lock:
+        _cache[key] = (monotonic() + 600, rows)
+        _cache.move_to_end(key)
+        if len(_cache) > 512:
+            _cache.popitem(last=False)
+    return rows
+
+
+def _external(text, near, address):
+    lat, lng = near or (40.73, -73.98)
+    requests = [(PHOTON, dict(q=text, bbox='-74.30,40.45,-73.70,40.95',
+                              lat=round(lat, 2), lon=round(lng, 2), limit=LIMIT))]
+    if address:
+        requests.append((GEOSEARCH, dict(text=text, size=LIMIT)))
+    # Both providers share one wall-clock budget, including slow DNS and streaming responses.
+    jobs = []
+    failed = False
+    for endpoint, params in requests:
+        with _cache_lock:
+            if _failures.get(endpoint, (0, 0))[1] > monotonic():
+                continue
+        if not _slots.acquire(blocking=False):
+            failed = True
+            continue
+        job = _workers.submit(_lookup, endpoint, params)
+        job.add_done_callback(lambda _: _slots.release())
+        jobs.append((endpoint, job))
+    done, _ = wait([job for _, job in jobs], timeout=TIMEOUT)
+    rows = []
+    for endpoint, job in jobs:
+        success = job in done and job.exception() is None
+        with _cache_lock:
+            if success:
+                _failures.pop(endpoint, None)
+            else:
+                count, until = _failures.get(endpoint, (0, 0))
+                if until <= monotonic():
+                    _failures[endpoint] = (0, monotonic() + 60) if count else (1, 0)
+        if success:
+            rows.extend(job.result())
+        else:
+            failed = True
+    if failed:
+        telemetry.place_search('external_error')
+    return rows
+
+
+def _match(query, tokens):
+    if query == tokens:
+        return 0
+    return 1 if all(word in tokens for word in query) else 2
+
+
+def _distance(row, near):
+    return 0 if near is None else (row['lat'] - near[0]) ** 2 + ((row['lng'] - near[1]) * 0.76) ** 2
+
+
+def _street(row):
+    street = row['label'] if row['kind'] == 'address' else row['area'].split(',')[0]
+    return words(street) if HOUSE_START.match(street) else []
+
+
+def _same_place(row, prev):
+    # At NYC latitudes one degree north is ~111 km and one degree east ~84 km.
+    if _distance(row, (prev['lat'], prev['lng'])) > (60 / 111_000) ** 2:
+        return False
+    if words(prev['label']) != words(row['label']):
+        return False
+    old, new = _street(prev), _street(row)
+    return not old or not new or old == new
+
+
+def _dedup(rows, limit):
+    out = []
+    for row in rows:
+        for i, prev in enumerate(out):
+            if not _same_place(row, prev):
+                continue
+            if (_street(row) and not _street(prev)) or (not prev['area'] and row['area']):
+                out[i] = row
+            break
+        else:
+            out.append(row)
+            if len(out) >= limit:
+                break
+    return out
+
+
+UNIT_PART = re.compile(
+    r'(?:#\s*[a-z0-9-]+'
+    r'|(?:apt|apartment|ste|suite|unit|fl|floor|rm|room|bldg|building)\.?(?:\s+#?|#)\s*[a-z0-9-]+'
+    r'|\d+(?:st|nd|rd|th)\s+(?:fl|floor)|ground\s+floor|lobby|ph|penthouse)',
+    re.I,
+)
+UNIT_SUFFIX = re.compile(r'\s+' + UNIT_PART.pattern + r'$', re.I)
+NEIGHBORHOOD_AREAS = {
+    ' '.join(words(alias)): area
+    for _, area, what, _, _, aliases in CURATED_PLACES
+    if what == 'neighbourhood'
+    for alias in aliases
+    if words(alias)
+}
+
+
+def _strip_locality(tokens):
+    while tokens and tokens[-1] in ('ny', 'nyc', 'nj', 'usa'):
+        tokens.pop()
+    if tokens[-2:] == ['united', 'states']:
+        tokens = tokens[:-2]
+    while tokens and tokens[-1] in ('ny', 'nyc', 'nj', 'usa'):
+        tokens.pop()
+    return tokens
+
+
+def _locality_area(tokens):
+    if not tokens:
+        return ''
+    for tail in (['new', 'york', 'city'], ['new', 'york']):
+        if tokens[-len(tail):] == tail:
+            rest = _strip_locality(tokens[:-len(tail)])
+            return _locality_area(rest) if rest else 'Manhattan'
+    if tokens[-2:] == ['jersey', 'city']:
+        return 'Jersey City'
+    if tokens[-1] in AREAS:
+        return AREAS[tokens[-1]]
+    for width in (3, 2, 1):
+        if len(tokens) >= width:
+            hit = NEIGHBORHOOD_AREAS.get(' '.join(tokens[-width:]))
+            if hit:
+                return hit
+    return ''
+
+
+def _scope_full(text):
+    # Prefer a separate numbered address over a numeric business name ("1 Hotel ...").
+    parts = [part.strip() for part in text.split(',')]
+    start = next((i for i, part in enumerate(parts[1:], 1) if HOUSE_START.match(part)), 0)
+    business = ', '.join(parts[:start])
+    tail = parts[start:]
+    text = ', '.join(tail)
+    zip_match = ZIP.search(text, 1 if HOUSE_START.match(text) else 0)
+    postcode = zip_match[1] if zip_match else ''
+    area = area_of('', postcode)
+    if len(tail) > 1 and HOUSE_START.match(tail[0]):
+        street_part = UNIT_SUFFIX.sub('', tail[0])
+        query = words(street_part)
+        loc_raw = ', '.join(p for p in tail[1:] if not UNIT_PART.fullmatch(p))
+        loc_zip = ZIP.search(loc_raw)
+        loc_tokens = _strip_locality(words(loc_raw[:loc_zip.start()] + loc_raw[loc_zip.end():] if loc_zip else loc_raw))
+        if not area:
+            area = _locality_area(loc_tokens)
+        return text, business, query, area, postcode, bool(loc_tokens and not area)
+    query = _strip_locality(words(text[:zip_match.start()] + text[zip_match.end():] if zip_match else text))
+    # Only a locality suffix qualifies the search. Keep Manhattan Ave and Brooklyn Bagel intact.
+    new_york = query[-2:] == ['new', 'york'] or query[-3:] == ['new', 'york', 'city']
+    if new_york:
+        query = query[:-3] if query[-1] == 'city' else query[:-2]
+    if query[-2:] == ['jersey', 'city'] and len(query) > 2:
+        area = area or 'Jersey City'
+        query = query[:-2]
+    elif len(query) > 1 and query[-1] in AREAS:
+        borough = query.pop()
+        area = area or AREAS[borough]
+    elif new_york:
+        area = area or 'Manhattan'
+    return text, business, query, area, postcode, False
+
+
+def _scope(text):
+    return _scope_full(text)[:5]
+
+
+def search(text, limit=LIMIT, near=None, *, allow_external=False, require_house=False):
+    """Autocomplete can suggest nearby numbers. Imports require the requested house."""
+    if URL_SCHEME.search(text) or EMBEDDED_COORD.search(text):
+        return []
+    text, business, query, area, postcode, unknown_locality = _scope_full(text.strip())
+    local = [] if unknown_locality else _search(query, area, limit, near)
+    if not local and not postcode and not unknown_locality:
+        full = words(text)
+        if area or query != full:
+            local = _search(full, None, limit, near)
+            if local or not query:
+                query = full
+    if not query:
+        return []
+    number = query[0] if len(query) > 1 and HOUSE.match(query[0]) else None
+    exact_house = any(r['kind'] == 'address' and words(r['label']) == query for r in local)
+    strong = [r for r in local if _match(query, words(r['label'])) < 2]
+    shops = any(_landmark_tier(r['kind']) == 2 and r['kind'] not in ('street', 'address') for r in strong)
+    address = bool(number or STREET_WORDS.intersection(query))
+    live = []
+    if allow_external and (postcode or len(strong) < limit or shops or (address and not exact_house)):
+        for row in _external(text, near, address and not exact_house):
+            if postcode and row.get('_postcode') != postcode:
+                if row.get('_postcode'):
+                    local = [r for r in local if not _same_place(r, row)]
+                continue
+            if not postcode and area and row['area'].split(', ')[-1] != area:
+                continue
+            live.append(row)
+
+    def rank(row):
+        tokens = words(row['label'])
+        street = _street(row)
+        match = _match(query, street if number and street else tokens)
+        if number and street and street[0] != number:
+            match = 3
+        elif match == 2 and row in live:
+            match = min(match, _match(query, tokens + words(row['area'])))
+        return (row['kind'] == 'post_box', match, _landmark_tier(row['kind']), _distance(row, near))
+
+    rows = local + live
+    if number and (require_house or business):
+        rows = [r for r in rows if _street(r) == query or words(r['label']) == query]
+    if postcode and ((not number and allow_external) or any(r.get('_postcode') == postcode for r in rows)):
+        # The offline index has no ZIPs. Never return or merge an unverified branch for a ZIP-scoped place query.
+        rows = [r for r in rows if r.get('_postcode') == postcode]
+    if live:
+        rows.sort(key=rank)
+        # Check all live rows for better street details, even after reaching the display limit.
+        rows = _dedup(rows, len(rows))[:limit]
+    telemetry.place_search('external_hit' if any(r in live for r in rows) else 'local_hit' if rows else 'zero_results')
+    results = []
+    for row in rows:
+        item = row.copy()
+        item.pop('_postcode', None)
+        if business:
+            detail = ', '.join(filter(None, [row['label'], row['area']])) if row['kind'] == 'address' else row['area']
+            item.update(label=business, area=detail)
+        results.append(item)
+    return results
 
 
 def _search(query, area, limit, near):
@@ -246,6 +554,7 @@ def _search(query, area, limit, near):
     streets, places, vocab = index()
     number = query[0] if HOUSE.match(query[0]) and len(query) > 1 else None
     ranked = []
+    street_matches = []
     if number:
         for kind, i in matching(query[1:], vocab):
             if kind != 'A':
@@ -261,29 +570,38 @@ def _search(query, area, limit, near):
             size, label, place_area, numbers, lats, lngs = streets[i]
             if area and place_area != area:
                 continue
-            found = list(houses(numbers, lats, lngs))
-            middle = found[len(found) // 2]
-            ranked.append(((3, 0, 0, size - len(query), label), result(label, place_area, 'street', middle[1], middle[2])))
+            street_matches.append(i)
         else:
-            size, name, place_area, what, lat, lng, curated = places[i]
+            tokens, name, place_area, what, lat, lng, curated = places[i]
             if area and place_area != area:
                 continue
-            ranked.append(((2 if number else 1, 0 if curated else 1, _landmark_tier(what), size - len(query), name),
+            # The index disambiguates some chain branches with a parenthesized address.
+            branch = re.fullmatch(r'(.+) \((\d[^()]*)\)', name)
+            if branch:
+                name, street = branch.groups()
+                place_area = ', '.join(filter(None, [street, place_area]))
+                tokens = words(name)
+            ranked.append(((2 if number else 1, _match(query, tokens), 0 if curated else 1,
+                            _landmark_tier(what), len(tokens) - len(query), name),
                            result(name, place_area, what, lat, lng)))
     def key(entry):
         rank, r = entry
-        away = 0.0 if near is None else (r['lat'] - near[0]) ** 2 + ((r['lng'] - near[1]) * 0.76) ** 2
+        away = _distance(r, near)
         return (*rank[:-1], away, rank[-1])
-    ranked.sort(key=key)
-    out, seen = [], set()
-    for _, r in ranked:
-        key = (r['label'].lower(), r['area'])
-        if key not in seen:
-            seen.add(key)
-            out.append(r)
-        if len(out) == limit:
-            break
-    return out
+    ranked.sort(key=lambda entry: (entry[1]['kind'] == 'post_box', key(entry)))
+    matches = _dedup((row for _, row in ranked), limit)
+    # A common prefix like "st" can match nearly every street. Decode street
+    # midpoints only if the higher-ranked houses and places leave room.
+    if len(matches) < limit and street_matches:
+        streets_by_rank = []
+        for i in street_matches:
+            size, label, place_area, numbers, lats, lngs = streets[i]
+            found = list(houses(numbers, lats, lngs))
+            _, lat, lng = found[len(found) // 2]
+            streets_by_rank.append(((size, label), result(label, place_area, 'street', lat, lng)))
+        streets_by_rank.sort(key=key)
+        matches.extend(_dedup((row for _, row in streets_by_rank), limit - len(matches)))
+    return matches
 
 
 # Building the index (offline, bikes venv).
