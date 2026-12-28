@@ -2,11 +2,14 @@ const HITCH_MS = 25;
 const RING = 128;
 const KEPT = 2000;
 const KEPT_TASKS = 64;
-// The order of `rex_webgpu_hitch_read`. Builds with 16 fields end at `t_ms`, and the page reports null for the rest.
+// The order of `rex_webgpu_hitch_read`. Older builds end at `t_ms` or at `modules_released`, and the page reports null for the rest.
 const FIELDS = ['seq', 'frame_ms', 'pipeline_compile_ms', 'new_pipelines', 'shader_compile_ms', 'new_shaders', 'texture_unpack_ms',
   'textures_uploaded', 'vertex_upload_kb', 'draws', 'swap_wait_ms', 'web_io_retries_delta', 'web_io_pending', 'skipped_draws', 'cause_id', 't_ms',
   'worker_busy_ms', 'ring_wait_ms', 'wait_reg_mem_ms', 'tex_load_ms', 'tex_load_bytes', 'compute_compile_ms', 'submits', 'passes',
-  'pass_breaks', 'gpu_lag_frames', 'prewarm_left', 'modules_released'];
+  'pass_breaks', 'gpu_lag_frames', 'prewarm_left', 'modules_released',
+  'longest_wait_ms', 'wait_gpu_lag', 'wait_gpu_done', 'refreshes_skipped', 'repeats', 'overdrawn', 'compiles_open',
+  // In the frame and the 500 ms before it.
+  'modules_sent', 'module_kb', 'textures_destroyed', 'prewarmed_first_uses', 'canvas_configures', 'module_ms'];
 const NEWER_FIELDS = Object.fromEntries(FIELDS.slice(16).map((field) => [field, null]));
 const CAUSES = ['unattributed', 'pipeline_compile', 'shader_compile', 'texture_unpack', 'vertex_upload', 'fridge_io', 'swap_wait', 'cpu_or_gpu_bound',
   'prewarm_module_release', 'compute_compile', 'guest_cpu_wait'];

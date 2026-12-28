@@ -145,6 +145,20 @@ describe('hitches from the ring of the engine', () => {
     expect(seen[2]).toMatchObject({ web_io_retries_delta: 2, web_io_pending: 1 });
   });
 
+  it('names all 41 fields of the newest engine, and reports null for what an older one does not have', () => {
+    const newer = ['longest_wait_ms', 'wait_gpu_lag', 'wait_gpu_done', 'refreshes_skipped', 'repeats', 'overdrawn', 'compiles_open',
+      'modules_sent', 'module_kb', 'textures_destroyed', 'prewarmed_first_uses', 'canvas_configures', 'module_ms'];
+    const engine = ringEngine();
+    const game = open(engine.module);
+    engine.hitch(5, 40, 0, Object.fromEntries(Array.from({ length: 25 }, (_, i) => [16 + i, 116 + i])));
+    engine.hitch(6, 40, 0, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [16 + i, 116 + i])));
+    game.tick(10);
+    const [now, older] = game.perf.hitches();
+    expect(newer.map((name) => now[name])).toEqual(newer.map((_, i) => 128 + i));
+    expect([now.worker_busy_ms, now.modules_released, older.modules_released]).toEqual([116, 127, 127]);
+    expect(newer.map((name) => older[name])).toEqual(newer.map(() => null));
+  });
+
   it('blames the page only when the engine has no cause, whichever report comes first', () => {
     const engine = ringEngine(400);
     const game = open(engine.module);
