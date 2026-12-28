@@ -15,6 +15,7 @@ import {isKids, showKidsRetry} from './kidsRetry.js';
   const FAILED_KEPT = 5;
   // Pages whose connect-src has no Perf address (`documentKind` in csp.js). Their report waits for another page.
   const SILENT = /^\/(account|oauth\/consent|fridge)(\/|$)/i;
+  const CANVAS = /^\/(__)?canvas(\/|$)/i;
   const styles = [...document.querySelectorAll('link[rel="stylesheet"]')].filter(({href}) => href.startsWith(new URL('/assets/', document.baseURI)));
   // React replaces this text, so it is only there while the app has not started.
   const boot = () => document.getElementById('boot');
@@ -76,6 +77,7 @@ import {isKids, showKidsRetry} from './kidsRetry.js';
   // Told at once, and kept for `chunkRecovery.js` to tell again if that did not arrive. Perf counts one trace once.
   // It holds random ids, the time and the build: nothing about the person or the address.
   function tell(event) {
+    if (CANVAS.test(location.pathname) || location.search?.includes('__canvas_fixture=')) return;
     changeFailed((held) => [...held, event].slice(-FAILED_KEPT));
     const endpoint = document.querySelector('meta[name="cozy-perf"]')?.content;
     if (!/^https?:/.test(endpoint || '') || navigator.onLine === false || SILENT.test(location.pathname)) return;
