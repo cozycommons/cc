@@ -59,7 +59,7 @@ describe('access', () => {
       {}, as('not-a-uuid'), { 'X-Commons-App-User': user }, as(user, { 'X-Commons-App-Role': 'public' }),
       as(user, { 'X-Commons-App-Role': 'admin' }), { 'X-Cozy-Bridge-Token': token }, { Authorization: `Bearer ${token}` },
     ] as Record<string, string>[]) expect((await send(api + path, method, headers, body)).status).toBe(401);
-    expect((await mine(user, path, method, body, { 'X-Maple-Account': person() })).status).toBe(409);
+    expect(await mine(user, path, method, body, { 'X-Maple-Account': person() })).toMatchObject({ status: 409, body: { code: 'account_changed' } });
   });
 
   test('the Durable Object checks callers itself, and only the singleton answers', async () => {
@@ -100,10 +100,10 @@ describe('ingest', () => {
   });
 
   test('takes the shared API\'s fixtures with the same ids, errors, rates and map totals', async () => {
-    const { user, token } = await connect();
+    const { user, id, token } = await connect();
     const cases = parity.cases.slice(-50);
-    expect((await ship(token, cases.map((each) => each.entry))).body).toEqual({ accepted: cases.map((each) => each.run?.run_id), rejected: [] });
-    expect((await mine(user, '/summary')).body.maps).toEqual(parity.maps);
+    expect((await ship(token, cases.map((each) => each.entry))).body).toEqual({ account_id: id, accepted: cases.map((each) => each.run?.run_id), rejected: [] });
+    expect((await mine(user, '/summary')).body).toEqual({ maps: parity.maps, truncated: false });
     for (const edge of [parity.cases.slice(0, 40), parity.cases.slice(40, -50)]) {
       const { body } = await ship(token, edge.map((each) => each.entry));
       expect(body.accepted).toEqual(edge.filter((each) => each.run).map((each) => each.run?.run_id));
@@ -112,8 +112,8 @@ describe('ingest', () => {
   });
 
   test('a repeated line replaces its totals and is never stored twice', async () => {
-    const { user, token } = await connect();
-    expect((await ship(token, [entry])).body).toEqual({ accepted: [entryId], rejected: [] });
+    const { user, id, token } = await connect();
+    expect((await ship(token, [entry])).body).toEqual({ account_id: id, accepted: [entryId], rejected: [] });
     expect((await ship(token, [entry, { ...entry, exp: 220000, seconds: 7200 }])).body.accepted).toEqual([entryId, entryId]);
     const { runs } = (await mine(user, '/runs')).body;
     expect(runs).toHaveLength(1);
@@ -139,6 +139,92 @@ describe('ingest', () => {
     expect(answers.at(-1)?.status).toBe(429);
     expect(Number(answers.at(-1)?.headers.get('retry-after'))).toBeGreaterThan(0);
   });
+});
+
+describe('limits', () => {
+  const storage = () => runtime.unsafeGetDurableObjectStorage('maple', 'MapleDO', { name: 'singleton' });
+  const usage = async (user: string) => (await (await storage()).exec('SELECT * FROM maple_usage WHERE owner_user_id = ?', user))[0];
+  const set = async (user: string, column: string, value: number | string) =>
+    (await storage()).exec(`UPDATE maple_usage SET ${column} = ? WHERE owner_user_id = ?`, value, user);
+  const named = (count: number, exp = 1) => Array.from({ length: count }, (_, n) => ({ ...entry, map: `Map ${n}`, exp }));
+
+  test('a line sent again unchanged is accepted and not counted', async () => {
+    const { user, token } = await connect();
+    await ship(token, named(3));
+    const first = (await mine(user, '/runs')).body.runs;
+    expect(await usage(user)).toMatchObject({ stored_runs: 3, changed_runs: 3 });
+    expect((await ship(token, named(3))).body.accepted).toHaveLength(3);
+    expect((await mine(user, '/runs')).body.runs).toEqual(first);
+    await ship(token, [...named(2), ...named(1, 2)]);
+    expect(await usage(user)).toMatchObject({ stored_runs: 3, changed_runs: 4 });
+  });
+
+  test('a day has a budget for all of a person\'s tokens, and going over stores nothing', async () => {
+    const { user, token } = await connect();
+    const second = await connect(user);
+    await ship(token, named(2));
+    await set(user, 'changed_runs', 4999);
+    const over = await ship(second.token, named(2));
+    expect([over.status, over.body.code]).toEqual([429, 'daily_limit']);
+    const wait = Number(over.headers.get('retry-after'));
+    expect(wait > 0 && wait <= 86_400).toBe(true);
+    expect(await mapsOf(user)).toHaveLength(2);
+    expect(await usage(user)).toMatchObject({ stored_runs: 2, changed_runs: 4999 });
+    expect((await ship(token, named(2))).status).toBe(200);
+    expect((await ship(token, named(1, 2))).status).toBe(200);
+    expect((await ship(token, named(1, 3))).status).toBe(429);
+    await set(user, 'day', '2026-01-01');
+    expect((await ship(token, named(1, 3))).status).toBe(200);
+    expect(await usage(user)).toMatchObject({ changed_runs: 1, token_changes: 0 });
+  });
+
+  test('a full account still updates the lines it has', async () => {
+    const { user, token } = await connect();
+    await ship(token, named(1));
+    await set(user, 'stored_runs', 20_000);
+    const { body } = await ship(token, [{ ...entry, map: 'New' }, { map: 1 }, ...named(1, 2)]);
+    expect(body.accepted).toHaveLength(1);
+    expect(body.rejected).toEqual([{ index: 0, error: 'you have 20000 runs, the most allowed' }, { index: 1, error: 'date is required' }]);
+    expect((await mine(user, '/runs')).body.runs).toMatchObject([{ map: 'Map 0', exp: 2 }]);
+  });
+
+  test('new tokens are limited, and stopping one never is', async () => {
+    const { user, id } = await connect();
+    await set(user, 'token_changes', 100);
+    expect((await mine(user, '/tokens', 'POST', {})).status).toBe(429);
+    expect((await mine(user, `/tokens/${id}/rotate`, 'POST')).status).toBe(429);
+    const { body } = await mine(user, `/tokens/${id}/revoke`, 'POST');
+    expect((await mine(user, `/tokens/${id}/revoke`, 'POST')).body).toEqual(body);
+    expect((await mine(user, `/tokens/${id}`, 'DELETE')).status).toBe(200);
+  });
+
+  test('reads and writes stay bounded however much is stored', async () => {
+    const load = await startMaple(undefined, 'tests/load-worker.ts');
+    const ask = async (call: string, more = {}) =>
+      (await load.dispatchFetch('https://maple.test', { method: 'POST', body: JSON.stringify({ call, ...more }) })).json() as Promise<any>;
+    try {
+      await ask('seed', { runs: 19_900, maps: 3000 });
+      for (const [call, most, length] of [
+        ['runs', 600, 200], ['accountRuns', 600, 200], ['rareRuns', 5001, 0], ['levelRuns', 5200, 25], ['export', 210, undefined],
+      ] as const) {
+        const { read, written, length: found } = await ask(call);
+        expect({ call, bounded: read <= most, written, found }).toEqual({ call, bounded: true, written: 0, found: length });
+      }
+      for (const call of ['summary', 'accountSummary']) {
+        const { read, truncated, length } = await ask(call);
+        expect({ bounded: read <= 6000, truncated, length }).toEqual({ bounded: true, truncated: true, length: 200 });
+      }
+      expect(await ask('levelSummary')).toMatchObject({ truncated: false });
+      // A run is written to the table and two indexes, and the day's usage once.
+      for (const call of ['insert', 'update']) {
+        expect(await ask(call)).toMatchObject({ written: 151, length: 50 });
+        expect(await ask(call)).toMatchObject({ written: 0, length: 50 });
+      }
+      expect((await ask('delete')).read).toBeLessThan(1100);
+    } finally {
+      await load.dispose();
+    }
+  }, 30_000);
 });
 
 describe('reads', () => {
@@ -174,6 +260,7 @@ describe('reads', () => {
     expect(await mapsOf(user)).toEqual(['Map 03', 'Map 02', 'Map 01']);
     expect(await mapsOf(user, '?limit=1')).toEqual(['Map 03']);
     expect(await mapsOf(user, '?map=Map%2002')).toEqual(['Map 02']);
+    expect(await mapsOf(user, '?map=')).toHaveLength(3);
     expect(await mapsOf(user, '?level=1')).toEqual(['Map 01']);
     expect((await mine(user, '/summary?level=2')).body.maps).toMatchObject([{ map: 'Map 02', runs: 1 }]);
     for (const query of ['?limit=0', '?limit=201', '?limit=x', '?level=1.5', '?limit=']) expect((await mine(user, `/runs${query}`)).status).toBe(422);
@@ -202,6 +289,18 @@ describe('tokens', () => {
     expect((await mine(user, '/runs')).body.runs).toHaveLength(1);
   });
 
+  test('a long history goes a batch at a time, and its token stops at once', async () => {
+    const { user, id, token } = await connect();
+    for (let batch = 0; batch < 6; batch += 1) {
+      await ship(token, Array.from({ length: 50 }, (_, n) => ({ ...entry, map: `Map ${batch}-${n}` })));
+    }
+    expect((await mine(user, `/tokens/${id}`, 'DELETE')).body).toEqual({ deleted: null });
+    expect((await ship(token, [entry])).status).toBe(401);
+    expect((await admin(user, 'export')).body.tables.maple_exp_runs).toHaveLength(50);
+    expect((await mine(user, `/tokens/${id}`, 'DELETE')).body).toEqual({ deleted: id });
+    expect((await mine(user, `/tokens/${id}`, 'DELETE')).status).toBe(404);
+  });
+
   test('deleting one deletes its runs', async () => {
     const { user, id, token } = await connect();
     await ship(token, [entry]);
@@ -222,7 +321,7 @@ describe('tokens', () => {
     expect((await mine(user, '/tokens', 'POST', { label: 'x' }, { 'X-Commons-App-Caller': 'mcp' })).status).toBe(403);
     expect((await mine(user, '/runs', 'GET', undefined, { 'X-Commons-App-Caller': 'mcp' })).status).toBe(200);
     for (let more = 0; more < 7; more += 1) await connect(user);
-    expect((await mine(user, '/tokens', 'POST', {})).status).toBe(409);
+    expect(await mine(user, '/tokens', 'POST', {})).toMatchObject({ status: 409, body: { code: 'token_limit' } });
   });
 });
 
@@ -304,6 +403,31 @@ describe('migration', () => {
     const stolen = [tables([good], []), tables([], [runRow(id)]), tables([accountRow(person(), secret)], [])];
     for (const body of stolen) expect((await admin(other, 'import', 'POST', body)).status).toBe(409);
     expect((await admin(other, 'export')).body.tables).toEqual({ maple_accounts: [], maple_exp_runs: [] });
+  });
+
+  test('a person keeps at most ten accounts and 20,000 runs, in a dry run too', async () => {
+    const user = person();
+    const rows = Array.from({ length: 6 }, () => accountRow(person(), `ccm_${String(++users).padStart(43, 'v')}`));
+    expect((await admin(user, 'import', 'POST', tables(rows, []))).status).toBe(200);
+    const more = Array.from({ length: 5 }, () => accountRow(person(), `ccm_${String(++users).padStart(43, 'v')}`));
+    for (const path of ['import?readonly=1', 'import']) expect((await admin(user, path, 'POST', tables(more, []))).status).toBe(409);
+    expect((await admin(user, 'export')).body.tables.maple_accounts).toHaveLength(6);
+    expect((await admin(user, 'import', 'POST', tables(more.slice(1), [runRow(rows[0].id)]))).status).toBe(200);
+    const storage = await runtime.unsafeGetDurableObjectStorage('maple', 'MapleDO', { name: 'singleton' });
+    expect(await storage.exec('SELECT stored_runs, changed_runs FROM maple_usage WHERE owner_user_id = ?', user)).toMatchObject([{ stored_runs: 1, changed_runs: 0 }]);
+    await storage.exec('UPDATE maple_usage SET stored_runs = 20000 WHERE owner_user_id = ?', user);
+    for (const path of ['import?readonly=1', 'import']) {
+      expect((await admin(user, path, 'POST', tables([], [runRow(rows[1].id)]))).status).toBe(409);
+    }
+  });
+
+  test('a repeated import does not reopen a revoked account', async () => {
+    const [user, id] = [person(), person()];
+    const rows = tables([accountRow(id, `ccm_${'w'.repeat(43)}`)], []);
+    await admin(user, 'import', 'POST', rows);
+    await mine(user, `/tokens/${id}/revoke`, 'POST');
+    await admin(user, 'import', 'POST', rows);
+    expect((await admin(user, 'export')).body.tables.maple_accounts[0].revoked_at).toEqual(expect.any(String));
   });
 
   test('exports in pages that cover every run once', async () => {

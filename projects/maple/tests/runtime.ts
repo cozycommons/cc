@@ -3,9 +3,9 @@ import { Miniflare } from 'miniflare';
 
 export const migrationToken = 'test-migration-token';
 
-export async function startMaple(token?: string) {
+export async function startMaple(token?: string, entry = 'src/worker.ts') {
   const bundle = await build({
-    entryPoints: ['src/worker.ts'], bundle: true, format: 'esm', write: false, external: ['cloudflare:workers', 'node:*'],
+    entryPoints: [entry], bundle: true, format: 'esm', write: false, external: ['cloudflare:workers', 'node:*'],
   });
   const runtime = new Miniflare({
     cf: false, unsafeInspectDurableObjects: true, workers: [{ config: {

@@ -9,11 +9,26 @@ export type Token = { id: string; label: string; token_prefix: string; created_a
 export type NewToken = { id: string; label: string; token: string };
 export type Training = { runs: Run[]; maps: MapSummary[]; tokens: Token[] };
 
-const messages: Record<number, string> = {
-  401: 'Your sign-in has ended. Reload the page to sign in again.',
+const messages: Record<string, string> = {
   404: 'That token no longer exists. Reload the page.',
-  409: 'You have the most tokens allowed, or your account changed. Reload the page.',
+  429: 'Too many changes. Try again later.',
+  token_limit: 'You have the most tokens allowed. Delete one or replace it.',
 };
+
+/** A refusal, with the HTTP status and the code that tells two refusals with one status apart. */
+export class RequestError extends Error {
+  constructor(readonly status: number, readonly code: string | null) {
+    super(messages[code ?? ''] ?? messages[status] ?? 'The request failed. Try again.');
+  }
+
+  /** The account on screen is no longer the one signed in. */
+  get signedOut() { return this.status === 401 || this.code === 'account_changed'; }
+}
+
+async function refusal(response: Response) {
+  const body = await response.json().catch(() => null) as { code?: unknown } | null;
+  return new RequestError(response.status, typeof body?.code === 'string' ? body.code : null);
+}
 
 /** Every request names the account on screen, so another tab's sign-in cannot answer for it. */
 async function ask<T>(user: string, path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -27,7 +42,7 @@ async function ask<T>(user: string, path: string, method = 'GET', body?: unknown
   } catch {
     throw new Error('Maple cannot be reached. Check your connection.');
   }
-  if (!response.ok) throw new Error(messages[response.status] ?? 'The request failed. Try again.');
+  if (!response.ok) throw await refusal(response);
   return response.json();
 }
 
@@ -48,7 +63,10 @@ export async function loadTraining(user: string): Promise<Training> {
 export const createToken = (user: string, label: string) => ask<NewToken>(user, 'tokens', 'POST', { label });
 export const replaceToken = (user: string, id: string) => ask<NewToken>(user, `tokens/${id}/rotate`, 'POST');
 export const revokeToken = (user: string, id: string) => ask(user, `tokens/${id}/revoke`, 'POST');
-export const deleteToken = (user: string, id: string) => ask(user, `tokens/${id}`, 'DELETE');
+/** The Worker deletes a long history a batch at a time. */
+export async function deleteToken(user: string, id: string) {
+  while ((await ask<{ deleted: string | null }>(user, `tokens/${id}`, 'DELETE')).deleted === null);
+}
 
 export async function signOut() {
   const response = await fetch('/_commons/logout', { method: 'POST' });

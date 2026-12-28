@@ -1,9 +1,9 @@
 import { Button } from '@ui-sdk/react/button';
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  createToken, deleteToken, loadTraining, replaceToken, revokeToken, signOut, whoami, type NewToken, type Token, type Training,
+  createToken, deleteToken, loadTraining, replaceToken, RequestError, revokeToken, signOut, whoami, type NewToken, type Token, type Training,
 } from './api.ts';
 
 const shown = 10;
@@ -41,7 +41,11 @@ function Table({ title, columns, rows }: { title: string; columns: string[]; row
   );
 }
 
-function Tokens({ user, tokens, reload }: { user: string; tokens: Token[]; reload: () => Promise<void> }) {
+/** Called when the server says that nobody, or someone else, is signed in. */
+type OnSignedOut = (error: RequestError) => void;
+const signedOut = (error: unknown): error is RequestError => error instanceof RequestError && error.signedOut;
+
+function Tokens({ user, tokens, reload, onSignedOut }: { user: string; tokens: Token[]; reload: () => Promise<void>; onSignedOut: OnSignedOut }) {
   const [label, setLabel] = useState('');
   const [issued, setIssued] = useState<NewToken | null>(null);
   const [error, setError] = useState('');
@@ -53,7 +57,8 @@ function Tokens({ user, tokens, reload }: { user: string; tokens: Token[]; reloa
       await action();
       await reload();
     } catch (cause) {
-      setError(messageOf(cause));
+      if (signedOut(cause)) onSignedOut(cause);
+      else setError(messageOf(cause));
     }
   }
   const issue = (made: Promise<NewToken>) => change(async () => {
@@ -125,7 +130,7 @@ function Tokens({ user, tokens, reload }: { user: string; tokens: Token[]; reloa
   );
 }
 
-function Dashboard({ user }: { user: string }) {
+function Dashboard({ user, onSignedOut }: { user: string; onSignedOut: OnSignedOut }) {
   const [data, setData] = useState<Training | null>(null);
   const [error, setError] = useState('');
   const reload = useCallback(async () => {
@@ -133,9 +138,10 @@ function Dashboard({ user }: { user: string }) {
       setData(await loadTraining(user));
       setError('');
     } catch (cause) {
-      setError(messageOf(cause));
+      if (signedOut(cause)) onSignedOut(cause);
+      else setError(messageOf(cause));
     }
-  }, [user]);
+  }, [user, onSignedOut]);
   useEffect(() => { void reload(); }, [reload]);
 
   return (
@@ -159,7 +165,7 @@ function Dashboard({ user }: { user: string }) {
               <p>Create a token below, then <a href="https://github.com/cozycommons/cc/tree/main/projects/maple-shipper#readme">set up the shipper</a>.</p>
             </section>
           )}
-          <Tokens user={user} tokens={data.tokens} reload={reload} />
+          <Tokens user={user} tokens={data.tokens} reload={reload} onSignedOut={onSignedOut} />
         </>
       )}
     </>
@@ -167,21 +173,55 @@ function Dashboard({ user }: { user: string }) {
 }
 
 export function App() {
+  // Everything about a person lives in <Dashboard key={user}>, so changing this drops their runs and any token on screen.
   const [user, setUser] = useState<string | null>();
   const [error, setError] = useState('');
-  useEffect(() => {
-    whoami().then(setUser, (cause) => setError(messageOf(cause)));
+  const latest = useRef(0);
+
+  const check = useCallback(async () => {
+    const turn = ++latest.current;
+    try {
+      const now = await whoami();
+      if (turn !== latest.current) return;
+      setUser(now);
+      setError('');
+    } catch (cause) {
+      if (turn === latest.current) setError(messageOf(cause));
+    }
   }, []);
+  const onSignedOut = useCallback((cause: RequestError) => {
+    setUser(cause.status === 401 ? null : undefined);
+    if (cause.status !== 401) void check();
+  }, [check]);
+
+  useEffect(() => {
+    void check();
+    // Another tab may have signed out, or in as someone else.
+    const seen = () => { if (document.visibilityState === 'visible') void check(); };
+    document.addEventListener('visibilitychange', seen);
+    return () => document.removeEventListener('visibilitychange', seen);
+  }, [check]);
+
+  async function leave() {
+    latest.current += 1;
+    setUser(undefined);
+    try {
+      await signOut();
+    } catch (cause) {
+      await check();
+      setError(messageOf(cause));
+    }
+  }
 
   return (
     <div className="page">
       <header>
         <h1>Maple</h1>
-        {user && <Button onClick={() => signOut().catch((cause) => setError(messageOf(cause)))}>Sign out</Button>}
+        {user && <Button onClick={leave}>Sign out</Button>}
       </header>
       <main>
         {error && <p role="alert">{error}</p>}
-        {user && <Dashboard key={user} user={user} />}
+        {user && <Dashboard key={user} user={user} onSignedOut={onSignedOut} />}
         {user === null && (
           <section className="card empty">
             <h2>See your EXP per hour on every map</h2>

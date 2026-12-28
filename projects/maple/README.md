@@ -17,13 +17,13 @@ stays the default until the cutover below.
 | --- | --- | --- |
 | `GET /health` | anyone | `{ok: true, app: "maple"}` |
 | `GET /api/maple/health` | anyone | `{user, role}` |
-| `POST /api/maple/ingest/exp-runs` | shipper | Upserts up to 50 log lines |
+| `POST /api/maple/ingest/exp-runs` | shipper | Upserts up to 50 log lines, and answers `{account_id, accepted, rejected}` |
 | `GET /api/maple/runs?limit=&map=&level=` | signed in | Runs, newest first (25 by default, 200 at most) |
-| `GET /api/maple/summary?level=` | signed in | Totals and rates per map, best first, over the newest 5,000 lines |
+| `GET /api/maple/summary?level=` | signed in | Totals and rates for up to 200 maps, best first; `truncated` says there are more |
 | `GET /api/maple/me` | signed in, with a telemetry token | The token's account |
 | `GET`, `POST /api/maple/tokens` | signed in | Lists tokens; creates one from `{label}` |
 | `POST /api/maple/tokens/:id/rotate`, `/revoke` | signed in | Replaces or stops a token; its runs stay |
-| `DELETE /api/maple/tokens/:id` | signed in | Deletes the token and every run it sent |
+| `DELETE /api/maple/tokens/:id` | signed in | Stops the token and deletes its runs, 250 at a time: repeat while `deleted` is null |
 | `GET /_admin/export`, `POST /_admin/import` | operator | Cutover only |
 
 - **Shipper:** `X-Cozy-Bridge-Token: ccm_...`. The edge removes `Authorization`. Only the token's SHA-256 is stored.
@@ -33,10 +33,26 @@ stays the default until the cutover below.
   `owner_user_id`. A telemetry token sent beside the sign-in narrows the answer to its account, which must be that
   person's. MCP callers cannot manage tokens. A person can have 10.
 - **Run ids** match `projects/commons/backend/maple/logic.py` and the shipper. `tests/parity.json` holds what the Python
-  code answers; after changing it, run `python tests/generate-parity.py` here with the backend's environment. One known
-  difference: JSON has no integer type in the Worker, so it accepts `37.0` as a level and Python does not.
+  code answers; after changing it, run `python tests/generate-parity.py` here with the backend's environment. Two known
+  differences, neither of which the overlay writes: JSON has no integer type in the Worker, so it accepts `37.0` as a level
+  and Python does not. Python 3.11 and later accept dates like `20261124`, and the Worker accepts only `2026-11-24`.
 
-`deploy:check` also tests the cutover script, so it needs Python 3.11 or newer. Batches stop at 50 lines to stay inside 10 ms of CPU.
+## Limits
+
+They keep each request inside 10 ms of CPU, and keep one person from using up the 100,000 rows a day that all our apps
+can write together.
+
+| Limit | Value |
+| --- | --- |
+| Changed runs a day, for all of a person's tokens | 5,000, then 429 with `Retry-After` until midnight UTC |
+| Stored runs per person | 20,000; new lines are then `rejected`, and lines already stored still update |
+| Tokens created or replaced a day | 100; revoking and deleting are never limited |
+| Lines a `map` or `level` filter on runs looks through | the newest 5,000 |
+| Lines a summary covers | the newest 2,000 |
+
+A run is written to the table and two indexes, so the daily 5,000 costs about 15,000 rows. The same line sent again
+unchanged writes nothing and does not count. The shared API reads further back: 5,000 lines in a summary, and all of
+them through a filter.
 
 ## Develop
 
@@ -48,7 +64,9 @@ npm run deploy:check
 npx wrangler deploy --dry-run
 ```
 
-`node scripts/verify-cozy-app.mjs maple --state seeded` from the repository root opens it in Chrome with synthetic runs.
+`deploy:check` also tests the cutover script, so it needs Python 3.11 or newer.
+
+`node scripts/verify-cozy-app.mjs maple --role member --state seeded` from the repository root opens it in Chrome with synthetic runs.
 
 ## Cutover
 
@@ -74,42 +92,34 @@ Reading production needs its own explicit approval. Move one person at a time.
 
 3. **Stop the shipper** on the player's computer, so nothing new reaches Postgres:
    `launchctl unload ~/Library/LaunchAgents/com.warnerktsang.maple-shipper.plist`.
-4. **Export**, from the repository root, the person's accounts. Accounts made by open onboarding have no `owner_user_id`, so confirm with the
-   person which ones are theirs. Keep the file out of Git: it holds token hashes. `MAPLE_DB_URL` needs a role that can
-   read both tables.
+4. **Copy**, from the repository root. Accounts made by open onboarding have no `owner_user_id`, so confirm with the
+   person which ones are theirs, and name each with its own `--account`. The script needs `psql` and a role that can read
+   both tables. Set the secrets without leaving them in your shell history; the script takes neither as an argument.
 
    ```sh
-   umask 077
-   read -rs MAPLE_DB_URL && export MAPLE_DB_URL
    read -rs MIGRATION_TOKEN && export MIGRATION_TOKEN
-   psql "$MAPLE_DB_URL" -XAtq -v ON_ERROR_STOP=1 -v ids='{<account-uuid>,<account-uuid>}' -o ../maple.json <<'SQL'
-   select json_build_object(
-     'maple_accounts', (select coalesce(json_agg(a), '[]') from public.maple_accounts a where id = any(:'ids'::uuid[])),
-     'maple_exp_runs', (select coalesce(json_agg(r), '[]') from public.maple_exp_runs r where user_id = any(:'ids'::uuid[])));
-   SQL
-   ```
-
-5. **Copy.** From the repository root, check first and then write:
-
-   ```sh
-   python3 projects/maple/scripts/migrate_maple.py --input ../maple.json --user <commons-user-uuid> \
+   read -rs MAPLE_DB_URL && export MAPLE_DB_URL
+   python3 projects/maple/scripts/migrate_maple.py --from-db --account <account-uuid> --user <commons-user-uuid> \
      --worker-url http://127.0.0.1:8787 --dry-run
-   python3 projects/maple/scripts/migrate_maple.py --input ../maple.json --user <commons-user-uuid> \
+   python3 projects/maple/scripts/migrate_maple.py --from-db --account <account-uuid> --user <commons-user-uuid> \
      --worker-url http://127.0.0.1:8787 --apply
    ```
 
    The dry run writes nothing, and on an empty app reports every row as `missing`. The second command reads everything
-   back and exits 1 unless `missing` and `different` are 0. It is safe to repeat: accounts already here are kept, and a
-   run is replaced only by a newer one.
-6. **Switch the shipper.** Install the current `shipper.py`, set `api_base` to `https://maple.cozycommons.dev` in its
-   `config.json`, run `shipper.py --once`, then load the launchd agent again. The token stays the same.
+   back and exits 1 unless `missing`, `different` and `conflicts` are 0. An account that is revoked, replaced or changed
+   in the app is a conflict: the script names it and writes nothing. Otherwise it is safe to repeat, and a run is replaced
+   only by a newer one. A copy writes three rows for each run and does not count toward the daily limit, so spread
+   large ones over several days. `--input <file>` reads the same rows from a JSON file instead; keep it out of Git.
+5. **Switch the shipper.** Install the current `shipper.py`, set `api_base` to `https://maple.cozycommons.dev` in its
+   `config.json`, run `shipper.py --once` until it exits 0, then load the launchd agent again. The token stays the same.
+   It sends its whole log to the new address once, and lines that were copied write nothing.
+6. **Check** the person's runs at `https://maple.cozycommons.dev`.
 7. **Switch MCP reads** once everyone has moved: set `MAPLE_APP_URL=https://maple.cozycommons.dev` on the shared API.
    From then on `/telemetry/mcp` clients must send their Commons sign-in as `Authorization: Bearer ...` as well as
    `api_token`. A client with only `api_token` gets an error that says so. The `/telemetry` REST routes keep reading
    Postgres.
 8. **Clean up.** Run `npx wrangler secret delete MIGRATION_TOKEN` here, `unset MIGRATION_TOKEN MAPLE_DB_URL`, stop the
-   entry point and delete `../maple.json`. Drop the Postgres tables later, in a new migration with its own review.
+   entry point and delete any exported file. Drop the Postgres tables later, in a new migration with its own review.
 
-**Roll back:** unset `MAPLE_APP_URL` and set the shipper's `api_base` back to `https://api.cozycommons.dev`. Then delete
-the shipper's `checkpoint.json`, so it sends its whole log again and Postgres gets the lines it missed. Tokens created or
-replaced in this app do not work there.
+**Roll back:** unset `MAPLE_APP_URL` and set the shipper's `api_base` back to `https://api.cozycommons.dev`. It then sends
+its whole log again, so Postgres gets the lines it missed. Tokens created or replaced in this app do not work there.

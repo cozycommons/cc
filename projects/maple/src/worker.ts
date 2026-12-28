@@ -17,7 +17,8 @@ const bodyLimit = 256 * 1024;
 
 const json = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
   Response.json(data, { status, headers: { 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
-const failure = (detail: string, status: number, headers?: Record<string, string>) => json({ detail }, status, headers);
+const failure = (detail: string, status: number, headers?: Record<string, string>, code?: string) =>
+  json({ detail, ...(code ? { code } : {}) }, status, headers);
 const notFound = () => failure('Not found.', 404);
 const notAllowed = (...methods: string[]) => failure('Method not allowed.', 405, { Allow: methods.join(', ') });
 const badToken = () => failure('Invalid telemetry token.', 401);
@@ -51,7 +52,7 @@ function authenticate(request: Request, path: string, migrationToken?: string): 
   const who = identity(request.headers);
   if (!who) return failure('Sign in to see your training.', 401);
   const expected = request.headers.get('X-Maple-Account');
-  if (expected !== null && expected !== who.user) return failure('Your account changed. Reload the page.', 409);
+  if (expected !== null && expected !== who.user) return failure('Your account changed. Reload the page.', 409, {}, 'account_changed');
   return { kind: 'member', user: who.user };
 }
 
@@ -103,7 +104,8 @@ export class MapleDO extends sqliteObject<Env>({ schema }) {
       }
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
-      return failure(error.message, error.status, error.retryAfter ? { 'Retry-After': String(error.retryAfter) } : {});
+      const { retryAfter, code } = error.extra;
+      return failure(error.message, error.status, retryAfter ? { 'Retry-After': String(retryAfter) } : {}, code);
     }
   }
 
@@ -114,7 +116,7 @@ export class MapleDO extends sqliteObject<Env>({ schema }) {
     const readonly = url.searchParams.get('readonly') === '1';
     return method === 'GET'
       ? json({ readonly, ...this.#store.export(user, url.searchParams.get('after') ?? '') })
-      : json(this.#store.import(user, await readJson(request), readonly));
+      : json(this.#store.import(user, await readJson(request), readonly, Date.now()));
   }
 
   async #ingest(request: Request, token: string) {
@@ -124,7 +126,7 @@ export class MapleDO extends sqliteObject<Env>({ schema }) {
     this.#store.limitIngest(account.id, Date.now());
     const body = await readJson(request);
     // The token can be replaced while a slow body arrives, so check it again before writing.
-    return this.#store.bridge(token)?.id === account.id ? json(this.#store.ingest(account.id, body, Date.now())) : badToken();
+    return this.#store.bridge(token)?.id === account.id ? json(this.#store.ingest(account, body, Date.now())) : badToken();
   }
 
   async #member(request: Request, url: URL, user: UserId) {
@@ -142,13 +144,13 @@ export class MapleDO extends sqliteObject<Env>({ schema }) {
       const known = telemetryToken(request);
       const bridge = known ? store.bridge(known) : null;
       if ((token || resource === 'me') && bridge?.owner !== user) return badToken();
-      const account = bridge?.id;
+      const scope = bridge ? { account: bridge.id } : { owner: user };
       if (resource === 'me') return json({ id: bridge?.id, label: bridge?.label });
       const level = integer(params, 'level');
-      if (resource === 'summary') return json(store.summary(user, { account, level }));
+      if (resource === 'summary') return json(store.summary(scope, level));
       const limit = integer(params, 'limit') ?? 25;
       if (limit < 1 || limit > 200) throw new ApiError('limit must be from 1 to 200.', 422);
-      return json({ runs: store.runs(user, { account, limit, level, map: params.get('map') }) });
+      return json({ runs: store.runs(scope, { limit, level, map: params.get('map') || null }) });
     }
 
     if (resource !== 'tokens' || rest.length) return notFound();
@@ -162,8 +164,8 @@ export class MapleDO extends sqliteObject<Env>({ schema }) {
     }
     const account = userId(id);
     const changes: Record<string, [method: string, (key: UserId) => object | null]> = {
-      '': ['DELETE', (key) => store.deleteAccount(user, key)],
-      rotate: ['POST', (key) => store.rotate(user, key)],
+      '': ['DELETE', (key) => store.deleteAccount(user, key, now)],
+      rotate: ['POST', (key) => store.rotate(user, key, now)],
       revoke: ['POST', (key) => store.revoke(user, key, now)],
     };
     if (!account || !Object.hasOwn(changes, action ?? '')) return notFound();

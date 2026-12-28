@@ -14,6 +14,7 @@ import os
 import tempfile
 import threading
 import unittest
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
@@ -132,10 +133,73 @@ class TokenHeaderTest(unittest.TestCase):
             ("http://maple.cozycommons.dev", None),
             ("http://example.invalid", shipper.BRIDGE_HEADER),
             ("https://[broken", None),
+            ("http://api.cozycommons.dev", None),
+            ("http://example.invalid", None),
+            ("ftp://api.cozycommons.dev", None),
+            ("api.cozycommons.dev", None),
+            ("https://", None),
+            ("https://api.cozycommons.dev:99999", None),
+            ("https://api.cozycommons.dev:x", None),
+            ("https://api.cozycommons.dev:", None),
+            (f"https://me:{TOKEN}@api.cozycommons.dev", None),
+            ("https://api.cozycommons.dev?x=1", None),
+            ("https://api.cozycommons.dev#x", None),
+            ("https://api.cozycommons.dev\\@example.invalid", None),
+            ("https://api cozycommons.dev", None),
         ):
             with self.assertRaises(shipper.ConfigError, msg=(base, choice)) as raised:
                 shipper.token_header(base, choice)
             self.assertNotIn(TOKEN, str(raised.exception))
+
+
+APP_MODE = ("--header", shipper.BRIDGE_HEADER)
+
+
+class WatchTest(unittest.TestCase):
+    """One poll a second against a scripted clock, log and server."""
+
+    def polls(self, outcomes, changes=(), seconds=1):
+        clock, shipped, results = [0], [], iter(outcomes)
+
+        def ship(*_args):
+            shipped.append(clock[0])
+            return next(results)
+
+        def sleep(_seconds):
+            clock[0] += 1
+            if clock[0] >= seconds:
+                raise InterruptedError
+
+        with mock.patch.object(shipper, "ship_pending", ship), mock.patch.object(shipper.time, "sleep", sleep), \
+                mock.patch.object(shipper.time, "time", lambda: 1000 + clock[0]), \
+                mock.patch.object(shipper, "modified", lambda _path: 1 + sum(clock[0] >= at for at in changes)), \
+                self.assertRaises(InterruptedError):
+            shipper.watch({"log_path": "x"}, {}, Path("x"), 1)
+        return shipped
+
+    def test_ships_again_only_when_the_log_changes(self):
+        done = shipper.Outcome(1, False)
+        self.assertEqual(self.polls([done, done], changes=[5], seconds=10), [0, 5])
+
+    def test_keeps_trying_after_an_outage_without_a_change(self):
+        down = shipper.Outcome(0, True)
+        self.assertEqual(self.polls([down, down, shipper.Outcome(1, False)], seconds=10), [0, 1, 2])
+
+    def test_refused_lines_wait_unless_the_log_changes(self):
+        refused = shipper.Outcome(1, True, 6)
+        self.assertEqual(self.polls([refused] * 3, changes=[2], seconds=12), [0, 2, 8])
+
+    def test_the_servers_own_wait_holds_new_lines_too(self):
+        self.assertEqual(self.polls([shipper.Outcome(0, True, 6, True), shipper.Outcome(1, False)], changes=[2], seconds=12), [0, 6])
+
+    def test_retry_after(self):
+        for value, wait in (("30", 30), ("999999", 86400), ("soon", 60), (None, 60)):
+            headers = Message()
+            if value:
+                headers["Retry-After"] = value
+            error = shipper.urllib.error.HTTPError("https://example.invalid", 429, "no", headers, io.BytesIO())
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(shipper.failed(error), (wait, True))
 
 
 class DeliveryTest(unittest.TestCase):
@@ -149,12 +213,18 @@ class DeliveryTest(unittest.TestCase):
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 test.requests.append((self.path, dict(self.headers), body))
-                status, location = test.reply
-                accepted = [shipper.run_id_for(run, run["install"]) for run in body["runs"]]
-                answer = json.dumps({"accepted": accepted, "rejected": []}).encode()
+                status, headers = test.reply
+                if callable(status):
+                    status = status(body["runs"])
+                good = [run for run in body["runs"] if run["map"] not in test.refused]
+                answer = {"accepted": [shipper.run_id_for(run, run["install"]) for run in good],
+                          "rejected": [{"index": n, "error": "no"} for n, run in enumerate(body["runs"]) if run not in good]}
+                if self.path.startswith("/api/"):
+                    answer["account_id"] = test.accounts[self.headers[shipper.BRIDGE_HEADER]]
+                answer = json.dumps(answer).encode()
                 self.send_response(status)
-                if location:
-                    self.send_header("Location", location)
+                for name, value in headers.items():
+                    self.send_header(name, value)
                 self.send_header("Content-Length", str(len(answer)))
                 self.end_headers()
                 self.wfile.write(answer)
@@ -167,7 +237,9 @@ class DeliveryTest(unittest.TestCase):
             def log_message(self, *_args):
                 pass
 
-        self.reply = (200, None)
+        self.reply = (200, {})
+        self.refused = set()
+        self.accounts = {TOKEN: "one"}
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.base = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
@@ -180,6 +252,12 @@ class DeliveryTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         os.environ.pop("MAPLE_BRIDGE_HEADER", None)
+
+    def sent(self):
+        return [len(body["runs"]) for _, _, body in self.requests]
+
+    def shipped(self):
+        return len(shipper.load_checkpoint(self.folder / "checkpoint.json")["shipped"])
 
     def run_once(self, *args, entries=1, **config):
         log_path = write_log(self.folder, [dict(ENTRY, map=f"Map {n}") for n in range(entries)])
@@ -202,8 +280,8 @@ class DeliveryTest(unittest.TestCase):
 
     def test_the_app_gets_its_own_header_path_and_batches(self):
         self.assertEqual(self.run_once("--header", shipper.BRIDGE_HEADER, entries=51)[0], 0)
-        self.assertEqual([len(body["runs"]) for _, _, body in self.requests], [50, 1])
-        path, headers, _ = self.requests[0]
+        self.assertEqual(self.sent(), [0, 50, 1])  # the first asks which account this is
+        path, headers, _ = self.requests[1]
         sent = {name.lower(): value for name, value in headers.items()}
         self.assertEqual(path, "/api/maple/ingest/exp-runs")
         self.assertEqual(sent["x-cozy-bridge-token"], TOKEN)
@@ -215,14 +293,73 @@ class DeliveryTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"MAPLE_BRIDGE_HEADER": shipper.BRIDGE_HEADER}):
             self.run_once()
             self.run_once("--header", shipper.AUTHORIZATION, checkpoint_path=str(self.folder / "other.json"))
-        self.assertEqual([path for path, _, _ in self.requests], ["/api/maple/ingest/exp-runs", "/telemetry/ingest/exp-runs"])
+        self.assertEqual([path for path, _, _ in self.requests], ["/api/maple/ingest/exp-runs"] * 2 + ["/telemetry/ingest/exp-runs"])
 
-    def test_the_app_token_never_follows_a_redirect(self):
-        self.reply = (302, self.base + "/elsewhere")
-        code, output = self.run_once("--header", shipper.BRIDGE_HEADER)
-        self.assertEqual((code, len(self.requests)), (0, 1))
-        self.assertIn("ingest failed", output)
-        self.assertFalse((self.folder / "checkpoint.json").exists())
+    def test_no_token_follows_a_redirect(self):
+        self.reply = (302, {"Location": self.base + "/elsewhere"})
+        for header in (shipper.BRIDGE_HEADER, shipper.AUTHORIZATION):
+            self.requests.clear()
+            code, output = self.run_once("--header", header)
+            self.assertEqual((code, len(self.requests)), (1, 1))
+            self.assertIn("ingest failed (HTTP 302)", output)
+            self.assertEqual(self.shipped(), 0)
+
+    def test_a_refused_line_does_not_stop_the_others(self):
+        self.refused = {"Map 0", "Map 60"}
+        code, output = self.run_once(*APP_MODE, entries=120)
+        self.assertEqual((code, self.sent(), self.shipped()), (1, [0, 50, 50, 20], 118))
+        self.assertIn("2 log line(s) not shipped yet", output)
+        self.requests.clear()
+        self.refused = set()
+        self.assertEqual((self.run_once(*APP_MODE, entries=120)[0], self.sent()), (0, [2]))
+
+    def test_a_refused_batch_does_not_stop_the_next(self):
+        self.reply = (lambda runs: 413 if len(runs) == 50 else 200, {})
+        self.assertEqual(self.run_once(*APP_MODE, entries=60)[0], 1)
+        self.assertEqual((self.sent(), self.shipped()), ([0, 50, 10], 10))
+
+    def test_a_limit_or_an_outage_stops_the_pass(self):
+        for status in (429, 503, 401):
+            self.requests.clear()
+            self.reply = (status, {"Retry-After": "7"})
+            self.assertEqual(self.run_once(entries=501)[0], 1)
+            self.assertEqual((self.sent(), self.shipped()), ([500], 0))
+
+    def test_a_missing_log_is_a_failure(self):
+        self.assertEqual(self.run_once(log_path=str(self.folder / "none.json"))[0], 1)
+
+    def test_another_account_or_address_gets_the_whole_log(self):
+        self.run_once(entries=3)
+        self.requests.clear()
+        self.run_once(*APP_MODE, entries=3)
+        self.assertEqual(self.sent(), [0, 3])
+        # A replaced token is the same account, so nothing is sent again.
+        self.accounts = {"ccm_replaced": "one", "ccm_other": "two"}
+        self.requests.clear()
+        self.run_once(*APP_MODE, entries=3, token="ccm_replaced")
+        self.assertEqual(self.sent(), [0])
+        self.run_once(*APP_MODE, entries=3, token="ccm_replaced")
+        self.assertEqual(self.sent(), [0])
+        self.assertIn("3 line(s)", self.run_once(*APP_MODE, "--dry-run", entries=3, token="ccm_other")[1])
+        self.assertEqual(self.sent(), [0])
+        self.run_once(*APP_MODE, entries=3, token="ccm_other")
+        self.assertEqual(self.sent(), [0, 0, 3])
+        # Each token of the shared API is its own account.
+        self.requests.clear()
+        self.run_once(entries=3)
+        self.run_once(entries=3, token="ccm_other")
+        self.assertEqual(self.sent(), [3, 3])
+        self.assertNotIn("ccm_", (self.folder / "checkpoint.json").read_text(encoding="utf-8"))
+
+    def test_an_older_checkpoint_counts_only_for_the_shared_api(self):
+        self.run_once(entries=3)
+        path = self.folder / "checkpoint.json"
+        old = json.dumps({"shipped": json.loads(path.read_text(encoding="utf-8"))["shipped"]})
+        self.requests.clear()
+        path.write_text(old, encoding="utf-8")
+        self.assertEqual((self.run_once(entries=3)[0], self.sent()), (0, []))
+        path.write_text(old, encoding="utf-8")
+        self.assertEqual((self.run_once(*APP_MODE, entries=3)[0], self.sent()), (0, [0, 3]))
 
     def test_an_impossible_choice_stops_before_sending(self):
         code, output = self.run_once("--header", shipper.AUTHORIZATION, api_base=APP)

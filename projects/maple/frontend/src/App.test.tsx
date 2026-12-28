@@ -8,10 +8,13 @@ const user = '10000000-0000-4000-8000-000000000001';
 const secret = `ccm_${'s'.repeat(43)}`;
 let signedIn: boolean;
 let failing: boolean;
+let refusal: [status: number, code?: string] | null;
+let who: string;
 let runs: object[];
 let tokens: object[];
 let calls: { path: string; method: string; account: string | null; body: unknown }[];
 let confirmed: string[];
+let deletions: number;
 let host: HTMLElement;
 let root: Root;
 
@@ -25,8 +28,10 @@ const token = (label: string, revoked_at: string | null = null) =>
 async function serve(input: string, init: RequestInit = {}) {
   const [path, method] = [String(input), init.method ?? 'GET'];
   calls.push({ path, method, account: new Headers(init.headers).get('X-Maple-Account'), body: init.body ? JSON.parse(String(init.body)) : null });
-  if (path === '/api/maple/health') return Response.json({ user: signedIn ? user : null, role: signedIn ? 'member' : 'public' });
+  if (path === '/api/maple/health') return Response.json({ user: signedIn ? who : null, role: signedIn ? 'member' : 'public' });
   if (failing) return new Response('{}', { status: 503 });
+  if (refusal && path !== '/_commons/logout') return Response.json({ detail: 'no', code: refusal[1] }, { status: refusal[0] });
+  if (method === 'DELETE') return Response.json({ deleted: (deletions -= 1) > 0 ? null : 'id' });
   if (path.startsWith('/api/maple/runs')) return Response.json({ runs });
   if (path === '/api/maple/summary') {
     return Response.json({ maps: runs.length ? [{ map: 'Best', runs: 1, total_seconds: 5400, best_exp_per_hour: 132000, avg_exp_per_hour: 99000 }] : [] });
@@ -52,6 +57,7 @@ const changes = () => calls.filter(({ method }) => method !== 'GET').map(({ path
 
 beforeEach(() => {
   [signedIn, failing, runs, tokens, calls, confirmed] = [true, false, Array.from({ length: 12 }, (_, n) => run(n)), [token('laptop')], [], []];
+  [refusal, who, deletions] = [null, user, 1];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', serve);
   vi.stubGlobal('confirm', (message: string) => { confirmed.push(message); return confirmed.length > 1; });
@@ -112,4 +118,64 @@ test('a failed load says so and can be retried', async () => {
   await press('Retry');
   expect(host.querySelector('[role=alert]')).toBeNull();
   expect(text()).toContain('Recent runs');
+});
+
+const visible = async () => { await act(async () => { document.dispatchEvent(new Event('visibilitychange')); }); await settle(); };
+const issue = async () => { await open(); await press('Create token'); expect(host.innerHTML).toContain(secret); };
+const showsNothing = () => {
+  expect(host.innerHTML).not.toContain(secret);
+  expect(text()).not.toContain('Best132K');
+  expect(text()).not.toContain('laptop');
+};
+
+test.each([[401, undefined], [409, 'account_changed']])('a %s %s clears the runs and the new token', async (status, code) => {
+  await issue();
+  signedIn = false;
+  refusal = [status, code];
+  await press('Create token');
+  showsNothing();
+  expect(text()).toContain('Sign in');
+});
+
+test('too many tokens is only an error', async () => {
+  await issue();
+  refusal = [409, 'token_limit'];
+  await press('Create token');
+  expect(host.querySelector('[role=alert]')?.textContent).toBe('You have the most tokens allowed. Delete one or replace it.');
+  expect(host.innerHTML).toContain(secret);
+});
+
+test('coming back to the page checks who is signed in', async () => {
+  await issue();
+  await visible();
+  expect(host.innerHTML).toContain(secret);
+  who = user.replace(/1$/, '2');
+  [runs, tokens] = [[], []];
+  await visible();
+  showsNothing();
+  expect(calls.at(-1)?.account).toBe(who);
+  signedIn = false;
+  await visible();
+  expect(text()).toContain('Sign in');
+});
+
+test('signing out clears the page before the server answers', async () => {
+  await issue();
+  let answer: (response: Response) => void = () => undefined;
+  vi.stubGlobal('fetch', (path: string, init?: RequestInit) => path === '/_commons/logout'
+    ? new Promise<Response>((resolve) => { answer = resolve; }) : serve(path, init));
+  await press('Sign out');
+  showsNothing();
+  await act(async () => answer(new Response(null, { status: 503 })));
+  await settle();
+  expect(text()).toContain('Could not sign out');
+  expect(host.innerHTML).not.toContain(secret);
+});
+
+test('a long history is deleted in several requests', async () => {
+  deletions = 3;
+  vi.stubGlobal('confirm', () => true);
+  await open();
+  await press('Delete laptop and its runs');
+  expect(changes()).toEqual(Array(3).fill('DELETE /api/maple/tokens/id-laptop'));
 });
