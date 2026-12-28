@@ -98,12 +98,19 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
 
     def test_always_on_jobs_cover_the_vps_ops_scripts(self):
-        """No project suite runs for these scripts, so these two unconditional jobs must keep testing them."""
+        """No project suite runs for these scripts, so these unconditional jobs must keep testing them."""
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
         jobs = dict(re.findall(r"(?ms)^  ([a-z-]+):\n(.*?)(?=^  [a-z-]+:\n|\Z)", workflow.split("\njobs:\n", 1)[1]))
-        for name in ("changes", "lint"):
+        always_on = ("changes", *ci.BACKEND_REQUIRED_JOBS)
+        self.assertEqual(always_on, ("changes", "supply-chain", "lint", "script-tests"))
+        gate_needs = re.search(r"(?m)^    needs: \[(.*)\]$", jobs["backend"]).group(1).split(", ")
+        for name in always_on:
             self.assertNotRegex(jobs[name], r"(?m)^    (?:if|needs):")
-        steps = {line.strip().removeprefix("- ") for name in ("changes", "lint") for line in jobs[name].splitlines()}
+            self.assertNotIn("continue-on-error", jobs[name])
+            self.assertIn(name, gate_needs)
+        # Every job waits for "changes", so its tests run beside it instead.
+        self.assertNotIn("unittest", jobs["changes"])
+        steps = {line.strip().removeprefix("- ") for name in always_on for line in jobs[name].splitlines()}
         self.assertLessEqual({
             "run: python3 -m unittest discover -s scripts -p 'test_*.py' -v",
             "run: ruff check .",
@@ -120,7 +127,8 @@ class SelectionTests(unittest.TestCase):
             self.assertIn("projects/commons/backend/tests/test_migration_runner.py", plan["backend_files"])
 
     def test_arcade_matrix_distinguishes_direct_shared_and_unrelated_edits(self):
-        full = ["desktop-signed-out", "desktop-signed-in 1/3", "desktop-signed-in 2/3", "desktop-signed-in 3/3",
+        smoke = ["desktop-signed-out 1/2", "desktop-signed-out 2/2"]
+        full = [*smoke, "desktop-signed-in 1/3", "desktop-signed-in 2/3", "desktop-signed-in 3/3",
                 "phone-signed-out", "phone-signed-in 1/2", "phone-signed-in 2/2"]
         for path in [
             ci.WEB + "src/arcade/Arcade.jsx", ci.WEB + "public/arcade.webmanifest",
@@ -137,15 +145,42 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(ci.select([path], TEST_FILES)["arcade_shards"], full)
                 queue = ci.select([path], TEST_FILES, event_name="merge_group")
-                self.assertEqual(queue["arcade_shards"], ["desktop-signed-out"])
+                self.assertEqual(queue["arcade_shards"], smoke)
         for relative in ("src/account/App.jsx", "src/components/Header.jsx", "src/design/commons-theme.css",
                          "src/fridge/App.jsx", "src/dice/App.jsx", "src/bikes/App.jsx"):
             for event in ("pull_request", "merge_group"):
                 with self.subTest(path=relative, event=event):
                     plan = ci.select([ci.WEB + relative], TEST_FILES, event_name=event)
-                    self.assertEqual(plan["arcade_shards"], ["desktop-signed-out"])
+                    self.assertEqual(plan["arcade_shards"], smoke)
                     self.assertTrue(plan["frontend-container"])
         self.assertEqual(ci.select([], TEST_FILES, event_name="workflow_dispatch")["arcade_shards"], full)
+
+    def test_arcade_shards_cover_each_visitor_exactly_once(self):
+        for shards in (ci.ARCADE_SMOKE, ci.ARCADE_FULL):
+            parts = {}
+            for label in shards:
+                visitor, _, part = label.partition(" ")
+                parts.setdefault(visitor, []).append(part)
+            for visitor, found in parts.items():
+                with self.subTest(visitor=visitor, shards=len(shards)):
+                    total = len(found)
+                    self.assertEqual(found, [f"{i}/{total}" for i in range(1, total + 1)] if total > 1 else [""])
+        self.assertEqual({label.split()[0] for label in ci.ARCADE_FULL},
+                         {f"{size}-signed-{state}" for size in ("desktop", "phone") for state in ("in", "out")})
+
+    def test_test_only_edits_keep_the_smoke_but_skip_the_full_arcade_and_crowdset_builds(self):
+        for relative in ("src/arcade/Arcade", "src/auth/sessionSync", "src/components/Header", "src/crowdset/uploads"):
+            for suffix in (".test.js", ".test.jsx", ".spec.ts"):
+                with self.subTest(path=relative + suffix):
+                    plan = ci.select([ci.WEB + relative + suffix], TEST_FILES)
+                    self.assertEqual(plan["arcade_shards"], ci.ARCADE_SMOKE)
+                    self.assertTrue(plan["frontend-tests"] and plan["frontend-container"])
+                    self.assertFalse(plan["crowdset-container"])
+        # Fixtures and test setup are not test files, and a source edit beside a test still counts.
+        for paths in (["src/arcade/gen3Save.fixture.js"], ["src/arcade/Arcade.test.jsx", "src/arcade/Arcade.jsx"]):
+            self.assertEqual(ci.select([ci.WEB + p for p in paths], TEST_FILES)["arcade_shards"], ci.ARCADE_FULL)
+        for paths in (["src/setupTests.js"], ["src/crowdset/uploads.test.js", "src/crowdset/uploads.js"]):
+            self.assertTrue(ci.select([ci.WEB + p for p in paths], TEST_FILES)["crowdset-container"])
 
     def test_crowdset_build_follows_shared_inputs_and_combines_changes(self):
         for path in [ci.WEB + "Dockerfile", ci.WEB + "vite.config.js", "packages/design-system/commons/tokens.css",
@@ -1048,7 +1083,8 @@ class DiffTests(unittest.TestCase):
         env["CI_NEEDS"] = json.dumps({"changes": {"result": "success", "outputs": outputs},
                                       "frontend-tests": {"result": "success"},
                                       "frontend-container": {"result": "success", "outputs": {"docker-smoke": "success"}},
-                                      "arcade-pages": {"result": "success", "outputs": {"shard_0": "desktop-signed-out"}}})
+                                      "arcade-pages": {"result": "success", "outputs": {
+                                          f"shard_{i}": label for i, label in enumerate(ci.ARCADE_SMOKE)}}})
         result = subprocess.run(["python3", script, "gate", "frontend"], cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -1078,11 +1114,12 @@ class GateTests(unittest.TestCase):
                     ci.check_gate(needs, [job], event_name="merge_group")
 
     def test_smoke_ignores_empty_matrix_outputs_but_requires_the_selected_shard(self):
-        outputs = {"arcade-pages": "true", "arcade_shards": json.dumps(["desktop-signed-out"])}
-        completed = {f"shard_{i}": "" for i in range(7)}
-        with self.assertRaisesRegex(ValueError, "arcade-pages"):
-            ci.check_arcade_shards(outputs, completed, "merge_group")
-        completed["shard_0"] = "desktop-signed-out"
+        outputs = {"arcade-pages": "true", "arcade_shards": json.dumps(ci.ARCADE_SMOKE)}
+        completed = {f"shard_{i}": "" for i in range(len(ci.ARCADE_FULL))}
+        for i, label in enumerate(ci.ARCADE_SMOKE):
+            with self.assertRaisesRegex(ValueError, "arcade-pages"):
+                ci.check_arcade_shards(outputs, completed, "merge_group")
+            completed[f"shard_{i}"] = label
         ci.check_arcade_shards(outputs, completed, "merge_group")
         with self.assertRaisesRegex(ValueError, "arcade-pages"):
             ci.check_arcade_shards({"frontend-tests": "true", "arcade-pages": "false", "arcade_shards": "[]"}, {}, "merge_group")
@@ -1121,8 +1158,8 @@ class GateTests(unittest.TestCase):
         self.assertEqual({job for job in ci.JOBS if pr[job] != queue[job]}, containers - {"frontend-container"})
         self.assertTrue(all(pr[job] for job in containers))
         self.assertTrue(queue["frontend-container"])
-        self.assertEqual(len(pr["arcade_shards"]), 7)
-        self.assertEqual(queue["arcade_shards"], ["desktop-signed-out"])
+        self.assertEqual(pr["arcade_shards"], ci.ARCADE_FULL)
+        self.assertEqual(queue["arcade_shards"], ci.ARCADE_SMOKE)
         for key in ("frontend_files", "backend_files", "cozy_app_dirs", "backend_shards", "frontend_shards"):
             self.assertTrue(queue[key])
             self.assertEqual(pr[key], queue[key])
@@ -1142,11 +1179,11 @@ class GateTests(unittest.TestCase):
                     with patch.dict(needs["frontend-container"]["outputs"], {"docker-smoke": bad}), \
                             self.assertRaisesRegex(ValueError, "frontend-container"):
                         ci.check_gate(needs, ci.FRONTEND_JOBS, event_name=event)
-                for job in (*containers, "frontend-tests", "backend-tests", "arcade-pages", "lint", "supply-chain"):
+                for job in (*containers, "frontend-tests", "backend-tests", "arcade-pages", *ci.BACKEND_REQUIRED_JOBS):
                     for result in ("failure", "cancelled", "skipped" if plan.get(job, True) else "success"):
                         with patch.dict(needs[job], result=result), self.assertRaisesRegex(ValueError, job):
                             ci.check_gate(needs, ci.JOBS, ci.BACKEND_REQUIRED_JOBS, event_name=event)
-                for bad in ({}, {"shard_0": "phone-signed-out"}, {**needs["arcade-pages"]["outputs"], "shard_7": "extra"}):
+                for bad in ({}, {"shard_0": "phone-signed-out"}, {**needs["arcade-pages"]["outputs"], "shard_8": "extra"}):
                     with patch.dict(needs["arcade-pages"], outputs=bad), self.assertRaisesRegex(ValueError, "arcade-pages"):
                         ci.check_gate(needs, ci.FRONTEND_JOBS, event_name=event)
                 for bad in (None, [], ["desktop-signed-in 2/3"]):
@@ -1204,25 +1241,27 @@ class GateTests(unittest.TestCase):
         ci.check_gate({'changes': {'result': 'success', 'outputs': {}},
                        'supply-chain': {'result': 'success'}}, [], required_jobs=('supply-chain',))
 
-    def test_backend_gate_rejects_unsuccessful_or_missing_lint(self):
+    def test_backend_gate_rejects_each_unsuccessful_or_missing_required_job(self):
         needs = {
             "changes": {"result": "success", "outputs": {**dict.fromkeys(ci.JOBS, "false"), "container_inputs": "[]"}},
-            "supply-chain": {"result": "success"},
+            **{job: {"result": "success"} for job in ci.BACKEND_REQUIRED_JOBS},
             **{job: {"result": "skipped"} for job in ci.JOBS if job not in ci.FRONTEND_JOBS},
         }
         script = str(Path(ci.__file__).resolve())
-        for lint in ({"result": "success"}, {"result": "failure"}, {"result": "cancelled"}, {}, None):
-            with self.subTest(lint=lint):
-                results = {**needs, "lint": lint} if lint is not None else needs
-                result = subprocess.run(
-                    ["python3", script, "gate", "backend"],
-                    env=dict(os.environ, CI_NEEDS=json.dumps(results)), capture_output=True, text=True,
-                )
-                if lint == {"result": "success"}:
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                else:
+
+        def gate(results):
+            return subprocess.run(["python3", script, "gate", "backend"], capture_output=True, text=True,
+                                  env=dict(os.environ, CI_NEEDS=json.dumps(results)))
+
+        result = gate(needs)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for job in ("lint", "script-tests"):
+            for state in ({"result": "failure"}, {"result": "cancelled"}, {"result": "skipped"}, {}, None):
+                with self.subTest(job=job, state=state):
+                    results = {name: value for name, value in needs.items() if name != job}
+                    result = gate(results if state is None else {**results, job: state})
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("lint: required check did not succeed", result.stderr)
+                    self.assertIn(f"{job}: required check did not succeed", result.stderr)
 
     def test_selection_failure_blocks_merge(self):
         with self.assertRaises(ValueError):
@@ -1282,6 +1321,21 @@ class FrontendBuildParityTests(unittest.TestCase):
         crowdset = self._job_block(workflow, "crowdset-container")
         self.assertIn("--cache-from=type=gha,scope=commons-crowdset", crowdset)
         self.assertNotIn("--cache-to", crowdset)
+
+    def test_merge_queue_does_not_save_caches_that_nothing_can_read(self):
+        """Main never saves these, so a queue run always misses them and its own copy dies with its ref."""
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        npm = "cache: ${{ github.event_name != 'merge_group' && 'npm' || '' }}\n"
+        for job in ("frontend-tests", "frontend-container", "arcade-pages", "arcade-rooms"):
+            self.assertIn(npm, self._job_block(workflow, job))
+        for job in ("fridge", "arcade-relay"):
+            self.assertIn("cache: ${{ github.event_name != 'merge_group' }}\n", self._job_block(workflow, job))
+        for job, tool in (("supply-chain", "osv"), ("lint", "linters")):
+            block = self._job_block(workflow, job)
+            self.assertIn(f"id: {tool}\n        if: github.event_name != 'merge_group'\n", block)
+            # The pinned download and its checksum still run when the cache step is skipped.
+            self.assertIn(f"steps.{tool}.outputs.cache-hit != 'true'", block)
+            self.assertIn("sha256sum --check", block)
 
     def test_ci_production_frontend_builds_use_production_shaped_synthetic_env_vars(self):
         ci_text = (ROOT / ".github/workflows/ci.yml").read_text()

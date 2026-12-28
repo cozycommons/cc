@@ -32,7 +32,7 @@ FRONTEND_SHARD_LIMITS = (30, 100)
 FRONTEND_JOBS = ("frontend-tests", "frontend-container", "arcade-pages")
 JOBS = (*FRONTEND_JOBS, "backend-tests", "backend-container", "trips", "crowdset", "crowdset-container", "compute", "bikes", "apps", "workout", "cozy-apps", "app-edge", "chat", "clients", "fridge", "arcade-relay", "arcade-rooms")
 COZY_APP_MANIFEST = Path("infra/apps/edge/apps.json")
-BACKEND_REQUIRED_JOBS = ("supply-chain", "lint")
+BACKEND_REQUIRED_JOBS = ("supply-chain", "lint", "script-tests")
 CONTAINER_SUITES = {
     "frontend-container": "frontend-tests",
     "backend-container": "backend-tests",
@@ -89,7 +89,7 @@ ARCADE_SHARED_FILES = {
     "src/supabase.js", "e2e/chrome.mjs", "csp.js", "package.json", "package-lock.json", "vite.config.js", "index.html",
 }
 ARCADE_PLAYER = tuple("projects/commons/backend/arcade/" + path for path in ("bo1_web/", "game_web/", "frame."))
-ARCADE_SMOKE = ["desktop-signed-out"]
+ARCADE_SMOKE = ["desktop-signed-out 1/2", "desktop-signed-out 2/2"]
 ARCADE_FULL = [
     *ARCADE_SMOKE, "desktop-signed-in 1/3", "desktop-signed-in 2/3", "desktop-signed-in 3/3",
     "phone-signed-out", "phone-signed-in 1/2", "phone-signed-in 2/2",
@@ -113,6 +113,7 @@ SMART_HOME_SOURCES = (*COMMONS_SHELL, "packages/apartment-3d/", *(WEB + name for
     "sandboxConstants.js", "src/auth/authHint.js", "src/auth/sessionSync.js", "src/lib/", "src/runtimeConfig.js", "src/smart-home/",
 )))
 BUNDLED_SOURCES = {"projects/chefs": COMMONS_SHELL, "projects/smart-home": SMART_HOME_SOURCES}
+TEST_FILE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
 SHARED_WEB_DIRS = ("src/json-render/", "src/components/ui/", "src/lib/")
 SHARED_WEB_FILES = {
     "src/design/commons-theme.css", "src/design/shadcn-theme.css",
@@ -264,10 +265,12 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
             project = next((p for p in FRONTEND_PROJECTS if path.startswith((f"projects/commons/web/src/{p}/", f"projects/commons/web/public/{p}/"))), None)
             frontend.update({project, *DEPENDENTS.get(project, ())} if project else FRONTEND_PROJECTS)
             arcade = relative.startswith(ARCADE_WEB)
-            full_arcade |= arcade or relative.startswith(("src/auth/", "src/contexts/")) or relative in ARCADE_SHARED_FILES
-            crowdset_build |= project in {"crowdset", "design"} or (
-                project is None and not arcade and not relative.startswith("e2e/")
-            )
+            # No page imports a test, so the arcade smoke and one frontend build cover a test-only edit.
+            if not TEST_FILE.search(relative):
+                full_arcade |= arcade or relative.startswith(("src/auth/", "src/contexts/")) or relative in ARCADE_SHARED_FILES
+                crowdset_build |= project in {"crowdset", "design"} or (
+                    project is None and not arcade and not relative.startswith("e2e/")
+                )
         elif path.startswith("packages/apartment-3d/"):
             frontend.add("floor-planner")
         elif path.startswith("packages/design-system/"):
@@ -377,7 +380,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
     frontend_tests = sorted(
         path.removeprefix("projects/commons/web/") for path in test_files
         if path.startswith("projects/commons/web/") and not path.startswith("projects/commons/web/e2e/")
-        and re.search(r"\.(test|spec)\.[cm]?[jt]sx?$", path)
+        and TEST_FILE.search(path)
         and frontend and (
             not any(path.startswith(f"projects/commons/web/src/{p}/") for p in FRONTEND_PROJECTS)
             or any(path.startswith(f"projects/commons/web/src/{p}/") for p in frontend)
