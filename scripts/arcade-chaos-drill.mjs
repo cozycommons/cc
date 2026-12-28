@@ -644,7 +644,12 @@ const middleOf = (find) => `(() => {
   const [x, y] = at ? [at.left + at.width / 2, at.top + at.height / 2] : [];
   return at?.width && button.contains(document.elementFromPoint(x, y)) ? {x, y} : null;
 })()`;
-const button = (label) => middleOf(`[...document.querySelectorAll('.kids-launcher button')].find((each) => each.getAttribute('aria-label') === ${JSON.stringify(label)})`);
+const LAUNCHER_BUTTONS = `(() => [...document.querySelectorAll('.kids-launcher button')].map((button) => {
+  const at = button.getBoundingClientRect();
+  const [x, y] = [at.left + at.width / 2, at.top + at.height / 2];
+  return at.width && button.contains(document.elementFromPoint(x, y)) ? {label: button.getAttribute('aria-label'), x, y} : null;
+}).filter(Boolean))()`;
+const findButton = (tab, label) => async () => (await tab.js(LAUNCHER_BUTTONS)).find((each) => each.label === label) ?? null;
 const TRY_AGAIN = middleOf(`[...document.querySelectorAll('.kids-stage .is-failed button, .kids-notice button')].find((each) => each.textContent.trim() === 'Try again')`);
 const PLAYING = `Boolean(document.querySelector('iframe.kids-frame') && !document.querySelector('.kids-stage .cozy-load') && localStorage.getItem('cozy-kids-playing'))`;
 const SCREEN = `(() => {
@@ -680,10 +685,10 @@ export const leaksIn = (text, needles = SECRETS.map(({needle}) => needle)) => ne
 /** Opens the shelf, taps a game with the mouse and waits until it plays. */
 async function openShelf(tab, world) {
   await tab.goto(`${world.origins.app}/arcade/kids`);
-  await until(() => tab.js(button('Play Bath Time')), 'the Kids shelf', 25_000);
+  await until(findButton(tab, 'Play Bath Time'), 'the Kids shelf', 25_000);
 }
 async function tap(tab, where, label) {
-  const {x, y} = await until(() => tab.js(where), `${label} to be free to tap`);
+  const {x, y} = await until(typeof where === 'function' ? where : () => tab.js(where), `${label} to be free to tap`);
   await tab.click(x, y);
 }
 /** Waits for the first picture too. A game that breaks before it sends one more report with the same code, which Perf keeps. */
@@ -695,7 +700,7 @@ async function untilPlaying(tab, world, what) {
   }, `${what} and show its first picture`);
 }
 async function play(tab, world, label = 'Play Bath Time') {
-  await tap(tab, button(label), label);
+  await tap(tab, findButton(tab, label), label);
   await untilPlaying(tab, world, 'the game to play');
 }
 
@@ -736,9 +741,9 @@ async function offlineFailure(drill) {
   const before = world.perf.beacons.length;
   world.state.online = false;
   await tab.offline(true);
-  await tap(tab, button('Play Bath Time'), 'Play Bath Time');
+  await tap(tab, findButton(tab, 'Play Bath Time'), 'Play Bath Time');
   const {qr, code} = await readFailure(drill, 'offline');
-  const held = await until(() => tab.js(`${OUTBOX}.find((event) => event.photo_code === ${JSON.stringify(code)})`), 'the report to be kept');
+  const held = await until(async () => (await tab.js(OUTBOX)).find((event) => event.photo_code === code), 'the report to be kept');
   check('the report waits on the device', held.photo_code === code && world.perf.beacons.length === before, {photo_code: held.photo_code, sent: world.perf.beacons.length - before});
   await tab.close();
 

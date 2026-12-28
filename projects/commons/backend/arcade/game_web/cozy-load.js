@@ -56,8 +56,8 @@
   let toyTimer = 0;
 
   // The last things that happened here, for the report of a failure. They stay in this page until there is one.
-  // The secrets are the list of projects/perf/src/contract.ts, held to the same packages/cozy-perf/tests/scrub-vectors.json.
-  const SECRETS = [
+  // The patterns match projects/perf/src/contract.ts, held to the same packages/cozy-perf/tests/scrub-vectors.json.
+  const REDACT_RULES = [
     [/\b(blob|data):[^\s"'`)]+/gi, '$1:'],
     [/\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s/"'`)?#]*/gi, ''],
     [/\?(?=[^\s"'`)>.])[^\s"'`)]*?(?=(?::\d+){1,2}(?:[\s"'`)]|$)|[\s"'`)]|$)/g, ''],
@@ -88,7 +88,7 @@
     const text = String(value);
     let clean = text.length > 4000 ? text.slice(0, 4000).replace(/\S+$/, '') : text;
     clean = clean.replace(/[^\x20-\x7e\n]/g, ' ');
-    for (const [secret, instead] of SECRETS) clean = clean.replace(secret, instead);
+    for (const [pattern, instead] of REDACT_RULES) clean = clean.replace(pattern, instead);
     return clean.replace(/[\w-]{20,}/g, (run, at, all) => {
       const named = FILE_NAME.test(run) || (BUILT_FILE.test(run) && /^\.(?:m?js|css|wasm)/.test(all.slice(at + run.length)));
       return run.length >= 40 || (/\d/.test(run) && !named) ? '<id>' : run;
