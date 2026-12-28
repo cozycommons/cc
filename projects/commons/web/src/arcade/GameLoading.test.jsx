@@ -233,7 +233,8 @@ describe('cozy-load.js in a game page', () => {
     lost.dispatchEvent(new Event('error'));
     window.dispatchEvent(new Event('load'));
     await vi.advanceTimersByTimeAsync(2000);
-    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', text: expect.stringContaining('did not arrive')});
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', scriptMissing: true, text: expect.stringContaining('did not arrive')});
+    expect(told.some((event) => event.failed)).toBe(false);
     expect(shadow.querySelector('button').hidden).toBe(false);
     expect(document.getElementById('cozy-load')).not.toBeNull();
   });

@@ -91,6 +91,8 @@ class Assets(HTMLParser):
         attrs = dict(attrs)
         if tag == 'script':
             kind, path = 'script', attrs.get('src')
+        elif tag == 'link' and 'modulepreload' in (attrs.get('rel') or '').lower().split() and attrs.get('as', 'script') == 'script':
+            kind, path = 'script', attrs.get('href')
         elif tag == 'link' and 'stylesheet' in (attrs.get('rel') or '').lower().split():
             kind, path = 'style', attrs.get('href')
         else:

@@ -538,6 +538,27 @@ describe('KidsArcade', () => {
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/arcade/sessions'))).toBe(false);
   });
 
+  it('retries a missing startup script once with a fresh ticket and reports both attempts', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    const missing = (frame) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-failed', scriptMissing: true},
+      }));
+    });
+    const first = await screen.findByTitle('Bath Time game');
+    fireEvent.load(first);
+    missing(first);
+    const second = await screen.findByTitle('Bath Time game');
+    expect(second).not.toBe(first);
+    expect(screen.queryByText(/did not open/)).toBeNull();
+    missing(second);
+    expect(screen.getByText(/did not open/)).toBeVisible();
+    expect(shownCode().errorClass).toBe('network');
+    expect(fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/sessions'))).toHaveLength(2);
+    expect(reports().filter((item) => item.outcome === 'stuck').map((item) => item.retries)).toEqual([0, 1]);
+  });
+
   it('reports a game that fails after its first picture', async () => {
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));

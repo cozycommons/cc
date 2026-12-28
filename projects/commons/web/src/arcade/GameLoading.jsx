@@ -29,7 +29,7 @@ export function useGameLoading(launch, frameRef, frameOrigin) {
           return {...now, stage: 'ready', at: 1, blank: false};
         });
       }
-      if (data?.type === 'cozy-game-failed') setLoading((now) => ({...now, stage: 'stuck', blank: false, more: String(data.text || ''), again: true}));
+      if (data?.type === 'cozy-game-failed') setLoading((now) => ({...now, stage: 'stuck', blank: false, scriptMissing: data.scriptMissing === true, more: String(data.text || ''), again: true}));
       if (data?.type === 'cozy-game-progress' && Number.isFinite(data.at)) {
         setLoading((now) => (now.stage === 'ready' ? now : {
           stage: data.failed ? 'stuck' : 'loading',

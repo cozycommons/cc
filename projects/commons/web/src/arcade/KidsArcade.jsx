@@ -561,7 +561,9 @@ function KidsArcade({session}) {
       if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
       const {type, at} = event.data || {};
       if (type === 'cozy-game-progress' && Number.isFinite(at)) trackerRef.current?.progress({bytes: Math.round(at * PROGRESS_UNITS), bytesTotal: PROGRESS_UNITS});
-      if (type === 'cozy-game-failed') handleStageTelemetry('stuck', failLaunch('game_error'));
+      if (type === 'cozy-game-failed') {
+        handleStageTelemetry('stuck', failLaunch(event.data.scriptMissing === true ? 'network' : 'game_error'));
+      }
       const outcome = {'cozy-game-ready': 'ready', 'arcade-ready': 'ready', 'cozy-game-painted': 'painted'}[type];
       if (!outcome) return;
       trackerRef.current?.ready();
@@ -1160,6 +1162,15 @@ function KidsArcade({session}) {
     exitGame();
     retryGame(game);
   }, [exitGame, launch, reopen, retryGame, waiting]);
+
+  // Retry a missing startup script once before showing the failure. Never restart a game in progress.
+  useLayoutEffect(() => {
+    if (!launch || loading.stage !== 'stuck' || !loading.scriptMissing || navigator.onLine === false) return;
+    const record = telemetryRef.current;
+    if (!record || record.completed || record.retries !== 0) return;
+    exitGame();
+    retryGame(launch.source);
+  }, [launch, loading.stage, loading.scriptMissing, exitGame, retryGame]);
 
   const [nudge, setNudge] = useState(0);
   const gameLoading = reopening ? {stage: 'opening', at: 0, more: 'We are trying again.'}

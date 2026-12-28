@@ -94,9 +94,11 @@ class WatchTests(unittest.TestCase):
             '/arcade/package': self.json({'games': games, 'version': '1'}),
             '/arcade/sessions': self.json({'launch_url': self.base + '/arcade/w/private-ticket/'}),
             '/arcade/w/private-ticket/': (200, 'text/html', b'<script src="game.js"></script>'
+                                         b'<link rel="modulepreload" href="/engine.js">'
                                          b'<link rel="stylesheet" href="/style">'
                                          b'<script src="https://example.invalid/x"></script>'),
             '/arcade/w/private-ticket/game.js': (307, 'text/plain', b'/shared'),
+            '/engine.js': (200, 'text/javascript', b'export {}'),
             '/shared': (200, 'text/javascript', b'run()'),
             '/style': (200, 'text/css', b'body{}'),
             '/cover': (200, 'image/png', b'image'),
@@ -112,11 +114,12 @@ class WatchTests(unittest.TestCase):
             (10, '/style', (200, 'text/css', b''), 'style'),
             (15, '/cover', (500, 'image/png', b'private-error'), 'cover'),
             (20, '/shared', (307, 'text/plain', b'https://example.invalid/x'), 'script'),
+            (25, '/engine.js', (503, 'text/plain', b'busy'), 'script'),
         ]:
             with patch.dict(self.routes, {path: response}):
                 self.assertEqual(self.sample(minute)['checks']['game']['stage'], stage)
         choices = [json.loads(body)['game'] for p, _, body in self.server.requests if p == '/arcade/sessions']
-        self.assertEqual(choices, ['a', 'b', 'b', 'b', 'b'])
+        self.assertEqual(choices, ['a', 'b', 'b', 'b', 'b', 'b'])
 
     def test_pager_and_missing_keys(self):
         checks = self.sample(0, dry=True)['checks']
