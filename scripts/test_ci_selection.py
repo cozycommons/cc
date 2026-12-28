@@ -105,7 +105,8 @@ class SelectionTests(unittest.TestCase):
             self.assertNotRegex(jobs[name], r"(?m)^    (?:if|needs):")
         steps = {line.strip().removeprefix("- ") for name in ("changes", "lint") for line in jobs[name].splitlines()}
         self.assertLessEqual({
-            "run: python3 -m unittest discover -s scripts -p 'test_*.py' -v",
+            "set -- test_*.py",
+            r"""printf '%s\n' "$@" | xargs -P 4 -I{} python3 -m unittest discover -s scripts -p {} -v""",
             "run: ruff check .",
             "git ls-files -z '*.sh' | xargs -0 shellcheck",
         }, steps)
@@ -1191,6 +1192,7 @@ class GateTests(unittest.TestCase):
                     assert(target, `${label} is not on ${at}`);
                     fresh = false;
                     if (target.covered) {assert(brief); return 'covered';}
+                    if (target.gone) {assert(brief); return false;}
                     pressed.push(`${target.shared ? '' : at} ${label}`);
                     if (kind === 'link') go(target.href); else if (target.goes) go(target.goes);
                     else shown = [...shown, ...(target.reveals || []).map(revealed => (revealed.kind ? revealed : button(revealed)))];
@@ -1225,6 +1227,17 @@ class GateTests(unittest.TestCase):
             assert.deepEqual((await run({})).problems, []);
             site['/arcade/lobby'] = [...lobby.slice(0, -1), button('Start', {reveals: [covered('Swap')]})];
             assert.match((await run({})).problems.join(), /Swap”: something covers it/);
+            // Only a real press clears a covered button: ways that fail move on to the next, and the failure stays if none works.
+            const gone = button('Swap', {gone: true});
+            const ways = (...shown) => [...lobby.slice(0, -2), ...shown.map((item, n) => button(`Way ${n}`, {reveals: [item]}))];
+            for (const last of ['Swap', gone]) {
+              site['/arcade/lobby'] = ways(covered('Swap'), gone, covered('Swap'), last);
+              for (let n = 0; n < 2; n += 1) {
+                const {problems, pressed} = await run({});
+                assert.equal(pressed.has('/arcade/lobby Swap') && !problems.length, last === 'Swap', `${problems}`);
+                if (last === gone) assert.match(problems.join(), /Swap”: something covers it/);
+              }
+            }
             site['/arcade/lobby'] = lobby;
             const smoke = await run({smoke: true});
             assert.deepEqual(smoke.problems, ['/arcade: has nothing for a smoke run to press'], 'no card starts a game on this site');
@@ -1243,8 +1256,8 @@ class GateTests(unittest.TestCase):
         source = (ROOT / ci.WEB / "e2e/arcade-pages.mjs").read_text()
         pages = source[source.index("const PAGES = {"):source.index("// A tab spends")]
         share = source[source.index("function share("):source.index("const isPage =")]
-        for column, visitor in enumerate(("desktop-signed-in", "desktop-signed-out", "phone-signed-in")):
-            total = sum(label.startswith(visitor + " ") for label in ci.ARCADE_FULL)
+        for visitor, column in (("desktop-signed-in", 0), ("desktop-signed-out", 1), ("phone-signed-in", 2), ("phone-signed-out", 1)):
+            total = sum(label.startswith(visitor + " ") for label in ci.ARCADE_FULL) or 2
             size, signed_in = visitor.split("-", 1)[0], json.dumps(visitor.endswith("-in"))
             script = f'''{pages}{share}
                 let SHARD;
@@ -1256,6 +1269,8 @@ class GateTests(unittest.TestCase):
                 output = json.loads(subprocess.run(["node", "--input-type=module"], input=script, text=True, capture_output=True, check=True).stdout)
                 known = {path: steps[column] for path, steps in output["PAGES"].items() if steps[column]}
                 self.assertEqual(sorted(path for part in output["parts"] for path in part), sorted(known))
+                if visitor == "phone-signed-out":
+                    continue  # CI runs it whole; by hand it only must not open signed-in pages
                 steps = [sum(known[path] for path in part) for part in output["parts"]]
                 self.assertLess(max(steps) - min(steps), 0.15 * max(steps), steps)
 
@@ -1435,6 +1450,19 @@ class FrontendBuildParityTests(unittest.TestCase):
         self.assertIn("python3 -m unittest discover -s scripts -p {} -v", self._job_block(workflow, "lint"))
         for gate in ("frontend", "backend"):
             self.assertRegex(self._job_block(workflow, gate), r"needs: \[changes, .*\blint\b.*\]")
+
+    def test_script_test_step_fails_without_files_or_on_a_failing_file(self):
+        lint = self._job_block((ROOT / ".github/workflows/ci.yml").read_text(), "lint")
+        step = textwrap.dedent(lint.split("Verify project selection, required-check gates and other scripts\n        run: |\n", 1)[1].split("      - ", 1)[0])
+        body = "import unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertTrue({})\n"
+        for files, passes in (({}, False), ({"test_a.py": "True"}, True), ({"test_a.py": "True", "test_b.py": "False"}, False)):
+            with self.subTest(files=files), tempfile.TemporaryDirectory() as directory:
+                (Path(directory) / "scripts").mkdir()
+                for name, value in files.items():
+                    (Path(directory) / "scripts" / name).write_text(body.format(value))
+                # GitHub runs a step with `bash -e` and no pipefail.
+                result = subprocess.run(["bash", "-e", "-c", step], cwd=directory, capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, passes, result.stderr)
 
     def test_every_python_install_is_hash_locked_and_wheels_only(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()

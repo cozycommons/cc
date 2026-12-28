@@ -289,7 +289,7 @@ function sample(path, targets) {
 
 // This shard's part of the known pages: the longest ones first, each to the shard with the least to do.
 function share({size, signedIn}) {
-  const column = size === 'phone' ? 2 : Number(!signedIn);
+  const column = !signedIn ? 1 : size === 'phone' ? 2 : 0;
   const groups = new Map();
   for (const [path, steps] of Object.entries(PAGES)) {
     if (!steps[column]) continue;
@@ -314,9 +314,11 @@ const isPage = path => path.startsWith('/arcade') && !/[?&]play=1/.test(path);
 async function visit(chrome, base, visitor) {
   const found = {problems: [], reached: new Set()};
   const clicked = new Set();
-  // A drawer can cover a button that another button shows in the clear, so a covered button is tried each way it appears.
+  // A drawer can cover a button that another button shows in the clear, so a covered button is tried each way it
+  // appears. It stays a problem until one of them presses it.
   const otherWays = new Map();
   const covered = new Map();
+  const retrying = new Set();
   let clicks = 0;
   const known = SHARD ? share(visitor) : {mine: [], all: []};
   const pages = flags.smoke ? SMOKE[visitor.name] : ['/arcade'];
@@ -330,8 +332,8 @@ async function visit(chrome, base, visitor) {
     for (const target of targets) {
       const key = target.kind === 'link' ? `${target.href.startsWith('/account') ? '/account' : target.href} ${target.card}` : `${target.shared ? '' : route} ${target.label}`;
       if (clicked.has(key)) {
-        if (via && covered.delete(key)) work.push({path, target, via, key});
-        else if (via) otherWays.set(key, [...(otherWays.get(key) || []), {path, target, via, key}]);
+        if (via) otherWays.set(key, [...(otherWays.get(key) || []), {path, target, via, key}]);
+        if (covered.has(key) && !retrying.has(key)) tryAnotherWay(key);
         continue;
       }
       clicked.add(key);
@@ -341,6 +343,11 @@ async function visit(chrome, base, visitor) {
       clicks += 1;
       work.push({path, target, via, key});
     }
+  }
+
+  function tryAnotherWay(key) {
+    const other = otherWays.get(key)?.shift();
+    if (other) {retrying.add(key); work.push(other);} else retrying.delete(key);
   }
 
   async function targetsOn(tab) {
@@ -368,27 +375,33 @@ async function visit(chrome, base, visitor) {
     if (path === '/arcade') work.push(...known.mine.map(page => ({path: page})));
   }
 
-  async function press(tab, {path, target, via, key}) {
-    const step = [path, ...(via ? [via] : []), target].map((part, n) => (n ? `“${part.label.slice(0, 50)}”` : part)).join(' → ');
-    let result = 'missed';
-    // The page can move just as the click lands, so a miss starts the step again.
-    for (let tries = 0; result === 'missed' && tries < 3; tries += 1) {
+  // The page can move just as the click lands, so a miss starts the step again.
+  async function reach(tab, {path, target, via}, step) {
+    for (let tries = 0; tries < 3; tries += 1) {
       await tab.open(path);
       if (via) {
-        result = await tab.click(via.kind, via, step);
-        if (!result || !await tab.settle()) return;
-        if (result === 'missed') continue;
+        const shown = await tab.click(via.kind, via, step);
+        if (!shown || !await tab.settle()) return null;
+        if (shown === 'missed') continue;
       }
       // A button a click reveals may be there only briefly, such as “Copied”.
-      result = await tab.click(target.kind, target, step, Boolean(via));
-      if (!result) return;
+      const result = await tab.click(target.kind, target, step, Boolean(via));
+      if (result !== 'missed') return result;
     }
-    if (result === 'covered') {
-      const other = otherWays.get(key)?.shift();
-      if (other) work.push(other); else covered.set(key, `${step}: something covers it`);
+    return 'missed';
+  }
+
+  async function press(tab, item) {
+    const {path, target, via, key} = item;
+    const step = [path, ...(via ? [via] : []), target].map((part, n) => (n ? `“${part.label.slice(0, 50)}”` : part)).join(' → ');
+    const result = await reach(tab, item, step);
+    if (result === 'hit') {covered.delete(key); retrying.delete(key);}
+    else {
+      if (result === 'covered' && !covered.has(key)) covered.set(key, `${step}: something covers it`);
+      if (covered.has(key)) tryAnotherWay(key);
+      if (result === 'missed') found.problems.push(`${step}: three clicks did not reach it`);
       return;
     }
-    if (result === 'missed') {found.problems.push(`${step}: three clicks did not reach it`); return;}
     if (target.kind === 'link') await tab.until(async () => {const now = await tab.where(); return target.href.startsWith('/account') ? now.includes('/auth/v1/authorize') : /[?&]play=1/.test(target.href) || now.split('#')[0] === base + target.href;});
     if (target.starts) await tab.until(async () => /\/arcade\/(w|bo1\/web)\//.test(await tab.where()) || await tab.run('started'));
     const at = await tab.check(step, await tab.settle());

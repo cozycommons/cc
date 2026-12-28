@@ -147,7 +147,12 @@ jobs:
       - run: 'pip install --require-hashes --only-binary=:all: -r requirements-ci.txt'
       - run: ruff check .
       - name: Verify project selection, required-check gates and other scripts
-        run: (cd scripts && printf '%s\n' test_*.py) | xargs -P 4 -I{} python3 -m unittest discover -s scripts -p {} -v
+        run: |
+          cd scripts
+          set -- test_*.py
+          test -e "$1"
+          cd ..
+          printf '%s\n' "$@" | xargs -P 4 -I{} python3 -m unittest discover -s scripts -p {} -v
       - run: npm ci --ignore-scripts
       - run: node --test scripts/test_check_design_drift.mjs
       - run: npx --no-install oxlint -c .oxlintrc.json .
