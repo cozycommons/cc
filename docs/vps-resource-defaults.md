@@ -61,9 +61,18 @@ On `cozy-vps`, containers should burst freely when the host is idle while strict
     BuildKit targets 8 GiB of private cache. Shared and busy layers can
     push the reported total higher. Never combine this with an unconditional
     weekly image prune, which deletes rollback releases.
-  - Every five minutes `--guard` logs root and Fridge filesystem usage.
-    Root warns at 70% and alerts at 80%. Fridge warns at 85% and alerts at
-    95% or on a missing mount. These are local journal signals.
+  - Every five minutes `--guard` logs root and Fridge filesystem usage, host
+    available memory, and unhealthy containers. Root warns at 70% and alerts at
+    80%. Fridge warns at 85% and alerts at 95% or on a missing mount. Memory
+    warns below 2 GiB and alerts below 1 GiB. When `/etc/cozy-alerts/ntfy-topic`
+    (root-only mode `0600`) is present, critical conditions and recoveries also
+    dispatch external alerts with a one-hour re-alert cooldown.
+  - Hourly `--apply` also caps local Coolify database dumps to the newest 14
+    files without inspecting their contents, and daily `cozy-verify-backups`
+    (06:40 UTC) verifies backup freshness and runs non-destructive SQLite/volume
+    restore drills while keeping 7 rolling Compute snapshots.
+  - Keep Coolify's server `force_docker_cleanup` set to `false` (threshold 80%)
+    so Coolify does not wipe BuildKit's 8 GiB warm cache at midnight.
   - Below 20 GiB free or at 80% root usage, both jobs lower the BuildKit
     target to 2 GiB. The guard only trims disposable build cache. If the
     alert persists, inspect volumes and logs before taking further action.

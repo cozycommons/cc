@@ -116,11 +116,41 @@ with its own deployment. An unrelated merge need not advance every service.
 Check for cached dependency installs on the next source-only change. A rollback
 to the old frontend needs the build-time commit setting restored first.
 
-The GHCR workflow selects API and web images independently over the push
-range. If the shallow checkout lacks the base, both images build. Separate
+The GHCR workflow selects `backend`, `web`, `compute`, and `crowdset` images independently over the push
+range. If the shallow checkout lacks the base, all matching images build. Separate
 concurrency groups let a web change queue without displacing a pending API
-build. Each summary records build seconds and the published digest. Use
+build. Each summary records build seconds and the published digest, and prunes
+old GHCR package versions beyond the latest 10 tagged releases via
+[`scripts/prune-ghcr-versions.py`](../scripts/prune-ghcr-versions.py). Use
 the digest associated with the intended release when testing candidates. Before switching a
 service to pull by digest, match production browser configuration, verify
 the candidate digest and its predecessor, and preserve release commands,
 health probes and mounts. A registry cutover is a separate deployment change.
+
+## Cleanup reconciliation, alerting, rollback, and backup drills
+
+- **Reconcile Coolify cleanup and container limits:** Use `cozy-env` to disable Coolify's
+  unconditional midnight BuildKit wipe (`force_docker_cleanup: false`, keeping the 80% fallback
+  threshold) and enforce container guardrails (such as Compute's `512m` memory / `1` CPU cap):
+  ```bash
+  ssh cozy-vps sudo cozy-env configure-cleanup "Production VPS" --apply
+  ssh cozy-vps sudo cozy-env configure-limits Compute --apply
+  ```
+- **External alerting and off-VPS uptime monitoring:** `cozy-disk --guard` checks root disk,
+  Fridge cache, available memory (<1 GiB critical), and unhealthy Docker containers every 5
+  minutes and dispatches deduplicated alerts (plus recovery notices) when a root-only mode `0600`
+  ntfy topic file exists at `/etc/cozy-alerts/ntfy-topic`. Off-VPS monitoring runs via
+  [`scripts/vps-watch.py`](../scripts/vps-watch.py) and
+  [`.github/workflows/uptime-monitor.yml`](../.github/workflows/uptime-monitor.yml) every 15
+  minutes using `VPS_ALERT_NTFY_TOPIC`.
+- **Health-gated verification and automated rollback:** [`scripts/cozy-rollback.py`](../scripts/cozy-rollback.py)
+  (installed on `cozy-vps` as `/usr/local/bin/cozy-rollback`) checks all four core services and
+  their local rollback candidates (`cozy-rollback --check`), previews or executes rollbacks
+  (`cozy-rollback --rollback <app> [--apply]`), and supports automatic rollback after a failed
+  deploy (`cozy-rollback --guard <app> --auto-rollback`).
+- **Automated backup freshness and restore drills:** [`scripts/verify-backups.py`](../scripts/verify-backups.py)
+  (installed as `/usr/local/sbin/cozy-verify-backups`, run daily at 06:40 UTC) checks Coolify
+  database dump freshness/size without inspecting Coolify's DB contents, runs an online SQLite
+  backup + `PRAGMA integrity_check` restore drill on Compute's `jobs.sqlite3` (retaining 7
+  rolling snapshots), and verifies Cozy Chat volume backup archives in an isolated temporary
+  directory.

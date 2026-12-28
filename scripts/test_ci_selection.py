@@ -823,7 +823,8 @@ class FrontendBuildParityTests(unittest.TestCase):
         publish_values = self._extract_vite_values(publish_text)
 
         for name in self.VARS:
-            self.assertEqual(len(publish_values.get(name, [])), 1, f"expected one {name} in publish-commons-images.yml")
+            self.assertEqual(len(publish_values.get(name, [])), 2, f"expected web and crowdset {name} in publish-commons-images.yml")
+            self.assertEqual(len(set(publish_values[name])), 1, f"expected identical {name} across web and crowdset jobs")
             self.assertGreaterEqual(len(ci_values.get(name, [])), 3, f"expected {name} in CI frontend and crowdset builds")
             prod_value = publish_values[name][0]
             for value in ci_values[name]:

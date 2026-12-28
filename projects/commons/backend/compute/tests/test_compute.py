@@ -39,6 +39,29 @@ def test_health_requires_available_queue(queue):
         assert response.json() == {'ok': False}
 
 
+def test_status_reports_queue_depth_and_worker_activity(queue):
+    now = [1000.0]
+    queue.clock = lambda: now[0]
+    with TestClient(create_app(queue, {'alpha': 'producer'}, 'worker')) as client:
+        assert client.get('/compute/status').status_code == 401
+        first = queue.submit('alpha', 'alpha.uppercase@1', {'text': 'one'})
+        now[0] += 30
+        queue.submit('alpha', 'alpha.uppercase@1', {'text': 'two'})
+        leased = claim(queue)
+        assert leased['id'] == first['id']
+        now[0] += 15
+        res = client.get('/compute/status', headers={'Authorization': 'Bearer producer'})
+        assert res.status_code == 200
+        body = res.json()
+        assert body['counts'] == {'queued': 1, 'running': 1, 'succeeded': 0, 'failed': 0}
+        assert body['oldest_queued_seconds'] == 15.0
+        assert len(body['workers']) == 1
+        assert body['workers'][0]['worker'] == 'pc'
+        assert body['workers'][0]['running'] == 1
+        worker_res = client.get('/compute/status', headers={'Authorization': 'Bearer worker'})
+        assert worker_res.status_code == 200
+
+
 def test_restart_dedup_and_project_isolation(queue):
     job = queue.submit('alpha', 'alpha.uppercase@1', {'text': 'hi'}, 'request-1')
     reopened = Queue(queue.path, queue.registry)

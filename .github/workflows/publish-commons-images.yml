@@ -6,6 +6,7 @@ on:
     paths:
       - .dockerignore
       - .github/workflows/publish-commons-images.yml
+      - scripts/prune-ghcr-versions.py
       - projects/commons/backend/**
       - projects/commons/web/**
       - packages/design-system/**
@@ -15,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: "Which image(s) to build and push (all, backend, web)"
+        description: "Which image(s) to build and push (all, backend, web, compute, crowdset)"
         required: false
         default: "all"
         type: choice
@@ -23,6 +24,8 @@ on:
           - all
           - backend
           - web
+          - compute
+          - crowdset
 
 permissions:
   contents: read
@@ -35,6 +38,8 @@ jobs:
     outputs:
       backend: ${{ steps.filter.outputs.backend }}
       web: ${{ steps.filter.outputs.web }}
+      compute: ${{ steps.filter.outputs.compute }}
+      crowdset: ${{ steps.filter.outputs.crowdset }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,8 +53,12 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             t="${INPUT_TARGET:-all}"
-            echo "backend=$([ "$t" = "all" ] || [ "$t" = "backend" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-            echo "web=$([ "$t" = "all" ] || [ "$t" = "web" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            {
+              echo "backend=$([ "$t" = "all" ] || [ "$t" = "backend" ] && echo true || echo false)"
+              echo "web=$([ "$t" = "all" ] || [ "$t" = "web" ] && echo true || echo false)"
+              echo "compute=$([ "$t" = "all" ] || [ "$t" = "compute" ] && echo true || echo false)"
+              echo "crowdset=$([ "$t" = "all" ] || [ "$t" = "crowdset" ] && echo true || echo false)"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           select_image() {
@@ -67,6 +76,12 @@ jobs:
           select_image web projects/commons/web projects/workout/frontend/src packages/{canvas,design-system,cozy-perf} \
             projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
             projects/commons/backend/fridge/share_games.json
+          select_image compute projects/commons/backend/compute projects/commons/backend/requirements-compute.txt \
+            ':(glob)projects/commons/backend/**/compute_jobs.py'
+          select_image crowdset projects/commons/web projects/workout/frontend/src packages/{canvas,design-system,cozy-perf} \
+            projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
+            projects/commons/backend/fridge/share_games.json \
+            projects/commons/backend/crowdset projects/commons/backend/compute projects/commons/backend/requirements-crowdset.txt
 
   backend:
     concurrency: publish-commons-backend
@@ -100,10 +115,10 @@ jobs:
             -t "ghcr.io/cozycommons/commons-backend:sha-${short_sha}" \
             -t "ghcr.io/cozycommons/commons-backend:main" \
             -f projects/commons/backend/Dockerfile .
-          echo "Build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
+          echo "Backend build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-backend:sha-${short_sha}" -ec \
             'psql --version && python -c "import fastapi, httpx, arcade.routes, arcade.halo_rooms"'
-      - name: Push backend image to GHCR
+      - name: Push backend image to GHCR and prune old versions
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -115,6 +130,7 @@ jobs:
           digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "Published $image as ghcr.io/cozycommons/commons-backend@$digest" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/prune-ghcr-versions.py --package commons-backend --keep 10 --keep-digest "$digest" --apply --soft-fail
 
   web:
     concurrency: publish-commons-web
@@ -146,15 +162,16 @@ jobs:
             --cache-to=type=gha,scope=commons-web,mode=max \
             --build-arg "GIT_SHA=${GITHUB_SHA}" \
             --build-arg VITE_API_URL=https://api.cozycommons.dev \
+            --build-arg VITE_PERF_INGEST_URL=https://perf-ingest.cozycommons.dev/v1/events \
             --build-arg VITE_SUPABASE_URL=https://dhjnrnhjghsulbevfhno.supabase.co \
             --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_Td812RXXwRalE3wzkN17Ow_MDiEZuwG \
             -t "ghcr.io/cozycommons/commons-web:sha-${short_sha}" \
             -t "ghcr.io/cozycommons/commons-web:main" \
             -f projects/commons/web/Dockerfile .
-          echo "Build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
+          echo "Web build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
           docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-web:sha-${short_sha}" -ec \
             'test -f /usr/share/nginx/html/index.html && test -f /usr/share/nginx/html/version.json && test -f /etc/nginx/templates/default.conf.template'
-      - name: Push web image to GHCR
+      - name: Push web image to GHCR and prune old versions
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -166,3 +183,103 @@ jobs:
           digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "Published $image as ghcr.io/cozycommons/commons-web@$digest" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/prune-ghcr-versions.py --package commons-web --keep 10 --keep-digest "$digest" --apply --soft-fail
+
+  compute:
+    concurrency: publish-commons-compute
+    needs: detect
+    if: needs.detect.outputs.compute == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker logout >/dev/null 2>&1 || true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build and smoke-check compute image
+        run: |
+          short_sha="${GITHUB_SHA:0:12}"
+          SECONDS=0
+          docker buildx build --load \
+            --cache-from=type=gha,scope=commons-compute \
+            --cache-to=type=gha,scope=commons-compute,mode=max \
+            -t "ghcr.io/cozycommons/commons-compute:sha-${short_sha}" \
+            -t "ghcr.io/cozycommons/commons-compute:main" \
+            -f projects/commons/backend/compute/Dockerfile .
+          echo "Compute build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
+          docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-compute:sha-${short_sha}" -ec \
+            'python -c "import compute.api, compute.queue, compute.media_jobs"'
+      - name: Push compute image to GHCR and prune old versions
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          short_sha="${GITHUB_SHA:0:12}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/cozycommons/commons-compute:sha-${short_sha}"
+          docker push "ghcr.io/cozycommons/commons-compute:main"
+          image="ghcr.io/cozycommons/commons-compute:sha-${short_sha}"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "Published $image as ghcr.io/cozycommons/commons-compute@$digest" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/prune-ghcr-versions.py --package commons-compute --keep 10 --keep-digest "$digest" --apply --soft-fail
+
+  crowdset:
+    concurrency: publish-commons-crowdset
+    needs: detect
+    if: needs.detect.outputs.crowdset == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker logout >/dev/null 2>&1 || true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build and smoke-check crowdset image
+        run: |
+          short_sha="${GITHUB_SHA:0:12}"
+          SECONDS=0
+          docker buildx build --load \
+            --cache-from=type=gha,scope=commons-crowdset \
+            --cache-to=type=gha,scope=commons-crowdset,mode=max \
+            --build-arg VITE_API_URL=https://api.cozycommons.dev \
+            --build-arg VITE_SUPABASE_URL=https://dhjnrnhjghsulbevfhno.supabase.co \
+            --build-arg VITE_SUPABASE_ANON_KEY=sb_publishable_Td812RXXwRalE3wzkN17Ow_MDiEZuwG \
+            -t "ghcr.io/cozycommons/commons-crowdset:sha-${short_sha}" \
+            -t "ghcr.io/cozycommons/commons-crowdset:main" \
+            -f projects/commons/backend/crowdset/Dockerfile .
+          echo "Crowdset build took ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
+          docker run --rm --entrypoint sh "ghcr.io/cozycommons/commons-crowdset:sha-${short_sha}" -ec \
+            'python -c "import crowdset.app" && test -f /static/index.html'
+      - name: Push crowdset image to GHCR and prune old versions
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          short_sha="${GITHUB_SHA:0:12}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "ghcr.io/cozycommons/commons-crowdset:sha-${short_sha}"
+          docker push "ghcr.io/cozycommons/commons-crowdset:main"
+          image="ghcr.io/cozycommons/commons-crowdset:sha-${short_sha}"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "Published $image as ghcr.io/cozycommons/commons-crowdset@$digest" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/prune-ghcr-versions.py --package commons-crowdset --keep 10 --keep-digest "$digest" --apply --soft-fail
