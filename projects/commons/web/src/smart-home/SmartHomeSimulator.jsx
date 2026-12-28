@@ -119,7 +119,7 @@ export default function SmartHomeSimulator() {
   return <Simulator key={useAccountKey(auth.user?.id)} auth={auth} />;
 }
 
-function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
+function Simulator({ auth: { loading: authLoading, user, supabase, signIn, refreshIdentity } }) {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const rawMode = searchParams.get('mode');
@@ -146,7 +146,7 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
   const [redoStack, setRedoStack] = useState([]);
 
   const [mintedToken, setMintedToken] = useState(null);
-  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [confirming, setConfirming] = useState(null); // 'rotate' or 'revoke'
   const [voiceInput, setVoiceInput] = useState('');
   const [voiceLog, setVoiceLog] = useState(null);
   const [scrubIndex, setScrubIndex] = useState(null);
@@ -155,6 +155,8 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
 
   const stage3DRef = useRef(null);
   const importInputRef = useRef(null);
+  // Raised when the account is refused, so answers to earlier requests cannot bring its home or key back.
+  const refusals = useRef(0);
 
   useEffect(() => registerPageAgent(), []);
 
@@ -167,16 +169,45 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
     }, { replace: true });
   }, [setSearchParams]);
 
+  const cancelEditing = useCallback(() => {
+    setEditing(false);
+    setDraftLayout(null);
+    setDraftPins({});
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedRoomId(null);
+  }, []);
+
+  const showFailure = useCallback((err) => {
+    setError(err.message || 'Could not load home state.');
+    if (!err.accountChanged) return;
+    refusals.current += 1;
+    setLiveData(null);
+    setMintedToken(null);
+    setConfirming(null);
+    setScrubIndex(null);
+    setStatusMessage('');
+    cancelEditing();
+    // The standalone app has to ask who is signed in. On Commons the Supabase client reports it.
+    void refreshIdentity?.();
+  }, [cancelEditing, refreshIdentity]);
+
+  /** Runs a request for the live home. Its result is dropped if the account was refused in the meantime. */
+  const live = useCallback(async (request, onResult) => {
+    const started = refusals.current;
+    try {
+      const result = await request();
+      if (started === refusals.current) await onResult(result);
+    } catch (err) {
+      if (started === refusals.current) showFailure(err);
+    }
+  }, [showFailure]);
+
   const loadLive = useCallback(async () => {
     if (!user) return;
     setError('');
-    try {
-      const state = await fetchHomeState(supabase);
-      setLiveData(state);
-    } catch (err) {
-      setError(err.message || 'Could not load home state.');
-    }
-  }, [supabase, user]);
+    await live(() => fetchHomeState(supabase), setLiveData);
+  }, [live, supabase, user]);
 
   useEffect(() => {
     if (!user || mode !== 'live') return undefined;
@@ -247,15 +278,6 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
     setStatusMessage('Editing apartment layout.');
   }
 
-  function cancelEditing() {
-    setEditing(false);
-    setDraftLayout(null);
-    setDraftPins({});
-    setUndoStack([]);
-    setRedoStack([]);
-    setSelectedRoomId(null);
-  }
-
   function handleUndo() {
     if (!undoStack.length) return;
     const prev = undoStack[undoStack.length - 1];
@@ -283,19 +305,12 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
       return;
     }
     setBusy(true);
-    try {
-      const next = await updateHomeProfile(supabase, {
-        layout: draftLayout,
-        device_pins: draftPins,
-      });
+    await live(() => updateHomeProfile(supabase, { layout: draftLayout, device_pins: draftPins }), (next) => {
       setLiveData(next);
       setStatusMessage('Saved apartment layout.');
       cancelEditing();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    });
+    setBusy(false);
   }
 
   function handleExportLayout() {
@@ -418,33 +433,25 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
   async function handleRotateToken() {
     setBusy(true);
     setError('');
-    setConfirmRevoke(false);
-    try {
-      const res = await rotateHomeToken(supabase);
+    await live(() => rotateHomeToken(supabase), async (res) => {
       setMintedToken(res.token);
+      setConfirming(null);
       setStatusMessage('Generated new ingest token.');
       await loadLive();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    });
+    setBusy(false);
   }
 
   async function handleRevokeToken() {
     setBusy(true);
     setError('');
-    try {
-      await revokeHomeToken(supabase);
+    await live(() => revokeHomeToken(supabase), async () => {
       setMintedToken(null);
-      setConfirmRevoke(false);
+      setConfirming(null);
       setStatusMessage('Revoked ingest token.');
       await loadLive();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    });
+    setBusy(false);
   }
 
   const header = (
@@ -993,49 +1000,54 @@ function Simulator({ auth: { loading: authLoading, user, supabase, signIn } }) {
                   </span>
                 </div>
                 <div className="sh-token-actions">
-                  <Button
-                    type="button"
-                    variant={editing ? 'outline' : 'default'}
-                    size="sm"
-                    onClick={handleRotateToken}
-                    disabled={busy}
-                  >
-                    {data?.profile?.has_ingest_token ? 'Rotate token' : 'Generate token'}
-                  </Button>
-                  {data?.profile?.has_ingest_token && !confirmRevoke && (
+                  {!confirming && (
+                    <Button
+                      type="button"
+                      variant={editing ? 'outline' : 'default'}
+                      size="sm"
+                      onClick={data?.profile?.has_ingest_token ? () => setConfirming('rotate') : handleRotateToken}
+                      disabled={busy || !data}
+                    >
+                      {data?.profile?.has_ingest_token ? 'Rotate token' : 'Generate token'}
+                    </Button>
+                  )}
+                  {data?.profile?.has_ingest_token && !confirming && (
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => setConfirmRevoke(true)}
+                      onClick={() => setConfirming('revoke')}
                       disabled={busy}
                     >
                       Revoke token
                     </Button>
                   )}
-                  {confirmRevoke && (
+                  {confirming && (
                     <>
                       <Button
                         type="button"
                         variant="destructive"
                         size="sm"
                         data-agent-confirm="true"
-                        onClick={handleRevokeToken}
+                        onClick={confirming === 'rotate' ? handleRotateToken : handleRevokeToken}
                         disabled={busy}
                       >
-                        Confirm revoke
+                        {confirming === 'rotate' ? 'Confirm rotate' : 'Confirm revoke'}
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
-                        onClick={() => setConfirmRevoke(false)}
+                        onClick={() => setConfirming(null)}
                       >
                         Cancel
                       </Button>
                     </>
                   )}
                 </div>
+                {confirming === 'rotate' && (
+                  <p className="sh-muted">Your bridge stops until you give it the new token.</p>
+                )}
                 {mintedToken && (
                   <div className="sh-token-box">
                     <code data-agent-secret="true">{mintedToken}</code>

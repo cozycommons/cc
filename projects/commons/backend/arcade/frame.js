@@ -718,12 +718,66 @@ function bindBattlePractice(player) {
 }
 
 // Live rooms: the movie's flash.net.Socket to the launch's rooms address becomes a
-// binary WebSocket to this origin's byte stream. Ruffle does this itself, no eval.
-function roomsProxy(rooms) {
+// binary WebSocket to the rooms Worker's byte stream when the launch names one, and to
+// this origin's otherwise. Ruffle does this itself, no eval.
+function roomsProxy(rooms, launch) {
   if (!rooms) return [];
-  const stream = new URL('/arcade/rooms/stream', location.href);
-  stream.protocol = stream.protocol === 'https:' ? 'wss:' : 'ws:';
+  const worker = text(launch.roomsStreamUrl) && text(launch.roomsTicket);
+  const stream = new URL(worker ? launch.roomsStreamUrl : '/arcade/rooms/stream', location.href);
+  if (worker) {
+    stream.searchParams.set('ticket', launch.roomsTicket);
+    keepTicketFresh(stream, launch);
+  } else stream.protocol = stream.protocol === 'https:' ? 'wss:' : 'ws:';
   return [{host: rooms.host, port: rooms.port, proxyUrl: stream.href}];
+}
+
+// A ticket lasts 30 minutes, but Ruffle keeps the address it was given at the start and the
+// movie connects when the player opens a room, or again after a drop. So the newest ticket
+// goes in as the socket opens. A failed refresh leaves the old one, which still has time left.
+// Timers stop while a laptop sleeps, so a page that wakes or comes back online checks at once.
+const TICKET_REFRESH_MS = 10 * 60 * 1000;
+const TICKET_RETRY_MS = 60 * 1000;
+const TICKET_TIMEOUT_MS = 15 * 1000;
+function keepTicketFresh(stream, {session, version}) {
+  const address = stream.href.split('?')[0] + '?';
+  const Socket = window.WebSocket;
+  window.WebSocket = class extends Socket {
+    constructor(url, ...rest) { super(String(url).startsWith(address) ? stream.href : url, ...rest); }
+  };
+  // The version says which package's key the session is encrypted with, after another package is activated.
+  const body = JSON.stringify(text(version) ? {session, version} : {session});
+  let renewed = Date.now();
+  let timer = 0;
+  let busy = false;
+  const refresh = async () => {
+    if (busy) return;
+    busy = true;
+    clearTimeout(timer);
+    let wait = TICKET_RETRY_MS;
+    try {
+      const response = await window.fetch('/arcade/rooms/ticket', {method: 'POST', credentials: 'omit',
+        headers: {'Content-Type': 'application/json'}, body, signal: AbortSignal.timeout(TICKET_TIMEOUT_MS)});
+      if (response.status === 401) { // The launch itself is over.
+        document.removeEventListener('visibilitychange', wake);
+        removeEventListener('online', wake);
+        return;
+      }
+      const {ticket} = response.ok ? await response.json() : {};
+      if (text(ticket)) {
+        stream.searchParams.set('ticket', ticket);
+        renewed = Date.now();
+        wait = TICKET_REFRESH_MS;
+      }
+    } catch { /* Offline, or the API is being deployed. */ }
+    busy = false;
+    timer = setTimeout(refresh, wait);
+  };
+  const wake = () => {
+    if (document.visibilityState !== 'hidden' && Date.now() - renewed >= TICKET_REFRESH_MS) refresh();
+  };
+  document.addEventListener('visibilitychange', wake);
+  addEventListener('online', wake);
+  timer = setTimeout(refresh, TICKET_REFRESH_MS);
 }
 
 // Flashvars for the movie's rooms (blocks-and-friends docs/ROOMS.md). A challenge link
@@ -963,7 +1017,7 @@ addEventListener('message', async event => {
       ...classicConfig,
       ...(!shelled && requestedRate ? {frameRate: requestedRate} : {}),
       allowScriptAccess: trusted, allowNetworking: trusted ? 'all' : 'internal',
-      unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0, socketProxy: roomsProxy(rooms)};
+      unmuteOverlay: 'hidden', volume: settings.sound ? 1 : 0, socketProxy: roomsProxy(rooms, launch)};
     // Names are imported from the legacy page into the private package.
     for (const [name, kind] of trusted ? Object.entries(launch.callbacks) : []) {
       window[name] = () => {

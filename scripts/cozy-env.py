@@ -140,7 +140,7 @@ def set_setting(args):
 
 WEB_INPUTS = (
     "projects/commons/web/**", "packages/design-system/**", "packages/canvas/**",
-    "packages/cozy-perf/**", "projects/workout/frontend/src/**",
+    "packages/apartment-3d/**", "packages/cozy-perf/**", "projects/workout/frontend/src/**",
     "projects/commons/backend/arcade/bo1_web/**",
     "projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs",
     "projects/commons/backend/arcade/game_web/cozy-load.css",

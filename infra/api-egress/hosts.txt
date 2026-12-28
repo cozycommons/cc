@@ -32,9 +32,11 @@ apps.cozycommons.dev
 chat.cozycommons.dev
 workout.cozycommons.dev
 sprout.cozycommons.dev
+smart-home.cozycommons.dev
 perf.cozycommons.dev
 maple.cozycommons.dev
 perf-ingest.cozycommons.dev
+arcade-rooms.cozycommons.dev
 ntfy.sh
 api.github.com
 objects.githubusercontent.com

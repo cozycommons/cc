@@ -11,6 +11,7 @@
     { "pattern": "vital.cozycommons.dev", "custom_domain": true },
     { "pattern": "sprout.cozycommons.dev", "custom_domain": true },
     { "pattern": "chefs.cozycommons.dev", "custom_domain": true },
+    { "pattern": "smart-home.cozycommons.dev", "custom_domain": true },
     { "pattern": "perf.cozycommons.dev", "custom_domain": true },
     { "pattern": "maple.cozycommons.dev", "custom_domain": true }
   ],
@@ -20,6 +21,7 @@
     { "binding": "VITAL", "service": "vital" },
     { "binding": "SPROUT", "service": "sprout" },
     { "binding": "CHEFS", "service": "chefs" },
+    { "binding": "SMART_HOME", "service": "smart-home" },
     { "binding": "PERF", "service": "perf" },
     { "binding": "MAPLE", "service": "maple" }
   ],

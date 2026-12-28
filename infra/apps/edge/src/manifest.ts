@@ -3,6 +3,8 @@ import * as z from "zod/mini";
 const reserved = new Set([
   "admin", "apps", "api", "auth", "chat", "www", "mail", "smtp", "ftp", "proxy",
   "status", "static", "assets", "mcp", "localhost", "default", "cc-app-edge",
+  // Workers with their own hostname here.
+  "arcade-rooms", "perf-ingest",
 ]);
 
 const entry = z.object({

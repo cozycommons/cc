@@ -15,6 +15,7 @@ const bootScript = () => buildSync({
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
 const cozyCanvas = path.resolve(__dirname, '../../../packages/canvas')
+const apartment3d = path.resolve(__dirname, '../../../packages/apartment-3d')
 const cozyPerf = path.resolve(__dirname, '../../../packages/cozy-perf/src')
 const workoutFrontend = path.resolve(__dirname, '../../workout/frontend/src')
 const sharedFiles = ['arcade/bo1_web/progress.mjs', 'arcade/bo1_web/parts.mjs', 'arcade/bo1_web/zombies-options.mjs', 'arcade/bo1_web/controls.mjs', 'arcade/bo1_web/archivo-narrow.woff2', 'arcade/bo1_web/quantico.woff2', 'arcade/game_web/cozy-cs-sens.mjs', 'fridge/share_games.json'].map((name) => path.resolve(__dirname, '../backend', name))
@@ -103,6 +104,7 @@ export default defineConfig(({ mode }) => {
   hashSources(path.resolve(__dirname, 'src'));
   hashSources(designSystem);
   hashSources(cozyCanvas);
+  hashSources(apartment3d);
   hashSources(cozyPerf);
   hashSources(workoutFrontend);
   for (const filename of sharedFiles) buildHash.update(fs.readFileSync(filename));
@@ -138,11 +140,12 @@ export default defineConfig(({ mode }) => {
     resolve: {
       // Use the web app's runtimes for shared design and embedded Workout.
       // Recharts takes only identity helpers from immer, so it can share Redux Toolkit's copy.
-      dedupe: ['react', 'react-dom', 'immer', 'lucide-react', '@ui-sdk/react', '@ui-sdk/core'],
+      dedupe: ['react', 'react-dom', 'immer', 'lucide-react', 'three', '@ui-sdk/react', '@ui-sdk/core'],
       alias: {
         "@": path.resolve(__dirname, "./src"),
         "@cozy/design-system": designSystem,
         "@cozy/canvas": cozyCanvas,
+        "@cozy/apartment-3d": apartment3d,
         "@cozy/perf": cozyPerf,
         "tailwindcss": path.resolve(__dirname, 'node_modules/tailwindcss/index.css'),
         "@supabase/realtime-js": path.resolve(__dirname, "./src/supabaseRealtimeOff.js"),
@@ -178,7 +181,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      fs: { allow: [__dirname, designSystem, cozyCanvas, cozyPerf, workoutFrontend, ...sharedFiles] },
+      fs: { allow: [__dirname, designSystem, cozyCanvas, apartment3d, cozyPerf, workoutFrontend, ...sharedFiles] },
       port: 8080,
       host: true,
       allowedHosts: codespacesSandbox

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { Vector3 } from 'three';
-import { floorTop } from '../apartment-3d/materials';
+import { floorTop } from '@cozy/apartment-3d/materials.js';
 import { createInitialScene } from './initialScene';
 import { mountPlan3D } from './plan3DScene';
 

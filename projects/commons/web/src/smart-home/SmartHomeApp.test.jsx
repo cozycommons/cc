@@ -1,7 +1,7 @@
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SmartHomeApp from './SmartHomeApp';
 import { fetchHomeState, rotateHomeToken } from './smartHomeApi';
 
@@ -11,6 +11,7 @@ vi.mock('./smartHomeApi', () => ({ fetchHomeState: vi.fn(), rotateHomeToken: vi.
 vi.mock('../components/ui/agent.js', () => ({ registerPageAgent: vi.fn(() => () => {}) }));
 
 const supabase = {};
+const refused = () => Object.assign(new Error('Your account changed.'), { accountChanged: true });
 const open = (path = '/smart-home') => render(<MemoryRouter initialEntries={[path]}><SmartHomeApp /></MemoryRouter>);
 const homeState = (overrides = {}) => ({
   profile: {
@@ -32,8 +33,9 @@ const homeState = (overrides = {}) => ({
 describe('SmartHomeApp', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    auth.value = { loading: false, user: { id: 'u1' }, supabase, signIn: vi.fn() };
+    auth.value = { loading: false, user: { id: 'u1' }, supabase, signIn: vi.fn(), refreshIdentity: vi.fn() };
   });
+  afterEach(() => vi.useRealTimers());
 
   it('shows the home and the room you pick', async () => {
     fetchHomeState.mockResolvedValue(homeState());
@@ -74,6 +76,50 @@ describe('SmartHomeApp', () => {
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Create connection key' }));
     expect(await screen.findByText('cch_example')).toBeVisible();
+  });
+
+  it('clears the home at once when its account is refused, and ignores an older answer', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    fetchHomeState.mockResolvedValueOnce(homeState());
+    open();
+    expect(await screen.findByText('Floor lamp is on.')).toBeVisible();
+
+    fetchHomeState.mockRejectedValueOnce(new Error('Offline'));
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(screen.getByText('Floor lamp is on.')).toBeVisible();
+    expect(auth.value.refreshIdentity).not.toHaveBeenCalled();
+
+    let answerSlow;
+    fetchHomeState.mockReturnValueOnce(new Promise((resolve) => { answerSlow = resolve; }))
+      .mockRejectedValueOnce(refused());
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(screen.getByRole('alert')).toHaveTextContent('Your account changed.');
+    expect(screen.queryByText('Floor lamp is on.')).toBeNull();
+    expect(auth.value.refreshIdentity).toHaveBeenCalledOnce();
+    await act(async () => answerSlow(homeState()));
+    expect(screen.queryByText('Floor lamp is on.')).toBeNull();
+  });
+
+  it('hides a new connection key when its account is refused', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const empty = { profile: { ...homeState().profile, has_ingest_token: false }, snapshot: null };
+    fetchHomeState.mockResolvedValueOnce(empty).mockRejectedValue(refused());
+    rotateHomeToken.mockResolvedValue({ token: 'cch_example' });
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Create connection key' }));
+    expect(await screen.findByText('cch_example')).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+    expect(screen.queryByText('cch_example')).toBeNull();
+    expect(auth.value.refreshIdentity).toHaveBeenCalledOnce();
+  });
+
+  it('checks the account when creating a key is refused', async () => {
+    fetchHomeState.mockResolvedValue({ profile: { ...homeState().profile, has_ingest_token: false }, snapshot: null });
+    rotateHomeToken.mockRejectedValue(refused());
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Create connection key' }));
+    expect(await screen.findByRole('heading', { name: 'Couldn’t load your home' })).toBeVisible();
+    expect(auth.value.refreshIdentity).toHaveBeenCalledOnce();
   });
 
   it('recovers from a failed first load', async () => {
