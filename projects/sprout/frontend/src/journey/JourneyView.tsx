@@ -14,6 +14,7 @@ import { LazyBoundary } from "../LazyBoundary";
 import { learnerStorage } from "../learnerStorage";
 import type { LibrarySection } from "../navigation";
 import type { ShadowRequest, ShellProps } from "../shell";
+import { StoryChapter, StoryDoor } from "../story";
 import { BitePlayer } from "../table/BitePlayer";
 import { receipt } from "../table/bites";
 import { recordBite } from "../table/client";
@@ -255,6 +256,7 @@ export function JourneyView({
     <div className="jn">
       <h1 className="jn-hidden" ref={heading} tabIndex={-1}>Home</h1>
         {alert}
+        <StoryDoor lane={lane} userId={userId} prefs={prefs} />
         <Today
           lane={lane}
           day={day}
@@ -346,6 +348,7 @@ export function JourneyView({
           </p>
         )}
 
+        <StoryChapter lane={lane} userId={userId} prefs={prefs} />
         <ProgressPanel lane={lane} lessons={lessonsDoneIn(courses.models, lane)} words={words} reviews={reviews} />
 
         {view === "simple" && active && (

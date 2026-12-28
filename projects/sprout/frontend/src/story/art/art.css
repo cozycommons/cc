@@ -1,0 +1,82 @@
+.st-picture {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: hidden;
+}
+
+.st-picture [class^="sa-"] {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.st-picture .sa-bob { animation: sa-bob 2.4s ease-in-out infinite; }
+.st-picture .sa-hop { animation: sa-hop 0.9s ease-in-out infinite; }
+.st-picture .sa-nod { animation: sa-nod 1.5s ease-in-out infinite; }
+.st-picture .sa-tilt { animation: sa-tilt 1.8s ease-in-out infinite alternate; }
+.st-picture .sa-bow { animation: sa-bow 2.2s ease-in-out infinite; }
+.st-picture .sa-run { animation: sa-run 0.5s ease-in-out infinite alternate; }
+.st-picture .sa-step { animation: sa-step 0.7s steps(2, jump-none) infinite alternate; }
+.st-picture .sa-sneak { animation: sa-sneak 1.1s ease-in-out infinite alternate; }
+.st-picture .sa-reach { animation: sa-tilt 0.9s ease-in-out infinite alternate; }
+.st-picture .sa-stir { animation: sa-tilt 0.8s ease-in-out infinite alternate; }
+.st-picture .sa-squeeze { animation: sa-squeeze 1.1s ease-in-out infinite; }
+.st-picture .sa-shake { animation: sa-shake 0.5s ease-in-out infinite; }
+.st-picture .sa-shiver { animation: sa-shiver 0.18s linear infinite; }
+.st-picture .sa-freeze { animation: sa-freeze 2.6s ease-in-out infinite; }
+.st-picture .sa-lift { animation: sa-lift 1.6s ease-in-out infinite alternate; }
+.st-picture .sa-drop { animation: sa-drop 0.7s var(--spring, ease-out) both; }
+.st-picture .sa-pop { animation: sa-pop 0.5s var(--spring, ease-out) 0.25s both; transform-origin: 50% 50%; }
+.st-picture .sa-in-right { animation: sa-in-right 0.7s var(--settle, ease-out) both; }
+.st-picture .sa-in-left { animation: sa-in-left 0.7s var(--settle, ease-out) both; }
+.st-picture .sa-drive { animation: sa-drive 1.6s linear infinite; }
+.st-picture .sa-zoom { animation: sa-zoom 1.1s cubic-bezier(0.5, 0, 0.9, 0.6) both; }
+.st-picture .sa-streak { animation: sa-streak 0.4s linear infinite; }
+.st-picture .sa-steam { animation: sa-steam 2s ease-in-out infinite; }
+.st-picture .sa-sound { animation: sa-sound 1s ease-out infinite; transform-origin: 0% 50%; }
+.st-picture .sa-blink { animation: sa-blink 3.4s steps(1) infinite; transform-origin: 50% 50%; }
+.st-picture .sa-twinkle { animation: sa-twinkle 1.6s ease-in-out infinite; transform-origin: 50% 50%; }
+.st-picture .sa-ring { animation: sa-ring 5s linear infinite; transform-origin: 50% 50%; }
+.st-picture .sa-drip { animation: sa-drip 0.8s linear infinite; }
+.st-picture .sa-fly { animation: sa-fly 1.6s ease-in infinite; }
+.st-picture [data-move="close"] .sa-door-l { animation: sa-door-l 1.4s ease-in-out both; }
+.st-picture [data-move="close"] .sa-door-r { animation: sa-door-r 1.4s ease-in-out both; }
+.st-picture [data-move="open"] .sa-door-l { animation: sa-door-open 0.7s ease-out both; transform-origin: 0% 50%; }
+.st-picture [data-move="open"] .sa-door-r { animation: sa-door-open 0.7s ease-out both; transform-origin: 100% 50%; }
+
+@keyframes sa-bob { 50% { translate: 0 -4px; } }
+@keyframes sa-hop { 0%, 100% { translate: 0 0; scale: 1.04 0.96; } 45% { translate: 0 -12px; scale: 0.98 1.03; } }
+@keyframes sa-nod { 50% { rotate: 4deg; translate: 0 2px; } }
+@keyframes sa-tilt { from { rotate: -3deg; } to { rotate: 4deg; } }
+@keyframes sa-bow { 0%, 100% { rotate: 0deg; } 50% { rotate: 7deg; } }
+@keyframes sa-run { from { rotate: 5deg; translate: -3px 0; } to { rotate: 9deg; translate: 4px -3px; } }
+@keyframes sa-step { from { translate: 0 0; } to { translate: 5px 3px; } }
+@keyframes sa-sneak { from { translate: -6px 0; rotate: -4deg; } to { translate: 8px 0; rotate: 4deg; } }
+@keyframes sa-squeeze { 50% { scale: 0.93 1.03; } }
+@keyframes sa-shake { 25% { translate: -3px 0; } 75% { translate: 3px 0; } }
+@keyframes sa-shiver { 50% { translate: 1.5px 0; } }
+@keyframes sa-freeze { 0%, 70%, 100% { translate: 0 0; } 76% { translate: -2px 0; } 82% { translate: 2px 0; } }
+@keyframes sa-lift { from { translate: 0 0; } to { translate: 0 -10px; } }
+@keyframes sa-drop { from { translate: 0 -46px; opacity: 0; } }
+@keyframes sa-pop { from { scale: 0.2; opacity: 0; } }
+@keyframes sa-in-right { from { translate: 90px 0; opacity: 0; } }
+@keyframes sa-in-left { from { translate: -70px 0; opacity: 0; } }
+@keyframes sa-drive { 0%, 100% { translate: 0 0; } 25% { translate: 0 -1.5px; } 75% { translate: 0 1.5px; } }
+@keyframes sa-zoom { from { translate: -260px 0; } to { translate: 30px 0; } }
+@keyframes sa-streak { from { translate: 0 0; opacity: 1; } to { translate: -30px 0; opacity: 0.2; } }
+@keyframes sa-steam { 0%, 100% { translate: 0 2px; opacity: 0.35; } 50% { translate: 0 -5px; opacity: 1; } }
+@keyframes sa-sound { 0% { opacity: 0; scale: 0.7; } 40% { opacity: 1; } 100% { opacity: 0; scale: 1.1; } }
+@keyframes sa-blink { 0%, 92% { scale: 1 1; } 94%, 98% { scale: 1 0.1; } }
+@keyframes sa-twinkle { 50% { scale: 0.6; opacity: 0.5; } }
+@keyframes sa-ring { to { rotate: 360deg; } }
+@keyframes sa-drip { from { translate: 0 -4px; opacity: 0.4; } to { translate: -2px 6px; opacity: 1; } }
+@keyframes sa-fly { 0% { translate: 60px -10px; opacity: 0; scale: 0.6; } 30% { opacity: 1; } 100% { translate: -24px 14px; opacity: 0; scale: 1.05; } }
+@keyframes sa-door-l { from { translate: -40px 0; } }
+@keyframes sa-door-r { from { translate: 40px 0; } }
+@keyframes sa-door-open { from { scale: 8 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .st-picture [class^="sa-"] {
+    animation: none !important;
+  }
+}
