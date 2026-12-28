@@ -1,7 +1,7 @@
 import {describe, expect, it, vi} from 'vitest';
 import {engineWorker} from './coach.fixture.js';
-import {advance, createGhostFade, createHintGate, factRows, inferLock, isRank, streakAfter, toPosition} from './coach-rules.js';
-import {DRILLS, startPosition} from './drills.js';
+import {createGhostFade, createHintGate, factRows, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';
+import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {createPracticeCoach} from './practice-coach.js';
 import {createCoachClient} from './wasm-coach.js';
 
@@ -24,9 +24,9 @@ async function play(game, count, pick) {
   game.coach.spawn(event(position, ++serial));
   for (let lock = 1; lock <= count; lock++) {
     const {moves} = await game.client.search({state: position, top: 400}, 'review');
-    const {choice} = moves[Math.floor(pick(lock) * (moves.length - 1))].placement;
+    const {choice, path} = moves[Math.floor(pick(lock) * (moves.length - 1))].placement;
     const report = await game.client.explainMove({state: position, played: choice, spins: [choice.spin], rank: 'SSU'}, 'review');
-    position = advance(position, choice, report.played_line[0].outcome);
+    ({position} = (await game.client.play({state: position, inputs: path})).lock);
     game.coach.clear();
     game.coach.spawn(event(position, ++serial));
     await game.worker.idle();
@@ -277,7 +277,9 @@ it('survives a move the engine refuses and says when the worker is gone', async 
 describe('drills', () => {
   const client = createCoachClient(engineWorker());
   it('cover every rank', () => {
-    expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank).length)).toEqual([2, 2, 2, 2]);
+    expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank && rulesOf(drill) === 'friends').length)).toEqual([2, 2, 2, 2]);
+    expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank && rulesOf(drill) === 'league').map(({topic}) => topic)))
+      .toEqual([['half_turn'], ['garbage_timing'], ['surge', 'all_mini'], ['opener']]);
   });
 
   it.each(DRILLS.map(drill => [drill.id, drill]))('%s can be played to the end and teaches its topic', async (_, drill) => {
@@ -292,15 +294,63 @@ describe('drills', () => {
     expect([...topics]).toContain(drill.topic);
     let placed = 0;
     while (position.active) {
-      const {moves: [{placement: {choice}}]} = await client.search({state: position, top: 1});
+      const {moves: [{placement: {choice, path}}]} = await client.search({state: position, top: 1});
       const report = await client.explainMove({state: position, played: choice, spins: [choice.spin], rank: drill.rank});
       expect(report.estimated_advantage.about_equal).toBe(true);
       expect(report.proven_facts.find(({kind}) => kind === 'topped_out').played).toBe(0);
-      const {outcome} = report.played_line[0];
-      position = advance(position, choice, outcome);
+      const {lock, top_out} = await client.play({state: position, inputs: path});
+      // What the player sees happen is what the coach judged.
+      expect({...lock.played, outcome: lock.outcome, top_out}).toEqual({...choice, outcome: report.played_line[0].outcome, top_out: null});
+      ({position} = lock);
       expect(position.garbage_rows).toBe(report.proven_facts.find(({kind}) => kind === 'garbage_rows').played);
       placed += 1;
     }
     expect(placed).toBeGreaterThanOrEqual(drill.queue.length - 1);
   }, 20000);
+
+  const league = id => {
+    const drill = DRILLS.find(each => each.id === id);
+    return {rank: drill.rank, state: startPosition(drill)};
+  };
+  const best = async ({state}) => {
+    const {moves: [{placement: {path}}]} = await client.search({state, top: 1});
+    return {path, ...(await client.play({state, inputs: path}))};
+  };
+
+  it('show the League rule that each one is about', async () => {
+    expect((await best(league('half-turn'))).path).toContain('rotate180');
+    const timing = await best(league('timing'));
+    expect(timing.lock.outcome).toMatchObject({lines: 1, garbage_risen: 0});
+    expect(timing.lock.position.garbage).toEqual([{lines: 5, grace_ms: 0, hole_hint: 7}, {lines: 3, grace_ms: 300, hole_hint: 5}]);
+    const {lock: surge} = await best(league('surge'));
+    expect(surge.outcome).toMatchObject({surge: 4, attack: 4, sent: 2, packets: [0, 0, 2, 0, 0]});
+    const {lock: mini} = await best(league('all-mini'));
+    expect(mini).toMatchObject({played: {piece: 'S', spin: 'mini'}, outcome: {lines: 2, back_to_back: true}});
+    const {lock: opener} = await best(league('opener'));
+    expect(opener.outcome).toMatchObject({attack: 4, sent: 0, opener_cancelled: 4});
+    expect(opener.position).toMatchObject({pieces_placed: 5, garbage: []});
+  });
+
+  it('word a League lock for the rank', async () => {
+    const {lock: {outcome}} = await best(league('surge'));
+    expect(lockFacts(outcome, 'DC')).toEqual([]);
+    expect(lockFacts(outcome, 'BA')).toEqual(['Attack 4', 'Sent 2', 'Cancelled 2']);
+    expect(lockFacts(outcome, 'S')).toEqual(['Surge 4', 'Attack 4', 'Sent 2', 'Cancelled 2']);
+    const quiet = {attack: 5, sent: 5, garbage_risen: 0, spin: 'none', lines: 2, surge: 4, packets: [1, 1, 2, 1, 0]};
+    expect(lockFacts(quiet, 'BA')).toContain('Sent 5 as 1 + 1 + 2 + 1');
+    expect(lockFacts((await best(league('opener'))).lock.outcome, 'SSU')).toEqual(['Attack 4', 'Sent 0', 'Cancelled 8', "4 of them by the opener's double"]);
+    const {state} = league('surge'), pose = await client.play({state, inputs: []});
+    expect(leagueStatus(state, pose, 'DC')).toEqual(['2 more on the way']);
+    expect(leagueStatus(state, pose, 'S')).toEqual(['B2B x4', '4 lines stored for a Surge', '2 more on the way']);
+    expect(leagueStatus(league('timing').state, pose, 'DC')).toEqual(['5 garbage rows can rise at this lock', '3 more on the way']);
+  });
+
+  it('list the League facts next to the others', async () => {
+    const {state, rank} = league('surge');
+    const {lock: {played}} = await client.play({state, inputs: ['left', 'left', 'left', 'hard_drop']});
+    const report = await client.explainMove({state, played, spins: [played.spin], rank});
+    expect(factRows(report)).toContainEqual({kind: 'surge_sent', label: 'Surge lines released', played: 0, best: 4, delta: -4});
+    const low = await client.explainMove({state, played, spins: [played.spin], rank: 'BA'});
+    expect(JSON.stringify([low.headline, low.bullets, factRows(low)])).not.toMatch(/surge/i);
+  });
 });

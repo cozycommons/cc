@@ -86,6 +86,10 @@ impl Reach {
     }
 
     pub fn explore_with(rules: &Rules, board: &Board, start: ActivePiece) -> Self {
+        Self::explore_turning(rules, board, start, true)
+    }
+
+    fn explore_turning(rules: &Rules, board: &Board, start: ActivePiece, half_turns: bool) -> Self {
         use Action::*;
         let mut seen = PoseSet([0; PoseSet::COLUMNS * 4 * 6]);
         let mut landed = PoseSet([0; PoseSet::COLUMNS * 4 * 6]);
@@ -97,13 +101,7 @@ impl Reach {
         let mut at = 0;
         while at < steps.len() {
             let pose = steps[at].pose;
-            let fall = board.drop_distance(&pose.cells());
-            let floor = if fall == 0 {
-                pose
-            } else {
-                let falling = ActivePiece::new(pose.piece, pose.x, pose.y - fall);
-                ActivePiece { rotation: pose.rotation, ..falling }
-            };
+            let floor = pose.landed(board);
             if landed.insert(&floor) {
                 // Two rotations can fill the same cells. The first one found is the shortest.
                 let shape = (floor.shape(), floor.spin);
@@ -125,9 +123,9 @@ impl Reach {
                 let turned = |turns| pose.turned(rules, board, turns).filter(useful);
                 visit(RotateCw, turned(1));
                 visit(RotateCcw, turned(3));
-                visit(Rotate180, turned(2));
+                visit(Rotate180, turned(2).filter(|_| half_turns));
             }
-            if fall > 0 {
+            if floor.y < pose.y {
                 visit(SoftDrop, pose.moved(board, 0, -1));
             }
             at += 1;
@@ -181,6 +179,17 @@ pub(crate) fn branches(state: &GameState) -> impl Iterator<Item = (bool, GameSta
         let active = state.active.filter(|_| state.top_out.is_none())?;
         Some((hold, state, active))
     })
+}
+
+/// Whether these cells can only be filled with a 180-degree turn on the way.
+pub(crate) fn needs_half_turn(state: &GameState, placement: &Placement) -> bool {
+    let Move { hold, piece } = placement.choice;
+    placement.path.contains(&Action::Rotate180)
+        && !branches(state).filter(|branch| branch.0 == hold).any(|(_, state, start)| {
+            let reach = Reach::explore_turning(&state.rules, &state.board, start, false);
+            let mut landings = reach.landings();
+            landings.any(|other| other.shape() == piece.shape())
+        })
 }
 
 /// Every legal placement with its shortest inputs. Spins stay apart even when their cells match.

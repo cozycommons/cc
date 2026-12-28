@@ -5,6 +5,7 @@ import CoachPanel, {savedRank, saveRank} from './CoachPanel.jsx';
 import {engineWorker} from './coach.fixture.js';
 import {factRows, moveCells} from './coach-rules.js';
 import {textContrasts} from './contrast.fixture.js';
+import {DRILLS, startPosition} from './drills.js';
 import TetrisDrills from './TetrisDrills.jsx';
 import {createCoachClient} from './wasm-coach.js';
 
@@ -116,6 +117,86 @@ it('keeps the board locked for a new drop when an old judgment arrives', async (
   expect(screen.getByText(/of 1 placements/)).toBeInTheDocument();
 });
 
+it('switches to League rules, turns by 180° and says what a lock did', async () => {
+  const {press, key} = open('S');
+  await press('Build a T slot');
+  expect(screen.queryByRole('button', {name: 'Rotate 180°'})).toBeNull();
+  await press('League S2');
+  expect(screen.queryByRole('application')).toBeNull();
+  expect(screen.queryByRole('button', {name: 'Build a T slot'})).toBeNull();
+  await press('B2B Surge');
+  expect(screen.getByText('B2B x4 · 4 lines stored for a Surge · 2 more on the way')).toBeInTheDocument();
+  await key('Space');
+  expect(screen.getByText('Your last lock: Surge 4 · Attack 4 · Sent 2 · Cancelled 2')).toBeInTheDocument();
+  expect(screen.getByText(/^1 of 1 placements/)).toBeInTheDocument();
+  await press('Friends');
+  expect(screen.queryByText(/Surge/)).toBeNull();
+  expect(screen.getByRole('button', {name: 'Build a T slot'})).toHaveAttribute('aria-pressed', 'false');
+});
+
+it.each([['the A key', ({key}) => key('KeyA')], ['the button', ({press}) => press('Rotate 180°')]])('reaches the half-turn slot with %s', async (_, half) => {
+  const page = open('DC');
+  await page.press('League S2');
+  await page.press('180° turn');
+  // The J goes down the open side standing up, and only fits the notch upside down.
+  const {path} = await engineWorkerSearch('half-turn');
+  const codes = {left: 'ArrowLeft', right: 'ArrowRight', soft_drop: 'ArrowDown', rotate_cw: 'ArrowUp', rotate_ccw: 'KeyZ', hold: 'KeyC', hard_drop: 'Space'};
+  expect(path.filter(input => input === 'rotate180')).toHaveLength(1);
+  for (const input of path) {
+    if (input === 'rotate180') await half(page);
+    else await page.key(codes[input]);
+  }
+  expect(screen.getByText(/^1 of 1 placements/)).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('This is the best move the search found.');
+}, 20000);
+
+async function engineWorkerSearch(id) {
+  const state = startPosition(DRILLS.find(drill => drill.id === id));
+  const {moves: [{placement}]} = await createCoachClient(engineWorker()).search({state, top: 1});
+  return placement;
+}
+
+it('ignores the 180° key under Friends rules', async () => {
+  const {press, key} = open();
+  await press('Build a T slot');
+  const cells = () => document.querySelector('[data-kind=piece]').innerHTML;
+  const before = cells();
+  await key('KeyA');
+  expect(cells()).toBe(before);
+  await key('ArrowUp');
+  expect(cells()).not.toBe(before);
+});
+
+it('forgets a drop whose judgment arrives after the rules changed', async () => {
+  const {client, held} = heldJudgments();
+  const {press, key} = open('S', {client});
+  await press('Build a T slot');
+  await key('Space');
+  await vi.waitFor(() => expect(held).toHaveLength(1));
+  await press('League S2');
+  await act(async () => held[0].resolve());
+  expect(screen.queryByRole('application')).toBeNull();
+  await press('All-Mini+');
+  expect(screen.queryByText(/placements were as good/)).toBeNull();
+});
+
+it('hands the piece back when the engine fails on a drop', async () => {
+  const client = createCoachClient(engineWorker());
+  const {play} = client;
+  let fail = true;
+  client.play = request => {
+    if (!fail || request.inputs.at(-1) !== 'hard_drop') return play(request);
+    fail = false;
+    return Promise.reject(Object.assign(new Error(), {code: 'EngineFailure'}));
+  };
+  const {press, key} = open('S', {client});
+  await press('Build a T slot');
+  await key('Space');
+  expect(screen.queryByText(/placements were as good/)).toBeNull();
+  await key('Space');
+  await vi.waitFor(() => expect(screen.getByText(/of 1 placements/)).toBeInTheDocument());
+});
+
 it.each(['light', 'dark'])('keeps every line of a drill readable on the %s portal', async theme => {
   const Portal = ({children}) => <main className="arcade" data-portal data-theme={theme} data-game="practice">
     <div className="arcade-portal"><section className="portal-panel"><div className="portal-play">{children}</div></section></div>
@@ -130,6 +211,16 @@ it.each(['light', 'dark'])('keeps every line of a drill readable on the %s porta
   expect(texts.some(({text}) => /^Hold .* Next/.test(text))).toBe(true);
   expect(texts.some(({text}) => /of 1 placements/.test(text))).toBe(true);
   expect(texts.filter(({ratio}) => !(ratio >= 7))).toEqual([]);
+
+  await press('League S2');
+  await press('S');
+  await press('B2B Surge');
+  await key('Space');
+  const league = textContrasts(screen.getByRole('region', {name: 'Drills'}));
+  for (const text of ['League S2', 'TETRA LEAGUE Season 2 rules, for these drills only.', '180°', 'Your last lock: Surge 4 · Attack 4 · Sent 2 · Cancelled 2']) {
+    expect(league.map(each => each.text)).toContain(text);
+  }
+  expect(league.filter(({ratio}) => !(ratio >= 7))).toEqual([]);
 });
 
 it('shows both moves of a costly moment with the replayed facts', async () => {

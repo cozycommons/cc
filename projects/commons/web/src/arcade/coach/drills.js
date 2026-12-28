@@ -24,10 +24,25 @@ export const DRILLS = [
   {id: 'cheese', rank: 'SSU', title: 'Dig the cheese', goal: 'Every garbage hole moves. Take the quickest way down.',
     topic: 'garbage_access', queue: 'TJLIOSZ', garbage_rows: 8,
     board: ['##......##', '###.######', '#######.##', '#.########', '#####.####', '##.#######', '########.#', '####.#####', '######.###']},
-];
 
-export function startPosition({board, queue, garbage_rows = 0, garbage = [], b2b = 0}) {
+  {id: 'half-turn', rules: 'league', rank: 'DC', title: '180° turn', goal: 'Drop the J into the gap, then turn it 180° under the edge.',
+    topic: 'half_turn', board: ['##.....###', '###.######', '##..######'], queue: 'JOISZTL'},
+  {id: 'timing', rules: 'league', rank: 'BA', title: 'Hold back garbage', goal: 'Five rows have arrived. They rise when a piece locks without a clear.',
+    topic: 'garbage_timing', board: ['###....###', '####...###', ...well(10, '###.######')], queue: 'LOISZTJ',
+    garbage_rows: 10, garbage: [{lines: 5, grace_ms: 0, hole_hint: 7}, {lines: 3, grace_ms: 900, hole_hint: 5}]},
+  {id: 'surge', rules: 'league', rank: 'S', title: 'B2B Surge', goal: 'Five Quads or spins in a row stored a Surge. Break the chain to send it.',
+    topic: 'surge', board: ['###....###', ...well(2, '#######.##')], queue: 'IOSZTLJ', b2b: 5,
+    garbage: [{lines: 2, grace_ms: 900, hole_hint: 0}]},
+  {id: 'all-mini', rules: 'league', rank: 'S', title: 'All-Mini+', goal: 'Turn the S last so that it cannot move. That keeps back-to-back.',
+    topic: 'all_mini', board: ['.........#', '####..####', '###..#####'], queue: 'SOIZTLJ', b2b: 2},
+  {id: 'opener', rules: 'league', rank: 'SSU', title: 'Opener cancel', goal: 'Eight rows are waiting. Until your 14th piece an attack can cancel double.',
+    topic: 'opener', board: ['######....', ...well(4)], queue: 'IOTLJSZ', pieces_placed: 4,
+    garbage: [{lines: 8, grace_ms: 0, hole_hint: 4}]},
+];
+export const rulesOf = drill => drill.rules ?? 'friends';
+
+export function startPosition({board, queue, rules, garbage_rows = 0, garbage = [], b2b = 0, pieces_placed = 14}) {
   const [active, ...rest] = queue;
-  return {ruleset: 'tetris_friends', board, active, hold: null, hold_available: true, queue: rest,
-    combo: -1, b2b, garbage_rows, garbage};
+  return {...(rules === 'league' ? {ruleset: 'tetrio_league', ruleset_version: 2, pieces_placed, lines_sent: 0} : {ruleset: 'tetris_friends'}),
+    board, active, hold: null, hold_available: true, queue: rest, combo: -1, b2b, garbage_rows, garbage};
 }

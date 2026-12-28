@@ -418,6 +418,10 @@ it('uses unscored Practice for a signed-in player and discards a late ghost', as
  renderArcade();
  fireEvent.click(await screen.findByRole('link', {name: 'Tetris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Practice',exact:true}));
+ expect(screen.getByText(/Start practice plays a Sprint with Tetris Friends rules; League S2 is only in the drills below/)).toBeInTheDocument();
+ const rules=within(await screen.findByRole('group',{name:'Drill rules'}));
+ fireEvent.click(rules.getByRole('button',{name:'League S2'}));
+ expect(screen.getByRole('button',{name:'Hold back garbage'})).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Start practice'}));
  const frame=await screen.findByTitle('Practice game');
  const message=async data=>await act(async()=>window.dispatchEvent(new MessageEvent('message',{
@@ -433,7 +437,7 @@ it('uses unscored Practice for a signed-in player and discards a late ghost', as
  await reply(late,best('J'));
  expect(screen.queryByText(/on ghost 1/)).toBeNull();
  await spawn(2,{board:['##........','##........'],current:'I',queue:['T']});
- expect(asked('explainMove').request).toMatchObject({rank:'BA',played:{piece:'O',x:0,y:0},state:{active:'O'}});
+ expect(asked('explainMove').request).toMatchObject({rank:'BA',played:{piece:'O',x:0,y:0},state:{ruleset:'tetris_friends',active:'O'}});
  await reply(asked('search').id,best('I'));
  expect(screen.getByText('Place I on ghost 1.')).toBeInTheDocument();
  await reply(asked('explainMove').id,{rank:'BA',live_hint:"Don't cover holes.",estimated_advantage:{grade:'blunder',about_equal:false}});

@@ -993,7 +993,7 @@ export default function Arcade() {
             </select></label>
             <p className="arcade-note">{OPPONENTS[opponent].description} Unranked.</p>
           </div>}
-          {practice && <p className="arcade-note">Unranked. The coach judges each piece after it locks and speaks up at most once in ten. Practice runs aren’t saved.</p>}
+          {practice && <p className="arcade-note">Unranked. The coach judges each piece after it locks and speaks up at most once in ten. Practice runs aren’t saved. Start practice plays a Sprint with Tetris Friends rules; League S2 is only in the drills below.</p>}
           {practice && <React.Suspense fallback={null}><TetrisDrills rank={coachRank} onRank={chooseRank} /></React.Suspense>}
           {(touch || isIOS) && !standalone && !document.fullscreenEnabled &&
             <p className="arcade-note">For true fullscreen on iPhone, tap Safari’s Share menu → Add to Home Screen, then open Cozy Arcade.</p>}

@@ -282,6 +282,7 @@
 .coach-well{width:min(100%,220px);margin:10px auto;border-radius:6px}
 .coach-well:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .coach-drills .arcade-actions{flex-wrap:wrap;margin-block:8px}
+.coach-drills .coach-keys{display:grid;grid-template-columns:repeat(4,1fr)}
 
 /* Portal chrome is separate from the full-window player and its drawers. */
 .arcade[data-portal]{

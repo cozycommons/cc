@@ -1,5 +1,5 @@
 import React from 'react';
-import {boardOf, DEFAULT_RANK, factRows, isRank, moveCells, RANKS} from './coach-rules.js';
+import {boardOf, DEFAULT_RANK, factRows, isRank, moveCells, RANKS, RULES} from './coach-rules.js';
 
 const RANK_KEY = 'arcade.coach.rank';
 
@@ -27,6 +27,16 @@ export function RankPicker({rank, onRank}) {
         onMouseDown={keepFocus} onClick={() => onRank(id)}>{label}</button>)}
     </div>
     <p className="arcade-note">{RANKS[rank].focus}</p>
+  </>;
+}
+
+export function RulesPicker({rules, onRules}) {
+  return <>
+    <div className="arcade-actions arcade-focus" role="group" aria-label="Drill rules">
+      {Object.entries(RULES).map(([id, {label}]) => <button type="button" key={id} aria-pressed={rules === id}
+        onClick={() => onRules(id)}>{label}</button>)}
+    </div>
+    <p className="arcade-note">{RULES[rules].note}</p>
   </>;
 }
 

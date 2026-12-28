@@ -1,51 +1,59 @@
 import React, {useEffect, useRef, useState} from 'react';
-import {advance, boardOf, createGhostFade, heldPiece, moveCells, SPUN, toMove} from './coach-rules.js';
-import {CoachBoard, RankPicker} from './CoachPanel.jsx';
-import {DRILLS, startPosition} from './drills.js';
-import {rotate, shift, slide} from './search.js';
-import {cellsOf, spawnState} from './srs.js';
+import {createGhostFade, isLeague, leagueStatus, lockFacts, moveCells} from './coach-rules.js';
+import {CoachBoard, RankPicker, RulesPicker} from './CoachPanel.jsx';
+import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {startCoach} from './wasm-coach.js';
 
-const KEYS = {ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'down', ArrowUp: 'cw', KeyX: 'cw', KeyZ: 'ccw',
-  KeyC: 'hold', ShiftLeft: 'hold', ShiftRight: 'hold', Space: 'drop'};
-const BUTTONS = {left: '←', right: '→', ccw: '⟲', cw: '⟳', down: '↓', hold: 'Hold', drop: 'Drop'};
+const KEYS = {ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'soft_drop', ArrowUp: 'rotate_cw', KeyX: 'rotate_cw',
+  KeyZ: 'rotate_ccw', KeyA: 'rotate180', KeyC: 'hold', ShiftLeft: 'hold', ShiftRight: 'hold', Space: 'hard_drop'};
+const BUTTONS = {left: ['←', 'Left'], right: ['→', 'Right'], rotate_ccw: ['⟲', 'Rotate left'], rotate_cw: ['⟳', 'Rotate right'],
+  rotate180: ['180°', 'Rotate 180°'], soft_drop: ['↓', 'Down'], hold: ['Hold'], hard_drop: ['Drop']};
+// The engine takes 2,048 inputs for one piece, and the last one has to be the drop.
+const MOST_INPUTS = 2047;
 
-const spawned = (piece, hold = false) => ({piece, hold, state: spawnState(piece), spun: false});
-
-function steer(position, piece, action) {
-  const board = boardOf(position);
-  if (action === 'hold') {
-    const next = piece.hold ? null : heldPiece(position);
-    return next ? spawned(next, true) : piece;
-  }
-  const turned = {cw: 1, ccw: -1}[action];
-  const [dx, dy] = {left: [-1, 0], right: [1, 0], down: [0, -1]}[action] ?? [];
-  const state = turned ? rotate(board, piece.piece, piece.state, turned)?.state : shift(board, piece.piece, piece.state, dx, dy);
-  return state ? {...piece, state, spun: Boolean(turned)} : piece;
-}
-
-/** Drills for one rank, played on a small board. `connect` starts the coach's worker. */
+/**
+ * Drills for one rank, played on a small board. The engine moves the pieces, so both rulesets work
+ * the same here. `connect` starts the coach's worker.
+ */
 export default function TetrisDrills({rank, onRank, connect = startCoach}) {
+  const [rules, setRules] = useState('friends');
   const [drill, setDrill] = useState(null);
   const [test, setTest] = useState(false);
   const [game, setGame] = useState(null);
   const client = useRef(null);
-  const busy = useRef(false);
-  // Goes up whenever the game on screen is replaced, so a late judgment can tell it is not wanted.
-  const session = useRef(0);
+  // The piece being placed: its position, every input so far and whether it is being judged. It is
+  // replaced with the piece or the game, so an answer about another one is not wanted any more.
+  const turn = useRef(null);
   const well = useRef(null);
-  useEffect(() => () => {session.current += 1; client.current?.close(); client.current = null;}, []);
+  useEffect(() => () => {turn.current = null; client.current?.close(); client.current = null;}, []);
 
-  function renew() {
-    session.current += 1;
-    busy.current = false;
+  function leave() {
+    turn.current = null;
+    setDrill(null); setGame(null);
   }
-  function chooseRank(next) {
-    renew();
-    onRank(next); setDrill(null); setGame(null);
+  function failed(asked, error) {
+    if (asked !== turn.current || error.code !== 'Unavailable') return;
+    turn.current = null;
+    setGame({failed: true});
+  }
+  /** Shows where the inputs so far have taken the piece. */
+  async function look(asked) {
+    const {length} = asked.inputs;
+    try {
+      const pose = await client.current.play({state: asked.position, inputs: [...asked.inputs]});
+      if (asked !== turn.current) return;
+      // An input that did nothing is not worth repeating.
+      if (pose.blocked && asked.inputs.length === length) asked.inputs.pop();
+      if (pose.top_out) turn.current = null;
+      setGame(now => ({...now, pose, over: Boolean(pose.top_out)}));
+    } catch (error) {failed(asked, error);}
+  }
+  function take(position) {
+    turn.current = position.active ? {position, inputs: [], judging: false} : null;
+    if (turn.current) look(turn.current);
   }
   function begin(next, unaided = test) {
-    renew();
+    turn.current = null;
     try {
       client.current ??= connect();
     } catch {
@@ -54,7 +62,8 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
     }
     const position = startPosition(next);
     setDrill(next); setTest(unaided);
-    setGame({position, piece: spawned(position.active), fade: createGhostFade(), tries: 0, good: 0, report: null, best: null});
+    setGame({position, pose: null, over: false, fade: createGhostFade(), tries: 0, good: 0, report: null, outcome: null, best: null});
+    take(position);
     well.current?.focus();
   }
   const position = game?.position;
@@ -63,56 +72,56 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
     let current = true;
     client.current.search({state: position, top: 1}, 'ghost').then(({moves: [best]}) => {
       if (current && best) setGame(now => now?.position === position ? {...now, best: best.placement.choice} : now);
-    }, error => {if (current && error.code === 'Unavailable') setGame({failed: true});});
+    }, error => {if (current && error.code === 'Unavailable') {turn.current = null; setGame({failed: true});}});
     return () => {current = false;};
   }, [position]);
 
-  async function drop() {
-    const {piece, fade} = game;
-    const asked = session.current;
-    const board = boardOf(position);
-    const state = slide(board, piece.piece, piece.state, 0, -1);
-    const spins = piece.piece === 'T' && piece.spun && state.y === piece.state.y ? SPUN : ['none'];
-    busy.current = true;
+  async function drop(asked) {
+    asked.judging = true;
     try {
-      const report = await client.current.explainMove({state: position, played: toMove(piece.piece, state, piece.hold), spins, rank});
-      if (asked !== session.current) return;
+      const {lock} = await client.current.play({state: asked.position, inputs: [...asked.inputs, 'hard_drop']});
+      if (asked !== turn.current) return;
+      const {played, outcome, position: next} = lock;
+      const report = await client.current.explainMove({state: asked.position, played, spins: [played.spin], rank});
+      if (asked !== turn.current) return;
       const good = report.estimated_advantage.about_equal;
-      fade.record(report);
-      setGame(now => {
-        if (now?.position !== position) return now;
-        const scored = {...now, report, tries: now.tries + 1, good: now.good + good};
-        // Outside a test the piece comes back until it is placed well.
-        if (!good && !test) return {...scored, piece: spawned(position.active)};
-        const {choice, outcome} = report.played_line[0];
-        const next = advance(position, choice, outcome);
-        const lost = report.proven_facts.some(({kind, played}) => kind === 'topped_out' && played);
-        if (lost) next.active = null;
-        return {...scored, position: next, best: null, piece: next.active && spawned(next.active)};
-      });
+      // Outside a test the piece comes back until it is placed well.
+      const moved = good || test ? {position: next, best: null, over: !next.active} : {};
+      game.fade.record(report);
+      setGame(now => ({...now, report, outcome, tries: now.tries + 1, good: now.good + good, pose: null, ...moved}));
+      take(good || test ? next : asked.position);
     } catch (error) {
-      if (asked === session.current && error.code === 'Unavailable') setGame({failed: true});
-    } finally {
-      if (asked === session.current) busy.current = false;
+      failed(asked, error);
+      asked.judging = false;
+      if (asked === turn.current) look(asked);
     }
   }
+  const league = rules === 'league';
+  const offered = action => action !== 'rotate180' || league;
   function act(action) {
-    if (busy.current || !game?.piece) return;
-    if (action === 'drop') drop();
-    else setGame(now => ({...now, piece: steer(now.position, now.piece, action)}));
+    const asked = turn.current;
+    if (!asked || asked.judging) return;
+    if (action === 'hard_drop') drop(asked);
+    else if (asked.inputs.length < MOST_INPUTS) {
+      asked.inputs.push(action);
+      look(asked);
+    }
   }
-  const piece = game?.piece;
+  const pose = game?.pose;
   const opacity = game?.fade?.opacity(test) ?? 0;
-  const layers = !piece ? [] : [
+  const layers = !pose?.active ? [] : [
     ...(opacity && game.best ? [{kind: 'ghost', cells: moveCells(game.best), opacity}] : []),
-    {kind: 'shadow', cells: cellsOf(piece.piece, slide(boardOf(position), piece.piece, piece.state, 0, -1))},
-    {kind: 'piece', cells: cellsOf(piece.piece, piece.state)},
+    {kind: 'shadow', cells: pose.landing},
+    {kind: 'piece', cells: pose.cells},
   ];
+  const facts = position && isLeague(position) ? [pose ? leagueStatus(position, pose, rank) : [],
+    game.outcome ? lockFacts(game.outcome, rank) : []] : [[], []];
   return <section className="arcade-runs coach-panel coach-drills" aria-label="Drills">
     <h3>Drills</h3>
-    <RankPicker rank={rank} onRank={chooseRank} />
+    <RulesPicker rules={rules} onRules={next => {leave(); setRules(next);}} />
+    <RankPicker rank={rank} onRank={next => {leave(); onRank(next);}} />
     <div className="arcade-actions arcade-focus" role="group" aria-label="Drill">
-      {DRILLS.filter(each => each.rank === rank).map(each => <button type="button" key={each.id}
+      {DRILLS.filter(each => each.rank === rank && rulesOf(each) === rules).map(each => <button type="button" key={each.id}
         aria-pressed={drill?.id === each.id} onClick={() => begin(each)}>{each.title}</button>)}
     </div>
     {game?.failed && <p>Drills are unavailable in this browser.</p>}
@@ -122,20 +131,22 @@ export default function TetrisDrills({rank, onRank, connect = startCoach}) {
       <div className="coach-well" ref={well} tabIndex={0} role="application" aria-label={`${drill.title} board`}
         onKeyDown={event => {
           const action = KEYS[event.code];
-          if (!action || event.metaKey || event.ctrlKey || event.altKey) return;
+          if (!action || !offered(action) || event.metaKey || event.ctrlKey || event.altKey) return;
           event.preventDefault();
-          if (!event.repeat || ['left', 'right', 'down'].includes(action)) act(action);
+          if (!event.repeat || ['left', 'right', 'soft_drop'].includes(action)) act(action);
         }}>
         <CoachBoard position={position} layers={layers} rows={22} label={`${drill.title} well`} />
       </div>
       <p className="arcade-note">Hold {position.hold ?? '–'} · Next {position.queue.join(' ') || '–'}
-        {position.garbage[0] && ` · ${position.garbage[0].lines} garbage rows queued`}
-        {opacity > 0 && game.best?.hold && !piece.hold && ' · Hold first for the ghost'}</p>
-      {piece ? <div className="arcade-actions">{Object.entries(BUTTONS).map(([action, label]) =>
-        <button type="button" key={action} aria-label={{left: 'Left', right: 'Right', ccw: 'Rotate left', cw: 'Rotate right', down: 'Down'}[action]}
-          onClick={() => act(action)}>{label}</button>)}</div> :
+        {!league && position.garbage[0] && ` · ${position.garbage[0].lines} garbage rows queued`}
+        {opacity > 0 && game.best?.hold && !pose?.held && ' · Hold first for the ghost'}</p>
+      {facts[0].length > 0 && <p className="arcade-note">{facts[0].join(' · ')}</p>}
+      {!game.over ? <div className="arcade-actions coach-keys">{Object.entries(BUTTONS).filter(([action]) => offered(action)).map(([action, [label, name]]) =>
+        <button type="button" key={action} aria-label={name} onClick={() => act(action)}>{label}</button>)}</div> :
         <button type="button" onClick={() => begin(drill)}>Again</button>}
-      <p role="status">{game.report ? game.report.headline.text : 'Click the board, then use the arrow keys, Z, X, C and Space.'}</p>
+      <p role="status">{game.report ? game.report.headline.text :
+        `Click the board, then use the arrow keys, Z, X, C and Space.${league ? ' A turns the piece 180°.' : ''}`}</p>
+      {facts[1].length > 0 && <p className="arcade-note">Your last lock: {facts[1].join(' · ')}</p>}
       {game.tries > 0 && <p className="arcade-note">{game.good} of {game.tries} placements were as good as the best.</p>}
     </>}
   </section>;

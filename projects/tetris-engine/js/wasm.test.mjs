@@ -62,6 +62,24 @@ for (const [name, { state, move, rank, topic, says, fact }] of Object.entries(PO
   })
 }
 
+test('plays League Season 2 inputs that the explanation then judges', () => {
+  const state = {
+    ruleset: 'tetrio_league', ruleset_version: 2, board: ['##.....###', '###.######', '##..######'],
+    active: 'J', queue: [...'OISZTL'], pieces_placed: 14,
+  }
+  const config = { depth: 3, width: 60, extension: 1 }
+  const [{ placement }] = engine.search({ state, top: 1, config }).moves
+  assert.ok(placement.path.includes('rotate180'))
+  const { lock, top_out } = engine.play({ state, inputs: placement.path })
+  assert.deepEqual([lock.played, top_out], [placement.choice, null])
+  assert.equal(lock.position.active, 'O')
+  const [step] = engine.explainMove({ state, played: lock.played, rank: 'S', config }).played_line
+  assert.deepEqual(step.outcome, lock.outcome)
+  assert.equal(engine.play({ state, inputs: ['left', 'rotate180'] }).lock, null)
+  assert.throws(() => engine.play({ state, inputs: ['hard_drop', 'left'] }), /inputs after/)
+  assert.throws(() => engine.play({ state: { ...state, ruleset_version: 1 }, inputs: [] }), /unsupported/)
+})
+
 test('refuses bad requests and keeps working', () => {
   const { state } = POSITIONS['misses a T-Spin Double']
   assert.throws(() => engine.search({}), /missing field/)
