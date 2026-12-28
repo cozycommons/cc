@@ -241,7 +241,9 @@ _cache = OrderedDict()
 _cache_lock = Lock()
 _failures = {}
 URL_SCHEME = re.compile(r'\b(?:(?:https?|ftp|file|maps)://|(?:geo|mailto|javascript|data):)|(?:^|\s)www\.', re.I)
-EMBEDDED_COORD = re.compile(r'(?<![\d.])(-?\d+\.\d+)(?:\s*,\s*|\s+)(-?\d+\.\d+)(?!\d|\.\d)')
+EMBEDDED_COORD = re.compile(
+    r'(?<![\d.])(-?\d{1,3}\.\d{1,10})(?:[ \t]{0,4},[ \t]{0,4}|[ \t]{1,4})(-?\d{1,3}\.\d{1,10})(?!\d|\.\d)'
+)
 HOUSE_START = re.compile(r'^\d+[a-z]?(?:-\d+[a-z]?)?\s+\S', re.I)
 ZIP = re.compile(r'\b((?:10[0-4]|11[0-6]|073)\d{2}|07030)(?:-\d{4})?\b')
 _workers = ThreadPoolExecutor(max_workers=8)
@@ -403,12 +405,19 @@ def _dedup(rows, limit):
 
 
 UNIT_PART = re.compile(
-    r'(?:#\s*[a-z0-9-]+'
-    r'|(?:apt|apartment|ste|suite|unit|fl|floor|rm|room|bldg|building)\.?(?:\s+#?|#)\s*[a-z0-9-]+'
-    r'|\d+(?:st|nd|rd|th)\s+(?:fl|floor)|ground\s+floor|lobby|ph|penthouse)',
+    r'(?:#[ \t]{0,4}[a-z0-9-]{1,12}'
+    r'|(?:apt|apartment|ste|suite|unit|fl|floor|rm|room|bldg|building)\.?(?:[ \t]{1,4}(?:#[ \t]{0,4})?|#[ \t]{0,4})[a-z0-9-]{1,12}'
+    r'|\d{1,3}(?:st|nd|rd|th)[ \t]{1,4}(?:fl|floor)|ground[ \t]{1,4}floor|lobby|ph|penthouse)',
     re.I,
 )
-UNIT_SUFFIX = re.compile(r'\s+' + UNIT_PART.pattern + r'$', re.I)
+
+
+def _strip_unit_suffix(street: str) -> str:
+    tokens = street.split()
+    for width in (3, 2, 1):
+        if len(tokens) > width and UNIT_PART.fullmatch(' '.join(tokens[-width:])):
+            return ' '.join(tokens[:-width])
+    return street
 NEIGHBORHOOD_AREAS = {
     ' '.join(words(alias)): area
     for _, area, what, _, _, aliases in CURATED_PLACES
@@ -458,7 +467,7 @@ def _scope_full(text):
     postcode = zip_match[1] if zip_match else ''
     area = area_of('', postcode)
     if len(tail) > 1 and HOUSE_START.match(tail[0]):
-        street_part = UNIT_SUFFIX.sub('', tail[0])
+        street_part = _strip_unit_suffix(tail[0])
         query = words(street_part)
         loc_raw = ', '.join(p for p in tail[1:] if not UNIT_PART.fullmatch(p))
         loc_zip = ZIP.search(loc_raw)
