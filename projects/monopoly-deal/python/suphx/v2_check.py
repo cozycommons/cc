@@ -27,7 +27,12 @@ def add_args(parser: argparse.ArgumentParser) -> None:
 
 
 def check_shards(data: ShardDataset) -> Dict[str, Any]:
-    """Reads every record once, which also runs the loader's range checks."""
+    """Reads every record once, which also runs the loader's range checks. No two shards may share a game id."""
+    shared, names = data.duplicate_games()
+    if len(shared):
+        raise ValueError(f"{len(shared):,} game ids are in more than one shard, such as {shared[0]}, in "
+                         f"{', '.join(names)}. Either a shard is loaded twice, or two exports used the same ids and "
+                         "one needs a higher --first-game")
     actions = searched_actions = twins = searched = prior_off = rooted = 0
     for batch in data.plan(np.arange(len(data)), 4096).batches(torch.device("cpu")):
         first = torch.arange(batch.twin.shape[1])

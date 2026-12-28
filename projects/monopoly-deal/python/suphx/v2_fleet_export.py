@@ -38,6 +38,9 @@ COMMAND = ("export-gen2 {ruleset} {players} {games} {threads} {out} --model {mod
            "--first-game {first_game}")
 BUILD = "cargo build --release --locked --bin md-arena"
 MAX_GAME_ID = 2**32 - 1
+# `export-suphx` made the v1 training deals 0 to 14,999 with seed 20261226, and both exporters deal the same game
+# for the same seed and id. Reusing it would validate v2 on deals its v1 warm start was trained on.
+DEFAULT_SEED = 20_261_228
 STOP_MARGIN = 300
 DOWNLOADS = 3
 FAILED, NOT_ADMITTED, INTERRUPTED = 1, 75, 130
@@ -453,7 +456,8 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--built-binary", default="target/release/md-arena")
     parser.add_argument("--model", type=Path, required=True, help="MDSW file that plays and labels")
     parser.add_argument("--out", type=Path, required=True, help="directory for the shards and manifest.json")
-    parser.add_argument("--seed", type=int, default=20_261_226, help="one seed for all shards")
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED,
+                        help="one seed for all shards; 20261226 would repeat the v1 training deals")
     parser.add_argument("--first-game", type=int, default=0,
                         help="first game id; start after an older export to add new deals under the same seed")
     parser.add_argument("--export-command", default=COMMAND, help="md-arena arguments with placeholders")

@@ -31,6 +31,8 @@ _SCAN_BYTES = 16 << 20
 _PARSE_BYTES = 32 << 20
 _STAGING_BYTES = 64 << 20
 _BLOCK_ROWS = 512
+# Mean Q is a win chance. The margin only forgives rounding in the exporter.
+_Q_RANGE = (-0.05, 1.05)
 
 
 def record_bytes(num_actions: Any) -> Any:
@@ -44,6 +46,9 @@ def _windows(raw: np.ndarray, at: np.ndarray, width: int, dtype: Any) -> np.ndar
 
 @dataclass(frozen=True)
 class _Shard:
+    """`name` is the file the user passed. `path` may be its unpacked copy in the cache."""
+
+    name: str
     path: Path
     ruleset: int
     num_players: int
@@ -64,15 +69,19 @@ def plain_shard(path: Path, cache: Path) -> Path:
     out = cache / f"{path.stem}.{key}"
     if not out.exists():
         cache.mkdir(parents=True, exist_ok=True)
-        partial = out.with_name(out.name + ".partial")
-        with open(path, "rb") as packed, open(partial, "wb") as handle:
-            with zstandard.ZstdDecompressor().stream_reader(packed, read_across_frames=True) as reader:
-                shutil.copyfileobj(reader, handle, 1 << 20)
-        os.replace(partial, out)
+        # The process id keeps two runs that share a cache from writing into the same file.
+        partial = out.with_name(f"{out.name}.{os.getpid()}.partial")
+        try:
+            with open(path, "rb") as packed, open(partial, "wb") as handle:
+                with zstandard.ZstdDecompressor().stream_reader(packed, read_across_frames=True) as reader:
+                    shutil.copyfileobj(reader, handle, 1 << 20)
+            os.replace(partial, out)
+        finally:
+            partial.unlink(missing_ok=True)
     return out
 
 
-def _open_shard(path: Path, limit: Optional[int]) -> _Shard:
+def _open_shard(name: str, path: Path, limit: Optional[int]) -> _Shard:
     with open(path, "rb") as handle:
         head = handle.read(v2.SHARD_HEADER.size)
     if len(head) < v2.SHARD_HEADER.size or head[:5] != v2.SHARD_MAGIC:
@@ -82,9 +91,13 @@ def _open_shard(path: Path, limit: Optional[int]) -> _Shard:
         raise ValueError(f"{path}: unsupported version {version}, dims {(obs, act, belief)} or flags {flags}")
     if ruleset >= len(RULESETS) or not 2 <= players <= v2.MAX_PLAYERS:
         raise ValueError(f"{path}: unknown ruleset {ruleset} or {players} players")
-    if count * record_bytes(1) > path.stat().st_size:
+    size = path.stat().st_size
+    if count == 0 and size > v2.SHARD_HEADER.size:
+        raise ValueError(f"{path} is unfinished: its header says 0 samples but {size - v2.SHARD_HEADER.size} bytes "
+                         "follow, so its export was interrupted. Export it again")
+    if count * record_bytes(1) > size:
         raise ValueError(f"{path} is truncated: {count} samples cannot fit")
-    return _Shard(path, ruleset, players, count, count if limit is None else min(count, limit))
+    return _Shard(name, path, ruleset, players, count, count if limit is None else min(count, limit))
 
 
 @dataclass
@@ -281,7 +294,7 @@ class ShardDataset:
         for path in paths:
             if left == 0:
                 break
-            shard = _open_shard(plain_shard(Path(path), cache), left)
+            shard = _open_shard(Path(path).name, plain_shard(Path(path), cache), left)
             if shard.wanted:
                 shards.append(shard)
             left = left - shard.wanted if left is not None else None
@@ -291,6 +304,24 @@ class ShardDataset:
 
     def __len__(self) -> int:
         return len(self.game)
+
+    @functools.cached_property
+    def shard_ids(self) -> List[List[Any]]:
+        """Name, sample count and index digest of each shard, in order. Moving the files changes nothing."""
+        out: List[List[Any]] = []
+        for shard, lo, hi in zip(self.shards, self.first, self.first[1:]):
+            digest = hashlib.sha256()
+            for column in (self.game, self.num_actions, self.flags, self.relative_winner):
+                digest.update(column[lo:hi])
+            out.append([shard.name, shard.wanted, digest.hexdigest()[:16]])
+        return out
+
+    def duplicate_games(self) -> Tuple[np.ndarray, List[str]]:
+        """Game ids found in more than one shard, and the names of those shards."""
+        games = [np.unique(self.game[lo:hi]) for lo, hi in zip(self.first, self.first[1:])]
+        ids, uses = np.unique(np.concatenate(games), return_counts=True)
+        shared = ids[uses > 1]
+        return shared, [s.name for s, own in zip(self.shards, games) if np.isin(shared, own, assume_unique=True).any()]
 
     def bytes_of(self, rows: Any = slice(None)) -> int:
         counts = self.num_actions[rows]
@@ -382,6 +413,8 @@ class ShardDataset:
         q, se = (np.where(searched, search[name], 0.0).astype(np.float32) for name in ("q", "se"))
         if not (np.isfinite(q).all() and np.isfinite(se).all() and np.isfinite(prior).all() and (prior >= 0).all()):
             raise ValueError("a search value or prior is not a usable number")
+        if ((q < _Q_RANGE[0]) | (q > _Q_RANGE[1])).any():
+            raise ValueError(f"a searched mean Q is not a win chance: they span {q.min():.4g} to {q.max():.4g}")
         out.codes[moves], out.q[moves], out.se[moves], out.prior[moves] = codes, q, se, prior
         out.worlds[moves] = search["worlds"]
         out.twin[moves] = _first_twin(search["twin"], owner, within, offsets)

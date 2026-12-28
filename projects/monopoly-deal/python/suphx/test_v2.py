@@ -155,7 +155,43 @@ class DatasetTest(Case):
         alone = ShardDataset.open([a], self.dir)
         held = set(alone.game[alone.split(0.2)[1]])
         self.assertLessEqual(held, set(data.game[val]))
-        self.assertEqual(check_shards(data)["shared_games"], 0)
+
+    def test_check_refuses_a_game_in_two_shards(self) -> None:
+        def shard(name: str, ids: range) -> Path:
+            blob = [pack_record(np.zeros(256), np.zeros((1, 64)), np.zeros((1, 5)), np.zeros(1, v2.SEARCH), np.ones(1),
+                                game_id=i) for i in ids for _ in range(2)]
+            return write_shard(self.dir / name, "no_mercy", 2, blob)
+
+        a, b, c = shard("a.mdsx2", range(5)), shard("b.mdsx2", range(5, 9)), shard("c.mdsx2", range(8, 12))
+        self.assertEqual(check_shards(ShardDataset.open([a, b], self.dir))["games"], 9)
+        for paths, message in (([a, b, c], r"^1 game ids .* such as 8, in b\.mdsx2, c\.mdsx2\."),
+                               ([a, b, a], r"^5 game ids .* such as 0, in a\.mdsx2, a\.mdsx2\.")):
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                cli.main(["check-v2", "--data", *map(str, paths)])
+
+    def test_an_unfinished_shard_is_rejected(self) -> None:
+        good = write_synthetic(self.dir / "a.mdsx2", games=5)
+        raw = good.read_bytes()
+        cut, empty = self.dir / "cut.mdsx2", self.dir / "empty.mdsx2"
+        cut.write_bytes(raw[:24] + bytes(8) + raw[32:])
+        empty.write_bytes(raw[:24] + bytes(8))
+        with self.assertRaisesRegex(ValueError, "cut.mdsx2 is unfinished"):
+            ShardDataset.open([good, cut], self.dir)
+        self.assertEqual(len(ShardDataset.open([good, empty], self.dir).shards), 1)
+
+    def test_a_searched_q_must_be_a_win_chance(self) -> None:
+        def check(q: float, worlds: int) -> None:
+            search = np.array([(q, 0.1, worlds, 0), (0.5, 0.1, 9, 1)], v2.SEARCH)
+            blobs = [pack_record(np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)), search, np.full(2, 0.5), game_id=i)
+                     for i in range(2)]
+            check_shards(ShardDataset.open([write_shard(self.dir / "q.mdsx2", "classic", 2, blobs)], self.dir))
+
+        for q in (7.0, 1.06, -0.06):
+            with self.subTest(q), self.assertRaisesRegex(ValueError, "not a win chance"):
+                check(q, 9)
+        for q, worlds in ((1.04, 9), (-0.04, 9), (7.0, 0)):
+            with self.subTest(q, worlds=worlds):
+                check(q, worlds)
 
     def test_skip_resumes_the_same_batches(self) -> None:
         data = ShardDataset.open([write_synthetic(self.dir / "a.mdsx2")], self.dir)
@@ -193,6 +229,30 @@ class DatasetTest(Case):
         self.assertEqual(len(data), len(ShardDataset.open([path], self.dir)))
         self.assertEqual(len(list((self.dir / "cache").iterdir())), 1)
 
+    def test_processes_share_the_cache_safely(self) -> None:
+        packed, cache, written = self.dir / "b.mdsx2.zst", self.dir / "cache", []
+        packed.write_bytes(b"packed")
+
+        def unpack(_: object, handle: object, *__: object) -> None:
+            written.append(Path(handle.name).name)
+            if os.getpid() == 1:
+                with mock.patch.object(os, "getpid", return_value=2):
+                    v2_dataset.plain_shard(packed, cache)
+            handle.write(b"unpacked")
+
+        with mock.patch.dict(sys.modules, zstandard=mock.MagicMock()), \
+                mock.patch.object(v2_dataset.shutil, "copyfileobj", unpack), \
+                mock.patch.object(os, "getpid", return_value=1):
+            out = v2_dataset.plain_shard(packed, cache)
+        self.assertEqual(written, [f"{out.name}.{pid}.partial" for pid in (1, 2)])
+        self.assertEqual((out.read_bytes(), list(cache.iterdir())), (b"unpacked", [out]))
+
+        out.unlink()
+        with mock.patch.dict(sys.modules, zstandard=mock.MagicMock()), \
+                mock.patch.object(v2_dataset.shutil, "copyfileobj", side_effect=v2_train.Stopped), \
+                self.assertRaises(v2_train.Stopped):
+            v2_dataset.plain_shard(packed, cache)
+        self.assertEqual(list(cache.iterdir()), [])
 
     def test_streaming_many_shards_stays_within_the_buffers(self) -> None:
         paths = [write_synthetic(self.dir / f"{i}.mdsx2", games=250, seed=i) for i in range(4)]
@@ -365,6 +425,23 @@ class LossTest(Case):
         merged = v2_train.pool_logits(single, torch.tensor([[0, 1, 0, 3]]), torch.tensor([[True, True, False, True]]))
         torch.testing.assert_close(v2_train.policy_kl(target.pi[:1], merged)[0], kl[0].detach())
 
+    def test_a_prior_of_zero_leaves_finite_targets(self) -> None:
+        rows = [[(0.6, 0.01, 9, 0, 0.0), (0.5, 0.01, 9, 1, 0.0), (0, 0, 0, 2, 1.0)],
+                [(0.6, 0.01, 9, 0, 0.125), (0.5, 0.01, 9, 1, 0.375), (0, 0, 0, 2, 0.5)],
+                [(0, 0, 0, 0, 0.0), (0, 0, 0, 1, 0.0), (0, 0, 0, 2, 0.0)]]
+        batch = self.batch(rows)
+        args = self.args("--prior-mix", "1.0")
+        target = v2_train.policy_target(batch, args)
+        torch.testing.assert_close(target.pi, torch.tensor([[0.5, 0.5, 0.0], [0.25, 0.75, 0.0], [1.0, 0.0, 0.0]]))
+        logits = torch.randn(3, 3, requires_grad=True)
+        out = v2_train.OutputV2(logits, torch.zeros(3, 64), torch.zeros(3, 2))
+        loss = v2_train.losses(out, batch, args)["policy"][0]
+        loss.backward()
+        self.assertTrue(torch.isfinite(loss) and torch.isfinite(logits.grad).all())
+        # Below 1 the search still decides, so the fallback stays out of the way.
+        mixed = v2_train.policy_target(batch, self.args("--prior-mix", "0.5"))
+        self.assertGreater(float(mixed.pi[0, 0]), 0.9)
+
     def test_policy_weights(self) -> None:
         rows = [[(0.6, 0.01, 9, 0, 0.5), (0.5, 0.01, 9, 1, 0.5)], [(0, 0, 0, 0, 0.5), (0, 0, 0, 1, 0.5)]]
         batch = self.batch(rows)
@@ -447,6 +524,30 @@ class TrainTest(Case):
         parts.tau = 0.5
         with self.assertRaisesRegex(ValueError, "tau"):
             v2_train.run(parts)
+
+    def test_resume_needs_the_same_shards_in_order(self) -> None:
+        def shard(name: str, winner: int) -> Path:
+            blobs = [pack_record(np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)), np.zeros(2, v2.SEARCH),
+                                 np.full(2, 0.5), game_id=i, winner=winner) for i in range(40)]
+            return write_shard(self.dir / name, "no_mercy", 2, blobs)
+
+        a, b = shard("a.mdsx2", 0), shard("b.mdsx2", 1)
+        self.assertEqual(a.stat().st_size, b.stat().st_size)
+
+        def train(*paths: Path) -> None:
+            v2_train.run(self.args("--data", *map(str, paths), "--epochs", "1", "--resume"))
+
+        train(a, b)
+        with self.assertRaisesRegex(ValueError, "changed: shards$"):
+            train(b, a)
+        with self.assertRaisesRegex(ValueError, "changed: shards$"):
+            train(a, shard("c.mdsx2", 1))
+        moved = self.dir / "moved"
+        moved.mkdir()
+        train(shutil.copy(a, moved), shutil.copy(b, moved))
+        shard("b.mdsx2", 0)
+        with self.assertRaisesRegex(ValueError, "changed: shards$"):
+            train(a, b)
 
     def _assert_same_weights(self, one: Path, two: Path) -> None:
         for name in ("last", "best_value", "best_ship"):
@@ -855,6 +956,11 @@ class FleetTest(Case):
         for bad in ((2, 3, 0), (10, 0, 0), (10, 2, 2**32 - 5), (10, 2, -1)):
             with self.assertRaises(ValueError):
                 fleet.plan_shards("no_mercy", 2, *bad[:2], 5, bad[2])
+
+    def test_the_default_seed_is_not_the_one_of_v1(self) -> None:
+        self.assertEqual(self.run_fleet("--dry-run"), 0)
+        self.assertIn("--seed 20261228 ", self.text)
+        self.assertNotIn("20261226", self.text)
 
     def test_a_whole_run(self) -> None:
         self.assertEqual(self.run_fleet(), 0, self.text)

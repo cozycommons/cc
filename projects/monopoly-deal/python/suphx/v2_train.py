@@ -171,7 +171,10 @@ def policy_target(batch: BatchV2, args: argparse.Namespace) -> PolicyTarget:
     pi = (shrunk / args.tau).masked_fill(~searched, MASKED).softmax(-1)
     prior = pool_sum(batch.prior, batch.twin) * torch.where(searched, 1.0, args.unsearched_floor)
     pi = (1.0 - args.prior_mix) * pi + args.prior_mix * prior
-    pi = pi / pi.sum(1, keepdim=True)
+    # With --prior-mix 1 nothing is left if the prior is 0 on every searched move.
+    total = pi.sum(1, keepdim=True)
+    uniform = searched / searched.sum(1, keepdim=True).clamp(min=1)
+    pi = torch.where(total > 0, pi / torch.where(total > 0, total, 1.0), uniform)
     hard = F.one_hot(batch.twin.gather(1, batch.chosen[:, None])[:, 0], pi.shape[1]).to(pi.dtype)
     return PolicyTarget(torch.where(soft[:, None], pi, hard), hard, soft, q, searched)
 
@@ -310,7 +313,8 @@ class Trainer:
 
     def _fingerprint(self) -> Dict[str, Any]:
         settings = {name: getattr(self.args, name) for name in PLAN_ARGS}
-        return plain({**settings, "samples": len(self.data), "record_bytes": self.data.bytes_of()})
+        return plain({**settings, "samples": len(self.data), "record_bytes": self.data.bytes_of(),
+                      "shards": self.data.shard_ids})
 
     def _save(self, name: str, row: Dict[str, Any], training: bool = False) -> None:
         extra = None

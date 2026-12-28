@@ -67,7 +67,8 @@ python -m unittest python.suphx.test_v2
   `value_only` and the rest.
 - `val_regret` is the searched value lost by the network's favourite move, over decisions where that move
   was searched.
-- Games are held out by a hash of their id, so shards may be added without moving old games.
+- Games are held out by a hash of their id, so shards may be added without moving old games. `check-v2` fails
+  if two shards share a game id. `--resume` needs the same shards in the same order.
 
 ### Comparing networks
 
@@ -97,6 +98,7 @@ python -m python.suphx.v2_fleet_export no_mercy 2 12000 --shards 12 --binary md-
 
 - Rig must admit every single fork. A refusal or no answer means no fork.
 - Shards use one seed and separate ranges of game ids. For more games later, pass a higher `--first-game`.
+  The default seed differs from v1's 20261226, which would repeat deals that the v1 network was trained on.
 - A VM is stopped, which erases it, once its shard has arrived and its SHA-256 matches. Ctrl-C stops them all, and
   `--ttl` ends any that are left if this machine dies.
 - The exit code is 0 when all shards are there, 75 if Rig refused some, 1 if some failed and 130 after a signal. Run the

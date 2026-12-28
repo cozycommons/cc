@@ -648,7 +648,7 @@ pub static PUZZLES: [Puzzle; 30] = [
         category: "opening",
         ruleset: Classic,
         players: 4,
-        prompt: "First turn, one play left, three rivals. You hold both Dark Blues. What do you play?",
+        prompt: "One play left, three rivals. You hold both Dark Blues. What do you play?",
         hint: "What can three rivals do to one Dark Blue sitting alone?",
         explanation: "Bank the $10M and keep both Dark Blues in hand. One alone on the table can be stolen by any of three rivals, but next turn you can lay both and finish the set at once. At a Classic table of four, waiting beats laying cards down early.",
         build: |b| {
