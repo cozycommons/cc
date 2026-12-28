@@ -13,7 +13,7 @@
  *   node scripts/arcade-browser-canary.mjs --print-launchd
  */
 import {execFileSync, spawn} from 'node:child_process';
-import {existsSync, lstatSync, readFileSync} from 'node:fs';
+import {closeSync, constants, existsSync, fstatSync, openSync, readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {mkdir, mkdtemp, readdir, rename, rm, unlink, writeFile} from 'node:fs/promises';
 import {homedir, tmpdir} from 'node:os';
@@ -116,13 +116,19 @@ export function printLaunchd(scriptPath = SCRIPT, nodePath = process.execPath) {
 
 function readPrivateTopic(configDir = CONFIG) {
   const file = join(configDir, 'arcade-watch.topic');
-  const info = lstatSync(file);
-  if (!info.isFile() || (info.mode & 0o777) !== 0o600 || (process.getuid && info.uid !== process.getuid())) {
-    throw new Error('expected private topic file');
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW || 0);
+  const fd = openSync(file, flags);
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || (info.mode & 0o777) !== 0o600 || (process.getuid && info.uid !== process.getuid())) {
+      throw new Error('expected private topic file');
+    }
+    const topic = readFileSync(fd, 'utf8').trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic)) throw new Error('invalid topic');
+    return topic;
+  } finally {
+    closeSync(fd);
   }
-  const topic = readFileSync(file, 'utf8').trim();
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(topic)) throw new Error('invalid topic');
-  return topic;
 }
 
 async function checkOnline(url = ONLINE) {
@@ -241,7 +247,7 @@ function tools(js, picture, errors) {
 async function openWebkitTab(browser, {viewport = [390, 844], mobile = true} = {}) {
   const context = await browser.newContext({viewport: {width: viewport[0], height: viewport[1]}, deviceScaleFactor: 2, isMobile: mobile, hasTouch: mobile});
   await context.addInitScript(BEFORE_PAGE);
-  for (const url of BLOCKED) await context.route(new RegExp(url.replace(/[.]/g, '\\.').replace(/[*]/g, '.*')), (route) => route.abort('blockedbyclient'));
+  await context.route((url) => isBlocked(url.href), (route) => route.abort('blockedbyclient'));
   const page = await context.newPage();
   const errors = emptyErrors();
   const say = (kind, text, url = '') => { if (!isNoise(`${text} ${url}`)) errors[kind].push(scrub(`${text} ${url}`).trim().slice(0, 180)); };
