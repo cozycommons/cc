@@ -1,5 +1,5 @@
 import React from 'react';
-import {boardOf, DEFAULT_RANK, factRows, isRank, moveCells, RANKS, RULES} from './coach-rules.js';
+import {boardOf, costOf, DEFAULT_RANK, factRows, isRank, moveCells, RANKS, RULES} from './coach-rules.js';
 
 const RANK_KEY = 'arcade.coach.rank';
 
@@ -56,10 +56,9 @@ export function CoachBoard({position, layers = [], rows = 20, label}) {
 }
 
 function Moment({moment: {number, state, played, report}}) {
-  const {score_delta: delta} = report.estimated_advantage;
   const best = report.best_line[0].choice;
   return <li className="coach-moment">
-    <h4>Piece {number} <span>{(delta / 100).toFixed(1)} lines behind</span></h4>
+    <h4>Piece {number} <span>{costOf(report.estimated_advantage)}</span></h4>
     <div className="coach-boards">
       <figure><CoachBoard position={state} rows={8} label={`Your ${played.piece}`} layers={[{kind: 'played', cells: moveCells(played)}]} />
         <figcaption>You: {played.hold && 'hold, '}{played.piece}</figcaption></figure>

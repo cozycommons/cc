@@ -152,6 +152,12 @@ export function factRows(report) {
   });
 }
 
+/** How much the played move costs. A lost game is worth thousands of lines, which says nothing. */
+export function costOf({score_delta: delta, terms}) {
+  const loses = terms.some(([name, points]) => name === 'top_out' && points > 0);
+  return loses ? 'loses sooner' : `${(delta / 100).toFixed(1)} lines behind`;
+}
+
 /** What a League lock did, from the engine's outcome and worded for `rank`. */
 export function lockFacts(outcome, rank) {
   const {attack, sent, garbage_risen: risen, spin, lines, surge = 0, packets = [], opener_cancelled: opener = 0, clutch} = outcome;
@@ -165,6 +171,14 @@ export function lockFacts(outcome, rank) {
     ['SSU', opener > 0 && `${opener} of them by the opener's double`],
     ['BA', risen > 0 && `${count(risen, 'garbage row')} rose`],
     ['BA', clutch && 'The next piece appeared above the stack'],
+  ].flatMap(([tier, text]) => text && knows(rank, tier) ? [text] : []);
+}
+
+/** The queued garbage and the chain under Friends rules. */
+export function friendsStatus({garbage, b2b}, rank) {
+  return [
+    ['DC', garbage.length > 0 && `${count(garbage[0].lines, 'garbage row')} queued`],
+    ['BA', b2b > 0 && 'Back-to-back is alive'],
   ].flatMap(([tier, text]) => text && knows(rank, tier) ? [text] : []);
 }
 

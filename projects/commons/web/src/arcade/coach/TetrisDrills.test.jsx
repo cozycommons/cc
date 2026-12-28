@@ -166,6 +166,41 @@ it('names the broken chain even when a lost Quad is the main reason', async () =
   expect(screen.getByText(/^0 of 1 placements/)).toBeInTheDocument();
 });
 
+it('takes the keyboard as soon as a drill starts', async () => {
+  const {press} = open('S');
+  for (const name of ['Build a T slot', 'Test mode (no ghosts)', 'Keep back-to-back']) {
+    screen.getByRole('button', {name}).focus();
+    await press(name);
+    expect(screen.getByRole('application')).toHaveFocus();
+  }
+  expect(screen.getByText('Hold – · Next I Z T L O S · Back-to-back is alive')).toBeInTheDocument();
+});
+
+it('starts a new worker for the next drill after a crash', async () => {
+  const workers = [];
+  const connect = () => {
+    workers.push(engineWorker());
+    return createCoachClient(workers.at(-1));
+  };
+  render(<TetrisDrills rank="S" onRank={() => {}} connect={connect} />);
+  const start = async () => {
+    fireEvent.click(screen.getByRole('button', {name: 'Build a T slot'}));
+    await act(() => workers.at(-1).idle());
+  };
+  await start();
+  await act(async () => {
+    workers[0].onerror();
+    fireEvent.keyDown(screen.getByRole('application'), {code: 'Space'});
+  });
+  expect(screen.getByText('Drills are unavailable in this browser.')).toBeInTheDocument();
+  await start();
+  expect(workers).toHaveLength(2);
+  expect(screen.queryByText('Drills are unavailable in this browser.')).toBeNull();
+  fireEvent.keyDown(screen.getByRole('application'), {code: 'Space'});
+  for (let i = 0; i < 2; i++) await act(() => workers[1].idle());
+  expect(screen.getByText(/of 1 placements/)).toBeInTheDocument();
+});
+
 it('ignores the 180° key under Friends rules', async () => {
   const {press, key} = open();
   await press('Build a T slot');
