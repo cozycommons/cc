@@ -55,10 +55,22 @@ Config (`config.json`):
 | Key | Meaning |
 | --- | --- |
 | `token` | Your `ccm_...` telemetry token. Local file only; never sent anywhere but the API. |
-| `api_base` | Backend base URL. Default `https://api.cozycommons.dev`. |
+| `api_base` | Where runs go. Default `https://api.cozycommons.dev`; `https://maple.cozycommons.dev` for the [Maple app](../maple/README.md). It must be `https://` unless it is on this computer. |
 | `log_path` | Overlay log path. Default `~/Library/Application Support/MapleEXP/exp_log.json`. |
 | `poll_seconds` | How often to check the log for changes. Default 20. |
 | `checkpoint_path` | Where shipping progress is kept. Default: `checkpoint.json` beside the config. |
+
+### Shipping to the Maple app
+
+For a token created at [maple.cozycommons.dev](https://maple.cozycommons.dev), or
+moved there by the operator, set `api_base` to `https://maple.cozycommons.dev`.
+The shipper then sends the token as `X-Cozy-Bridge-Token` instead of
+`Authorization: Bearer`, in batches of 50. Your runs, and deleting them, are on
+that page; the `curl` commands below are for the default address.
+
+The header follows from `api_base`. `--header NAME` or `MAPLE_BRIDGE_HEADER`
+sets it for another address, such as a local copy of the app. A header that the
+chosen address cannot accept is refused before anything is sent.
 
 ## Test it before you trust it
 
@@ -81,6 +93,8 @@ curl -s https://api.cozycommons.dev/telemetry/exp/runs \
   -H 'Authorization: Bearer ccm_YOUR_TOKEN' | head -c 600
 ```
 
+`--once` exits 1 if any line is still not on the server.
+
 You should see your log lines with `exp_per_hour`, `mesos_per_hour` and
 `net_per_hour` computed. Re-running `--once` sends nothing new: lines
 are only re-sent when their totals change.
@@ -100,6 +114,9 @@ are only re-sent when their totals change.
   confirmed. The checkpoint advances only on confirmed acceptance
   (store-and-forward): quit mid-grind, lose WiFi, close the laptop —
   everything unshipped goes out on the next successful pass.
+- The checkpoint belongs to one account at one address. Change `api_base`,
+  or use a token of another account, and the whole log is sent again. A
+  token replaced in the Maple app keeps its account, so nothing is.
 - The shipper never writes to the overlay's files, never touches the
   game, and sends only the log lines themselves.
 
@@ -124,6 +141,10 @@ account (and its rows) with
   `log_path` points somewhere else. Check with `--dry-run`.
 - **`ingest failed ... will retry`** — network or backend down. The
   shipper keeps retrying each poll; nothing is lost.
+- **`ingest failed (HTTP 401)`** — the token is wrong or revoked.
+- **`the server asked to wait`** — you reached a limit, such as the Maple
+  app's 5,000 changed lines a day. The shipper goes on by itself after that.
 - **A line never appears** — check `~/Library/Logs/MapleShipper/shipper.log`
   for a `server rejected a run` entry; that means the overlay wrote a
-  line the backend's validation refused (worth reporting).
+  line the backend's validation refused (worth reporting). The other lines
+  still ship, and refused ones are tried again every 15 minutes.

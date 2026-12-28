@@ -13,7 +13,8 @@
     { "pattern": "chefs.cozycommons.dev", "custom_domain": true },
     { "pattern": "smart-home.cozycommons.dev", "custom_domain": true },
     { "pattern": "perf.cozycommons.dev", "custom_domain": true },
-    { "pattern": "starfall-brawl.cozycommons.dev", "custom_domain": true }
+    { "pattern": "starfall-brawl.cozycommons.dev", "custom_domain": true },
+    { "pattern": "maple.cozycommons.dev", "custom_domain": true }
   ],
   "services": [
     { "binding": "WORKOUT", "service": "workout" },
@@ -23,7 +24,8 @@
     { "binding": "CHEFS", "service": "chefs" },
     { "binding": "SMART_HOME", "service": "smart-home" },
     { "binding": "PERF", "service": "perf" },
-    { "binding": "STARFALL_BRAWL", "service": "starfall-brawl" }
+    { "binding": "STARFALL_BRAWL", "service": "starfall-brawl" },
+    { "binding": "MAPLE", "service": "maple" }
   ],
   "vars": {
     "APPS_MANAGER_URL": "https://apps.cozycommons.dev",

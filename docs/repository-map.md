@@ -86,6 +86,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
 | `home-bridge/` | [Smart Home bridge](../projects/home-bridge/README.md): a Python script for a trusted computer at home that sends Home Assistant or simulated readings out and carries out permitted commands |
 | `loop/` | [Loop](../projects/loop/README.md) |
+| `maple/` | [Maple](../projects/maple/README.md): MapleStory training telemetry, a public Cozy App with one SQLite Durable Object. The live data stays in the shared API's `maple/` until its cutover ([Maple Telemetry](maple-telemetry.md)) |
 | `maple-shipper/` | [Maple EXP Shipper](../projects/maple-shipper/README.md) |
 | `monopoly-deal/` | [Monopoly Deal engine](../projects/monopoly-deal/README.md): pure-Rust dual-ruleset Classic & No Mercy engine, 6-format Neural AI + opponent-reply search, WASM Coach/Watch-AI API, and Suphx CUDA training suite ([strategy guide](../projects/monopoly-deal/STRATEGY_GUIDE.md)) |
 | `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
