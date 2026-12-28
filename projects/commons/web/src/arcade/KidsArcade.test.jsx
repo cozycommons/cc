@@ -704,8 +704,8 @@ describe('KidsArcade', () => {
   it('tells how a game failed, from the tap to the crash, and never with a load that went well', async () => {
     const spy = told();
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const frame = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Marble Run'}));
+    const frame = await screen.findByTitle('Marble Run game');
     const say = (data) => act(() => { window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data})); });
     fireEvent.load(frame);
     say({type: 'cozy-game-progress', at: 0.55});
@@ -717,11 +717,11 @@ describe('KidsArcade', () => {
       failedAsset: 'music/song.ogg', breadcrumbs: ['+0.2s error:RuntimeError: unreachable'],
     });
     const [{report, forensics}] = failures(spy);
-    expect(report).toMatchObject({outcome: 'stuck', game: 'bath-time', photo_code: shownCode().normalized});
+    expect(report).toMatchObject({outcome: 'stuck', game: 'marble-run', photo_code: shownCode().normalized});
     expect(forensics).toMatchObject({error_detail: 'RuntimeError: unreachable engine/love.js:1:2', stack: 'at update (engine/love.js:1:2)', failed_asset: 'music/song.ogg', device: expect.stringMatching(/^\d+x\d+ dpr=/)});
     const steps = forensics.breadcrumbs.map((line) => line.replace(/^\+\d+\.\ds /, ''));
-    expect(steps).toEqual(expect.arrayContaining(['tap:bath-time', 'session:ask', 'session:ok', 'frame:mounted', 'frame:loaded', 'progress:50%', 'painted', 'error:RuntimeError: unreachable', 'stuck:play game_error']));
-    expect(steps[0]).toBe('tap:bath-time');
+    expect(steps).toEqual(expect.arrayContaining(['tap:marble-run', 'session:ask', 'session:ok', 'frame:mounted', 'frame:loaded', 'progress:50%', 'painted', 'error:RuntimeError: unreachable', 'stuck:play game_error']));
+    expect(steps[0]).toBe('tap:marble-run');
     expect(document.body.textContent).not.toMatch(/RuntimeError|love\.js/);
     spy.mockRestore();
   });
@@ -729,17 +729,17 @@ describe('KidsArcade', () => {
   it('says that a second try began by itself', async () => {
     const spy = told();
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Marble Run'}));
     const lose = (frame) => act(() => {
       window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-failed', scriptMissing: true, failedAsset: 'main.js'}}));
     });
-    const first = await screen.findByTitle('Bath Time game');
+    const first = await screen.findByTitle('Marble Run game');
     lose(first);
-    const second = await screen.findByTitle('Bath Time game');
+    const second = await screen.findByTitle('Marble Run game');
     expect(second).not.toBe(first);
     expect(failures(spy)).toEqual([]);
     lose(second);
-    expect(failures(spy)).toMatchObject([{forensics: {failed_asset: 'main.js', breadcrumbs: expect.arrayContaining(['+0.0s auto-retry:bath-time try 2'])}}]);
+    expect(failures(spy)).toMatchObject([{forensics: {failed_asset: 'main.js', breadcrumbs: expect.arrayContaining(['+0.0s auto-retry:marble-run try 2'])}}]);
     spy.mockRestore();
   });
 
@@ -748,7 +748,7 @@ describe('KidsArcade', () => {
     const answer = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, options) => (url.endsWith('/arcade/sessions') ? {ok: false, status: 401, json: async () => ({detail: 'Expired for kid@example.com'})} : answer(url, options)));
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Marble Run'}));
     await screen.findByText('Grown-ups: hold Parents to sign in again.');
     const [{report, forensics}] = failures(spy);
     expect([report.outcome, forensics.error_detail]).toEqual(['session_error', 'Error: Expired for <email>']);
@@ -759,12 +759,12 @@ describe('KidsArcade', () => {
   it('notes the game being played, takes the note back on leaving, and tells of one that the device closed', async () => {
     const spy = told();
     const first = render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Bath Time'}));
-    const frame = await screen.findByTitle('Bath Time game');
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Marble Run'}));
+    const frame = await screen.findByTitle('Marble Run game');
     expect(localStorage.getItem('cozy-kids-playing')).toBeNull();
     act(() => { window.dispatchEvent(new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'cozy-game-painted'}})); });
     const note = localStorage.getItem('cozy-kids-playing');
-    expect(JSON.parse(note)).toMatchObject({game: 'bath-time', group: 'kids', trace: expect.stringMatching(/^[0-9a-f]{16}$/)});
+    expect(JSON.parse(note)).toMatchObject({game: 'marble-run', group: 'kids', trace: expect.stringMatching(/^[0-9a-f]{16}$/)});
     fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
     await waitFor(() => expect(localStorage.getItem('cozy-kids-playing')).toBeNull());
     first.unmount();
@@ -772,7 +772,7 @@ describe('KidsArcade', () => {
     const posted = reports().length;
     localStorage.setItem('cozy-kids-playing', note);
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    await waitFor(() => expect(failures(spy)).toMatchObject([{report: {outcome: 'killed', game: 'bath-time', trace: JSON.parse(note).trace}, forensics: {error_detail: expect.stringMatching(/^oom_or_kill/)}}]));
+    await waitFor(() => expect(failures(spy)).toMatchObject([{report: {outcome: 'killed', game: 'marble-run', trace: JSON.parse(note).trace}, forensics: {error_detail: expect.stringMatching(/^oom_or_kill/)}}]));
     expect(localStorage.getItem('cozy-kids-playing')).toBeNull();
     // The API would put it over the report of the good load before it.
     expect(reports().slice(posted).map(({outcome}) => outcome)).not.toContain('killed');
