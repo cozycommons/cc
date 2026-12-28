@@ -43,6 +43,7 @@ from test_accounts.routes import (
     admin_router as test_accounts_admin_router,
     internal_router as test_accounts_internal_router,
 )
+from cli_auth.routes import router as cli_router
 from arcade.routes import router as arcade_router
 from arcade.vault_routes import manic_covers as manic_covers_router
 from arcade.package_store import shared_store
@@ -193,6 +194,7 @@ async def private_admin_responses(request, call_next):
             or (request.url.path.startswith('/arcade/') and not _ARCADE_IMMUTABLE_ASSET_RE.match(request.url.path)
                 and request.url.path not in _ARCADE_PUBLIC_PATHS)
             or (request.url.path.startswith('/coach/') and not request.url.path.startswith('/coach/assets/v/'))
+            or request.url.path.startswith('/cli/')
             or request.url.path == '/account' or request.url.path.startswith('/account/')
             or request.url.path in {'/mcp', '/authorize', '/token', '/register', '/revoke', '/consent', '/auth/callback'}):
         response.headers['Cache-Control'] = 'private, no-store'
@@ -223,6 +225,7 @@ def root():
 
 
 app.include_router(health_router)
+app.include_router(cli_router, prefix="/cli")
 app.include_router(pager_router)
 app.include_router(arcade_router, prefix="/arcade")
 app.include_router(manic_covers_router)

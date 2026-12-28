@@ -5,6 +5,18 @@ declare
   object_name text;
   column_spec text;
 begin
+  foreach object_name in array array['cli_tokens', 'cli_login_challenges'] loop
+    if not exists (
+      select from pg_class where oid = to_regclass('public.' || object_name) and relrowsecurity
+    ) or not (
+      select bool_and(has_table_privilege('service_role', 'public.' || object_name, privilege))
+      from unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE']) as privilege
+    ) or has_table_privilege('anon', 'public.' || object_name, 'SELECT, INSERT, UPDATE, DELETE')
+      or has_table_privilege('authenticated', 'public.' || object_name, 'SELECT, INSERT, UPDATE, DELETE') then
+      raise exception 'Invalid CLI table, RLS or grants on %', object_name;
+    end if;
+  end loop;
+
   foreach object_name in array array[
     'dice_profiles', 'dice_games', 'dice_game_players',
     'dice_tournaments', 'dice_tournament_enrollments', 'dice_feature_access',

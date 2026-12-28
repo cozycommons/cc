@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { useSupabase } from '../contexts/SupabaseContext';
+import { useArcadeNavigate, usePreviewDigest } from './PackagePreview.jsx';
 import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { useArcadeLoad } from '../perf/useArcadeLoad.jsx';
 import { rememberGame } from './recentGames';
@@ -296,7 +297,8 @@ function fitDraft(meta, draft) {
 
 function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   const { code = '' } = useParams();
-  const navigate = useNavigate();
+  const navigate = useArcadeNavigate();
+  const preview = usePreviewDigest();
   const route = useLocation();
   const { supabase } = useSupabase();
   const coverOf = useArcadeCovers();
@@ -352,14 +354,14 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   const stopPollingRef = useRef(() => null);
 
   const gameUrl = useCallback(async (load, query, seat = {}) => {
-    const launch = await request('sessions', 'POST', { game: 'openbf' }, load.nextId());
+    const launch = await request('sessions', 'POST', { game: 'openbf', version: preview || undefined }, load.nextId());
     load.session();
     if (!launch?.launch_url) throw new Error('Battlefront is not available right now. Try again in a minute.');
     const url = new URL(launch.launch_url);
     Object.entries(query).forEach(([key, value]) => { if (value != null) url.searchParams.set(key, String(value)); });
     url.hash = new URLSearchParams({ ...(launch.profile_token ? { profile: launch.profile_token } : {}), ...seat }).toString();
     return withMouse(url.toString(), 'openbf');
-  }, [request]);
+  }, [request, preview]);
 
   const openGame = useCallback(async (query) => {
     const load = beginLoad('openbf');

@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {Link} from 'react-router-dom';
+import {ArcadeLink as Link, PackagePreview, usePreviewDigest} from './PackagePreview.jsx';
 import {ArrowUp, Home, Lock, Volume2, VolumeX, X} from 'lucide-react';
 import {registerPageAgent} from '@/components/ui/agent';
 import {useSupabase} from '../contexts/SupabaseContext';
@@ -294,7 +294,8 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
 
 function KidsArcade({session}) {
   const {supabase} = useSupabase();
-  const [bundle, setBundle] = useState(() => (session === null ? null : loadCachedBundle(session?.user?.id)));
+  const preview = usePreviewDigest();
+  const [bundle, setBundle] = useState(() => (preview || session === null ? null : loadCachedBundle(session?.user?.id)));
   const hadCachedBundleRef = useRef(Boolean(bundle));
   const [fridgeItems, setFridgeItems] = useState([]);
   const [hasPokemon, setHasPokemon] = useState(() => Boolean(bundle?.games.some(({id}) => id === POKEMON)));
@@ -836,7 +837,7 @@ function KidsArcade({session}) {
           return pokemon;
         }).catch(() => null);
         const [pkg, prof] = await Promise.all([
-          request('package', 'GET', undefined, {
+          request(preview ? 'package?v=' + preview : 'package', 'GET', undefined, {
             retries: 1,
             ids,
             onMeta: ({requestId}) => { if (shelfRecord) shelfRecord.requestId = requestId; },
@@ -857,10 +858,12 @@ function KidsArcade({session}) {
         }
         const games = pkg.games || [];
         const owner = session?.user?.id;
-        saveCachedBundle(games.filter(isKidsGame), owner);
-        void fridge.then((pokemon) => {
-          if (!cancelled && pokemon) saveCachedBundle(games.filter((game) => isKidsGame(game) || game.id === POKEMON), owner);
-        });
+        if (!preview) {
+          saveCachedBundle(games.filter(isKidsGame), owner);
+          void fridge.then((pokemon) => {
+            if (!cancelled && pokemon) saveCachedBundle(games.filter((game) => isKidsGame(game) || game.id === POKEMON), owner);
+          });
+        }
         if (!editedRef.current && prof?.kids && typeof prof.kids === 'object') {
           const merged = {...DEFAULT_KIDS_SETTINGS, ...prof.kids};
           setKidsSettings(merged);
@@ -888,7 +891,7 @@ function KidsArcade({session}) {
       }
     })();
     return () => { cancelled = true; };
-  }, [session, guest, request, sendLoadTelemetry, shelfRetry, retryShelf, beginShelf, failShelf]);
+  }, [preview, session, guest, request, sendLoadTelemetry, shelfRetry, retryShelf, beginShelf, failShelf]);
 
   // Listen in the same commit as the iframe: a cached player can say it is ready before the next paint.
   useLayoutEffect(() => {
@@ -963,7 +966,7 @@ function KidsArcade({session}) {
     if (warmingRef.current.has(cacheKey)) return;
     const ids = traceIds();
     const entry = {ids, requestId: null, controller: new AbortController()};
-    entry.pending = request('sessions', 'POST', {game: game.id}, {
+    entry.pending = request('sessions', 'POST', {game: game.id, version: bundle?.preview_digest}, {
       retries: 1,
       ids,
       signal: entry.controller.signal,
@@ -983,7 +986,7 @@ function KidsArcade({session}) {
       });
     entry.pending.catch(() => {});
     warmingRef.current.set(cacheKey, entry);
-  }, [bundle?.version, guest, request, session?.user?.id]);
+  }, [bundle?.version, bundle?.preview_digest, guest, request, session?.user?.id]);
 
   const playGame = useCallback(async (game, {fresh = false, immediateCover = false, retries = 0, entrySource = 'direct'} = {}) => {
     if (openingRef.current) return;
@@ -1052,7 +1055,7 @@ function KidsArcade({session}) {
       const sessionPromise = validCached
         ? Promise.resolve(validCached)
         : Promise.race([
-          warmed?.pending || request(endpoint, 'POST', {game: game.id}, {
+          warmed?.pending || request(endpoint, 'POST', {game: game.id, version: bundle?.preview_digest}, {
             retries: 1,
             ids,
             signal: opening.signal,
@@ -1134,7 +1137,7 @@ function KidsArcade({session}) {
         setSlowId(null);
       }
     }
-  }, [bundle?.version, guest, beginLaunch, cancelWarming, failLaunch, request, sendLoadTelemetry, session?.user?.id]);
+  }, [bundle?.version, bundle?.preview_digest, guest, beginLaunch, cancelWarming, failLaunch, request, sendLoadTelemetry, session?.user?.id]);
 
   const retryGame = useCallback((game) => {
     const retries = (telemetryRef.current?.retries || 0) + 1;
@@ -1327,6 +1330,7 @@ function KidsArcade({session}) {
       {/* KID-SAFE SHELF */}
       {!launch && (
         <main className="kids-launcher">
+          <PackagePreview bundle={bundle} unavailable={Boolean(preview && (guest || (!bundle && trouble)))} />
           <KidsMeadow
             games={visibleGames}
             fridgeItems={fridgeItems}

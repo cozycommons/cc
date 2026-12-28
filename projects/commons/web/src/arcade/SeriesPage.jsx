@@ -1,6 +1,6 @@
 import React, {useEffect} from 'react';
 import {ChevronRight, LayoutGrid} from 'lucide-react';
-import {Link} from 'react-router-dom';
+import {ArcadeLink as Link} from './PackagePreview.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
 import {HomeCard} from './ArcadeHome';
 import {gameLink, seriesCards} from './games';

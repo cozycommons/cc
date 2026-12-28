@@ -967,6 +967,7 @@ def test_sensitive_routes_are_wired_to_current_user_live():
     from fastapi.routing import APIRoute
 
     from arcade import routes as arcade_routes
+    from cli_auth import routes as cli_routes
     from coach import routes as coach_routes
     from commons_account import routes as account_routes
     from fridge import routes as fridge_routes
@@ -979,6 +980,7 @@ def test_sensitive_routes_are_wired_to_current_user_live():
 
     app = FastAPI()
     app.include_router(account_routes.router, prefix="/account")
+    app.include_router(cli_routes.router, prefix="/cli")
     app.include_router(arcade_routes.router, prefix="/arcade")
     app.include_router(coach_routes.router, prefix="/coach")
     app.include_router(fridge_routes.router, prefix="/fridge")
@@ -999,6 +1001,12 @@ def test_sensitive_routes_are_wired_to_current_user_live():
                 live_routes.add((method, path))
 
     expected_live_routes = {
+        ("GET", "/cli/auth/challenge"),
+        ("POST", "/cli/auth/approve"),
+        ("POST", "/cli/auth/deny"),
+        ("GET", "/cli/auth/whoami"),
+        ("GET", "/cli/tokens"),
+        ("POST", "/cli/tokens/{token_id}/revoke"),
         # Commons account: session revocation & third-party credential writes/deletes
         ("DELETE", "/account/connections/{connection_id}"),
         ("POST", "/account/linked-accounts/beli"),
@@ -1027,6 +1035,8 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         # Arcade verified-admin package/share/cache routes & 7-day web profile token minting
         ("POST", "/arcade/bo1/fridge/token"),
         ("POST", "/arcade/package"),
+        ("GET", "/arcade/package/versions"),
+        ("POST", "/arcade/package/activate"),
         ("POST", "/arcade/package/github"),
         ("POST", "/arcade/package/prune"),
         ("POST", "/arcade/web-shares"),
