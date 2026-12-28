@@ -62,6 +62,9 @@ fn main() -> Result<(), String> {
     settings.extend(options);
     let config: TuneConfig =
         serde_json::from_value(settings.into()).map_err(|error| error.to_string())?;
+    if config.width == 0 {
+        return Err("width must be at least 1".into());
+    }
     let start = Instant::now();
     let (summary, found, tuning) = match candidate {
         None => {
