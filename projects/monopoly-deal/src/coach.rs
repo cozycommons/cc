@@ -1578,7 +1578,7 @@ impl Coach<'_> {
             }
             PendingEffect::SlyDeal { color, .. } => self.loses_one(color),
             PendingEffect::ForcedDeal { my_color, target_color, .. } => {
-                format!("{} and leaves you a {} card", self.loses_one(target_color), color_name(my_color))
+                format!("{} and leaves you one {} card", self.loses_one(target_color), color_name(my_color))
             }
             PendingEffect::DealBreaker { color } => {
                 format!("it takes your {} set and leaves you with {}", color_name(color), self.full_sets(sets.saturating_sub(1)))
