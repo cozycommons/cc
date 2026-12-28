@@ -90,14 +90,21 @@ SKY = (
     '<i style="--x:91%;--s:14px;--d:7.5s;--o:-4s"></i>'
     "</div><div class=\"cozy-load-pops\" aria-hidden=\"true\"></div>"
 )
-POKEMON_ROOM = (
-    '<section class="cozy-room" aria-label="Pokémon waiting room">'
+WAITING_ROOM = (
+    '<section class="cozy-room" aria-label="Language waiting room">'
     '<div class="cozy-room-head">'
-    '<span class="cozy-room-prompt">Waiting Room · Tap the grass!</span>'
-    '<span class="cozy-room-score" aria-live="polite">★ 0 found</span>'
-    "</div>"
-    '<div class="cozy-room-meadow"></div>'
-    '<p class="cozy-room-say">Tap the wiggling grass while the world loads!</p>'
+    '<button type="button" class="cozy-room-target">'
+    '<span class="cozy-room-ask">找一找</span>'
+    '<strong class="cozy-room-hanzi">太阳</strong>'
+    '<span class="cozy-room-pinyin">tàiyáng</span>'
+    '<span class="cozy-room-en">Sun</span>'
+    "</button>"
+    '<div class="cozy-room-controls">'
+    '<button type="button" class="cozy-room-lang" aria-label="Switch language">中</button>'
+    '<span class="cozy-room-score" aria-live="polite">★ 0</span>'
+    "</div></div>"
+    '<div class="cozy-room-grid"></div>'
+    '<p class="cozy-room-say" aria-live="polite">点一点图片，一边等一边学中文！</p>'
     "</section>"
 )
 
@@ -112,7 +119,7 @@ def screen(game_id: str, game: dict, digest: str, files: dict[str, int], blobs: 
            f'<img class="cozy-load-lit" src="{picture}" alt=""></div>') if picture else ""
     back = f'<img class="cozy-load-back" src="{picture}" alt="">' if picture and not _light(look["from"]) else ""
     has_room = game_id == "pokemon-gen1"
-    room = POKEMON_ROOM if has_room else ""
+    room = WAITING_ROOM if has_room else ""
     return (
         f'<div id="cozy-load" style="position:fixed;inset:0;z-index:2147483647;display:block">'
         f'<template shadowrootmode="open"><style>{STYLE}</style>'

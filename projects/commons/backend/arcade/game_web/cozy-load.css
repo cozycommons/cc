@@ -172,18 +172,18 @@
 .cozy-load [hidden] { display: none; }
 .cozy-load.is-failed .cozy-load-bar, .cozy-load.is-failed .cozy-load-step, .cozy-load.is-failed .cozy-room { display: none; }
 
-/* Interactive Waiting Room (especially Pokémon during long first-time Fridge setup). */
+/* Interactive Chinese + English Waiting Room Mini-Game ("找一找 / Find it!"). */
 .cozy-room {
   position: relative;
-  width: min(90vw, 410px);
-  width: min(90cqw, 410px);
-  padding: 12px 14px 14px;
+  width: min(92vw, 430px);
+  width: min(92cqw, 430px);
+  padding: 12px 14px 13px;
   border-radius: 24px;
-  background: rgb(255 253 247 / 0.72);
-  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.85), 0 10px 26px rgb(43 33 27 / 0.12);
+  background: rgb(255 253 247 / 0.86);
+  box-shadow: 0 0 0 3px rgb(255 255 255 / 0.9), 0 12px 28px rgb(43 33 27 / 0.14);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  color: #3B322B;
+  color: #33302C;
   box-sizing: border-box;
 }
 .cozy-room-head {
@@ -191,80 +191,110 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
-  font-size: 13px;
-  font-weight: 800;
+  margin-bottom: 10px;
 }
-.cozy-room-prompt { text-align: left; color: #3B5232; }
+.cozy-room-target {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: 14px;
+  background: #FFF6DC;
+  box-shadow: inset 0 0 0 2px #F2C95D;
+  color: #33302C;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.cozy-room-target:active { transform: scale(0.97); }
+.cozy-room-ask { font-size: 12px; font-weight: 800; color: #7C5214; }
+.cozy-room-hanzi {
+  font: 800 18px/1.15 "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif;
+  color: #2B211B;
+}
+.cozy-room-pinyin { font-size: 12px; font-weight: 700; color: #C2543F; }
+.cozy-room-en { font-size: 12px; font-weight: 700; color: #6B645C; }
+.cozy-room-controls { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.cozy-room-lang {
+  min-width: 34px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: #E8F4FA;
+  box-shadow: inset 0 0 0 2px #78B9D8;
+  color: #1F4E68;
+  font: 800 13px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
 .cozy-room-score {
   flex: none;
-  padding: 3px 10px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: #FFF1B8;
   color: #6B4110;
+  font-size: 13px;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   box-shadow: inset 0 0 0 2px #F2C95D;
 }
-.cozy-room-meadow {
+.cozy-room-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
-  padding: 10px 8px 6px;
-  border-radius: 18px;
-  background: linear-gradient(180deg, #D5F4FF 0 42%, #8CE07A 42% 100%);
-  box-shadow: inset 0 -4px 0 rgb(55 135 55 / 0.18);
 }
-.cozy-room-spot {
-  position: relative;
-  display: grid;
-  place-items: center;
-  min-height: 76px;
-  padding: 4px 2px;
-  border: 0;
-  border-radius: 14px;
-  background: transparent;
-  cursor: pointer;
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
-.cozy-room-spot:focus-visible { outline: 3px solid #E23A3A; outline-offset: 2px; }
-.cozy-room-grass {
-  display: block;
-  width: 62px;
-  height: 58px;
-  transform-origin: 50% 90%;
-  animation: cozy-grass-sway 2.2s ease-in-out var(--d, 0s) infinite;
-}
-.cozy-room-spot:active .cozy-room-grass { transform: scale(1.12, 0.88); }
-.cozy-room-spot.is-popped .cozy-room-grass { animation: cozy-grass-rustle 0.45s ease-out; }
-.cozy-room-buddy {
+.cozy-room-card {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  animation: cozy-buddy-pop 0.42s cubic-bezier(0.22, 1.45, 0.36, 1) forwards;
+  justify-content: center;
+  gap: 3px;
+  min-height: 92px;
+  padding: 7px 4px 6px;
+  border: 2px solid rgb(51 48 44 / 0.1);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #FFFFFF, #F7FAFC);
+  box-shadow: 0 4px 0 rgb(51 48 44 / 0.12);
+  color: #33302C;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
 }
-.cozy-room-buddy svg { width: 52px; height: 52px; display: block; filter: drop-shadow(0 3px 4px rgb(0 0 0 / 0.16)); }
-.cozy-room-buddy span {
-  font-size: 11px;
-  font-weight: 800;
-  line-height: 1;
-  padding: 2px 6px;
-  border-radius: 999px;
-  background: rgb(255 255 255 / 0.92);
-  color: #3B322B;
+.cozy-room-card:active { transform: translateY(2px) scale(0.96); }
+.cozy-room-card:focus-visible { outline: 3px solid var(--load-accent, #E23A3A); outline-offset: 2px; }
+.cozy-room-card.is-hit {
+  border-color: #F2B830;
+  background: linear-gradient(180deg, #FFFDF0, #FFEFA8);
+  animation: cozy-buddy-pop 0.4s cubic-bezier(0.22, 1.45, 0.36, 1);
 }
+.cozy-room-card.is-peek { animation: cozy-grass-rustle 0.42s ease-out; }
+.cozy-room-art {
+  display: block;
+  width: 48px;
+  height: 48px;
+  animation: cozy-load-float 3s ease-in-out var(--d, 0s) infinite;
+}
+.cozy-room-art svg { display: block; width: 100%; height: 100%; }
+.cozy-room-word {
+  font: 800 14px/1.15 "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", system-ui, sans-serif;
+  color: #2B211B;
+}
+.cozy-room-sub { font-size: 10.5px; font-weight: 700; color: #C2543F; line-height: 1.1; }
 .cozy-room-burst {
   position: absolute;
-  inset: 0;
+  inset: -4px;
   pointer-events: none;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgb(255 232 102 / 0.9) 0 28%, transparent 68%);
-  animation: cozy-load-pop 0.5s ease-out forwards;
+  border-radius: 20px;
+  background: radial-gradient(circle, rgb(255 224 72 / 0.9) 0 34%, transparent 72%);
+  animation: cozy-load-pop 0.55s ease-out forwards;
 }
-.cozy-room-say {
-  margin-top: 8px;
+.cozy-load .cozy-room-say {
+  margin: 12px 0 0;
   font-size: 13px;
   font-weight: 700;
   color: #4A3B31;
@@ -309,5 +339,5 @@
 /* On a phone held sideways, what went wrong needs the room more than the picture. */
 @container (max-height: 420px) { .is-failed .cozy-load-art { display: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .cozy-load-bar i, .cozy-load-bar i::after, .cozy-load-art, .cozy-load-sky i, .cozy-load-dots i, .cozy-room-grass { animation: none; }
+  .cozy-load-bar i, .cozy-load-bar i::after, .cozy-load-art, .cozy-load-sky i, .cozy-load-dots i, .cozy-room-art { animation: none; }
 }

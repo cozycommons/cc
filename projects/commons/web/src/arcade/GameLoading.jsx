@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {resolveThumb} from './gameLinks.js';
-import PokemonWaitingRoom from './PokemonWaitingRoom.jsx';
+import WaitingRoomGame from './WaitingRoomGame.jsx';
 import '../../../backend/arcade/game_web/cozy-load.css';
 
 const OPEN_LIMIT_MS = 20000;
@@ -83,7 +83,11 @@ export default function GameLoading({game, loading = WAITING, art = null, muted 
   const [pops, setPops] = useState([]);
   const popId = useRef(0);
   const stuck = loading.stage === 'stuck';
-  const waitingRoom = game?.id === 'pokemon-gen1' && !stuck;
+  const [roomOpen, setRoomOpen] = useState(() => game?.id === 'pokemon-gen1');
+  useEffect(() => {
+    setRoomOpen(game?.id === 'pokemon-gen1');
+  }, [game?.id]);
+  const waitingRoom = !stuck && (roomOpen || slow);
   const link = resolveThumb(game);
   // Drawn here instead when the picture did not come either.
   const thumb = art && (lost || (stuck && !came)) ? null : link;
@@ -133,7 +137,7 @@ export default function GameLoading({game, loading = WAITING, art = null, muted 
         <b>{whole}%</b>
       </p>
       <p className="cozy-load-more" role="status">{more || ''}</p>
-      {waitingRoom && <PokemonWaitingRoom muted={muted} />}
+      {waitingRoom && <WaitingRoomGame muted={muted} />}
       {onRetry && (loading.again || stuck) && <button className="cozy-load-again" type="button" onClick={onRetry}>Try again</button>}
       {children}
     </div>

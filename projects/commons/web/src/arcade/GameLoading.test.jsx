@@ -76,7 +76,7 @@ describe('the loading screen of a game', () => {
     for (let at = 0.1; at < 0.6; at += 0.1) {
       tell({type: 'cozy-game-progress', at});
       act(() => { vi.advanceTimersByTime(30000); });
-      expect(screen.queryByRole('button')).toBeNull();
+      expect(screen.queryByRole('button', {name: 'Try again'})).toBeNull();
     }
     act(() => { vi.advanceTimersByTime(20000); });
     expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
@@ -101,32 +101,40 @@ describe('the loading screen of a game', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Could not start.');
   });
 
-  it('shows the interactive waiting room for Pokémon while loading and hides it on failure', () => {
+  it('shows the Chinese/English language waiting room for Pokémon, scores matches, switches languages, and hides on failure', () => {
     const pokemon = {id: 'pokemon-gen1', title: 'Pokémon', thumb_url: '/pokemon.png'};
     const {rerender} = render(<GameLoading game={pokemon} loading={{stage: 'loading', at: 0.3, label: 'Setting up FireRed'}} muted />);
-    expect(screen.getByRole('region', {name: 'Pokémon waiting room'})).toBeInTheDocument();
-    expect(screen.getByText('★ 0 found')).toBeInTheDocument();
+    expect(screen.getByRole('region', {name: 'Language waiting room'})).toBeInTheDocument();
+    expect(screen.getByText('★ 0')).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: 'Speak 太阳'})).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', {name: 'Tap tall grass 1'}));
-    expect(screen.getByText('★ 1 found')).toBeInTheDocument();
-    expect(screen.getByText('Sparky')).toBeInTheDocument();
+    // Tapping a non-target card teaches its word without failing
+    fireEvent.click(screen.getByRole('button', {name: '花 (Flower)'}));
+    expect(screen.getByText('★ 0')).toBeInTheDocument();
+    expect(screen.getByText(/花 · huā · Flower/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', {name: 'Tap tall grass 2'}));
-    expect(screen.getByText('★ 2 found')).toBeInTheDocument();
-    expect(screen.getByText('Ember')).toBeInTheDocument();
+    // Tapping the matching target scores and advances to the next round
+    fireEvent.click(screen.getByRole('button', {name: '太阳 (Sun)'}));
+    expect(screen.getByText('★ 1')).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(1100); });
+    expect(screen.getByRole('button', {name: 'Speak 树'})).toBeInTheDocument();
 
-    // Grass resets after the buddy bounces back
-    act(() => { vi.advanceTimersByTime(2500); });
-    expect(screen.getByRole('button', {name: 'Tap tall grass 1'})).toBeInTheDocument();
+    // Switching language cycles Mandarin -> Cantonese -> English
+    fireEvent.click(screen.getByRole('button', {name: 'Switch language'}));
+    expect(screen.getByRole('button', {name: 'Switch language'})).toHaveTextContent('粵');
+    fireEvent.click(screen.getByRole('button', {name: 'Switch language'}));
+    expect(screen.getByRole('button', {name: 'Switch language'})).toHaveTextContent('EN');
 
     // Waiting room hides on failure so the retry screen stays clean
     rerender(<GameLoading game={pokemon} loading={{stage: 'stuck', at: 0.3}} muted onRetry={() => {}} />);
-    expect(screen.queryByRole('region', {name: 'Pokémon waiting room'})).toBeNull();
+    expect(screen.queryByRole('region', {name: 'Language waiting room'})).toBeNull();
   });
 
-  it('keeps the waiting room off for non-Pokémon games', () => {
+  it('keeps the waiting room off initially for non-Pokémon games until a load is slow', () => {
     render(<GameLoading game={GAME} loading={{stage: 'loading', at: 0.4}} />);
-    expect(screen.queryByRole('region', {name: 'Pokémon waiting room'})).toBeNull();
+    expect(screen.queryByRole('region', {name: 'Language waiting room'})).toBeNull();
+    act(() => { vi.advanceTimersByTime(9500); });
+    expect(screen.getByRole('region', {name: 'Language waiting room'})).toBeInTheDocument();
   });
 
   it('starts over for the next launch', () => {
@@ -279,22 +287,25 @@ describe('cozy-load.js in a game page', () => {
     expect(told.at(-1)).toMatchObject({type: 'cozy-game-ready'});
   });
 
-  it('wires the interactive Pokémon waiting room in standalone web bundles', () => {
+  it('wires the interactive Chinese/English waiting room in standalone web bundles', () => {
     document.body.innerHTML = '<div id="cozy-load"><template><div class="cozy-load has-room">'
       + '<div class="cozy-load-pops"></div><div class="cozy-load-bar"></div>'
       + '<p class="cozy-load-step"><span></span><b></b></p><p class="cozy-load-more"></p>'
-      + '<section class="cozy-room"><span class="cozy-room-score">★ 0 found</span>'
-      + '<div class="cozy-room-meadow"></div><p class="cozy-room-say"></p></section>'
+      + '<section class="cozy-room"><div class="cozy-room-head">'
+      + '<button type="button" class="cozy-room-target"><span class="cozy-room-ask"></span><strong class="cozy-room-hanzi"></strong><span class="cozy-room-pinyin"></span><span class="cozy-room-en"></span></button>'
+      + '<div class="cozy-room-controls"><button type="button" class="cozy-room-lang">中</button><span class="cozy-room-score">★ 0</span></div></div>'
+      + '<div class="cozy-room-grid"></div><p class="cozy-room-say"></p></section>'
       + '<button class="cozy-load-again" hidden></button></div></template></div>';
     const tag = document.createElement('script');
     Object.assign(tag.dataset, {game: 'pokemon-gen1', files: '{}', says: '["Finding tall grass"]', root: '/v/'});
     vi.spyOn(document, 'currentScript', 'get').mockReturnValue(tag);
     new Function(script)();
     const shadow = document.getElementById('cozy-load').shadowRoot;
-    const spots = shadow.querySelectorAll('.cozy-room-spot');
-    expect(spots).toHaveLength(4);
-    spots[0].click();
-    expect(shadow.querySelector('.cozy-room-score').textContent).toBe('★ 1 found');
-    expect(shadow.querySelector('.cozy-room-buddy').textContent).toContain('Sparky');
+    const cards = shadow.querySelectorAll('.cozy-room-card');
+    expect(cards).toHaveLength(4);
+    expect(shadow.querySelector('.cozy-room-hanzi').textContent).toBe('太阳');
+    cards[0].click();
+    expect(shadow.querySelector('.cozy-room-score').textContent).toBe('★ 1');
+    expect(shadow.querySelector('.cozy-room-say').textContent).toContain('太阳');
   });
 });
