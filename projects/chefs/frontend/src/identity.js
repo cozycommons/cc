@@ -7,7 +7,23 @@ let state = { ...signedOut, status: 'loading' };
 let initialization;
 const listeners = new Set();
 const returnKey = 'chefs.auth.return';
+// Set once this browser has had an Apps session. From then on the old Commons session is never the
+// signed-in account here, so no cook is written to the old store after its one-time import.
+const appsKey = 'chefs.apps-session';
 const current = () => state;
+
+function usedApps() {
+  try { return localStorage.getItem(appsKey) !== null; } catch { return false; }
+}
+
+function rememberApps() {
+  try { localStorage.setItem(appsKey, '1'); } catch { /* storage can be blocked */ }
+}
+
+// A tab still on the old Commons session stops being signed in once any tab here has used Apps.
+function leaveLegacy() {
+  if (state.legacy && usedApps()) assign(signedOut);
+}
 
 function assign(next) {
   state = next;
@@ -19,8 +35,10 @@ async function loadIdentity() {
     const response = await fetch('/api/chefs/health');
     if (!response.ok) throw new Error('Sign-in unavailable.');
     const { user } = await response.json();
-    const profile = !user && canBridge() ? await legacy('profile').catch(() => null) : null;
-    if (profile) {
+    if (user) rememberApps();
+    const profile = !user && canBridge() && !usedApps() ? await legacy('profile').catch(() => null) : null;
+    if (profile && !usedApps()) { // another tab may have signed in to Apps while the bridge answered
+      window.addEventListener('storage', leaveLegacy);
       assign({ status: 'signed-in', legacy: true, user: { id: profile.user_id }, profile });
       return;
     }
@@ -56,19 +74,30 @@ export function restoreSignInLocation() {
 }
 
 export async function signInToCommons() {
-  const current = new URL(returnHere());
-  if (canBridge()) {
-    const path = current.pathname + current.search + window.location.hash;
-    window.location.assign(`https://cozycommons.dev/chefs-sign-in?${new URLSearchParams({ path })}`);
-    return;
-  }
-  try { sessionStorage.setItem(returnKey, current.href); } catch { /* session storage is optional */ }
-  if (state.user) await signOutOfCommons();
-  window.location.assign('/_commons/login');
+  // An open legacy session stays open, so its cooks can still be imported after this sign-in.
+  if (appsSession()) await endAppsSession();
+  try { sessionStorage.setItem(returnKey, returnHere() + location.hash); } catch { /* session storage is optional */ }
+  location.assign('/_commons/login');
 }
 
 export const legacySession = () => state.legacy ? state.user.id : null;
+
+// Every cook written to the old store goes through here. The check is repeated for each write
+// because a sleeping tab can run before it hears that another one signed in to Apps.
+export async function legacyWrite(operation, args) {
+  if (usedApps()) {
+    leaveLegacy();
+    throw new Error('Your account changed. Reload Cozy Chefs.');
+  }
+  return legacy(operation, args);
+}
+
 export const appsSession = () => state.legacy ? null : state.user?.id;
+
+async function endAppsSession() {
+  const response = await fetch('/_commons/logout', { method: 'POST' });
+  if (!response.ok) throw new Error('Could not sign out.');
+}
 
 export async function signOutOfCommons() {
   if (legacySession()) {
@@ -76,7 +105,6 @@ export async function signOutOfCommons() {
     location.reload();
     return;
   }
-  const response = await fetch('/_commons/logout', { method: 'POST' });
-  if (!response.ok) throw new Error('Could not sign out.');
+  await endAppsSession();
   location.reload();
 }

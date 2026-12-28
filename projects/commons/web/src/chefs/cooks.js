@@ -61,6 +61,9 @@ export const uploadCook = (cook) => request(`/cooks/${cook.id}`, { method: 'PUT'
 
 export const forgetCooks = (fan) => request(`/cooks?equipment=${equipmentOf(fan)}`, { method: 'DELETE' });
 
+// chefs.cozycommons.dev replaces this module with one that also copies cooks from the old Commons account.
+export const importCooks = async () => [];
+
 // Merges this browser's cooks with the account's. Returns the oven settings
 // whose cooks changed here, which need refitting.
 export async function syncCooks() {

@@ -1,10 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import SiteHeader from '../components/SiteHeader.jsx';
-import { auth } from '../supabase.js';
-import { returnHere } from '../auth/googleSignIn.js';
+import React, { useEffect } from 'react';
 
 const origin = 'https://chefs.cozycommons.dev';
-const key = 'chefs.sign-in-return';
 
 export function chefsDestination(path) {
   try {
@@ -14,25 +10,9 @@ export function chefsDestination(path) {
   return origin;
 }
 
+// Cozy Chefs signs in on its own site now. This keeps older links working without opening a Commons session.
 export default function LegacyChefsSignIn() {
-  const started = useRef(false);
-  const [error, setError] = useState('');
   const target = chefsDestination(new URLSearchParams(window.location.search).get('path'));
-  useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    try {
-      if (sessionStorage.getItem(key) === target) {
-        sessionStorage.removeItem(key);
-        auth.getSession().then(() => location.replace(target), () => setError('Could not finish sign-in.'));
-        return;
-      }
-      sessionStorage.setItem(key, target);
-      auth.signInWithGoogle(returnHere()).catch(() => {
-        sessionStorage.removeItem(key);
-        setError('Could not start sign-in.');
-      });
-    } catch { setError('Could not start sign-in.'); }
-  }, [target]);
-  return <><SiteHeader /><main>{error && <p role="alert">{error}</p>}<a href={target}>Return to Cozy Chefs</a></main></>;
+  useEffect(() => { window.location.replace(target); }, [target]);
+  return <main><a href={target}>Open Cozy Chefs</a></main>;
 }

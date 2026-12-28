@@ -24,7 +24,7 @@ const workerOptions = (contents: string): ConstructorParameters<typeof Miniflare
 });
 
 beforeAll(async () => {
-  const bundling = { bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'] } satisfies Parameters<typeof build>[0];
+  const bundling = { bundle: true, format: 'esm', write: false, external: ['cloudflare:workers', 'node:*'] } satisfies Parameters<typeof build>[0];
   const [previous, current] = await Promise.all([
     build({ ...bundling, stdin: { resolveDir: process.cwd(), contents: `
 import { sqliteObject } from '@cozy/app/worker';
