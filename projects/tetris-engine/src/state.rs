@@ -304,6 +304,8 @@ impl GameState {
         outcome.surge = if difficult { 0 } else { std::mem::take(&mut self.surge_charge) };
         self.b2b = if difficult { self.b2b.saturating_add(1) } else { 0 };
         if self.rules.is_league() {
+            self.combo = self.combo.min(Rules::LEAGUE_CHAIN_CAP as i16);
+            self.b2b = self.b2b.min(Rules::LEAGUE_CHAIN_CAP);
             self.surge_charge = league_surge(self.b2b);
             return self.send_league(outcome, dug);
         }

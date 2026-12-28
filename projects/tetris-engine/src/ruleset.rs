@@ -31,6 +31,8 @@ impl Rules {
     pub const WELL_CAP: u8 = 20;
     /// League only: while this many pieces are being placed, attacks can cancel double.
     pub const OPENER_PIECES: u16 = 14;
+    /// League only: `combo` and `b2b` stop counting here, which keeps every attack within range.
+    pub const LEAGUE_CHAIN_CAP: u16 = 1000;
 
     pub fn tetris_friends() -> Self {
         Self {

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { NoColorSpace, PlaneGeometry, RepeatWrapping, SRGBColorSpace } from 'three';
-import { surfaceMaps, worldUVs } from './textures';
-import { ResourcePool } from './resources';
+import { surfaceMaps, worldUVs } from '@cozy/apartment-3d/textures.js';
+import { ResourcePool } from '@cozy/apartment-3d/resources.js';
 
 afterEach(() => {
   vi.restoreAllMocks();

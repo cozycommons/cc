@@ -134,6 +134,70 @@ class SelectionTests(unittest.TestCase):
                     self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
                     self.assertEqual(plan["cozy_app_dirs"], [project])
 
+    def test_smart_home_app_is_checked_with_the_shared_source_it_bundles(self):
+        for path, frontend in {
+            "packages/apartment-3d/runtime.js": ["floor-planner"],
+            "projects/commons/web/src/smart-home/smartHomeApi.js": sorted(ci.FRONTEND_PROJECTS),
+        }.items():
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual(plan["cozy_app_dirs"], ["projects/smart-home"])
+                self.assertEqual(plan["frontend_projects"], frontend)
+                self.assertFalse(plan["backend-tests"])
+
+    def test_cozy_apps_are_checked_with_the_commons_shell_they_bundle(self):
+        both = ["projects/chefs", "projects/smart-home"]
+        for source in ci.SMART_HOME_SOURCES:
+            self.assertTrue((ROOT / source).exists(), source)
+            with self.subTest(source=source):
+                path = source + "example.js" if source.endswith("/") else source
+                expected = both if source in ci.COMMONS_SHELL else both[1:]
+                self.assertEqual(ci.select([path], TEST_FILES)["cozy_app_dirs"], expected)
+        for path in ("packages/apartment-3d/README.md", *(ci.WEB + name for name in (
+            "src/smart-home/SmartHomeApp.test.jsx", "src/components/SiteHeader.test.jsx", "src/projects/README.md",
+            "src/dice/App.jsx", "src/auth/OAuthConsent.jsx",
+        ))):
+            with self.subTest(path=path):
+                self.assertEqual(ci.select([path], TEST_FILES)["cozy_app_dirs"], [])
+
+    def test_worker_deploy_follows_the_bundled_commons_sources(self):
+        workflow = (ROOT / ".github/workflows/deploy-workers.yml").read_text(encoding="utf-8")
+        filters = [line.strip()[2:].strip("'") for line in workflow.split("    paths:\n", 1)[1].split("  workflow_dispatch:", 1)[0].splitlines()]
+        commons = filters.index("!projects/commons/**")
+        excluded = [filters.index(f"!{root}/**/*.{kind}") for root in ("projects/commons/web", "packages/apartment-3d") for kind in ("md", "test.*")]
+        for source in ci.SMART_HOME_SOURCES:
+            position = filters.index(source + "**" if source.endswith("/") else source)
+            self.assertTrue(commons < position < min(excluded), source)
+
+        script = textwrap.dedent(workflow.split("python3 - <<'PYTHON'\n", 1)[1].split("\n          PYTHON\n", 1)[0])
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+            for app in ("infra/apps/edge/apps.json", *(f"{app}/package.json" for app in [*APP_DIRS, "projects/workout"])):
+                (repo / app).parent.mkdir(parents=True, exist_ok=True)
+                (repo / app).write_bytes((ROOT / app).read_bytes())
+
+            # One stand-in for `git diff`, so that no commit is needed for each path.
+            def deployed(*changed):
+                def run(command, **_):
+                    self.assertEqual(command[:2], ["git", "diff"])
+                    return subprocess.CompletedProcess(command, 0, os.fsencode("\0".join(changed) + "\0"))
+                output = repo / "output"
+                output.write_text("")
+                env = {"EVENT_NAME": "push", "BEFORE_SHA": "a", "HEAD_SHA": "b", "GITHUB_OUTPUT": str(output)}
+                with patch.dict(os.environ, env), patch.object(subprocess, "run", run), contextlib.chdir(repo):
+                    exec(compile(script, "deploy-workers.yml", "exec"), {"__name__": "__main__"})
+                return json.loads(dict(line.split("=", 1) for line in output.read_text().splitlines())["projects"])
+
+            for source in ci.SMART_HOME_SOURCES:
+                path = source + "example.js" if source.endswith("/") else source
+                with self.subTest(path=path):
+                    self.assertEqual(sorted(deployed(path)), ci.select([path], TEST_FILES)["cozy_app_dirs"])
+            for path in ("packages/apartment-3d/README.md", ci.WEB + "src/smart-home/smartHomeApi.test.js",
+                         ci.WEB + "src/components/SiteHeader.test.jsx", ci.WEB + "src/dice/App.jsx"):
+                with self.subTest(path=path):
+                    self.assertEqual(deployed(path), [])
+            self.assertEqual(deployed(ci.WEB + "src/smart-home/smartHomeApi.test.js", "projects/ping/src/worker.ts"), ["projects/ping"])
+
     def test_cozy_sdk_and_scaffold_select_app_checks(self):
         for path in ("packages/cozy-app/src/worker.ts", "scripts/cozy-app-template/src/app.ts",
                      "scripts/create-cozy-app.mjs", "scripts/cozy-sync.mjs"):
@@ -207,14 +271,32 @@ class SelectionTests(unittest.TestCase):
                 subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=env, check=True, capture_output=True)
                 return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
-        self.assertEqual(outputs("perf-ingest"), {"projects": "[]", "edge": "false", "perf_ingest": "true"})
-        self.assertEqual(outputs("perf"), {"projects": '["projects/perf"]', "edge": "false", "perf_ingest": "false"})
-        self.assertEqual(outputs("edge"), {"projects": "[]", "edge": "true", "perf_ingest": "false"})
+        self.assertEqual(outputs("perf-ingest"), {"projects": "[]", "edge": "false", "perf_ingest": "true", "arcade_rooms": "false"})
+        self.assertEqual(outputs("perf"), {"projects": '["projects/perf"]', "edge": "false", "perf_ingest": "false", "arcade_rooms": "false"})
+        self.assertEqual(outputs("edge"), {"projects": "[]", "edge": "true", "perf_ingest": "false", "arcade_rooms": "false"})
+        self.assertEqual(outputs("arcade-rooms"), {"projects": "[]", "edge": "false", "perf_ingest": "false", "arcade_rooms": "true"})
         everything = outputs("all")
         self.assertIn("projects/perf", json.loads(everything["projects"]))
-        self.assertEqual((everything["edge"], everything["perf_ingest"]), ("true", "true"))
+        self.assertEqual([everything[name] for name in ("edge", "perf_ingest", "arcade_rooms")], ["true"] * 3)
         with self.assertRaises(subprocess.CalledProcessError):
             outputs("nothing-like-it")
+
+        def pushed(path):
+            # Only the diff is made up. Everything else reads the real repository.
+            with tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                env = {**os.environ, "EVENT_NAME": "push", "BEFORE_SHA": "a", "HEAD_SHA": "b", "GITHUB_OUTPUT": str(output)}
+                diff = ("import subprocess\nsubprocess.run = lambda *_, **__: "
+                        f"subprocess.CompletedProcess([], 0, stdout={(path + chr(0)).encode()!r})\n")
+                subprocess.run([sys.executable, "-c", diff + script], cwd=ROOT, env=env, check=True, capture_output=True)
+                return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+        for name in ("src/hub.ts", "wrangler.jsonc", "package.json", "package-lock.json", "tsconfig.json"):
+            with self.subTest(name=name):
+                self.assertEqual(pushed(f"projects/arcade-rooms/{name}"), {"projects": "[]", "edge": "false", "perf_ingest": "false", "arcade_rooms": "true"})
+        for name in ("README.md", "tests/rooms.test.ts", "vitest.config.ts", ".gitignore"):
+            with self.subTest(name=name):
+                self.assertEqual(pushed(f"projects/arcade-rooms/{name}")["arcade_rooms"], "false")
 
     def test_worker_deploy_waits_for_the_manager_manifest(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/deploy-workers.yml").read_text()
@@ -269,6 +351,42 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["arcade-relay"])
+
+    def test_arcade_rooms_changes_select_only_the_arcade_rooms_suite(self):
+        for path in ["projects/arcade-rooms/src/hub.ts", "projects/arcade-rooms/wrangler.jsonc", "projects/arcade-rooms/package-lock.json", "projects/arcade-rooms/tests/rooms.test.ts"]:
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], ["arcade-rooms"])
+        for path in ["projects/arcade-rooms/README.md", "projects/arcade-relay/hub.go", "projects/commons/backend/arcade/rooms_worker.py", "projects/perf/wrangler.jsonc", "infra/apps/perf-ingest/src/index.ts"]:
+            with self.subTest(path=path):
+                self.assertFalse(ci.select([path], TEST_FILES)["arcade-rooms"])
+
+    def test_the_arcade_frame_runs_the_page_tests_that_load_it(self):
+        plan = ci.select(["projects/commons/backend/arcade/frame.js"], TEST_FILES)
+        self.assertEqual(plan["frontend_projects"], ["arcade"])
+        self.assertEqual(plan["backend_projects"], ["arcade"])
+        self.assertTrue(plan["frontend-tests"] and plan["backend-tests"])
+        self.assertNotIn("arcade", ci.select(["projects/commons/backend/arcade/rooms.py"], TEST_FILES)["frontend_projects"])
+
+    def test_the_signatures_that_arcade_rooms_and_the_api_share_are_checked_on_both_sides(self):
+        plan = ci.select(["projects/arcade-rooms/tests/vectors.json"], TEST_FILES)
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["backend-tests", "backend-container", "arcade-rooms"])
+        self.assertEqual(plan["backend_projects"], ["arcade"])
+
+    def test_arcade_rooms_deploys_before_the_wait_for_the_vps(self):
+        workflow = (ROOT / ".github/workflows/deploy-workers.yml").read_text()
+        steps = workflow.split("\n      - name: ")[1:]
+        names = [step.split("\n", 1)[0] for step in steps]
+        order = [names.index(name) for name in (
+            "Build and verify cc-arcade-rooms Worker", "Deploy Cozy App Workers", "Deploy cc-arcade-rooms Worker",
+            "Wait for Apps Pilot manifest reconciliation")]
+        self.assertEqual(order, sorted(order))
+        for index in (order[0], order[2]):
+            self.assertIn("if: steps.select.outputs.arcade_rooms == 'true'\n", steps[index])
+        # Setting the secret deploys the Worker again, which drops every socket a second time.
+        deploy = steps[order[2]]
+        self.assertLess(deploy.index("wrangler secret list"), deploy.index("wrangler secret put"))
+        self.assertIn('! jq -e \'any(.[]; .name == "ARCADE_ROOMS_SECRET")\'', deploy)
 
     def test_bikes_offline_and_api_suites(self):
         for path in ["projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py", *(f"projects/commons/backend/bikes/{name}.py" for name in ("status_history", "backtest", "metrics", "synthetic", "benchmark")), "projects/commons/backend/bikes/tests/test_ingest.py", "projects/commons/backend/requirements-bikes.txt"]:
