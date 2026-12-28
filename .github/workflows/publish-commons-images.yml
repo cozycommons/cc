@@ -53,10 +53,12 @@ jobs:
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             t="${INPUT_TARGET:-all}"
-            echo "backend=$([ "$t" = "all" ] || [ "$t" = "backend" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-            echo "web=$([ "$t" = "all" ] || [ "$t" = "web" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-            echo "compute=$([ "$t" = "all" ] || [ "$t" = "compute" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-            echo "crowdset=$([ "$t" = "all" ] || [ "$t" = "crowdset" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            {
+              echo "backend=$([ "$t" = "all" ] || [ "$t" = "backend" ] && echo true || echo false)"
+              echo "web=$([ "$t" = "all" ] || [ "$t" = "web" ] && echo true || echo false)"
+              echo "compute=$([ "$t" = "all" ] || [ "$t" = "compute" ] && echo true || echo false)"
+              echo "crowdset=$([ "$t" = "all" ] || [ "$t" = "crowdset" ] && echo true || echo false)"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
           select_image() {
