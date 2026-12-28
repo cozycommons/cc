@@ -90,23 +90,8 @@ SKY = (
     '<i style="--x:91%;--s:14px;--d:7.5s;--o:-4s"></i>'
     "</div><div class=\"cozy-load-pops\" aria-hidden=\"true\"></div>"
 )
-WAITING_ROOM = (
-    '<section class="cozy-room" aria-label="Language waiting room">'
-    '<div class="cozy-room-head">'
-    '<button type="button" class="cozy-room-target">'
-    '<span class="cozy-room-ask">找一找</span>'
-    '<strong class="cozy-room-hanzi">太阳</strong>'
-    '<span class="cozy-room-pinyin">tàiyáng</span>'
-    '<span class="cozy-room-en">Sun</span>'
-    "</button>"
-    '<div class="cozy-room-controls">'
-    '<button type="button" class="cozy-room-lang" aria-label="Switch language">中</button>'
-    '<span class="cozy-room-score" aria-live="polite">★ 0</span>'
-    "</div></div>"
-    '<div class="cozy-room-grid"></div>'
-    '<p class="cozy-room-say" aria-live="polite">点一点图片，一边等一边学中文！</p>'
-    "</section>"
-)
+# These download so much that there is something to play with from the first moment (`cozy-toy.mjs`).
+PLAY_AT_ONCE = {"pokemon-gen1"}
 
 
 def screen(game_id: str, game: dict, digest: str, files: dict[str, int], blobs: dict[str, str], root: str,
@@ -118,16 +103,15 @@ def screen(game_id: str, game: dict, digest: str, files: dict[str, int], blobs: 
     art = (f'<div class="cozy-load-art"><img class="cozy-load-grey" src="{picture}" alt="">'
            f'<img class="cozy-load-lit" src="{picture}" alt=""></div>') if picture else ""
     back = f'<img class="cozy-load-back" src="{picture}" alt="">' if picture and not _light(look["from"]) else ""
-    has_room = game_id == "pokemon-gen1"
-    room = WAITING_ROOM if has_room else ""
+    plays = game_id in PLAY_AT_ONCE
     return (
         f'<div id="cozy-load" style="position:fixed;inset:0;z-index:2147483647;display:block">'
         f'<template shadowrootmode="open"><style>{STYLE}</style>'
-        f'<div class="cozy-load{" has-room" if has_room else ""}" style="{colours}">{back}{SKY}{art}<p class="cozy-load-title">{title}</p>'
+        f'<div class="cozy-load{" has-room" if plays else ""}" style="{colours}">{back}{SKY}<div class="cozy-load-head">{art}<p class="cozy-load-title">{title}</p>'
         f'<div class="cozy-load-bar" role="progressbar" aria-label="{title}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>'
         f'<p class="cozy-load-step"><span>{escape(look["says"][0])}</span><span class="cozy-load-dots" aria-hidden="true"><i></i><i></i><i></i></span><b>0%</b></p>'
-        f'<p class="cozy-load-more" role="status"></p>{room}<button class="cozy-load-again" type="button" hidden>Try again</button>'
-        "</div></template></div>"
+        f'<p class="cozy-load-more" role="status"></p><button class="cozy-load-again" type="button" hidden>Try again</button>'
+        "</div></div></template></div>"
         f'<script src="{escape(prefix)}cozy-load.js" data-game="{escape(game_id)}" data-root="{escape(root)}" data-later="{later}" '
         f'data-blobs="{escape(json.dumps(blobs, separators=(",", ":")))}" '
         f'data-files="{escape(json.dumps(files, separators=(",", ":")))}" data-says="{escape(json.dumps(look["says"]))}"></script>'

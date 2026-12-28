@@ -75,12 +75,12 @@ jobs:
             projects/commons/web/{package.json,package-lock.json,mcp-view.html,vite.mcp-app.config.js,postcss.config.js} \
             projects/commons/web/src/{mcp-app,json-render,components/ui,lib,design}
           select_image web projects/commons/web projects/workout/frontend/src packages/{apartment-3d,canvas,design-system,cozy-perf} \
-            projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
+            projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css,cozy-toy.mjs} \
             projects/commons/backend/fridge/share_games.json
           select_image compute projects/commons/backend/compute projects/commons/backend/requirements-compute.txt \
             ':(glob)projects/commons/backend/**/compute_jobs.py'
           select_image crowdset projects/commons/web projects/workout/frontend/src packages/{apartment-3d,canvas,design-system,cozy-perf} \
-            projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
+            projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css,cozy-toy.mjs} \
             projects/commons/backend/fridge/share_games.json \
             projects/commons/backend/crowdset projects/commons/backend/compute projects/commons/backend/requirements-crowdset.txt
 
@@ -229,7 +229,7 @@ jobs:
             git diff --quiet --no-renames "$GITHUB_SHA" FETCH_HEAD -- \
               .dockerignore .github/workflows/publish-commons-images.yml \
               projects/commons/web projects/workout/frontend/src packages/{apartment-3d,canvas,design-system,cozy-perf} \
-              projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
+              projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css,cozy-toy.mjs} \
               projects/commons/backend/fridge/share_games.json; then
             docker push "ghcr.io/cozycommons/commons-web:main"
           else
@@ -381,7 +381,7 @@ jobs:
             git diff --quiet --no-renames "$GITHUB_SHA" FETCH_HEAD -- \
               .dockerignore .github/workflows/publish-commons-images.yml \
               projects/commons/web projects/workout/frontend/src packages/{apartment-3d,canvas,design-system,cozy-perf} \
-              projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css} \
+              projects/commons/backend/arcade/bo1_web projects/commons/backend/arcade/game_web/{cozy-cs-sens.mjs,cozy-load.css,cozy-toy.mjs} \
               projects/commons/backend/fridge/share_games.json \
               projects/commons/backend/crowdset projects/commons/backend/compute projects/commons/backend/requirements-crowdset.txt; then
             docker push "ghcr.io/cozycommons/commons-crowdset:main"
