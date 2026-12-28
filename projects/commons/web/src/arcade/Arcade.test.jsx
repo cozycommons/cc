@@ -197,9 +197,16 @@ it('opens by itself when the API was restarting as the page loaded',async()=>{
   if((options.method??'GET')==='GET'&&!dropped.has(url)){dropped.add(url);return Promise.reject(new TypeError('Failed to fetch'));}
   return answer(url,options);
  });
- renderArcade();
- expect(await screen.findByRole('button',{name:'Play'},{timeout:4000})).toBeEnabled();
- expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument();
+ vi.useFakeTimers();
+ try {
+  await act(async()=>{renderArcade();});
+  await act(async()=>{await vi.runAllTimersAsync();});
+  expect(screen.getByRole('button',{name:'Play'})).toBeEnabled();
+  expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument();
+ } finally {
+  cleanup();
+  vi.useRealTimers();
+ }
 });
 it('reports a launch once, on the trace its requests carried',async()=>{
  const reports=()=>fetch.mock.calls.filter(([url])=>url.endsWith('/arcade/telemetry/load')).map(([,options])=>JSON.parse(options.body));
