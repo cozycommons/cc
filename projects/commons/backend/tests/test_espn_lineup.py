@@ -24,12 +24,12 @@ import urllib.request
 from datetime import datetime, timezone
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from espn import espn_client, lineup, routes
 from espn.accounts import AccountError
 from espn.espn_client import EspnAuthError, EspnClient, EspnError
+from tests.routed_app import routed_app
 
 PG, SG, SF, PF, C, G, F, UTIL, BE, IR = 0, 1, 2, 3, 4, 5, 6, 11, 12, 13
 STARTING = {PG, SG, SF, PF, C, G, F, UTIL}
@@ -1297,8 +1297,7 @@ def test_get_league_scoping_param(monkeypatch):
 
 @pytest.fixture()
 def lineup_app(monkeypatch):
-    application = FastAPI()
-    application.include_router(routes.router, prefix="/espn")
+    application = routed_app((routes.router, "/espn"))
     db = FakeSupabase()
     application.state.supabase = db
     client = StatefulClient(_full_coverage_payload())

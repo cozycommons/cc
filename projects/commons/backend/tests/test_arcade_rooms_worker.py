@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
 
@@ -21,6 +20,7 @@ from arcade.origin import PlayerOriginGuard
 from arcade.routes import router
 from arcade.store import Store
 from commons_account.routes import current_user
+from tests.routed_app import routed_app
 
 VECTORS = json.loads((Path(__file__).parents[3] / "arcade-rooms/tests/vectors.json").read_text(encoding="utf-8"))
 SECRET = VECTORS["secret"]
@@ -87,8 +87,7 @@ def off(monkeypatch):
 
 
 def app_with(hub=True, user=None, origin=None):
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.add_middleware(PlayerOriginGuard, origin=origin)
     app.state.mcp_supabase = None
     app.state.arcade_rooms = rooms.RoomHub() if hub else None

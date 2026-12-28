@@ -1,10 +1,11 @@
 import json
 import os
-import subprocess
-import sys
 from pathlib import Path
 
+import pytest
+
 from runtime_policy import LOCAL_SUPABASE_URL, initialize_runtime_policy
+from tests.workers import run_python
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -32,6 +33,40 @@ def harness_env(supabase_url):
         "OPENROUTER_API_KEY": "disabled-for-local-dice-testing",
         "ENABLE_SCHEDULER": "false",
     }
+
+
+@pytest.fixture(scope="module")
+def imports(tmp_path_factory):
+    """Import the app once per case, at the same time, each in its own interpreter, directory and environment."""
+    credentials, scheduler = tmp_path_factory.mktemp("credentials"), tmp_path_factory.mktemp("scheduler")
+    (credentials / ".env.local").write_text(
+        "SUPABASE_URL=https://example.supabase.co\n"
+        "SUPABASE_SERVICE_KEY=fake-production-key\n",
+        encoding="utf-8",
+    )
+    (scheduler / ".env.local").write_text(
+        "ENABLE_SCHEDULER=true\n"
+        "SUPABASE_URL=http://127.0.0.1:54321\n"
+        "SUPABASE_SERVICE_KEY=synthetic-test-key\n",
+        encoding="utf-8",
+    )
+    return run_python({
+        "dotenv credentials": (IMPORT_MAIN, credentials, harness_env("http://127.0.0.1:54321")),
+        "non-loopback url": (IMPORT_MAIN, tmp_path_factory.mktemp("url"), harness_env("https://example.supabase.co")),
+        "scheduler on": (
+            IMPORT_SCHEDULER_SETTING,
+            tmp_path_factory.mktemp("off"),
+            {**harness_env("http://127.0.0.1:54321"), "ENABLE_SCHEDULER": "true"},
+        ),
+        "regular runtime": (IMPORT_SCHEDULER_SETTING, scheduler, {
+            **os.environ,
+            "DICE_LOCAL_HARNESS": "",
+            "ENABLE_SCHEDULER": "false",
+            "SUPABASE_URL": "http://127.0.0.1:54321",
+            "SUPABASE_SERVICE_KEY": "synthetic-test-key",
+            "OPENROUTER_API_KEY": "disabled-for-test",
+        }),
+    })
 
 
 def test_local_harness_policy_disables_unsafe_capabilities():
@@ -82,81 +117,29 @@ def test_local_harness_policy_requires_exact_loopback_supabase_url():
             raise AssertionError(f"accepted unsafe Supabase URL: {unsafe_url!r}")
 
 
-def test_local_harness_ignores_dotenv_credentials(tmp_path):
-    (tmp_path / ".env.local").write_text(
-        "SUPABASE_URL=https://example.supabase.co\n"
-        "SUPABASE_SERVICE_KEY=fake-production-key\n",
-        encoding="utf-8",
-    )
-
-    result = subprocess.run(
-        [sys.executable, "-c", IMPORT_MAIN],
-        cwd=tmp_path,
-        env=harness_env("http://127.0.0.1:54321"),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def test_local_harness_ignores_dotenv_credentials(imports):
+    result = imports["dotenv credentials"]
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "http://127.0.0.1:54321"
 
 
-def test_local_harness_rejects_non_loopback_supabase_url(tmp_path):
-    result = subprocess.run(
-        [sys.executable, "-c", IMPORT_MAIN],
-        cwd=tmp_path,
-        env=harness_env("https://example.supabase.co"),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def test_local_harness_rejects_non_loopback_supabase_url(imports):
+    result = imports["non-loopback url"]
 
     assert result.returncode != 0
     assert "DICE_LOCAL_HARNESS requires SUPABASE_URL=http://127.0.0.1:54321" in result.stderr
 
 
-def test_local_harness_forces_scheduler_off(tmp_path):
-    env = harness_env("http://127.0.0.1:54321")
-    env["ENABLE_SCHEDULER"] = "true"
-
-    result = subprocess.run(
-        [sys.executable, "-c", IMPORT_SCHEDULER_SETTING],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def test_local_harness_forces_scheduler_off(imports):
+    result = imports["scheduler on"]
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "False"
 
 
-def test_regular_runtime_reads_scheduler_setting_from_dotenv(tmp_path):
-    (tmp_path / ".env.local").write_text(
-        "ENABLE_SCHEDULER=true\n"
-        "SUPABASE_URL=http://127.0.0.1:54321\n"
-        "SUPABASE_SERVICE_KEY=synthetic-test-key\n",
-        encoding="utf-8",
-    )
-    env = {
-        **os.environ,
-        "DICE_LOCAL_HARNESS": "",
-        "ENABLE_SCHEDULER": "false",
-        "SUPABASE_URL": "http://127.0.0.1:54321",
-        "SUPABASE_SERVICE_KEY": "synthetic-test-key",
-        "OPENROUTER_API_KEY": "disabled-for-test",
-    }
-
-    result = subprocess.run(
-        [sys.executable, "-c", IMPORT_SCHEDULER_SETTING],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def test_regular_runtime_reads_scheduler_setting_from_dotenv(imports):
+    result = imports["regular runtime"]
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "True"

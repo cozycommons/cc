@@ -10,7 +10,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from arcade import performance
-from tests.migration_harness import migration_database  # noqa: F401
+from tests.migration_harness import migrated_without_default_grants  # noqa: F401
 
 USER, MATCH = str(uuid4()), uuid4()
 
@@ -64,12 +64,11 @@ def report(ended):
 
 
 @pytest.fixture
-def service_role(migration_database, monkeypatch):  # noqa: F811
+def service_role(migrated_without_default_grants, monkeypatch):  # noqa: F811
     # Supabase would give the role every right on new tables; a plain database does not.
-    migration_database.sql("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT,INSERT,UPDATE,DELETE ON TABLES FROM service_role;")
-    migration_database.release()
+    url = migrated_without_default_grants.url
     monkeypatch.setattr(performance, "_purged_at", None)
-    with psycopg.connect(migration_database.url, autocommit=True) as owner, psycopg.connect(migration_database.url, autocommit=True) as connection:
+    with psycopg.connect(url, autocommit=True) as owner, psycopg.connect(url, autocommit=True) as connection:
         connection.execute("SET ROLE service_role")
         yield owner, ServiceRole(connection)
 

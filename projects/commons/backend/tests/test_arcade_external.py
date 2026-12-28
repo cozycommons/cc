@@ -9,11 +9,11 @@ import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade import external_services, routes
 from fridge import cache
+from tests.routed_app import routed_app
 
 
 MEMBER = {"sub": "user-1234", "handle": "ChefMat", "displayName": "Matthew Chef", "legacyUsername": "chef"}
@@ -34,9 +34,8 @@ class FakeStore:
 
 
 def _app_with_user(monkeypatch, *, role: str = "member") -> TestClient:
-    app = FastAPI()
+    app = routed_app((routes.router, "/arcade"))
     app.state.mcp_supabase = object()
-    app.include_router(routes.router, prefix="/arcade")
     user = SimpleNamespace(
         id="user-1234",
         email="chef@example.test",

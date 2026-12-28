@@ -3,16 +3,15 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade.coop import MAX_ROOMS_PER_USER, CoopHub, coop_hub, router
 from commons_account.routes import current_user
+from tests.routed_app import routed_app
 
 
 def test_coop_room_and_webrtc_signaling_exchange():
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     hub = CoopHub()
     app.dependency_overrides[coop_hub] = lambda: hub
     client = TestClient(app)
@@ -69,8 +68,7 @@ ROOM = {"game_id": "boxhead-2play", "room": "zombies1"}
 
 
 def _client() -> TestClient:
-    app = FastAPI()
-    app.include_router(router, prefix="/arcade")
+    app = routed_app((router, "/arcade"))
     app.state.arcade_coop = CoopHub()
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
     client = TestClient(app)

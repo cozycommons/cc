@@ -5,7 +5,6 @@ import re
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from postgrest.exceptions import APIError
 
@@ -13,6 +12,7 @@ from espn import routes
 from espn import team_claims
 from espn.team_claims import _similarity
 from tests.jwt_helpers import NamedTokenVerifier
+from tests.routed_app import routed_app
 
 REAL_FALLBACK = team_claims._fallback_snapshot
 
@@ -181,8 +181,7 @@ def no_fallback(monkeypatch):
 
 @pytest.fixture
 def client():
-    app = FastAPI()
-    app.include_router(routes.router, prefix="/espn")
+    app = routed_app((routes.router, "/espn"))
     app.state.supabase = FakeSupabase()
     app.state.supabase_jwt = NamedTokenVerifier(app.state.supabase.session)
     with TestClient(app) as client:
