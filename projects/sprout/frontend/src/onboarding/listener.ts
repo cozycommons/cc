@@ -1,5 +1,6 @@
 import { MIC_RATE, MicSession, type MicFrame } from "../speech/mic";
 import { newVad, stepVad } from "../speech/vad";
+import { hasVoice } from "../speech/voice";
 
 export interface Heard {
   /** The learner began to speak in time. */
@@ -68,7 +69,8 @@ export async function openListener(): Promise<Listener> {
         const over = speaking ? vad.quietMs >= quietMs || elapsedMs >= startMs + mostMs : elapsedMs >= startMs;
         if (!over) return;
         end();
-        resolve({ started: speaking, pcm: session.finish(), sampleRate: MIC_RATE });
+        const pcm = session.finish();
+        resolve({ started: speaking || hasVoice(pcm), pcm, sampleRate: MIC_RATE });
       };
     });
   }

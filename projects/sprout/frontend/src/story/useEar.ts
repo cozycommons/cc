@@ -3,12 +3,18 @@ import { speechApi } from "../clients/speech";
 import { stopSpeaking } from "../speech";
 import { MicSession, type MicFrame } from "../speech/mic";
 import { newVad, stepVad } from "../speech/vad";
+import { hasVoice } from "../speech/voice";
 
-const ROOM_MS = 300;
+const ROOM_FRAMES = 15;
+const REMEMBERED_FRAMES = 100;
 const METER_FULL = 0.12;
+/** A tenth of a second has to be this loud. One knock on the table is not a voice. */
+const PEAK_FRAMES = 5;
+
+const loudest = (levels: readonly number[]) => Math.min(1, ([...levels].sort((a, b) => b - a)[PEAK_FRAMES - 1] ?? 0) / METER_FULL);
 
 export type Heard =
-  | { kind: "heard"; pcm: Float32Array; /** The loudest moment, as a level from 0 to 1. */ peak: number }
+  | { kind: "heard"; pcm: Float32Array; /** The loudest moment, as a level from 0 to 1. */ peak: number; /** The same for the quietest turn before this one. */ before: number | null }
   /** The microphone was open and nobody spoke. */
   | { kind: "silent" }
   /** There is no microphone, or the learner said no. */
@@ -39,9 +45,15 @@ export function useEar(): Ear {
   const onFrame = useRef<(frame: MicFrame) => void>(() => {});
   const settle = useRef<((heard: Heard) => void) | null>(null);
   const gone = useRef(false);
+  /** What the room sounds like between turns, so that a turn can start at once. */
+  const room = useRef<number[]>([]);
+  const quietest = useRef<number | null>(null);
 
   const end = useCallback((heard: Heard) => {
-    onFrame.current = () => {};
+    onFrame.current = ({ rms }) => {
+      room.current.push(rms);
+      if (room.current.length > REMEMBERED_FRAMES) room.current.shift();
+    };
     mic.current?.discard();
     settle.current?.(heard);
     settle.current = null;
@@ -98,24 +110,26 @@ export function useEar(): Ear {
         }
       }
       const session = mic.current;
-      const room: number[] = [];
-      let vad = newVad();
-      let peak = 0;
+      const levels: number[] = [];
+      let vad = newVad(room.current);
       session.record(session.now);
       onFrame.current = ({ rms }) => {
-        if (room.length * 20 < ROOM_MS) {
-          room.push(rms);
-          vad = newVad(room);
+        if (room.current.length < ROOM_FRAMES) {
+          room.current.push(rms);
+          vad = newVad(room.current);
+          levels.push(rms);
           return;
         }
-        peak = Math.max(peak, rms);
+        levels.push(rms);
         meter?.style.setProperty("--level", Math.min(1, Math.sqrt(rms / METER_FULL)).toFixed(3));
         const step = stepVad(vad, rms, maxMs);
         vad = step.vad;
-        if (step.result === "ended") {
-          const pcm = session.finish();
-          end({ kind: "heard", pcm, peak: Math.min(1, peak / METER_FULL) });
-        } else if (step.result === "not_heard") end({ kind: "silent" });
+        if (step.result !== "ended" && step.result !== "not_heard") return;
+        const pcm = session.finish();
+        if (step.result === "not_heard" && !hasVoice(pcm)) return end({ kind: "silent" });
+        const peak = loudest(levels);
+        end({ kind: "heard", pcm, peak, before: quietest.current });
+        quietest.current = Math.min(peak, quietest.current ?? peak);
       };
       return waiting;
     },

@@ -98,19 +98,45 @@ function moved({ st10 }: F0Track, { from, to }: Run): number {
   return (mean(inner.slice(-third)) - mean(inner.slice(0, third))) / 10;
 }
 
-/** Less than this happens by accident between two words said alike. */
+function heightOf({ st10 }: F0Track, { from, to }: Run): number {
+  const values = st10.slice(from, to + 1).filter((value) => value !== null).sort((a, b) => a - b);
+  return (values[Math.floor(values.length / 2)] ?? 0) / 10;
+}
+
+/** From here the two words are clearly different. Between this and `SAME_ST` nobody can tell. */
 const DIFFERENT_ST = 1.5;
+const SAME_ST = 0.5;
+/** Two words this far apart in height were not said alike, whatever they did in between. Native speakers do this too. */
+const FAR_ST = 3;
+const CLEAR_WORD_MS = 150;
+const LOST_MS = 150;
+const LOST_FRAMES = 5;
+const LOUD_BELOW_PEAK_DB = 18;
+
+/** Whether the voice went on after its pitch was lost, as it does in a creaky ending. Then the tune was only half heard. */
+function endsUnheard(levels: readonly number[], track: F0Track, { to }: Run): boolean {
+  const loud = [...levels].sort((a, b) => a - b)[Math.floor(levels.length * 0.98)] - LOUD_BELOW_PEAK_DB;
+  const after = levels.slice(to + 1, to + 1 + LOST_MS / HOP_MS);
+  return after.filter((level, i) => level > loud && track.st10[to + 1 + i] == null).length >= LOST_FRAMES;
+}
 
 /**
  * Whether the first pair was said with two different tunes, in the right direction. It does not judge how good they were.
  * Cantonese goes from a level word to a rising one, and Mandarin from a level word to a falling one.
+ * A "no" pulls the learner's level down, so it takes two whole words, both heard to the end, that moved alike or backwards.
  */
-export function copiedPair(track: F0Track, lane: StarterLanguage): Copied {
+export function copiedPair(pcm: Float32Array, sampleRate: number, lane: StarterLanguage, track: F0Track = trackF0(pcm, sampleRate)): Copied {
   const words = twoWords(track);
   if (!words) return "unasked";
   const [first, second] = words.map((word) => moved(track, word));
   const change = lane === "cantonese" ? second - first : first - second;
-  return change >= DIFFERENT_ST ? "yes" : "no";
+  if (change >= DIFFERENT_ST) return "yes";
+  const [low, high] = words.map((word) => heightOf(track, word)).sort((a, b) => a - b);
+  const apart = (words[1].from - words[0].to) * track.stepMs > JOINED_MS;
+  const whole = words.every((word) => (word.to - word.from) * track.stepMs >= CLEAR_WORD_MS);
+  const levels = loudness(pcm, sampleRate);
+  if (change > SAME_ST || high - low >= FAR_ST || !apart || !whole || words.some((word) => endsUnheard(levels, track, word))) return "unasked";
+  return "no";
 }
 
 export const voicedHz = ({ st10, refHz }: F0Track): number[] =>

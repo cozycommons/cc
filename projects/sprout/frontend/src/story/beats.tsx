@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { langTag } from "../languages";
 import { nativeBridge } from "../nativeBridge";
 import { Picture } from "./art/Picture";
-import { judge, rises, whichOf } from "./hear";
+import { judge, rises, tooQuiet, whichOf, worthHearing } from "./hear";
 import { syllablesOf } from "./lines";
 import { Choices, LineCard, Next, Outcome, Scene, Speak, usePlay, useOpening, type Said } from "./parts";
 import type {
@@ -125,11 +125,7 @@ function Tune({ beat, onNext }: BeatProps<TuneBeat>) {
   );
 }
 
-/** How loud a shout has to be, as a level from 0 to 1. Each miss asks for a little less. */
-const LOUD = 0.38;
-const EASIER = 0.75;
-
-type Told = { shown: Shown; kind: "then" | "quiet" | "rising"; off?: number[] };
+type Told = { shown: Shown; kind: "then" | "quiet" | "unclear" | "rising"; off?: number[] };
 
 function useTake() {
   const { lane, prefs, ear } = usePlay();
@@ -146,6 +142,7 @@ function Say({ beat, onNext }: BeatProps<SayBeat>) {
   const [told, setTold] = useState<Told | null>(null);
   const [checking, setChecking] = useState(false);
   const [misses, setMisses] = useState(0);
+  const [asked, setAsked] = useState(false);
   const take = useTake();
   useOpening(beat.id, beat.cue ? [beat.cue, beat.line] : [beat.line]);
   const quiet: Told = {
@@ -163,15 +160,17 @@ function Say({ beat, onNext }: BeatProps<SayBeat>) {
     if (result.kind === "skipped") return onNext();
     if (result.kind === "told") return setTold({ kind: "then", shown: beat.then });
     if (result.kind === "silent") return miss();
-    if (beat.loud && result.peak < LOUD * EASIER ** misses) return miss();
+    if (beat.loud && tooQuiet(result, misses)) return miss();
     setChecking(true);
     const outcome = await judge(beat.line, take(result.pcm)).catch(() => null);
     setChecking(false);
-    if (!outcome) return miss();
-    if (beat.rising && rises(result.pcm)) return setTold({ kind: "rising", shown: beat.rising });
+    if (!outcome && !asked) {
+      setAsked(true);
+      return setTold({ kind: "unclear", shown: { picture: beat.picture, note: "Say it once more." } });
+    }
+    if (outcome && beat.rising && rises(result.pcm)) return setTold({ kind: "rising", shown: beat.rising });
     nativeBridge.haptic("success");
-    const off = outcome.result.syllables.flatMap(({ index, verdict }) => (verdict === "amber" || verdict === "red" ? [index] : []));
-    setTold({ kind: "then", shown: beat.then, off });
+    setTold({ kind: "then", shown: beat.then, off: outcome ? worthHearing(outcome) : [] });
   }
 
   return (
@@ -347,9 +346,9 @@ function Ordering({ want, pair, help, ask, picture, onBrought, onwards }: Orderi
     if (result.kind === "told") return;
     if (result.kind === "silent") return setLost("silent");
     setChecking(true);
-    const which = await whichOf([pair[0].line, pair[1].line], take(result.pcm)).catch(() => "unclear" as const);
+    const which = await whichOf([pair[0].line, pair[1].line], pair[1].id === want.id ? 1 : 0, take(result.pcm)).catch(() => "unclear" as const);
     setChecking(false);
-    if (which === "unclear" || which === "silent") return setLost(which);
+    if (which === "unclear") return setLost(which);
     bring(pair[which]);
   }
 
@@ -387,7 +386,7 @@ function Ordering({ want, pair, help, ask, picture, onBrought, onwards }: Orderi
             <DishTiles dishes={pair} label="Then tap what you said." onPick={bring} />
           </Speak>
         )}
-        {lost === "unclear" && !checking && <DishTiles dishes={pair} label="Or tap what you said." onPick={bring} />}
+        {lost && !checking && <DishTiles dishes={pair} label="Or tap what you said." onPick={bring} />}
       </div>
     </>
   );

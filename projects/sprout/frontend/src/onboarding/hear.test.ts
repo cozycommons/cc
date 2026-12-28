@@ -1,5 +1,4 @@
 import { describe, expect, test } from "vitest";
-import { trackF0 } from "../pitch";
 import { copiedPair, countSyllables, voiceRefOf } from "./hear";
 
 const RATE = 16_000;
@@ -26,7 +25,16 @@ function join(...parts: Float32Array[]): Float32Array {
   return out;
 }
 
-const say = (first: Float32Array, second: Float32Array, gapMs = 250) => trackF0(join(silence(200), first, silence(gapMs), second, silence(200)), RATE);
+const say = (first: Float32Array, second: Float32Array, gapMs = 250) => join(silence(200), first, silence(gapMs), second, silence(200));
+const copied = (pcm: Float32Array, lane: "cantonese" | "mandarin") => copiedPair(pcm, RATE, lane);
+/** Loud but without a pitch, like the creak at the bottom of a falling word. */
+function creak(ms: number): Float32Array {
+  let seed = 7;
+  return Float32Array.from({ length: (RATE * ms) / 1000 }, () => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return (seed / 1_073_741_824 - 1) * 0.3;
+  });
+}
 
 describe("counting syllables", () => {
   test("silence is none, and each swell of the voice is one", () => {
@@ -47,20 +55,39 @@ describe("copying the first pair", () => {
   const [level, rising, falling] = [voice(220, 220, 350), voice(170, 230, 350), voice(240, 160, 350)];
 
   test("Cantonese goes from level to rising, and Mandarin from level to falling", () => {
-    expect(copiedPair(say(level, rising), "cantonese")).toBe("yes");
-    expect(copiedPair(say(level, falling), "mandarin")).toBe("yes");
+    expect(copied(say(level, rising), "cantonese")).toBe("yes");
+    expect(copied(say(level, falling), "mandarin")).toBe("yes");
   });
 
   test("the same tune twice, or the pair backwards, is a miss", () => {
-    expect(copiedPair(say(level, level), "cantonese")).toBe("no");
-    expect(copiedPair(say(rising, level), "cantonese")).toBe("no");
-    expect(copiedPair(say(level, level), "mandarin")).toBe("no");
-    expect(copiedPair(say(falling, level), "mandarin")).toBe("no");
+    expect(copied(say(level, level), "cantonese")).toBe("no");
+    expect(copied(say(rising, level), "cantonese")).toBe("no");
+    expect(copied(say(level, level), "mandarin")).toBe("no");
+    expect(copied(say(falling, level), "mandarin")).toBe("no");
+  });
+
+  test("when it cannot tell, nothing is held against the learner", () => {
+    const slight = [voice(200, 215, 350), voice(200, 186, 350)];
+    expect(copied(say(level, slight[0]), "cantonese")).toBe("unasked");
+    expect(copied(say(level, slight[1]), "mandarin")).toBe("unasked");
+    expect(copied(say(voice(220, 220, 110), voice(220, 220, 110)), "cantonese")).toBe("unasked");
+    expect(copied(join(silence(200), voice(200, 200, 700), silence(200)), "mandarin")).toBe("unasked");
+    expect(copied(say(level, join(voice(220, 216, 200), creak(200))), "mandarin")).toBe("unasked");
+  });
+
+  test("a second word that starts far lower is not called the same tune, even when it hardly rises", () => {
+    expect(copied(say(voice(258, 252, 350), voice(190, 160, 350)), "cantonese")).toBe("unasked");
+  });
+
+  test("a quiet voice is copied as well as a loud one", () => {
+    const faint = (pcm: Float32Array) => pcm.map((value) => value * 0.04);
+    expect(copied(faint(say(level, rising)), "cantonese")).toBe("yes");
+    expect(copied(faint(say(level, falling)), "mandarin")).toBe("yes");
   });
 
   test("a deep voice passes the same way, and silence says nothing", () => {
-    expect(copiedPair(say(voice(110, 110, 350), voice(120, 80, 350)), "mandarin")).toBe("yes");
-    expect(copiedPair(trackF0(silence(1_000), RATE), "mandarin")).toBe("unasked");
+    expect(copied(say(voice(110, 110, 350), voice(120, 80, 350)), "mandarin")).toBe("yes");
+    expect(copied(silence(1_000), "mandarin")).toBe("unasked");
   });
 });
 

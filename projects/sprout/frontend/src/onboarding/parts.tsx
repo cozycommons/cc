@@ -515,7 +515,7 @@ export function TunePart({ lane, clock, cut, player, listener, onEnd }: PartProp
         });
       if (!turn?.started) return onEnd(done, "unasked", null, []);
       const track = trackF0(turn.pcm, turn.sampleRate);
-      onEnd(done, copiedPair(track, lane), null, voicedHz(track));
+      onEnd(done, copiedPair(turn.pcm, turn.sampleRate, lane, track), null, voicedHz(track));
     });
   }
 

@@ -55,7 +55,7 @@ const ear: Ear = {
   listen: async () => hears.shift() ?? { kind: "silent" },
   stop: () => {},
 };
-const heard = (pcm: Float32Array, peak = 0.6): Heard => ({ kind: "heard", pcm, peak });
+const heard = (pcm: Float32Array, peak = 0.6): Heard => ({ kind: "heard", pcm, peak, before: null });
 
 function Harness({ beat, lane, onNext, onKeep }: { beat: Beat; lane: StoryLane; onNext: () => void; onKeep: (id: string) => void }) {
   const [kept, setKept] = useState<ReadonlySet<string>>(new Set());
@@ -149,6 +149,7 @@ describe("the waiter brings what the tune said", () => {
     hears = [{ kind: "silent" }];
     await press("Say it");
     expect(text()).toContain("Nothing heard.");
+    expect(text()).toContain("Or tap what you said.");
     expect(onKeep).not.toHaveBeenCalled();
     expect(button("Say it again")).toBeDefined();
     await press("Not now");
@@ -183,6 +184,33 @@ describe("a speaking turn has consequences", () => {
     expect(scene()).toBe("m-bus-stops");
     await press("Next");
     expect(onNext).toHaveBeenCalledTimes(1);
+  });
+
+  test("a shout is never called too quiet twice", async () => {
+    await show("one-word", "cantonese", "say-bus");
+    hears = [heard(sing("cantonese", [4, 6, 5, 6, 4, 1]), 0.1), heard(sing("cantonese", [4, 6, 5, 6, 4, 1]), 0.1)];
+    await press("Shout it");
+    await press("Again");
+    await press("Shout it");
+    expect(scene()).toBe("m-bus-stops");
+  });
+
+  test("a voice nobody could make out is asked once more, and then the story goes on", async () => {
+    await show("one-word", "cantonese", "say-lift");
+    let seed = 7;
+    const breath = Float32Array.from({ length: RATE }, () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return (seed / 1_073_741_824 - 1) * 0.1;
+    });
+    hears = [heard(breath), heard(breath)];
+    await press("Say it");
+    expect(text()).toContain("Say it once more.");
+    expect(text()).not.toContain("Nothing heard.");
+    expect(scene()).not.toBe("m-lift-shut");
+    await press("Again");
+    await press("Say it");
+    expect(scene()).toBe("m-lift-open");
+    expect(text()).not.toContain("marked part");
   });
 
   test("the neighbour answers a sinking ending and is puzzled by a rising one", async () => {
