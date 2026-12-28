@@ -8,7 +8,9 @@ from typing import Any, Callable, Protocol
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.requests import HTTPConnection
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 from .origin import public_websocket_origin
@@ -27,9 +29,13 @@ from .room_base import (
     env_int,
     room_store,
     wt_relay_descriptor,
+    wt_relay_known_peers,
+    wt_relay_look,
     wt_relay_notify_start,
+    wt_relay_ready,
 )
 from .store import Store
+from .web_profiles import verify_launch_ticket
 
 GAME_ID = "openbf"
 PROTOCOL = 13
@@ -39,6 +45,8 @@ MAX_PEER_ID = 0xFFFF
 MAX_BOTS = 32
 KICK_COOLDOWN_SECONDS = 60.0
 ENGINE_ASSET = "web/openbf/pkg/game_bg.wasm"
+# A package whose page can play over the Go relay has this file.
+WT_RELAY_ASSET = "web/openbf/wt-relay.json"
 RELAY_TICKET_PREFIX = "or."
 
 BUILD_ID_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
@@ -80,8 +88,8 @@ MAPS: dict[str, OpenbfMap] = {
     "bf1_rhn2": OpenbfMap("Rhen Var: Citadel", "bf1", {"con": BOTH}),
     "bf1_yav1": OpenbfMap("Yavin 4: Temple", "bf1", {"con": BOTH}),
     "bf1_yav2": OpenbfMap("Yavin 4: Arena", "bf1", {"con": BOTH}),
-    "tat2": OpenbfMap("Tatooine: Mos Eisley", "bf2", {"con": BOTH, "ctf": BOTH, "eli": GCW, "hunt": GCW}),
-    "bf2_cor1": OpenbfMap("Coruscant: Jedi Temple", "bf2", {"con": BOTH, "ctf": BOTH, "eli": GCW}),
+    "tat2": OpenbfMap("Tatooine: Mos Eisley", "bf2", {"con": BOTH, "ctf": BOTH, "hunt": GCW}),
+    "bf2_cor1": OpenbfMap("Coruscant: Jedi Temple", "bf2", {"con": BOTH, "ctf": BOTH}),
     "bf2_dag1": OpenbfMap("Dagobah: Swamp", "bf2", {"con": BOTH, "ctf": BOTH}),
     "bf2_dea1": OpenbfMap("Death Star: Interior", "bf2", {"con": BOTH, "1flag": BOTH}),
     "bf2_end1": OpenbfMap("Endor: Bunker", "bf2", {"con": GCW, "1flag": GCW, "hunt": GCW}),
@@ -105,6 +113,11 @@ MAPS: dict[str, OpenbfMap] = {
     "bf2_spa8": OpenbfMap("Space Hoth", "bf2", {"ass": GCW, "1flag": GCW}),
     "bf2_spa9": OpenbfMap("Space Tatooine", "bf2", {"ass": GCW, "1flag": GCW}),
 }
+# Heroes fight on any ground map, always in the Galactic Civil War. Survival is waves of enemies on the same maps.
+for _map in MAPS.values():
+    if "con" in _map.mode_eras:
+        _map.mode_eras["eli"] = GCW
+        _map.mode_eras["survival"] = _map.mode_eras["con"]
 GAMES = {"bf2": "Battlefront II", "bf1": "Battlefront I"}
 ERAS = {"cw": "Clone Wars", "gcw": "Galactic Civil War"}
 MODES = {
@@ -114,9 +127,15 @@ MODES = {
     "hunt": "Hunt",
     "ass": "Assault",
     "eli": "Hero Assault",
+    "survival": "Survival",
 }
+# What a room plays: one battle with the settings below, the galaxy planet by planet, or the story's missions.
+KINDS = ("battle", "galactic", "story")
+CONQUEST_SIDES = ("all", "imp", "rep", "cis")
+# Rise of the Empire's 18 missions, then the 16 battles of the first game's story.
+MISSION_COUNT = 34
 REFUSED_MODES = {
-    "campaign": "Campaign is single-player only in openbf.",
+    "campaign": "The story is a kind of room, not a game mode.",
     "xl": "XL is available in single-player Instant Action only.",
 }
 DIFFICULTIES = ("easy", "normal", "hard", "elite")
@@ -148,6 +167,9 @@ class RelayListener(Protocol):
 
 @dataclass
 class OpenbfSettings:
+    kind: str = "battle"
+    scenario: str = "all"
+    mission: int = 0
     map_name: str = "tat2"
     era: str = "gcw"
     mode: str = "con"
@@ -170,6 +192,7 @@ class OpenbfMember:
     joined_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
     loading_until: float = 0.0
+    wt_missed: bool = False
 
 
 @dataclass
@@ -184,6 +207,8 @@ class OpenbfRoom:
     banned: set[str] = field(default_factory=set)
     kicked: dict[str, float] = field(default_factory=dict)
     engine: str | None = None
+    # Every player of a room is on one relay, picked when the room is made: the Go one, or the one in this process.
+    wt_relay: bool = False
     members: dict[str, OpenbfMember] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
 
@@ -196,6 +221,12 @@ class RelaySeat:
 
 
 def validate_settings(settings: OpenbfSettings) -> None:
+    if settings.kind not in KINDS:
+        raise HTTPException(400, "Unknown kind of openbf room.")
+    if settings.scenario not in CONQUEST_SIDES:
+        raise HTTPException(400, "Unknown side for Galactic Conquest.")
+    if not 0 <= settings.mission < MISSION_COUNT:
+        raise HTTPException(400, "Unknown story mission.")
     if settings.mode in REFUSED_MODES:
         raise HTTPException(400, REFUSED_MODES[settings.mode])
     if settings.mode not in MODES:
@@ -244,6 +275,27 @@ class OpenbfRoomHub(BaseRoomHub):
         self.rooms: dict[str, OpenbfRoom] = {}
         self.relay: RelayListener | None = None
         self.active_engine: str | None = None
+        self.engine_has_wt = False
+
+    def on_wt_relay(self, room: OpenbfRoom) -> bool:
+        return room.wt_relay
+
+    def wt_looked(self, room: OpenbfRoom, live: set[str], now: float) -> None:
+        # Nobody may have looked for an hour, and everyone drops for a moment when the relay restarts: the time
+        # a missing player has to come back starts at the first look that misses them.
+        super().wt_looked(room, live, now)
+        for member in room.members.values():
+            missed = member.user_id not in live
+            if missed and not member.wt_missed:
+                member.last_seen_at = now
+            member.wt_missed = missed
+
+    def wt_joined(self, member: OpenbfMember) -> None:
+        super().wt_joined(member)
+        member.wt_missed = False
+
+    def wt_rooms(self) -> list[str]:
+        return [code for code, room in self.rooms.items() if room.wt_relay]
 
     def _relay_member_key(self, member: OpenbfMember) -> int:
         return member.peer_id
@@ -252,10 +304,13 @@ class OpenbfRoomHub(BaseRoomHub):
         validate_settings(settings)
 
     def code_prefix(self, settings: Any) -> str:
-        return settings.map_name.replace("_", "-")
+        return {"galactic": "conquest", "story": "story"}.get(settings.kind, settings.map_name.replace("_", "-"))
 
     def describe(self, s: Any) -> dict[str, Any]:
         return {
+            "kind": s.kind,
+            "scenario": s.scenario,
+            "mission": s.mission,
             "map": s.map_name,
             "map_label": MAPS[s.map_name].label,
             "game": MAPS[s.map_name].game,
@@ -276,6 +331,7 @@ class OpenbfRoomHub(BaseRoomHub):
 
     def serialize(self, room: OpenbfRoom, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         members = sorted(room.members.values(), key=lambda m: m.peer_id)
+        wt_peers = wt_relay_known_peers(room.code) if room.wt_relay else set()
         return {
             "code": room.code,
             "game": self.game_id,
@@ -294,7 +350,7 @@ class OpenbfRoomHub(BaseRoomHub):
                     "peer_id": m.peer_id,
                     "ready": m.ready,
                     "is_host": m.user_id == room.host_user_id,
-                    "connected": m.relay_connected,
+                    "connected": m.relay_connected or m.user_id in wt_peers,
                 }
                 for m in members
             ],
@@ -305,12 +361,12 @@ class OpenbfRoomHub(BaseRoomHub):
         rooms = sorted(self.rooms.values(), key=lambda r: r.created_at, reverse=True)
         return [self.serialize(room, viewer_user_id=viewer_user_id) for room in rooms]
 
-    def create(self, *, user_id: str, name: str, settings: Any) -> dict[str, Any]:
+    def create(self, *, user_id: str, name: str, settings: Any, wt_relay: bool = False) -> dict[str, Any]:
         self.validate(settings)
         self._check_create_capacity(user_id)
         now = self.clock()
         code = self._allocate_code(self.code_prefix(settings))
-        room = OpenbfRoom(code=code, host_user_id=user_id, settings=settings, created_at=now)
+        room = OpenbfRoom(code=code, host_user_id=user_id, settings=settings, wt_relay=wt_relay, created_at=now)
         room.members[user_id] = OpenbfMember(
             user_id=user_id, name=name, peer_id=HOST_PEER_ID, ready=True, joined_at=now, last_seen_at=now,
         )
@@ -423,7 +479,9 @@ async def note_active_engine(conn: HTTPConnection, hub: OpenbfRoomHub = Depends(
     packages = getattr(conn.app.state, "arcade_packages", None)
     bundle = packages.loaded.get(packages.active) if packages else None
     if bundle:
-        hub.active_engine = bundle.manifest["assets"].get(ENGINE_ASSET, {}).get("file")
+        assets = bundle.manifest["assets"]
+        hub.active_engine = assets.get(ENGINE_ASSET, {}).get("file")
+        hub.engine_has_wt = WT_RELAY_ASSET in assets
 
 
 def relay_url(conn: HTTPConnection, code: str) -> str:
@@ -432,6 +490,9 @@ def relay_url(conn: HTTPConnection, code: str) -> str:
 
 class CreateOpenbfRoomRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    kind: str = "battle"
+    scenario: str = "all"
+    mission: int = Field(default=0, ge=0, lt=MISSION_COUNT)
     map: str = "tat2"
     era: str = "gcw"
     mode: str = "con"
@@ -444,13 +505,16 @@ class CreateOpenbfRoomRequest(BaseModel):
 
     def settings(self) -> OpenbfSettings:
         return OpenbfSettings(
-            map_name=self.map, era=self.era, mode=self.mode, bots=self.bots, difficulty=self.difficulty,
+            kind=self.kind, scenario=self.scenario, mission=self.mission, map_name=self.map, era=self.era, mode=self.mode, bots=self.bots, difficulty=self.difficulty,
             cheats=self.cheats, awards=self.awards, build_id=self.build_id, protocol=self.protocol,
         )
 
 
 class UpdateOpenbfRoomRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    kind: str | None = None
+    scenario: str | None = None
+    mission: int | None = Field(default=None, ge=0, lt=MISSION_COUNT)
     map: str | None = None
     era: str | None = None
     mode: str | None = None
@@ -468,10 +532,15 @@ class UpdateOpenbfRoomRequest(BaseModel):
         return raw
 
 
-router = APIRouter(prefix="/openbf", tags=["arcade-openbf"], dependencies=[Depends(note_active_engine)])
+class RefreshWtTicketRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    room: str = Field(min_length=4, max_length=32)
 
 
-@router.get("/meta")
+_openbf_router = APIRouter(prefix="/openbf", tags=["arcade-openbf"], dependencies=[Depends(note_active_engine)])
+
+
+@_openbf_router.get("/meta")
 async def openbf_meta(_user=Depends(current_user), hub: OpenbfRoomHub = Depends(openbf_hub)):
     return {
         "game": GAME_ID,
@@ -498,7 +567,7 @@ async def openbf_meta(_user=Depends(current_user), hub: OpenbfRoomHub = Depends(
     }
 
 
-@router.post("/rooms")
+@_openbf_router.post("/rooms")
 async def create_openbf_room(
     payload: CreateOpenbfRoomRequest | None = None,
     user=Depends(current_user),
@@ -506,10 +575,11 @@ async def create_openbf_room(
     hub: OpenbfRoomHub = Depends(openbf_hub),
 ):
     name = await display_name(state, str(user.id))
-    return hub.create(user_id=str(user.id), name=name, settings=(payload or CreateOpenbfRoomRequest()).settings())
+    wt_relay = hub.engine_has_wt and await run_in_threadpool(wt_relay_ready)
+    return hub.create(user_id=str(user.id), name=name, settings=(payload or CreateOpenbfRoomRequest()).settings(), wt_relay=wt_relay)
 
 
-@router.patch("/rooms/{code}")
+@_openbf_router.patch("/rooms/{code}")
 async def update_openbf_room(
     code: str,
     payload: UpdateOpenbfRoomRequest,
@@ -519,9 +589,15 @@ async def update_openbf_room(
     return hub.update_settings(checked_code(code), user_id=str(user.id), changes=payload.changes())
 
 
+async def look_at(codes: list[str]) -> None:
+    if codes:
+        await run_in_threadpool(wt_relay_look, codes)
+
+
 def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *, fallback_name: str) -> None:
     @router.get("/rooms")
     async def list_rooms(user=Depends(current_user), hub: OpenbfRoomHub = Depends(hub_of)):
+        await look_at(hub.wt_rooms())
         return {"rooms": hub.list_rooms(viewer_user_id=str(user.id))}
 
     @router.get("/rooms/{code}")
@@ -534,6 +610,7 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
     ):
         checked_code(code, hub.label)
         name = await display_name(state, str(user.id), fallback_name)
+        await look_at([code] if code in hub.wt_rooms() else [])
         room = hub.join(code, user_id=str(user.id), name=name)
         me = next(m for m in room["members"] if m["user_id"] == str(user.id))
         ticket = issue_relay_ticket(code, str(user.id))
@@ -550,11 +627,11 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
             user_id=str(user.id),
             profile="peer16",
             seat_id=int(me["peer_id"]),
-            is_host=bool(me.get("host")),
+            is_host=bool(me.get("is_host")),
             name=name,
             max_players=int(room.get("max_players") or 16),
             membership_seq=member_obj.membership_seq if member_obj is not None else 0,
-        )
+        ) if room_obj is not None and room_obj.wt_relay else None
         if wt_info is not None:
             relay_info["wt"] = wt_info
         return {
@@ -610,4 +687,51 @@ def add_member_routes(router: APIRouter, hub_of: Callable[..., OpenbfRoomHub], *
         return hub.close(checked_code(code, hub.label), user_id=str(user.id))
 
 
-add_member_routes(router, openbf_hub, fallback_name="Trooper")
+add_member_routes(_openbf_router, openbf_hub, fallback_name="Trooper")
+
+router = APIRouter(tags=["arcade-openbf"])
+router.include_router(_openbf_router)
+
+_WT_REFRESH_HEADERS = {
+    "Cache-Control": "private, no-store",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+@router.post("/w/{launch_ticket}/relay-ticket", include_in_schema=False)
+async def refresh_openbf_wt_ticket(
+    launch_ticket: str,
+    payload: RefreshWtTicketRequest,
+    hub: OpenbfRoomHub = Depends(openbf_hub),
+):
+    claims = verify_launch_ticket(launch_ticket)
+    if claims is None or claims["game"] != GAME_ID:
+        raise HTTPException(404)
+    code = checked_code(payload.room, hub.label)
+    user_id = claims["user_id"]
+    asking = code in hub.rooms and hub.rooms[code].members.get(user_id)
+    if asking:
+        asking.last_seen_at = hub.clock()
+    hub.sweep()
+    room = hub.rooms.get(code)
+    if room is None:
+        raise HTTPException(404, f"{hub.label} room not found or closed.")
+    if user_id in room.banned:
+        raise HTTPException(403, "The host removed you from this room.")
+    member = room.members.get(user_id)
+    if member is None:
+        raise HTTPException(403, "You are no longer in this room.")
+    wt_info = wt_relay_descriptor(
+        code=code,
+        user_id=user_id,
+        profile="peer16",
+        seat_id=int(member.peer_id),
+        is_host=(user_id == room.host_user_id),
+        name=member.name,
+        max_players=hub.max_players,
+        membership_seq=member.membership_seq,
+    ) if room.wt_relay else None
+    if wt_info is None:
+        raise HTTPException(404, "WebTransport relay is not configured.")
+    return JSONResponse(wt_info, headers=_WT_REFRESH_HEADERS)

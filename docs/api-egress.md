@@ -28,15 +28,21 @@ fixed-target TCP 5432 relay because libpq/psql do not use HTTP proxies.
 | `workout.cozycommons.dev` | `projects/commons/backend/workout_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller to their Workout Durable Object through the Apps edge. |
 | `gist.githubusercontent.com` | `projects/commons/backend/espn/team_claims.py:31`, `projects/commons/backend/espn/team_claims.py:56`, public predictions fallback. Overriding `ESPN_PUBLIC_PREDICTIONS_FALLBACK_URL` requires explicitly reviewing and adding its exact hostname. |
 | `api.open-meteo.com` | `projects/commons/backend/bikes/conditions.py`: Central Park hourly forecast (no key), cached 30 min, 4 s timeout, 1 MB cap; failure leaves Cozy Bikes rates unadjusted. |
+| `maps.app.goo.gl`, `goo.gl`, `share.google`, `g.co`, `maps.apple` | Bikes reconstructs short links from validated tokens, reads only redirect headers (HEAD or GET on 405, four hops, 4 s timeout) and parses full destinations locally. |
+| `www.google.com` | Bikes uses GET solely for redirect headers at `/share.google?q=<token>` after a matching share.google redirect. No body is read. Maps and search destinations are parsed locally. |
+| `photon.komoot.io`, `geosearch.planninglabs.nyc` | Bikes supplements local results with Photon (query and approximate location bias) and NYC GeoSearch (address text). No redirects, 2.5 s budget, 256 KiB per response, 10 min cache. |
 | `gbfs.lyft.com` | `projects/commons/backend/bikes/gbfs.py:15`, `projects/commons/backend/bikes/gbfs.py:30`, Citi Bike's public GBFS station feeds via urllib, cached 60 s (status) and 1 h (locations). |
 | `vital.cozycommons.dev` | `projects/commons/backend/vital_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller through the Apps edge to read the public VITAL Brooklyn headcount and weekly baseline. |
-| `sprout.cozycommons.dev` | `projects/commons/backend/sprout_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller to their Sprout Durable Object through the Apps edge. |
+| `sprout.cozycommons.dev` | `projects/commons/backend/sprout_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller to their own Sprout data through the Apps edge. |
+| `perf.cozycommons.dev` | `projects/commons/backend/perf_mcp/agent_tools.py` forwards the signed-in Commons OAuth caller through the Apps edge to read the Perf inbox. It only sends `GET`. |
+| `perf-ingest.cozycommons.dev` | `projects/commons/backend/cozy_perf/ring.py` uploads slow and failed requests once a minute, signed, only when `PERF_INGEST_URL` is set. That address must stay on this host. |
 | `api.partiful.com` | `projects/commons/backend/partiful/partiful_client.py:39`, `projects/commons/backend/partiful/partiful_client.py:142`. `partiful.com` is only an Origin/Referer header. |
 | `identitytoolkit.googleapis.com`, `securetoken.googleapis.com` | `projects/commons/backend/partiful/partiful_client.py:41`, `projects/commons/backend/partiful/partiful_client.py:45`, Firebase token exchange and refresh via the same urllib transport. |
 | `api.twilio.com` | `projects/commons/backend/dice/notifications.py:70` constructs the default `twilio.rest.Client`; `projects/commons/backend/requirements.in:16` locks Twilio through requirements.txt. Twilio 9.6.5 `twilio/rest/api/ApiBase.py:27` constructs `https://api.twilio.com`; `twilio/http/http_client.py:40` creates a Requests Session. No region/edge override is configured. |
 | `account.venmo.com` | `projects/commons/backend/venmo/profiles.py:132`, `projects/commons/backend/venmo/venmo_client.py:71`, HTTPX profile lookup without redirects. |
 | `pics-v3.venmo.com` | `projects/commons/backend/venmo/profiles.py:20` accepts only this image origin; `projects/commons/backend/venmo/photos.py:34` retrieves thumbnails through the same HTTPX client. |
 | `api.github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | `projects/commons/backend/arcade/github_releases.py` fetches verified SHA-256 Arcade release packages on demand from repositories allowlisted in `ARCADE_GITHUB_REPOS` (default: `cozycommons/arcade-games`), stripping `Authorization` on the CDN redirect. |
+| `api.cloudflare.com` | `projects/commons/backend/admin/cloudflare.py` queries Cloudflare's read-only GraphQL Analytics API (`POST /client/v4/graphql`) for Workers and Durable Objects free-tier usage displayed in `/admin` Usage. |
 
 ## Investigated destinations outside this boundary
 
@@ -62,10 +68,12 @@ traffic (`projects/commons/backend/crowdset/r2.py:118`, `projects/commons/backen
 (`projects/commons/backend/crowdset/gpu_updater.py:213`, `:229`) are also outside this API.
 Browser navigation, OAuth callback URLs, image URLs returned to clients, and
 Origin/Referer strings are not API egress. The loopback frontend origins in
-`projects/commons/backend/arcade/routes.py` are player-frame parent allowlist entries used in CSP
+`projects/commons/backend/arcade/origin.py` are player-frame parent allowlist entries used in CSP
 and postMessage checks. They do not initiate API connections and are exempted
-only for that file in the source inventory. Build-time apt/PyPI traffic happens
-before credentials exist and is outside the runtime network policy.
+only for that file in the source inventory. `chefs.cozycommons.dev` is an inbound
+CORS origin in `projects/commons/backend/sousvide/cors.py`, not an API
+connection destination. Build-time apt/PyPI traffic happens before credentials
+exist and is outside the runtime network policy.
 
 ## Boundary and residual risk
 

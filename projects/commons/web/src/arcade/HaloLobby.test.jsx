@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
@@ -206,7 +206,8 @@ describe('HaloLobby', () => {
       calls.push(call);
       if (call === 'GET meta') return { ok: true, json: async () => META };
       if (call === 'GET rooms') return { ok: true, json: async () => ({ rooms }) };
-      if (replies[call]) return { ok: true, json: async () => replies[call] };
+      const reply = typeof replies[call] === 'function' ? await replies[call](opts) : replies[call];
+      if (reply) return { ok: true, json: async () => reply };
       return { ok: false, json: async () => ({ detail: `Unexpected ${call}` }) };
     }));
     const navigateTo = vi.fn();
@@ -372,6 +373,67 @@ describe('HaloLobby', () => {
     expect(navigateTo).toHaveBeenCalledTimes(1);
   });
 
+  it('still launches exactly once when a waiting guest refreshes their session', async () => {
+    const poll = 'GET rooms/blood-abc123';
+    const replies = { [poll]: makeRoom({ is_host: false }) };
+    const { navigateTo, calls } = openAt('/arcade/halo/blood-abc123', { replies });
+    await screen.findByRole('button', { name: 'Waiting for the host' });
+    replies[poll] = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, launch_url: launchUrl('b') });
+    const refresh = () => act(async () => {
+      for (const [notify] of mockOnAuthStateChange.mock.calls) notify('SIGNED_IN', { ...SESSION });
+    });
+    await refresh();
+    expect(navigateTo).toHaveBeenCalledWith(launchUrl('b'));
+    await refresh();
+    expect(calls.filter((call) => call === poll)).toHaveLength(3);
+    expect(navigateTo).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not counter another device’s seat changes during room polls', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const poll = 'GET rooms/blood-abc123';
+      const ready = 'POST rooms/blood-abc123/ready';
+      const replies = { [poll]: makeRoom(), [ready]: makeRoom() };
+      const { calls } = openAt('/arcade/halo/blood-abc123', { replies });
+      await screen.findByLabelText('On this screen');
+      for (const count of [3, 2, 4]) {
+        const next = makeRoom();
+        next.members[0].local_players = count;
+        replies[poll] = next;
+        await act(() => vi.advanceTimersByTimeAsync(1800));
+      }
+      expect(calls.filter((call) => call === poll)).toHaveLength(4);
+      expect(calls).not.toContain(ready);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends a return to one player after the earlier split-screen reservation finishes', async () => {
+    const counts = [];
+    let finish;
+    const replies = {
+      'GET rooms/blood-abc123': makeRoom(),
+      'POST rooms/blood-abc123/ready': ({ body }) => {
+        const count = JSON.parse(body).local_players;
+        counts.push(count);
+        const next = makeRoom();
+        next.members[0].local_players = count;
+        if (count === 3) return new Promise((resolve) => { finish = () => resolve(next); });
+        return next;
+      },
+    };
+    openAt('/arcade/halo/blood-abc123', { replies });
+    const screens = await screen.findByLabelText('On this screen');
+    fireEvent.change(screens, { target: { value: '3' } });
+    await waitFor(() => expect(counts).toEqual([3]));
+    fireEvent.change(screens, { target: { value: '1' } });
+    await act(async () => finish());
+    expect(counts).toEqual([3, 1]);
+    expect(screens.value).toBe('1');
+  });
+
   it('points at the running match when another room holds the server', async () => {
     openAt('/arcade/halo/blood-abc123', { replies: { 'GET rooms/blood-abc123': makeRoom({ server_busy_room: 'chill-9f9f9f' }) } });
     expect((await screen.findByRole('link', { name: 'Join that match' })).getAttribute('href')).toBe('/arcade/halo/chill-9f9f9f?play=1');
@@ -399,6 +461,76 @@ describe('HaloLobby', () => {
     expect(url.origin + url.pathname).toBe('https://play.example.test/arcade/w/wl.tok/');
     expect(Object.fromEntries(url.searchParams)).toEqual({ play: '1', mode: 'campaign', mission: 'b30' });
     expect(new URLSearchParams(url.hash.slice(1)).get('profile')).toBe('wp.tok');
+  });
+
+  it('leaves only after a poll in flight has come back, and polls no more', async () => {
+    const poll = 'GET rooms/blood-abc123';
+    const leave = 'POST rooms/blood-abc123/leave';
+    const replies = { [poll]: makeRoom({ is_host: false }), [leave]: { left: true } };
+    const { calls } = openAt('/arcade/halo/blood-abc123', { replies });
+    const button = await screen.findByRole('button', { name: 'Leave room' });
+    let answer = null;
+    replies[poll] = () => new Promise((resolve) => { answer = () => resolve(makeRoom({ is_host: false })); });
+    await waitFor(() => expect(answer).toBeTruthy(), { timeout: 4000 });
+    fireEvent.click(button);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(calls).not.toContain(leave);
+    answer();
+    expect(await screen.findByText('Invite friends')).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    expect(calls.slice(calls.indexOf(leave))).not.toContain(poll);
+  }, 10000);
+
+  it('stops saying it is dropping you in when the join fails', async () => {
+    const live = makeRoom({ is_host: false, status: 'in_progress', match_seq: 1, needs_relaunch: true });
+    const replies = { 'GET rooms/blood-abc123': live };
+    const { navigateTo } = openAt('/arcade/halo/blood-abc123?play=1', { replies });
+    expect(await screen.findByText('Unexpected POST rooms/blood-abc123/join')).toBeTruthy();
+    expect(screen.queryByText('Dropping you into the match…')).toBeNull();
+    replies['GET rooms/blood-abc123'] = { ...live, total_human_players: 3 };
+    await screen.findByText('Party · 3 players', {}, { timeout: 4000 });
+    expect(screen.getByRole('alert').textContent).toContain('Unexpected POST');
+    replies['POST rooms/blood-abc123/join'] = { ...live, launch_url: launchUrl('d') };
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith(launchUrl('d')));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('restores the previous split-screen count when reserving seats fails', async () => {
+    openAt('/arcade/halo/blood-abc123', { replies: { 'GET rooms/blood-abc123': makeRoom() } });
+    const screens = await screen.findByLabelText('On this screen');
+    fireEvent.change(screens, { target: { value: '3' } });
+    expect((await screen.findByRole('alert')).textContent).toContain('Unexpected POST rooms/blood-abc123/ready');
+    expect(screens.value).toBe('1');
+  });
+
+  it('hides the previous invite when following a link to another room', async () => {
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
+    openAt('/arcade/halo/blood-abc123', { replies: {
+      'GET rooms/blood-abc123': makeRoom({ server_busy_room: 'chill-9f9f9f' }),
+      'GET rooms/chill-9f9f9f': makeRoom({ code: 'chill-9f9f9f', is_host: false }),
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }));
+    const link = `${window.location.origin}/arcade/halo/blood-abc123?play=1`;
+    await screen.findByText(link);
+    fireEvent.click(screen.getByRole('link', { name: 'Join that match' }));
+    await screen.findByRole('button', { name: 'Waiting for the host' });
+    expect(screen.queryByText(link)).toBeNull();
+  });
+
+  it('keeps a selectable invite in the party panel when clipboard access fails', async () => {
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('Denied'));
+    openAt('/arcade/halo/blood-abc123', { replies: { 'GET rooms/blood-abc123': makeRoom() } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }));
+    const link = await screen.findByText(`${window.location.origin}/arcade/halo/blood-abc123?play=1`);
+    expect(screen.getByRole('region', { name: 'Party' }).contains(link)).toBe(true);
+  });
+
+  it('says so when the arcade has no launch link for the game', async () => {
+    const { navigateTo } = openAt('/arcade/halo', { replies: { 'POST sessions': { game: 'halo-ce' } } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
+    expect(await screen.findByText('Halo is not available right now. Try again in a minute.')).toBeTruthy();
+    expect(navigateTo).not.toHaveBeenCalled();
   });
 
   it('says so when the room has closed', async () => {

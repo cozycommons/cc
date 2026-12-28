@@ -22,6 +22,7 @@ from route_usage import (
     RECORD_FUNCTION, REGISTER_FUNCTION, RegisteredRoute, RouteTemplates, RouteUsage, RouteUsageMiddleware,
     UsageKey, UserKey, mark_verified_user, mcp_inventory, register_routes, run_route_usage,
 )
+from tests.jwt_helpers import NamedTokenVerifier
 from trips.routes import current_user
 
 NOW = datetime(2026, 12, 15, 12, 30, tzinfo=timezone.utc)
@@ -42,11 +43,6 @@ class Rpc:
         return SimpleNamespace(execute=lambda: None)
 
 
-class Auth:
-    def get_user(self, token):
-        return SimpleNamespace(user=SimpleNamespace(id=USER_ID) if token == "valid" else None)
-
-
 def text(_request):
     return PlainTextResponse("ok")
 
@@ -54,7 +50,7 @@ def text(_request):
 def build_app():
     usage = RouteUsage(now=lambda: NOW)
     app = FastAPI()
-    app.state.trips_supabase = SimpleNamespace(auth=Auth())
+    app.state.supabase_jwt = NamedTokenVerifier({"valid": {"id": USER_ID}}.get)
     app.add_middleware(RouteUsageMiddleware, usage=usage, templates=RouteTemplates(app))
     router = APIRouter()
 
@@ -299,3 +295,56 @@ def test_migration_keeps_telemetry_tables_server_only():
     views = re.findall(r"CREATE VIEW analytics\.\w+.*?;", sql, re.S)
     sources = {name for view in views for name in re.findall(r"(?:FROM|JOIN) ([\w.]+)", view)}
     assert sources == {f"public.{table}" for table in tables} | {"analytics.users"}
+
+
+def test_middleware_adds_request_id_server_timing_and_logs_5xx(caplog):
+    app, _ = build_app()
+    client = TestClient(app, raise_server_exceptions=False)
+    ok = client.get("/trips/items/7")
+    assert ok.status_code == 200
+    assert ok.headers["x-request-id"]
+    assert ok.headers["server-timing"].startswith("app;dur=")
+
+    echoed = client.get("/trips/items/7", headers={"X-Request-ID": "trace-abc_123"})
+    assert echoed.headers["x-request-id"] == "trace-abc_123"
+
+    with caplog.at_level(logging.WARNING, logger="route_usage"):
+        boom = client.get("/trips/boom?secret=should-not-log")
+    assert boom.status_code == 500
+    assert any('"event":"server_error"' in rec.message and "should-not-log" not in rec.message for rec in caplog.records)
+
+
+def test_launch_trace_links_session_frame_and_probe_without_logging_tickets(caplog):
+    import json
+
+    from cozy_perf.ring import PerfRing
+
+    app = FastAPI()
+    ring = PerfRing()
+    app.add_middleware(RouteUsageMiddleware, usage=RouteUsage(), templates=RouteTemplates(app), perf_ring=ring)
+
+    @app.post("/arcade/sessions")
+    def session():
+        return {}
+
+    @app.get("/arcade/w/{ticket}/{asset_path:path}")
+    def frame(ticket: str, asset_path: str):
+        return PlainTextResponse("game", status_code=404 if ticket == "expired" else 200)
+
+    client = TestClient(app)
+    trace = "4f3a91c07be2d568"
+    with caplog.at_level(logging.INFO, logger="route_usage"):
+        client.post("/arcade/sessions", headers={"X-Request-ID": f"cz-{trace}-1"})
+        first = client.get(f"/arcade/w/private-ticket/?cz_frame={trace}")
+        probe = client.get(f"/arcade/w/expired/?cz_probe={trace}")
+        client.get(f"/arcade/w/private-ticket/game.js?cz_frame={trace}")
+        client.get("/arcade/w/private-ticket/?cz_frame=not-a-trace")
+    assert first.headers["x-request-id"] == f"cz-{trace}-900001"
+    assert probe.headers["x-request-id"] == f"cz-{trace}-900002"
+    events = [json.loads(line) for line in ring.drain()[0]]
+    assert [(e["launch_step"], e["status"]) for e in events] == [("session", 200), ("frame", 200), ("probe", 404)]
+    assert all(e["request_id"].startswith(f"cz-{trace}-") and "first_byte_ms" in e for e in events)
+    logs = [r.message for r in caplog.records if r.name == "route_usage"]
+    assert len(logs) == 3
+    assert "private-ticket" not in str(logs + events)
+    assert "cz_frame=" not in str(logs + events)

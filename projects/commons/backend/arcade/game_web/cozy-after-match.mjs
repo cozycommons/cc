@@ -91,8 +91,8 @@ function rankBox(rank) {
 
 function savedLine(saved, signedIn) {
   if (saved === false) return null;
-  if (!signedIn) return element('p', 'cozy-after-dim', 'Sign in on Cozy Commons to keep your results.');
   if (typeof saved === 'string') return element('p', 'cozy-after-dim', saved);
+  if (!signedIn) return element('p', 'cozy-after-dim', 'Sign in on Cozy Commons to keep your results.');
   if (saved === undefined) return element('p', 'cozy-after-dim', 'Saving…');
   if (saved === null) return element('p', 'cozy-after-dim', 'Not saved yet. It will be sent the next time you play.');
   if (saved.refused) return element('p', 'cozy-after-dim', 'This match could not be saved.');

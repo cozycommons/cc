@@ -1,6 +1,7 @@
 import asyncio
 import json
 from contextlib import suppress
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +20,9 @@ from arcade.bo1_relay import (
 from arcade.bo1_rooms import (
     BROADCAST_IP,
     FRAME_HEADER_BYTES,
+    MAPS,
     MAX_DATAGRAM_BYTES,
+    MP_GAMETYPES,
     ROOM_CODE_RE,
     SUBNET_BROADCAST_IP,
     Bo1RelaySeat,
@@ -103,6 +106,7 @@ def test_bo1_meta_and_player_origin_guard(bo1, monkeypatch):
     assert modes["zm"]["max_players"] == 4
     assert modes["mp"]["max_players"] == 18
     assert meta["client_url"] == "https://bo1.cozycommons.dev/"
+    assert meta["prestige"] is True
     assert meta["client_urls"] == {
         "zm": "https://bo1.cozycommons.dev/",
         "mp": "https://bo1.cozycommons.dev/mp/",
@@ -182,6 +186,11 @@ def test_bo1_solo_game_is_not_offered_to_others(bo1):
     assert listed("alice") == [code] and listed("bob") == []
     assert env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["alone"] is True
 
+    # Alice goes back to the lobby while the game still loads, and opens the room to friends.
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_theater"}).json()["alone"] is False
+    assert listed("bob") == [code]
+
+    env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/start?alone=1")
     env.hub.relay_attach(code, "alice")
     assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"map": "zombie_pentagon"}).json()["alone"] is True
     env.hub.relay_detach(code, "alice")
@@ -191,6 +200,72 @@ def test_bo1_solo_game_is_not_offered_to_others(bo1):
     env.hub.relay_attach(code, "alice")
     assert env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/start").json()["alone"] is False
     assert listed("carol") == [code]
+
+
+def test_bo1_solo_game_the_host_left_before_it_connected_opens_when_they_change_the_match(bo1):
+    env = bo1()
+    code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()["code"]
+    env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/start?alone=1")
+    assert env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/launch").json()["alone"] is True
+
+    changed = env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"mode": "zm", "map": "zombie_theater"})
+
+    assert changed.json()["alone"] is False
+    assert [room["code"] for room in env.as_user("bob").get("/arcade/bo1/rooms").json()["rooms"]] == [code]
+
+
+def test_bo1_kicked_player_comes_back_only_by_asking_after_a_cooldown(bo1):
+    now = [1000.0]
+    env = bo1(Bo1RoomHub(max_rooms=8, clock=lambda: now[0]))
+    path = f"/arcade/bo1/rooms/{env.as_user('alice').post('/arcade/bo1/rooms', json={'mode': 'mp'}).json()['code']}"
+    env.as_user("bob").get(path)
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob"})
+
+    polled = env.as_user("bob").get(path)
+    assert polled.status_code == 403 and polled.json()["detail"]["code"] == "arcade_room.kicked"
+    assert env.as_user("bob").post(f"{path}/join").status_code == 429
+    assert env.as_user("alice").get(path).json()["member_count"] == 1
+
+    now[0] += 61
+    assert env.as_user("bob").get(path).status_code == 403
+    assert env.as_user("bob").post(f"{path}/join").status_code == 200
+    assert env.as_user("bob").get(path).json()["member_count"] == 2
+
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob", "ban": True})
+    now[0] += 61
+    assert env.as_user("bob").post(f"{path}/join").status_code == 403
+
+
+def test_bo1_peers_are_listed_only_to_room_members(bo1):
+    env = bo1()
+    code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "mp"}).json()["code"]
+    path = f"/arcade/bo1/rooms/{code}"
+    for guest in ("bob", "cara"):
+        env.as_user(guest).get(path)
+    for member in ("alice", "bob", "cara"):
+        env.hub.relay_attach(code, member)
+
+    for member in ("alice", "bob", "cara"):
+        listed = env.as_user(member).get(f"{path}/peers")
+        assert listed.status_code == 200
+        assert [peer["user_id"] for peer in listed.json()["peers"]] == ["alice", "bob", "cara"]
+
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "bob"})
+    env.as_user("alice").post(f"{path}/kick", json={"user_id": "cara", "ban": True})
+    room = env.hub.rooms[code]
+    assert "bob" in room.kicked and "cara" in room.banned
+
+    unused = "mp-000000" if code != "mp-000000" else "mp-000001"
+    missing = env.as_user("alice").get(f"/arcade/bo1/rooms/{unused}/peers")
+    assert missing.status_code == 404
+    assert missing.json() == {"detail": "Black Ops 1 room not found or closed."}
+    for user in ("dan", "bob", "cara"):
+        refused = env.as_user(user).get(f"{path}/peers")
+        assert (refused.status_code, refused.content, refused.headers) == (404, missing.content, missing.headers)
+
+    assert list(room.members) == ["alice"]
+    remaining = env.as_user("alice").get(f"{path}/peers")
+    assert [peer["user_id"] for peer in remaining.json()["peers"]] == ["alice"]
 
 
 def test_bo1_mp_room_18_player_cap_and_mode_filtering(bo1):
@@ -544,6 +619,31 @@ def test_bo1_peer_backpressure_and_rate_limit():
     assert peer.allow_datagram(t0 + 0.15) is True
 
 
+def test_bo1_relay_answers_pings_but_closes_a_flood(bo1):
+    env = bo1(limits=Bo1RelayLimits(controls_per_s=0.0, control_burst=2, max_control_drops=2))
+    code = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "zm"}).json()["code"]
+    ticket = env.as_user("alice").get(f"/arcade/bo1/rooms/{code}").json()["relay"]["ticket"]
+    _ctx, ws, _hello = connect_bo1(env, code, ticket)
+    for _ in range(5):
+        ws.send_json({"type": "ping"})
+    assert ws.receive_json() == {"type": "pong"}
+    assert ws.receive_json() == {"type": "pong"}
+    with pytest.raises(WebSocketDisconnect) as closed:
+        ws.receive_json()
+    assert closed.value.code == 4429
+
+
+def test_bo1_unread_replies_are_bounded():
+    seat = Bo1RelaySeat(user_id="bob", ip=ip_from_octet(2), ip_text=ip_text(ip_from_octet(2)), is_host=False, name="Woods", max_players=4)
+    peer = Bo1Peer(websocket=None, code="zm-123456", seat=seat, limits=Bo1RelayLimits(control_queue=3))
+    for _ in range(3):
+        peer.send_control({"type": "pong"})
+    assert peer.closing is None
+    peer.send_control({"type": "pong"})
+    assert peer.closing == (4429, "control queue overflow")
+    assert not peer.control
+
+
 def test_bo1_room_survives_a_background_tab_and_a_slow_first_launch():
     now = {"t": 2000.0}
     hub = Bo1RoomHub(clock=lambda: now["t"])
@@ -555,3 +655,43 @@ def test_bo1_room_survives_a_background_tab_and_a_slow_first_launch():
     now["t"] += 120.0
     hub.sweep()
     assert code not in hub.rooms
+
+
+def test_bo1_page_names_every_multiplayer_map():
+    page = (Path(__file__).parent.parent / "arcade/bo1_web/board.mjs").read_text(encoding="utf-8")
+    for key, entry in MAPS.items():
+        if entry.mode == "mp":
+            assert f"{key}: '{entry.label}'" in page
+
+
+def test_bo1_page_names_every_multiplayer_mode():
+    page = (Path(__file__).parent.parent / "arcade/bo1_web/board.mjs").read_text(encoding="utf-8")
+    for gametype in MP_GAMETYPES:
+        assert f"  {gametype}: {{ label: " in page
+
+
+def test_bo1_room_shows_how_much_of_the_map_each_player_has(bo1):
+    env = bo1()
+    created = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "mp", "map": "mp_nuked"}).json()
+    path = f"/arcade/bo1/rooms/{created['code']}"
+    env.as_user("bob").get(path)
+
+    def files():
+        return {m["user_id"]: m["files"] for m in env.as_user("alice").get(path).json()["members"]}
+
+    def report(user, map_name, percent):
+        return env.as_user(user).post(f"{path}/files", json={"map": map_name, "percent": percent}).status_code
+
+    assert files() == {"alice": None, "bob": None}
+    assert report("bob", "mp_nuked", 64) == 200
+    assert files() == {"alice": None, "bob": 64}
+    listed = env.as_user("cara").get("/arcade/bo1/rooms").json()["rooms"][0]["members"]
+    assert [m["files"] for m in listed] == [None, None]
+    env.as_user("alice").patch(path, json={"map": "mp_villa"})
+    assert files()["bob"] is None
+    assert report("bob", "mp_villa", 100) == 200
+    assert files()["bob"] == 100
+    assert report("bob", "mp_villa", None) == 200
+    assert files()["bob"] is None
+    assert report("cara", "mp_villa", 1) == 403
+    assert [report("bob", "mp_villa", percent) for percent in (-1, 101, "all")] == [422, 422, 422]

@@ -114,6 +114,66 @@ describe("edge ingress", () => {
     },
   );
 
+  it.each([502, 503, 504, "network"] as const)("retries the authorization check after a brief %s failure", async (failure) => {
+    if (failure === "network") managerFetch.mockRejectedValueOnce(new Error("network"));
+    else managerFetch.mockResolvedValueOnce(new Response("restarting", { status: failure }));
+    managerFetch.mockResolvedValueOnce(Response.json(allow));
+    binding.mockResolvedValue(new Response("app"));
+    const response = await request("/save", { method: "POST", body: "one" });
+    expect(response.status).toBe(200);
+    expect(managerFetch).toHaveBeenCalledTimes(2);
+    expect(managerFetch.mock.calls[0]?.[1]?.body).toBe(managerFetch.mock.calls[1]?.[1]?.body);
+    expect(binding).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([200, 401, 500])("does not repeat an authorization check answered with %s", async (status) => {
+    managerFetch.mockResolvedValue(new Response("{", { status }));
+    expect((await request()).status).toBe(503);
+    expect(managerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("never repeats an app or sign-in request", async () => {
+    managerFetch.mockResolvedValueOnce(Response.json(allow));
+    binding.mockRejectedValue(new Error("app"));
+    expect((await request("/save", { method: "POST", body: "one" })).status).toBe(503);
+    expect(binding).toHaveBeenCalledTimes(1);
+    managerFetch.mockReset().mockRejectedValue(new Error("network"));
+    expect((await request("/_commons/complete?code=one")).status).toBe(503);
+    expect(managerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a page visit a waiting page that reloads itself, without echoing the address", async () => {
+    managerFetch.mockResolvedValue(new Response("down", { status: 500 }));
+    const response = await request("/road?x=%3Cscript%3E", { headers: { "Sec-Fetch-Dest": "document" } });
+    const page = await response.text();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("retry-after")).toBe("5");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(page).toContain('<meta http-equiv="refresh" content="5">');
+    expect(page).not.toMatch(/script|road/);
+    expect(page).not.toContain(manager);
+  });
+
+  it("restarts a failed sign-in from the app's front page", async () => {
+    managerFetch.mockResolvedValue(new Response("down", { status: 502 }));
+    const page = await (await request("/_commons/complete?code=one", { headers: { Accept: "text/html" } })).text();
+    expect(page).toContain('content="5;url=/"');
+    expect(page).not.toContain("code=one");
+  });
+
+  it.each([
+    ["GET", { "Sec-Fetch-Dest": "empty", Accept: "text/html" }],
+    ["GET", { Accept: "application/json" }],
+    ["POST", { "Sec-Fetch-Dest": "document" }],
+  ])("keeps the plain 503 for a %s with %o", async (method, headers) => {
+    managerFetch.mockResolvedValue(new Response("down", { status: 500 }));
+    const response = await request("/api/data", { method, headers });
+    expect(response.status).toBe(503);
+    expect(await response.text()).toBe("Service Unavailable");
+  });
+
   it("fails closed when the manager request deadline fires", async () => {
     const signal = AbortSignal.abort(new DOMException("Timed out", "TimeoutError"));
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(signal);
@@ -124,14 +184,43 @@ describe("edge ingress", () => {
     const response = await request();
     expect(response.status).toBe(503);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(timeout).toHaveBeenCalledWith(12_000);
+    expect(timeout).toHaveBeenCalledWith(8_000);
     expect(binding).not.toHaveBeenCalled();
+  });
+
+  it("asks a slow manager once, so the whole check stays inside one time limit", async () => {
+    const clock = vi.spyOn(Date, "now");
+    let now = 0;
+    clock.mockImplementation(() => now);
+    managerFetch.mockImplementation(async () => {
+      now += 5_000;
+      return new Response("Sign-in could not be checked", { status: 503 });
+    });
+    const response = await request("/api/data");
+    clock.mockRestore();
+    expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("5");
+    expect(managerFetch).toHaveBeenCalledTimes(1);
+    expect(binding).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ ...allow, test_account: true }, "1"],
+    [allow, null],
+    [{ ...allow, test_account: false }, null],
+    [{ ...allow, role: "public", user_id: null, public_route: true, test_account: true }, null],
+  ])("marks a test account only on the manager's word: %o", async (decision, mark) => {
+    managerFetch.mockResolvedValue(Response.json(decision));
+    binding.mockResolvedValue(new Response("app"));
+    await request("/api/data", { headers: { "X-Commons-App-Test-Account": "1" } });
+    expect(binding.mock.calls[0]?.[0].headers.get("x-commons-app-test-account")).toBe(mark);
   });
 
   it("fails closed when the Commons relay receives a manager error", async () => {
     managerFetch.mockResolvedValue(new Response("internal error", { status: 502 }));
     const response = await request("/_commons/login");
     expect(response.status).toBe(503);
+    expect(response.headers.get("retry-after")).toBe("1");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(binding).not.toHaveBeenCalled();
   });
@@ -220,7 +309,7 @@ describe("edge ingress", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-    expect(response.headers.get("content-security-policy")).toBe("default-src 'self', frame-ancestors 'self'");
+    expect(response.headers.get("content-security-policy")).toBe("default-src 'self', frame-ancestors 'self' https://cozycommons.dev");
     expect(response.headers.has("access-control-allow-origin")).toBe(false);
     expect(response.headers.has("access-control-allow-credentials")).toBe(false);
     expect(response.headers.getSetCookie()).toEqual(["exact=1; Path=/", "preferences=light; Path=/"]);
@@ -319,7 +408,7 @@ describe("edge ingress", () => {
       expect(response.headers.has("surrogate-control")).toBe(false);
       expect(response.headers.get("cross-origin-resource-policy")).toBe("same-origin");
       expect(response.headers.get("referrer-policy")).toBe("no-referrer");
-      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self'");
+      expect(response.headers.get("content-security-policy")).toBe("frame-ancestors 'self' https://cozycommons.dev");
       expect(response.headers.has("access-control-allow-origin")).toBe(false);
       expect(response.headers.has("access-control-allow-credentials")).toBe(false);
     },
@@ -551,6 +640,80 @@ describe("immutable private blob caching exception", () => {
     binding.mockResolvedValue(new Response("x", { status, headers: { "Cache-Control": cacheControl } }));
 
     const response = await request(path);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+});
+
+describe("build files of a public app", () => {
+  const file = "/assets/index-BUkpEhwE.js";
+  const anonymous = { action: "allow", role: "public", user_id: null, public_route: true };
+  const signedIn = { headers: { cookie: "__Host-commons-session=live; theme=dark" } };
+  const script = () => new Response("code", { headers: { "Content-Type": "text/javascript", "Cache-Control": "public, max-age=0, must-revalidate" } });
+  const sprout = (path: string, init: RequestInit) => {
+    vi.stubGlobal("fetch", managerFetch);
+    return worker.fetch(new Request("https://sprout.cozycommons.dev" + path, init), { ...env, SPROUT: { fetch: binding } });
+  };
+  const askedCookies = () => managerFetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).cookie);
+
+  it("are fetched without the sign-in and kept by the browser", async () => {
+    managerFetch.mockResolvedValue(Response.json(anonymous));
+    binding.mockResolvedValue(script());
+    const response = await sprout(file, signedIn);
+    expect(await response.text()).toBe("code");
+    expect(askedCookies()).toEqual([null]);
+    expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(response.headers.has("vary")).toBe(false);
+    const forwarded = binding.mock.calls[0]?.[0];
+    expect(forwarded?.headers.has("x-commons-app-user")).toBe(false);
+    expect(forwarded?.headers.get("cookie")).toBe("theme=dark");
+  });
+
+  it("fall back to the sign-in when the owner has made the app private", async () => {
+    managerFetch
+      .mockResolvedValueOnce(Response.json({ action: "redirect", location: "/_commons/login" }))
+      .mockResolvedValueOnce(Response.json(allow));
+    binding.mockResolvedValue(script());
+    const response = await sprout(file, signedIn);
+    expect(response.status).toBe(200);
+    expect(askedCookies()).toEqual([null, "__Host-commons-session=live"]);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it.each([
+    ["signed out", {}, () => Response.json({ action: "deny", status: 403, detail: "Private" }), 403],
+    ["in maintenance", signedIn, () => new Response("", { status: 500 }), 503],
+  ])("are asked about once when a second answer would be the same (%s)", async (_, init, answer, status) => {
+    managerFetch.mockImplementation(async () => answer());
+    expect((await sprout(file, init)).status).toBe(status);
+    expect(askedCookies()).toEqual([null]);
+  });
+
+  it("never keep the page that stands in for a missing file", async () => {
+    managerFetch.mockResolvedValue(Response.json(anonymous));
+    binding.mockResolvedValue(new Response("<!doctype html>", {
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=0, must-revalidate" },
+    }));
+    const response = await sprout(file, signedIn);
+    expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+  });
+
+  it.each([
+    ["/assets/logo.svg", signedIn],
+    ["/api/assets/index-BUkpEhwE.js", signedIn],
+    [file, { ...signedIn, method: "POST" }],
+  ])("are the only requests asked about without the sign-in (%s)", async (path, init) => {
+    managerFetch.mockResolvedValue(Response.json({ ...allow, public_route: true }));
+    binding.mockResolvedValue(script());
+    const response = await sprout(path, init);
+    expect(askedCookies()).toEqual(["__Host-commons-session=live"]);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("of a private app always need the sign-in", async () => {
+    managerFetch.mockResolvedValue(Response.json(allow));
+    binding.mockResolvedValue(script());
+    const response = await request(file, signedIn);
+    expect(askedCookies()).toEqual(["__Host-commons-session=live"]);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
   });
 });

@@ -51,6 +51,26 @@ describe('ArcadeShareBridge', () => {
     expect(navigateTo).toHaveBeenCalledWith(
       'https://api.example.test/arcade/s/kUeDaOZlxybnTvAB/?room=BLOOD1#profile=wp.test.token',
     );
+    expect(new Set(fetch.mock.calls.map(([url]) => url))).toEqual(new Set([
+      'https://api.example.test/arcade/web-shares/kUeDaOZlxybnTvAB/profile-token',
+    ]));
+  });
+
+  it('opens as a guest without asking for a profile when the session is anonymous', async () => {
+    mockGetSession.mockResolvedValue({ data: { session: { access_token: 'anon', user: { is_anonymous: true } } } });
+    vi.stubGlobal('fetch', vi.fn());
+    const navigateTo = vi.fn();
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/s/kUeDaOZlxybnTvAB']}>
+        <Routes>
+          <Route path="/arcade/s/:code" element={<ArcadeShareBridge navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledWith('https://api.example.test/arcade/s/kUeDaOZlxybnTvAB/'));
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('launches directly as guest when not signed in', async () => {

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Progress, ProgressIndicator, ProgressTrack } from '@/components/ui/progress';
 
 const phases = [
   ['prepare', 'Prepare clips'], ['align', 'Match recordings'], ['audio', 'Mix audio'],
@@ -20,9 +21,9 @@ export default function ProcessingStatus({ set }) {
   return <div className="cs-processing" aria-label="Processing progress">
     <div className="cs-processing-heading">
       <p role="status">{set.stage || 'Starting processing…'}</p>
-      {measured && <strong>{progress.percent}%</strong>}
+      {measured && <strong aria-hidden="true">{progress.percent}%</strong>}
     </div>
-    {measured && <progress aria-label="Video rendering" value={progress.percent} max="100" />}
+    {measured && <Progress aria-label="Video rendering" value={progress.percent}><ProgressTrack><ProgressIndicator /></ProgressTrack></Progress>}
     <ol className="cs-processing-steps" aria-label="Processing steps">
       {phases.map(([phase, label], index) => <li key={phase} aria-current={index === current ? 'step' : undefined}
         className={index < current ? 'cs-step-done' : ''}>{label}</li>)}

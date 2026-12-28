@@ -164,10 +164,10 @@ export default function FifaTable({ roster, names, avatars, play, disabled, moti
               <path d="M1.5 1.5L6.5 4L1.5 6.5" stroke={tc} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
             </marker>
           </defs>
-          <rect x="42" y="24" width="216" height="252" rx="10" fill="#F8F1E4" stroke="#E2D9C8" vectorEffect="non-scaling-stroke" />
+          <rect x="42" y="24" width="216" height="252" rx="10" fill="var(--sunk)" stroke="var(--line)" vectorEffect="non-scaling-stroke" />
           <path d="M44 36V264" stroke={roster.leftTeam === 'clay' ? '#B0512E' : '#4F77A8'} strokeWidth="4.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
           <path d="M256 36V264" stroke={roster.rightTeam === 'clay' ? '#B0512E' : '#4F77A8'} strokeWidth="4.5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-          <path d="M150 24V276" stroke="#D8CCB6" strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />
+          <path d="M150 24V276" stroke="var(--input)" strokeDasharray="5 5" vectorEffect="non-scaling-stroke" />
           <path data-route="goal" d={routes.goal} stroke={dc} strokeWidth="2.5" strokeLinecap="round" strokeDasharray="2 5" markerEnd={`url(#${markerDef})`} vectorEffect="non-scaling-stroke" />
           <path data-route="catch" d={routes.catch} stroke={dc} strokeWidth="2.5" strokeLinecap="round" strokeDasharray="2 5" markerEnd={`url(#${markerDef})`} vectorEffect="non-scaling-stroke" />
           <path data-route="s0" d={routes.s0} stroke={tc} strokeWidth="2.5" strokeLinecap="round" strokeDasharray="2 5" markerEnd={`url(#${markerThr})`} vectorEffect="non-scaling-stroke" />

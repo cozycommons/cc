@@ -12,15 +12,19 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 
 | Feature | Backend (`projects/commons/backend/`) | Pages | Doc |
 | --- | --- | --- | --- |
+| Factory Admin | `admin/factory.py` at `/admin/factory`, tools in `cc_mcp/factory_admin.py` | `/admin?section=factory` | [Factory Admin](mcp/README.md#factory-admin) |
 | Arcade | `arcade/` at `/arcade` | `/arcade` | [Cozy Arcade](cozy-arcade.md) |
 | Beli | `ig_logger/sinks/beli/` at `/beli`, MCP at `/beli/mcp` | | [Beli](beli.md) |
 | Bikes | `bikes/` at `/bikes` | `/bikes` | [Cozy Bikes](cozy-bikes.md) |
-| Chefs | `chefs/` at `/chefs` | `/chefs`, `/chefs/roast`, `/chefs/science` | [Cozy Chefs](cozy-chefs.md) |
+| Chefs compatibility | `chefs/` at `/chefs` | `/chefs` redirects to the standalone app | [Cozy Chefs](cozy-chefs.md) |
 | Instagram logger | `ig_logger/` at `/ig-logger` | | [Beli](beli.md) |
-| Sous vide | `sousvide/` at `/sousvide` | `/chefs/sousvide` (`/sousvide` redirects) | [Sous vide](cozy-sous-vide.md) |
+| Smart Home | `smart_home/` at `/smart-home` | `/smart-home`, `/smart-home/simulator` | |
+| Sous vide compute | `sousvide/` at `/sousvide` | [`chefs.cozycommons.dev/chefs/sousvide`](https://chefs.cozycommons.dev/chefs/sousvide) | [Sous vide](cozy-sous-vide.md) |
 | Tape | `coach/` | [`/tape`](https://cozycommons.dev/tape), in `web/src/coach` | [Tape](tape-architecture.md) |
 
 ### Arcade
+
+- [Rhino Rush](../projects/commons/web/src/arcade/CousinGame.jsx) at `/arcade/cousin-game` is a public 3D parkour game with keyboard and touch controls.
 
 - This repo owns the public `/arcade` shell (`projects/commons/web/src/arcade/`), auth components
   (`ArcadeAccount`, `SignInGate`, `useArcadeSession`), profiles, run history, multiplayer rooms
@@ -46,8 +50,8 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Module in `bikes/` | Role |
 | --- | --- |
 | `ingest.py`, `model.py` | Offline, on the DuckDB lockfile `requirements-bikes.txt` |
-| `routes.py` | `/bikes/live`, `/bikes/wait`, `/bikes/options`, `/bikes/plan`, `/bikes/wait-or-ride`, from the committed `wait_model.json` and live GBFS |
-| `conditions.py` | Applies live weather (Open-Meteo) and holidays to the rates |
+| `routes.py` | `/bikes/live`, `/bikes/weather`, `/bikes/wait`, `/bikes/options`, `/bikes/plan`, `/bikes/wait-or-ride`, from the committed `wait_model.json`, `day_profiles.json.gz` and live GBFS |
+| `conditions.py` | Applies live weather (Open-Meteo) and holidays to the rates, and words the riding weather |
 | `weather_history.py` | Stores observed and modeled hourly weather for the fit |
 | `recorder.py` | Logs live status (stdlib only) |
 | `places.py` | Address and place search at `/bikes/places`, from the committed OpenStreetMap index `places.tsv.gz`, which it also builds offline |
@@ -58,13 +62,14 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Module | Role |
 | --- | --- |
 | `sousvide/model.py` | Heat conduction through the steak (stdlib only) |
+| `sousvide/thermal.py` | Shared v2 surface heat and moisture balance for Chefs, sous vide and the 2-D reference |
 | `sousvide/calibrate.py` | Fits the model's constants to a probe log or many finished cooks |
-| `sousvide/routes.py` | `/sousvide/plan`, `/sousvide/calibrate`, `/sousvide/tune`, and the calendar alarm `/sousvide/alarm.ics` |
+| `sousvide/routes.py` | `/sousvide/plan`, `/sousvide/forecast`, `/sousvide/calibrate`, `/sousvide/tune`, and the calendar alarm `/sousvide/alarm.ics` |
 | `sousvide/bridge.py`, `sousvide/selfhost.py` | Self-hosted home server: page, planner and live probe readings on one port. The public API never mounts it. |
 | `sousvide/experiments/` | Offline 2-D solver and sweeps behind the planner's rules (stdlib only, not imported by the API) |
 | `chefs/roast.py` | Plans reverse sears and oven roasts on the sous vide model, and fits an oven's coefficient to probe logs |
 | `chefs/store.py` | A signed-in cook's logged cooks (`chefs_cooks`, migration 0099) |
-| `chefs/routes.py` | `/chefs/roast/plan`, `/chefs/roast/tune`, `/chefs/cooks` |
+| `chefs/routes.py` | `/chefs/roast/plan`, `/chefs/roast/forecast`, `/chefs/roast/tune`, `/chefs/cooks` |
 
 `/chefs/science` shows the sources and model limits.
 
@@ -73,26 +78,33 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Directory | What it is |
 | --- | --- |
 | `arcade-relay/` | Shared Go WebTransport (HTTP/3 UDP/443) + WebSocket (TCP/443) mixed-room datagram relay sidecar for BO1 (`ipv4_12`), OpenBF, and MW3 (`peer16`) ([README](../projects/arcade-relay/README.md)) |
+| `chefs/` | [Cozy Chefs](https://chefs.cozycommons.dev), public Cozy App with a browser oven solver, user-scoped cook storage in a singleton SQLite Durable Object, and Canvas ([README](../projects/chefs/README.md)) |
 | `chat/` | [Cozy Chat](../projects/chat/README.md) |
 | `coach-client/` | [Tape's](tape-architecture.md) replay importer, read-only Source node and Tape Client app. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. |
-| `courtside/` | Self-hosted fantasy basketball lab ([doc](cozy-courtside.md), [agent rules](../projects/courtside/AGENTS.md)) |
 | `espn-connector/` | Browser extension that connects ESPN to Commons ([ESPN](espn.md)) |
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
 | `loop/` | [Loop](../projects/loop/README.md) |
 | `maple-shipper/` | [Maple EXP Shipper](../projects/maple-shipper/README.md) |
-| `monopoly-deal/` | Pure-Rust dual-ruleset Monopoly Deal (Classic + No Mercy G3071) engine, belief IS-MCTS, PPO/ES/AlphaZero-distillation trainers, CFR+ solvers, DealFish neural search with a WASM engine for the browser, and playable web table + Coach ([README](../projects/monopoly-deal/README.md), [strategy guide](../projects/monopoly-deal/STRATEGY_GUIDE.md)) |
+| `monopoly-deal/` | [Monopoly Deal engine](../projects/monopoly-deal/README.md): pure-Rust dual-ruleset Classic & No Mercy engine, 6-format Neural AI + opponent-reply search, WASM Coach/Watch-AI API, and Suphx CUDA training suite ([strategy guide](../projects/monopoly-deal/STRATEGY_GUIDE.md)) |
+| `perf/` | [Perf inbox](../projects/perf/README.md): load problems grouped into issues, a private Cozy App with one SQLite Durable Object. Its read-only agent tools are in `projects/commons/backend/perf_mcp/` |
 | `ping/` | [Minimal Cozy App canary and starter](../projects/ping/README.md) |
 | `remote/` | [Browser console gateway](../projects/remote/README.md) |
-| `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md) |
+| `sprout/` | [Cantonese and Taiwan Mandarin practice](../projects/sprout/README.md), a Cozy App with user-scoped storage in a singleton SQLite Durable Object and a separate speech broker |
 | `starfall-brawl/` | [Two-player platform fighter](../projects/starfall-brawl/README.md) |
+| `tetris-engine/` | [Rust and WebAssembly rules kernel, placement search and move explanations](../projects/tetris-engine/README.md) for Tetris Friends battles and TETRA LEAGUE Season 2. A library with no UI; the Arcade coach and its drills run it in a worker |
 | `vital/` | VITAL Brooklyn occupancy at `https://vital.cozycommons.dev`: a public Cozy App with a singleton SQLite Durable Object for the live headcount and a bundled weekly baseline ([doc](cozy-vital.md)) |
 | `vpn/` | [Cozy VPN](../projects/vpn/README.md) |
 | `workout/` | [Reference Cozy App](../projects/workout/README.md): Cloudflare Workers + Static Assets, one SQLite Durable Object per signed-in user, with WebMCP and Remote MCP (`projects/commons/backend/workout_mcp/`). Blueprint: [Cozy Apps](apps/COZY-APP.md) |
 
+Courtside, the self-hosted fantasy basketball lab, lives in a standalone repository ([pointer](cozy-courtside.md)).
+
 ## Shared packages and infrastructure
 
 - `packages/design-system/`: shared design styles and explorations. `packages/cozy-app/`: [Cozy App SDK](apps/SDK.md).
+- `packages/cozy-perf/`: [load tracking and photo codes](../packages/cozy-perf/README.md), used by `projects/commons/web/src/perf/`
+  and `projects/commons/backend/cozy_perf/`. `packages/cozy-cli/`: [the `cozy perf` command](../packages/cozy-cli/README.md).
 - `infra/apps/edge/`: shared Cloudflare ingress Worker and the [Cozy App manifest](../infra/apps/edge/apps.json).
+- `infra/apps/perf-ingest/`: [public Worker](../infra/apps/perf-ingest/README.md) that takes perf events and answers `cozy perf`, apart from the edge and the VPS.
 - `infra/api-egress/`: [outbound access](api-egress.md) for the shared API.
 - `infra/supabase/`: isolated local Supabase configuration and seed data.
 - `scripts/`: shared development plus project-specific migration and verification tooling.

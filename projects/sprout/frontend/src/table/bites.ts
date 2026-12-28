@@ -1,7 +1,8 @@
 import { hanOf, type BiteAudio, type BiteItem, type LaneType } from "../../../src/contracts/watch.ts";
 import type { TableBiteSlot, TableDetail } from "../../../src/contracts/table.ts";
+import { hasStarterContent, isScored, type StarterLanguage } from "../languages";
 import { shuffled } from "../words/session";
-import { dishOfDay, familyWeek, type Pool } from "./openBites";
+import { dishesFrom, dishOfDay, type Pool } from "./openBites";
 
 export type Phrase = Extract<BiteItem, { kind: "cultural" }>["phrases"][number];
 
@@ -26,26 +27,47 @@ interface Diner {
   day: string;
   seed: string;
   prefer?: readonly string[];
+  /** The last day each bite was played. */
+  seen?: ReadonlyMap<string, string>;
 }
 
-function pick(slot: number, { feed, lane, kids, day, seed, prefer = [] }: Diner, taken: readonly string[]): BiteItem {
-  const wanted = (bite: BiteItem) => bite.patternTags.some((tag) => prefer.includes(tag));
-  const shared = feed[slot - 1].filter((bite) => bite.lane === lane && (!kids || bite.kidSafe) && !taken.includes(bite.id));
+/** Unseen bites first, then the ones played longest ago. Today's own plays do not count, so another device picks the same bites. */
+function pick(slot: number, diner: Diner, taken: readonly BiteItem[]): BiteItem | undefined {
+  const { feed, lane, kids, day, seed, prefer = [], seen } = diner;
+  const free = (bite: BiteItem) => bite.lane === lane && (!kids || bite.kidSafe) && !taken.some(({ id }) => id === bite.id);
+  const lastPlayed = (bite: BiteItem) => {
+    const last = seen?.get(bite.id) ?? "";
+    return last < day ? last : "";
+  };
+  const shared = shuffled(feed[slot - 1].filter(free), `${seed} ${slot}`);
   const clips = slot === 1 ? shared.filter((bite) => bite.kind === "clip") : [];
-  const choices = shuffled(clips.length > 0 ? clips : shared, `${seed} ${slot}`);
-  return choices.find(wanted) ?? choices[0] ?? familyWeek[lane][slot - 1].find(wanted) ?? dishOfDay(slot, lane, day);
+  const starters = dishesFrom(slot, lane, day).filter(free);
+  const all = [...shared, ...starters];
+  const oldest = all.map(lastPlayed).sort()[0];
+  const choices =
+    [clips, shared, starters].map((bites) => bites.filter((bite) => !lastPlayed(bite))).find((bites) => bites.length > 0) ??
+    all.filter((bite) => lastPlayed(bite) === oldest);
+  const before = taken[taken.length - 1]?.kind;
+  return (
+    choices.find((bite) => bite.patternTags.some((tag) => prefer.includes(tag))) ??
+    choices.find((bite) => bite.kind !== before) ??
+    choices[0] ??
+    (hasStarterContent(lane) ? dishOfDay(slot, lane, day) : undefined)
+  );
 }
 
+/** Three bites, or fewer when the feed lacks a kind and the language has no starter bites. */
 export function proposeDishes(diner: Diner): TableBiteSlot[] {
-  const taken: string[] = [];
-  return [1, 2, 3].map((slot) => {
+  const taken: BiteItem[] = [];
+  return [1, 2, 3].flatMap((slot) => {
     const bite = pick(slot, diner, taken);
-    taken.push(bite.id);
-    return { slot, biteId: bite.id, title: bite.title };
+    if (!bite) return [];
+    taken.push(bite);
+    return [{ slot, biteId: bite.id, title: bite.title }];
   });
 }
 
-export function dishFor(dish: TableBiteSlot, diner: Diner): { bite: BiteItem; substituted: boolean } {
+export function dishFor(dish: TableBiteSlot, diner: Diner & { lane: StarterLanguage }): { bite: BiteItem; substituted: boolean } {
   const found = [...diner.feed, ...diner.open].flat().find((bite) => bite.id === dish.biteId);
   if (found && (!diner.kids || found.kidSafe)) return { bite: found, substituted: false };
   return { bite: dishOfDay(dish.slot, diner.lane, diner.day), substituted: true };
@@ -125,21 +147,23 @@ export function stepsFor(bite: BiteItem, lines: readonly Phrase[], pool: Pool): 
     .flat()
     .filter((other) => other.lane === bite.lane && other.id !== bite.id)
     .flatMap((other) => (other.kind === "clip" ? [] : other.phrases.map((p) => ({ ...p, id: `${other.id}-${p.id}` }))));
-  const meaning = (phrase: Phrase, own: readonly Phrase[], cue: Phrase | null = null): Step => ({
+  const recallPrompt = (phrase: Phrase) => `How do you say "${phrase.english}"`;
+  /** Asks for the meaning, then for the phrase, in turn, so the same exercise never comes twice in a row. */
+  const quiz = (phrase: Phrase, i: number, own: readonly Phrase[]): Step => ({
     type: "choose",
-    ask: "meaning",
-    prompt: "What does it mean?",
+    ask: i % 2 === 0 ? "meaning" : "recall",
+    prompt: i % 2 === 0 ? "What does it mean?" : recallPrompt(phrase),
     phrase,
-    cue,
+    cue: null,
     options: options(phrase, [...own.filter((p) => p.id !== phrase.id), ...others], `${bite.id} ${phrase.id}`),
   });
 
   if (bite.kind === "clip") {
-    return [{ type: "watch" }, ...lines.slice(0, 2).map((line) => meaning(line, lines))];
+    return [{ type: "watch" }, ...lines.slice(0, 2).map((line, i) => quiz(line, i, lines))];
   }
-  if (bite.kind === "tone_pair") return bite.phrases.map((phrase) => meaning(phrase, bite.phrases));
+  if (bite.kind === "tone_pair") return bite.phrases.map((phrase, i) => quiz(phrase, i, bite.phrases));
   if (bite.kind === "cultural") {
-    return bite.phrases.slice(0, 3).flatMap((phrase): Step[] => [{ type: "learn", phrase }, meaning(phrase, bite.phrases)]);
+    return bite.phrases.slice(0, 3).flatMap((phrase, i): Step[] => [{ type: "learn", phrase }, quiz(phrase, i, bite.phrases)]);
   }
 
   const turn = (role: "partner" | "learner") =>
@@ -158,9 +182,9 @@ export function stepsFor(bite: BiteItem, lines: readonly Phrase[], pool: Pool): 
   return [
     { type: "learn", phrase: answer },
     ...blankStep(answer, distractors, bite.id),
-    choose("recall", `How do you say "${answer.english}"`),
+    choose("recall", recallPrompt(answer)),
     ...(cue ? [choose("reply", "Pick your reply")] : []),
-    { type: "say", phrase: answer, cue },
+    ...(isScored(bite.lane) ? [{ type: "say" as const, phrase: answer, cue }] : []),
   ];
 }
 

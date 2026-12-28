@@ -3,7 +3,7 @@ import { Mail } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
+import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Radio, RadioGroup } from "@/components/ui/radio"
 import {
@@ -64,8 +64,8 @@ export default function DesignForm({ toaster }) {
       return
     }
 
-    setStatus("Confirmed locally — demo record ready; nothing was sent.")
-    toaster?.("Saved locally — nothing was sent.", { type: "success" })
+    setStatus("Demo record saved locally.")
+    toaster?.("Record confirmed.", { type: "success" })
   }
 
   return (
@@ -85,11 +85,7 @@ export default function DesignForm({ toaster }) {
               setStatus("")
             }}
           />
-          {errors.name ? (
-            <FieldError match>{errors.name}</FieldError>
-          ) : (
-            <FieldDescription>A local sample player name (redacted from agent snapshots).</FieldDescription>
-          )}
+          {errors.name && <FieldError match>{errors.name}</FieldError>}
         </Field>
 
         <Field name="email" invalid={Boolean(errors.email)} data-agent-secret>
@@ -108,11 +104,7 @@ export default function DesignForm({ toaster }) {
               setStatus("")
             }}
           />
-          {errors.email ? (
-            <FieldError match>{errors.email}</FieldError>
-          ) : (
-            <FieldDescription>Protected with data-agent-secret.</FieldDescription>
-          )}
+          {errors.email && <FieldError match>{errors.email}</FieldError>}
         </Field>
       </div>
 

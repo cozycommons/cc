@@ -15,6 +15,10 @@ The cook measures the steak: thickness, weight, width and length if they have
 calipers, where the bone sits, the starting core temperature and the target.
 A probe log from one cook then fits the model's constants to their kitchen.
 
+During a cook, the [live pull estimate](cozy-chefs.md#live-pull-estimates)
+uses new probe readings for this steak alone. It keeps the original plan
+until the core has warmed enough to estimate a rate.
+
 ## The canonical steak
 
 The page opens on a bone-in ribeye, 51 mm (2″) thick, 1.33 kg (2.94 lb), the
@@ -99,14 +103,19 @@ conduction is linear:
   temperature plus a sum of such parts.
 
 Each 1-D solve is 40 finite volumes (20 along width and length), stepped by
-backward Euler: 10 s in the bath, 1 s in the pan, 5 s resting. The model
-reports the line through the thickness at the middle of the steak. Doneness
+backward Euler at 10 s in the bath and 1 s in the pan. Rest steps are 5 s for
+20 minutes and 20 s thereafter. Both versions follow the core to its peak
+for up to three hours and flag a still-rising core with `rest_truncated`.
+This intentionally corrects v1 finishes that stopped too soon on thick cuts.
+The model reports the line through the thickness at the middle of the steak.
+Doneness
 follows the hottest temperature each layer reached, so a layer that peaked at
 60 °C stays medium after the bath drops back. "Past target" is meat that
 peaked more than 2 °C over the target; the gray band is meat past 65 °C.
 
-A plan for the canonical steak costs 0.5 s of CPU, a 38 mm slab 0.3 s and a
-100 mm box 1.1 s, so inputs are rounded and plans are cached per process.
+The API rounds inputs and caches plans per process. Bath and oven plans
+share four slots for cache misses. A full pool returns 503 with `Retry-After`.
+Cache hits bypass the pool. Forecasts have separate capacity from plans and fits.
 
 | Constant | Value | Source |
 | --- | --- | --- |
@@ -174,12 +183,13 @@ crosses the thickness warms ahead of the meat beside it.
   50 mm steaks, and within 2.3 % at the corners of a deliberately wide range
   (k 0.2 to 0.7, ρc 1.8e6 to 3.2e6).
 - **Through the middle:** counting it as meat runs 7 to 18 % long on the
-  canonical steak. The planner narrows the heated width by 1.5 bone widths
-  (`BONE_MIDDLE_FACTOR`). That matches the canonical steak to 1 % for classic
-  and every boost, and lands within 5.3 % on classic for bones 15 to 40 mm wide
-  in steaks 25 to 64 mm thick with the mid-range marrow. Across the marrow
-  range and solid cortical bone it runs from 12 % short (a 40 mm bone,
-  low-conductivity marrow) to 7 % long (solid cortical bone, 38 mm steak).
+  canonical steak. Both versions use the nominal 1.5 bone widths near that
+  geometry. The v1 correction for other cuts adjusts the effective width
+  using the ratio of meat width to thickness and the mid-range marrow fit
+  from the ribeye sweep. For hot and pull, the edge-cooling adjustment can
+  delay the pull only if the resulting peak stays within 0.5 °C above target.
+  This avoids giving a thin steak extra bath time when the sear alone supplies
+  enough carryover.
 - A bone thinner than the steak, with meat over it, behaves the same to 1 %.
 - A T-bone's 8 mm stem: bone as meat runs 3 to 4 % long.
 
@@ -386,7 +396,7 @@ readings: [[minutes, °F]] }`; an older text log is read once and kept).
 button each, and the bath is the one the cook started with. There is no free
 log or bath box; a cook that wants to calibrate logs one cook-along.
 
-**Look and motion.** The page departs from cozy-wabi on purpose, scoped to
+**Look and motion.** The page departs from commons on purpose, scoped to
 `.sv-page`: a vivid pixel palette (grass, gold, lava, sky) over the cozy paper,
 2 px ink outlines, and chunky keys whose hard bottom edge presses down. Cuts,
 methods, steps, the finger and the title are pixel sprites drawn as SVG
@@ -523,6 +533,7 @@ go through the same server; it is not built, because it depends on the model.
 
 | Parameter | Range | Meaning |
 | --- | --- | --- |
+| `model_version` | `v1` (default), `v2` | Sealed bath with the original or experimental finish |
 | `thickness_mm` | 5 to 100 | Thickness; a roast's diameter |
 | `shape` | `slab`, `puck`, `cylinder` | Steak, round steak, roast |
 | `width_mm`, `length_mm` | 20 to 400, 20 to 600 | Optional. A puck's diameter is its width |
@@ -532,7 +543,13 @@ go through the same server; it is not built, because it depends on the model.
 | `boost_c`, `sear_s` | 0 to 10, 0 to 180 | Bath over target; seconds a side |
 | `alpha`, `h_bath` | 0.6 to 2.5, 20 to 2000 | From a calibration. α in units of 1e-7 m²/s |
 
-It returns `classic`, `hot_and_pull` and `hot_then_drop` (minutes, bath,
+The response includes `model_version`. With `v2`, the sear takes twice
+`sear_s` on the clock. Slabs and pucks flip once. The nine layers show the
+hotter of the two faces at each depth. A cylinder uses an average over its
+circumference. The sealed bath is identical in both versions. See the
+[measured comparisons and validation protocol](../projects/commons/backend/sousvide/experiments/results/validation.md).
+
+The plan returns `classic`, `hot_and_pull` and `hot_then_drop` (minutes, bath,
 `pull_core_c`, core peak and its `core_peak_range_c` across the sear spread, mm
 past target, gray band, minutes saved), `sweep` (hot and pull at 0, 1, 2, 3, 5,
 8 and 10 °C over), `trace` (core, middle, surface and nine `layers` by minute, every 5 s
@@ -552,9 +569,13 @@ start) and returns an iCalendar file: one event per pair, each with a display
 alarm 10 minutes before and at it.
 
 `POST /sousvide/tune` takes `cooks` (1 to 20), each the same steak fields plus
-`bath_c`, an optional `drop` (minute, bath °C after) and `readings` (1 to 60
-pairs of minutes and core °C). It returns `alpha` (1e-7 m²/s), its standard
-error, the RMS miss before and after, and each cook's mean miss
+`bath_c`, an optional `drop` (minute, bath °C after) and `readings` (1 to 600
+pairs of minutes and core °C, sampled down to 60). Within a cook the fit keeps
+the latest reading when two are less than a second apart. If the history has
+negligible sensitivity to heating speed, the response keeps the prior
+(`fit_quality.status = "prior"`, alpha 1.2 with 30% standard error).
+It returns `alpha` (1e-7 m²/s), its standard error, the RMS miss before and
+after, and each cook's mean miss
 (`misses_c`, model minus measured).
 
 `POST /sousvide/calibrate` takes the same steak fields plus `bath_c`,

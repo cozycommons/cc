@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import { CurriculumManifest } from "../src/contracts/curriculum.ts";
 import { LearningGraph } from "../src/contracts/graph.ts";
 import { AsrScore, SpeechTarget, ToneCoachResult } from "../src/contracts/speech.ts";
 import { BitesManifest, ExamplesIndex, FeedManifest, WatchClipV3 } from "../src/contracts/watch.ts";
@@ -12,6 +13,7 @@ export const contracts = {
   examples: ExamplesIndex,
   bites: BitesManifest,
   graph: LearningGraph,
+  curriculum: CurriculumManifest,
   "speech-target": SpeechTarget,
   "asr-score": AsrScore,
   "tone-coach-result": ToneCoachResult,

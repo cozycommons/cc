@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {useEffect, useEffectEvent, useRef, useState} from 'react';
 import ArcadeGlyph from './ArcadeGlyph';
 
 // [action, accessible name, text fallback].
@@ -6,6 +6,15 @@ const TETRIS_MOVEMENT = [['left', 'Move left'], ['soft', 'Soft drop'], ['right',
 const TETRIS_ACTIONS = [['hold', 'Hold', 'HOLD'], ['hard', 'Hard drop'], ['ccw', 'Rotate left'], ['cw', 'Rotate right']];
 const BOXHEAD_MOVEMENT = [['up', 'Move up'], ['left', 'Move left'], ['down', 'Move down'], ['right', 'Move right']];
 const BOXHEAD_TOOLS = [['prev_weapon', 'Prev weapon', 'PREV'], ['next_weapon', 'Next weapon', 'NEXT'], ['pause', 'Pause', 'PAUSE']];
+
+const SHOOTER_MOVEMENT = [
+  ['pause', 'Pause', 'Pause'], ['crouch', 'Crouch', 'Crouch'], ['pickup', 'Pick up', 'Pick up'],
+  ['left', 'Move left'], ['right', 'Move right'],
+];
+const SHOOTER_ACTIONS = [
+  ['adrenaline', 'Adrenaline', 'Adrenaline'], ['scoreboard', 'Scoreboard', 'Scores'], ['orders', 'Squad orders', 'Orders'],
+  ['reload', 'Reload', 'Reload'], ['killstreak', 'Killstreak', 'Streak'], ['swap', 'Swap weapon', 'Swap'], ['jump', 'Jump', 'Jump'],
+];
 
 // A touch synthesized as down/up in one browser frame can miss the movie's input tick.
 const MIN_TAP_MS = 50;
@@ -176,36 +185,53 @@ export default function TouchControls({targets, onInput, onAim, haptics}) {
     emitAim({dx: 0, dy: 0, firing: false, autoAim: false});
   }
 
+  const reset = useEffectEvent(() => {
+    for (const id of pointers.current.keys()) release(id);
+    releaseStick();
+    clearAimTimers();
+    aimPointer.current = null;
+    aimState.current.dragged = false;
+    if (aimState.current.firing || aimState.current.autoAim) {
+      emitAim({dx: 0, dy: 0, firing: false, autoAim: false});
+    }
+    setAimKnob({x: 0, y: 0, active: false, autoAim: false});
+  });
+
   useEffect(() => {
-    const reset = () => {
-      for (const id of pointers.current.keys()) release(id);
-      releaseStick();
-      clearAimTimers();
-      aimPointer.current = null;
-      aimState.current.dragged = false;
-      if (aimState.current.firing || aimState.current.autoAim) {
-        emitAim({dx: 0, dy: 0, firing: false, autoAim: false});
-      }
-      setAimKnob({x: 0, y: 0, active: false, autoAim: false});
+    let blurTimer;
+    const cancelBlur = () => window.clearTimeout(blurTimer);
+    const blur = () => {
+      cancelBlur();
+      // The parent blurs before the browser reports focus inside the game iframe.
+      blurTimer = window.setTimeout(() => {
+        if (document.hasFocus() && document.activeElement?.tagName === 'IFRAME') return;
+        reset();
+      }, 0);
     };
     const hidden = () => {if (document.hidden) reset();};
     const element = root.current;
     // Non-passive touchstart stops mobile Safari from shifting focus out of the game frame on tap.
     const blockTouch = event => {if (event.cancelable) event.preventDefault();};
     element?.addEventListener('touchstart', blockTouch, {passive: false});
+    window.addEventListener('blur', blur);
+    window.addEventListener('focus', cancelBlur);
     window.addEventListener('pagehide', reset);
     document.addEventListener('visibilitychange', hidden);
     return () => {
+      cancelBlur();
       reset();
       element?.removeEventListener('touchstart', blockTouch);
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('focus', cancelBlur);
       window.removeEventListener('pagehide', reset);
       document.removeEventListener('visibilitychange', hidden);
     };
   }, []);
 
   const isBoxhead = Boolean(targets?.fire);
-  const movement = isBoxhead ? BOXHEAD_MOVEMENT : TETRIS_MOVEMENT;
-  const actions = isBoxhead ? BOXHEAD_TOOLS : TETRIS_ACTIONS;
+  const isShooter = Boolean(targets?.jump);
+  const movement = isBoxhead ? BOXHEAD_MOVEMENT : isShooter ? SHOOTER_MOVEMENT : TETRIS_MOVEMENT;
+  const actions = isBoxhead ? BOXHEAD_TOOLS : isShooter ? SHOOTER_ACTIONS : TETRIS_ACTIONS;
 
   function renderButton([action, label, text]) {
     return <button
@@ -242,7 +268,7 @@ export default function TouchControls({targets, onInput, onAim, haptics}) {
     </div>;
   }
 
-  return <div ref={root} className="arcade-touch" data-layout={isBoxhead ? 'boxhead' : undefined} role="group" aria-label="On-screen controls"
+  return <div ref={root} className="arcade-touch" data-layout={isBoxhead ? 'boxhead' : isShooter ? 'shooter' : undefined} role="group" aria-label="On-screen controls"
     onMouseDown={event => event.preventDefault()}
     onPointerDown={event => {
       if (event.target === event.currentTarget || event.target.classList?.contains('arcade-pad')) event.preventDefault();

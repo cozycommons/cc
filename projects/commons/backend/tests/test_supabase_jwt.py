@@ -24,12 +24,11 @@ import pytest
 from arcade.routes import require_package_admin
 from coach.routes import _require_verified_admin
 from commons_account.routes import (
-    AUTH_UNAVAILABLE,
-    SESSION_EXPIRED,
     current_user,
     current_user_live,
     require_live_user,
 )
+from session_auth import AUTH_UNAVAILABLE, SESSION_EXPIRED
 from supabase_jwt import (
     InvalidToken,
     MAX_JWKS_BYTES,
@@ -950,6 +949,9 @@ def test_revoked_session_rejected_across_sensitive_routes():
         ("POST", f"/fridge/nodes/{rid}/revoke", None),
         ("POST", f"/fridge/library/{rid}/grants", {"grantee": "friend@example.test"}),
         ("DELETE", f"/fridge/library/{rid}/grants/{gid}", None),
+        ("POST", "/fridge/grants/person", {"grantee": "friend@example.test"}),
+        ("POST", "/fridge/grants/search", {"username": "friend"}),
+        ("PUT", "/fridge/grants", {"grantee_user_id": gid, "shared": True, "library_ids": [rid]}),
         ("POST", "/arcade/web-profiles/halo-ce/token", None),
         ("POST", "/arcade/package/prune", None),
     ]
@@ -1019,6 +1021,9 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/fridge/nodes/{node_id}/revoke"),
         ("POST", "/fridge/library/{library_id}/grants"),
         ("DELETE", "/fridge/library/{library_id}/grants/{grant_id}"),
+        ("POST", "/fridge/grants/person"),
+        ("POST", "/fridge/grants/search"),
+        ("PUT", "/fridge/grants"),
         # Arcade verified-admin package/share/cache routes & 7-day web profile token minting
         ("POST", "/arcade/bo1/fridge/token"),
         ("POST", "/arcade/package"),
@@ -1026,6 +1031,7 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/arcade/package/prune"),
         ("POST", "/arcade/web-shares"),
         ("GET", "/arcade/web-shares"),
+        ("GET", "/arcade/telemetry/load"),
         ("DELETE", "/arcade/web-shares/{share_id}"),
         ("DELETE", "/arcade/vault/devices/{device_id}"),
         ("POST", "/arcade/vault/devices"),
@@ -1033,8 +1039,13 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("GET", "/arcade/ephemeral-cache"),
         ("POST", "/arcade/ephemeral-cache/sweep"),
         ("POST", "/arcade/web-profiles/{game_id}/token"),
+        ("POST", "/arcade/web-shares/{code}/profile-token"),
     }
     assert live_routes == expected_live_routes
+
+    signed_in_routes = {(method, path) for path, route in _iter_api_routes(app.routes)
+                        if _has_dep(route.dependant, current_user) for method in route.methods}
+    assert {("POST", "/arcade/perf-ticket"), ("POST", "/arcade/telemetry/load")} <= signed_in_routes
 
 
 # ---------------------------------------------------------------------------

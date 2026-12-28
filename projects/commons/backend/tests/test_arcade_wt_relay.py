@@ -95,7 +95,7 @@ def test_wt_relay_ticket_format_short_ttl_utf8_name_and_csp(monkeypatch):
     monkeypatch.setenv("ARCADE_RELAY_TICKET_SECRET", secret)
 
     long_cjk_name = "猫" * 30  # 90 UTF-8 bytes
-    desc = wt_relay_descriptor(
+    asked = dict(
         code="bo1-zm01",
         user_id="user-42",
         profile="ipv4_12",
@@ -105,6 +105,10 @@ def test_wt_relay_ticket_format_short_ttl_utf8_name_and_csp(monkeypatch):
         max_players=4,
         membership_seq=5,
     )
+    assert wt_relay_descriptor(**asked) is None, "without the admin bridge a kick would never reach the relay"
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://cozy-arcade-relay:8081")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", "a" * 24)
+    desc = wt_relay_descriptor(**asked)
     assert desc is not None
     assert desc["profile"] == "ipv4_12"
     assert desc["wt_url"] == "https://relay.cozycommons.dev/wt/ipv4_12/bo1-zm01"
@@ -162,6 +166,28 @@ def test_bo1_stable_seat_octets_and_membership_seq_after_leave_and_rejoin():
     assert room.members["p3"].seat_octet == 3
     assert room.members["p2"].seat_octet == 2
     assert room.members["p2"].membership_seq > first_seq
+
+
+def test_black_ops_rooms_never_wait_for_the_webtransport_relay(monkeypatch):
+    secret = "admin-bridge-secret-0123456789"
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", secret)
+    now = [1000.0]
+    hub = Bo1RoomHub(host_grace_s=180.0, member_stale_s=180.0, clock=lambda: now[0])
+    code = hub.create(user_id="host", name="Host", settings=Bo1Settings())["code"]
+
+    class _State:
+        arcade_bo1_rooms = hub
+
+    answer = internal_relay_authorize(
+        RelayAuthorizeRequest(room=code, user_id="host", profile="ipv4_12", seat_id=1),
+        _fake_request([(b"authorization", f"Bearer {secret}".encode("ascii"))], app_state=_State()),
+    )
+    assert answer["allow"] is False and answer["code"] == 4401
+
+    now[0] += 181.0
+    hub.sweep()
+    assert code not in hub.rooms
 
 
 def test_wt_admin_config_allows_private_docker_hosts_and_refuses_public_hosts(monkeypatch):
@@ -224,8 +250,8 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
             _wt_peers_failures.clear()
 
         now = [1000.0]
-        hub = Bo1RoomHub(host_grace_s=180.0, member_stale_s=180.0, clock=lambda: now[0])
-        code = hub.create(user_id="host", name="Host", settings=Bo1Settings())["code"]
+        hub = openbf_rooms.OpenbfRoomHub(host_grace_s=180.0, member_stale_s=180.0, clock=lambda: now[0])
+        code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings(), wt_relay=True)["code"]
         hub.join(code, user_id="guest", name="Guest")
         guest_seq = hub.rooms[code].members["guest"].membership_seq
 
@@ -244,11 +270,11 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
 
         # Authoritative /internal/relay/authorize checks active membership, ban, and closed rooms.
         class _State:
-            arcade_bo1_rooms = hub
+            arcade_openbf_rooms = hub
 
         auth_req = _fake_request([(b"authorization", f"Bearer {secret}".encode("ascii"))], app_state=_State())
         res_ok = internal_relay_authorize(
-            RelayAuthorizeRequest(room=code, user_id="guest", profile="ipv4_12", seat_id=2, membership_seq=guest_seq),
+            RelayAuthorizeRequest(room=code, user_id="guest", profile="peer16", seat_id=2, membership_seq=guest_seq),
             auth_req,
         )
         assert res_ok["allow"] is True
@@ -256,14 +282,14 @@ def test_wt_admin_bridge_nonblocking_cache_and_authorize_endpoint(monkeypatch):
         hub.start(code, user_id="host")
         hub.kick(code, user_id="host", target_user_id="guest", ban=True)
         res_banned = internal_relay_authorize(
-            RelayAuthorizeRequest(room=code, user_id="guest", profile="ipv4_12", seat_id=2, membership_seq=guest_seq),
+            RelayAuthorizeRequest(room=code, user_id="guest", profile="peer16", seat_id=2, membership_seq=guest_seq),
             auth_req,
         )
         assert res_banned["allow"] is False and res_banned["code"] == 4403
 
         hub.close(code, user_id="host")
         res_closed = internal_relay_authorize(
-            RelayAuthorizeRequest(room=code, user_id="host", profile="ipv4_12", seat_id=1, membership_seq=1),
+            RelayAuthorizeRequest(room=code, user_id="host", profile="peer16", seat_id=1, membership_seq=1),
             auth_req,
         )
         assert res_closed["allow"] is False and res_closed["code"] == 4410
@@ -329,7 +355,7 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
             monkeypatch.setattr(room_base.time, "monotonic", lambda: mono[0])
 
             hub = openbf_rooms.OpenbfRoomHub(clock=lambda: now[0])
-            code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings())["code"]
+            code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings(), wt_relay=True)["code"]
             hub.join(code, user_id="guest", name="Guest")
             if asked_before:
                 hub.sweep()
@@ -350,17 +376,19 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
             assert code in hub.rooms
             assert not any(path.endswith("/close") for path in calls)
 
-        # Case 3: relay explicitly answers nobody is connected -> room closes on sweep.
+        # Case 3: relay explicitly answers nobody is connected -> room closes once the host had its grace to come back.
         live_peers[:] = []
-        now[0] += 600.0
-        mono[0] += 600.0
-        hub.sweep()  # stale -> triggers refresh and holds off once
-        assert code in hub.rooms
-        deadline = real_monotonic() + 2.0
-        while (_wt_peers_cache.get(code) or (0.0, {"x"}))[1] != set() and real_monotonic() < deadline:
-            time.sleep(0.02)
-        hub.sweep()  # fresh empty answer -> closes immediately
-        assert code not in hub.rooms
+        for wait_s, kept in ((600.0, True), (200.0, False)):
+            now[0] += wait_s
+            mono[0] += wait_s
+            hub.sweep()  # stale -> triggers refresh and holds off once
+            assert code in hub.rooms
+            deadline = real_monotonic() + 2.0
+            while (_wt_peers_cache.get(code) or (0.0, set()))[0] < mono[0] and real_monotonic() < deadline:
+                time.sleep(0.02)
+            assert _wt_peers_cache[code][1] == set()
+            hub.sweep()
+            assert (code in hub.rooms) is kept
     finally:
         server.shutdown()
         server.server_close()
@@ -376,7 +404,7 @@ def test_quiet_match_survives_sweep_closes_when_empty_and_closes_after_unreachab
     mono2 = [5000.0]
     monkeypatch.setattr(room_base.time, "monotonic", lambda: mono2[0])
     hub2 = openbf_rooms.OpenbfRoomHub(clock=lambda: now2[0])
-    code2 = hub2.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings())["code"]
+    code2 = hub2.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings(), wt_relay=True)["code"]
     now2[0] += 600.0
     mono2[0] += 600.0
     hub2.sweep()
@@ -405,7 +433,7 @@ def test_one_failed_check_then_a_gap_does_not_close_match(monkeypatch):
     now, mono = [1000.0], [5000.0]
     monkeypatch.setattr(room_base.time, "monotonic", lambda: mono[0])
     hub = openbf_rooms.OpenbfRoomHub(clock=lambda: now[0])
-    code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings())["code"]
+    code = hub.create(user_id="host", name="Host", settings=openbf_rooms.OpenbfSettings(), wt_relay=True)["code"]
     hub.join(code, user_id="b", name="B")
     now[0] += 1000.0
     mono[0] += 1000.0

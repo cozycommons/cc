@@ -29,6 +29,12 @@ const ENGINE_MARKUP = `
     <button type="button" id="study-link" aria-pressed="false">Fight Study</button>
   </div>
   <div class="coach-hdr-right">
+    <select id="quality-tier" aria-label="Replay quality" title="Replay quality. Inspect sharpens paused frames.">
+      <option value="120fps">120 fps</option>
+      <option value="60fps">60 fps</option>
+      <option value="low">Low power</option>
+      <option value="inspect">Inspect</option>
+    </select>
     <button type="button" id="coach-share-btn" hidden>Share</button>
     <button type="button" id="drawer-toggle" aria-expanded="false" aria-controls="tape-drawer">Panel</button>
     <details class="hdr-more" id="tools-menu"><summary aria-label="More viewer tools">More ▾</summary><div class="hdr-pop">

@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockGetSession = vi.fn();
@@ -385,5 +385,192 @@ describe('H1Lobby', () => {
     await waitFor(() => {
       expect(calls.some((c) => c.url.endsWith('/ready') && c.body?.ready === true)).toBe(true);
     });
+  });
+
+  it('retries failed metadata and clears the error when the tab returns', async () => {
+    let attempts = 0;
+    global.fetch = vi.fn(async (url) => {
+      if (!url.endsWith('/h1/meta')) return Response.json({});
+      attempts += 1;
+      if (attempts < 3) return Response.json({ detail: 'Presets offline' }, { status: 503 });
+      return Response.json({ ...META, presets: [{ ...PRESETS[0], name: 'Updated preset' }] });
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(async () => { renderLobby(); });
+      expect(screen.getByRole('alert').textContent).toBe('Presets offline');
+      await act(async () => vi.advanceTimersByTimeAsync(4000));
+      expect(attempts).toBe(2);
+      await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('button', { name: 'Updated preset' })).toBeTruthy();
+      await act(async () => vi.advanceTimersByTimeAsync(4000));
+      expect(attempts).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows a denied copy next to the launch command, then clears it on success', async () => {
+    const room = {
+      code: 'h1-copy', status: 'in_progress', is_host: false, settings: {}, members: [],
+      launch: { role: 'guest', tunnel_cmd: 'cozy-tunnel join', udp_port: 27016 },
+    };
+    global.fetch = vi.fn(async (url) => Response.json(url.endsWith('/meta') ? META : room));
+    navigator.clipboard.writeText.mockRejectedValueOnce(new Error('Copy denied'));
+    renderLobby('/arcade/h1/h1-copy');
+    const button = await screen.findByRole('button', { name: 'Copy tunnel command' });
+    fireEvent.click(button);
+    const feedback = await screen.findByRole('status');
+    expect(feedback.textContent).toContain('Could not copy');
+    expect(feedback.parentElement).toBe(button.parentElement);
+    fireEvent.click(button);
+    await screen.findByRole('button', { name: 'Copied tunnel command' });
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('waits for an invite without showing the create form and aborts on navigation', async () => {
+    let signal;
+    global.fetch = vi.fn(async (url, options) => {
+      if (!url.endsWith('/rooms/h1-slow')) return Response.json(META);
+      signal = options.signal;
+      return new Promise(() => {});
+    });
+    renderLobby('/arcade/h1/h1-slow');
+    await screen.findByText('h1-slow');
+    expect(screen.queryByRole('button', { name: 'Open private room' })).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: 'Back to lobby' }));
+    await screen.findByRole('button', { name: 'Open private room' });
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('keeps the room on token rotation and shows the invite if copy fails', async () => {
+    const tokens = [];
+    const room = { code: 'h1-invite', status: 'waiting', is_host: false, settings: {}, members: [] };
+    global.fetch = vi.fn(async (url, options) => {
+      if (url.endsWith('/meta')) return Response.json(META);
+      if (url.includes('/h1/rooms/')) tokens.push(options.headers.Authorization);
+      return Response.json(room);
+    });
+    navigator.clipboard.writeText.mockRejectedValueOnce(new Error('Copy denied'));
+    renderLobby('/arcade/h1/h1-invite');
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy invite link' }));
+    expect((await screen.findByRole('status')).textContent).toBe(`${location.origin}/arcade/h1/h1-invite`);
+    const refreshed = { ...HOST_SESSION, access_token: 'new-token' };
+    mockGetSession.mockResolvedValue({ data: { session: refreshed } });
+    await act(async () => mockOnAuthStateChange.mock.calls[0][0]('TOKEN_REFRESHED', refreshed));
+    fireEvent.click(screen.getByRole('button', { name: 'Ready Up' }));
+    await waitFor(() => expect(tokens).toEqual(['Bearer supa-jwt-host', 'Bearer new-token']));
+  });
+
+  it('ignores a slow room check from before a ready change and recovers from a failed leave', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let slow = false;
+      let finish;
+      let ready = false;
+      const snapshot = () => Response.json({
+        code: 'h1-stale', status: 'waiting', is_host: false, settings: {}, members: [{ id: 'u-host', name: 'Gaz', ready }],
+      });
+      global.fetch = vi.fn(async (url) => {
+        if (url.endsWith('/meta')) return Response.json(META);
+        if (url.endsWith('/leave')) return Response.json({ detail: 'Please try leaving again' }, { status: 503 });
+        if (url.endsWith('/ready')) ready = true;
+        const response = snapshot();
+        if (slow && url.endsWith('/h1-stale')) await new Promise((resolve) => { finish = resolve; });
+        return response;
+      });
+      renderLobby('/arcade/h1/h1-stale');
+      const button = await screen.findByRole('button', { name: 'Ready Up' });
+      slow = true;
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      fireEvent.click(button);
+      await screen.findByRole('button', { name: 'Unready' });
+      slow = false;
+      await act(async () => finish());
+      expect(screen.getByRole('button', { name: 'Unready' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Leave Room' }));
+      await screen.findByText('Please try leaving again');
+      ready = false;
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(screen.getByRole('button', { name: 'Ready Up' })).toBeTruthy();
+      expect(screen.getByRole('alert').textContent).toBe('Please try leaving again');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops asking once kicked, and goes back in only when they ask', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      mockGetSession.mockResolvedValue({ data: { session: GUEST_SESSION } });
+      const members = [{ id: 'u-guest', name: 'Gaz', is_host: false, ready: false, online: true }];
+      const room = { code: 'h1-mod001', status: 'waiting', is_host: false, member_count: 1, settings: { map: 'mp_crash', gametype: 'war' }, members, launch: null };
+      let kicked = true;
+      let checks = 0;
+      const posts = [];
+      global.fetch = vi.fn(async (url, { method = 'GET' } = {}) => {
+        const u = String(url);
+        if (u.endsWith('/h1/meta')) return Response.json(META);
+        if (u.endsWith('/h1/presets')) return Response.json({ presets: PRESETS });
+        if (method === 'POST') {
+          posts.push(u.split('/').pop());
+          kicked = false;
+          return Response.json(room);
+        }
+        if (!u.endsWith('/rooms/h1-mod001')) return Response.json({});
+        checks += 1;
+        return kicked
+          ? Response.json({ detail: { code: 'arcade_room.kicked', message: 'The host removed you from this room.' } }, { status: 403 })
+          : Response.json(room);
+      });
+      renderLobby('/arcade/h1/h1-mod001');
+      expect(await screen.findByText('The host removed you from this room.')).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(12000));
+      expect(checks).toBe(1);
+      expect(posts).toEqual([]);
+      fireEvent.click(screen.getByRole('button', { name: 'Join again' }));
+      expect(await screen.findByText('Gaz')).toBeTruthy();
+      expect(posts).toEqual(['join']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves only after the room check under way has ended, so it cannot put you back', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      mockGetSession.mockResolvedValue({ data: { session: GUEST_SESSION } });
+      const room = { code: 'h1-mod001', status: 'waiting', is_host: false, member_count: 1, settings: { map: 'mp_crash', gametype: 'war' }, members: [], launch: null };
+      const order = [];
+      let hold = false;
+      let answer = null;
+      global.fetch = vi.fn(async (url) => {
+        const u = String(url);
+        if (u.endsWith('/h1/meta')) return Response.json(META);
+        if (u.endsWith('/h1/presets')) return Response.json({ presets: PRESETS });
+        if (u.endsWith('/leave')) {
+          order.push('leave');
+          return Response.json({ ok: true });
+        }
+        if (!u.endsWith('/rooms/h1-mod001')) return Response.json({});
+        order.push('check');
+        if (hold) await new Promise((resolve) => { answer = resolve; });
+        return Response.json(room);
+      });
+      renderLobby('/arcade/h1/h1-mod001');
+      const leave = await screen.findByRole('button', { name: 'Leave Room' });
+      hold = true;
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      order.length = 0;
+      fireEvent.click(leave);
+      await act(() => vi.advanceTimersByTimeAsync(8000));
+      expect(order).toEqual([]);
+      await act(async () => answer());
+      expect(await screen.findByRole('heading', { name: 'Open a private room' })).toBeTruthy();
+      expect(order).toEqual(['leave']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

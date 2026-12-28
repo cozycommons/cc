@@ -41,14 +41,14 @@ export default function CoachTrendChart({ trends = [] }) {
       <svg viewBox={`0 0 ${width} ${height}`} className="coach-trend-svg" aria-hidden="true">
         {[0, 50, 100].map((tick) => (
           <g key={tick}>
-            <line x1={padL} y1={yAt(tick)} x2={width - padR} y2={yAt(tick)} stroke="#ddd0bc" strokeWidth="1" />
-            <text x={padL - 8} y={yAt(tick) + 4} textAnchor="end" fontSize="12.5" fill="#6d5e52">
+            <line x1={padL} y1={yAt(tick)} x2={width - padR} y2={yAt(tick)} stroke="var(--coach-line)" strokeWidth="1" />
+            <text x={padL - 8} y={yAt(tick) + 4} textAnchor="end" fontSize="12.5" fill="var(--coach-muted)">
               {tick}%
             </text>
           </g>
         ))}
-        <path d={pathFor('duels_lobby')} fill="none" stroke="#b76845" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" opacity="0.8" />
-        <path d={pathFor('duels_you')} fill="none" stroke="#546b47" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+        <path d={pathFor('duels_lobby')} fill="none" stroke="var(--coach-terra)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" opacity="0.8" />
+        <path d={pathFor('duels_you')} fill="none" stroke="var(--coach-moss)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
         {recent.map((t, i) => {
           const cx = xAt(i);
           const you = share(t.duels_you);
@@ -59,14 +59,14 @@ export default function CoachTrendChart({ trends = [] }) {
           const anchor = i === recent.length - 1 ? 'end' : i === 0 ? 'start' : 'middle';
           return (
             <g key={t.match_id || i}>
-              <circle cx={cx} cy={yAt(lobby)} r="4" fill="#faf6ee" stroke="#b76845" strokeWidth="2">
+              <circle cx={cx} cy={yAt(lobby)} r="4" fill="var(--coach-surface)" stroke="var(--coach-terra)" strokeWidth="2">
                 <title>{`${formatMapTitle(t.map_id)} · lobby ${lobby}% of ${t.duels_lobby[1]} duels · ${proof}`}</title>
               </circle>
-              <circle cx={cx} cy={yAt(you)} r="4.5" fill="#faf6ee" stroke="#546b47" strokeWidth="2.4">
+              <circle cx={cx} cy={yAt(you)} r="4.5" fill="var(--coach-surface)" stroke="var(--coach-moss)" strokeWidth="2.4">
                 <title>{`${formatMapTitle(t.map_id)} · you ${t.duels_you[0]} of ${t.duels_you[1]} duels (${you}%) · ${proof}`}</title>
               </circle>
               {showLabel && (
-                <text x={cx} y={height - 10} textAnchor={anchor} fontSize="12.5" fill="#6d5e52">
+                <text x={cx} y={height - 10} textAnchor={anchor} fontSize="12.5" fill="var(--coach-muted)">
                   {formatMapTitle(t.map_id).slice(0, 8)}
                 </text>
               )}

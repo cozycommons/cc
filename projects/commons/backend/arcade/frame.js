@@ -579,6 +579,51 @@ function bindCoop(player) {
 
 // The player runtime belongs to the package version, so it loads only once the
 // launch names that version, never from whatever version is active.
+const GAME_READY_MS = 20000;
+
+function loadingSteps(sizes = {}) {
+  const parts = [['script', 0.1], ['engine', 0.4], ['movie', 0.4], ['start', 0.1]];
+  const at = {};
+  let last = -1;
+  let ended = false;
+  const tell = () => {
+    const now = parts.reduce((sum, [name, weight]) => sum + weight * (at[name] || 0), 0);
+    if (ended || now - last < 0.004) return;
+    last = now;
+    send('cozy-game-progress', {at: Math.min(0.99, now)});
+  };
+  const reach = (name, value) => {
+    at[name] = Math.max(at[name] || 0, Math.min(1, value));
+    tell();
+  };
+  return {
+    reach,
+    tell,
+    async count(name, response) {
+      const reader = response.clone().body?.getReader();
+      if (!reader || !sizes[name]) return;
+      let bytes = 0;
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        bytes += value.length;
+        reach(name, bytes / sizes[name]);
+      }
+      reach(name, 1);
+    },
+    ready() {
+      if (ended) return;
+      ended = true;
+      send('cozy-game-ready');
+    },
+    fail(text) {
+      if (ended) return;
+      ended = true;
+      send('cozy-game-failed', {text});
+    },
+  };
+}
+
 function loadPlayer(src, pinnedSource) {
   if (!pinnedSource) {
     const existing = window.RufflePlayer?.newest?.();
@@ -834,6 +879,8 @@ addEventListener('message', async event => {
   if (!parents.includes(event.origin)) return;
   started = true; commons = event.origin;
   const {launch, settings} = event.data;
+  const loading = loadingSteps(launch.sizes);
+  loading.tell();
   try {
     const shelled = launch.trusted === true && launch.game === 'blocks-shell';
     const classicFlash = !shelled && launch.kind === 'flash';
@@ -842,6 +889,9 @@ addEventListener('message', async event => {
     const upscale = classicFlash && UPSCALE_MODES.has(display.upscale)
       ? display.upscale : (classicFlash && isBoxheadGame ? 'crisp' : '');
     if (shelled) document.body.dataset.shell = '';
+    if (shelled || (classicFlash && Object.hasOwn(launch.input?.targets || {}, 'jump'))) {
+      document.body.dataset.touchStage = '';
+    }
     const enableTouch = bindInput(shelled ? {...launch.input, keys: {}} : launch.input,
       {game: launch.game, mouseAssist: display.mouseAssist, autoPause: display.autoPause});
     // The launch names the pinned package version; its runtime, assets and game API live under it.
@@ -855,6 +905,7 @@ addEventListener('message', async event => {
       loadPlayer(base + '/player/' + (bridged ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled),
       shelled ? detectDisplayFps(isTouchDevice) : Promise.resolve(0),
     ]);
+    loading.reach('script', 1);
     const player = runtime.createPlayer();
     const syncCanvas = bindDisplay(player, {upscale, perfHud: display.perfHud, detectedFps});
     // Ruffle's ExternalInterface uses eval, which this frame deliberately disallows.
@@ -863,6 +914,11 @@ addEventListener('message', async event => {
     const recorded = new Set();
     window.fetch = async (...args) => {
       const response = await fetch(...args);
+      if (response.url.startsWith(base + '/player/') && response.url.endsWith('.wasm')) loading.count('engine', response).catch(() => {});
+      if (response.url === new URL(movieUrl).href) {
+        if (response.ok) loading.count('movie', response).catch(() => {});
+        else loading.fail('The game did not arrive. Check your internet, then try again.');
+      }
       if (response.ok && response.url === base + '/compat/api' && response.headers.get('X-Arcade-Run') === 'finished') {
         if (!shelled) finish();
         else {
@@ -934,6 +990,12 @@ addEventListener('message', async event => {
       addEventListener('blur', release);
     }
     document.querySelector('#game').append(player);
+    const shown = () => {
+      loading.reach('movie', 1);
+      loading.reach('start', 1);
+      requestAnimationFrame(() => requestAnimationFrame(loading.ready));
+    };
+    player.addEventListener('loadeddata', shown, {once: true});
     if (shelled) {
       addEventListener('message', event => {
         const {type, target} = event.data || {};
@@ -960,6 +1022,7 @@ addEventListener('message', async event => {
         isAnalyticsEnabled: 'false', apiUrl: base + '/compat/api', showChallenge: '0',
         prerollId: '-1', foeUserIds: '', blockedToByUserIds: '', theGamePath: ''}});
     status.textContent = '';
+    setTimeout(shown, GAME_READY_MS);
     syncCanvas();
     player.focus({preventScroll: true});
     enableTouch(player);
@@ -975,6 +1038,7 @@ addEventListener('message', async event => {
     }
   } catch {
     status.textContent = 'Unable to load the game package.';
+    loading.fail('The game did not load. Check your internet, then try again.');
     send('arcade-error');
   }
 });

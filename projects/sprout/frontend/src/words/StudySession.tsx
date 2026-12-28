@@ -5,6 +5,8 @@ import type { CourseRef } from "../../../src/contracts/watch.ts";
 import type { ReadingMode, SavedWord } from "../../../src/contracts/words.ts";
 import { lexKeyOf } from "../../../src/contracts/watch.ts";
 import type { AvatarId } from "../../../src/contracts/table.ts";
+import { isScored } from "../languages";
+import type { EarCard } from "../api";
 import { Avatar } from "../Avatar";
 import type { ShellProps } from "../shell";
 import { playPhraseAudio, stopSpeaking } from "../speech";
@@ -26,6 +28,7 @@ interface StudySessionProps extends Pick<ShellProps, "onShadow" | "onOpenClip" |
   courseRefs: ReadonlyMap<string, CourseRef[]>;
   audio: ClipAudio;
   onSavedWord: (word: SavedWord) => void;
+  onGraded: (card: EarCard) => void;
   onClose: () => void;
 }
 
@@ -42,6 +45,7 @@ export function StudySession({
   onOpenClip,
   onOpenCourseLesson,
   onSavedWord,
+  onGraded,
   onClose,
 }: StudySessionProps) {
   const [queue, setQueue] = useState<Turn[]>(() => items.map((item) => ({ item, again: false })));
@@ -72,11 +76,12 @@ export function StudySession({
   }
 
   function say(item: StudyItem) {
-    const syllables = syllablesOf(item.lane, item.text, item.reading);
-    if (!syllables) return null;
+    const { lane } = item;
+    const syllables = syllablesOf(lane, item.text, item.reading);
+    if (!syllables || !isScored(lane)) return null;
     return (recall: boolean) =>
       onShadow({
-        lane: item.lane,
+        lane,
         text: item.text,
         english: item.card.english,
         syllables: syllables.map((syllable) => ({ ...syllable, asrOk: true })),
@@ -96,7 +101,8 @@ export function StudySession({
     setBusy(true);
     setProblem(null);
     try {
-      await reviewCard(turn.item.card.id, rating, { hint, mode: spoke ? "speak" : "flip" });
+      const { card } = await reviewCard(turn.item.card.id, rating, { hint, mode: spoke ? "speak" : "flip" });
+      onGraded(card);
       const rest = nextTurns(queue, rating !== 1);
       setQueue(rest);
       setStep((current) => current + 1);

@@ -1,7 +1,7 @@
 import React from 'react';
 import {render,screen,fireEvent,waitFor,cleanup,act,within} from '@testing-library/react';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
-import {MemoryRouter} from 'react-router-dom';
+import {MemoryRouter,useLocation} from 'react-router-dom';
 import Arcade from './Arcade';
 const shared=vi.hoisted(()=>({signIn:vi.fn(()=>Promise.resolve()),session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
  controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
@@ -73,7 +73,7 @@ it('points shell players to in-game handling without removing the other drawer c
  };
  renderArcade('/arcade/sprint');
  fireEvent.click(await screen.findByRole('button', {name:'Settings'}));
- expect(await screen.findByText(/set in the game’s own Settings, from its pause menu/)).toBeInTheDocument();
+ expect(await screen.findByText(/Set DAS, ARR and frame rate in the game’s pause menu/)).toBeInTheDocument();
  expect(screen.queryByLabelText('DAS')).not.toBeInTheDocument();
  expect(screen.queryByLabelText('ARR')).not.toBeInTheDocument();
  expect(screen.getByLabelText('Sound')).toBeInTheDocument();
@@ -182,6 +182,12 @@ it('keeps the finished game available for retry when a restart fails',async()=>{
  fireEvent.click(replay);
  expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
  expect(replay).toBeEnabled();
+ expect(screen.getByRole('alert').querySelector('.cozy-stamp svg')).toHaveAttribute('viewBox','0 0 33 33');
+ expect(screen.getByRole('alert')).toHaveTextContent(/Connection lost CZ-[0-9A-Z]{4}-[0-9A-Z]{4} · \d\d:\d\d UTC/);
+ const reports=fetch.mock.calls.filter(([url])=>url.endsWith('/arcade/telemetry/load')).map(([,options])=>JSON.parse(options.body));
+ expect(reports).toHaveLength(1);
+ expect(reports[0]).toMatchObject({game:'sprint',surface:'arcade',outcome:'session_error',error:'Connection lost'});
+ expect(screen.getByRole('alert')).toHaveTextContent(reports[0].photo_code);
  expect(screen.getByRole('region',{name:'Run finished'})).toBeInTheDocument();
 });
 it('opens by itself when the API was restarting as the page loaded',async()=>{
@@ -194,6 +200,24 @@ it('opens by itself when the API was restarting as the page loaded',async()=>{
  renderArcade();
  expect(await screen.findByRole('button',{name:'Play'},{timeout:4000})).toBeEnabled();
  expect(screen.queryByText('Failed to fetch')).not.toBeInTheDocument();
+});
+it('reports a launch once, on the trace its requests carried',async()=>{
+ const reports=()=>fetch.mock.calls.filter(([url])=>url.endsWith('/arcade/telemetry/load')).map(([,options])=>JSON.parse(options.body));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ const say=type=>act(()=>{window.dispatchEvent(new MessageEvent('message',{origin:'http://localhost:8000',source:frame.contentWindow,data:{type}}));});
+ say('arcade-input-ready'); say('arcade-input-ready');
+ expect(reports()).toHaveLength(1);
+ expect(reports()[0]).toMatchObject({game:'sprint',surface:'arcade',outcome:'ready'});
+ const session=fetch.mock.calls.find(([url])=>url.endsWith('/arcade/sessions'));
+ expect(session[1].headers['X-Request-ID']).toBe(reports()[0].request_id);
+ expect(reports()[0].request_id).toMatch(new RegExp(`^cz-${reports()[0].trace}-`));
+ say('arcade-error');
+ expect(screen.getByRole('alert')).toHaveTextContent(/Start a new game to retry\. CZ-/);
+ say('arcade-error');
+ expect(reports()).toHaveLength(2);
+ expect(reports()[1]).toMatchObject({outcome:'stuck',trace:reports()[0].trace,launch_id:reports()[0].launch_id,photo_code:expect.stringMatching(/^CZ-/)});
 });
 it('creates only one restart while a session request is pending',async()=>{
  renderArcade();
@@ -279,6 +303,18 @@ it('lists rotate and hold with the default keys on every cabinet',async()=>{
   expect(screen.getByText(action).nextElementSibling).toHaveTextContent(keys);
 });
 
+it('shows how far the game has loaded until it can be played',async()=>{
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ const say=data=>fireEvent(window,new MessageEvent('message',{origin:'http://localhost:8000',source:frame.contentWindow,data}));
+ const bar=()=>screen.queryByRole('progressbar',{name:'Loading Sprint'});
+ expect(bar()).toBeInTheDocument();
+ say({type:'cozy-game-progress',at:.62});
+ expect(bar()).toHaveAttribute('aria-valuenow','62');
+ say({type:'cozy-game-ready'});
+ expect(bar()).toBeNull();
+});
 it('covers the board with a click-to-play notice while the page holds keyboard focus',async()=>{
  renderArcade();
  fireEvent.click(await screen.findByRole('button',{name:'Play'}));
@@ -371,7 +407,7 @@ it('plays and replays as a guest without fetching or writing account data',async
 });
 
 
-it('uses unscored Practice for a signed-in player and discards a late hint', async()=>{
+it('uses unscored Practice for a signed-in player and discards a late ghost', async()=>{
  let worker;
  vi.stubGlobal('Worker',class {
   constructor(){worker=this;this.postMessage=vi.fn();}
@@ -385,31 +421,39 @@ it('uses unscored Practice for a signed-in player and discards a late hint', asy
  renderArcade();
  fireEvent.click(await screen.findByRole('link', {name: 'Tetris Friends'}));
  fireEvent.click(await screen.findByRole('link',{name:'Practice',exact:true}));
+ expect(screen.getByText(/Start practice plays a Sprint with Tetris Friends rules; League S2 is only in the drills below/)).toBeInTheDocument();
+ const rules=within(await screen.findByRole('group',{name:'Drill rules'}));
+ fireEvent.click(rules.getByRole('button',{name:'League S2'}));
+ expect(screen.getByRole('button',{name:'Hold back garbage'})).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Start practice'}));
  const frame=await screen.findByTitle('Practice game');
  const message=async data=>await act(async()=>window.dispatchEvent(new MessageEvent('message',{
   source:frame.contentWindow,origin:'http://localhost:8000',data
  })));
- await message({type:'arcade-coach-spawn',serial:1});
- expect(worker.postMessage).toHaveBeenCalledWith({type:'arcade-coach-spawn',serial:1,focus:'balanced',requestId:1});
- fireEvent.click(screen.getByRole('button',{name:'T-spins',exact:true}));
- expect(worker.postMessage).toHaveBeenLastCalledWith({type:'arcade-coach-spawn',serial:1,focus:'tspin',requestId:2});
- await act(async()=>worker.onmessage({data:{serial:1,requestId:1,hint:{piece:'J'},ghosts:[]}}));
- expect(screen.queryByText(/Place J on ghost 1/)).toBeNull();
+ const spawn=(serial,extra)=>message({type:'arcade-coach-spawn',serial,board:[],current:'O',hold:null,queue:['I','T'],canHold:true,...extra});
+ const asked=op=>worker.postMessage.mock.calls.map(([sent])=>sent).findLast(sent=>sent.op===op);
+ const reply=async(id,ok)=>await act(async()=>worker.onmessage({data:{id,ok}}));
+ const best=piece=>({moves:[{line:[{piece,hold:false,rotation:'north',x:4,y:0}]}]});
+ await spawn(1);
+ const late=asked('search').id;
  await message({type:'arcade-coach-clear'});
- await act(async()=>worker.onmessage({data:{serial:1,requestId:2,hint:{piece:'T'},ghosts:[]}}));
- expect(screen.queryByText(/Place T on ghost 1/)).toBeNull();
- const before=worker.postMessage.mock.calls.length;
- fireEvent.click(screen.getByRole('button',{name:'Dig out',exact:true}));
- expect(worker.postMessage.mock.calls).toHaveLength(before);
- await message({type:'arcade-coach-spawn',serial:2});
- expect(worker.postMessage).toHaveBeenLastCalledWith({type:'arcade-coach-spawn',serial:2,focus:'downstack',requestId:3});
- await act(async()=>worker.onmessage({data:{serial:2,requestId:3,hint:{piece:'I',danger:true},ghosts:[]}}));
- expect(screen.getByText(/Place I on ghost 1/)).toBeInTheDocument();
- expect(screen.getByText('Stack is high. Survival first: clear lines.')).toBeInTheDocument();
- expect(screen.getByRole('button',{name:'Dig out',exact:true})).toHaveAttribute('aria-pressed','true');
- expect(localStorage.getItem('arcade.practice.focus')).toBe('downstack');
- localStorage.removeItem('arcade.practice.focus');
+ await reply(late,best('J'));
+ expect(screen.queryByText(/on ghost 1/)).toBeNull();
+ await spawn(2,{board:['##........','##........'],current:'I',queue:['T']});
+ expect(asked('explainMove').request).toMatchObject({rank:'BA',played:{piece:'O',x:0,y:0},state:{ruleset:'tetris_friends',active:'O'}});
+ await reply(asked('search').id,best('I'));
+ expect(screen.getByText('Place I on ghost 1.')).toBeInTheDocument();
+ await reply(asked('explainMove').id,{rank:'BA',live_hint:"Don't cover holes.",estimated_advantage:{grade:'blunder',about_equal:false}});
+ expect(screen.getByText("Don't cover holes.")).toBeInTheDocument();
+ expect(screen.queryByText(/on ghost 1/)).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:'SS–U'}));
+ expect(screen.getByRole('button',{name:'SS–U'})).toHaveAttribute('aria-pressed','true');
+ expect(localStorage.getItem('arcade.coach.rank')).toBe('SSU');
+ localStorage.removeItem('arcade.coach.rank');
+ fireEvent.click(screen.getByRole('button',{name:'Why?'}));
+ expect(asked('explainMove')).toMatchObject({lane:'why',request:{rank:'SSU'}});
+ fireEvent.click(screen.getByRole('button',{name:'Test mode'}));
+ expect(screen.queryByText(/on ghost 1/)).toBeNull();
  expect(screen.queryByRole('button',{name:'Your runs'})).toBeNull();
  expect(fetch.mock.calls.filter(([,options])=>options.method!=='GET').map(([url])=>url)).toEqual([
   'http://localhost:8000/arcade/guest/sessions',
@@ -686,12 +730,37 @@ it('puts one Tetris Friends card alongside the classics and launches the hub in 
  const shelf = within(await screen.findByRole('region', {name: 'Play now'}));
  expect(shelf.getAllByRole('link', {name: /^(?!About )/}).map(link => link.getAttribute('href'))).toEqual(
   ['rstris', 'armor-mayhem', 'boxhead-2play', 'strike-force-heroes-2'].map(id => '/arcade?game=' + id));
- expect(shelf.getByText('Puzzle · 4 modes')).toBeVisible();
  expect(shelf.getByText('2 player co-op')).toBeVisible();
  expect(screen.queryByRole('button', {name: /Play/})).toBeNull();
  fireEvent.click(shelf.getByRole('link', {name: 'Tetris Friends'}));
  await screen.findByTitle('Blocks and Friends game');
  expect(JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('/sessions'))[1].body)).toEqual({game: 'rstris'});
+});
+
+it('shows the shooter pad on touch devices once the classic frame accepts input', async () => {
+ vi.stubGlobal('matchMedia', query => ({matches: query === '(pointer: coarse)'}));
+ const game = {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'};
+ shared.bundle = {installed: true, games: [game]};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => url.endsWith('/sessions')
+  ? {ok: true, json: async () => ({...game, game: game.id, id: 'classic-1', input: {targets: {jump: {code: 'KeyW'}}}})}
+  : base(url, options));
+ renderArcade();
+ fireEvent.click(await screen.findByRole('link', {name: game.title}));
+ const frame = await screen.findByTitle('Armor Mayhem game');
+ const post = vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+ vi.spyOn(frame.contentWindow, 'focus').mockImplementation(() => {});
+ expect(screen.queryByLabelText('Jump')).toBeNull();
+ fireEvent(window, new MessageEvent('message', {
+  origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'},
+ }));
+ fireEvent.pointerDown(await screen.findByLabelText('Jump'), {pointerId: 1, button: 0});
+ expect(post).toHaveBeenCalledWith({type: 'arcade-touch', action: 'jump', down: true}, 'http://localhost:8000');
+ fireEvent.click(screen.getByRole('button', {name: 'Hide buttons'}));
+ expect(post).toHaveBeenCalledWith({type: 'arcade-touch', action: 'jump', down: false}, 'http://localhost:8000');
+ expect(screen.queryByLabelText('Jump')).toBeNull();
+ expect(frame.closest('.arcade-stage')).toHaveAttribute('data-shooter');
+ expect(frame.closest('.arcade-stage')).not.toHaveAttribute('data-touch');
 });
 
 it('starts a classic from its card once, and leaves the player on its page', async () => {
@@ -710,6 +779,37 @@ it('starts a classic from its card once, and leaves the player on its page', asy
  expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sessions'))).toHaveLength(1);
 });
 
+it('switches from one classic to another without going back to the lobby', async () => {
+ shared.bundle = {installed: true, games: [...shellGames,
+  {id: 'boxhead-2play', title: 'Boxhead 2Play Rooms', kind: 'flash'}, {id: 'armor-mayhem', title: 'Armor Mayhem', kind: 'flash'}]};
+ const titles = {'boxhead-2play': 'Boxhead 2Play Rooms', 'armor-mayhem': 'Armor Mayhem'};
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => {
+  if (!url.endsWith('/sessions')) return base(url, options);
+  const {game} = JSON.parse(options.body);
+  return {ok: true, json: async () => ({id: `launch-${game}`, game, kind: 'flash', title: titles[game]})};
+ });
+ renderArcade('/arcade?game=boxhead-2play');
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ await screen.findByTitle('Boxhead 2Play Rooms game');
+ fireEvent.change(screen.getByRole('combobox', {name: 'Switch game'}), {target: {value: 'armor-mayhem'}});
+ expect(await screen.findByTitle('Armor Mayhem game')).toBeInTheDocument();
+ expect(fetch.mock.calls.filter(([url]) => url.endsWith('/sessions')).map(([, options]) => JSON.parse(options.body).game))
+  .toEqual(['boxhead-2play', 'armor-mayhem']);
+});
+it('asks a guest to sign in for a friend\u2019s room, and keeps the invitation if they play alone', async () => {
+ shared.session = null;
+ fetch.mockImplementation(async url => ({ok: true, json: async () => url.endsWith('/guest/catalog')
+  ? {installed: true, games: [{id: 'sprint', title: 'Sprint'}, {id: 'battle', title: 'Battle'}]}
+  : {id: 'guest-1', game: 'battle', title: 'Battle'}}));
+ let address;
+ const Address = () => {address = useLocation(); return null;};
+ render(<MemoryRouter initialEntries={['/arcade?game=battle&room=room-1.invite-1']}><Arcade /><Address /></MemoryRouter>);
+ expect(await screen.findByText(/^Sign in to join /)).toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button', {name: 'Play as guest'}));
+ await screen.findByTitle('Battle game');
+ expect(new URLSearchParams(address.search).get('room')).toBe('room-1.invite-1');
+});
 it('relaunches Battle into a held room seat and asks the movie to rejoin it', async () => {
  shared.bundle = {installed: true, games: shellGames};
  const base = fetch.getMockImplementation();

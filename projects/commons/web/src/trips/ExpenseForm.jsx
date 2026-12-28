@@ -9,7 +9,7 @@ import { paidAmounts, payersOf } from './balances.js';
 export const categories = [
   { key: 'food', label: 'Food', icon: Bowl, color: '#b76845' },
   { key: 'stay', label: 'Stay', icon: Cabin, color: '#6e7b7e' },
-  { key: 'transport', label: 'Transport', icon: Camper, color: '#69755a' },
+  { key: 'transport', label: 'Transport', icon: Camper, color: 'var(--chart-2)' },
   { key: 'activities', label: 'Activities', icon: Ticket, color: '#d39155' },
   { key: 'other', label: 'Other', icon: Bag, color: '#a08a66' },
 ];

@@ -1,8 +1,10 @@
 import React from 'react';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it } from 'vitest';
-import { Message } from './Messages.jsx';
+import { afterEach, expect, it, vi } from 'vitest';
+import { Composer, Message } from './Messages.jsx';
+
+afterEach(() => vi.unstubAllGlobals());
 
 const fence = (value, language = 'json-render') => [
   '```' + language, typeof value === 'string' ? value : JSON.stringify(value), '```',
@@ -19,6 +21,46 @@ const card = (title = 'My card') => ({
 });
 const message = (text, id = 'm1') => ({
   id, text, author: { name: 'Jo' }, createdAt: '2026-12-01T12:00:00Z',
+});
+
+it('previews raster attachments through the authenticated route and leaves SVG as download only', async () => {
+  const createObjectURL = vi.fn(() => 'blob:synthetic-preview');
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }));
+  vi.stubGlobal('IntersectionObserver', undefined);
+  const fetchChat = vi.fn(async () => new Response('synthetic', { headers: { 'content-type': 'image/png' } }));
+  vi.stubGlobal('fetch', fetchChat);
+  const { unmount } = render(<Message message={{ ...message('Files'), attachments: [
+    { id: 'png', name: 'screenshot.png', type: 'image/png' },
+    { id: 'svg', name: 'diagram.svg', type: 'image/svg+xml' },
+  ] }} />);
+  expect(await screen.findByRole('img', { name: 'screenshot.png' })).toHaveAttribute('src', 'blob:synthetic-preview');
+  expect(fetchChat).toHaveBeenCalledTimes(1);
+  expect(fetchChat).toHaveBeenCalledWith('/chat/attachments/png', expect.objectContaining({
+    headers: expect.any(Headers), method: 'GET',
+  }));
+  expect(fetchChat.mock.calls[0][1].headers.get('x-chat-request')).toBe('1');
+  expect(screen.queryByRole('img', { name: 'diagram.svg' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Download diagram.svg' })).toBeVisible();
+  unmount();
+  expect(revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-preview');
+});
+
+it('uploads a selected file and sends it as a reply without a caption', async () => {
+  const user = userEvent.setup();
+  const onPosted = vi.fn();
+  const fetchChat = vi.fn(async url => Response.json(url === '/chat/attachments' ? { attachment: { id: 'file-1' } } : {}));
+  vi.stubGlobal('fetch', fetchChat);
+  const { container } = render(<Composer target={{ re: 'm1' }} label="Reply in thread" onPosted={onPosted} />);
+  expect(screen.getByRole('button', { name: 'Attach files' })).toBeVisible();
+  const file = new File(['notes'], 'notes.txt', { type: 'text/plain' });
+  await user.upload(container.querySelector('input[type=file]'), file);
+  expect(screen.getByRole('button', { name: 'Remove notes.txt' })).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Reply' }));
+  expect(fetchChat).toHaveBeenCalledWith('/chat/attachments', expect.objectContaining({ method: 'POST', body: file }));
+  expect(fetchChat).toHaveBeenCalledWith('/chat/messages', expect.objectContaining({ method: 'POST' }));
+  expect(JSON.parse(fetchChat.mock.calls[1][1].body)).toMatchObject({ re: 'm1', text: '', attachments: ['file-1'] });
+  expect(onPosted).toHaveBeenCalledOnce();
 });
 
 it('renders a fenced card and keeps interactions independent across messages', async () => {

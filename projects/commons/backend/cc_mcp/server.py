@@ -39,6 +39,8 @@ from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE, Request
 
 from mcp_validation import ToolArgumentErrors
 from route_usage import MCP_METHOD, RouteUsage
+from session_auth import verify_live
+from supabase_jwt import InvalidToken, VerificationUnavailable
 
 from . import connections, oauth_storage, projects
 from .oauth_storage import SupabaseOAuthStore
@@ -130,11 +132,19 @@ class ToolContext:
         if cached and cached[0] == access.token:
             return cached[1]
         try:
-            user = await run_in_threadpool(lambda: self.service_client.auth.get_user(access.token).user)
-        except Exception as error:
+            # Live: a revoked connection stops at once, and tools need `email_confirmed_at`.
+            user = await run_in_threadpool(verify_live, self.service_client, access.token)
+        except InvalidToken as error:
             raise ToolError("Your Cozy Commons sign-in expired. Reconnect your agent.") from error
-        if not user:
-            raise ToolError(SIGN_IN_MESSAGE)
+        except VerificationUnavailable as error:
+            raise ToolError("Your Cozy Commons sign-in could not be checked. Try again shortly.") from error
+        app_metadata = getattr(user, "app_metadata", None)
+        email = getattr(user, "email", None)
+        if (
+            (isinstance(app_metadata, dict) and app_metadata.get("commons_test_account") is True)
+            or (isinstance(email, str) and email.strip().lower().endswith("@testers.cozycommons.invalid"))
+        ):
+            raise ToolError("Test accounts cannot connect to the Cozy Commons MCP server.")
         _request_user.set((access.token, user))
         return user
 
@@ -402,6 +412,13 @@ class SupabaseOAuthTokenVerifier(TokenVerifier):
         if not verified:
             return None
         claims = verified.claims
+        app_metadata = claims.get("app_metadata")
+        email = claims.get("email")
+        if (
+            (isinstance(app_metadata, dict) and app_metadata.get("commons_test_account") is True)
+            or (isinstance(email, str) and email.strip().lower().endswith("@testers.cozycommons.invalid"))
+        ):
+            return None
         if claims.get("client_id") != self._oauth_client_id:
             return None
         expires_at = claims.get("exp")

@@ -25,12 +25,12 @@ export function parseOptions(args) {
   if (positionals.length !== 1 || !/^[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}$/.test(slug) || reserved.has(slug)) {
     throw new Error('Expected one unreserved slug of 1–30 lowercase letters, digits and single hyphens, starting with a letter.');
   }
-  if (scope !== undefined && !['user', 'singleton'].includes(scope)) throw new Error('Expected --scope user or singleton.');
+  if (scope !== undefined && !['singleton', 'user'].includes(scope)) throw new Error('Expected --scope singleton or user.');
   if (owner !== undefined && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(owner)) {
     throw new Error('Expected a lowercase Commons UUID for --owner.');
   }
   if (register && (!owner || scope)) throw new Error('Use --register --owner UUID without --scope for an existing app.');
-  return { slug, scope: scope ?? 'user', owner, register };
+  return { slug, scope: scope ?? 'singleton', owner, register };
 }
 
 function scaffold(folder, { slug, scope }) {
@@ -69,6 +69,11 @@ function scaffold(folder, { slug, scope }) {
   writeFileSync(join(folder, 'wrangler.jsonc'), json(config));
   const tsconfig = readJson(join(ping, 'tsconfig.json'));
   tsconfig.compilerOptions.allowImportingTsExtensions = true;
+  tsconfig.compilerOptions.paths = {
+    ...tsconfig.compilerOptions.paths,
+    '@cozy/canvas': ['../../packages/canvas/index.d.ts'],
+    '@cozy/canvas/mount': ['../../packages/canvas/mount.d.ts'],
+  };
   writeFileSync(join(folder, 'tsconfig.json'), json(tsconfig));
   execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline'], {
     cwd: folder, stdio: 'inherit',

@@ -1,12 +1,15 @@
 import type { z } from "zod";
+import { bundledTexts, insertCard, readCards, type EarCard } from "./cards";
 import openBankData from "./data/open-bank.json";
 import phrasePacksData from "./data/phrase-packs.json";
-import { acceptsDirectSql, directSqlInput, directSqlPath, type DirectSqlRunner } from "./direct-sql";
-import { parseBody, type RouteContext, type SproutServices } from "./routes/context";
+import { errorResponse } from "./failures";
+import { bundledText, cardTexts, DEFAULT_LANGUAGE, getLanguage, hasStarterContent, isSupportedLanguage, usesScript } from "./languages.ts";
+import { parseBody, type OpenTables, type RouteContext } from "./routes/context";
+import { biteRoutes, recentBites } from "./routes/bites";
 import { graphRoutes } from "./routes/graph";
-import { speechRoutes } from "./routes/speech";
+import { refuseTestReset, resetLearner, testResetPath } from "./testReset";
 import { tableRoutes } from "./routes/table";
-import { reviewWord, wordsRoutes } from "./routes/words";
+import { readUserPrefs, reviewWord, wordsRoutes } from "./routes/words";
 import {
   ApiError,
   CardCreateInput,
@@ -19,10 +22,9 @@ import {
   TutorSessionInput,
   type LaneType,
 } from "./schemas";
-import { json, migrationRequest, type SproutStorage, type SqlRow } from "./storage";
+import { columnsOf, json, migrationRequest, type LearnerTable, type SproutStorage, type SqlRow } from "./storage";
 
 interface PrefsRow extends SqlRow {
-  id: number;
   primary_lane: string;
   bridge_visible: number;
   script_mode: string;
@@ -40,7 +42,7 @@ interface LevelRow extends SqlRow {
   updated_at: string;
 }
 
-interface EarCardRow extends SqlRow {
+export interface EarCardRow extends SqlRow {
   id: string;
   source_kind: string;
   source_id: string;
@@ -72,18 +74,30 @@ interface CorpusRow extends SqlRow {
   created_at: string;
 }
 
-interface TutorSessionRow extends SqlRow {
+interface TutorSessionSummary extends SqlRow {
   id: string;
   lane: string;
   title: string;
-  raw_notes: string;
   extracted_count: number;
   created_at: string;
 }
 
-const featureRoutes = [wordsRoutes, tableRoutes, speechRoutes, graphRoutes];
+interface TutorSessionRow extends TutorSessionSummary {
+  raw_notes: string;
+}
 
-const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff]/;
+const featureRoutes = [wordsRoutes, tableRoutes, graphRoutes, biteRoutes];
+
+const BOOT_CARDS = 40;
+const MAX_STATE_CARDS = 60;
+const BOOT_CARD_BYTES = 16_000;
+const CARD_PAGE = 200;
+// No searched column holds more than 500 characters. SQLite's LIKE fails on patterns over 50 bytes, so search uses instr.
+const MAX_QUERY_LENGTH = 500;
+const DUE = `AND due_at <= ? AND NOT EXISTS (
+  SELECT 1 FROM saved_words JOIN known_words USING (user_id, lane, word, reading)
+  WHERE saved_words.user_id = ear_cards.user_id AND saved_words.card_id = ear_cards.id AND known_words.source = 'tap'
+)`;
 
 function safeDecodeParam(raw: string): string {
   try {
@@ -107,7 +121,7 @@ function formatBridgeNotes(notes: unknown, fallback = ""): string {
   return parts.length > 0 ? parts.join(" · ") : fallback;
 }
 
-function extractChineseLines(raw: string): string[] {
+function extractLines(raw: string, lane: LaneType): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const line of raw.split(/\r?\n/)) {
@@ -115,7 +129,7 @@ function extractChineseLines(raw: string): string[] {
       .replace(/^\s*(?:[-*•>]+\s*|\d+[.)]\s+)/, "")
       .replace(/\*\*/g, "")
       .trim();
-    if (clean.length < 2 || clean.length > 220 || !HAN_RE.test(clean)) continue;
+    if (clean.length < 2 || clean.length > 220 || !usesScript(lane, clean)) continue;
     if (!seen.has(clean)) {
       seen.add(clean);
       out.push(clean);
@@ -125,28 +139,25 @@ function extractChineseLines(raw: string): string[] {
   return out;
 }
 
+/** One request from one learner. Everything it reads or writes belongs to `userId`, or to a table where they sit. */
 export class SproutApp {
   constructor(
     private readonly storage: SproutStorage,
-    private readonly migrationToken?: string,
+    private readonly userId: string,
     private readonly now: () => number = Date.now,
-    private readonly runDirectSql?: DirectSqlRunner,
-    private readonly services: SproutServices = {},
+    private readonly options: { migrationToken?: string; openTables?: OpenTables } = {},
   ) {}
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
-    if (path.startsWith("/_admin/")) {
-      return migrationRequest(request, path, this.storage, this.migrationToken);
-    }
     try {
+      if (path.startsWith("/_admin/")) {
+        return await migrationRequest(request, path, this.storage, this.userId, this.options.migrationToken);
+      }
       return await this.dispatch(request, url, path);
     } catch (error) {
-      if (error instanceof ApiError) {
-        return json({ detail: error.message }, error.status);
-      }
-      return json({ detail: "Internal server error" }, 500);
+      return errorResponse(error, request);
     }
   }
 
@@ -157,21 +168,13 @@ export class SproutApp {
       return json({
         status: "ok",
         app: "sprout",
-        user_id: request.headers.get("X-Commons-App-User")?.toLowerCase() ?? null,
+        user_id: this.userId,
         role: request.headers.get("X-Commons-App-Role") ?? "member",
       });
     }
 
-    if (method === "POST" && path === directSqlPath) {
-      if (!acceptsDirectSql(request) || !this.runDirectSql) {
-        return json({ detail: "Not Found" }, 404);
-      }
-      const input = await parseBody(request, directSqlInput);
-      return json(await this.runDirectSql(input));
-    }
-
     if (method === "GET" && path === "/api/sprout/state") {
-      return json(this.getState());
+      return json({ user_id: this.userId, user_prefs: readUserPrefs(this.storage, this.userId), ...this.getState(url.searchParams.get("cards")) });
     }
 
     if (method === "PATCH" && path === "/api/sprout/prefs") {
@@ -180,8 +183,8 @@ export class SproutApp {
     }
 
     if (method === "GET" && path === "/api/sprout/open-bank") {
-      const lane = url.searchParams.get("lane");
-      return json(this.getOpenBank(lane === "cantonese" || lane === "mandarin" ? lane : undefined));
+      const { version, license, minimal_pairs, learn_shelf } = openBankData;
+      return json({ version, license, minimal_pairs, learn_shelf });
     }
 
     if (method === "GET" && path === "/api/sprout/phrase-packs") {
@@ -192,6 +195,10 @@ export class SproutApp {
     if (method === "POST" && path === "/api/sprout/phrase-packs/import") {
       const input = await parseBody(request, PackImportInput);
       return json(this.importPhrasePack(input.pack_id, input.item_id));
+    }
+
+    if (method === "GET" && path === "/api/sprout/cards") {
+      return json(this.listCards(url.searchParams.get("after") ?? ""));
     }
 
     if (method === "POST" && path === "/api/sprout/cards") {
@@ -206,7 +213,7 @@ export class SproutApp {
 
     if (method === "POST" && path === "/api/sprout/review") {
       const input = await parseBody(request, ReviewInput);
-      return json(reviewWord(this.storage, input, this.now()));
+      return json(reviewWord(this.storage, this.userId, input, this.now()));
     }
 
     if (method === "POST" && path === "/api/sprout/level-set") {
@@ -215,9 +222,9 @@ export class SproutApp {
     }
 
     if (method === "GET" && path === "/api/sprout/corpus") {
-      const q = (url.searchParams.get("q") ?? "").trim();
+      const q = (url.searchParams.get("q") ?? "").trim().slice(0, MAX_QUERY_LENGTH);
       const langParam = url.searchParams.get("language");
-      const language = langParam === "cantonese" || langParam === "mandarin" ? langParam : undefined;
+      const language = isSupportedLanguage(langParam) ? langParam : undefined;
       const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 60) || 60));
       const includeOpen = url.searchParams.get("include_open") === "1";
       return json(this.searchCorpus(q, language, limit, includeOpen));
@@ -247,14 +254,21 @@ export class SproutApp {
       return json(this.setCourseProgress(input));
     }
 
+    if (path === testResetPath) {
+      const refusal = refuseTestReset(request);
+      if (refusal) return refusal;
+      resetLearner(this.storage, this.userId, this.now());
+      return json({ reset: true });
+    }
+
     const context: RouteContext = {
       request,
       url,
       path,
       method,
-      userId: request.headers.get("X-Commons-App-User")?.toLowerCase() ?? "",
+      userId: this.userId,
       storage: this.storage,
-      services: this.services,
+      openTables: this.options.openTables ?? { one: async () => {}, pending: async () => {} },
       now: this.now,
     };
     for (const handle of featureRoutes) {
@@ -266,19 +280,21 @@ export class SproutApp {
   }
 
   private ensurePrefs(): PrefsRow {
-    const existing = this.storage.query<PrefsRow>("SELECT * FROM learner_prefs WHERE id = 1");
+    const existing = this.storage.query<PrefsRow>("SELECT * FROM learner_prefs WHERE user_id = ?", this.userId);
     if (existing.length > 0) return existing[0];
     const nowIso = new Date(this.now()).toISOString();
     this.storage.query(
-      "INSERT INTO learner_prefs (id, primary_lane, bridge_visible, script_mode, local_plugin_url, updated_at) VALUES (1, 'cantonese', 1, 'traditional', '', ?)",
+      "INSERT INTO learner_prefs (user_id, primary_lane, bridge_visible, script_mode, local_plugin_url, updated_at) VALUES (?, ?, 1, 'traditional', '', ?)",
+      this.userId,
+      DEFAULT_LANGUAGE,
       nowIso,
     );
-    return this.storage.query<PrefsRow>("SELECT * FROM learner_prefs WHERE id = 1")[0];
+    return this.storage.query<PrefsRow>("SELECT * FROM learner_prefs WHERE user_id = ?", this.userId)[0];
   }
 
   private formatPrefs(row: PrefsRow) {
     return {
-      primary_lane: row.primary_lane as LaneType,
+      primary_lane: isSupportedLanguage(row.primary_lane) && hasStarterContent(row.primary_lane) ? row.primary_lane : DEFAULT_LANGUAGE,
       bridge_visible: Boolean(row.bridge_visible),
       script_mode: row.script_mode,
       local_plugin_url: row.local_plugin_url,
@@ -286,42 +302,55 @@ export class SproutApp {
     };
   }
 
-  private getState() {
+  private count(table: LearnerTable, rest = "", ...bindings: number[]): number {
+    return this.storage.query<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table} WHERE user_id = ? ${rest}`, this.userId, ...bindings)[0]?.count ?? 0;
+  }
+
+  /** Boot gets a small, size-capped set. A caller that asks for `?cards=` gets that many, up to 60. */
+  private firstCards(asked: string | null): EarCard[] {
+    const limit = asked !== null && /^[1-9]\d{0,3}$/.test(asked) ? Math.min(Number(asked), MAX_STATE_CARDS) : null;
+    const cards = readCards(this.storage, this.userId, "ORDER BY due_at ASC, created_at DESC, id LIMIT ?", limit ?? BOOT_CARDS);
+    if (limit !== null) return cards;
+    let bytes = 0;
+    return cards.filter((card) => (bytes += new TextEncoder().encode(JSON.stringify(card)).length) <= BOOT_CARD_BYTES);
+  }
+
+  private listCards(after: string) {
+    const cards = readCards(this.storage, this.userId, "AND id > ? ORDER BY id LIMIT ?", after, CARD_PAGE + 1);
+    const page = cards.slice(0, CARD_PAGE);
+    return { cards: page, next: cards.length > CARD_PAGE ? page[page.length - 1].id : null };
+  }
+
+  private getState(cards: string | null = null) {
     const prefs = this.formatPrefs(this.ensurePrefs());
-    const levels = this.storage.query<LevelRow>("SELECT * FROM level_profiles ORDER BY lane");
+    const levels = this.storage.query<LevelRow>(`SELECT ${columnsOf("level_profiles")} FROM level_profiles WHERE user_id = ? ORDER BY lane`, this.userId);
     const levelProfiles: Record<string, LevelRow> = {};
     for (const row of levels) levelProfiles[row.lane] = row;
 
-    const cards = this.storage.query<EarCardRow>("SELECT * FROM ear_cards ORDER BY due_at ASC, created_at DESC");
-    const nowMs = this.now();
-    const dueCards = cards.filter((c) => c.due_at <= nowMs);
-    const masteredCount = cards.filter((c) => c.reps >= 2 && c.stability >= 3).length;
-
-    const corpusCount =
-      this.storage.query<{ count: number }>("SELECT COUNT(*) AS count FROM user_corpus")[0]?.count ?? 0;
-    const reviewCount =
-      this.storage.query<{ count: number }>("SELECT COUNT(*) AS count FROM review_logs")[0]?.count ?? 0;
-    const sessions = this.storage.query<TutorSessionRow>(
-      "SELECT * FROM tutor_sessions ORDER BY created_at DESC LIMIT 12",
+    const sessions = this.storage.query<TutorSessionSummary>(
+      "SELECT id, lane, title, extracted_count, created_at FROM tutor_sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 12",
+      this.userId,
     );
     const completedLessons = this.storage
       .query<{ lesson_id: string }>(
-        "SELECT lesson_id FROM course_progress ORDER BY completed_at ASC, lesson_id ASC",
+        "SELECT lesson_id FROM course_progress WHERE user_id = ? ORDER BY completed_at ASC, lesson_id ASC",
+        this.userId,
       )
       .map((row) => row.lesson_id);
 
     return {
       prefs,
       level_profiles: levelProfiles,
-      ear_cards: cards,
+      ear_cards: this.firstCards(cards),
       tutor_sessions: sessions,
       completed_lessons: completedLessons,
+      recent_bites: recentBites(this.storage, this.userId),
       stats: {
-        total_cards: cards.length,
-        due_cards: dueCards.length,
-        mastered_cards: masteredCount,
-        total_reviews: reviewCount,
-        personal_corpus_count: corpusCount,
+        total_cards: this.count("ear_cards"),
+        due_cards: this.count("ear_cards", DUE, this.now()),
+        mastered_cards: this.count("ear_cards", "AND reps >= 2 AND stability >= 3"),
+        total_reviews: this.count("review_logs"),
+        personal_corpus_count: this.count("user_corpus"),
         open_phrase_packs: phrasePacksData.packs.length,
         completed_lessons: completedLessons.length,
       },
@@ -337,30 +366,21 @@ export class SproutApp {
     const nextPlugin = patch.local_plugin_url ?? current.local_plugin_url;
 
     this.storage.query(
-      "UPDATE learner_prefs SET primary_lane = ?, bridge_visible = ?, script_mode = ?, local_plugin_url = ?, updated_at = ? WHERE id = 1",
+      "UPDATE learner_prefs SET primary_lane = ?, bridge_visible = ?, script_mode = ?, local_plugin_url = ?, updated_at = ? WHERE user_id = ?",
       nextLane,
       nextBridge,
       nextScript,
       nextPlugin,
       nowIso,
+      this.userId,
     );
     return this.formatPrefs(this.ensurePrefs());
   }
 
-  private getOpenBank(lane?: LaneType) {
-    if (!lane) return openBankData;
-    const shelfLang = lane === "cantonese" ? "yue" : "cmn";
-    return {
-      ...openBankData,
-      ear_ladder: { [lane]: openBankData.ear_ladder[lane] },
-      minimal_pairs: { [lane]: openBankData.minimal_pairs[lane] },
-      learn_shelf: openBankData.learn_shelf.filter((item) => item.lang === shelfLang || item.lang === "both"),
-    };
-  }
-
   private getPhrasePacks(levelFilter: string | null) {
     const savedRows = this.storage.query<{ source_id: string; pack_id: string; reps: number; stability: number }>(
-      "SELECT source_id, pack_id, reps, stability FROM ear_cards WHERE source_kind = 'phrase-pack'",
+      "SELECT source_id, pack_id, reps, stability FROM ear_cards WHERE user_id = ? AND source_kind = 'phrase-pack' AND source_id != ''",
+      this.userId,
     );
     const savedBySource = new Map(savedRows.map((r) => [r.source_id, r]));
 
@@ -400,39 +420,24 @@ export class SproutApp {
     if (targets.length === 0) throw new ApiError(404, "Phrase item not found in pack");
 
     const nowMs = this.now();
-    const nowIso = new Date(nowMs).toISOString();
 
     return this.storage.transaction(() => {
       let inserted = 0;
       let skipped = 0;
       for (const item of targets) {
         const existing = this.storage.query<{ id: string }>(
-          "SELECT id FROM ear_cards WHERE source_kind = 'phrase-pack' AND source_id = ?",
+          "SELECT id FROM ear_cards WHERE user_id = ? AND source_kind = 'phrase-pack' AND source_id = ? AND source_id != ''",
+          this.userId,
           item.id,
         );
         if (existing.length > 0) {
           skipped += 1;
           continue;
         }
-        const bridgeNote = formatBridgeNotes(item.bridge_notes, item.note || "");
-        this.storage.query(
-          `INSERT INTO ear_cards (
-            id, source_kind, source_id, pack_id, canto_trad, canto_jyutping,
-            mando_trad, mando_pinyin, english, bridge_note, stability, difficulty,
-            reps, lapses, due_at, last_reviewed_at, created_at
-          ) VALUES (?, 'phrase-pack', ?, ?, ?, ?, ?, ?, ?, ?, 1.0, 5.0, 0, 0, ?, NULL, ?)`,
-          crypto.randomUUID(),
-          item.id,
-          pack.id,
-          item.canto_trad,
-          item.canto_jyutping,
-          item.mando_trad,
-          item.mando_pinyin,
-          item.english,
-          bridgeNote,
-          nowMs,
-          nowIso,
-        );
+        insertCard(this.storage, this.userId, {
+          source_kind: "phrase-pack", source_id: item.id, pack_id: pack.id, texts: bundledTexts(item),
+          english: item.english, bridge_note: formatBridgeNotes(item.bridge_notes, item.note || ""),
+        }, nowMs);
         inserted += 1;
       }
       return { pack_id: pack.id, inserted, skipped };
@@ -440,51 +445,27 @@ export class SproutApp {
   }
 
   private createCard(input: z.infer<typeof CardCreateInput>) {
-    if (!input.canto_trad && !input.mando_trad) {
-      throw new ApiError(422, "Provide at least canto_trad or mando_trad");
+    const { source_kind, source_id = "", pack_id, english, bridge_note } = input;
+    const texts = { ...bundledTexts(input), ...input.texts };
+    if (!Object.values(texts).some(({ text }) => text)) {
+      throw new ApiError(422, "Provide at least canto_trad or mando_trad, or a language in texts");
     }
-    const nowMs = this.now();
-    const nowIso = new Date(nowMs).toISOString();
-    const id = crypto.randomUUID();
-    const sourceId = input.source_id ?? "";
-    if (sourceId) {
-      const existing = this.storage.query<EarCardRow>(
-        "SELECT * FROM ear_cards WHERE source_kind = ? AND source_id = ?",
-        input.source_kind,
-        sourceId,
-      );
+    if (source_id) {
+      const existing = readCards(this.storage, this.userId, "AND source_kind = ? AND source_id = ? AND source_id != ''", source_kind, source_id);
       if (existing.length > 0) return existing[0];
     }
-
-    this.storage.query(
-      `INSERT INTO ear_cards (
-        id, source_kind, source_id, pack_id, canto_trad, canto_jyutping,
-        mando_trad, mando_pinyin, english, bridge_note, stability, difficulty,
-        reps, lapses, due_at, last_reviewed_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1.0, 5.0, 0, 0, ?, NULL, ?)`,
-      id,
-      input.source_kind,
-      sourceId,
-      input.pack_id,
-      input.canto_trad,
-      input.canto_jyutping,
-      input.mando_trad,
-      input.mando_pinyin,
-      input.english,
-      input.bridge_note,
-      nowMs,
-      nowIso,
-    );
-    return this.storage.query<EarCardRow>("SELECT * FROM ear_cards WHERE id = ?", id)[0];
+    const id = this.storage.transaction(() =>
+      insertCard(this.storage, this.userId, { source_kind, source_id, pack_id, texts, english, bridge_note }, this.now()));
+    return readCards(this.storage, this.userId, "AND id = ?", id)[0];
   }
 
   private deleteCard(cardId: string) {
-    const existing = this.storage.query<{ id: string }>("SELECT id FROM ear_cards WHERE id = ?", cardId);
+    const existing = this.storage.query<{ id: string }>("SELECT id FROM ear_cards WHERE user_id = ? AND id = ?", this.userId, cardId);
     if (existing.length === 0) throw new ApiError(404, "Card not found");
     this.storage.transaction(() => {
-      this.storage.query("DELETE FROM review_logs WHERE card_id = ?", cardId);
-      this.storage.query("DELETE FROM saved_words WHERE card_id = ?", cardId);
-      this.storage.query("DELETE FROM ear_cards WHERE id = ?", cardId);
+      this.storage.query("DELETE FROM review_logs WHERE user_id = ? AND card_id = ?", this.userId, cardId);
+      this.storage.query("DELETE FROM saved_words WHERE user_id = ? AND card_id = ?", this.userId, cardId);
+      this.storage.query("DELETE FROM ear_cards WHERE user_id = ? AND id = ?", this.userId, cardId);
     });
     return { deleted: true, id: cardId };
   }
@@ -492,15 +473,16 @@ export class SproutApp {
   private saveLevelSet(input: z.infer<typeof LevelSetInput>) {
     const nowIso = new Date(this.now()).toISOString();
     this.storage.query(
-      `INSERT INTO level_profiles (lane, ear_band, tone_score, read_band, speak_band, summary, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(lane) DO UPDATE SET
+      `INSERT INTO level_profiles (user_id, lane, ear_band, tone_score, read_band, speak_band, summary, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, lane) DO UPDATE SET
          ear_band = excluded.ear_band,
          tone_score = excluded.tone_score,
          read_band = excluded.read_band,
          speak_band = excluded.speak_band,
          summary = excluded.summary,
          updated_at = excluded.updated_at`,
+      this.userId,
       input.lane,
       input.ear_band,
       Math.round(input.tone_score * 10) / 10,
@@ -509,24 +491,25 @@ export class SproutApp {
       input.summary,
       nowIso,
     );
-    return this.storage.query<LevelRow>("SELECT * FROM level_profiles WHERE lane = ?", input.lane)[0];
+    return this.storage.query<LevelRow>(
+      `SELECT ${columnsOf("level_profiles")} FROM level_profiles WHERE user_id = ? AND lane = ?`, this.userId, input.lane,
+    )[0];
   }
 
   private searchCorpus(query: string, language: LaneType | undefined, limit: number, includeOpen: boolean) {
-    const clauses: string[] = [];
-    const bindings: (string | number | null)[] = [];
+    const clauses = ["user_id = ?"];
+    const bindings = [this.userId];
     if (language) {
       clauses.push("language = ?");
       bindings.push(language);
     }
     if (query) {
-      clauses.push("(text LIKE ? OR reading LIKE ? OR english LIKE ? OR notes LIKE ? OR source_label LIKE ?)");
-      const pattern = `%${query}%`;
-      bindings.push(pattern, pattern, pattern, pattern, pattern);
+      const columns = ["text", "reading", "english", "notes", "source_label"];
+      clauses.push(`(${columns.map((column) => `instr(lower(${column}), lower(?)) > 0`).join(" OR ")})`);
+      bindings.push(...columns.map(() => query));
     }
-    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.storage.query<CorpusRow>(
-      `SELECT * FROM user_corpus ${where} ORDER BY created_at DESC LIMIT ?`,
+      `SELECT ${columnsOf("user_corpus")} FROM user_corpus WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC LIMIT ?`,
       ...bindings,
       limit,
     );
@@ -540,13 +523,8 @@ export class SproutApp {
           .filter((bp) => {
             if (!query) return true;
             const needle = query.toLowerCase();
-            return (
-              bp.canto_trad.toLowerCase().includes(needle) ||
-              bp.mando_trad.toLowerCase().includes(needle) ||
-              bp.canto_jyutping.toLowerCase().includes(needle) ||
-              bp.mando_pinyin.toLowerCase().includes(needle) ||
-              bp.english.toLowerCase().includes(needle)
-            );
+            return [bp.english, ...cardTexts(bp).flatMap(({ text, reading }) => [text, reading])]
+              .some((value) => value.toLowerCase().includes(needle));
           })
           .slice(0, 20)
       : [];
@@ -565,7 +543,8 @@ export class SproutApp {
 
       for (const item of input.items) {
         const existing = this.storage.query<{ id: string }>(
-          "SELECT id FROM user_corpus WHERE language = ? AND text = ?",
+          "SELECT id FROM user_corpus WHERE user_id = ? AND language = ? AND text = ?",
+          this.userId,
           item.language,
           item.text,
         );
@@ -575,8 +554,9 @@ export class SproutApp {
         }
         const corpusId = crypto.randomUUID();
         this.storage.query(
-          `INSERT INTO user_corpus (id, language, text, reading, english, source_label, notes, tags, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO user_corpus (user_id, id, language, text, reading, english, source_label, notes, tags, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          this.userId,
           corpusId,
           item.language,
           item.text,
@@ -590,23 +570,10 @@ export class SproutApp {
         inserted += 1;
 
         if (input.add_to_review) {
-          this.storage.query(
-            `INSERT OR IGNORE INTO ear_cards (
-              id, source_kind, source_id, pack_id, canto_trad, canto_jyutping,
-              mando_trad, mando_pinyin, english, bridge_note, stability, difficulty,
-              reps, lapses, due_at, last_reviewed_at, created_at
-            ) VALUES (?, 'corpus', ?, '', ?, ?, ?, ?, ?, ?, 1.0, 5.0, 0, 0, ?, NULL, ?)`,
-            crypto.randomUUID(),
-            corpusId,
-            item.language === "cantonese" ? item.text : "",
-            item.language === "cantonese" ? item.reading : "",
-            item.language === "mandarin" ? item.text : "",
-            item.language === "mandarin" ? item.reading : "",
-            item.english || item.text,
-            item.notes,
-            nowMs,
-            nowIso,
-          );
+          insertCard(this.storage, this.userId, {
+            source_kind: "corpus", source_id: corpusId, texts: { [item.language]: { text: item.text, reading: item.reading } },
+            english: item.english || item.text, bridge_note: item.notes,
+          }, nowMs);
           cardsAdded += 1;
         }
       }
@@ -616,21 +583,22 @@ export class SproutApp {
   }
 
   private deleteCorpusItem(id: string) {
-    const existing = this.storage.query<{ id: string }>("SELECT id FROM user_corpus WHERE id = ?", id);
+    const existing = this.storage.query<{ id: string }>("SELECT id FROM user_corpus WHERE user_id = ? AND id = ?", this.userId, id);
     if (existing.length === 0) throw new ApiError(404, "Corpus item not found");
-    this.storage.query("DELETE FROM user_corpus WHERE id = ?", id);
+    this.storage.query("DELETE FROM user_corpus WHERE user_id = ? AND id = ?", this.userId, id);
     return { deleted: true, id };
   }
 
   private saveTutorSession(input: z.infer<typeof TutorSessionInput>) {
     const nowMs = this.now();
     const nowIso = new Date(nowMs).toISOString();
-    const extracted = input.ingest_lines ? extractChineseLines(input.raw_notes) : [];
+    const extracted = input.ingest_lines ? extractLines(input.raw_notes, input.lane) : [];
     const sessionId = crypto.randomUUID();
 
     return this.storage.transaction(() => {
       this.storage.query(
-        "INSERT INTO tutor_sessions (id, lane, title, raw_notes, extracted_count, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO tutor_sessions (user_id, id, lane, title, raw_notes, extracted_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        this.userId,
         sessionId,
         input.lane,
         input.title,
@@ -643,15 +611,17 @@ export class SproutApp {
       let cardsAdded = 0;
       for (const line of extracted) {
         const exists = this.storage.query<{ id: string }>(
-          "SELECT id FROM user_corpus WHERE language = ? AND text = ?",
+          "SELECT id FROM user_corpus WHERE user_id = ? AND language = ? AND text = ?",
+          this.userId,
           input.lane,
           line,
         );
         if (exists.length === 0) {
           const corpusId = crypto.randomUUID();
           this.storage.query(
-            `INSERT INTO user_corpus (id, language, text, reading, english, source_label, notes, tags, created_at)
-             VALUES (?, ?, ?, '', '', ?, '', '["tutor"]', ?)`,
+            `INSERT INTO user_corpus (user_id, id, language, text, reading, english, source_label, notes, tags, created_at)
+             VALUES (?, ?, ?, ?, '', '', ?, '', '["tutor"]', ?)`,
+            this.userId,
             corpusId,
             input.lane,
             line,
@@ -661,28 +631,17 @@ export class SproutApp {
           ingested += 1;
 
           if (input.add_to_review) {
-            this.storage.query(
-              `INSERT OR IGNORE INTO ear_cards (
-                id, source_kind, source_id, pack_id, canto_trad, canto_jyutping,
-                mando_trad, mando_pinyin, english, bridge_note, stability, difficulty,
-                reps, lapses, due_at, last_reviewed_at, created_at
-              ) VALUES (?, 'tutor', ?, '', ?, '', ?, '', ?, ?, 1.0, 5.0, 0, 0, ?, NULL, ?)`,
-              crypto.randomUUID(),
-              corpusId,
-              input.lane === "cantonese" ? line : "",
-              input.lane === "mandarin" ? line : "",
-              `From ${input.title}`,
-              "",
-              nowMs,
-              nowIso,
-            );
+            insertCard(this.storage, this.userId, {
+              source_kind: "tutor", source_id: corpusId, texts: { [input.lane]: { text: line, reading: "" } }, english: `From ${input.title}`,
+            }, nowMs);
             cardsAdded += 1;
           }
         }
       }
 
       const session = this.storage.query<TutorSessionRow>(
-        "SELECT * FROM tutor_sessions WHERE id = ?",
+        `SELECT ${columnsOf("tutor_sessions")} FROM tutor_sessions WHERE user_id = ? AND id = ?`,
+        this.userId,
         sessionId,
       )[0];
       return { session, extracted_lines: extracted.length, ingested, cards_added: cardsAdded };
@@ -694,20 +653,22 @@ export class SproutApp {
     return this.storage.transaction(() => {
       if (input.completed) {
         this.storage.query(
-          `INSERT INTO course_progress (lesson_id, course_id, completed_at)
-           VALUES (?, ?, ?)
-           ON CONFLICT(lesson_id) DO UPDATE SET
+          `INSERT INTO course_progress (user_id, lesson_id, course_id, completed_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(user_id, lesson_id) DO UPDATE SET
              course_id = excluded.course_id`,
+          this.userId,
           input.lesson_id,
           input.course_id,
           nowIso,
         );
       } else {
-        this.storage.query("DELETE FROM course_progress WHERE lesson_id = ?", input.lesson_id);
+        this.storage.query("DELETE FROM course_progress WHERE user_id = ? AND lesson_id = ?", this.userId, input.lesson_id);
       }
       const completedLessons = this.storage
         .query<{ lesson_id: string }>(
-          "SELECT lesson_id FROM course_progress ORDER BY completed_at ASC, lesson_id ASC",
+          "SELECT lesson_id FROM course_progress WHERE user_id = ? ORDER BY completed_at ASC, lesson_id ASC",
+          this.userId,
         )
         .map((row) => row.lesson_id);
       return {
@@ -723,19 +684,21 @@ export class SproutApp {
     const state = this.getState();
     const lane = state.prefs.primary_lane;
     const profile = state.level_profiles[lane] ?? null;
-    const nowMs = this.now();
-    const dueCards = state.ear_cards.filter((c) => c.due_at <= nowMs).slice(0, 8);
-    const weakCards = [...state.ear_cards]
-      .filter((c) => c.lapses > 0 || c.difficulty >= 5.5)
-      .sort((a, b) => b.lapses - a.lapses || b.difficulty - a.difficulty)
-      .slice(0, 6);
+    const dueCards = readCards(this.storage, this.userId, `${DUE} ORDER BY due_at ASC, created_at DESC LIMIT 8`, this.now());
+    const weakCards = readCards(
+      this.storage,
+      this.userId,
+      `AND (lapses > 0 OR difficulty >= 5.5)
+       ORDER BY lapses DESC, difficulty DESC, due_at ASC, created_at DESC LIMIT 6`,
+    );
     const recentCorpus = this.storage.query<CorpusRow>(
-      "SELECT * FROM user_corpus WHERE language = ? ORDER BY created_at DESC LIMIT 8",
+      `SELECT ${columnsOf("user_corpus")} FROM user_corpus WHERE user_id = ? AND language = ? ORDER BY created_at DESC LIMIT 8`,
+      this.userId,
       lane,
     );
 
     const lines: string[] = [
-      `# Sprout Pre-Class Brief (${lane === "cantonese" ? "Hong Kong Cantonese" : "Taiwan Mandarin"})`,
+      `# Sprout Pre-Class Brief (${getLanguage(lane).regionalLabel})`,
       "",
       profile
         ? `- **Measured 4-Axis Level:** Ear L${profile.ear_band} · Tone ${profile.tone_score}% · Read L${profile.read_band} · Speak L${profile.speak_band}${profile.summary ? ` (${profile.summary})` : ""}`
@@ -752,8 +715,8 @@ export class SproutApp {
     if (weakCards.length > 0) {
       lines.push("## Priority Trouble Spots");
       for (const c of weakCards) {
-        const phrase = lane === "cantonese" ? c.canto_trad || c.mando_trad : c.mando_trad || c.canto_trad;
-        const reading = lane === "cantonese" ? c.canto_jyutping : c.mando_pinyin;
+        const phrase = bundledText(c, lane).text || cardTexts(c)[0]?.text;
+        const { reading } = bundledText(c, lane);
         lines.push(`- ${phrase}${reading ? ` (${reading})` : ""} — ${c.english}`);
       }
       lines.push("");

@@ -10,7 +10,11 @@
     "noImplicitAny": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": {
+      "@cozy/canvas": ["../../packages/canvas/index.d.ts"],
+      "@cozy/canvas/mount": ["../../packages/canvas/mount.d.ts"]
+    }
   },
   "include": ["src", "tests", "frontend", "vite.config.ts", "vitest.config.ts"]
 }

@@ -23,6 +23,7 @@ import {
   Upload,
   User,
 } from 'lucide-react';
+import { followSession } from '../auth/sessionSync.js';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { useSupabase } from '../contexts/SupabaseContext';
 import { lazyWithRecovery } from '../lazyWithRecovery.js';
@@ -3045,7 +3046,7 @@ function SharedCoachView() {
             <div className="coach-brand-icon-wrap">
               <TapeMark size={46} />
             </div>
-            <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Shared Replay Unavailable</h1>
+            <h1 style={{ margin: 0 }}>Shared Replay Unavailable</h1>
             <p className="coach-muted" style={{ margin: 0 }}>
               {error || 'This replay link is unavailable.'}
             </p>
@@ -3098,23 +3099,7 @@ function AuthenticatedCoachApp() {
       setSession(null);
       return undefined;
     }
-    let mounted = true;
-    let receivedChange = false;
-    const receive = (value) => {
-      if (mounted) setSession(value?.user?.is_anonymous ? null : value ?? null);
-    };
-    supabase.auth.getSession().then(
-      ({ data }) => { if (!receivedChange) receive(data?.session); },
-      () => { if (!receivedChange) receive(null); },
-    );
-    const { data } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      receivedChange = true;
-      receive(nextSession);
-    });
-    return () => {
-      mounted = false;
-      data?.subscription?.unsubscribe?.();
-    };
+    return followSession(supabase, (value) => setSession(value?.user?.is_anonymous ? null : value));
   }, [supabase]);
 
   // Clear all user-scoped caches (sessionStorage, bridge memory, roundCache, replay Cache API) on sign-out or account switch
@@ -3184,7 +3169,7 @@ function AuthenticatedCoachApp() {
                   <div className="coach-brand-icon-wrap">
                     <TapeMark size={46} />
                   </div>
-                  <h1 style={{ margin: 0, fontFamily: 'Georgia, serif' }}>Tape Sticky Note</h1>
+                  <h1 style={{ margin: 0 }}>Tape Sticky Note</h1>
                   <p className="coach-muted" style={{ margin: 0 }}>
                     Sign in to sync your personal pre-round cues.
                   </p>

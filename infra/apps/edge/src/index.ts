@@ -2,6 +2,7 @@ import * as z from "zod/mini";
 
 import manifest from "../apps.json";
 import { parseManifest } from "./manifest";
+import { unavailable } from "./waiting";
 
 const apps = new Map(parseManifest(manifest).map((app) => [app.host, app]));
 
@@ -15,7 +16,12 @@ type Env = {
 const edgeAuth = "X-Commons-Edge-Auth";
 const edgeHost = "X-Commons-Edge-Host";
 const privateCache = { "Cache-Control": "private, no-store" };
-const managerTimeoutMs = 12_000;
+// The manager answers within 5 seconds, so it is always heard. A repeat starts within 2 seconds or not at all.
+const managerTimeoutMs = 8_000;
+const authorizeRetryMs = [250, 750];
+const retryWindowMs = 2_000;
+// The edge sends a relayed request once, so the browser may repeat it soon.
+const relayRetryS = 1;
 const sessionCookie = "__Host-commons-session";
 const loginCookie = "__Host-commons-login";
 
@@ -28,12 +34,9 @@ const decisionSchema = z.discriminatedUnion("action", [
     user_id: z.nullable(z.uuid()),
     public_route: z.boolean(),
     caller: z.optional(z.enum(["browser", "mcp"])),
+    test_account: z.optional(z.boolean()),
   }),
 ]);
-
-function unavailable() {
-  return new Response("Service Unavailable", { status: 503, headers: privateCache });
-}
 
 function badRequest() {
   return new Response("Bad Request", { status: 400, headers: privateCache });
@@ -86,7 +89,38 @@ async function relay(request: Request, url: URL, manager: URL, secret: string) {
     redirect: "manual",
     signal: AbortSignal.timeout(managerTimeoutMs),
   });
-  return response.status >= 500 ? unavailable() : response;
+  return response.status >= 500 ? unavailable(request, relayRetryS) : response;
+}
+
+async function askManager(target: URL, init: RequestInit) {
+  const started = Date.now();
+  const signal = AbortSignal.timeout(managerTimeoutMs);
+  for (const wait of authorizeRetryMs) {
+    const late = () => signal.aborted || Date.now() - started + wait > retryWindowMs;
+    try {
+      const response = await fetch(target, { ...init, signal });
+      if (![502, 503, 504].includes(response.status) || late()) return response;
+      await response.body?.cancel();
+    } catch (error) {
+      if (late()) throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+  return fetch(target, { ...init, signal });
+}
+
+const buildFilePath = /^\/assets\/[\w.-]+-[\w-]{8}\.[a-z0-9]+$/;
+const buildFileCache = "public, max-age=31536000, immutable";
+
+function isBuildFile(request: Request, pathname: string) {
+  return (request.method === "GET" || request.method === "HEAD") && buildFilePath.test(pathname) &&
+    !request.headers.has("authorization") && !request.headers.has("upgrade");
+}
+
+function withoutCookies(request: Request) {
+  const headers = new Headers(request.headers);
+  headers.delete("cookie");
+  return new Request(request, { headers });
 }
 
 async function authorize(request: Request, url: URL, manager: URL, secret: string) {
@@ -95,7 +129,7 @@ async function authorize(request: Request, url: URL, manager: URL, secret: strin
   const credentials = authorization !== null && appsCaller !== null
     ? { authorization, apps_caller: appsCaller }
     : {};
-  const response = await fetch(new URL("/api/internal/edge/authorize", manager), {
+  const response = await askManager(new URL("/api/internal/edge/authorize", manager), {
     method: "POST",
     headers: { [edgeAuth]: secret, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -112,7 +146,6 @@ async function authorize(request: Request, url: URL, manager: URL, secret: strin
       upgrade: request.headers.get("upgrade"),
     }),
     redirect: "manual",
-    signal: AbortSignal.timeout(managerTimeoutMs),
   });
   if (!response.ok) return null;
   const body: unknown = await response.json();
@@ -151,7 +184,7 @@ function filterSetCookie(cookie: string, host: string): string | null {
 const immutableBlobPath = /^\/api\/blobs\/(?:app|me)\/[0-9a-f]{64}$/;
 const immutableBlobCache = "private, max-age=31536000, immutable";
 
-function appResponse(response: Response, host: string, cacheablePublic: boolean, pathname: string) {
+function appResponse(response: Response, host: string, cacheablePublic: boolean, buildFile: boolean, pathname: string) {
   const cookies = response.headers.getSetCookie();
   const appCookies: string[] = [];
   let cookiesChanged = false;
@@ -169,7 +202,9 @@ function appResponse(response: Response, host: string, cacheablePublic: boolean,
     outgoing.headers.delete("set-cookie");
     for (const cookie of appCookies) outgoing.headers.append("set-cookie", cookie);
   }
-  if (cacheablePublic) {
+  if (cacheablePublic && buildFile && response.ok && !response.headers.get("Content-Type")?.startsWith("text/html")) {
+    outgoing.headers.set("Cache-Control", buildFileCache);
+  } else if (cacheablePublic) {
     const vary = new Map<string, string>();
     for (const token of (outgoing.headers.get("Vary") ?? "").split(",")) {
       const field = token.trim();
@@ -191,7 +226,7 @@ function appResponse(response: Response, host: string, cacheablePublic: boolean,
     }
     outgoing.headers.set("Cross-Origin-Resource-Policy", "same-origin");
     outgoing.headers.set("Referrer-Policy", "no-referrer");
-    outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self'");
+    outgoing.headers.append("Content-Security-Policy", "frame-ancestors 'self' https://cozycommons.dev");
     for (const header of ["CDN-Cache-Control", "Cloudflare-CDN-Cache-Control", "Surrogate-Control"]) {
       outgoing.headers.delete(header);
     }
@@ -216,18 +251,22 @@ export default {
       return new Response("Not Found", { status: 404 });
     }
     const secret = env.APPS_EDGE_AUTH_SECRET;
-    if (!secret) return unavailable();
+    if (!secret) return unavailable(request);
     if (hasAmbiguousCookieHeader(request)) return badRequest();
 
     try {
       const manager = new URL(env.APPS_MANAGER_URL);
       if (url.pathname.startsWith("/_commons/")) return await relay(request, url, manager, secret);
 
-      const decision = await authorize(request, url, manager, secret);
-      if (!decision) return unavailable();
+      const buildFile = app.visibility === "public" && isBuildFile(request, url.pathname);
+      let decision = await authorize(buildFile ? withoutCookies(request) : request, url, manager, secret);
+      if (buildFile && decision && decision.action !== "allow" && request.headers.has("cookie")) {
+        decision = await authorize(request, url, manager, secret);
+      }
+      if (!decision) return unavailable(request);
       switch (decision.action) {
         case "redirect":
-          if (!safeRedirect(decision.location, url, manager)) return unavailable();
+          if (!safeRedirect(decision.location, url, manager)) return unavailable(request);
           return new Response(null, {
             status: 302,
             headers: { ...privateCache, Location: decision.location },
@@ -236,22 +275,25 @@ export default {
           return new Response(decision.detail, { status: decision.status, headers: privateCache });
         case "allow": {
           const anonymous = decision.role === "public";
-          if (anonymous !== (decision.user_id === null) || (anonymous && !decision.public_route)) return unavailable();
+          if (anonymous !== (decision.user_id === null) || (anonymous && !decision.public_route)) return unavailable(request);
           const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
           headers.set("host", url.host);
           headers.set("X-Commons-App-Role", decision.role);
           if (decision.caller === "mcp") headers.set("X-Commons-App-Caller", "mcp");
           if (decision.user_id) headers.set("X-Commons-App-User", decision.user_id);
+          if (decision.user_id && decision.test_account && decision.caller !== "mcp") {
+            headers.set("X-Commons-App-Test-Account", "1");
+          }
           const forwarded = new Request(request, { headers, redirect: "manual" });
           const service = env[app.binding];
-          if (!service || typeof service === "string") return unavailable();
+          if (!service || typeof service === "string") return unavailable(request);
           const response = await service.fetch(forwarded);
           const cacheablePublic = decision.public_route && decision.user_id === null;
-          return appResponse(response, host, cacheablePublic, url.pathname);
+          return appResponse(response, host, cacheablePublic, buildFile, url.pathname);
         }
       }
     } catch {
-      return unavailable();
+      return unavailable(request, url.pathname.startsWith("/_commons/") ? relayRetryS : undefined);
     }
   },
 };

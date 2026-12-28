@@ -1,17 +1,21 @@
 """Tests for owner-scoped Cozy Fridge chunk-aware BO1 streaming."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
+import anyio.to_thread
 import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arcade.bo1_fridge import (
+    BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS,
     INDEX_MEMBER_PATH,
     _INDEX_CACHE,
     _warm_members_for_map,
@@ -23,6 +27,7 @@ from arcade.bo1_rooms import _store, Bo1RoomHub, router as bo1_rooms_router
 from commons_account.routes import current_user, current_user_live
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
+from fridge.bell import bytes_landed
 from tests.jwt_helpers import JwtTestIssuer
 
 JWT = JwtTestIssuer()
@@ -35,9 +40,18 @@ class FakeFridgeStore:
         self.files_by_lib = files_by_lib
         self.opened_calls: list[tuple[str, list[str]]] = []
         self.usage_bytes = 0
+        self.usage_owners: set[str] = set()
+        self.test_accounts: dict[str, str] = {}
+        self.rows: dict[str, dict] = {}
 
     def library(self, owner_user_id: str, app: str) -> list[dict]:
         return [lib for lib in self.libraries if lib["app"] == app]
+
+    def test_account_owner(self, user_id: str) -> str | None:
+        return self.test_accounts.get(user_id)
+
+    def item(self, item_id: str) -> dict | None:
+        return self.rows.get(item_id)
 
 
 def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files_by_lib: dict[str, dict[str, bytes]]):
@@ -51,9 +65,12 @@ def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files
         content_origin=None,
     )
     store = FakeFridgeStore(cache_dir, libraries, files_by_lib)
-    rows: dict[str, dict] = {}
+    rows = store.rows
 
     def fake_open_members(fridge, cfg, owner_id, lib_id, paths, **kwargs):
+        owner = next((lib.get("owner_user_id") for lib in libraries if lib["id"] == lib_id), None)
+        if owner is not None and owner != owner_id:
+            raise fridge_routes.StoreRefusal("not_found")
         store.opened_calls.append((lib_id, list(paths)))
         out = []
         lib_files = files_by_lib.get(lib_id, {})
@@ -71,14 +88,15 @@ def _setup_fake_fridge(monkeypatch, tmp_path: Path, libraries: list[dict], files
             out.append(row)
         return out
 
-    def fake_wait_for(fridge, iid, start):
+    async def fake_wait_for(fridge, iid, start, user_id):
         return rows[iid]
 
-    def fake_stream(fridge, cfg, row, start, end, on_done=None):
+    async def fake_stream(fridge, cfg, row, start, end, user_id, on_done=None):
         data = cfg.item_path(row["item_id"]).read_bytes()
         yield data[start : end + 1]
 
-    def fake_record_usage(*args, bytes_served=0, **kwargs):
+    def fake_record_usage(_fridge, owner_id, *args, bytes_served=0, **kwargs):
+        store.usage_owners.add(owner_id)
         store.usage_bytes += bytes_served
 
     monkeypatch.setattr(fridge_routes, "cache_config", lambda req: config)
@@ -324,15 +342,22 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
     assert "bo1zm" in body and "bo1mp" in body
     assert b"XEX2" not in shell.content and b"IWffu100" not in shell.content
 
-    # 4. Allowlisted OPFS helper modules serve cleanly with COOP/COEP + JS MIME; unknown assets 404
-    for asset in ("after.mjs", "match.mjs", "progress.mjs", "xiso_browser.mjs", "stfs_browser.mjs", "zombies.mjs"):
+    # 4. Allowlisted helper modules serve cleanly with COOP/COEP + JS MIME; unknown assets 404
+    for asset in (
+        "after.mjs", "after-look.mjs", "board.mjs", "guest.mjs", "keep.mjs", "match.mjs", "pad-menu.mjs", "parts.mjs",
+        "perf.mjs", "progress.mjs", "zombies.mjs", "zombies-options.mjs", "controls.mjs",
+    ):
         res = client.get(f"/arcade/bo1/web/{asset}")
         assert res.status_code == 200
         assert res.headers["content-type"].startswith("text/javascript")
         assert res.headers["cross-origin-opener-policy"] == "same-origin"
         assert res.headers["cross-origin-embedder-policy"] == "require-corp"
+    for asset in ("archivo-narrow.woff2", "quantico.woff2"):
+        res = client.get(f"/arcade/bo1/web/{asset}")
+        assert (res.status_code, res.headers["content-type"], res.content[:4]) == (200, "font/woff2", b"wOF2")
     assert client.get("/arcade/bo1/web/bo1zm.wasm").status_code == 404
     assert client.get("/arcade/bo1/web/secret.txt").status_code == 404
+    assert client.get("/arcade/bo1/web/xiso_browser.mjs").status_code == 404
 
     # 5. Owner's private bin/web/bo1zm.{js,wasm} streams from Fridge with proper JS / WASM Content-Types
     hdr = {"X-Cozy-Fridge-Token": client.post("/arcade/bo1/fridge/token").json()["token"]}
@@ -372,6 +397,62 @@ def test_streaming_a_file_in_ranges_looks_the_library_up_once(monkeypatch, tmp_p
     assert len(lookups) == 1
     assert store.opened_calls == [("lib-one", [INDEX_MEMBER_PATH]), ("lib-one", ["game/a.ff"])]
     assert store.usage_bytes == len(payload)
+
+
+def _as(user_id: str) -> dict[str, str]:
+    return {"X-Cozy-Fridge-Token": issue_bo1_fridge_token(user_id)["token"]}
+
+
+def _refused(client: TestClient, headers: dict[str, str]) -> bool:
+    status = client.get("/arcade/bo1/fridge/status", headers=headers).json()
+    answers = [
+        client.get("/arcade/bo1/fridge/game/manifest.json", headers=headers),
+        client.get("/arcade/bo1/fridge/game/a.ff", headers=headers),
+        client.post("/arcade/bo1/fridge/warm", headers=headers, json={"mode": "zm"}),
+    ]
+    return status.get("reason") == "no_bo1_library" and all(answer.status_code == 404 for answer in answers)
+
+
+def test_a_test_account_plays_from_its_owners_library(monkeypatch, tmp_path):
+    store, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    store.test_accounts["player-1"] = "alice"
+    cached_for = []
+    put = fridge_routes._hot_cache_put
+    monkeypatch.setattr(fridge_routes, "_hot_cache_put", lambda f, owner, *rest: cached_for.append(owner) or put(f, owner, *rest))
+
+    assert client.get("/arcade/bo1/fridge/status", headers=_as("player-1")).json()["ready"] is True
+    assert client.post("/arcade/bo1/fridge/warm", headers=_as("player-1"), json={"mode": "zm"}).status_code == 200
+    assert client.get("/arcade/bo1/fridge/game/a.ff", headers=_as("player-1")).content == b"payload"
+    opened = len(store.opened_calls)
+    assert client.get("/arcade/bo1/fridge/game/a.ff", headers=_as("player-1")).content == b"payload"
+    assert len(store.opened_calls) == opened
+    assert cached_for == ["alice"]
+    assert store.usage_owners == {"alice"}
+
+
+def test_a_library_shared_with_a_normal_member_stays_hidden(monkeypatch, tmp_path):
+    store, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    store.test_accounts["player-1"] = "alice"
+
+    assert _refused(client, _as("bob"))
+    assert store.opened_calls == []
+
+
+def test_a_revoked_test_account_loses_its_owners_library(monkeypatch, tmp_path):
+    store, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    store.test_accounts["player-1"] = "alice"
+    assert client.get("/arcade/bo1/fridge/status", headers=_as("player-1")).json()["ready"] is True
+    del store.test_accounts["player-1"]
+
+    assert _refused(client, _as("player-1"))
+
+
+def test_a_test_account_never_sees_what_others_share(monkeypatch, tmp_path):
+    store, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    store.test_accounts["player-1"] = "carol"
+
+    assert _refused(client, _as("player-1"))
+    assert store.opened_calls == []
 
 
 @pytest.mark.parametrize("path", ["status", "game/manifest.json", "game/a.ff"])
@@ -417,6 +498,38 @@ def test_room_links_use_the_scheme_the_browser_sees(monkeypatch, tmp_path, base_
     assert room["relay"]["url"].startswith(f"{ws}/arcade/bo1/relay/{code}")
 
 
+def test_game_files_stay_on_the_commons_api_when_a_player_origin_is_set(monkeypatch, tmp_path):
+    _store_, client, _headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    client.base_url = "http://api.example.test"
+    monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", "https://play.example.test")
+    code = client.post("/arcade/bo1/rooms", json={}).json()["code"]
+
+    room = client.get(f"/arcade/bo1/rooms/{code}").json()
+
+    assert room["fridge"]["game_url"] == "https://api.example.test/arcade/bo1/fridge/game/"
+    assert room["relay"]["url"].startswith(f"wss://play.example.test/arcade/bo1/relay/{code}")
+
+
+def test_warming_goes_on_past_a_library_that_cannot_be_read(monkeypatch, tmp_path):
+    index = {
+        "version": 1, "game": "bo1", "chunk_bytes": 8 << 20,
+        "areas": {"game": {"files": [{"path": "default.xex", "size": 1, "sha256": "0" * 64, "member": "game/default.xex"}]}},
+    }
+    libs = [
+        {"id": "lib-game", "owner_user_id": "alice", "app": "arcade", "label": "bo1-game", "published_at": "2026-12-21T01:00:00Z"},
+        {"id": "lib-broken", "owner_user_id": "alice", "app": "arcade", "label": "bo1-web", "published_at": "2026-12-21T02:00:00Z"},
+    ]
+    files = {"lib-game": {INDEX_MEMBER_PATH: json.dumps(index).encode(), "game/default.xex": b"x"}}
+    client = _make_client(_setup_fake_fridge(monkeypatch, tmp_path, libs, files), user_id="alice")
+    headers = {"X-Cozy-Fridge-Token": client.post("/arcade/bo1/fridge/token").json()["token"]}
+
+    warm = client.post("/arcade/bo1/fridge/warm", headers=headers, json={"mode": "zm", "map": "zombie_theater"})
+    assert warm.status_code == 200 and "game/default.xex" in warm.json()["states"]
+
+    files.clear()
+    assert client.post("/arcade/bo1/fridge/warm", headers=headers, json={"mode": "zm", "map": "zombie_theater"}).status_code >= 400
+
+
 def test_warming_kino_queues_the_image_blocks_it_reads():
     images = {"path": "images.pak", "chunks": [{"path": f"images.c{i}"} for i in range(280)]}
     index = {"areas": {"game": {"files": [images, {"path": "zombie_theater_load.bik", "member": "load.bik"}]}}}
@@ -427,3 +540,200 @@ def test_warming_kino_queues_the_image_blocks_it_reads():
     assert {"load.bik", "images.c0", "images.c28", "images.c276"} <= set(kino)
     assert len(kino) == len(set(kino)) < 160
     assert unmeasured == [INDEX_MEMBER_PATH, "images.c0", "images.c17"]
+
+
+def test_warming_zombies_skips_campaign_common_and_covers_five_and_dead_ops():
+    images = {"path": "images.pak", "chunks": [{"path": f"images.c{i}"} for i in range(285)]}
+    snd_en = {"path": "snd.english.pak", "chunks": [{"path": f"snden.c{i}"} for i in range(60)]}
+    snd_all = {"path": "snd.all.pak", "chunks": [{"path": f"sndall.c{i}"} for i in range(90)]}
+    index = {"areas": {"game": {"files": [
+        images,
+        snd_en,
+        snd_all,
+        {"path": "common.ff", "member": "game/common.ff"},
+        {"path": "common_zombie.ff", "member": "game/common_zombie.ff"},
+        {"path": "frontend.ff", "member": "game/frontend.ff"},
+        {"path": "zombie_pentagon.ff", "member": "game/zombie_pentagon.ff"},
+        {"path": "zombietron.ff", "member": "game/zombietron.ff"},
+    ]}}}
+
+    five = _warm_members_for_map(index, "zm", "zombie_pentagon")
+    doa = _warm_members_for_map(index, "zm", "zombietron")
+
+    assert "game/common.ff" not in five
+    assert "game/common.ff" not in doa
+    assert "game/common_zombie.ff" in five
+    assert "game/common_zombie.ff" not in doa
+    assert five.index("game/zombie_pentagon.ff") < five.index("game/frontend.ff")
+    assert {"snden.c34", "sndall.c7", "images.c273"} <= set(five)
+    assert {"snden.c0", "sndall.c75", "images.c279"} <= set(doa)
+    assert len(five) == len(set(five))
+    assert len(doa) == len(set(doa))
+
+
+def test_warming_keeps_the_last_picture_block_of_the_longest_lists():
+    # The real library, split into 8 MB blocks, asks for 70 members besides the pictures of Five and 62 for Dead Ops.
+    images = {"path": "images.pak", "chunks": [{"path": f"images.c{i}"} for i in range(280)]}
+    update = [{"path": f"u{i}", "member": f"update/{i}"} for i in range(69)]
+    index = {"areas": {"game": {"files": [images]}, "update": {"files": update}}}
+
+    assert "images.c273" in _warm_members_for_map(index, "zm", "zombie_pentagon")
+    assert "images.c279" in _warm_members_for_map(index, "zm", "zombietron")
+
+
+def _program_library(monkeypatch, tmp_path):
+    builds = {
+        f"lib-{name}": {
+            **{f"web/bo1{mode}.{kind}": f"{name} {mode} {kind}".encode() * 40 for mode in ("mp", "zm") for kind in ("js", "wasm")},
+            "web/shader-pack.bin.gz": b"pack",
+            "win/bo1mp.exe": b"exe",
+        }
+        for name in ("v7", "v8")
+    }
+    contents = {}
+    for lib_id, files in builds.items():
+        listed = [
+            {"path": path, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "member": f"bin/{path}"}
+            for path, data in files.items()
+        ]
+        index = {"version": 1, "game": "bo1", "areas": {"bin": {"files": listed}}}
+        contents[lib_id] = {INDEX_MEMBER_PATH: json.dumps(index).encode(), **{f"bin/{path}": data for path, data in files.items()}}
+    libs = [{"id": "lib-v7", "owner_user_id": "alice", "app": "arcade", "label": "bo1-web", "published_at": "2026-12-21T00:00:00Z"}]
+    store = _setup_fake_fridge(monkeypatch, tmp_path, libs, contents)
+    client = _make_client(store)
+
+    def publish(name):
+        libs[0]["id"] = f"lib-{name}"
+        client.app.state.bo1_area_sources = None
+
+    return store, client, builds, publish
+
+
+def _program(client, path, etag=None, token=None, **extra):
+    token = token or issue_bo1_fridge_token("alice")["token"]
+    known = {"If-None-Match": etag} if etag else {}
+    return client.get(f"/arcade/bo1/fridge/bin/{path}", headers={"X-Cozy-Fridge-Token": token, **known, **extra})
+
+
+@pytest.mark.parametrize("path", ["web/bo1mp.wasm", "web/bo1mp.js", "web/bo1zm.wasm", "web/bo1zm.js"])
+def test_the_browser_keeps_the_program_and_asks_before_each_use(monkeypatch, tmp_path, path):
+    store, client, builds, _ = _program_library(monkeypatch, tmp_path)
+    first = _program(client, path)
+    sent = store.usage_bytes
+    second = _program(client, path, first.headers["etag"])
+
+    assert (first.status_code, first.content) == (200, builds["lib-v7"][path])
+    assert first.headers["cache-control"] == "private, no-cache"
+    assert (second.status_code, second.content) == (304, b"")
+    assert (second.headers["etag"], second.headers["cache-control"]) == (first.headers["etag"], "private, no-cache")
+    assert store.usage_bytes == sent
+
+
+def test_an_update_and_a_rollback_never_mix_two_builds(monkeypatch, tmp_path):
+    _, client, builds, publish = _program_library(monkeypatch, tmp_path)
+    kept = {}
+    statuses = []
+    for name in ("v7", "v8", "v8", "v7"):
+        publish(name)
+        for path in ("web/bo1mp.js", "web/bo1mp.wasm"):
+            reply = _program(client, path, kept[path][0] if path in kept else None)
+            statuses.append(reply.status_code)
+            if reply.status_code == 200:
+                kept[path] = (reply.headers["etag"], reply.content)
+        assert {path: body for path, (_, body) in kept.items()} == {path: builds[f"lib-{name}"][path] for path in kept}
+    assert statuses == [200, 200, 200, 200, 304, 304, 200, 200]
+
+
+def test_a_bad_token_never_learns_that_its_copy_is_current(monkeypatch, tmp_path):
+    _, client, _, _ = _program_library(monkeypatch, tmp_path)
+    etag = _program(client, "web/bo1mp.wasm").headers["etag"]
+    expired = issue_bo1_fridge_token("alice")["token"]
+    late = time.time() + BO1_FRIDGE_TOKEN_MAX_TTL_SECONDS + 1
+
+    assert _program(client, "web/bo1mp.wasm", etag, token="bo1f.not-a-token").status_code == 401
+    assert _program(client, "web/bo1mp.wasm", "*", token="bo1f.not-a-token").status_code == 401
+    monkeypatch.setattr("arcade.bo1_fridge.time.time", lambda: late)
+    assert _program(client, "web/bo1mp.wasm", etag, token=expired).status_code == 401
+
+
+def test_ranges_and_everything_but_the_program_are_not_kept(monkeypatch, tmp_path):
+    _, client, builds, _ = _program_library(monkeypatch, tmp_path)
+    program = builds["lib-v7"]["web/bo1mp.wasm"]
+    etag = _program(client, "web/bo1mp.wasm").headers["etag"]
+    part = _program(client, "web/bo1mp.wasm", etag, Range="bytes=5-24")
+
+    assert (part.status_code, part.content) == (206, program[5:25])
+    assert part.headers["content-range"] == f"bytes 5-24/{len(program)}"
+    assert part.headers["cache-control"] == "private, no-store"
+    for path, status in {"web/shader-pack.bin.gz": 200, "win/bo1mp.exe": 200, "manifest.json": 200, "web/missing.wasm": 404}.items():
+        known = _program(client, path).headers.get("etag", "*")
+        again = _program(client, path, known)
+        assert (again.status_code, again.headers["cache-control"]) == (status, "private, no-store")
+    token = client.post("/arcade/bo1/fridge/token")
+    ready = client.get("/arcade/bo1/fridge/status", headers={"X-Cozy-Fridge-Token": token.json()["token"]})
+    assert {token.headers["cache-control"], ready.headers["cache-control"]} == {"private, no-store"}
+
+
+def test_bo1_file_page_is_framed_by_commons_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://commons.example.test")
+    reply = _make_client(_setup_fake_fridge(monkeypatch, tmp_path, [], {})).get("/arcade/bo1/web/keep")
+    assert reply.status_code == 200
+    policy = dict(part.strip().split(" ", 1) for part in reply.headers["content-security-policy"].split(";"))
+    assert policy["frame-ancestors"].split()[-1] == "https://commons.example.test"
+    assert "*" not in policy["frame-ancestors"]
+    assert (policy["default-src"], policy["script-src"], policy["connect-src"]) == ("'none'", "'self'", "'self'")
+
+
+def test_a_cold_index_and_file_wait_without_a_worker_thread(monkeypatch, tmp_path):
+    payload = b"payload" * 10
+    wait_for = fridge_routes.wait_for
+    store, client, headers = _single_file_library(monkeypatch, tmp_path, payload)
+    monkeypatch.setattr(fridge_routes, "wait_for", wait_for)
+    monkeypatch.setattr(fridge_routes, "waiters", fridge_routes.Waiters(64, 16))
+    open_members = fridge_routes.open_members
+    landed = set()
+
+    def open_cold(*args, **kwargs):
+        rows = open_members(*args, **kwargs)
+        for row in rows:
+            if row["item_id"] not in landed:
+                row.update(state="queued", bytes_ready=0)
+        return rows
+
+    monkeypatch.setattr(fridge_routes, "open_members", open_cold)
+    index_id, file_id = (fridge_cache.item_id("lib-one", path) for path in (INDEX_MEMBER_PATH, "game/a.ff"))
+
+    async def play():
+        threads = anyio.to_thread.current_default_thread_limiter()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(client.app), base_url="http://testserver") as browser:
+            reads = [asyncio.create_task(browser.get("/arcade/bo1/fridge/game/a.ff", headers=headers)) for _ in range(12)]
+            for item_id in (index_id, file_id):
+                async with asyncio.timeout(5):
+                    while not (len(bytes_landed._listeners.get(item_id, ())) == 12 and threads.borrowed_tokens == 0):
+                        await asyncio.sleep(0.01)
+                landed.add(item_id)
+                store.rows[item_id].update(state="hot", bytes_ready=store.rows[item_id]["size"])
+                bytes_landed.ring(item_id)
+            return await asyncio.gather(*reads)
+
+    replies = asyncio.run(play())
+    assert [(reply.status_code, reply.content) for reply in replies] == [(200, payload)] * 12
+    assert not fridge_routes.waiters.held
+
+
+def test_an_index_that_stays_cold_asks_the_browser_to_retry(monkeypatch, tmp_path):
+    wait_for = fridge_routes.wait_for
+    store, client, headers = _single_file_library(monkeypatch, tmp_path, b"payload")
+    monkeypatch.setattr(fridge_routes, "wait_for", wait_for)
+    monkeypatch.setattr(fridge_routes, "WAIT_SECONDS", 0.05)
+    open_members = fridge_routes.open_members
+
+    def open_cold(*args, **kwargs):
+        rows = open_members(*args, **kwargs)
+        for row in rows:
+            row.update(state="queued", bytes_ready=0)
+        return rows
+
+    monkeypatch.setattr(fridge_routes, "open_members", open_cold)
+    reply = client.get("/arcade/bo1/fridge/game/a.ff", headers=headers)
+    assert (reply.status_code, reply.json(), reply.headers["retry-after"]) == (503, {"error": {"code": "thawing"}}, "5")

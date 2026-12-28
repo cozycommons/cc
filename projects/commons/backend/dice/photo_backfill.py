@@ -16,7 +16,9 @@ from urllib.parse import quote, unquote, urlparse
 from uuid import UUID
 
 from PIL import Image, ImageOps
-from supabase import Client, create_client
+from supabase import Client
+
+from supabase_http import create_resilient_supabase_client
 
 
 BUCKET = "dice-comment-photos"
@@ -339,7 +341,7 @@ def main() -> int:
     if not supabase_url or not service_key:
         parser.error("SUPABASE_URL and SUPABASE_SERVICE_KEY are required")
 
-    client = create_client(supabase_url, service_key)
+    client = create_resilient_supabase_client(supabase_url, service_key)
     if args.target == "avatars":
         candidates = find_avatar_candidates(_avatar_rows(client, args.limit), supabase_url)
     else:

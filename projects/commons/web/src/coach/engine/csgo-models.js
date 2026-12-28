@@ -1,3 +1,5 @@
+import { ORDER } from "./replay-layers.js";
+import { disposeObjects } from "./replay-resources.js";
 import * as THREE from "three";
 import { coachFetch } from "./coachBridge.js";
 import { roundWeapons } from "./source-replay.js";
@@ -11,33 +13,43 @@ const X = new V(1, 0, 0), Y = new V(0, 1, 0);
 // request is in flight can never install the old weapon on a different actor.
 export function csgoModels(invalidate) {
   const cache = new Map();
+  const controller = new AbortController();
+  const { signal } = controller;
+  function finish() {
+    --pending;
+    if (!signal.aborted) invalidate();
+  }
   let manifest, loader, cloneSkeleton, pending = 1, failures = 0;
 
   function load(path) {
-    if (!path || !loader) return null;
+    if (signal.aborted || !path || !loader) return null;
     if (cache.has(path)) return cache.get(path);
     cache.set(path, null);
     ++pending;
-    coachFetch(BASE + path).then(async res => {
+    coachFetch(BASE + path, { signal }).then(async res => {
       if (!res.ok) throw new Error("Model HTTP " + res.status);
-      const { scene } = await loader.parseAsync(await res.arrayBuffer(), "");
-      cache.set(path, scene);
+      const bytes = await res.arrayBuffer();
+      if (signal.aborted) return;
+      const { scene } = await loader.parseAsync(bytes, "");
+      if (signal.aborted) disposeObjects([scene]);
+      else cache.set(path, scene);
     }).catch(err => {
+      if (signal.aborted) return;
       ++failures;
       console.error("Replay model unavailable", path, err);
-    }).finally(() => { --pending; invalidate(); });
+    }).finally(finish);
     return null;
   }
 
   function weapon(name) {
-    return manifest?.weapons[name?.toLowerCase().replace(/^weapon_/, "")];
+    return manifest?.weapons?.[name?.toLowerCase().replace(/^weapon_/, "")];
   }
 
   function view(name, team) {
     const item = weapon(name);
     const scene = load(item?.view);
     const arms = load(manifest?.arms?.[team]);
-    if (!scene || !arms) return null;
+    if (!scene || !arms || !Array.isArray(item.muzzle)) return null;
     if (!item.scene) {
       item.scene = scene;
       item.joints = new Map();
@@ -53,28 +65,39 @@ export function csgoModels(invalidate) {
   const ready = Promise.all([
     import("three/addons/loaders/GLTFLoader.js"),
     import("three/addons/utils/SkeletonUtils.js"),
-    coachFetch(BASE + "manifest.json"),
+    coachFetch(BASE + "manifest.json", { signal }),
   ]).then(async ([gltfMod, skelMod, res]) => {
+    if (signal.aborted) return;
     loader = new gltfMod.GLTFLoader();
     cloneSkeleton = skelMod.clone;
     if (!res.ok) throw new Error("Manifest HTTP " + res.status);
     const data = await res.json();
+    if (signal.aborted) return;
     if (data.version !== 1) throw new Error("Unsupported replay model version");
     manifest = data;
     for (const path of Object.values(data.players || {})) load(path);
     for (const path of Object.values(data.arms || {})) load(path);
     if (data.props?.c4) load(data.props.c4);
   }).catch(err => {
+    if (signal.aborted) return;
     ++failures;
     console.error("Replay models unavailable", err);
-  }).finally(() => { --pending; invalidate(); });
+  }).finally(finish);
 
   return {
     view,
-    ready: () => !pending && !failures,
-    pending: () => pending,
+    ready: () => !signal.aborted && !pending && !failures,
+    pending: () => signal.aborted ? 0 : pending,
+    dispose() {
+      if (signal.aborted) return;
+      controller.abort();
+      disposeObjects(cache.values());
+      cache.clear();
+      manifest = null;
+    },
     async preload(round) {
       await ready;
+      if (signal.aborted) return;
       for (const name of roundWeapons(round)) {
         const item = weapon(name);
         load(item?.view);
@@ -82,10 +105,10 @@ export function csgoModels(invalidate) {
       }
     },
     c4: () => load(manifest?.props?.c4),
-    player(team, xray, track) {
+    player(team, xray, track, fallback) {
       const model = load(manifest?.players?.[team]);
       if (!model || !cloneSkeleton) return null;
-      return createPlayer(cloneSkeleton(model), xray, track, name => {
+      return createPlayer(cloneSkeleton(model), xray, track, fallback, name => {
         const item = weapon(name);
         return { kind: item?.kind, scene: load(item?.world) };
       });
@@ -148,7 +171,7 @@ function limb(upper, lower, end, pole) {
   };
 }
 
-function createPlayer(model, xray, track, world) {
+function createPlayer(model, xray, track, fallback, world) {
   const root = new THREE.Group(), body = new THREE.Group();
   const bones = {}, meshes = [], twins = [];
   root.add(body);
@@ -165,12 +188,12 @@ function createPlayer(model, xray, track, world) {
   for (const m of meshes) {
     m.skeleton = skeleton;
     m.material = m.material.clone();
-    m.renderOrder = 2;
+    m.renderOrder = ORDER.actor;
     track(m, "actors");
     const twin = m.clone(false);
     twin.skeleton = skeleton;
     twin.material = xray;
-    twin.renderOrder = 1;
+    twin.renderOrder = ORDER.xray;
     // Cover standing and crouching in model units. A per-material bind
     // sphere would cull the head or feet as they move outside the rest pose.
     twin.boundingSphere = m.boundingSphere = new THREE.Sphere(new V(0, 34, 0), 48);
@@ -183,6 +206,11 @@ function createPlayer(model, xray, track, world) {
   // The converter exports rigid props in metres relative to weapon_hand_R.
   grip.rotation.x = Math.PI / 2;
   bones.weapon_hand_R.add(grip);
+  fallback.position.set(0, 0, 0);
+  const fallbackTwin = new THREE.Mesh(fallback.geometry, xray);
+  fallbackTwin.renderOrder = ORDER.xray;
+  track(fallbackTwin, "xray");
+  grip.add(fallback, fallbackTwin);
   const arms = [], legs = [];
   for (const side of [-1, 1]) {
     const suffix = side === 1 ? "R" : "L";
@@ -246,19 +274,20 @@ function createPlayer(model, xray, track, world) {
           kind = item.kind;
           lastFall = undefined;
         }
+        fallback.visible = !item.scene;
         if (item.scene) {
           held = item.scene.clone();
           const parts = [];
           held.traverse(o => {
             if (!o.isMesh) return;
-            o.renderOrder = 2;
+            o.renderOrder = ORDER.actor;
             track(o, "actors");
             parts.push(o);
           });
           for (const part of parts) {
             const twin = part.clone(false);
             twin.material = xray;
-            twin.renderOrder = 1;
+            twin.renderOrder = ORDER.xray;
             track(twin, "xray");
             heldTwins.push(twin);
             part.parent.add(twin);
@@ -273,6 +302,8 @@ function createPlayer(model, xray, track, world) {
       }
       for (const m of twins) m.visible = showXray;
       for (const m of heldTwins) m.visible = showXray;
+      if (fallbackTwin.geometry !== fallback.geometry) fallbackTwin.geometry = fallback.geometry;
+      fallbackTwin.visible = fallback.visible && showXray;
       for (const m of meshes) m.material.emissive.setRGB(blind * 0.85, blind * 0.85, blind * 0.78);
       const crouch = duck * (1 - fall);
       const moving = Math.min(1, speed / 4.5) * (1 - fall) * (1 - 0.65 * crouch);

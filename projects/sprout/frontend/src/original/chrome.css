@@ -255,7 +255,7 @@
   right: 0;
   top: 44px;
   width: min(520px, 60vw);
-  max-height: 70vh;
+  max-height: 70dvh;
   overflow: auto;
   background: var(--color-surface);
   border: 1px solid var(--desk-line);

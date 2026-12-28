@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { Bot, Check, Paperclip, Send, ThumbsUp, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Bot, Check, Download, Paperclip, Send, ThumbsUp, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Badge } from '@/components/ui/badge';
@@ -73,6 +73,66 @@ function TaskBadge({ task }) {
   </Badge>;
 }
 
+const previewTypes = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']);
+const attachmentPath = id => '/attachments/' + encodeURIComponent(id);
+
+function Attachment({ file, profile }) {
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState('');
+  const card = useRef(null);
+  const { id, name, type } = file;
+
+  useEffect(() => {
+    if (!previewTypes.has(type)) return;
+    const controller = new AbortController();
+    let url;
+    function load() {
+      chatRequest(attachmentPath(id), { signal: controller.signal, profile }).then(blob => {
+        if (controller.signal.aborted || !previewTypes.has(blob.type)) return;
+        url = URL.createObjectURL(blob);
+        setPreview({ id, profile, url });
+      }).catch(() => {});
+    }
+    const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        observer.disconnect();
+        load();
+      }
+    }) : null;
+    if (observer) observer.observe(card.current);
+    else load();
+    return () => {
+      observer?.disconnect();
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [id, profile, type]);
+
+  async function download() {
+    setError('');
+    try {
+      const blob = await chatRequest(attachmentPath(id), { profile });
+      const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setError(error.message);
+    }
+  }
+
+  return <li ref={card} className="chat-attachment">
+    {preview?.id === id && preview.profile === profile && <img src={preview.url} alt={name}
+      onError={() => setPreview(null)} />}
+    <Button variant="ghost" size="sm" aria-label={`Download ${name}`} onClick={download}>
+      <Download aria-hidden="true" /><span>{name}</span>
+    </Button>
+    {error && <p className="chat-error" role="alert">{error}</p>}
+  </li>;
+}
+
 export function Message({ message, replies, threadHref, onOpen, onEdit, onDelete, onUpdate, me, profile, activity }) {
   const [error, setError] = useState('');
   const author = message.author;
@@ -93,20 +153,6 @@ export function Message({ message, replies, threadHref, onOpen, onEdit, onDelete
     }
   }
 
-  async function download(attachment) {
-    try {
-      const blob = await chatRequest('/attachments/' + encodeURIComponent(attachment.id), { profile });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = attachment.name;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) {
-      setError(error.message);
-    }
-  }
-
   return <article className="chat-message">
     <ChatAvatar name={name} src={author?.avatar} agent={isAgent} />
     <div className="chat-message__content">
@@ -119,9 +165,9 @@ export function Message({ message, replies, threadHref, onOpen, onEdit, onDelete
       </div>
       {message.deleted ? <p className="chat-muted">Message deleted.</p>
         : <div className="chat-markdown"><Markdown remarkPlugins={markdownPlugins} rehypePlugins={rehypePlugins} skipHtml components={markdownComponents}>{message.text}</Markdown></div>}
-      {!!message.attachments?.length && !message.deleted && <div className="chat-attachments">
-        {message.attachments.map(file => <Button key={file.id} variant="ghost" size="sm" onClick={() => download(file)}><Paperclip size={14} aria-hidden="true" />{file.name}</Button>)}
-      </div>}
+      {!!message.attachments?.length && !message.deleted && <ul className="chat-attachments" aria-label="Message attachments">
+        {message.attachments.map(file => <Attachment key={file.id} file={file} profile={profile} />)}
+      </ul>}
       {!message.deleted && <div className="chat-message__actions">
         {threadHref && <Button variant="ghost" size="sm" render={<a href={threadHref} />} onClick={event => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;

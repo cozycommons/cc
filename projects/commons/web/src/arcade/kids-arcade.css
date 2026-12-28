@@ -9,7 +9,7 @@
   font-family: 'Nunito', 'Avenir Next Rounded', 'SF Pro Rounded', ui-rounded, system-ui, -apple-system, sans-serif;
   overflow: hidden;
   overscroll-behavior: none;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -53,6 +53,16 @@
   line-height: 1;
 }
 
+/* Out of the way of the games, and still there for a screen reader. */
+.kids-title.is-away {
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  padding: 0;
+  overflow: hidden;
+  opacity: 0.01;
+}
+
 .kids-actions {
   display: flex;
   align-items: center;
@@ -91,10 +101,35 @@
 }
 
 .kids-pill.active {
-  background: #6B9071;
+  background: #4B6E51;
   color: #FFFDF7;
-  border-color: #527358;
-  box-shadow: 0 3px 0 #527358;
+  border-color: #38553D;
+  box-shadow: 0 3px 0 #38553D;
+}
+
+.kids-pill:focus-visible,
+.kids-back:focus-visible,
+.kids-parent-hold:focus-visible,
+.kids-exit-btn:focus-visible,
+.kids-toggle input[type="checkbox"]:focus-visible {
+  outline: 3px solid #3B322B;
+  outline-offset: 2px;
+}
+
+.kids-back {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin: -5px 0 -5px -4px;
+  padding: 0;
+  border: 2px solid #D8C7AC;
+  border-radius: 50%;
+  background: #FFFDF7;
+  color: #C4503C;
+  box-shadow: 0 3px 0 #D8C7AC;
+  cursor: pointer;
+  pointer-events: auto;
 }
 
 .kids-parent-hold {
@@ -103,7 +138,7 @@
   align-items: center;
   gap: 6px;
   height: 44px;
-  padding: 0 14px 0 46px;
+  padding: 0 14px 0 12px;
   border-radius: 999px;
   background: #FFFDF7;
   border: 2px solid #D8C7AC;
@@ -116,26 +151,18 @@
   cursor: pointer;
 }
 
-.kids-parent-hold .kids-hold-ring {
-  position: absolute;
-  left: 4px;
-  top: 4px;
-  width: 32px;
-  height: 32px;
-}
-
-.kids-parent-glyph {
-  position: absolute;
-  left: 12px;
-  color: #75685C;
-}
+.kids-parent-glyph { color: #75685C; }
 
 .kids-notice {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   width: fit-content;
   max-width: 100%;
   margin: 10px 0;
-  pointer-events: none;
+  pointer-events: auto;
   padding: 10px 14px;
   border-radius: 14px;
   background: #FFFDF7;
@@ -153,6 +180,7 @@
 .kids-stage {
   position: fixed;
   inset: 0;
+  z-index: 20;
   background: #F6F1E6;
 }
 
@@ -161,6 +189,53 @@
   height: 100%;
   border: none;
   display: block;
+}
+
+.kids-retry {
+  position: absolute;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 18px;
+  border: 2px solid #D8C7AC;
+  border-radius: 26px;
+  background: #FFFDF7;
+  color: #3B322B;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-wrap: wrap;
+  justify-content: center;
+  width: max-content;
+  max-width: calc(100% - 28px);
+}
+
+.kids-stage .cozy-load-more { text-wrap: balance; }
+
+.kids-incident {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--load-to, #FFFDF7) 50%, white);
+  color: #3B322B;
+  cursor: pointer;
+}
+.kids-incident svg { display: block; }
+.kids-incident span { display: block; padding-bottom: 6px; }
+.kids-stage .cozy-load.is-failed { touch-action: pan-y; overflow-y: auto; justify-content: safe center; }
+.cozy-load .kids-incident {
+  position: absolute;
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+}
+@container (max-width: 480px) and (max-height: 330px) {
+  .cozy-load .kids-incident { position: relative; inset: auto; }
 }
 
 .kids-exit-btn {
@@ -180,16 +255,68 @@
   cursor: pointer;
 }
 
-.kids-exit-btn .kids-hold-ring {
+.kids-exit-btn::before {
+  content: '';
   position: absolute;
   inset: 3px;
-  width: 44px;
-  height: 44px;
+  border: 2.5px solid #D8C7AC;
+  border-radius: 50%;
+  background: rgba(255, 253, 247, 0.92);
 }
 
-.kids-exit-glyph {
-  position: relative;
+.kids-exit-glyph { position: relative; }
+
+.kids-exit-btn,
+.kids-parent-hold {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
 }
+
+.kids-holding {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  pointer-events: none;
+  color: #3B322B;
+  animation: kids-holding-in 0.12s ease-out;
+}
+
+.kids-holding-dial {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 168px;
+  height: 168px;
+  border-radius: 50%;
+  background: #FFFDF7;
+  box-shadow: 0 12px 34px rgb(0 0 0 / 0.3);
+}
+
+.kids-holding-dial > svg:first-child { position: absolute; inset: 0; transform: rotate(-90deg); }
+.kids-holding-dial circle { fill: none; stroke: #EADFCB; stroke-width: 11; }
+.kids-holding-dial .kids-holding-fill { stroke: #D4745E; stroke-linecap: round; stroke-dasharray: 1 2; stroke-dashoffset: 1; }
+.kids-holding.is-on .kids-holding-fill { animation: kids-holding-fill var(--hold-ms) linear forwards; }
+
+.kids-holding p {
+  margin: 0;
+  padding: 9px 20px;
+  border-radius: 999px;
+  background: #FFFDF7;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.22);
+  font-size: 18px;
+  font-weight: 800;
+  font-family: ui-rounded, 'Nunito', system-ui, sans-serif;
+}
+
+@keyframes kids-holding-in { from { opacity: 0; transform: scale(0.92); } }
+@keyframes kids-holding-fill { to { stroke-dashoffset: 0; } }
 
 .kids-exit-tip {
   position: absolute;
@@ -276,7 +403,7 @@
 .kids-toggle input[type="checkbox"] {
   width: 22px;
   height: 22px;
-  accent-color: #6B9071;
+  accent-color: #4B6E51;
   flex-shrink: 0;
 }
 
@@ -299,6 +426,7 @@
 .kids-checklist {
   margin: 0;
   padding-left: 20px;
+  list-style: decimal;
   font-size: 13px;
   line-height: 1.55;
   color: #3B322B;

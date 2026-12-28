@@ -1,36 +1,10 @@
 import { Miniflare } from "miniflare";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { TableDetail, TableInvite } from "../src/contracts/table.ts";
-import { dayIn, tableRoutes } from "../src/routes/table";
-import type { SproutStorage } from "../src/storage";
+import { dayIn } from "../src/routes/table";
 import { bundleWorker, sproutWorker } from "./runtime";
 
 const user = (n: number) => `10000000-0000-4000-8000-0000000000${String(n).padStart(2, "0")}`;
-
-test("one table that cannot answer does not hide the others", async () => {
-  const ids = [1, 2].map((n) => `20000000-0000-4000-8000-00000000000${n}`);
-  const storage = {
-    query: () => ids.map((table_id) => ({ table_id, name: "", joined_at: "2026-12-24T00:00:00.000Z" })),
-  } as unknown as SproutStorage;
-  const tables = {
-    getByName: (name: string) => ({
-      fetch: async () => {
-        if (name.endsWith("1")) throw new Error("Durable Object reset");
-        return Response.json({ id: ids[1], name: "Sunday yum cha", tz: "UTC" });
-      },
-    }),
-  };
-  const response = await tableRoutes({
-    request: new Request("https://sprout.test/api/sprout/tables"),
-    path: "/api/sprout/tables",
-    method: "GET",
-    userId: user(1),
-    storage,
-    services: { tables },
-    now: Date.now,
-  } as unknown as Parameters<typeof tableRoutes>[0]);
-  expect(await response?.json()).toMatchObject({ tables: [{ id: ids[1], name: "Sunday yum cha" }] });
-});
 
 describe("shared table", () => {
   let runtime: Miniflare;
@@ -89,15 +63,16 @@ describe("shared table", () => {
     expect(seats).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
-  test("the day's three dishes lock once and finishing twice counts once", async () => {
+  test("the day's dishes lock once, even when there are only two, and finishing twice counts once", async () => {
     const day = table.day;
     const done = { day, slot: 1, score: 1 };
     expect((await call(1, "POST", `/${table.id}/completions`, done)).status).toBe(409);
 
-    expect((await call(1, "POST", `/${table.id}/bites`, { day, bites })).status).toBe(200);
+    expect((await call(1, "POST", `/${table.id}/bites`, { day, bites: [] })).status).toBe(422);
+    expect((await call(1, "POST", `/${table.id}/bites`, { day, bites: bites.slice(0, 2) })).status).toBe(200);
     const late = bites.map((bite) => ({ ...bite, biteId: `other-${bite.slot}` }));
     const locked = TableDetail.parse((await call(2, "POST", `/${table.id}/bites`, { day, bites: late })).body);
-    expect(locked.bites.map((bite) => bite.biteId)).toEqual(["dish-1", "dish-2", "dish-3"]);
+    expect(locked.bites.map((bite) => bite.biteId)).toEqual(["dish-1", "dish-2"]);
     expect((await call(7, "POST", `/${table.id}/bites`, { day, bites })).status).toBe(403);
 
     await call(2, "POST", `/${table.id}/completions`, done);

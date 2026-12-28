@@ -94,6 +94,12 @@ export class MicSession {
     });
   }
 
+  playRecording(pcm: Float32Array): Promise<void> {
+    const audio = new AudioBuffer({ length: pcm.length, sampleRate: MIC_RATE });
+    audio.getChannelData(0).set(pcm);
+    return this.play(audio);
+  }
+
   stopPlaying(): void {
     this.playing?.stop();
     this.playing = null;

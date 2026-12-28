@@ -51,11 +51,23 @@ export type LessonKind =
   | "page";
 type KindIcon = "headphones" | "list" | "quiz" | "mic" | "task" | "video" | "page";
 
+const SETUP_MODULE = /\b(mindset|tools)\b/i;
+const STUDY_ADVICE =
+  /\bcongrats\b|\bnext step\b|^intro to the\b|\bhow to practice\b|\bto practice listening\b|\bwhen practicing\b|\bpractice tactics\b|\bmemoriz|\bimprove your\b/i;
+const WRITTEN_CHINESE = /\p{Script=Han}/gu;
+const MIN_WRITTEN_CHINESE = 8;
 const SCENE = /\s*\((Breakdown|Listening|Vocal Hacks?)\)\s*$/i;
 const BREAKDOWN = /\(Breakdown\)/i;
 
 export function isListening(lesson: Lesson) {
   return /^Intensive Listening\b/i.test(lesson?.title || "");
+}
+
+export function teachesLanguage({ title, sourceModule = "", videos, pdfs = [], notes = [], drill }: CatalogLesson) {
+  if (drill) return true;
+  if (SETUP_MODULE.test(sourceModule) || STUDY_ADVICE.test(title)) return false;
+  if (videos.length > 0 || pdfs.length > 0) return true;
+  return (notes.join("").match(WRITTEN_CHINESE)?.length ?? 0) >= MIN_WRITTEN_CHINESE;
 }
 
 export function lessonNumber(title: string) {
@@ -224,7 +236,7 @@ export function lessonKind(lesson: Lesson): { kind: LessonKind; label: string; i
   if (/vocal (messaging )?hacks?/i.test(title))
     return { kind: "vocal", label: "Vocal hack", icon: "mic" };
   if (/challenge|diary|checkpoint/i.test(title))
-    return { kind: "task", label: "Task", icon: "task" };
+    return { kind: "task", label: "Challenge", icon: "task" };
   if (BREAKDOWN.test(title)) return { kind: "breakdown", label: "Breakdown", icon: "video" };
   if (lesson.videos.length) return { kind: "video", label: "Video", icon: "video" };
   return { kind: "page", label: "Page", icon: "page" };
@@ -232,6 +244,11 @@ export function lessonKind(lesson: Lesson): { kind: LessonKind; label: string; i
 
 export function lessonPage(lesson: Lesson) {
   return nextRoot + "/lesson/" + lesson.id;
+}
+export function nextLessonInCourse(model: CourseModel, current: Lesson): Lesson | undefined {
+  const ordered = model.stops.flatMap((stop) => stop.lessons).filter((lesson) => lesson.available);
+  const index = ordered.findIndex((lesson) => lesson.id === current.id);
+  return index >= 0 ? ordered[index + 1] : undefined;
 }
 export function roadmapPage(courseId: string, stop?: number) {
   return nextRoot + "/roadmap/" + courseId + (stop === undefined ? "" : "/" + stop);

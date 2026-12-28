@@ -154,6 +154,7 @@
   --color-media-text: #f4f5f8;
   --color-media-muted: #a9adbb;
   --color-media-accent: #aab7ff;
+  --color-media-on-accent: #202438;
   --color-scrim: #161b2e8c;
 
   /* Shape, depth, motion */
@@ -817,7 +818,9 @@ button {
   padding: var(--space-2) var(--space-3);
   border-left: 3px solid var(--color-accent);
   background: var(--color-accent-soft);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: var(--radius-sm);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
   font-size: var(--text-sm);
   color: var(--color-text);
 }
@@ -962,7 +965,7 @@ button {
   left: 50%;
   transform: translate(-50%, -50%);
   width: min(94vw, 520px);
-  max-height: 90vh;
+  max-height: 90dvh;
   overflow-y: auto;
   z-index: 50;
   border: 1px solid var(--color-border);

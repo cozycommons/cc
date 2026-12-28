@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Check,
@@ -6,15 +6,16 @@ import {
   Copy,
   Crosshair,
   ExternalLink,
+  House,
   Lock,
   Moon,
   Rocket,
   Shield,
   Sliders,
-  Sparkles,
   Sun,
   Zap,
 } from 'lucide-react';
+import { registerPageAgent } from '@/components/ui/agent';
 import PortalLogo from './PortalLogo';
 import ArcadeSubNav from './ArcadeSubNav';
 import { ArcadeAccount, SignedOutGate } from './ArcadeSignIn.jsx';
@@ -111,6 +112,8 @@ export default function LauncherPage() {
   const [copied, setCopied] = useState('');
   const [fpsControls, setFpsControls] = useState(loadSavedFpsControls);
 
+  useEffect(() => registerPageAgent(), []);
+
   const toggleTheme = () => {
     setTheme((prev) => {
       const next = prev === 'dark' ? 'light' : 'dark';
@@ -148,9 +151,7 @@ export default function LauncherPage() {
   return (
     <main className="arcade" data-theme={theme} data-portal>
       <header className="arcade-bar">
-        <a className="arcade-home" href="/">
-          Cozy Commons
-        </a>
+        <a className="arcade-home" href="/"><House size={18} className="arcade-bar-icon" aria-hidden="true" /><span className="arcade-bar-label">Cozy Commons</span></a>
         <h1>
           <Link to="/arcade">
             <PortalLogo />
@@ -166,12 +167,12 @@ export default function LauncherPage() {
           {theme === 'dark' ? (
             <>
               <Sun size={15} aria-hidden="true" />
-              Light
+              <span className="arcade-bar-label">Light</span>
             </>
           ) : (
             <>
               <Moon size={15} aria-hidden="true" />
-              Dark
+              <span className="arcade-bar-label">Dark</span>
             </>
           )}
         </button>
@@ -193,8 +194,8 @@ export default function LauncherPage() {
           </div>
           <div className="portal-spot-copy">
             <p className="portal-spot-eyebrow">
-              <Sparkles size={14} aria-hidden="true" />
-              Companion Helper · Windows · macOS · Linux
+              <Rocket size={14} aria-hidden="true" />
+              Companion Helper<span className="launcher-systems"> · Windows · macOS · Linux</span>
             </p>
             <h2 id="launcher-setup-title">Cozy Launcher</h2>
             <p className="portal-spot-summary">
@@ -236,7 +237,7 @@ export default function LauncherPage() {
             {/* Visual FPS Controls Tuner */}
             <section className="portal-panel" aria-labelledby="launcher-fps-controls-title">
               <h2 id="launcher-fps-controls-title">
-                <Sliders />
+                <Sliders aria-hidden="true" />
                 FPS Feel &amp; Controls
                 <span className="launcher-status-pill" data-active={fpsControls.apply ? 'on' : 'off'}>
                   {fpsControls.apply ? 'Synced on launch' : 'Using in-game config'}
@@ -423,7 +424,7 @@ export default function LauncherPage() {
             {/* Illustrated Compatible Games Shelf */}
             <section className="portal-panel portal-catalog" aria-labelledby="launcher-games-title">
               <h2 id="launcher-games-title">
-                <Rocket />
+                <Rocket aria-hidden="true" />
                 Compatible Games <span aria-hidden="true">{SUPPORTED_GAMES.length} game</span>
               </h2>
               <ul className="portal-grid portal-grid--single">
@@ -467,7 +468,7 @@ export default function LauncherPage() {
           <aside className="portal-rail">
             <section className="portal-panel" aria-labelledby="launcher-security-title">
               <h2 id="launcher-security-title">
-                <Shield />
+                <Shield aria-hidden="true" />
                 Built for Friends
               </h2>
               <div className="portal-panel-body">

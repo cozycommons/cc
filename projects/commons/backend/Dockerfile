@@ -1,15 +1,16 @@
 # syntax=docker/dockerfile:1.7
 FROM node:22-bookworm-slim AS mcp-app-builder
+ENV SOURCE_COMMIT=
 WORKDIR /repo/projects/commons/web
 COPY --chmod=644 projects/commons/web/package.json projects/commons/web/package-lock.json ./
-RUN npm ci --ignore-scripts
+RUN --mount=type=cache,target=/root/.npm npm ci --ignore-scripts
 COPY projects/commons/web/mcp-view.html projects/commons/web/vite.mcp-app.config.js projects/commons/web/postcss.config.js ./
 COPY projects/commons/web/src/mcp-app ./src/mcp-app
 COPY projects/commons/web/src/json-render ./src/json-render
 COPY projects/commons/web/src/components/ui ./src/components/ui
 COPY projects/commons/web/src/lib ./src/lib
 COPY projects/commons/web/src/design/commons-theme.css projects/commons/web/src/design/shadcn-theme.css ./src/design/
-COPY packages/design-system/cozy-wabi/tokens.css /repo/packages/design-system/cozy-wabi/
+COPY packages/design-system/commons/tokens.css packages/design-system/commons/geist-latin.woff2 /repo/packages/design-system/commons/
 RUN npm run build:mcp-app
 
 FROM python:3.12-slim
@@ -44,6 +45,10 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY --chown=app:app projects/commons/backend/ /app/
 RUN rm -rf /app/tests && find /app -type d -name '__pycache__' -prune -exec rm -rf {} +
 COPY --from=mcp-app-builder --chown=app:app /repo/projects/commons/web/dist-mcp-app/mcp-view.html /app/cc_mcp/static/view-v1.html
+
+ARG GIT_SHA=
+ARG SOURCE_COMMIT=
+ENV GIT_SHA=${GIT_SHA} SOURCE_COMMIT=${SOURCE_COMMIT}
 
 USER 999:999
 

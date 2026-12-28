@@ -1,3 +1,5 @@
+import ctypes
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -186,6 +188,17 @@ def test_running_games_uses_win32_toolhelp_and_handles_os_error(monkeypatch):
     assert server.running_games() == {b"valorant-win64-shipping.exe"}
     monkeypatch.setattr(server, "_windows_process_names", lambda: (_ for _ in ()).throw(OSError("boom")))
     assert server.running_games() is None and server.games_running()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Win32 Toolhelp requires Windows")
+def test_windows_process_names_reuses_ctypes_types():
+    assert server._windows_process_names()
+    pointer_types_before = len(ctypes._pointer_type_cache)
+    struct_types_before = len(ctypes.Structure.__subclasses__())
+    for _ in range(25):
+        assert server._windows_process_names()
+    assert len(ctypes._pointer_type_cache) == pointer_types_before
+    assert len(ctypes.Structure.__subclasses__()) == struct_types_before
 
 
 def test_import_passes_parser_command_without_external_capture(monkeypatch, replay_env):

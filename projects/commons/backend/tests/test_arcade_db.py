@@ -577,3 +577,143 @@ def test_browsers_cannot_reach_match_results(players):
     assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
     sql(f"DELETE FROM auth.users WHERE id = '{alice}';")
     assert state.matches(alice, None, 20) == []
+
+
+def test_player_passport_directory_and_privacy_against_real_postgres(ladder):
+    """Real Postgres + PostgREST check for every new profile read, RPC, and peer privacy rule."""
+    from arcade import player_profiles
+    from arcade.save_vault import SaveVault
+
+    client, users, sql = ladder
+    alice, bob, carol = users[:3]
+    state = Store(client)
+    vault = SaveVault(client)
+
+    sql(
+        "INSERT INTO public.commons_profiles(user_id, display_name, username) VALUES "
+        f"('{alice}', 'Alice Dev', 'alice_db'), "
+        f"('{bob}', 'Bob Builder', 'bob_db'), "
+        f"('{carol}', 'Carol Quiet', 'carol_db');"
+    )
+
+    # 1. profile_readonly does NOT create a row for carol; commons_profile returns only safe columns.
+    ro_carol = state.profile_readonly(carol)
+    assert ro_carol["nickname"] == "" and ro_carol["avatar"] is None
+    assert sql(f"SELECT count(*) FROM public.arcade_profiles WHERE user_id = '{carol}';") == "0"
+    assert state.commons_profile(carol) == {"user_id": carol, "display_name": "Carol Quiet", "username": "carol_db"}
+
+    # 2. Seed Alice's profile card, Minecraft link, matches (Zombies + Battlefront campaign), Tetris run + H2H, and handheld vault save.
+    state.set_nickname(alice, "AliceAce")
+    player_profiles.update_profile_card(
+        state,
+        alice,
+        player_profiles.ProfileCardUpdate(bio="Real DB test", banner="crimson-ops", showcase="bo1-zm", avatar="19.gif"),
+    )
+    sql(
+        "UPDATE public.arcade_profiles "
+        "SET settings = settings || jsonb_build_object('minecraft_username', 'AliceMC', 'minecraft_verified', true, 'minecraft_linked_at', 1734000000) "
+        f"WHERE user_id = '{alice}';"
+    )
+    state.save_match(alice, str(uuid4()), match_facts(kills=220, score=32000, extras={"round": 18}, room="zm-secret1"), 20)
+    state.save_match(
+        alice,
+        str(uuid4()),
+        match_facts(game="openbf", mode="campaign", map="bf2_geo1", result="won", kills=25, deaths=2, score=120, extras={}),
+        20,
+    )
+    # Bob has a finished Tetris run (active via Tetris only) and an H2H record against Alice.
+    bob_sess = state.session(state.launch(bob, "sprint")["token"])
+    state.start_run(bob_sess)
+    state.save_run(bob_sess, {"lines": 40, "elapsed_ms": 58000}, "<record/>")
+    sql(
+        "INSERT INTO public.arcade_head_to_head(user_id, opponent_id, wins, losses, draws, last_played_at) VALUES "
+        f"('{bob}', '{alice}', 3, 1, 0, now());"
+    )
+    # Alice has a handheld game + save in arcade_vault_games / arcade_vault_saves.
+    game_id = int(
+        sql(
+            "INSERT INTO public.arcade_vault_games(user_id, rom_sha256, file_name, platform, play_ms, last_played_at) "
+            f"VALUES ('{alice}', '{'a' * 64}', 'Emerald Secret.gba', 'gba', 3600000, now()) RETURNING id;"
+        )
+    )
+    save_id = int(
+        sql(
+            "INSERT INTO public.arcade_vault_saves(game_id, user_id, kind, file_name, blob, content_sha256, bytes, save_count, trainer_id, info, source) "
+            f"VALUES ({game_id}, '{alice}', 'save', 'em.sav', '{uuid4()}', '{'b' * 64}', 131072, 12, 4242, "
+            "'{\"trainer\":\"MAY\",\"play_seconds\":7200}'::jsonb, 'device') RETURNING id;"
+        )
+    )
+    sql(f"UPDATE public.arcade_vault_games SET head_save_id = {save_id}, head_at = now() WHERE id = {game_id};")
+
+    # 3. Direct Store reads against real tables & RPCs.
+    assert state.head_to_head_between(bob, alice)["wins"] == 3
+    assert state.head_to_head_between(alice, bob) is None
+
+    # 4. arcade_player_directory() SQL RPC counts in Postgres and excludes inactive Carol.
+    player_profiles.invalidate_players_cache(state)
+    directory = player_profiles.list_arcade_players(state, bob)
+    by_user = {p["username"]: p for p in directory}
+    assert set(by_user) >= {"alice_db", "bob_db"}
+    assert "carol_db" not in by_user
+    assert by_user["alice_db"]["total_matches"] == 2
+    assert by_user["alice_db"]["total_kills"] == 245
+    assert by_user["alice_db"]["games_played"] == 2
+    assert by_user["alice_db"]["games_total"] == 5
+    assert by_user["alice_db"]["card"] == {"bio": "Real DB test", "banner": "crimson-ops", "showcase": "bo1-zm"}
+    assert by_user["bob_db"]["sprint_best_ms"] == 58000
+    assert by_user["bob_db"]["is_me"] is True
+
+    # 5. resolve_player_handle against real tables (username & exact/case-insensitive nickname; no loose match).
+    assert player_profiles.resolve_player_handle(state, "@ALICE_DB") == alice
+    assert player_profiles.resolve_player_handle(state, "aliceace") == alice
+    assert player_profiles.resolve_player_handle(state, "alice ace") is None
+    assert player_profiles.resolve_player_handle(state, "bob_db") == bob
+
+    # 6. Own passport includes handhelds, 30-day activity, linked_at, and room; unavailable is empty.
+    own = player_profiles.build_player_passport(state, None, vault, alice, viewer_user_id=alice)
+    assert own["unavailable"] == []
+    assert own["handhelds"]["games"][0]["name"] == "Emerald Secret"
+    assert own["handhelds"]["games"][0]["trainer"] == "MAY"
+    assert own["activity"]["window_days"] == 30
+    assert own["worlds"]["minecraft"]["linked_at"] == 1734000000
+    assert own["career"]["games_total"] == 5
+    assert any(r.get("room") == "zm-secret1" for r in own["recent"])
+
+    # 7. Peer passport (Bob viewing Alice) omits handhelds, activity, tetris.rivals, linked_at, room, handheld-trainer medal, and keeps vs_me.
+    peer = player_profiles.build_player_passport(state, None, vault, alice, viewer_user_id=bob)
+    assert peer["unavailable"] == []
+    assert "handhelds" not in peer
+    assert "activity" not in peer
+    assert "rivals" not in peer["tetris"]
+    assert "linked_at" not in peer["worlds"]["minecraft"]
+    assert peer["worlds"]["minecraft"] == {"linked": True, "username": "AliceMC", "verified": True}
+    assert all("room" not in r for r in peer["recent"])
+    assert all(m["id"] != "handheld-trainer" for m in peer["medals"])
+    assert all(m["id"] != "handheld-trainer" for m in peer["medal_progress"])
+    assert peer["vs_me"]["tetris_h2h"]["wins"] == 3
+
+    # 8. Peer viewing inactive Carol raises PlayerInactive (404), while Carol viewing herself succeeds.
+    with pytest.raises(player_profiles.PlayerInactive):
+        player_profiles.build_player_passport(state, None, vault, carol, viewer_user_id=bob)
+    carol_own = player_profiles.build_player_passport(state, None, vault, carol, viewer_user_id=carol)
+    assert carol_own["is_me"] is True and carol_own["unavailable"] == []
+
+    # 9. Real Postgres arcade_tetris_totals() aggregates all-time runs and rival wins.
+    bob_totals = state.tetris_totals(bob)
+    assert bob_totals == {"recorded_runs": 1, "lines": 40, "four_line_clears": 0, "max_combo": 0, "rival_wins": 3}
+
+    # 10. arcade_player_directory() ignores non-canonical unknown game IDs in match_agg.
+    sql(
+        "INSERT INTO public.arcade_match_results(id, user_id, game, mode, map, started_at, ended_at, result, kills, reported_by) "
+        f"VALUES ('{uuid4()}', '{carol}', 'unknown-game', 'dm', 'm1', now() - interval '5 min', now(), 'won', 99, 'player');"
+    )
+    player_profiles.invalidate_players_cache(state)
+    dir_after = {p["username"]: p for p in player_profiles.list_arcade_players(state, bob)}
+    assert "carol_db" not in dir_after
+
+    # 11. Schema readiness & execute privileges for migration 0121.
+    assert sql("SET ROLE service_role; SELECT public.arcade_readiness();") == "t"
+    for fn in ("arcade_player_directory()", "arcade_tetris_totals(uuid)"):
+        assert sql(f"SELECT has_function_privilege('service_role','public.{fn}','EXECUTE');") == "t"
+        for role in ("anon", "authenticated"):
+            assert sql(f"SELECT has_function_privilege('{role}','public.{fn}','EXECUTE');") == "f"

@@ -1,24 +1,28 @@
 """Waiting at Citi Bike docks. Pure logic over the model and live docks.
 
 A full dock frees a slot at its next departure, and an empty dock gets a bike at
-its next arrival, so the expected wait is 60 / (trips per hour) for the station,
-day type, hour and season.
+its next arrival, so waits integrate the refill rate over the next hour.
 
 `nearby` answers: which stations are closest, and how long until I have a bike
 (or a dock) at each, walking there and waiting if it is empty (or full)?
 `decide` answers the narrower full-dock case with a bike in hand: wait, or ride
 on and walk back.
 """
+from array import array
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from functools import cache
 import json
+import logging
 import math
+import zlib
 
 from .conditions import holiday
-from .forecast import chance, rate
-from .model import MODEL_PATH
+from .features import advance
+from .forecast import chance, refill
+from .model import MODEL_PATH, read_days
 
+logger = logging.getLogger(__name__)
 # Crow-flies walking speed: about 1.3 m/s on the street grid with a 1.3x detour.
 WALK_MPS = 1.0
 SEARCH_M = 1500
@@ -42,6 +46,17 @@ class Dock:
     # Epoch seconds of the station's own last report; 0 when the feed gives none.
     reported: int = 0
     docks_disabled: int = 0
+    delta_5m: int | None = None
+    delta_15m: int | None = None
+    pressure: float = 0.0
+
+    @property
+    def occupancy(self):
+        return self.bikes / max(1, self.bikes + self.docks)
+
+    @property
+    def disabled_share(self):
+        return self.docks_disabled / max(1, self.docks_disabled + self.docks + self.bikes)
 
     def report_age_s(self, now):
         return max(0, now.timestamp() - self.reported) if self.reported else None
@@ -68,6 +83,19 @@ def load_model():
     return json.loads(MODEL_PATH.read_text())
 
 
+@cache
+def load_days():
+    """The page's Monday to Sunday rates, or {} when they cannot be read: it then shows the model's averages."""
+    try:
+        days = read_days()
+        # 16 bits a rate: as lists the week would take several times the memory.
+        return {'window': days['window'],
+                **{key: {s: array('H', slots) for s, slots in days[key].items()} for key in ('stations', 'arrivals')}}
+    except (OSError, EOFError, ValueError, KeyError, OverflowError, zlib.error) as error:
+        logger.warning('Day of week profiles unavailable: %s', type(error).__name__)
+        return {}
+
+
 def distance_m(a_lat, a_lng, b_lat, b_lng):
     dlat, dlng = math.radians(b_lat - a_lat), math.radians(b_lng - a_lng)
     h = math.sin(dlat / 2) ** 2 + math.cos(math.radians(a_lat)) * math.cos(math.radians(b_lat)) * math.sin(dlng / 2) ** 2
@@ -77,8 +105,8 @@ def distance_m(a_lat, a_lng, b_lat, b_lng):
 def expected_wait_min(model, short_name, when, rates='stations'):
     """Minutes until the next departure (rates='stations') or arrival (rates='arrivals'),
     or None for a dock with no such trips then."""
-    per_hour = rate(model, rates, short_name, when)
-    return 60 / per_hour if per_hour > 0 else None
+    need = 'dock' if rates == 'stations' else 'bike'
+    return refill(model, short_name, need, when)['expected']
 
 
 def minutes(value, adjective=False):
@@ -127,7 +155,7 @@ NEEDS = {
 def station_entry(model, dock, lat, lng, when):
     away_m = distance_m(lat, lng, dock.lat, dock.lng)
     walk = away_m / WALK_MPS / 60
-    arrive = when + timedelta(minutes=walk)
+    arrive = advance(when, walk)
     return {
         'station': dock.name, 'station_id': dock.short_name, 'lat': dock.lat, 'lng': dock.lng,
         'distance_m': round(away_m), 'walk_min': round(walk, 1),
@@ -136,12 +164,8 @@ def station_entry(model, dock, lat, lng, when):
     }, walk, arrive
 
 
-def refill_wait(model, dock, need, when):
-    wait = expected_wait_min(model, dock.short_name, when, NEEDS[need][1])
-    if wait is not None and need == 'ebike':
-        share = model.get('ebike_share', 0.0)
-        wait = wait / share if share else None
-    return wait
+def refill_wait(model, dock, need, when, offset=0):
+    return refill(model, dock.short_name, need, when, dock, offset)['expected']
 
 
 # A station that never refills at this hour costs an hour in the case it is gone.
@@ -168,7 +192,7 @@ def live_fields(model, dock, need, now, walk, arrive):
         return {**live, 'status': 'unknown', 'chance': None, 'wait_min': None, 'expected_min': None}
     status = 'closed' if not serving else 'available' if count > 0 else ('full' if need == 'dock' else 'empty')
     p = chance(model, dock, need, now, walk)
-    wait = refill_wait(model, dock, need, arrive) if serving else None
+    wait = refill_wait(model, dock, need, arrive, walk) if serving else None
     # Walk, plus the refill wait in the case it is gone (or still gone) when you arrive.
     expected = None if p is None else walk + (1 - p) * refill_cost(wait)
     return {
@@ -242,7 +266,7 @@ def verdict(entry, need):
     if wait is None:
         return {'tone': 'skip', 'text': f'{status.capitalize()}, and rarely refills at this hour'}
     tone = 'risky' if wait <= 10 else 'skip'
-    return {'tone': tone, 'text': f'{status.capitalize()}: {article} {noun} in about {minutes(wait)}'}
+    return {'tone': tone, 'text': f'{status.capitalize()}: {article} {noun} in {duration(wait)}'}
 
 
 def nearby_message(stations, best, need, live, when):
@@ -266,6 +290,8 @@ def nearby_message(stations, best, need, live, when):
         if best['chance'] < MENTION_BELOW:
             message += f" Odds one is left when you arrive: {odds(best['chance'])}."
 
+    elif best['wait_min'] is None:
+        message = f"{best['station']} is {best['status']}. No reliable refill estimate."
     else:
         message = f"{walk}. It is {best['status']}, but {refill} in {duration(best['wait_min'])}."
         if best['chance'] >= 0.05:
@@ -278,9 +304,9 @@ def nearby_message(stations, best, need, live, when):
 
         elif nearest[key] > 0:
             words = odds(nearest['chance'])
-            reason = (f"has {nearest[key]}, {words} to last until you arrive" if words.startswith('very')
-                      else f"has {nearest[key]}, with {words} odds {'it lasts' if nearest[key] == 1 else 'they last'} "
-                           'until you arrive')
+            available = {'bike': 'a bike is there', 'ebike': 'an e-bike is there', 'dock': 'a dock is open'}[need]
+            reason = (f"has {nearest[key]}. It is {words} that {available} when you arrive" if words.startswith('very')
+                      else f"has {nearest[key]}, with {words} odds {available} when you arrive")
         elif nearest['wait_min'] is None:
             reason = f"is {nearest['status']} and rarely refills at this hour"
         else:
@@ -295,14 +321,15 @@ def decide(model, docks, lat, lng, when: datetime):
     result = {'station': here.name, 'station_id': here.short_name, 'distance_m': round(away_m),
               'open_docks': here.docks, 'wait_min': None, 'alternative': None}
     prefix = f'The nearest dock is {here.name}, {round(away_m)} m away. ' if away_m > NEAR_M else ''
-    if here.returning and here.docks > 0:
+    silent = here.stale(when)
+    if not silent and here.returning and here.docks > 0:
         noun = 'dock' if here.docks == 1 else 'docks'
         return {**result, 'decision': 'dock', 'message': f'{prefix}Dock now at {here.name}: {here.docks} open {noun}.'}
 
-    wait = expected_wait_min(model, here.short_name, when)
+    wait = None if silent or not here.returning or not here.renting else expected_wait_min(model, here.short_name, when)
     options = []
     for dock in docks:
-        if dock is here or not dock.returning or dock.docks <= 0:
+        if dock is here or not dock.returning or dock.stale(when) or dock.docks <= 0:
             continue
         gap = distance_m(here.lat, here.lng, dock.lat, dock.lng)
         if gap <= SEARCH_M:
@@ -314,7 +341,11 @@ def decide(model, docks, lat, lng, when: datetime):
                                  'open_docks': best.dock.docks, 'ride_min': round(best.ride_min, 1),
                                  'walk_min': round(best.walk_min, 1)}
     usual = 'Nobody usually takes a bike out here at this hour' if wait is None else \
-        f'A dock here usually opens in about {minutes(wait)}'
+        f'A dock here usually opens in {duration(wait)}'
+    if silent or not here.returning:
+        usual = f'{here.name} is not reporting' if silent else f'{here.name} is closed for returns'
+        if not best:
+            return {**result, 'decision': 'unknown', 'message': f'{usual}. No confirmed open dock nearby.'}
     if best and (wait is None or best.total_min < wait):
         return {**result, 'decision': 'ride', 'message': (
             f'{prefix}Ride to {best.dock.name}: {best.dock.docks} open, {minutes(best.ride_min, True)} ride '
@@ -346,7 +377,7 @@ def options_at(model, docks, here, when: datetime, need='bike', limit=OPTIONS):
     def option(dock, gap):
         travel = gap / speed / 60
         back = gap / WALK_MPS / 60 if riding else 0.0
-        fields = live_fields(model, dock, need, when, travel, when + timedelta(minutes=travel))
+        fields = live_fields(model, dock, need, when, travel, advance(when, travel))
         if fields['expected_min'] is not None:
             fields['expected_min'] = round(fields['expected_min'] + back, 1)
         entry = {'station': dock.name, 'station_id': dock.short_name, 'lat': dock.lat, 'lng': dock.lng,
@@ -382,10 +413,14 @@ def options_message(here, best, need):
     else:
         stay = f"Waiting here is {duration(here['expected_min'])}."
     if best is here:
+        if here['wait_min'] is None:
+            return stay
         return f"Wait here: {NEEDS[need][2]} in {duration(here['wait_min'])}."
     move = (f"Ride {minutes(best['travel_min'])} to {best['station']}, then walk {minutes(best['walk_back_min'])} back"
             if need == 'dock' else f"Walk {minutes(best['travel_min'])} to {best['station']}")
     chance_words = odds(best['chance']) if best['chance'] is not None else 'unknown'
     count = best[key]
+    if not count and best['wait_min'] is None:
+        return f"{move}. No reliable refill estimate at {best['station']}. {stay}"
     return (f"{move}: {count} {noun}{'' if count == 1 else 's'} there now, {chance_words} one is left. "
-            f"About {minutes(best['expected_min'])} in all. {stay}")
+            f"{duration(best['expected_min']).capitalize()} in all. {stay}")

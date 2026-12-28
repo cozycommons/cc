@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
+import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
-import { useArcadeSession } from './useArcadeSession.js';
+import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { MW3_MAPS } from './games';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
@@ -12,8 +13,8 @@ import { useArcadeCovers } from './guestCatalog';
 import { webBundleHash } from './playerOrigin.js';
 import { STREAKS, WEAPONS, progressFor, readProfile, withWeapon } from './mw3Progress.js';
 import {
-  ControlsPanel, KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
-  hostRoom, loadMatch, saveMatch, useArcadeRequest, useMouse, usePageTitle, useSavedGame,
+  ControlsPanel, KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, RankBar, Tiles, botOptions, copyText, guestNote,
+  hostRoom, loadMatch, saveMatch, useMatchRoom, useMatchRequest, useMouse, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
@@ -57,6 +58,7 @@ const KEYS = [
 ];
 
 export function buildMw3LaunchUrl(session, room, name = '') {
+  if (!session?.launch_url) throw new Error('Modern Warfare is not available right now. Try again in a minute.');
   const url = new URL(session.launch_url);
   const { map, mode, bots, bot_skill: skill = '' } = room.settings;
   Object.entries({ play: '1', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, bot_skill: room.is_host ? skill : '', name })
@@ -101,27 +103,26 @@ function fitSettings(meta, maps, firstMap, saved) {
   };
 }
 
-export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.location.assign(url) }) {
+function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location.assign(url) }) {
   const { id: gameId, title, base, matchKey, firstMap, lede, experimental } = GAMES[game];
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const { supabase } = useSupabase();
-  const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
-  const request = useArcadeRequest(supabase, title);
-  const mouse = useMouse(request, session, 'mw2');
-  const [saved, updateSaved] = useSavedGame(request, 'web-profiles/mw2', session);
+  const account = session?.user.id;
+  const request = useMatchRequest(supabase, account);
+  const mouse = useMouse(request, account, 'mw2');
+  const [saved, updateSaved] = useSavedGame(request, 'web-profiles/mw2', account);
   const [meta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
-  const [room, setRoom] = useState(null);
-  const [roomProblem, setRoomProblem] = useState(null);
-  const [rejoins, setRejoins] = useState(0);
+  const roomPath = account && code ? `mw3/rooms/${encodeURIComponent(code)}` : '';
+  const { room, setRoom, roomProblem, error, busy, run, retry, leave } = useMatchRoom(roomPath, request, 2000);
   const [lastMatch, setLastMatch] = useState(null);
   const [draft, setDraft] = useState(() => loadMatch(matchKey));
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [toast, setToast] = useState('');
+  const [listError, setListError] = useState('');
+  const [toast, setToast] = useState(null);
   usePageTitle(title);
+  useEffect(() => registerPageAgent(), []);
 
   const rules = meta || DEFAULT_META;
   const maps = rules.maps.filter((m) => gameOf(m.id) === game || m.id === room?.settings.map);
@@ -132,118 +133,112 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
   const progress = progressFor(saved && readProfile(saved.files));
 
   useEffect(() => {
-    if (!session) return undefined;
-    let cancelled = false;
+    if (!account) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let loading = false;
+    let haveMeta = false;
+    let id;
     const refresh = async () => {
+      if (loading || document.hidden) return;
+      loading = true;
       try {
-        const [m, list] = await Promise.all([request('mw3/meta'), request('mw3/rooms')]);
-        if (cancelled) return;
-        setMeta(m);
-        setRooms(list.rooms || []);
-      } catch (err) {
-        if (!cancelled) setError(err.message);
-      }
-    };
-    refresh();
-    const id = code ? null : setInterval(refresh, 4000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [session, code, request]);
-
-  useEffect(() => {
-    if (!session) return undefined;
-    let cancelled = false;
-    request('matches?game=mw2').then(({ recent = [] }) => { if (!cancelled) setLastMatch(recent[0] || null); }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [session, request]);
-
-  useEffect(() => {
-    setRoom(null);
-    setRoomProblem(null);
-    if (!session || !code) return undefined;
-    let cancelled = false;
-    let id = null;
-    const poll = async () => {
-      try {
-        const next = await request(`mw3/rooms/${encodeURIComponent(code)}`);
-        if (cancelled) return;
-        setRoom(next);
-        setError('');
-      } catch (err) {
-        if (cancelled) return;
-        if (ROOM_LOST.has(err.status)) {
-          clearInterval(id);
-          setRoom(null);
-          setRoomProblem(err);
-        } else {
-          setError(err.message);
+        if (!haveMeta) {
+          const next = await request('mw3/meta', 'GET', undefined, signal);
+          setMeta(next);
+          haveMeta = true;
         }
+        if (code) clearInterval(id);
+        else {
+          const list = await request('mw3/rooms', 'GET', undefined, signal);
+          setRooms(list.rooms || []);
+        }
+        setListError('');
+      } catch (err) {
+        if (signal.aborted) return;
+        setListError(err.message);
+        if (code) {
+          clearInterval(id);
+          id = setInterval(refresh, 4000);
+        }
+      } finally {
+        loading = false;
       }
     };
-    id = setInterval(poll, 2000);
-    poll();
-    return () => { cancelled = true; clearInterval(id); };
-  }, [session, code, request, rejoins]);
+    const onReturn = () => {
+      if (document.hidden) return;
+      haveMeta = false;
+      refresh();
+    };
+    if (!code) id = setInterval(refresh, 4000);
+    refresh();
+    document.addEventListener('visibilitychange', onReturn);
+    return () => {
+      controller.abort();
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onReturn);
+    };
+  }, [account, code, request]);
 
-  const wantedMap = session && meta && (!code || room) ? settings.map : '';
+  useEffect(() => {
+    if (!account) return undefined;
+    const controller = new AbortController();
+    request('matches?game=mw2', 'GET', undefined, controller.signal)
+      .then(({ recent = [] }) => setLastMatch(recent[0] || null)).catch(() => {});
+    return () => controller.abort();
+  }, [account, request]);
+
+  const wantedMap = session && meta && ownMap && (!code || room) ? settings.map : '';
   useEffect(() => {
     if (!wantedMap) return undefined;
     const id = setTimeout(() => { request('mw3/warm', 'POST', { map: wantedMap }).catch(() => {}); }, MAP_SETTLE_MS);
     return () => clearTimeout(id);
   }, [wantedMap, request]);
 
-  const run = useCallback(async (action) => {
-    setBusy(true); setError(''); setToast('');
-    try {
-      await action();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  }, []);
-
-  const roomPath = (id, suffix = '') => `mw3/rooms/${encodeURIComponent(id)}${suffix}`;
-
   function change(patch) {
     const next = fitSettings(rules, maps, firstMap, { ...settings, ...patch });
     saveMatch(matchKey, next);
     setDraft(next);
     if (!room) return;
-    run(async () => {
-      const updated = await request(roomPath(room.code), 'PATCH', patch);
+    run(async (send) => {
+      const updated = await send(roomPath, 'PATCH', patch);
       setRoom((prev) => ({ ...prev, ...updated }));
     });
   }
 
-  const play = () => run(async () => {
-    const id = room ? room.code : (await hostRoom(request, 'mw3', settings)).code;
-    const [launch, current] = await Promise.all([request('sessions', 'POST', { game: 'mw2' }), request(roomPath(id))]);
-    if (current.is_host) await request(roomPath(id, '/start'), 'POST');
-    await request(roomPath(id, '/launch'), 'POST').catch(() => {});
-    const me = current.members.find((m) => m.user_id === session.user.id);
+  const play = () => run(async (send, signal) => {
+    const id = room ? room.code : (await hostRoom(send, 'mw3', settings)).code;
+    const path = `mw3/rooms/${encodeURIComponent(id)}`;
+    const [launch, current] = await Promise.all([send('sessions', 'POST', { game: 'mw2' }), send(path)]);
+    if (current.is_host) await send(`${path}/start`, 'POST');
+    await send(`${path}/launch`, 'POST').catch(() => {});
+    signal.throwIfAborted();
+    const me = current.members.find((m) => m.user_id === account);
     rememberGame(gameId);
     navigateTo(withMouse(buildMw3LaunchUrl(launch, current, me?.name || ''), 'mw2'));
   });
 
-  const invite = () => run(async () => {
-    const id = room ? room.code : (await hostRoom(request, 'mw3', settings)).code;
+  const invite = () => run(async (send, signal) => {
+    const id = room ? room.code : (await hostRoom(send, 'mw3', settings)).code;
     const link = `${window.location.origin}${base}/${id}`;
+    const copied = await copyText(link);
+    if (signal.aborted) return;
+    setToast({ id, text: copied ? 'Invite link copied.' : link });
     if (!room) navigate(`${base}/${id}`);
-    setToast(await copyText(link) ? 'Invite link copied.' : link);
   });
 
-  const kick = (userId, ban) => run(async () => {
-    const next = await request(roomPath(room.code, '/kick'), 'POST', { user_id: userId, ban });
+  const kick = (userId, ban) => run(async (send) => {
+    const next = await send(`${roomPath}/kick`, 'POST', { user_id: userId, ban });
     setRoom((prev) => ({ ...prev, ...next }));
   });
 
-  const rejoin = () => run(async () => {
-    await request(roomPath(code, '/join'), 'POST');
-    setRejoins((n) => n + 1);
+  const rejoin = () => run(async (send) => {
+    await send(`${roomPath}/join`, 'POST');
+    retry();
   });
 
-  const leaveRoom = () => run(async () => {
-    await request(roomPath(room.code, room.is_host ? '/close' : '/leave'), 'POST').catch(() => {});
+  const leaveRoom = () => leave(room.is_host ? '/close' : '/leave', () => {
+    setToast(null);
     navigate(base);
   });
 
@@ -277,8 +272,8 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
           <figure className="cod-hero-art"><ModeArt mode={gameId} thumb={coverOf(gameId)} /></figure>
         </header>
 
-        {error && <div className="halo-error" role="alert">{error}</div>}
-        {toast && <p className="halo-toast" role="status">{toast}</p>}
+        {(error || listError) && <div className="halo-error" role="alert">{error || listError}</div>}
+        {toast && toast.id === code && !roomProblem && <p className="halo-toast" role="status">{toast.text}</p>}
 
         {session === undefined ? (
           <section className="halo-card"><p>Opening {title}…</p></section>
@@ -298,7 +293,10 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
             </div>
           </section>
         ) : code && !room ? (
-          <section className="halo-card"><p>Joining room <code>{code}</code>…</p></section>
+          <section className="halo-card">
+            <p role="status">Joining room <code>{code}</code>…</p>
+            <Link className="halo-btn" to={base}>Back to lobby</Link>
+          </section>
         ) : (
           <Tabs defaultValue="play" className="cod-tabs">
             <TabsList aria-label={title}>
@@ -330,7 +328,7 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
                   </>
                 )}
                 {ownMap?.note && <p>This map runs from your own Modern Warfare 2 files. It has no map sounds, smoke or breakable glass yet, and friends need their own copy to join.</p>}
-                {room && meta && !ownMap && <p>This Modern Warfare 2 map is not in your Cozy Fridge. You need your own copy to join.</p>}
+                {room && meta && !ownMap && <p>This Modern Warfare 2 map is not in your Cozy Fridge. You can link your own game folder after pressing Play.</p>}
                 {!noMaps && (
                   <>
                     <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta}>
@@ -340,10 +338,11 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
                   </>
                 )}
               </section>
-              <PartyPanel room={room} busy={busy || !meta || noMaps} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+              <PartyPanel room={room} busy={busy || (!room && (!meta || noMaps))} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
                 {!room && (
                   <OpenRooms
                     base={base}
+                    disabled={busy}
                     rooms={rooms.filter((r) => gameOf(r.settings.map) === game)}
                     describe={(r) => `${r.settings.map_label} · ${r.settings.mode_label}`}
                     onJoinCode={(id) => navigate(`${base}/${encodeURIComponent(id)}`)}
@@ -391,3 +390,5 @@ export default function Mw3Lobby({ game = 'mw3', navigateTo = (url) => window.lo
     </main>
   );
 }
+
+export default perArcadeAccount(Mw3Lobby);

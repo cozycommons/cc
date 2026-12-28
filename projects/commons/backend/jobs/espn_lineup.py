@@ -29,7 +29,7 @@ import logging
 import os
 
 from dotenv import load_dotenv
-from supabase import create_client
+from supabase_http import create_resilient_supabase_client
 
 from espn import accounts, lineup
 from espn.scoreboard import ScoreboardClient
@@ -64,7 +64,7 @@ def run_job() -> None:
     key = os.getenv("SUPABASE_SERVICE_KEY")
     if not url or not key:
         raise RuntimeError("ESPN lineup job requires Supabase service credentials")
-    summary = run_all_accounts(create_client(url, key))
+    summary = run_all_accounts(create_resilient_supabase_client(url, key))
     logger.info("ESPN lineup job finished: %s", summary)
 
 

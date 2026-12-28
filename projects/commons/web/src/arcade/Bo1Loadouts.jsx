@@ -26,6 +26,7 @@ function Options({ options, disabled, onPick }) {
             onPressedChange={() => onPick(option)}
           >
             <span>
+              {option.color && <i className="cod-swatch" style={{ background: option.color }} aria-hidden="true" />}
               {option.label}
               <small>{option.kills ? `${option.kills} kills · ` : ''}{option.selected ? 'Equipped' : option.note}</small>
             </span>
@@ -69,6 +70,7 @@ export default function Bo1Loadouts({ bytes, busy, onEdit, children }) {
   const inStreaks = slot === STREAK_SLOT;
   const current = slots.find((item) => item.id === slot) || slots[0];
   const options = inStreaks ? streaks : optionsFor(bytes, index, current.id);
+  const gun = !inStreaks && /^(primary|secondary)_/.test(current.id) && slots.find((item) => item.id === current.id.split('_')[0]).value;
 
   function open(next) {
     setSlot(next);
@@ -119,7 +121,7 @@ export default function Bo1Loadouts({ bytes, busy, onEdit, children }) {
         {inStreaks && <p>Pick up to three. Each needs a different number of kills.</p>}
         {offer && (
           <div className="cod-offer" ref={offerPanel} role="group" aria-label={`Buy ${offer.label}`}>
-            <p>Buy <strong>{offer.label}</strong> for {points(offer.cost)}? You will have {points(rank.points - offer.cost)} left.</p>
+            <p>Buy <strong>{offer.label}</strong>{gun && ` for the ${gun}`} for {points(offer.cost)}? You will have {points(rank.points - offer.cost)} left.</p>
             <div className="halo-lobby-actions">
               <button type="button" className="halo-btn halo-btn-primary" data-agent-confirm disabled={busy} onClick={() => apply(offer)}>Buy and equip</button>
               <button type="button" className="halo-btn" onClick={() => setOffer(null)}>Cancel</button>

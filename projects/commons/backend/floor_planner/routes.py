@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from route_usage import mark_verified_user
-from gotrue.errors import AuthApiError
+from session_auth import live_user
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 router = APIRouter(tags=["Floor Planner"])
@@ -76,14 +76,10 @@ def verified_email(user) -> str | None:
 
 
 def current_user(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    """Live: invitations and sharing depend on `email_confirmed_at`, which the JWT does not carry."""
     if not credentials:
         return None
-    try:
-        user = database(request).auth.get_user(credentials.credentials).user
-    except AuthApiError:
-        raise HTTPException(401, "Your session expired. Please sign in again.")
-    if not user:
-        raise HTTPException(401, "Sign in to use Floor Planner.")
+    user = live_user(database(request), credentials.credentials)
     mark_verified_user(request, user)
     return user
 

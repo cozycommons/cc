@@ -45,12 +45,20 @@ export function forgetJoin(): void {
   window.sessionStorage.removeItem(joinKey);
 }
 
-export function savePlace({ tab, section }: Place): void {
+export function savePlace({ tab, section }: Place, how: "push" | "replace" = "push"): void {
+  const saved = `${tab}/${section}`;
+  if (how === "replace") window.history.replaceState({ place: saved }, "");
+  else if (window.history.state?.place !== saved) window.history.pushState({ place: saved }, "");
   try {
-    window.sessionStorage.setItem(placeKey, `${tab}/${section}`);
+    window.sessionStorage.setItem(placeKey, saved);
   } catch {
     return;
   }
+}
+
+export function placeOf(state: unknown): Place | null {
+  if (!state || typeof state !== "object" || !("place" in state)) return null;
+  return typeof state.place === "string" ? parsePlace(state.place) : null;
 }
 
 export function loadPlace(): Place | null {

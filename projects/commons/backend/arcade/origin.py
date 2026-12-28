@@ -21,7 +21,8 @@ PLAYER_PATH = re.compile(
     r"|bo1/relay/[a-z0-9][a-z0-9-]{3,31}"
     r"|s/[A-Za-z0-9_-]{8,32}(/.*)?"
     r"|w/wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}(/.*)?"
-    r"|(v/[0-9a-f]{64}/)?(compat/(api|state)|player/[^/]+|assets/.+))$"
+    r"|w/kids-warm"
+    r"|(v/[0-9a-f]{64}/)?(compat/(api|state)|player/[^/]+|assets/.+|b/[0-9a-f]{64}\.[a-z0-9]+|cozy-kids-(boost\.js|voices\.json|active)))$"
 )
 
 
@@ -38,13 +39,24 @@ def player_origin(value: str | None = None) -> str | None:
 
 
 
-def public_origin(conn: HTTPConnection) -> str:
-    if configured := player_origin():
-        return configured
+def request_origin(conn: HTTPConnection) -> str:
     host = conn.url.hostname or ""
     behind_tls_proxy = "." in host and not host.replace(".", "").isdigit()
     secure = behind_tls_proxy or conn.url.scheme in {"https", "wss"}
     return f"{'https' if secure else 'http'}://{conn.url.netloc}"
+
+
+def public_origin(conn: HTTPConnection) -> str:
+    return player_origin() or request_origin(conn)
+
+
+def frame_parents(conn: HTTPConnection) -> list[str]:
+    """Commons pages allowed to embed the frame and exchange messages with it."""
+    origins = ["http://localhost:8080", "http://127.0.0.1:8080"]
+    origins += [value.strip().rstrip("/") for value in os.environ.get("CORS_EXTRA_ORIGINS", "").split(",") if value.strip()]
+    # On the API origin the frame is embedded by itself in legacy setups; the
+    # player origin is never its own parent.
+    return origins if player_origin() else [public_origin(conn), *origins]
 
 
 def public_websocket_origin(conn: HTTPConnection) -> str:

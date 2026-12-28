@@ -1,3 +1,4 @@
+import { mountWithCanvas } from "@cozy/canvas/mount";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
@@ -56,4 +57,10 @@ function App() {
 }
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App />);
+void mountWithCanvas({
+  root,
+  loadCanvas: () => import("./canvas.ts"),
+  renderApp: () => {
+    if (root) createRoot(root).render(<App />);
+  },
+});

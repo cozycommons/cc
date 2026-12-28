@@ -61,6 +61,9 @@ and every `*_CREDENTIALS_KEY`.
   `CC_MCP_STORAGE_ENCRYPTION_KEY`. Never log, return or embed a secret in an
   exception message, and never present the agent-supplied `client_name` as
   verified (show `redirect_host` beside it).
+- The Apps manager seals its own sign-ins
+  (`projects/commons/backend/app_runtime/sessions.py`) with `credential_keys.derived_fernet`,
+  keyed from `APPS_MANAGER_CALLER_SECRET`. It stores a hash of the browser's key, never the key.
 - Prove ownership with the third-party login itself. Identifiers are printable
   ASCII and only ASCII is case-folded (see `login_key`). Match phone numbers by
   digits.
@@ -118,6 +121,22 @@ and every `*_CREDENTIALS_KEY`.
   Every `*_CREDENTIALS_KEY` must appear in that script's `PROJECTS`
   (`test_rotation_covers_every_credentials_key`): a project it skips stays on
   the old key and locks out every user when that key is removed.
+
+## Session checks
+
+- Check a Supabase session only through `projects/commons/backend/session_auth.py`
+  (`test_only_session_auth_calls_supabase_auth_for_a_token`).
+- Use `local_user` for a person's own data. It verifies the JWT against cached
+  public keys, so requests keep working while Supabase Auth is down. A signed-out
+  session keeps working until its token expires, one hour by default. Read roles
+  from the database on every request, never from the token.
+- Use `live_user` or `confirm_live`, which ask Supabase Auth, where a revoked session
+  must stop at once (credentials, device approvals, `/admin`, changing someone else's account)
+  or the email must be confirmed. `email_confirmed_at` is not in the JWT.
+- Answer 401 only when the token was refused, and 503 when it could not be checked.
+- Build backend Supabase clients only with `create_resilient_supabase_client`, or
+  `shared_service_client` where `app.state` is out of reach. They use HTTP/1.1 and retry
+  a read once when a connection drops (`test_only_supabase_http_builds_raw_clients`).
 
 ## Data access, logging and background jobs
 

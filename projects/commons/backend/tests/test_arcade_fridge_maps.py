@@ -1,9 +1,11 @@
 """Tests for serving and pre-warming Arcade web_bundle map packs from Cozy Fridge."""
+import asyncio
 import hashlib
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+import anyio.to_thread
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -13,6 +15,7 @@ from arcade.fridge_maps import MAX_WARM_MAPS, list_fridge_maps, warm_fridge_maps
 from arcade.web_profiles import issue_launch_ticket
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
+from fridge.bell import bytes_landed
 from fridge.store import StoreRefusal
 from tests.test_arcade_web_shares import API, PLAYER, _make_app
 
@@ -22,6 +25,7 @@ class FakeFridgeStore:
         self.cache_dir = cache_dir
         self.libraries: list[dict] = []
         self.grants: dict[str, set[str]] = {}
+        self.testers: dict[str, str] = {}
         self.members_by_lib: dict[str, list[dict]] = {}
         self.items: dict[str, dict] = {}
         self.opened_calls: list[tuple[str, str, list[str]]] = []
@@ -108,6 +112,15 @@ class FakeFridgeStore:
             elif owner_user_id in self.grants.get(row["id"], set()):
                 rows.append({**row, "shared": True})
         return rows
+
+    def owned_library(self, owner_user_id: str, app: str | None = None) -> list[dict]:
+        return [row for row in self.library(owner_user_id, app) if not row["shared"]]
+
+    def test_account_owner(self, user_id: str) -> str | None:
+        return self.testers.get(user_id)
+
+    def accessible_library(self, viewer_user_id: str, library_id: str) -> dict | None:
+        return next((row for row in self.library(viewer_user_id) if row["id"] == library_id), None)
 
     def members(self, library_id: str, cursor: str | None, limit: int) -> list[dict]:
         rows = self.members_by_lib.get(library_id, [])
@@ -679,6 +692,9 @@ def test_openbf_discovers_warms_and_streams_individual_web_paks_from_fridge(monk
         ],
         hot=False,
     )
+    # The battle music is a library of its own beside the packs.
+    track = "music-0a1b2c3d-00000007.ogg"
+    ctx.fridge.add_library(ctx.owner_id, "openbf-music", "arcade", [(track, b"OggS-A-TRACK", "audio/ogg")])
     # Mark paks.json and kas2 hot while keeping core + music cold.
     ctx.fridge.set_item_state(lib_id, ctx.owner_id, "paks.json", paks_bytes, state="hot", bytes_ready=len(paks_bytes))
     ctx.fridge.set_item_state(
@@ -702,6 +718,7 @@ def test_openbf_discovers_warms_and_streams_individual_web_paks_from_fridge(monk
         "core-shell-0123456789abcdef.pak",
         "bf2_kas2-fedcba9876543210.pak",
         "music-bf2-aaaaaaaaaaaaaaaa.pak",
+        track,
     }
     assert by_name["paks.json"]["category"] == "manifest"
     assert by_name["paks.json"]["sha256"] == hashlib.sha256(paks_bytes).hexdigest()
@@ -737,6 +754,7 @@ def test_openbf_discovers_warms_and_streams_individual_web_paks_from_fridge(monk
     )
     assert got_range.status_code == 206
     assert got_range.content == kas2_bytes[:12]
+    assert ctx.player.get(f"/arcade/w/{openbf_ticket}/data/maps/{track}").content == b"OggS-A-TRACK"
 
     # Per-game allowlist isolation: Halo rejects openbf files, openbf rejects Halo .map files.
     assert ctx.player.get(f"/arcade/w/{ctx.ticket}/data/maps/paks.json").status_code == 404
@@ -902,3 +920,24 @@ def test_repeated_ranges_of_a_hot_file_skip_the_store(monkeypatch, tmp_path):
     assert b"".join(parts) == b"0123456789"
     assert len(ctx.fridge.opened_calls) == 1
     assert sum(event[4].get("bytes_served", 0) for event in ctx.fridge.usage_events) == 10
+
+
+def test_a_cold_map_waits_without_a_worker_thread(monkeypatch, tmp_path):
+    ctx = _setup_fridge_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(fridge_routes, "waiters", fridge_routes.Waiters(64, 16))
+    data = b"COLD-MAP" * 20
+    lib_id = ctx.fridge.add_library(ctx.owner_id, "halo-ce", "arcade", [("a10.map", data, "application/octet-stream")], hot=False)
+    item_id = fridge_cache.item_id(lib_id, "a10.map")
+
+    async def play():
+        threads = anyio.to_thread.current_default_thread_limiter()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(ctx.env.app), base_url=PLAYER) as player:
+            reads = [asyncio.create_task(player.get(f"/arcade/w/{ctx.ticket}/data/maps/a10.map")) for _ in range(20)]
+            async with asyncio.timeout(5):
+                while not (fridge_routes.waiters.held.total() == 20 and threads.borrowed_tokens == 0):
+                    await asyncio.sleep(0.01)
+            ctx.fridge.set_item_state(lib_id, ctx.owner_id, "a10.map", data, state="hot", bytes_ready=len(data))
+            bytes_landed.ring(item_id)
+            return await asyncio.gather(*reads)
+
+    assert [(reply.status_code, reply.content) for reply in asyncio.run(play())] == [(200, data)] * 20

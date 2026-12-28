@@ -1,5 +1,5 @@
 import { contentSecurityPolicies, credentialPage, documentKind } from './csp.js';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -20,7 +20,7 @@ describe('production nginx SPA routing', () => {
 describe('immutable asset scope', () => {
   const pattern = config.match(/location ~ "([^"]+)"/)[1];
   const hashedAsset = new RegExp(pattern);
-  it.each(['index-AbcD_123.js', 'index-a1B2c3D4.css', 'font-abcdefgh.woff2', 'logo-12345678.svg'])(
+  it.each(['index-AbcD_123.js', 'index-a1B2c3D4.css', 'font-abcdefgh.woff2', 'logo-12345678.svg', 'tetris-engine-12345678.wasm'])(
     'caches hashed asset %s', file => expect(hashedAsset.test(`/assets/${file}`)).toBe(true),
   );
   it.each(['index.html', 'sw.js', 'sw-12345678.js', 'service-worker-12345678.js', 'sw-12345678.js.map', 'manifest.json', 'manifest-12345678.webmanifest', 'page-12345678.html', 'app.js', 'style.css', 'logo.svg'])(
@@ -35,6 +35,30 @@ describe('immutable asset scope', () => {
     const immutable = config.match(/location ~ "[^"]+" \{([^}]+)\}/)[1];
     expect(immutable).toContain('try_files $uri =404;');
     expect(immutable).not.toMatch(/add_header Cache-Control[^;]*always/);
+  });
+});
+
+describe('Fantasy document', () => {
+  const [, pattern, block] = config.match(/location ~\* (\^\/fantasy\S+) \{([^}]+)\}/);
+  it.each(['/fantasy', '/fantasy/', '/Fantasy/1-2', '/fantasy/connect'])('serves %s from its own document', path => expect(new RegExp(pattern, 'i').test(path)).toBe(true));
+  it.each(['/fantasyland', '/', '/dice/fantasy'])('leaves %s to the shared app', path => expect(new RegExp(pattern, 'i').test(path)).toBe(false));
+  it('revalidates the document and never serves it at a path its router does not know', () => {
+    expect(block).toContain('try_files /fantasy.html =404;');
+    expect(block).toContain('"no-cache" always');
+    expect(config).toMatch(/location = \/fantasy\.html \{\s+return 302 \/fantasy;/);
+  });
+});
+
+describe('3D models', () => {
+  const [, pattern, block] = config.match(/location ~ "([^"]+glb\$)" \{([\s\S]+?)\n {4}\}/);
+  it('compresses models and caches hashed ones', () => {
+    expect(new RegExp(pattern).test('/assets/rhinoLyra-BED6v3Da.glb')).toBe(true);
+    expect(new RegExp(pattern).test('/assets/rhinoLyra.glb')).toBe(false);
+    expect(config).toMatch(/gzip_types [^;]*model\/gltf-binary/);
+    expect(block).toContain('types { model/gltf-binary glb; }');
+    expect(block).toContain('try_files $uri =404;');
+    expect(block).toContain('immutable');
+    for (const header of ['Content-Security-Policy $document_csp', 'X-Content-Type-Options nosniff', 'Referrer-Policy strict-origin-when-cross-origin']) expect(block).toContain(`add_header ${header} always;`);
   });
 });
 
@@ -54,21 +78,45 @@ describe('enforced CSP', () => {
     expect(contentSecurityPolicies('https://api.example.test///', 'https://auth.example.test/')).toEqual(policies);
   });
   it('blocks script injection, eval, objects, forms and base changes', () => {
-    for (const policy of Object.values(policies)) {
-      for (const directive of ["default-src 'self'", "script-src 'self'", "object-src 'none'", "frame-ancestors 'none'", "form-action 'none'", "base-uri 'none'"]) expect(policy).toContain(directive);
+    for (const [name, policy] of Object.entries(policies)) {
+      if (name === 'chefsCompat') {
+        expect(policy).toContain('frame-ancestors https://chefs.cozycommons.dev');
+        expect(policy).not.toContain('/account/');
+        continue;
+      }
+      if (name === 'coachWorker') continue;
+      const frameAncestors = ['dice', 'workoutCanvas'].includes(name) ? "frame-ancestors 'self'" : "frame-ancestors 'none'";
+      for (const directive of ["default-src 'self'", "script-src 'self'", "object-src 'none'", frameAncestors, "form-action 'none'", "base-uri 'none'"]) expect(policy).toContain(directive);
       expect(policy).not.toContain('unsafe-eval');
       expect(policy).not.toMatch(/script-src[^;]*unsafe-inline/);
     }
   });
-  it('permits only the Arcade player frame on general pages and no frames on credentials', () => {
+  it('allows only same-origin embeds of the isolated Workout preview and blocks network connections', () => {
+    expect(policies.workoutCanvas).toContain("frame-ancestors 'self'; frame-src 'none'; form-action 'none'");
+    expect(policies.workoutCanvas).toContain("connect-src 'none';");
+    expect(policies.canvas).not.toContain('workout.cozycommons.dev');
+  });
+  it('permits only the Arcade player frame and the Black Ops file page on general pages and no frames on credentials', () => {
     const frameSources = policy => policy.match(/(?:^|; )frame-src ([^;]+)/)[1];
-    expect(frameSources(policies.general)).toBe('https://api.example.test/arcade/frame');
+    expect(frameSources(policies.general)).toBe('https://api.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep');
     expect(frameSources(policies.credentials)).toBe("'none'");
     const separate = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', 'https://play.example.test/');
-    expect(frameSources(separate.general)).toBe('https://api.example.test/arcade/frame https://play.example.test/arcade/frame');
+    expect(frameSources(separate.general)).toBe('https://api.example.test/arcade/frame https://play.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep');
     expect(frameSources(separate.credentials)).toBe("'none'");
     expect(separate.general).not.toMatch(/connect-src[^;]*play\.example/);
     expect(() => contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', 'http://play.example.test')).toThrow();
+  });
+  it('lets ordinary pages send perf events to one address, and strict pages to none', () => {
+    const ingest = 'https://perf-ingest.example.test/v1/events';
+    const withPerf = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', '', '', ingest);
+    for (const name of ['general', 'arcade', 'canvas', 'dice']) {
+      expect(withPerf[name].match(/connect-src ([^;]+)/)[1].split(' ')).toContain(ingest);
+      expect(withPerf[name].replace(` ${ingest}`, '')).toBe(policies[name]);
+    }
+    for (const name of ['credentials', 'fridge', 'chefsCompat']) expect(withPerf[name]).toBe(policies[name]);
+    for (const wrong of ['http://perf-ingest.example.test/v1/events', `${ingest}; img-src *`, `${ingest}?x=1`]) {
+      expect(() => contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', '', '', wrong)).toThrow();
+    }
   });
   it('allows both Google font artifact paths only on general pages', () => {
     expect(policies.general).toContain("font-src 'self' https://fonts.gstatic.com/s/ https://fonts.gstatic.com/l/font;");
@@ -84,7 +132,7 @@ describe('enforced CSP', () => {
   });
   it('gives the fridge library its own routes and the content path, and nothing else', () => {
     const directive = (policy, name) => policy.match(new RegExp(`(?:^|; )${name} ([^;]+)`))[1];
-    expect(directive(policies.fridge, 'connect-src')).toBe('https://api.example.test/account https://api.example.test/account/ https://api.example.test/fridge/library https://api.example.test/fridge/library/ https://api.example.test/fridge/cache https://api.example.test/fridge/cache/ https://api.example.test/fridge/metrics https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
+    expect(directive(policies.fridge, 'connect-src')).toBe('https://api.example.test/account https://api.example.test/account/ https://api.example.test/fridge/library https://api.example.test/fridge/library/ https://api.example.test/fridge/grants https://api.example.test/fridge/grants/ https://api.example.test/fridge/cache https://api.example.test/fridge/cache/ https://api.example.test/fridge/metrics https://auth.example.test/auth/v1/ https://auth.example.test/storage/v1/');
     expect(directive(policies.fridge, 'media-src')).toBe('https://api.example.test/fridge/c/');
     expect(directive(policies.fridge, 'frame-src')).toBe('https://api.example.test/fridge/c/');
     expect(directive(policies.fridge, 'img-src')).toBe("'self' data: blob: https://auth.example.test/storage/v1/ https://lh3.googleusercontent.com https://api.example.test/fridge/c/");
@@ -97,6 +145,16 @@ describe('enforced CSP', () => {
     expect(directive(separate.fridge, 'connect-src')).not.toContain('fridge-content');
     expect(() => contentSecurityPolicies('https://api.example.test', 'https://auth.example.test', '', '', 'http://fridge-content.example.test')).toThrow();
   });
+  it('lets the fridge page reach every address its own code asks for', () => {
+    const sources = policies.fridge.match(/connect-src ([^;]+)/)[1].split(' ');
+    const allowed = (url) => sources.some((source) => (source.endsWith('/') ? url.startsWith(source) : url === source));
+    const paths = readdirSync('src/fridge', { recursive: true }).map(String)
+      .filter((file) => /\.jsx?$/.test(file) && !/\.test\.jsx?$/.test(file))
+      .flatMap((file) => [...readFileSync(resolve('src/fridge', file), 'utf8').matchAll(/['"`](\/fridge\/[a-z]+[^'"`?]*)/g)])
+      .map(([, path]) => path.replace(/\$\{[^}]*\}/g, 'x'));
+    expect(paths).toEqual(expect.arrayContaining(['/fridge/library', '/fridge/grants', '/fridge/grants/person']));
+    expect([...new Set(paths)].filter((path) => !allowed(`https://api.example.test${path}`))).toEqual([]);
+  });
   it('routes /fridge to its own document', () => {
     expect(config).toContain('~*^/fridge(/|$) "${CSP_FRIDGE}";');
     for (const path of ['/fridge', '/Fridge/', '/%66ridge']) expect(documentKind(path)).toBe('fridge');
@@ -106,7 +164,7 @@ describe('enforced CSP', () => {
   it.each(['https://user:pass@api.example.test', 'https://api.example.test/; img-src *', 'https://api.example.test/?x=1', 'http://external.example.test', 'https://api.example.test/$document_csp'])('rejects invalid service configuration %s', value => {
     expect(() => contentSecurityPolicies(value, 'https://auth.example.test')).toThrow();
   });
-  it.each(['/account', '/ACCOUNT/', '/%61ccount', '/oauth/consent', '/OAuth/Consent///'])('protects React route spelling %s', path => expect(credentialPage(path)).toBe(true));
+  it.each(['/account', '/ACCOUNT/', '/%61ccount', '/account/tester-login', '/oauth/consent', '/OAuth/Consent///'])('protects React route spelling %s', path => expect(credentialPage(path)).toBe(true));
 });
 
 describe('security headers survive nginx add_header inheritance', () => {
@@ -126,8 +184,30 @@ it('lets only the Arcade document start a same-origin coach worker and frame web
   expect(documentKind('/arcade/kids')).toBe('arcade');
   expect(policies.arcade).toBe(
     policies.general
-      .replace('frame-src https://api.example.test/arcade/frame', 'frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/w/')
+      .replace('frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep', 'frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/w/')
       .replace("worker-src 'none'", "worker-src 'self'"),
   );
   expect(policies.credentials).toContain("worker-src 'none'");
+});
+
+it('lets only the coach worker compile WebAssembly, and connects it to nothing but this origin', () => {
+  const policies = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test');
+  expect(policies.coachWorker).toBe("default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'");
+  expect(Object.values(policies).filter((policy) => policy.includes('unsafe-eval'))).toEqual([policies.coachWorker]);
+  const pattern = new RegExp(config.match(/(\S+) "\$\{CSP_COACH_WORKER\}"/)[1].slice(1));
+  expect(pattern.test('/assets/practice-worker-Ab_d-123.js')).toBe(true);
+  for (const path of ['/assets/opponent-worker-Ab_d-123.js', '/assets/index-Ab_d-123.js', '/arcade', '/x/assets/practice-worker-1.js']) {
+    expect(pattern.test(path)).toBe(false);
+  }
+  expect(config).toMatch(/gzip_types [^;]*application\/wasm/);
+});
+
+it('copies every backend file the web build reads into both images that build it', () => {
+  const list = /const sharedFiles = \[(.*?)\]/.exec(readFileSync(resolve(process.cwd(), 'vite.config.js'), 'utf8'))[1];
+  const files = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  expect(files.length).toBeGreaterThan(5);
+  for (const image of ['Dockerfile', '../backend/crowdset/Dockerfile']) {
+    const copied = readFileSync(resolve(process.cwd(), image), 'utf8');
+    expect(files.filter((name) => !copied.includes(`/repo/projects/commons/backend/${name}`))).toEqual([]);
+  }
 });

@@ -43,7 +43,7 @@ export default function DataShowcase() {
     >
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
-          <p className="font-mono text-xs font-semibold uppercase tracking-widest text-muted-foreground">
+          <p className="text-sm font-semibold text-muted-foreground">
             Data &amp; interaction
           </p>
           <h2 id="data-patterns-title" className="text-3xl font-semibold tracking-tight">
@@ -56,8 +56,8 @@ export default function DataShowcase() {
       <div className="grid gap-5 lg:grid-cols-2">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2">
-            <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-              01 / selection &amp; comparison
+            <span className="text-sm font-semibold text-muted-foreground">
+              Selection &amp; comparison
             </span>
             <Badge variant="muted">Interactive</Badge>
           </CardHeader>
@@ -69,7 +69,7 @@ export default function DataShowcase() {
               onChange={setPeriod}
             />
             <div className="flex items-baseline gap-2">
-              <strong className="commons-tabular font-serif text-3xl font-semibold text-foreground">
+              <strong className="commons-tabular text-3xl font-semibold text-foreground">
                 {played}
                 <span className="text-lg font-normal text-muted-foreground">
                   {" "}
@@ -93,8 +93,8 @@ export default function DataShowcase() {
 
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2">
-            <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-              02 / expandable rows
+            <span className="text-sm font-semibold text-muted-foreground">
+              Expandable rows
             </span>
             <Badge variant="muted">Open a row</Badge>
           </CardHeader>
@@ -105,15 +105,15 @@ export default function DataShowcase() {
                 <dl className="grid gap-1 text-xs">
                   <div className="flex justify-between">
                     <dt>Market</dt>
-                    <dd className="font-mono">$42.00</dd>
+                    <dd className="tabular-nums">$42.00</dd>
                   </div>
                   <div className="flex justify-between">
                     <dt>Bakery</dt>
-                    <dd className="font-mono">$18.20</dd>
+                    <dd className="tabular-nums">$18.20</dd>
                   </div>
                   <div className="flex justify-between">
                     <dt>Corner store</dt>
-                    <dd className="font-mono">$24.00</dd>
+                    <dd className="tabular-nums">$24.00</dd>
                   </div>
                 </dl>
               </DataRow>
@@ -121,11 +121,11 @@ export default function DataShowcase() {
                 <dl className="grid gap-1 text-xs">
                   <div className="flex justify-between">
                     <dt>Station → house</dt>
-                    <dd className="font-mono">$18.00</dd>
+                    <dd className="tabular-nums">$18.00</dd>
                   </div>
                   <div className="flex justify-between">
                     <dt>House → station</dt>
-                    <dd className="font-mono">$14.00</dd>
+                    <dd className="tabular-nums">$14.00</dd>
                   </div>
                 </dl>
               </DataRow>
@@ -141,10 +141,10 @@ export default function DataShowcase() {
 
         <Card className="lg:col-span-2">
           <CardHeader className="flex flex-row items-center justify-between gap-2">
-            <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
-              03 / loading &amp; freshness
+            <span className="text-sm font-semibold text-muted-foreground">
+              Loading &amp; freshness
             </span>
-            <Badge variant={loading ? "secondary" : "muted"}>
+            <Badge variant={loading ? "secondary" : "muted"} className={loading ? "bg-[var(--link-soft)] text-[var(--on-link-soft)]" : undefined}>
               {loading ? "Updating" : "Sample"}
             </Badge>
           </CardHeader>
@@ -169,7 +169,7 @@ export default function DataShowcase() {
             <div className="rounded-xl border border-border bg-background/70 p-4">
               <div className="mb-3 flex items-center justify-between text-sm">
                 <span className="text-muted-foreground">Weekly activity</span>
-                <strong className="commons-tabular font-mono text-foreground">24 games</strong>
+                <strong className="commons-tabular tabular-nums text-foreground">24 games</strong>
               </div>
               <div aria-busy={loading}>
                 {loading ? (
@@ -191,7 +191,7 @@ export default function DataShowcase() {
                           className="w-full max-w-10 rounded-t-md bg-[var(--chart-1)]"
                           style={{ height: `${bar.value * 9}px` }}
                         />
-                        <span className="font-mono text-xs text-muted-foreground">{bar.day}</span>
+                        <span className="tabular-nums text-xs text-muted-foreground">{bar.day}</span>
                       </div>
                     ))}
                   </div>

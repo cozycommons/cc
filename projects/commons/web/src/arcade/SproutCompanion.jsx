@@ -5,7 +5,6 @@ import {
   Headphones,
   Radio,
   RotateCcw,
-  Sparkles,
   Square,
   Volume2,
 } from 'lucide-react';
@@ -371,7 +370,7 @@ export default function SproutCompanion({ api, supabase, request }) {
       <div className="mc-sprout-head">
         <div>
           <h2 id="mc-sprout-heading">
-            <Headphones size={18} /> Sprout Ear-First Audio Companion
+            <Headphones size={18} aria-hidden="true" /> Sprout Ear-First Audio Companion
             <span className={`mc-sprout-pill is-${active ? streamState : 'idle'}`}>
               {!active ? 'Standby' : streamState === 'live' ? 'Listening live' : streamState === 'connecting' ? 'Connecting…' : 'Ready'}
             </span>
@@ -386,7 +385,7 @@ export default function SproutCompanion({ api, supabase, request }) {
           className={`mc-btn ${active ? 'mc-btn-secondary' : 'mc-btn-primary'}`}
           onClick={() => setActive((prev) => !prev)}
         >
-          {active ? <><Square size={14} /> Stop Audio Companion</> : <><Headphones size={15} /> Start Audio Companion</>}
+          {active ? <><Square size={14} aria-hidden="true" /> Stop Audio Companion</> : <><Headphones size={15} aria-hidden="true" /> Start Audio Companion</>}
         </button>
       </div>
 
@@ -397,6 +396,7 @@ export default function SproutCompanion({ api, supabase, request }) {
               <button
                 type="button"
                 className={lane === 'cantonese' ? 'is-active' : ''}
+                aria-pressed={lane === 'cantonese'}
                 onClick={() => setLane('cantonese')}
               >
                 HK Cantonese
@@ -404,6 +404,7 @@ export default function SproutCompanion({ api, supabase, request }) {
               <button
                 type="button"
                 className={lane === 'mandarin' ? 'is-active' : ''}
+                aria-pressed={lane === 'mandarin'}
                 onClick={() => setLane('mandarin')}
               >
                 TW Mandarin
@@ -468,7 +469,7 @@ export default function SproutCompanion({ api, supabase, request }) {
               Rain
             </button>
             <button type="button" className="mc-btn mc-btn-secondary" onClick={() => pickPromptCard('prompt')}>
-              <Sparkles size={13} /> Speak Sprout Card
+              <Volume2 size={13} aria-hidden="true" /> Speak Sprout Card
             </button>
           </div>
 

@@ -8,7 +8,10 @@ import { contentSecurityPolicies } from './csp.js'
 import { DICE_SAME_ORIGIN } from './sandboxConstants.js'
 
 const designSystem = path.resolve(__dirname, '../../../packages/design-system')
-const gameRules = ['bo1_web/progress.mjs', 'game_web/cozy-cs-sens.mjs'].map((name) => path.resolve(__dirname, '../backend/arcade', name))
+const cozyCanvas = path.resolve(__dirname, '../../../packages/canvas')
+const cozyPerf = path.resolve(__dirname, '../../../packages/cozy-perf/src')
+const workoutFrontend = path.resolve(__dirname, '../../workout/frontend/src')
+const sharedFiles = ['arcade/bo1_web/progress.mjs', 'arcade/bo1_web/parts.mjs', 'arcade/bo1_web/zombies-options.mjs', 'arcade/bo1_web/controls.mjs', 'arcade/bo1_web/archivo-narrow.woff2', 'arcade/bo1_web/quantico.woff2', 'arcade/game_web/cozy-cs-sens.mjs', 'fridge/share_games.json'].map((name) => path.resolve(__dirname, '../backend', name))
 
 export default defineConfig(({ mode }) => {
   console.log(`🔧 Vite config loading for mode: ${mode}`)
@@ -46,6 +49,7 @@ export default defineConfig(({ mode }) => {
   const supabaseKey = codespacesSandbox
     ? process.env.VITE_SUPABASE_ANON_KEY || ''
     : clientEnv('VITE_SUPABASE_ANON_KEY', '')
+  const perfIngestUrl = codespacesSandbox ? '' : clientEnv('VITE_PERF_INGEST_URL', '')
   const localHarness = codespacesSandbox
     ? process.env.VITE_DICE_LOCAL_HARNESS || ''
     : clientEnv('VITE_DICE_LOCAL_HARNESS', 'false')
@@ -92,9 +96,12 @@ export default defineConfig(({ mode }) => {
   }
   hashSources(path.resolve(__dirname, 'src'));
   hashSources(designSystem);
-  for (const filename of gameRules) buildHash.update(fs.readFileSync(filename));
-  for (const filename of ['index.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
-  buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness]));
+  hashSources(cozyCanvas);
+  hashSources(cozyPerf);
+  hashSources(workoutFrontend);
+  for (const filename of sharedFiles) buildHash.update(fs.readFileSync(filename));
+  for (const filename of ['index.html', 'fantasy.html', 'workout-canvas.html', 'vite.config.js', 'csp.js', 'package-lock.json']) buildHash.update(fs.readFileSync(path.resolve(__dirname, filename)));
+  buildHash.update(JSON.stringify([mode, apiUrl, supabaseUrl, supabaseKey, localHarness, perfIngestUrl]));
   const buildId = buildHash.digest('hex').slice(0, 16);
 
   return {
@@ -104,18 +111,23 @@ export default defineConfig(({ mode }) => {
         // Sandboxes serve same-origin placeholders (Codespaces, trips-dev --built) and need no policy;
         // the Dockerfile's COPY of dist/nginx.conf still fails loudly if a real image build lands here.
         if (codespacesSandbox || supabaseUrl === DICE_SAME_ORIGIN) return;
-        const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''), clientEnv('VITE_FRIDGE_CONTENT_ORIGIN', ''));
+        const policies = contentSecurityPolicies(apiUrl || 'http://127.0.0.1:8000', supabaseUrl || 'http://127.0.0.1:54321', clientEnv('VITE_CSP_CROWDSET_UPLOAD_ORIGIN', ''), clientEnv('VITE_ARCADE_PLAYER_ORIGIN', ''), clientEnv('VITE_FRIDGE_CONTENT_ORIGIN', ''), perfIngestUrl);
         const template = fs.readFileSync(path.resolve(__dirname, 'nginx.conf'), 'utf8');
         this.emitFile({ type: 'asset', fileName: 'nginx.conf', source: template
-          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_CREDENTIALS}', policies.credentials).replaceAll('${CSP_FRIDGE}', policies.fridge) });
+          .replaceAll('${CSP_GENERAL}', policies.general).replaceAll('${CSP_ARCADE}', policies.arcade).replaceAll('${CSP_COACH_WORKER}', policies.coachWorker).replaceAll('${CSP_CANVAS}', policies.canvas).replaceAll('${CSP_WORKOUT_CANVAS}', policies.workoutCanvas).replaceAll('${CSP_CHEFS_COMPAT}', policies.chefsCompat).replaceAll('${CSP_DICE}', policies.dice).replaceAll('${CSP_CREDENTIALS}', policies.credentials).replaceAll('${CSP_FRIDGE}', policies.fridge) });
       },
     }],
     resolve: {
-      // Use the web app’s React runtime for the shared design system.
-      dedupe: ['react', 'react-dom'],
+      // Use the web app's runtimes for shared design and embedded Workout.
+      // Recharts takes only identity helpers from immer, so it can share Redux Toolkit's copy.
+      dedupe: ['react', 'react-dom', 'immer', 'lucide-react', '@ui-sdk/react', '@ui-sdk/core'],
       alias: {
         "@": path.resolve(__dirname, "./src"),
         "@cozy/design-system": designSystem,
+        "@cozy/canvas": cozyCanvas,
+        "@cozy/perf": cozyPerf,
+        "tailwindcss": path.resolve(__dirname, 'node_modules/tailwindcss/index.css'),
+        "@supabase/realtime-js": path.resolve(__dirname, "./src/supabaseRealtimeOff.js"),
       },
     },
     test: {
@@ -132,6 +144,7 @@ export default defineConfig(({ mode }) => {
       target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
       manifest: true,
       rollupOptions: {
+        input: ['index.html', 'fantasy.html', 'workout-canvas.html'].map((name) => path.resolve(__dirname, name)),
         output: {
           manualChunks(id) {
             // Shared CJS helpers must not make the entry preload Supabase.
@@ -147,7 +160,7 @@ export default defineConfig(({ mode }) => {
       },
     },
     server: {
-      fs: { allow: [__dirname, designSystem, ...gameRules] },
+      fs: { allow: [__dirname, designSystem, cozyCanvas, cozyPerf, workoutFrontend, ...sharedFiles] },
       port: 8080,
       host: true,
       allowedHosts: codespacesSandbox
@@ -181,6 +194,7 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_API_URL': JSON.stringify(apiUrl),
       'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(supabaseUrl),
       'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(supabaseKey),
+      'import.meta.env.VITE_PERF_INGEST_URL': JSON.stringify(perfIngestUrl),
       'import.meta.env.VITE_DICE_LOCAL_HARNESS': JSON.stringify(localHarness),
       'import.meta.env.VITE_DICE_CODESPACES_ORIGIN': JSON.stringify(codespacesOrigin),
       'import.meta.env.VITE_LOCAL_DICE_EMAIL': JSON.stringify(localDiceEmail),

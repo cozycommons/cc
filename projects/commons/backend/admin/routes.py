@@ -13,7 +13,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from project_access import NO_STORE, managed_project, project_rpc, verified_caller
 from commons_roles import role_rpc, user_role
 from route_usage import mark_verified_user
+from session_auth import live_user
 
+from .cloudflare import fetch_cloudflare_usage
 from .query import execute_query, reader_url
 
 router = APIRouter()
@@ -22,16 +24,20 @@ PROJECTS = ['commons', 'dice', 'trips', 'crowdset', 'fantasy']
 
 
 def require_admin(request: Request, response: Response, credentials: HTTPAuthorizationCredentials | None = Depends(security)):
+    """Live: a revoked admin session stops at once, and the email must be confirmed."""
     response.headers['Cache-Control'] = 'private, no-store'
     if not credentials:
         raise HTTPException(401, 'Sign in to continue.')
-    try:
-        user = request.app.state.analytics_supabase.auth.get_user(credentials.credentials).user
-    except Exception:
-        raise HTTPException(401, 'Invalid authentication token.')
-    if user:
-        mark_verified_user(request, user)
-    if not user or not user.email_confirmed_at or getattr(user, 'is_anonymous', False) or user_role(request.app.state.analytics_supabase, user.id) != 'admin':
+    user = live_user(request.app.state.analytics_supabase, credentials.credentials,
+                     expired='Invalid authentication token.')
+    mark_verified_user(request, user)
+    if (
+        not user.email_confirmed_at
+        or getattr(user, 'is_anonymous', False)
+        or (isinstance(getattr(user, 'app_metadata', None), dict) and user.app_metadata.get('commons_test_account') is True)
+        or (isinstance(getattr(user, 'email', None), str) and user.email.strip().lower().endswith('@testers.cozycommons.invalid'))
+        or user_role(request.app.state.analytics_supabase, user.id) != 'admin'
+    ):
         raise HTTPException(403, 'Access denied.')
     return user
 
@@ -77,6 +83,11 @@ def store(request):
 @router.get('/session')
 def session(user=Depends(require_admin)):
     return {'id': user.id, 'email': user.email}
+
+
+@router.get('/cloudflare-usage')
+def cloudflare_usage(refresh: bool = False, user=Depends(require_admin)):
+    return fetch_cloudflare_usage(refresh=refresh)
 
 
 @router.get('/catalog')
@@ -156,6 +167,11 @@ def change_role(user_id: UUID, payload: RoleChange, request: Request, user=Depen
         'p_actor_id': str(user.id), 'p_user_id': str(user_id),
         'p_role': payload.role, 'p_expected_role': payload.expected_role,
     })
+    if role == 'member' and payload.expected_role == 'admin':
+        client = request.app.state.analytics_supabase
+        if callable(getattr(client, 'table', None)):
+            from test_accounts.store import TestAccountStore
+            TestAccountStore(client).revoke_all_for_owner(str(user_id))
     return {'user_id': str(user_id), 'role': role}
 
 

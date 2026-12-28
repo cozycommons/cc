@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+
+export const fingerprint = (key: string) => createHash("sha256").update(key).digest("hex");
 
 export async function bundleWorker(entry: string): Promise<string> {
   const bundle = await build({
@@ -28,6 +31,7 @@ export function sproutWorker(contents: string, secrets: Record<string, string>) 
         modules: { "worker.js": { type: "esm" as const, contents } },
       },
       env: {
+        APP: { type: "durable-object" as const, worker: "sprout", exportName: "SproutDO" },
         SPROUT: { type: "durable-object" as const, worker: "sprout", exportName: "SproutAppDO" },
         TABLES: { type: "durable-object" as const, worker: "sprout", exportName: "SproutTableDO" },
         SPEECH: { type: "durable-object" as const, worker: "sprout", exportName: "SpeechBrokerDO" },
@@ -37,6 +41,7 @@ export function sproutWorker(contents: string, secrets: Record<string, string>) 
         ),
       },
       exports: {
+        SproutDO: { type: "durable-object" as const, storage: "sqlite" as const },
         SproutAppDO: { type: "durable-object" as const, storage: "sqlite" as const },
         SproutTableDO: { type: "durable-object" as const, storage: "sqlite" as const },
         SpeechBrokerDO: { type: "durable-object" as const, storage: "sqlite" as const },

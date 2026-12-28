@@ -1,28 +1,25 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { X } from 'lucide-react';
 import { Badge, Button, Card, Input } from '@/components/ui';
 import { adminRequest } from './api.js';
-import { Account, AccountPicker, Confirmation, Loading, RequestError, accessDate, accountLabel, useConfirmation } from './AdminControls.jsx';
+import { Account, Confirmation, Loading, RequestError, accessDate, accountLabel, useConfirmation } from './AdminControls.jsx';
 
 function removalMessage(member, name, envEmails) {
   const who = accountLabel(member);
-  if (member.is_admin) return `Remove explicit access for ${who}? They will keep access to ${name} through their Commons admin role.`;
-  if (envEmails.some((email) => email.toLowerCase() === member.email?.toLowerCase())) {
-    return `Remove explicit access for ${who}? They will keep access to ${name} through the legacy allowlist.`;
-  }
-  return `Remove access for ${who}? They will lose access to ${name}.`;
+  const listed = envEmails.some((email) => email.toLowerCase() === member.email?.toLowerCase());
+  return member.is_admin || listed ? `${who} can still open ${name} (${member.is_admin ? 'admin' : 'always allowed'}).` : `${who} will lose access to ${name}.`;
 }
 
 const historyActions = {
-  grant: 'Access granted', revoke: 'Access removed', invite: 'Invite sent',
-  cancel_invite: 'Invite cancelled', claim_invite: 'Invite claimed',
+  grant: 'Added', revoke: 'Removed', invite: 'Invited',
+  cancel_invite: 'Invite cancelled', claim_invite: 'Joined',
 };
 
 export default function ProjectAccess({ project, ...props }) {
   return <AccessPanel key={project} project={project} {...props} />;
 }
 
-function AccessPanel({ project, title, description, describeRemoval = removalMessage, peopleLink, onAccessLost }) {
+function AccessPanel({ project, title, onAccessLost }) {
   const path = `/projects/${encodeURIComponent(project)}`;
   const [data, setData] = useState(null);
   const [revision, setRevision] = useState(0);
@@ -77,7 +74,7 @@ function AccessPanel({ project, title, description, describeRemoval = removalMes
   function invite(body) {
     return mutate('/members', { method: 'POST', body }, async (result) => {
       if (body.email) setEmail('');
-      setStatus(result.kind === 'invite' ? `Invite created for ${result.email}.` : `Access granted to ${accountLabel(result)}.`);
+      setStatus(result.kind === 'invite' ? `Invited ${result.email}.` : `Added ${accountLabel(result)}.`);
       await loadAccess();
     });
   }
@@ -87,12 +84,12 @@ function AccessPanel({ project, title, description, describeRemoval = removalMes
       if (result?.revoked === false) {
         const refreshed = await loadAccess();
         confirmation.close();
-        if (refreshed) setStatus('This membership was already removed. Refreshed the roster.');
+        if (refreshed) setStatus('Already removed.');
         return;
       }
       setData((current) => ({ ...current, members: current.members.filter((entry) => entry.user_id !== member.user_id) }));
       confirmation.close();
-      setStatus(`Removed explicit access for ${accountLabel(member)}.`);
+      setStatus(`Removed ${accountLabel(member)}.`);
       await loadAccess();
     });
   }
@@ -102,7 +99,7 @@ function AccessPanel({ project, title, description, describeRemoval = removalMes
       if (result?.cancelled === false) {
         const refreshed = await loadAccess();
         confirmation.close();
-        if (refreshed) setStatus('This invite was already claimed or removed. Refreshed the roster — review active members before revoking access.');
+        if (refreshed) setStatus('Already joined or removed.');
         return;
       }
       setData((current) => ({ ...current, invites: current.invites.filter((entry) => entry.email !== inviteEmail) }));
@@ -117,92 +114,69 @@ function AccessPanel({ project, title, description, describeRemoval = removalMes
     setStatus('');
     try {
       await navigator.clipboard.writeText(data.url);
-      setStatus('Project link copied.');
+      setStatus('Link copied.');
     } catch {
-      setError('Could not copy the link. Copy it from the project link below.');
+      setError('Couldn’t copy the link.');
     }
   }
 
   const name = data?.name || project;
   const busy = saving || Boolean(loadError) || Boolean(confirmation.pending);
-  return <Card className="admin-panel admin-card admin-project-access">
+  const removeButton = (label, item) => <Button variant="ghost" size="icon" disabled={busy} aria-label={label}
+    onClick={(event) => confirmation.open(event, item)}><X aria-hidden="true" /></Button>;
+  return <Card className="admin-panel admin-card admin-people">
     <header>
-      <h3>{title || `${name} access`}</h3>
-      {data?.url && <div className="admin-copy">
-        <a className="admin-action-link" href={data.url}>Open {name} ↗</a>
-        <Button variant="outline" onClick={copyLink}>Copy project link</Button>
-      </div>}
+      <h2 ref={confirmation.fallback} tabIndex={-1}>{title || name}</h2>
+      {data?.url && <>
+        <Button variant="ghost" onClick={copyLink}>Copy link</Button>
+        <a className="admin-action-link" href={data.url}>Open ↗</a>
+      </>}
     </header>
-    {(description || data) && <p className="admin-muted">{description ?? `Manage who can access ${name}.`}</p>}
+    <p className="admin-muted">Admins and people you invite</p>
     {loadError && <RequestError error={loadError} onRetry={refresh} />}
     {error && <RequestError error={error} />}
     {status && <p role="status">{status}</p>}
-    {!data && !loadError && <Loading label="Loading project access" />}
+    {!data && !loadError && <Loading label="Loading" />}
     {data && <>
-      <section className="admin-subpanel">
-        <h4>Invite someone</h4>
-        <form className="admin-controls" onSubmit={(event) => {
-          event.preventDefault();
-          if (!busy && email.trim()) invite({ email: email.trim() });
-        }}>
-          <label>Email address<Input type="email" autoComplete="email" maxLength={320} required value={email}
-            disabled={busy} onChange={(event) => setEmail(event.target.value)} /></label>
-          <Button type="submit" disabled={busy} data-agent-confirm={`Grant project access or create an email invite for ${name}`}>Invite by email</Button>
-        </form>
-        <details className="admin-disclosure">
-          <summary>Find a Commons account</summary>
-          <AccountPicker action="Grant access to" busy={busy} confirmation={`Grant access to ${name}`}
-            exclude={(account) => data.members.some((member) => member.user_id === account.user_id) || data.admins.some((admin) => admin.user_id === account.user_id)}
-            onPick={(account) => invite({ user_id: account.user_id })} onAccessLost={onAccessLost} />
-        </details>
-      </section>
-      <section className="admin-subpanel">
-        <h4 ref={confirmation.fallback} tabIndex={-1}>Invited members</h4>
-        {data.members.length ? <div className="admin-roster"><table>
-          <thead><tr><th scope="col">Account</th><th scope="col">Granted access</th><th scope="col">Actions</th></tr></thead>
-          <tbody>{data.members.map((member) => <tr key={member.user_id}>
-            <td><Account account={member} /> {member.is_admin && <Badge variant="accent">Commons admin</Badge>}</td>
-            <td>{accessDate(member.created_at)}{member.granted_by_label && <span className="admin-user-email">By {member.granted_by_label}</span>}
-              {member.claimed_at && <span className="admin-user-email">Claimed {accessDate(member.claimed_at)}</span>}</td>
-            <td>
-              <Button variant="outline" disabled={busy} aria-label={`Remove ${accountLabel(member)}`}
-                onClick={(event) => confirmation.open(event, member)}>Remove</Button>
-              {confirmation.pending === member && <Confirmation label="Confirm removal" busy={saving}
-                message={describeRemoval(member, name, data.env_emails)} onCancel={confirmation.close} onConfirm={() => remove(member)} />}
-            </td>
-          </tr>)}</tbody>
-        </table></div> : <p>No invited members</p>}
-      </section>
-      <section className="admin-subpanel">
-        <h4>Pending email invites</h4>
-        {data.invites.length ? <ul className="admin-account-list admin-project-invites">{data.invites.map((entry) => <li key={entry.email}>
-          <div><strong>{entry.email}</strong><p className="admin-muted">{accessDate(entry.created_at)}{entry.invited_by_label && ` · By ${entry.invited_by_label}`}</p>
-            {confirmation.pending === entry && <Confirmation label="Confirm invite cancellation" busy={saving}
-              message={`Cancel the invite for ${entry.email}? They will no longer be able to claim it.`}
-              onCancel={confirmation.close} onConfirm={() => cancelInvite(entry.email)} />}
+      <form className="admin-invite" onSubmit={(event) => {
+        event.preventDefault();
+        if (!busy && email.trim()) invite({ email: email.trim() });
+      }}>
+        <Input type="email" aria-label="Email" placeholder="Email" autoComplete="email" maxLength={320} required value={email}
+          disabled={busy} onChange={(event) => setEmail(event.target.value)} />
+        <Button type="submit" disabled={busy} data-agent-confirm={`Grant project access or create an email invite for ${name}`}>Invite</Button>
+      </form>
+      {data.members.length + data.invites.length > 0 && <ul className="admin-list" aria-label="People">
+        {data.members.map((member) => <li key={member.user_id}>
+          <div className="admin-member">
+            <div><Account account={member} /></div>
+            {member.is_admin && <Badge variant="accent">Admin</Badge>}
+            {removeButton(`Remove ${accountLabel(member)}`, member)}
           </div>
-          <Button variant="outline" disabled={busy} aria-label={`Cancel invite for ${entry.email}`}
-            onClick={(event) => confirmation.open(event, entry)}>Cancel</Button>
-        </li>)}</ul> : <p>No pending email invites</p>}
-      </section>
-      <section className="admin-subpanel">
-        <h4>Commons admins</h4>
-        <p>Commons admins have automatic access to {name}. {peopleLink && <Link to={peopleLink}>Manage Commons roles in People</Link>}</p>
-        {data.admins.length ? <ul className="admin-account-list">{data.admins.map((admin) => <li key={admin.user_id}><div><Account account={admin} /></div></li>)}</ul>
-          : <p>No Commons admins listed</p>}
-      </section>
-      {data.env_emails.length > 0 && <section className="admin-subpanel">
-        <h4>Legacy environment allowlist</h4>
-        <p>These emails have access through the project’s environment configuration.</p>
+          {confirmation.pending === member && <Confirmation label="Remove" busy={saving}
+            message={removalMessage(member, name, data.env_emails)} onCancel={confirmation.close} onConfirm={() => remove(member)} />}
+        </li>)}
+        {data.invites.map((entry) => <li key={entry.email}>
+          <div className="admin-member">
+            <div><strong>{entry.email}</strong></div>
+            <Badge variant="muted">Invited</Badge>
+            {removeButton(`Cancel invite for ${entry.email}`, entry)}
+          </div>
+          {confirmation.pending === entry && <Confirmation label="Cancel invite" busy={saving}
+            message={`${entry.email} will not be able to join.`} onCancel={confirmation.close} onConfirm={() => cancelInvite(entry.email)} />}
+        </li>)}
+      </ul>}
+      {data.env_emails.length > 0 && <details className="admin-disclosure">
+        <summary>Always allowed</summary>
         <ul className="admin-role-history">{data.env_emails.map((address) => <li key={address}>{address}</li>)}</ul>
-      </section>}
-      <details className="admin-disclosure">
-        <summary>Recent access history</summary>
-        {data.history.length ? <ul className="admin-role-history">{data.history.map((entry) => <li key={entry.id}>
+      </details>}
+      {data.history.length > 0 && <details className="admin-disclosure">
+        <summary>History</summary>
+        <ul className="admin-role-history">{data.history.map((entry) => <li key={entry.id}>
           <strong>{entry.target_label || entry.target_email || entry.target_user_id}</strong> · {historyActions[entry.action] || entry.action.replaceAll('_', ' ')}
           <br /><span>{entry.actor_label || 'System'} · {accessDate(entry.created_at)}</span>
-        </li>)}</ul> : <p>No access history</p>}
-      </details>
+        </li>)}</ul>
+      </details>}
     </>}
   </Card>;
 }

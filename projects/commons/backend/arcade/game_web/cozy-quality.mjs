@@ -193,12 +193,37 @@ export function observePhysicalSize(element, onResize, {
       fallbackRead();
     }
   });
+  let stopped = false;
+  let unwatchDpr = null;
+  const watchDpr = () => {
+    if (stopped || typeof win?.matchMedia !== 'function') return;
+    unwatchDpr?.();
+    unwatchDpr = null;
+    const dpr = Number(win?.devicePixelRatio) || 1;
+    // Safari before 16 only knows the -webkit- form.
+    const query = win.matchMedia(`(resolution: ${dpr}dppx), (-webkit-device-pixel-ratio: ${dpr})`);
+    const onDprChange = () => {
+      try {
+        fallbackRead();
+      } finally {
+        watchDpr();
+      }
+    };
+    query.addEventListener('change', onDprChange, { once: true });
+    unwatchDpr = () => query.removeEventListener('change', onDprChange);
+  };
   try {
     observer.observe(element, { box: 'device-pixel-content-box' });
   } catch {
     observer.observe(element);
+    watchDpr();
   }
-  return () => observer.disconnect();
+  return () => {
+    stopped = true;
+    unwatchDpr?.();
+    unwatchDpr = null;
+    observer.disconnect();
+  };
 }
 
 // Discrete-step Dynamic Resolution Scaling (DRS) controller with hitch immunity, VSync-safe recovery, and backoff.

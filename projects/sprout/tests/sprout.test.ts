@@ -40,7 +40,7 @@ test("FSRS scheduling grows interval on Good/Easy and resets on Again", () => {
   expect(lapsed.interval_days).toBeLessThan(0.1);
 });
 
-describe("Sprout Worker + per-user SQLite Durable Object", () => {
+describe("Sprout Worker + singleton SQLite Durable Object", () => {
   let runtime: Miniflare;
 
   beforeAll(async () => {
@@ -74,13 +74,74 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     });
   }
 
+  test("bite history keeps the last day and the feedback, and travels with an export", async () => {
+    const user = "10000000-0000-4000-8000-0000000000b1";
+    const seen = (body: Record<string, unknown>) => req("/api/sprout/bites/seen", { method: "POST", user, body: { lane: "mandarin", ...body } });
+    for (const day of ["2026-12-20", "2026-12-24"]) expect((await seen({ bite_id: "noodles", day })).status).toBe(200);
+    await seen({ bite_id: "noodles", day: "2026-12-24", feedback: "too_hard" });
+    await seen({ bite_id: "noodles", day: "2026-12-24" });
+    await seen({ bite_id: "tea", day: "2026-12-22", feedback: "again" });
+    expect((await seen({ bite_id: "tea", day: "2026-12-22", feedback: "meh" })).status).toBe(422);
+    expect((await seen({ bite_id: "tea", day: "today" })).status).toBe(422);
+    const state = (await (await req("/api/sprout/state", { user })).json()) as { recent_bites: unknown };
+    expect(state.recent_bites).toEqual([{ id: "noodles", day: "2026-12-24" }, { id: "tea", day: "2026-12-22" }]);
+    const headers = { Authorization: `Bearer ${MIGRATION_TOKEN}`, "X-Migration-User": user };
+    const { tables } = (await (await req("/_admin/export", { headers })).json()) as { tables: { bite_history: { feedback: string | null }[] } };
+    expect(tables.bite_history.map(({ feedback }) => feedback).sort()).toEqual(["again", "too_hard", null].sort());
+  });
+
+  test("the first device picks a solo learner's bites for the day, per lane and per day", async () => {
+    const bites = (id: string) => [1, 2, 3].map((slot) => ({ slot, biteId: `${id}-${slot}`, title: id }));
+    const pick = async (id: string, lane = "mandarin", day = "2026-12-27", user = "10000000-0000-4000-8000-0000000000b2") =>
+      ((await (await req("/api/sprout/bites/day", { method: "POST", user, body: { lane, day, bites: bites(id) } })).json()) as { bites: unknown }).bites;
+    expect(await Promise.all([pick("phone"), pick("laptop")])).toEqual([bites("phone"), bites("phone")]);
+    expect(await pick("laptop", "cantonese")).toEqual(bites("laptop"));
+    expect(await pick("laptop", "mandarin", "2026-12-28")).toEqual(bites("laptop"));
+    expect(await pick("laptop", "mandarin", "2026-12-27", "10000000-0000-4000-8000-0000000000b3")).toEqual(bites("laptop"));
+  });
+
+  test("a third language goes through words, phrases, tutor notes, levels and bites, and unknown ones are refused", async () => {
+    const user = "10000000-0000-4000-8000-0000000000b4";
+    const send = async (path: string, body: unknown, method = "POST") => {
+      const response = await req(`/api/sprout/${path}`, { method, user, body });
+      return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    };
+    const word = { lane: "spanish", word: "café", reading: "", clip_id: "", line_id: "", word_id: "", line_text: "", line_english: "", clip_audio_ref: null, english: "coffee" };
+    const bites = [1, 2].map((slot) => ({ slot, biteId: `cafe-${slot}`, title: "Café" }));
+    const requests: [string, Record<string, unknown>, string?][] = [
+      ["cards", { english: "hello", texts: { spanish: { text: "hola" } } }],
+      ["words", word],
+      ["corpus/ingest", { items: [{ language: "spanish", text: "¿Cuánto cuesta?", english: "How much is it?" }], add_to_review: true }],
+      ["tutor", { lane: "spanish", title: "Class", raw_notes: "- Buenos días\n- 123", add_to_review: true }],
+      ["level-set", { lane: "spanish", ear_band: 2, tone_score: 0, read_band: 1, speak_band: 1 }],
+      ["bites/day", { lane: "spanish", day: "2026-12-27", bites }],
+      ["bites/seen", { lane: "spanish", day: "2026-12-27", bite_id: "cafe-1" }],
+    ];
+    for (const [path, body] of requests) {
+      const refused = JSON.parse(JSON.stringify(body).replaceAll("spanish", "klingon")) as unknown;
+      expect((await send(path, refused)).status, path).toBe(422);
+      expect((await send(path, body)).status, path).toBeLessThan(300);
+    }
+    expect((await send("prefs", { primary_lane: "spanish" }, "PATCH")).status).toBe(422);
+
+    const state = (await (await req("/api/sprout/state", { user })).json()) as { ear_cards: { id: string; canto_trad: string; mando_trad: string; texts: { spanish: { text: string } } }[]; level_profiles: object };
+    expect(state.ear_cards.map(({ texts }) => texts.spanish.text).sort()).toEqual(["Buenos días", "café", "hola", "¿Cuánto cuesta?"]);
+    expect(new Set(state.ear_cards.flatMap(({ canto_trad, mando_trad }) => [canto_trad, mando_trad]))).toEqual(new Set([""]));
+    expect(state.level_profiles).toMatchObject({ spanish: { ear_band: 2 } });
+    const found = (await (await req("/api/sprout/corpus?language=spanish", { user })).json()) as { total: number };
+    expect(found.total).toBe(2);
+    expect((await req(`/api/sprout/cards/${state.ear_cards[0].id}`, { method: "DELETE", user })).status).toBe(200);
+    const { cards } = (await (await req("/api/sprout/cards", { user })).json()) as { cards: unknown[] };
+    expect(cards).toHaveLength(3);
+  });
+
   test("serves /health and fails closed on missing or invalid X-Commons-App-User", async () => {
     const health = await req("/health");
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({ status: "ok", app: "sprout" });
 
     expect((await req("/api/sprout/state")).status).toBe(401);
-    expect((await req("/api/sprout/state", { user: "not-a-uuid" })).status).toBe(401);
+    expect((await req("/api/sprout/state", { user: "not-a-uuid" })).status).toBe(503);
     expect(
       (
         await req("/api/sprout/state", {
@@ -91,7 +152,7 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     ).toBe(401);
   });
 
-  test("isolates Durable Object state per user and runs core Phrase Pack, Review, Level-Set, Corpus & Brief flows", async () => {
+  test("keeps each user's state apart and runs core Phrase Pack, Review, Level-Set, Corpus & Brief flows", async () => {
     const healthA = await req("/api/sprout/health", { user: USER_A });
     expect(healthA.status).toBe(200);
     expect(await healthA.json()).toMatchObject({ status: "ok", user_id: USER_A });
@@ -276,45 +337,22 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     expect(badPercent.status).toBe(400);
   });
 
-  test("gates direct DO SQL strictly to X-Commons-App-Caller: mcp and returns PITR bookmarks", async () => {
-    const blocked = await req("/api/sprout/sql", {
-      method: "POST",
-      user: USER_A,
-      body: { sql: "SELECT COUNT(*) AS n FROM ear_cards", mode: "read" },
-    });
-    expect(blocked.status).toBe(404);
-
-    const readOk = await req("/api/sprout/sql", {
-      method: "POST",
-      user: USER_A,
-      headers: { "X-Commons-App-Caller": "mcp" },
-      body: { sql: "SELECT COUNT(*) AS n FROM ear_cards", mode: "read" },
-    });
-    expect(readOk.status).toBe(200);
-    expect(await readOk.json()).toMatchObject({ mode: "read", row_count: 1 });
-
-    const multiBlocked = await req("/api/sprout/sql", {
-      method: "POST",
-      user: USER_A,
-      headers: { "X-Commons-App-Caller": "mcp" },
-      body: { sql: "SELECT 1; DROP TABLE ear_cards", mode: "read" },
-    });
-    expect(multiBlocked.status).toBe(422);
-
-    const writeOk = await req("/api/sprout/sql", {
-      method: "POST",
-      user: USER_A,
-      headers: { "X-Commons-App-Caller": "mcp" },
-      body: {
-        sql: "UPDATE learner_prefs SET script_mode = ? WHERE id = 1",
-        params: ["traditional"],
-        mode: "write",
-      },
-    });
-    expect(writeOk.status).toBe(200);
-    const writeBody = (await writeOk.json()) as { mode: string; bookmark: string };
-    expect(writeBody.mode).toBe("write");
-    expect(typeof writeBody.bookmark).toBe("string");
+  test("has no raw SQL route for browsers, MCP callers or owners", async () => {
+    const callers: Record<string, string>[] = [
+      {},
+      { "X-Commons-App-Caller": "mcp" },
+      { "X-Commons-App-Caller": "mcp", "X-Commons-App-Role": "owner" },
+    ];
+    for (const headers of callers) {
+      for (const body of [
+        { sql: "SELECT COUNT(*) AS n FROM ear_cards", mode: "read" },
+        { sql: "DELETE FROM ear_cards", mode: "write" },
+      ]) {
+        const response = await req("/api/sprout/sql", { method: "POST", user: USER_A, headers, body });
+        expect(response.status).toBe(404);
+        expect(await response.json()).toEqual({ detail: "Not Found" });
+      }
+    }
   });
 
   test("gates /_admin/export and /_admin/import behind MIGRATION_TOKEN", async () => {

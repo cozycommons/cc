@@ -1,7 +1,7 @@
 import { Miniflare, Response as MiniflareResponse } from "miniflare";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { SPEECH_FRAME_MAX_BYTES } from "../src/contracts/speech";
-import { bundleWorker, sproutWorker } from "./runtime";
+import { bundleWorker, fingerprint, sproutWorker } from "./runtime";
 
 const KEY = "test-speech-key";
 const SPROUT = "https://sprout.cozycommons.dev";
@@ -54,7 +54,7 @@ describe("WebSocket 101 through infra/apps/edge", () => {
             },
           },
         },
-        sproutWorker(sprout, { SPROUT_SPEECH_KEY: KEY }),
+        sproutWorker(sprout, { SPROUT_SPEECH_KEY_SHA256: fingerprint(KEY) }),
         { config: plain("echo", echo) },
       ],
     });
@@ -69,12 +69,8 @@ describe("WebSocket 101 through infra/apps/edge", () => {
     runtime.dispatchFetch(url, { headers: { Upgrade: "websocket", ...headers } });
 
   async function coachOnline(): Promise<boolean> {
-    const { SPROUT: users } = (await runtime.getBindings("sprout")) as {
-      SPROUT: DurableObjectNamespace;
-    };
-    const response = await users
-      .getByName(`user:${USER}`)
-      .fetch("https://sprout.test/api/sprout/speech/status", { headers: { "X-Commons-App-User": USER } });
+    const sprout = await runtime.getWorker("sprout");
+    const response = await sprout.fetch("https://sprout.test/api/sprout/speech/status", { headers: { "X-Commons-App-User": USER } });
     return ((await response.json()) as { online: boolean }).online;
   }
 

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from cryptography.fernet import Fernet
 
-from credential_keys import credentials_fernet
+from credential_keys import credentials_fernet, derived_fernet
 from ig_logger.sinks.beli import accounts as beli_accounts
 from espn import accounts as espn_accounts
 from partiful import accounts as partiful_accounts
@@ -72,6 +72,11 @@ def test_missing_or_malformed_keys_name_the_variable_not_the_value(monkeypatch):
     with pytest.raises(resy_accounts.AccountError, match='RESY_CREDENTIALS_KEY is invalid') as error:
         credentials_fernet('RESY_CREDENTIALS_KEY', resy_accounts.AccountError)
     assert 'not-a-key-secret-value' not in str(error.value)
+
+
+def test_derived_key_stays_stable_so_stored_sign_ins_survive_a_release():
+    sealed = b'gAAAAAAAAAAAK802DqG5lhUcWu6F-kl79m-CMSDP-5KP4LJtwB9A-ywHQlQWHiEKPEeKeo2P1ucN-cMvUBjCVKPO5g628rVw8g=='
+    assert derived_fernet('synthetic-manager-secret', b'apps-manager-sessions-v1').decrypt(sealed) == b'synthetic'
 
 
 def test_rotation_reencrypts_rows_so_the_old_key_can_be_dropped(monkeypatch):

@@ -1,16 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { MISSIONS, nextMission, storyProgress } from './openbfStory.js';
+import { MISSIONS, STORIES, missionNumber, nextMission, storyOf, storyProgress } from './openbfStory.js';
 
-const ids = MISSIONS.map((m) => m.id);
-const next = (done, played = done) => nextMission({ done: new Set(done), played: new Set(played) })?.id;
+const [rise, clones, empire] = STORIES;
+const ids = rise.missions.map((m) => m.id);
+const next = (done, played = done, story = rise) => nextMission({ done: new Set(done), played: new Set(played) }, story)?.id;
 
 describe('Battlefront story', () => {
   it('lists the 18 missions in the engine’s order, each on its own map', () => {
     expect(ids).toEqual([
       'geo1', 'myg1', 'spa2', 'fel1', 'spa3', 'kas2', 'uta1', 'cor1', 'nab2', 'spa4', 'mus1', 'kam1', 'dea1', 'pol1', 'tan1', 'spa1', 'yav1', 'hot1',
     ].map((map) => `bf2_${map}`));
-    expect(new Set(MISSIONS.map((m) => m.label)).size).toBe(18);
+    expect(new Set(rise.missions.map((m) => m.label)).size).toBe(18);
     expect(MISSIONS.every((m) => m.place)).toBe(true);
+  });
+
+  it('puts the first game’s two wars after them, each with its own numbers', () => {
+    expect(MISSIONS.slice(18).map((m) => m.id)).toEqual([...clones.missions, ...empire.missions].map((m) => m.id));
+    expect([clones.missions.length, empire.missions.length, new Set(MISSIONS.map((m) => m.id)).size]).toEqual([7, 9, 34]);
+    expect(['bf2_geo1', 'bf2_hot1', 'bf1_nab1', 'tat1', 'bf1_end1'].map((id) => [storyOf(id).id, missionNumber(id)]))
+      .toEqual([['rise', 0], ['rise', 17], ['clones', 1], ['empire', 1], ['empire', 9]]);
+  });
+
+  it('goes on in each story by itself', () => {
+    const done = ['bf2_geo1', 'bf2_myg1', 'bf1_nab1'];
+    expect([rise, clones, empire].map((story) => next(done, done, story))).toEqual(['bf2_spa2', 'bf1_nab2', 'tat1']);
+    expect(next(['bf1_nab1'])).toBe('bf2_geo1');
+    expect(next(clones.missions.slice(1).map((m) => m.id), [], clones)).toBe('bf1_nab1');
+    expect(next(clones.missions.map((m) => m.id), [], clones)).toBeUndefined();
   });
 
   it('counts a mission as finished once it was won, however old the win', () => {

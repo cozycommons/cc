@@ -1,4 +1,4 @@
-export type SpeechLane = "cantonese" | "mandarin";
+import { getLanguage, type LanguageId } from "./languages";
 
 let activeAudio: HTMLAudioElement | null = null;
 
@@ -16,21 +16,17 @@ export function stopSpeaking(): void {
   window.speechSynthesis.cancel();
 }
 
-export function speakPhrase(text: string, lane: SpeechLane, rate = 0.92): Promise<void> {
+export function speakPhrase(text: string, lane: LanguageId, rate = 0.92): Promise<void> {
   if (!speechSupported() || !text.trim()) return Promise.resolve();
   return new Promise((resolve) => {
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
-    const langTag = lane === "cantonese" ? "zh-HK" : "zh-TW";
+    const { bcp47: langTag, ttsVoiceHint } = getLanguage(lane);
     utterance.lang = langTag;
     utterance.rate = rate;
     const voices = window.speechSynthesis.getVoices();
     const exact = voices.find((v) => v.lang.toLowerCase() === langTag.toLowerCase());
-    const fallback = voices.find((v) =>
-      lane === "cantonese"
-        ? /zh[-_]hk|yue/i.test(v.lang)
-        : /zh[-_]tw|zh[-_]cn/i.test(v.lang),
-    );
+    const fallback = voices.find((v) => new RegExp(ttsVoiceHint, "i").test(v.lang));
     if (exact ?? fallback) utterance.voice = exact ?? fallback ?? null;
     utterance.onend = () => resolve();
     utterance.onerror = () => resolve();
@@ -41,7 +37,7 @@ export function speakPhrase(text: string, lane: SpeechLane, rate = 0.92): Promis
 export function playPhraseAudio(
   audioUrl: string | undefined,
   text: string,
-  lane: SpeechLane,
+  lane: LanguageId,
   rate = 0.92,
 ): Promise<void> {
   stopSpeaking();

@@ -1,7 +1,8 @@
 import { Button } from "@ui-sdk/react/button";
 import { Volume2 } from "lucide-react";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import { langTag, type StarterLanguage } from "../languages";
 import { playPhraseAudio } from "../speech";
+import { timeOfDayOf } from "./timeOfDay";
 import "./bubble.css";
 
 export interface Saying {
@@ -12,7 +13,7 @@ export interface Saying {
 
 type Moment = "morning" | "day" | "praise";
 
-const sayings: Record<LaneType, Record<Moment, Saying>> = {
+const sayings: Record<StarterLanguage, Record<Moment, Saying>> = {
   cantonese: {
     morning: { text: "早晨！", reading: "zou2 san4", english: "Good morning!" },
     day: { text: "食咗飯未呀？", reading: "sik6 zo2 faan6 mei6 aa3", english: "Have you eaten yet?" },
@@ -25,11 +26,11 @@ const sayings: Record<LaneType, Record<Moment, Saying>> = {
   },
 };
 
-export const greeting = (lane: LaneType, hour = new Date().getHours()) =>
-  sayings[lane][hour >= 5 && hour < 11 ? "morning" : "day"];
-export const praise = (lane: LaneType) => sayings[lane].praise;
+export const greeting = (lane: StarterLanguage, hour = new Date().getHours()) =>
+  sayings[lane][timeOfDayOf(hour) === "morning" ? "morning" : "day"];
+export const praise = (lane: StarterLanguage) => sayings[lane].praise;
 
-export function Bubble({ lane, saying: { text, reading, english } }: { lane: LaneType; saying: Saying }) {
+export function Bubble({ lane, saying: { text, reading, english } }: { lane: StarterLanguage; saying: Saying }) {
   return (
     <Button
       key={text}
@@ -38,7 +39,7 @@ export function Bubble({ lane, saying: { text, reading, english } }: { lane: Lan
       onClick={() => void playPhraseAudio(undefined, text, lane)}
     >
       <small>{reading}</small>
-      <strong lang={lane === "cantonese" ? "zh-HK" : "zh-TW"}>{text}</strong>
+      <strong lang={langTag(lane)}>{text}</strong>
       <span>{english} <Volume2 size={14} aria-hidden="true" /></span>
     </Button>
   );

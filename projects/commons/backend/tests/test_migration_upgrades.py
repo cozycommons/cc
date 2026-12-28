@@ -5,6 +5,7 @@ import shutil
 
 import pytest
 
+import migration_runner
 from tests.migration_harness import REPO, checkout_release, migration_database, reconciliation_release
 
 
@@ -25,7 +26,7 @@ def shipped_release(tmp_path_factory):
 @pytest.fixture
 def candidate_release(tmp_path):
     backend = tmp_path / "backend"
-    for directory in ("migrations", "commons/migrations", "trips/migrations", "floor_planner/migrations", "cc_mcp/migrations", "fridge/migrations"):
+    for directory in ("migrations", "commons/migrations", "trips/migrations", "floor_planner/migrations", "smart_home/migrations", "cc_mcp/migrations", "fridge/migrations"):
         shutil.copytree(REPO / "projects/commons/backend" / directory, backend / directory)
     shutil.copy(REPO / "projects/commons/backend/migration_runner.py", backend)
     shutil.copy(REPO / "projects/commons/backend/schema_catalog_v1.sql", backend)
@@ -69,7 +70,7 @@ def test_adopted_baseline_without_analytics(adopted_database, shipped_release, r
     assert blocked.returncode != 0 and 'Migration history gap in dice' in blocked.stderr
     result = database.release(reconciliation_release)
     database.release()
-    assert database.sql('SELECT max(version) FROM public.dice_schema_migrations;').stdout.strip() == (REPO / 'projects/commons/backend/migrations/DICE_SCHEMA_CONTRACT_VERSION').read_text().strip()
+    assert database.sql('SELECT max(version) FROM public.dice_schema_migrations;').stdout.strip() == str(migration_runner.latest_version('dice'))
     assert "Preparing prerequisite for " + ANALYTICS_MIGRATION in result.stdout
     assert database.sql("SELECT display_name FROM public.dice_profiles;").stdout.strip() == "Upgrade fixture"
     assert database.sql("SELECT count(*) FROM public.analytics_saved_queries;").stdout.strip() == "7"

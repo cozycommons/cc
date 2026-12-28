@@ -1,20 +1,6 @@
-import { resolveRuntimeServiceUrl } from '../runtimeConfig.js';
+import { hasAuthHint, onStoredSessionMayChange } from '../auth/authHint.js';
 
-// This is only a loading hint. Supabase and the API still validate the session.
-export function hasAuthHint(configuredUrl = import.meta.env.VITE_SUPABASE_URL) {
-  const markers = ['code', 'access_token', 'error', 'error_code', 'error_description'];
-  const query = new URLSearchParams(window.location.search);
-  const hash = new URLSearchParams(window.location.hash.slice(1));
-  if (markers.some(key => query.has(key) || hash.has(key))) return true;
-  try {
-    const url = new URL(resolveRuntimeServiceUrl(configuredUrl));
-    // Match supabase-js's default storage key, including custom/local hosts.
-    return !!window.localStorage.getItem(`sb-${url.hostname.split('.')[0]}-auth-token`);
-  } catch {
-    // A blocked store or missing configuration is not evidence of a session.
-    return false;
-  }
-}
+export { hasAuthHint };
 
 let loaded = null;
 const observers = new Set();
@@ -49,12 +35,12 @@ export const auth = {
       if (loaded || hasAuthHint()) loadAuth().catch(() => {});
     };
     observers.add(start);
-    window.addEventListener('storage', check);
+    const stopListening = onStoredSessionMayChange(check);
     check();
     return { data: { subscription: { unsubscribe() {
       active = false;
       observers.delete(start);
-      window.removeEventListener('storage', check);
+      stopListening();
       subscription?.unsubscribe();
     } } } };
   },

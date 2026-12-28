@@ -8,44 +8,45 @@ COMMONS_URL = "https://cozycommons.dev"
 PORTAL_CSS = """
     :root {
       color-scheme: light;
-      --background: #f2eadb;
-      --card: #faf6ee;
-      --muted: #e7dcc5;
+      --background: #f5f0e6;
+      --card: #ffffff;
+      --muted: #ece5d8;
+      --input: #ffffff;
+      --foreground: #141210;
+      --heading: #141210;
+      --muted-foreground: #59534b;
+      --primary: #141210;
+      --primary-hover: #2b2723;
+      --primary-active: #080706;
+      --primary-foreground: #ffffff;
+      --destructive: #b81d34;
+      --destructive-foreground: #ffffff;
+      --border: #e0d8ca;
+      --control: #736c61;
+      --link: #1d4ed8;
       --secondary: var(--muted);
-      --input: var(--muted);
-      --foreground: #3d2f29;
-      --heading: #2d2422;
-      --muted-foreground: #635346;
-      --primary: #465243;
-      --primary-hover: #53624f;
-      --primary-active: #394535;
-      --primary-foreground: #f2eadb;
-      --destructive: #923b30;
-      --destructive-foreground: #f2eadb;
-      --border: rgba(61, 47, 41, 0.24);
-      --shadow: rgba(70, 47, 32, 0.12);
-      --serif: Georgia, 'Times New Roman', serif;
-      --sans: 'Trebuchet MS', 'Segoe UI', sans-serif;
-      --mono: 'Courier New', Courier, monospace;
+      --sans: 'Geist Variable', system-ui, sans-serif;
+      --mono: ui-monospace, monospace;
     }
     @media (prefers-color-scheme: dark) {
       :root {
         color-scheme: dark;
-        --background: #2d2422;
-        --card: #372b25;
-        --muted: #43342c;
-        --input: #251d1b;
-        --foreground: #f2eadb;
-        --heading: #f2eadb;
-        --muted-foreground: #cbb9a2;
-        --primary: #b5c39f;
-        --primary-hover: #c8d2b8;
-        --primary-active: #a6b690;
-        --primary-foreground: #292f24;
-        --destructive: #f7a18e;
-        --destructive-foreground: #2d2422;
-        --border: rgba(242, 234, 219, 0.24);
-        --shadow: rgba(0, 0, 0, 0.22);
+        --background: #0b0d12;
+        --card: #131720;
+        --muted: #1b202c;
+        --input: #131720;
+        --foreground: #f3f5f8;
+        --heading: #f3f5f8;
+        --muted-foreground: #a5b0c2;
+        --primary: #f3f5f8;
+        --primary-hover: #dee3ec;
+        --primary-active: #c8d0dd;
+        --primary-foreground: #0b0d12;
+        --destructive: #ff889a;
+        --destructive-foreground: #2a0710;
+        --border: #272e3d;
+        --control: #7d889d;
+        --link: #8fb4ff;
       }
     }
     *, *::before, *::after { box-sizing: border-box; }
@@ -55,8 +56,8 @@ PORTAL_CSS = """
                    gap: .75rem; border-block-end: 1px solid var(--border); padding-block-end: .75rem;
                    margin-block-end: clamp(1.5rem, 5vw, 3rem); }
     .site-header a { display: inline-flex; align-items: center; min-block-size: 44px; }
-    .site-header > a { font: bold 1.125rem var(--serif); }
-    h1, h2, h3 { margin: 0; color: var(--heading); font-family: var(--serif); line-height: 1.18;
+    .site-header > a { font: bold 1.125rem var(--sans); }
+    h1, h2, h3 { margin: 0; color: var(--heading); font-family: var(--sans); line-height: 1.18;
                  letter-spacing: -.015em; text-wrap: balance; overflow-wrap: anywhere; }
     h1 { font-size: clamp(2rem, 6vw, 3rem); margin-block-end: 1rem; }
     h2 { font-size: 1.5rem; }
@@ -64,17 +65,17 @@ PORTAL_CSS = """
     p, li { max-inline-size: 65ch; text-wrap: pretty; }
     p { margin-block: .75rem; }
     code { font-family: var(--mono); overflow-wrap: anywhere; }
-    a { color: var(--primary); text-underline-offset: .2em; }
+    a { color: var(--link); text-underline-offset: .2em; }
     a:hover { color: var(--primary-hover); }
     a:active { color: var(--primary-active); }
-    :focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+    :focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
     .card { padding: clamp(1rem, 4vw, 1.5rem); background: var(--card); border: 1px solid var(--border);
-            border-radius: 22px 17px 25px 15px / 18px 23px 15px 25px; box-shadow: 0 .4rem 1rem var(--shadow); }
+            border-radius: 12px; }
     .stack { display: grid; gap: 1rem; }
     .cluster { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
     .actions { margin-block-start: 1rem; }
     .button, button { display: inline-flex; align-items: center; justify-content: center; min-block-size: 44px;
-                      padding: .5rem .875rem; border: 1px solid transparent; border-radius: 9px 7px 10px 6px;
+                      padding: .5rem .875rem; border: 1px solid transparent; border-radius: 8px;
                       background: var(--primary); color: var(--primary-foreground); cursor: pointer;
                       font: 700 1rem/1.25 var(--sans); text-decoration: none; }
     .button:hover, button:hover { background: var(--primary-hover); color: var(--primary-foreground); }
@@ -83,7 +84,7 @@ PORTAL_CSS = """
     .danger, .danger:hover, .danger:active { background: var(--destructive); color: var(--destructive-foreground); }
     .danger:hover { text-decoration: underline; }
     .muted, footer { color: var(--muted-foreground); }
-    .badge { display: inline-block; border-radius: 999px; padding: .125rem .625rem;
+    .badge { display: inline-block; border-radius: 6px; padding: .125rem .625rem;
              background: var(--muted); color: var(--muted-foreground); font-size: .875rem; }
     .rows { list-style: none; margin: .75rem 0 0; padding: 0; }
     .rows li { padding-block: .375rem; }
@@ -96,7 +97,7 @@ PORTAL_CSS = """
     input, select { font: inherit; max-inline-size: 100%; accent-color: var(--primary); }
     input:not([type="checkbox"]), select {
       min-block-size: 44px; padding: .375rem .625rem; background: var(--input); color: var(--foreground);
-      border: 1px solid var(--muted-foreground); border-radius: 7px;
+      border: 1px solid var(--control); border-radius: 8px;
     }
     input[name="user_id"] { inline-size: min(100%, 38ch); font-family: var(--mono); }
     .choice { display: inline-flex; align-items: center; gap: .25rem; min-block-size: 44px; }
@@ -269,7 +270,7 @@ def owner_forms(path, record, csrf, who, profiles, caller_is_admin, selected, no
     placeholder = "name@example.com or UUID" if caller_is_admin else "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
     hint_id = f'hint-{escape(record["name"])}'
     hint = "" if caller_is_admin else (
-        f'<p class="muted" id="{hint_id}">Ask the person for the Commons user ID shown at the bottom of apps.cozycommons.dev.</p>'
+        f'<p class="muted" id="{hint_id}">Ask the person for the Commons user ID shown on their Cozy Commons account page.</p>'
     )
     description = "" if caller_is_admin else f'aria-describedby="{hint_id}"'
     public_note = ('<p class="muted">Because this app is public, removing an explicit role leaves signed-in users '
@@ -340,7 +341,7 @@ def dashboard(records, csrf=None, who=None, *, profiles=None, caller_is_admin=Fa
               open_app=None, notice=None, error=None, revision=None):
     profiles = profiles or {}
     cards = "".join(app_card(record, csrf, who, profiles, caller_is_admin, open_app, notice, error)
-                    for record in records) or '<p class="card">No apps are available to your account.</p>'
+                    for record in records) or '<p class="card">You do not own any Cozy Apps.</p>'
     logout = footer = admin_links = admin_callout = ""
     if csrf and who:
         logout = f"""
@@ -368,7 +369,7 @@ def dashboard(records, csrf=None, who=None, *, profiles=None, caller_is_admin=Fa
         </aside>
         """
     nav = f'<nav class="cluster" aria-label="Apps"><a href="/connect">Connect an agent</a>{admin_links}{logout}</nav>'
-    intro = '<p class="intro">Open your apps and manage access to the apps you own.</p>'
+    intro = '<p class="intro">Manage access to the apps you own.</p>' if records else ''
     if revision:
         footer += f'<script defer src="/directory.js" data-revision="{escape(revision)}"></script>'
-    return page("Cozy Apps", f'{intro}{admin_callout}<div class="stack">{cards}</div>', nav=nav, footer=footer)
+    return page("Manage Cozy Apps", f'{intro}{admin_callout}<div class="stack">{cards}</div>', nav=nav, footer=footer)

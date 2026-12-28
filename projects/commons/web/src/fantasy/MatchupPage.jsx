@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import { useParams } from 'react-router-dom';
+import Boundary from './Boundary.jsx';
 import { Confetti, MotionLink, OddsBar, Score, sharedName } from './motion.jsx';
 import { favorite } from './paths.js';
 import { finished, matchupRead, notableSwings, playerSwings } from './analysis.js';
-import { COLORS, Manager, ScorePath, TeamLogo, WinChart, longDay, round, weekday, winPct } from './parts.jsx';
+import { COLORS, Manager, TeamLogo, WinChart, longDay, round, weekday, winPct } from './parts.jsx';
 
 import { PlayerLink, MatchupLink, TeamLinks } from './EspnLink.jsx';
+import { lazyWithRecovery } from '../lazyWithRecovery.js';
+
+const ScorePath = lazyWithRecovery(() => import('./ScorePath.jsx'));
 
 const observed = day => day.state !== 'projected' && Array.isArray(day.actual) && day.actual.some(Number.isFinite);
 
@@ -66,7 +70,7 @@ const hideBroken = event => { event.currentTarget.style.visibility = 'hidden'; }
 
 function Read({ read }) {
   return (
-    <p className="fx-read fx-chips" style={{ '--fx-side': read.side == null ? '#5c4a3d' : COLORS[read.side] }}>
+    <p className="fx-read fx-chips" style={{ '--fx-side': read.side == null ? 'var(--muted-foreground)' : COLORS[read.side] }}>
       <b>{read.headline}</b>{read.facts.map(fact => <span key={fact} className="fx-chip">{fact}</span>)}
     </p>
   );
@@ -149,7 +153,9 @@ export default function MatchupPage({ data }) {
 
       <div className="fx-panel">
         <div className="fx-panel-head"><h3>Score so far and projected</h3></div>
-        <ScorePath matchup={matchup} height={230} />
+        <Boundary message="The score chart couldn’t load. Refresh the page to try again.">
+          <React.Suspense fallback={<div className="fx-chart" style={{ height: 230 }} />}><ScorePath matchup={matchup} height={230} /></React.Suspense>
+        </Boundary>
         
       </div>
 

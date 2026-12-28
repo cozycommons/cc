@@ -1,7 +1,12 @@
+import type { RecentBite } from "../../src/contracts/table.ts";
 import type { LaneType } from "../../src/contracts/watch.ts";
-import type { ReviewExtras } from "../../src/contracts/words.ts";
+import type { CardText, ReviewExtras, UserPrefs } from "../../src/contracts/words.ts";
+import type { StarterLanguage } from "./languages";
+import { isLibraryList } from "./libraries";
+import { isRead, REQUEST_MS, SIGNED_OUT_EVENT, steadyFetch, within } from "./steady";
 
-export type Lane = LaneType;
+/** The language the app is in. Saved words, cards and phrases can be in any `LaneType`. */
+export type Lane = StarterLanguage;
 
 export interface SproutHealth {
   status: string;
@@ -19,7 +24,7 @@ export interface SproutPrefs {
 }
 
 export interface LevelProfile {
-  lane: Lane;
+  lane: LaneType;
   ear_band: number;
   tone_score: number;
   read_band: number;
@@ -46,23 +51,27 @@ export interface EarCard {
   due_at: number;
   last_reviewed_at: string | null;
   created_at: string;
+  texts?: Partial<Record<LaneType, CardText>>;
 }
 
 export interface TutorSession {
   id: string;
-  lane: Lane;
+  lane: LaneType;
   title: string;
-  raw_notes: string;
   extracted_count: number;
   created_at: string;
 }
 
 export interface SproutState {
+  user_id: string | null;
+  user_prefs: UserPrefs;
   prefs: SproutPrefs;
   level_profiles: Record<string, LevelProfile>;
+  /** The cards due first. `stats.total_cards` counts them all and `allCards` loads them. */
   ear_cards: EarCard[];
   tutor_sessions: TutorSession[];
   completed_lessons?: string[];
+  recent_bites?: RecentBite[];
   stats: {
     total_cards: number;
     due_cards: number;
@@ -115,7 +124,7 @@ export interface PhrasePack {
 
 export interface MinimalPair {
   id: string;
-  language: Lane;
+  language: LaneType;
   contrast: string;
   focus: string;
   tip: string;
@@ -145,7 +154,7 @@ export interface OpenBank {
 
 export interface CorpusItem {
   id: string;
-  language: Lane;
+  language: LaneType;
   text: string;
   reading: string;
   english: string;
@@ -162,7 +171,7 @@ export interface CorpusSearchResult {
 }
 
 export interface TutorBrief {
-  lane: Lane;
+  lane: LaneType;
   profile: LevelProfile | null;
   markdown: string;
 }
@@ -173,13 +182,20 @@ export function setAccountScope(userId: string | null): void {
   accountHeader = userId ? userId.toLowerCase() : null;
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers);
+export function api<T>(path: string, init: RequestInit = {}, repeatable = isRead(init)): Promise<T> {
+  if (!repeatable) return sendRequest<T>(path, init, false);
+  return within(REQUEST_MS, init.signal, (signal) => sendRequest<T>(path, { ...init, signal }, true));
+}
+
+async function sendRequest<T>(path: string, init: RequestInit, repeatable: boolean): Promise<T> {
+  const headers = new Headers(init.headers);
   if (accountHeader) headers.set("X-Sprout-Account", accountHeader);
-  if (init?.body && !headers.has("Content-Type")) {
+  if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...init, headers });
+  const response = await steadyFetch(path, { ...init, headers }, repeatable);
+  // Only a confirmed sign-out is a 401. A sign-in that could not be checked is a 503.
+  if (response.status === 401) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const detail =
@@ -201,6 +217,15 @@ export interface ActiveRelease {
 export const sproutApi = {
   health: () => api<SproutHealth>("/api/sprout/health"),
   state: () => api<SproutState>("/api/sprout/state"),
+  allCards: async (): Promise<EarCard[]> => {
+    const cards: EarCard[] = [];
+    for (let after: string | null = ""; after !== null; ) {
+      const page: { cards: EarCard[]; next: string | null } = await api(`/api/sprout/cards?after=${encodeURIComponent(after)}`);
+      cards.push(...page.cards);
+      after = page.next;
+    }
+    return cards.sort((a, b) => a.due_at - b.due_at || b.created_at.localeCompare(a.created_at));
+  },
   openBank: () => api<OpenBank>("/api/sprout/open-bank"),
   phrasePacks: () => api<{ license: string; packs: PhrasePack[] }>("/api/sprout/phrase-packs"),
   release: async (channel = "live"): Promise<ActiveRelease | null> => {
@@ -219,10 +244,14 @@ export const sproutApi = {
       body: JSON.stringify(item_id ? { pack_id, item_id } : { pack_id }),
     }),
   createCard: (card: {
+    source_kind?: string;
+    source_id?: string;
+    pack_id?: string;
     canto_trad?: string;
     canto_jyutping?: string;
     mando_trad?: string;
     mando_pinyin?: string;
+    texts?: Partial<Record<LaneType, Partial<CardText> & Pick<CardText, "text">>>;
     english: string;
     bridge_note?: string;
   }) => api<EarCard>("/api/sprout/cards", { method: "POST", body: JSON.stringify(card) }),
@@ -233,21 +262,21 @@ export const sproutApi = {
       body: JSON.stringify({ card_id, rating, ...extras }),
     }),
   saveLevelSet: (input: {
-    lane: Lane;
+    lane: LaneType;
     ear_band: number;
     tone_score: number;
     read_band: number;
     speak_band: number;
     summary: string;
   }) => api<LevelProfile>("/api/sprout/level-set", { method: "POST", body: JSON.stringify(input) }),
-  searchCorpus: (q = "", language?: Lane) => {
+  searchCorpus: (q = "", language?: LaneType) => {
     const qs = new URLSearchParams({ include_open: "1" });
     if (q) qs.set("q", q);
     if (language) qs.set("language", language);
     return api<CorpusSearchResult>(`/api/sprout/corpus?${qs.toString()}`);
   },
   ingestCorpus: (
-    items: { language: Lane; text: string; reading?: string; english?: string; source_label?: string; notes?: string }[],
+    items: { language: LaneType; text: string; reading?: string; english?: string; source_label?: string; notes?: string }[],
     add_to_review = false,
   ) =>
     api<{ inserted: number; duplicates: number; cards_added: number }>("/api/sprout/corpus/ingest", {
@@ -257,7 +286,7 @@ export const sproutApi = {
   deleteCorpusItem: (id: string) =>
     api<{ deleted: boolean }>(`/api/sprout/corpus/${encodeURIComponent(id)}`, { method: "DELETE" }),
   saveTutorSession: (input: {
-    lane: Lane;
+    lane: LaneType;
     title: string;
     raw_notes: string;
     ingest_lines?: boolean;
@@ -272,6 +301,7 @@ export const sproutApi = {
     api<{ lesson_id: string; course_id: string; completed: boolean; completed_lessons: string[] }>(
       "/api/sprout/course-progress",
       { method: "POST", body: JSON.stringify({ lesson_id, course_id, completed }) },
+      true,
     ),
 };
 
@@ -301,12 +331,16 @@ export interface FridgeTicket {
   content_origin_isolated?: boolean;
 }
 
-async function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers);
-  if (init?.body && !headers.has("Content-Type")) {
+function fridgeRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  return within(REQUEST_MS, init?.signal, (signal) => sendFridgeRequest<T>(path, { ...init, signal }));
+}
+
+async function sendFridgeRequest<T>(path: string, init: RequestInit): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...init, headers, credentials: "same-origin" });
+  const response = await steadyFetch(path, { ...init, headers, credentials: "same-origin" }, true);
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     const code =
@@ -332,17 +366,11 @@ function withHttpsBaseUrl(ticket: FridgeTicket): FridgeTicket {
 }
 
 export const fridgeApi = {
+  /** Rejects when the list did not load, so a failure is never mistaken for an empty Fridge. */
   library: async (): Promise<FridgeLibraryItem[]> => {
-    try {
-      const data = await fridgeRequest<{ items?: FridgeLibraryItem[] }>("/_commons/fridge/library");
-      return Array.isArray(data.items) ? data.items : [];
-    } catch {
-      return [];
-    }
-  },
-  libraryStrict: async (): Promise<FridgeLibraryItem[]> => {
-    const data = await fridgeRequest<{ items?: FridgeLibraryItem[] }>("/_commons/fridge/library");
-    return Array.isArray(data.items) ? data.items : [];
+    const data = await fridgeRequest<{ items?: unknown } | null>("/_commons/fridge/library");
+    if (!isLibraryList(data?.items)) throw new Error("Fridge returned an invalid library list");
+    return data.items;
   },
   members: (libraryId: string, cursor?: string) =>
     fridgeRequest<{ members: FridgeMember[]; next: string | null }>(

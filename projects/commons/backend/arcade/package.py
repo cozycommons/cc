@@ -17,6 +17,10 @@ LEGACY_GAME = "sprint"
 SHELL_MODES = frozenset({"sprint", "marathon", "battle"})
 
 
+def is_kids(game: dict) -> bool:
+    return str(game.get("group") or "").strip().lower() == "kids"
+
+
 @dataclass(frozen=True)
 class Shell:
     entry: str
@@ -68,6 +72,34 @@ class Package:
     @cached_property
     def practice_player(self) -> practice.PracticePlayer | None:
         return practice.player(self)
+
+    @cached_property
+    def web_blobs(self) -> dict[str, tuple[Path, str]]:
+        """Content-addressed web-bundle blobs (sha256 -> (path, content_type)) for cross-game caching."""
+        files_root = self.root / "files"
+        blobs: dict[str, tuple[Path, str]] = {}
+        for key, entry in self.manifest.get("assets", {}).items():
+            if not isinstance(key, str) or not key.startswith("web/") or not isinstance(entry, dict):
+                continue
+            sha = entry.get("file", "")
+            if not sha or sha in blobs:
+                continue
+            path = (files_root / sha).resolve()
+            if path.is_relative_to(files_root) and path.is_file():
+                blobs[sha] = (path, entry["content_type"])
+        return blobs
+
+    @cached_property
+    def kids_blobs(self) -> dict[str, tuple[Path, str]]:
+        """The Kids games' own files by content: all that an address without a package version may serve."""
+        roots = tuple(game["web_root"] for game in self.games.values() if is_kids(game) and game.get("web_root"))
+        shas = {entry["file"] for key, entry in self.manifest.get("assets", {}).items() if key.startswith(roots)} if roots else set()
+        return {sha: found for sha, found in self.web_blobs.items() if sha in shas}
+
+    @cached_property
+    def kids_shared_blobs(self) -> list[str]:
+        from .kids_files import shared
+        return shared(self)
 
     def file(self, key: str) -> tuple[Path, str] | None:
         # Keys keep the archive's URL form (a space is %20); routes receive decoded paths.

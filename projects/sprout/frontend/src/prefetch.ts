@@ -16,6 +16,7 @@ function lessonBatches(course: Course, lesson: Lesson): PrefetchBatch[] {
   };
   for (const video of lesson.videos) add(video.fridgeLabel ?? course.fridgeLabel, video.fridgePath);
   for (const pdf of lesson.pdfs ?? []) add(course.pdfLabel || "sprout-pdfs", pdf.fridgePath);
+  if (lesson.drill) add(lesson.drill.fridgeLabel, lesson.drill.fridgePath);
   return [...byLabel].map(([label, paths]) => ({ label, paths }));
 }
 

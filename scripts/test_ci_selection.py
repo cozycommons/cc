@@ -4,10 +4,14 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
+import sys
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlparse
 
 
 spec = importlib.util.spec_from_file_location("ci_selection", Path(__file__).with_name("ci-selection.py"))
@@ -25,6 +29,7 @@ TEST_FILES = [
     "projects/commons/web/e2e/dice-regressions.spec.js",
     *(f"projects/commons/backend/tests/test_{p}.py" for p in ci.BACKEND_PROJECTS),
     "projects/commons/backend/tests/test_api_egress_entrypoint.py",
+    "projects/commons/backend/tests/test_perf_mcp.py",
     "projects/commons/backend/tests/test_sprout_mcp.py",
     "projects/commons/backend/tests/test_vital_mcp.py",
     "projects/commons/backend/tests/test_workout_mcp.py",
@@ -35,23 +40,6 @@ TEST_FILES = [
 
 
 class SelectionTests(unittest.TestCase):
-    def test_courtside_paths_select_only_its_own_suite(self):
-        for path in ["projects/courtside/backend/nbastats/clean.py", "projects/courtside/tests/test_nbastats.py", "projects/courtside/requirements.txt"]:
-            with self.subTest(path=path):
-                plan = ci.select([path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-backend"])
-        self.assertEqual([j for j in ci.JOBS if ci.select(["projects/courtside/README.md"], TEST_FILES)[j]], [])
-
-    def test_courtside_frontend_and_shared_contracts(self):
-        for path in ["frontend/Home.jsx", "frontend/package-lock.json", "tests/home-view.test.mjs"]:
-            with self.subTest(path=path):
-                plan = ci.select(["projects/courtside/" + path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-frontend"])
-        for path in ["frontend/simulation-contract.js", "frontend/home-integrity.js", "tests/fixtures/simulation-dashboard.json"]:
-            with self.subTest(path=path):
-                plan = ci.select(["projects/courtside/" + path], TEST_FILES)
-                self.assertEqual([j for j in ci.JOBS if plan[j]], ["courtside-backend", "courtside-frontend"])
-
     def test_chat_paths_select_the_chat_suite(self):
         for path in ["projects/chat/Dockerfile", "projects/chat/compose.yaml", "projects/chat/server.mjs", "projects/chat/package-lock.json"]:
             with self.subTest(path=path):
@@ -67,13 +55,21 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(ci.select([path], TEST_FILES)["arcade-pages"], selected)
 
+    def test_cross_tab_auth_check_runs_when_auth_or_its_harness_changes(self):
+        for path in ("src/auth/sessionSync.js", "src/supabase.js", "src/fridge/FridgeLibrary.jsx",
+                     "e2e/cross-tab-auth.mjs", "e2e/cross-tab-auth-api.mjs", "e2e/chrome.mjs"):
+            with self.subTest(path=path):
+                plan = ci.select([ci.WEB + path], [*TEST_FILES, ci.WEB + "src/auth/accountSwitch.test.jsx"])
+                self.assertTrue(plan["frontend-tests"])
+                self.assertIn("src/auth/accountSwitch.test.jsx", plan["frontend_files"])
+
     def test_chat_rebuilds_when_shared_browser_inputs_change(self):
         for path in [
             "projects/commons/web/src/chat/Chat.jsx", "projects/commons/web/src/components/ui/button.jsx",
             "projects/commons/web/src/lib/utils.js", "projects/commons/web/src/design/commons-theme.css", "projects/commons/web/src/design/shadcn-theme.css",
             "projects/commons/web/postcss.config.js", "projects/commons/web/chat.html",
             "projects/commons/web/vite.chat.config.js", "projects/commons/web/package-lock.json",
-            "packages/design-system/cozy-wabi/tokens.css",
+            "packages/design-system/commons/tokens.css",
         ]:
             with self.subTest(path=path):
                 self.assertTrue(ci.select([path], TEST_FILES)["chat"])
@@ -93,8 +89,8 @@ class SelectionTests(unittest.TestCase):
                 if relative.startswith("src/json-render/"):
                     self.assertTrue(plan["chat"])
 
-    def test_cozy_wabi_selects_frontend_chat_and_vital(self):
-        plan = ci.select(["packages/design-system/cozy-wabi/tokens.css"], TEST_FILES)
+    def test_commons_design_selects_frontend_chat_and_vital(self):
+        plan = ci.select(["packages/design-system/commons/tokens.css"], TEST_FILES)
         self.assertTrue(plan["frontend-tests"] and plan["chat"] and plan["backend-container"])
         self.assertTrue(plan["cozy-apps"])
         themed = [directory for directory in APP_DIRS if directory in {"projects/sprout", "projects/vital"}
@@ -115,9 +111,11 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps"])
-        plan = ci.select(["projects/commons/backend/request_validation.py"], TEST_FILES)
-        self.assertTrue(plan["apps"] and plan["backend-tests"])
-        self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
+        for name in ("credential_keys.py", "request_validation.py"):
+            with self.subTest(name=name):
+                plan = ci.select([f"projects/commons/backend/{name}"], TEST_FILES)
+                self.assertTrue(plan["apps"] and plan["backend-tests"])
+                self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
         self.assertFalse(ci.select(["projects/commons/backend/bikes/wait.py"], TEST_FILES)["apps"])
 
     def test_edge_manifest_selects_manager_and_edge_jobs(self):
@@ -176,6 +174,48 @@ class SelectionTests(unittest.TestCase):
             deploy = next(step for step in steps if step.startswith(name + "\n"))
             self.assertLess(steps.index(parity), steps.index(deploy))
 
+    def test_perf_ingest_is_checked_with_the_app_it_is_bound_to(self):
+        for path, jobs in {
+            "infra/apps/perf-ingest/src/index.ts": ["app-edge"],
+            "infra/apps/perf-ingest/wrangler.jsonc": ["app-edge"],
+            "packages/cozy-cli/src/archive.mjs": ["app-edge"],
+            "projects/perf/src/contract.ts": ["cozy-apps", "app-edge"],
+        }.items():
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
+        self.assertTrue(ci.select(["packages/cozy-perf/schema.json"], TEST_FILES)["app-edge"])
+
+    def test_perf_ingest_deploys_after_the_perf_app_and_without_the_vps(self):
+        workflow = (ROOT / ".github/workflows/deploy-workers.yml").read_text()
+        names = [step.split("\n", 1)[0] for step in workflow.split("\n      - name: ")[1:]]
+        order = [names.index(name) for name in (
+            "Build and verify cc-perf-ingest Worker", "Deploy Cozy App Workers", "Deploy cc-perf-ingest Worker",
+            "Wait for Apps Pilot manifest reconciliation")]
+        self.assertEqual(order, sorted(order))
+        for path in ("infra/apps/perf-ingest/**", "packages/cozy-perf/schema.json"):
+            self.assertIn(f"      - {path}\n", workflow)
+
+    def test_worker_deploy_targets(self):
+        workflow = (ROOT / ".github/workflows/deploy-workers.yml").read_text()
+        script = textwrap.dedent(workflow.split("python3 - <<'PYTHON'\n", 1)[1].split("\n          PYTHON\n", 1)[0])
+
+        def outputs(target):
+            with tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                env = {**os.environ, "EVENT_NAME": "workflow_dispatch", "INPUT_TARGET": target, "GITHUB_OUTPUT": str(output)}
+                subprocess.run([sys.executable, "-c", script], cwd=ROOT, env=env, check=True, capture_output=True)
+                return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+        self.assertEqual(outputs("perf-ingest"), {"projects": "[]", "edge": "false", "perf_ingest": "true"})
+        self.assertEqual(outputs("perf"), {"projects": '["projects/perf"]', "edge": "false", "perf_ingest": "false"})
+        self.assertEqual(outputs("edge"), {"projects": "[]", "edge": "true", "perf_ingest": "false"})
+        everything = outputs("all")
+        self.assertIn("projects/perf", json.loads(everything["projects"]))
+        self.assertEqual((everything["edge"], everything["perf_ingest"]), ("true", "true"))
+        with self.assertRaises(subprocess.CalledProcessError):
+            outputs("nothing-like-it")
+
     def test_worker_deploy_waits_for_the_manager_manifest(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/deploy-workers.yml").read_text()
         steps = workflow.split("\n      - name: ")
@@ -198,6 +238,15 @@ class SelectionTests(unittest.TestCase):
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], [job])
+
+    def test_home_bridge_runs_client_and_backend_contract_tests(self):
+        contracts = {f"projects/commons/backend/tests/test_smart_home_{suite}.py" for suite in ("agent_tools", "commands")}
+        for path in ("projects/home-bridge/bridge.py", "projects/home-bridge/test_bridge.py"):
+            with self.subTest(path=path):
+                plan = ci.select([path], [*TEST_FILES, *contracts])
+                self.assertTrue(plan["clients"] and plan["backend-tests"])
+                self.assertEqual(plan["backend_projects"], ["cc_mcp"])
+                self.assertTrue(contracts <= set(plan["backend_files"]))
 
     def test_compute_dependencies_and_test_only_changes(self):
         for path in ["projects/commons/backend/compute/worker.py", "projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"]:
@@ -222,11 +271,12 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["arcade-relay"])
 
     def test_bikes_offline_and_api_suites(self):
-        for path in ["projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py", "projects/commons/backend/bikes/tests/test_ingest.py", "projects/commons/backend/requirements-bikes.txt"]:
+        for path in ["projects/commons/backend/bikes/ingest.py", "projects/commons/backend/bikes/basemap.py", "projects/commons/backend/bikes/weather_history.py", *(f"projects/commons/backend/bikes/{name}.py" for name in ("status_history", "backtest", "metrics", "synthetic", "benchmark")), "projects/commons/backend/bikes/tests/test_ingest.py", "projects/commons/backend/requirements-bikes.txt"]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["bikes"])
-        for path, jobs in [("projects/commons/backend/bikes/wait.py", ["backend-tests", "backend-container"]), ("projects/commons/backend/bikes/model.py", ["backend-tests", "backend-container", "bikes"])]:
+        shared = ["backend-tests", "backend-container", "bikes"]
+        for path, jobs in [("projects/commons/backend/bikes/routes.py", ["backend-tests", "backend-container"]), *((f"projects/commons/backend/bikes/{name}.py", shared) for name in ("features", "forecast", "calibration", "conditions", "gbfs", "model", "plan", "recorder", "wait")), *((f"projects/commons/backend/bikes/{name}", shared) for name in ("wait_model.json", "day_profiles.json.gz"))]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], jobs)
@@ -259,7 +309,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(plan["backend_projects"], selected)
                 expected = [
                     *(f"projects/commons/backend/tests/test_{p}.py" for p in selected),
-                    "projects/commons/backend/tests/test_migration_runner.py", "projects/commons/backend/tests/test_service_health.py",
+                    "projects/commons/backend/tests/test_service_health.py",
                 ]
                 if project == "api_egress":
                     expected = [
@@ -268,6 +318,7 @@ class SelectionTests(unittest.TestCase):
                     ]
                 if "cc_mcp" in selected:
                     expected.extend([
+                        "projects/commons/backend/tests/test_perf_mcp.py",
                         "projects/commons/backend/tests/test_sprout_mcp.py",
                         "projects/commons/backend/tests/test_vital_mcp.py",
                         "projects/commons/backend/tests/test_workout_mcp.py",
@@ -317,6 +368,7 @@ class SelectionTests(unittest.TestCase):
         for path in [
             "projects/commons/backend/.env.example", "projects/commons/web/.env.example",
             ".oxlintrc.json", ".hadolint.yaml", "pyproject.toml", "requirements-ci.in", "requirements-ci.txt",
+            "scripts/check-design-drift.mjs", "scripts/test_check_design_drift.mjs",
         ]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)
@@ -378,8 +430,16 @@ class SelectionTests(unittest.TestCase):
         plan = ci.select(paths, files)
         self.assertEqual(
             [job for job in ci.JOBS if plan[job]],
-            ["backend-tests", "backend-container", "apps", "workout", "app-edge"],
+            ["frontend-tests", "frontend-container", "arcade-pages", "backend-tests", "backend-container",
+             "crowdset-container", "apps", "workout", "app-edge"],
         )
+
+    def test_workout_canvas_source_checks_both_frontend_builds(self):
+        plan = ci.select(["projects/workout/frontend/src/workout/App.jsx"], TEST_FILES)
+        self.assertTrue(plan["workout"])
+        self.assertTrue(plan["frontend-container"])
+        self.assertTrue(plan["crowdset-container"])
+        self.assertFalse(plan["backend-tests"])
 
     def test_api_egress_changes_run_only_egress_tests(self):
         plan = ci.select(["infra/api-egress/hosts.txt"], TEST_FILES)
@@ -398,7 +458,7 @@ class SelectionTests(unittest.TestCase):
                 self.assertNotIn("projects/commons/backend/tests/test_dice.py", plan["backend_files"])
 
     def test_vital_mcp_changes_run_mcp_tests(self):
-        for path in ["vital_mcp/agent_tools.py", "vital_mcp/__init__.py", "tests/test_vital_mcp.py"]:
+        for path in ["vital_mcp/agent_tools.py", "vital_mcp/__init__.py", "tests/test_vital_mcp.py", "perf_mcp/agent_tools.py", "tests/test_perf_mcp.py"]:
             with self.subTest(path=path):
                 plan = ci.select(["projects/commons/backend/" + path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["backend-tests", "backend-container"])
@@ -418,7 +478,7 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/backend/migrations/0108_dice_coach_core.sql": ["coach", "dice", "trips"],
             "projects/commons/backend/migrations/0109_dice_commons_profile_username.sql": ["commons", "dice", "trips"],
             "projects/commons/backend/migrations/0099_dice_chefs.sql": ["chefs", "dice", "trips"],
-            "projects/commons/backend/migrations/DICE_SCHEMA_CONTRACT_VERSION": ["dice", "trips"],
+            "projects/commons/backend/migrations/dice_schema_contract.sql": ["dice", "trips"],
             "projects/commons/backend/commons/migrations/0013_commons_example.sql": ["commons"],
             "projects/commons/backend/trips/migrations/0003_trips_example.sql": ["trips"],
             "projects/commons/backend/floor_planner/migrations/0001_floor_planner_documents.sql": ["floor_planner"],
@@ -427,8 +487,7 @@ class SelectionTests(unittest.TestCase):
             "projects/commons/backend/jobs/dice_rating_rebuild.py": ["dice"],
             "projects/commons/backend/jobs/espn_lineup.py": ["espn"],
             "scripts/trips-dev.py": ["trips"],
-            "scripts/check-floor-planner-migration-contract.sh": ["floor_planner"],
-            "scripts/check-fridge-migration-contract.sh": ["fridge"],
+            "scripts/migrations.py": sorted(ci.BACKEND_PROJECTS),
             "scripts/check-fridge-health.sh": ["fridge"],
             "scripts/start-local-dice-backend.sh": ["dice"],
             "scripts/verify-commons-schema.sh": ["commons"],
@@ -460,12 +519,50 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(small["backend_projects"], ["arcade"])
         self.assertEqual(small["backend_shards"], [1])
         self.assertEqual(small["frontend_projects"], [])
-        for name in ("bo1_web/progress.mjs", "game_web/cozy-cs-sens.mjs"):
+        for name in ("bo1_web/progress.mjs", "bo1_web/parts.mjs", "bo1_web/zombies-options.mjs", "bo1_web/controls.mjs", "bo1_web/quantico.woff2", "bo1_web/archivo-narrow.woff2", "game_web/cozy-cs-sens.mjs"):
             game_page = ci.select([f"projects/commons/backend/arcade/{name}"], TEST_FILES)
             self.assertEqual((game_page["backend_projects"], game_page["frontend_projects"]), (["arcade"], ["arcade"]))
+        self.assertEqual(ci.select(["projects/commons/backend/fridge/share_games.json"], TEST_FILES)["frontend_projects"], ["fridge"])
         many_files = [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(25))]
         large = ci.select(["projects/commons/backend/main.py"], many_files)
         self.assertEqual(large["backend_shards"], [1, 2])
+        larger = ci.select(
+            ["projects/commons/backend/main.py"],
+            [*TEST_FILES, *(f"projects/commons/backend/tests/test_dice_{i}.py" for i in range(130))],
+        )
+        self.assertEqual(larger["backend_shards"], [1, 2, 3, 4])
+
+    def test_frontend_shards_and_container_scale_with_selection(self):
+        small = ci.select(["projects/commons/web/src/dice/App.jsx"], TEST_FILES)
+        self.assertTrue(small["frontend-tests"] and small["frontend-container"])
+        self.assertEqual(small["frontend_shards"], [1])
+        medium_files = [*TEST_FILES, *(f"projects/commons/web/src/dice/part_{i}.test.jsx" for i in range(35))]
+        self.assertEqual(ci.select(["projects/commons/web/src/dice/App.jsx"], medium_files)["frontend_shards"], [1, 2])
+        large_files = [*TEST_FILES, *(f"projects/commons/web/src/dice/part_{i}.test.jsx" for i in range(110))]
+        self.assertEqual(ci.select(["projects/commons/web/src/dice/App.jsx"], large_files)["frontend_shards"], [1, 2, 3])
+
+    def test_migration_replay_tests_run_only_when_migrations_or_schema_change(self):
+        files = [
+            *TEST_FILES,
+            "projects/commons/backend/tests/test_migration_convergence.py",
+            "projects/commons/backend/tests/test_migration_upgrades.py",
+        ]
+        ordinary = ci.select(["projects/commons/backend/arcade/routes.py"], files)
+        for name in ci.MIGRATION_TESTS:
+            self.assertNotIn(f"projects/commons/backend/tests/{name}", ordinary["backend_files"])
+        for trigger in (
+            "projects/commons/backend/migrations/0110_dice_example.sql",
+            "projects/commons/backend/commons/migrations/0013_commons_example.sql",
+            "projects/commons/backend/migration_runner.py",
+            "projects/commons/backend/schema_catalog_v1.sql",
+            "projects/commons/backend/tests/test_migration_upgrades.py",
+            "scripts/migrations.py",
+            "infra/supabase/dice-local-table-grants.sql",
+        ):
+            with self.subTest(trigger=trigger):
+                plan = ci.select([trigger], files)
+                for name in ci.MIGRATION_TESTS:
+                    self.assertIn(f"projects/commons/backend/tests/{name}", plan["backend_files"])
 
     def test_ci_and_unmapped_infrastructure_skip_unrelated_media(self):
         for path in [".github/workflows/ci.yml", "scripts/ci-selection.py", "scripts/test_ci_selection.py", "scripts/new-build.sh", ".dockerignore", "new-runtime/config.json"]:
@@ -488,27 +585,6 @@ class SelectionTests(unittest.TestCase):
             ci.select(["projects/commons/backend/dice/routes.py"], [])
 
 
-class CourtsideShardTests(unittest.TestCase):
-    def test_shards_cover_every_non_deferred_file_once(self):
-        root = Path(__file__).resolve().parents[1] / "projects/courtside"
-        shards = [ci.courtside_shard(root, shard) for shard in (1, 2, 3)]
-        expected = {p.relative_to(root).as_posix() for p in (root / "tests").rglob("test_*.py")}
-        expected -= set((root / ".train-deferred").read_text().splitlines())
-        self.assertTrue(all(shards))
-        self.assertCountEqual([path for shard in shards for path in shard], expected)
-
-    def test_shards_skip_deferred_files_and_keep_nested_tests(self):
-        with tempfile.TemporaryDirectory() as work:
-            root = Path(work)
-            (root / "tests/nested").mkdir(parents=True)
-            for path in ["tests/nested/test_a.py", "tests/test_b.py", "tests/test_c.py", "tests/conftest.py"]:
-                (root / path).touch()
-            (root / ".train-deferred").write_text("tests/test_b.py\n")
-            self.assertEqual(ci.courtside_shard(root, 1), ["tests/nested/test_a.py"])
-            self.assertEqual(ci.courtside_shard(root, 2), ["tests/test_c.py"])
-            self.assertEqual(ci.courtside_shard(root, 3), [])
-
-
 class BackendShardTests(unittest.TestCase):
     def test_largest_files_go_to_lightest_shard_with_path_tiebreaks(self):
         with tempfile.TemporaryDirectory() as work:
@@ -524,6 +600,15 @@ class BackendShardTests(unittest.TestCase):
             self.assertEqual(ci.balanced_shard(root, ["test_c.py", "test_b.py"], 1, 2), ["test_b.py"])
             with self.assertRaisesRegex(ValueError, "exactly once"):
                 ci.balanced_shard(root, ["test_b.py", "test_b.py"], 1, 2)
+
+    def test_heavy_db_and_migration_files_receive_higher_shard_weight(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for name in ("test_a_db.py", "test_b_migration.py", "test_c.py", "test_d.py"):
+                (root / name).write_bytes(b"x" * 10)
+            first, second = (ci.balanced_shard(root, ["test_a_db.py", "test_b_migration.py", "test_c.py", "test_d.py"], s, 2) for s in (1, 2))
+            self.assertEqual(first, ["test_a_db.py", "test_c.py"])
+            self.assertEqual(second, ["test_b_migration.py", "test_d.py"])
 
     def test_empty_backend_shard_succeeds_without_starting_pytest(self):
         with tempfile.TemporaryDirectory() as work:
@@ -630,13 +715,16 @@ class DiffTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         outputs = dict(line.split("=", 1) for line in output_path.read_text().splitlines())
         self.assertEqual(outputs["frontend-tests"], "true")
+        self.assertEqual(outputs["frontend-container"], "true")
         self.assertEqual(outputs["backend-tests"], "false")
         self.assertEqual(outputs["cozy-apps"], "true")
         self.assertEqual(json.loads(outputs["cozy_app_dirs"]), ["projects/ping"])
         self.assertEqual(json.loads(outputs["frontend_files"]), ["src/dice/App.test.jsx"])
         self.assertIn("Frontend projects: dice", summary_path.read_text())
         env["CI_NEEDS"] = json.dumps({"changes": {"result": "success", "outputs": outputs},
-                                      "frontend-tests": {"result": "success"}, "arcade-pages": {"result": "skipped"}})
+                                      "frontend-tests": {"result": "success"},
+                                      "frontend-container": {"result": "success"},
+                                      "arcade-pages": {"result": "skipped"}})
         result = subprocess.run(["python3", script, "gate", "frontend"], cwd=self.root, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -697,6 +785,82 @@ class GateTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["workout", "cozy-apps"])
                 self.assertEqual(plan["cozy_app_dirs"], APP_DIRS)
+
+    def test_factory_files_skip_unrelated_app_jobs(self):
+        for path in ("factory/factory.yaml", "factory/webhooks/coolify-cozycommons.yaml", "factory/workers/worker/worker.md"):
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([j for j in ci.JOBS if plan[j]], [])
+
+
+class FrontendBuildParityTests(unittest.TestCase):
+    VARS = ("VITE_API_URL", "VITE_SUPABASE_URL", "VITE_SUPABASE_ANON_KEY")
+
+    @staticmethod
+    def _extract_vite_values(text):
+        found = {}
+        pattern = re.compile(
+            r"(?:--build-arg\s+|^\s+)(VITE_(?:API_URL|SUPABASE_URL|SUPABASE_ANON_KEY))(?:=|:\s*)(\S+)",
+            re.MULTILINE,
+        )
+        for name, raw_value in pattern.findall(text):
+            value = raw_value.rstrip("\\").strip("'\"")
+            found.setdefault(name, []).append(value)
+        return found
+
+    @staticmethod
+    def _job_block(workflow_text, job_name):
+        match = re.search(rf"^  {re.escape(job_name)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:|\Z)", workflow_text, re.MULTILINE | re.DOTALL)
+        if not match:
+            raise AssertionError(f"Job {job_name!r} not found in workflow")
+        return match.group(1)
+
+    def test_ci_production_frontend_builds_use_production_shaped_synthetic_env_vars(self):
+        ci_text = (ROOT / ".github/workflows/ci.yml").read_text()
+        publish_text = (ROOT / ".github/workflows/publish-commons-images.yml").read_text()
+        prod_build_jobs = "\n".join(self._job_block(ci_text, j) for j in ("crowdset-container", "frontend-container"))
+        ci_values = self._extract_vite_values(prod_build_jobs)
+        publish_values = self._extract_vite_values(publish_text)
+
+        for name in self.VARS:
+            self.assertEqual(len(publish_values.get(name, [])), 2, f"expected web and crowdset {name} in publish-commons-images.yml")
+            self.assertEqual(len(set(publish_values[name])), 1, f"expected identical {name} across web and crowdset jobs")
+            self.assertGreaterEqual(len(ci_values.get(name, [])), 3, f"expected {name} in CI frontend and crowdset builds")
+            prod_value = publish_values[name][0]
+            for value in ci_values[name]:
+                with self.subTest(var=name, value=value):
+                    self.assertGreaterEqual(
+                        len(value),
+                        len(prod_value),
+                        f"{name} in ci.yml must be at least as long as production ({len(prod_value)} chars) so gzip budgets match",
+                    )
+                    self.assertNotEqual(value, prod_value, f"{name} in ci.yml must stay synthetic")
+                    if name.endswith("_URL"):
+                        parsed = urlparse(value)
+                        self.assertEqual(parsed.scheme, "https")
+                        self.assertTrue(
+                            parsed.hostname and parsed.hostname.endswith((".invalid", ".example")),
+                            f"{name} in ci.yml must use a synthetic .invalid/.example host, got {value!r}",
+                        )
+                    else:
+                        self.assertTrue(value.startswith("sb_publishable_"))
+                        suffix = value.removeprefix("sb_publishable_")
+                        self.assertTrue(
+                            any(c.islower() for c in suffix)
+                            and any(c.isupper() for c in suffix)
+                            and any(c.isdigit() for c in suffix),
+                            f"{name} in ci.yml must have high-entropy mixed characters to avoid gzip undercounting",
+                        )
+
+    def test_bundle_budget_error_prefix_matches_arcade_staging_patch(self):
+        bundle_script = (ROOT / "projects/commons/web/scripts/check-bundle-size.js").read_text()
+        staging_script = (ROOT / "scripts/arcade-staging/stack.py").read_text()
+        block = re.search(r"PRODUCTION_PAGE_BUDGET_FAILURES = \(\n(.*?)\n\)", staging_script, re.S)
+        self.assertIsNotNone(block)
+        failures = re.findall(r'"([^"]+)"', block.group(1))
+        self.assertEqual(len(failures), bundle_script.count("gzip budget exceeded"))
+        for failure in failures:
+            self.assertIn(failure, bundle_script)
 
 
 if __name__ == "__main__":

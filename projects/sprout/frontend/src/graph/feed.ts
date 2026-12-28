@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { LearningGraph, type GraphEdge, type GraphNode } from "../../../src/contracts/graph.ts";
 import { BitesManifest, FeedManifest, type BiteItem } from "../../../src/contracts/watch.ts";
 import { fetchFridgeJson, fetchOptionalFridgeJson } from "../fridgeData";
+import { keptJson } from "../fridgeKeep";
 import { coreGraph } from "./core";
 import { mergeGraphs, type Graph } from "./model";
 
@@ -12,7 +13,7 @@ export interface Published {
   failed: boolean;
 }
 
-const MAX_ATTEMPTS = 6;
+const LIMITS = { maxAttempts: 6, maxMs: 20_000 };
 const nothing: Published = { graph: coreGraph, feed: null, bites: [], failed: false };
 const loads = new Map<string, Promise<Published>>();
 
@@ -45,11 +46,13 @@ export function graphFromFeed(feed: FeedManifest): Graph {
 }
 
 async function load(libraryId: string): Promise<Published> {
-  const options = { maxAttempts: MAX_ATTEMPTS };
+  const optional = (path: string) => keptJson(libraryId, path, () => fetchOptionalFridgeJson(libraryId, path, LIMITS));
   const [feedResult, graphResult, bitesResult] = await Promise.allSettled([
-    fetchFridgeJson<unknown>(libraryId, "feed.json", options).then(({ data }) => FeedManifest.parse(data)),
-    fetchOptionalFridgeJson(libraryId, "graph.json", options).then((data) => (data === null ? null : LearningGraph.parse(data))),
-    fetchOptionalFridgeJson(libraryId, "bites.json", options).then((data) => (data === null ? [] : BitesManifest.parse(data).bites)),
+    keptJson(libraryId, "feed.json", async () => (await fetchFridgeJson<unknown>(libraryId, "feed.json", LIMITS)).data).then(
+      (data) => FeedManifest.parse(data),
+    ),
+    optional("graph.json").then((data) => (data === null ? null : LearningGraph.parse(data))),
+    optional("bites.json").then((data) => (data === null ? [] : BitesManifest.parse(data).bites)),
   ]);
   const feed = feedResult.status === "fulfilled" ? feedResult.value : null;
   const published = graphResult.status === "fulfilled" ? graphResult.value : null;
@@ -57,7 +60,7 @@ async function load(libraryId: string): Promise<Published> {
     graph: mergeGraphs(coreGraph, ...(feed ? [graphFromFeed(feed)] : []), ...(published ? [published] : [])),
     feed,
     bites: bitesResult.status === "fulfilled" ? bitesResult.value : [],
-    failed: feed === null || graphResult.status === "rejected",
+    failed: feed === null || graphResult.status === "rejected" || bitesResult.status === "rejected",
   };
 }
 
@@ -76,7 +79,8 @@ export function clearPublished(): void {
   loads.clear();
 }
 
-export function usePublished(libraryId: string | null) {
+/** `undefined` means the list of libraries has not arrived yet. */
+export function usePublished(libraryId: string | null | undefined) {
   const [loaded, setLoaded] = useState<{ libraryId: string; published: Published } | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -91,7 +95,7 @@ export function usePublished(libraryId: string | null) {
     };
   }, [libraryId, attempt]);
 
-  const current = libraryId === null ? nothing : loaded?.libraryId === libraryId ? loaded.published : null;
+  const current = libraryId === null ? nothing : loaded && loaded.libraryId === libraryId ? loaded.published : null;
   return useMemo(
     () => ({
       published: current ?? nothing,

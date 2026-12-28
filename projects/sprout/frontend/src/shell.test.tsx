@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { act as reactAct } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { defaultDisplayOpts } from "../../src/contracts/defaults.ts";
+import { defaultDisplayOpts, defaultUserPrefs } from "../../src/contracts/defaults.ts";
 import type { FridgeLibraryItem } from "./api";
 import { Avatar, avatarIds } from "./Avatar";
 import { CoursesView } from "./components/CoursesView";
@@ -27,6 +27,8 @@ const surfacesCss = readFileSync("frontend/src/theme/surfaces.css", "utf8");
 const USER = "10000000-0000-4000-8000-00000000000a";
 const LESSON = "20000000-0000-4000-8000-000000000002";
 const state = {
+  user_id: USER,
+  user_prefs: { ...defaultUserPrefs, onboarding_completed: true },
   prefs: { primary_lane: "cantonese", bridge_visible: true, script_mode: "traditional", local_plugin_url: "", updated_at: "" },
   level_profiles: {},
   ear_cards: [],
@@ -147,13 +149,11 @@ describe("shell", () => {
       const url = String(input);
       const method = init?.method ?? "GET";
       requests.push({ path: url, method, body: init?.body ? JSON.parse(String(init.body)) : null });
-      if (url.endsWith("/api/sprout/health")) return Response.json({ status: "ok", app: "sprout", user_id: USER, role: "owner" });
       if (url.endsWith("/api/sprout/state")) return Response.json(state);
       if (url.endsWith("/api/sprout/phrase-packs")) return Response.json({ license: "", packs: [] });
       if (url.endsWith("/api/sprout/open-bank")) {
         return Response.json({ license: "CC-BY", minimal_pairs: { cantonese: [], mandarin: [] }, learn_shelf: [] });
       }
-      if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
       if (url.endsWith("/api/sprout/user-prefs")) {
         return method === "PATCH" && prefsStatus !== 200
           ? Response.json({ detail: "Could not save" }, { status: prefsStatus })
@@ -282,7 +282,8 @@ describe("shell", () => {
   test("opening the app never writes course progress", async () => {
     await render();
     expect(requests.filter((request) => request.path.includes("course-progress"))).toEqual([]);
-    expect(requests.filter((request) => request.method !== "GET" && request.path.includes("/api/sprout/"))).toEqual([]);
+    const writes = requests.filter((request) => request.method !== "GET" && request.path.includes("/api/sprout/"));
+    expect(writes.map(({ path }) => path)).toEqual(["/api/sprout/bites/day"]);
   });
 
   test("display settings save only the changed option and roll back when saving fails", async () => {
@@ -313,6 +314,7 @@ describe("shell", () => {
         libraries={[library("sprout-catalog"), library("sprout-videos")]}
         userId={USER}
         completedLessons={[]}
+        onShadow={vi.fn()}
         onJumpSpeak={vi.fn()}
         target={target}
       />,
@@ -329,6 +331,7 @@ describe("shell", () => {
       userId: USER,
       completedLessons: ["l-1"],
       onToggleLessonDone: vi.fn(),
+      onShadow: vi.fn(),
       onJumpSpeak: vi.fn(),
     };
     await act(async () => root.render(<CoursesView {...props} />));

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { ContourScore, type SpeechTarget, type Strictness } from "../../src/contracts/speech.ts";
-import type { LaneType } from "../../src/contracts/watch.ts";
+import type { ScoredLanguage } from "./languages";
 import { detectPitchHz, sampleContour, scoreContour, trackF0, type F0Track, type Span } from "./pitch";
 import { segmentSyllables, spansFromAsr } from "./speech/spans";
 import { tones } from "./tone/palette";
@@ -26,7 +26,7 @@ const join = (parts: Float32Array[]) => {
   return out;
 };
 
-function say(lane: LaneType, spoken: readonly number[], baseHz: number, flatten = false): { pcm: Float32Array; spans: Span[] } {
+function say(lane: ScoredLanguage, spoken: readonly number[], baseHz: number, flatten = false): { pcm: Float32Array; spans: Span[] } {
   const parts: Float32Array[] = [new Float32Array(RATE / 10)];
   const spans: Span[] = [];
   for (const [i, tone] of spoken.entries()) {
@@ -43,7 +43,7 @@ function say(lane: LaneType, spoken: readonly number[], baseHz: number, flatten 
   return { pcm: join(parts), spans };
 }
 
-function targetFor(lane: LaneType, wanted: readonly number[], strictness: Strictness = "normal", heritageTolerance = false): SpeechTarget {
+function targetFor(lane: ScoredLanguage, wanted: readonly number[], strictness: Strictness = "normal", heritageTolerance = false): SpeechTarget {
   return {
     turnId, lane, text: "試", strictness, heritageTolerance, sampleRate: 16000,
     syllables: wanted.map((tone) => ({ char: "試", reading: `si${tone}`, tone, asrOk: true })),
@@ -87,7 +87,7 @@ describe("trackF0", () => {
 });
 
 describe("scoreContour on synthetic sweeps", () => {
-  const sweeps: [LaneType, number[]][] = [["cantonese", [1, 2, 3, 4, 5, 6]], ["mandarin", [1, 2, 3, 4]]];
+  const sweeps: [ScoredLanguage, number[]][] = [["cantonese", [1, 2, 3, 4, 5, 6]], ["mandarin", [1, 2, 3, 4]]];
 
   for (const [lane, all] of sweeps) {
     test.each([110, 210, 420])(`every ${lane} tone matches itself at %i Hz, however strict`, (hz) => {

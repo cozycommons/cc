@@ -1,9 +1,11 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
+import { registerPageAgent } from '@/components/ui/agent';
 import { useSupabase } from '../contexts/SupabaseContext';
-import { useArcadeSession } from './useArcadeSession.js';
+import { perArcadeAccount } from './perArcadeAccount.jsx';
 import { rememberGame } from './recentGames';
 import { SignInGate } from './ArcadeSignIn.jsx';
 import LobbyBar from './LobbyBar.jsx';
@@ -70,7 +72,7 @@ const AIM_HELP = [{ id: 'on', label: 'On' }, { id: 'off', label: 'Off for everyo
 
 const KEYS = [
   ['Move', 'W A S D'],
-  ['Look', 'Mouse'],
+  ['Look', 'Click to capture the mouse'],
   ['Fire', 'Left click'],
   ['Crouch', 'C'],
   ['Pause', 'Esc'],
@@ -96,12 +98,11 @@ const roomPath = (code, suffix = '') => `halo/rooms/${encodeURIComponent(code)}$
 const matchName = (settings) => `${settings.map_label} · ${settings.gametype_label}`;
 const people = (count) => `${count} ${count === 1 ? 'player' : 'players'}`;
 
-export default function HaloLobby({ navigateTo = openGame }) {
+function HaloLobby({ session, navigateTo = openGame }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
   const route = useLocation();
   const { supabase } = useSupabase();
-  const session = useArcadeSession(supabase);
   const coverOf = useArcadeCovers();
   const request = useArcadeRequest(supabase, 'Halo');
   const mouse = useMouse(request, session, 'halo-ce');
@@ -113,16 +114,23 @@ export default function HaloLobby({ navigateTo = openGame }) {
   const [game, setGame] = useState('multiplayer');
   const [mission, setMission] = useState(() => MISSIONS.find((m) => m.id === loadMatch(MISSION_KEY)?.id)?.id || 'a10');
   const [localPlayers, setLocalPlayers] = useState(1);
-  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState(false);
   const [quickPlaying, setQuickPlaying] = useState(false);
   const [error, setError] = useState('');
-  const [toast, setToast] = useState('');
+  const [pollError, setPollError] = useState('');
+  const [inviteMessage, setInviteMessage] = useState(null);
+  const [joining, setJoining] = useState(false);
+  const busy = pendingAction || joining;
+  const polledCodeRef = useRef(null);
+  const sentPlayersRef = useRef(null);
   const launchedSeqRef = useRef(null);
   const sawWaitingRef = useRef(false);
-  const playOnArrivalRef = useRef(false);
+  const playOnArrivalRef = useRef(null);
   const handledPlayLinkRef = useRef(null);
+  const stopPollingRef = useRef(() => null);
   const music = useOrbitalChoirMusic();
   usePageTitle('Halo: Combat Evolved');
+  useEffect(() => registerPageAgent(), []);
 
   const settings = room ? { ...DEFAULT_SETTINGS, ...room.settings } : fitSettings(meta, draft);
   const running = room?.status === 'in_progress';
@@ -132,13 +140,15 @@ export default function HaloLobby({ navigateTo = openGame }) {
   const campaign = !room && game === 'campaign';
 
   const run = useCallback(async (action) => {
-    setBusy(true); setError(''); setToast('');
+    setPendingAction(true);
+    setError('');
+    setInviteMessage(null);
     try {
       await action();
     } catch (err) {
       setError(err.message);
     } finally {
-      setBusy(false);
+      setPendingAction(false);
     }
   }, []);
 
@@ -168,6 +178,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
 
   const openHalo = (query = {}) => run(async () => {
     const launch = await request('sessions', 'POST', { game: 'halo-ce' });
+    if (!launch?.launch_url) throw new Error('Halo is not available right now. Try again in a minute.');
     const url = new URL(launch.launch_url);
     Object.entries(query).forEach(([key, value]) => url.searchParams.set(key, value));
     url.hash = new URLSearchParams(webBundleHash(launch)).toString();
@@ -197,6 +208,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
   }
 
   const leaveRoom = () => run(async () => {
+    await stopPollingRef.current();
     await request(roomPath(room.code, '/leave'), 'POST').catch(() => {});
     navigate('/arcade/halo');
   });
@@ -210,21 +222,40 @@ export default function HaloLobby({ navigateTo = openGame }) {
     if (pads.length > 1) setLocalPlayers((prev) => Math.max(prev, Math.min(4, pads.length)));
   }, [pads.length]);
 
+  const member = room?.members.find((m) => m.user_id === session?.user?.id);
+  const joinedCode = member && room.code === code ? code : null;
+  const readReservedPlayers = useEffectEvent(() => member?.local_players ?? 1);
+  useEffect(() => () => { sentPlayersRef.current = null; }, [joinedCode]);
+
   useEffect(() => {
-    if (!room || !session) return;
-    const me = room.members.find((m) => m.user_id === session.user.id);
-    if (me && (me.local_players ?? 1) !== localPlayers) {
-      request(roomPath(room.code, '/ready'), 'POST', { local_players: localPlayers })
-        .then((next) => setRoom((prev) => (prev ? { ...prev, ...next } : prev)))
-        .catch(() => {});
-    }
-  }, [localPlayers, room?.code, session, request]);
+    if (!joinedCode) return;
+    const previous = sentPlayersRef.current;
+    if (previous?.count === localPlayers) return;
+    const sent = { count: localPlayers, pending: Promise.resolve() };
+    sentPlayersRef.current = sent;
+    if (!previous && readReservedPlayers() === localPlayers) return;
+    sent.pending = (previous?.pending ?? Promise.resolve()).then(async () => {
+      if (sentPlayersRef.current !== sent) return;
+      try {
+        const next = await request(roomPath(joinedCode, '/ready'), 'POST', { local_players: localPlayers });
+        if (sentPlayersRef.current !== sent) return;
+        setRoom((prev) => prev?.code === joinedCode
+          ? { ...prev, members: next.members, total_human_players: next.total_human_players }
+          : prev);
+      } catch (err) {
+        if (sentPlayersRef.current !== sent) return;
+        sent.count = readReservedPlayers();
+        setLocalPlayers(sent.count);
+        setError(err.message);
+      }
+    });
+  }, [joinedCode, localPlayers, request]);
 
   useEffect(() => {
     if (!session || !new URLSearchParams(route.search).has('play') || handledPlayLinkRef.current === route.key) return;
     handledPlayLinkRef.current = route.key;
     navigate(route.pathname, { replace: true });
-    if (code) playOnArrivalRef.current = true;
+    if (code) playOnArrivalRef.current = code;
     else {
       setQuickPlaying(true);
       playSoloRef.current().finally(() => setQuickPlaying(false));
@@ -234,14 +265,20 @@ export default function HaloLobby({ navigateTo = openGame }) {
   useEffect(() => {
     if (!session) return undefined;
     let cancelled = false;
+    let pending = false;
     const refresh = async () => {
+      if (pending) return;
+      pending = true;
       try {
-        const [m, list] = await Promise.all([request('halo/meta'), request('halo/rooms')]);
+        const [m, list] = await Promise.all([request('halo/meta'), code ? null : request('halo/rooms')]);
         if (cancelled) return;
         setMeta(m);
-        setRooms(list.rooms || []);
+        if (list) setRooms(list.rooms || []);
+        if (!code) setPollError('');
       } catch (err) {
-        if (!cancelled) setError(err.message);
+        if (!cancelled && !code) setPollError(err.message);
+      } finally {
+        pending = false;
       }
     };
     refresh();
@@ -250,47 +287,66 @@ export default function HaloLobby({ navigateTo = openGame }) {
   }, [session, code, request]);
 
   useEffect(() => {
-    setRoom(null);
-    setRoomProblem(null);
-    if (!session || !code) {
+    if (!session || !code || polledCodeRef.current !== code) {
+      polledCodeRef.current = session ? code : null;
       sawWaitingRef.current = false;
       launchedSeqRef.current = null;
+      setRoom(null);
+      setRoomProblem(null);
+      setPollError('');
+      setError('');
+    }
+    setJoining(false);
+    if (!session || !code) {
+      playOnArrivalRef.current = null;
+      setInviteMessage(null);
       return undefined;
     }
     let cancelled = false;
     let id = null;
+    let pending = null;
     const poll = async () => {
       try {
         const state = await request(roomPath(code));
         if (cancelled) return;
         setRoom(state);
-        setError('');
+        setRoomProblem(null);
+        setPollError('');
         if (state.status === 'waiting') {
           sawWaitingRef.current = true;
-          playOnArrivalRef.current = false;
-        } else if (playOnArrivalRef.current) {
-          playOnArrivalRef.current = false;
-          setToast('Dropping you into the match…');
-          const match = state.launch_url ? state : await request(roomPath(code, '/join'), 'POST');
-          if (!cancelled) enter(match);
+          playOnArrivalRef.current = null;
+        } else if (playOnArrivalRef.current === code) {
+          playOnArrivalRef.current = null;
+          setJoining(true);
+          try {
+            const match = state.launch_url ? state : await request(roomPath(code, '/join'), 'POST');
+            if (!cancelled) enter(match);
+          } catch (err) {
+            if (!cancelled) setError(err.message);
+          } finally {
+            if (!cancelled) setJoining(false);
+          }
         } else if (state.launch_url && sawWaitingRef.current && launchedSeqRef.current !== state.match_seq) {
-          setToast('The match is starting…');
           enter(state);
         }
       } catch (err) {
         if (cancelled) return;
+        setJoining(false);
         if (ROOM_LOST.has(err.status)) {
           clearInterval(id);
           setRoom(null);
           setRoomProblem(err);
         } else {
-          setError(err.message);
+          setPollError(err.message);
         }
       }
     };
-    id = setInterval(poll, 1800);
-    poll();
-    return () => { cancelled = true; clearInterval(id); };
+    const tick = () => { pending ??= poll().finally(() => { pending = null; }); };
+    const stop = () => { cancelled = true; clearInterval(id); return pending; };
+    stopPollingRef.current = stop;
+    id = setInterval(tick, 1800);
+    tick();
+    return stop;
   }, [session, code, request, enter]);
 
   function change(patch) {
@@ -313,7 +369,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
     const id = room ? room.code : (await createRoom()).code;
     const link = `${window.location.origin}/arcade/halo/${id}?play=1`;
     if (!room) navigate(`/arcade/halo/${id}`);
-    setToast(await copyText(link) ? 'Invite link copied.' : link);
+    setInviteMessage({ code: id, text: await copyText(link) ? 'Invite link copied.' : link });
   });
 
   const screens = (
@@ -336,8 +392,8 @@ export default function HaloLobby({ navigateTo = openGame }) {
           <figure className="cod-hero-art"><ModeArt mode="halo-ce" thumb={coverOf('halo-ce')} /></figure>
         </header>
 
-        {error && <div className="halo-error" role="alert">{error}</div>}
-        {toast && <p className="halo-toast" role="status">{toast}</p>}
+        {(error || pollError) && <div className="halo-error" role="alert">{error || pollError}</div>}
+        {joining && <p className="halo-toast" role="status">Dropping you into the match…</p>}
 
         {session === undefined ? (
           <section className="halo-card"><p>Opening Halo…</p></section>
@@ -358,7 +414,10 @@ export default function HaloLobby({ navigateTo = openGame }) {
             <Link to="/arcade/halo" className="halo-btn halo-btn-primary">Start your own match</Link>
           </section>
         ) : code && !room ? (
-          <section className="halo-card"><p>Joining room <code>{code}</code>…</p></section>
+          <section className="halo-card">
+            <p role="status">{pollError ? 'Retrying' : 'Joining'} room <code>{code}</code>…</p>
+            <Link to="/arcade/halo" className="halo-btn">Back to Halo</Link>
+          </section>
         ) : (
           <Tabs defaultValue="play" className="cod-tabs">
             <TabsList aria-label="Halo: Combat Evolved">
@@ -374,6 +433,9 @@ export default function HaloLobby({ navigateTo = openGame }) {
                     <SegmentedControlItem value="campaign">Campaign</SegmentedControlItem>
                   </SegmentedControl>
                 )}
+                <Button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={!canPlay}>
+                  {busy ? 'Please wait…' : waitingForHost ? 'Waiting for the host' : 'Play'}
+                </Button>
                 {campaign ? (
                   <Tiles
                     label="Mission"
@@ -387,7 +449,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
                     <h2>{matchName(settings)}</h2>
                     <p>
                       {running
-                        ? 'The match is on. You can join now.'
+                        ? (room.needs_relaunch ? 'Press Play to wake the server and rejoin.' : 'The match is on. You can join now.')
                         : `Waiting for ${host?.name || 'the host'} to press Play. You go in with everyone else.`}
                     </p>
                     <div className="cod-picks">{screens}</div>
@@ -436,13 +498,10 @@ export default function HaloLobby({ navigateTo = openGame }) {
                     <Link to={`/arcade/halo/${room.server_busy_room}?play=1`}>Join that match</Link> or wait for it to end.
                   </p>
                 )}
-                <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={!canPlay}>
-                  {busy ? 'Starting…' : waitingForHost ? 'Waiting for the host' : 'Play'}
-                </button>
                 {running && room.is_host && (
                   <div className="halo-lobby-actions">
-                    <button type="button" className="halo-btn" onClick={startMatch} disabled={busy}>Restart with these settings</button>
-                    <button type="button" className="halo-btn" onClick={endMatch} disabled={busy}>End match</button>
+                    <Button type="button" className="halo-btn" onClick={startMatch} disabled={busy}>Restart with these settings</Button>
+                    <Button type="button" className="halo-btn" data-agent-confirm="End the match for everyone" onClick={endMatch} disabled={busy}>End match</Button>
                   </div>
                 )}
                 {campaign && <p>Each mission is a 70 to 180 MB download the first time you play it.</p>}
@@ -459,7 +518,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
                   <h2>Saves and split screen</h2>
                   <p>Halo’s start page has your saves, and its menu continues from your last checkpoint or adds a second player on this screen.</p>
                   <div className="halo-lobby-actions">
-                    <button type="button" className="halo-btn halo-btn-gold" onClick={() => openHalo()} disabled={busy}>Open the start page</button>
+                    <Button type="button" className="halo-btn halo-btn-gold" onClick={() => openHalo()} disabled={busy}>Open the start page</Button>
                   </div>
                 </section>
               ) : (
@@ -472,6 +531,7 @@ export default function HaloLobby({ navigateTo = openGame }) {
                   onInvite={invite}
                   onLeave={leaveRoom}
                 >
+                  {room && inviteMessage?.code === room.code && <p className="halo-toast" role="status">{inviteMessage.text}</p>}
                   {pads.length > 0 && <p>Controllers: {pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}</p>}
                   {!room && (
                     <OpenRooms
@@ -495,8 +555,8 @@ export default function HaloLobby({ navigateTo = openGame }) {
                   press Space there to give the keyboard and the controller a player each.
                 </p>
                 <div className="halo-lobby-actions">
-                  {pads.length > 0 && <button type="button" className="halo-btn" onClick={testRumble}>Test rumble</button>}
-                  <button type="button" className="halo-btn" onClick={music.toggle} aria-pressed={music.playing}>Lobby music</button>
+                  {pads.length > 0 && <Button type="button" className="halo-btn" onClick={testRumble}>Test rumble</Button>}
+                  <Button type="button" className="halo-btn" onClick={music.toggle} aria-pressed={music.playing}>Lobby music</Button>
                 </div>
                 <h2>Phone</h2>
                 <p>Your left thumb moves and your right thumb aims. Double-tap and hold to shoot while you aim.</p>
@@ -508,3 +568,5 @@ export default function HaloLobby({ navigateTo = openGame }) {
     </main>
   );
 }
+
+export default perArcadeAccount(HaloLobby);

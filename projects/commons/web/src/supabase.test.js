@@ -5,9 +5,10 @@ vi.mock('./runtimeConfig.js', () => ({ resolveRuntimeServiceUrl: () => 'http://1
 it('registers an auth listener using the synchronous client', async () => {
   vi.stubEnv('VITE_SUPABASE_ANON_KEY', 'synthetic');
   const { auth } = await import('./supabase.js');
+  const subscribe = client.auth.onAuthStateChange;
   const callback = vi.fn();
   const result = await auth.onAuthStateChange(callback);
-  expect(client.auth.onAuthStateChange).toHaveBeenCalledWith(callback);
+  expect(subscribe).toHaveBeenCalledWith(callback);
   expect(result.data.subscription.unsubscribe).toBeTypeOf('function');
   vi.unstubAllEnvs();
 });

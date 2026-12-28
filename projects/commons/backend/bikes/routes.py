@@ -15,11 +15,12 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 
-from . import conditions, gbfs, maplink, places, render
-from .forecast import HORIZON_MIN, chance
-from .model import SERVICE_AREA
+from . import conditions, gbfs, maplink, places, render, telemetry
+from .forecast import HORIZON_MIN, availability
+from .features import weather_factors
+from .model import DAY_GROUPS, SERVICE_AREA, day_profiles
 from .plan import plan
-from .wait import decide, distance_m, expected_wait_min, load_model, minutes_or_none, nearby, options_at
+from .wait import decide, distance_m, expected_wait_min, load_days, load_model, minutes_or_none, nearby, options_at
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -45,9 +46,10 @@ TILE_NAME = re.compile(r'^(index|\d{1,3}_\d{1,3})\.json$')
 
 def live_model(when):
     """The model with this hour's weather factors, and what answers say about conditions."""
-    model, summary = conditions.with_conditions(load_model(), when)
+    now = datetime.now(NEW_YORK)
+    model, summary = conditions.with_conditions(load_model(), when, ahead=when.timestamp() - now.timestamp() > 15 * 60)
     note = conditions.describe(summary)
-    return model, {**summary, 'note': note or None, 'alerts': gbfs.alerts(datetime.now(NEW_YORK))}
+    return model, {**summary, 'note': note or None, 'alerts': gbfs.alerts(now)}
 
 
 def with_note(message, about):
@@ -81,9 +83,9 @@ def matches(name, words):
     return all(w in tokens if w.isdigit() else any(t.startswith(w) for t in tokens) for w in words)
 
 
-def freshness():
+def freshness(docks):
     """Citi Bike's own time for the live data, and how long ago this server fetched it."""
-    updated = gbfs.feed_updated_at()
+    updated = gbfs.feed_updated_at(docks)
     return {'feed_updated_at': None if updated is None
             else datetime.fromtimestamp(updated, NEW_YORK).isoformat(timespec='seconds'),
             'age_s': round(gbfs.status_age_s())}
@@ -138,7 +140,7 @@ def stations(
     else:
         found.sort(key=lambda d: d.name)
     now = datetime.now(NEW_YORK)
-    return {**freshness(), 'stations': [live_counts(d, now) for d in found[:limit]]}
+    return {**freshness(docks), 'stations': [live_counts(d, now) for d in found[:limit]]}
 
 
 @router.get('/resolve-map-link')
@@ -151,29 +153,119 @@ def resolve_map_link(url: str = Query(..., min_length=8, max_length=2000,
         raise HTTPException(422, str(error)) from None
 
 
+@router.get('/telemetry')
+def search_summary():
+    return telemetry.summary()
+
+
 @router.get('/places')
 def find_places(q: str = Query(..., min_length=2, max_length=80,
                                description='An address, street or place: "123 w 14th st", "barclays center"'),
                 lat: float | None = Query(None, **LAT), lng: float | None = Query(None, **LNG),
-                limit: int = Query(8, ge=1, le=20)):
-    """Addresses and named places near Citi Bike, from OpenStreetMap (no outside service);
-    with lat and lng, equally good matches nearest first. Answer from one with /bikes/wait?lat=&lng=."""
+                limit: int = Query(8, ge=1, le=20), external: bool = True):
+    """Search local OpenStreetMap data, optionally supplemented by Photon and NYC GeoSearch.
+    With lat and lng, equally good matches nearest first. Answer from one with /bikes/wait?lat=&lng=."""
     near = (lat, lng) if lat is not None and lng is not None else None
-    return {'places': places.search(q, limit, near), 'attribution': '© OpenStreetMap contributors'}
+    return {'places': places.search(q, limit, near, allow_external=external), 'attribution': '© OpenStreetMap contributors'}
 
 
 @router.get('/stations/{station_id}')
 def station(station_id: str):
     """One station's live counts, and the chance each is still there in 15, 30 and 60 minutes."""
-    dock = find_station(live_docks(), station_id)
+    docks = live_docks()
+    dock = find_station(docks, station_id)
     now = datetime.now(NEW_YORK)
     model, about = live_model(now)
-    odds = {need: {f'{m}_min': None if dock.stale(now) or (p := chance(model, dock, need, now, m)) is None
-                   else round(p, 3) for m in (15, 30, 60)} for need in ('bike', 'ebike', 'dock')}
-    return {**live_counts(dock, now), **freshness(), 'chance': odds, 'conditions': about,
+    odds = {}
+    for need in ('bike', 'ebike', 'dock'):
+        values = availability(model, dock, need, now, (15, 30, 60))
+        odds[need] = {f'{m}_min': None if p is None else round(p, 3) for m, p in values.items()}
+    return {**live_counts(dock, now), **freshness(docks), 'chance': odds, 'conditions': about,
             **map_links(dock.lat, dock.lng, 500, 'bike', [dock.short_name]),
             'wait_if_empty_min': minutes_or_none(expected_wait_min(model, dock.short_name, now, 'arrivals')),
             'wait_if_full_min': minutes_or_none(expected_wait_min(model, dock.short_name, now, 'stations'))}
+
+
+# Weather a rider can preview: (features.condition, label, model table, its key).
+SCENARIOS = (
+    ('clear', 'Clear', 'by_sky', 'dry'),
+    ('drizzle', 'Drizzle', 'by_sky', 'drizzle'),
+    ('rain', 'Rain', 'by_sky', 'rain'),
+    ('heavy_rain', 'Heavy rain', 'by_sky', 'heavy rain'),
+    ('freezing', 'Below 32°F', 'by_sky_heat', 'dry|below 0C'),
+    ('snow', 'Snow, above 32°F', 'by_sky_heat', 'snow|0-10C'),
+    ('freezing_snow', 'Snow, below 32°F', 'by_sky_heat', 'snow|below 0C'),
+    ('after_snow', 'Snow on ground', 'after_snow', None),
+)
+CONDITION_LABELS = {key: label for key, label, _, _ in SCENARIOS}
+
+
+def weather_scenarios(model):
+    """The model's fitted trip multipliers, by condition. One it never fitted is left out."""
+    table = weather_factors(model) or {}
+    found = []
+    for key, label, name, entry in SCENARIOS:
+        factor = table.get(name) if entry is None else table.get(name, {}).get(entry)
+        if factor:
+            found.append({'key': key, 'label': label, 'factor': factor, 'pct': int(factor * 100 + 0.5),
+                          'wait_multiplier': round(1 / factor, 2)})
+    return found
+
+
+RIDING = ('temp_f', 'feels_like_f', 'wind_mph', 'summary', 'weather_code', 'is_day', 'precip_prob', 'high_f', 'low_f',
+          'next_precip', 'next_hours', 'location', 'fetched_at')
+
+
+def riding_weather(summary):
+    """This hour's weather for a rider, and what it does to trips; None without a forecast."""
+    if summary['weather'] is None:
+        return None
+    return {**summary['weather'], 'factor': summary['factor'], 'unusual': unusual(summary),
+            'note': conditions.describe(summary) or None, 'holiday': summary['holiday']}
+
+
+def unusual(summary):
+    return not 0.9 <= summary['factor'] <= 1.1
+
+
+def weather_now(summary):
+    """This hour's live weather and its multiplier, or None without a forecast."""
+    weather = summary['weather']
+    if weather is None:
+        return None
+    # A forecast of only temperature, rain and snow has nothing more to tell a rider.
+    rich = any(weather.get(key) is not None for key in ('feels_like_f', 'wind_mph', 'weather_code', 'precip_prob'))
+    return {'label': CONDITION_LABELS[weather['condition']], 'factor': summary['factor'], 'note': conditions.describe(summary) or None,
+            **{key: weather.get(key) for key in ('sky', 'temp_c', 'precip_mm', 'snow_cm', *(RIDING if rich else ()))},
+            'unusual': unusual(summary)}
+
+
+@router.get('/stations/{station_id}/hours')
+def station_hours(station_id: str):
+    """A station's usual bikes taken out and brought back per hour, and what weather does to them.
+
+    `days` has 24 hours for each of Monday to Sunday; `granularity` says which of them the model
+    tells apart. `departures` and `arrivals` are hours 0-23 on weekdays, then on weekends. All are a
+    year's averages with no vans counted: multiply by `season.factor` for this month and by a
+    `weather` factor for a condition. Needs no live docks and waits for no forecast: `weather.live`
+    is null when none is in hand."""
+    model = load_model()
+    if station_id not in model['stations']:
+        raise HTTPException(404, 'No trip history for that station.')
+    now = datetime.now(NEW_YORK)
+    _, summary = conditions.with_conditions(model, now, conditions.cached_forecast)
+    granularity, departures, arrivals = day_profiles(model, station_id, load_days())
+    return {'station_id': station_id, 'model_window': model['window'],
+            'departures': [n / 100 for n in model['stations'][station_id]],
+            'arrivals': [n / 100 for n in model['arrivals'].get(station_id, [0] * 48)],
+            'granularity': granularity,
+            'days': [{'day': day, 'short': name[:3], 'name': name, 'group': DAY_GROUPS[granularity][day],
+                      'departures': departures[day], 'arrivals': arrivals[day]}
+                     for day, name in enumerate(DAY_GROUPS['dow'])],
+            # A holiday rides like a weekend day, whatever `day` it falls on.
+            'now': {'day': now.weekday(), 'hour': now.hour, 'holiday': summary['holiday']},
+            'season': {'month': f'{now:%B}', 'factor': model['month_factor'][now.month - 1]},
+            'weather': {'live': weather_now(summary), 'scenarios': weather_scenarios(model)}}
 
 
 def new_york(at):
@@ -187,12 +279,24 @@ def new_york(at):
     raise HTTPException(422, 'Pick a time within a year of now.')
 
 
+@router.get('/weather')
+def weather():
+    """Riding weather in New York now: feels-like, wind, when rain starts or stops, the next 6 hours,
+    and `factor`, Citi Bike trips against an average hour. `weather` is null when no forecast is available."""
+    _, summary = conditions.with_conditions(load_model(), datetime.now(NEW_YORK))
+    return {'weather': riding_weather(summary), 'factor': summary['factor'], 'holiday': summary['holiday'],
+            'note': conditions.describe(summary) or None, 'attribution': f'{conditions.LOCATION} · Open-Meteo'}
+
+
 @router.get('/live')
 def live():
-    """Every station in service now, columnar, for the live map."""
+    """Every station in service now, columnar, for the live map. `weather` waits for no forecast: null until one is in hand."""
+    places.warm_index()
     docks, now = live_docks(), datetime.now(NEW_YORK)
+    _, summary = conditions.with_conditions(load_model(), now, conditions.cached_forecast)
     return {
-        **freshness(),
+        **freshness(docks),
+        'weather': riding_weather(summary),
         'stations': {
             'id': [d.short_name for d in docks], 'name': [d.name for d in docks],
             'lat': [round(d.lat, 5) for d in docks], 'lng': [round(d.lng, 5) for d in docks],
@@ -221,8 +325,9 @@ def plan_trip(
     origin = point(docks, from_lat, from_lng, from_station, 'from')
     destination = point(docks, to_lat, to_lng, to_station, 'to')
     now = datetime.now(NEW_YORK)
-    leave = now if depart is None else max(new_york(depart), now - timedelta(minutes=5))
-    live = (leave - now).total_seconds() / 60 <= HORIZON_MIN
+    leave = now if depart is None else datetime.fromtimestamp(
+        max(new_york(depart).timestamp(), now.timestamp() - 300), NEW_YORK)
+    live = leave.timestamp() - now.timestamp() <= HORIZON_MIN * 60
     model, about = live_model(leave)
     result = plan(model, docks, origin, destination, now, leave, live, ebike)
     # `answer` is the recommendation alone (the page shows conditions apart); `message` adds them for speech.
@@ -237,7 +342,7 @@ def plan_trip(
         span = distance_m(start['lat'], start['lng'], end['lat'], end['lng'])
         links = map_links(mid_lat, mid_lng, min(3000, max(600, span * 0.65)), 'ebike' if ebike else 'bike',
                           [start['station_id'], end['station_id']])
-    return {**result, **freshness(), **links, 'conditions': about}
+    return {**result, **freshness(docks), **links, 'conditions': about}
 
 
 @router.get('/wait')
@@ -266,7 +371,7 @@ def wait(
         return PlainTextResponse(result['message'])
     best = result['best']
     links = map_links(lat, lng, 600, need, [best['station_id']] if best else [], you=station is None)
-    return {**result, **freshness(), **links, 'conditions': about, 'model_window': model['window']}
+    return {**result, **freshness(docks), **links, 'conditions': about, 'model_window': model['window']}
 
 
 @router.get('/options')
@@ -286,7 +391,7 @@ def station_options(
     if format == 'text':
         return PlainTextResponse(result['message'])
     marks = [o['station_id'] for o in result['options']]
-    return {**result, **freshness(), **map_links(here.lat, here.lng, 600, need, marks), 'conditions': about}
+    return {**result, **freshness(docks), **map_links(here.lat, here.lng, 600, need, marks), 'conditions': about}
 
 
 @router.get('/wait-or-ride')
@@ -335,8 +440,8 @@ def map_png(
         first = find_station(docks, marks[0])
         lat, lng = first.lat, first.lng
     # Renders are shared for a minute per view; distinct views beyond two concurrent renders get 503 and retry.
-    key = (round(lat, 4), round(lng, 4), radius, need, tuple(marks), you, gbfs.feed_updated_at())
-    stamp = f"Citi Bike {now:%-I:%M %p}"
+    key = (round(lat, 4), round(lng, 4), radius, need, tuple(marks), you, gbfs.feed_updated_at(docks))
+    stamp = f"Citi Bike {now.hour % 12 or 12}:{now:%M %p}"
     try:
         png = render.cached_render(key, lambda: render.render(docks, now, lat, lng, radius, need, marks, you, stamp))
     except render.Busy:

@@ -5,6 +5,11 @@ export default defineConfig({
   root: "frontend",
   plugins: [react()],
   resolve: {
-    alias: { "@cozy/design-system": new URL("../../packages/design-system", import.meta.url).pathname },
+    dedupe: ["react", "react-dom"],
+    alias: {
+      "@cozy/design-system": new URL("../../packages/design-system", import.meta.url).pathname,
+      "@cozy/canvas/mount": new URL("../../packages/canvas/mount.jsx", import.meta.url).pathname,
+      "@cozy/canvas": new URL("../../packages/canvas", import.meta.url).pathname,
+    },
   },
 });

@@ -1,11 +1,13 @@
 import { fridgeApi, type FridgeLibraryItem, type FridgeTicket, type Lane, type PhrasePack } from "./api";
 import type {
   CatalogCourse,
+  CatalogDrill,
   CatalogLesson,
   CatalogPdf,
   CatalogVideo,
   SproutFridgeCatalog,
 } from "./roadmapModel";
+import { within } from "./steady";
 
 export interface FridgePackItemRaw {
   id: string;
@@ -68,6 +70,9 @@ function hasControlChar(value: string): boolean {
 const MAX_MEMBER_PATH_LEN = 1024;
 const MAX_TICKET_REFRESHES = 3;
 const MAX_WARM_ATTEMPTS = 2;
+const FILE_MS = 60_000;
+const CATALOG_MS = 45_000;
+const ATTEMPT_MS = 12_000;
 
 const ticketCache = new Map<string, FridgeTicket>();
 const inFlightTickets = new Map<string, Promise<FridgeTicket>>();
@@ -182,22 +187,36 @@ export async function getFridgeTicket(libraryId: string, forceRefresh = false): 
   }
 }
 
-export async function fetchFridgeJson<T>(
+export interface FridgeReadOptions {
+  maxAttempts?: number;
+  /** Time limit for all attempts together, including tickets and thawing. */
+  maxMs?: number;
+  pollMs?: number;
+  onThawing?: () => void;
+  signal?: AbortSignal;
+}
+
+export function fetchFridgeJson<T>(
   libraryId: string,
   memberPath: string,
-  options?: {
-    maxAttempts?: number;
-    pollMs?: number;
-    onThawing?: () => void;
-    signal?: AbortSignal;
-  },
+  options?: FridgeReadOptions,
+): Promise<{ data: T; baseUrl: string }> {
+  return within(options?.maxMs ?? FILE_MS, options?.signal, (signal) =>
+    readFridgeJson<T>(libraryId, memberPath, { ...options, signal }),
+  );
+}
+
+async function readFridgeJson<T>(
+  libraryId: string,
+  memberPath: string,
+  options: FridgeReadOptions & { signal: AbortSignal },
 ): Promise<{ data: T; baseUrl: string }> {
   if (!isSafeFridgeMemberPath(memberPath)) {
     throw new Error(`Invalid Fridge member path: ${memberPath}`);
   }
   const normalizedPath = memberPath.trim();
-  const maxAttempts = Math.max(1, Math.min(options?.maxAttempts ?? 18, 60));
-  const pollMs = Math.max(0, options?.pollMs ?? 2200);
+  const maxAttempts = Math.max(1, Math.min(options.maxAttempts ?? 18, 60));
+  const pollMs = Math.max(0, options.pollMs ?? 2200);
 
   let forceTicketRefresh = false;
   let ticketRefreshes = 0;
@@ -206,7 +225,7 @@ export async function fetchFridgeJson<T>(
   let lastError: string | null = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    if (options?.signal?.aborted) {
+    if (options.signal.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
 
@@ -216,16 +235,16 @@ export async function fetchFridgeJson<T>(
     if (!url) throw new Error(`Invalid Fridge member path: ${normalizedPath}`);
 
     let resp: Response;
+    let body = "";
     try {
-      resp = await fetch(url, {
-        mode: "cors",
-        credentials: "omit",
-        signal: options?.signal,
+      [resp, body] = await within(ATTEMPT_MS, options.signal, async (signal): Promise<[Response, string]> => {
+        const response = await fetch(url, { mode: "cors", credentials: "omit", signal });
+        return [response, response.ok ? await response.text() : ""];
       });
     } catch (err) {
-      if (options?.signal?.aborted) throw err;
+      if (options.signal.aborted) throw err;
       lastError = err instanceof Error ? err.message : "Network error while reading Fridge";
-      options?.onThawing?.();
+      options.onThawing?.();
       if (!warmed && warmAttempts < MAX_WARM_ATTEMPTS) {
         warmAttempts += 1;
         const ok = await fridgeApi.warm(libraryId, [normalizedPath]).then(
@@ -235,7 +254,7 @@ export async function fetchFridgeJson<T>(
         if (ok) warmed = true;
       }
       if (attempt < maxAttempts - 1) {
-        await sleepWithAbort(pollMs, options?.signal);
+        await sleepWithAbort(pollMs, options.signal);
       }
       continue;
     }
@@ -243,7 +262,7 @@ export async function fetchFridgeJson<T>(
     if (resp.ok) {
       let data: unknown;
       try {
-        data = await resp.json();
+        data = JSON.parse(body);
       } catch {
         throw new Error(`Malformed JSON in ${normalizedPath} from Fridge`);
       }
@@ -263,7 +282,7 @@ export async function fetchFridgeJson<T>(
 
     if (resp.status === 503 || resp.status === 502 || resp.status === 504 || resp.status === 409) {
       lastError = `Fridge returned ${resp.status} while thawing ${normalizedPath}`;
-      options?.onThawing?.();
+      options.onThawing?.();
       if (!warmed && warmAttempts < MAX_WARM_ATTEMPTS) {
         warmAttempts += 1;
         const ok = await fridgeApi.warm(libraryId, [normalizedPath]).then(
@@ -273,7 +292,7 @@ export async function fetchFridgeJson<T>(
         if (ok) warmed = true;
       }
       if (attempt < maxAttempts - 1) {
-        await sleepWithAbort(pollMs, options?.signal);
+        await sleepWithAbort(pollMs, options.signal);
       }
       continue;
     }
@@ -287,19 +306,21 @@ export async function fetchFridgeJson<T>(
 export async function fetchOptionalFridgeJson(
   libraryId: string,
   memberPath: string,
-  options?: { maxAttempts?: number; signal?: AbortSignal },
+  options?: Pick<FridgeReadOptions, "maxAttempts" | "maxMs" | "signal">,
 ): Promise<unknown> {
-  const listed = await fridgeApi.members(libraryId, memberPath.slice(0, -1)).then(
-    ({ members }) => members.some((member) => member.path === memberPath),
-    () => true,
+  const missing = new AbortController();
+  const signal = options?.signal ? AbortSignal.any([options.signal, missing.signal]) : missing.signal;
+  const file = fetchFridgeJson<unknown>(libraryId, memberPath, { ...options, signal }).then(
+    ({ data }) => data,
+    (error: unknown) => {
+      if (missing.signal.aborted || (error instanceof Error && error.message.endsWith("(404)"))) return null;
+      throw error;
+    },
   );
-  if (!listed) return null;
-  try {
-    return (await fetchFridgeJson<unknown>(libraryId, memberPath, options)).data;
-  } catch (error) {
-    if (error instanceof Error && error.message.endsWith("(404)")) return null;
-    throw error;
-  }
+  void fridgeApi.members(libraryId, memberPath.slice(0, -1)).then(({ members }) => {
+    if (!members.some((member) => member.path === memberPath)) missing.abort();
+  }).catch(() => undefined);
+  return file;
 }
 
 export async function prefetchFridgeFiles(libraryId: string, paths: readonly string[]): Promise<void> {
@@ -351,6 +372,17 @@ function normalizeCatalogPdf(raw: unknown): CatalogPdf | null {
   };
 }
 
+function normalizeCatalogDrill(raw: unknown): CatalogDrill | null {
+  if (!isRecord(raw) || (raw.kind !== "listen" && raw.kind !== "say" && raw.kind !== "write")) return null;
+  if (typeof raw.fridgeLabel !== "string" || !raw.fridgeLabel.trim() || !isSafeFridgeMemberPath(raw.fridgePath)) return null;
+  return {
+    kind: raw.kind,
+    fridgeLabel: raw.fridgeLabel.trim(),
+    fridgePath: raw.fridgePath.trim(),
+    items: typeof raw.items === "number" && Number.isInteger(raw.items) && raw.items > 0 ? raw.items : 0,
+  };
+}
+
 function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | null {
   if (!isRecord(raw)) return null;
   if (typeof raw.id !== "string" || !raw.id.trim()) return null;
@@ -364,6 +396,7 @@ function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | nu
   const notes = Array.isArray(raw.notes)
     ? raw.notes.filter((note): note is string => typeof note === "string" && note.trim() !== "").map((note) => note.trim())
     : [];
+  const drill = normalizeCatalogDrill(raw.drill);
   return {
     id: raw.id.trim(),
     title: raw.title.trim(),
@@ -376,6 +409,7 @@ function normalizeCatalogLesson(raw: unknown, index: number): CatalogLesson | nu
     videos,
     pdfs,
     ...(notes.length > 0 ? { notes } : {}),
+    ...(drill ? { drill } : {}),
   };
 }
 
@@ -419,13 +453,7 @@ export function parseFridgeCatalog(raw: unknown): SproutFridgeCatalog {
 
 export async function loadFridgeCatalog(
   libraryId: string,
-  options?: {
-    forceRefresh?: boolean;
-    maxAttempts?: number;
-    pollMs?: number;
-    onThawing?: () => void;
-    signal?: AbortSignal;
-  },
+  options?: FridgeReadOptions & { forceRefresh?: boolean },
 ): Promise<{ catalog: SproutFridgeCatalog; baseUrl: string }> {
   if (!options?.forceRefresh) {
     const cached = catalogCache.get(libraryId);
@@ -433,6 +461,7 @@ export async function loadFridgeCatalog(
   }
   const { data, baseUrl } = await fetchFridgeJson<unknown>(libraryId, "catalog.json", {
     maxAttempts: options?.maxAttempts ?? 20,
+    maxMs: options?.maxMs ?? CATALOG_MS,
     pollMs: options?.pollMs ?? 2500,
     onThawing: options?.onThawing,
     signal: options?.signal,
@@ -473,7 +502,7 @@ function normalizeCharacterHooks(raw: unknown): { char: string; note: string }[]
 export async function loadFridgePacks(
   packsLib: FridgeLibraryItem,
   savedSourceIds: ReadonlySet<string>,
-  options?: { maxAttempts?: number; pollMs?: number; onThawing?: () => void; signal?: AbortSignal },
+  options?: FridgeReadOptions,
 ): Promise<LoadedFridgePacks> {
   const { data, baseUrl } = await fetchFridgeJson<unknown>(
     packsLib.library_id,
@@ -573,7 +602,7 @@ export function warmFridgePackAudio(
 export async function loadFridgeCorpusLane(
   corpusLib: FridgeLibraryItem,
   lane: Lane,
-  options?: { maxAttempts?: number; pollMs?: number; onThawing?: () => void; signal?: AbortSignal },
+  options?: FridgeReadOptions,
 ): Promise<FridgeCorpusRow[]> {
   const cacheKey = `${corpusLib.library_id}:${lane}`;
   const cached = corpusCache.get(cacheKey);

@@ -2,9 +2,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defaultUserPrefs } from "../../../src/contracts/defaults.ts";
+import type { KnownWord, SavedWord } from "../../../src/contracts/words.ts";
 import type { EarCard, FridgeLibraryItem } from "../api";
 import { clearFridgeDataCache } from "../fridgeData";
 import { clearPublished } from "../graph/feed";
+import { dueSession, studyItem } from "./session";
 import { WordsView } from "./WordsView";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,7 +58,7 @@ describe("Words study session", () => {
       if (url === "/api/sprout/words") return Response.json({ words: [saved], known: [], lines: [] });
       if (url === "/api/sprout/words/review") {
         reviews.push(JSON.parse(String(init?.body)));
-        return Response.json({ card, interval_days: 1 });
+        return Response.json({ card: { ...card, reps: 1, due_at: Date.now() + 86_400_000, last_reviewed_at: "2026-12-25T00:00:00Z" }, interval_days: 1 });
       }
       if (url.endsWith("/ticket")) return Response.json({ base_url: "https://files.example/c/", expires_at: "2099-01-01T00:00:00Z" });
       return new Response("Not Found", { status: 404 });
@@ -82,7 +84,7 @@ describe("Words study session", () => {
     act(async () =>
       root.render(
         <WordsView
-          lane="cantonese" userId="u" prefs={defaultUserPrefs} bridgeVisible cards={[card]} feedLibrary={feed}
+          lane="cantonese" userId="u" prefs={defaultUserPrefs} bridgeVisible cards={[card]} cardsStatus="complete" onRetryCards={() => {}} feedLibrary={feed}
           onPrefsChange={async () => {}} onOpenClip={() => {}} onOpenCourseLesson={() => {}} onShadow={onShadow}
           onStateChanged={async () => {}} onDeleteCard={async () => {}}
           onCreateCard={async () => {}} onOpenPractice={() => {}} onOpenOnboarding={() => {}}
@@ -98,6 +100,33 @@ describe("Words study session", () => {
     expect(played).toEqual(["https://files.example/c/clips/market-1/line-l1.m4a"]);
     expect(speak).not.toHaveBeenCalled();
     expect(container.querySelector("mark")?.textContent).toBe("埋單");
+  });
+
+  test("a finished word is not offered again while the page refreshes", async () => {
+    await render();
+    await click("Study");
+    await click("埋單");
+    await click("Got it");
+    await act(async () => container.querySelector<HTMLElement>('[aria-label="End study session"]')?.click());
+    expect(container.textContent).toContain("You're all caught up");
+  });
+
+  test("a word tapped as Known is not due", () => {
+    const item = studyItem(card, saved as SavedWord, "cantonese");
+    const known = (source: KnownWord["source"]): KnownWord[] => [
+      { lane: "cantonese", word: "埋單", reading: "maai4 daan1", source, known_at: "2026-12-20T00:00:00Z" },
+    ];
+    expect(dueSession([item], known("tap"), 1)).toEqual([]);
+    expect(dueSession([item], known("review"), 1)).toEqual([item]);
+  });
+
+  test("a card shows the learner's language, then any it has, and names the other side", () => {
+    const pair = { ...card, mando_trad: "結帳", mando_pinyin: "jié zhàng" };
+    expect(studyItem(pair, null, "mandarin")).toMatchObject({ lane: "mandarin", text: "結帳", bridge: "埋單 (maai4 daan1)", bridgeName: "HK Cantonese" });
+    expect(studyItem(pair, null, "cantonese")).toMatchObject({ lane: "cantonese", text: "埋單", bridge: "結帳 (jié zhàng)", bridgeName: "Taiwan Mandarin" });
+    expect(studyItem(card, null, "mandarin")).toMatchObject({ lane: "cantonese", text: "埋單", bridge: "", bridgeName: "" });
+    const spanish = { ...card, canto_trad: "", canto_jyutping: "", texts: { spanish: { text: "la cuenta", reading: "", notes: "", audio_ref: null } } };
+    expect(studyItem(spanish, null, "cantonese")).toMatchObject({ lane: "spanish", text: "la cuenta", bridge: "" });
   });
 
   test("say it tests recall before the flip and counts as speaking only once it passes", async () => {

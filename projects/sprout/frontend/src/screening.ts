@@ -11,8 +11,8 @@ export interface ScreeningEntry {
 const lists = new Map<string, Promise<ScreeningEntry[]>>();
 
 function validEntry(value: unknown): value is ScreeningEntry {
-  if (!value || typeof value !== "object") return false;
-  const row = value as Partial<ScreeningEntry>;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
   return typeof row.id === "string" && /^[\w-]{10,150}$/.test(row.id)
     && typeof row.title === "string" && typeof row.group === "string"
     && (row.kind === "Movie" || row.kind === "TV" || row.kind === "Other")

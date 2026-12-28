@@ -3,14 +3,14 @@
 Use Node 24. From the repository root, create a private local starter and run its checks.
 
 ```bash
-npm run cozy:create -- books --scope user
+npm run cozy:create -- books
 npm --prefix projects/books run deploy:check
 node scripts/verify-cozy-app.mjs books
 ```
 
 The starter installs its dependencies and includes a React counter, a typed client, a SQLite Worker, tests, and WebMCP controls. The [browser harness](../../.agents/skills/verify-cozy-app/SKILL.md) needs Chrome or Chromium and Playwright installed in the app, the repo root, or Workout. It uses a disposable database and a synthetic member even before registration. A plain Wrangler session lacks identity from the edge.
 
-Use `user` (default) for one database per signed-in Commons UUID. Use `singleton` for one database shared by **all admitted users**. Changing scope changes which database receives requests. Plan a data migration before changing it on an existing app. For anonymous writes, per-document permissions, custom WebSocket protocols, or existing databases with their own lifecycle, follow the [custom Worker guide](COZY-APP.md).
+Use `singleton` (default) for one SQLite database per app—scope personal rows by `user.id` in action handlers and use normal SQL joins for any shared/family features. Pass `--scope user` selectively only for strongly personal or sensitive apps (journals, health/medical logs, personal finances) that genuinely want a separate database per signed-in Commons UUID. Changing scope changes which database receives requests; plan a data migration before changing it on an existing app. For anonymous writes, custom WebSocket protocols, dedicated realtime resource DOs, or existing databases with their own lifecycle, follow the [custom Worker guide](COZY-APP.md).
 
 ## Define an action
 
@@ -22,16 +22,16 @@ import { z } from 'zod'
 
 export default defineApp({
   name: 'books',
-  scope: 'user',
-  schema: 'CREATE TABLE books (id TEXT PRIMARY KEY, title TEXT NOT NULL)',
+  scope: 'singleton',
+  schema: 'CREATE TABLE books (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT NOT NULL)',
   actions: {
     addBook: action({
       input: z.strictObject({ title: z.string().trim().min(1).max(300) }),
       mcp: { description: 'Add a book to my reading list', example: { title: 'Dune' } },
-      run({ db }, { title }) {
+      run({ db, user }, { title }) {
         return db.query<{ id: string, title: string }>(
-          'INSERT INTO books VALUES (?, ?) RETURNING id, title',
-          crypto.randomUUID(), title,
+          'INSERT INTO books (id, user_id, title) VALUES (?, ?, ?) RETURNING id, title',
+          crypto.randomUUID(), user.id, title,
         ).one()
       },
     }),

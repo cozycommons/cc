@@ -1,19 +1,9 @@
-import {playerAssetUrl} from './playerOrigin';
+import {LOBBY_PATHS, gameLink, resolveThumb} from './gameLinks.js';
 
-export const LOBBY_PATHS = {'halo-ce': '/arcade/halo', openbf: '/arcade/openbf', bo1: '/arcade/bo1', mw2: '/arcade/mw3', 'mw2-maps': '/arcade/mw2', 'minecraft-beta': '/arcade/minecraft', h1: '/arcade/h1'};
+export {LOBBY_PATHS, gameLink, resolveThumb};
 
 // Continue goes back into the last match. The card on its shelf opens the lobby to choose one.
 const RESUME_PATHS = {'halo-ce': '/arcade/halo?play=1', openbf: '/arcade/openbf?play=1'};
-
-export function gameLink(id) {
-  return LOBBY_PATHS[id] || '/arcade?game=' + encodeURIComponent(id);
-}
-
-export function resolveThumb(game) {
-  const raw = game?.thumb_url;
-  if (!raw) return null;
-  return /^https?:\/\//i.test(raw) ? raw : playerAssetUrl(raw);
-}
 
 export function isKids(game) {
   return String(game?.group || '').trim().toLowerCase() === 'kids';
@@ -92,7 +82,8 @@ export const GAME_INFO = {
   openbf: {
     genre: 'Xbox · Shooter', by: 'openbf contributors', site: 'WebGPU', year: 2004,
     renderer: 'WebGPU',
-    summary: 'The 18-mission Battlefront II story, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves.',
+    input: 'Keyboard, gamepad or touch',
+    summary: 'The stories of both Battlefront games, plus Instant Action and online Conquest across both eras with up to 8 players, AI bots and cloud saves. Up to 4 people can share one screen.',
     controls: {Move: 'W A S D', 'Aim & fire': 'Mouse / Click', Jump: 'Space', Crouch: 'C', 'Enter vehicle': 'E', Reload: 'R', Grenade: 'G', Zoom: 'Right click', Scoreboard: 'Tab', Pause: 'Esc'},
   },
   bo1: {
@@ -110,8 +101,8 @@ export const GAME_INFO = {
   'pokemon-gen1': {
     genre: 'Handheld · Adventure', by: 'Your own game files', site: 'Gen 1 Recompilation Project', year: 2026,
     input: 'Touch or keyboard',
-    summary: 'Explore is for little ones: tap to walk, meet Pokémon and visit five places, with no battles or reading. Whole game is the full adventure. Plays from your own copy in Cozy Fridge.',
-    controls: {Explore: 'Tap / Click', 'Whole game': 'On-screen buttons', Move: 'Arrow keys', 'A / B': 'Z / X'},
+    summary: 'Tap to walk, find Pokémon in twelve places and try play battles nobody loses. Plays from your own copy in Cozy Fridge, and progress follows you between devices.',
+    controls: {Explore: 'Tap / Click'},
   },
   handheld: {
     genre: 'Handheld · Your own games', by: 'mGBA and melonDS', site: 'Open source', year: 2026,
@@ -234,21 +225,21 @@ export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
   const claimed = new Set(Object.entries(FRIENDS_CARDS).map(([id, card]) => card.bundle || id));
   const known = Object.keys(FRIENDS_CARDS).filter(id => id === 'bo1' || showAll || xbox.some(game => game.id === (FRIENDS_CARDS[id].bundle || id)));
   return [
-    {id: 'play', title: 'Play now', note: 'Opens in your browser. No setup.', cards: [
+    {id: 'play', title: 'Play now', cards: [
       ...(hub ? [{...playCard(hub, `Puzzle · ${hubModes} ${hubModes === 1 ? 'mode' : 'modes'}`), autoplay: Boolean(hub.shell)}] : []),
       ...classics,
     ]},
-    {id: 'friends', title: 'With friends', note: 'Play bots on your own, or send a link and play together.', cards: [
+    {id: 'friends', title: 'With friends', note: 'Play bots, or send a friend the link.', cards: [
       ...known.map(id => lobbyCard({id, ...FRIENDS_CARDS[id]})),
       ...xbox.filter(game => !claimed.has(game.id)).map(game => ({...playCard(game), autoplay: false})),
     ]},
-    {id: 'worlds', title: 'Always-on worlds', note: 'Your place is saved between visits.', cards: [
+    {id: 'worlds', title: 'Always-on worlds', cards: [
       ...services.map(service => ({id: service.id, title: service.title, game: service, external: true, action: 'Open',
         tag: service.sso_enabled ? 'Your account' : 'Hosted', line: service.description || service.group})),
       lobbyCard(MINECRAFT),
     ]},
-    {id: 'pc', title: 'Needs your PC', note: 'Runs from your own Steam copy with Cozy Launcher.', cards: [lobbyCard(REMASTERED)]},
-    {id: 'kids', title: 'Kids', note: 'Big buttons, no reading, and a grown-up lock.', cards: [{
+    {id: 'pc', title: 'Needs your PC', note: 'Uses your own Steam copy.', cards: [lobbyCard(REMASTERED)]},
+    {id: 'kids', title: 'Kids', cards: [{
       id: 'kids', title: 'Cozy Kids', tag: 'Touch', line: 'Bath time, snacks and peekaboo', action: 'Open', to: '/arcade/kids',
       game: KIDS_ART.map(art).find(entry => entry.thumb_url) || art(KIDS_ART[0]),
     }]},

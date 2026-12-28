@@ -20,6 +20,13 @@ export interface CatalogPdf {
   fridgePath: string;
 }
 
+export interface CatalogDrill {
+  kind: "listen" | "say" | "write";
+  fridgeLabel: string;
+  fridgePath: string;
+  items: number;
+}
+
 export interface CatalogLesson {
   id: string;
   title: string;
@@ -32,6 +39,7 @@ export interface CatalogLesson {
   videos: CatalogVideo[];
   pdfs?: CatalogPdf[];
   notes?: string[];
+  drill?: CatalogDrill;
 }
 
 export interface CatalogCourse {

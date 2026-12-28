@@ -156,6 +156,7 @@ def chat_foreign(_db, monkeypatch):
     monkeypatch.setattr('cc_mcp.chat_tools._make_client', lambda: orig(transport=httpx.MockTransport(refuse)))
     return {
         'chat_read_thread': {'message_id': 'msg-foreign'},
+        'chat_read_attachment': {'message_id': 'msg-foreign', 'attachment_id': 'a' * 22},
         'chat_edit_or_delete_message': {'message_id': 'msg-foreign', 'revision': 1, 'action': 'edit', 'text': 'hi'},
         'chat_react_or_label': {'message_id': 'msg-foreign', 'emoji': 'thumbs_up'},
         'chat_update_task': {'task_id': 'task-foreign', 'action': 'claim'},
@@ -182,11 +183,43 @@ def app_fixture(app, actions):
     return Fixture(args=lambda db: examples, foreign=denied, foreign_error="do not have access")
 
 
+HOME_SET = {'entity_ids': ['light.other'], 'state': 'on', 'idempotency_key': 'test'}
+
+
+def home_foreign(db, monkeypatch):
+    from tests.test_smart_home_commands import HomeDB
+
+    homes = HomeDB()
+    homes.pair(str(uuid4()), entity='light.other')
+    homes.pair(db.user.id)
+    original = db.table
+    monkeypatch.setattr(db, 'table', lambda name: homes.table(name) if name in homes.tables else original(name))
+    return {'set_home_devices': HOME_SET}
+
+
 FIXTURES = {
+    'smart-home': Fixture(
+        args=lambda db: {'get_home': {}, 'set_home_devices': HOME_SET},
+        foreign=home_foreign, foreign_error='not in your home',
+        no_resource={'get_home': 'The signed-in user selects the only readable home. No arguments.'},
+    ),
+    'factory-admin': Fixture(
+        args=lambda db: {'factory_admin_connection': {}, 'factory_admin_result': {'request_id': PLAN_ID},
+                         'factory_admin_prepare': {'operation': 'people_search', 'arguments': {}}},
+        foreign=lambda db, monkeypatch: {'factory_admin_result': {'request_id': PLAN_ID}},
+        no_resource={'factory_admin_connection': 'Returns only the calling OAuth connection identifier.',
+                     'factory_admin_prepare': 'Formats an unexecuted proposal for the calling connection only.'},
+        foreign_error='dedicated Commons OAuth installation',
+    ),
     **{app: app_fixture(app, actions) for app, actions in CATALOG.items()},
     'vital': Fixture(
         args=lambda db: {'vital_now': {}, 'vital_week': {}},
         no_resource=dict.fromkeys(('vital_now', 'vital_week'), 'Reads shared public Brooklyn occupancy data.'),
+    ),
+    'perf': Fixture(
+        args=lambda db: {'perf_inbox': {}, 'perf_issue': {'issue_id': 'PERF-1'}, 'perf_code': {'code': 'CZ-CJF7-A8W5'}, 'perf_slo': {}},
+        no_resource=dict.fromkeys(('perf_inbox', 'perf_issue', 'perf_code', 'perf_slo'),
+                                  'One shared inbox without names of players. The Apps edge lets in only members of the Perf app.'),
     ),
     'sprout': Fixture(
         args=lambda db: {
@@ -196,12 +229,20 @@ FIXTURES = {
             'sprout_tutor_brief': {},
             'sprout_ingest_corpus': {'items': [{'language': 'cantonese', 'text': '唔該借借'}]},
             'sprout_review_card': {'card_id': 'card-1', 'rating': 3},
-            'sprout_sql': {'sql': 'SELECT 1'},
+            'sprout_list_cards': {},
+            'sprout_create_card': {'english': 'Excuse me', 'canto_trad': '唔該借借'},
+            'sprout_delete_card': {'card_id': 'card-1', 'dry_run': False},
+            'sprout_delete_corpus_item': {'item_id': 'item-1', 'dry_run': False},
+            'sprout_save_level_set': {'lane': 'cantonese', 'ear_band': 2, 'tone_score': 70, 'read_band': 1, 'speak_band': 2},
+            'sprout_save_tutor_session': {'lane': 'cantonese', 'title': 'Example', 'raw_notes': '唔該借借'},
+            'sprout_set_course_progress': {'lesson_id': 'lesson-1', 'course_id': 'course-1', 'completed': True},
         },
         no_resource={
-            name: 'The signed-in bearer determines the sole Durable Object, including for supplied card IDs and SQL.'
-            for name in ('sprout_overview', 'sprout_phrase_packs', 'sprout_search_corpus',
-                         'sprout_tutor_brief', 'sprout_ingest_corpus', 'sprout_review_card', 'sprout_sql')
+            name: 'Sprout reads the learner from the signed-in bearer, including for supplied card, corpus and lesson IDs.'
+            for name in ('sprout_overview', 'sprout_phrase_packs', 'sprout_search_corpus', 'sprout_tutor_brief',
+                         'sprout_ingest_corpus', 'sprout_review_card', 'sprout_list_cards', 'sprout_create_card',
+                         'sprout_delete_card', 'sprout_delete_corpus_item', 'sprout_save_level_set',
+                         'sprout_save_tutor_session', 'sprout_set_course_progress')
         },
     ),
     'workout': Fixture(
@@ -228,6 +269,8 @@ FIXTURES = {
             'chat_list_channels': {},
             'chat_read_threads': {'channel': 'general'},
             'chat_read_thread': {'message_id': 'msg-1'},
+            'chat_read_attachment': {'message_id': 'msg-1', 'attachment_id': 'a' * 22},
+            'chat_upload_attachment': {'filename': 'notes.txt', 'content_base64': 'aGk='},
             'chat_list_tasks': {},
             'chat_create_channel': {'path': 'deploys'},
             'chat_post_message': {'channel': 'general', 'text': 'hello'},
@@ -243,6 +286,7 @@ FIXTURES = {
             'chat_list_tasks': 'Board enforces channel/task visibility from the caller token',
             'chat_create_channel': 'Board enforces member/admin channel creation permissions from the caller token',
             'chat_post_message': 'Board enforces channel post permissions from the caller token',
+            'chat_upload_attachment': 'Creates a new upload under the signed-in Board principal; takes no existing resource ID',
         },
     ),
     COMMONS: Fixture(
@@ -255,7 +299,8 @@ FIXTURES = {
             'render_view': 'renders only the data supplied in the call',
         }),
     'arcade': Fixture(
-        args=lambda db: {'arcade_versions': {}, 'arcade_performance': {}, 'arcade_begin_upload': {},
+        args=lambda db: {'arcade_versions': {}, 'arcade_performance': {}, 'arcade_load_performance': {},
+                         'arcade_begin_upload': {},
                          'arcade_publish': {'upload_id': 'c' * 32, 'sha256': 'd' * 64},
                          'arcade_activate': {'digest': 'd' * 64},
                          'arcade_prune': {},
@@ -268,6 +313,7 @@ FIXTURES = {
         foreign=arcade_foreign, foreign_error='No uploaded archive',
         no_resource={'arcade_versions': 'one shared catalog, readable only by verified admins',
                      'arcade_performance': 'summarizes shared performance reports; only verified admins may read them',
+                     'arcade_load_performance': 'summarizes shared load-time telemetry; only verified admins may read it',
                      'arcade_begin_upload': 'creates an upload under the caller’s own prefix',
                      'arcade_activate': 'versions are shared; only verified admins may switch them',
                      'arcade_prune': 'prunes shared storage blobs; only verified admins may prune them',
@@ -393,6 +439,8 @@ def server(monkeypatch):
     db = Database()
     db.user.email_confirmed_at = '2026-01-01T00:00:00Z'
     monkeypatch.setenv('CHAT_MEMBER_EMAILS', '')
+    monkeypatch.setenv('CC_FACTORY_ADMIN_ACCOUNT_ID', db.user.id)
+    monkeypatch.setattr('cc_mcp.factory_admin.user_role', lambda *_: 'member')
     original_rpc = db.rpc
 
     def rpc(name, args):

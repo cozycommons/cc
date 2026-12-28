@@ -73,7 +73,7 @@ const ART = {
   },
 };
 
-// Cozy-wabi tokens, warmed for the sprite. Outlines are darker shades of each fill, lighter where
+// Outlines are darker shades of each fill, lighter where
 // light hits. Cap: A a C D E. Cuff: Y y G. Pompom: P p Q. Outlines h.
 // Near-black hair: J outline, k base, K lit, j shadow, b blue-grey sheen.
 // Skin: T s t. Eyes: e (lid edge and pupil), h (iris), Q (glint). Moss hoodie: h g m n.

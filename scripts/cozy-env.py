@@ -138,6 +138,193 @@ def set_setting(args):
         print(f"To apply it: coolify app restart {app['uuid']}")
 
 
+WEB_INPUTS = (
+    "projects/commons/web/**", "packages/design-system/**", "packages/canvas/**",
+    "packages/cozy-perf/**", "projects/workout/frontend/src/**",
+    "projects/commons/backend/arcade/bo1_web/**",
+    "projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs",
+    "projects/commons/backend/arcade/game_web/cozy-load.css",
+    "projects/commons/backend/fridge/share_games.json",
+)
+BACKEND_INPUTS = (
+    "projects/commons/backend/**", "packages/design-system/commons/**",
+    "projects/commons/web/package.json", "projects/commons/web/package-lock.json",
+    "projects/commons/web/mcp-view.html", "projects/commons/web/vite.mcp-app.config.js",
+    "projects/commons/web/postcss.config.js",
+    *(f"projects/commons/web/src/{folder}/**" for folder in ("mcp-app", "json-render", "components/ui", "lib", "design")),
+)
+BUILD_INPUTS = {
+    "/projects/commons/backend/Dockerfile": BACKEND_INPUTS,
+    "/projects/commons/web/Dockerfile": WEB_INPUTS,
+    "/projects/commons/backend/compute/Dockerfile": ("projects/commons/backend/**",),
+    "/projects/commons/backend/crowdset/Dockerfile": WEB_INPUTS + (
+        "projects/commons/backend/crowdset/**", "projects/commons/backend/compute/**",
+        "projects/commons/backend/requirements-crowdset.txt",
+    ),
+}
+
+
+def configure_build(args):
+    token = load_token()
+    app = find_app(token, args.app)
+    path = f"/applications/{urllib.parse.quote(app['uuid'], safe='')}"
+    current = call(token, "GET", path)
+    location = current.get("dockerfile_location")
+    if location not in BUILD_INPUTS or current.get("base_directory") != "/":
+        raise Failure("unsupported Dockerfile or build context")
+    patterns = dict.fromkeys([".dockerignore", *BUILD_INPUTS[location]])
+    patterns.update(dict.fromkeys((current.get("watch_paths") or "").splitlines()))
+    settings = {
+        "include_source_commit_in_build": False,
+        "inject_build_args_to_dockerfile": False,
+        "watch_paths": "\n".join(patterns),
+    }
+    keys = []
+    for row in live_settings(token, app):
+        key = row["key"]
+        if row.get("is_buildtime") and not key.startswith("VITE_") and key != "BUILD_MODE":
+            if not row.get("is_runtime") or not KEY_RE.fullmatch(key):
+                raise Failure("review build-only settings first")
+            keys.append(key)
+    print(f"{app['name']} {location}: disable commit and ARG injection, watch these paths")
+    print(settings["watch_paths"])
+    print("Make runtime-only:", ", ".join(sorted(keys)) or "none")
+    if not args.apply:
+        return
+    for key in keys:
+        call(token, "PATCH", envs_path(app), {"key": key, "is_preview": False, "is_buildtime": False})
+        record(f"action=runtime-only app={app['uuid']} key={key}")
+    call(token, "PATCH", path, settings)
+    record(f"action=configure-build app={app['uuid']}")
+    result = call(token, "GET", path)
+    flags = result.get("settings", {})
+    if (flags.get("include_source_commit_in_build") is not False
+            or flags.get("inject_build_args_to_dockerfile") is not False
+            or result.get("watch_paths") != settings["watch_paths"]):
+        raise Failure("build settings did not match after update")
+    runtime = {row["key"] for row in live_settings(token, app)
+               if row.get("is_runtime") and row.get("is_buildtime") is False}
+    if not runtime.issuperset(keys):
+        raise Failure("runtime settings did not match after update")
+    print("Verified settings. The next automatic deployment will use them.")
+
+
+APP_LIMITS = {
+    "/projects/commons/backend/compute/Dockerfile": {
+        "limits_memory": "512m",
+        "limits_cpus": "1",
+        "docker_images_to_keep": 2,
+    },
+    "/projects/commons/backend/crowdset/Dockerfile": {
+        "limits_memory": "2g",
+        "limits_cpus": "2",
+        "docker_images_to_keep": 2,
+    },
+    "/projects/commons/backend/Dockerfile": {
+        "docker_images_to_keep": 2,
+    },
+    "/projects/commons/web/Dockerfile": {
+        "docker_images_to_keep": 2,
+    },
+}
+CLEANUP_PROFILE = {
+    "force_docker_cleanup": False,
+    "docker_cleanup_threshold": 80,
+    "delete_unused_volumes": False,
+    "delete_unused_networks": False,
+    "disable_application_image_retention": False,
+}
+GHCR_IMAGE_RE = re.compile(r"ghcr\.io/cozycommons/[a-z0-9][a-z0-9._-]{0,63}")
+IMAGE_TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def find_server(token, wanted):
+    servers = call(token, "GET", "/servers")
+    matches = [srv for srv in servers if wanted in (srv["uuid"], srv["name"])]
+    if len(matches) != 1:
+        names = ", ".join(sorted(srv["name"] for srv in servers))
+        problem = "no server is" if not matches else "more than one server is"
+        raise Failure(f"{problem} called {wanted!r}. Servers: {names}")
+    return matches[0]
+
+
+def configure_cleanup(args):
+    token = load_token()
+    server = find_server(token, args.server)
+    path = f"/servers/{urllib.parse.quote(server['uuid'], safe='')}/docker-cleanup"
+    current = call(token, "GET", path)
+    changes = {
+        key: value for key, value in CLEANUP_PROFILE.items() if current.get(key) != value
+    }
+    print(f"{server['name']} ({server['uuid']}) docker-cleanup:")
+    for key, value in CLEANUP_PROFILE.items():
+        marker = f"{current.get(key)!r} -> {value!r}" if key in changes else f"{value!r} (unchanged)"
+        print(f"  {key}: {marker}")
+    if not args.apply:
+        return
+    if changes:
+        call(token, "PATCH", path, CLEANUP_PROFILE)
+        record(f"action=configure-cleanup server={server['uuid']}")
+    result = call(token, "GET", path)
+    if any(result.get(key) != value for key, value in CLEANUP_PROFILE.items()):
+        raise Failure("server docker-cleanup settings did not match after update")
+    print("Verified server docker-cleanup settings.")
+
+
+def configure_limits(args):
+    token = load_token()
+    app = find_app(token, args.app)
+    path = f"/applications/{urllib.parse.quote(app['uuid'], safe='')}"
+    current = call(token, "GET", path)
+    location = current.get("dockerfile_location")
+    if location not in APP_LIMITS:
+        raise Failure("unsupported Dockerfile for resource limits profile")
+    desired = APP_LIMITS[location]
+    print(f"{app['name']} {location}: apply resource guardrails")
+    for key, value in desired.items():
+        cur = current.get("settings", {}).get(key) if key == "docker_images_to_keep" else current.get(key)
+        print(f"  {key}: {cur!r} -> {value!r}")
+    if not args.apply:
+        return
+    call(token, "PATCH", path, desired)
+    record(f"action=configure-limits app={app['uuid']}")
+    result = call(token, "GET", path)
+    for key, value in desired.items():
+        actual = result.get("settings", {}).get(key) if key == "docker_images_to_keep" else result.get(key)
+        if str(actual) != str(value):
+            raise Failure(f"resource limit {key} did not match after update")
+    print("Verified resource limits. Restart or redeploy the app to enforce new container limits.")
+
+
+def configure_registry(args):
+    if not GHCR_IMAGE_RE.fullmatch(args.image):
+        raise Failure("image must match ghcr.io/cozycommons/<name>")
+    if not IMAGE_TAG_RE.fullmatch(args.tag):
+        raise Failure("tag must contain only letters, numbers, dots, underscores, and hyphens")
+    token = load_token()
+    app = find_app(token, args.app)
+    path = f"/applications/{urllib.parse.quote(app['uuid'], safe='')}"
+    current = call(token, "GET", path)
+    desired = {
+        "docker_registry_image_name": args.image,
+        "docker_registry_image_tag": args.tag,
+        "docker_images_to_keep": 2,
+    }
+    print(f"{app['name']} ({app['uuid']}): switch registry image reference")
+    print(f"  build_pack: {current.get('build_pack')!r}")
+    print(f"  docker_registry_image_name: {current.get('docker_registry_image_name')!r} -> {args.image!r}")
+    print(f"  docker_registry_image_tag: {current.get('docker_registry_image_tag')!r} -> {args.tag!r}")
+    if not args.apply:
+        return
+    call(token, "PATCH", path, desired)
+    record(f"action=configure-registry app={app['uuid']} image={args.image}:{args.tag}")
+    result = call(token, "GET", path)
+    if (result.get("docker_registry_image_name") != args.image
+            or result.get("docker_registry_image_tag") != args.tag):
+        raise Failure("registry image settings did not match after update")
+    print(f"Verified registry reference. Deploy with: coolify deploy uuid {app['uuid']}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="cozy-env", description="Add or replace one Coolify setting without showing any values."
@@ -151,12 +338,34 @@ def main(argv=None):
     setting.add_argument("key")
     setting.add_argument("--replace", action="store_true", help="replace an existing value without asking")
     setting.add_argument("--build-time", action="store_true", help="also give a new setting to the image build")
+    build = commands.add_parser("configure-build", help="preview the Commons Docker build settings")
+    build.add_argument("app")
+    build.add_argument("--apply", action="store_true", help="apply and verify the settings")
+    cleanup = commands.add_parser("configure-cleanup", help="reconcile Coolify server Docker cleanup with cozy-disk")
+    cleanup.add_argument("server")
+    cleanup.add_argument("--apply", action="store_true", help="apply and verify the cleanup settings")
+    limits = commands.add_parser("configure-limits", help="apply recommended memory/CPU/image retention guardrails")
+    limits.add_argument("app")
+    limits.add_argument("--apply", action="store_true", help="apply and verify the limits")
+    registry = commands.add_parser("configure-registry", help="set GHCR image name and tag for a registry-backed app")
+    registry.add_argument("app")
+    registry.add_argument("--image", required=True)
+    registry.add_argument("--tag", required=True)
+    registry.add_argument("--apply", action="store_true", help="apply and verify the image reference")
     args = parser.parse_args(argv)
     try:
         if args.command == "login":
             login()
         elif args.command == "list":
             list_settings(args)
+        elif args.command == "configure-build":
+            configure_build(args)
+        elif args.command == "configure-cleanup":
+            configure_cleanup(args)
+        elif args.command == "configure-limits":
+            configure_limits(args)
+        elif args.command == "configure-registry":
+            configure_registry(args)
         else:
             set_setting(args)
     except Failure as err:

@@ -63,8 +63,9 @@
   box-shadow: inset 0 1px rgba(220, 240, 255, 0.18), 0 3px 10px rgba(0, 6, 16, 0.45);
   transition: filter 0.15s, transform 0.15s;
 }
-.halo-btn:hover:not(:disabled) { filter: brightness(1.16); transform: translateY(-1px); }
-.halo-btn:disabled { opacity: 0.5; cursor: default; }
+.halo-btn:hover:not(:disabled, [aria-disabled="true"]) { filter: brightness(1.16); transform: translateY(-1px); }
+.halo-btn:disabled,
+.halo-btn[aria-disabled="true"] { opacity: 0.5; cursor: default; }
 
 .halo-btn-primary {
   color: #032030;
@@ -271,4 +272,30 @@
   outline: 2px solid #4be3ff;
   outline-offset: 2px;
   box-shadow: 0 0 0 4px rgba(75, 227, 255, 0.28);
+}
+
+.halo-lobby-page :is(a, button, input, select, summary, [role="tab"], [role="radio"]) {
+  scroll-margin-top: 76px;
+}
+
+.halo-ce-page .halo-card :is(code, .halo-toast),
+.halo-ce-page .halo-error {
+  overflow-wrap: anywhere;
+}
+
+.halo-ce-page .halo-card .halo-toast {
+  color: var(--cod-accent);
+  user-select: all;
+}
+
+.halo-ce-page.cod-lobby-page .cod-play {
+  white-space: normal;
+}
+
+@media (pointer: coarse) {
+  .halo-ce-page.cod-lobby-page .halo-select { font-size: 16px; }
+
+  .halo-ce-page.cod-lobby-page :is(.halo-lobby-bar .halo-btn, .halo-btn, .halo-select) {
+    min-height: 44px;
+  }
 }

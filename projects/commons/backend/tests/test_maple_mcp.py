@@ -16,7 +16,7 @@ def db(monkeypatch):
     fake = FakeSupabase()
     monkeypatch.setenv("SUPABASE_URL", "http://localhost:54321")
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "test-service-key")
-    monkeypatch.setattr(mcp_server, "create_client", lambda url, key: fake)
+    monkeypatch.setattr(mcp_server, "shared_service_client", lambda: fake)
     return fake
 
 

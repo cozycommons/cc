@@ -77,7 +77,7 @@ it('uses the caller fallback for invalid specs and allows a subsequent valid ren
   expect(screen.getByText('Overview')).toBeVisible();
 });
 
-it('renders a real bar SVG with Cozy Wabi chart fill across light and dark themes', async () => {
+it('renders a real bar SVG with Commons chart fill across light and dark themes', async () => {
   const chartSpec = { root: 'chart', elements: { chart: { type: 'BarChart', props: {
     title: 'Monthly totals', data: [{ label: 'May', value: 12 }, { label: 'Jun', value: 18 }], valueLabel: 'Weight', unit: 'kg',
   } } } };

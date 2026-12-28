@@ -100,6 +100,7 @@ class Connection:
         self.room: Room | None = None
         self.member: Member | None = None
         self.outbox: asyncio.Queue = asyncio.Queue()
+        self.replayed = 0  # queued on rejoin, on top of what a live socket may queue
         self.closed = False
         self.gone = False  # the peer disconnected; no close frame to send
         self.counted = False
@@ -109,7 +110,7 @@ class Connection:
     def send(self, message: dict):
         if self.closed:
             return
-        if self.outbox.qsize() >= self.hub.limits.outbox:
+        if self.outbox.qsize() >= self.hub.limits.outbox + self.replayed:
             # A slow reader loses its socket, not its messages: they stay pending for resume.
             self.close(4503, "slow consumer")
             return
@@ -476,6 +477,7 @@ class RoomHub:
             previous.close(4409, "replaced by a newer connection")
         member.socket = conn
         conn.room, conn.member = room, member
+        conn.replayed = sum(map(len, member.pending.values())) + len(room.snapshots)
         conn.send({"t": "room.joined", "id": op, "room": room.id, "invite": room.invite,
                    "you": member.id, "sent": member.sent})
         # Resume: everything unacknowledged, then the latest snapshot of each sender.

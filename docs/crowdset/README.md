@@ -104,7 +104,26 @@ Runtime settings:
 
 Build settings: existing frontend `VITE_API_URL`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (public values only). Route `Host(cozycommons.dev) && (Path(/crowdset) || PathPrefix(/crowdset/))` to this app at higher priority than the existing frontend, without stripping the prefix. Preserve the existing homepage and Dice routers. Use HTTPS only. The Supabase OAuth redirect allowlist must permit `https://cozycommons.dev/crowdset`.
 
-Mount a persistent named volume at `/data`, cap the container at 2 CPUs and 2 GiB memory, and keep one replica. Use Coolify's consistent container name (no rolling updates): the old instance must release the data-directory lock before its replacement starts. Disable deploy-on-push for the test service; deploy reviewed commits manually. Global limits apply across users: one active chunk, one worker, 20 sets, separate original/work quotas and a physical free floor. Ordinary restarts preserve completed work and resumable offsets; interrupted jobs have bounded automatic retries. Back up the volume independently; atomic metadata is not a power-loss-safe database.
+Mount a persistent named volume at `/data`, cap the container at 2 CPUs and 2 GiB memory, and keep one replica. Use Coolify's consistent container name (no rolling updates): the old instance must release the data-directory lock before its replacement starts. Global limits apply across users: one active chunk, one worker, 20 sets, separate original/work quotas and a physical free floor. Ordinary restarts preserve completed work and resumable offsets; interrupted jobs have bounded automatic retries. Back up the volume independently; atomic metadata is not a power-loss-safe database.
+
+Use Coolify's GitHub App source for `cozycommons/cc` and enable deploy-on-push for `main`. Do not add a separate Actions deployment trigger for this service. Set Watch Paths to match the Crowdset Dockerfile's inputs, one pattern per line:
+
+```text
+.dockerignore
+projects/commons/web/**
+packages/design-system/**
+packages/canvas/**
+packages/cozy-perf/**
+projects/commons/backend/crowdset/**
+projects/commons/backend/compute/**
+projects/commons/backend/requirements-crowdset.txt
+projects/commons/backend/arcade/bo1_web/**
+projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs
+projects/commons/backend/arcade/game_web/cozy-load.css
+projects/commons/backend/fridge/share_games.json
+```
+
+After a matching change merges, confirm one webhook deployment for the merge SHA in Crowdset's deployment history and check `/crowdset/health`. If no deployment appears, check the source connection and webhook delivery before triggering a manual deploy.
 
 API access validates tokens with Supabase Auth and derives ownership from its verified user ID. All signed-in users can list, open, contribute to and play new shared sets. Legacy private sets remain owner-only. Only the uploader or set owner can change/remove a clip, and only the owner can delete the set. Every metadata and media route enforces visibility, including original video and range downloads. Mutations require a bearer token plus the exact frontend Origin. Native playback uses a Secure, HttpOnly, SameSite=Strict cookie scoped to `/crowdset`; each media request validates it. Tokens never appear in URLs. Token refresh updates that cookie; sign-out clears it. Expired/revoked access is subject to existing Supabase session semantics. Ownerless local sets are hidden when hosted. The service does not query or mutate Commons/Dice tables.
 

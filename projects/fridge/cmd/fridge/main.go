@@ -64,11 +64,18 @@ const usage = `fridge: encrypted cold storage for Cozy Fridge
                             retrievals per object on every machine, largest first;
                             --unused-days keeps objects not stored or read in N days
   fridge freeze SRC --ns NAMESPACE [--name NAME] [--class regenerable|cited|irreplaceable] [--purpose TEXT] [--block-size 2MiB] [--ttl DURATION] [--compression fast|default|better|best]
-                [--publish [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]]
+                [--publish [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG] [--share-like REF]]
   fridge prune [NAMESPACE] [--apply] [--gc-grace DURATION]
                             list (or with --apply, delete) expired regenerable/cited objects past their --ttl
-  fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG]
+  fridge publish REF [--label L] [--kind media|site|game] [--entry PATH] [--app SLUG] [--share-like REF]
+                            --share-like opens it to everyone who can open that published REF or library_id
   fridge unpublish REF
+  fridge share list         who can open what, the names to use, and recent changes
+  fridge share PERSON NAME... [--dry-run]
+                            let PERSON (a username) open games, apps or videos;
+                            NAME is a name from the list, or kids, games, videos or apps.
+                            The person must already be added on the Sharing page
+  fridge unshare PERSON NAME...|--all [--dry-run]
   fridge thaw REF DEST [--member PATH | --match GLOB]
                             restore an object, one file, or every file whose path
                             or path suffix matches GLOB (* also crosses folders)
@@ -123,6 +130,10 @@ var codes = []struct {
 	{node.ErrBadEntry, "bad_entry", 64},
 	{node.ErrBadApp, "bad_app", 64},
 	{node.ErrNotPublished, "not_published", 2},
+	{node.ErrPersonNotAdded, "person_not_added", 7},
+	{node.ErrUnknownThing, "unknown_thing", 2},
+	{node.ErrOwnCopyOnly, "own_copy_only", 64},
+	{node.ErrBadPerson, "bad_person", 64},
 	{tailnet.ErrAbsent, "tailnet_unavailable", 6},
 	{service.ErrUnsupported, "unsupported_platform", 1},
 	{errBadHost, "bad_host", 64},
@@ -643,7 +654,7 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 		})
 	case "freeze":
 		rest, publish := withoutFlag(args[1:], "--publish")
-		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "app", "block-size", "ttl", "compression")
+		a, err := parseArgs(rest, "ns", "name", "class", "purpose", "label", "kind", "entry", "app", "share-like", "block-size", "ttl", "compression")
 		if err != nil || len(a.pos) != 1 || a.one("ns", "") == "" {
 			return nil, errUsage
 		}
@@ -700,11 +711,38 @@ func runFreezer(p config.Paths, args []string) (any, error) {
 			return f.Prune(ctx, opts)
 		})
 	case "publish":
-		a, err := parseArgs(args[1:], "label", "kind", "entry", "app")
+		a, err := parseArgs(args[1:], "label", "kind", "entry", "app", "share-like")
 		if err != nil || len(a.pos) != 1 {
 			return nil, errUsage
 		}
 		return withFreezer(p, func(f *freezer.Freezer) (any, error) { return publishObject(ctx, p, f, a.pos[0], a) })
+	case "share", "unshare":
+		rest, dryRun, err := stripBoolFlag(args[1:], "--dry-run")
+		if err != nil {
+			return nil, err
+		}
+		rest, all, err := stripBoolFlag(rest, "--all")
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range rest {
+			if strings.HasPrefix(a, "-") {
+				return nil, errUsage
+			}
+		}
+		share := args[0] == "share"
+		listing := share && len(rest) == 1 && rest[0] == "list" && !dryRun && !all
+		if !listing && (len(rest) == 0 || all == (len(rest) > 1) || (share && all)) {
+			return nil, errUsage
+		}
+		c, err := nodeClient(p)
+		if err != nil {
+			return nil, err
+		}
+		if listing {
+			return c.Shares(ctx)
+		}
+		return c.ChangeShares(ctx, node.ShareChange{Username: rest[0], Shared: share, Things: rest[1:], Everything: all, DryRun: dryRun})
 	case "unpublish":
 		if len(args) != 2 {
 			return nil, errUsage

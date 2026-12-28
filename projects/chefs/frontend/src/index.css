@@ -1,0 +1,6 @@
+@layer ui-sdk;
+
+@import "tailwindcss";
+@import "../../../commons/web/src/design/shadcn-theme.css";
+@import "../../../commons/web/src/base.css";
+@source "../../../commons/web/src";

@@ -24,7 +24,8 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade?game=<series>` | Choose a game in a `SERIES` (`boxhead`, `bejeweled`) | Same | Same | Card → the game |
 | `/arcade/lobbies` | Redirects to `/arcade?show=friends` | | | |
 | `/arcade/launcher` | Cozy Launcher setup and shared FPS controls | Readable | Readable | Native launcher on the player's PC |
-| `/arcade/profile` | Levels, bests and recent matches for every game | Sign-in prompt | Your own profile | |
+| `/arcade/profile` | Arcade passport: calling card, career HUD, medals, bespoke per-game dossiers, handhelds, worlds, and filterable recent matches | Sign-in prompt | Your own profile + player switcher (`PUT /arcade/profile/card`) | |
+| `/arcade/profile/:handle` | Another Cozy Commons member's arcade passport with head-to-head comparison | Sign-in prompt | Read-only view of that member (`GET /arcade/players/:handle`) | |
 | `/arcade/saves` | Emulator saves from the player's own phone and browser: history, restore, download, device passwords | Sign-in prompt | Your own saves | Play opens the `handheld` web bundle; Manic EMU, through its RomM setting |
 | `/arcade/kids` | Games in the `Kids` catalog group | Kids catalog | Kids profile settings | In-page player |
 | `/arcade/halo/:code?` | Halo: Combat Evolved (OpenCE) | Sign-in prompt | One-click Play, party, split screen, campaign missions; `?play=1` starts a match | Web bundle; the player's own media in OPFS |
@@ -83,6 +84,27 @@ It never runs a real game or uses a real account: `e2e/arcade-pages-api.mjs`
 answers with made-up data. New links and pages are found by themselves. When a
 page calls a new endpoint, add a reply there; the run names the missing one.
 
+### Checking open tabs
+
+Signing in, switching account or signing out in one tab changes every other open
+tab without a reload. Three checks cover this, and CI runs them on every web
+change:
+
+- `src/auth/authSyncCoverage.test.js` fails when a new file listens to
+  `onAuthStateChange` itself. Use `followSession` or a session hook, or list the
+  file there with a reason.
+- `testAccountSwitch()` runs a page with the real Supabase client and switches
+  account while answers are still on their way. For a page that shows account
+  data, add it to `src/auth/accountSwitch.test.jsx`.
+- `e2e/cross-tab-auth.mjs` uses real Chrome windows that share one profile. It
+  checks sign-in, account switch, a hidden tab that missed a sign-out, and that
+  two tabs waking with an expired session refresh it once.
+
+```sh
+# From projects/commons/web. Builds dist/ automatically if needed (~10 s once built; pass --build after edits).
+npm run test:cross-tab-auth -- --build
+```
+
 ### Signing in
 
 Every arcade page uses the same parts from `arcade/ArcadeSignIn.jsx`:
@@ -96,6 +118,26 @@ Every arcade page uses the same parts from `arcade/ArcadeSignIn.jsx`:
 Lobbies read their session through `useArcadeSession`, which treats a Dice
 guest's anonymous session as signed out. Google sign-in everywhere on Commons
 goes through `auth/googleSignIn.js`, which always asks which account to use.
+
+## Optional laptop watchdog
+
+Run `python3 scripts/arcade-watch.py --dry-run --json` to sample API readiness,
+ingest health, pager delivery and one rotating Kids launch. Dry runs still create
+a synthetic session but never send or change state. HTTP timings include the
+document, same-origin scripts and styles, and cover. They cannot detect Safari-only
+failures, JavaScript errors or blank frames.
+
+Keep these files in `~/.config/cozy-commons/` with mode 0600. Put just the private
+ntfy.sh topic name in `arcade-watch.topic`. The optional `perf.key` holds the
+ingest read key and [tester.key](test-accounts.md) enables synthetic sign-in.
+Absent keys show as `not covered`. Keep `cozy-tester.py` beside the watchdog.
+
+`--print-launchd` emits a five-minute LaunchAgent plist using the current script
+and interpreter paths. Offline samples and sleep gaps break confirmation.
+Two consecutive failures of the same check trigger a notice, with hourly
+reminders and one recovery. A failing game is retried before rotation resumes.
+Only the latest state is kept in `~/.local/state/cozy-commons/arcade-watch.json`.
+A sleeping laptop cannot monitor Arcade or replace the server pager.
 
 ## Catalog and package versions
 
@@ -153,7 +195,9 @@ reports the result). Runs keep their history when their session is deleted.
   field names stay in this adapter and the private replay record. JSON run
   summaries use neutral keys such as `elapsed_ms`, `lines`, `pieces`, `score`,
   `level`, `won`, `kos` and `rank`. A session answers only its own game's start
-  and record calls.
+  and record calls. Numbers the movie cannot produce are left out of the summary,
+  so they never reach a standing. Scores still come from the browser, so this is
+  not cheat protection.
 - The installed Ruffle runtime rewrites package origin URLs to local asset and
   API routes. The serving code has no upstream downloader or hostname override.
 - The original website HTML, scripts, navigation, advertising and guest header
@@ -232,16 +276,34 @@ a dot, in either form. `tests/test_arcade.py` pins both.
 
 Practice is a separate, unranked mode, using the Sprint board. It is available
 to guests and signed-in players, but creates no profile, run, or standing.
-A shadow on the well shows the coach’s next two placements. The side panel
-explains the first. Results from the web worker are discarded if the live
-piece has changed. No work runs per frame and the coach never sends gameplay
-inputs.
 
-Choose Balanced, Clean stacking, T-spins, or Dig out in the coach panel.
-Changing focus replans the live piece, and Arcade remembers your selection
-on this browser. At 12 rows, or at nine rows with three covered holes, the
-coach temporarily favors survival. It resumes your chosen focus when the
-stack is safe again.
+The coach is the [Tetris engine](../projects/tetris-engine/README.md), compiled to
+WebAssembly and run in `coach/practice-worker.js`. It judges each piece after it
+locks. The movie reports only spawns, so `coach-rules.js` works out the lock from
+two boards in a row. A T resting in a T slot counts as spun.
+
+- **Hints:** one line, only for a mistake or worse, and at most one in any ten
+  locks. **Why?** explains the last piece at any time.
+- **Rank:** D–C, B–A, S or SS–U, remembered on this browser. The engine leaves out
+  what a rank has not met yet, so D–C never reads about T-Spins.
+- **Ghosts:** the next two placements. They go away after three good placements in
+  a row and return after a miss. Drills fade them step by step; the movie only gets
+  them on or off. **Test mode** hides them.
+- **Review:** at the end of a game the deep search judges the five costliest moves
+  again and shows both moves with what the engine's replay measured.
+- **Drills:** short positions for each rank in `coach/drills.js`, played on the
+  Practice page without the movie. The engine moves the pieces (`play_json`), and
+  the page sends all inputs since the spawn each time, so a replaced request loses
+  none.
+- **Drill rules:** Friends, or TETRA LEAGUE Season 2 with drills for the 180° turn
+  (`A` or its button), holding back garbage, the B2B Surge, All-Mini+ and
+  cancelling in the opener. Changing the rules starts over. Sprint Practice always
+  plays Friends: the movie has no League rules. League drills have no gravity,
+  clock or opponent, and their garbage and its holes are fixed.
+
+A newer request replaces a waiting one of the same kind, and an answer about a piece
+that has locked is dropped. No work runs per frame and the coach never sends
+gameplay inputs.
 
 Battle Practice is a separate unranked match using Classic solid garbage.
 The Sprinter builds a four-line well, the Architect looks for T-spins, and
@@ -412,6 +474,9 @@ whole API like `api.cozycommons.dev`, so do steps 2 to 4 together.
    `ARCADE_PLAYER_ORIGIN=https://play.cozycommons.dev` and redeploy. Check
    `/arcade/frame` is 404 on `api.cozycommons.dev`, `/health` is 404 on
    `play.cozycommons.dev`, and Sprint plays to its finished-run overlay.
+   Black Ops is not ready for this step: its page stays on the API host, but
+   `/launch` then sends it to the player host for its files, where
+   `PLAYER_PATH` in `origin.py` does not allow `/arcade/bo1/fridge/`.
 
 Rollback is removing `ARCADE_PLAYER_ORIGIN` from the backend. A sibling
 subdomain is same-site with Commons; Commons cookies are host-only today, so
@@ -782,7 +847,7 @@ The proxies in front of the API keep their own settings.
 ## One-click Play
 
 `/arcade/bo1` and `/arcade/mw3` open on a Play tab with the last map, mode and bots (kept in `localStorage` as
-`arcade.bo1.match` and `arcade.mw3.match`; Black Ops starts on Multiplayer, Modern Warfare 3 also keeps bot difficulty). **Play** needs no separate room step:
+`arcade.bo1.match` and `arcade.mw3.match`; Black Ops starts on Zombies, Modern Warfare 3 also keeps bot difficulty). **Play** needs no separate room step:
 
 1. `hostRoom` in `web/src/arcade/codLobby.jsx` looks for a room the player already hosts and `PATCH`es its settings.
    Otherwise it creates one. The API allows one hosted room per player.
@@ -812,7 +877,8 @@ Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) w
 
 ## Black Ops matches
 
-A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. **Play Multiplayer** passes them to the
+A Multiplayer room stores the map, mode, bots (0 to 17) and bot difficulty. The lobby offers no match without bots, because
+the game fills the teams when it is asked for none, and shows an older choice of 0 as the usual 9. **Play Multiplayer** passes them to the
 game page, and `backend/arcade/bo1_web/match.mjs` starts the match with console commands, so nobody uses the game's
 menus:
 
@@ -821,8 +887,9 @@ menus:
 - When a match ends, the host starts the next one 30 seconds later and guests rejoin.
 
 Zombies co-op uses the same page code with the game's own System Link lobby. The lobby outlives a finished game, so the
-next one starts 15 seconds later, or on **Play again**, with whoever is still there. After 4 minutes the host starts
-without anyone missing.
+next one starts 15 seconds later with whoever is still there. After 4 minutes the host starts without anyone missing.
+**Play again** on the final scores does not go back to the lobby: the host's page restarts the map in place, which keeps
+everyone connected.
 
 A friend who comes late joins the running game if the `bo1zm` build can take them in: `rex_bo1_late_join` answers 1 once
 its script patches fit the map, and the host's page then sets `party_joinInProgressAllowed`. The friend spectates and
@@ -837,21 +904,68 @@ Best rounds come from `best_by_map`; a game joined late is saved but never count
 shared `cozy-after-match.mjs`. A solo game would restart the map by itself, so the page holds it there with the game's own
 pause (`cl_paused`, which the console refuses to set) until **Play again**, which restarts the map without loading it again.
 
+**Custom rules** (`zombies-options.mjs`) are six of the game's own settings, offered only for games played alone. The lobby
+passes them as `rules=`, and the page sets all six, on or off, before every map, because the game program can stay open
+between matches. The page reads them back from the running game: a custom game is saved with `custom`, `custom_rules` and
+`last_round` but without `round`, so it never becomes a best round.
+
+**Carrying on a game played alone** (`resume=1` in `match.mjs`, not offered in the lobby yet) needs an engine with
+`bo1zm_solo_checkpoint`; an older one starts in round 1. The game writes one line at the start of each round, and the page
+keeps it in `localStorage` (`cozy-bo1-solo-run:<map>`) and gives it back before the map starts. The line goes when the game
+ends. It passes through the browser, so a game that was carried on is saved like one joined late: never as a best round.
+
+**Pausing a game played alone** (`pauseWhenAway` in `zombies.mjs`): Esc only frees the mouse in a browser, so the page holds
+the game with its own pause setting whenever the mouse is freed or the tab is hidden, and shows "Paused". A click gives the
+mouse back and goes on. A game with friends never pauses: Esc then opens a menu over the running game. Both menus have
+Resume, Fullscreen, Mute and Back to the lobby, and sit inside `#stage` so that they also show in fullscreen.
+
+**Own controls** (`controls.mjs`) are the field of view, the mouse sensitivity while aiming, inverted look, aiming that stays
+on, and the keys. The Controls tab passes them as `controls=`, and the page keeps its own copy, which the drawer can change;
+a setting changed in the lobby since the last game wins. The engine rebinds the keys itself. The game's scripts set the view
+back to 65 at every spawn and use others for camera shots, so the page only ever replaces 65 or the view it set before.
+
 Until frames flow steadily the game waits 60 seconds before it drops a silent connection, since the first frame of a map
 can take over 20 seconds.
+
+A map played alone that fails to load, or takes longer than five minutes without Fridge still thawing files, ends in a
+notice with **Start again**. So does a game that draws nothing new for three minutes at the start.
 
 If the engine aborts, the page starts itself again with the same launch details. If that happens twice within five
 minutes, it stops and says to reload, which leads back to the lobby.
 
-Between Multiplayer matches the page covers the game's lobby with its own panel (`after.mjs`): the result, kills and
-deaths, XP, unlocks and the level bar, then **Play now** or **Change map or class**. `matchReport` in `progress.mjs` compares the save from before
-the match with the newest one, and the panel redraws if the game saves late. A guest's panel waits for the host.
+Between Multiplayer matches the page covers the game's lobby with the shared `cozy-after-match.mjs` panel. `after.mjs`
+fills it from two places, and leaves a line out when the game did not report it:
+
+- `matchReport` in `progress.mjs` compares the save from before the match with the newest one: result, score, kills,
+  deaths, top weapon, XP, CoD Points, unlocks and medals. Headshots, best streak, Nemesis and match bonus come from the after
+  action report the game writes into that save. The panel redraws if the game saves late.
+- `board.mjs` reads the scoreboard and team scores from the running game every three seconds, with the two last columns that mode has in
+  the game. The last reading before the match ends is the one shown, also when the player left early and has no report.
+
+**Play now** starts the next match and **Change map or class** goes back to the lobby. A guest's panel waits for the host.
+A guest's result names the map and mode the game ran, not the ones in the link.
+`after-look.mjs` holds the Multiplayer and Zombies looks and draws their backdrops and medals, so there are no image files.
 
 Rank, unlocks, classes and killstreaks are the game's own Combat Training stats. The page saves them in
 `localStorage` (`cozy-bo1-progress:<user_key>`) and uploads changes every 30 seconds and when it closes to
 `GET/PUT /arcade/bo1/profile`, the same per-account store the web bundles use. The lobby passes a `wp.` token for it.
 If another device has played since, the account copy replaces the browser's. If two devices play at once, the first to
-save wins and the other says that its rank is not being saved.
+save wins and the other says that its rank is not being saved. When the
+browser's storage is full, the page says so and rank still goes to the account. Tabs of one browser share the `localStorage` copy: a tab
+that finds a save there it did not write stops saving, and a tab only ever uploads its own save.
+Leaving for the lobby first saves what the game wrote last and waits for the upload. A page that closes cannot wait, so the
+browser keeps the last save it sent (`:sent`) beside its own copy: while the account still holds that one, the browser's
+copy is the newer. If the account cannot be reached, the page plays on from the browser's copy and sends it on a later visit.
+
+The page refuses a save the game cannot have reached by playing (`saveProblem` in `progress.mjs`): fewer wins, draws, finished
+matches or XP, more than one loss less, or a Prestige that skips a level or keeps its XP. The game counts a loss when a match
+starts and takes that one back later. Each save is compared with the one the session started from, the last one the account
+took and the last one written. Between the account's copy and the browser's any number of matches can lie, so that check
+(`laterProblem`) allows a Prestige with matches after it. A save that cannot be read is refused too. The last good save then stays, nothing more is
+saved until the page is opened again, the player is told, and the numbers go into a performance report. A stats reset in
+the game's own menus is refused the same way. A friend whose
+host leaves, or whose connection drops, before the end gets no result on the page or in the arcade profile. The game's own
+record keeps that loss.
 
 The Black Ops page shows the rank and edits classes and killstreaks in that saved copy. `progress.mjs` holds the
 save's field offsets and the game's rules (unlock levels, prices, attachment pairs, Pro perks), read from the game's
@@ -859,28 +973,76 @@ own tables and checked byte for byte against saves the game wrote after the same
 a pick touches and leaves the rest of the save alone. One difference is deliberate: dropping Warlord keeps the first
 attachment, where the game removes both. If the save changed since the page read it, the page reloads it
 and applies the pick once more. It refuses edits while the player's game is connected to a room, because the game
-would overwrite them. Face paint, reticles, emblem and clan tag stay in the game's editor, which **Open the game's
+would overwrite them. The emblem drawing and the clan tag text stay in the game's editor, which **Open the game's
 editor** on the Loadouts tab starts without a match.
 
-`progress.mjs` lives beside the game page and the web app imports it too, so the web image copies it and both services
-must be redeployed when it changes. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
-that changes `progress.mjs` alone must touch the web app as well.
+CoD Points come only from playing and never cost real money. Camos, reticles, lenses, face paint, and the clan tag and emblem
+on a gun sell at the game's own prices at any level. Weapons and perks still unlock by level. The Gold camo costs 50,000
+points and needs Prestige 1, and the last four face paints need 4, 8, 12 or 16 others first, as in the game. The game's four
+hidden Prestige 11 paints are not offered.
+
+**Prestige.** The page offers the next Prestige once the save holds the game's full 1,262,500 XP, never while the player's game
+is connected to a room. After a confirmation the lobby copies the save to the player's own `web-profiles/bo1-before-prestige`
+(`save/prestige-<n>.bin`, one per Prestige), reads the copy back, and opens the game page with `match=prestige`, the Prestige
+the copy was made from and its revision. The game page checks all of that again, because the game's own
+`exec mp/prestige_reset.cfg` resets most of the rank at any level. It saves only a finished reset that kept the record, and
+otherwise leaves the old rank in place. To put a rank back, write the copy to `web-profiles/bo1` with the game closed.
+
+`progress.mjs` and `parts.mjs` live beside the game page and the web app imports them too, so the web image copies them and both services
+must be redeployed when they change. Coolify redeploys the frontend only for changes under `projects/commons/web/`, so a pull request
+that changes only those must touch the web app as well.
 
 This needs a `bo1mp` build with the exports that `supportsMatches` checks. With an older build the page says so and
 players use the game's System Link menus. Both `bo1mp` and `bo1zm` load from `bin/web/` in the newest of the player's
-own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together.
+own `bo1-*` Fridge libraries that has a `bin` area, so publish both builds together. A [test account](test-accounts.md)
+also reads its owner's `bo1-*` libraries. A library shared with anyone else stays hidden.
 
-`bin/web/` can also hold `shader-pack-bo1mp.bin.gz` and `shader-pack-bo1zm.bin.gz`, the shaders the game would otherwise
-translate while you play. The page fetches the pack once per `shaderPackVersion` and gives up five seconds after the
-game's own code is ready. The engine checks every entry and skips the ones it cannot use. Packs come from the player's
-game files, so they stay in Fridge. Raise `shaderPackVersion` in `cozy_bo1_shell.html` when you publish new ones.
+`bin/web/` can also hold packs that spare the game work while you play. The page fetches three for the map it starts on:
 
-`pipeline-pack-bo1mp.bin.gz` and `pipeline-pack-bo1zm.bin.gz` sit beside them and list the draw setups a match uses. The
-engine prepares those while the match loads, so the first fight does not stop to build them. Publish both kinds together:
-a list only helps with the shaders it was recorded with.
+- `shader-pack-bo1mp-common.bin.gz` or `shader-pack-bo1zm-common.bin.gz`: shaders most maps share, already translated.
+- `shader-pack-<map>.bin.gz`: the rest of that map's shaders.
+- `pipeline-pack-<map>.bin.gz`: the draw setups that map uses. The engine prepares them while the match loads.
+
+Each pack is fetched once per `shaderPackVersion`, and the page gives up five seconds after the game's own code is ready.
+The engine checks every entry and skips the ones it cannot use. A map without packs builds its own list as it is played.
+Packs come from the player's game files, so they stay in Fridge. Publish shader and pipeline packs together, because a list
+only helps with the shaders it was recorded with, and raise `shaderPackVersion` in `cozy_bo1_shell.html` when you do.
+
+While players wait in a room, the lobby can download the map for them. Each player turns it on with **Get maps ready while I
+wait**, because a desktop browser cannot tell a phone hotspot from a home line, and a map is 300 to 600 MB. The browser
+remembers the choice. The lobby then embeds `/arcade/bo1/web/keep` hidden, because the
+game reads its files from a browser store that belongs to the API address. `keep.mjs` fetches the 1 MB parts listed in
+`parts.mjs` under the names the game uses, checks each against the library's manifest, and tells the lobby how far it
+is. The lobby posts that to `/arcade/bo1/rooms/{code}/files`, and the party list shows it. 100% means that every part was
+found in the store afterwards. Only players in the room see these numbers. The host can always start.
+
+- The lists are recorded from first visits, for every map a room can pick. A new Multiplayer map gets the common parts and
+  its own file, the game loads the rest, and the lobby says "Main files ready" instead of "Map ready". A new Zombies map gets
+  no early download until it has a list. Scenery pictures come last, because Zombies loads most of them during play.
+- Phones, mobile data and data saving are not offered it. After a failure the lobby tries again after 5 seconds, 30
+  seconds and then every 2 minutes. When the browser has no room, or runs out part way, it
+  stops for that map.
+- Safari gives an embedded page a store of its own, so only Chromium browsers do this. Firefox has not been tested.
+- The store is trimmed to 1.5 GB: files of older versions first, then the parts downloaded longest ago, even if that map was played recently. Nothing is dropped while a game is open
+  (the game page holds the `cozy-bo1-playing` lock), and then nothing is downloaded that would pass the limit. One room at a
+  time downloads (`cozy-bo1-keeping`), so two open rooms cannot throw out each other's map. Saves and settings are kept elsewhere and never touched.
 
 Each Multiplayer match is also saved to the arcade profile (see below) when the game returns to its menus, and saved again
 if the game writes its numbers late. A match that ended before anyone scored is not saved.
+
+The page's `window.__cozyPerf` adds the Black Ops engine's own numbers to the shared contract, and reports null for whatever an
+older build does not export: `viewangles` as `[pitch, yaw]`, `alive` (Zombies only) and `health`, the raw counters of
+`rex_bo1_probe` (`session`), `rex_webgpu_health` (`gpu`) and `rex_web_io_stat` (`io`). No build reports `position` yet.
+`backend/arcade/bo1_web/perf.mjs` builds it.
+
+`hitches()` lists the frames of 25 ms or more since `resetWindow()`, each with a `cause`, the map, round and view, and how long
+the page itself was busy (`loaf_ms`), with the script that took longest (`loaf_script`; the engine shows as `blob`). Time that a
+long animation frame spent waiting for the GPU does not count. `hitchSummary()` groups them by cause and adds the worst five; `snapshot()` carries it as
+`hitch_summary`. Builds that export `rex_webgpu_hitch_read` name the cause themselves. For older builds the page compares the
+engine's counters around each slow frame, which is less exact: it can miss one late picture between two refreshes, reports
+null for `textures_uploaded`, `swap_wait_ms` and the fields from `worker_busy_ms` on, and may blame shaders that compiled in the background.
+
+The lobby offers no Play while the player's Fridge has no Black Ops library. The page takes game files from Fridge only.
 
 ## Battlefront rooms
 
@@ -893,7 +1055,8 @@ The host's browser runs the battle. `backend/arcade/openbf_rooms.py` keeps the l
   site does not see battles the host starts inside the game, so guests press Play for those. They can also press it sooner.
   Quick Play joins only a battle whose host is connected, or your own.
 - **Kick and ban:** opening or polling a room does not bring a kicked player back. **Join again** (`POST /rooms/{code}/join`)
-  does, a minute after the kick at the earliest. A ban lasts as long as the room. Modern Warfare 3 rooms work the same way.
+  does, a minute after the kick at the earliest. A ban lasts as long as the room. Modern Warfare 3 and Black Ops rooms work the same way.
+  Modern Warfare Remastered rooms do too, but have no ban.
 - **Versions:** players on different engine builds cannot play together. The host's `/launch` stores the SHA-256 of
   `web/openbf/pkg/game_bg.wasm` from the active package, and `compatible` compares it with the package active now, as far
   as the API process has loaded it. Opening the game loads it, so the guest's own `/launch` is the last check. Quick Play
@@ -1021,8 +1184,41 @@ reports.next();                                                   // the next ma
 - **Never holds:** chat, typed text, player names, room codes or addresses. A field not in the format is refused, and links
   and long tokens are cut out of error texts. The row names the account, so a slow PC can be told from a slow map.
 - **Limits:** 16 KiB, 10 a minute and 200 a day per player. A match's later report replaces its earlier one. A failed one is dropped.
-- **Kept:** 30 days, as `arcade.performance` in `analytics_events`. Old ones are deleted when a new one arrives, at most once an hour.
+- **Kept:** 30 days, as `arcade.performance` in `analytics_events`. Old ones are deleted when a new one arrives, at most once an hour,
+  together with old `arcade.load` rows.
 - **Read by:** admins, on the analytics page or with the agent tool `arcade_performance`.
+- **Checked by:** `scripts/test-perf-platform.sh`, which runs these tests, the Fridge wait tests and the Kids Arcade load run in
+  headless Chrome.
+
+### Loads and photo codes
+
+How long a game takes to open, and what went wrong when it did not, is a second kind of report. `/arcade/kids` sends one per
+shelf and game load, and `/arcade`, `/arcade/bo1` and `/arcade/openbf` send one per launch, to
+`POST /arcade/telemetry/load`, for signed-in players.
+
+- **One trace per load.** Every request of a load carries `X-Request-ID: cz-<trace>-<n>`, and the report names the trace
+  and the last id, so a report leads to the API's own log lines.
+- **Photo codes.** A load that is stuck or failed shows `CZ-XXXX-XXXX · 14:02 UTC · build 5a7d1c7` next to **Try again**,
+  and so does a page whose code did not download. The page makes the code itself, so it works without a network.
+  `cozy perf code CZ-XXXX-XXXX` ([CLI](../packages/cozy-cli/README.md)) reads it back.
+- **Screenshots.** In every shared web build, incident QR codes carry the photo code, UTC time and build. The photo code
+  identifies the stage and error even offline. In Kids, tap the corner code to copy launch timings, checks and browser details.
+- **A frame that never comes.** On 2026-12-27 every new frame in one Safari tab stayed blank until the page was loaded again.
+  Kids now reports it, loads the page again by itself at most every 5 minutes, and comes back to the game.
+- **Someone is told.** With ntfy configured, online failures on these screens [page the team](../projects/perf/README.md#the-pager). A game that opens as its own page,
+  and the Halo and Modern Warfare lobbies, do not report their failures yet.
+- **Build.** The web image writes its commit into `<meta name="cozy-build">` in `index.html`. A local build has none, so its
+  stamp shows the bundle hash and its report leaves the build out.
+- **Read by:** admins, at `GET /arcade/telemetry/load` with `game`, `trace`, `build`, `days` and `limit`, or with `cozy perf inbox`.
+
+- **Second copy.** With `VITE_PERF_INGEST_URL` set, the same facts also go to the [perf inbox](../projects/perf/README.md), which groups them
+  into issues and does not need the VPS. It also gets loads of people signed out and pages whose code did not download.
+
+### Compressed package files
+
+The API makes `.gz`, `.zst` and `.br` copies of a package's scripts and wasm after it unpacks one. An archive may bring its own, named after the
+file, such as `files/<digest>.zst`. Each is expanded and compared with its file first. One that differs, or belongs to no file, is dropped, and the
+API makes its own.
 
 ### Find and fix a slow game
 
@@ -1135,8 +1331,10 @@ Keep game names and game art out of the shared file.
 
 Members who dump and patch their own cartridges can keep their saves in Cozy Commons. `/arcade/saves` (`ArcadeSaves.jsx`)
 shows them, and Manic EMU on iOS syncs with them. `backend/arcade/save_vault.py` holds the store, `vault_routes.py` the
-routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reader, and migrations
-`0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql` and `0119_dice_arcade_browser_play.sql` the tables.
+routes, `handheld.py` the browser player's routes, `pokemon_saves.py` the [Pokémon web game's](#pokémon-progress-between-devices),
+`gen3_save.py` the save reader, and migrations
+`0115_dice_arcade_save_vault.sql`, `0117_dice_arcade_vault_roms.sql`, `0119_dice_arcade_browser_play.sql`,
+`0120_dice_arcade_save_carry_over.sql`, `0122_dice_arcade_device_saves.sql` and `0123_dice_arcade_game_saves.sql` the tables.
 
 - **Adding a game:** the player picks a dump and, if it needs one, a `.ups`, `.bps` or `.ips` patch. `romPatch.js` applies it in
   the browser and checks the result (`.ips` has no checksum). The page sends 2 MiB parts to `PUT /arcade/vault/uploads/{id}`,
@@ -1144,20 +1342,30 @@ routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reade
   header. It takes `.gba`, `.gbc`, `.gb` and `.nds`. Limits are 32 MB a game, because the bucket takes files up to 40 MiB, 10 games a player and 8 uploads at once. Parts wait on the API's disk, so a deploy ends an
   upload. Game files are in Storage for now, with Matthew's approval, because Fridge cannot take a browser upload yet. They
   are not end-to-end encrypted, only the player can download them, and nothing shares them.
-- **Games from Fridge:** ROMs in the player's own Cozy Fridge also show up, never from a library shared with them. Publish `.gba`, `.gbc`,
+- **Games from Fridge:** ROMs in the player's own Cozy Fridge also show up, never from a library shared with them, except that a [test account](test-accounts.md) sees its owner's. Publish `.gba`, `.gbc`,
   `.gb` or `.nds` files with `--app arcade --label roms` (or `roms-...`). Files can be up to 64 MiB, or 512 MiB for
   Nintendo DS, so a larger DS game plays from here. A game is its ROM's sha256, so a new patch version is a new
   game. Its saves stay after the ROM leaves Fridge.
+- **Pictures:** a `.png`, `.jpg` or `.webp` of up to 2 MiB in the same `roms` libraries, or in one of its own such as `roms-covers`, is the cover of the game with
+  the same name. Case, region tags in brackets, version numbers and the words Pokemon and Version do not count. The newest library wins. The Saves page, the
+  browser player and Manic EMU show it, and only the player can read it. Manic asks for it outside `/arcade`, at `/assets/romm/resources/cozy/`, with its device password.
+  Never put a publisher's art in Git or a package.
 - **Manic EMU:** its RomM setting takes the server `<api>/arcade/vault/romm`, any username, and a device password from the page.
   Only the RomM calls Manic makes exist here. It needs Manic Premium, and in version 2.1.0 the player pushes and pulls by hand.
   Only games downloaded from this server sync.
 - **History:** every battery save is its own file, apart from browser autosaves (below) and what a full vault drops. The game's *current* save is the one devices load.
   `GET .../api/saves` returns only that one.
-- **On hold:** a push does not become current when it is blank, or when the current save has a
-  Generation 3 save counter and the push has none, or has the same trainer without a higher counter. It goes into the history, and the page
-  asks the player. This covers FireRed, Emerald and hacks that keep their save layout, such as Radical Red. Sending a save the
-  vault already has changes nothing. Other games have no counter, so their newest push is current.
+- **On hold:** a push does not become current when it is blank, when the current save has a
+  Generation 3 save counter and the push has none, or has the same trainer without a higher counter, or when the phone missed
+  the current save. It goes into the history, and the page asks the player. The counter covers FireRed, Emerald and hacks that
+  keep their save layout, such as Radical Red. Sending a save the vault already has changes nothing.
+- **What a phone has:** for each game the vault remembers the last current save a device sent or loaded, and the last save it
+  sent. A push is held when the current save is neither, until that device loads the current save or the player chooses the held
+  one. The first push from a device that never sent or loaded a save for that game is held only if the current save has no
+  counter. A device that loads a save and then loses it on the way counts as having it. After rolling the API back to before
+  0122 and forward again, empty `arcade_vault_device_saves`, because the old code does not update it.
 - **Restore:** the chosen save becomes current with a new time, so devices see it as newest.
+- **Carry over:** `POST /arcade/vault/games/{id}/saves/carry-over` copies another same-platform game's current save to become this game's current save (leaving the old game untouched and keeping any previous current save in this game's history). Blank saves are refused and copying identical bytes twice adds nothing. The page sends the current save it showed, and if another has arrived since, that one stays current and the copy waits in the history. Uploaded ROMs record their 4-character `cartridge_code` when present so the Saves page lists those games first. Hacks of one game share a code, so only a similar name is called a likely earlier version.
 - **Save states:** the last one for each name is kept, 20 a game. They only work in the emulator that made them.
 - **Limits:** 1 MiB a save (8 MiB and 1 KiB for Nintendo DS), 8 MiB a state, 300 new saves a day. Before
   compression there is 512 MiB for saves from phones and the Saves page (about 4,000 Game Boy Advance saves), 256 MiB for
@@ -1174,6 +1382,42 @@ routes, `handheld.py` the browser player's routes, `gen3_save.py` the save reade
 - **Passwords:** 10 devices a player. Only a hash is stored, the page shows a password once, and removing the device stops it at
   once. A device password reaches only the RomM routes, and signing out of Cozy Commons does not end it.
 
+### Reading Generation 3 party and PC boxes
+
+Each Generation 3 save row on `/arcade/saves` shows a **Pokemon** button (`SaveBoxes.jsx`) when the vault recognised a
+Generation 3 save counter and full 128 KiB battery save. Opening it downloads that save's bytes in the browser and lazily
+loads `gen3Boxes.js` and `gen3Species.js` to display the player's party, PC boxes, and species/nickname search (for example
+"Box 3, row 2, slot 4"). It is read-only and never modifies saves or bundles game sprites or logos.
+
+- **Format references (written clean-room from specs and headers):**
+  - Bulbapedia: *Save data structure (Generation III)*, *Pokémon data structure (Generation III)*, *Pokémon data substructures
+    (Generation III)*, and *Character encoding (Generation III)* (CC BY-NC-SA 2.5 documentation reference).
+  - `pret/pokefirered` and `pret/pokeemerald`: vanilla FireRed/LeafGreen and Emerald `SaveBlock1`, `SaveBlock2`, `PokemonStorage`,
+    checksum section sizes, and English `charmap.txt`.
+  - `Skeli789/Complete-Fire-Red-Upgrade` (CFRU; non-commercial source read for format layout only, no code copied): `src/save.c`,
+    `src/pokemon_storage_system.c`, `include/new/pokemon_storage_system.h`, `include/pokemon.h`, and `bytereplacement`.
+  - `Skeli789/Dynamic-Pokemon-Expansion` (`include/species.h`, WTFPL-2.0) and `Zannael/PUSE` (`backend/data/games/radical-red-4.1/pokemon.txt`,
+    `species_growth_rates.json`, and `backend/data/profiles/radical-red-4.1.json`, MIT): Radical Red 4.1 species IDs (1–1375),
+    growth rates, and verified layout cross-check. Its item list, in `gen3Items.js`, matches the one in `radicalred-savehack`.
+- **CFRU facts proven directly from source:**
+  - `src/save.c` expands `SECTOR_DATA_SIZE` from `0xF80` (3,968) to `0xFF0` (4,080), sets checksum lengths to `0xF24` (sec 0),
+    `0xD98` (sec 4), `0x450` (sec 13), and `0xFF0` (all others), stores parasite data in the unchecked tails of sectors 0, 4,
+    and 13, and writes expanded RAM across physical sectors 30 and 31 (`SAVE_BLOCK_PARASITE + 0xEC4`).
+  - `bytereplacement` (`##Decryption##`) and `include/pokemon.h` disable substructure shuffling (`GetSubstruct` forced to order 0)
+    and XOR encryption (`EncryptBoxMon` / `DecryptBoxMon` NOPped), storing party Pokémon unencrypted (100 bytes) with `u16 backupSpecies`
+    at `0x1C` instead of a checksum.
+  - `include/new/pokemon_storage_system.h` and `src/pokemon_storage_system.c` pack 25 PC boxes of 30 `CompressedPokemon` records
+    (58 bytes each, unencrypted, no per-Pokémon checksum): Boxes 1–19 in logical sections 5–13, Boxes 20–22 in physical sectors
+    30–31 (`[30, 2828..4080)` and `[31, 0..3968)`), Boxes 23–24 in logical sections 2–3 (`[2, 3864..4080)` and `[3, 0..3264)`),
+    Box 25 in logical section 0 (`[0, 176..1916)`), and box names in section 13 starting at `0x3C4` (forward for Boxes 1–14,
+    backward for Boxes 15–25).
+- **Assumptions not tested against a real Radical Red save here:**
+  - Synthetic saves alone were used in tests because no commercial ROM or player save is kept in this public repository.
+  - Radical Red 4.1 is assumed to keep the standard `0x08012025` sector signature, the CFRU box pointer table above, the
+    shiny threshold `< 8`, and `PID % 25` nature (corroborated by PUSE's Radical Red 4.1 ROM audit, not independently tested on a
+    real save dump here). Earlier Radical Red versions or other CFRU hacks with custom signatures, different species ID tables,
+    or custom box pointer relocations may mislabel high species IDs or return "Cannot read this save."
+
 ### Playing in the browser
 
 The `handheld` web bundle plays Game Boy, Game Boy Color, Game Boy Advance and Nintendo DS games. The Saves page shows Play
@@ -1185,8 +1429,9 @@ player. Anything else gets 401, so a logged or copied `vault_api` address opens 
 
 | Request under `vault_api` | Answer |
 | --- | --- |
-| `GET /games` | `{fridge, games: [{id, name, platform, sha256, bytes, playable, save}]}`. `platform` is `gb`, `gbc`, `gba` or `nds`. `save` is `{id, sha256, created_at}` or null. `fridge: false` means Cozy Fridge did not answer, so its games are not playable now |
+| `GET /games` | `{fridge, games: [{id, name, platform, sha256, bytes, playable, save, cover}]}`. `platform` is `gb`, `gbc`, `gba` or `nds`. `cover` is null, or changes with the picture. `save` is `{id, sha256, created_at}` or null. `fridge: false` means Cozy Fridge did not answer, so its games are not playable now |
 | `GET /games/{id}/rom` | The game file. `Range` works for a game in Fridge. A game added on the page ignores it and answers 200 with the whole file |
+| `GET /games/{id}/cover` | The player's own picture for the game. 404 when there is none, 503 while Fridge fetches it |
 | `GET /games/{id}/save` | The current save, with its id in `X-Cozy-Save`. 404 when there is none |
 | `PUT /games/{id}/save?based_on=<save id or 0>` | Raw save bytes. `{save, current}`. Add `&chosen=true` when the player picked this save |
 | `POST /renew` | `{vault_api, fridge_api, expires_at}` with a new ticket |
@@ -1213,6 +1458,24 @@ player. Anything else gets 401, so a logged or copied `vault_api` address opens 
 
 Files are gzipped in the private `arcade-packages` bucket under `save-vault/{user}/`. Delta has no open sync, so its players
 download and upload `.sav` files on the page.
+
+### Pokémon progress between devices
+
+The `pokemon-gen1` web bundle keeps its progress in the same vault, under
+`#vault_api=/arcade/w/{ticket}/arcade/pokemon-gen1/vault`. It needs the launch ticket and the profile token, as above.
+
+| Request under `vault_api` | Answer |
+| --- | --- |
+| `GET /games` | `{games: [{id, slot, save}]}`, always with the slots `red`, `blue`, `yellow`, `firered` and `explore`. `save` is `{id, sha256, created_at}` or null |
+| `GET /games/{id}/save` | The current progress, with its id in `X-Cozy-Save`. 404 when there is none |
+| `PUT /games/{id}/save?based_on=<save id or 0>` | One slot's progress, up to 4 MiB. `{save, current}`. Add `&chosen=true` when the player picked it |
+| `POST /renew` | `{vault_api, fridge_api, expires_at}` with a new ticket |
+
+- **Format:** JSON with `cozyG1R: 2` and `game: <slot>`. The API reads `about.trainer` and `about.play_seconds` for the Saves
+  page and stores the rest unread. Anything else gets 422. It holds progress only, never game files.
+- **Slots:** each is a vault game on the platform `g1r`, made on the first `GET /games`. The Saves page lists a slot once it has
+  progress, and can restore or download it but not upload to it. RomM devices and the `handheld` player never see these games.
+- **Two devices with newer progress:** `based_on` keeps both, as above, and the game asks which one to continue.
 
 ## Modern Warfare 3 rooms
 
@@ -1292,6 +1555,19 @@ Restart verification: a local Chromium run played the original Sprint movie to t
 A package manifest (version 3) can also carry asset-free standalone WebGL/WASM bundles (`"kind": "web_bundle"`, `"web_root": "web/<game_id>/"`, `"entry": "web/<game_id>/index.html"`), such as the open-source OpenCE WebGL 2 engine for Halo: Combat Evolved. Players supply their own media locally in browser OPFS storage; no copyrighted game files are stored or served.
 
 - **Kids shelf:** a game in the `Kids` group may set `"age_band"` to `"toddler"` (made for ages 1½ to 3) or `"older"`. The Parent Corner age setting on `/arcade/kids` filters by it; a game without one counts as older. When a web bundle loads, the shelf posts `{type: "cozy-mute", muted}` to it, and the game must follow that setting. The shelf is a meadow: games listed in `PLACES` (`kidsArt.jsx`) get their own spot, and every other Kids game rides the train, with its cover in the wagon unless `TOYS` has art for it. The last game list is kept in `localStorage` so repeat visits show it before the API answers.
+- **One loading screen for every game:** the game's own picture fills with colour as its files arrive, with its colours, its words, a percentage, a slow message and Try again.
+  - `game_loading.py` puts it first in each web game's page, so it shows before anything of the game has arrived. It lists the files the page starts with, and `cozy-load.js` counts them. A game needs no code for this, and the screen leaves once the game has drawn three frames.
+  - A game that loads more by itself says so: `<meta name="cozy-load" content="14">` (how much comes later, against 1 for its files), then `cozyLoad.plan({engine: 3, world: 6})`, `cozyLoad.step('engine', 0.4, 'Starting the engine')`, `cozyLoad.ready()` or `cozyLoad.fail('Why')`. `cozyLoad.again(...)` brings it back for a second load. Progress never goes back, and a step that cannot count its work moves by how long it took last time.
+  - Colours and words are in `game_web/cozy-load-themes.json`. A game without a line there still gets its picture and plain words.
+  - `/arcade/kids` and the Flash cabinet draw the same screen (`GameLoading.jsx`) from the messages `cozy-game-progress`, `cozy-game-ready` and `cozy-game-failed`. `frame.js` sends them for Flash games.
+  - Halo, Battlefront and Modern Warfare draw their own until their page has that `<meta>`. Black Ops has its own page.
+- **Kids games stay on the device, across releases too:** `kids_files.py` moves the scripts, styles and voice clips a Kids page starts with to `/arcade/b/{sha256}.{ext}`, so a new release downloads only the files it changed.
+  - An import map sends each moved module's own imports on. The page's entry module (`game.js`) stays at `/arcade/v/{digest}/assets/`, so browsers without import maps still work. So does any script that uses `import.meta`, `import()` or `currentScript`.
+  - `/arcade/b/` serves only files of Kids games in a loaded or active package. Everything else needs its package version.
+  - `cozy-kids-boost.js` keeps voice clips in `CacheStorage`. The chosen language comes first, and the others wait until it is complete. Once per release, a page of the active version drops the clips missing from `/arcade/v/{digest}/cozy-kids-voices.json`. Before each one it asks `/arcade/v/{digest}/cozy-kids-active` whether its version is still active, and stops if a newer one has gone live.
+  - The shelf preloads the scripts most games share through a hidden frame, `/arcade/w/kids-warm`, because Safari has no `rel=prefetch`.
+- **Leaving a Kids game:** the shelf always shows Home, also while it waits for a game to answer, and Try again once that is slow. An open game has its own history entry, so Back returns to the shelf. With the hold-to-exit lock on, Back keeps a running game open and says to hold Home.
+- **Who can play Kids games:** every signed-in account. Only games that read a player's Fridge files, such as Pokémon, need sharing, on `/fridge?view=sharing`.
 - **Unlisted by default:** `web_bundle` entries are excluded from the Flash/Rstris catalog endpoints (`/arcade/package`, `/arcade/guest/catalog`) and cannot be launched through Ruffle `/arcade/sessions`.
 - **Admin share management (API origin only, verified Commons admins):**
   - `POST /arcade/web-shares` (or MCP tool `arcade_create_web_share`) mints a 16-character URL-safe capability code (96 bits of OS entropy) pinned to a package version digest with a bounded TTL (`1..8760` hours, default `168`), returning `https://<player-origin>/arcade/s/{code}/` once.

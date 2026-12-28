@@ -38,7 +38,8 @@ export function keepCook(cook) {
 }
 
 async function request(path, { method = 'GET', body } = {}) {
-  const { data } = await commonsSupabase().auth.getSession();
+  const client = commonsSupabase();
+  const { data } = client ? await client.auth.getSession() : {};
   const token = data?.session?.access_token;
   if (!token) throw new Error('Sign in to keep your cooks.');
   const response = await fetch(`${getUrl()}/chefs${path}`, {

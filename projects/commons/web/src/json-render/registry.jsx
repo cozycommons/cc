@@ -78,8 +78,8 @@ function TabsView({ tabs, defaultTab = tabs[0].id, children }) {
   const panels = React.Children.toArray(children);
   const tabValue = id => `${prefix}-${id}`;
   return <Tabs defaultValue={tabValue(defaultTab)}>
-    <TabsList aria-label="Views">
-      {tabs.map(({ id, label }) => <TabsTab key={id} value={tabValue(id)}>{label}</TabsTab>)}
+    <TabsList aria-label="Views" className="flex-wrap gap-y-0">
+      {tabs.map(({ id, label }) => <TabsTab key={id} value={tabValue(id)} className="max-w-full whitespace-normal">{label}</TabsTab>)}
     </TabsList>
     {tabs.map(({ id }, index) => <TabsPanel key={id} value={tabValue(id)}>{panels[index]}</TabsPanel>)}
   </Tabs>;

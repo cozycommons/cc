@@ -59,7 +59,9 @@ files a Cloudflare Worker serves itself. `AGENTS.md` holds the rule.
     owner's own choice.
 13. Agents connected to Commons MCP can list and search their member's objects
     and propose a thaw, a pin or a grant. A proposal does nothing until the
-    member approves it on `/account#fridge`. Agents never receive file contents,
+    member approves it on `/account#fridge`. The one exception is `fridge share`
+    on the member's own machine, which changes what someone can open at once, but
+    only for people the member already added. Agents never receive file contents,
     download links, original file names or error text from storage providers.
 14. A machine that belongs to another member never receives a job, key or
     plaintext for objects it was not granted, even if that member controls the

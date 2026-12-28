@@ -9,7 +9,8 @@ import Fridge from './Fridge.jsx';
 import {
   accountRequest, commonsSupabase, returnToFromReferrer, safeReturnTo, showCommonsProfile, signInToCommons, signOutOfCommons, useCommonsIdentity,
 } from '../components/commonsIdentity.js';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
+import '../design/commons-theme.css';
 import './account.css';
 
 // Avatars share Dice's bucket and `<uid>/` policy, so a photo set here is the Dice photo too.
@@ -493,6 +494,8 @@ function SignedInAs({ profile, onSwitch }) {
   };
   return <section aria-label="Signed in" className="cc-account-section cc-account-session">
     <p>Signed in as <strong>{profile.email || profile.display_name}</strong></p>
+    <p>Commons user ID: <code>{profile.user_id}</code></p>
+    <p><a href="https://apps.cozycommons.dev/manage">Manage Cozy Apps you own</a></p>
     <div className="cc-account-confirm">
       <button type="button" className="cc-button cc-button--secondary" disabled={busy} onClick={() => run(onSwitch, 'Could not start sign-in.')}>Switch account</button>
       <button type="button" className="cc-button cc-button--ghost" disabled={busy} onClick={() => run(signOutOfCommons, 'Could not sign out.')}>Sign out</button>
@@ -512,10 +515,10 @@ export default function Account({ navigate = defaultNavigate } = {}) {
   const explicitReturn = safeReturnTo(new URLSearchParams(search).get('next'));
   const returnTo = explicitReturn || returnToFromReferrer();
   useEffect(() => {
-    document.body.classList.add('cc-account-body');
+    document.body.classList.add('commons-theme', 'cc-account-body');
     const previous = document.title;
     document.title = 'Account · Cozy Commons';
-    return () => { document.body.classList.remove('cc-account-body'); document.title = previous; };
+    return () => { document.body.classList.remove('commons-theme', 'cc-account-body'); document.title = previous; };
   }, []);
   useEffect(() => {
     if (status !== 'signed-in' || !explicitReturn || redirected.current) return;
@@ -547,7 +550,7 @@ export default function Account({ navigate = defaultNavigate } = {}) {
           <p className="cc-account-muted">Just want to play? <Link to="/arcade">Play Arcade as a guest</Link>.</p>
           {error && <p className="cc-notice cc-notice--error" role="alert">{error}</p>}
         </section>
-          : <><SignedInAs profile={profile} onSwitch={() => signInToCommons(returnTo)} /><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /><Fridge search={search} /></>}
+          : <React.Fragment key={profile.user_id}><SignedInAs profile={profile} onSwitch={() => signInToCommons(returnTo)} /><Profile profile={profile} /><Agents /><LinkedAccounts hash={hash} search={search} navigate={navigate} /><Fridge search={search} /></React.Fragment>}
     </main>
   </div>;
 }

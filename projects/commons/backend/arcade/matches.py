@@ -5,6 +5,7 @@ comes from the session or token, never from the body.
 """
 from __future__ import annotations
 
+import gzip
 import json
 import math
 import re
@@ -15,16 +16,25 @@ from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import bearer, current_user
-from . import bo1_rooms, halo_rooms, mw3_rooms, openbf_rooms, wire
+from . import bo1_rooms, halo_rooms, mw3_rooms, openbf_rooms
+from .player_profiles import (
+    PlayerInactive,
+    ProfileCardUpdate,
+    build_player_passport,
+    invalidate_players_cache,
+    list_arcade_players,
+    resolve_player_handle,
+    update_profile_card,
+)
+from .save_vault import SaveVault
 from .shares import SHARE_CODE_RE, shared_web_shares
-from .external_services import character_url
 from .store import MatchLimit, MatchRefused, Store
-from .web_profiles import verify_launch_ticket, verify_profile_token
+from .web_profiles import WebProfileStore, shared_web_profiles, verify_launch_ticket, verify_profile_token
 
 MAX_BODY_BYTES = 8 * 1024
 MAX_EXTRAS = 16
@@ -51,6 +61,7 @@ PAGE_FILES = {
         "cozy-frame-drops.mjs",
         "cozy-perf-report.mjs",
         "cozy-perf-auto.mjs",
+        "cozy-load.js",
         "cozy-relay.mjs",
     )
 }
@@ -254,6 +265,7 @@ def save_result(state: Store, user_id: str, match_id: UUID, match: MatchResult, 
     if rank is not None:
         gained = match_xp(1, saved["result"] == "won", saved["kills"])
         rank = {**rank, "gained": gained, "level_before": level_of(rank["xp"] - gained)}
+    invalidate_players_cache(state)
     return {"match": labelled(saved), "rank": rank}
 
 
@@ -278,6 +290,19 @@ def match_store(request: Request) -> Store:
 def share_store(request: Request):
     existing = getattr(request.app.state, "arcade_web_shares", None)
     return existing if existing is not None else shared_web_shares(getattr(request.app.state, "mcp_supabase", None))
+
+
+def web_profile_store(request: Request) -> WebProfileStore:
+    existing = getattr(request.app.state, "arcade_web_profiles", None)
+    return existing if existing is not None else shared_web_profiles(getattr(request.app.state, "mcp_supabase", None))
+
+
+def save_vault_store(request: Request) -> SaveVault | None:
+    existing = getattr(request.app.state, "arcade_save_vault", None)
+    if existing is not None:
+        return existing
+    client = getattr(request.app.state, "mcp_supabase", None)
+    return SaveVault(client) if client is not None else None
 
 
 def token_user(request: Request, game: str) -> str:
@@ -334,9 +359,20 @@ def history(state: Store, user_id: str, game: str) -> JSONResponse:
     }, headers=HEADERS)
 
 
-def page_file(name: str) -> FileResponse:
-    return FileResponse(PAGE_FILES[name], media_type="text/javascript; charset=utf-8",
-                        headers={**HEADERS, "Cross-Origin-Resource-Policy": "same-origin"})
+_PAGE_FILE_CACHE: dict[str, dict[str, bytes]] = {}
+
+
+def page_file(name: str, accept_encoding: str = "") -> Response:
+    from compression import negotiate_memory, precompress_memory
+    cached = _PAGE_FILE_CACHE.get(name)
+    if cached is None:
+        cached = precompress_memory(PAGE_FILES[name].read_bytes())
+        _PAGE_FILE_CACHE[name] = cached
+    encoding, body = negotiate_memory(accept_encoding, cached)
+    headers = {**HEADERS, "Cross-Origin-Resource-Policy": "same-origin", "Vary": "Accept-Encoding"}
+    if encoding:
+        headers["Content-Encoding"] = encoding
+    return Response(body, media_type="text/javascript; charset=utf-8", headers=headers)
 
 
 router = APIRouter()
@@ -354,20 +390,49 @@ async def get_matches(game: str, request: Request, state: Store = Depends(match_
 
 
 @router.get("/player")
-def get_player(user=Depends(current_user), state: Store = Depends(match_store)):
+def get_player(request: Request, user=Depends(current_user), state: Store = Depends(match_store)):
     user_id = str(user.id)
-    totals = state.match_totals(user_id, BEST_EXTRAS)
-    runs = state.runs(user_id, finished_only=True)
-    profile = state.profile(user_id)
-    return JSONResponse({
-        "name": state.display_name(user_id),
-        "nickname": profile["settings"]["nickname"],
-        "avatar": profile["avatar"] or wire.DEFAULT_AVATAR,
-        "character_url": character_url(user_id),
-        "games": [summarize(title, totals) for title in TITLES],
-        "recent": [labelled(row) for row in state.matches(user_id, None, RECENT_SHOWN) if row["game"] in GAMES],
-        "tetris": {"standings": state.standings(user_id), "runs": runs[:RECENT_SHOWN]},
-    }, headers=HEADERS)
+    passport = build_player_passport(
+        state,
+        web_profile_store(request),
+        save_vault_store(request),
+        user_id,
+        viewer_user_id=user_id,
+    )
+    return JSONResponse(passport, headers=HEADERS)
+
+
+@router.put("/profile/card")
+def put_profile_card(payload: ProfileCardUpdate, user=Depends(current_user), state: Store = Depends(match_store)):
+    return JSONResponse(update_profile_card(state, str(user.id), payload), headers=HEADERS)
+
+
+@router.get("/players")
+def get_players(user=Depends(current_user), state: Store = Depends(match_store)):
+    return JSONResponse({"players": list_arcade_players(state, str(user.id))}, headers=HEADERS)
+
+
+@router.get("/players/{handle}")
+def get_player_by_handle(
+    handle: str,
+    request: Request,
+    user=Depends(current_user),
+    state: Store = Depends(match_store),
+):
+    target_id = resolve_player_handle(state, handle)
+    if target_id is None:
+        raise HTTPException(404, "Arcade player not found")
+    try:
+        passport = build_player_passport(
+            state,
+            web_profile_store(request),
+            save_vault_store(request),
+            target_id,
+            viewer_user_id=str(user.id),
+        )
+    except PlayerInactive:
+        raise HTTPException(404, "Arcade player not found") from None
+    return JSONResponse(passport, headers=HEADERS)
 
 
 @router.put("/w/{ticket}/matches/{match_id}")
@@ -393,18 +458,18 @@ def get_matches_from_share(code: str, request: Request, state: Store = Depends(m
 
 
 def _page_file_route(name: str):
-    async def on_api():
-        return page_file(name)
+    async def on_api(request: Request):
+        return page_file(name, request.headers.get("accept-encoding", ""))
 
-    async def on_launch(ticket: str):
+    async def on_launch(ticket: str, request: Request):
         if verify_launch_ticket(ticket) is None:
             raise HTTPException(404)
-        return page_file(name)
+        return page_file(name, request.headers.get("accept-encoding", ""))
 
     def on_share(code: str, request: Request):
         if not SHARE_CODE_RE.fullmatch(code) or share_store(request).resolve(code) is None:
             raise HTTPException(404)
-        return page_file(name)
+        return page_file(name, request.headers.get("accept-encoding", ""))
 
     router.add_api_route(f"/{name}", on_api, methods=["GET"], include_in_schema=False)
     router.add_api_route(f"/w/{{ticket}}/{name}", on_launch, methods=["GET"], include_in_schema=False)

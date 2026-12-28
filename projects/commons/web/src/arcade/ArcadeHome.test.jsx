@@ -3,6 +3,9 @@ import {MemoryRouter, useLocation} from 'react-router-dom';
 import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
+const registerPageAgentSpy = vi.fn(() => () => {});
+vi.mock('@/components/ui/agent', () => ({registerPageAgent: (...args) => registerPageAgentSpy(...args)}));
+
 import ArcadeHome from './ArcadeHome.jsx';
 import SeriesPage from './SeriesPage.jsx';
 import {SERIES, rstrisHubFor} from './games.js';
@@ -125,6 +128,23 @@ describe('Arcade home', () => {
     expect(card.getByRole('link', {name: 'View profile'}).getAttribute('href')).toBe('/arcade/profile');
   });
 
+  it('shows the player calling card banner, bio, and earned medal count on the passport', async () => {
+    const player = {
+      name: 'Ann',
+      card: {banner: 'emerald', bio: 'Chasing sub-50 sprint'},
+      medals: [{id: 'sprint-bronze'}, {id: 'first-win'}, {id: 'halo-slayer'}],
+      games: [{id: 'halo-ce', name: 'Halo', last_played_at: '2026-12-22T10:00:00Z', rank: {level: 5, prestige: 0}}],
+      tetris: {standings: {}, runs: []},
+    };
+    open({request: async path => (path === 'player' ? player : {rooms: []})});
+    const region = screen.getByRole('region', {name: 'Your arcade profile'});
+    const card = within(region);
+    expect(await card.findByText('Chasing sub-50 sprint')).toBeTruthy();
+    expect(region.getAttribute('data-banner')).toBe('emerald');
+    expect(card.getByText('3 medals')).toBeTruthy();
+    expect(card.getAllByRole('listitem').map(item => item.textContent)).toEqual(['Halo Level 5']);
+  });
+
   it('still links to the profile when it cannot be read, and offers guests a sign-in', () => {
     const failed = open({identity: {display_name: 'Ann'}, request: async () => {throw new Error('down');}});
     const card = () => within(screen.getByRole('region', {name: 'Your arcade profile'}));
@@ -183,11 +203,18 @@ describe('Arcade home', () => {
     open({request});
     const rooms = within(await screen.findByRole('list', {name: 'Open rooms'}));
     expect(rooms.getAllByRole('listitem').map(item => item.textContent)).toEqual([
-      'Ann is in a Black Ops room. Dome, 2 of 4 playersJoin',
-      'Your Modern Warfare 2 room is open. Rust, 2 of 4 playersOpen',
-      'Bo is in a Halo room. Dome, 2 playersJoin',
+      'Ann is playing Black Ops Dome, 2 of 4 playersJoin',
+      'Your Modern Warfare 2 room Rust, 2 of 4 playersOpen',
+      'Bo is playing Halo Dome, 2 playersJoin',
     ]);
     expect(rooms.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/arcade/bo1/mp-1', '/arcade/mw2/rust-1', '/arcade/halo/blood-1']);
+  });
+
+  it('names a Battlefront room by what it plays', async () => {
+    const room = (code, kind) => ({code, member_count: 2, max_players: 8, settings: {map_label: 'Mos Eisley', kind}, members: [{name: 'Cy', is_host: true}]});
+    open({request: async path => ({rooms: path === 'openbf/rooms' ? [room('a', 'battle'), room('b', 'story'), room('c', 'galactic')] : []})});
+    const rooms = within(await screen.findByRole('list', {name: 'Open rooms'}));
+    expect(rooms.getAllByRole('listitem').map(item => item.textContent.match(/Battlefront (.*), 2 of/)[1])).toEqual(['Mos Eisley', 'Story', 'Galactic Conquest']);
   });
 
   it('asks for no rooms or levels until the account is ready', async () => {
@@ -207,6 +234,77 @@ describe('Arcade home', () => {
     expect(art('bo1').querySelector('img').getAttribute('src')).toMatch(/bo1\.jpg$/);
     const drawn = ['mw2-maps', 'h1'].map(id => art(id).querySelector('svg').innerHTML);
     expect(new Set(drawn).size).toBe(2);
+  });
+
+  it('focuses search on / hotkey, clears on Escape or inline clear, and keeps the single shelf filter row', () => {
+    open();
+    expect(screen.queryByRole('group', {name: 'Filter by category'})).toBeNull();
+    const search = screen.getByRole('searchbox', {name: 'Search games'});
+    expect(document.activeElement).not.toBe(search);
+    fireEvent.keyDown(window, {key: '/'});
+    expect(document.activeElement).toBe(search);
+
+    fireEvent.change(search, {target: {value: 'chess'}});
+    expect(screen.getByText('No games match “chess”.')).toBeTruthy();
+    fireEvent.keyDown(search, {key: 'Escape'});
+    expect(search.value).toBe('');
+
+    fireEvent.change(search, {target: {value: 'halo'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Clear search'}));
+    expect(search.value).toBe('');
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('avoids duplicate registerPageAgent, guards / in overlays, and handles grid keys cleanly', () => {
+    registerPageAgentSpy.mockClear();
+    rememberGame('armor-mayhem');
+    rememberGame('halo-ce');
+    open();
+    // #4: Arcade.jsx owns registerPageAgent(); ArcadeHome must not call it again.
+    expect(registerPageAgentSpy).not.toHaveBeenCalled();
+
+    // #8: "/" must not steal focus when a drawer, dialog, or menu is open.
+    const search = screen.getByRole('searchbox', {name: 'Search games'});
+    const drawer = document.createElement('aside');
+    drawer.className = 'arcade-drawer';
+    const drawerBtn = document.createElement('button');
+    drawer.appendChild(drawerBtn);
+    document.body.appendChild(drawer);
+    try {
+      drawerBtn.focus();
+      fireEvent.keyDown(drawerBtn, {key: '/'});
+      expect(document.activeElement).toBe(drawerBtn);
+      expect(document.activeElement).not.toBe(search);
+    } finally {
+      drawer.remove();
+    }
+
+    // #9: grid keys ignore modifiers, do not move sideways at vertical edges, and leave Home/End alone.
+    const playNowLinks = within(screen.getByRole('region', {name: 'Play now'}))
+      .getAllByRole('listitem')
+      .map(item => item.querySelector('.home-card-link'));
+    playNowLinks[1].focus();
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowLeft', altKey: true});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowRight', ctrlKey: true});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowUp'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowDown'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    const homeEvent = new KeyboardEvent('keydown', {key: 'Home', bubbles: true, cancelable: true});
+    playNowLinks[1].dispatchEvent(homeEvent);
+    expect(homeEvent.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    const endEvent = new KeyboardEvent('keydown', {key: 'End', bubbles: true, cancelable: true});
+    playNowLinks[1].dispatchEvent(endEvent);
+    expect(endEvent.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(playNowLinks[1]);
+
+    fireEvent.keyDown(playNowLinks[0], {key: 'ArrowRight'});
+    expect(document.activeElement).toBe(playNowLinks[1]);
+    fireEvent.keyDown(playNowLinks[1], {key: 'ArrowLeft'});
+    expect(document.activeElement).toBe(playNowLinks[0]);
   });
 });
 

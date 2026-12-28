@@ -136,7 +136,7 @@ export function registerSproutTools() {
       execute: async (input) => {
         assertObjectInput(input, []);
         try {
-          const items = await fridgeApi.libraryStrict();
+          const items = await fridgeApi.library();
           return {
             items: items.map((item) => ({
               library_id: item.library_id,

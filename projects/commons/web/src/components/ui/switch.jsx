@@ -11,12 +11,12 @@ function Switch({ className, ...props }) {
     <SdkSwitch
       data-slot="switch"
       className={cn(
-        "inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border border-input bg-muted p-0.5 transition-colors outline-none focus-visible:border-ring focus-visible:ring-ring focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-primary data-checked:bg-primary",
+        "relative inline-flex h-5 w-9 shrink-0 [@media(pointer:coarse)]:my-3 after:absolute after:top-1/2 after:left-1/2 after:-translate-1/2 [@media(pointer:coarse)]:after:size-11 cursor-pointer items-center rounded-full bg-input p-0.5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 data-checked:bg-primary",
         className
       )}
       {...props}
     >
-      <SdkSwitchThumb className="block size-4.5 rounded-full bg-card shadow-xs transition-transform data-checked:translate-x-5" />
+      <SdkSwitchThumb className="block size-4 rounded-full bg-card transition-transform data-checked:translate-x-4 rtl:data-checked:-translate-x-4" />
     </SdkSwitch>
   )
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Check, Lightbulb, MessageCircle, Play, Quote } from "lucide-react";
 import type { AvatarId, TableDetail } from "../../../src/contracts/table.ts";
-import type { LaneType } from "../../../src/contracts/watch.ts";
+import { getLanguage, type StarterLanguage } from "../languages";
 import { Bubble, greeting, praise } from "../critters/Bubble";
 import { Critter } from "../critters/Critter";
 import { Scene } from "../critters/Scene";
@@ -11,11 +11,10 @@ import type { Playing } from "../table/useTable";
 import type { StopProgress } from "./stops";
 
 const WAVE_MS = 3_800;
-const places: Record<LaneType, string> = { cantonese: "Hong Kong Cantonese", mandarin: "Taiwan Mandarin" };
 const icons = { Watch: Play, Phrase: Quote, Culture: Lightbulb, Reply: MessageCircle };
 
 interface TodayProps {
-  lane: LaneType;
+  lane: StarterLanguage;
   day: TableDetail | null;
   mine: string;
   stop: StopProgress | null;
@@ -35,7 +34,7 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
   });
   const next = bites.find((entry) => !entry.done);
   const remaining = bites.filter((entry) => !entry.done).length;
-  const lang = lane === "cantonese" ? "zh-HK" : "zh-TW";
+  const lang = getLanguage(lane).bcp47;
   const focus = !next ? stop : null;
 
   const [waving, setWaving] = useState(true);
@@ -56,7 +55,7 @@ export function Today({ lane, day, mine, stop, companion, peek, onPlay, onOpenSt
         </div>
       </div>
       <div className="jn-panel">
-      <p className="jn-place">{places[lane]}</p>
+      <p className="jn-place">{getLanguage(lane).regionalLabel}</p>
       <p className="jn-eyebrow">{next ? `${done.size === 0 ? "Start here" : "Keep going"} · 3 min` : focus ? `Done for today · next, ${focus.stop.minutes} min` : "Done for today"}</p>
       <div className="jn-today-head">
         <div>

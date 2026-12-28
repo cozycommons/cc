@@ -34,7 +34,7 @@ SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 ALLOWED_EXTENSIONS = (".map",)
 ALLOWED_EXACT_NAMES = frozenset({"loading.tga"})
 GAME_ALLOWED_EXTENSIONS: dict[str, tuple[str, ...]] = {
-    "openbf": (".pak",),
+    "openbf": (".pak", ".ogg"),
     "mw2": (".ff", ".iwd", ".cfg"),
     "pokemon-gen1": (".gb", ".gbc", ".gba", ".pack"),
     "handheld": (".gb", ".gbc", ".gba", ".nds"),

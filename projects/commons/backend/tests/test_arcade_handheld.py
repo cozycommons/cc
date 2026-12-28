@@ -72,7 +72,7 @@ def age(world, minutes):
               f"WHERE user_id = '{world.alice}' AND source = 'play'")
 
 
-REQUESTS = [("GET", "/games"), ("GET", "/games/1/rom"), ("GET", "/games/1/save"), ("PUT", "/games/1/save?based_on=0"), ("POST", "/renew")]
+REQUESTS = [("GET", "/games"), ("GET", "/games/1/rom"), ("GET", "/games/1/cover"), ("GET", "/games/1/save"), ("PUT", "/games/1/save?based_on=0"), ("POST", "/renew")]
 
 
 def test_only_a_live_handheld_launch_works():
@@ -118,6 +118,7 @@ def test_the_player_origin_serves_these_routes_and_no_other_part_of_the_vault(wo
     assert page.http.get(path, headers={"Authorization": f"Bearer {world.token}", "Cookie": "a=b"}).status_code == 200
     bearer = {"Authorization": f"Bearer {world.token}"}
     for other in ("/arcade/vault", f"/arcade/vault/games/{world.rom}/saves", "/arcade/vault/romm/api/platforms", "/arcade/vault/devices",
+                  f"/assets/romm/resources/cozy/{world.rom}/x",
                   page.api.removesuffix("/arcade/handheld/vault") + "/vault", page.api.replace("handheld", "halo-ce") + "/games"):
         assert page.http.get(other, headers=bearer).status_code == 404, other
 
@@ -127,7 +128,7 @@ def test_a_save_goes_from_the_browser_to_the_phone_and_back(world, page):
     rom = world.rom
     [game] = page.games()
     assert game == {"id": rom, "name": "Radical Red (v4.1)", "platform": "gba", "sha256": hashlib.sha256(ROM).hexdigest(),
-                    "bytes": len(ROM), "playable": True, "save": None}
+                    "bytes": len(ROM), "playable": True, "save": None, "cover": None}
     assert page.get(f"/games/{rom}/save").status_code == 404
     first = page.push(rom, gen3(5), 0).json()
     assert first["current"] is True and first["save"]["sha256"] == hashlib.sha256(gen3(5)).hexdigest()
@@ -262,6 +263,7 @@ def test_autosaves_never_replace_a_save_from_somewhere_else(world, page):
 def test_an_unanswered_conflict_keeps_one_row_for_the_page(world, page, monkeypatch):
     rom = world.rom
     start, _ = page.saved(rom, b"start", 0)
+    assert world.phone.pull(rom) == b"start"
     world.phone.push(rom, b"phone")
     mine, _ = page.saved(rom, b"mine 0", start)
     for count in range(1, 6):
@@ -338,6 +340,7 @@ def test_current_junk_in_other_games_cannot_drop_or_block_a_phone(world, page, m
     for count in range(3, 8):
         assert phone.push(rom, b"real %d" % count).status_code == 200 and phone.pull(rom) == b"real %d" % count
     assert len(history(world)) == 3 and history(world)[-1]["id"] == real[0]
+    assert phone.push(games[0], b"held").status_code == 200 and phone.pull(games[0]) == b"junk 0"
     assert phone.push(games[0], b"mine").status_code == 200 and phone.pull(games[0]) == b"mine"
     assert page.saved(games[2], b"junk 2", 0)[1] is True
 
@@ -437,6 +440,18 @@ def test_games_come_from_the_vault_or_from_the_players_own_fridge(world, page, s
     world.files.clear()
     lost = page.get(f"/games/{game}/rom")
     assert lost.status_code == 503 and "example.test" not in lost.text
+
+
+@real_database
+def test_the_shelf_shows_the_players_own_picture(world, page):
+    assert page.get("/games").json()["games"][0]["cover"] is None
+    world.fridge.add_library(world.alice, "roms-covers", "arcade", [("Radical Red.webp", b"WEBP", "image/webp")])
+    world.http.app.state.arcade_fridge_listings = None
+    assert page.get("/games").json()["games"][0]["cover"]
+    picture = page.get(f"/games/{world.rom}/cover")
+    assert picture.content == b"WEBP" and picture.headers["content-type"] == "image/webp"
+    assert picture.headers["cross-origin-resource-policy"] == "same-origin"
+    assert world.http.get(f"/arcade/w/wl.x/arcade/handheld/vault/games/{world.rom}/cover").status_code in (401, 404)
 
 
 @real_database

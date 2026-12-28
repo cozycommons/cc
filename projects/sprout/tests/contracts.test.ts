@@ -1,8 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { defaultUserPrefs } from "../src/contracts/defaults";
+import type { CurriculumManifest } from "../src/contracts/curriculum";
 import { LearningGraph } from "../src/contracts/graph";
 import { decodeSpeechFrame, encodeSpeechFrame, ToneCoachResult, type SpeechTarget } from "../src/contracts/speech";
+import { CourseProgressInput } from "../src/schemas";
 import { InviteToken, TableDetail } from "../src/contracts/table";
 import { BitesManifest, FeedManifest, MediaRef, WatchClipV3 } from "../src/contracts/watch";
 import { UserPrefs, UserPrefsPatch } from "../src/contracts/words";
@@ -16,7 +18,7 @@ const graph = (): LearningGraph => read("graph");
 
 const turnId = "10000000-0000-4000-8000-000000000001";
 
-test.each(["clip", "feed", "bites", "graph"] as const)("the %s fixture is valid", (name) => {
+test.each(["clip", "feed", "bites", "graph", "curriculum"] as const)("the %s fixture is valid", (name) => {
   expect(problems(name, read(name))).toEqual([]);
 });
 
@@ -39,6 +41,28 @@ test("every contract exports a JSON Schema with patterns Python can compile", ()
     const schema = JSON.stringify(jsonSchema(name));
     expect(schema).toContain('"additionalProperties":false');
     expect(schema).not.toMatch(/\\\\p\{|\\\\u\{/);
+  }
+});
+
+test("a curriculum names every lesson, character and dialogue step it points at", () => {
+  const value = read("curriculum") as CurriculumManifest;
+  value.arcs[0].lessonIds = ["gone"];
+  value.lessons[0].steps[0].ref = "gone";
+  value.dialogues[0].nodes[0].choices[0].next = "gone";
+  value.roleplays[0].learner = "gone";
+  value.phrasePacks[0].phrases[1].id = value.phrasePacks[0].phrases[0].id;
+  expect(problems("curriculum", value)).toEqual([
+    "arcs.0.lessonIds.0: Unknown lesson gone", "lessons.0.steps.0.ref: Unknown phrases gone", "phrasePacks.0.phrases: Duplicate id",
+    "dialogues.0.nodes.0.choices.0.next: Unknown node gone", "roleplays.0.learner: Unknown character gone",
+  ]);
+});
+
+test("the longest curriculum and lesson ids fit the saved progress id", () => {
+  for (const [length, wrong] of [[63, []], [64, ["id", "lessons.0.id"]]] as const) {
+    const [value, id] = [read("curriculum") as CurriculumManifest, "a".repeat(length)];
+    value.id = value.lessons[0].id = value.arcs[0].lessonIds[0] = id;
+    expect(problems("curriculum", value).map((problem) => problem.split(":")[0])).toEqual(wrong);
+    expect(CourseProgressInput.safeParse({ lesson_id: `${id}/${id}`, course_id: id, completed: true }).success).toBe(wrong.length === 0);
   }
 });
 

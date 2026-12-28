@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ChevronRight } from 'lucide-react';
 import { Badge, Button, Input, Skeleton } from '@/components/ui';
 import { adminRequest } from './api.js';
 
@@ -56,52 +58,58 @@ export function Confirmation({ label, message, busy, onCancel, onConfirm }) {
   </section>;
 }
 
-export function AccountPicker({ action, busy, confirmation, exclude, onPick, onAccessLost }) {
+export function Row({ name, details, to }) {
+  return <li><Link className="admin-row" to={to}>
+    <span><strong>{name}</strong><span className="admin-user-email">{details}</span></span>
+    <ChevronRight size={18} aria-hidden="true" />
+  </Link></li>;
+}
+
+export function AccountPicker({ label, busy, confirmation, exclude, onPick, onAccessLost }) {
   const [input, setInput] = useState('');
   const [request, setRequest] = useState({ query: '', offset: 0 });
-  const [accounts, setAccounts] = useState([]);
-  const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [found, setFound] = useState(null);
   const [error, setError] = useState('');
+  const typed = input.trim();
 
   useEffect(() => {
-    const controller = new AbortController();
+    if (typed === request.query) return undefined;
+    const timer = setTimeout(() => { setFound(null); setRequest({ query: typed, offset: 0 }); }, 300);
+    return () => clearTimeout(timer);
+  }, [typed, request.query]);
+
+  useEffect(() => {
     const { query, offset } = request;
-    setLoading(true);
+    if (!query) return undefined;
+    const controller = new AbortController();
     setError('');
-    if (!offset) setAccounts([]);
-    const search = query ? `search=${encodeURIComponent(query)}&` : '';
-    adminRequest(`/users?${search}offset=${offset}`, { signal: controller.signal }).then((data) => {
+    adminRequest(`/users?search=${encodeURIComponent(query)}&offset=${offset}`, { signal: controller.signal }).then((data) => {
       if (controller.signal.aborted) return;
-      setAccounts((previous) => offset ? [...new Map([...previous, ...data.users].map((account) => [account.user_id, account])).values()] : data.users);
-      setHasMore(data.has_more);
+      setFound((previous) => ({
+        users: [...new Map([...(offset ? previous.users : []), ...data.users].map((account) => [account.user_id, account])).values()],
+        more: data.has_more,
+      }));
     }).catch((err) => {
       if (controller.signal.aborted) return;
       if (err.status === 401 || err.status === 403) onAccessLost?.(err.status);
       setError(err.message);
-    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    });
     return () => controller.abort();
   }, [request, onAccessLost]);
 
-  const candidates = accounts.filter((account) => !exclude(account));
+  const candidates = found?.users.filter((account) => !exclude(account)) || [];
   return <div className="admin-picker">
-    <form className="admin-controls" onSubmit={(event) => {
-      event.preventDefault();
-      setRequest({ query: input.trim(), offset: 0 });
-    }}>
-      <label>Find by name or email<Input type="search" value={input} maxLength={200} onChange={(event) => setInput(event.target.value)} /></label>
-      <Button type="submit" variant="outline">Search</Button>
-    </form>
-    {loading && <Loading label="Loading accounts" />}
-    {error && <RequestError error={error} onRetry={() => setRequest({ ...request })} />}
-    {!loading && !error && !candidates.length && <p>No eligible results on the loaded pages.</p>}
-    {!!candidates.length && <ul className="admin-account-list">
-      {candidates.map((account) => <li key={account.user_id}>
-        <div><Account account={account} />{!account.verified && <p className="admin-muted">Email verification is required to grant access.</p>}</div>
-        <Button variant="outline" aria-label={`${action} ${accountLabel(account)}`} data-agent-confirm={confirmation}
-          disabled={busy || !account.verified} onClick={() => onPick(account)}>{action}</Button>
-      </li>)}
-    </ul>}
-    {hasMore && !loading && !error && <Button variant="outline" onClick={() => setRequest({ ...request, offset: request.offset + 50 })}>Load more</Button>}
+    <Input type="search" aria-label={label} placeholder={label} value={input} maxLength={200} onChange={(event) => setInput(event.target.value)} />
+    {typed && <>
+      {!found && !error && <Loading label="Searching" />}
+      {error && <RequestError error={error} onRetry={() => setRequest({ ...request })} />}
+      {found && !error && !candidates.length && <p className="admin-muted">Nobody found.</p>}
+      {candidates.length > 0 && <ul className="admin-list">{candidates.map((account) => <li key={account.user_id} className="admin-member">
+        <div><Account account={account} /></div>
+        <Button variant="outline" aria-label={`Add ${accountLabel(account)}`} data-agent-confirm={confirmation}
+          disabled={busy || !account.verified} onClick={() => { setInput(''); setFound(null); onPick(account); }}>Add</Button>
+      </li>)}</ul>}
+      {found?.more && !error && <Button variant="ghost" onClick={() => setRequest({ ...request, offset: request.offset + 50 })}>Show more</Button>}
+    </>}
   </div>;
 }

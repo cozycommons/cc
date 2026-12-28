@@ -79,15 +79,12 @@ class FakeClient:
 def wired(monkeypatch):
     monkeypatch.setenv("SUPABASE_URL", "https://example.supabase.co")
     monkeypatch.setenv("SUPABASE_SERVICE_KEY", "service-key")
-    def fake_create_client(url, key):
-        return object()
-
     def fake_get_account(supabase, token):
         if token == "ccr_A":
             return {"id": "acc-1", "label": "warner"}
         raise AccountError("invalid token")
 
-    monkeypatch.setattr(mcp_server, "create_client", fake_create_client)
+    monkeypatch.setattr(mcp_server, "shared_service_client", object)
     monkeypatch.setattr(mcp_server.accounts, "get_account_by_token",
                         fake_get_account)
     monkeypatch.setattr(mcp_server.accounts, "make_client_for_account",

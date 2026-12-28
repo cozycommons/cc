@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
 import LineChart from './LineChart.jsx';
+import StationHours, { newYorkNow } from './StationHours.jsx';
 
 // Ordinal blue steps 250-700, validated against the card surface; bins are departures per hour.
 const RAMP = ['#86b6ef', '#5598e7', '#2a78d6', '#1c5cab', '#0d366b'];
@@ -73,16 +75,14 @@ function StationMap({ stations, map, hour, weekend, selected, onSelect }) {
   );
 }
 
-function StationDetail({ stations, index, hour, weekend }) {
+function StationDetail({ stations, index, hour, weekend, onHour, onWeekend }) {
   const rates = stations.rates[index];
   const hours = Array.from({ length: 24 }, (_, h) => h);
   return (
-    <section className="cc-card bk-panel" aria-live="polite">
-      <h3 className="cc-h3">{stations.name[index]}</h3>
-      <p className="cc-body">
-        Full at {hourLabel(hour)} on a {weekend ? 'weekend' : 'weekday'}: a dock usually opens
-        in {waitLabel(perHour(rates, weekend, hour))}.
-      </p>
+    <section className="cc-card bk-panel">
+      <h3 className="cc-h3" aria-live="polite">{stations.name[index]}</h3>
+      <StationHours station={stations.id[index]} weekend={weekend} hour={hour} onHour={onHour}
+        onDay={(day) => onWeekend(day >= 5 ? 1 : 0)} />
       <LineChart label={`Departures per hour at ${stations.name[index]}, weekday and weekend`}
         series={[
           { key: 'weekday', label: 'Weekday', color: WEEKDAY, values: hours.map((h) => perHour(rates, 0, h)) },
@@ -128,12 +128,13 @@ function History({ history }) {
   );
 }
 
-export default function Explore() {
+// `initialStation` (a station id) opens on that station's typical hours; `onBack` returns to where it was asked.
+export default function Explore({ initialStation = null, onBack = null }) {
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
-  const [hour, setHour] = useState(() => new Date().getHours());
-  const [weekend, setWeekend] = useState(() => [0, 6].includes(new Date().getDay()) ? 1 : 0);
-  const [selected, setSelected] = useState(null);
+  const [hour, setHour] = useState(() => newYorkNow().hour);
+  const [weekend, setWeekend] = useState(() => (newYorkNow().day >= 5 ? 1 : 0));
+  const [picked, setSelected] = useState(null);
   useEffect(() => {
     let live = true;
     fetch('/bikes/explore.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status))))
@@ -144,10 +145,21 @@ export default function Explore() {
   if (failed) return <p className="cc-notice cc-notice--error" role="status">Could not load trip history.</p>;
   if (!data) return <p className="cc-caption">Loading trip history…</p>;
   const { stations } = data;
+  const asked = initialStation ? stations.id.indexOf(initialStation) : -1;
+  const selected = picked ?? (asked >= 0 ? asked : null);
+  const detail = selected != null && (
+    <StationDetail stations={stations} index={selected} hour={hour} weekend={weekend} onHour={setHour} onWeekend={setWeekend} />
+  );
   return (
     <>
       <section className="bk-section">
-        <h2 className="cc-h2">Every dock, by hour</h2>
+        {onBack && (
+          <button type="button" className="bk-chip-btn bk-back" onClick={onBack}>
+            <ArrowLeft size={15} aria-hidden="true" /> Back to map
+          </button>
+        )}
+        <h2 className="cc-h2">{initialStation ? 'Typical hours' : 'Every dock, by hour'}</h2>
+        {initialStation && asked < 0 && <p className="cc-body" role="status">No trip history for that station yet. Pick another below.</p>}
         <p className="cc-caption">Mean departures per hour, {data.window[0]} to {data.window[1]}.</p>
         <div className="bk-controls">
           <div className="cc-segmented" role="tablist" aria-label="Day type">
@@ -162,9 +174,10 @@ export default function Explore() {
               onChange={(e) => setHour(Number(e.target.value))} aria-label="Hour of day" />
           </label>
         </div>
+        {initialStation && detail}
         <StationMap stations={stations} map={map} hour={hour} weekend={weekend}
           selected={selected} onSelect={setSelected} />
-        {selected != null && <StationDetail stations={stations} index={selected} hour={hour} weekend={weekend} />}
+        {!initialStation && detail}
         <Busiest stations={stations} hour={hour} weekend={weekend} onSelect={setSelected} />
       </section>
       {data.history && <History history={data.history} />}

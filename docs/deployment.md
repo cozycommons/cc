@@ -18,14 +18,14 @@ remains separate during migration.
 
 ## Project placement policy
 
-New standalone TS/JS + React apps with isolated state (per-user, per-resource,
-or singleton) default to the **Cozy App** architecture
-([`docs/apps/COZY-APP.md`](apps/COZY-APP.md), built on Cloudflare Workers +
-SQLite Durable Objects), avoiding new Coolify containers and shared Postgres
-migrations while reusing Commons auth, WebMCP, Remote MCP, and automatic
-`wrangler deploy` CI/CD.
+New standalone TS/JS + React apps with app-scoped state default to the
+**Cozy App** architecture ([`docs/apps/COZY-APP.md`](apps/COZY-APP.md), built on
+Cloudflare Workers + a singleton SQLite Durable Object per app by default, with
+per-user or per-resource DOs used selectively), avoiding new Coolify containers
+and shared Postgres migrations while reusing Commons auth, WebMCP, Remote MCP,
+and automatic `wrangler deploy` CI/CD.
 
-Features that need cross-user relational queries across all users or Commons
+Features that need shared Postgres coupling across Commons features or Commons
 Account credential linking default to the shared frontend and FastAPI API.
 Heavy CPU, Python/native dependencies, or persistent host volumes justify a
 separate VPS runtime or background worker. Creating any separate service should
@@ -39,8 +39,8 @@ or changing its current routing, frontend packaging, storage or worker setup.
 
 | Project needs | Default placement |
 | --- | --- |
-| Standalone TS/JS + React app with isolated state (per-user, per-resource, or singleton), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App** (`projects/<slug>/` behind `infra/apps/edge`; see [Cozy Apps](apps/COZY-APP.md)) |
-| Cross-user relational queries across all users (leaderboards, global ratings) or Commons Account OAuth/credential connectors | Shared React frontend and FastAPI API (`projects/commons/`) |
+| Standalone TS/JS + React app with app-scoped state (singleton DO by default; selective per-user or per-resource DO), ≤10 ms CPU/request, ≤3 MiB gzipped Worker bundle | **Cozy App** (`projects/<slug>/` behind `infra/apps/edge`; see [Cozy Apps](apps/COZY-APP.md)) |
+| Commons-wide relational features (shared Postgres coupling across Commons features) or Commons Account OAuth/credential connectors | Shared React frontend and FastAPI API (`projects/commons/`) |
 | Slow or intensive background jobs | Shared frontend/API with a separate worker |
 | >10 ms CPU compute, Python/native dependencies, large media/persistent host storage, special hardware, or an upstream non-Worker server | Separate VPS/Coolify runtime for the workload that needs those properties |
 | Independent releases because shared deployments cause actual disruption | Consider extracting to a Cozy App (if eligible) or separate API/worker |
@@ -88,7 +88,8 @@ automatically on push to `main` via
 [`.github/workflows/deploy-workers.yml`](../.github/workflows/deploy-workers.yml)
 using repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 The workflow selects apps from [the manifest](../infra/apps/edge/apps.json).
-For a manual redeploy, choose `all`, `edge`, or an app slug in **Actions →
+It also deploys [`cc-perf-ingest`](../infra/apps/perf-ingest/README.md), which has its own setup steps.
+For a manual redeploy, choose `all`, `edge`, `perf-ingest`, or an app slug in **Actions →
 Deploy Cloudflare Workers**. Release the Apps manager from the same revision
 so it reconciles the bundled manifest on startup. See [Apps hosting](apps/HOSTING.md).
 
@@ -148,7 +149,8 @@ VITE_SUPABASE_ANON_KEY=your-publishable-key
 The frontend enforces a build-generated Content Security Policy. See
 [the origin inventory and credential-page policy](frontend-csp.md) before adding
 a browser origin. `VITE_CSP_CROWDSET_UPLOAD_ORIGIN` is an optional exact upload
-origin for deployments serving Crowdset through nginx.
+origin for deployments serving Crowdset through nginx. `VITE_PERF_INGEST_URL` is the optional
+address for [perf events](../infra/apps/perf-ingest/README.md#setup-in-this-order).
 
 The publishable/anon key is intentionally browser-visible. Supabase row-level
 security remains the authorization boundary. Do not substitute a secret or
@@ -167,8 +169,8 @@ smoke test succeed. When enabled, use Coolify watch paths for each service and i
   - `projects/commons/web/src/mcp-app/**`, `projects/commons/web/src/json-render/**`
   - `projects/commons/web/src/components/ui/**`, `projects/commons/web/src/lib/**`
   - `projects/commons/web/src/design/commons-theme.css`, `projects/commons/web/src/design/shadcn-theme.css`
-  - `packages/design-system/cozy-wabi/**`
-- Frontend: `projects/commons/web/**`, `packages/design-system/**`
+  - `packages/design-system/commons/**`
+- Frontend: `projects/commons/web/**`, `packages/design-system/**`, `packages/cozy-perf/**`
 
 ## GitHub Actions
 
@@ -199,9 +201,12 @@ starts the built release image, runs maintenance, checks readiness failure when
 the database API is unavailable, and rejects a release with a corrupted migration
 receipt. A separate `trips` job requires real Supabase Auth/API integration tests,
 and the frontend container checks `/trips` and its deep links. Trips migrations
-live under `projects/commons/backend/trips/migrations/`; its schema marker and readiness function
-must advance together when the schema contract changes. `/ready` checks both
-the existing Dice/Commons attestation and the Trips attestation.
+live under `projects/commons/backend/trips/migrations/`; its readiness function
+must advance when the schema contract changes. `/ready` checks both
+the existing Dice/Commons attestation and the Trips attestation. After it has
+checked every schema it checks one per probe, in turn, for
+`READINESS_SCHEMA_CACHE_SECONDS` (default 300; 0 turns this off). Any failure
+makes the next probe check them all.
 
 CI does not itself trigger Coolify. Verify the actual auto-deploy trigger
 and required-check gating in Coolify before enabling it; a push webhook alone

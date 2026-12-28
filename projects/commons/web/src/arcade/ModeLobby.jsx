@@ -185,7 +185,11 @@ export default function ModeLobby({
                   <path fill="#f4583d" d="M4 3h9v2H4zm-1 2h4v2H3zm2 10h8v3H5z"/></svg>
               </span>}
               <div><strong>{guest ? 'Welcome, guest' : 'Welcome back'}</strong>
-                {guest ? canSignIn && <SignInLink /> : <a href="/account">Your account</a>}</div>
+                {guest ? canSignIn && <SignInLink /> : <>
+                  <Link to="/arcade/profile">Arcade profile</Link>
+                  {' · '}
+                  <a href="/account">Your account</a>
+                </>}</div>
             </div>
             <p>{guest ? 'Guest runs aren’t saved.' : 'Your runs and settings are saved.'}</p>
             {!guest && (inRstris || detail.id === 'sprint') && <p className="portal-best">

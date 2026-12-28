@@ -12,18 +12,27 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"runtime"
+	"runtime/metrics"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/webtransport-go"
 )
 
 const (
 	// Max size of an oversized datagram spilled onto a unidirectional WebTransport stream.
-	maxUniSpillFrameBytes = IPv412HeaderBytes + IPv412MaxPayloadBytes
+	maxUniSpillFrameBytes  = IPv412HeaderBytes + IPv412MaxPayloadBytes
+	maxConcurrentUniSpills = 8
+	spillAttemptTimeout    = 2 * time.Second
+	// Time lost to failed spills in a row, with none succeeding in between, before the receiver is closed.
+	maxSpillStall         = 3 * spillAttemptTimeout
 	controlWriteTimeout   = 5 * time.Second
+	closeGrace            = 500 * time.Millisecond
 	DefaultMaxUnauthTotal = 64
 	DefaultMaxUnauthPerIP = 8
 )
@@ -57,6 +66,9 @@ func (l *unauthLimiter) acquire(remoteAddr string) (release func(), ok bool) {
 	if host, _, err := net.SplitHostPort(remoteAddr); err == nil {
 		ip = host
 	}
+	if parsed := net.ParseIP(ip); parsed != nil {
+		ip = ipRateBucket(parsed)
+	}
 	l.mu.Lock()
 	if l.total >= l.maxTotal || l.byIP[ip] >= l.maxPerIP {
 		l.mu.Unlock()
@@ -89,7 +101,15 @@ type RelayServer struct {
 	allowedOrigins map[string]struct{}
 	adminSecret    string
 	unauth         *unauthLimiter
+	quicGuard      *quicConnGuard
+	tcpGuard       *tcpConnGuard
 	wt             *webtransport.Server
+	startedAt      time.Time
+
+	uniSpillIn            atomic.Uint64
+	uniSpillOut           atomic.Uint64
+	transportDroppedSends atomic.Uint64
+	unauthRejections      atomic.Uint64
 }
 
 func NewRelayServer(hub *Hub, verifier *TicketVerifier, allowedOrigins []string, adminSecret string) *RelayServer {
@@ -106,6 +126,9 @@ func NewRelayServer(hub *Hub, verifier *TicketVerifier, allowedOrigins []string,
 		allowedOrigins: origins,
 		adminSecret:    strings.TrimSpace(adminSecret),
 		unauth:         newUnauthLimiter(DefaultMaxUnauthTotal, DefaultMaxUnauthPerIP),
+		quicGuard:      newQUICConnGuard(DefaultQUICGuardLimits()),
+		tcpGuard:       newTCPConnGuard(DefaultTCPGuardLimits()),
+		startedAt:      time.Now(),
 	}
 }
 
@@ -133,8 +156,131 @@ func (s *RelayServer) Handler() http.Handler {
 func (s *RelayServer) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/internal/health", s.requireAdmin(s.handleHealth))
+	mux.HandleFunc("/internal/stats", s.requireAdmin(s.handleStats))
 	mux.HandleFunc("/internal/rooms/", s.requireAdmin(s.handleAdminRooms))
 	return mux
+}
+
+type StatsResponse struct {
+	OK            bool            `json:"ok"`
+	UptimeSeconds float64         `json:"uptime_seconds"`
+	Rooms         StatsRooms      `json:"rooms"`
+	Peers         StatsPeers      `json:"peers"`
+	QUIC          QUICGuardStats  `json:"quic"`
+	TCP           TCPGuardStats   `json:"tcp"`
+	Traffic       StatsTraffic    `json:"traffic"`
+	Auth          StatsAuth       `json:"auth"`
+	Runtime       StatsRuntimeMem `json:"runtime"`
+}
+
+type StatsRooms struct {
+	Active int `json:"active"`
+}
+
+type StatsPeers struct {
+	Active int `json:"active"`
+	WT     int `json:"wt"`
+	WS     int `json:"ws"`
+}
+
+type StatsTraffic struct {
+	DatagramsRouted  uint64 `json:"datagrams_routed"`
+	UniSpillRouted   uint64 `json:"uni_spill_routed"`
+	UniSpillIn       uint64 `json:"uni_spill_in"`
+	UniSpillOut      uint64 `json:"uni_spill_out"`
+	DroppedSends     uint64 `json:"dropped_sends"`
+	RateLimitedDrops uint64 `json:"rate_limited_drops"`
+}
+
+type StatsAuth struct {
+	UnauthRejections uint64 `json:"unauth_rejections"`
+}
+
+type StatsRuntimeMem struct {
+	Goroutines     int    `json:"goroutines"`
+	HeapAllocBytes uint64 `json:"heap_alloc_bytes"`
+	HeapInuseBytes uint64 `json:"heap_inuse_bytes"`
+	HeapSysBytes   uint64 `json:"heap_sys_bytes"`
+	SysBytes       uint64 `json:"sys_bytes"`
+	RSSBytes       uint64 `json:"rss_bytes"`
+	NumGC          uint32 `json:"num_gc"`
+}
+
+func readNonSTWRuntimeMem() StatsRuntimeMem {
+	samples := []metrics.Sample{
+		{Name: "/memory/classes/heap/objects:bytes"},
+		{Name: "/memory/classes/heap/unused:bytes"},
+		{Name: "/memory/classes/heap/free:bytes"},
+		{Name: "/memory/classes/heap/released:bytes"},
+		{Name: "/memory/classes/total:bytes"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+	}
+	metrics.Read(samples)
+	val := func(i int) uint64 {
+		if samples[i].Value.Kind() == metrics.KindUint64 {
+			return samples[i].Value.Uint64()
+		}
+		return 0
+	}
+	heapObjects := val(0)
+	heapUnused := val(1)
+	heapFree := val(2)
+	heapReleased := val(3)
+	heapInuse := heapObjects + heapUnused
+	heapSys := heapInuse + heapFree + heapReleased
+	return StatsRuntimeMem{
+		Goroutines:     runtime.NumGoroutine(),
+		HeapAllocBytes: heapObjects,
+		HeapInuseBytes: heapInuse,
+		HeapSysBytes:   heapSys,
+		SysBytes:       val(4),
+		RSSBytes:       currentRSSBytes(),
+		NumGC:          uint32(val(5)),
+	}
+}
+
+func (s *RelayServer) StatsSnapshot() StatsResponse {
+	hm := s.hub.Metrics()
+	qm := s.quicGuard.Snapshot()
+	tm := s.tcpGuard.Snapshot()
+	uniIn := s.uniSpillIn.Load()
+	uniOut := s.uniSpillOut.Load()
+	return StatsResponse{
+		OK:            true,
+		UptimeSeconds: time.Since(s.startedAt).Seconds(),
+		Rooms: StatsRooms{
+			Active: hm.ActiveRooms,
+		},
+		Peers: StatsPeers{
+			Active: hm.ActivePeers,
+			WT:     hm.WTPeers,
+			WS:     hm.WSPeers,
+		},
+		QUIC: qm,
+		TCP:  tm,
+		Traffic: StatsTraffic{
+			DatagramsRouted:  hm.DatagramsRouted,
+			UniSpillRouted:   uniIn + uniOut,
+			UniSpillIn:       uniIn,
+			UniSpillOut:      uniOut,
+			DroppedSends:     hm.DroppedSends + s.transportDroppedSends.Load(),
+			RateLimitedDrops: hm.RateLimitedDrops,
+		},
+		Auth: StatsAuth{
+			UnauthRejections: s.unauthRejections.Load() + hm.AuthRejections,
+		},
+		Runtime: readNonSTWRuntimeMem(),
+	}
+}
+
+func (s *RelayServer) handleStats(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(s.StatsSnapshot())
 }
 
 func (s *RelayServer) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +382,7 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.checkOrigin(r) {
+		s.unauthRejections.Add(1)
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
@@ -244,22 +391,22 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	if qTicket := r.URL.Query().Get("ticket"); qTicket != "" {
 		claims, err := s.verifier.Verify(qTicket, profile, code)
 		if err != nil {
+			s.unauthRejections.Add(1)
 			http.Error(w, "relay ticket required", http.StatusUnauthorized)
 			return
 		}
 		preVerified = &claims
 	}
 
-	releaseUnauth := func() {}
-	if preVerified == nil {
-		var allowed bool
-		releaseUnauth, allowed = s.unauth.acquire(r.RemoteAddr)
-		if !allowed {
-			http.Error(w, "too many pending connections", http.StatusTooManyRequests)
-			return
-		}
-		defer releaseUnauth()
+	// Always hold an unauthLimiter slot until hub.Register succeeds (including ?ticket=),
+	// so revoked/stale query tickets cannot bypass pending connection caps or flood authorize.
+	releaseUnauth, allowed := s.unauth.acquire(r.RemoteAddr)
+	if !allowed {
+		s.unauthRejections.Add(1)
+		http.Error(w, "too many pending connections", http.StatusTooManyRequests)
+		return
 	}
+	defer releaseUnauth()
 
 	var originPatterns []string
 	if len(s.allowedOrigins) > 0 {
@@ -270,6 +417,12 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 			originPatterns = append(originPatterns, o)
 		}
 	}
+	// Clear HTTP server ReadTimeout/WriteTimeout deadlines before hijacking for WebSocket
+	// so long-lived gameplay sockets are never cut off by HTTP request timeouts.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		OriginPatterns: originPatterns,
 	})
@@ -285,16 +438,20 @@ func (s *RelayServer) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	} else {
 		claims, err = s.authenticateWS(ctx, conn, profile, code)
 		if err != nil {
+			s.unauthRejections.Add(1)
 			_ = conn.Close(websocket.StatusCode(4401), "relay ticket required")
 			return
 		}
-		releaseUnauth()
 	}
 
 	peer := NewPeer(claims, "ws", s.hub.limits)
 	if ok, closeCode, closeReason := s.hub.Register(peer); !ok {
 		_ = conn.Close(websocket.StatusCode(closeCode), closeReason)
 		return
+	}
+	releaseUnauth()
+	if tcpEntry := tcpConnEntryFromContext(ctx); tcpEntry != nil {
+		tcpEntry.onPeerAuthenticated()
 	}
 	defer s.hub.Unregister(peer)
 
@@ -340,6 +497,9 @@ func (s *RelayServer) verifyHelloPayload(raw []byte, profile, code string) (Tick
 
 func (s *RelayServer) wsReadLoop(ctx context.Context, conn *websocket.Conn, peer *Peer) {
 	for {
+		if peer.IsClosed() {
+			return
+		}
 		readCtx, cancel := context.WithTimeout(ctx, s.hub.limits.IdleTimeout)
 		msgType, data, err := conn.Read(readCtx)
 		cancel()
@@ -347,6 +507,9 @@ func (s *RelayServer) wsReadLoop(ctx context.Context, conn *websocket.Conn, peer
 			if errors.Is(err, context.DeadlineExceeded) {
 				peer.Close(4408, "idle")
 			}
+			return
+		}
+		if peer.IsClosed() {
 			return
 		}
 		if msgType == websocket.MessageBinary {
@@ -358,6 +521,16 @@ func (s *RelayServer) wsReadLoop(ctx context.Context, conn *websocket.Conn, peer
 }
 
 func (s *RelayServer) wsWriteLoop(ctx context.Context, conn *websocket.Conn, peer *Peer) {
+	writeCtx, cancelWrites := context.WithCancel(ctx)
+	defer cancelWrites()
+	go func() {
+		select {
+		case <-peer.Done():
+			cancelWrites()
+		case <-writeCtx.Done():
+		}
+	}()
+
 	for {
 		controls, datagrams, closed, sig := peer.DrainOutgoing()
 		for _, msg := range controls {
@@ -365,20 +538,43 @@ func (s *RelayServer) wsWriteLoop(ctx context.Context, conn *websocket.Conn, pee
 			err := conn.Write(wctx, websocket.MessageText, msg)
 			cancel()
 			if err != nil {
+				peer.Close(4408, "control write failed")
+				_ = conn.Close(websocket.StatusCode(4408), "control write failed")
 				return
 			}
 		}
 		if !closed {
 			for _, frame := range datagrams {
-				wctx, cancel := context.WithTimeout(ctx, controlWriteTimeout)
+				if peer.IsClosed() || ctx.Err() != nil {
+					break
+				}
+				wctx, cancel := context.WithTimeout(writeCtx, controlWriteTimeout)
 				err := conn.Write(wctx, websocket.MessageBinary, frame)
 				cancel()
 				if err != nil {
+					s.transportDroppedSends.Add(1)
+					if peer.IsClosed() {
+						break
+					}
+					peer.Close(4408, "write failed")
+					_ = conn.Close(websocket.StatusCode(4408), "write failed")
 					return
 				}
 			}
 		}
-		if closed {
+		if closed || peer.IsClosed() {
+			if !closed {
+				moreControls, _, _, latestSig := peer.DrainOutgoing()
+				sig = latestSig
+				for _, msg := range moreControls {
+					wctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+					err := conn.Write(wctx, websocket.MessageText, msg)
+					cancel()
+					if err != nil {
+						break
+					}
+				}
+			}
 			code := websocket.StatusNormalClosure
 			if sig.Code >= 1000 && sig.Code <= 4999 {
 				code = websocket.StatusCode(sig.Code)
@@ -390,6 +586,7 @@ func (s *RelayServer) wsWriteLoop(ctx context.Context, conn *websocket.Conn, pee
 		case <-peer.Notify():
 		case <-peer.Done():
 		case <-ctx.Done():
+			_ = conn.Close(websocket.StatusNormalClosure, "")
 			return
 		}
 	}
@@ -406,6 +603,7 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if !s.checkOrigin(r) {
+		s.unauthRejections.Add(1)
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
@@ -414,22 +612,21 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 	if qTicket := r.URL.Query().Get("ticket"); qTicket != "" {
 		claims, err := s.verifier.Verify(qTicket, profile, code)
 		if err != nil {
+			s.unauthRejections.Add(1)
 			http.Error(w, "relay ticket required", http.StatusUnauthorized)
 			return
 		}
 		preVerified = &claims
 	}
 
-	releaseUnauth := func() {}
-	if preVerified == nil {
-		var allowed bool
-		releaseUnauth, allowed = s.unauth.acquire(r.RemoteAddr)
-		if !allowed {
-			http.Error(w, "too many pending connections", http.StatusTooManyRequests)
-			return
-		}
+	releaseUnauth, allowed := s.unauth.acquire(r.RemoteAddr)
+	if !allowed {
+		s.unauthRejections.Add(1)
+		http.Error(w, "too many pending connections", http.StatusTooManyRequests)
+		return
 	}
 
+	quicEntry := quicConnEntryFromContext(r.Context())
 	sess, err := s.wt.Upgrade(w, r)
 	if err != nil {
 		releaseUnauth()
@@ -440,11 +637,14 @@ func (s *RelayServer) handleWebTransport(w http.ResponseWriter, r *http.Request)
 		log.Printf("arcade-relay: wt upgrade failed (profile=%s)", profileLabel)
 		return
 	}
-	go s.serveWTSession(sess, profile, code, preVerified, releaseUnauth)
+	go s.serveWTSession(sess, profile, code, preVerified, releaseUnauth, quicEntry)
 }
 
-func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code string, preVerified *TicketClaims, releaseUnauth func()) {
+func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code string, preVerified *TicketClaims, releaseUnauth func(), quicEntry *quicConnEntry) {
 	defer releaseUnauth()
+	defer func() {
+		_ = sess.CloseWithError(1000, "")
+	}()
 	ctx, cancel := context.WithCancel(sess.Context())
 	defer cancel()
 
@@ -452,6 +652,7 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 	ctrlStream, err := sess.AcceptStream(helloCtx)
 	helloCancel()
 	if err != nil {
+		s.unauthRejections.Add(1)
 		_ = sess.CloseWithError(4408, "control stream timeout")
 		return
 	}
@@ -467,6 +668,7 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 		line, err := readLineBoundedInto(reader, &pending, MaxControlFrameBytes)
 		_ = ctrlStream.SetReadDeadline(time.Time{})
 		if err != nil {
+			s.unauthRejections.Add(1)
 			if errors.Is(err, errControlFrameTooLarge) {
 				_ = sess.CloseWithError(4413, "control frame too large")
 			} else {
@@ -476,10 +678,10 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 		}
 		claims, err = s.verifyHelloPayload(line, profile, code)
 		if err != nil {
+			s.unauthRejections.Add(1)
 			_ = sess.CloseWithError(4401, "relay ticket required")
 			return
 		}
-		releaseUnauth()
 	}
 
 	peer := NewPeer(claims, "wt", s.hub.limits)
@@ -487,7 +689,22 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 		_ = sess.CloseWithError(webtransport.SessionErrorCode(closeCode), closeReason)
 		return
 	}
+	releaseUnauth()
+	if quicEntry != nil {
+		quicEntry.onPeerAuthenticated()
+		defer quicEntry.onPeerDisconnected()
+	}
 	defer s.hub.Unregister(peer)
+
+	readCtx, cancelReads := context.WithCancel(ctx)
+	defer cancelReads()
+	go func() {
+		select {
+		case <-peer.Done():
+			cancelReads()
+		case <-ctx.Done():
+		}
+	}()
 
 	doneWrite := make(chan struct{})
 	go func() {
@@ -496,9 +713,11 @@ func (s *RelayServer) serveWTSession(sess *webtransport.Session, profile, code s
 		cancel()
 	}()
 
-	go s.wtDatagramReadLoop(ctx, sess, peer)
-	go s.wtUniSpillReadLoop(ctx, sess, peer)
-	s.wtControlReadLoop(ctx, ctrlStream, reader, &pending, peer)
+	go s.wtDatagramReadLoop(readCtx, sess, peer)
+	if peer.Claims.Profile == ProfileIPv412 {
+		go s.wtUniSpillReadLoop(readCtx, sess, peer)
+	}
+	s.wtControlReadLoop(readCtx, ctrlStream, reader, &pending, peer)
 
 	peer.Close(1000, "")
 	<-doneWrite
@@ -595,15 +814,29 @@ func (s *RelayServer) wtDatagramReadLoop(ctx context.Context, sess *webtransport
 
 // wtUniSpillReadLoop accepts fire-and-forget unidirectional streams used for rare oversized
 // ipv4_12 frames (> QUIC maxDatagramSize, <= 4096 B payload), framed as [u16 BE len][frame].
-// Reads to EOF (bounded) and calls CancelRead on every exit so QUIC stream slots never leak.
+// Concurrency is bounded per peer and rate-limited before payload allocation; CancelRead
+// always runs so QUIC stream slots never leak.
 func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport.Session, peer *Peer) {
+	sem := make(chan struct{}, maxConcurrentUniSpills)
 	for {
 		stream, err := sess.AcceptUniStream(ctx)
 		if err != nil {
 			return
 		}
+		select {
+		case sem <- struct{}{}:
+		default:
+			stream.CancelRead(0)
+			continue
+		}
 		go func(st *webtransport.ReceiveStream) {
-			defer st.CancelRead(0)
+			defer func() {
+				st.CancelRead(0)
+				<-sem
+			}()
+			if peer.IsClosed() {
+				return
+			}
 			_ = st.SetReadDeadline(time.Now().Add(5 * time.Second))
 			var hdr [2]byte
 			if _, err := io.ReadFull(st, hdr[:]); err != nil {
@@ -614,12 +847,22 @@ func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport
 				peer.Close(4413, "oversized spill frame")
 				return
 			}
+			allowed, kick := peer.AllowDatagram(s.hub.now())
+			if !allowed {
+				s.hub.rateLimitedDrops.Add(1)
+				if kick {
+					peer.Close(4429, "rate limit exceeded")
+				}
+				return
+			}
 			buf := make([]byte, n)
 			if _, err := io.ReadFull(st, buf); err != nil {
 				return
 			}
-			s.hub.RouteDatagram(peer, buf)
-			// Consume trailing FIN when the client closes shortly after writing so QUIC releases the stream slot.
+			s.uniSpillIn.Add(1)
+			s.hub.routePrecheckedDatagram(peer, buf)
+			// Consume trailing FIN briefly when the client closes right after writing.
+			_ = st.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
 			var extra [1]byte
 			_, _ = st.Read(extra[:])
 		}(stream)
@@ -627,52 +870,142 @@ func (s *RelayServer) wtUniSpillReadLoop(ctx context.Context, sess *webtransport
 }
 
 func (s *RelayServer) wtWriteLoop(ctx context.Context, sess *webtransport.Session, ctrl *webtransport.Stream, peer *Peer) {
+	spillCtx, cancelSpill := context.WithCancel(ctx)
+	defer cancelSpill()
+	go func() {
+		select {
+		case <-peer.Done():
+			cancelSpill()
+		case <-spillCtx.Done():
+		}
+	}()
+
+	var spillStalled time.Duration
 	for {
 		controls, datagrams, closed, sig := peer.DrainOutgoing()
 		for _, msg := range controls {
 			line := append(msg, '\n')
 			_ = ctrl.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
 			if _, err := ctrl.Write(line); err != nil {
+				peer.Close(4408, "control write failed")
+				_ = sess.CloseWithError(4408, "control write failed")
 				return
 			}
 		}
 		if !closed {
-			for _, frame := range datagrams {
-				if err := sess.SendDatagram(frame); err != nil {
-					if len(frame) <= maxUniSpillFrameBytes {
-						s.sendWTUniSpill(ctx, sess, frame)
+			for i, frame := range datagrams {
+				if peer.IsClosed() || ctx.Err() != nil {
+					break
+				}
+				err := sess.SendDatagram(frame)
+				if err == nil {
+					continue
+				}
+				if peer.IsClosed() || ctx.Err() != nil {
+					break
+				}
+				var tooLarge *quic.DatagramTooLargeError
+				if !errors.As(err, &tooLarge) {
+					s.transportDroppedSends.Add(1)
+					peer.Close(4408, "datagram write failed")
+					_ = sess.CloseWithError(4408, "datagram write failed")
+					return
+				}
+				// Another player chose this frame's size, so it must never cost the receiver its connection.
+				if peer.Claims.Profile != ProfileIPv412 || len(frame) > maxUniSpillFrameBytes {
+					s.transportDroppedSends.Add(1)
+					continue
+				}
+				started := time.Now()
+				if s.sendWTUniSpill(spillCtx, sess, frame) {
+					s.uniSpillOut.Add(1)
+					spillStalled = 0
+					continue
+				}
+				if peer.IsClosed() || ctx.Err() != nil {
+					break
+				}
+				spillStalled += time.Since(started)
+				s.transportDroppedSends.Add(uint64(len(datagrams) - i))
+				if spillStalled >= maxSpillStall {
+					peer.Close(4408, "spill write stalled")
+					_ = sess.CloseWithError(4408, "spill write stalled")
+					return
+				}
+				// Drop the rest of the batch so waiting control messages go out before the next try.
+				break
+			}
+		}
+		if closed || peer.IsClosed() {
+			if !closed {
+				moreControls, _, _, latestSig := peer.DrainOutgoing()
+				sig = latestSig
+				for _, msg := range moreControls {
+					line := append(msg, '\n')
+					_ = ctrl.SetWriteDeadline(time.Now().Add(250 * time.Millisecond))
+					if _, err := ctrl.Write(line); err != nil {
+						break
 					}
 				}
 			}
-		}
-		if closed {
 			code := webtransport.SessionErrorCode(1000)
 			if sig.Code >= 0 {
 				code = webtransport.SessionErrorCode(sig.Code)
 			}
-			_ = sess.CloseWithError(code, sig.Reason)
+			endWTSession(ctx, sess, ctrl, peer.Claims.Profile, code, sig.Reason)
 			return
 		}
 		select {
 		case <-peer.Notify():
 		case <-peer.Done():
 		case <-ctx.Done():
+			_ = sess.CloseWithError(1000, "")
 			return
 		}
 	}
 }
 
-func (s *RelayServer) sendWTUniSpill(ctx context.Context, sess *webtransport.Session, frame []byte) {
-	uCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+// endWTSession says why on the control stream and lets the player's page hang up. CloseWithError resets the
+// session's streams along with its close code, and Chrome often reports that as a lost connection without a code,
+// so a replaced tab or a kicked player would connect again.
+func endWTSession(ctx context.Context, sess *webtransport.Session, ctrl *webtransport.Stream, profile string, code webtransport.SessionErrorCode, reason string) {
+	kind := "t"
+	if profile == ProfileIPv412 {
+		kind = "type"
+	}
+	line, _ := json.Marshal(map[string]any{kind: "closed", "code": code, "reason": reason})
+	_ = ctrl.SetWriteDeadline(time.Now().Add(closeGrace))
+	if _, err := ctrl.Write(append(line, '\n')); err == nil {
+		select {
+		case <-ctx.Done():
+		case <-time.After(closeGrace):
+		}
+	}
+	_ = sess.CloseWithError(code, reason)
+}
+
+func (s *RelayServer) sendWTUniSpill(ctx context.Context, sess *webtransport.Session, frame []byte) bool {
+	uCtx, cancel := context.WithTimeout(ctx, spillAttemptTimeout)
 	defer cancel()
 	st, err := sess.OpenUniStreamSync(uCtx)
 	if err != nil {
-		return
+		return false
 	}
-	_ = st.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	var hdr [2]byte
-	binary.BigEndian.PutUint16(hdr[:], uint16(len(frame)))
-	_, _ = st.Write(hdr[:])
-	_, _ = st.Write(frame)
-	_ = st.Close()
+	stopAbort := context.AfterFunc(uCtx, func() {
+		st.CancelWrite(0)
+		_ = st.SetWriteDeadline(time.Now())
+	})
+	defer stopAbort()
+	_ = st.SetWriteDeadline(time.Now().Add(spillAttemptTimeout))
+	buf := make([]byte, 2+len(frame))
+	binary.BigEndian.PutUint16(buf[:2], uint16(len(frame)))
+	copy(buf[2:], frame)
+	if _, err := st.Write(buf); err != nil {
+		st.CancelWrite(0)
+		return false
+	}
+	if err := st.Close(); err != nil {
+		return false
+	}
+	return true
 }

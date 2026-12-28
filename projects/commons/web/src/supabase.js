@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
+import { noteAuthClientCreated } from './auth/authHint.js';
+import { syncSessionAcrossTabs } from './auth/sessionSync.js';
 import { startGoogleSignIn } from './auth/googleSignIn.js';
 import { resolveRuntimeServiceUrl } from './runtimeConfig.js';
 
@@ -32,6 +34,8 @@ function getSupabaseClient() {
             detectSessionInUrl: true,
         },
     });
+    syncSessionAcrossTabs(supabaseClient);
+    noteAuthClientCreated();
 
     return supabaseClient;
 }

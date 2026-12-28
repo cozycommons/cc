@@ -38,6 +38,7 @@ it('reports each saved shell round once without disabling the pad or replacing t
     expect(load.mock.calls[0][0].parameters.startMode).toBe('marathon');
     expect(player.config).not.toHaveProperty('frameRate');
     expect(document.body).toHaveAttribute('data-shell');
+    expect(document.body).toHaveAttribute('data-touch-stage');
     await window.fetch(apiUrl);
     await window.fetch(apiUrl);
     run = 'second';

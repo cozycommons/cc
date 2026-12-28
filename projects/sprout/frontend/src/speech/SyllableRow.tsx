@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import type { SyllableVerdict, Verdict } from "../../../src/contracts/speech.ts";
 import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
+import { langTag } from "../languages";
 import type { ShadowRequest } from "../shell";
 import { toneColor } from "../tone/palette";
 
@@ -27,7 +28,7 @@ export function SyllableRow({ request, readingMode, opts, hidden, sweepMs, verdi
   return (
     <ol
       className="sh-line"
-      lang={lane === "cantonese" ? "zh-HK" : "zh-TW"}
+      lang={langTag(lane)}
       aria-label={hidden ? "Hidden line" : request.text}
       data-reading={readingMode}
       data-sweep={sweepMs !== null}

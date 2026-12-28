@@ -10,7 +10,7 @@ test('create, register, build, and check a private app with generated MCP tools'
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = resolve(import.meta.dirname, '../../..')
   for (const path of [
-    'package.json', 'packages/cozy-app', 'packages/design-system/cozy-wabi',
+    'package.json', 'packages/cozy-app', 'packages/canvas', 'packages/design-system/commons',
     'scripts/create-cozy-app.mjs', 'scripts/cozy-sync.mjs', 'scripts/cozy-app-template',
     'projects/ping', 'projects/vital', 'projects/commons/web/src/design/commons-theme.css',
     'infra/apps/edge/apps.json', 'infra/apps/edge/wrangler.jsonc',
@@ -27,6 +27,7 @@ test('create, register, build, and check a private app with generated MCP tools'
   const run = (cwd, ...args) => execFileSync('npm', args, { cwd, encoding: 'utf8', stdio: 'pipe' })
   const sync = (...args) => run(root, 'run', 'cozy:sync', '--', slug, ...args)
   run(root, 'run', 'cozy:create', '--', slug, '--owner', '10000000-0000-4000-8000-000000000001')
+  assert.match(read(`projects/${slug}/src/app.ts`), /scope: "singleton"/)
   const catalog = () => JSON.parse(read('projects/commons/backend/cc_mcp/cozy_apps.json'))[slug]
   assert.deepEqual(catalog().increment.example, { amount: 1 })
   assert.equal(catalog().increment.inputSchema.properties.amount.minimum, 1)

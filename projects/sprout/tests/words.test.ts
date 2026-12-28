@@ -134,6 +134,25 @@ describe("saved words API", () => {
     expect(known).toMatchObject([{ word: "其實", source: "review" }]);
   });
 
+  test("a word tapped as Known leaves the review queue until Study again", async () => {
+    const ref = { lane: "cantonese", word: "順便", reading: "seon6 bin2" };
+    const saved = SavedWord.parse(await call("POST", "/api/sprout/words", { ...input, ...ref, english: "while at it" }, 201));
+    type State = { ear_cards: { id: string; due_at: number }[]; stats: { due_cards: number } };
+    const state = () => call<State>("GET", "/api/sprout/state");
+    const before = (await state()).stats.due_cards;
+
+    await call("PUT", "/api/sprout/known-words", { ...ref, known: true });
+    expect((await state()).stats.due_cards).toBe(before - 1);
+    const brief = await call<{ due_cards: { id: string }[] }>("GET", "/api/sprout/brief?lane=cantonese");
+    expect(brief.due_cards.map((card) => card.id)).not.toContain(saved.card_id);
+
+    await call<Review>("POST", "/api/sprout/words/review", { card_id: saved.card_id, rating: 4 });
+    await call("PUT", "/api/sprout/known-words", { ...ref, known: false });
+    const after = await state();
+    expect(after.stats.due_cards).toBe(before);
+    expect(after.ear_cards.find((card) => card.id === saved.card_id)?.due_at).toBeLessThanOrEqual(Date.now());
+  });
+
   test("saved sentences are kept once and can be removed", async () => {
     const line = {
       clip_id: "market-1",

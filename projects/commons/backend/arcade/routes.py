@@ -1,4 +1,5 @@
 """Commons profile APIs plus an isolated legacy movie protocol."""
+import base64
 import hashlib
 import hmac
 import json
@@ -10,7 +11,7 @@ import time
 import unicodedata
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,10 +22,13 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from commons_account.routes import current_user, current_user_live, require_live_user
 from commons_roles import user_role
 from fridge import routes as fridge_routes
-from .package import Package, SHELL_MODES
+from fridge.cache import etag_matches
+from .game_loading import first_files, theme as loading_theme, with_screen
+from fridge.routes import Reply, replies_after_thaw
+from .package import Package, SHELL_MODES, is_kids
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
-from .origin import player_origin, public_origin, public_websocket_origin
+from .origin import frame_parents, player_origin, public_origin, public_websocket_origin
 from .shares import (
     DEFAULT_TTL_HOURS,
     MAX_TTL_HOURS,
@@ -48,6 +52,7 @@ from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
     ProfileConflict,
+    TooManySaves,
     WebProfileStore,
     issue_launch_ticket,
     issue_profile_token,
@@ -56,7 +61,7 @@ from .web_profiles import (
     verify_launch_ticket,
     verify_profile_token,
 )
-from . import controls, external_services, github_releases, guest, practice, wire
+from . import controls, external_services, github_releases, guest, kids_files, practice, wire
 from .bo1_fridge import router as bo1_fridge_router
 from .bo1_relay import router as bo1_relay_router
 from .bo1_rooms import router as bo1_rooms_router
@@ -64,8 +69,10 @@ from .coop import router as coop_router
 from .h1_rooms import router as h1_rooms_router
 from .halo_rooms import router as halo_rooms_router
 from .handheld import router as handheld_router
+from .openbf_daily import router as openbf_daily_router
 from .openbf_relay import router as openbf_relay_router
 from .openbf_rooms import router as openbf_rooms_router
+from .pokemon_saves import router as pokemon_saves_router
 from .performance import router as performance_router
 from .matches import router as matches_router
 from .mc_beta import router as mc_beta_router
@@ -83,6 +90,7 @@ router.include_router(coop_router)
 router.include_router(halo_rooms_router)
 router.include_router(h1_rooms_router)
 router.include_router(openbf_rooms_router)
+router.include_router(openbf_daily_router)
 router.include_router(mw3_rooms_router)
 router.include_router(openbf_relay_router)
 router.include_router(bo1_rooms_router)
@@ -91,6 +99,7 @@ router.include_router(bo1_fridge_router)
 router.include_router(mc_beta_router)
 router.include_router(vault_router)
 router.include_router(handheld_router)
+router.include_router(pokemon_saves_router)
 
 def store(request: Request) -> Store:
     # Use the existing uncached Commons client, including its normal server credentials.
@@ -189,7 +198,7 @@ class Settings(BaseModel):
     opponent_level: int = Field(default=0, ge=0, le=21)
     # Ignored: names change through PUT /profile/name. Tabs opened before that still send it.
     nickname: str = Field(default="", max_length=16)
-    avatar: str | None = Field(default=None, pattern=r"^([1-9]\d{0,2}\.gif)?$")
+    avatar: str | None = Field(default=None, pattern=r"^([1-9][0-9]{0,2}\.gif)?$")
     kids: KidsSettings | None = None
 
 
@@ -210,7 +219,8 @@ class ArcadeName(BaseModel):
 @router.get("/profile")
 def get_profile(user=Depends(current_user), state=Depends(store)):
     profile = state.profile(str(user.id))
-    return {**profile["settings"], "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
+    settings = {key: profile["settings"][key] for key in DEFAULTS if key in profile["settings"]}
+    return {**settings, "avatar": profile.get("avatar") or wire.DEFAULT_AVATAR}
 
 @router.get("/handling")
 def get_handling(user=Depends(current_user), state=Depends(store)):
@@ -225,13 +235,28 @@ def save_profile(payload: Settings, user=Depends(current_user), state=Depends(st
         raise HTTPException(400, problem)
     data = payload.model_dump()
     avatar = data.pop("avatar", None)
-    saved = state.profile(str(user.id))["settings"]
+    user_id = str(user.id)
+    if hasattr(state, "merge_profile_settings"):
+        def _patch(saved: dict) -> dict:
+            patch = dict(data)
+            patch["nickname"] = saved.get("nickname", "")
+            if patch.get("kids") is None:
+                existing_kids = saved.get("kids")
+                patch["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
+            return patch
+        updated = state.merge_profile_settings(user_id, _patch, avatar=avatar)
+        result_settings = {key: updated["settings"][key] for key in data}
+        return {**result_settings, "avatar": updated.get("avatar") or wire.DEFAULT_AVATAR}
+    profile = state.profile(user_id)
+    saved = profile["settings"]
     data["nickname"] = saved.get("nickname", "")
     if data.get("kids") is None:
         existing_kids = saved.get("kids")
         data["kids"] = existing_kids if isinstance(existing_kids, dict) else dict(KIDS_DEFAULTS)
-    state.save_profile(str(user.id), data, avatar=avatar)
-    return {**data, "avatar": avatar or wire.DEFAULT_AVATAR}
+    merged = {**saved, **data}
+    state.save_profile(user_id, merged, avatar=avatar)
+    effective_avatar = profile.get("avatar") if avatar is None else (avatar or None)
+    return {**data, "avatar": effective_avatar or wire.DEFAULT_AVATAR}
 
 @router.put("/profile/name")
 def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depends(store)):
@@ -250,10 +275,14 @@ def save_arcade_name(payload: ArcadeName, user=Depends(current_user), state=Depe
 @router.put("/profile/kids")
 def save_kids_profile(payload: KidsSettings, user=Depends(current_user), state=Depends(store)):
     """Update only profile-level Kids shelf preferences without disturbing desktop bindings."""
-    profile = state.profile(str(user.id))
+    user_id = str(user.id)
     kids_data = payload.model_dump()
+    if hasattr(state, "merge_profile_settings"):
+        state.merge_profile_settings(user_id, {"kids": kids_data})
+        return kids_data
+    profile = state.profile(user_id)
     merged = {**profile["settings"], "kids": kids_data}
-    state.save_profile(str(user.id), merged)
+    state.save_profile(user_id, merged)
     return kids_data
 
 
@@ -392,6 +421,13 @@ def playback(bundle: Package) -> tuple[bool, str | None]:
     return trusted, origin
 
 
+def launch_sizes(bundle: Package, entry: str) -> dict[str, int]:
+    """How much the frame has to fetch before the movie starts, so that its progress is real."""
+    movie = bundle.file(entry)
+    engines = [path.stat().st_size for path in (bundle.root / "player").glob("*.wasm")]
+    return {"engine": max(engines, default=0), "movie": movie[0].stat().st_size if movie else 0}
+
+
 def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
                    session: dict, profile: dict, trusted: bool, origin: str | None) -> dict:
     extra = {k: game[k] for k in ("kind", "aspect", "coop", "controls_hint") if k in game}
@@ -400,6 +436,7 @@ def launch_payload(bundle: Package, game_id: str, game: dict, frame_rate: int,
             "root": "/arcade/v/" + bundle.digest, "frame_rate": frame_rate, "trusted": trusted,
             **({"frame": origin + "/arcade/frame"} if origin else {}), "session": wire.encrypt(session["token"], bundle.manifest["wire_key"].encode()),
             "entry": game["entry"], "origins": bundle.manifest["origins"],
+            "sizes": launch_sizes(bundle, game["entry"]), "loading": loading_theme(game_id, game),
             "api_hosts": bundle.manifest.get("api_hosts", []),
             "callbacks": game["callbacks"],
             "input": controls.resolve(controls.game_keys_for(game_id, controls_for(profile["legacy_settings"])),
@@ -489,7 +526,7 @@ def launch(choice: LaunchRequest | None = None, user=Depends(current_user), stat
         raise HTTPException(404, "That game is not available")
     game = launch_game(bundle, game_id)
     if game.get("kind") == "web_bundle":
-        display_name = state.display_name(str(user.id))
+        display_name = None if is_kids(game) else state.display_name(str(user.id))
         ticket = issue_launch_ticket(str(user.id), game_id, bundle.digest)
         profile_tok = issue_profile_token(str(user.id), game_id, display_name=display_name)
         base = public_origin(request)
@@ -557,7 +594,7 @@ def catalog_games(request: Request, bundle: Package, guests: bool = False) -> li
         if entry := hosted_practice(request, bundle, mode):
             _, game = entry
             games.append({"id": mode, "title": game["title"], "frame_rates": game["frame_rates"]})
-    return games
+    return [{**game, "loading": loading_theme(game["id"], game)} for game in games]
 
 
 def catalog_covers(bundle: Package | None) -> dict:
@@ -592,11 +629,6 @@ def _portal_extras(request: Request) -> dict:
 
 
 GUEST_CATALOG_CACHE = "public, max-age=30, stale-while-revalidate=300"
-
-
-def etag_matches(if_none_match: str, etag: str) -> bool:
-    candidates = {candidate.strip().removeprefix("W/") for candidate in if_none_match.split(",")}
-    return "*" in candidates or etag in candidates
 
 
 @router.get("/guest/catalog")
@@ -667,6 +699,10 @@ CACHEABLE_WEB_ENGINE_FILES = {
     "cores/mgba/core.wasm": "cores/mgba/core.wasm",
     "cores/melonds/melonds.wasm": "cores/melonds/melonds.wasm",
     "cores/melonds/melonds-mt.wasm": "cores/melonds/melonds-mt.wasm",
+    "engine/love.wasm": "engine/love.wasm",
+    "engine/love.js": "engine/love.js",
+    "g1r.love": "g1r.love",
+    "vendor/three.js": "vendor/three.js",
 }
 WEB_SCRIPT_MEDIA_TYPES = {
     ".wasm": "application/wasm",
@@ -679,24 +715,30 @@ def web_media_type(name: str, manifest_type: str) -> str:
     return WEB_SCRIPT_MEDIA_TYPES.get(PurePosixPath(name).suffix.lower(), manifest_type)
 
 def send_file(path: Path, media_type: str | None, accept_encoding: str, cache: dict) -> FileResponse:
-    """A package file, served Brotli- or gzip-compressed when a sidecar exists and the browser accepts it."""
+    """A package file, served zstd-, Brotli-, or gzip-compressed when a sidecar exists and the browser accepts it."""
+    from compression import accepted_encodings
     headers = {"X-Content-Type-Options": "nosniff", **cache}
+    zst_path = path.with_name(path.name + ".zst")
     br_path = path.with_name(path.name + ".br")
     gz_path = path.with_name(path.name + ".gz")
-    if br_path.is_file() or gz_path.is_file():
+    if zst_path.is_file() or br_path.is_file() or gz_path.is_file():
         headers["Vary"] = "Accept-Encoding"
         resolved_type = media_type or mimetypes.guess_type(path.name)[0]
-        if br_path.is_file() and "br" in accept_encoding:
+        accepted = accepted_encodings(accept_encoding)
+        if zst_path.is_file() and "zstd" in accepted:
+            return FileResponse(zst_path, media_type=resolved_type,
+                                headers={**headers, "Content-Encoding": "zstd"})
+        if br_path.is_file() and "br" in accepted:
             return FileResponse(br_path, media_type=resolved_type,
                                 headers={**headers, "Content-Encoding": "br"})
-        if gz_path.is_file() and "gzip" in accept_encoding:
+        if gz_path.is_file() and "gzip" in accepted:
             return FileResponse(gz_path, media_type=resolved_type,
                                 headers={**headers, "Content-Encoding": "gzip"})
     return FileResponse(path, media_type=media_type, headers=headers)
 
 def serve_player(bundle: Package, name: str, accept_encoding: str, cache: dict) -> FileResponse:
     path = (bundle.root / "player" / name).resolve()
-    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix in {".gz", ".br"}:
+    if not path.is_relative_to(bundle.root / "player") or not path.is_file() or path.suffix in {".gz", ".br", ".zst"}:
         raise HTTPException(404)
     return send_file(path, None, accept_encoding, cache)
 
@@ -720,8 +762,113 @@ def pinned_player_file(name: str, request: Request, bundle=Depends(pinned)):
         return Response(player.script, media_type="text/javascript", headers=headers)
     return serve_player(bundle, name, encoding, IMMUTABLE)
 
+async def _fast_pinned(digest: str, request: Request) -> Package:
+    """Resolve a digest-pinned package without touching the threadpool when already loaded in memory."""
+    override = request.app.dependency_overrides.get(pinned)
+    if override is not None:
+        return override()
+    local = local_package()
+    if local and local.digest == digest:
+        return local
+    packages = getattr(request.app.state, "arcade_packages", None)
+    if packages is not None and DIGEST.fullmatch(digest or ""):
+        loaded = getattr(packages, "loaded", None)
+        if isinstance(loaded, dict) and digest in loaded:
+            return loaded[digest]
+    return await run_in_threadpool(pinned, digest, request)
+
+
+_BLOB_EXT_MEDIA = {
+    "js": "text/javascript",
+    "mjs": "text/javascript",
+    "css": "text/css; charset=utf-8",
+    "wasm": "application/wasm",
+    "mp3": "audio/mpeg",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "svg": "image/svg+xml",
+    "json": "application/json",
+}
+_BOOST_SCRIPT_VARIANTS: dict[str, bytes] | None = None
+
+
+def _boost_payload() -> dict[str, bytes]:
+    global _BOOST_SCRIPT_VARIANTS
+    if _BOOST_SCRIPT_VARIANTS is None:
+        from compression import precompress_memory
+        _BOOST_SCRIPT_VARIANTS = precompress_memory(kids_files.BOOST)
+    return _BOOST_SCRIPT_VARIANTS
+
+
+def _boost_response(request: Request) -> Response:
+    from compression import negotiate_memory
+    encoding, body = negotiate_memory(request.headers.get("accept-encoding", ""), _boost_payload())
+    headers = {**IMMUTABLE_WEB_ENGINE, "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding"}
+    if encoding:
+        headers["Content-Encoding"] = encoding
+    return Response(body, media_type="text/javascript; charset=utf-8", headers=headers)
+
+
+# Pages opened before Kids files moved to /arcade/b/ still ask for these two.
+@router.get("/v/{digest}/cozy-kids-boost.js", include_in_schema=False)
+async def pinned_kids_boost(digest: str, request: Request):
+    await _fast_pinned(digest, request)
+    return _boost_response(request)
+
+
+@router.get("/v/{digest}/b/{blob_sha}.{ext}", include_in_schema=False)
+async def pinned_web_blob(digest: str, blob_sha: str, ext: str, request: Request):
+    if not DIGEST.fullmatch(blob_sha) or ext not in _BLOB_EXT_MEDIA:
+        raise HTTPException(404)
+    bundle = await _fast_pinned(digest, request)
+    found = bundle.web_blobs.get(blob_sha)
+    if not found:
+        raise HTTPException(404)
+    path, content_type = found
+    media = _BLOB_EXT_MEDIA.get(ext, content_type)
+    return send_file(path, media, request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
+
+
+@router.get("/v/{digest}/cozy-kids-voices.json", include_in_schema=False)
+async def pinned_kids_voices(digest: str, request: Request):
+    bundle = await _fast_pinned(digest, request)
+    return JSONResponse(await run_in_threadpool(kids_files.kept, bundle), headers=IMMUTABLE_WEB_ENGINE)
+
+
+@router.get("/v/{digest}/cozy-kids-active", include_in_schema=False)
+def kids_version_active(digest: str, request: Request):
+    """Whether this version may still clear out clips. Never names the active one: a digest opens its private files."""
+    local, packages = local_package(), getattr(request.app.state, "arcade_packages", None)
+    if local:
+        active = local.digest == digest
+    else:
+        # A version this server never loaded needs no database query, and its page asks again next time.
+        active = packages is not None and digest in packages.loaded and packages.confirm_active(digest)
+    return JSONResponse({"active": active}, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/b/{blob_sha}.{ext}", include_in_schema=False)
+async def kids_blob(blob_sha: str, ext: str, request: Request):
+    """A Kids game file named after its content alone, so it stays in the browser when a new release still has it."""
+    if blob_sha == kids_files.BOOST_SHA and ext == "js":
+        return _boost_response(request)
+    found = None
+    if DIGEST.fullmatch(blob_sha) and ext in _BLOB_EXT_MEDIA:
+        local, packages = local_package(), getattr(request.app.state, "arcade_packages", None)
+        ready = [local] if local else list(packages.loaded.values()) if packages is not None else []
+        found = next((bundle.kids_blobs[blob_sha] for bundle in reversed(ready) if blob_sha in bundle.kids_blobs), None)
+        if not found and not local and packages is not None and (active := await run_in_threadpool(packages.current)):
+            found = active.kids_blobs.get(blob_sha)
+    if not found:
+        raise HTTPException(404, headers={"Cache-Control": "no-store"})
+    return send_file(found[0], _BLOB_EXT_MEDIA[ext], request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
+
+
 @router.get("/v/{digest}/assets/{key:path}")
-def pinned_asset(key: str, request: Request, bundle=Depends(pinned)):
+async def pinned_asset(key: str, request: Request, digest: str):
+    bundle = await _fast_pinned(digest, request)
     if not key.startswith("web/"):
         return serve_asset(bundle, key, IMMUTABLE_ASSET, request.headers.get("accept-encoding", ""))
     found = bundle.file(key)
@@ -845,14 +992,6 @@ def game_reply(body: bytes, state: Store, bundle: Package) -> Response:
             headers["X-Arcade-Run-Id"] = shell_run
     return Response(reply, media_type="text/xml", headers=headers)
 
-def frame_parents(request: Request) -> list[str]:
-    """Commons pages allowed to embed the frame and exchange messages with it."""
-    origins = ["http://localhost:8080", "http://127.0.0.1:8080"]
-    origins += [value.strip().rstrip("/") for value in os.environ.get("CORS_EXTRA_ORIGINS", "").split(",") if value.strip()]
-    # On the API origin the frame is embedded by itself in legacy setups; the
-    # player origin is never its own parent.
-    return origins if player_origin() else [public_origin(request), *origins]
-
 def rooms_stream_url(request: Request) -> str:
     """The rooms byte stream on the frame's own host (wss, or ws on loopback)."""
     host = request.headers.get("host", "")
@@ -913,13 +1052,20 @@ def package_avatars(bundle: Package) -> dict:
 @router.get("/package")
 def package_status(request: Request, user=Depends(current_user)):
     """The catalog: the games of the active package version."""
-    can_install = user_role(request.app.state.mcp_supabase, user.id) == "admin"
+    try:
+        can_install = user_role(request.app.state.mcp_supabase, user.id) == "admin"
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        can_install = False
     bundle = local_package() or package_store(request).current()
     extras = _portal_extras(request)
     if bundle is None:
         return {"installed": False, "can_install": can_install, "version": None, "games": [], **extras}
     return {"installed": True, "can_install": can_install, "version": bundle.digest,
-            "games": catalog_games(request, bundle), **catalog_covers(bundle), **package_avatars(bundle), **extras}
+            "games": catalog_games(request, bundle),
+            "kids_preload": getattr(bundle, "kids_shared_blobs", []),
+            **catalog_covers(bundle), **package_avatars(bundle), **extras}
 
 @router.post("/package")
 async def install_package(request: Request, user=Depends(require_package_admin)):
@@ -999,7 +1145,7 @@ WEB_BUNDLE_CSP = (
 _CSP_HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
-from .room_base import wt_relay_csp_origins
+from .room_base import wt_relay_csp_origins, wt_relay_note_join
 
 
 def web_bundle_csp(request: Request, *, frame_ancestors: list[str] | None = None) -> str:
@@ -1152,6 +1298,30 @@ def get_web_profile(
     return JSONResponse({"synced": True, **saved}, headers={"Cache-Control": "no-store"})
 
 
+async def _save_profile(
+    profiles: WebProfileStore, user_id: str, game_id: str, request: Request, display_name: str | None, headers: dict[str, str],
+) -> JSONResponse:
+    try:
+        with profiles.saving(user_id):
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > MAX_RAW_JSON_BYTES:
+                    raise HTTPException(413, "Profile save state exceeds size limit")
+            try:
+                payload = json.loads(bytes(body).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise HTTPException(400, "Invalid JSON payload") from None
+            saved = await run_in_threadpool(profiles.put, user_id, game_id, payload, display_name=display_name)
+    except TooManySaves:
+        raise HTTPException(429, "Too many saves at once. Try again in a minute.") from None
+    except ProfileConflict as conflict:
+        return JSONResponse(conflict.body(), status_code=409, headers=headers)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(saved, headers=headers)
+
+
 @router.put("/web-profiles/{game_id}")
 async def put_web_profile(
     game_id: str,
@@ -1162,23 +1332,8 @@ async def put_web_profile(
 ):
     if not controls.GAME_ID.match(game_id):
         raise HTTPException(400, "Invalid game")
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_RAW_JSON_BYTES:
-            raise HTTPException(413, "Profile save state exceeds size limit")
-    try:
-        payload = json.loads(bytes(body).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise HTTPException(400, "Invalid JSON payload") from None
     display_name = await run_in_threadpool(state.display_name, str(user.id))
-    try:
-        saved = await run_in_threadpool(profiles.put, str(user.id), game_id, payload, display_name=display_name)
-    except ProfileConflict as conflict:
-        return JSONResponse(conflict.body(), status_code=409, headers={"Cache-Control": "no-store"})
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from None
-    return JSONResponse(saved, headers={"Cache-Control": "no-store"})
+    return await _save_profile(profiles, str(user.id), game_id, request, display_name, {"Cache-Control": "no-store"})
 
 
 @router.post("/web-profiles/{game_id}/token")
@@ -1200,14 +1355,32 @@ def arcade_home():
     return RedirectResponse("https://cozycommons.dev/arcade", status_code=307)
 
 
+@router.post("/web-shares/{code}/profile-token")
+def create_web_share_profile_token(
+    code: str,
+    user=Depends(current_user_live),
+    state: Store = Depends(store),
+    shares: WebShareStore = Depends(web_share_store),
+):
+    share = shares.resolve(code)
+    if share is None:
+        raise HTTPException(404)
+    return create_web_profile_token(share["game"], user, state)
+
+
+def _with_query(path: str, request: Request) -> str:
+    query = urlencode(request.query_params.multi_items())
+    return f"{path}?{query}" if query else path
+
+
 @router.get("/s/{code}")
-def web_share_redirect(code: str, shares: WebShareStore = Depends(web_share_store)):
+def web_share_redirect(code: str, request: Request, shares: WebShareStore = Depends(web_share_store)):
     if not SHARE_CODE_RE.fullmatch(code) or shares.resolve(code) is None:
         raise HTTPException(404)
     # Reconstruct from a static allowlist so the relative Location header cannot carry untrusted characters.
     safe_code = "".join(_SAFE_SHARE_CHARS[ch] for ch in code)
     return RedirectResponse(
-        url=f"/arcade/s/{safe_code}/",
+        url=_with_query(f"/arcade/s/{safe_code}/", request),
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )
@@ -1331,7 +1504,7 @@ def _serve_web_bundle_map_file(
     *,
     request: Request | None = None,
     owner_user_id: str | None = None,
-) -> Response:
+) -> Reply:
     if not is_allowed_asset_name(filename, game_id):
         raise HTTPException(404)
     path = cache.game_maps(game_id).get(filename)
@@ -1376,24 +1549,62 @@ async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles
     claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > MAX_RAW_JSON_BYTES:
-            raise HTTPException(413, "Profile save state exceeds size limit")
-    try:
-        payload = json.loads(bytes(body).decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise HTTPException(400, "Invalid JSON payload") from None
-    try:
-        saved = await run_in_threadpool(
-            profiles.put, claims["user_id"], game_id, payload, display_name=claims.get("display_name"),
-        )
-    except ProfileConflict as conflict:
-        return JSONResponse(conflict.body(), status_code=409, headers=dict(WEB_BUNDLE_HEADERS))
-    except ValueError as error:
-        raise HTTPException(400, str(error)) from None
-    return JSONResponse(saved, headers=dict(WEB_BUNDLE_HEADERS))
+    return await _save_profile(profiles, claims["user_id"], game_id, request, claims.get("display_name"), dict(WEB_BUNDLE_HEADERS))
+
+
+_HEAD_TAG_RE = re.compile(rb"<head\b[^>]*>", re.IGNORECASE)
+_DOCTYPE_TAG_RE = re.compile(rb"<!doctype\b[^>]*>", re.IGNORECASE)
+
+
+def _inject_head_snippet(html_bytes: bytes, snippet: bytes) -> bytes:
+    if match := _HEAD_TAG_RE.search(html_bytes):
+        return html_bytes[:match.end()] + snippet + html_bytes[match.end():]
+    if match := _DOCTYPE_TAG_RE.search(html_bytes):
+        return html_bytes[:match.end()] + snippet + html_bytes[match.end():]
+    return snippet + html_bytes
+
+
+def _kids_head_boost(bundle: Package, web_root: str, html_bytes: bytes, active: bool) -> tuple[bytes, str | None]:
+    """A Kids page with its files at content addresses, plus the script that keeps its voice clips on the device."""
+    page = kids_files.page(bundle, web_root, html_bytes)
+    head = f'<base href="/arcade/v/{bundle.digest}/assets/{web_root}">'
+    importmap_hash: str | None = None
+    if page.importmap:
+        importmap_hash = _script_hash(page.importmap)
+        head += f'<script type="importmap">{page.importmap}</script>'
+    if voices := kids_files.voices(bundle, web_root):
+        # Only a page of the active version may clear out old clips: an older one does not know the newer ones.
+        config = json.dumps({"digest": bundle.digest, "active": active, "audio": voices}, separators=(",", ":"))
+        head += (f'<script type="application/json" id="cozy-kids-blobs">{config}</script>'
+                 f'<script src="{kids_files.BOOST_URL}"></script>')
+    return _inject_head_snippet(page.html, head.encode("utf-8")), importmap_hash
+
+
+def _script_hash(script: str) -> str:
+    return f"'sha256-{base64.b64encode(hashlib.sha256(script.encode('utf-8')).digest()).decode('ascii')}'"
+
+
+def _is_active(bundle: Package, request: Request) -> bool:
+    packages = getattr(request.app.state, "arcade_packages", None)
+    return bundle is local_package() or (packages is not None and packages.active == bundle.digest)
+
+
+# Safari has no `rel=prefetch`, and the shelf is on another origin, so a hidden frame preloads the scripts where games look.
+# Not `fetch()`: WebKit does not always hand what it fetched to a later script.
+_KIDS_WARM_SCRIPT = (
+    "for(const path of location.hash.slice(1).split(',').slice(0,16))"
+    "if(/^\\/arcade\\/b\\/[0-9a-f]{64}\\.js$/.test(path))"
+    "document.head.append(Object.assign(document.createElement('link'),"
+    "{rel:'preload',as:'script',crossOrigin:'anonymous',fetchPriority:'low',href:path}))"
+)
+
+
+@router.get("/w/kids-warm", include_in_schema=False)
+def kids_warm(request: Request):
+    policy = (f"default-src 'none'; script-src 'self' {_script_hash(_KIDS_WARM_SCRIPT)}; base-uri 'none'; "
+              f"form-action 'none'; frame-ancestors {' '.join(frame_parents(request))}")
+    return HTMLResponse(f"<!doctype html><head><title>Cozy Kids</title><script>{_KIDS_WARM_SCRIPT}</script>",
+                        headers={**WEB_BUNDLE_HEADERS, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": policy})
 
 
 def _serve_web_bundle_asset(
@@ -1403,6 +1614,7 @@ def _serve_web_bundle_asset(
     request: Request,
     *,
     allow_kids_frame: bool = False,
+    monitor_prefix: str = "",
 ) -> Response:
     bundle = _resolve_share_bundle(request, digest)
     if bundle is None:
@@ -1438,15 +1650,24 @@ def _serve_web_bundle_asset(
     path, content_type = found
     headers = dict(WEB_BUNDLE_HEADERS)
     if content_type.startswith("text/html"):
-        embeddable = allow_kids_frame and str(game.get("group") or "").strip().lower() == "kids"
-        headers["Content-Security-Policy"] = web_bundle_csp(
+        embeddable = allow_kids_frame and is_kids(game)
+        csp = web_bundle_csp(
             request,
             frame_ancestors=frame_parents(request) if embeddable else None,
         )
         if rel == "index.html":
+            body = page = path.read_bytes()
+            if embeddable:
+                body, importmap_hash = _kids_head_boost(bundle, web_root, body, _is_active(bundle, request))
+                if importmap_hash:
+                    csp = csp.replace("script-src 'self'", f"script-src 'self' {importmap_hash}", 1)
+            headers["Content-Security-Policy"] = csp
+            monitor_src = f"{monitor_prefix}cozy-perf-auto.mjs?game={game_id}" if embeddable and monitor_prefix else f"cozy-perf-auto.mjs?game={game_id}"
             # Last, so that it comes after a game's import map and never delays the game.
-            monitor = f'<script type="module" async src="cozy-perf-auto.mjs?game={game_id}"></script>'
-            return HTMLResponse(path.read_bytes() + monitor.encode("ascii"), headers={"X-Content-Type-Options": "nosniff", **headers})
+            monitor = f'<script type="module" async src="{monitor_src}"></script>'
+            body = with_screen(bundle, game_id, game, body, first_files(bundle, web_root, page), monitor_prefix if embeddable else "")
+            return HTMLResponse(body + monitor.encode("ascii"), headers={"X-Content-Type-Options": "nosniff", **headers})
+        headers["Content-Security-Policy"] = csp
     return send_file(path, web_media_type(rel, content_type), request.headers.get("accept-encoding", ""), headers)
 
 
@@ -1520,12 +1741,12 @@ def web_share_asset(
 
 
 @router.get("/w/{ticket}")
-def member_web_launch_redirect(ticket: str):
+def member_web_launch_redirect(ticket: str, request: Request):
     if not LAUNCH_TICKET_RE.fullmatch(ticket) or verify_launch_ticket(ticket) is None:
         raise HTTPException(404)
     safe_ticket = "".join(_SAFE_TICKET_CHARS[ch] for ch in ticket)
     return RedirectResponse(
-        url=f"/arcade/w/{safe_ticket}/",
+        url=_with_query(f"/arcade/w/{safe_ticket}/", request),
         status_code=307,
         headers={"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"},
     )
@@ -1598,6 +1819,7 @@ def member_web_launch_warm_maps(
 
 
 @router.get("/w/{ticket}/data/maps/{filename}")
+@replies_after_thaw
 def member_web_launch_map_file(
     ticket: str,
     filename: str,
@@ -1624,6 +1846,7 @@ def member_web_launch_fridge_files(ticket: str, game_id: str, request: Request):
 
 
 @router.get("/w/{ticket}/arcade/{game_id}/fridge/file/{member_path:path}")
+@replies_after_thaw
 def member_web_launch_fridge_file(ticket: str, game_id: str, member_path: str, request: Request):
     claims = _launch_claims_for(ticket, game_id)
     resp = serve_fridge_file(request, claims["user_id"], game_id, member_path, dict(WEB_BUNDLE_HEADERS))
@@ -1675,12 +1898,14 @@ def member_web_launch_asset(
     claims = verify_launch_ticket(ticket)
     if claims is None:
         raise HTTPException(404)
+    safe_ticket = "".join(_SAFE_TICKET_CHARS[ch] for ch in ticket)
     return _serve_web_bundle_asset(
         claims["game"],
         claims["digest"],
         asset_path,
         request,
         allow_kids_frame=True,
+        monitor_prefix=f"/arcade/w/{safe_ticket}/",
     )
 
 
@@ -1721,4 +1946,8 @@ def internal_relay_authorize(payload: RelayAuthorizeRequest, request: Request):
         return {"allow": False, "code": 4404, "reason": "not a member of this room"}
     if payload.membership_seq and getattr(member, "membership_seq", 0) > payload.membership_seq:
         return {"allow": False, "code": 4403, "reason": "stale membership ticket"}
+    if not hub.on_wt_relay(room):
+        return {"allow": False, "code": 4401, "reason": "this room is on the other relay"}
+    hub.wt_joined(member)
+    wt_relay_note_join(payload.room, payload.user_id)
     return {"allow": True, "code": 0, "reason": ""}

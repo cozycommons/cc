@@ -9,7 +9,7 @@ it('shows measured rendering progress and a rendering-only estimate', () => {
   const { rerender } = render(<ProcessingStatus set={{ stage: 'Rendering video…', processing: {
     phase: 'render', percent: 37, remaining_seconds: 3600, started_at: Date.now() / 1000 - 600,
   } }} />);
-  expect(screen.getByRole('progressbar', { name: 'Video rendering' })).toHaveAttribute('value', '37');
+  expect(screen.getByRole('progressbar', { name: 'Video rendering' })).toHaveAttribute('aria-valuenow', '37');
   expect(screen.getByText('Render video')).toHaveAttribute('aria-current', 'step');
   expect(screen.getByText(/of video rendering left/)).toBeInTheDocument();
   rerender(<ProcessingStatus set={{ stage: 'Saving the finished cut…', processing: { phase: 'save' } }} />);

@@ -1,3 +1,7 @@
+import { heapOf, memory } from './guest.mjs';
+import { zombiesLook } from './after-look.mjs';
+import { checkpointRound, customStandingNote, readActiveRules, summarizeRules } from './zombies-options.mjs';
+
 // Addresses in Black Ops 1 title update 11 (default.xex). Host and guests hold the same snapshot of the game.
 const CLIENT_STATE = 0x83632df0;
 const CLIENT_GAME = 0x836dbaac;
@@ -20,42 +24,10 @@ const ACTIVE = 10;
 const INTERMISSION = 5;
 const MAX_SEATS = 4;
 const STATS = ['points', 'kills', 'headshots', 'downs', 'revives'];
+const COLUMNS = { points: 'Points', kills: 'Kills', headshots: 'Headshots', downs: 'Downs', revives: 'Revives' };
 const DEAD_OPS = 'zombietron';
 // Dead Ops Arcade draws no round while it runs, and neither does the first part of Moon.
 const NO_ROUND = new Set([DEAD_OPS, 'zombie_moon']);
-
-const heapOf = () => globalThis.HEAPU8;
-
-function memory(game, heap) {
-  const bytes = heap();
-  if (!bytes || !game._rex_bo1_guest_ptr) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const at = (address, size) => {
-    const place = address ? Number(game._rex_bo1_guest_ptr(address >>> 0)) : 0;
-    return place > 0 && place + size <= bytes.byteLength ? place : 0;
-  };
-  const read = (size, get) => (address) => {
-    const place = at(address, size);
-    return place ? get(place) : 0;
-  };
-  return {
-    byte: read(1, (place) => bytes[place]),
-    short: read(2, (place) => view.getInt16(place)),
-    whole: read(4, (place) => view.getInt32(place)),
-    pointer: read(4, (place) => view.getUint32(place)),
-    float: read(4, (place) => view.getFloat32(place)),
-    write(address, value) {
-      const place = at(address, 4);
-      if (place) view.setInt32(place, value);
-    },
-    text(address, size) {
-      const place = at(address, size);
-      if (!place) return '';
-      const end = bytes.subarray(place, place + size).indexOf(0);
-      return String.fromCharCode(...bytes.subarray(place, place + (end < 0 ? size : end)));
-    },
-  };
-}
 
 // The round is drawn as chalk marks up to round 10 and as a number after that. Game over replaces both with text.
 function readHud(from, snapshot) {
@@ -109,6 +81,70 @@ export function holdGame(game, held, heap = heapOf) {
   const from = memory(game, heap);
   const setting = from?.pointer(PAUSED);
   if (setting) from.write(setting + DVAR_VALUE, held ? 1 : 0);
+  return Boolean(setting);
+}
+
+function isHeld(game, heap) {
+  const from = memory(game, heap);
+  const setting = from?.pointer(PAUSED);
+  return Boolean(setting && from.whole(setting + DVAR_VALUE));
+}
+
+// In a browser, Esc only frees the mouse and another tab only hides the game, so the zombies would carry on. A game played
+// alone waits until the player is back. The game's own pause menu is left to the player. A game with others goes on, so
+// with `pauses` off this only shows the page's menu while the mouse is free.
+export function pauseWhenAway({ game, show, busy = () => false, pauses = true, doc = document, heap = heapOf }) {
+  let away = false;
+  let takesMouse = Boolean(doc.pointerLockElement);
+  const inMap = () => (pauses ? game._rex_bo1_in_menus?.() === 0 : game._rex_bo1_in_menus?.() !== 1);
+  const playing = () => inMap() && game._rex_bo1_client_state() >= ACTIVE && !busy();
+  const set = (next) => {
+    away = next;
+    show(next);
+  };
+  const leave = () => {
+    if (away || !playing()) return;
+    if (!pauses || (!isHeld(game, heap) && holdGame(game, true, heap))) set(true);
+  };
+  const back = () => {
+    if (!away) return;
+    if (pauses && playing()) holdGame(game, false, heap);
+    set(false);
+  };
+  // A browser slows the timer behind check() down in a hidden tab.
+  doc.addEventListener('visibilitychange', () => {
+    if (pauses && doc.hidden) leave();
+  });
+  doc.addEventListener('pointerlockchange', () => {
+    if (!doc.pointerLockElement) { leave(); return; }
+    takesMouse = true;
+    back();
+  });
+  // A browser refuses the mouse for a second after Esc, so only a game that never takes it goes on without.
+  doc.addEventListener('mousedown', ({ target }) => {
+    if (target === game.canvas && (doc.pointerLockElement || !takesMouse || game.rexPointerLockEnabled === false)) back();
+  });
+  // A game that takes the mouse goes on once it has it, and the browser may still refuse in the first second after Esc.
+  const resume = async () => {
+    if (!away) return;
+    game.canvas.focus?.();
+    if (doc.pointerLockElement || !takesMouse || game.rexPointerLockEnabled === false) { back(); return; }
+    try {
+      await game.canvas.requestPointerLock({ unadjustedMovement: true });
+    } catch (error) {
+      if (['NotSupportedError', 'TypeError'].includes(error?.name)) await Promise.resolve(game.canvas.requestPointerLock()).catch(() => {});
+    }
+  };
+  return {
+    back,
+    resume,
+    check() {
+      if (away && !playing()) set(false);
+      else if (!pauses) return;
+      else if (away) holdGame(game, true, heap);
+      else if (doc.hidden) leave();
+    },
+  };
 }
 
 const number = (value) => value.toLocaleString('en-US');
@@ -130,52 +166,71 @@ function newSeat({ me, name }) {
 }
 
 // Follows the games on this page, saves each one and shows how it went.
-export function followZombies({ read, matches, panel, room = '', waitingFor = '' }) {
+export function followZombies({ read, readRules = () => [], matches, panel, room = '', waitingFor = '', resumedAt = 0 }) {
   let run = null;
   let last = null;
   let showing = false;
   let pressed = false;
   let bests = null;
-  matches.flush().catch(() => {}).then(() => matches.history()).then(({ best_by_map: rows }) => {
-    if (matches.signedIn) bests = new Map(rows.filter((row) => row.extras?.round).map((row) => [row.map, row.extras.round]));
-  }).catch(() => {});
+  let syncing = null;
+  // Sends results that are still waiting, then reads the best rounds. With nothing left to do it asks for nothing.
+  const sync = () => {
+    syncing ||= matches.flush().catch(() => {}).then(() => bests || matches.history().then(({ best_by_map: rows }) => {
+      if (matches.signedIn) bests = new Map(rows.filter((row) => row.extras?.round).map((row) => [row.map, row.extras.round]));
+    })).catch(() => {}).finally(() => { syncing = null; });
+  };
+  sync();
 
   const mine = () => [...run.seats.values()].find((seat) => seat.me) || newSeat({});
   const facts = () => {
     const { kills, points, headshots, downs, revives } = mine();
     const deadOps = run.map === DEAD_OPS ? {} : { headshots, downs, revives };
-    const rounds = run.joined ? { joined_round: run.joined, last_round: run.round } : { round: run.round };
-    return { kills, extras: { points, players: run.seats.size, ...deadOps, ...(run.round ? rounds : {}) } };
+    const rounds = run.joined ? { joined_round: run.joined, last_round: run.round }
+      : run.custom ? { last_round: run.round }
+      : { round: run.round };
+    const custom = run.custom ? { custom: true, custom_rules: summarizeRules(run.rules) } : {};
+    return { kills, extras: { points, players: run.seats.size, ...deadOps, ...custom, ...(run.round ? rounds : {}) } };
   };
   const standing = () => {
+    if (run.custom) return customStandingNote(run.rules);
+    if (run.resumed) return `You carried on from round ${run.resumed}, so this game is not counted as a best round.`;
     if (run.joined) return `You joined in round ${run.joined}, so this game is not counted as a best round.`;
     if (!bests || !run.round) return '';
     const best = bests.get(run.map) || 0;
     return run.round > best ? 'Your best round on this map.' : `Your best on this map is round ${best}.`;
   };
-  const rows = () => {
-    const { points, kills, headshots, downs, revives } = mine();
-    const friends = [...run.seats.values()].filter((seat) => !seat.me);
+  const highlights = () => {
+    const { points, kills, headshots, downs } = mine();
     return [
-      ['Points earned', number(points)],
-      ['Kills', number(kills)],
-      ...(run.map === DEAD_OPS ? [] : [['Headshots', number(headshots)], ['Downs', number(downs)]]),
-      ...(run.map === DEAD_OPS || !friends.length ? [] : [['Revives', number(revives)]]),
-      ...friends.map((seat) => [seat.name || 'Friend', `${number(seat.kills)} ${seat.kills === 1 ? 'kill' : 'kills'} · ${number(seat.points)} points`]),
+      { label: 'Points', value: number(points) },
+      { label: 'Kills', value: number(kills) },
+      ...(run.map === DEAD_OPS ? [] : [{ label: 'Headshots', value: number(headshots) }, { label: 'Downs', value: number(downs) }]),
     ];
+  };
+  const board = () => {
+    const shown = run.map === DEAD_OPS ? ['points', 'kills'] : STATS;
+    const seats = [...run.seats.values()].sort((a, b) => b.points - a.points);
+    return {
+      columns: ['Player', ...shown.map((stat) => COLUMNS[stat])],
+      teams: [{
+        name: seats.length > 1 ? `${seats.length} players` : 'Solo', ours: true,
+        players: seats.map((seat) => ({ name: seat.name || (seat.me ? 'You' : 'Friend'), me: seat.me, cells: shown.map((stat) => number(seat[stat])) })),
+      }],
+    };
   };
 
   const remember = (ended, saved) => {
-    if (!saved?.refused && !ended.joined && bests) bests.set(ended.map, Math.max(ended.round, bests.get(ended.map) || 0));
+    if (!saved?.refused && !ended.joined && !ended.custom && bests) bests.set(ended.map, Math.max(ended.round, bests.get(ended.map) || 0));
   };
 
   function finish(why = '') {
     const ended = run;
     const result = facts();
     const note = [why, standing()].filter(Boolean).join(' ');
-    const title = ended.round ? `Round ${ended.round}` : 'Game over';
-    const lines = rows();
-    const show = (saved) => panel.show(result, { title, note, rows: lines, saved });
+    const title = ended.over || !ended.round ? 'Game over' : `Round ${ended.round}`;
+    const news = ended.over && ended.round ? `You survived ${ended.round} ${ended.round === 1 ? 'round' : 'rounds'}` : '';
+    const seen = { title, news, note, rows: [], highlights: highlights(), board: board() };
+    const show = (saved) => panel.show(result, { ...seen, saved });
     ended.done = true;
     showing = true;
     pressed = false;
@@ -189,9 +244,15 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
 
   function begin(now) {
     const mode = now.map === DEAD_OPS ? 'zdoa' : 'zclassic';
-    const joined = now.watching || now.round > 1 ? now.round : 0;
-    run = { map: now.map, restart: now.restart, joined, arriving: joined > 0, watched: false, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
+    const rules = now.map === DEAD_OPS ? [] : readRules(now.map);
+    const custom = rules.length > 0;
+    // The game can draw round 1 for a moment before it goes to the round it carries on from.
+    const resumed = resumedAt;
+    resumedAt = 0;
+    const joined = resumed || (now.watching || (!custom && now.round > 1) ? now.round : 0);
+    run = { map: now.map, restart: now.restart, joined, resumed, arriving: joined > 0, watched: false, rules, custom, round: 0, time: 0, seats: new Map(), done: false, save: matches.start({ mode, map: now.map, ...(room ? { room } : {}) }) };
     close();
+    sync();
   }
   function close() {
     showing = pressed = false;
@@ -232,7 +293,7 @@ export function followZombies({ read, matches, panel, room = '', waitingFor = ''
       const climbed = now.round > run.round && run.round > 0;
       run.round = now.round || run.round;
       run.over = now.over;
-      if (climbed) run.save.update(facts());
+      if (climbed) run.save.update(facts()).then((saved) => { if (saved) sync(); });
       if (now.totals || (now.over && now.map === DEAD_OPS)) finish();
     },
     // The map is gone. A game that was not over yet can still come back after a dropped connection.
@@ -268,12 +329,20 @@ export function openScore(game, match, { matches, createPanel, room, onLobby }) 
   const guest = match.kind === 'join';
   let score = null;
   const panel = createPanel({
-    accent: '#f08a24',
+    ...zombiesLook(),
     signedIn: matches.signedIn,
     onAgain: () => score.press(),
     onLobby,
     lobbyLabel: guest ? 'Back to the lobby' : 'Change map',
   });
-  score = followZombies({ read: () => readZombies(game), matches, panel, room, waitingFor: guest ? 'Waiting for the host' : '' });
+  score = followZombies({
+    read: () => readZombies(game),
+    readRules: (map) => readActiveRules(game, map) ?? (match.rules || []),
+    matches,
+    panel,
+    room,
+    waitingFor: guest ? 'Waiting for the host' : '',
+    resumedAt: checkpointRound(match.resume, match.map),
+  });
   return { ...score, hold: (held) => holdGame(game, held) };
 }

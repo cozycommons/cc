@@ -194,7 +194,7 @@ the API reaches them only with the service role.
 
 ## Why not the shared compute queue
 
-`compute/queue.py` allows one running job across every project and worker, and
+`compute/queue.py` gives each worker one job at a time by default, and
 `compute/api.py` accepts one shared worker token while trusting the job types a
 worker reports. Long transfers would block Crowdset, and any worker could claim
 any member's jobs. Fridge keeps its own lease table with the same lease and
@@ -247,6 +247,10 @@ session. Errors are `{"error": {"code": <enum>}}` with no free text; a resumable
 
 | `GET /fridge/nodes` | browser | | `nodes` (`node_id`, `name`, `platform`, `fingerprint`, `has_drive`, `approved_at`, `last_seen_at`) |
 | `POST /fridge/nodes/{id}/revoke` | browser | | 204; clears the token, requeues its leases, drops its handoffs |
+| `GET /fridge/grants` | browser | | `grants`: every live read grant this owner has given |
+| `POST /fridge/grants/person` | browser | `grantee` (email, username or id), rate limited | `grantee_user_id`, `grantee_name` |
+| `POST /fridge/grants/search` | browser | `username` (2 characters or more, any part), rate limited | `people` (`user_id`, `username`, `name`), up to 6; never an email, and accounts whose username came from their email are left out |
+| `PUT /fridge/grants` | browser | `grantee_user_id`, `shared`, `library_ids` (up to 100; leave out with `shared` false to remove everything) | `grants`, as above |
 
 Error codes and statuses: `invalid_request` 422, `unauthenticated` 401,
 `forbidden` 403, `not_found` 404, `conflict` 409, `lease_lost` 409,
@@ -270,8 +274,10 @@ enforce:
   `since`), 200 objects a page.
 - A claim takes an optional `?wait_seconds=` (0 to 20). With it, the server
   holds an empty answer until a thaw is queued for that owner or the time is
-  up, and the lease starts at 30 seconds. `fridge serve` holds 5 seconds, so it
-  starts a thaw as soon as a reader opens a cold member.
+  up, and the lease starts at 30 seconds. `fridge serve` holds 20 seconds, so it
+  starts a thaw as soon as a reader opens a cold member. After a failed claim it
+  waits 5 seconds. A thaw requeued by `fail` or by an expired lease wakes nobody
+  and is found by the next claim, within about 20 seconds.
 - Without `wait_seconds` a claim leases a task for 300 seconds. A heartbeat resets the lease to its
   optional `lease_seconds` (15 to 300, default 300). `fridge serve` beats a
   thaw on claim and every 5 seconds with 30, so a thaw whose machine stops is
@@ -315,16 +321,19 @@ holds plaintext.
 
 | Route | Caller | Body | Answer |
 | --- | --- | --- | --- |
-| `POST /fridge/node/library` | node | `object_sha256`, `label`, `kind` (`media`, `site`, `game`), `entry` (member path or empty), `members` (`path`, `size`, `sha256`, `content_type`; at most 20000) | `library_id`; idempotent on `object_sha256` per owner, a repeat replaces label, kind and entry |
+| `POST /fridge/node/library` | node | `object_sha256`, `label`, `kind` (`media`, `site`, `game`), `entry` (member path or empty), `members` (`path`, `size`, `sha256`, `content_type`; at most 20000), optional `app` and `share_like` (a `library_id` this owner published for the same `app`) | `library_id`; idempotent on `object_sha256` per owner, a repeat replaces label, kind and entry. `share_like` copies that library's live read grants, end dates included; it never adds anyone else or changes a grant the new library already has |
+| `GET /fridge/node/shares` | node | | `people` (`username`, `name`, `until`, `opens_everything` for the owner's own test account, `can_open` by grants), `things` (`name`, `title`, `group`, `shareable`, optional `note`), `recent` (`at`, `username`, `shared`, `thing`, `machine`; `machine` is null for the browser). Never an email |
+| `PUT /fridge/node/shares` | node | `username`, `shared`, `things` (names or groups, up to 50) or `everything` when unsharing, `dry_run` | `changed`, `unchanged`, `can_open`, `until`, `opens_everything`, `notes`; 403 `person_not_added`, also for unknown usernames; 404 `unknown_thing`; 409 `own_copy_only` |
 | `DELETE /fridge/node/library/{library_id}` | node | | 204; evicts its cache items |
 | `GET /fridge/library` | browser | | `items` (`library_id`, `label`, `kind`, `entry`, `member_count`, `bytes`, `published_at`) |
 | `GET /fridge/library/{library_id}/members?cursor=` | browser | | `members` (`path`, `size`, `content_type`, `state`: `cold`, `queued`, `filling`, `hot`, `pinned` bool) and `next`, 500 a page |
+| `GET /fridge/library/{library_id}/sidecar?path=` | browser | | `path`, `text` for UTF-8 `vod.json`/`.vtt` (up to 256 KiB) or `screening.json`/`catalog.json` (up to 2 MiB); emits `ETag` (member sha256) with `If-None-Match` -> `304`, `Cache-Control: private, no-cache`, `Vary: Authorization, Accept-Encoding`, and gzip compression when `Accept-Encoding: gzip` is sent; returns 503 `thawing` immediately while cold |
 | `POST /fridge/library/{library_id}/ticket` | browser | | `base_url` (`<content origin>/fridge/c/<ticket>/`), `expires_at` |
-| `POST /fridge/library/{library_id}/warm` | browser | `paths` (at most 200) | `items` (`path`, `state`); reserves and queues thaws without opening |
+| `POST /fridge/library/{library_id}/warm` | browser | `paths` (at most 200) | `items` (`path`, `state`, `bytes_ready`, `size`, and `queue_position` for an unfinished thaw: 0 while a node works on it, 1 when it is next in the owner's line); reserves and queues thaws without opening |
 | `GET /fridge/cache` | browser | | `used_bytes`, `reserved_bytes`, `cap_bytes`, `pinned_bytes`, `items` (`item_id`, `library_id`, `path`, `size`, `state`, `pinned`, `last_access_at`, `expires_at`) |
 | `POST /fridge/cache/{item_id}/pin`, `/unpin` | browser | | `pinned` |
 | `DELETE /fridge/cache/{item_id}` | browser | | 204 |
-| `GET /fridge/c/{ticket}/{path}` | anyone holding the ticket | | the member's bytes; see serving rules |
+| `GET`, `HEAD /fridge/c/{ticket}/{path}` | anyone holding the ticket | | the member's bytes (or headers only on `HEAD`); see serving rules |
 | `PUT /fridge/node/cache/{item_id}` | lease holder of the item's thaw task | raw bytes, `Content-Range: bytes a-b/total` | `bytes_ready`, `state` |
 | `GET /fridge/settings`, `PUT /fridge/settings` | browser | `auto_approve_tailnet` (bool, default true), `cache_ttl_hours` (1..720, default 168) | the settings |
 
@@ -335,7 +344,7 @@ Rules:
 - **Reservation before write.** Opening or warming a `cold` member reserves its
   full size inside a transaction serialized on the cache (Postgres advisory
   lock). If used plus reserved bytes would exceed `FRIDGE_CACHE_MAX_BYTES`
-  (default 10 GiB), the server evicts unpinned `hot` items in least recently
+  (default 8 GiB to leave filesystem headroom on the 10 GiB volume), the server evicts unpinned `hot` items in least recently
   accessed order until it fits; if pinned, filling and queued items still do
   not fit, it answers 507 `cache_full`. A member larger than
   `FRIDGE_CACHE_MAX_ITEM_BYTES` (default 4 GiB) is 413 `too_large`. Pinned
@@ -363,14 +372,40 @@ Rules:
   returns the item to `cold` and answers 409 `replica_mismatch`. The node then
   completes or fails the task.
 - **Serving.** A ticket is an HMAC (`FRIDGE_TICKET_SECRET`) over owner,
-  `library_id` and expiry, valid 12 hours, URL-safe base64. `GET /fridge/c/...`
-  answers `hot` members with `Range` support (206) and `ETag` = member sha256.
+  `library_id` and expiry, valid 12 hours, URL-safe base64. `GET` and `HEAD`
+  on `/fridge/c/...` answer `hot` members with `Range` support (206) and
+  `ETag` = member sha256; `HEAD` returns all normal headers with an empty body
+  and does not record `bytes_served`. Non-range requests with a matching
+  `If-None-Match` return `304 Not Modified` without opening the cached file.
   For a `filling` member it streams the ready bytes and waits for more, up to
   30 seconds without progress; a `Range` start beyond `bytes_ready` waits the
   same way. A `cold` member requested through a ticket is reserved and queued
   as if warmed, and the request waits the same way. When the wait ends it is
-  503 `thawing` with `Retry-After: 5`. Every answer has `Cache-Control: private,
-  no-store`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+  503 `thawing` with `Retry-After: 5`. Waiting requests hold no worker thread.
+  A process holds at most 64; one member may take more than 16 only while more
+  than 16 places are free. Past that the answer is the same 503, at once. File and
+  database work has its own `FRIDGE_THREAD_LIMIT` threads (12), so a slow disk
+  cannot hold up other routes. Passing `?download=1` forces
+  `Content-Disposition: attachment` with the UTF-8 encoded filename on both
+  origins while preserving `Range` and `ETag` behavior. Owned `200 OK`
+  `image/*` responses (without `?download=1`) send
+  `Cache-Control: private, max-age=3600`; all other content responses, shared
+  libraries, and error responses (`403`/`404`/`410`/`416`/`503`) keep
+  `Cache-Control: private, no-store`. Every answer has
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+- **Thaw timing.** `GET /fridge/metrics` has `thaw_phases`: `samples`, and the
+  `p50` and `p95` of `queue_ms` (until a node claims it), `first_byte_ms` and
+  `transfer_ms`. They add up to the thaw time and live in memory, so they start
+  empty after a restart and cover only this process.
+- **Sidecar metadata.** `GET /fridge/library/{library_id}/sidecar?path=`
+  checks authorization, member presence, and the size limit before testing
+  `If-None-Match` against `ETag: "<sha256>"` so conditional hits return
+  `304 Not Modified` with zero cache opens or disk reads. Owned sidecar text
+  uses a bounded in-memory cache (15s TTL, 64 entries) invalidated on eviction
+  and unpublish. `GET /fridge/library/{library_id}/sidecar` and
+  `GET /fridge/library/{library_id}/members` are gzip-compressed when
+  `Accept-Encoding: gzip` is sent; `/fridge/c/...` binary streams are never
+  compressed.
 - **Content origin.** With `FRIDGE_CONTENT_ORIGIN` set, `/fridge/c/` answers
   only on that host, without cookies or bearer tokens in either direction (the
   same guard as `ARCADE_PLAYER_ORIGIN`), and every other route is absent there.
@@ -498,6 +533,15 @@ service's `sso_secret_env`. The payload is `purpose` (`fridge-ticket`),
 
 - `fridge publish <object> [--label] [--kind media|site|game] [--entry PATH]`
   publishes an existing object's members from the local catalog.
+  `--share-like REF` (a published object or `library_id`) opens it to the people
+  who can open REF now. A node cannot share with anyone new.
+- `fridge share PERSON NAME...` and `fridge unshare PERSON NAME...|--all` change
+  what one person can open, by username. `--dry-run` only reports. The person
+  must have live access, or have lost their last access through a machine;
+  removing them in the browser closes them to machines (`person_not_added`). A
+  machine's grant ends no later than the person's longest access. Each grant
+  records the machine that made or removed it.
+- `fridge share list` shows people, the names to use and the last 20 changes.
 - `fridge freeze ... --publish` does both. Both commands reject expiring
   objects with `publish_ttl` (exit 64).
 - `fridge unpublish <object>` uses the `library_id` recorded locally when this

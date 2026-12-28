@@ -1,6 +1,6 @@
 import React from 'react';
 import ModeArt from './ModeArt';
-import {resolveThumb} from './games';
+import {resolveThumb} from './gameLinks.js';
 
 function BlockBoard() {
   const pieces = [
@@ -26,10 +26,12 @@ function BlockBoard() {
   </svg>;
 }
 
-export default function GameCover({game, transparent = false, priority = false}) {
+const GameCover = React.memo(function GameCover({game, transparent = false, priority = false}) {
   const thumb = resolveThumb(game);
   return <span className="portal-cover" data-mode={game.id}>
     {game.id === 'rstris' && !thumb ? <BlockBoard /> :
       <ModeArt mode={game.id === 'shell-practice' ? 'practice' : game.id === 'rstris' ? 'sprint' : game.id} kind={game.kind} coop={game.coop} thumb={thumb} transparent={transparent} priority={priority} />}
   </span>;
-}
+});
+
+export default GameCover;

@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { Mic, Volume2 } from "lucide-react";
 import type { CourseRef } from "../../../src/contracts/watch.ts";
 import type { ReadingMode } from "../../../src/contracts/words.ts";
+import { readingName, scriptTag } from "../languages";
 import type { Turn } from "./session";
 
 export type CardFront = "word" | "meaning" | "sound";
@@ -59,7 +60,7 @@ export function FlashCard({
   const [trickSaved, setTrickSaved] = useState(true);
   const startX = useRef<number | null>(null);
 
-  const system = item.lane === "cantonese" ? "Jyutping" : "Pinyin";
+  const system = readingName(item.lane);
   const readingFirst = readingMode === "reading" && item.reading !== "";
   const script = readingFirst ? item.reading : item.text;
   const canHint = item.reading !== "" && !(front === "word" && readingFirst);
@@ -140,7 +141,7 @@ export function FlashCard({
                 <p className="wd-meaning">{card.english}</p>
                 {saved?.line_text && (
                   <div className="wd-source">
-                    {readingMode !== "reading" && <p lang="zh-Hant">{highlight(saved.line_text, saved.word)}</p>}
+                    {readingMode !== "reading" && <p lang={scriptTag(saved.lane)}>{highlight(saved.line_text, saved.word)}</p>}
                     <p className="wd-dim">{saved.line_english}</p>
                   </div>
                 )}
@@ -149,7 +150,7 @@ export function FlashCard({
                 </Button>
                 {bridgeVisible && item.bridge && (
                   <p className="wd-dim">
-                    {item.lane === "cantonese" ? "Taiwan Mandarin" : "HK Cantonese"}: {item.bridge}
+                    {item.bridgeName}: {item.bridge}
                   </p>
                 )}
                 {card.bridge_note && <p className="wd-dim">{card.bridge_note}</p>}

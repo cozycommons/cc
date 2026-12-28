@@ -1,4 +1,5 @@
 """Profile ownership, per-launch run state, and the offline protocol boundary."""
+from contextlib import nullcontext
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from arcade.game_loading import theme as loading_theme
 from arcade import guest, practice, wire
 from arcade.routes import router, store, current_user, load_package, package, pinned
 from arcade.package import Package
@@ -18,6 +20,9 @@ class Profiles:
     """Only profile/session inputs for route tests; persistence is exercised against PostgREST."""
     def __init__(self):
         self.profiles = {}
+
+    def user_lock(self, user_id):
+        return nullcontext()
 
     def profile(self, user_id):
         return self.profiles.setdefault(user_id, {"settings": dict(DEFAULTS), "legacy_settings": DEFAULT_XML})
@@ -363,6 +368,25 @@ def test_battle_record_keeps_its_match_type_and_duration(fields, expected):
     assert metrics == {"won": True, **expected}
 
 
+@pytest.mark.parametrize("game, fields, expected", [
+    ("sprint", {"LinesCleared": 40, "TimeInMS": 0}, {"lines": 40}),
+    ("sprint", {"LinesCleared": 40, "TimeInMS": 9999}, {"lines": 40}),
+    ("sprint", {"LinesCleared": 40, "TimeInMS": 10000}, {"lines": 40, "elapsed_ms": 10000}),
+    ("sprint", {"LinesCleared": 12, "TimeInMS": 9000}, {"lines": 12, "elapsed_ms": 9000}),
+    ("sprint", {"LinesCleared": 40, "TimeInMS": 2**31}, {"lines": 40}),
+    ("marathon", {"Score": 2**31, "Level": 2**31}, {"score": 2**31}),
+    ("battle", {"CurrentRank": 30, "CurrentHalfStar": 10}, {"rank": 30, "half_stars": 10}),
+    ("battle", {"CurrentRank": 1, "CurrentHalfStar": 5000}, {"rank": 1}),
+    ("battle", {"CurrentRank": 31, "CurrentHalfStar": 4}, {"half_stars": 4}),
+    ("battle", {"CurrentRank": 0, "CurrentHalfStar": 0}, {"half_stars": 0}),
+])
+def test_impossible_numbers_never_reach_a_standing(game, fields, expected):
+    sent = "".join(f"<{name}>{value}</{name}>" for name, value in fields.items())
+    metrics, record = wire.metrics_and_record(wire.parse_xml(f"<{wire.RECORDS[game]}>{sent}</{wire.RECORDS[game]}>"))
+    assert metrics == expected
+    assert sent in record
+
+
 def test_a_game_without_a_protocol_adapter_gets_a_client_error():
     from arcade.routes import game_reply
     from fastapi import HTTPException
@@ -453,7 +477,7 @@ def test_versioned_files_are_cached_privately_and_the_runtime_is_sent_gzipped(tm
 def test_guest_can_play_without_opening_an_account(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
     game = {"title": "Battle", "entry": "battle.swf", "frame_rates": [0, 60], "callbacks": {}}
-    manifest = {"wire_key": "test-package-key", "origins": [],
+    manifest = {"wire_key": "test-package-key", "origins": [], "assets": {},
                 "games": {"battle": game, "custom": {**game, "title": "Custom"}}}
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     app = FastAPI()
@@ -462,7 +486,7 @@ def test_guest_can_play_without_opening_an_account(tmp_path, monkeypatch):
     app.dependency_overrides[store] = object
     client = TestClient(app)
     assert client.get("/arcade/guest/catalog").json() == {
-        "installed": True, "games": [{"id": "battle", "title": "Battle", "frame_rates": [0, 60]}],
+        "installed": True, "games": [{"id": "battle", "title": "Battle", "frame_rates": [0, 60], "loading": loading_theme("battle", {})}],
     }
     assert client.post("/arcade/guest/sessions", json={"game": "custom"}).status_code == 404
     assert client.post("/arcade/guest/sessions", json={"game": "sprint"}).status_code == 404
@@ -541,7 +565,7 @@ def test_guest_capability_expires_without_storing_a_session(monkeypatch):
 
 def test_guest_legacy_launch_uses_the_game_default_and_excludes_untrusted_packages(tmp_path, monkeypatch):
     monkeypatch.setenv("ARCADE_PACKAGE_PATH", str(tmp_path))
-    manifest = {"entry": "sprint.swf", "wire_key": "test-package-key", "origins": []}
+    manifest = {"entry": "sprint.swf", "wire_key": "test-package-key", "origins": [], "assets": {}}
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(manifest))
     app = FastAPI()
@@ -928,7 +952,7 @@ def test_leaderboards_and_head_to_head_are_per_signed_in_player():
     assert client.get("/arcade/head-to-head").json()["rivals"][0]["avatar"] == "12.gif"
 
 
-def test_boxhead_controls_and_classic_launch_input_isolation(tmp_path):
+def test_classic_controls_and_launch_input_isolation(tmp_path):
     import hashlib
     from arcade.controls import BOXHEAD, BOXHEAD_DEFAULT_KEYS, BOXHEAD_GAME_KEYS
     from arcade.package import Package
@@ -948,11 +972,16 @@ def test_boxhead_controls_and_classic_launch_input_isolation(tmp_path):
         "assets": {
             "boxhead.swf": {"file": bh_sha, "content_type": "application/x-shockwave-flash"},
             "armor.swf": {"file": am_sha, "content_type": "application/x-shockwave-flash"},
+            "heroes.swf": {"file": am_sha, "content_type": "application/x-shockwave-flash"},
         },
         "games": {
             BOXHEAD: {
                 "title": "Boxhead 2Play Rooms", "entry": "boxhead.swf", "frame_rates": [0],
                 "callbacks": {}, "kind": "flash", "aspect": "640/480", "coop": True,
+            },
+            "strike-force-heroes-2": {
+                "title": "Strike Force Heroes 2", "entry": "heroes.swf", "frame_rates": [0],
+                "callbacks": {}, "kind": "flash", "aspect": "800/600", "coop": False,
             },
             "armor-mayhem": {
                 "title": "Armor Mayhem", "entry": "armor.swf", "frame_rates": [0],
@@ -982,8 +1011,23 @@ def test_boxhead_controls_and_classic_launch_input_isolation(tmp_path):
     assert bh_launch["input"]["keys"]["Space"] == "fire"
     assert bh_launch["input"]["buttons"]["0"] == "fire"
 
-    am_launch = client.post("/arcade/sessions", json={"game": "armor-mayhem"}).json()
-    assert am_launch["input"] == {"targets": {}, "keys": {}, "buttons": {}}
+    movement = {"left": 65, "right": 68, "jump": 87, "swap": 81}
+    for game, expected in {
+        "armor-mayhem": {**movement, "pickup": 83, "orders": 69, "scoreboard": 82, "adrenaline": 32, "pause": 27},
+        "strike-force-heroes-2": {**movement, "crouch": 83, "reload": 82, "killstreak": 69, "pause": 80},
+    }.items():
+        description = client.get(f"/arcade/controls?game={game}").json()
+        assert description["binding"] == {"keys": {}, "pad": {}}
+        launch = client.post("/arcade/sessions", json={"game": game}).json()
+        targets = launch["input"]["targets"]
+        assert {action: key["key_code"] for action, key in targets.items()} == expected
+        assert {a["id"]: a["game_key"] for a in description["actions"]} == {
+            action: key["code"] for action, key in targets.items()
+        }
+        assert targets["jump"] == {"code": "KeyW", "key": "w", "key_code": 87}
+        if game == "armor-mayhem":
+            assert targets["adrenaline"]["key"] == " "
+            assert targets["pause"]["key"] == "Escape"
 
     zw_desc = client.get("/arcade/controls?game=boxhead-zombie-wars").json()
     assert {a["id"]: a["game_key"] for a in zw_desc["actions"]}["fire"] == "Space"

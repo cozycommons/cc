@@ -1,6 +1,7 @@
 import type { SpeechTarget, ToneCoachResult } from "../../src/contracts/speech.ts";
-import type { CourseRef, F0Track, LaneType, MediaRef } from "../../src/contracts/watch.ts";
+import type { CourseRef, F0Track, MediaRef } from "../../src/contracts/watch.ts";
 import type { UserPrefs, UserPrefsPatch } from "../../src/contracts/words.ts";
+import type { ScoredLanguage, StarterLanguage } from "./languages";
 
 export interface ClipFocus {
   clipId: string;
@@ -15,11 +16,12 @@ export interface CourseTarget extends Partial<Pick<CourseRef, "lessonId" | "time
 export type ShadowSyllable = SpeechTarget["syllables"][number] & { startMs?: number; endMs?: number };
 
 export interface ShadowRequest {
-  lane: LaneType;
+  lane: ScoredLanguage;
   text: string;
   english: string;
   syllables: ShadowSyllable[];
-  audio: { ref: MediaRef; leadMs: number; durationMs: number } | null;
+  /** Set `libraryId` when the audio is not in the newest library with its label. */
+  audio: { ref: MediaRef; leadMs: number; durationMs: number; libraryId?: string } | null;
   f0: F0Track | null;
   courseRefs?: CourseRef[];
   recall?: boolean;
@@ -30,7 +32,7 @@ export interface ShadowRequest {
 }
 
 export interface ShellProps {
-  lane: LaneType;
+  lane: StarterLanguage;
   userId: string | null;
   prefs: UserPrefs;
   onPrefsChange: (patch: UserPrefsPatch) => Promise<void>;

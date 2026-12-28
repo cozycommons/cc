@@ -11,7 +11,7 @@ export const companionOf = (prefs: UserPrefs): AvatarId => prefs.avatar_id ?? av
 
 interface AvatarProps {
   id: AvatarId;
-  size: 20 | 36 | 40 | 56 | 72 | 96 | 128;
+  size: number;
   mood?: CritterMood;
   label?: string;
 }

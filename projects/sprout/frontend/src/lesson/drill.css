@@ -1,0 +1,150 @@
+.ld {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.ld-head {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.ld h2,
+.ld h3,
+.ld p {
+  margin: 0;
+}
+
+.ld h2 {
+  font: 700 22px/1.2 var(--font-display);
+}
+
+.ld h3 {
+  font: 700 20px/1.3 var(--font-display);
+}
+
+.ld button {
+  min-height: 44px;
+}
+
+.ld-listen,
+.ld-form,
+.ld-end {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.ld-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ld-count,
+.ld-given,
+.ld-made {
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+.sp-page .ld button.ld-play {
+  min-height: 56px;
+  padding: 0 24px;
+}
+
+.sp-page .ld button[data-on="true"] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-strong);
+}
+
+.ld-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: 500 17px/1.5 var(--font-ui);
+}
+
+.ld-written {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ld-written li {
+  display: grid;
+  justify-items: center;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+}
+
+.ld-written li[data-missed="true"] {
+  background: var(--color-danger-soft);
+  color: var(--color-danger-strong);
+}
+
+.ld-reading {
+  font: 500 13px/1.4 var(--font-ui);
+}
+
+.ld-char,
+.ld-plain p:first-child {
+  font-size: 26px;
+  line-height: 1.3;
+}
+
+.ld-verdict {
+  font-weight: 700;
+}
+
+.ld-english {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.ld-said {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-success-strong);
+  font-weight: 600;
+}
+
+.ld-lines {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ld-lines > li {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.ld-prompt {
+  white-space: pre-wrap;
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.ld-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

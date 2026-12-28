@@ -291,11 +291,11 @@ pub fn eval_state_with_genome(state: &GameState, player: usize, g: &StrategyGeno
     // 4. Debt chips (No Mercy)
     if state.ruleset == Ruleset::NoMercy {
         score -= ps.debt_owed_to.len() as f64 * g.w_debt_owed_penalty;
-        for o in 0..state.num_players {
+        for (o, opp) in state.players.iter().enumerate() {
             if o == player {
                 continue;
             }
-            let owed_to_me = state.players[o]
+            let owed_to_me = opp
                 .debt_owed_to
                 .iter()
                 .filter(|&&c| c as usize == player)

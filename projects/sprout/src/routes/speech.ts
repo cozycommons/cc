@@ -1,10 +1,17 @@
 import { AsrScore, decodeSpeechFrame, SPEECH_FRAME_MAX_BYTES, type SpeechTarget } from "../contracts/speech.ts";
+import { askObject, errorResponse } from "../failures";
 import { ApiError } from "../schemas";
 import { json } from "../storage";
-import type { RouteHandler } from "./context";
+import type { ObjectNamespace } from "./context";
 
 export const SPEECH_AGENT = "mini";
 export const speechAgentPath = "/api/speech/agent";
+export const speechPath = "/api/sprout/speech";
+export const STALE_PING_MS = 90_000;
+
+export function agentIsLive(connectedAt: number, lastPing: Date | null, now: number): boolean {
+  return now - (lastPing?.getTime() ?? connectedAt) < STALE_PING_MS;
+}
 
 async function readFrame(request: Request): Promise<Uint8Array<ArrayBuffer>> {
   const tooLarge = () => new ApiError(413, "Recording is too long");
@@ -13,7 +20,10 @@ async function readFrame(request: Request): Promise<Uint8Array<ArrayBuffer>> {
   let length = 0;
   const reader = request.body?.getReader();
   for (let part = await reader?.read(); part && !part.done; part = await reader?.read()) {
-    if (length + part.value.length > SPEECH_FRAME_MAX_BYTES) throw tooLarge();
+    if (length + part.value.length > SPEECH_FRAME_MAX_BYTES) {
+      await reader?.cancel().catch(() => {});
+      throw tooLarge();
+    }
     frame.set(part.value, length);
     length += part.value.length;
   }
@@ -41,21 +51,24 @@ function answers(score: AsrScore, target: SpeechTarget): boolean {
   );
 }
 
-export const speechRoutes: RouteHandler = async ({ request, path, method, userId, services }) => {
-  if (method === "GET" && path === "/api/sprout/speech/status") {
-    if (!services.speech) return json({ online: false });
-    return services.speech.getByName(SPEECH_AGENT).fetch(new Request("https://speech/status"));
+const aborted = () => json({ detail: "request_aborted" }, 499);
+
+async function dispatch(request: Request, userId: string, speech: ObjectNamespace): Promise<Response> {
+  const { method } = request;
+  const path = new URL(request.url).pathname;
+  if (method === "GET" && path === `${speechPath}/status`) {
+    return askObject(() => speech.getByName(SPEECH_AGENT), new Request("https://speech/status"), request);
   }
-  if (method === "POST" && path === "/api/sprout/speech/score") {
-    if (!services.speech) return json({ detail: "coach_offline" }, 503);
-    if (!userId) throw new ApiError(401, "Authentication required");
+  if (method === "POST" && path === `${speechPath}/score`) {
     const frame = await readFrame(request);
     const target = readTarget(frame);
-    const response = await services.speech.getByName(SPEECH_AGENT).fetch(
+    if (request.signal.aborted) return aborted();
+    const response = await speech.getByName(SPEECH_AGENT).fetch(
       new Request("https://speech/score", {
         method: "POST",
         headers: { "X-Sprout-User": userId, "X-Sprout-Turn": target.turnId },
         body: frame,
+        signal: AbortSignal.any([request.signal]),
       }),
     );
     if (!response.ok) return response;
@@ -63,5 +76,15 @@ export const speechRoutes: RouteHandler = async ({ request, path, method, userId
     if (!score.success || !answers(score.data, target)) return json({ detail: "coach_failed" }, 502);
     return json(score.data);
   }
-  return null;
-};
+  return json({ detail: "Not Found" }, 404);
+}
+
+/** Runs in the Worker, so neither the audio nor the wait for a score holds up the learner's own object. */
+export async function speechRoutes(request: Request, userId: string, speech: ObjectNamespace): Promise<Response> {
+  try {
+    return await dispatch(request, userId, speech);
+  } catch (error) {
+    if (request.signal.aborted || (error instanceof Error && error.name === "AbortError")) return aborted();
+    return errorResponse(error, request);
+  }
+}

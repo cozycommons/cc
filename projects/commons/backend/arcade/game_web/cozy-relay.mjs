@@ -6,6 +6,7 @@
 // fire-and-forget unidirectional WebTransport stream ([u16 BE len][frame]) without blocking datagrams.
 
 const DEFAULT_WT_TIMEOUT_MS = 1500;
+const WT_CLOSE_CODE_WAIT_MS = 250;
 const DEFAULT_PING_INTERVAL_MS = 25000;
 const DEFAULT_MAX_DATAGRAM_BYTES = 1200;
 const MAX_SPILL_FRAME_BYTES = 12 + 4096;
@@ -44,6 +45,7 @@ export function createArcadeRelay({
   let wtCtrlWriter = null;
   let wtDgramWriter = null;
   let ws = null;
+  let pending = null; // the transport still being opened
   let pingTimer = null;
   let maxDatagramSize = DEFAULT_MAX_DATAGRAM_BYTES;
   let closed = false;
@@ -127,6 +129,9 @@ export function createArcadeRelay({
 
     try {
       instance = new WebTransportImpl(wtUrl);
+      pending = instance;
+      // Safari reports a promise that fails unheard as an error of the page.
+      instance.closed?.then?.(() => {}, () => {});
 
       const handshake = (async () => {
         await instance.ready;
@@ -137,6 +142,8 @@ export function createArcadeRelay({
         const bidi = await instance.createBidirectionalStream();
         const writer = bidi.writable.getWriter();
         const reader = bidi.readable.getReader();
+        // A hello sent after close() would take the seat from the line that follows this one.
+        if (closed) throw new Error('closed while connecting');
 
         const helloFrame = profile === 'ipv4_12'
           ? { type: 'hello', ticket }
@@ -159,6 +166,7 @@ export function createArcadeRelay({
         }
         return { writer, reader, buffered, firstMsg };
       })();
+      handshake.catch(() => {});
 
       const timeout = new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('webtransport handshake timeout')), Math.max(50, Number(timeoutMs) || DEFAULT_WT_TIMEOUT_MS));
@@ -179,6 +187,7 @@ export function createArcadeRelay({
 
       helloResolved = true;
       wt = instance;
+      pending = null;
       wtCtrlWriter = writer;
       wtDgramWriter = instance.datagrams?.writable?.getWriter?.() || null;
       activeTransport = 'wt';
@@ -190,26 +199,37 @@ export function createArcadeRelay({
         let buf = initialBuf;
         try {
           while (!closed && wt === instance) {
-            const { value, done } = await reader.read();
-            if (done) break;
-            buf += decoder.decode(value, { stream: true });
+            // What came in one piece with the hello is read before waiting for more.
             let nl = buf.indexOf('\n');
             while (nl !== -1) {
               const line = buf.slice(0, nl).trim();
               buf = buf.slice(nl + 1);
               if (line) {
                 try {
-                  safeControl(JSON.parse(line));
+                  const msg = JSON.parse(line);
+                  // The relay's last line has the code that Chrome often loses with the session.
+                  if ((msg.t ?? msg.type) === 'closed' && Number.isInteger(msg.code)) close(msg.code, msg.reason || '');
+                  else safeControl(msg);
                 } catch {
                   // ignore malformed server frame
                 }
               }
               nl = buf.indexOf('\n');
             }
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
           }
         } catch {
           // stream closed
         } finally {
+          // The stream often ends before the session does, and only the session's close code says why.
+          if (!closed && wt === instance) {
+            await Promise.race([
+              Promise.resolve(instance.closed).catch(() => null),
+              new Promise((resolve) => setTimeout(resolve, WT_CLOSE_CODE_WAIT_MS)),
+            ]);
+          }
           if (!closed && wt === instance) safeClose(1000, 'wt_control_closed');
         }
       })();
@@ -266,6 +286,8 @@ export function createArcadeRelay({
       }
       counters.wtFallbacks += 1;
       return false;
+    } finally {
+      if (pending === instance) pending = null;
     }
   }
 
@@ -314,10 +336,12 @@ export function createArcadeRelay({
         return;
       }
       socket.binaryType = 'arraybuffer';
+      pending = socket;
 
       const finish = (ok) => {
         if (settled) return;
         settled = true;
+        if (pending === socket) pending = null;
         resolve(ok);
       };
 
@@ -442,8 +466,10 @@ export function createArcadeRelay({
     if (closed) return;
     const curWt = wt;
     const curWs = ws;
+    const opening = pending;
     wt = null;
     ws = null;
+    pending = null;
     wtCtrlWriter = null;
     wtDgramWriter = null;
     safeClose(code, reason);
@@ -454,6 +480,11 @@ export function createArcadeRelay({
     }
     try {
       curWs?.close?.(code, reason);
+    } catch {
+      // ignore
+    }
+    try {
+      opening?.close?.();
     } catch {
       // ignore
     }

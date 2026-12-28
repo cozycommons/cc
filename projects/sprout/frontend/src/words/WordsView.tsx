@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import type { KnownWord, SavedLine, SavedWord } from "../../../src/contracts/words.ts";
+import { phraseNames, readingName } from "../languages";
 import type { EarCard, FridgeLibraryItem, sproutApi } from "../api";
 import { Avatar, companionOf } from "../Avatar";
 import { wordsApi } from "../clients/words";
 import { usePublished } from "../graph/feed";
+import { learnerStorage } from "../learnerStorage";
 import type { ShellProps } from "../shell";
 import { playPhraseAudio } from "../speech";
 import { useClipAudio } from "./audio";
@@ -15,9 +17,13 @@ import { StudySession } from "./StudySession";
 import { WordLists } from "./WordLists";
 import "./words.css";
 
+export type CardsStatus = "complete" | "loading" | "failed";
+
 export interface WordsViewProps extends ShellProps {
   bridgeVisible: boolean;
   cards: EarCard[];
+  cardsStatus: CardsStatus;
+  onRetryCards: () => void;
   feedLibrary: FridgeLibraryItem | null;
   onDeleteCard: (cardId: string) => Promise<void>;
   onCreateCard: (card: Parameters<typeof sproutApi.createCard>[0]) => Promise<void>;
@@ -34,7 +40,7 @@ interface Words {
 const frontKey = (userId: string | null) => `sprout:${userId}:card-front`;
 
 function loadFront(userId: string | null): CardFront {
-  const saved = window.localStorage.getItem(frontKey(userId));
+  const saved = learnerStorage.getItem(frontKey(userId));
   return saved === "meaning" || saved === "sound" ? saved : "word";
 }
 
@@ -44,6 +50,8 @@ export function WordsView({
   prefs,
   bridgeVisible,
   cards,
+  cardsStatus,
+  onRetryCards,
   feedLibrary,
   onDeleteCard,
   onCreateCard,
@@ -63,6 +71,7 @@ export function WordsView({
   const [front, setFront] = useState<CardFront>(() => loadFront(userId));
   const [session, setSession] = useState<{ items: StudyItem[]; matches: StudyItem[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [graded, setGraded] = useState<ReadonlyMap<string, EarCard>>(new Map());
   const audio = useClipAudio(feedLibrary);
   const studied = useRef(false);
   const refresh = useRef(onStateChanged);
@@ -95,14 +104,19 @@ export function WordsView({
 
   const items = useMemo(() => {
     const saved = new Map(data.words.map((word) => [word.card_id, word]));
-    return cards.map((card) => studyItem(card, saved.get(card.id) ?? null, lane));
-  }, [cards, data.words, lane]);
+    return cards.map((card) => {
+      const latest = graded.get(card.id);
+      const newer = latest && (latest.last_reviewed_at ?? "") > (card.last_reviewed_at ?? "");
+      return studyItem(newer ? latest : card, saved.get(card.id) ?? null, lane);
+    });
+  }, [cards, graded, data.words, lane]);
 
-  const due = dueSession(items, Date.now());
+  const due = dueSession(items, data.known, Date.now());
   const fresh = due.filter((item) => item.card.reps === 0).length;
+  const caughtUp = due.length === 0 && cardsStatus === "complete";
   const headline =
     due.length === 0
-      ? "You're all caught up"
+      ? { complete: "You're all caught up", loading: "Checking for words to review", failed: "Your words did not all load" }[cardsStatus]
       : fresh === due.length
         ? `${due.length} new ${due.length === 1 ? "word" : "words"} to study`
         : `${due.length} ${due.length === 1 ? "word" : "words"} to review`;
@@ -146,6 +160,7 @@ export function WordsView({
             words: current.words.map((entry) => (entry.card_id === word.card_id ? word : entry)),
           }))
         }
+        onGraded={(card) => setGraded((current) => new Map(current).set(card.id, card))}
         onClose={closeSession}
       />
     );
@@ -158,7 +173,16 @@ export function WordsView({
       <section className="wd-hero" aria-labelledby="words-hero">
         <div>
           <h1 id="words-hero">{headline}</h1>
-          <p>{due.length > 0 ? "About 2 minutes" : "Save words while you watch, then come back."}</p>
+          <p role="status">
+            {cardsStatus === "loading"
+              ? "Loading the rest of your words."
+              : cardsStatus === "failed"
+                ? "Some of your words did not load."
+                : due.length > 0
+                  ? "About 2 minutes"
+                  : "Save words while you watch, then come back."}
+          </p>
+          {cardsStatus === "failed" && <Button className="wd-link" onClick={onRetryCards}>Try again</Button>}
           {due.length > 0 && (
             <Button
               className="wd-study"
@@ -171,7 +195,7 @@ export function WordsView({
             </Button>
           )}
         </div>
-        <Avatar id={companionOf(prefs)} mood={due.length === 0 ? "cheer" : "idle"} size={96} />
+        <Avatar id={companionOf(prefs)} mood={caughtUp ? "cheer" : "idle"} size={96} />
       </section>
 
       <div className="wd-setting">
@@ -183,7 +207,7 @@ export function WordsView({
           onValueChange={(value) => {
             if (value !== "word" && value !== "meaning" && value !== "sound") return;
             setFront(value);
-            window.localStorage.setItem(frontKey(userId), value);
+            learnerStorage.setItem(frontKey(userId), value);
           }}
         >
           <SegmentedControlItem value="word">Word</SegmentedControlItem>
@@ -207,7 +231,10 @@ export function WordsView({
           }
         }}
         onKnow={({ lane: wordLane, word, reading }, known) =>
-          run(wordsApi.setKnown({ lane: wordLane, word, reading, known }), "Could not update that word.")
+          run(
+            wordsApi.setKnown({ lane: wordLane, word, reading, known }).then(() => void refresh.current()),
+            "Could not update that word.",
+          )
         }
         onDeleteCard={(cardId) => run(onDeleteCard(cardId), "Could not remove that word.")}
         onDeleteLine={(line) => run(wordsApi.deleteLine(line.clip_id, line.line_id), "Could not remove that sentence.")}
@@ -248,7 +275,7 @@ function AddPhrase({
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const system = lane === "cantonese" ? "Jyutping" : "Pinyin";
+  const system = readingName(lane);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -257,11 +284,7 @@ function AddPhrase({
     const [text, reading, english] = [field("text"), field("reading"), field("english")];
     if (!text || !english) return;
     setBusy(true);
-    const added = await onCreate(
-      lane === "cantonese"
-        ? { canto_trad: text, canto_jyutping: reading, english }
-        : { mando_trad: text, mando_pinyin: reading, english },
-    );
+    const added = await onCreate({ texts: { [lane]: { text, reading } }, english });
     setBusy(false);
     if (added) setOpen(false);
   }
@@ -274,7 +297,7 @@ function AddPhrase({
       {open && (
         <form onSubmit={(event) => void submit(event)}>
           <label>
-            {lane === "cantonese" ? "Cantonese phrase" : "Taiwan Mandarin phrase"}
+            {phraseNames[lane]} phrase
             <input name="text" required maxLength={240} />
           </label>
           <label>

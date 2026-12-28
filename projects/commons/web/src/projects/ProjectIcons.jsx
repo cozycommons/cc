@@ -122,6 +122,19 @@ export function FridgeIcon() {
   );
 }
 
+export function SmartHomeIcon() {
+  return (
+    <ProjectIcon>
+      <path fill="#efe4cf" d="M10 30L32 10l22 20v26H10z" />
+      <path fill="#69755a" d="M6 31L32 8l26 23-4 4-22-20-22 20z" />
+      <rect x="24" y="34" width="16" height="22" rx="2" fill="#d68b61" />
+      <circle cx="36" cy="45" r="1.5" fill="#faf6ee" stroke="none" />
+      <rect x="14" y="34" width="6" height="8" rx="1" fill="#f0c477" />
+      <rect x="44" y="34" width="6" height="8" rx="1" fill="#a9c7c4" />
+    </ProjectIcon>
+  );
+}
+
 export function SproutIcon() {
   return (
     <ProjectIcon>
@@ -129,6 +142,39 @@ export function SproutIcon() {
       <path d="M32 40V22" />
       <path fill="#8fae6b" d="M32 24Q12 26 11 9q19-2 21 15z" />
       <path fill="#b5c97f" d="M32 29q1-16 21-15-1 17-21 15z" />
+    </ProjectIcon>
+  );
+}
+
+export function WorkoutIcon() {
+  return (
+    <ProjectIcon>
+      <path d="M18 32h28" strokeWidth="4" />
+      <rect x="11" y="20" width="7" height="24" rx="2" fill="#d68b61" />
+      <rect x="46" y="20" width="7" height="24" rx="2" fill="#d68b61" />
+      <rect x="5" y="24" width="6" height="16" rx="2" fill="#f0c477" />
+      <rect x="53" y="24" width="6" height="16" rx="2" fill="#f0c477" />
+    </ProjectIcon>
+  );
+}
+
+export function PingIcon() {
+  return (
+    <ProjectIcon>
+      <circle cx="32" cy="32" r="21" fill="#e7dfd3" />
+      <circle cx="32" cy="32" r="12" fill="#8fae6b" />
+      <circle cx="32" cy="32" r="5" fill="#302434" />
+    </ProjectIcon>
+  );
+}
+
+export function CanvasIcon() {
+  return (
+    <ProjectIcon>
+      <rect x="7" y="12" width="22" height="28" rx="4" fill="#faf6ee" />
+      <rect x="35" y="24" width="22" height="28" rx="4" fill="#f0c477" />
+      <path d="M29 26h10v-2" />
+      <circle cx="18" cy="22" r="3" fill="#d9593f" />
     </ProjectIcon>
   );
 }

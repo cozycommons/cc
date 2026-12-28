@@ -3,18 +3,21 @@ import base64
 import binascii
 import hashlib
 import hmac
+import inspect
 import logging
 import os
 import re
 import secrets
 import threading
 import time
-from functools import lru_cache
+from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Iterator
+from contextlib import contextmanager, suppress
+from functools import lru_cache, wraps
 from datetime import datetime, timezone
-from typing import Annotated, Callable, Literal
+from typing import Annotated, Any, BinaryIO, Callable, Literal
 from uuid import UUID
 
-import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi import Path as PathParam
 from fastapi import Query
@@ -24,8 +27,9 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from commons_account.routes import current_user, current_user_live, require_live_user
+from cozy_perf.limiter import in_fridge_thread
 
-from . import cache, metrics
+from . import cache, metrics, shares
 from .bell import bytes_landed, thaw_queued
 from .cache import CacheConfig
 from .store import Store, StoreRefusal
@@ -35,6 +39,8 @@ ENROLL_WINDOW_S = 3600
 ENROLL_PER_ADDRESS = 10
 GRANT_LOOKUP_WINDOW_S = 3600
 GRANT_LOOKUP_PER_USER = 60
+MEMBER_SEARCH_WINDOW_S = 60
+MEMBER_SEARCH_PER_USER = 40
 PENDING_ENROLLMENT_CAP = 500
 LEASE_SECONDS = 300
 HELD_CLAIM_LEASE_SECONDS = 30
@@ -50,21 +56,29 @@ MEMBER_PAGE = 500
 MAX_WARM = 200
 MAX_CHUNK = 64 << 20
 MAX_LIBRARY_BODY = 16 << 20
+MAX_SIDECAR_BYTES = 256 << 10
+MAX_CATALOG_SIDECAR_BYTES = 2 << 20
 CACHE_LIST = 2000
 WAIT_SECONDS = 30.0
 STORE_TIMEOUT_SECONDS = 20
-MAX_WAITERS = 8
-POLL_SECONDS = 0.5
+MAX_WAITERS = 64
+WAITERS_PER_USER = 16
+POLL_SECONDS = 5.0
 SWEEP_SECONDS = 300.0
 READ_BLOCK = 1 << 20
 WHOLE_REPLY_BYTES = 16 << 20
 HOT_CONTENT_CACHE_TTL_S = 15.0
 HOT_CONTENT_CACHE_MAX = 512
+HOT_SIDECAR_CACHE_TTL_S = 15.0
+HOT_SIDECAR_CACHE_MAX = 64
 UPLOAD_HASH_CACHE_MAX = 128
 CONTENT_HEADERS = {'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
                    'Referrer-Policy': 'no-referrer'}
+SIDECAR_HEADERS = {'Cache-Control': 'private, no-cache', 'Vary': 'Authorization, Accept-Encoding',
+                   'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer'}
+IMAGE_CONTENT_CACHE_CONTROL = 'private, max-age=3600'
 REFUSALS = {'not_found': 404, 'too_large': 413, 'cache_full': 507, 'pin_limit': 507, 'unavailable': 503,
-            'invalid_request': 422, 'forbidden': 403, 'conflict': 409, 'expired': 410}
+            'invalid_request': 422, 'forbidden': 403, 'conflict': 409, 'expired': 410, 'person_not_added': 403}
 
 Label = Annotated[str, StringConstraints(pattern=r'^[a-z0-9-]{1,48}$')]
 Sha256 = Annotated[str, StringConstraints(pattern=r'^[0-9a-f]{64}$')]
@@ -234,6 +248,7 @@ def visible_state(enrollment: dict) -> str:
 
 _enroll_attempts: dict[str, list[float]] = {}
 _grant_lookup_attempts: dict[str, list[float]] = {}
+_member_searches: dict[str, list[float]] = {}
 
 
 def enroll_allowed(address: str) -> bool:
@@ -254,6 +269,14 @@ def grant_lookup_allowed(user_id: str) -> bool:
         return False
     _grant_lookup_attempts[user_id] = recent + [moment]
     return True
+
+
+def member_search_allowed(user_id: str) -> bool:
+    moment = time.monotonic()
+    recent = [t for t in _member_searches.get(user_id, []) if moment - t < MEMBER_SEARCH_WINDOW_S]
+    allowed = len(recent) < MEMBER_SEARCH_PER_USER
+    _member_searches[user_id] = recent + [moment] if allowed else recent
+    return allowed
 
 
 def current_node(request: Request, fridge: Store = Depends(store)) -> dict:
@@ -346,6 +369,7 @@ def approve(enrollment_id: UUID, user=Depends(current_user_live), fridge: Store 
     require_live_user(user)
     outcome = fridge.approve(str(enrollment_id), str(user.id))
     if outcome == 'approved':
+        thaw_queued.ring(str(user.id))
         return {'state': 'approved'}
     raise FridgeError(*{'not_found': (404, 'not_found'), 'expired': (410, 'expired')}.get(outcome, (409, 'conflict')))
 
@@ -463,7 +487,7 @@ async def claim(request: Request, wait_seconds: Annotated[int, Query(ge=0, le=MA
     with thaw_queued.listening(node['owner_user_id'], lambda: loop.call_soon_threadsafe(queued.set)):
         while not await request.is_disconnected():
             queued.clear()
-            task = await anyio.to_thread.run_sync(
+            task = await in_fridge_thread(
                 fridge.claim, node['id'], node['owner_user_id'], kinds, lease_seconds)
             if task:
                 break
@@ -473,6 +497,8 @@ async def claim(request: Request, wait_seconds: Annotated[int, Query(ge=0, le=MA
                 break
     if not task:
         return Response(status_code=204)
+    if task['kind'] == 'thaw':
+        metrics.thaw_clock.claimed(task['id'])
     return {'task_id': task['id'], 'kind': task['kind'], 'sha256': task['sha256'],
             'lease_until': task['lease_until'], 'params': task['params']}
 
@@ -501,7 +527,10 @@ def task_complete(task_id: UUID, node=Depends(current_node),
 def task_fail(task_id: UUID, node=Depends(current_node),
               raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
     form = parsed(raw, Fail)
-    return settled(fridge.settle(str(task_id), node['id'], 'fail', LEASE_SECONDS, code=form.code))
+    outcome = settled(fridge.settle(str(task_id), node['id'], 'fail', LEASE_SECONDS, code=form.code))
+    if outcome['state'] == 'queued':
+        thaw_queued.ring(node['owner_user_id'])
+    return outcome
 
 
 ItemId = Annotated[str, PathParam(pattern=r'^[0-9a-f]{32}$')]
@@ -537,6 +566,7 @@ class Publish(Strict):
     kind: Literal['media', 'site', 'game']
     entry: str = Field(max_length=1024)
     app: AppSlug | None = None
+    share_like: UUID | None = None
     members: list[Member] = Field(min_length=1, max_length=MAX_MEMBERS)
 
     @model_validator(mode='after')
@@ -557,11 +587,46 @@ class Warm(Strict):
 
 
 MAX_GRANTS_PER_LIBRARY = 50
+MAX_SHARE_CHANGE = 100
 
 
 class GrantCreate(Strict):
     grantee: Annotated[str, StringConstraints(min_length=1, max_length=320)]
     expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class MemberSearch(Strict):
+    username: Annotated[str, StringConstraints(min_length=2, max_length=31)]
+
+
+class PersonLookup(Strict):
+    grantee: Annotated[str, StringConstraints(min_length=1, max_length=320)]
+
+
+class ShareChange(Strict):
+    grantee_user_id: UUID
+    shared: bool
+    library_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=MAX_SHARE_CHANGE)
+
+    @model_validator(mode='after')
+    def sharing_names_libraries(self):
+        if self.shared and self.library_ids is None:
+            raise ValueError('sharing needs library_ids')
+        return self
+
+
+class NodeShare(Strict):
+    username: Annotated[str, StringConstraints(min_length=2, max_length=31)]
+    shared: bool
+    things: list[Annotated[str, StringConstraints(min_length=1, max_length=64)]] = Field(default=[], max_length=50)
+    everything: bool = False
+    dry_run: bool = False
+
+    @model_validator(mode='after')
+    def names_something(self):
+        if self.everything == bool(self.things) or (self.everything and self.shared):
+            raise ValueError('name things, or everything when unsharing')
+        return self
 
 
 class Settings(Strict):
@@ -590,12 +655,25 @@ def cache_config(request: Request) -> CacheConfig:
 _last_sweep = [float('-inf')]
 _hot_cache_lock = threading.Lock()
 _hot_content_cache: dict[tuple[int, str, str, str], tuple[float, dict, dict, str]] = {}
+_hot_sidecar_cache: dict[tuple[int, str, str, str], tuple[float, str, str]] = {}
 _upload_hash_lock = threading.Lock()
 _upload_hashes: dict[tuple[str, str], tuple[int, object]] = {}
 
 
 def _fridge_scope_key(fridge: Store) -> int:
     return id(getattr(fridge, 'client', fridge))
+
+
+def _etag_matches(request: Request, etag: str) -> bool:
+    header = request.headers.get('if-none-match', '')
+    if not header:
+        return False
+    target = etag.removeprefix('W/')
+    return any(
+        tag == '*' or tag.removeprefix('W/') == target
+        for tag in (part.strip() for part in header.split(','))
+        if tag
+    )
 
 
 def _hot_cache_get(fridge: Store, viewer_user_id: str, library_id: str,
@@ -630,6 +708,38 @@ def _hot_cache_put(fridge: Store, viewer_user_id: str, library_id: str,
         _hot_content_cache[key] = (expires_at, entry, member, item_id)
 
 
+def _hot_sidecar_get(fridge: Store, library_id: str, member_path: str,
+                     item_id: str, expected_sha256: str) -> str | None:
+    key = (_fridge_scope_key(fridge), library_id, member_path, item_id)
+    moment = time.monotonic()
+    with _hot_cache_lock:
+        hit = _hot_sidecar_cache.get(key)
+        if hit is None:
+            return None
+        expires_at, sha256, text = hit
+        if expires_at <= moment or sha256 != expected_sha256:
+            _hot_sidecar_cache.pop(key, None)
+            return None
+        return text
+
+
+def _hot_sidecar_put(fridge: Store, library_id: str, member_path: str,
+                     item_id: str, entry: dict, sha256: str, text: str) -> None:
+    if entry.get('shared'):
+        return
+    key = (_fridge_scope_key(fridge), library_id, member_path, item_id)
+    expires_at = time.monotonic() + HOT_SIDECAR_CACHE_TTL_S
+    with _hot_cache_lock:
+        if len(_hot_sidecar_cache) >= HOT_SIDECAR_CACHE_MAX and key not in _hot_sidecar_cache:
+            moment = time.monotonic()
+            stale = [k for k, v in _hot_sidecar_cache.items() if v[0] <= moment]
+            for k in stale:
+                _hot_sidecar_cache.pop(k, None)
+            if len(_hot_sidecar_cache) >= HOT_SIDECAR_CACHE_MAX:
+                _hot_sidecar_cache.pop(next(iter(_hot_sidecar_cache)), None)
+        _hot_sidecar_cache[key] = (expires_at, sha256, text)
+
+
 def _hot_cache_drop_items(item_ids: list[str]) -> None:
     if not item_ids:
         return
@@ -637,12 +747,16 @@ def _hot_cache_drop_items(item_ids: list[str]) -> None:
     with _hot_cache_lock:
         for key in [k for k, v in _hot_content_cache.items() if v[3] in drop]:
             _hot_content_cache.pop(key, None)
+        for key in [k for k in _hot_sidecar_cache if k[3] in drop]:
+            _hot_sidecar_cache.pop(key, None)
 
 
 def _hot_cache_drop_library(library_id: str) -> None:
     with _hot_cache_lock:
         for key in [k for k in _hot_content_cache if k[2] == library_id]:
             _hot_content_cache.pop(key, None)
+        for key in [k for k in _hot_sidecar_cache if k[1] == library_id]:
+            _hot_sidecar_cache.pop(key, None)
 
 
 def _checkout_upload_hasher(item_id: str, task_id: str, start: int):
@@ -839,6 +953,7 @@ def node_approve(enrollment_id: UUID, node=Depends(current_node),
     form = parsed(raw, NodeApproval)
     outcome = fridge.node_approve(str(enrollment_id), node['id'], form.age_public_key, form.witness)
     if outcome == 'approved':
+        thaw_queued.ring(node['owner_user_id'])
         return {'state': 'approved'}
     raise FridgeError(*{'not_found': (404, 'not_found'), 'expired': (410, 'expired'), 'forbidden': (403, 'forbidden'),
                         'key_mismatch': (403, 'forbidden')}.get(outcome, (409, 'conflict')))
@@ -857,16 +972,99 @@ def put_settings(user=Depends(current_user),
     return {'auto_approve_tailnet': saved['auto_approve_tailnet'], 'cache_ttl_hours': saved['cache_ttl_hours']}
 
 
+def share_like(fridge: Store, owner_id: str, source_id: str, library_id: str, node_id: str) -> None:
+    held = {row['grantee_user_id'] for row in fridge.library_grants(owner_id, library_id)}
+    for row in fridge.library_grants(owner_id, source_id):
+        if row['grantee_user_id'] not in held:
+            fridge.grant_library(owner_id, library_id, row['grantee_user_id'], row['expires_at'], node_id)
+
+
+OPENS_EVERYTHING = 'This is a test account that opens everything you have. Turn that off in Test accounts for sharing to matter.'
+
+
+def names_open(rows: list[shares.Thing], held: set[str]) -> list[str]:
+    return [row.name for row in rows if held.issuperset(row.newest)]
+
+
+@router.get('/node/shares')
+def node_shares(node=Depends(current_node), fridge: Store = Depends(store)):
+    owner_id = node['owner_user_id']
+    rows = shares.things(fridge.owned_library(owner_id))
+    people = fridge.share_people(owner_id)
+    grants = fridge.owner_grants(owner_id)
+    held = {person['user_id']: {row['library_id'] for row in grants if row['grantee_user_id'] == person['user_id']}
+            for person in people}
+    readers = fridge.readers_of_everything(owner_id)
+    named = {library_id: row.name for row in rows for library_id in row.all}
+    who = {person['user_id']: person['username'] for person in people}
+    machines = {machine['id']: machine['name'] for machine in fridge.nodes(owner_id)}
+    history = fridge.share_history(owner_id)
+    others = [event['grantee_user_id'] for event in history if event['grantee_user_id'] not in who]
+    who |= fridge.usernames(others) if others else {}
+    return {
+        'people': [{'username': person['username'], 'name': person['name'], 'until': person['until'],
+                    'opens_everything': person['user_id'] in readers,
+                    'can_open': names_open(rows, held[person['user_id']])} for person in people],
+        'things': [{'name': row.name, 'title': row.title, 'group': row.group, 'shareable': not row.own_copy,
+                    **({'note': row.note} if row.note else {})} for row in rows],
+        'recent': [{'at': event['at'], 'username': who.get(event['grantee_user_id']), 'shared': event['shared'],
+                    'thing': named.get(event['library_id']), 'machine': machines.get(event['node_id'])} for event in history],
+    }
+
+
+@router.put('/node/shares')
+def change_node_shares(node=Depends(current_node), raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    form = parsed(raw, NodeShare)
+    owner_id, username = node['owner_user_id'], form.username.removeprefix('@').lower()
+    person = next((entry for entry in fridge.share_people(owner_id) if entry['username'] == username), None)
+    if person is None:
+        raise FridgeError(403, 'person_not_added')
+    rows = shares.things(fridge.owned_library(owner_id))
+    try:
+        picked = rows if form.everything else shares.pick(rows, form.things, form.shared)
+    except shares.UnknownThing:
+        raise FridgeError(404, 'unknown_thing') from None
+    except shares.OwnCopyOnly:
+        raise FridgeError(409, 'own_copy_only') from None
+    grantee_id = person['user_id']
+    grants = fridge.owner_grants(owner_id)
+    held = {row['library_id'] for row in grants if row['grantee_user_id'] == grantee_id}
+    ids = [library_id for row in picked for library_id in (row.newest if form.shared else row.all)
+           if (library_id in held) != form.shared]
+    if form.shared:
+        crowd = Counter(row['library_id'] for row in grants)
+        if any(crowd[library_id] >= MAX_GRANTS_PER_LIBRARY for library_id in ids):
+            raise FridgeError(429, 'rate_limited')
+    if ids and not form.dry_run:
+        ids = fridge.node_share(owner_id, node['id'], grantee_id, ids, form.shared)
+    after = held | set(ids) if form.shared else held - set(ids)
+    opens_everything = grantee_id in fridge.readers_of_everything(owner_id)
+    changed = [row for row in picked if not set(ids).isdisjoint(row.all)]
+    return {
+        'username': person['username'], 'name': person['name'], 'shared': form.shared, 'dry_run': form.dry_run,
+        'changed': [row.name for row in changed], 'unchanged': [row.name for row in picked if row not in changed],
+        'can_open': names_open(rows, after), 'until': person['until'],
+        'opens_everything': opens_everything,
+        'notes': sorted({row.note for row in changed if form.shared and row.note}
+                        | ({OPENS_EVERYTHING} if opens_everything else set())),
+    }
+
+
 @router.post('/node/library')
 def publish(request: Request, node=Depends(current_node),
             raw: bytes = Depends(library_body), fridge: Store = Depends(store)):
     form = parsed(raw, Publish)
-    outcome = fridge.publish(node['owner_user_id'], form.object_sha256, form.label, form.kind, form.entry,
+    owner_id = node['owner_user_id']
+    if form.share_like and owned_library(fridge, owner_id, form.share_like).get('app') != form.app:
+        raise FridgeError(422, 'invalid_request')
+    outcome = fridge.publish(owner_id, form.object_sha256, form.label, form.kind, form.entry,
                              [member.model_dump() for member in form.members], form.app)
     if outcome == 'not_found':
         raise FridgeError(404, 'not_found')
     if outcome == 'invalid_request':
         raise FridgeError(422, 'invalid_request')
+    if form.share_like:
+        share_like(fridge, owner_id, str(form.share_like), outcome, node['id'])
     return {'library_id': outcome}
 
 
@@ -902,6 +1100,113 @@ def library_members(library_id: UUID, request: Request, cursor: Annotated[str | 
                      'pinned': bool(items.get(member['path'], {}).get('pinned'))} for member in page],
         'next': page[-1]['path'] if len(page) == MEMBER_PAGE else None,
     }
+
+
+@router.get('/library/{library_id}/sidecar')
+def library_sidecar(
+    library_id: UUID,
+    request: Request,
+    path: Annotated[str, Query(min_length=1, max_length=1024)],
+    user=Depends(current_user),
+    fridge: Store = Depends(store),
+):
+    try:
+        clean_path = checked_member_path(path)
+    except ValueError:
+        raise FridgeError(422, 'invalid_request') from None
+    if clean_path not in ('vod.json', 'screening.json', 'catalog.json') and not clean_path.lower().endswith('.vtt'):
+        raise FridgeError(422, 'invalid_request')
+    size_limit = MAX_CATALOG_SIDECAR_BYTES if clean_path in ('screening.json', 'catalog.json') else MAX_SIDECAR_BYTES
+    app_slug, _ = app_caller_scope(request)
+    entry = readable_library(fridge, str(user.id), library_id, app_slug)
+    member = fridge.member(str(library_id), clean_path)
+    if not member:
+        raise FridgeError(404, 'not_found')
+    if member['size'] > size_limit:
+        raise FridgeError(413, 'too_large')
+    etag = f'"{member["sha256"]}"'
+    sidecar_headers = {**SIDECAR_HEADERS, 'ETag': etag}
+    if _etag_matches(request, etag):
+        return Response(status_code=304, headers=sidecar_headers)
+    config = cache_config(request)
+    library_owner_id = entry.get('owner_user_id') or str(user.id)
+    app_name = entry.get('app') or app_slug or 'direct'
+    item_id = cache.item_id(str(library_id), clean_path)
+    disk_path = config.item_path(item_id)
+    if not entry.get('shared'):
+        cached_text = _hot_sidecar_get(fridge, str(library_id), clean_path, item_id, member['sha256'])
+        if cached_text is not None:
+            still_present = member['size'] == 0
+            if not still_present:
+                try:
+                    still_present = disk_path.stat().st_size == member['size']
+                except OSError:
+                    still_present = False
+            if still_present:
+                record_usage(
+                    fridge,
+                    library_owner_id,
+                    app_name,
+                    'fridge_content',
+                    entry['label'],
+                    hot_hits=1,
+                    **({'bytes_served': member['size']} if member['size'] else {}),
+                )
+                return JSONResponse({'path': clean_path, 'text': cached_text}, headers=sidecar_headers)
+            _hot_cache_drop_items([item_id])
+    maybe_sweep(fridge, config)
+    usage_counts: dict[str, int] = {}
+
+    def flush_usage() -> None:
+        if usage_counts:
+            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
+
+    opened_items = open_members(
+        fridge,
+        config,
+        library_owner_id,
+        str(library_id),
+        [clean_path],
+        endpoint='fridge_content',
+        app=app_name,
+        library_label=entry['label'],
+        defer_metrics=usage_counts,
+    )
+    is_hot = bool(opened_items and opened_items[0].get('state') == 'hot')
+    if member['size'] == 0:
+        raw = b''
+    elif not is_hot:
+        flush_usage()
+        raise thawing()
+    else:
+        try:
+            if disk_path.stat().st_size > size_limit:
+                flush_usage()
+                raise FridgeError(413, 'too_large')
+            raw = disk_path.read_bytes()
+        except FileNotFoundError:
+            flush_usage()
+            raise thawing() from None
+        if len(raw) > size_limit:
+            flush_usage()
+            raise FridgeError(413, 'too_large')
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError:
+        flush_usage()
+        raise FridgeError(422, 'invalid_request') from None
+    _hot_sidecar_put(fridge, str(library_id), clean_path, item_id, entry, member['sha256'], text)
+    if usage_counts or raw:
+        record_usage(
+            fridge,
+            library_owner_id,
+            app_name,
+            'fridge_content',
+            entry['label'],
+            **usage_counts,
+            **({'bytes_served': len(raw)} if raw else {}),
+        )
+    return JSONResponse({'path': clean_path, 'text': text}, headers=sidecar_headers)
 
 
 @router.get('/library/{library_id}/grants')
@@ -950,6 +1255,72 @@ def delete_library_grant(library_id: UUID, grant_id: UUID, request: Request,
         raise FridgeError(404, 'not_found')
 
 
+def refuse_app_callers(request: Request) -> None:
+    if app_caller_scope(request)[0] is not None:
+        raise FridgeError(403, 'forbidden')
+
+
+def looked_up_member(fridge: Store, user_id: str, identifier: str) -> str:
+    if not grant_lookup_allowed(user_id):
+        raise FridgeError(429, 'rate_limited')
+    member_id = fridge.find_member(identifier)
+    if not member_id:
+        raise FridgeError(404, 'not_found')
+    if member_id == user_id:
+        raise FridgeError(422, 'invalid_request')
+    return member_id
+
+
+@router.get('/grants')
+def list_owner_grants(request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+    refuse_app_callers(request)
+    return {'grants': [grant_view(row) for row in fridge.owner_grants(str(user.id))]}
+
+
+@router.post('/grants/person')
+def find_grantee(request: Request, user=Depends(current_user_live),
+                 raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    require_live_user(user)
+    refuse_app_callers(request)
+    member_id = looked_up_member(fridge, str(user.id), parsed(raw, PersonLookup).grantee)
+    return {'grantee_user_id': member_id, 'grantee_name': fridge.display_names([member_id]).get(member_id)}
+
+
+@router.post('/grants/search')
+def search_grantees(request: Request, user=Depends(current_user_live),
+                    raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    require_live_user(user)
+    refuse_app_callers(request)
+    form = parsed(raw, MemberSearch)
+    if not member_search_allowed(str(user.id)):
+        raise FridgeError(429, 'rate_limited')
+    return {'people': fridge.search_members(form.username, str(user.id))}
+
+
+@router.put('/grants')
+def change_grants(request: Request, user=Depends(current_user_live),
+                  raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
+    require_live_user(user)
+    refuse_app_callers(request)
+    form = parsed(raw, ShareChange)
+    owner_id, grantee_id = str(user.id), str(form.grantee_user_id)
+    library_ids = None if form.library_ids is None else list(dict.fromkeys(map(str, form.library_ids)))
+    if form.shared:
+        owned = {row['id'] for row in fridge.owned_library(owner_id)}
+        if not owned.issuperset(library_ids):
+            raise FridgeError(404, 'not_found')
+        grants = fridge.owner_grants(owner_id)
+        if not any(row['grantee_user_id'] == grantee_id for row in grants):
+            looked_up_member(fridge, owner_id, grantee_id)
+        others = Counter(row['library_id'] for row in grants if row['grantee_user_id'] != grantee_id)
+        if any(others[library_id] >= MAX_GRANTS_PER_LIBRARY for library_id in library_ids):
+            raise FridgeError(429, 'rate_limited')
+        fridge.share_libraries(owner_id, library_ids, grantee_id)
+    else:
+        fridge.unshare_libraries(owner_id, library_ids, grantee_id)
+    return {'grants': [grant_view(row) for row in fridge.owner_grants(owner_id)]}
+
+
 @router.post('/library/{library_id}/ticket')
 def ticket(library_id: UUID, request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
     config = cache_config(request)
@@ -988,7 +1359,33 @@ def warm(library_id: UUID, request: Request, user=Depends(current_user),
         app=entry.get('app') or app_slug or 'direct',
         library_label=entry['label'],
     )
-    return {'items': [{'path': item['path'], 'state': item['state']} for item in opened]}
+    line = thaw_line(fridge, library_owner_id) if any(item['state'] in ('queued', 'filling') for item in opened) else {}
+    return {'items': [warm_view(item, line) for item in opened]}
+
+
+def thaw_line(fridge: Store, owner_user_id: str) -> dict[str, int]:
+    """Each unfinished thaw's place in the owner's line: 0 while a computer works on it, 1 when it is next."""
+    unfinished = getattr(fridge, 'unfinished_thaws', None)
+    if not callable(unfinished):
+        return {}
+    try:
+        thaws = unfinished(owner_user_id)
+    except Exception:
+        logger.warning('fridge thaw line lookup failed', exc_info=True)
+        return {}
+    line: dict[str, int] = {}
+    waiting = 0
+    for thaw in thaws:
+        waiting += thaw['state'] == 'queued'
+        line[thaw['item_id']] = waiting if thaw['state'] == 'queued' else 0
+    return line
+
+
+def warm_view(item: dict, line: dict[str, int]) -> dict:
+    view = {'path': item['path'], 'state': item['state'], 'bytes_ready': item.get('bytes_ready', 0), 'size': item.get('size')}
+    if item['state'] in ('queued', 'filling') and item['item_id'] in line:
+        view['queue_position'] = line[item['item_id']]
+    return view
 
 
 @router.get('/metrics')
@@ -1008,6 +1405,7 @@ def usage_metrics(
         cache_usage=fridge.cache_usage(uid) or {},
         cap_bytes=config.max_bytes,
         days=days,
+        thaw_phases=metrics.thaw_clock.summary(uid),
     )
 
 
@@ -1075,30 +1473,32 @@ def close_at(handle) -> None:
 @router.put('/node/cache/{item_id}')
 async def upload(item_id: ItemId, request: Request, node=Depends(current_node), fridge: Store = Depends(store)):
     config = cache_config(request)
-    item, start, last = await anyio.to_thread.run_sync(
+    item, start, last = await in_fridge_thread(
         admit_chunk, fridge, config, node, item_id, request.headers.get('content-range'))
     path = config.item_path(item_id)
     length = last - start + 1
     received = 0
     hasher = _checkout_upload_hasher(item_id, item['task_id'], start)
-    handle = await anyio.to_thread.run_sync(open_at, path, start)
+    handle = await in_fridge_thread(open_at, path, start)
     try:
         async for chunk in request.stream():
+            if not received and chunk:
+                metrics.thaw_clock.first_byte(item['task_id'])
             received += len(chunk)
             if received > length:
                 break
             if hasher is not None:
                 hasher.update(chunk)
-            await anyio.to_thread.run_sync(handle.write, chunk)
+            await in_fridge_thread(handle.write, chunk)
     except Exception:
         _drop_upload_hasher(item_id, item['task_id'])
         raise
     finally:
-        await anyio.to_thread.run_sync(close_at, handle)
+        await in_fridge_thread(close_at, handle)
     if received != length:
         _drop_upload_hasher(item_id, item['task_id'])
         raise FridgeError(422, 'invalid_request')
-    return await anyio.to_thread.run_sync(accept_chunk, fridge, config, node, item, start, last + 1, hasher)
+    return await in_fridge_thread(accept_chunk, fridge, config, node, item, start, last + 1, hasher)
 
 
 def admit_chunk(fridge: Store, config: CacheConfig, node: dict, item_id: str,
@@ -1158,6 +1558,8 @@ def record_thaw(fridge: Store, owner_user_id: str, item: dict) -> None:
                     thaw_samples = 1
                 except ValueError:
                     thaw_ms = 0
+            if thaw_samples:
+                metrics.thaw_clock.finished(item['task_id'], owner_user_id, thaw_ms)
             app_name = entry.get('app') or 'direct'
             record_usage(
                 fridge,
@@ -1177,7 +1579,54 @@ def thawing() -> FridgeError:
     return FridgeError(503, 'thawing', headers={'Retry-After': '5'})
 
 
-WAITERS = threading.BoundedSemaphore(MAX_WAITERS)
+Reply = Response | Callable[[], Awaitable[Response]]
+
+
+async def finished(reply: Any) -> Any:
+    return await reply() if inspect.iscoroutinefunction(reply) else reply
+
+
+def replies_after_thaw(endpoint: Callable[..., Reply]) -> Callable[..., Awaitable[Response]]:
+    """Run a sync endpoint on a worker thread, then await the rest of its reply here.
+
+    An endpoint that has to wait for a thaw returns an async function, so the wait keeps no worker thread busy.
+    """
+    @wraps(endpoint)
+    async def route(*args, **kwargs) -> Response:
+        return await finished(await in_fridge_thread(endpoint, *args, **kwargs))
+
+    return route
+
+
+class Waiters:
+    """Counts the requests held open for a thaw.
+
+    A member may go past their share while others have room, but always leaves one whole share free.
+    """
+
+    def __init__(self, total: int, share: int) -> None:
+        self.total = total
+        self.share = share
+        self.held: Counter[str] = Counter()
+        self.lock = threading.Lock()
+
+    @contextmanager
+    def slot(self, user_id: str) -> Iterator[None]:
+        with self.lock:
+            free = self.total - self.held.total()
+            if free <= 0 or (self.held[user_id] >= self.share and free <= self.share):
+                raise thawing()
+            self.held[user_id] += 1
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.held[user_id] -= 1
+                if not self.held[user_id]:
+                    del self.held[user_id]
+
+
+waiters = Waiters(MAX_WAITERS, WAITERS_PER_USER)
 
 
 def ready_row(row: dict | None, position: int) -> dict | None:
@@ -1188,71 +1637,79 @@ def ready_row(row: dict | None, position: int) -> dict | None:
     return None
 
 
-def wait_for(fridge: Store, item_id: str, position: int) -> dict:
-    row = ready_row(fridge.item(item_id), position)
+async def wait_for(fridge: Store, item_id: str, position: int, user_id: str) -> dict:
+    row = ready_row(await in_fridge_thread(fridge.item, item_id), position)
     if row is not None:
         return row
-    if not WAITERS.acquire(blocking=False):
-        raise thawing()
-    try:
-        return wait_on_bell(fridge, item_id, position)
-    finally:
-        WAITERS.release()
+    with waiters.slot(user_id):
+        return await wait_on_bell(fridge, item_id, position)
 
 
-def wait_for_range(fridge: Store, item_id: str, start: int, end: int) -> dict:
-    return wait_for(fridge, item_id, end if end - start < WHOLE_REPLY_BYTES else start)
+async def wait_for_range(fridge: Store, item_id: str, start: int, end: int, user_id: str) -> dict:
+    return await wait_for(fridge, item_id, end if end - start < WHOLE_REPLY_BYTES else start, user_id)
 
 
-def wait_on_bell(fridge: Store, item_id: str, position: int) -> dict:
+async def wait_on_bell(fridge: Store, item_id: str, position: int) -> dict:
+    """The bell wakes this at once. The slow poll is for bytes that land through another API process."""
+    loop = asyncio.get_running_loop()
     seen = None
     deadline = 0.0
-    landed = threading.Event()
-    with bytes_landed.listening(item_id, landed.set):
+    landed = asyncio.Event()
+    with bytes_landed.listening(item_id, lambda: loop.call_soon_threadsafe(landed.set)):
         while True:
             landed.clear()
-            row = fridge.item(item_id)
+            row = await in_fridge_thread(fridge.item, item_id)
             if ready_row(row, position) is not None:
                 return row
             marker = (row['state'], row['bytes_ready'])
             if marker != seen:
                 seen = marker
-                deadline = time.monotonic() + WAIT_SECONDS
-            if time.monotonic() >= deadline:
+                deadline = loop.time() + WAIT_SECONDS
+            left = deadline - loop.time()
+            if left <= 0:
                 raise thawing()
-            landed.wait(POLL_SECONDS)
+            with suppress(TimeoutError):
+                await asyncio.wait_for(landed.wait(), min(POLL_SECONDS, left))
 
 
 def ready_bytes(row: dict) -> int:
     return row['size'] if row['state'] == 'hot' else row['bytes_ready']
 
 
-def stream(
+def read_at(handle: BinaryIO, position: int, length: int) -> bytes:
+    handle.seek(position)
+    return handle.read(length)
+
+
+async def stream(
     fridge: Store,
     config: CacheConfig,
     row: dict,
     start: int,
     end: int,
+    user_id: str,
     on_done: Callable[[int], None] | None = None,
-):
+) -> AsyncIterator[bytes]:
     position, ready = start, ready_bytes(row)
     sent = 0
+    handle = None
     try:
-        with config.item_path(row['item_id']).open('rb') as handle:
-            while position <= end:
-                if position >= ready:
-                    try:
-                        ready = ready_bytes(wait_for(fridge, row['item_id'], position))
-                    except FridgeError:
-                        return
-                handle.seek(position)
-                block = handle.read(min(READ_BLOCK, min(ready, end + 1) - position))
-                if not block:
+        handle = await in_fridge_thread(config.item_path(row['item_id']).open, 'rb')
+        while position <= end:
+            if position >= ready:
+                try:
+                    ready = ready_bytes(await wait_for(fridge, row['item_id'], position, user_id))
+                except FridgeError:
                     return
-                sent += len(block)
-                position += len(block)
-                yield block
+            block = await in_fridge_thread(read_at, handle, position, min(READ_BLOCK, min(ready, end + 1) - position))
+            if not block:
+                return
+            sent += len(block)
+            position += len(block)
+            yield block
     finally:
+        if handle is not None:
+            handle.close()
         if on_done is not None:
             on_done(sent)
 
@@ -1268,7 +1725,35 @@ def ticket_cors_headers(allowed_origin: str | None) -> dict[str, str]:
     }
 
 
-def content_response(ticket: str, member_path: str, request: Request, fridge: Store) -> Response:
+def _content_reply_headers(
+    entry: dict,
+    member: dict,
+    member_path: str,
+    config: CacheConfig,
+    cors: dict[str, str],
+    *,
+    force_download: bool,
+    is_partial: bool,
+) -> dict[str, str]:
+    headers = {
+        **CONTENT_HEADERS,
+        **cors,
+        'ETag': f'"{member["sha256"]}"',
+        'Accept-Ranges': 'bytes',
+        **cache.disposition_headers(
+            member['content_type'],
+            member_path,
+            config.content_origin is not None,
+            download=force_download,
+        ),
+    }
+    bare_type = member['content_type'].split(';', 1)[0].strip().lower()
+    if not is_partial and not entry.get('shared') and not force_download and bare_type.startswith('image/'):
+        headers['Cache-Control'] = IMAGE_CONTENT_CACHE_CONTROL
+    return headers
+
+
+def content_response(ticket: str, member_path: str, request: Request, fridge: Store) -> Reply:
     config = cache_config(request)
     if config.ticket_secret is None:
         raise FridgeError(404, 'not_found')
@@ -1280,6 +1765,8 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
     if expires_at <= time.time():
         raise FridgeError(410, 'expired', headers=cors)
 
+    range_header = request.headers.get('range')
+    force_download = request.query_params.get('download') == '1'
     cached_hit = _hot_cache_get(fridge, viewer_user_id, library_id, member_path)
     usage_counts: dict[str, int] = {}
     row: dict | None = None
@@ -1308,6 +1795,12 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
         member = fridge.member(library_id, member_path)
         if not member:
             raise FridgeError(404, 'not_found', headers=cors)
+        etag = f'"{member["sha256"]}"'
+        if not range_header and _etag_matches(request, etag):
+            headers = _content_reply_headers(
+                entry, member, member_path, config, cors, force_download=force_download, is_partial=False,
+            )
+            return Response(status_code=304, headers=headers)
         maybe_sweep(fridge, config)
         app_name = entry.get('app') or 'direct'
         try:
@@ -1331,29 +1824,30 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
                 row = {'item_id': item_id, 'state': 'hot', 'size': member['size'], 'bytes_ready': member['size']}
                 _hot_cache_put(fridge, viewer_user_id, library_id, member_path, entry, member, item_id)
 
+    etag = f'"{member["sha256"]}"'
+    if not range_header and _etag_matches(request, etag):
+        if usage_counts:
+            record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
+        headers = _content_reply_headers(
+            entry, member, member_path, config, cors, force_download=force_download, is_partial=False,
+        )
+        return Response(status_code=304, headers=headers)
+
     size = member['size']
-    headers = {**CONTENT_HEADERS, **cors, 'ETag': f'"{member["sha256"]}"', 'Accept-Ranges': 'bytes',
-               **cache.disposition_headers(member['content_type'], member_path, config.content_origin is not None)}
-    wanted = cache.byte_range(request.headers.get('range'), size)
+    wanted = cache.byte_range(range_header, size)
     if wanted is False:
         if usage_counts:
             record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
         raise FridgeError(416, 'invalid_request', headers={**cors, 'Content-Range': f'bytes */{size}'})
+    headers = _content_reply_headers(
+        entry, member, member_path, config, cors, force_download=force_download, is_partial=bool(wanted),
+    )
     if size == 0:
+        headers['Content-Length'] = '0'
         if usage_counts:
             record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
         return Response(b'', status_code=200, headers=headers)
     start, end = wanted or (0, size - 1)
-    if row is None:
-        try:
-            row = wait_for(fridge, item_id, start)
-        except FridgeError as error:
-            if usage_counts:
-                record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **usage_counts)
-            error.headers = {**cors, **error.headers}
-            raise
-        if row.get('state') == 'hot' and config.item_path(item_id).is_file():
-            _hot_cache_put(fridge, viewer_user_id, library_id, member_path, entry, member, item_id)
     served_bytes = end - start + 1
     headers['Content-Length'] = str(served_bytes)
     if wanted:
@@ -1366,11 +1860,31 @@ def content_response(ticket: str, member_path: str, request: Request, fridge: St
         if counters:
             record_usage(fridge, library_owner_id, app_name, 'fridge_content', entry['label'], **counters)
 
-    return StreamingResponse(
-        stream(fridge, config, row, start, end, on_done=finish_usage),
-        status_code=206 if wanted else 200,
-        headers=headers,
-    )
+    def answer(row: dict) -> Response:
+        if request.method == 'HEAD':
+            finish_usage(0)
+            return Response(b'', status_code=206 if wanted else 200, headers=headers)
+        return StreamingResponse(
+            stream(fridge, config, row, start, end, viewer_user_id, on_done=finish_usage),
+            status_code=206 if wanted else 200,
+            headers=headers,
+        )
+
+    if row is not None:
+        return answer(row)
+
+    async def answer_when_thawed() -> Response:
+        try:
+            thawed = await wait_for(fridge, item_id, start, viewer_user_id)
+        except FridgeError as error:
+            finish_usage(0)
+            error.headers = {**cors, **error.headers}
+            raise
+        if thawed.get('state') == 'hot' and config.item_path(item_id).is_file():
+            _hot_cache_put(fridge, viewer_user_id, library_id, member_path, entry, member, item_id)
+        return answer(thawed)
+
+    return answer_when_thawed
 
 
 @router.options('/c/{ticket}/{member_path:path}')
@@ -1391,10 +1905,10 @@ def content_options(ticket: str, member_path: str, request: Request):
     return Response(status_code=204, headers=headers)
 
 
-@router.get('/c/{ticket}/{member_path:path}')
-def content(ticket: str, member_path: str, request: Request, fridge: Store = Depends(store)):
+@router.api_route('/c/{ticket}/{member_path:path}', methods=['GET', 'HEAD'])
+async def content(ticket: str, member_path: str, request: Request, fridge: Store = Depends(store)):
     try:
-        return content_response(ticket, member_path, request, fridge)
+        return await finished(await in_fridge_thread(content_response, ticket, member_path, request, fridge))
     except FridgeError as error:
         error.headers = {**CONTENT_HEADERS, **error.headers}
         raise

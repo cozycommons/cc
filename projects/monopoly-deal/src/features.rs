@@ -553,9 +553,9 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
         }
         Action::PlayBirthday { .. } => {
             let mut total = 0u32;
-            for o in 0..state.num_players {
+            for (o, opp) in state.players.iter().enumerate() {
                 if o != player {
-                    total += state.players[o].total_payable_value(cat).min(2);
+                    total += opp.total_payable_value(cat).min(2);
                 }
             }
             out[41] = total as f32 / 15.0;
@@ -618,9 +618,9 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
         Action::PlayHeist { .. } => {
             let mut gain = 0u32;
             let mut cnt = 0usize;
-            for o in 0..state.num_players {
+            for (o, opp) in state.players.iter().enumerate() {
                 if o != player {
-                    if let Some(m) = state.players[o]
+                    if let Some(m) = opp
                         .bank
                         .iter()
                         .map(|&id| cat[id as usize].bank_value)
@@ -655,10 +655,10 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
         Action::PlayMarketCrash { .. } => {
             let mut targets_hit = 0usize;
             let mut sets_broken = 0usize;
-            for o in 0..state.num_players {
-                if o != player && state.players[o].total_properties() > 0 {
+            for (o, opp) in state.players.iter().enumerate() {
+                if o != player && opp.total_properties() > 0 {
                     targets_hit += 1;
-                    if state.players[o].complete_sets_count(cat) > 0 {
+                    if opp.complete_sets_count(cat) > 0 {
                         sets_broken += 1;
                     }
                 }
@@ -669,15 +669,15 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
         Action::PlaySuperSlyDeal { color, .. } => {
             let mut stolen_cnt = 0usize;
             let mut sets_broken = 0usize;
-            for o in 0..state.num_players {
+            for (o, opp) in state.players.iter().enumerate() {
                 if o == player {
                     continue;
                 }
-                if state.players[o].is_complete_set(color, cat) {
+                if opp.is_complete_set(color, cat) {
                     sets_broken += 1;
                 }
                 for c in Color::ALL {
-                    for &id in &state.players[o].sets[c.idx()] {
+                    for &id in &opp.sets[c.idx()] {
                         if c == color || cat[id as usize].kind.can_sit_on_color(color) {
                             stolen_cnt += 1;
                         }

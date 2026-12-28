@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { ArrowRight, Download, LogOut, Plus } from 'lucide-react';
 import { Suitcase, TripStamp, tripSticker } from './doodles.jsx';
+import { TripsIcon } from '../projects/ProjectIcons.jsx';
 import { useTripsAuth, localDemo } from './useTripsAuth.js';
 import { tripRequest } from './api.js';
 import { currencies, money } from './money.js';
@@ -12,7 +13,8 @@ import VenmoConfirmation from './VenmoConfirmation.jsx';
 import { clearInvitation, readInvitation } from './invitation.js';
 import PlayerAvatar from '../dice/components/PlayerAvatar.jsx';
 import SiteHeader from '../components/SiteHeader.jsx';
-import '@cozy/design-system/cozy-wabi/components.css';
+import '@cozy/design-system/commons/components.css';
+import '../design/commons-theme.css';
 import './trips.css';
 
 export { ExpenseForm } from './ExpenseForm.jsx';
@@ -170,9 +172,9 @@ export default function TripsApp() {
   useEffect(() => { window.scrollTo(0, 0); }, [tripId, joinId, auth.user?.id]);
   useEffect(() => { setProfileOpen(false); }, [auth.user?.id]);
   useEffect(() => {
-    document.body.classList.add('trips-body');
+    document.body.classList.add('commons-theme', 'trips-body');
     const title = document.title; document.title = 'Cozy Trips · Cozy Commons';
-    return () => { document.body.classList.remove('trips-body'); document.title = title; };
+    return () => { document.body.classList.remove('commons-theme', 'trips-body'); document.title = title; };
   }, []);
   // Save fragment secrets before Google OAuth uses the URL fragment for its callback.
   if (joinId) {
@@ -181,14 +183,22 @@ export default function TripsApp() {
   const signIn = async (name) => { setError(''); setSigningIn(true); try { if (name) await auth.signInLocal(name); else await auth.signIn(); } catch (e) { setError(e.message); } finally { setSigningIn(false); } };
   const signOut = async () => { try { setProfileOpen(false); await auth.signOut(); } catch (e) { setError(e.message); } };
   return <div className="cc-page trips"><a href="#trips-main" className="trips-skip">Skip to trip</a>
-    <SiteHeader product="Cozy Trips" to="/trips" icon={<Suitcase size={26} />} onSignIn={localDemo ? () => signIn('Matt') : undefined}
+    <SiteHeader product="Cozy Trips" to="/trips" icon={<TripsIcon />} onSignIn={localDemo ? () => signIn('Matt') : undefined}
       accountItems={auth.user ? [{ label: 'Venmo for trips', onSelect: () => setProfileOpen(true) }] : []}>
       {localDemo && <span className="trips-demo-badge">LOCAL</span>}
     </SiteHeader>
     {(error || auth.error) && <p className="trips-error" role="alert">{error || auth.error}</p>}
     <main id="trips-main">{auth.loading ? <p className="trips-loading" role="status">Loading…</p> : auth.user
       ? <Workspace key={workspaceKey} auth={auth} tripId={tripId} joinId={joinId} invitation={invitation.current} onEditProfile={() => setProfileOpen(true)} />
-      : <section className="trips-welcome"><span className="trips-welcome-mark" aria-hidden="true"><Suitcase size={40} /></span><h1>Cozy Trips</h1><p className="trips-intro">Split trip costs with friends, then square up.</p>{joinId && <p>Sign in to accept your invite.</p>}
+      : <section className="trips-welcome">
+        <div className="trips-welcome-assets" aria-hidden="true">
+          <span className="trips-welcome-mark"><TripsIcon /></span>
+          <TripStamp trip={{ id: 'trip-2' }} size={44} />
+          <TripStamp trip={{ id: 'trip-3' }} size={44} />
+          <TripStamp trip={{ id: 'trip-4' }} size={44} />
+          <TripStamp trip={{ id: 'trip-0' }} size={44} />
+        </div>
+        <h1>Cozy Trips</h1><p className="trips-intro">Split trip costs with friends, then square up.</p>{joinId && <p>Sign in to accept your invite.</p>}
         {!localDemo && <Button variant="primary" disabled={signingIn} onClick={() => signIn()}>Continue with Google <ArrowRight size={17} aria-hidden="true" /></Button>}
         {localDemo && <div className="trips-demo"><p className="trips-eyebrow">Local test accounts</p><div>{['Matt', 'Alex', 'Jamie'].map((name) => <Button variant={name === 'Matt' ? 'primary' : 'secondary'} key={name} disabled={signingIn} onClick={() => signIn(name)}>Continue as {name}</Button>)}</div></div>}</section>}</main>
     {profileOpen && auth.user && <ProfileDialog auth={auth} profile={headerProfile} onClose={() => setProfileOpen(false)} onSignOut={signOut} />}

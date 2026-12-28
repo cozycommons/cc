@@ -5,7 +5,6 @@ import { getUrl } from '../api';
 import { playerBase } from './playerOrigin';
 
 const SHARE_CODE_RE = /^[A-Za-z0-9_-]{8,32}$/;
-const GAME_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 export function buildPlayerShareUrl(code, { playerOrigin, apiUrl, room, token } = {}) {
@@ -23,8 +22,6 @@ export default function ArcadeShareBridge({ navigateTo = (url) => window.locatio
   const [fallbackUrl, setFallbackUrl] = useState('');
 
   const validCode = SHARE_CODE_RE.test(code);
-  const rawGame = search.get('game') || 'halo-ce';
-  const game = GAME_ID_RE.test(rawGame) ? rawGame : 'halo-ce';
   const room = search.get('room') || '';
 
   useEffect(() => {
@@ -43,8 +40,8 @@ export default function ArcadeShareBridge({ navigateTo = (url) => window.locatio
       try {
         const { data } = await supabase.auth.getSession();
         const accessToken = data?.session?.access_token;
-        if (accessToken) {
-          const res = await fetch(`${api}/arcade/web-profiles/${encodeURIComponent(game)}/token`, {
+        if (accessToken && !data.session.user?.is_anonymous) {
+          const res = await fetch(`${api}/arcade/web-shares/${encodeURIComponent(code)}/profile-token`, {
             method: 'POST',
             headers: { Authorization: `Bearer ${accessToken}` },
           });
@@ -67,7 +64,7 @@ export default function ArcadeShareBridge({ navigateTo = (url) => window.locatio
 
     launch();
     return () => { cancelled = true; };
-  }, [code, validCode, game, room, supabase, navigateTo]);
+  }, [code, validCode, room, supabase, navigateTo]);
 
   return (
     <main

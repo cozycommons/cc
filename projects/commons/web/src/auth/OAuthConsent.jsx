@@ -38,6 +38,10 @@ export default function OAuthConsent({ onRedirect = redirectBrowser }) {
   const deciding = useRef(false);
   const mounted = useRef(true);
   const userId = user?.id;
+  const isTestAccount = Boolean(
+    user?.app_metadata?.commons_test_account === true
+    || (typeof user?.email === 'string' && user.email.toLowerCase().endsWith('@testers.cozycommons.invalid')),
+  );
 
   useEffect(() => {
     mounted.current = true;
@@ -45,7 +49,7 @@ export default function OAuthConsent({ onRedirect = redirectBrowser }) {
   }, []);
 
   useEffect(() => {
-    if (!userId || !validRequest) return;
+    if (!userId || !validRequest || isTestAccount) return;
     let active = true;
     setDetails(null);
     setError('');
@@ -62,7 +66,7 @@ export default function OAuthConsent({ onRedirect = redirectBrowser }) {
       setDetails(data);
     }).catch((failure) => { if (active) setError(failure.message || 'Could not load this connection request.'); });
     return () => { active = false; };
-  }, [supabase, authorizationId, validRequest, userId, attempt, onRedirect]);
+  }, [supabase, authorizationId, validRequest, userId, isTestAccount, attempt, onRedirect]);
 
   const decide = async (approve) => {
     if (deciding.current) return;
@@ -86,8 +90,9 @@ export default function OAuthConsent({ onRedirect = redirectBrowser }) {
     finally { setBusy(false); }
   };
 
-  const ready = details?.user?.id === userId && details?.authorization_id === authorizationId;
+  const ready = !isTestAccount && details?.user?.id === userId && details?.authorization_id === authorizationId;
   return <main className="cc-oauth-page"><section className="cc-oauth-card" aria-label="Application connection">
+    {isTestAccount && <p role="alert" className="cc-oauth-error">Test accounts cannot authorize external MCP connections. Sign in with your regular Google account instead.</p>}
     <a className="cc-oauth-brand" href="/">COZY COMMONS</a>
     <h1>Connect an application</h1>
     {!validRequest ? <p role="alert">Missing or invalid connection request. Start the connection from your agent.</p>

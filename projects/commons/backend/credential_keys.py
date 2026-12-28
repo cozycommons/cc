@@ -7,6 +7,8 @@ re-encrypt every row with it, then remove the old key and deploy again.
 """
 from __future__ import annotations
 
+import base64
+import hmac
 import os
 
 from cryptography.fernet import Fernet, MultiFernet
@@ -23,3 +25,8 @@ def credentials_fernet(name: str, error: type[Exception]) -> MultiFernet:
         return MultiFernet([Fernet(key.encode("utf-8")) for key in keys])
     except ValueError as e:  # Fernet's message names the format, never the key
         raise error(f"{name} is invalid: {e}")
+
+
+def derived_fernet(secret: str, purpose: bytes) -> Fernet:
+    """A Fernet keyed from a service secret. Changing `secret` or `purpose` makes sealed data unreadable."""
+    return Fernet(base64.urlsafe_b64encode(hmac.digest(secret.encode("utf-8"), purpose, "sha256")))

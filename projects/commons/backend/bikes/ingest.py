@@ -12,7 +12,6 @@ column or an unparseable timestamp stops the run instead of dropping rows.
 """
 import argparse
 from dataclasses import dataclass
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -307,7 +306,7 @@ class Store:
         """Delete Parquet an interrupted run wrote but the manifest does not list."""
         owned = {f for entry in self.manifest.values() for f in entry['files']}
         for path in (self.root / 'trips').rglob('*.parquet*'):
-            if str(path.relative_to(self.root)) not in owned:
+            if path.relative_to(self.root).as_posix() not in owned:
                 path.unlink()
 
     def save(self):
@@ -360,8 +359,13 @@ def main(argv=None):
     store = Store(args.data_dir, args.memory_limit, args.threads)
     with open(store.root / '.lock', 'w') as lock:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
+            if os.name == 'nt':
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError):
             sys.exit(f'Another ingest holds {store.root / ".lock"}')
         store.prune()
         pending = [a for a in select_archives(list_archives(), systems, args.first, args.last)

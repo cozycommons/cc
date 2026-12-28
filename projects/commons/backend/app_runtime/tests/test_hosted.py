@@ -1,9 +1,11 @@
+import base64
 import hashlib
 import importlib
 import json
 import re
 import sqlite3
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from html.parser import HTMLParser
@@ -12,12 +14,14 @@ from threading import Event
 from urllib.parse import urlsplit, parse_qs
 from uuid import UUID
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app_runtime.core import Store
 from app_runtime.edge_apps import reconcile_edge_apps
 from app_runtime.hosted_auth import HostedAuth, LOGIN, SESSION
+from app_runtime.sessions import Sessions
 from app_runtime.settings import Settings
 
 OWNER = '10000000-0000-4000-8000-000000000001'
@@ -44,6 +48,7 @@ def hosted_api(tmp_path, monkeypatch):
     monkeypatch.setattr(api.hosted_auth, 'member_profiles', lambda *_: {'caller_is_admin': False, 'profiles': {}})
     yield api
     api.store.db.close()
+    api.hosted_auth.sessions.db.close()
     sys.modules.pop('app_runtime.api', None)
 
 
@@ -82,15 +87,16 @@ def page_links(response):
 
 def test_public_portal_pages_leave_apps_api_protected(hosted):
     c, _ = hosted
-    landing = c.get('/')
-    assert landing.status_code == 200
-    assert 'Cozy Apps' in landing.text
-    assert {'/connect', '/_commons/login', 'https://cozycommons.dev'} <= page_links(landing)
-    assert 'href="/favicon.svg"' in landing.text
-    assert 'Your Commons user ID' not in landing.text
-    assert "img-src 'self'" in landing.headers['content-security-policy']
-    assert "default-src 'none'" in landing.headers['content-security-policy']
-    assert landing.headers['cache-control'] == 'no-store'
+    for method, bookmark in [('GET', '/'), ('GET', '/?app=trip&notice=member_saved'), ('HEAD', '/')]:
+        redirected = c.request(method, bookmark)
+        assert redirected.status_code == 302
+        assert redirected.headers['location'] == 'https://cozycommons.dev/'
+        assert redirected.headers['cache-control'] == 'no-store'
+    management = c.get('/manage')
+    assert management.status_code == 200
+    assert {'/_commons/login', 'https://cozycommons.dev'} <= page_links(management)
+    assert 'Your Commons user ID' not in management.text
+    assert "default-src 'none'" in management.headers['content-security-policy']
 
     connect = c.get('/connect')
     assert connect.status_code == 200
@@ -126,7 +132,7 @@ def test_public_portal_pages_leave_apps_api_protected(hosted):
 
     assert c.get('/api/apps').status_code == 401
     assert c.post('/api/apps', json={'name': 'unauthorized'}).status_code == 401
-    assert 'Connect an agent' in c.get('/', headers=bearer('app-key')).text
+    assert '/_commons/login' in page_links(c.get('/manage', headers=bearer('app-key')))
     assert c.post('/api/apps', json={'name': 'unauthorized'}, headers=bearer('viewer-token')).status_code == 403
     assert c.post('/api/apps/trip/exec', json={'command': 'id'}, headers=bearer('viewer-token')).status_code == 404
 
@@ -150,7 +156,8 @@ def test_creator_roles_and_cookies_cannot_manage_apis(hosted):
     assert c.post('/api/apps', json={'name': 'oops'}, headers={'Authorization': 'Basic b3duZXI6b3duZXItdG9rZW4='}).status_code == 401
     key = api.hosted_auth.new_session('apps.example.test', 'owner-token')
     c.cookies.set(SESSION, key, domain='apps.example.test', path='/')
-    directory = c.get('/')
+    assert c.get('/').headers['location'] == 'https://cozycommons.dev/'
+    directory = c.get('/manage')
     assert directory.status_code == 200
     assert 'Your Commons user ID' in directory.text
     assert '<h2>Trip</h2>' in directory.text
@@ -187,8 +194,8 @@ def test_portal_forms_require_owner_host_bound_session_origin_and_csrf(edge, act
     assert c.post(path, headers={**app_cookie, **portal_origin}, data=app_data).status_code == 401
     viewer, viewer_data = form(api.settings.portal, 'viewer-token')
     assert c.post(path, headers={**viewer, **portal_origin}, data=viewer_data).status_code == 403
-    assert 'Route visibility' not in c.get('/', headers=viewer).text
-    assert 'Manage members' not in c.get('/', headers=viewer).text
+    assert 'Route visibility' not in c.get('/manage', headers=viewer).text
+    assert 'Manage members' not in c.get('/manage', headers=viewer).text
     assert api.store.get('trip') == snapshot
 
     assert c.post(path, headers=headers, data=data).status_code == 303
@@ -199,7 +206,7 @@ def test_portal_forms_require_owner_host_bound_session_origin_and_csrf(edge, act
         assert 'web' not in api.store.get('trip')['routes']
     else:
         assert saved['members'][OTHER] == 'contributor'
-        owner_page = c.get('/', headers=cookie)
+        owner_page = c.get('/manage', headers=cookie)
         assert f'aria-label="Remove Unnamed account · …{OTHER[-6:]}"' in owner_page.text
         assert c.post(path, headers=headers, data={**data, 'role': 'none'}).status_code == 303
         assert OTHER not in api.store.get('trip')['members']
@@ -226,9 +233,9 @@ def test_browser_ticket_host_state_origin_and_replay(edge):
     assert installed.status_code == 303
     assert c.get('/_commons/complete', params={'code': ticket}, headers=headers).status_code == 401
     app_session = installed.cookies[SESSION]
-    anonymous_portal = c.get('/', headers={'Cookie': f'{SESSION}={app_session}'})
+    anonymous_portal = c.get('/manage', headers={'Cookie': f'{SESSION}={app_session}'})
     assert anonymous_portal.status_code == 200
-    assert 'Connect an agent' in anonymous_portal.text
+    assert '/_commons/login' in page_links(anonymous_portal)
     assert edge_check(c, host=host, cookie=f'{SESSION}={app_session}').json()['action'] == 'allow'
     assert c.get('/_commons/login', headers={'Host': 'evil.test', 'X-Forwarded-Host': host}).status_code == 404
 
@@ -246,8 +253,7 @@ def test_fresh_app_sign_in_returns_to_requested_app(edge, monkeypatch, fetch_met
     oauth_state = central_login.cookies[LOGIN]
 
     class AuthResponse:
-        def raise_for_status(self):
-            pass
+        status_code = 200
         def json(self):
             return {'access_token': 'owner-token'}
 
@@ -281,7 +287,7 @@ def test_app_sign_in_rejects_invalid_continuation(hosted, app_state):
     assert response.status_code == 400
 
 
-def test_expired_app_continuation_falls_back_to_directory(edge, monkeypatch):
+def test_expired_app_continuation_falls_back_to_commons_home(edge, monkeypatch):
     c, api = edge
     app_login = c.get('/_commons/login', headers=relay_headers())
     app_state = app_login.cookies[LOGIN]
@@ -292,8 +298,7 @@ def test_expired_app_continuation_falls_back_to_directory(edge, monkeypatch):
     api.hosted_auth.pending.get(app_state, consume=True)
 
     class AuthResponse:
-        def raise_for_status(self):
-            pass
+        status_code = 200
         def json(self):
             return {'access_token': 'owner-token'}
 
@@ -303,6 +308,7 @@ def test_expired_app_continuation_falls_back_to_directory(edge, monkeypatch):
     })
     assert callback.status_code == 303
     assert callback.headers['location'] == '/'
+    assert c.get(callback.headers['location']).headers['location'] == 'https://cozycommons.dev/'
 
 
 def test_ticket_requires_browser_nonce(edge):
@@ -311,16 +317,15 @@ def test_ticket_requires_browser_nonce(edge):
     assert c.get('/_commons/complete', params={'code': ticket}, headers=relay_headers()).status_code == 401
 
 
-def test_pkce_callback_requires_matching_browser_and_discards_refresh(hosted, monkeypatch):
+def test_pkce_callback_requires_matching_browser_and_seals_tokens(hosted, monkeypatch, tmp_path):
     c, api = hosted
     start = c.get('/_commons/login')
     assert 'code_challenge_method=s256' in start.headers['location']
     assert c.get('/_commons/callback?code=code', headers={'Cookie': ''}).status_code == 400
     class AuthResponse:
-        def raise_for_status(self):
-            pass
+        status_code = 200
         def json(self):
-            return {'access_token': 'owner-token', 'refresh_token': 'never-retain'}
+            return {'access_token': 'owner-token', 'refresh_token': 'sealed-refresh', 'expires_in': 3600}
     def post(self, url, **kwargs):
         assert url == 'https://project.supabase.co/auth/v1/token?grant_type=pkce'
         assert len(kwargs['json']['code_verifier']) >= 43
@@ -329,8 +334,15 @@ def test_pkce_callback_requires_matching_browser_and_discards_refresh(hosted, mo
     monkeypatch.setattr('httpx.Client.post', post)
     result = c.get('/_commons/callback?code=code')
     assert result.status_code == 303
-    assert result.headers['location'] == '/'
-    assert 'never-retain' not in str(api.hosted_auth.sessions.entries)
+    assert result.headers['location'] == '/manage'
+    assert 'Manage members' in c.get(result.headers['location']).text
+    session = api.hosted_auth.sessions.get(result.cookies[SESSION])
+    assert session['refresh_token'] == 'sealed-refresh'
+    api.hosted_auth.sessions.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+    stored = (tmp_path / 'sessions.sqlite3').read_bytes()
+    for secret in ('sealed-refresh', 'owner-token', result.cookies[SESSION]):
+        assert secret.encode() not in stored
+    assert (tmp_path / 'sessions.sqlite3').stat().st_mode & 0o077 == 0
     assert c.get('/_commons/callback?code=code').status_code == 400
 
 
@@ -366,7 +378,7 @@ def test_central_logout_revokes_children_even_when_issuance_races(edge, monkeypa
         assert response.status_code == 204
         resume.set()
         result = future.result(timeout=3)
-    assert not auth.families.get(family)
+    assert not auth.sessions.is_open(family)
     if result.status_code == 303:
         ticket = parse_qs(urlsplit(result.headers['location']).query)['code'][0]
         assert c.get('/_commons/complete', params={'code': ticket}, headers={
@@ -397,7 +409,7 @@ def test_validation_never_echoes_input(hosted):
 def test_upstream_auth_has_global_budget_and_concurrency_bound(hosted):
     from fastapi import HTTPException
     c, api = hosted
-    auth = HostedAuth(api.settings, api.store)
+    auth = HostedAuth(api.settings, api.store, api.hosted_auth.sessions)
     assert auth.auth_budget.maximum == 6000
     auth.auth_budget.maximum = 0
     with pytest.raises(HTTPException) as error:
@@ -413,9 +425,8 @@ def test_upstream_auth_has_global_budget_and_concurrency_bound(hosted):
 
 @pytest.mark.parametrize('client_id,accepted', [(None, True), ('20000000-0000-4000-8000-000000000001', True), ('20000000-0000-4000-8000-000000000002', False)])
 def test_upstream_verified_oauth_tokens_require_official_client(hosted, monkeypatch, client_id, accepted):
-    import base64
     c, api = hosted
-    auth = HostedAuth(api.settings, api.store)
+    auth = HostedAuth(api.settings, api.store, api.hosted_auth.sessions)
     class Verified:
         status_code = 200
         def json(self):
@@ -434,7 +445,7 @@ def test_upstream_verified_oauth_tokens_require_official_client(hosted, monkeypa
 
 def test_creator_permission_tracks_live_commons_admin_check(hosted, monkeypatch):
     c, api = hosted
-    auth = HostedAuth(api.settings, api.store)
+    auth = HostedAuth(api.settings, api.store, api.hosted_auth.sessions)
     current = {'admin': True, 'id': OWNER}
     class AdminResponse:
         @property
@@ -463,7 +474,7 @@ def test_app_cookie_cannot_log_out_central_family(hosted):
     child = auth.new_session('trip.example.test', 'owner-token', family)
     response = c.post('/_commons/logout', headers={'Origin': 'https://apps.example.test', 'Cookie': f'{SESSION}={child}'})
     assert response.status_code == 204
-    assert auth.families.get(family)
+    assert auth.sessions.is_open(family)
     assert auth.sessions.get(central) and auth.sessions.get(child)
 
 
@@ -657,7 +668,7 @@ def test_public_edge_rechecks_session_and_visibility(public_edge, monkeypatch, m
     session = auth.new_session(TRIP_HOST, 'owner-token')
 
     def revoke(_token):
-        auth.sessions.get(session, consume=True)
+        auth.sessions.close(session)
         if make_private:
             record = api.store.get('trip')
             record['routes']['default']['public'] = False
@@ -733,6 +744,64 @@ def test_edge_revalidates_route_membership_after_user_lookup(edge, monkeypatch):
     assert edge_check(c, cookie=f'{SESSION}={key}').json()['status'] == 403
 
 
+def test_requests_that_arrive_together_share_one_live_check(edge, monkeypatch):
+    import asyncio
+    import gc
+    import threading
+    from fastapi import HTTPException
+    from starlette.requests import HTTPConnection
+    _, api = edge
+    auth = api.hosted_auth
+    keys = {who: auth.new_session(TRIP_HOST, f'{who}-token') for who in ('owner', 'viewer')}
+    asked, release = [], threading.Event()
+
+    def user(token):
+        asked.append(token)
+        assert release.wait(5)
+        return {'owner-token': OWNER, 'viewer-token': VIEWER}.get(token)
+
+    monkeypatch.setattr(auth, 'user', user)
+
+    def ask(who):
+        request = HTTPConnection({'type': 'http', 'method': 'GET', 'path': '/', 'headers': [
+            (b'host', TRIP_HOST.encode()), (b'cookie', f'{SESSION}={keys[who]}'.encode())]})
+        return asyncio.ensure_future(auth.shared_browser_user(request, auth.session(request)))
+
+    async def page_load():
+        waiting = [ask('owner') for _ in range(40)] + [ask('viewer')]
+        left = ask('owner')
+        await asyncio.sleep(0)
+        left.cancel()
+        auth.sessions.close(keys['viewer'])
+        release.set()
+        assert await asyncio.gather(*waiting) == [OWNER] * 40 + [None]
+        assert sorted(asked) == ['owner-token', 'viewer-token']
+        monkeypatch.setattr(auth, 'user', lambda token: None)
+        assert await ask('owner') is None
+
+    asyncio.run(page_load())
+    assert auth.checks == {}
+
+    def refused(token):
+        raise HTTPException(503, 'Busy')
+
+    async def everyone_leaves():
+        problems = []
+        asyncio.get_running_loop().set_exception_handler(lambda _, context: problems.append(context['message']))
+        monkeypatch.setattr(auth, 'user', refused)
+        with pytest.raises(HTTPException):
+            await ask('owner')
+        left = ask('owner')
+        await asyncio.sleep(0)
+        left.cancel()
+        while auth.checks:
+            await asyncio.sleep(0.01)
+        gc.collect()
+        return problems
+
+    assert asyncio.run(everyone_leaves()) == []
+
+
 def test_edge_relay_requires_trusted_app_host(edge):
     c, _ = edge
     headers = {'X-Commons-Edge-Host': TRIP_HOST}
@@ -780,6 +849,127 @@ def test_edge_relay_completes_host_bound_ticket_and_logout(edge):
         **headers, 'Cookie': session_cookie, 'Origin': f'https://{TRIP_HOST}',
     }).status_code == 204
     assert edge_check(c, cookie=session_cookie).json()['action'] == 'redirect'
+
+
+SPROUT_HOST = 'sprout.example.test'
+
+
+@pytest.fixture
+def native(edge):
+    c, api = edge
+    assert c.post('/api/apps', json={'name': 'sprout', 'viewers': True}, headers=bearer()).status_code == 201
+    return c, api
+
+
+def native_ticket(c, api):
+    """Start a sign-in as the native app does, then finish it in a sheet that is already signed in."""
+    started = c.get('/_commons/login?client=ios', headers=relay_headers(SPROUT_HOST))
+    state = started.cookies[LOGIN]
+    c.cookies.clear()
+    portal = api.hosted_auth.new_session('apps.example.test', 'owner-token')
+    returned = c.get(started.headers['location'], headers={'Cookie': f'{SESSION}={portal}'})
+    c.cookies.clear()
+    return state, returned
+
+
+def redeem(c, ticket, state, host=SPROUT_HOST, method='GET'):
+    answer = c.request(method, '/_commons/complete', params={'code': ticket},
+                       headers={**relay_headers(host), 'Cookie': f'{LOGIN}={state}'})
+    c.cookies.clear()
+    return answer
+
+
+def ticket_in(response):
+    return parse_qs(urlsplit(response.headers['location']).query)['code'][0]
+
+
+def test_native_sign_in_returns_to_the_app_and_sets_its_session(native, monkeypatch):
+    c, api = native
+    started = c.get('/_commons/login?client=ios', headers=relay_headers(SPROUT_HOST))
+    page = urlsplit(started.headers['location'])
+    state = started.cookies[LOGIN]
+    assert started.status_code == 307
+    assert (page.scheme, page.netloc, page.path) == ('https', 'apps.example.test', '/_commons/authorize')
+    assert parse_qs(page.query) == {'target': [SPROUT_HOST], 'state': [state], 'client': ['ios']}
+
+    c.cookies.clear()
+    to_login = c.get(started.headers['location'])
+    to_google = c.get(to_login.headers['location'])
+    assert urlsplit(to_google.headers['location']).netloc == 'project.supabase.co'
+    monkeypatch.setattr(api.hosted_auth, 'ask_auth', lambda *args, **kwargs: (200, {'access_token': 'owner-token'}))
+    signed_in = c.get('/_commons/callback?code=code')
+    returned = c.get(signed_in.headers['location'])
+    assert returned.status_code == 303
+    assert returned.headers['cache-control'] == 'no-store'
+    assert re.fullmatch(r'sprout-signin://complete\?code=[A-Za-z0-9_-]{43}', returned.headers['location'])
+
+    c.cookies.clear()
+    ticket = ticket_in(returned)
+    completed = redeem(c, ticket, state)
+    assert completed.status_code == 303
+    assert completed.headers['cache-control'] == 'no-store'
+    session = next(value for value in completed.headers.get_list('set-cookie') if value.startswith(SESSION + '='))
+    assert {'HttpOnly', 'Secure', 'Path=/', 'SameSite=lax'} <= set(session.split('; '))
+    assert 'Domain=' not in session and 'Max-Age=' in session
+    cookie = session.split(';')[0]
+    assert edge_check(c, host=SPROUT_HOST, cookie=cookie).json()['user_id'] == OWNER
+    assert redeem(c, ticket, state).status_code == 401
+
+
+def test_native_ticket_needs_its_own_sign_in_host_and_method(native):
+    c, api = native
+    state, returned = native_ticket(c, api)
+    ticket = ticket_in(returned)
+    for method in ('POST', 'HEAD'):
+        assert redeem(c, ticket, state, method=method).status_code == 405
+    assert redeem(c, ticket, state).status_code == 303
+
+    state, returned = native_ticket(c, api)
+    assert redeem(c, ticket_in(returned), 'another-sign-in').status_code == 401
+    state, returned = native_ticket(c, api)
+    assert redeem(c, ticket_in(returned), state, host=TRIP_HOST).status_code == 401
+
+
+def test_native_ticket_expires_after_a_minute(native, monkeypatch):
+    c, api = native
+    state, returned = native_ticket(c, api)
+    now = time.monotonic()
+    monkeypatch.setattr('app_runtime.hosted_auth.time.monotonic', lambda: now + 61)
+    assert api.hosted_auth.pending.get(state)
+    refused = redeem(c, ticket_in(returned), state)
+    assert refused.status_code == 401
+    assert SESSION not in refused.cookies
+
+
+@pytest.mark.parametrize('host, query', [
+    (SPROUT_HOST, 'client='), (SPROUT_HOST, 'client=IOS'), (SPROUT_HOST, 'client=android'),
+    (SPROUT_HOST, 'client=https://evil.test'), (SPROUT_HOST, 'client=evil://complete'),
+    (SPROUT_HOST, 'client=ios&client=evil'), (SPROUT_HOST, 'client=ios&client=ios'),
+    (TRIP_HOST, 'client=ios'), ('apps.example.test', 'client=ios'),
+])
+def test_sign_in_refuses_unknown_clients(native, host, query):
+    c, api = native
+    headers = {} if host == api.settings.portal else relay_headers(host)
+    response = c.get(f'/_commons/login?{query}', headers=headers)
+    assert response.status_code == 400
+    assert 'location' not in response.headers and 'set-cookie' not in response.headers
+    assert not api.hosted_auth.pending.entries
+
+
+@pytest.mark.parametrize('started_as, claimed, destination', [
+    ('', '&client=ios', f'https://{SPROUT_HOST}/_commons/complete'),
+    ('?client=ios', '', 'sprout-signin://complete'),
+    ('?client=ios', '&client=evil', 'sprout-signin://complete'),
+])
+def test_only_the_stored_sign_in_decides_where_a_ticket_goes(native, started_as, claimed, destination):
+    c, api = native
+    started = c.get('/_commons/login' + started_as, headers=relay_headers(SPROUT_HOST))
+    state = started.cookies[LOGIN]
+    assert ('client' in parse_qs(urlsplit(started.headers['location']).query)) is bool(started_as)
+    c.cookies.clear()
+    portal = api.hosted_auth.new_session('apps.example.test', 'owner-token')
+    returned = c.get(f'/_commons/authorize?target={SPROUT_HOST}&state={state}{claimed}', headers={'Cookie': f'{SESSION}={portal}'})
+    assert returned.headers['location'].split('?')[0] == destination
 
 
 @pytest.mark.parametrize('maintenance', [{'status': 'maintenance'}, {'maintenance': True}])
@@ -1117,13 +1307,13 @@ def test_portal_parser_detects_mixed_case_scripts():
         parser.feed("<SCRIPT>unexpected()</SCRIPT>")
 
 
-def test_portal_uses_cozy_wabi_and_current_agent_guidance(hosted):
+def test_portal_uses_commons_design_and_current_agent_guidance(hosted):
     client, api = hosted
     session = api.hosted_auth.new_session(api.settings.portal, "owner-token")
     html_pages = (
-        client.get("/"),
+        client.get("/manage"),
         client.get("/connect"),
-        client.get("/", headers={"Cookie": f"{SESSION}={session}"}),
+        client.get("/manage", headers={"Cookie": f"{SESSION}={session}"}),
     )
     text_pages = (client.get("/agent-setup.txt"), client.get("/llms.txt"))
     for response in (*html_pages, *text_pages):
@@ -1154,8 +1344,8 @@ def test_portal_uses_cozy_wabi_and_current_agent_guidance(hosted):
             dict(re.findall(r"(--[a-z-]+):\s*(#[\da-f]{6});", block))
             for block in re.findall(r":root\s*\{([^}]+)}", response.text)
         ]
-        assert (light["--background"], light["--card"], light["--primary"]) == ("#f2eadb", "#faf6ee", "#465243")
-        assert (dark["--background"], dark["--card"], dark["--primary"]) == ("#2d2422", "#372b25", "#b5c39f")
+        assert (light["--background"], light["--card"], light["--primary"]) == ("#f5f0e6", "#ffffff", "#141210")
+        assert (dark["--background"], dark["--card"], dark["--primary"]) == ("#0b0d12", "#131720", "#f3f5f8")
         for palette in (light, dark):
             for text, surface in (
                 ("--foreground", "--background"), ("--foreground", "--card"),
@@ -1175,8 +1365,8 @@ def test_directory_empty_state_and_portal_sign_out(hosted):
     client, api = hosted
     session = api.hosted_auth.new_session(api.settings.portal, "other-token")
     client.cookies.set(SESSION, session, domain=api.settings.portal, path="/")
-    empty = client.get("/")
-    assert "No apps are available to your account." in empty.text
+    empty = client.get("/manage")
+    assert "You do not own any Cozy Apps." in empty.text
     assert OTHER in empty.text
     assert 'action="/_commons/logout?return_to_portal=1"' in empty.text
     response = client.post(
@@ -1186,7 +1376,8 @@ def test_directory_empty_state_and_portal_sign_out(hosted):
     )
     assert response.status_code == 303
     assert response.headers["location"] == "/"
-    assert "/_commons/login" in page_links(client.get("/"))
+    assert client.get(response.headers["location"]).headers["location"] == "https://cozycommons.dev/"
+    assert "/_commons/login" in page_links(client.get("/manage"))
 
 
 def test_reconcile_upgrades_legacy_cloudflare_workout_record(tmp_path):
@@ -1285,9 +1476,9 @@ def test_portal_email_membership_and_safe_feedback(hosted, monkeypatch):
                              ('private@example.test', 'email_admin_only'),
                              ('invalid', 'invalid_user_id')]:
         result = c.post('/apps/trip/members', headers=headers, data={**form, 'identifier': identifier})
-        assert result.headers['location'] == f'/?app=trip&error={code}#app-trip'
+        assert result.headers['location'] == f'/manage?app=trip&error={code}#app-trip'
     result = c.post('/apps/trip/members', headers=headers, data={**form, 'identifier': ' new@example.test '})
-    assert result.headers['location'] == '/?app=trip&notice=member_saved#app-trip'
+    assert result.headers['location'] == '/manage?app=trip&notice=member_saved#app-trip'
     assert api.store.get('trip')['members'][OTHER] == 'contributor'
 
     def profiles(token, ids, admin_only_ids):
@@ -1306,15 +1497,14 @@ def test_portal_email_membership_and_safe_feedback(hosted, monkeypatch):
     assert 'Owner &lt;name&gt;' in page
     assert 'new@example.test' in page
     assert 'Invite to Cozy Chat' in page
-    assert 'ignored-synthetic-input' not in c.get('/?app=trip&error=ignored-synthetic-input', headers=headers).text
+    assert 'ignored-synthetic-input' not in c.get('/manage?app=trip&error=ignored-synthetic-input', headers=headers).text
 
 
 def test_hosted_profiles_bridge_uses_signed_caller_header_and_fails_closed(hosted_api, monkeypatch):
-    import httpx
 
     from app_runtime import hosted_auth as module
 
-    auth = HostedAuth(hosted_api.settings, hosted_api.store)
+    auth = HostedAuth(hosted_api.settings, hosted_api.store, hosted_api.hosted_auth.sessions)
     def post(request):
         assert request.url.host == 'api.example.test'
         assert request.headers['Authorization'] == 'Bearer owner-token'
@@ -1358,13 +1548,13 @@ def test_non_admin_owner_only_requests_public_profiles_for_confirmed_members(edg
     headers = {'Cookie': f'{SESSION}={key}', 'Origin': 'https://apps.example.test'}
     form = {'csrf': auth.sessions.get(key)['csrf'], 'identifier': OTHER, 'role': 'member'}
     assert c.post('/apps/trip/members', headers=headers, data=form).status_code == 303
-    page = c.get('/', headers=headers).text
+    page = c.get('/manage', headers=headers).text
     assert requests == [{'user_ids': [OWNER], 'admin_only_user_ids': [VIEWER, OTHER]}]
     assert 'Confirmed Name' not in page
     assert 'alex@example.test' not in page
 
     caller_is_admin = True
-    assert 'alex@example.test' in c.get('/', headers=headers).text
+    assert 'alex@example.test' in c.get('/manage', headers=headers).text
     caller_is_admin = False
 
     assert edge_check(c, apps_caller=CALLER, authorization='Bearer other-token').json()['action'] == 'allow'
@@ -1374,7 +1564,7 @@ def test_non_admin_owner_only_requests_public_profiles_for_confirmed_members(edg
             pytest.fail('A confirmed member authorization wrote to SQLite')
         patch.setattr(api.store, 'put', unexpected_write)
         assert edge_check(c, apps_caller=CALLER, authorization='Bearer other-token').json()['action'] == 'allow'
-    assert 'Confirmed Name' in c.get('/', headers=headers).text
+    assert 'Confirmed Name' in c.get('/manage', headers=headers).text
     assert requests[-1] == {'user_ids': [OWNER, OTHER], 'admin_only_user_ids': [VIEWER]}
 
     assert c.post('/apps/trip/members', headers=headers, data={**form, 'role': 'none'}).status_code == 303
@@ -1404,7 +1594,7 @@ def test_directory_reconciliation_archives_only_retired_apps_and_preserves_membe
     assert store.get("trip")["members"][OTHER] == "contributor"
 
 
-def test_directory_revision_tracks_visible_changes_without_disclosing_private_routes(edge, tmp_path):
+def test_management_revision_tracks_only_owned_apps_without_changing_api_discovery(edge, tmp_path):
     client, api = edge
     manifest = write_edge_manifest(tmp_path / "manifest.json", edge_entry(visibility="public"), edge_entry("secret"))
     reconcile_edge_apps(api.store, manifest)
@@ -1416,12 +1606,13 @@ def test_directory_revision_tracks_visible_changes_without_disclosing_private_ro
     assert client.get(path).status_code == 401
     session = api.hosted_auth.new_session(api.settings.portal, "other-token")
     client.cookies.set(SESSION, session, domain=api.settings.portal, path="/")
-    page = client.get("/")
+    page = client.get("/manage")
     revision = client.get(path).json()["revision"]
     assert f'data-revision="{revision}"' in page.text
     assert 'src="/directory.js"' in page.text
     assert client.get("/directory.js").status_code == 200
-    assert "Open Trip" in page.text and "Manage members" not in page.text
+    assert "You do not own any Cozy Apps." in page.text
+    assert "Open Trip" not in page.text and "Manage members" not in page.text
     assert "staff" not in page.text and "Open Secret" not in page.text
     listing = client.get("/api/apps", headers=bearer("other-token")).json()
     assert [item["name"] for item in listing] == ["trip"]
@@ -1434,11 +1625,14 @@ def test_directory_revision_tracks_visible_changes_without_disclosing_private_ro
     assert client.get(path).json()["revision"] == revision
     record["routes"]["default"]["public"] = False
     api.store.put(record)
-    assert client.get(path).json()["revision"] != revision
-    assert "Open Trip" not in client.get("/").text
+    assert client.get(path).json()["revision"] == revision
     record["members"][OTHER] = "member"
     api.store.put(record)
-    assert "Open Trip" in client.get("/").text
+    assert "Open Trip" not in client.get("/manage").text
+    record["members"][OTHER] = "owner"
+    api.store.put(record)
+    assert client.get(path).json()["revision"] != revision
+    assert "Manage members" in client.get("/manage").text
 
 
 def test_commons_fridge_bridge_scopes_requests_to_verified_app_and_user(edge, monkeypatch):
@@ -1486,3 +1680,262 @@ def test_commons_fridge_bridge_scopes_requests_to_verified_app_and_user(edge, mo
     other_session = api.hosted_auth.new_session(app_host, "other-token")
     client.cookies.set(SESSION, other_session, domain=api.settings.portal, path="/")
     assert client.get("/_commons/fridge/library", headers=good_get).status_code == 403
+
+
+def test_commons_tester_login_exchanges_code_and_sets_host_bound_session(edge, monkeypatch):
+    client, api = edge
+    app_host = "trip.example.test"
+    edge_headers = {"X-Commons-Edge-Auth": EDGE_SECRET, "X-Commons-Edge-Host": app_host}
+
+    # Portal host cannot use /_commons/tester-login.
+    assert client.get("/_commons/tester-login").status_code == 400
+    assert client.post(
+        "/_commons/tester-login",
+        headers={"Origin": f"https://{api.settings.portal}", "Content-Type": "application/x-www-form-urlencoded"},
+        content="code=valid-code-1234567890",
+    ).status_code == 400
+
+    # App host serves CSP-clean HTML and static JS.
+    page = client.get("/_commons/tester-login", headers=edge_headers)
+    assert page.status_code == 200
+    assert 'src="/_commons/tester-login.js"' in page.text
+    assert "script-src 'self'" in page.headers["content-security-policy"]
+    script = client.get("/_commons/tester-login.js", headers=edge_headers)
+    assert script.status_code == 200 and "/_commons/tester-login" in script.text
+
+    seen = []
+
+    def fake_redeem(host, code, client_ip=None):
+        seen.append((host, code))
+        if code != "valid-code-1234567890":
+            from fastapi import HTTPException
+            raise HTTPException(401, "expired")
+        return "viewer-token"
+
+    monkeypatch.setattr(api.hosted_auth, "redeem_tester_code", fake_redeem)
+
+    # Cross-origin POST is rejected.
+    bad_origin = {
+        **edge_headers,
+        "Origin": "https://other.example.test",
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+    assert client.post("/_commons/tester-login", headers=bad_origin, content="code=valid-code-1234567890").status_code == 403
+
+    # Exact app origin with valid code issues host-bound __Host-commons-session cookie.
+    good_post = {
+        **edge_headers,
+        "Origin": f"https://{app_host}",
+        "Content-Type": "application/x-www-form-urlencoded",
+    }
+    ok = client.post("/_commons/tester-login", headers=good_post, content="code=valid-code-1234567890")
+    assert ok.status_code == 200 and ok.json() == {"ok": True, "redirect": "/"}
+    assert seen == [(app_host, "valid-code-1234567890")]
+    cookie_header = ok.headers.get("set-cookie", "")
+    assert f"{SESSION}=" in cookie_header and "HttpOnly" in cookie_header and "Secure" in cookie_header
+
+    # Invalid code returns 401.
+    bad = client.post("/_commons/tester-login", headers=good_post, content="code=wrong-code-1234567890")
+    assert bad.status_code == 401
+
+
+class Supabase:
+    """Supabase Auth and Fridge as the manager sees them, with answers a test can break."""
+
+    def __init__(self, api, monkeypatch):
+        self.api, self.issued = api, 0
+        self.user, self.refresh, self.metadata = None, None, {}  # an HTTP status, a 200 body, or an exception to raise
+        claims = {'sub': OWNER, 'iss': 'https://project.supabase.co/auth/v1', 'aud': 'authenticated', 'role': 'authenticated'}
+        self.body = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=')
+
+        def answer(request):
+            broken = self.user if request.url.path.endswith('/user') else self.refresh
+            if isinstance(broken, Exception):
+                raise broken
+            if isinstance(broken, int):
+                return httpx.Response(broken, json={})
+            if broken is not None:
+                return httpx.Response(200, content=json.dumps(broken))
+            if request.url.path.endswith('/user'):
+                return httpx.Response(200, json={'id': OWNER, 'role': 'authenticated', 'app_metadata': self.metadata,
+                                                 'user_metadata': {'commons_test_account': True}})
+            self.issued += 1
+            return httpx.Response(200, json=self.renewal(self.issued))
+
+        client = httpx.Client
+        monkeypatch.setattr(sys.modules['app_runtime.hosted_auth'].httpx, 'Client',
+                            lambda **options: client(transport=httpx.MockTransport(answer), **options))
+        monkeypatch.delattr(api.hosted_auth, 'user')
+
+    def token(self, number):
+        return f'header.{self.body}.{number}'
+
+    def renewal(self, number, **changes):
+        answer = {'access_token': self.token(number), 'refresh_token': f'refresh-{number}', 'expires_in': 3600,
+                  'user': {'id': OWNER}, **changes}
+        return {key: value for key, value in answer.items() if value is not ...}
+
+    def sign_in(self, **options):
+        return f'{SESSION}=' + self.api.hosted_auth.new_session(TRIP_HOST, self.token(0), **options)
+
+
+@pytest.fixture
+def supabase(public_edge, monkeypatch):
+    c, api = public_edge
+    return c, api, Supabase(api, monkeypatch)
+
+
+ANONYMOUS = {'action': 'allow', 'role': 'public', 'user_id': None, 'public_route': True}
+SIGNED_IN = {'action': 'allow', 'role': 'owner', 'user_id': OWNER, 'public_route': True}
+SOON = {'refresh_token': 'refresh-0', 'expires_in': 60}
+LATE = {'refresh_token': 'refresh-0', 'expires_in': -1}
+
+
+@pytest.mark.parametrize('broken', [
+    429, 500, 503, httpx.ReadTimeout('slow'), httpx.ConnectError('down'), [], 'user', {}, {'id': OWNER},
+    {'role': 'authenticated'}, {'id': 'nobody', 'role': 'authenticated'}, {'id': 7, 'role': 'authenticated'},
+    {'id': OWNER, 'role': None}, {'id': VIEWER, 'role': 'authenticated'},
+    {'id': OWNER, 'role': 'authenticated', 'app_metadata': 'none'},
+    {'id': OWNER, 'role': 'authenticated', 'is_anonymous': 'false'},
+])
+def test_an_upstream_failure_is_a_503_and_never_a_sign_out(supabase, broken):
+    c, _, auth = supabase
+    cookie = auth.sign_in()
+    auth.user = broken
+    assert edge_check(c, cookie=cookie).status_code == 503
+    fridge = c.get('/_commons/fridge/library', headers={**relay_headers(), 'Cookie': cookie})
+    assert fridge.status_code == 503
+    auth.user = None
+    assert edge_check(c, cookie=cookie).json() == SIGNED_IN
+
+
+@pytest.mark.parametrize('status', [401, 403])
+def test_a_refused_token_is_a_sign_out(supabase, status):
+    c, _, auth = supabase
+    cookie = auth.sign_in()
+    auth.user = status
+    assert edge_check(c, cookie=cookie).json() == ANONYMOUS
+
+
+def test_a_manager_restart_keeps_sign_ins_and_sign_outs(supabase, monkeypatch):
+    c, api, auth = supabase
+    kept, closed = auth.sign_in(refresh_token='refresh-0'), auth.sign_in(refresh_token='refresh-0')
+    api.hosted_auth.sessions.close(closed.split('=', 1)[1])
+    api.hosted_auth.sessions.db.close()
+    monkeypatch.setattr(api, 'hosted_auth', HostedAuth(
+        api.settings, api.store, Sessions(api.state / 'sessions.sqlite3', CALLER)))
+    assert edge_check(c, cookie=kept).json() == SIGNED_IN
+    assert edge_check(c, cookie=closed).json() == ANONYMOUS
+    api.hosted_auth.sessions.db.close()
+    other = Sessions(api.state / 'sessions.sqlite3', 'another secret')
+    assert other.get(kept.split('=', 1)[1]) is None
+    other.db.close()
+
+
+def test_a_sign_in_is_renewed_once_for_requests_that_arrive_together(supabase):
+    c, api, auth = supabase
+    cookie = auth.sign_in(**SOON)
+    session = api.hosted_auth.sessions.get(cookie.split('=', 1)[1])
+    with ThreadPoolExecutor(8) as pool:
+        answers = list(pool.map(lambda _: api.hosted_auth.check(dict(session)), range(8)))
+    assert answers == [(OWNER, auth.token(1))] * 8
+    assert auth.issued == 1
+    assert edge_check(c, cookie=cookie).json() == SIGNED_IN
+    assert auth.issued == 1
+
+
+@pytest.mark.parametrize(('sign_in', 'broken', 'expected'), [
+    (SOON, 503, SIGNED_IN), (SOON, httpx.ReadTimeout('slow'), SIGNED_IN),
+    (LATE, 503, 503), (LATE, 429, 503), (LATE, 401, 503), (LATE, httpx.ConnectError('down'), 503),
+    (LATE, 400, ANONYMOUS), (LATE, 403, ANONYMOUS),
+])
+def test_only_a_refused_renewal_ends_the_sign_in(supabase, sign_in, broken, expected):
+    c, _, auth = supabase
+    cookie = auth.sign_in(**sign_in)
+    auth.refresh = broken
+    answer = edge_check(c, cookie=cookie)
+    assert (answer.status_code if expected == 503 else answer.json()) == expected
+    auth.refresh = None
+    assert edge_check(c, cookie=cookie).json() == (ANONYMOUS if expected is ANONYMOUS else SIGNED_IN)
+
+
+def test_a_renewal_cannot_reopen_a_closed_sign_in(supabase):
+    _, api, auth = supabase
+    session = api.hosted_auth.sessions.get(auth.sign_in(**SOON).split('=', 1)[1])
+    api.hosted_auth.sessions.close_family(session['family'])
+    assert api.hosted_auth.sessions.renew(session['family'], 'late', 'late', 3600) is False
+    assert api.hosted_auth.check(session) == (None, None)
+
+
+def test_use_extends_a_sign_in_up_to_thirty_days(supabase, monkeypatch):
+    c, _, auth = supabase
+    day, start = 86400, time.time()
+    cookie, idle = auth.sign_in(**LATE), auth.sign_in(**LATE)
+    clock = {'now': start}
+    monkeypatch.setattr('app_runtime.sessions.time.time', lambda: clock['now'])
+    for days, answer in [(13, SIGNED_IN), (26, SIGNED_IN), (29.9, SIGNED_IN), (30.1, ANONYMOUS)]:
+        clock['now'] = start + days * day
+        assert edge_check(c, cookie=cookie).json() == answer
+    clock['now'] = start + 15 * day
+    assert edge_check(c, cookie=idle).json() == ANONYMOUS
+
+
+def test_only_supabase_app_metadata_marks_a_test_account(supabase):
+    c, _, auth = supabase
+    cookie = auth.sign_in()
+    assert edge_check(c, cookie=cookie).json() == SIGNED_IN
+    for value, marked in [('true', False), (1, False), (True, True)]:
+        auth.metadata = {'commons_test_account': value}
+        assert edge_check(c, cookie=cookie).json().get('test_account', False) is marked
+
+
+@pytest.mark.parametrize('stuck', ['user', 'fridge', 'sign-in'])
+def test_the_manager_answers_before_the_edge_gives_up(supabase, monkeypatch, stuck):
+    c, api, auth = supabase
+    cookie, release = auth.sign_in(), Event()
+    for module in (api, sys.modules['app_runtime.hosted_auth']):
+        assert module.ANSWER_S < 8
+        monkeypatch.setattr(module, 'ANSWER_S', 0.2)
+    hang = lambda *_: release.wait(5) and (200, b'{}')  # noqa: E731
+    c.get('/_commons/login')
+    target, name = {'user': (api.hosted_auth, 'user'), 'fridge': (api, '_fridge_upstream'),
+                    'sign-in': (api.hosted_auth, 'exchange_code')}[stuck]
+    monkeypatch.setattr(target, name, hang)
+    started = time.monotonic()
+    answer = (c.get('/_commons/callback?code=code') if stuck == 'sign-in' else
+              c.get('/_commons/fridge/library', headers={**relay_headers(), 'Cookie': cookie}))
+    assert (answer.status_code, time.monotonic() - started < 2) == (503, True)
+    release.set()
+
+
+
+@pytest.mark.parametrize('changes', [
+    {'access_token': ''}, {'access_token': None}, {'access_token': 'not-a-jwt'}, {'access_token': 'a.W10.b'},
+    {'refresh_token': ''}, {'refresh_token': None}, {'user': None}, {'user': {}}, {'user': {'id': VIEWER}},
+    {'expires_in': 0}, {'expires_in': '3600'}, {'expires_in': ...},  # ... leaves the field out
+])
+def test_an_incomplete_renewal_never_replaces_working_tokens(supabase, changes):
+    c, api, auth = supabase
+    soon, late = auth.sign_in(**SOON), auth.sign_in(**LATE)
+    auth.refresh = auth.renewal(9, **changes)
+    assert edge_check(c, cookie=soon).json() == SIGNED_IN
+    assert edge_check(c, cookie=late).status_code == 503
+    for cookie in (soon, late):
+        held = api.hosted_auth.sessions.get(cookie.split('=', 1)[1])
+        assert (held['token'], held['refresh_token']) == (auth.token(0), 'refresh-0')
+    auth.refresh = None
+    assert edge_check(c, cookie=late).json() == SIGNED_IN
+
+
+@pytest.mark.parametrize(('exchange', 'user', 'status'), [
+    (429, None, 503), (500, None, 503), (503, None, 503), (401, None, 503), ({}, None, 503),
+    (httpx.ReadTimeout('slow'), None, 503), (httpx.ConnectError('down'), None, 503),
+    (None, 503, 503), (None, {}, 503), (400, None, 401), (404, None, 401), (None, 403, 401), (None, None, 303),
+])
+def test_an_outage_while_signing_in_is_a_503(supabase, exchange, user, status):
+    c, _, auth = supabase
+    c.get('/_commons/login')
+    auth.refresh, auth.user = exchange, user
+    answer = c.get('/_commons/callback?code=code')
+    assert answer.status_code == status
+    assert (SESSION in answer.cookies) is (status == 303)

@@ -36,9 +36,10 @@ Run from the repository root.
 | Frontend tests | `cd projects/commons/web && npm test -- --run` |
 | Frontend lint | `cd projects/commons/web && npm run lint` |
 | Frontend build | `cd projects/commons/web && npm run build` |
+| Cross-tab auth check (real Chrome) | `cd projects/commons/web && npm run test:cross-tab-auth -- --build` |
 | Backend tests | `cd projects/commons/backend && source .venv/bin/activate && python -m pytest tests -v` |
 | Python lint | `ruff check .` |
-| Historical Commons migration check | `scripts/check-commons-migration-contract.sh` |
+| Next migration number, then check all migrations | `scripts/migrations.py next dice`, `scripts/migrations.py check --base origin/main` |
 
 Standalone projects list theirs in `projects/<slug>/README.md`. Details: [Dice sandbox](docs/dice-sandbox.md),
 [Dice data model testing](docs/dice-data-model-testing.md).
@@ -52,8 +53,8 @@ shared app through Coolify ([deployment](docs/deployment.md)). Read
 - `projects/commons/web/`: shared Vite + React app. Add new apps to
   `src/projects/projectCatalog.js`, which feeds the home shelves and projects menu.
 - `projects/commons/backend/`: shared FastAPI API, one package per feature.
-- `projects/<slug>/`: standalone apps and clients. `projects/courtside/` has its
-  own [AGENTS.md](projects/courtside/AGENTS.md).
+- `projects/<slug>/`: standalone apps and clients. Courtside is not here; it lives
+  in a standalone repository ([pointer](docs/cozy-courtside.md)).
 - `packages/`: design system and Cozy App SDK. `infra/`: edge Worker, apps hosting,
   API egress and local Supabase. `scripts/`: development and verification tooling.
 
@@ -64,8 +65,8 @@ doc. Read it before working on an unfamiliar feature; update it when you add one
 
 | Project | Default home |
 | --- | --- |
-| Standalone TS/JS + React app with isolated state, ≤10 ms CPU per request, ≤3 MiB gzipped Worker | [Cozy App](docs/apps/COZY-APP.md): Cloudflare Worker + SQLite Durable Object in `projects/<slug>/`, behind `infra/apps/edge/` |
-| Queries across users, or Commons Account connectors | Shared frontend and API in `projects/commons/` |
+| Standalone TS/JS + React app with app-scoped state, ≤10 ms CPU per request, ≤3 MiB gzipped Worker | [Cozy App](docs/apps/COZY-APP.md): Cloudflare Worker + SQLite Durable Object (singleton DO by default; selective per-user/per-resource DO) in `projects/<slug>/`, behind `infra/apps/edge/` |
+| Commons-wide relational features (shared Postgres coupling), or Commons Account connectors | Shared frontend and API in `projects/commons/` |
 | Heavy compute, Python or native dependencies, persistent host volumes | Separate VPS/Coolify runtime or worker |
 
 Record the reason and tradeoffs of any separate service in the project's docs. Read the
@@ -135,9 +136,12 @@ follow [connectors](docs/connectors.md).
 
 ## UI
 
-- Follow [Cozy Wabi design](.agents/skills/cozy-wabi-design/SKILL.md) and Jason's
+- Follow [Cozy Design](.agents/skills/commons-design/SKILL.md) and Jason's
   preferences in [Crowdset design](docs/crowdset/DESIGN.md), which also records
-  Crowdset's current scope. Use `.commons-theme` and its semantic tokens from
+  Crowdset's current scope. Use Cozy Design for new and shared UI.
+  Extend or improve the shared system instead of adding parallel design variants.
+  Preserve the distinct identities of
+  the Cozy Commons home page, Dice, Bikes, Fridge, Arcade, Workout and Perf. Use `.commons-theme` and its semantic tokens from
   `projects/commons/web/src/design/commons-theme.css`.
 - Import interactive controls from `@/components/ui/*`. Keep one-off widgets they do not
   cover in the project's directory, styled with semantic tokens.
@@ -151,6 +155,9 @@ follow [connectors](docs/connectors.md).
 - Register page agent tools with `registerPageAgent()` (`src/components/ui/agent.js`) and
   custom WebMCP tools with `useWebMCP` (`use-webmcp-tool`). Mark sensitive fields `data-agent-secret` and destructive
   confirmations `data-agent-confirm`.
+- **Show screenshots as you work:** Whenever changing UI or presenting visual updates
+  (including delegated work across other models), capture headless screenshots of the
+  affected screens and embed them in your reply so the user can review visuals directly.
 
 ## Skills
 

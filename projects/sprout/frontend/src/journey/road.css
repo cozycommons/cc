@@ -1,0 +1,229 @@
+.jn .jr-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  margin: 0;
+  padding: 0;
+  color: var(--dim);
+  font: 14px/1.4 var(--font-ui);
+  list-style: none;
+}
+
+.jr-numbers strong {
+  color: var(--text);
+  font: 700 20px/1.2 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.jr-next {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  width: 100%;
+  max-width: 720px;
+  margin-inline: auto;
+  padding: 18px;
+  border: 1px solid var(--accent-line);
+  border-radius: 24px;
+  background: var(--card);
+}
+
+.jr-next h3.jr-title {
+  margin-top: 4px;
+  font: 700 21px/1.2 var(--font-display);
+  text-wrap: balance;
+}
+
+.jr-eyebrow {
+  color: var(--accent);
+  font: 700 13px/1.3 var(--font-ui);
+}
+
+.jr-next .jr-dim {
+  margin-top: 4px;
+  color: var(--dim);
+  font: 15px/1.4 var(--font-ui);
+  text-wrap: pretty;
+}
+
+.jr-next .jr-say {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.jr-say :is(small, span) {
+  color: color-mix(in srgb, var(--dim) 78%, var(--text));
+  font: 13px/1.35 var(--font-ui);
+}
+
+.jr-say strong {
+  font-size: 20px;
+  line-height: 1.35;
+}
+
+[data-surface] :is(.jr-go, .jr-chip) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--text);
+  font: 600 14px/1.25 var(--font-ui);
+  cursor: pointer;
+}
+
+[data-surface] .jr-go {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-size: 15px;
+}
+
+[data-surface] :is(.jr-go, .jr-chip):hover {
+  background: var(--accent-soft);
+}
+
+[data-surface] :is(.jr-go, .jr-chip):active {
+  scale: 0.97;
+}
+
+.jr-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.jr-chip svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.jr-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 720px) {
+  .jr-next {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+  }
+
+  .jr-go {
+    justify-self: start;
+  }
+
+  .jr-chips {
+    justify-content: end;
+  }
+}
+
+.jr-phrase-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  color: var(--accent);
+  font: 700 12px/1.2 var(--font-ui);
+}
+
+.jr-links {
+  display: grid;
+  gap: 10px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.jr-links-group {
+  display: grid;
+  gap: 8px;
+}
+
+.jr-links-label {
+  color: var(--dim);
+  font: 700 12px/1.2 var(--font-ui);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.jr-links-list {
+  display: grid;
+  gap: 8px;
+}
+
+[data-surface] .jr-link-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.3 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+
+[data-surface] .jr-link-card:hover {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.jr-link-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.jr-link-card[data-done="true"] .jr-link-icon {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.jr-link-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.jr-link-text strong {
+  color: var(--text);
+  font: 600 14px/1.3 var(--font-ui);
+  overflow-wrap: break-word;
+}
+
+.jr-link-text span {
+  color: var(--dim);
+  font: 12px/1.3 var(--font-ui);
+  overflow-wrap: break-word;
+}
+
+.jr-link-arrow {
+  flex: none;
+  color: var(--dim);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-surface] .jr-link-card {
+    transition: none;
+  }
+}

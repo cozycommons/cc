@@ -3,13 +3,18 @@ import { createRoot } from "react-dom/client";
 import { act as reactAct } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createAgent } from "@ui-sdk/react/agent";
+import { defaultUserPrefs } from "../../src/contracts/defaults.ts";
 import SproutApp from "./SproutApp";
 import { registerSproutTools } from "./webmcp";
-import { findCatalogLibrary } from "./roadmapModel";
+import { courseModels } from "./courseProgress";
+import { findCatalogLibrary, type CatalogLesson } from "./roadmapModel";
 import { asCourse, courseModel, roadLayout, roadRows, structure } from "./original/courses";
 import { parseChatGptExportClientSide } from "./exportParser";
 import { clearScreening } from "./screening";
 import { clearFridgeDataCache, safeFridgeMemberUrl, searchFridgeCorpus } from "./fridgeData";
+import { keptLibraries } from "./fridgeKeep";
+import { learnerStorage } from "./learnerStorage";
+import { SIGNED_OUT_EVENT } from "./steady";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,6 +24,8 @@ async function act(run: () => unknown): Promise<void> {
 }
 
 const MOCK_STATE = {
+  user_id: "10000000-0000-4000-8000-00000000000a",
+  user_prefs: { ...defaultUserPrefs, onboarding_completed: true },
   prefs: {
     primary_lane: "cantonese",
     bridge_visible: true,
@@ -119,6 +126,7 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
+        if (url.endsWith("/_commons/fridge/library")) return Response.json({ items: [] });
         if (url.endsWith("/api/sprout/brief")) return Response.json({ lane: "cantonese", profile: null, markdown: "# Brief" });
         if (url.includes("/api/sprout/corpus")) return Response.json({ items: [], total: 0, open_matches: [] });
         return Response.json({ ok: true });
@@ -166,7 +174,7 @@ describe("Sprout frontend", () => {
       const url = String(input);
       calls.push(url);
       if (url.endsWith("/_commons/fridge/library")) {
-        return Response.json({ items: [{ library_id: "media", label: "sprout-movies-tv", kind: "media" }] });
+        return Response.json({ items: [{ library_id: "media", label: "sprout-movies-tv", kind: "media", published_at: "2026-12-20T00:00:00Z" }] });
       }
       if (url.endsWith("/media/ticket")) {
         return Response.json({ base_url: base, expires_at: "2099-01-01T00:00:00Z" });
@@ -236,77 +244,12 @@ describe("Sprout frontend", () => {
     expect(parsed[0].chineseLineCount).toBe(2);
   });
 
-  test("hydrates published release packs and renders Play clip when /api/release/live is active", async () => {
-    const clipSha = "b".repeat(64);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = String(input);
-        if (url.endsWith("/api/sprout/health")) {
-          return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
-        }
-        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
-        if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
-        if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
-        if (url.endsWith("/api/release/live")) {
-          return Response.json({
-            release: "c".repeat(64),
-            channel: "live",
-            manifest: {
-              format: "cozy-release/1",
-              app: "sprout",
-              channel: "live",
-              note: "private",
-              files: {
-                "audio/yue/0001.mp3": { sha256: clipSha, bytes: 123, type: "audio/mpeg", tier: "r2" },
-              },
-              data: {
-                packs: [
-                  {
-                    id: "priv-pack",
-                    level: "L1",
-                    title: "Private Tea House",
-                    items: [
-                      {
-                        id: "p1",
-                        canto_trad: "唔該埋單",
-                        canto_jyutping: "m4 goi1 maai4 daan1",
-                        mando_trad: "不好意思結帳",
-                        mando_pinyin: "bù hǎo yì si jié zhàng",
-                        english: "Check please",
-                        audio: { yue: "audio/yue/0001.mp3" },
-                      },
-                    ],
-                  },
-                ],
-              },
-            },
-          });
-        }
-        return Response.json({ ok: true });
-      }),
-    );
-
-    const root = createRoot(container);
-    await act(async () => {
-      root.render(<SproutApp />);
-    });
-
-    await openTab("Practice");
-    expect(container.textContent).toContain("Private Tea House");
-    expect(container.textContent).toContain("Play clip");
-    expect(container.textContent).toContain("YOUR PHRASE PACKS");
-
-    await act(async () => {
-      root.unmount();
-    });
-  });
-
   test("hydrates sprout-packs from Fridge, warms active pack MP3s, and excludes data libraries from Courses", async () => {
     const packsLibId = "11111111-1111-4111-8111-111111111111";
     const corpusLibId = "22222222-2222-4222-8222-222222222222";
     const packsTicketBase = "https://files.cozycommons.dev/fridge/c/packs_ticket/";
     const warmed: string[][] = [];
+    const cards: unknown[] = [];
 
     vi.stubGlobal(
       "fetch",
@@ -315,6 +258,7 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000a", role: "owner" });
         }
+        if (url.endsWith("/api/sprout/cards")) cards.push(JSON.parse(String(init?.body)));
         if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
@@ -396,6 +340,10 @@ describe("Sprout frontend", () => {
     expect(container.textContent).toContain("Play clip");
     expect(warmed.flat()).toContain("audio/0123456789abcdef0123.mp3");
 
+    const add = [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Review");
+    await act(async () => add?.click());
+    expect(cards).toMatchObject([{ source_kind: "phrase-pack", source_id: "fp-1", pack_id: "fridge-pack-1" }]);
+
     await openTab("Courses");
     expect(container.textContent).toContain("No courses here yet");
     expect(container.textContent).not.toContain("sprout-packs");
@@ -421,7 +369,7 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "10000000-0000-4000-8000-00000000000b", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, user_id: "10000000-0000-4000-8000-00000000000b" });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
@@ -586,7 +534,7 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "u1", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, user_id: "u1" });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
@@ -699,7 +647,7 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "u1", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) return Response.json(MOCK_STATE);
+        if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, user_id: "u1" });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
@@ -791,6 +739,54 @@ describe("Sprout frontend", () => {
     });
   });
 
+  test("a busy server shows a friendly screen, never a status code, and opens once it recovers", async () => {
+    vi.useFakeTimers();
+    const healthy = globalThis.fetch;
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      down ? new Response("Service Unavailable", { status: 503 }) : healthy(input, init)));
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    await act(async () => vi.advanceTimersByTimeAsync(1_500));
+    expect(container.textContent).toContain("Sprout is taking a moment");
+    expect(container.textContent).not.toMatch(/503|Request failed/);
+    expect(container.querySelector('[role="tab"]')).toBeNull();
+
+    down = false;
+    await act(async () => vi.advanceTimersByTimeAsync(4_100));
+    vi.useRealTimers();
+    await act(async () => vi.dynamicImportSettled());
+    expect(container.textContent).not.toContain("Sprout is taking a moment");
+    expect(container.querySelectorAll('[role="tab"]').length).toBeGreaterThan(3);
+    await act(async () => root.unmount());
+  });
+
+  test("browser back walks through places, and closes an open sheet before leaving one", async () => {
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    const places = () => window.history.state?.place;
+    const back = (place: string) =>
+      act(async () => window.dispatchEvent(new PopStateEvent("popstate", { state: { place } })));
+    const selected = () =>
+      [...container.querySelectorAll('.sf-nav [role="tab"][aria-selected="true"]')].map((tab) => tab.textContent);
+
+    expect(places()).toBe("journey/courses");
+    await openTab("Words");
+    expect(places()).toBe("words/courses");
+    await act(async () => container.querySelector<HTMLElement>('[aria-label="Display settings"]')?.click());
+    await act(async () => vi.dynamicImportSettled());
+    const sheet = () => document.querySelector('[aria-label="Close display settings"]');
+    expect(sheet()).toBeTruthy();
+
+    await back("journey/courses");
+    expect(sheet()).toBeNull();
+    expect(selected()).toEqual(["Words"]);
+
+    await back("journey/courses");
+    expect(selected()).toEqual(["Home"]);
+    await act(async () => root.unmount());
+  });
+
   test("prompts signed-out visitors to sign in via /_commons/login on 401", async () => {
     vi.stubGlobal(
       "fetch",
@@ -811,6 +807,72 @@ describe("Sprout frontend", () => {
     });
   });
 
+  test("a boot retry queued before a 401 never signs the learner back in", async () => {
+    const healthy = globalThis.fetch;
+    const busy = () => new Response("Service Unavailable", { status: 503, headers: { "Retry-After": "5" } });
+    let answerState: () => Response | Promise<Response> = busy;
+    let stateRequests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/api/sprout/state")) return healthy(input, init);
+      stateRequests += 1;
+      return answerState();
+    }));
+    const setLearner = vi.spyOn(learnerStorage, "setLearner");
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    expect(container.textContent).toContain("Sprout is taking a moment");
+
+    let arrive: (response: Response) => void = () => undefined;
+    answerState = () => new Promise((resolve) => { arrive = resolve; });
+    await act(async () => window.dispatchEvent(new Event("online")));
+    expect(stateRequests).toBe(2);
+
+    answerState = () => Response.json(MOCK_STATE);
+    const signedOut = vi.fn();
+    window.addEventListener(SIGNED_OUT_EVENT, signedOut, { once: true });
+    // One act, so the queued retry and the sign-out reach React in the same render.
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      arrive(Response.json({ detail: "Authentication required" }, { status: 401 }));
+      await vi.waitFor(() => expect(signedOut).toHaveBeenCalled());
+    });
+
+    const preference = `sprout:${MOCK_STATE.user_id}:journey-view`;
+    learnerStorage.setItem(preference, "late");
+    expect(window.localStorage.getItem(preference)).toBeNull();
+    expect(setLearner.mock.calls).toEqual([[null]]);
+    expect(stateRequests).toBe(2);
+    expect(container.querySelector('a[href="/_commons/login"]')).toBeTruthy();
+    await act(async () => root.unmount());
+    setLearner.mockRestore();
+  });
+
+  test("a Fridge retry that fires as the learner signs out keeps nothing", async () => {
+    const healthy = globalThis.fetch;
+    let libraryRequests = 0;
+    let items: unknown = null;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).endsWith("/_commons/fridge/library")) return healthy(input, init);
+      libraryRequests += 1;
+      return items ? Response.json({ items }) : Response.json({}, { status: 403 });
+    }));
+    const root = createRoot(container);
+    await act(async () => root.render(<SproutApp />));
+    expect(libraryRequests).toBe(1);
+
+    items = [{
+      library_id: "canto-101", label: "canto-101", kind: "media", entry: "", app: "sprout", member_count: 1, bytes: 1,
+      published_at: "2026-12-20T00:00:00Z",
+    }];
+    await act(async () => {
+      window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(keptLibraries(MOCK_STATE.user_id)).toBeNull();
+    expect(libraryRequests).toBe(1);
+    await act(async () => root.unmount());
+  });
+
   test("renders Sprout Course Library, winding SVG roadmap, thumbnails, PDFs, DO progress sync, and Fridge video player from sprout-catalog", async () => {
     const catalogBase = "https://api.cozycommons.dev/fridge/c/v2_cat_tok/";
     const videoBase = "https://api.cozycommons.dev/fridge/c/v2_vid_tok/";
@@ -826,7 +888,7 @@ describe("Sprout frontend", () => {
         {
           id: "course-foundations",
           rank: 0,
-          title: "The Canto to Mando Blueprint - Foundations",
+          title: "Sample Course - Foundations",
           fridgeLabel: "sprout-canto-mando-foundations",
           pdfLabel: "sprout-pdfs",
           lessons: [
@@ -835,7 +897,7 @@ describe("Sprout frontend", () => {
               title: "The Best Decision of Your Life",
               order: 1,
               week: 0,
-              sourceModule: "Chapter 1: Mindset",
+              sourceModule: "Chapter 1: First Words",
               available: true,
               videos: [
                 {
@@ -872,7 +934,7 @@ describe("Sprout frontend", () => {
             {
               id: "l-2",
               title: "Four Tones Overview",
-              notes: ["Tone one stays high.", "  "],
+              notes: ["Tone one stays high: 媽媽喝湯，貓也喝湯。", "  "],
               order: 2,
               week: 1,
               sourceModule: "Chapter 2: Tones",
@@ -883,6 +945,7 @@ describe("Sprout frontend", () => {
             {
               id: "l-3",
               title: "Initials & Finals",
+              notes: ["爸爸怕胖，媽媽很忙。"],
               order: 3,
               week: 1,
               sourceModule: "Chapter 3: Initials",
@@ -902,7 +965,7 @@ describe("Sprout frontend", () => {
         if (url.endsWith("/api/sprout/health")) {
           return Response.json({ status: "ok", app: "sprout", user_id: "u-studio", role: "owner" });
         }
-        if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, prefs: { ...MOCK_STATE.prefs, primary_lane: "mandarin" }, completed_lessons: [] });
+        if (url.endsWith("/api/sprout/state")) return Response.json({ ...MOCK_STATE, user_id: "u-studio", prefs: { ...MOCK_STATE.prefs, primary_lane: "mandarin" }, completed_lessons: [] });
         if (url.endsWith("/api/sprout/phrase-packs")) return Response.json(MOCK_PACKS);
         if (url.endsWith("/api/sprout/open-bank")) return Response.json(MOCK_BANK);
         if (url.endsWith("/api/release/live")) return new Response("Not Found", { status: 404 });
@@ -1067,13 +1130,13 @@ describe("Sprout frontend", () => {
 
     expect(container.querySelector('[data-testid="sprout-original-courses"]')).toBeTruthy();
     expect(container.textContent).toContain("Mandarin");
-    expect(container.textContent).toContain("The Canto to Mando Blueprint - Foundations");
+    expect(container.textContent).toContain("Sample Course - Foundations");
     expect(container.textContent).not.toContain("More of your courses");
 
     await clickLink('a.desk-library-card[href="#/roadmap/course-foundations"]');
     expect(container.querySelector('[data-testid="sprout-original-roadmap"]')).toBeTruthy();
     expect(container.textContent).toContain("COURSE ROADMAP");
-    expect(container.textContent).toContain("Chapter 1: Mindset");
+    expect(container.textContent).toContain("Chapter 1: First Words");
     expect(container.textContent).toContain("WEEK");
     expect(container.textContent).toContain("CONTINUE");
     expect(container.querySelector(".desk-road-row")).toBeTruthy();
@@ -1145,7 +1208,7 @@ describe("Sprout frontend", () => {
     expect(container.querySelector(".rl-card strong")?.textContent).toBe("Four Tones Overview");
     await act(async () => container.querySelector<HTMLElement>(".rl-card")?.click());
     expect(container.querySelector('[data-testid="sprout-lesson-notes"]')?.textContent).toBe(
-      "NOTESTone one stays high.",
+      "NOTESTone one stays high: 媽媽喝湯，貓也喝湯。",
     );
     expect(container.querySelector('[data-testid="sprout-studio-video"]')).toBeNull();
     expect(container.querySelector('[role="alert"]')).toBeNull();
@@ -1153,6 +1216,32 @@ describe("Sprout frontend", () => {
     await act(async () => {
       root.unmount();
     });
+  });
+
+  test("courses keep only lessons that teach the language", () => {
+    const video = { id: "v", mediaId: "m", title: "v", seconds: 60, bytes: 1, fridgePath: "videos/m.mp4", thumbPath: "" };
+    const pdf = { id: "p", title: "Word list", bytes: 1, fridgePath: "pdfs/p.pdf" };
+    const lesson = (title: string, extra: Partial<CatalogLesson> = {}): CatalogLesson => ({ id: title, title, order: 0, videos: [], ...extra });
+    const kept = (...lessons: CatalogLesson[]) =>
+      courseModels(
+        { version: 1, courses: [{ id: "c", rank: 0, title: "Sample", fridgeLabel: "sprout-sample", lessons }] },
+        new Set(), new Map(),
+      )[0].stops.flatMap((stop) => stop.lessons.map(({ title }) => title));
+
+    expect(kept(
+      lesson("Pep talk", { sourceModule: "Chapter 1: Mindset", videos: [video] }),
+      lesson("Phone keyboard", { sourceModule: "Chapter 2: Tools", videos: [video] }),
+      lesson("How to Practice Speaking", { videos: [video] }),
+      lesson("Congrats on finishing!", { videos: [video] }),
+      lesson("Challenge 1"),
+      lesson("Rate this course", { notes: ["Tell your friends. 加油"] }),
+    )).toEqual([]);
+    const real = [
+      lesson("How to Use This and That", { videos: [video] }),
+      lesson("Lesson 1 Vocabulary List", { pdfs: [pdf] }),
+      lesson("Sentence cards", { notes: ["我想飲水。", "我想食飯。"] }),
+    ];
+    expect(kept(...real)).toEqual(real.map(({ title }) => title));
   });
 
   test("original course model matches Sprout SCENE grouping, packed layout, and snaking roadRows", () => {

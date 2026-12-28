@@ -19,7 +19,10 @@ export function features(board) {
 
 // A T placement that would be a full T-spin double or triple right now.
 const slotCache = new Map();
+const fullRow = (1 << WIDTH) - 1;
+const oneGap = new Set(Array.from({length: WIDTH}, (_, x) => fullRow ^ (1 << x)));
 export function tSlot(board) {
+  if (!board.rows.some(row => oneGap.has(row))) return false;
   const key = board.key();
   if (!slotCache.has(key)) {
     if (slotCache.size > 5000) slotCache.clear();
@@ -77,32 +80,41 @@ export function boardScore(board) {
 const SPIN_NAMES = {full: ['T-spin zero', 'T-spin single', 'T-spin double', 'T-spin triple'], mini: ['T-spin mini', 'T-spin mini single', 'T-spin mini double']};
 const LINE_NAMES = ['', 'a single', 'a double', 'a triple', 'a tetris'];
 
-/**
- * Why this placement beats the others for the same piece, from the same
- * features the score uses. Only names a feature where the choice stands out.
- */
 export function reasons(before, option, alternatives, focus = 'balanced') {
-  const said = [];
-  if (option.lines && option.board.isEmpty()) said.push('perfect clear');
-  else if (option.spin !== 'none') said.push(SPIN_NAMES[option.spin][option.lines]);
-  else if (option.lines) said.push('clears ' + LINE_NAMES[option.lines]);
   const was = features(before);
   const now = features(option.board);
-  const rest = alternatives.map(other => features(other.board));
-  const share = test => rest.filter(test).length / Math.max(1, rest.length);
-  if (now.holes < was.holes) said.push('opens up a covered hole');
-  // A tip has to single the choice out, or players learn to skip the tips.
-  else if (now.holes === was.holes && share(f => f.holes > was.holes) >= 0.8) said.push('leaves no new hole, unlike most spots');
-  if (now.bumpiness <= was.bumpiness && share(f => f.bumpiness > now.bumpiness) >= 0.8) said.push('keeps the surface flat');
-  if (was.maxHeight >= 8 && share(f => f.maxHeight > now.maxHeight) >= 0.5) said.push('keeps the stack low');
-  if (focus === 'balanced' || focus === 'tspin') {
-    const slotBefore = tSlot(before), slotAfter = tSlot(option.board);
-    const slotReason = option.piece !== 'T' && slotAfter ?
-      slotBefore ? 'keeps the T-slot open' : 'builds a T-slot for a T-spin double' : null;
-    if (slotReason) {
-      if (focus === 'tspin') said.unshift(slotReason);
-      else said.push(slotReason);
+  const others = new Map();
+  const chosen = option.board.key();
+  for (const move of alternatives) {
+    const key = move.board.key();
+    if (key !== chosen) others.set(key, move.board);
+  }
+  const rest = [...others.values()].map(features);
+  const height = ['maxHeight', 'leave a higher stack'];
+  const holes = ['holes', 'leave more holes'];
+  const surface = ['bumpiness', 'leave a rougher surface'];
+  const comparisons = focus === 'survive' ? [height, holes, surface] : [holes, height, surface];
+  const said = [];
+  if (focus === 'survive') {
+    if (now.maxHeight < was.maxHeight) said.push(`lowers the stack from ${was.maxHeight} to ${now.maxHeight} rows`);
+    else if (now.holes < was.holes) said.push('uncovers a hole');
+    else if (now.maxHeight === was.maxHeight) said.push(`keeps the stack at ${now.maxHeight} rows`);
+  }
+  if (!said.length) {
+    if (option.lines && option.board.isEmpty()) said.push('perfect clear');
+    else if (option.spin !== 'none') said.push(SPIN_NAMES[option.spin][option.lines]);
+    else if (option.lines) said.push('clears ' + LINE_NAMES[option.lines]);
+    else if ((focus === 'tspin' || focus === 'balanced') && option.piece !== 'T' && tSlot(option.board)) {
+      said.push(tSlot(before) ? 'keeps the T-slot open' : 'builds a T-slot for a T-spin double');
     }
   }
-  return said.slice(0, 2);
+  for (const [metric, effect] of comparisons) {
+    const count = rest.filter(shape => shape[metric] > now[metric]).length;
+    if (count > rest.length / 2 && count > 1) {
+      said.push(`${count} of ${rest.length} other placements ${effect}`);
+      break;
+    }
+  }
+  if (!said.length) said.push(rest.length ? `leaves the stack at ${now.maxHeight} rows` : 'the only reachable landing');
+  return said;
 }

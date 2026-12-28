@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { bridgeNames, phraseIn } from "../languages";
 import { Button } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Check, ChevronDown, Plus, Square, Volume2 } from "lucide-react";
@@ -68,9 +69,8 @@ export function SpeakView({
     setPlayingId(`pack:${pack.id}`);
     for (const item of pack.items) {
       if (abortPlayRef.current) break;
-      const text = lane === "cantonese" ? item.canto_trad : item.mando_trad;
-      const clipUrl = lane === "cantonese" ? item.audio_canto_url : item.audio_mando_url;
-      await playPhraseAudio(clipUrl, text, lane, 0.9);
+      const { text, audio } = phraseIn(item, lane);
+      await playPhraseAudio(audio, text, lane, 0.9);
       if (abortPlayRef.current) break;
       await new Promise((r) => setTimeout(r, 420));
     }
@@ -87,8 +87,8 @@ export function SpeakView({
     }
   }
 
-  const otherLane: Lane = lane === "cantonese" ? "mandarin" : "cantonese";
-  const otherLabel = otherLane === "cantonese" ? "HK Cantonese" : "Taiwan Mandarin";
+  const otherLane = bridgeNames[lane].to;
+  const { name: otherLabel, place: otherPlace } = bridgeNames[otherLane];
 
   return (
     <div className="sp-stack">
@@ -193,34 +193,28 @@ export function SpeakView({
 
           <div className="sp-phrase-list">
             {activePack.items.map((item) => {
-              const primaryHanzi = lane === "cantonese" ? item.canto_trad : item.mando_trad;
-              const primaryReading = lane === "cantonese" ? item.canto_jyutping : item.mando_pinyin;
-              const primaryUnits = lane === "cantonese" ? item.canto_units : item.mando_units;
-              const primaryAudio = lane === "cantonese" ? item.audio_canto_url : item.audio_mando_url;
-              const bridgeHanzi = lane === "cantonese" ? item.mando_trad : item.canto_trad;
-              const bridgeReading = lane === "cantonese" ? item.mando_pinyin : item.canto_jyutping;
-              const bridgeAudio = lane === "cantonese" ? item.audio_mando_url : item.audio_canto_url;
+              const [primary, bridge] = [phraseIn(item, lane), phraseIn(item, otherLane)];
 
               return (
                 <article key={item.id} className="sp-phrase-row">
                   <div className="sp-row sp-row--between">
                     <div>
-                      <div className="sp-hanzi">{primaryHanzi}</div>
-                      <div className="sp-reading">{primaryReading}</div>
+                      <div className="sp-hanzi">{primary.text}</div>
+                      <div className="sp-reading">{primary.reading}</div>
                       <div>{item.english}</div>
                     </div>
                     <div className="sp-row">
                       <Button
                         className="sp-btn--sm"
-                        aria-label={`Play ${primaryHanzi}`}
-                        onClick={() => handlePlaySingle(item.id, primaryHanzi, lane, primaryAudio)}
+                        aria-label={`Play ${primary.text}`}
+                        onClick={() => handlePlaySingle(item.id, primary.text, lane, primary.audio)}
                       >
                         <Volume2 size={15} aria-hidden="true" />
-                        {playingId === item.id ? "Playing" : primaryAudio ? "Play clip" : "Listen"}
+                        {playingId === item.id ? "Playing" : primary.audio ? "Play clip" : "Listen"}
                       </Button>
                       <Button
                         className="sp-btn--sm"
-                        onClick={() => onSelectTonePhrase(primaryHanzi, primaryReading, primaryUnits)}
+                        onClick={() => onSelectTonePhrase(primary.text, primary.reading, primary.units)}
                       >
                         Tone Mirror
                       </Button>
@@ -248,15 +242,15 @@ export function SpeakView({
                     <div className="sp-bridge-box">
                       <div className="sp-row sp-row--between">
                         <span>
-                          <strong>{otherLabel}:</strong> {bridgeHanzi} ({bridgeReading})
+                          <strong>{otherLabel}:</strong> {bridge.text} ({bridge.reading})
                         </span>
                         <Button
                           className="sp-btn--sm sp-btn--ghost"
                           aria-label={`Play ${otherLabel} equivalent`}
-                          onClick={() => handlePlaySingle(`${item.id}-bridge`, bridgeHanzi, otherLane, bridgeAudio)}
+                          onClick={() => handlePlaySingle(`${item.id}-bridge`, bridge.text, otherLane, bridge.audio)}
                         >
                           <Volume2 size={14} aria-hidden="true" />
-                          Hear {otherLane === "cantonese" ? "HK" : "TW"}
+                          Hear {otherPlace}
                         </Button>
                       </div>
                       {item.bridge_notes && item.bridge_notes.length > 0 && (

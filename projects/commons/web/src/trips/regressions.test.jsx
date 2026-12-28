@@ -36,6 +36,13 @@ describe('API responses', () => {
     const supabase = { auth: { getSession: () => Promise.resolve({ data: { session: { access_token: 't' } } }) } };
     await expect(tripRequest(supabase, '/groups/x/expenses', 'POST', {})).rejects.toMatchObject({ uncertain: true, message: expect.stringContaining('won’t be duplicated') });
   });
+  it('treats an unexpected server error on a write as uncertain, and shows it on a read', async () => {
+    const { tripRequest } = await vi.importActual('./api.js');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 500, json: () => Promise.resolve({ detail: 'Something went wrong on our side. Try again.' }) }));
+    const supabase = { auth: { getSession: () => Promise.resolve({ data: { session: { access_token: 't' } } }) } };
+    await expect(tripRequest(supabase, '/groups/x/expenses', 'POST', {})).rejects.toMatchObject({ uncertain: true, message: expect.stringContaining('won’t be duplicated') });
+    await expect(tripRequest(supabase, '/me')).rejects.toMatchObject({ status: 500, message: 'Something went wrong on our side. Try again.' });
+  });
   it('surfaces validation messages from the server', async () => {
     const { tripRequest } = await vi.importActual('./api.js');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 422, json: () => Promise.resolve({ detail: [{ msg: 'Value error, Use 5–30 letters' }] }) }));

@@ -37,8 +37,8 @@ builders and editors. Owners have full access and manage roles. Commons admins
 manage explicit assignments in `/admin` → **Cozy Apps**, with the manifest owner
 retaining ownership.
 
-A stale session can fall back to anonymous
-access, and a live session must pass the manager's same-app check, including
+A session that Supabase refuses can fall back to anonymous
+access (one that could not be checked is a 503), and a live session must pass the manager's same-app check, including
 for mutations and WebSockets. The edge preserves app cache policy for anonymous
 public responses and enforces private, no-store caching and same-origin
 isolation for authenticated responses. Remote MCP requests also receive `X-Commons-App-Caller: mcp` only when the
@@ -46,6 +46,12 @@ manager validates both the Supabase bearer token and `APPS_MANAGER_CALLER_SECRET
 The manager receives the browser metadata needed for its existing Origin and
 cross-app checks. Only platform login and session cookies travel to the manager,
 and app cookies stay on the app Worker path.
+
+When the manager is briefly unreachable, the edge repeats only the read-only
+authorization check, up to twice and only within the first 2 seconds. The whole
+check ends within 8 seconds. It never repeats an app or sign-in request. If that fails, a page visit gets a 503 page that reloads itself
+every five seconds ([`src/waiting.ts`](src/waiting.ts)), and everything else gets
+a plain 503.
 
 Run `npm ci`, `npm run typecheck`, `npm test`, and
 `env -u CLOUDFLARE_API_TOKEN -u CLOUDFLARE_ACCOUNT_ID npx wrangler deploy --dry-run`

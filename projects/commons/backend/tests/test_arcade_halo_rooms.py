@@ -1,9 +1,12 @@
 """Tests for Cozy Halo Waiting Room & Dedicated Server orchestrator."""
+import asyncio
+import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
 from arcade.halo_rooms import DedicatedServerClient, HaloRoomHub, dedicated_servers
@@ -557,3 +560,65 @@ def test_servers_come_from_comma_separated_settings(monkeypatch):
     ]
     monkeypatch.delenv("HALO_DEDICATED_URL")
     assert [s.configured for s in dedicated_servers()] == [False]
+
+
+def test_a_match_that_is_starting_is_started_once_and_can_be_ended(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    hub = env.app.state.arcade_halo_rooms = HaloRoomHub()
+    asleep = {"yes": False}
+    waking, awake = threading.Event(), threading.Event()
+
+    class SlowServer(FakeDedicatedServer):
+        def status(self):
+            return {**super().status(), "online": not asleep["yes"]}
+
+        def start_match(self, **cfg):
+            started = super().start_match(**cfg)
+            if asleep["yes"]:
+                waking.set()
+                assert awake.wait(10)
+                asleep["yes"] = False
+            return started
+
+    srv = SlowServer()
+    env.app.state.arcade_halo_servers = [srv]
+    monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, _uid: "Spartan")
+    users = {name: SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z") for name in ("alice", "bob", "carol")}
+
+    def player(request: Request):
+        return users[request.headers["x-player"]]
+
+    env.app.dependency_overrides[current_user] = player
+
+    async def play():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=env.app), base_url=API) as api:
+            def post(player, path, **more):
+                return api.post(f"/arcade/halo/rooms{path}", headers={"x-player": player}, **more)
+
+            code = (await post("alice", "", json={"map": "bloodgulch"})).json()["code"]
+            await api.get(f"/arcade/halo/rooms/{code}", headers={"x-player": "bob"})
+            assert (await post("alice", f"/{code}/start")).json()["match_seq"] == 1
+
+            asleep["yes"] = True
+            first = asyncio.create_task(post("bob", f"/{code}/join"))
+            assert await asyncio.to_thread(waking.wait, 10)
+            others = [asyncio.create_task(post("carol", f"/{code}/join")), asyncio.create_task(post("alice", f"/{code}/start"))]
+            assert (await post("bob", f"/{code}/start")).status_code == 403
+            assert (await post("bob", f"/{code}/end")).status_code == 403
+            await asyncio.sleep(0.2)
+            end = asyncio.create_task(post("alice", f"/{code}/end"))
+            await asyncio.sleep(0.2)
+            assert not end.done()
+            awake.set()
+            joined = [await first, *[await other for other in others]]
+            assert [answer.status_code for answer in joined] == [200, 200, 200]
+            assert [answer.json()["is_host"] for answer in joined] == [False, False, True]
+            assert len({answer.json()["launch_url"] for answer in joined}) == 3
+            assert all("map_name" not in answer.json()["server"] for answer in joined)
+            assert len(srv.calls) == 2
+            assert (await end).json()["status"] == "waiting"
+            assert srv.ended == 1
+            assert not hub.starts
+            assert (await post("alice", f"/{code}/start")).json()["match_seq"] == 2
+
+    asyncio.run(play())

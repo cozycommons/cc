@@ -13,7 +13,7 @@ data. See [Cozy Apps architecture](COZY-APP.md) for app development.
 Use [hosted Compose](../../infra/apps/hosted/compose.yaml) in Coolify raw
 Compose mode with the repository root as the project directory. Build
 `manager` and `proxy`. Keep one manager process and its disabled access log
-because sign-in state lives in that process. The proxy waits for the manager's
+because a sign-in in progress lives in that process. The proxy waits for the manager's
 loopback health check.
 
 Set `APPS_DOMAIN=cozycommons.dev` plus the hosted Supabase origin
@@ -33,6 +33,31 @@ provider, apply the exact portal match in
 [traefik-dynamic.yaml](../../infra/apps/hosted/traefik-dynamic.yaml) in place of
 the equivalent Docker router definition.
 
+Finished sign-ins are in `/state/sessions.sqlite3` and survive a restart. A sign-in
+ends 14 days after its last use and 30 days after it started at the latest. The manager renews its Supabase tokens
+before they expire. The tokens are sealed with a key derived from
+`APPS_MANAGER_CALLER_SECRET`, so changing that secret signs everyone out of the apps.
+Do not back this file up. Deleting it while the manager is stopped also signs everyone out.
+
+The manager answers 401 or `public` only when Supabase refuses a sign-in. When Supabase
+is slow or down it answers 503 within 5 seconds, and the sign-in is kept.
+
+### Native app sign-in
+
+A native iOS shell signs in through the system's sign-in sheet, because Google refuses
+web views. It uses the browser flow with one difference:
+
+1. The app requests `/_commons/login?client=ios` on its app host and keeps the login cookie.
+   The answer redirects to the portal, and the app opens that address in the sheet.
+2. After sign-in the portal redirects to `sprout-signin://complete?code=<ticket>`. The ticket is
+   random, works once and lasts 60 seconds.
+3. The app requests `/_commons/complete?code=<ticket>` on its app host with the login cookie and
+   gets the session cookie. Without the cookie that started the sign-in, the ticket is refused.
+
+`NATIVE_CALLBACKS` in `hosted_auth.py` lists the only apps, clients and callback addresses. Any
+other `client` gets a 400. The client is stored with the server's sign-in state, so changing the
+portal address cannot send a ticket anywhere else.
+
 Preserve the named volumes `cc-apps-hosted-state`,
 `cc-apps-hosted-caddy-data`, and `cc-apps-hosted-caddy-config`. Keep a
 consistent SQLite backup of `/state/registry.sqlite3` before deployment.
@@ -47,7 +72,7 @@ On startup the manager loads [the Cozy App manifest](../../infra/apps/edge/apps.
 bundled at `/app/edge_apps.json`. It validates all entries before writing, applies
 updates in one SQLite transaction, and preserves existing memberships. The
 manifest sets the default route's visibility at each manager startup. Owners can
-change visibility immediately from the portal, and a lasting change to a declared
+change visibility immediately from [Manage Cozy Apps](https://apps.cozycommons.dev/manage), and a lasting change to a declared
 default route belongs in the manifest.
 
 Manager API requests require a Supabase bearer token and the
@@ -84,4 +109,4 @@ registry memberships and routes are present.
 
 On startup the manager reconciles the complete bundled manifest in one SQLite transaction. Previously managed edge apps missing from that manifest are archived. Their records, membership and routes stay in the registry with an `archived_at` timestamp, excluded from active lookups. A later valid declaration restores the record after the same ownership checks. Archiving leaves Worker storage and backups intact. The legacy entries `jason-health`, `shell-eval` and `one-more` are also retired. Other independently registered entries are preserved.
 
-Signed-in users see their memberships and public edge apps. Public discovery exposes only public routes. The hosted dashboard checks a session-specific revision when the tab regains focus and every 90 seconds while visible. It keeps open management forms and unsaved edits in place. Refresh manually after editing to see other changes.
+The Apps root redirects to the Cozy Commons home page. The Account page links to the owner dashboard at `/manage`, which shows only apps the signed-in user owns. The dashboard checks for changes when the tab regains focus and every 90 seconds while visible, without closing open forms or discarding edits. The `/connect` agent setup remains available.

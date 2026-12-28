@@ -1,6 +1,9 @@
 import hashlib
+import json
 import time
+from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import quote
 from uuid import uuid4
 
 import anyio
@@ -9,9 +12,11 @@ from starlette.requests import Request
 from fastapi import FastAPI, Response
 from fastapi.testclient import TestClient
 
-from fridge import cache, routes
+from espn.public_compression import PublicPredictionsCompression
+from fridge import cache, routes, shares
 from fridge.cache import CacheConfig
 from fridge.origin import ContentOriginGuard
+from fridge.store import Store, StoreRefusal
 from tests.test_fridge import age_key, enroll, enrolled_node, fridge, needs_database, sealed
 
 SECRET = b'test-ticket-secret'
@@ -178,6 +183,9 @@ MEDIA = {'a.mp4': ('video/mp4', 40), 'b.mp4': ('video/mp4', 40), 'c.mp4': ('vide
          'big.mkv': ('video/x-matroska', 70), 'page.html': ('text/html', 12), 'empty.txt': ('text/plain', 0)}
 
 
+A_QUEUED = {'path': 'a.mp4', 'state': 'queued', 'bytes_ready': 0, 'size': 40, 'queue_position': 1}
+
+
 def library_for(client, user_id: str, settings: CacheConfig, members=MEDIA, kind='media'):
     node_id, auth = enrolled_node(client, user_id, f'n{uuid4().hex[:8]}')
     machine = http(client, settings)
@@ -221,7 +229,7 @@ def test_reservation_evicts_least_recent_hot_items_and_refuses_past_the_members_
     client, (alice, _), sql = fridge
     settings = config(tmp_path)
     lib = library_for(client, alice, settings)
-    assert warm(lib, 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
+    assert warm(lib, 'a.mp4').json() == {'items': [A_QUEUED]}
     assert fill(lib, 'a.mp4') == {'bytes_ready': 40, 'state': 'hot'}
     assert warm(lib, 'b.mp4').json()['items'][0]['state'] == 'queued'
     assert fill(lib, 'b.mp4')['state'] == 'hot'
@@ -268,8 +276,8 @@ def test_pins_hold_at_most_half_the_cap_and_one_thaw_task_per_item(fridge, tmp_p
     client, (alice, _), sql = fridge
     settings = config(tmp_path)
     lib = library_for(client, alice, settings)
-    assert warm(lib, 'a.mp4', 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
-    assert warm(lib, 'a.mp4').json() == {'items': [{'path': 'a.mp4', 'state': 'queued'}]}
+    assert warm(lib, 'a.mp4', 'a.mp4').json() == {'items': [A_QUEUED]}
+    assert warm(lib, 'a.mp4').json() == {'items': [A_QUEUED]}
     assert sql(f"SELECT count(*) FROM fridge_tasks WHERE owner_user_id='{alice}' AND kind='thaw'") == '1'
     assert fill(lib, 'a.mp4')['state'] == 'hot'
     assert warm(lib, 'b.mp4').json()['items'][0]['state'] == 'queued'
@@ -559,8 +567,9 @@ def test_startup_reconciliation_resets_short_fills_and_drops_orphans(fridge, tmp
 def test_env_config_defaults():
     settings = cache.config_from_env({})
     assert (settings.directory.as_posix(), settings.max_bytes, settings.max_item_bytes, settings.ticket_secret,
-            settings.content_origin) == ('/var/lib/cozy-fridge-cache', 10 << 30, 4 << 30, None, None)
-    assert settings.pin_cap == 5 << 30
+            settings.content_origin) == ('/var/lib/cozy-fridge-cache', 8 << 30, 4 << 30, None, None)
+    assert settings.pin_cap == settings.max_item_bytes == 4 << 30
+    assert cache.config_from_env({'FRIDGE_CACHE_MAX_BYTES': str(12 << 30)}).max_bytes == 12 << 30
     assert cache.config_from_env({'FRIDGE_CONTENT_ORIGIN': 'https://Files.Example/'}).content_origin == 'https://files.example'
     with pytest.raises(RuntimeError):
         cache.config_from_env({'FRIDGE_CONTENT_ORIGIN': 'http://files.example'})
@@ -848,3 +857,943 @@ def test_a_capped_body_refuses_oversize_input_without_a_content_length(monkeypat
     with pytest.raises(routes.FridgeError) as refused:
         anyio.run(routes.library_body, request)
     assert refused.value.status == 413
+
+
+def test_download_query_forces_attachment_on_both_origins_and_preserves_range(tmp_path):
+    alice = str(uuid4())
+    lib_id = str(uuid4())
+    payload = b'0123456789abcdef' * 4
+    payload_sha = hashlib.sha256(payload).hexdigest()
+    settings_api = config(tmp_path, max_bytes=1000)
+    settings_content = config(tmp_path, max_bytes=1000, content_origin=CONTENT)
+    member_path = 'sets/coachella "live" 2023.mp4'
+
+    class FakeDownloadStore:
+        def __init__(self):
+            iid = cache.item_id(lib_id, member_path)
+            dest = settings_api.item_path(iid)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(payload)
+            self.entry = {'id': lib_id, 'owner_user_id': alice, 'label': 'coachella', 'kind': 'media',
+                          'entry': member_path, 'app': None, 'member_count': 1, 'bytes': len(payload),
+                          'published_at': '2026-12-20T00:00:00+00:00'}
+
+        def accessible_library(self, viewer_id, lid):
+            return {**self.entry, 'shared': False} if viewer_id == alice and lid == lib_id else None
+
+        def member(self, lid, path):
+            if lid == lib_id and path == member_path:
+                return {'path': member_path, 'size': len(payload), 'sha256': payload_sha, 'content_type': 'video/mp4'}
+            return None
+
+        def items_between(self, lid, first, last):
+            return []
+
+        def open_items(self, owner_id, lid, paths, item_ids, cap, item_cap):
+            return {'evicted': [], 'items': [{'path': p, 'item_id': i, 'state': 'hot'} for p, i in zip(paths, item_ids)]}
+
+        def sweep(self):
+            return []
+
+    fake = FakeDownloadStore()
+    minted = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) + 300)
+    url = f'/fridge/c/{minted}/sets/coachella%20%22live%22%202023.mp4'
+
+    for settings, base_url, guarded in [(settings_api, 'http://testserver', False), (settings_content, CONTENT, True)]:
+        application = app(None, settings, None, guarded=guarded)
+        application.dependency_overrides[routes.store] = lambda: fake
+        reader = TestClient(application, base_url=base_url)
+
+        dl = reader.get(url + '?download=1')
+        assert dl.status_code == 200 and dl.content == payload
+        assert dl.headers['content-disposition'] == "attachment; filename*=UTF-8''coachella%20%22live%22%202023.mp4"
+        for name, value in routes.CONTENT_HEADERS.items():
+            assert dl.headers[name] == value
+
+        ranged = reader.get(url + '?download=1', headers={'Range': 'bytes=0-15'})
+        assert ranged.status_code == 206 and ranged.content == payload[:16]
+        assert ranged.headers['content-range'] == f'bytes 0-15/{len(payload)}'
+        assert ranged.headers['content-disposition'] == "attachment; filename*=UTF-8''coachella%20%22live%22%202023.mp4"
+
+        for non_download in ['?download=0', '?download=true', '']:
+            inline = reader.get(url + non_download)
+            assert inline.status_code == 200
+            assert 'content-disposition' not in inline.headers
+
+
+def test_library_sidecar_access_limits_thawing_and_utf8(tmp_path):
+    alice, bob, carol = str(uuid4()), str(uuid4()), str(uuid4())
+    lib_id = str(uuid4())
+    settings = config(tmp_path, max_bytes=1024 * 1024, max_item_bytes=1024 * 1024)
+    vod_bytes = b'{"version":1,"title":"Coachella"}'
+    vtt_bytes = b'WEBVTT\n\n00:00.000 --> 01:00.000\nIntro\n'
+    bad_utf8 = b'\xff\xfe\xfd'
+
+    class FakeSidecarStore:
+        def __init__(self):
+            self.granted_bob = True
+            self.open_calls = []
+            self.member_rows = {
+                'vod.json': {'path': 'vod.json', 'size': len(vod_bytes), 'sha256': hashlib.sha256(vod_bytes).hexdigest(),
+                             'content_type': 'application/json'},
+                'set/chapters.vtt': {'path': 'set/chapters.vtt', 'size': len(vtt_bytes),
+                                     'sha256': hashlib.sha256(vtt_bytes).hexdigest(), 'content_type': 'text/vtt'},
+                'cold.vtt': {'path': 'cold.vtt', 'size': 20, 'sha256': 'a' * 64, 'content_type': 'text/vtt'},
+                'huge.vtt': {'path': 'huge.vtt', 'size': routes.MAX_SIDECAR_BYTES + 1, 'sha256': 'b' * 64,
+                             'content_type': 'text/vtt'},
+                'bad.vtt': {'path': 'bad.vtt', 'size': len(bad_utf8), 'sha256': hashlib.sha256(bad_utf8).hexdigest(),
+                            'content_type': 'text/vtt'},
+            }
+            self.states = {'vod.json': 'hot', 'set/chapters.vtt': 'hot', 'cold.vtt': 'queued', 'bad.vtt': 'hot'}
+            for path, raw in [('vod.json', vod_bytes), ('set/chapters.vtt', vtt_bytes), ('bad.vtt', bad_utf8)]:
+                dest = settings.item_path(cache.item_id(lib_id, path))
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw)
+            self.entry = {'id': lib_id, 'owner_user_id': alice, 'label': 'coachella', 'kind': 'media',
+                          'entry': '', 'app': None, 'member_count': len(self.member_rows), 'bytes': 1000,
+                          'published_at': '2026-12-20T00:00:00+00:00'}
+
+        def accessible_library(self, viewer_id, lid):
+            if lid != lib_id:
+                return None
+            if viewer_id == alice:
+                return {**self.entry, 'shared': False}
+            if viewer_id == bob and self.granted_bob:
+                return {**self.entry, 'shared': True}
+            return None
+
+        def member(self, lid, path):
+            return self.member_rows.get(path) if lid == lib_id else None
+
+        def items_between(self, lid, first, last):
+            return []
+
+        def open_items(self, owner_id, lid, paths, item_ids, cap, item_cap):
+            self.open_calls.append((owner_id, lid, list(paths)))
+            return {'evicted': [], 'items': [{'path': p, 'item_id': i, 'state': self.states.get(p, 'queued')}
+                                             for p, i in zip(paths, item_ids)]}
+
+        def sweep(self):
+            return []
+
+    fake = FakeSidecarStore()
+
+    def client_for(uid):
+        application = app(None, settings, uid)
+        application.dependency_overrides[routes.store] = lambda: fake
+        return TestClient(application)
+
+    alice_http, bob_http, carol_http = client_for(alice), client_for(bob), client_for(carol)
+
+    ok_owner = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'})
+    assert ok_owner.status_code == 200 and ok_owner.json() == {'path': 'vod.json', 'text': vod_bytes.decode()}
+    for name, value in routes.SIDECAR_HEADERS.items():
+        assert ok_owner.headers[name] == value
+    assert ok_owner.headers['etag'] == f'"{hashlib.sha256(vod_bytes).hexdigest()}"'
+
+    ok_grantee = bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'set/chapters.vtt'})
+    assert ok_grantee.status_code == 200 and ok_grantee.json()['text'] == vtt_bytes.decode()
+    assert fake.open_calls[-1] == (alice, lib_id, ['set/chapters.vtt'])
+
+    assert carol_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'}).status_code == 404
+    fake.granted_bob = False
+    assert bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'}).status_code == 404
+
+    for bad_path in ['video.mp4', 'sub/vod.json', '../vod.json', '/vod.json', 'notes.txt']:
+        assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': bad_path}).status_code == 422
+
+    calls_before = len(fake.open_calls)
+    huge = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'huge.vtt'})
+    assert (huge.status_code, huge.json()) == (413, {'error': {'code': 'too_large'}})
+    assert len(fake.open_calls) == calls_before
+
+    started = time.monotonic()
+    cold = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'cold.vtt'})
+    assert (cold.status_code, cold.json(), cold.headers['retry-after']) == (503, {'error': {'code': 'thawing'}}, '5')
+    assert time.monotonic() - started < routes.WAIT_SECONDS
+
+    bad = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'bad.vtt'})
+    assert (bad.status_code, bad.json()) == (422, {'error': {'code': 'invalid_request'}})
+
+    # screening.json allows up to 2 MiB (larger than the 256 KiB vod.json/vtt cap)
+    screening_bytes = b'[{"id":"abcdefghij123","title":"Bluey","group":"Kids","kind":"TV","file":"bluey-01.mp4"}]' + (b' ' * (routes.MAX_SIDECAR_BYTES + 10))
+    fake.member_rows['screening.json'] = {
+        'path': 'screening.json', 'size': len(screening_bytes),
+        'sha256': hashlib.sha256(screening_bytes).hexdigest(), 'content_type': 'application/json',
+    }
+    fake.states['screening.json'] = 'hot'
+    dest = settings.item_path(cache.item_id(lib_id, 'screening.json'))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(screening_bytes)
+    ok_screening = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'screening.json'})
+    assert ok_screening.status_code == 200 and ok_screening.json()['path'] == 'screening.json'
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'sub/screening.json'}).status_code == 422
+
+    fake.member_rows['screening.json']['size'] = routes.MAX_CATALOG_SIDECAR_BYTES + 1
+    calls_before_screening = len(fake.open_calls)
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'screening.json'}).status_code == 413
+    assert len(fake.open_calls) == calls_before_screening
+
+    # catalog.json uses the same 2 MiB cap and rejects nested paths
+    catalog_bytes = b'{"version":1,"titles":[]}'
+    fake.member_rows['catalog.json'] = {
+        'path': 'catalog.json', 'size': len(catalog_bytes),
+        'sha256': hashlib.sha256(catalog_bytes).hexdigest(), 'content_type': 'application/json',
+    }
+    fake.states['catalog.json'] = 'hot'
+    cat_dest = settings.item_path(cache.item_id(lib_id, 'catalog.json'))
+    cat_dest.parent.mkdir(parents=True, exist_ok=True)
+    cat_dest.write_bytes(catalog_bytes)
+    ok_catalog = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'catalog.json'})
+    assert ok_catalog.status_code == 200 and ok_catalog.json()['path'] == 'catalog.json'
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'sub/catalog.json'}).status_code == 422
+
+
+def test_sidecar_etag_304_hot_cache_gzip_eviction_race_and_app_scope(tmp_path, monkeypatch):
+    alice, bob = str(uuid4()), str(uuid4())
+    lib_id, other_lib_id = str(uuid4()), str(uuid4())
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    settings = config(tmp_path, max_bytes=4 << 20, max_item_bytes=4 << 20)
+
+    vod_bytes = b'{"version":1,"title":"Set"}'
+    big_catalog = ('{"version":1,"titles":[' + ','.join(f'{{"id":"t{i}","title":"Title {i}"}}' for i in range(120)) + ']}').encode()
+    upper_vtt = b'WEBVTT\n\n00:00.000 --> 00:05.000\nHello\n'
+    race_bytes = b'{"version":1,"title":"Race"}'
+    bad_utf8 = b'\xff\xfe\xfd'
+
+    class FakeRichSidecarStore:
+        def __init__(self):
+            self.bob_granted = True
+            self.open_calls: list[tuple[str, str, list[str]]] = []
+            self.usage_calls: list[dict] = []
+            self.libs = {
+                lib_id: {
+                    'id': lib_id, 'owner_user_id': alice, 'label': 'vods', 'kind': 'media',
+                    'entry': '', 'app': 'sprout', 'member_count': 6, 'bytes': 5000,
+                    'published_at': '2026-12-20T00:00:00+00:00',
+                },
+                other_lib_id: {
+                    'id': other_lib_id, 'owner_user_id': alice, 'label': 'other', 'kind': 'media',
+                    'entry': '', 'app': None, 'member_count': 1, 'bytes': len(vod_bytes),
+                    'published_at': '2026-12-20T00:00:00+00:00',
+                },
+            }
+            self.members_by_lib = {
+                lib_id: {
+                    'vod.json': {'path': 'vod.json', 'size': len(vod_bytes), 'sha256': sha(vod_bytes), 'content_type': 'application/json'},
+                    'catalog.json': {'path': 'catalog.json', 'size': len(big_catalog), 'sha256': sha(big_catalog), 'content_type': 'application/json'},
+                    'sub/TRACK.VTT': {'path': 'sub/TRACK.VTT', 'size': len(upper_vtt), 'sha256': sha(upper_vtt), 'content_type': 'text/vtt'},
+                    'empty.vtt': {'path': 'empty.vtt', 'size': 0, 'sha256': cache.EMPTY_SHA256, 'content_type': 'text/vtt'},
+                    'race.vtt': {'path': 'race.vtt', 'size': len(race_bytes), 'sha256': sha(race_bytes), 'content_type': 'text/vtt'},
+                    'bad.vtt': {'path': 'bad.vtt', 'size': len(bad_utf8), 'sha256': sha(bad_utf8), 'content_type': 'text/vtt'},
+                    'cold.vtt': {'path': 'cold.vtt', 'size': 12, 'sha256': 'c' * 64, 'content_type': 'text/vtt'},
+                    'huge.vtt': {'path': 'huge.vtt', 'size': routes.MAX_SIDECAR_BYTES + 1, 'sha256': 'd' * 64, 'content_type': 'text/vtt'},
+                },
+                other_lib_id: {
+                    'vod.json': {'path': 'vod.json', 'size': len(vod_bytes), 'sha256': sha(vod_bytes), 'content_type': 'application/json'},
+                },
+            }
+            self.states = {
+                'vod.json': 'hot', 'catalog.json': 'hot', 'sub/TRACK.VTT': 'hot',
+                'empty.vtt': 'hot', 'race.vtt': 'hot', 'bad.vtt': 'hot', 'cold.vtt': 'queued',
+            }
+            for lid, path, raw in [
+                (lib_id, 'vod.json', vod_bytes),
+                (lib_id, 'catalog.json', big_catalog),
+                (lib_id, 'sub/TRACK.VTT', upper_vtt),
+                (lib_id, 'bad.vtt', bad_utf8),
+                (other_lib_id, 'vod.json', vod_bytes),
+            ]:
+                dest = settings.item_path(cache.item_id(lid, path))
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw)
+
+        def accessible_library(self, viewer_id, lid):
+            row = self.libs.get(lid)
+            if not row:
+                return None
+            if viewer_id == alice:
+                return {**row, 'shared': False}
+            if viewer_id == bob and self.bob_granted and lid == lib_id:
+                return {**row, 'shared': True}
+            return None
+
+        def member(self, lid, path):
+            return self.members_by_lib.get(lid, {}).get(path)
+
+        def members(self, lid, cursor, limit):
+            return [
+                {'path': f'ep-{i:03d}.mp4', 'size': 1024, 'sha256': 'e' * 64, 'content_type': 'video/mp4'}
+                for i in range(40)
+            ]
+
+        def items_between(self, lid, first, last):
+            return []
+
+        def open_items(self, owner_id, lid, paths, item_ids, cap, item_cap):
+            self.open_calls.append((owner_id, lid, list(paths)))
+            return {'evicted': [], 'items': [
+                {'path': p, 'item_id': i, 'state': self.states.get(p, 'queued')} for p, i in zip(paths, item_ids)
+            ]}
+
+        def sweep(self):
+            return []
+
+        def record_usage(self, owner_user_id, app_name, endpoint, library_label, **counters):
+            self.usage_calls.append({
+                'owner': owner_user_id, 'app': app_name, 'endpoint': endpoint, 'label': library_label, **counters,
+            })
+
+    fake = FakeRichSidecarStore()
+
+    def client_for(uid: str | None) -> TestClient:
+        application = app(None, settings, uid)
+        application.add_middleware(PublicPredictionsCompression)
+        application.dependency_overrides[routes.store] = lambda: fake
+        return TestClient(application)
+
+    alice_http = client_for(alice)
+    bob_http = client_for(bob)
+    reader = client_for(None)
+
+    # 1. Strong, weak, wildcard, and comma-separated If-None-Match -> 304 with 0 open_members and 0 disk reads
+    vod_etag = f'"{sha(vod_bytes)}"'
+    for inm in [vod_etag, f'W/{vod_etag}', '*', f'"other", W/{vod_etag}']:
+        res = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                             headers={'If-None-Match': inm})
+        assert res.status_code == 304 and res.content == b''
+        assert res.headers['etag'] == vod_etag
+        assert res.headers['cache-control'] == 'private, no-cache'
+        assert res.headers['vary'] == 'Authorization, Accept-Encoding'
+        assert res.headers['x-content-type-options'] == 'nosniff'
+        assert res.headers['referrer-policy'] == 'no-referrer'
+    assert fake.open_calls == []
+
+    # Even a cold member returns 304 without calling open_members if ETag matches
+    cold_res = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'cold.vtt'},
+                              headers={'If-None-Match': f'"{"c" * 64}"'})
+    assert cold_res.status_code == 304 and fake.open_calls == []
+
+    # Oversize member still fails 413 before 304 check
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'huge.vtt'},
+                          headers={'If-None-Match': '*'}).status_code == 413
+
+    # 2. Revoked grant returns 404 even with matching If-None-Match
+    assert bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                        headers={'If-None-Match': vod_etag}).status_code == 304
+    fake.bob_granted = False
+    assert bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                        headers={'If-None-Match': vod_etag}).status_code == 404
+    assert bob_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                        headers={'If-None-Match': '*'}).status_code == 404
+
+    # 3. Bounded hot sidecar cache skips open_members & read_bytes on repeat owned loads, invalidated on drop
+    first = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'})
+    assert first.status_code == 200 and first.json() == {'path': 'vod.json', 'text': vod_bytes.decode()}
+    assert len(fake.open_calls) == 1
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, 'read_bytes', lambda self: (_ for _ in ()).throw(AssertionError('should not read disk')))
+        second = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'})
+    assert second.status_code == 200 and second.json() == {'path': 'vod.json', 'text': vod_bytes.decode()}
+    assert len(fake.open_calls) == 1
+    routes._hot_cache_drop_library(lib_id)
+    third = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'})
+    assert third.status_code == 200 and len(fake.open_calls) == 2
+
+    # 4. GZip compression on /sidecar and /members, NEVER on /fridge/c/...
+    gz_sidecar = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'catalog.json'},
+                                headers={'Accept-Encoding': 'gzip'})
+    assert gz_sidecar.status_code == 200
+    assert gz_sidecar.headers.get('content-encoding') == 'gzip'
+    assert gz_sidecar.json() == {'path': 'catalog.json', 'text': big_catalog.decode()}
+    vary_parts = [part.strip().lower() for part in gz_sidecar.headers['vary'].split(',')]
+    assert 'authorization' in vary_parts and vary_parts.count('accept-encoding') == 1
+
+    gz_members = alice_http.get(f'/fridge/library/{lib_id}/members', headers={'Accept-Encoding': 'gzip'})
+    assert gz_members.status_code == 200
+    assert gz_members.headers.get('content-encoding') == 'gzip'
+    assert 'accept-encoding' in gz_members.headers.get('vary', '').lower()
+
+    ticket = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) + 300)
+    raw_content = reader.get(f'/fridge/c/{ticket}/catalog.json', headers={'Accept-Encoding': 'gzip'})
+    assert raw_content.status_code == 200 and raw_content.content == big_catalog
+    assert 'content-encoding' not in raw_content.headers
+
+    # 5. Uppercase .VTT and 0-byte sidecar
+    upper_res = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'sub/TRACK.VTT'})
+    assert upper_res.status_code == 200 and upper_res.json()['text'] == upper_vtt.decode()
+
+    empty_res = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'empty.vtt'})
+    assert empty_res.status_code == 200 and empty_res.json() == {'path': 'empty.vtt', 'text': ''}
+    assert empty_res.headers['etag'] == f'"{cache.EMPTY_SHA256}"'
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'empty.vtt'},
+                          headers={'If-None-Match': f'"{cache.EMPTY_SHA256}"'}).status_code == 304
+
+    # 6. Concurrent eviction race -> 503 thawing (not 500) + flushes usage_counts
+    usage_before = len(fake.usage_calls)
+    raced = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'race.vtt'})
+    assert (raced.status_code, raced.json(), raced.headers['retry-after']) == (503, {'error': {'code': 'thawing'}}, '5')
+    assert len(fake.usage_calls) == usage_before + 1
+    assert fake.usage_calls[-1]['hot_hits'] == 1
+
+    # UTF-8 decode 422 also flushes usage_counts
+    usage_before_utf8 = len(fake.usage_calls)
+    bad = alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'bad.vtt'})
+    assert bad.status_code == 422
+    assert len(fake.usage_calls) == usage_before_utf8 + 1
+    assert fake.usage_calls[-1]['hot_hits'] == 1
+
+    # 7. App-scope isolation on /sidecar
+    app_headers = {
+        'X-Commons-Apps-Caller': 's' * 48,
+        'X-Commons-App-Slug': 'sprout',
+        'X-Commons-App-Origin': 'https://sprout.cozycommons.dev',
+    }
+    assert alice_http.get(f'/fridge/library/{lib_id}/sidecar', params={'path': 'vod.json'},
+                          headers=app_headers).status_code == 200
+    assert alice_http.get(f'/fridge/library/{other_lib_id}/sidecar', params={'path': 'vod.json'},
+                          headers={**app_headers, 'If-None-Match': '*'}).status_code == 404
+
+
+def test_content_head_etag_304_owned_image_cache_non_ascii_download_and_edges(tmp_path):
+    alice, bob = str(uuid4()), str(uuid4())
+    lib_id = str(uuid4())
+    settings = config(tmp_path, max_bytes=1 << 20, max_item_bytes=1 << 20)
+
+    poster_bytes = b'\xff\xd8\xff\xe0fake-jpeg-poster-data'
+    video_bytes = b'0123456789abcdef' * 4
+    unicode_path = 'sets/東京 ライブ.mp4'
+
+    class FakeContentStore:
+        def __init__(self):
+            self.bob_granted = True
+            self.usage_calls: list[dict] = []
+            self.members_map = {
+                'poster.jpg': {'path': 'poster.jpg', 'size': len(poster_bytes), 'sha256': sha(poster_bytes), 'content_type': 'image/jpeg'},
+                'clip.mp4': {'path': 'clip.mp4', 'size': len(video_bytes), 'sha256': sha(video_bytes), 'content_type': 'video/mp4'},
+                unicode_path: {'path': unicode_path, 'size': len(video_bytes), 'sha256': sha(video_bytes), 'content_type': 'video/mp4'},
+                'empty.txt': {'path': 'empty.txt', 'size': 0, 'sha256': cache.EMPTY_SHA256, 'content_type': 'text/plain'},
+                'cold.mp4': {'path': 'cold.mp4', 'size': 32, 'sha256': 'f' * 64, 'content_type': 'video/mp4'},
+            }
+            for path, raw in [('poster.jpg', poster_bytes), ('clip.mp4', video_bytes), (unicode_path, video_bytes)]:
+                dest = settings.item_path(cache.item_id(lib_id, path))
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(raw)
+            self.entry = {
+                'id': lib_id, 'owner_user_id': alice, 'label': 'posters', 'kind': 'media',
+                'entry': '', 'app': None, 'member_count': len(self.members_map), 'bytes': 500,
+                'published_at': '2026-12-20T00:00:00+00:00',
+            }
+
+        def accessible_library(self, viewer_id, lid):
+            if lid != lib_id:
+                return None
+            if viewer_id == alice:
+                return {**self.entry, 'shared': False}
+            if viewer_id == bob and self.bob_granted:
+                return {**self.entry, 'shared': True}
+            return None
+
+        def member(self, lid, path):
+            return self.members_map.get(path) if lid == lib_id else None
+
+        def items_between(self, lid, first, last):
+            return []
+
+        def open_items(self, owner_id, lid, paths, item_ids, cap, item_cap):
+            return {'evicted': [], 'items': [
+                {'path': p, 'item_id': i, 'state': 'queued' if p == 'cold.mp4' else 'hot'}
+                for p, i in zip(paths, item_ids)
+            ]}
+
+        def item(self, item_id):
+            return {'item_id': item_id, 'state': 'queued', 'size': 32, 'bytes_ready': 0}
+
+        def sweep(self):
+            return []
+
+        def record_usage(self, owner_user_id, app_name, endpoint, library_label, **counters):
+            self.usage_calls.append({
+                'owner': owner_user_id, 'app': app_name, 'endpoint': endpoint, 'label': library_label, **counters,
+            })
+
+    fake = FakeContentStore()
+    application = app(None, settings, None)
+    application.dependency_overrides[routes.store] = lambda: fake
+    reader = TestClient(application)
+
+    alice_ticket = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) + 300)
+    bob_ticket = cache.mint_ticket(SECRET, bob, lib_id, int(time.time()) + 300)
+
+    # 1. HEAD full (200) and ranged (206) -> normal headers, empty body, no bytes_served logged
+    head_full = reader.head(f'/fridge/c/{alice_ticket}/clip.mp4')
+    assert head_full.status_code == 200 and head_full.content == b''
+    assert head_full.headers['content-length'] == str(len(video_bytes))
+    assert head_full.headers['etag'] == f'"{sha(video_bytes)}"'
+    assert head_full.headers['accept-ranges'] == 'bytes'
+    assert head_full.headers['content-type'] == 'video/mp4'
+    assert head_full.headers['cache-control'] == 'private, no-store'
+    assert 'bytes_served' not in fake.usage_calls[-1]
+
+    head_range = reader.head(f'/fridge/c/{alice_ticket}/clip.mp4', headers={'Range': 'bytes=0-9'})
+    assert head_range.status_code == 206 and head_range.content == b''
+    assert head_range.headers['content-length'] == '10'
+    assert head_range.headers['content-range'] == f'bytes 0-9/{len(video_bytes)}'
+    assert 'bytes_served' not in fake.usage_calls[-1]
+
+    # 2. Owned image/* 200 OK -> private, max-age=3600; download=1, 206, shared, errors -> private, no-store
+    poster_ok = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg')
+    assert poster_ok.status_code == 200 and poster_ok.content == poster_bytes
+    assert poster_ok.headers['cache-control'] == 'private, max-age=3600'
+
+    poster_dl = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg?download=1')
+    assert poster_dl.status_code == 200 and poster_dl.headers['cache-control'] == 'private, no-store'
+
+    poster_range = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg', headers={'Range': 'bytes=0-3'})
+    assert poster_range.status_code == 206 and poster_range.headers['cache-control'] == 'private, no-store'
+
+    poster_shared = reader.get(f'/fridge/c/{bob_ticket}/poster.jpg')
+    assert poster_shared.status_code == 200 and poster_shared.headers['cache-control'] == 'private, no-store'
+
+    # 3. ETag / 304 on non-range requests without opening disk file; range + If-None-Match returns 206
+    poster_etag = f'"{sha(poster_bytes)}"'
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Path, 'open', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('should not open disk')))
+        not_mod = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg', headers={'If-None-Match': f'W/{poster_etag}'})
+        assert not_mod.status_code == 304 and not_mod.content == b''
+        assert not_mod.headers['etag'] == poster_etag
+        assert not_mod.headers['cache-control'] == 'private, max-age=3600'
+
+        head_304 = reader.head(f'/fridge/c/{alice_ticket}/poster.jpg', headers={'If-None-Match': poster_etag})
+        assert head_304.status_code == 304 and head_304.content == b''
+
+    ranged_with_inm = reader.get(f'/fridge/c/{alice_ticket}/poster.jpg',
+                                 headers={'If-None-Match': poster_etag, 'Range': 'bytes=0-3'})
+    assert ranged_with_inm.status_code == 206 and ranged_with_inm.content == poster_bytes[:4]
+
+    # Revoked shared grant returns 404 with private, no-store even with If-None-Match
+    fake.bob_granted = False
+    revoked = reader.get(f'/fridge/c/{bob_ticket}/poster.jpg', headers={'If-None-Match': poster_etag})
+    assert revoked.status_code == 404 and revoked.headers['cache-control'] == 'private, no-store'
+
+    # 4. Non-ASCII ?download=1 filename encoding
+    encoded_path = quote(unicode_path, safe='/')
+    dl_unicode = reader.get(f'/fridge/c/{alice_ticket}/{encoded_path}?download=1')
+    assert dl_unicode.status_code == 200 and dl_unicode.content == video_bytes
+    expected_name = quote('東京 ライブ.mp4', safe='')
+    assert dl_unicode.headers['content-disposition'] == f"attachment; filename*=UTF-8''{expected_name}"
+
+    # 5. 0-byte member (GET, HEAD, 304, 416) and error Cache-Control invariants
+    empty_get = reader.get(f'/fridge/c/{alice_ticket}/empty.txt')
+    assert empty_get.status_code == 200 and empty_get.content == b'' and empty_get.headers['content-length'] == '0'
+    empty_head = reader.head(f'/fridge/c/{alice_ticket}/empty.txt')
+    assert empty_head.status_code == 200 and empty_head.content == b'' and empty_head.headers['content-length'] == '0'
+    empty_416 = reader.get(f'/fridge/c/{alice_ticket}/empty.txt', headers={'Range': 'bytes=0-0'})
+    assert (empty_416.status_code, empty_416.headers['content-range'], empty_416.headers['cache-control']) == (
+        416, 'bytes */0', 'private, no-store',
+    )
+
+    clip_416 = reader.get(f'/fridge/c/{alice_ticket}/clip.mp4', headers={'Range': 'bytes=999-'})
+    assert (clip_416.status_code, clip_416.headers['content-range'], clip_416.headers['cache-control']) == (
+        416, f'bytes */{len(video_bytes)}', 'private, no-store',
+    )
+
+    cold_503 = reader.get(f'/fridge/c/{alice_ticket}/cold.mp4')
+    assert (cold_503.status_code, cold_503.headers['cache-control']) == (503, 'private, no-store')
+
+    forged = cache.mint_ticket(b'wrong', alice, lib_id, int(time.time()) + 60)
+    assert reader.get(f'/fridge/c/{forged}/poster.jpg').headers['cache-control'] == 'private, no-store'
+    expired_t = cache.mint_ticket(SECRET, alice, lib_id, int(time.time()) - 1)
+    assert reader.get(f'/fridge/c/{expired_t}/poster.jpg').headers['cache-control'] == 'private, no-store'
+    assert reader.get(f'/fridge/c/{alice_ticket}/missing.jpg').headers['cache-control'] == 'private, no-store'
+
+
+class SharingStore:
+    def __init__(self, owner: str, libraries: list[str], members: dict[str, str]):
+        self.owner, self.libraries, self.members = owner, libraries, members
+        self.held: dict[tuple[str, str], str] = {}
+
+    def owned_library(self, owner_id, app=None):
+        return [{'id': library_id} for library_id in self.libraries] if owner_id == self.owner else []
+
+    def find_member(self, identifier):
+        return self.members.get(identifier)
+
+    def display_names(self, ids):
+        return {uid: 'Bob' for uid in ids if uid in self.members.values()}
+
+    def owner_grants(self, owner_id):
+        return [{'id': grant_id, 'library_id': library_id, 'grantee_user_id': grantee, 'grantee_name': 'Bob',
+                 'expires_at': None, 'created_at': '2026-12-25T00:00:00+00:00'}
+                for (library_id, grantee), grant_id in self.held.items() if owner_id == self.owner]
+
+    def share_libraries(self, owner_id, library_ids, grantee):
+        for library_id in library_ids:
+            self.held.setdefault((library_id, grantee), str(uuid4()))
+
+    def unshare_libraries(self, owner_id, library_ids, grantee):
+        for key in [key for key in self.held if key[1] == grantee and (library_ids is None or key[0] in library_ids)]:
+            del self.held[key]
+
+
+def test_an_owner_shares_and_unshares_several_libraries_with_one_person(tmp_path, monkeypatch):
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    alice, bob = str(uuid4()), str(uuid4())
+    first, second, someone_elses = (str(uuid4()) for _ in range(3))
+    fake = SharingStore(alice, [first, second], {'bob@example.test': bob, bob: bob, alice: alice})
+
+    def client_for(uid):
+        application = app(None, config(tmp_path), uid)
+        application.dependency_overrides[routes.store] = lambda: fake
+        return TestClient(application)
+
+    browser = client_for(alice)
+    assert browser.get('/fridge/grants').json() == {'grants': []}
+    assert browser.post('/fridge/grants/person', json={'grantee': 'bob@example.test'}).json() == {
+        'grantee_user_id': bob, 'grantee_name': 'Bob'}
+    assert browser.post('/fridge/grants/person', json={'grantee': 'nobody@example.test'}).status_code == 404
+    assert browser.post('/fridge/grants/person', json={'grantee': alice}).status_code == 422
+
+    def change(**body):
+        return browser.put('/fridge/grants', json={'grantee_user_id': bob, **body})
+
+    assert change(shared=True).status_code == 422
+    assert change(shared=True, library_ids=[first, someone_elses]).status_code == 404
+    assert browser.put('/fridge/grants', json={
+        'grantee_user_id': str(uuid4()), 'shared': True, 'library_ids': [first]}).status_code == 404
+    assert fake.held == {}
+
+    shared = change(shared=True, library_ids=[first, second, first])
+    assert shared.status_code == 200
+    assert {grant['library_id'] for grant in shared.json()['grants']} == {first, second}
+    assert client_for(bob).get('/fridge/grants').json() == {'grants': []}
+    assert client_for(bob).put('/fridge/grants', json={
+        'grantee_user_id': alice, 'shared': True, 'library_ids': [first]}).status_code == 404
+    assert [grant['library_id'] for grant in change(shared=False, library_ids=[first]).json()['grants']] == [second]
+    assert change(shared=False).json() == {'grants': []}
+
+    from_an_app = {'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+                   'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}
+    assert browser.get('/fridge/grants', headers=from_an_app).status_code == 403
+    assert browser.post('/fridge/grants/person', headers=from_an_app, json={'grantee': bob}).status_code == 403
+    assert browser.put('/fridge/grants', headers=from_an_app,
+                       json={'grantee_user_id': bob, 'shared': False}).status_code == 403
+
+
+class PeopleTables:
+    def __init__(self, tables):
+        self.tables, self.rows = tables, []
+
+    def table(self, name):
+        found = PeopleTables(self.tables)
+        found.rows = list(self.tables[name])
+        return found
+
+    def select(self, _columns):
+        return self
+
+    def like(self, column, pattern):
+        part = pattern[1:-1].replace('\\_', '_')
+        self.rows = [row for row in self.rows if part in row[column]]
+        return self
+
+    def neq(self, column, value):
+        self.rows = [row for row in self.rows if row[column] != value]
+        return self
+
+    def in_(self, column, values):
+        self.rows = [row for row in self.rows if row[column] in values]
+        return self
+
+    def order(self, column):
+        self.rows.sort(key=lambda row: row[column])
+        return self
+
+    def limit(self, count):
+        self.rows = self.rows[:count]
+        return self
+
+    def execute(self):
+        return SimpleNamespace(data=self.rows)
+
+
+def people_store(*people):
+    return Store(PeopleTables({
+        'commons_profiles': [{'user_id': uid, 'username': username, 'display_name': name} for uid, username, name, _ in people],
+        'commons_accounts': [{'user_id': uid, 'email': email} for uid, _, _, email in people if email is not None],
+    }))
+
+
+def test_username_search_never_gives_away_an_email():
+    found = people_store(
+        ('me', 'robin-me', 'Me', 'me@example.test'),
+        ('named', 'robin-lee', 'Robin Lee', 'robin.lee@example.test'),
+        ('chosen', 'a-robin', 'Alex', 'sunny@example.test'),
+        ('name-from-email', 'the-robin', 'moon42', 'moon42@example.test'),
+        ('email-as-name', 'robin-x', 'secret@example.test', 'secret@example.test'),
+        ('from-email', 'robin77', 'robin77', 'robin77@example.test'),
+        ('from-email-again', 'robin77-2', 'robin77', 'robin77@example.org'),
+        ('renamed-later', 'robin88', 'Sam', 'robin88@example.test'),
+        ('test-account', 'robin-tester', 'Tester', None),
+    ).search_members(' @Robin', 'me')
+    assert found == [
+        {'user_id': 'named', 'username': 'robin-lee', 'name': 'Robin Lee'},
+        {'user_id': 'email-as-name', 'username': 'robin-x', 'name': None},
+        {'user_id': 'chosen', 'username': 'a-robin', 'name': 'Alex'},
+        {'user_id': 'name-from-email', 'username': 'the-robin', 'name': None},
+    ]
+    assert 'example' not in str(found)
+
+
+@needs_database
+def test_username_search_against_the_real_tables(fridge):
+    client, (alice, bob), sql = fridge
+    sql(f"UPDATE auth.users SET email = 'hidden-box@example.test' WHERE id = '{bob}';")
+    sql(f"""INSERT INTO public.commons_profiles(user_id, display_name, username)
+            VALUES ('{bob}', 'Zed Quill', 'zed_quill-x')
+            ON CONFLICT (user_id) DO UPDATE SET display_name = excluded.display_name, username = excluded.username;""")
+    fridge_store = Store(client)
+    expected = [{'user_id': bob, 'username': 'zed_quill-x', 'name': 'Zed Quill'}]
+    assert fridge_store.search_members('ed_qu', alice) == expected
+    assert fridge_store.search_members('@ZED', alice) == expected
+    assert fridge_store.search_members('ed-qu', alice) == []
+    assert fridge_store.search_members('zed_', bob) == []
+    assert fridge_store.search_members('z_d', alice) == []
+    sql(f"UPDATE auth.users SET email = 'zed_quill-x@example.test' WHERE id = '{bob}';")
+    sql(f"UPDATE public.commons_profiles SET username = 'zed-quill-x' WHERE user_id = '{bob}';")
+    assert fridge_store.search_members('zed', alice) == []
+
+
+def test_username_search_is_short_and_treats_symbols_as_text():
+    crowd = people_store(*((str(n), f'pal-{n:02}', f'Pal {n:02}', f'{n}@example.test') for n in range(20)))
+    assert len(crowd.search_members('pal', 'me')) == 6
+    for query in ('p', '%%', 'pal%', 'pal@example.test', 'pa l', ''):
+        assert crowd.search_members(query, 'me') == []
+
+
+def test_username_search_is_for_signed_in_people_and_slows_down_a_scraper(tmp_path, monkeypatch):
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    me = str(uuid4())
+    application = app(None, config(tmp_path), me)
+    application.dependency_overrides[routes.store] = lambda: people_store(('u1', 'robin-lee', 'Robin Lee', 'r@example.test'))
+    browser = TestClient(application)
+    assert browser.post('/fridge/grants/search', json={'username': 'rob'}).json() == {
+        'people': [{'user_id': 'u1', 'username': 'robin-lee', 'name': 'Robin Lee'}]}
+    assert browser.post('/fridge/grants/search', json={'username': 'r'}).status_code == 422
+    assert browser.post('/fridge/grants/search', json={'username': 'rob'}, headers={
+        'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+        'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}).status_code == 403
+    statuses = [browser.post('/fridge/grants/search', json={'username': 'rob'}).status_code
+                for _ in range(routes.MEMBER_SEARCH_PER_USER)]
+    assert (statuses[0], statuses[-1]) == (200, 429)
+
+
+def test_publishing_like_another_library_reaches_only_the_people_who_can_open_that_one(tmp_path):
+    alice, bob, carol = (str(uuid4()) for _ in range(3))
+    old, new, trips, foreign = (str(uuid4()) for _ in range(4))
+    apps = {old: 'sprout', trips: 'trips'}
+    ends = '2030-01-01T00:00:00+00:00'
+    held = {(old, bob): ends, (old, carol): None, (new, carol): ends}
+    published = []
+
+    class Shelf:
+        def library_entry(self, owner_id, library_id):
+            return {'id': library_id, 'app': apps[library_id]} if owner_id == alice and library_id in apps else None
+
+        def publish(self, owner_id, *_):
+            published.append(owner_id)
+            return new
+
+        def library_grants(self, owner_id, library_id):
+            return [{'grantee_user_id': person, 'expires_at': end}
+                    for (library, person), end in held.items() if owner_id == alice and library == library_id]
+
+        def grant_library(self, owner_id, library_id, person, expires_at, node_id=None):
+            held[library_id, person] = expires_at
+
+    application = app(None, config(tmp_path))
+    application.dependency_overrides[routes.store] = Shelf
+    application.dependency_overrides[routes.current_node] = lambda: {'id': str(uuid4()), 'owner_user_id': alice}
+    machine = TestClient(application)
+
+    def publish(**extra):
+        return machine.post('/fridge/node/library', json={
+            'object_sha256': 'a' * 64, 'label': 'pack-v2', 'kind': 'media', 'entry': '', 'app': 'sprout',
+            'members': [{'path': 'a.mp4', 'size': 1, 'sha256': 'b' * 64, 'content_type': 'video/mp4'}], **extra})
+
+    before = dict(held)
+    assert publish(share_like=foreign).status_code == 404
+    assert publish(share_like=trips).status_code == 422
+    assert published == []
+    assert publish().json() == {'library_id': new} and held == before
+    assert publish(share_like=old).json() == {'library_id': new}
+    assert held == {**before, (new, bob): ends}
+
+
+@needs_database
+def test_a_new_version_opens_for_the_same_people_until_they_are_removed(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path, max_bytes=1000)
+    lib = library_for(client, alice, settings)
+    bob_browser = http(client, settings, bob)
+
+    def version(**extra):
+        sha256 = uuid4().hex * 2
+        assert lib.machine.post('/fridge/node/objects', headers=lib.auth, json={
+            'sha256': sha256, 'kind': 'archive', 'class': 'regenerable', 'label': 'media', 'size': 1, 'packed': 1,
+            'wrapped_key': sealed(), 'replica': {'drive_account_label': 'main', 'verified_sha256': 'e' * 64},
+        }).status_code == 200
+        answer = lib.machine.post('/fridge/node/library', headers=lib.auth, json={
+            'object_sha256': sha256, 'label': 'clips-v2', 'kind': 'media', 'entry': '',
+            'members': [{'path': 'a.mp4', 'size': 1, 'sha256': 'b' * 64, 'content_type': 'video/mp4'}], **extra})
+        assert answer.status_code == 200, answer.text
+        return answer.json()['library_id']
+
+    def bob_sees():
+        return {item['library_id'] for item in bob_browser.get('/fridge/library').json()['items']}
+
+    share = {'grantee_user_id': bob, 'library_ids': [lib.library_id], 'shared': True}
+    assert lib.browser.put('/fridge/grants', json=share).status_code == 200
+    version()
+    assert bob_sees() == {lib.library_id}
+    second = version(share_like=lib.library_id)
+    assert bob_sees() == {lib.library_id, second}
+    assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).status_code == 200
+    version(share_like=second)
+    assert bob_sees() == set()
+
+
+def test_sharing_stops_at_the_limit_of_people_for_one_library(tmp_path, monkeypatch):
+    alice, bob, carol = (str(uuid4()) for _ in range(3))
+    library_id = str(uuid4())
+    fake = SharingStore(alice, [library_id], {bob: bob, carol: carol})
+    monkeypatch.setattr(routes, 'MAX_GRANTS_PER_LIBRARY', 1)
+    application = app(None, config(tmp_path), alice)
+    application.dependency_overrides[routes.store] = lambda: fake
+    browser = TestClient(application)
+    share = {'shared': True, 'library_ids': [library_id]}
+    assert browser.put('/fridge/grants', json={'grantee_user_id': bob, **share}).status_code == 200
+    assert browser.put('/fridge/grants', json={'grantee_user_id': bob, **share}).status_code == 200
+    assert browser.put('/fridge/grants', json={'grantee_user_id': carol, **share}).status_code == 429
+
+
+@needs_database
+def test_sharing_several_libraries_renews_expired_grants_and_keeps_live_ones(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path, max_bytes=1000)
+    lib = library_for(client, alice, settings)
+    bob_browser = http(client, settings, bob)
+    body = {'grantee_user_id': bob, 'library_ids': [lib.library_id], 'shared': True}
+
+    first = lib.browser.put('/fridge/grants', json=body).json()['grants']
+    assert [grant['library_id'] for grant in first] == [lib.library_id]
+    assert lib.browser.put('/fridge/grants', json=body).json()['grants'] == first
+    assert [item['library_id'] for item in bob_browser.get('/fridge/library').json()['items']] == [lib.library_id]
+
+    sql(f"UPDATE public.fridge_library_grants SET expires_at = now() - interval '1 day' WHERE owner_user_id = '{alice}';")
+    assert lib.browser.get('/fridge/grants').json() == {'grants': []}
+    assert bob_browser.get('/fridge/library').json() == {'items': []}
+    renewed = lib.browser.put('/fridge/grants', json=body).json()['grants']
+    assert renewed[0]['grant_id'] == first[0]['grant_id'] and renewed[0]['expires_at'] is None
+
+    assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).json() == {'grants': []}
+    assert bob_browser.get('/fridge/library').json() == {'items': []}
+
+
+def shelf_row(label, app='arcade', kind='game', day=1):
+    return {'id': str(uuid4()), 'label': label, 'app': app, 'kind': kind, 'published_at': f'2026-12-{day:02d}T00:00:00+00:00'}
+
+
+def test_machines_name_the_same_things_the_sharing_page_shows():
+    old, new = shelf_row('pokemon-gen1-v1'), shelf_row('pokemon-gen1-v2', day=2)
+    maps, black_ops = shelf_row('mw2-maps'), shelf_row('bo1-20261201')
+    clip, pack = shelf_row('beach-day', app=None, kind='media'), shelf_row('sprout-canto-mando-core', app=None, kind='media')
+    rows = shares.things([old, new, maps, black_ops, clip, pack, shelf_row('words', app='sprout'), shelf_row('kids-ruffle')])
+    assert [(row.group, row.name, row.title) for row in rows] == [
+        ('kids', 'kids-packs', 'Cozy Kids packs'), ('kids', 'pokemon', 'Pokémon'), ('games', 'bo1', 'Black Ops'),
+        ('games', 'mw2', 'Modern Warfare 2'), ('videos', 'beach-day', 'Beach Day'), ('apps', 'sprout', 'Sprout')]
+    pokemon = shares.pick(rows, ['pokemon', 'arcade/pokemon-gen1'], True)
+    assert [(row.newest, row.all) for row in pokemon] == [([new['id']], [new['id'], old['id']])]
+    assert [row.name for row in shares.pick(rows, ['games'], True)] == ['mw2']
+    assert [row.name for row in shares.pick(rows, ['games'], False)] == ['bo1', 'mw2']
+    with pytest.raises(shares.OwnCopyOnly):
+        shares.pick(rows, ['bo1'], True)
+    with pytest.raises(shares.UnknownThing):
+        shares.pick(rows, ['pokemon', 'zelda'], True)
+    twins = shares.things([shelf_row('clips'), shelf_row('clips', app=None, kind='media')])
+    assert [row.name for row in twins] == ['arcade/clips', 'own/clips']
+
+
+@needs_database
+def test_a_machine_changes_access_only_for_people_already_added(fridge, tmp_path, monkeypatch):
+    client, (alice, bob), sql = fridge
+    settings = config(tmp_path, max_bytes=1000)
+    lib = library_for(client, alice, settings)
+    robin = f'robin-{uuid4().hex[:8]}'
+    sql(f"""INSERT INTO public.commons_profiles(user_id, display_name, username)
+            VALUES ('{bob}', 'Robin', '{robin}');""")
+    bob_browser = http(client, settings, bob)
+    bob_machine = library_for(client, bob, settings)
+
+    def publish(label):
+        sha256 = uuid4().hex * 2
+        lib.machine.post('/fridge/node/objects', headers=lib.auth, json={
+            'sha256': sha256, 'kind': 'archive', 'class': 'regenerable', 'label': 'media', 'size': 1, 'packed': 1,
+            'wrapped_key': sealed(), 'replica': {'drive_account_label': 'main', 'verified_sha256': 'e' * 64}})
+        return lib.machine.post('/fridge/node/library', headers=lib.auth, json={
+            'object_sha256': sha256, 'label': label, 'kind': 'game', 'entry': '', 'app': 'arcade',
+            'members': [{'path': 'a.bin', 'size': 1, 'sha256': 'b' * 64, 'content_type': 'application/octet-stream'}],
+        }).json()['library_id']
+
+    pokemon, halo = publish('pokemon-gen1'), publish('halo-ce')
+
+    def ask(shared, *things, username=robin, **extra):
+        return lib.machine.put('/fridge/node/shares', headers=lib.auth,
+                               json={'username': username, 'shared': shared, 'things': list(things), **extra})
+
+    def bob_sees():
+        return {item['library_id'] for item in bob_browser.get('/fridge/library').json()['items'] if item['shared']}
+
+    def listed():
+        return lib.machine.get('/fridge/node/shares', headers=lib.auth).json()
+
+    refusals = [ask(True, 'pokemon'), ask(True, 'pokemon', username='nobody-here'), ask(True, 'zelda')]
+    assert [(answer.status_code, answer.json()['error']['code']) for answer in refusals] == [(403, 'person_not_added')] * 3
+    assert listed()['people'] == [] and bob_sees() == set()
+
+    grant = lib.browser.post(f'/fridge/library/{lib.library_id}/grants', json={'grantee': robin, 'expires_in_days': 2})
+    assert grant.status_code == 201, grant.text
+
+    trial = ask(True, 'pokemon', 'halo', dry_run=True).json()
+    assert (trial['changed'], trial['dry_run']) == (['pokemon', 'halo'], True) and bob_sees() == {lib.library_id}
+    done = ask(True, 'pokemon', 'halo', username=f'@{robin.upper()}').json()
+    assert done['changed'] == ['pokemon', 'halo'] and done['notes'] and bob_sees() == {lib.library_id, pokemon, halo}
+    assert ask(True, 'pokemon').json()['unchanged'] == ['pokemon']
+    assert {row['expires_at'] for row in Store(client).owner_grants(alice)} == {done['until']}
+    assert ask(True, 'zelda').json()['error']['code'] == 'unknown_thing'
+    assert ask(True).status_code == ask(True, everything=True).status_code == 422
+
+    page = listed()
+    assert page['people'][0]['username'] == robin and set(page['people'][0]['can_open']) == {'pokemon', 'halo', 'clips'}
+    assert page['recent'][0]['machine'] and page['recent'][-1]['machine'] is None
+    assert bob not in json.dumps(page) and '@' not in json.dumps(page)
+    assert bob_machine.machine.get('/fridge/node/shares', headers=bob_machine.auth).json()['people'] == []
+
+    assert page['people'][0]['opens_everything'] is False
+    assert ask(False, 'halo').json()['changed'] == ['halo'] and bob_sees() == {lib.library_id, pokemon}
+    assert set(ask(False, everything=True).json()['changed']) == {'pokemon', 'clips'} and bob_sees() == set()
+    assert ask(True, 'pokemon').json()['changed'] == ['pokemon'] and bob_sees() == {pokemon}
+
+    monkeypatch.setattr(Store, 'readers_of_everything', lambda self, owner: {bob} if owner == alice else set())
+    trial = ask(False, 'pokemon', dry_run=True).json()
+    assert trial['opens_everything'] and any('test account' in note for note in trial['notes'])
+    assert listed()['people'][0]['opens_everything']
+    monkeypatch.undo()
+    assert Store(client).readers_of_everything(alice) == set()
+
+    assert lib.browser.put('/fridge/grants', json={'grantee_user_id': bob, 'shared': False}).status_code == 200
+    assert ask(True, 'pokemon').status_code == 403 and bob_sees() == set()
+    with pytest.raises(StoreRefusal, match='person_not_added'):
+        Store(client).node_share(alice, lib.node_id, bob, [pokemon], True)
+    with pytest.raises(StoreRefusal, match='forbidden'):
+        Store(client).node_share(alice, bob_machine.node_id, bob, [pokemon], True)

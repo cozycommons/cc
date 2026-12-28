@@ -1,5 +1,5 @@
--- Production Dice schema attestation. Keep this contract synchronized with
--- DICE_SCHEMA_CONTRACT_VERSION whenever a Dice migration is added.
+-- Production Dice schema attestation. Review this contract whenever a
+-- Dice migration is added; `scripts/migrations.py check` requires it to reach every table.
 do $$
 declare
   object_name text;
@@ -438,3 +438,24 @@ SELECT public.analytics_route_usage_readiness();
 
 -- 0119: Browser play: Nintendo DS games, and vault saves pushed with the save they were played on from.
 -- arcade_readiness() above now attests the new save columns, the platforms, the save sources and the account check's grants.
+
+-- 0120: Cartridge codes on vault games for suggesting which earlier version to carry a save over from.
+-- arcade_readiness() above now attests the cartridge_code column.
+
+-- 0121: Active Arcade player directory and all-time Tetris totals aggregated in Postgres.
+-- arcade_readiness() above now attests arcade_player_directory() and arcade_tetris_totals(uuid) with service_role-only execute grants.
+
+-- 0122: The save each phone last sent or loaded, so one that missed a newer save cannot replace it.
+-- arcade_readiness() above now attests the table and function grants.
+
+-- 0123: Progress of a web game with its own save format, on arcade_vault_games.
+-- arcade_readiness() above now attests the platform.
+
+-- 0124: Isolated admin-owned test accounts, hashed agent keys, and single-use sign-in codes.
+SELECT public.commons_test_accounts_readiness();
+
+-- 0125: One-tap approval for an agent's computer, and test accounts that open everything their owner publishes.
+SELECT public.commons_test_connect_readiness();
+
+-- 0126: Agent traffic told apart from people in the analytics views.
+SELECT public.analytics_agents_readiness();

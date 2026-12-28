@@ -44,6 +44,8 @@ it('says which account is signed in, and lets the player switch, sign out or go 
   open();
   const session = screen.getByRole('region', { name: 'Signed in' });
   expect(session).toHaveTextContent('sam@example.test');
+  expect(session).toHaveTextContent('Commons user ID: u1');
+  expect(within(session).getByRole('link', { name: 'Manage Cozy Apps you own' })).toHaveAttribute('href', 'https://apps.cozycommons.dev/manage');
   expect(screen.getByRole('link', { name: '← Back to Cozy Arcade' })).toHaveAttribute('href', '/arcade?game=mw2');
   fireEvent.click(within(session).getByRole('button', { name: 'Switch account' }));
   await waitFor(() => expect(mocked.signIn).toHaveBeenCalledWith('/arcade?game=mw2'));
@@ -363,4 +365,14 @@ it('redirects immediately when already signed in with an explicit ?next= path', 
   const navigate = vi.fn();
   render(<MemoryRouter initialEntries={['/account?next=%2Farcade']}><Account navigate={navigate} /></MemoryRouter>);
   expect(navigate).toHaveBeenCalledWith('/arcade');
+});
+
+it('drops the last account\'s connections when another tab switches account', async () => {
+  mocked.request.mockImplementation(async (path) => (path === '/connections' ? [claude] : []));
+  const view = open();
+  expect((await screen.findAllByText(/Claude/)).length).toBeGreaterThan(0);
+  mocked.request.mockImplementation(() => new Promise(() => {}));
+  mocked.identity = { status: 'signed-in', user: { id: 'u2' }, profile: { ...sam, user_id: 'u2', display_name: 'Bo' } };
+  view.rerender(<MemoryRouter initialEntries={['/account']}><Account /></MemoryRouter>);
+  expect(screen.getByText('Loading connections…')).toBeInTheDocument();
 });

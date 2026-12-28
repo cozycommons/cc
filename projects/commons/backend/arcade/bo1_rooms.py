@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import time
 from dataclasses import dataclass, field
@@ -12,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import current_user
 from .bo1_fridge import issue_bo1_fridge_token
-from .origin import public_origin, public_websocket_origin
+from .origin import public_websocket_origin, request_origin
 from .room_base import (
     HOST_GRACE_SECONDS,
     LOADING_GRACE_SECONDS,
@@ -27,8 +28,6 @@ from .room_base import (
     display_name,
     env_int,
     room_store,
-    wt_relay_descriptor,
-    wt_relay_notify_start,
 )
 from .store import Store
 
@@ -43,6 +42,7 @@ SUBNET_BROADCAST_IP = SUBNET | (~SUBNET_MASK & 0xFFFFFFFF)  # 10.36.0.255
 MAX_SUBNET_OCTET = 254
 
 ROOM_IDLE_TTL_SECONDS = 30 * 60.0
+KICK_COOLDOWN_SECONDS = 60.0
 RELAY_TICKET_PREFIX = "br."
 _TICKET_SIGNER = RelayTicketSigner(
     prefix=RELAY_TICKET_PREFIX,
@@ -212,6 +212,8 @@ class Bo1Member:
     joined_at: float = field(default_factory=time.time)
     last_seen_at: float = field(default_factory=time.time)
     loading_until: float = 0.0
+    files_map: str = ""
+    files_percent: int | None = None
 
 
 @dataclass
@@ -224,6 +226,7 @@ class Bo1Room:
     match_seq: int = 0
     next_membership_seq: int = 2
     banned: set[str] = field(default_factory=set)
+    kicked: dict[str, float] = field(default_factory=dict)
     members: dict[str, Bo1Member] = field(default_factory=dict)
     created_at: float = field(default_factory=time.time)
     touched_at: float = field(default_factory=time.time)
@@ -305,6 +308,9 @@ class Bo1RoomHub(BaseRoomHub):
         self.rooms: dict[str, Bo1Room] = {}
         self.relay: Bo1RelayListener | None = None
 
+    def on_wt_relay(self, room: Bo1Room) -> bool:
+        return False
+
     def serialize(self, room: Bo1Room, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         s = room.settings
         members = sorted(
@@ -345,6 +351,7 @@ class Bo1RoomHub(BaseRoomHub):
                     "ready": m.ready,
                     "is_host": m.user_id == room.host_user_id,
                     "connected": m.relay_connected,
+                    "files": m.files_percent if viewer_user_id in room.members and m.files_map == s.map_name else None,
                     "ip": ip_text(m.peer_ip) if m.peer_ip is not None else None,
                 }
                 for m in members
@@ -386,11 +393,20 @@ class Bo1RoomHub(BaseRoomHub):
                 return candidate
         raise HTTPException(409, "This Black Ops 1 room is full.")
 
-    def join(self, code: str, *, user_id: str, name: str) -> dict[str, Any]:
+    def join(self, code: str, *, user_id: str, name: str, rejoin: bool = False) -> dict[str, Any]:
         room = self._room(code)
         now = self.clock()
         if user_id in room.banned:
             raise HTTPException(403, "The host removed you from this room.")
+        if user_id in room.kicked:
+            if not rejoin:
+                raise HTTPException(403, detail={
+                    "code": "arcade_room.kicked",
+                    "message": "The host removed you from this room. You can join again after a short wait.",
+                })
+            wait = math.ceil(room.kicked[user_id] - now)
+            if wait > 0:
+                raise HTTPException(429, f"The host removed you a moment ago. Try again in {wait} s.")
         member = room.members.get(user_id)
         if member is None:
             if len(room.members) >= room.settings.max_players:
@@ -407,6 +423,7 @@ class Bo1RoomHub(BaseRoomHub):
                 last_seen_at=now,
             )
             room.members[user_id] = member
+            room.kicked.pop(user_id, None)
         member.name = name or member.name
         member.last_seen_at = now
         room.touched_at = now
@@ -446,7 +463,24 @@ class Bo1RoomHub(BaseRoomHub):
         if len(room.members) > merged.max_players:
             raise HTTPException(409, f"Cannot reduce room limit to {merged.max_players} with {len(room.members)} players present.")
         room.settings = merged
+        if not room.members[user_id].relay_connected:
+            room.alone = False
         room.touched_at = self.clock()
+        return self.serialize(room, viewer_user_id=user_id)
+
+    def kick(self, code: str, *, user_id: str, target_user_id: str, ban: bool) -> dict[str, Any]:
+        room = self._hosted_room(code, user_id)
+        payload = super().kick(code, user_id=user_id, target_user_id=target_user_id, ban=ban)
+        if not ban:
+            room.kicked[target_user_id] = self.clock() + KICK_COOLDOWN_SECONDS
+        return payload
+
+    def set_files(self, code: str, *, user_id: str, map_name: str, percent: int | None) -> dict[str, Any]:
+        room = self._room(code)
+        member = self._require_member(room, user_id)
+        member.files_map = map_name
+        member.files_percent = percent
+        member.last_seen_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
 
     def start(self, code: str, *, user_id: str, alone: bool = False) -> dict[str, Any]:
@@ -455,12 +489,12 @@ class Bo1RoomHub(BaseRoomHub):
         room.alone = alone
         room.match_seq += 1
         room.touched_at = self.clock()
-        payload = self.serialize(room, viewer_user_id=user_id)
-        wt_relay_notify_start(code, {"type": "start", "match_seq": room.match_seq, "settings": payload["settings"]})
-        return payload
+        return self.serialize(room, viewer_user_id=user_id)
 
-    def peer_summary(self, code: str) -> dict[str, Any]:
+    def peer_summary(self, code: str, *, viewer_user_id: str) -> dict[str, Any]:
         room = self._room(code)
+        if viewer_user_id not in room.members:
+            raise self._room_not_found()
         connected = sorted(
             (m for m in room.members.values() if m.relay_connected and m.peer_ip is not None),
             key=lambda m: m.peer_ip or 0,
@@ -576,6 +610,12 @@ class CreateBo1RoomRequest(BaseModel):
         )
 
 
+class Bo1FilesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    map: str = Field(min_length=1, max_length=64)
+    percent: int | None = Field(ge=0, le=100)
+
+
 class UpdateBo1RoomRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: str | None = None
@@ -622,6 +662,7 @@ async def bo1_meta(_user=Depends(current_user), hub: Bo1RoomHub = Depends(bo1_hu
         "bot_difficulties": [{"id": key, "label": label} for key, label in BOT_DIFFICULTIES.items()],
         "client_url": clients["default"],
         "client_urls": {"zm": clients["zm"], "mp": clients["mp"]},
+        "prestige": True,
     }
 
 
@@ -659,61 +700,45 @@ async def get_bo1_room(
     room = hub.join(code, user_id=uid, name=name)
     ticket = issue_bo1_relay_ticket(code, uid)
     fridge_tok = issue_bo1_fridge_token(uid)
-    fridge_base = f"{public_origin(request)}/arcade/bo1/fridge"
-    ws_url = relay_url(request, code, ticket["ticket"])
-    mode = room["mode"]
-    room_obj = hub.rooms.get(code)
-    member_obj = room_obj.members.get(uid) if room_obj is not None else None
-    wt_seat = member_obj.seat_octet if member_obj is not None else 1
-    wt_info = wt_relay_descriptor(
-        code=code,
-        user_id=uid,
-        profile="ipv4_12",
-        seat_id=max(1, min(254, wt_seat)),
-        is_host=bool(room_obj is not None and room_obj.host_user_id == uid),
-        name=name,
-        max_players=room["max_players"],
-        membership_seq=member_obj.membership_seq if member_obj is not None else 0,
-    )
-    relay_info: dict[str, Any] = {
-        "url": ws_url,
-        "base_url": relay_base_url(request, code),
-        "ticket": ticket["ticket"],
-        "expires_at": ticket["expires_at"],
-        "subnet": SUBNET_CIDR,
-        "max_players": room["max_players"],
-    }
-    if wt_info is not None:
-        relay_info["wt"] = wt_info
+    fridge_base = f"{request_origin(request)}/arcade/bo1/fridge"
     return {
         **room,
-        "relay": relay_info,
+        "relay": {
+            "url": relay_url(request, code, ticket["ticket"]),
+            "base_url": relay_base_url(request, code),
+            "ticket": ticket["ticket"],
+            "expires_at": ticket["expires_at"],
+            "subnet": SUBNET_CIDR,
+            "max_players": room["max_players"],
+        },
         "fridge": {
             "token": fridge_tok["token"],
             "expires_at": fridge_tok["expires_at"],
             "game_url": f"{fridge_base}/game/",
             "update_url": f"{fridge_base}/update/",
-            "warm_url": f"{fridge_base}/warm",
-            "status_url": f"{fridge_base}/status",
-        },
-        "native_launch": {
-            "mode": mode,
-            "map": room["settings"]["map"],
-            "relay_url": ws_url,
-            "fridge_game_url": f"{fridge_base}/game/",
-            "fridge_update_url": f"{fridge_base}/update/",
-            "fridge_token": fridge_tok["token"],
         },
     }
+
+
+@router.post("/rooms/{code}/join")
+async def rejoin_bo1_room(
+    code: str,
+    user=Depends(current_user),
+    state: Store = Depends(room_store),
+    hub: Bo1RoomHub = Depends(bo1_hub),
+):
+    _checked_code(code)
+    name = await display_name(state, str(user.id), "Operator")
+    return hub.join(code, user_id=str(user.id), name=name, rejoin=True)
 
 
 @router.get("/rooms/{code}/peers")
 async def get_bo1_room_peers(
     code: str,
-    _user=Depends(current_user),
+    user=Depends(current_user),
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
-    return hub.peer_summary(_checked_code(code))
+    return hub.peer_summary(_checked_code(code), viewer_user_id=str(user.id))
 
 
 @router.patch("/rooms/{code}")
@@ -734,6 +759,16 @@ async def ready_bo1_room(
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
     return hub.set_ready(_checked_code(code), user_id=str(user.id), ready=payload.ready)
+
+
+@router.post("/rooms/{code}/files")
+async def bo1_room_files(
+    code: str,
+    payload: Bo1FilesRequest,
+    user=Depends(current_user),
+    hub: Bo1RoomHub = Depends(bo1_hub),
+):
+    return hub.set_files(_checked_code(code), user_id=str(user.id), map_name=payload.map, percent=payload.percent)
 
 
 @router.post("/rooms/{code}/launch")

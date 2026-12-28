@@ -9,7 +9,7 @@ length through the middle of the 140 mm width, leaving 56 mm of meat each side.
 The other layouts move it: across the length (76 mm of meat each side), along
 one edge (where a rib usually sits on a ribeye), and behind a 6 mm fat seam.
 
-Truth. A 2-D solve of the cut across the bone (width x thickness), times the
+Reference. A 2-D solve of the cut across the bone (width x thickness), times the
 1-D solution along the bone's length. The product is exact in the bath for
 uniform meat; the bone's different alpha along its own length is neglected.
 The finish is split the way model.Finish.run splits it: the cut uniformly at
@@ -20,18 +20,20 @@ Run from projects/commons/backend/: python -m sousvide.experiments.ribeye
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 from sousvide import model
 from sousvide.model import Finish, Steak
 
 from .bone import CORTICAL, FAT, MARROW, MARROW_K, MEAT, SHELL_MM, Cut, Material
-from .common import PHYSICS, pct, section, table
+from .common import PHYSICS, SHARES, defaults, pct, section, table
 
 THICKNESS_MM = 51.0
 MASS_KG = 1.33
 DENSITY = 1050.0  # kg/m^3, whole steak; relayed with the canonical case
 LENGTH_MM, WIDTH_MM = 180.0, 140.0
 BONE_MM = 28.0
-START_C = 5.0
+START_C = Steak(1).start_c
 TARGET_C = 54.5
 SEAR = Finish(45)
 GOAL_C = TARGET_C - model.READY_WITHIN_C
@@ -65,16 +67,19 @@ PRIMARY = 'bone along the length, through the middle'
 class Ribeye:
     """One layout in the bath and through the finish. Temperatures are on the cut through the middle of the length."""
 
-    def __init__(self, layout: str, marrow: Material | None = MARROW):
+    def __init__(self, layout: str, marrow: Material | None = MARROW, *, bone_thickness_mm: float | None = None,
+                 offset_mm: float = 0, cap_mm: float = 0):
+        self.bone_thickness_mm, self.offset_mm, self.cap_mm = bone_thickness_mm, offset_mm, cap_mm
         self.segments, self.mirror, self.along_mm = LAYOUTS[layout](marrow)
         self.axis = model.axis(self.along_mm / 2000, 0, model.SIDE_NODES, PHYSICS.conductivity, PHYSICS.diffusivity)
         self.meat_end_mm = self.segments[0][0]  # where the first meat segment stops: a seam, the bone, or the mirror
 
     def cut(self, start_c: float) -> Cut:
-        return Cut(THICKNESS_MM, self.segments, start_c=start_c, mirror=self.mirror)
+        return Cut(THICKNESS_MM, self.segments, self.bone_thickness_mm, start_c, self.mirror,
+                   offset_mm=self.offset_mm, cap_mm=self.cap_mm)
 
-    def bath(self, bath_c: float, keep_every_s: float | None = None):
-        """Cook until the coldest mid-plane meat is within 0.5 C of the target.
+    def bath(self, bath_c: float, keep_steps: bool = False):
+        """Cook until the coldest meat reaches the pull threshold.
 
         Returns (minutes, cut, along, snapshots). The cut holds the shortfall below
         the bath; times `along` (the field along the bone's length) it is the meat's
@@ -84,54 +89,64 @@ class Ribeye:
         s, along = cut.solver, self.axis.ones
         sides = cut.sides((PHYSICS.h_bath, 0.0), (PHYSICS.h_bath, 0.0))
         t, snapshots = 0.0, []
-        while bath_c + min(s.T[i][0] for i in cut.meat_nodes) * along[0] < GOAL_C:
+        while bath_c + min(s.T[i][j] for i, j in cut.meat) * along[0] < GOAL_C:
             s.step(sides, model.BATH_STEP_S)
             along = self.axis.relax(along, PHYSICS.h_bath, model.BATH_STEP_S)
             t += model.BATH_STEP_S
-            if keep_every_s and t % keep_every_s == 0:
-                snapshots.append((t / 60, [list(row) for row in s.T], along))
+            if keep_steps:
+                snapshots.append((t / 60, s.T.copy(), along))
         return t / 60, cut, along, snapshots
 
-    def uniform_finish(self, bath_c: float) -> list[list[list[float]]]:
+    def uniform_finish(self, bath_c: float):
         """The cut, uniformly at bath_c, after each step of the sear and rest."""
         cut = self.cut(bath_c)
-        out = []
         for resting, outside_c, h, _, dt in SEAR.steps(PHYSICS):
             air = (PHYSICS.h_air, PHYSICS.air_c)
             cut.solver.step(cut.sides(air if resting else (h, outside_c), air), dt)
-            out.append([list(row) for row in cut.solver.T])
-        return out
+            yield cut.solver.T.copy()
 
-    def finish(self, bath_c: float, shortfall: list[list[float]], along: list[float], uniform: list[list[list[float]]]):
+    def finish(self, bath_c: float, shortfall: list[list[float]], along: list[float], uniform, cache):
         """Peak temperature of every node from the pull to the end of the rest, as a field."""
         cut = self.cut(0.0)
         s = cut.solver
         s.T = [list(row) for row in shortfall]
         peak = [[bath_c + v * along[0] for v in row] for row in s.T]
-        for (resting, _, h, side_h, dt), base in zip(SEAR.steps(PHYSICS), uniform):
+        i, j = cut.coldest(peak)
+        previous = at_peak = peak
+        rest = 0
+        for step, (resting, _, h, side_h, dt) in enumerate(SEAR.steps(PHYSICS)):
+            if step == len(cache):
+                cache.append(next(uniform))
+            base = cache[step]
             s.step(cut.sides((h, 0.0), (PHYSICS.h_air, 0.0)), dt)
             along = self.axis.relax(along, side_h, dt)
             a = along[0]
-            peak = [[max(p, u + v * a) for p, u, v in zip(pr, ur, vr)] for pr, ur, vr in zip(peak, base, s.T)]
-        return cut, peak
+            current = [[u + v * a for u, v in zip(ur, vr)] for ur, vr in zip(base, s.T)]
+            if current[i][j] > at_peak[i][j]:
+                at_peak = current
+            peak = [[max(p, v) for p, v in zip(pr, row)] for pr, row in zip(peak, current)]
+            if resting:
+                rest += dt
+                if rest >= 60 and all(v <= u for row, prev in zip(current, previous) for v, u in zip(row, prev)):
+                    break
+            previous = current
+        return cut, peak, at_peak
 
     def pull(self, boost_c: float):
-        """Earliest whole minute at which the sear and rest carry the meat that is coldest at the pull to the target."""
+        """First bath step for which every meat node reaches the goal during the cook."""
         bath_c = TARGET_C + boost_c
-        _, _, _, snapshots = self.bath(bath_c, keep_every_s=60.0)
-        uniform = self.uniform_finish(bath_c)
+        _, _, _, snapshots = self.bath(bath_c, keep_steps=True)
+        uniform, cache = self.uniform_finish(bath_c), []
 
         def run(i: int):
             minute, shortfall, along = snapshots[i]
-            cut, peak = self.finish(bath_c, shortfall, along, uniform)
-            return minute, shortfall, along, cut, peak
+            return minute, shortfall, along, *self.finish(bath_c, shortfall, along, uniform, cache)
         lo, hi = 0, len(snapshots) - 1
         while lo < hi:
             mid = (lo + hi) // 2
-            _, shortfall, _, cut, peak = run(mid)
-            # Judge the meat that was coldest at the pull. Meat near the open edge was warmer
-            # then but gains nothing from the sear, and would hold a +0 C bath to the classic time.
-            if peak[min(cut.meat_nodes, key=lambda i: shortfall[i][0])][0] >= GOAL_C:
+            _, _, _, cut, peak, _ = run(mid)
+            i, j = cut.coldest(peak)
+            if peak[i][j] >= GOAL_C:
                 hi = mid
             else:
                 lo = mid + 1
@@ -146,7 +161,7 @@ def depth_from(distances_mm: list[float], peaks: list[float], limit_c: float) ->
     return round(distances_mm[-1], 1)
 
 
-def describe(cut: Cut, ribeye: Ribeye, x_mm: float) -> str:
+def describe(ribeye: Ribeye, x_mm: float) -> str:
     if ribeye.meat_end_mm - x_mm < 0.75:
         return 'against the bone'
     return f'{round(ribeye.meat_end_mm - x_mm)} mm from the bone'
@@ -171,13 +186,16 @@ def classic_by_layout() -> None:
         ribeye = Ribeye(layout, marrow)
         minutes, cut, along, _ = ribeye.bath(TARGET_C)
         s = cut.solver
-        coldest = min(cut.meat_nodes, key=lambda i: s.T[i][0])
-        temp = lambda x_mm: TARGET_C + s.T[cut.node_near(x_mm)][0] * along[0]
+        coldest, _ = cut.coldest(s.T)
+
+        def temp(x_mm):
+            return TARGET_C + s.T[cut.node_near(x_mm)][cut.mid] * along[0]
+
         end = ribeye.meat_end_mm
-        rows.append([layout, name if 'no bone' not in layout else '', round(minutes), describe(cut, ribeye, s.xs[coldest] * 1000),
+        rows.append([layout, name if 'no bone' not in layout else '', round(minutes), 'center' if layout.startswith('no bone') else describe(ribeye, s.xs[coldest] * 1000),
                      round(temp(end / 2) - GOAL_C, 2), round(temp(end - 5) - GOAL_C, 2),
                      round(rule), pct(rule, minutes), round(box), pct(box, minutes), round(slab), pct(slab, minutes)])
-    section('Classic: bath at 54.5 C until the coldest meat is at 54.0 C',
+    section(f'Classic bath at {TARGET_C:g} C until the coldest meat is at {GOAL_C:g} C',
             table(['layout', 'bone', 'minutes', 'coldest meat, mid-thickness', 'meat mid-lobe reads, C over coldest',
                    '5 mm from bone reads, C over coldest', 'planner, bone in the middle, min', '% off',
                    'bone as meat (180 x 140 box) min', '% off', '51 mm slab min', '% off'], rows),
@@ -186,47 +204,77 @@ def classic_by_layout() -> None:
 
 
 def pull_by_boost() -> None:
-    rows, depths = [], []
+    rows, depths, errors = [], [], []
     ribeye = Ribeye(PRIMARY)
-    for boost in (0.0, 1.0, 2.0, 3.0, 4.0, 5.0):
-        minute, shortfall, along, cut, peak = ribeye.pull(boost)
+    for boost in sorted(set(model.BOOSTS_C) | {4.0}):
+        minute, shortfall, along, cut, peak, at_peak = ribeye.pull(boost)
         s, bath_c = cut.solver, TARGET_C + boost
-        at_pull = lambda i: bath_c + shortfall[i][0] * along[0]
-        coldest = min(cut.meat_nodes, key=lambda i: shortfall[i][0])
+        coldest, z = cut.coldest(shortfall)
+        after, za = cut.coldest(peak)
+        end, ze = cut.coldest(at_peak)
         box, slab, rule = planner(boost, BOX), planner(boost, SLAB), planner(boost, RULE)
-        rows.append([f'+{boost:g}', round(minute), describe(cut, ribeye, s.xs[coldest] * 1000), round(at_pull(coldest), 1),
-                     round(peak[coldest][0], 2), round(rule.minutes), pct(rule.minutes, minute), round(rule.pulled.core, 1),
-                     round(box.minutes), pct(box.minutes, minute), round(slab.minutes), pct(slab.minutes, minute)])
+        errors.append(abs(rule.minutes / minute - 1) * 100)
+        rows.append([f'+{boost:g}', round(minute, 2), round(s.xs[coldest] * 1000, 1),
+                     round(bath_c + shortfall[coldest][z] * along[0], 2), round(peak[coldest][z], 2),
+                     round(s.xs[end] * 1000, 1), round(at_peak[end][ze], 2),
+                     round(s.xs[after] * 1000, 1), round(peak[after][za], 2),
+                     round(rule.minutes, 2), pct(rule.minutes, minute), round(rule.pulled.core, 1),
+                     round(box.minutes), pct(box.minutes, minute), round(slab.minutes), pct(slab.minutes, minute),
+                     *cut.fractions(peak)])
+        if boost == 3:
+            probe_data = minute, shortfall, along, cut
         mm = [x * 1000 for x in s.xs]
         zs_in = [(s.zs[-1] - z) * 1000 for z in reversed(s.zs)]
         lobe, by_bone, seam = cut.node_near(ribeye.meat_end_mm / 2), cut.node_near(ribeye.meat_end_mm - 3), cut.node_near(ribeye.meat_end_mm)
-        from_bone = [ribeye.meat_end_mm - x for x in reversed(mm[:seam + 2])]
+        from_bone = [ribeye.meat_end_mm - x for x in reversed(mm[:seam + 1])]
         pulled = [[bath_c + v * along[0] for v in row] for row in shortfall]
         depths.append([f'+{boost:g}',
                        depth_from(zs_in, pulled[lobe][::-1], OVER_C), depth_from(mm, [row[0] for row in pulled], OVER_C),
-                       depth_from(from_bone, [pulled[i][0] for i in range(seam + 1, -1, -1)], OVER_C),
+                       depth_from(from_bone, [pulled[i][0] for i in range(seam, -1, -1)], OVER_C),
                        depth_from(zs_in, peak[lobe][::-1], OVER_C), depth_from(zs_in, peak[by_bone][::-1], OVER_C),
                        depth_from(mm, [row[0] for row in peak], OVER_C),
-                       depth_from(from_bone, [peak[i][0] for i in range(seam + 1, -1, -1)], OVER_C),
+                       depth_from(from_bone, [peak[i][0] for i in range(seam, -1, -1)], OVER_C),
                        depth_from(zs_in, peak[lobe][::-1], model.GRAY_C),
                        round(rule.finished.depth_over_mm(OVER_C), 1), round(rule.finished.depth_over_mm(model.GRAY_C), 1)])
-    section('Hot, then pull: the primary layout with a 45 s sear a side',
-            table(['bath', 'pull, min', 'coldest meat at pull', 'it reads, C', 'it finishes at, C',
-                   'planner min', '% off', 'planner pull core C', 'bone as meat min', '% off', '51 mm slab min', '% off'], rows),
-            'The pull is the first whole minute at which the sear and rest carry the meat that is coldest at the pull to 54.0 C.')
-    section('Meat past target + 2 C (56.5 C), mm',
+    section(f'Central rib, hot then pull with a {SEAR.sear_s:g} s sear per side',
+            table(['bath', 'pull min', 'cold x mm', 'pull C', 'peak there C', 'finish cold x mm', 'finish cold C',
+                   'lowest peak x mm', 'lowest peak C', 'planner min', '% off', 'planner pull core C',
+                   'bone as meat min', '% off', '51 mm slab min', '% off', *SHARES], rows),
+            f'First {model.BATH_STEP_S:g} s bath step at which every meat node reaches {GOAL_C:g} C at some point. '
+            'Finish samples the entire field when the pull-cold spot peaks. The lowest individual peak can occur '
+            f'elsewhere and at another time. Maximum absolute time error {max(errors):.5f}%.')
+    section(f'Meat past target + {model.OVERCOOKED_BY_C:g} C ({OVER_C:g} C), mm',
             table(['bath', 'bath only: under the face', 'bath only: in from the open edge', 'bath only: out from the bone',
                    'seared: under the open face, mid-lobe', 'seared: under the face, 3 mm from the bone',
                    'seared: in from the open edge, mid-thickness', 'seared: out from the bone, mid-thickness',
-                   'gray band (65 C) under the face', 'planner past target', 'planner gray'], depths),
+                   f'gray band ({model.GRAY_C:g} C) under the face', 'planner past target', 'planner gray'], depths),
             'Depths at the pull times above: first straight out of the bath, then after the sear and rest. '
             'The bone side is measured from the bone into the meat along the mid-plane.')
+    probe(ribeye, *probe_data)
 
 
-def probe() -> None:
+def edge_pulls() -> None:
+    ribeye = Ribeye('bone along one edge')
+    steak = replace(RULE, bone='edge')
+    rows, errors = [], []
+    for boost in model.BOOSTS_C:
+        minute, shortfall, along, cut, peak, at_peak = ribeye.pull(boost)
+        i, j = cut.coldest(shortfall)
+        x, z = cut.coldest(peak)
+        u, v = cut.coldest(at_peak)
+        rule = planner(boost, steak)
+        errors.append(abs(rule.minutes / minute - 1) * 100)
+        rows.append([boost, round(minute, 2), round(rule.minutes, 2), pct(rule.minutes, minute),
+                     round(TARGET_C + boost + shortfall[i][j] * along[0], 2),
+                     round(at_peak[u][v], 2), round(peak[x][z], 2), *cut.fractions(peak)])
+    section('Edge rib, hot then pull',
+            table(['boost C', 'ADI min', 'planner min', '% off', 'cold pull C', 'finish cold C',
+                   'lowest peak C', *SHARES], rows),
+            f'Same finish and all-meat criterion as the central rib. Maximum absolute time error {max(errors):.5f}%.')
+
+
+def probe(ribeye, minute, shortfall, along, cut) -> None:
     """What a misplaced probe reads at the pull, +3 C."""
-    ribeye = Ribeye(PRIMARY)
-    minute, shortfall, along, cut, _ = ribeye.pull(3.0)
     s, bath_c = cut.solver, TARGET_C + 3.0
     rows = []
     coldest = min(shortfall[i][0] for i in cut.meat_nodes)
@@ -241,38 +289,72 @@ def probe() -> None:
             table(['tip', 'reads, C', 'over the coldest meat, C'], rows))
 
 
+CASES = (
+    (51, 140, 180, 28), (51, 140, 180, 15), (51, 140, 180, 40), (38, 140, 180, 28),
+    (38, 110, 150, 15), (51, 180, 140, 28), (64, 150, 200, 28), (25, 120, 160, 15),
+    (25, 120, 160, 40), (64, 110, 150, 40), (64, 110, 150, 15), (38, 110, 150, 40),
+    (25, 110, 150, 28), (64, 180, 200, 40), (38, 110, 150, 8),
+)
+
+
+def classic_reference(steak: Steak, marrow: Material | None = MARROW) -> float:
+    b = steak.bone_mm
+    middle = steak.bone == 'middle'
+    core = [(b / 2, CORTICAL)] if marrow is None else [(SHELL_MM, CORTICAL), (b / 2 - SHELL_MM, marrow)]
+    meat = (steak.width_mm - b) / (2 if middle else 1)
+    cut = Cut(steak.thickness_mm, [(meat, MEAT)] + core + ([] if middle else core[::-1]),
+              start_c=START_C - TARGET_C, mirror=middle)
+    axis = model.axis(steak.length_mm / 2000, 0, model.SIDE_NODES, PHYSICS.conductivity, PHYSICS.diffusivity)
+    s, along, seconds = cut.solver, axis.ones, 0.0
+    sides = cut.sides((PHYSICS.h_bath, 0.0), (PHYSICS.h_bath, 0.0))
+    while TARGET_C + min(s.T[i][j] for i, j in cut.meat) * along[0] < GOAL_C:
+        s.step(sides, model.BATH_STEP_S)
+        along = axis.relax(along, PHYSICS.h_bath, model.BATH_STEP_S)
+        seconds += model.BATH_STEP_S
+    return seconds / 60
+
+
 def rule_check() -> None:
-    """The shipped middle-bone rule against the 2-D truth, away from the steak it was fitted on."""
-    rows = []
-    for t, width, length, bone_mm in ((51, 140, 180, 28), (51, 140, 180, 15), (51, 140, 180, 40), (38, 140, 180, 28),
-                                      (38, 110, 150, 15), (51, 180, 140, 28), (64, 150, 200, 28), (25, 120, 160, 15)):
-        row = [t, f'{width} x {length}', bone_mm]
-        rule = planner(None, Steak(t, width_mm=width, length_mm=length, bone='middle', bone_mm=bone_mm)).minutes
-        for marrow in (MARROW, MARROW_LOW, MARROW_HIGH, None):
-            core = [(bone_mm / 2, CORTICAL)] if marrow is None else [(SHELL_MM, CORTICAL), (bone_mm / 2 - SHELL_MM, marrow)]
-            cut = Cut(t, [((width - bone_mm) / 2, MEAT)] + core, start_c=START_C - TARGET_C, mirror=True)
-            axis = model.axis(length / 2000, 0, model.SIDE_NODES, PHYSICS.conductivity, PHYSICS.diffusivity)
-            s, along, seconds = cut.solver, axis.ones, 0.0
-            sides = cut.sides((PHYSICS.h_bath, 0.0), (PHYSICS.h_bath, 0.0))
-            while TARGET_C + min(s.T[i][0] for i in cut.meat_nodes) * along[0] < GOAL_C:
-                s.step(sides, model.BATH_STEP_S)
-                along = axis.relax(along, PHYSICS.h_bath, model.BATH_STEP_S)
-                seconds += model.BATH_STEP_S
-            row += [round(seconds / 60), pct(rule, seconds / 60)]
-        rows.append(row + [round(rule)])
-    section('The middle-bone rule on other steaks (classic minutes)',
-            table(['thickness mm', 'width x length mm', 'bone mm', 'marrow core', 'rule % off', 'marrow k 0.22', 'rule % off',
-                   'marrow k 0.42', 'rule % off', 'solid cortical', 'rule % off', 'rule min'], rows),
-            f'The rule narrows the width by {model.BONE_MIDDLE_FACTOR:g} bone widths. Positive: the rule is too long.')
+    rows, sensitivity = [], []
+    errors = {'middle': [], 'edge': []}
+    for t, width, length, b in CASES:
+        for position in errors:
+            steak = Steak(t, width_mm=width, length_mm=length, bone=position, bone_mm=b)
+            rule = planner(None, steak).minutes
+            reference = classic_reference(steak)
+            errors[position].append(100 * abs(rule / reference - 1))
+            rows.append([t, f'{width} x {length}', b, position, round(steak.heated_width_mm, 2),
+                         round(rule, 2), round(reference, 2), pct(rule, reference)])
+            if position == 'middle' and (t, width, length, b) in CASES[:8]:
+                row = [t, f'{width} x {length}', b]
+                for marrow in (MARROW_LOW, MARROW_HIGH, None):
+                    minutes = classic_reference(steak, marrow)
+                    row += [round(minutes, 2), pct(rule, minutes)]
+                sensitivity.append(row)
+    section('Classic pull time, mid-range marrow',
+            table(['thickness mm', 'width x length mm', 'rib mm', 'position', 'effective mm',
+                   'planner min', 'ADI min', '% off'], rows),
+            'Maximum absolute errors ' + ', '.join(f'{k} {max(v):.5f}%' for k, v in errors.items()) + '. '
+            'Centered and edge ribs span the thickness. These are fit and qualification cases, not measured cooks.')
+    section('Material uncertainty for a centered rib',
+            table(['thickness mm', 'width x length mm', 'rib mm', 'low k min', '% off', 'high k min',
+                   '% off', 'solid cortical min', '% off'], sensitivity),
+            f'Marrow k from {MARROW_K[0]} to {MARROW_K[1]} W/m K and solid bone are sensitivity cases. '
+            'The planner has no material selector.')
 
 
 if __name__ == '__main__':
     print('# The canonical bone-in ribeye\n')
+    defaults()
+    print('Longitudinal uncertainty. The 2-D section is at mid-length. A separate 1-D meat factor '
+          'approximates heat along the rib. It omits the different axial diffusivity in bone and fat '
+          'and end cooling of the uniform finish. Errors below compare with this approximation. '
+          'The additional difference from a full 3-D solution is unquantified.\n')
     volume_cm3 = MASS_KG / DENSITY * 1e6
     print(f'{MASS_KG} kg at {DENSITY:g} kg/m^3 is {volume_cm3:.0f} cm^3; at {THICKNESS_MM:g} mm thick, '
           f'{volume_cm3 / (THICKNESS_MM / 10):.0f} cm^2 of footprint, taken as {LENGTH_MM:g} x {WIDTH_MM:g} mm. '
           f'From {START_C:g} C to {TARGET_C:g} C.\n')
     classic_by_layout()
     pull_by_boost()
-    probe()
+    edge_pulls()
     rule_check()

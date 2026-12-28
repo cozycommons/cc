@@ -6,7 +6,7 @@ operational limits: [README.md](README.md).
 ## Components
 
 - `projects/commons/backend/analytics.py`: legacy `/track/pageview` plus bounded, versioned
-  `/track/events`. New identity comes from live Supabase Auth, not unsigned JWTs.
+  `/track/events`. New identity comes from the locally verified Supabase JWT, never an unverified one.
   New metrics exclude all legacy rows.
 - `projects/commons/web/src/analytics/RouteAnalytics.jsx`: route entry, navigation, auth
   transitions, visible-page heartbeat, and visibility return. Its shared event
@@ -80,6 +80,11 @@ older than 400 days. `analytics.route_inventory`, `analytics.route_usage` and
 `analytics.route_users` read only those tables and `analytics.users`.
 `analytics_route_usage_readiness()` checks the tables, RLS, grants and views and
 is chained into `dice_release_readiness()`.
+
+`0126_analytics_agents.sql` adds the `actor` column to `analytics.events` and
+`analytics.route_users`. `analytics_agent_users` holds test account ids: a trigger on
+`commons_test_accounts` adds each new one, and rows outlive the account.
+`analytics_agents_readiness()` is chained into `dice_release_readiness()`.
 
 Route templates come from FastAPI's `iter_route_contexts`, not
 `scope["route"].path_format`: FastAPI 0.162 includes routers lazily, so the

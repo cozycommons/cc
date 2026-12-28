@@ -19,7 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from commons_account.routes import current_user
 from sousvide import model
-from sousvide.routes import fit_slot
+from sousvide.routes import Core, ForecastInput, fit_slot, forecast_slot, plan_slot
 
 from . import roast
 from .store import CookConflict, Store
@@ -48,9 +48,10 @@ def rounded(value: float | None, step: float) -> float | None:
 @lru_cache(maxsize=256)
 def cached_plan(method: str, shape: str, thickness_mm: float, start_c: float, target_c: float, oven_c: float,
                 h: float, width_mm: float | None, length_mm: float | None, weight_g: float | None,
-                alpha: float | None) -> dict:
+                alpha: float | None, model_version: model.ModelVersion = 'v1') -> dict:
     steak = meat(shape, thickness_mm, start_c, width_mm, length_mm, weight_g, alpha)
-    out = roast.plan(steak, method, roast.Oven(oven_c, h), target_c)
+    with plan_slot():
+        out = roast.plan(steak, method, roast.Oven(oven_c, h), target_c, model_version)
     out['steak'] = {'width_mm': steak.width_mm and round(steak.width_mm),
                     'length_mm': steak.length_mm and round(steak.length_mm), 'h': h}
     return out
@@ -71,10 +72,29 @@ def roast_plan(
     length_mm: float | None = Query(None, ge=20, le=600),
     weight_g: float | None = Query(None, ge=100, le=10000),
     alpha: float | None = Query(None, ge=0.6, le=2.5, description='Diffusivity in 1e-7 m^2/s, from /sousvide/tune'),
+    model_version: model.ModelVersion = 'v1',
 ):
     return cached_plan(method, shape, round(thickness_mm), round(start_c * 2) / 2, round(target_c * 2) / 2,
                        round(oven_c), round(oven_h(fan, h), 1), rounded(width_mm, 5), rounded(length_mm, 5),
-                       rounded(weight_g, 10), rounded(alpha, 0.01))
+                       rounded(weight_g, 10), rounded(alpha, 0.01), model_version)
+
+
+OvenMinute = Annotated[float, Field(ge=0, le=720)]
+
+
+class OvenForecast(ForecastInput):
+    shape: Shape = 'slab'
+    thickness_mm: float = Field(ge=10, le=200)
+    minutes: float = Field(gt=0, le=720)
+    curve: list[tuple[OvenMinute, Core]] = Field(min_length=2, max_length=722)
+    readings: list[tuple[OvenMinute, Core]] = Field(max_length=720)
+    reached: bool = True
+
+
+@router.post('/roast/forecast')
+def roast_forecast(log: OvenForecast):
+    with forecast_slot():
+        return roast.forecast(**log.model_dump())
 
 
 class OvenCook(BaseModel):

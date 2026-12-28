@@ -4,7 +4,7 @@ import { TableDetail } from "../../../src/contracts/table.ts";
 import { BiteItem, BitesManifest } from "../../../src/contracts/watch.ts";
 import { dishFor, feedPool, proposeDishes, receipt, scoreOf, stepsFor } from "./bites";
 import { coreNode } from "../graph/core";
-import { dishOfDay, familyWeek, openPool } from "./openBites";
+import { dishOfDay, openPool, starterBites } from "./openBites";
 
 const fixture = BitesManifest.parse(JSON.parse(readFileSync("tests/fixtures/bites.json", "utf8")));
 const open = openPool;
@@ -41,15 +41,15 @@ describe("table bites", () => {
     expect(dishes[2].biteId).toBe("family-spilled-soup");
   });
 
-  test("the family week gives seven different days, starting on Monday", () => {
-    const week = [21, 22, 23, 24, 25, 26, 27].map((date) =>
-      [1, 2, 3].map((slot) => dishOfDay(slot, "cantonese", `2026-12-${date}`).id),
+  test("the starter bites give fourteen different days, starting on a Monday", () => {
+    const days = Array.from({ length: 14 }, (_, i) => new Date(Date.UTC(2026, 11, 21 + i)).toISOString().slice(0, 10)).map((day) =>
+      [1, 2, 3].map((slot) => dishOfDay(slot, "cantonese", day).id),
     );
-    expect(week[0]).toEqual(["family-no-sneaking-bites", "family-call-grandpa", "family-spilled-soup"]);
-    expect(week[6]).toEqual(["family-your-dads-smile", "family-not-that-spicy", "family-four-hour-soup"]);
-    expect(new Set(week.flat()).size).toBe(21);
-    expect(dishOfDay(1, "cantonese", "2026-12-28").id).toBe("family-no-sneaking-bites");
-    for (const dish of Object.values(familyWeek).flat(2)) {
+    expect(days[0]).toEqual(["family-no-sneaking-bites", "family-call-grandpa", "family-spilled-soup"]);
+    expect(days[6]).toEqual(["family-your-dads-smile", "family-not-that-spicy", "family-four-hour-soup"]);
+    expect(new Set(days.flat()).size).toBe(42);
+    expect(dishOfDay(1, "cantonese", "2027-01-04").id).toBe("family-no-sneaking-bites");
+    for (const dish of Object.values(starterBites).flat(2)) {
       for (const tag of dish.patternTags) expect(coreNode(`pattern:${tag}`), `${dish.id} ${tag}`).toBeTruthy();
     }
   });
@@ -61,6 +61,25 @@ describe("table bites", () => {
     expect(readings.some((line) => line.includes("一yì 杯bēi"))).toBe(true);
     expect(readings.some((line) => line.includes("一yí 份fèn"))).toBe(true);
     expect(readings.some((line) => line.includes("垃lè 圾sè"))).toBe(true);
+  });
+
+  test("played bites wait their turn: unseen first, then the oldest, and never because of today", () => {
+    const starters = { ...diner, feed: feedPool([]), prefer: ["syun3-laa1"] };
+    const played = (days: Record<string, string>) => proposeDishes({ ...starters, seen: new Map(Object.entries(days)) })[0].biteId;
+    const [first, ...rest] = open[0].filter((bite) => bite.lane === "cantonese").map((bite) => bite.id);
+    const all = Object.fromEntries([first, ...rest].map((id, i) => [id, `2026-12-${String(10 + i)}`]));
+    expect(played({ "family-beach-tomorrow": "2026-12-23" })).not.toBe("family-beach-tomorrow");
+    expect(played({ "family-beach-tomorrow": "2026-12-24" })).toBe("family-beach-tomorrow");
+    expect(played(all)).toBe(first);
+    const clip = proposeDishes(diner)[0].biteId;
+    expect(proposeDishes({ ...diner, seen: new Map([[clip, "2026-12-23"]]) })[0].biteId).not.toBe(clip);
+  });
+
+  test("no exercise comes twice in a row inside a bite", () => {
+    for (const bite of [...open.flat(), ...fixture.bites]) {
+      const asks = stepsFor(bite, bite.kind === "clip" ? [] : bite.phrases, open).map((step) => (step.type === "choose" ? step.ask : step.type));
+      asks.forEach((ask, i) => expect(ask, `${bite.id} ${i}`).not.toBe(asks[i - 1]));
+    }
   });
 
   test("a member without the family's clips gets an open dish for the same slot", () => {
