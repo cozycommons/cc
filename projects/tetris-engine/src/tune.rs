@@ -62,6 +62,11 @@ impl Default for TuneConfig {
 const LEAST: f64 = 1e-9;
 
 impl TuneConfig {
+    /// The first game that tuning with these options never plays. Compare weights from here on.
+    pub fn held_out(&self) -> u64 {
+        u64::from(self.first_game) + u64::from(self.steps) * u64::from(self.games)
+    }
+
     fn reach(&self, k: u32) -> f64 {
         self.perturbation / f64::from(k).powf(0.101)
     }
@@ -190,6 +195,10 @@ pub fn play_pairs(seeds: Range<u32>, sides: [&Weights; 2], config: &TuneConfig) 
     })
 }
 
+fn pieces(pairs: &[[Game; 2]]) -> u64 {
+    pairs.iter().flatten().map(|game| u64::from(game.pieces)).sum()
+}
+
 /// One measure on both sides, and the mean of candidate minus baseline over the pairs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Paired {
@@ -213,12 +222,36 @@ impl Paired {
     }
 }
 
+/// The share of decided pairs that the candidate won, with its 95% Wilson interval.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct WinRate {
+    pub rate: f64,
+    pub low: f64,
+    pub high: f64,
+}
+
+impl WinRate {
+    /// `None` if every pair was a tie.
+    pub fn of(wins: u32, losses: u32) -> Option<Self> {
+        let n = f64::from(wins) + f64::from(losses);
+        let (rate, z2) = (f64::from(wins) / n, 1.96 * 1.96);
+        let middle = (rate + z2 / (2.0 * n)) / (1.0 + z2 / n);
+        let margin = (z2 * (rate * (1.0 - rate) + z2 / (4.0 * n)) / n).sqrt() / (1.0 + z2 / n);
+        let (low, high) = ((middle - margin).max(0.0), (middle + margin).min(1.0));
+        (n > 0.0).then_some(Self { rate, low, high })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Comparison {
+    pub first_game: u32,
     pub games: u32,
     pub wins: u32,
     pub ties: u32,
     pub losses: u32,
+    pub win_rate: Option<WinRate>,
+    /// Placements that both sides made in all games.
+    pub pieces: u64,
     pub score: Paired,
     pub pieces_survived: Paired,
     pub attack_per_piece: Paired,
@@ -244,13 +277,17 @@ pub fn compare(
     let score_of = |game: &Game| game.score(config.pieces);
     let orders = pairs.iter().map(|[base, new]| score_of(new).total_cmp(&score_of(base)));
     let count = |order| orders.clone().filter(|found| *found == order).count() as u32;
+    let [wins, ties, losses] = [Ordering::Greater, Ordering::Equal, Ordering::Less].map(count);
     let score = Paired::of(&pairs, score_of);
     let pieces_survived = of(|game| game.pieces.into());
     Ok(Comparison {
+        first_game,
         games,
-        wins: count(Ordering::Greater),
-        ties: count(Ordering::Equal),
-        losses: count(Ordering::Less),
+        wins,
+        ties,
+        losses,
+        win_rate: WinRate::of(wins, losses),
+        pieces: pieces(&pairs),
         score,
         pieces_survived,
         attack_per_piece: of(|game| f64::from(game.attack) / f64::from(game.pieces)),
@@ -265,6 +302,8 @@ pub struct Step {
     pub first_game: u32,
     pub plus: f64,
     pub minus: f64,
+    /// Placements that both sides made in this step's games.
+    pub pieces: u64,
     pub weights: Weights,
 }
 
@@ -280,8 +319,7 @@ pub struct Summary {
 /// Each step moves all weights at once in a random direction and back, and follows the slope between.
 /// `top_out` is fixed, and every other weight stays between zero and twice its starting value.
 pub fn spsa(baseline: &Weights, config: &TuneConfig) -> Result<Summary, String> {
-    let games = u64::from(config.steps) * u64::from(config.games) + u64::from(config.eval_games);
-    config.check(u64::from(config.first_game) + games, &[baseline])?;
+    config.check(config.held_out() + u64::from(config.eval_games), &[baseline])?;
     let named = baseline.named();
     let limit = f64::from(Weights::LIMIT);
     let weights_at = |shares: [f64; Weights::COUNT]| {
@@ -311,7 +349,13 @@ pub fn spsa(baseline: &Weights, config: &TuneConfig) -> Result<Summary, String> 
         for (share, sign) in shares.iter_mut().zip(signs) {
             *share = (*share + step * sign).clamp(-1.0, 1.0);
         }
-        steps.push(Step { first_game, plus, minus, weights: weights_at(shares) });
+        steps.push(Step {
+            first_game,
+            plus,
+            minus,
+            pieces: pieces(&pairs),
+            weights: weights_at(shares),
+        });
         first_game += config.games;
     }
     let candidate = weights_at(shares);

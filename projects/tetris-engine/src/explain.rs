@@ -464,12 +464,14 @@ fn clear_kind(outcome: &LockOutcome) -> Option<ContinuationKind> {
     })
 }
 
-/// Names a move by its columns, or by its exact pose. `DC` has not met the T-Spin yet.
+/// Names a move by its columns, or by its exact pose. A spin goes by its name only for a rank that
+/// hears about such spins.
 fn name(choice: &Move, exact: bool, rank: RankTier) -> String {
     let cells = choice.piece.shape();
     let play = if choice.hold { "holding, then playing" } else { "playing" };
+    let lesson = if choice.piece.piece == Piece::T { Topic::TSpin } else { Topic::AllMini };
     let piece = match choice.piece.spin {
-        spin if spin == Spin::None || rank == RankTier::DC => format!("{:?}", choice.piece.piece),
+        spin if spin == Spin::None || rank < lesson.tier() => format!("{:?}", choice.piece.piece),
         Spin::Mini => format!("{:?}-Spin Mini", choice.piece.piece),
         _ => "T-Spin".into(),
     };
@@ -797,5 +799,34 @@ impl Compared<'_> {
                  {lost}{rising}."
             ),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::piece::{ActivePiece, Rotation};
+
+    #[test]
+    fn a_spin_is_named_once_its_lesson_starts() {
+        use RankTier::*;
+        for (piece, spin, named, first) in [
+            (Piece::S, Spin::Mini, "the S-Spin Mini", S),
+            (Piece::J, Spin::Mini, "the J-Spin Mini", S),
+            (Piece::T, Spin::Mini, "the T-Spin Mini", BA),
+            (Piece::T, Spin::Full, "the T-Spin", BA),
+        ] {
+            let active =
+                ActivePiece { spin, rotation: Rotation::East, ..ActivePiece::new(piece, 4, 1) };
+            let choice = Move { hold: false, piece: active };
+            for rank in [DC, BA, S, SSU] {
+                for exact in [false, true] {
+                    let text = name(&choice, exact, rank);
+                    let plain = format!("the {piece:?}");
+                    let wanted = if rank < first { &plain } else { named };
+                    assert!(text.contains(&format!("{wanted} in ")), "{rank:?}: {text}");
+                }
+            }
+        }
     }
 }

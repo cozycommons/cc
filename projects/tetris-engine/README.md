@@ -21,6 +21,7 @@ clock, I/O or UI, and only `serde` and `serde_json` as dependencies. A game adva
   `b2b` counts clears, so B2B x4 is `b2b == 5`; `b2b_level()` gives the game's number.
 - A combo multiplies the attack by `1 + 0.25 * combo`. A perfect clear adds 5 lines, and a Quad or
   spin through garbage 1. In the first 14 pieces an attack can cancel double.
+- Combo and `b2b` stop counting at 1,000, the most that a JSON request can hold.
 - Deliver one `Receive` for each positive entry of `LockOutcome::packets`: each has its own hole and
   a 20-frame trip. `clutch` says that the next piece only fitted above the stack.
 - Not modelled: gravity, margin time and the game's own piece and hole generators. The rules follow
@@ -48,6 +49,11 @@ clock, I/O or UI, and only `serde` and `serde_json` as dependencies. A game adva
 weights with SPSA and prints a JSON summary, always the same for the same options. Both sides get the
 same pieces, attacks and holes. The final comparison uses fresh games, and `beats_baseline` needs at
 least 1,000 pairs and a 95% interval above zero. Nothing changes `WEIGHTS`.
+
+`--depth 5` matches the default search depth. With `--candidate weights.json` nothing is tuned and
+the weights in that file play the baseline on the same held-out games that a tuning run with these
+`first_game`, `steps` and `games` would end with. Wins, losses and ties, the win rate of the decided
+pairs with its 95% Wilson interval, and pieces per second also go to stderr.
 
 ## Coaching
 
@@ -79,7 +85,7 @@ the built `.wasm` and `tetris-engine.mjs`, which loads it in a browser worker or
 
 ```sh
 cargo test --locked
-cargo run --release --example bench
+cargo run --release --example bench -- --depth 5
 node --test js/wasm.test.mjs   # builds the .wasm; needs the wasm32-unknown-unknown target
 scripts/build-wasm.sh          # rebuilds the copy the Arcade ships; --check only compares it
 ```
