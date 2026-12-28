@@ -846,7 +846,8 @@ class CozyEnvTests(unittest.TestCase):
         self.assertTrue(any("partial=1" in entry and "failed_key=B_KEY" in entry for entry in self.log))
 
     def test_add_storage_enforces_allowlisted_paths_and_verifies(self):
-        storages = []
+        persistent = []
+        file_mounts = []
         writes = []
 
         def api(token, method, path, body=None):
@@ -854,44 +855,55 @@ class CozyEnvTests(unittest.TestCase):
                 return self.apps
             if path == "/applications/a1/storages":
                 if method == "GET":
-                    return {"file_storages": [], "persistent_storages": storages}
+                    return {"file_storages": file_mounts, "persistent_storages": persistent}
                 writes.append(body)
-                storages.append(body)
+                (file_mounts if body["type"] == "file" else persistent).append(body)
                 return {"id": 1}
             raise AssertionError((method, path))
 
         with patch.object(cozy_env, "call", api):
             # Disallowed host path / traversal rejected before any API call
             self.assertEqual(
-                self.run_cli("add-storage", "backend", "--name", "bad",
+                self.run_cli("add-storage", "backend",
                              "--host-path", "/etc/shadow", "--mount-path", "/data", "--apply")[0],
                 1,
             )
             self.assertEqual(
-                self.run_cli("add-storage", "backend", "--name", "bad",
+                self.run_cli("add-storage", "backend",
                              "--host-path", "/var/lib/cozy-a/../etc", "--mount-path", "/data", "--apply")[0],
                 1,
             )
             # Preview makes no writes
             self.assertEqual(
-                self.run_cli("add-storage", "backend", "--name", "cozy-compute-data",
-                             "--host-path", "/var/lib/cozy-compute-data", "--mount-path", "/data")[0],
+                self.run_cli("add-storage", "backend",
+                             "--host-path", "/var/lib/cozy-fridge-cache", "--mount-path", "/var/lib/cozy-fridge-cache")[0],
                 0,
             )
             self.assertEqual(writes, [])
-            # Apply writes and verifies; second call is idempotent
+            # Apply directory bind mount (Coolify type=file, is_directory=True) and persistent volume
             self.assertEqual(
-                self.run_cli("add-storage", "backend", "--name", "cozy-compute-data",
-                             "--host-path", "/var/lib/cozy-compute-data", "--mount-path", "/data", "--apply")[0],
+                self.run_cli("add-storage", "backend",
+                             "--host-path", "/var/lib/cozy-fridge-cache", "--mount-path", "/var/lib/cozy-fridge-cache",
+                             "--apply")[0],
                 0,
             )
             self.assertEqual(
-                self.run_cli("add-storage", "backend", "--name", "cozy-compute-data",
-                             "--host-path", "/var/lib/cozy-compute-data", "--mount-path", "/data", "--apply")[0],
+                self.run_cli("add-storage", "backend",
+                             "--name", "compute-data", "--mount-path", "/data", "--apply")[0],
                 0,
             )
-        self.assertEqual(len(writes), 1)
-        self.assertEqual(writes[0]["type"], "persistent")
+            # Duplicate mount path is an idempotent no-op
+            self.assertEqual(
+                self.run_cli("add-storage", "backend",
+                             "--name", "compute-data", "--mount-path", "/data", "--apply")[0],
+                0,
+            )
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(writes[0], {
+            "type": "file", "is_directory": True,
+            "fs_path": "/var/lib/cozy-fridge-cache", "mount_path": "/var/lib/cozy-fridge-cache",
+        })
+        self.assertEqual(writes[1], {"type": "persistent", "name": "compute-data", "mount_path": "/data"})
 
 
 if __name__ == "__main__":
