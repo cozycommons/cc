@@ -7,18 +7,32 @@ pub(super) struct Contender {
     pub bot: DealFishBot,
 }
 
-/// Reads `gen0`, `gen1` or upgrades joined with `+`, then an optional `@FILE` for another network.
+/// Reads `gen0`, `gen1` or settings joined with `+`, then an optional `@FILE` for another network.
 pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender, String> {
     let (parts, file) = spec.split_once('@').map_or((spec, None), |(a, b)| (a, Some(b)));
     let mut up = Upgrades::GEN0;
     for part in parts.split('+') {
-        match part {
+        let (name, value) = part.split_once('=').unwrap_or((part, ""));
+        let number = || value.parse::<f64>().map_err(|_| format!("bad value in {part}"));
+        match name {
             "gen0" => up = Upgrades::GEN0,
             "gen1" => up = Upgrades::GEN1,
-            "endgame" => up.endgame = true,
             "payments" => up.payments = true,
+            "replace" => up.endgame = Endgame::Replace,
+            "pool" => up.endgame = Endgame::Pool,
+            "margin" => up.bar.margin = number()?,
+            "errors" => up.bar.errors = number()?,
+            "gap" => (up.bar.gap, up.bar.in_odds) = (number()?, true),
+            "window" => up.window = number()?,
+            "noise" => up.style.noise = number()?,
+            "shared" => up.style.shared = true,
+            "pass" => up.worlds.0 = number()? as usize,
+            "worlds" => up.worlds.1 = number()? as usize,
             _ => return Err(format!("unknown engine {part}")),
         }
+    }
+    if up.worlds.0 < 2 || up.worlds.1 < up.worlds.0 {
+        return Err(format!("{spec} deals too few worlds"));
     }
     let net = match file {
         Some(path) => {

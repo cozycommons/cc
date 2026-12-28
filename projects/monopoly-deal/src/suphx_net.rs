@@ -52,7 +52,7 @@
 //! The target projection reads the largest belief and the mean board over the opponents the action hits. These
 //! networks see `features_v2.rs` instead of `features.rs`.
 
-use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, WORLDS};
+use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, Style, WORLDS};
 use crate::bots::Bot;
 use crate::cards::Ruleset;
 use crate::coach::opponent_radar;
@@ -67,6 +67,8 @@ use std::sync::Arc;
 pub mod experiments;
 #[cfg(not(target_arch = "wasm32"))]
 mod audit;
+#[cfg(not(target_arch = "wasm32"))]
+mod export;
 #[cfg(not(target_arch = "wasm32"))]
 mod head_to_head;
 #[cfg(not(target_arch = "wasm32"))]
@@ -115,6 +117,17 @@ fn f16_to_f32(bits: u16) -> f32 {
         31 => f32::from_bits(sign | 0x7F80_0000 | fraction << 13),
         _ => f32::from_bits(sign | (exponent + 112) << 23 | fraction << 13),
     }
+}
+
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn f32_to_f16(x: f32) -> u16 {
+    let bits = x.to_bits();
+    let sign = (bits >> 16 & 0x8000) as u16;
+    let exponent = (bits >> 23 & 0xFF) as i32 - 112;
+    if exponent <= 0 {
+        return sign | (x.abs() * 16_777_216.0).round() as u16;
+    }
+    sign | (((exponent as u32) << 10) + ((bits & 0x7F_FFFF) >> 13) + (bits >> 12 & 1)) as u16
 }
 
 struct Reader<'a> {
@@ -499,12 +512,12 @@ impl SuphxNet {
     }
 
     /// `seat`'s win odds in each state.
-    pub(crate) fn win_probs(&self, states: &[GameState], seat: usize) -> Vec<f64> {
+    pub(crate) fn win_probs(&self, states: &[&GameState], seat: usize) -> Vec<f64> {
         self.seat_odds(states, seat).into_iter().map(|odds| odds[0] as f64).collect()
     }
 
     /// Everyone's win odds in each state, `seat` first and then clockwise.
-    pub(crate) fn seat_odds(&self, states: &[GameState], seat: usize) -> Vec<Vec<f32>> {
+    pub(crate) fn seat_odds(&self, states: &[&GameState], seat: usize) -> Vec<Vec<f32>> {
         let mut out = Vec::with_capacity(states.len());
         for group in states.chunks(8) {
             let mut x = [[0.0; 8]; OBS_DIM];
@@ -597,30 +610,100 @@ impl SuphxNet {
 /// A line this likely to win now is played without asking the network.
 const SURE_LETHAL: f64 = 0.70;
 const CANDIDATES: usize = 4;
-/// Moves whose score trails the leader's by more than this are not searched.
-const WINDOW: f64 = 0.6;
-/// A rival must beat the leader by this much, plus one standard error, plus a share of its score gap.
-const MARGIN: f64 = 0.01;
-const GAP_SHARE: f64 = 0.05;
 /// A flip must add this much before a wild moves, and never more than `FLIP_LIMIT` times between plays.
 const FLIP_GAIN: f64 = 0.02;
 const FLIP_LIMIT: u8 = 4;
 /// Share of the network's win odds in the blend with the planner's.
 const NET_WIN_SHARE: f64 = 0.65;
 
-/// What the reply search adds to the first champion. Each part can be measured on its own.
+/// What a rival must show before it replaces the leader, in win chance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Bar {
+    pub margin: f64,
+    /// Standard errors of the paired gain.
+    pub errors: f64,
+    /// Share of the score gap.
+    pub gap: f64,
+    /// Whether the gap counts as win chance rather than log-odds.
+    pub in_odds: bool,
+}
+
+/// What a close race between two sets and two sets gets on top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Endgame {
+    Off,
+    /// The second round's verdict alone counts.
+    Replace,
+    /// Both rounds count alike.
+    Pool,
+}
+
+/// How the reply search works. Each part can be measured on its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Upgrades {
-    /// Two sets against two sets are played out for a second round.
-    pub endgame: bool,
+    pub endgame: Endgame,
     /// Payments are searched too.
     pub payments: bool,
+    pub bar: Bar,
+    /// Moves whose score trails the leader's by more than this are not searched.
+    pub window: f64,
+    pub style: Style,
+    /// Worlds in one pass and in all. Between passes, moves that are clearly beaten drop out.
+    pub worlds: (usize, usize),
 }
 
 impl Upgrades {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) const GEN0: Self = Self { endgame: false, payments: false };
-    pub(crate) const GEN1: Self = Self { endgame: true, payments: true };
+    pub(crate) const GEN0: Self = Self {
+        endgame: Endgame::Off,
+        payments: false,
+        bar: Bar { margin: 0.01, errors: 1.0, gap: 0.05, in_odds: false },
+        window: 0.6,
+        style: Style::STREAM,
+        worlds: (WORLDS, WORLDS),
+    };
+    pub(crate) const GEN1: Self = Self { endgame: Endgame::Replace, payments: true, ..Self::GEN0 };
+}
+
+/// What the search saw of each move it played out.
+#[derive(Clone, Debug)]
+pub(crate) struct Study {
+    pub picks: Vec<usize>,
+    /// The owner's win chance per world. Entry `k` belongs to `picks[k]`.
+    pub values: Vec<Vec<f64>>,
+    /// Everyone's mean win chance per pick, owner first.
+    pub seats: Vec<Vec<f64>>,
+}
+
+impl Study {
+    fn new(picks: Vec<usize>) -> Self {
+        let n = picks.len();
+        Self { picks, values: vec![Vec::new(); n], seats: vec![Vec::new(); n] }
+    }
+
+    fn add(&mut self, picks: &[usize], odds: Vec<Vec<Vec<f32>>>) {
+        for (&k, worlds) in picks.iter().zip(odds) {
+            let old = self.values[k].len() as f64;
+            let all = old + worlds.len() as f64;
+            self.seats[k].resize(worlds[0].len(), 0.0);
+            for (i, mean) in self.seats[k].iter_mut().enumerate() {
+                *mean = (*mean * old + worlds.iter().map(|p| p[i] as f64).sum::<f64>()) / all;
+            }
+            self.values[k].extend(worlds.iter().map(|p| p[0] as f64));
+        }
+    }
+
+    /// Averages pick `k` with what a later round made of it in the same worlds.
+    fn pool(&mut self, k: usize, late: &Self, j: usize) {
+        self.values[k].truncate(late.values[j].len());
+        self.values[k].iter_mut().zip(&late.values[j]).for_each(|(x, y)| *x = 0.5 * (*x + y));
+        self.seats[k].iter_mut().zip(&late.seats[j]).for_each(|(x, y)| *x = 0.5 * (*x + y));
+    }
+
+    /// Gain of pick `a` over pick `b` in the worlds both have seen, with its standard error.
+    fn gain(&self, a: usize, b: usize) -> (f64, f64) {
+        let n = self.values[a].len().min(self.values[b].len());
+        paired(&self.values[a][..n], &self.values[b][..n])
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -672,6 +755,8 @@ pub struct Rating {
     scores: Vec<f64>,
     calibration: (f64, f64),
     pub(crate) planner_wp: Vec<f64>,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) study: Option<Study>,
 }
 
 fn is_flip(a: Action) -> bool {
@@ -809,7 +894,7 @@ impl DealFishBot {
             let mut next = world.clone();
             next.step(legal[i]);
             if next.is_terminal() || next.decision_player() != me { continue; }
-            let delta = logit(net.win_probs(std::slice::from_ref(&next), me)[0]) - logit(eval.win_prob as f64);
+            let delta = logit(net.win_probs(&[&next], me)[0]) - logit(eval.win_prob as f64);
             score[i] += weight * value * delta.clamp(-1.0, 1.0);
         }
     }
@@ -870,7 +955,7 @@ impl DealFishBot {
                 next.flips_left = 0;
                 next
             }));
-            let odds: Vec<f64> = net.win_probs(&layouts, state.decision_player()).into_iter().map(logit).collect();
+            let odds: Vec<f64> = net.win_probs(&layouts.iter().collect::<Vec<_>>(), state.decision_player()).into_iter().map(logit).collect();
             for (lift, after) in lifts.iter_mut().zip(&odds[1..]) {
                 *lift = (1.0 - NET_WIN_SHARE) * *lift + NET_WIN_SHARE * (after - odds[0]);
             }
@@ -900,13 +985,14 @@ impl DealFishBot {
         score: &mut [f64],
         neural: bool,
         question_flips: bool,
-    ) -> usize {
+    ) -> (usize, Option<Study>) {
+        let up = self.up;
         let flip = is_flip(legal[best]);
-        if (flip && !question_flips) || (!self.up.payments && matches!(state.decision, PendingDecision::PayDebt { .. })) {
-            return best;
+        if (flip && !question_flips) || (!up.payments && matches!(state.decision, PendingDecision::PayDebt { .. })) {
+            return (best, None);
         }
         let close = |&i: &usize| {
-            i != best && apex.deep[i] && apex.twin[i] == i && !is_flip(legal[i]) && score[i] > score[best] - WINDOW
+            i != best && apex.deep[i] && apex.twin[i] == i && !is_flip(legal[i]) && score[i] > score[best] - up.window
         };
         let mut picks: Vec<usize> = (0..legal.len()).filter(close).collect();
         // A flip always has to beat the best real play, however far ahead it looks.
@@ -918,38 +1004,74 @@ impl DealFishBot {
         picks.truncate(CANDIDATES - 1);
         picks.insert(0, best);
         if picks.len() < 2 {
-            return best;
+            return (best, None);
         }
-        let net = self.net.as_deref().filter(|_| neural);
-        let games = self.apex.playouts(state, legal, &picks, WORLDS);
-        let all: Vec<usize> = (0..picks.len()).collect();
-        let values = games.values(net, &all, 1);
-
         let base = score[best];
-        let gap = |k: usize| base - score[picks[k]];
-        let lead = |(gain, error): (f64, f64), k: usize| gain - MARGIN - GAP_SHARE * gap(k) - error;
-        let mut gains: Vec<(f64, f64)> = values.iter().map(|v| paired(v, &values[0])).collect();
+        let p = from_logit(base).clamp(0.05, 0.95);
+        let slope = p * (1.0 - p);
+        let gaps: Vec<f64> = picks.iter().map(|&i| base - score[i]).collect();
+        let share = up.bar.gap * if up.bar.in_odds { slope } else { 1.0 };
+        let lead = |(gain, error): (f64, f64), k: usize| gain - up.bar.margin - share * gaps[k] - up.bar.errors * error;
+
+        let net = self.net.as_deref().filter(|_| neural);
+        let (pass, most) = up.worlds;
+        let mut games = self.apex.playouts(state, legal, &picks, most, up.style);
+        let mut study = Study::new(picks.clone());
+        let mut live: Vec<usize> = (0..picks.len()).collect();
+        let mut dealt = 0;
+        while dealt < most && live.len() > 1 {
+            let span = dealt..(dealt + pass).min(most);
+            dealt = span.end;
+            study.add(&live, games.advance(net, &live, span));
+            if dealt < most {
+                let ahead = |a: usize, b: usize| {
+                    let (gain, error) = study.gain(a, b);
+                    gain - share * (gaps[a] - gaps[b]) > 2.0 * error.max(0.01)
+                };
+                live = live.iter().copied().filter(|&b| !live.iter().any(|&a| ahead(a, b))).collect();
+            }
+        }
+        let mut gains: Vec<(f64, f64)> = (0..picks.len()).map(|k| study.gain(k, 0)).collect();
         let mut finalists = 1..picks.len();
-        if self.up.endgame && Self::tight_race(state, state.decision_player()) {
-            let k = finalists.max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
-            let pair = games.values(net, &[0, k], 2);
-            gains[k] = paired(&pair[1], &pair[0]);
+        if up.endgame != Endgame::Off && Self::tight_race(state, state.decision_player()) {
+            let k = finalists.clone().max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
+            let both = study.values[0].len().min(study.values[k].len());
+            let mut late = Study::new(vec![picks[0], picks[k]]);
+            late.add(&[0, 1], games.advance(net, &[0, k], 0..both));
+            gains[k] = match up.endgame {
+                Endgame::Pool => {
+                    study.pool(0, &late, 0);
+                    study.pool(k, &late, 1);
+                    study.gain(k, 0)
+                }
+                _ => late.gain(1, 0),
+            };
             finalists = k..k + 1;
         }
-        let mut winner = (best, 0.0);
+        let mut winner = (0, 0.0);
         for k in finalists {
             let sure = lead(gains[k], k);
             if sure > winner.1 {
-                winner = (picks[k], sure);
+                winner = (k, sure);
             }
         }
-        let winner = winner.0;
-        let p = from_logit(base).clamp(0.05, 0.95);
-        let shifted: Vec<f64> = (1..picks.len()).map(|k| base + 0.5 * (gains[k].0 / (p * (1.0 - p)) - gap(k))).collect();
-        picks[1..].iter().zip(shifted).for_each(|(&i, s)| score[i] = s);
+        let winner = picks[winner.0];
+        for k in 1..picks.len() {
+            score[picks[k]] = base + 0.5 * (gains[k].0 / slope - gaps[k]);
+        }
         let rest = picks.iter().filter(|&&i| i != winner).map(|&i| score[i]).fold(f64::NEG_INFINITY, f64::max);
         score[winner] = score[winner].max(rest + 0.01);
-        winner
+        (winner, Some(study))
+    }
+
+    /// Plays out one move alone, for its value.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn study_alone(&self, state: &GameState, legal: &[Action], pick: usize) -> Study {
+        let worlds = self.up.worlds.1;
+        let mut study = Study::new(vec![pick]);
+        let mut games = self.apex.playouts(state, legal, &[pick], worlds, self.up.style);
+        study.add(&[0], games.advance(self.net.as_deref(), &[0], 0..worlds));
+        study
     }
 
     /// Rates `legal` for the player deciding. Moves in `focus` are always looked at closely.
@@ -1053,9 +1175,10 @@ impl DealFishBot {
             let rest = (0..legal.len()).filter(|&j| j != best).map(|j| score[j]).fold(f64::NEG_INFINITY, f64::max);
             score[best] = score[best].max(rest + 0.01);
         }
+        let mut study = None;
         let settled_play = roams && !is_flip(legal[best]);
         if matches!(mode, Mode::Search | Mode::Roam) && !settled_play && !lethal.is_some_and(|(_, p)| p >= SURE_LETHAL) && apex.utility[best].abs() < 0.9999 {
-            best = self.search(state, legal, &apex, best, &mut score, eval.is_some(), mode == Mode::Search);
+            (best, study) = self.search(state, legal, &apex, best, &mut score, eval.is_some(), mode == Mode::Search);
         }
         if let Some((i, p)) = lethal.filter(|&(_, p)| p >= SURE_LETHAL) {
             score[i] = score[i].max(score[best] + 0.01).max(logit(p));
@@ -1093,6 +1216,7 @@ impl DealFishBot {
             net: self.net.clone().filter(|_| eval.is_some() && !settled),
             scores: score,
             calibration: (slope, bias),
+            study,
             planner_wp: apex.utility.iter().map(|&u| from_logit(self.apex.win_logit(state, u))).collect(),
             eval,
         }
@@ -1133,16 +1257,6 @@ fn calibration(ruleset: Ruleset, players: usize, mode: Mode) -> (f64, f64) {
 pub(crate) mod tests {
     use super::*;
     use crate::cards::CardKind;
-
-    fn f32_to_f16(x: f32) -> u16 {
-        let bits = x.to_bits();
-        let sign = (bits >> 16 & 0x8000) as u16;
-        let exponent = (bits >> 23 & 0xFF) as i32 - 112;
-        if exponent <= 0 {
-            return sign | (x.abs() * 16_777_216.0).round() as u16;
-        }
-        sign | (((exponent as u32) << 10) + ((bits & 0x7F_FFFF) >> 13) + (bits >> 12 & 1)) as u16
-    }
 
     struct Writer {
         out: Vec<u8>,

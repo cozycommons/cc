@@ -171,7 +171,7 @@ mod tests {
         let s = GameState::new(net.ruleset, 4, 42);
         let legal = s.legal_actions();
         let base = net.evaluate(&s, 0, &legal);
-        assert!((base.win_prob as f64 - net.win_probs(std::slice::from_ref(&s), 0)[0]).abs() < 1e-5);
+        assert!((base.win_prob as f64 - net.win_probs(&[&s], 0)[0]).abs() < 1e-5);
         let probe = Probe::new(&net, &s, &legal);
         let no_blocks = probe.without(Concept::Blocks);
         for (i, &p) in no_blocks.belief_probs.iter().enumerate() {

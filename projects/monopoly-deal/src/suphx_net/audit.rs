@@ -5,7 +5,13 @@ use crate::describe::describe_action;
 use crate::json::json_str;
 use std::collections::BTreeMap;
 
-const DEEP_WORLDS: usize = 128;
+const DEEP_WORLDS: usize = 64;
+const STYLES: [(&str, Style); 4] = [
+    ("", Style::STREAM),
+    ("s", Style { noise: 2.5, shared: true }),
+    ("q", Style { noise: 1.0, shared: true }),
+    ("z", Style { noise: 0.0, shared: true }),
+];
 
 fn list(values: impl IntoIterator<Item = f64>) -> String {
     let texts: Vec<String> = values.into_iter().map(|v| format!("{v:.4}")).collect();
@@ -50,12 +56,16 @@ fn examine(bot: &DealFishBot, net: &SuphxNet, s: &GameState, seed: u64, ply: usi
     text += &format!(",\"class\":[{}]", picks.iter().map(|&i| json_str(move_class(s, legal[i]))).collect::<Vec<_>>().join(","));
     text += &format!(",\"score\":{}", list(picks.iter().map(|&i| prior.scores[i])));
     for worlds in [WORLDS, DEEP_WORLDS] {
-        let games = bot.apex.playouts(s, &legal, &picks, worlds);
-        for rounds in [1, 2] {
-            let v = games.values(Some(net), &all, rounds);
-            let mean = |v: &Vec<f64>| v.iter().sum::<f64>() / v.len() as f64;
-            text += &format!(",\"v{worlds}r{rounds}\":{}", list(v.iter().map(mean)));
-            text += &format!(",\"e{worlds}r{rounds}\":{}", list(v.iter().map(|x| paired(x, &v[0]).1)));
+        for (tag, style) in STYLES {
+            let mut games = bot.apex.playouts(s, &legal, &picks, worlds, style);
+            for rounds in [1, 2] {
+                let mut study = Study::new(picks.clone());
+                study.add(&all, games.advance(Some(net), &all, 0..worlds));
+                let v = study.values;
+                let mean = |v: &Vec<f64>| v.iter().sum::<f64>() / v.len() as f64;
+                text += &format!(",\"v{worlds}r{rounds}{tag}\":{}", list(v.iter().map(mean)));
+                text += &format!(",\"e{worlds}r{rounds}{tag}\":{}", list(v.iter().map(|x| paired(x, &v[0]).1)));
+            }
         }
     }
     let ends: Vec<Vec<f64>> = picks
