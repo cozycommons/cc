@@ -502,3 +502,40 @@ def test_metrics_show_the_split_of_a_real_upload(tmp_path, monkeypatch):
     assert phases['samples'] == 1
     assert parts[0] >= 1500 and parts[1] >= 40 and parts[2] >= 40, parts
     assert abs(sum(parts) - report['totals']['avg_thaw_ms']) <= 2
+
+
+def test_usage_writer_coalesces_batches_and_bounds_queue():
+    from fridge.store import UsageWriter
+
+    rpc_calls = []
+
+    class FakeClient:
+        def rpc(self, name, payload):
+            rpc_calls.append((name, dict(payload)))
+            return SimpleNamespace(execute=lambda: None)
+
+    client = FakeClient()
+    writer = UsageWriter(max_pending=5, batch_max=64)
+    sample = {
+        'p_owner_user_id': 'u1',
+        'p_app': 'arcade',
+        'p_endpoint': 'fridge_content',
+        'p_library_label': 'clips',
+        'p_hot_hits': 1,
+        'p_cold_thaws': 0,
+        'p_evictions': 0,
+        'p_bytes_thawed': 0,
+        'p_bytes_served': 100,
+        'p_thaw_ms': 0,
+        'p_thaw_samples': 0,
+    }
+    # Enqueue 8 identical items before starting the worker thread: max_pending=5 bounds queue and drops 3.
+    for _ in range(8):
+        writer.put(client, dict(sample))
+    assert writer.dropped == 3
+    assert writer.flush(timeout=2) is True
+    # All 5 accepted entries coalesce into a single RPC with summed counters.
+    assert len(rpc_calls) == 1
+    assert rpc_calls[0][0] == 'fridge_record_usage'
+    assert rpc_calls[0][1]['p_hot_hits'] == 5
+    assert rpc_calls[0][1]['p_bytes_served'] == 500

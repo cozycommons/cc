@@ -371,11 +371,23 @@ func (f *Freezer) Download(ctx context.Context, rel, dst string, size int64, sha
 		return err
 	}
 	h := sha256.New()
-	_, err = io.CopyBuffer(io.MultiWriter(out, h), io.NewSectionReader(obj, 0, size), make([]byte, copyBufferSize))
+	var src io.Reader = io.NewSectionReader(obj, 0, size)
+	var streamCloser io.Closer
+	if s, ok := obj.(remote.Streamer); ok {
+		rc := s.Stream(ctx, 0, size)
+		streamCloser = rc
+		src = rc
+	}
+	n, err := io.CopyBuffer(io.MultiWriter(out, h), src, make([]byte, copyBufferSize))
+	if streamCloser != nil {
+		if cerr := streamCloser.Close(); err == nil {
+			err = cerr
+		}
+	}
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
-	if err == nil && hex.EncodeToString(h.Sum(nil)) != sha {
+	if err == nil && (n != size || hex.EncodeToString(h.Sum(nil)) != sha) {
 		err = fmt.Errorf("%w: %s", ErrMismatch, rel)
 	}
 	if err != nil {

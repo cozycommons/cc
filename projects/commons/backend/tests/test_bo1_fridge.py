@@ -737,3 +737,121 @@ def test_an_index_that_stays_cold_asks_the_browser_to_retry(monkeypatch, tmp_pat
     monkeypatch.setattr(fridge_routes, "open_members", open_cold)
     reply = client.get("/arcade/bo1/fridge/game/a.ff", headers=headers)
     assert (reply.status_code, reply.json(), reply.headers["retry-after"]) == (503, {"error": {"code": "thawing"}}, "5")
+
+
+def test_bo1_fridge_streams_first_ready_slice_before_later_cold_slice_finishes(monkeypatch, tmp_path):
+    chunk0 = b"0000111122223333"
+    chunk1 = b"AAAABBBBCCCCDDDD"
+    index = {
+        "version": 1,
+        "game": "bo1",
+        "chunk_bytes": 16,
+        "areas": {
+            "game": {
+                "files": [
+                    {
+                        "path": "images.pak",
+                        "size": len(chunk0) + len(chunk1),
+                        "sha256": hashlib.sha256(chunk0 + chunk1).hexdigest(),
+                        "chunk_bytes": 16,
+                        "chunks": [
+                            {"path": "_chunks/game/images.pak.c0000", "size": len(chunk0), "sha256": hashlib.sha256(chunk0).hexdigest()},
+                            {"path": "_chunks/game/images.pak.c0001", "size": len(chunk1), "sha256": hashlib.sha256(chunk1).hexdigest()},
+                        ],
+                    }
+                ],
+            },
+        },
+    }
+    lib_files = {
+        INDEX_MEMBER_PATH: json.dumps(index).encode("utf-8"),
+        "_chunks/game/images.pak.c0000": chunk0,
+        "_chunks/game/images.pak.c0001": chunk1,
+    }
+    real_wait_for = fridge_routes.wait_for
+    libs = [{"id": "lib-alice", "owner_user_id": "alice", "app": "arcade", "label": "bo1-360", "published_at": "2026-12-21T00:00:00Z"}]
+    store = _setup_fake_fridge(monkeypatch, tmp_path, libs, {"lib-alice": lib_files})
+    cfg = fridge_routes.cache_config(None)
+    # Keep real wait_for, mark chunk0 hot on disk, and hold chunk1 cold until chunk0 is streamed!
+    c0_id = fridge_cache.item_id("lib-alice", "_chunks/game/images.pak.c0000")
+    c1_id = fridge_cache.item_id("lib-alice", "_chunks/game/images.pak.c0001")
+    idx_id = fridge_cache.item_id("lib-alice", INDEX_MEMBER_PATH)
+    for iid, data in ((idx_id, lib_files[INDEX_MEMBER_PATH]), (c0_id, chunk0)):
+        p = cfg.item_path(iid)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        store.rows[iid] = {"item_id": iid, "state": "hot", "size": len(data), "bytes_ready": len(data)}
+
+    orig_open = fridge_routes.open_members
+
+    def open_c1_cold(*args, **kwargs):
+        rows = orig_open(*args, **kwargs)
+        for row in rows:
+            if row.get("item_id") == c1_id:
+                row.update(state="queued", bytes_ready=0)
+                store.rows[c1_id] = dict(row)
+        return rows
+
+    monkeypatch.setattr(fridge_routes, "open_members", open_c1_cold)
+    monkeypatch.setattr(fridge_routes, "wait_for", real_wait_for)
+    client = _make_client(store, user_id="alice")
+    tok = client.post("/arcade/bo1/fridge/token").json()["token"]
+
+    async def stream_progressive():
+        status = None
+        received = bytearray()
+        saw_chunk0_while_c1_cold = False
+        body_sent = False
+        done = asyncio.Event()
+
+        async def receive():
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await done.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            nonlocal status, saw_chunk0_while_c1_cold
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            elif message["type"] == "http.response.body":
+                body = message.get("body", b"")
+                if body:
+                    received.extend(body)
+                if not saw_chunk0_while_c1_cold and bytes(received) == chunk0:
+                    assert store.rows[c1_id]["state"] == "queued"
+                    saw_chunk0_while_c1_cold = True
+                    # Now thaw chunk1 and ring the bell!
+                    p1 = cfg.item_path(c1_id)
+                    p1.parent.mkdir(parents=True, exist_ok=True)
+                    p1.write_bytes(chunk1)
+                    store.rows[c1_id].update(state="hot", bytes_ready=len(chunk1))
+                    bytes_landed.ring(c1_id)
+                if not message.get("more_body", False):
+                    done.set()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/arcade/bo1/fridge/game/images.pak",
+            "raw_path": b"/arcade/bo1/fridge/game/images.pak",
+            "query_string": b"",
+            "headers": [
+                (b"host", b"testserver"),
+                (b"x-cozy-fridge-token", tok.encode()),
+                (b"range", b"bytes=0-31"),
+            ],
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+        }
+        await asyncio.wait_for(client.app(scope, receive, send), timeout=5.0)
+        assert status == 206
+        assert saw_chunk0_while_c1_cold is True
+        return bytes(received)
+
+    assert asyncio.run(stream_progressive()) == chunk0 + chunk1

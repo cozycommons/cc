@@ -550,3 +550,46 @@ func TestStreamMemberUsesDirectCatalogRangeAndCachesRemoteID(t *testing.T) {
 		t.Fatalf("stale fallback: opens=%d readAts=%d", lr.opens, lr.readAts)
 	}
 }
+
+func TestDownloadUsesContinuousStreamInsteadOfReadAtLoop(t *testing.T) {
+	root := t.TempDir()
+	home := t.TempDir()
+	k := testKeys(t)
+	f, err := Open(remote.Local{Root: root}, k, home, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	src := filepath.Join(t.TempDir(), "payload.bin")
+	payload := bytes.Repeat([]byte("fridge-continuous-stream-"), 1024)
+	write(t, src, payload)
+	s, err := f.Freeze(ctx, src, FreezeOptions{Namespace: "games/test", Name: "stream-dl", Class: "regenerable"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err := f.Resolve(s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	lr := &locatorRemote{
+		Remote:  remote.Local{Root: root},
+		scope:   "drive:test",
+		idByRel: map[string]string{},
+		byID:    map[string][]byte{},
+	}
+	f.Remote = lr
+
+	dst := filepath.Join(t.TempDir(), "downloaded.cold")
+	if err := f.Download(ctx, o.RemotePath, dst, o.Packed, o.SHA256); err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if lr.streams != 1 || lr.readAts != 0 {
+		t.Fatalf("expected 1 continuous stream and 0 ReadAt calls, got streams=%d readAts=%d", lr.streams, lr.readAts)
+	}
+	st, err := os.Stat(dst)
+	if err != nil || st.Size() != o.Packed {
+		t.Fatalf("downloaded size = %v, %v", st, err)
+	}
+}
