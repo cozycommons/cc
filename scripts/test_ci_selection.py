@@ -41,6 +41,56 @@ TEST_FILES = [
 
 
 class SelectionTests(unittest.TestCase):
+    def test_ops_and_standalone_projects_only_need_always_on_jobs(self):
+        for path in [
+            "scripts/ghcr-deploy.py", "scripts/ghcr-sync.py", "scripts/vps-watch.py", "scripts/vps_disk.py",
+            "scripts/vps-metrics-log.sh", "scripts/cozy-env.py", "scripts/cozy-rollback.py", "scripts/cozy-tester.py",
+            "scripts/arcade-watch.py", "scripts/arcade-browser-canary.mjs", "scripts/arcade-staging/deploy.py",
+            "scripts/deploy-metrics.py", "scripts/prune-ghcr-versions.py", "scripts/verify-backups.py",
+            "scripts/offsite-backup.py", "scripts/offsite-backup-run.sh", "scripts/test_new_ops.py",
+            "scripts/test_ghcr_deploy.py", "scripts/test_vps_watch.py", "scripts/scan-dependencies.sh",
+            "projects/tetris-engine/src/lib.rs", "projects/monopoly-deal/Cargo.toml", "projects/loop/main.js",
+            "projects/vpn/gateway.py",
+        ]:
+            with self.subTest(path=path):
+                plan = ci.select([path], TEST_FILES)
+                self.assertEqual([job for job in ci.JOBS if plan[job]], [])
+
+    def test_scripts_with_runtime_consumers_keep_their_suites(self):
+        for name in ("arcade-publish.py", "import-arcade-package.py"):
+            plan = ci.select(["scripts/" + name], TEST_FILES)
+            self.assertEqual(plan["backend_projects"], ["arcade"])
+        for name in ("migrations.py", "test_migrations.py", "ci-rest-proxy.py"):
+            plan = ci.select(["scripts/" + name], TEST_FILES)
+            self.assertTrue(plan["trips"] and plan["backend-container"])
+            self.assertIn("projects/commons/backend/tests/test_migration_runner.py", plan["backend_files"])
+
+    def test_arcade_matrix_distinguishes_direct_shared_and_unrelated_edits(self):
+        full = ["desktop-signed-out", "desktop-signed-in 1/3", "desktop-signed-in 2/3", "desktop-signed-in 3/3",
+                "phone-signed-out", "phone-signed-in 1/2", "phone-signed-in 2/2"]
+        for path in [
+            ci.WEB + "src/arcade/Arcade.jsx", ci.WEB + "src/App.jsx", ci.WEB + "public/arcade.webmanifest",
+            ci.WEB + "e2e/arcade-pages.mjs", ci.WEB + "e2e/arcade-pages-api.mjs",
+            "projects/commons/backend/arcade/frame.js", "projects/commons/backend/arcade/bo1_web/controls.mjs",
+            "projects/commons/backend/arcade/game_web/cozy-load.js",
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(ci.select([path, ci.WEB + "csp.js"], TEST_FILES)["arcade_shards"], full)
+        for relative in ("csp.js", "src/account/App.jsx", "src/components/Header.jsx", "src/design/commons-theme.css"):
+            plan = ci.select([ci.WEB + relative], TEST_FILES)
+            self.assertEqual(plan["arcade_shards"], ["desktop-signed-out"])
+            self.assertTrue(plan["crowdset-container"])
+        self.assertEqual(ci.select([ci.WEB + "src/bikes/App.jsx"], TEST_FILES)["arcade_shards"], [])
+        self.assertEqual(ci.select([], TEST_FILES, event_name="workflow_dispatch")["arcade_shards"], full)
+
+    def test_crowdset_build_follows_shared_inputs_and_combines_changes(self):
+        for path in [ci.WEB + "Dockerfile", ci.WEB + "vite.config.js", "packages/design-system/commons/tokens.css",
+                     ci.WEB + "src/crowdset/App.jsx", "projects/commons/backend/crowdset/Dockerfile"]:
+            with self.subTest(path=path):
+                self.assertTrue(ci.select([path, ci.WEB + "src/arcade/App.jsx"], TEST_FILES)["crowdset-container"])
+        for path in [ci.WEB + "e2e/arcade-pages.mjs", "projects/commons/backend/arcade/frame.html"]:
+            self.assertFalse(ci.select([path], TEST_FILES)["crowdset-container"])
+
     def test_chat_paths_select_the_chat_suite(self):
         for path in ["projects/chat/Dockerfile", "projects/chat/compose.yaml", "projects/chat/server.mjs", "projects/chat/package-lock.json"]:
             with self.subTest(path=path):
@@ -105,7 +155,6 @@ class SelectionTests(unittest.TestCase):
             "infra/apps/Dockerfile",
             "infra/apps/hosted/Caddyfile",
             "infra/apps/hosted/compose.yaml",
-            "projects/commons/backend/app_runtime/api.py",
             "scripts/wait-apps-manifest.py",
             "scripts/test_wait_apps_manifest.py",
         ]:
@@ -119,10 +168,33 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(plan["backend_projects"], sorted(ci.BACKEND_PROJECTS))
         self.assertFalse(ci.select(["projects/commons/backend/bikes/wait.py"], TEST_FILES)["apps"])
 
+    def test_app_runtime_runs_connector_guardrails_on_pr_and_merge_group(self):
+        guard = "projects/commons/backend/tests/test_connector_guardrails.py"
+        self.assertTrue((ROOT / guard).is_file())
+        for event in ("pull_request", "merge_group"):
+            plan = ci.select(["projects/commons/backend/app_runtime/sessions.py"], [*TEST_FILES, guard], event_name=event)
+            self.assertTrue(plan["apps"] and plan["backend-tests"])
+            self.assertIn(guard, plan["backend_files"])
+            self.assertEqual(plan["backend-container"], event == "pull_request")
+
     def test_edge_manifest_selects_manager_and_edge_jobs(self):
         plan = ci.select(["infra/apps/edge/apps.json"], TEST_FILES)
-        self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps", "cozy-apps", "app-edge"])
+        self.assertEqual([j for j in ci.JOBS if plan[j]], ["apps", "workout", "cozy-apps", "app-edge"])
         self.assertEqual(plan["cozy_app_dirs"], APP_DIRS)
+
+    def test_manifest_diff_handles_reordering_removal_workout_and_shared_inputs(self):
+        current = json.loads((ROOT / ci.COZY_APP_MANIFEST).read_text())["apps"]
+        manifest = ci.COZY_APP_MANIFEST.as_posix()
+        previous = [*reversed(current), {"slug": "retired", "project_dir": "projects/retired"}]
+        plan = ci.select([manifest, "projects/retired/src/index.ts"], TEST_FILES, previous_apps=previous)
+        self.assertEqual([job for job in ci.JOBS if plan[job]], ["apps", "app-edge"])
+        previous = [app for app in current if app["slug"] not in {"workout", "ping"}]
+        plan = ci.select([manifest, "projects/vital/src/app.ts"], TEST_FILES, previous_apps=previous)
+        self.assertEqual(plan["cozy_app_dirs"], ["projects/ping", "projects/vital"])
+        self.assertTrue(plan["workout"])
+        for path in ("packages/cozy-app/src/worker.ts", "scripts/cozy-sync.mjs", "scripts/verify-cozy-app.mjs"):
+            plan = ci.select([manifest, path], TEST_FILES, previous_apps=previous)
+            self.assertEqual(plan["cozy_app_dirs"], APP_DIRS)
 
     def test_cozy_app_changes_select_only_that_app_and_wrangler_parity(self):
         for project in ("projects/ping", "projects/sprout", "projects/vital"):
@@ -415,7 +487,7 @@ class SelectionTests(unittest.TestCase):
                     "nginx.test.js", "src/App.test.jsx", "src/contexts/Auth.test.jsx",
                     *(f"src/{p}/App.test.jsx" for p in selected),
                 ]))
-                self.assertTrue(plan["crowdset-container"])
+                self.assertEqual(plan["crowdset-container"], project in {"crowdset", "design"})
                 self.assertFalse(plan["crowdset"])
                 self.assertFalse(plan["backend-tests"])
 
@@ -729,6 +801,21 @@ class BackendShardTests(unittest.TestCase):
             self.assertEqual(first, ["test_a_db.py", "test_c.py"])
             self.assertEqual(second, ["test_b_migration.py", "test_d.py"])
 
+    def test_real_backend_shards_split_heavy_tests_and_balance_estimated_cost(self):
+        files = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z"], text=True).split("\0")
+        plan = ci.select(["scripts/ci-selection.py"], files)
+        self.assertEqual(plan["backend_shards"], [1, 2, 3, 4])
+        shards = [ci.balanced_shard(ROOT, plan["backend_files"], i, 4) for i in plan["backend_shards"]]
+        self.assertCountEqual([path for group in shards for path in group], plan["backend_files"])
+        loads = [sum(ci.file_weight(ROOT, path) for path in group) for group in shards]
+        self.assertLess(max(loads) - min(loads), max(loads) * 0.01)
+        heavy = {Path(path).name: i for i, group in enumerate(shards) for path in group
+                 if Path(path).name in ci.HEAVY_TEST_WEIGHTS}
+        self.assertEqual(len(set(heavy.values())), 4)
+        self.assertNotEqual(heavy["test_migration_convergence.py"], heavy["test_migration_upgrades.py"])
+        self.assertNotEqual(heavy["test_sousvide.py"], heavy["test_sousvide_thermal.py"])
+        self.assertIn("test_cc_mcp_tool_safety.py", heavy)
+
     def test_empty_backend_shard_succeeds_without_starting_pytest(self):
         with tempfile.TemporaryDirectory() as work:
             (Path(work) / "test_only.py").touch()
@@ -772,6 +859,26 @@ class DiffTests(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-qm", "test")
         return self.git("rev-parse", "HEAD")
+
+    def test_manifest_compares_entries_with_the_event_base(self):
+        path = self.root / ci.COZY_APP_MANIFEST
+        path.parent.mkdir(parents=True)
+        current = (ROOT / ci.COZY_APP_MANIFEST).read_text()
+        old = json.loads(current)
+        next(app for app in old["apps"] if app["slug"] == "ping")["binding"] = "OLD"
+        path.write_text(json.dumps(old))
+        base = self.commit()
+        path.write_text(current)
+        head = self.commit()
+        for event_name, event in [
+            ("pull_request", {"pull_request": {"base": {"sha": base}, "head": {"sha": head}}}),
+            ("merge_group", {"merge_group": {"base_sha": base, "head_sha": head}}),
+        ]:
+            with self.subTest(event=event_name):
+                plan = ci.event_plan(event_name, event)
+                self.assertTrue(plan["apps"] and plan["app-edge"])
+                self.assertEqual(plan["cozy_app_dirs"], ["projects/ping"])
+        self.assertEqual(ci.event_plan("push", {"before": self.base, "after": head})["cozy_app_dirs"], APP_DIRS)
 
     def test_pr_excludes_unrelated_base_branch_changes(self):
         self.git("checkout", "-qb", "feature")
@@ -849,6 +956,66 @@ class DiffTests(unittest.TestCase):
 
 
 class GateTests(unittest.TestCase):
+    def test_pr_and_queue_require_exact_builds_tests_and_shard_results(self):
+        paths = [ci.WEB + "src/arcade/App.jsx", "projects/commons/backend/crowdset/Dockerfile",
+                 "scripts/migrations.py", "projects/ping/wrangler.jsonc"]
+        pr = ci.select(paths, TEST_FILES, event_name="pull_request")
+        queue = ci.select(paths, TEST_FILES, event_name="merge_group")
+        containers = {"frontend-container", "backend-container", "crowdset-container"}
+        self.assertEqual({job for job in ci.JOBS if pr[job] != queue[job]}, containers)
+        self.assertTrue(all(pr[job] and not queue[job] for job in containers))
+        self.assertEqual(len(pr["arcade_shards"]), 7)
+        self.assertEqual(queue["arcade_shards"], ["desktop-signed-out"])
+        for key in ("frontend_files", "backend_files", "cozy_app_dirs", "backend_shards", "frontend_shards"):
+            self.assertTrue(queue[key])
+            self.assertEqual(pr[key], queue[key])
+        self.assertTrue(queue["app-edge"] and queue["cozy-apps"] and queue["trips"])
+        self.assertIn("projects/commons/backend/tests/test_migration_runner.py", queue["backend_files"])
+        for event, plan in (("pull_request", pr), ("merge_group", queue)):
+            outputs = {key: json.dumps(value) for key, value in plan.items()}
+            needs = {"changes": {"result": "success", "outputs": outputs},
+                     **{job: {"result": "success"} for job in ci.BACKEND_REQUIRED_JOBS},
+                     **{job: {"result": "success" if plan[job] else "skipped"} for job in ci.JOBS}}
+            needs["arcade-pages"]["outputs"] = {f"shard_{i}": label for i, label in enumerate(plan["arcade_shards"])}
+            with self.subTest(event=event), contextlib.redirect_stdout(io.StringIO()):
+                ci.check_gate(needs, ci.JOBS, ci.BACKEND_REQUIRED_JOBS, event_name=event)
+                for job in (*containers, "frontend-tests", "backend-tests", "arcade-pages", "lint", "supply-chain"):
+                    for result in ("failure", "cancelled", "skipped" if plan.get(job, True) else "success"):
+                        with patch.dict(needs[job], result=result), self.assertRaisesRegex(ValueError, job):
+                            ci.check_gate(needs, ci.JOBS, ci.BACKEND_REQUIRED_JOBS, event_name=event)
+                for bad in ({}, {"shard_0": "phone-signed-out"}, {**needs["arcade-pages"]["outputs"], "shard_7": "extra"}):
+                    with patch.dict(needs["arcade-pages"], outputs=bad), self.assertRaisesRegex(ValueError, "arcade-pages"):
+                        ci.check_gate(needs, ci.FRONTEND_JOBS, event_name=event)
+                for bad in (None, [], ["desktop-signed-in 2/3"]):
+                    with patch.dict(outputs, arcade_shards=json.dumps(bad)), self.assertRaisesRegex(ValueError, "arcade-pages"):
+                        ci.check_gate(needs, ci.FRONTEND_JOBS, event_name=event)
+                for job in containers:
+                    wrong = not plan[job]
+                    with patch.dict(outputs, {job: json.dumps(wrong)}), \
+                            patch.dict(needs[job], result="success" if wrong else "skipped"), \
+                            self.assertRaisesRegex(ValueError, job):
+                        ci.check_gate(needs, ci.JOBS, event_name=event)
+
+    def test_workflow_reports_only_successful_arcade_shards(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = workflow.split("\n  arcade-pages:\n", 1)[1].split("\n  frontend:\n", 1)[0]
+        self.assertIn("fromJSON(needs.changes.outputs.arcade_shards)", job)
+        step = textwrap.dedent(job.split("        id: click\n        run: |\n", 1)[1].split("        env:", 1)[0])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "outputs"
+            command = 'npm() { echo "$@"; return "$STATUS"; }\n' + step
+            for i, label in enumerate(ci.ARCADE_FULL):
+                self.assertIn(f"shard_{i}: ${{{{ steps.click.outputs.shard_{i} }}}}", job)
+                env = dict(os.environ, LABEL=label, INDEX=str(i), GITHUB_OUTPUT=str(output))
+                for status in ("1", "0"):
+                    output.write_text("")
+                    result = subprocess.run(["bash", "-e", "-c", command], env=dict(env, STATUS=status),
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, int(status), result.stderr)
+                    args = label.replace(" ", " --shard ")
+                    self.assertEqual(result.stdout.strip(), f"run test:arcade-pages -- --visitor {args}")
+                    self.assertEqual(output.read_text(), f"shard_{i}={label}\n" if status == "0" else "")
+
     def test_only_deliberately_unselected_jobs_may_skip(self):
         for selected, result, passes in [
             ("true", "success", True), ("false", "skipped", True),
