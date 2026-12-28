@@ -32,8 +32,8 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
-import hmac
 import http.client
 import json
 import os
@@ -157,12 +157,18 @@ def is_app(config: dict) -> bool:
     return config.get("header") == BRIDGE_HEADER
 
 
-def sender(config: dict) -> str:
-    return hmac.digest(
-        config["token"].encode("utf-8"),
-        ingest_url(config).encode("utf-8"),
+@functools.lru_cache(maxsize=8)
+def _sender_key(url: str, token: str) -> str:
+    return hashlib.pbkdf2_hmac(
         "sha256",
+        token.encode("utf-8"),
+        url.encode("utf-8"),
+        600_000,
     ).hex()
+
+
+def sender(config: dict) -> str:
+    return _sender_key(ingest_url(config), config["token"])
 
 
 def known_sender(config: dict, checkpoint: dict) -> bool:
