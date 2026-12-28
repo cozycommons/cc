@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import http.client
 import json
 import os
@@ -157,7 +158,11 @@ def is_app(config: dict) -> bool:
 
 
 def sender(config: dict) -> str:
-    return digest(ingest_url(config), config["token"])
+    return hmac.digest(
+        config["token"].encode("utf-8"),
+        ingest_url(config).encode("utf-8"),
+        "sha256",
+    ).hex()
 
 
 def known_sender(config: dict, checkpoint: dict) -> bool:
@@ -175,11 +180,12 @@ def claim_checkpoint(config: dict, checkpoint: dict, checkpoint_path: Path) -> N
     if known_sender(config, checkpoint) and "destination" in checkpoint:
         return
     account = post_batch(config, []).get("account_id") if is_app(config) else None
-    destination = digest(ingest_url(config), account if isinstance(account, str) else sender(config))
+    current_sender = sender(config)
+    destination = digest(ingest_url(config), account) if isinstance(account, str) else current_sender
     if not known_sender(config, checkpoint) and checkpoint.get("destination") != destination:
         checkpoint["shipped"] = {}
     checkpoint["destination"] = destination
-    checkpoint["sender"] = sender(config)
+    checkpoint["sender"] = current_sender
     save_checkpoint(checkpoint_path, checkpoint)
 
 
