@@ -223,3 +223,41 @@ it('copies every backend file the web build reads into both images that build it
     expect(files.filter((name) => !copied.includes(`/repo/projects/commons/backend/${name}`))).toEqual([]);
   }
 });
+
+describe('static file delivery', () => {
+  const dockerfile = readFileSync(resolve(process.cwd(), 'Dockerfile'), 'utf8');
+  const server = config.slice(config.indexOf('\nserver {'));
+  const production = dockerfile.slice(dockerfile.indexOf(' AS production'));
+
+  it.each([
+    'gzip_static on;', 'gzip on;', 'gzip_vary on;', 'sendfile on;', 'tcp_nopush on;', 'keepalive_timeout 65;',
+    'open_file_cache max=500 inactive=60s;', 'open_file_cache_valid 60s;', 'open_file_cache_min_uses 2;', 'open_file_cache_errors on;',
+  ])('sets "%s" once, inside the server block', (directive) => {
+    // The stock nginx.conf already sets some of these at http level, where a second copy stops nginx from starting.
+    expect(config.split(`\n    ${directive}\n`)).toHaveLength(2);
+    expect(server).toContain(`\n    ${directive}\n`);
+  });
+
+  it('compresses only assets, keeps the originals, and never touches files stamped at startup', () => {
+    const commands = dockerfile.replace(/^#.*\n/gm, '').replace(/\\\n\s*/g, '').split('\n').filter((line) => /\bgzip\b/.test(line));
+    expect(commands).toHaveLength(1);
+    const [command] = commands;
+    expect(command).toMatch(/^RUN find dist\/assets -type f -size \+1023c /);
+    expect(command).toMatch(/-exec gzip -9 -k -n \{\} \+$/);
+    expect([...command.matchAll(/-name '\*\.([^']+)'/g)].map((match) => match[1]))
+      .toEqual(['js', 'mjs', 'css', 'svg', 'wasm', 'glb', 'json']);
+    const stamp = readFileSync(resolve(process.cwd(), 'stamp-version.sh'), 'utf8');
+    expect(stamp).toContain('for page in index.html fantasy.html; do');
+    expect(stamp).toContain('> version.json');
+    expect(stamp).not.toContain('assets');
+  });
+
+  it('runs two workers on the slim image and still stamps, substitutes the port and checks health', () => {
+    expect(dockerfile).toContain('\nFROM nginx:stable-alpine-slim AS production\n');
+    expect(production).toContain("sed -i 's/^worker_processes .*/worker_processes 2;/' /etc/nginx/nginx.conf");
+    expect(production).toContain("grep -qx 'worker_processes 2;' /etc/nginx/nginx.conf");
+    expect(production).toContain('ENV IMAGE_SHA=${GIT_SHA:-${SOURCE_COMMIT:-unknown}}');
+    expect(production).toMatch(/HEALTHCHECK [\s\S]*wget [^\n]*\/healthz/);
+    expect(production).toContain("sh /usr/local/bin/stamp-version && envsubst '$PORT' < /etc/nginx/templates/default.conf.template");
+  });
+});
