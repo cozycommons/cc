@@ -1,19 +1,20 @@
-import { line } from "../lines";
+import { linesOf } from "../lines";
 import type { Beat, Choice, Lesson, Line, Story } from "../types";
 import type { SceneId } from "../art/Picture";
 
-const nose = line("這是鼻子。", "zhè shì bízi", "This is my nose.");
-const notSo = line("不是啦！", "bú shì la", "No it isn't!");
-const ear = line("是耳朵！", "shì ěrduǒ", "It's your ear!");
-const hand = line("這是手。", "zhè shì shǒu", "This is my hand.");
-const foot = line("是腳！", "shì jiǎo", "It's your foot!");
-const eye = line("這是眼睛。", "zhè shì yǎnjīng", "This is my eye.");
-const mouth = line("是嘴巴！", "shì zuǐbā", "It's your mouth!");
-const hat = line("這是帽子。", "zhè shì màozi", "This is a hat.");
-const shoe = line("是鞋子！", "shì xiézi", "It's a shoe!");
-const soItIs = line("喔，對喔！", "ō, duì o", "Oh, so it is!");
-const right = line("對！", "duì", "Right!");
-const tonight = line("這是鞋子。", "zhè shì xiézi", "This is a shoe.");
+const line = linesOf("dad-is-wrong");
+const nose = line("nose", "這是鼻子。", "zhè shì bízi", "This is my nose.");
+const notSo = line("not-so", "不是啦！", "bú shì la", "No it isn't!");
+const ear = line("ear", "是耳朵！", "shì ěrduǒ", "It's your ear!");
+const hand = line("hand", "這是手。", "zhè shì shǒu", "This is my hand.");
+const foot = line("foot", "是腳！", "shì jiǎo", "It's your foot!");
+const eye = line("eye", "這是眼睛。", "zhè shì yǎnjīng", "This is my eye.");
+const mouth = line("mouth", "是嘴巴！", "shì zuǐbā", "It's your mouth!");
+const hat = line("hat", "這是帽子。", "zhè shì màozi", "This is a hat.");
+const shoe = line("shoe", "是鞋子！", "shì xiézi", "It's a shoe!");
+const soItIs = line("so-it-is", "喔，對喔！", "ō, duì o", "Oh, so it is!");
+const right = line("right", "對！", "duì", "Right!");
+const tonight = line("tonight", "這是鞋子。", "zhè shì xiézi", "This is a shoe.");
 
 const parts = {
   ear: { id: "ear", picture: "t-ear", name: "Ear" },

@@ -5,6 +5,8 @@ export type StoryLane = StarterLanguage;
 
 /** One line of Chinese, exactly as the lesson script has it. */
 export interface Line {
+  /** Names its recording. Two people may say the same words. */
+  id: string;
   text: string;
   reading: string;
   english: string;

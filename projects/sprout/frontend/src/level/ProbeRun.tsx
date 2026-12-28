@@ -10,6 +10,7 @@ import { items, type TuneWord } from "../onboarding/items";
 import { openListener } from "../onboarding/listener";
 import { Picture } from "../onboarding/pictures";
 import { speakPhrase, stopSpeaking, voicesFor } from "../speech";
+import { sayLine } from "../spokenLines";
 import { probesFor, type Probe } from "./probes";
 import { useLevels } from "./useLevels";
 import "./level.css";
@@ -146,7 +147,7 @@ function TuneProbe({ lane, probe, onAnswer, onNext }: OneProps) {
   const [target] = useState(() => words[Math.random() < 0.5 ? 0 : 1]);
   const [picked, setPicked] = useState<TuneWord | null>(null);
   const hit = useHit(onAnswer);
-  const play = () => speakPhrase(target.sounds ?? target.line.text, lane, 1);
+  const play = () => sayLine({ ...target.line, sounds: target.sounds }, lane, { rate: 1 });
   useEffect(() => {
     void play().then(hit.ready);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -3,7 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { ArrowRight, Check, Volume2 } from "lucide-react";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
 import { langTag } from "../languages";
-import { playPhraseAudio } from "../speech";
+import { sayLine } from "../spokenLines";
 import { Picture } from "./art/Picture";
 import { lessonKey, lessonsFor, levels } from "./lessons";
 import { dayOf, doorOf, useStoryProgress } from "./progress";
@@ -38,7 +38,7 @@ function useStories({ lane, userId, prefs }: StoryHomeProps) {
 
 function Said({ line, lane }: { line: Line; lane: StoryLane }) {
   return (
-    <Button className="st-said-line" aria-label={`Play ${line.text}, ${line.reading}`} onClick={() => void playPhraseAudio(undefined, line.text, lane)}>
+    <Button className="st-said-line" aria-label={`Play ${line.text}, ${line.reading}`} onClick={() => void sayLine(line, lane)}>
       <Volume2 size={20} aria-hidden="true" />
       <span>
         <span className="st-han" lang={langTag(lane)}>{line.text}</span>

@@ -16,6 +16,7 @@ import { soloDay } from "../table/solo";
 import { Surface } from "../theme/Surface";
 import { useClock, useIdle } from "./clock";
 import { voiceRefOf } from "./hear";
+import { checkIsRecorded } from "./items";
 import { openListener, type Listener } from "./listener";
 import { useNarrator } from "./narrator";
 import { Ask, ChildMouthPart, EarPart, EyesPart, MouthPart, NotSure, PictureCard, TunePart } from "./parts";
@@ -151,7 +152,7 @@ export function LevelCheck({ lane: current, prefs, onPrefsChange, onLaneChange, 
     setLane(next);
     setStarted(true);
     if (tooYoung) return finish({}, "too_young");
-    const spoken = await canSpeak(next);
+    const spoken = checkIsRecorded(next) || (await canSpeak(next));
     if (!here.current) return;
     setNoSound(!spoken);
     go(child ? "beside" : "background");

@@ -18,10 +18,11 @@ import {
 } from "../../../src/levels/check.ts";
 import type { Player } from "../../../src/contracts/levels.ts";
 import type { StarterLanguage } from "../languages";
+import type { SpokenLine } from "../spokenLines";
 import { trackF0 } from "../pitch";
 import { useIdle, usePartTime, type Clock } from "./clock";
 import { copiedPair, countSyllables, voicedHz } from "./hear";
-import { earQuestions, items, messageQuestions, scenes, signQuestions, type CheckLine, type Choice, type TuneWord } from "./items";
+import { earQuestions, items, messageQuestions, scenes, signQuestions, type CheckLine, type Choice, type SpokenCheckLine, type TuneWord } from "./items";
 import type { Listener } from "./listener";
 import { useNarrator, type Voice } from "./narrator";
 import { Picture, type PictureId } from "./pictures";
@@ -105,7 +106,7 @@ interface QuestionProps {
   choices: readonly Choice[];
   spoken?: boolean;
   stage?: PictureId;
-  clips?: readonly CheckLine[];
+  clips?: readonly SpokenCheckLine[];
   above?: ReactNode;
   /** The child version may hear the clip once more. */
   mayReplay?: boolean;
@@ -132,7 +133,7 @@ function Question({ lane, ask, choices, spoken = false, stage, clips = [], above
   }
   async function playClips(voice: Voice) {
     setPlaying(true);
-    for (const [at, { text }] of clips.entries()) await voice.chinese(text, at === 1);
+    for (const [at, clip] of clips.entries()) await voice.chinese(clip, at === 1);
     setPlaying(false);
   }
 
@@ -296,7 +297,7 @@ export function MouthPart({ lane, clock, cut, ear, listener, hasVoice, onEnd }: 
 
   async function playModel(voice: Voice) {
     setStep("model");
-    await voice.chinese(model.text);
+    await voice.chinese(model);
     await voice.wait(hasVoice ? 300 : 1_600);
   }
 
@@ -405,7 +406,7 @@ export function ChildMouthPart({ lane, cut, hasVoice, onEnd }: Omit<PartProps, "
       <Faces grownUp onPick={(face) => onEnd(climb(state, face === "said"), null)} />
       <div className="lc-foot">
         {hasVoice ? (
-          <Button className="lc-quiet" onClick={() => tell((voice) => voice.chinese(thanks.text))}>Hear what they could say</Button>
+          <Button className="lc-quiet" onClick={() => tell((voice) => voice.chinese(thanks))}>Hear what they could say</Button>
         ) : <ModelLine line={thanks} shown />}
       </div>
     </>
@@ -414,7 +415,7 @@ export function ChildMouthPart({ lane, cut, hasVoice, onEnd }: Omit<PartProps, "
 
 type TuneStep = { kind: "teach" } | { kind: "ask"; time: 1 | 2; target: 0 | 1 } | { kind: "copy"; listening: boolean };
 const either = (): 0 | 1 => (Math.random() < 0.5 ? 0 : 1);
-const heardAs = ({ line, sounds }: TuneWord) => sounds ?? line.text;
+const heardAs = ({ line, sounds }: TuneWord): SpokenLine => ({ ...line, sounds });
 
 export function TunePart({ lane, clock, cut, player, listener, onEnd }: PartProps & {
   player: Player;

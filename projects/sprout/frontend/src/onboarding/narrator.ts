@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef } from "react";
 import { greeting } from "../critters/Bubble";
 import type { StarterLanguage } from "../languages";
 import { speakEnglish, speakPhrase, stopSpeaking } from "../speech";
+import { sayLine, type SpokenLine } from "../spokenLines";
 
 export interface Voice {
   signal: AbortSignal;
   english: (text: string) => Promise<void>;
   /** The check plays its clips at normal speed. `other` is a second voice. */
-  chinese: (text: string, other?: boolean) => Promise<void>;
+  chinese: (line: SpokenLine, other?: boolean) => Promise<void>;
   /** Each language button says hello in its own language. */
   hello: (lane: StarterLanguage) => Promise<void>;
   wait: (ms: number) => Promise<void>;
@@ -42,7 +43,7 @@ export function useNarrator(lane: StarterLanguage): Narrator {
       script({
         signal,
         english: (text) => step(() => speakEnglish(text)),
-        chinese: (text, other = false) => step(() => speakPhrase(text, lane, NORMAL_SPEED, other)),
+        chinese: (line, other = false) => step(() => sayLine(line, lane, { rate: NORMAL_SPEED, other })),
         hello: (own) => step(() => speakPhrase(greeting(own).text, own, NORMAL_SPEED)),
         wait: (ms) => step(() => new Promise((resolve) => setTimeout(resolve, ms))),
       }).catch((error: unknown) => {

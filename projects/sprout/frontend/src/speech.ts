@@ -71,32 +71,44 @@ export function speakEnglish(text: string): Promise<void> {
   });
 }
 
+/** A recording that has not begun by now may never begin. */
+const SLOW_AUDIO_MS = 4_000;
+
 export function playPhraseAudio(
   audioUrl: string | undefined,
   text: string,
   lane: LanguageId,
   rate = 0.92,
+  other = false,
 ): Promise<void> {
   stopSpeaking();
   if (!audioUrl || typeof Audio === "undefined") {
-    return speakPhrase(text, lane, rate);
+    return speakPhrase(text, lane, rate, other);
   }
   return new Promise((resolve) => {
     const audio = new Audio(audioUrl);
     audio.playbackRate = rate;
     activeAudio = audio;
-    const finish = () => {
+    const release = () => {
+      clearTimeout(slow);
       if (activeAudio === audio) activeAudio = null;
+    };
+    /** The device voice says it instead, unless something else has started since. */
+    const instead = () => {
+      const wanted = activeAudio === audio;
+      release();
+      if (wanted) void speakPhrase(text, lane, rate, other).then(resolve);
+      else resolve();
+    };
+    const slow = setTimeout(() => {
+      audio.pause();
+      instead();
+    }, SLOW_AUDIO_MS);
+    audio.onended = () => {
+      release();
       resolve();
     };
-    audio.onended = finish;
-    audio.onerror = () => {
-      if (activeAudio === audio) activeAudio = null;
-      void speakPhrase(text, lane, rate).then(resolve);
-    };
-    void audio.play().catch(() => {
-      if (activeAudio === audio) activeAudio = null;
-      void speakPhrase(text, lane, rate).then(resolve);
-    });
+    audio.onerror = instead;
+    void audio.play().then(() => clearTimeout(slow), instead);
   });
 }

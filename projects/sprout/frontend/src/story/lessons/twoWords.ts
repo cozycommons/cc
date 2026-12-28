@@ -1,22 +1,23 @@
-import { line } from "../lines";
+import { linesOf } from "../lines";
 import type { Beat, Lesson, Line, Story } from "../types";
 import type { SceneId } from "../art/Picture";
 
-const welcome = line("歡迎光臨！", "huānyíng guānglín", "Welcome!");
-const heat = line("要加熱嗎？", "yào jiārè ma", "Want it heated?");
-const yesPlease = line("要，謝謝。", "yào, xièxie", "Yes please.");
-const bag = line("要袋子嗎？", "yào dàizi ma", "Need a bag?");
-const noThanks = line("不用，謝謝。", "búyòng, xièxie", "No thanks.");
-const member = line("有會員嗎？", "yǒu huìyuán ma", "Are you a member?");
-const none = line("沒有。", "méiyǒu", "No.");
-const code = line("有載具嗎？", "yǒu zǎijù ma", "Do you have a barcode or card for your e-receipt?");
-const total = line("一共七十五塊。", "yígòng qīshíwǔ kuài", "That's 75 dollars.");
-const trap = line("冰淇淋要加熱嗎？", "bīngqílín yào jiārè ma", "Want the ice cream heated?");
-const noNeed = line("不用！", "búyòng", "No need!");
-const want = line("要", "yào", "want");
-const have = line("有", "yǒu", "have");
-const iHave = line("有", "yǒu", "yes");
-const tonightNo = line("不用，謝謝。", "búyòng, xièxie", "No need, thanks.");
+const line = linesOf("two-words");
+const welcome = line("welcome", "歡迎光臨！", "huānyíng guānglín", "Welcome!");
+const heat = line("heat", "要加熱嗎？", "yào jiārè ma", "Want it heated?");
+const yesPlease = line("yes-please", "要，謝謝。", "yào, xièxie", "Yes please.");
+const bag = line("bag", "要袋子嗎？", "yào dàizi ma", "Need a bag?");
+const noThanks = line("no-thanks", "不用，謝謝。", "búyòng, xièxie", "No thanks.");
+const member = line("member", "有會員嗎？", "yǒu huìyuán ma", "Are you a member?");
+const none = line("none", "沒有。", "méiyǒu", "No.");
+const code = line("code", "有載具嗎？", "yǒu zǎijù ma", "Do you have a barcode or card for your e-receipt?");
+const total = line("total", "一共七十五塊。", "yígòng qīshíwǔ kuài", "That's 75 dollars.");
+const trap = line("trap", "冰淇淋要加熱嗎？", "bīngqílín yào jiārè ma", "Want the ice cream heated?");
+const noNeed = line("no-need", "不用！", "búyòng", "No need!");
+const want = line("want", "要", "yào", "want");
+const have = line("have", "有", "yǒu", "have");
+const iHave = line("i-have", "有", "yǒu", "yes");
+const tonightNo = line("tonight-no", "不用，謝謝。", "búyòng, xièxie", "No need, thanks.");
 
 const firstSound = (id: string, picture: SceneId, asked: Line, starts: "want" | "have"): Beat => ({
   id: `first-${id}`,

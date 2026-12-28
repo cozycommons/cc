@@ -1,15 +1,16 @@
-import { line } from "../lines";
+import { linesOf } from "../lines";
 import type { Choice, Lesson, Story } from "../types";
 
-const where = line("你喺邊啊？", "nei5 hai2 bin1 aa3", "Where are you?");
-const here = line("我喺度啊！", "ngo5 hai2 dou6 aa3", "I'm here!");
-const dark = line("好黑啊！", "hou2 hak1 aa3", "It's so dark!");
-const stinks = line("好臭啊！", "hou2 cau3 aa3", "It stinks!");
-const cold = line("好凍啊！", "hou2 dung3 aa3", "It's so cold!");
-const isItHere = line("喺唔喺呢度啊？", "hai2 m4 hai2 ni1 dou6 aa3", "Is it here?");
-const notHere = line("唔喺度！", "m4 hai2 dou6", "Not here!");
-const found = line("搵到你喇！", "wan2 dou2 nei5 laa3", "Found you!");
-const again = line("再玩多次！", "zoi3 waan2 do1 ci3", "One more time!");
+const line = linesOf("phone-hiding");
+const where = line("where", "你喺邊啊？", "nei5 hai2 bin1 aa3", "Where are you?");
+const here = line("here", "我喺度啊！", "ngo5 hai2 dou6 aa3", "I'm here!");
+const dark = line("dark", "好黑啊！", "hou2 hak1 aa3", "It's so dark!");
+const stinks = line("stinks", "好臭啊！", "hou2 cau3 aa3", "It stinks!");
+const cold = line("cold", "好凍啊！", "hou2 dung3 aa3", "It's so cold!");
+const isItHere = line("is-it-here", "喺唔喺呢度啊？", "hai2 m4 hai2 ni1 dou6 aa3", "Is it here?");
+const notHere = line("not-here", "唔喺度！", "m4 hai2 dou6", "Not here!");
+const found = line("found", "搵到你喇！", "wan2 dou2 nei5 laa3", "Found you!");
+const again = line("again", "再玩多次！", "zoi3 waan2 do1 ci3", "One more time!");
 
 const places = {
   pillow: { id: "pillow", picture: "t-pillow", name: "Under the pillow" },
