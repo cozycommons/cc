@@ -12,6 +12,7 @@ its `PerfIngest` entrypoint.
 | `POST /v1/events`, `text/plain` | Pages of the site | `Origin` on the list in `wrangler.jsonc`, at most 4,096 bytes, and optionally a `pt1.` ticket |
 | `POST /v1/events`, `application/json` | The Commons API | `X-Cozy-Perf-Signature: v1=<HMAC-SHA256 of the body>`, at most 256 KiB and 500 events |
 | `GET /v1/inbox`, `/v1/issues/:id`, `/v1/issues/:id/verify`, `/v1/code/:code`, `/v1/events` | [`cozy perf`](../../../packages/cozy-cli/README.md) | `Authorization: Bearer <read key>` |
+| `GET /v1/pager` | `scripts/arcade-watch.py`, and the agent that fixes failures | The same key. Whether the [pager](../../../projects/perf/README.md#the-pager) is set up, and its last 10 pages |
 | `GET /v1/archive/export?day=YYYY-MM-DD` | `cozy perf archive` | The same key. NDJSON of one finished UTC day, with the number of events in `X-Cozy-Perf-Count` |
 
 - **A ticket makes an event count.** It comes from `POST /arcade/perf-ticket` and holds a hash of the player's id for 24

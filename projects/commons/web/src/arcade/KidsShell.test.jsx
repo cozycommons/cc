@@ -277,7 +277,8 @@ describe('a launch that hangs or fails', () => {
     await openShelf();
     fireEvent.click(play('bath-time'));
     await wait(1000);
-    expect(screen.getByText('Busy')).toBeInTheDocument();
+    expect(screen.queryByText('Busy')).toBeNull();
+    expect(screen.getByText(/The game did not open/)).toBeInTheDocument();
     expect(waitingCover()).toBeNull();
     launches = [];
     serve = (launch) => launch.answer();

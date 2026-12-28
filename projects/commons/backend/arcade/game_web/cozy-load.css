@@ -46,6 +46,8 @@
 @keyframes cozy-load-shine { to { background-position: 220px 0, 0 0; } }
 @media (max-height: 420px) { .cozy-load { gap: 8px; padding-top: 10px; padding-bottom: 10px; } }
 @container (max-height: 420px) { .cozy-load-art { width: min(50cqw, 72cqh); border-radius: 18px; } }
+/* On a phone held sideways, what went wrong needs the room more than the picture. */
+@container (max-height: 420px) { .is-failed .cozy-load-art { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   .cozy-load-bar i { animation: none; }
 }

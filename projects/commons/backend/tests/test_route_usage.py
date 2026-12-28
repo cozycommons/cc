@@ -312,3 +312,39 @@ def test_middleware_adds_request_id_server_timing_and_logs_5xx(caplog):
         boom = client.get("/trips/boom?secret=should-not-log")
     assert boom.status_code == 500
     assert any('"event":"server_error"' in rec.message and "should-not-log" not in rec.message for rec in caplog.records)
+
+
+def test_launch_trace_links_session_frame_and_probe_without_logging_tickets(caplog):
+    import json
+
+    from cozy_perf.ring import PerfRing
+
+    app = FastAPI()
+    ring = PerfRing()
+    app.add_middleware(RouteUsageMiddleware, usage=RouteUsage(), templates=RouteTemplates(app), perf_ring=ring)
+
+    @app.post("/arcade/sessions")
+    def session():
+        return {}
+
+    @app.get("/arcade/w/{ticket}/{asset_path:path}")
+    def frame(ticket: str, asset_path: str):
+        return PlainTextResponse("game", status_code=404 if ticket == "expired" else 200)
+
+    client = TestClient(app)
+    trace = "4f3a91c07be2d568"
+    with caplog.at_level(logging.INFO, logger="route_usage"):
+        client.post("/arcade/sessions", headers={"X-Request-ID": f"cz-{trace}-1"})
+        first = client.get(f"/arcade/w/private-ticket/?cz_frame={trace}")
+        probe = client.get(f"/arcade/w/expired/?cz_probe={trace}")
+        client.get(f"/arcade/w/private-ticket/game.js?cz_frame={trace}")
+        client.get("/arcade/w/private-ticket/?cz_frame=not-a-trace")
+    assert first.headers["x-request-id"] == f"cz-{trace}-900001"
+    assert probe.headers["x-request-id"] == f"cz-{trace}-900002"
+    events = [json.loads(line) for line in ring.drain()[0]]
+    assert [(e["launch_step"], e["status"]) for e in events] == [("session", 200), ("frame", 200), ("probe", 404)]
+    assert all(e["request_id"].startswith(f"cz-{trace}-") and "first_byte_ms" in e for e in events)
+    logs = [r.message for r in caplog.records if r.name == "route_usage"]
+    assert len(logs) == 3
+    assert "private-ticket" not in str(logs + events)
+    assert "cz_frame=" not in str(logs + events)

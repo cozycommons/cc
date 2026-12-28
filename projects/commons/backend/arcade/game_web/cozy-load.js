@@ -49,6 +49,7 @@
   let done = false;
   let failed = '';
   let broken = '';
+  let scriptMissing = false;
   let slow = '';
 
   function bind() {
@@ -83,7 +84,7 @@
     more.textContent = failed || slow || aside;
     cover.classList.toggle('is-failed', Boolean(failed));
     again.hidden = !failed && performance.now() - movedAt < STILL_MS;
-    tell('cozy-game-progress', { at: shown, label: said, more: failed || slow || aside, failed: Boolean(failed), again: !again.hidden });
+    if (!failed) tell('cozy-game-progress', { at: shown, label: said, more: slow || aside, failed: false, again: !again.hidden });
   }
 
   const took = (() => {
@@ -156,7 +157,7 @@
     if (done || failed) return;
     failed = String(text || 'The game did not load.').slice(0, 200);
     draw();
-    tell('cozy-game-failed', { text: failed });
+    tell('cozy-game-failed', { text: failed, scriptMissing });
   }
 
   function retry() {
@@ -231,7 +232,10 @@
     if (done) return;
     const { target } = event;
     if (target?.tagName === 'SCRIPT') {
-      if (fileOf(target.src)) broken = 'Part of the game did not arrive. Check your internet, then try again.';
+      if (fileOf(target.src)) {
+        scriptMissing = true;
+        broken = 'Part of the game did not arrive. Check your internet, then try again.';
+      }
     } else if (event instanceof ErrorEvent && !broken && fileOf(event.filename)) broken = 'The game could not start on this device.';
   }, true);
   addEventListener('load', async () => {

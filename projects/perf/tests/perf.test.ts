@@ -161,7 +161,7 @@ describe("schema and ingest", () => {
     expect(await dropped()).toEqual({ stale: 1 });
   });
 
-  test("old rows go when new ones come, and no timer is ever set", async () => {
+  test("old rows go when new ones come, and good loads never set a timer", async () => {
     await browser([stuck({ trace: TRACE })]);
     await perf.setClock(NOW + 15 * DAY);
     await browser([load({ at: NOW + 15 * DAY })]);
@@ -172,7 +172,10 @@ describe("schema and ingest", () => {
     await perf.setClock(NOW + 401 * DAY);
     await browser([load({ at: NOW + 401 * DAY })]);
     expect([await count("rollups_hourly"), await count("daily_caps")]).toEqual([3, 3]);
-    expect(readFileSync(new URL("../src/perf-do.ts", import.meta.url), "utf8")).not.toMatch(/setAlarm|setInterval|setTimeout/);
+    // Only an open page may wake the object: see pager.test.ts.
+    const source = readFileSync(new URL("../src/perf-do.ts", import.meta.url), "utf8");
+    expect(source).not.toMatch(/setInterval|setTimeout/);
+    expect(source.match(/setAlarm/g)).toHaveLength(1);
   });
 });
 
@@ -471,13 +474,26 @@ describe("reading", () => {
     expect((await perf.events(1)).events[0]).toMatchObject({ stage: "fridge_thaw", error_class: null, phases_ms: { queue: 80_000, first_byte: 5, transfer: 9000 } });
   });
 
+  test("a code distinguishes the original navigation from the diagnostic fetch", async () => {
+    await api([
+      failure({ event: "launch_request", launch_step: "frame", status: 200, duration_ms: 93, first_byte_ms: 60, request_id: `cz-${TRACE}-900001` }),
+      failure({ event: "launch_request", launch_step: "probe", status: 404, duration_ms: 45, request_id: `cz-${TRACE}-900002`, at: NOW + 1 }),
+    ]);
+    const found = await perf.code(CODE);
+    expect(found?.events).toMatchObject([
+      { launch_step: "probe", status: 404, error_class: "http_4xx" },
+      { launch_step: "frame", status: 200, error_class: null, phases_ms: { first_byte: 60 } },
+    ]);
+    expect(await inbox()).toEqual([]);
+  });
+
   test("a code finds the whole load: its report, its good end and its slow requests", async () => {
     await browser([stuck({ trace: TRACE, photo_code: CODE, connect_ms: 90, download_ms: 20_000.4 })]);
     await perf.setClock(NOW + MINUTE);
     await browser([load({ trace: TRACE, at: NOW + MINUTE, first_frame_ms: 40_000 })]);
     await api([
       failure({ event: "slow_request", status: 200, duration_ms: 4000, request_id: `cz-${TRACE}-3`, at: NOW + 2 * MINUTE }),
-      failure({ event: "slow_request", status: 200, duration_ms: 4000, request_id: "cz-ffffffffffffffff-1" }),
+      failure({ event: "slow_request", status: 200, duration_ms: 4000, request_id: "cz-4f3a91cfffffffff-1" }),
     ]);
     const found = await perf.code(CODE);
     expect(found?.events.map(({ surface, outcome, request_id: id }) => [surface, outcome, id])).toEqual([["kids", "painted", null], ["kids", "stuck", null], ["api", null, `cz-${TRACE}-3`]]);

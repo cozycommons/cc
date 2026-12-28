@@ -28,6 +28,13 @@ describe('the loading screen of a game', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('draws the game when its picture does not come', () => {
+    const {container} = render(<GameLoading game={GAME} art={<i data-testid="drawn" />} />);
+    expect(screen.queryAllByTestId('drawn')).toHaveLength(0);
+    fireEvent.error(container.querySelector('.cozy-load-lit'));
+    expect(screen.getAllByTestId('drawn')).toHaveLength(2);
+  });
+
   it('shows the picture, the name and how far along the game is', () => {
     const {container} = render(<Stage />);
     expect(screen.getByText('Bath Time')).toBeInTheDocument();
@@ -72,6 +79,24 @@ describe('the loading screen of a game', () => {
     act(() => { vi.advanceTimersByTime(20000); });
     expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
     expect(bar()).toBeInTheDocument();
+  });
+
+  it('keeps the game open when first paint and the blank deadline arrive together', () => {
+    render(<Stage />);
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', {
+        origin: ORIGIN, source: screen.getByTitle('game').contentWindow, data: {type: 'cozy-game-painted'},
+      }));
+      vi.advanceTimersByTime(20000);
+    });
+    expect(bar()).toBeNull();
+  });
+
+  it('keeps a reported game failure visible if a queued paint arrives late', () => {
+    render(<Stage onRetry={() => {}} />);
+    tell({type: 'cozy-game-failed', text: 'Could not start.'});
+    tell({type: 'cozy-game-painted'});
+    expect(screen.getByRole('status')).toHaveTextContent('Could not start.');
   });
 
   it('starts over for the next launch', () => {
@@ -208,7 +233,8 @@ describe('cozy-load.js in a game page', () => {
     lost.dispatchEvent(new Event('error'));
     window.dispatchEvent(new Event('load'));
     await vi.advanceTimersByTimeAsync(2000);
-    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', text: expect.stringContaining('did not arrive')});
+    expect(told.at(-1)).toMatchObject({type: 'cozy-game-failed', scriptMissing: true, text: expect.stringContaining('did not arrive')});
+    expect(told.some((event) => event.failed)).toBe(false);
     expect(shadow.querySelector('button').hidden).toBe(false);
     expect(document.getElementById('cozy-load')).not.toBeNull();
   });

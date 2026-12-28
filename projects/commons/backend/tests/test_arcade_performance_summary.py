@@ -259,6 +259,19 @@ def test_a_slow_game_needs_thirty_loads_to_raise_an_alert(loads, enough):
     assert result["alerts"]["needs_attention"] is enough
 
 
+@pytest.mark.parametrize("outcome", ["aborted", "reloaded"])
+def test_leaving_a_failure_screen_still_counts_as_stuck(outcome):
+    result = performance_summary.summarize_loads([
+        load(outcome, game="snow-friends", abandoned_ms=78_841, photo_code="CZ-CHSA-CDQ6"),
+        load("aborted", game="bear-house", abandoned_ms=900),
+    ])
+    snow, bear = result["games"]["snow-friends"], result["games"]["bear-house"]
+    assert (snow["stuck_count"], snow["aborted_count"], snow["slo_met"]) == (1, 0, False)
+    assert (bear["stuck_count"], bear["aborted_count"], bear["slo_met"]) == (0, 1, None)
+    assert [game["game"] for game in result["alerts"]["high_stuck_games"]] == ["snow-friends"]
+    assert result["alerts"]["needs_attention"] is True
+
+
 def test_a_photo_code_or_a_build_finds_its_loads(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient

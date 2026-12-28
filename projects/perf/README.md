@@ -63,8 +63,10 @@ Agents read the same things with `perf_inbox`, `perf_issue`, `perf_code` and `pe
 | `issues`, `builds` | For good |
 | `rollups_hourly`, `daily_caps` | 400 days |
 | `snapshot_cache` | One row |
+| `pages`, `paged` | Each page that was sent, for good, and for 15 days the launches they told of |
 
-Old rows go when new events come in. There is no alarm or timer, so an idle object sleeps and costs nothing.
+Old rows go when new events come in. The only alarm is the pager's, and only while a page is open, so an idle object sleeps
+and costs nothing.
 
 A player is a hash that the Commons API makes with a secret. No name, email, address or user id gets here, and no answer
 to a person holds the hash. Only the archive has it.
@@ -84,6 +86,43 @@ found by photo code. A device without a network does not open one either.
 
 A resolved issue reopens when it happens on a build that was first seen after the last one that had it. An old tab on the broken
 build does not count. It then has status `new`, one more in `reopened_count`, and twice the `impact_score`.
+
+## Investigating a launch
+
+Run `cozy perf code <photo-code>` from the alert or screenshot. The timeline joins browser reports to
+API request IDs. Look up the full request ID in the structured API logs. A session can be preloaded
+before the tap or reused without another POST. The original frame ends in `-900001` and the later
+diagnostic fetch ends in `-900002`. A successful probe only tells you the game page answered later.
+The server measures response start and total duration. A 200 cannot prove the browser displayed a frame.
+
+`prior_paint=false` means the browser has no stored paint for this game and package in its recent history.
+Storage can be cleared or unavailable. Missing server rows can reflect sampling or the one-minute upload
+interval. Compare request IDs and timestamps before attributing a failure to a first visit.
+
+## The pager
+
+Every failure screen that someone saw pages a phone through [ntfy](https://ntfy.sh), with the game, what the browser saw,
+the photo code and a page number. It does not wait for an issue, and people signed out count too.
+
+- **A page is an open incident.** The first failure is told at once. More are gathered for 5 minutes, or 30 if everyone is
+  signed out. After 10 quiet minutes the page closes and says so, which is no proof of a fix.
+- **What the limits drop still pages.** Only a day's writes running out can leave a launch uncounted, and not while no page
+  is open.
+- **A message that cannot be sent** is tried again after 30 seconds, then less often, up to every 10 minutes.
+- **The fixer** is a webhook for an agent. It is called for two signed-in players, or three loads of more than one game,
+  within 5 minutes, at most three times a day. It gets only `{"event": "arcade_failure_confirmed", "page": 12}`. What players
+  send must never reach an agent as words. The agent reads `GET /v1/pager` and treats the answer as data.
+- **"May not have opened"** is a game whose page came but said nothing. It pages quietly and never calls the fixer.
+
+`GET /v1/pager` on [`cc-perf-ingest`](../../infra/apps/perf-ingest/README.md) says whether it is set up, and lists the last 10
+pages. `scripts/arcade-watch.py` asks it from another computer, because a pager cannot say that it is dead.
+
+**One owner for each signal.** The pager owns failures that players see. The factory in `factory/` owns failed deploys and
+CI on `main`. Neither starts work on the other's.
+
+Set `NTFY_TOPIC` (long and random, because whoever knows it can read and send), and optionally `NTFY_TOKEN` and
+`PAGER_FIXER_URL`, as GitHub secrets. The deploy workflow puts them on this Worker. Without a topic failures are kept and
+`configured` is `false`.
 
 ## Limits
 

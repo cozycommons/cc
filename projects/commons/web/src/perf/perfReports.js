@@ -61,15 +61,13 @@ export function createReporter(to) {
   }
 
   // A package that this browser already loaded and now has to download again was thrown out of its cache.
-  function cacheOf({cache, package: version, game, trace}) {
-    if (!version || !['hit', 'partial', 'miss'].includes(cache)) return cache;
-    if (judged.trace !== trace) {
-      const name = `${version.slice(0, 12)}:${game}`;
-      const loaded = [].concat(recall(LOADED) ?? []);
-      judged = {trace, before: loaded.includes(name)};
-      if (!judged.before) keep(LOADED, [...loaded, name].slice(-40));
-    }
-    return cache === 'miss' && judged.before ? 'evicted' : cache;
+  function cacheOf({cache, package: version, game, trace, outcome}) {
+    if (!version || !game || game === '_shelf') return {cache};
+    const name = `${version.slice(0, 12)}:${game}`;
+    const loaded = [].concat(recall(LOADED) ?? []);
+    if (judged.trace !== trace) judged = {trace, before: loaded.includes(name)};
+    if (outcome === 'painted' && !loaded.includes(name)) keep(LOADED, [...loaded, name].slice(-40));
+    return {cache: cache === 'miss' && judged.before ? 'evicted' : cache, prior_paint: judged.before};
   }
 
   to.useTickets(getTicket);
@@ -84,7 +82,10 @@ export function createReporter(to) {
       const event = {
         trace, status, outcome: report.outcome, stage: code.stage || stage, error_class: code.errorClass || errorClass, photo_code: report.photo_code,
         surface: report.surface, game: report.game, request_id: report.request_id, ready_ms: report.ready_ms, first_frame_ms: report.first_frame_ms,
-        ...stageFacts(stages), cache: cacheOf({...report, trace}), transfer_bytes: report.transfer_bytes, request_count: report.request_count, cached_count: report.cached_count,
+        session_ms: report.session_ms, html_ms: report.html_ms, probe: report.probe, api_probe_ms: report.api_probe_ms,
+        game_probe_ms: report.game_probe_ms, game_status: report.game_status, cover: report.cover, browser: report.browser,
+        nav_type: report.nav_type, retries: report.retries, page_age_s: report.page_age_s,
+        ...stageFacts(stages), ...cacheOf({...report, trace}), transfer_bytes: report.transfer_bytes, request_count: report.request_count, cached_count: report.cached_count,
       };
       to.emit(Object.fromEntries(Object.entries(event).filter(([, value]) => value !== null && value !== undefined)));
     },

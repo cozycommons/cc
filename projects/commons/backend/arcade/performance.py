@@ -128,7 +128,14 @@ class LoadReport(Strict):
     abandoned_ms: Annotated[float, Field(ge=0, le=300_000, allow_inf_nan=False)] | None = None
     retries: Annotated[int, Field(ge=0, le=20)] = 0
     reloads: Annotated[int, Field(ge=0, le=50)] = 0
-    nav_type: Literal["navigate", "reload", "back_forward", "prerender", "unknown"] = "unknown"
+    nav_type: Literal["navigate", "reload", "back_forward", "prerender", "restored", "unknown"] = "unknown"
+    page_age_s: Annotated[int, Field(ge=0, le=2_592_000)] | None = None
+    # Whether the API and the game's page answered plain requests while the screen was still waiting.
+    probe: Literal["both", "api_only", "game_only", "neither"] | None = None
+    api_probe_ms: Annotated[float, Field(ge=0, le=300_000, allow_inf_nan=False)] | None = None
+    game_probe_ms: Annotated[float, Field(ge=0, le=300_000, allow_inf_nan=False)] | None = None
+    game_status: Annotated[int, Field(ge=100, le=599)] | None = None
+    cover: Literal["shown", "missing", "drawn"] | None = None
     cache: Literal["hit", "partial", "miss", "unknown"] = "unknown"
     transfer_bytes: Annotated[int, Field(ge=0, le=500_000_000)] | None = None
     request_count: Annotated[int, Field(ge=0, le=2000)] | None = None

@@ -25,6 +25,7 @@ export interface Shown {
   request_id: string | null;
   build: string | null;
   verified: boolean;
+  launch_step?: ServerEvent["launch_step"];
   method?: string;
   error_type?: string;
   transfer_bytes?: number;
@@ -33,7 +34,14 @@ export interface Shown {
   /** How long the launch spent in each stage. A stage it skipped, or a page that does not measure them, has none. */
   stages_ms?: Partial<Record<(typeof TIMED_STAGES)[number], number>>;
   phases_ms?: Partial<Record<(typeof THAW_PHASES)[number], number>>;
+  evidence?: Evidence;
 }
+
+/** What the browser knew about a load. Numbers and words from fixed lists only. */
+const EVIDENCE = [
+  "session_ms", "html_ms", "prior_paint", "probe", "api_probe_ms", "game_probe_ms", "game_status", "cover", "nav_type", "retries", "page_age_s", "browser",
+] as const;
+export type Evidence = Pick<LoadEvent, (typeof EVIDENCE)[number]>;
 
 export interface Row {
   key: string;
@@ -80,6 +88,11 @@ function timesOf<Name extends string>(event: { [K in `${Name}_ms`]?: number }, n
   return Object.keys(times).length ? times : null;
 }
 
+function evidenceOf(event: LoadEvent): Evidence | null {
+  const known = EVIDENCE.flatMap((name) => (event[name] === undefined ? [] : [[name, event[name]]]));
+  return known.length ? Object.fromEntries(known) : null;
+}
+
 function loadIssue(event: LoadEvent, outcome: string, slow: boolean): Row["issue"] {
   const errorClass = event.error_class ?? "unknown";
   const { stage } = event;
@@ -99,6 +112,7 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
   const [stuck, failed] = [STUCK.has(outcome), FAILED.has(outcome)];
   const [app, surface, name, build] = [event.app ?? "unknown", event.surface ?? "commons", event.game ?? "", event.build ?? null];
   const stages = timesOf(event, TIMED_STAGES);
+  const evidence = evidenceOf(event);
   const success = COMPLETED.has(outcome) || outcome === "loading";
   return {
     // One launch has at most one of each outcome in each stage, so a beacon sent twice counts once.
@@ -116,6 +130,7 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
       ...(event.transfer_bytes === undefined ? {} : { transfer_bytes: event.transfer_bytes }),
       ...(event.ready_ms === undefined || event.first_frame_ms === undefined ? {} : { ready_ms: Math.round(event.ready_ms) }),
       ...(stages && { stages_ms: stages }),
+      ...(evidence && { evidence }),
     },
   };
 }
@@ -124,7 +139,9 @@ function serverRow(event: ServerEvent, build: string | null): Row {
   const failed = event.status >= 500;
   const thaw = event.event === "fridge_thaw";
   const phases = timesOf(event, THAW_PHASES);
-  const errorClass = event.event === "shed_request" ? "overloaded" : failed ? "http_5xx" : thaw ? null : "stalled";
+  const fastLaunch = event.event === "launch_request" && event.status < 400;
+  const errorClass = event.event === "shed_request" ? "overloaded" : failed ? "http_5xx"
+    : event.status >= 400 ? "http_4xx" : thaw || fastLaunch ? null : "stalled";
   const stalled = !failed && !thaw && (event.duration_ms ?? 0) > STALL_MS && FRIDGE_ROUTE.test(event.route);
   const trace = TRACE_OF_REQUEST.exec(event.request_id ?? "")?.[1] ?? null;
   const kind = failed ? "server" : stalled ? "stall" : null;
@@ -133,7 +150,7 @@ function serverRow(event: ServerEvent, build: string | null): Row {
     key: `api:${sha256(JSON.stringify(event)).slice(0, 24)}`,
     at: event.at, verified: true, player: null, app: "commons-api", surface: "api", name: event.route, build, trace,
     outcome: event.event, duration: null, stuck: false, failed,
-    priority: failed || stalled ? "fatal" : "notable",
+    priority: failed || stalled ? "fatal" : fastLaunch ? "success" : "notable",
     issue: kind && { kind, stage: event.event, errorClass: errorClass ?? "unknown" },
     // So that a photo code also finds the slow requests of its load.
     incident: trace !== null,
@@ -141,6 +158,7 @@ function serverRow(event: ServerEvent, build: string | null): Row {
       at: iso(event.at), app: "commons-api", surface: "api", game: null, route: event.route, trace, parent_trace: null,
       stage: event.event, status: event.status, outcome: null, error_class: errorClass, duration_ms: event.duration_ms ?? null,
       cache: null, photo_code: null, request_id: event.request_id ?? null, build, verified: true,
+      ...(event.launch_step && { launch_step: event.launch_step }),
       ...(event.method === undefined ? {} : { method: event.method }),
       ...(event.error_type === undefined ? {} : { error_type: event.error_type }),
       ...(phases && { phases_ms: phases }),

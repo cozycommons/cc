@@ -247,6 +247,21 @@ class RouteTemplates:
         return mount_prefix + path_format
 
 
+_FRAME_TRACE = re.compile(rb"cz_(frame|probe)=([0-9a-f]{16})(?:&kids=1)?")
+_SESSION_ID = re.compile(r"cz-[0-9a-f]{16}-[0-9]{1,6}")
+
+
+def _frame_request(scope: Scope) -> tuple[str, str] | None:
+    # Frame navigations cannot set a request header. Only the ticket root accepts a trace.
+    if scope["method"] != "GET" or not re.fullmatch(r"/arcade/w/[^/]+/", scope["path"]):
+        return None
+    found = _FRAME_TRACE.fullmatch(scope.get("query_string", b""))
+    if not found:
+        return None
+    step, trace = (value.decode("ascii") for value in found.groups())
+    return step, f"cz-{trace}-{900001 if step == 'frame' else 900002}"
+
+
 class RouteUsageMiddleware:
     def __init__(self, app: ASGIApp, usage: RouteUsage, templates: RouteTemplates, perf_ring: PerfRing | None = None):
         self.app = app
@@ -262,6 +277,9 @@ class RouteUsageMiddleware:
         state = scope.setdefault("state", {})
         incoming_id = Headers(scope=scope).get("x-request-id", "").strip()
         request_id = incoming_id if _SAFE_REQUEST_ID.fullmatch(incoming_id) else secrets.token_hex(6)
+        frame = _frame_request(scope)
+        if frame:
+            state["launch_step"], request_id = frame
         state["request_id"] = request_id
         started = perf_counter()
         status = 500
@@ -273,6 +291,7 @@ class RouteUsageMiddleware:
             if message["type"] == "http.response.start":
                 status = message["status"]
                 elapsed_ms = round((perf_counter() - started) * 1000, 1)
+                state["response_start_ms"] = elapsed_ms
                 headers = MutableHeaders(raw=message.setdefault("headers", []))
                 is_event_stream = headers.get("content-type", "").lower().startswith("text/event-stream")
                 if "x-request-id" not in headers:
@@ -315,8 +334,16 @@ class RouteUsageMiddleware:
                 and not is_event_stream
                 and route not in LONG_POLL_ROUTES
             )
-            if status >= 500 or is_slow:
-                event = "server_error" if status >= 500 else "slow_request"
+            state = scope.get("state", {})
+            step = state.get("launch_step")
+            if (
+                method == "POST"
+                and route in {"/arcade/sessions", "/arcade/guest/sessions"}
+                and _SESSION_ID.fullmatch(request_id or "")
+            ):
+                step = "session"
+            if status >= 500 or is_slow or step:
+                event = "server_error" if status >= 500 else "slow_request" if is_slow else "launch_request"
                 payload: dict[str, Any] = {
                     "event": event,
                     "request_id": request_id,
@@ -326,9 +353,14 @@ class RouteUsageMiddleware:
                     "duration_ms": duration_ms,
                     "project": project,
                 }
+                if step:
+                    payload["launch_step"] = step
+                    if "response_start_ms" in state:
+                        payload["first_byte_ms"] = state["response_start_ms"]
                 if error_type:
                     payload["error_type"] = error_type
-                logger.warning("%s", json.dumps(payload, separators=(",", ":")))
+                level = logging.WARNING if status >= 400 or is_slow else logging.INFO
+                logger.log(level, "%s", json.dumps(payload, separators=(",", ":")))
                 if self.perf_ring is not None:
                     self.perf_ring.record({"v": 1, "at": round(time() * 1000), **payload})
         except Exception:
