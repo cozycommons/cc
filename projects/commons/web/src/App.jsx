@@ -89,8 +89,12 @@ function LegacyVitalRedirect() {
 }
 
 function LegacyRhinoRushRedirect() {
-  const { search, hash } = useLocation();
-  const target = `https://rhino-rush.cozycommons.dev/${search}${hash}`;
+  const { search } = useLocation();
+  // Sign-in can return here with session tokens in the address, so only the scene goes to the other site.
+  const scene = new URLSearchParams(search).get('scene');
+  const url = new URL('https://rhino-rush.cozycommons.dev/');
+  if (scene) url.searchParams.set('scene', scene);
+  const target = url.href;
   React.useEffect(() => {
     window.location.replace(target);
   }, [target]);

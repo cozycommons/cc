@@ -90,11 +90,16 @@ describe('top-level routes', () => {
     expect(window.location.pathname + window.location.hash).toBe('/chefs/sousvide#cooking');
   });
 
-  it('sends old Rhino Rush links to its own site, keeping the scene', async () => {
-    window.history.replaceState({}, '', '/arcade/cousin-game?scene=rush');
+  it.each([
+    ['?scene=rush', '?scene=rush'],
+    ['?scene=rush&code=x#access_token=y&refresh_token=z', '?scene=rush'],
+    ['?code=x#access_token=y', ''],
+    ['?scene=rush%26code%3Dx', '?scene=rush%26code%3Dx'],
+  ])('sends old Rhino Rush links (%s) to its own site with only the scene', async (from, to) => {
+    window.history.replaceState({}, '', '/arcade/cousin-game' + from);
     render(<App />);
     expect(await screen.findByRole('link', { name: 'Open Rhino Rush' }))
-      .toHaveAttribute('href', 'https://rhino-rush.cozycommons.dev/?scene=rush');
+      .toHaveAttribute('href', 'https://rhino-rush.cozycommons.dev/' + to);
   });
 
   it('preserves Tape profile and replay parameters in compact links', async () => {

@@ -14,11 +14,11 @@ import {
   Zap,
   RotateCcw,
 } from 'lucide-react';
-import { registerPageAgent } from '@commons/components/ui/agent.js';
 import { rememberScene, reportRun, signOut, useAccount } from './account.js';
 import RunBoard from './RunBoard.jsx';
 import { playClock, trackRuns } from './runs.js';
 import { startRhino } from './rhino';
+import { registerPageAgent } from './webmcp.js';
 import './rhino.css';
 
 // Vite replaces the module, but Three owns a long-lived animation loop outside React.

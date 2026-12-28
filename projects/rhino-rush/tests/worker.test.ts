@@ -7,9 +7,30 @@ const scores = "/api/rhino-rush/scores";
 const run = { level: 3, score: 1200, duration_ms: 61_000 };
 let runtime: Miniflare;
 
+// The real Worker, plus a way to query the database and to reach an object by another name.
+const harness = `
+  import app, { RhinoRushDO as Base } from "./src/worker.ts";
+  export class RhinoRushDO extends Base {
+    ask(sql) { return this.db.query(sql).toArray(); }
+  }
+  export default {
+    async fetch(request, env, ctx) {
+      const { pathname } = new URL(request.url);
+      if (!pathname.startsWith("/test/")) return app.fetch(request, env, ctx);
+      const { name, method, args } = await request.json();
+      const object = env.RHINO_RUSH.get(env.RHINO_RUSH.idFromName(name));
+      try {
+        return Response.json({ value: await object[method](...args) });
+      } catch (error) {
+        return Response.json({ error: error.message });
+      }
+    },
+  };
+`;
+
 beforeAll(async () => {
   const bundle = await build({
-    entryPoints: ["src/worker.ts"],
+    stdin: { contents: harness, resolveDir: "." },
     bundle: true,
     format: "esm",
     write: false,
@@ -46,6 +67,12 @@ function request(path: string, method = "GET", headers: Record<string, string> =
 const save = (user: string, body: unknown = run, headers: Record<string, string> = {}) =>
   request(scores, "POST", { ...identity(user), ...headers }, typeof body === "string" ? body : JSON.stringify(body));
 
+async function call(name: string, method: string, ...args: unknown[]) {
+  const response = await request("/test/call", "POST", {}, JSON.stringify({ name, method, args }));
+  const answer: any = await response.json();
+  return answer;
+}
+
 async function board() {
   const response = await request(scores);
   expect(response.status).toBe(200);
@@ -68,6 +95,7 @@ test.each([
   ["a malformed ID", identity("someone", "member"), { user_id: null, role: "public" }],
 ])("identifies %s", async (_, headers, expected) => {
   const response = await request("/api/rhino-rush/health", "GET", headers);
+  expect(response.status).toBe(200);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(await response.json()).toEqual(expected);
 });
@@ -148,4 +176,17 @@ test("keeps the latest 500 runs, while the totals count every run", async () => 
   const body = await board();
   expect(body.stats).toEqual({ runs: before + 510, best_score: 5000, furthest_level: 14 });
   expect(body.top.every(({ level }: any) => level === 1)).toBe(true);
+  expect((await call("singleton", "ask", "SELECT count(*) AS kept, min(id) AS oldest, max(id) AS latest FROM runs")).value)
+    .toEqual([{ kept: 500, oldest: before + 11, latest: before + 510 }]);
+});
+
+test("refuses to work as any object but the singleton", async () => {
+  expect(await call("other", "scores")).toEqual({ error: "Not the Rhino Rush singleton." });
+  expect(await call("other", "record", player(8), run)).toEqual({ error: "Not the Rhino Rush singleton." });
+  expect((await call("other", "ask", "SELECT count(*) AS runs FROM runs")).value).toEqual([{ runs: 0 }]);
+});
+
+test("finds expired rate-limit rows by index", async () => {
+  const { value } = await call("singleton", "ask", "EXPLAIN QUERY PLAN DELETE FROM recorders WHERE recorded_at <= 1");
+  expect(value.map(({ detail }: any) => detail).join()).toContain("idx_recorders_expiry");
 });

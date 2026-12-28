@@ -1,7 +1,7 @@
 import type { UserId } from "@cozy/app";
 import { publicRoutes, singleton, userId } from "@cozy/app/http";
 import { sqliteObject } from "@cozy/app/worker";
-import { z } from "zod";
+import * as z from "zod/mini";
 
 interface Env {
   ASSETS: Fetcher;
@@ -15,15 +15,16 @@ const windowRuns = 30;
 const bodyLimit = 1024;
 
 const runSchema = z.strictObject({
-  level: z.int().min(1).max(14),
-  score: z.int().min(0).max(1_000_000),
-  duration_ms: z.int().min(1).max(24 * 60 * 60_000),
+  level: z.int().check(z.minimum(1), z.maximum(14)),
+  score: z.int().check(z.minimum(0), z.maximum(1_000_000)),
+  duration_ms: z.int().check(z.minimum(1), z.maximum(24 * 60 * 60_000)),
 });
 type Run = z.infer<typeof runSchema>;
 type SavedRun = Run & { recorded_at: number };
 type Stats = { runs: number; best_score: number; furthest_level: number };
 
-// Runs carry no player. `recorders` only backs the rate limit, and its rows go once the window passes.
+// Runs carry no player. `recorders` only backs the rate limit. Any player's next save deletes its rows older than
+// the window, so without another save they stay.
 export class RhinoRushDO extends sqliteObject<Env>({
   schema: `
     CREATE TABLE runs (
@@ -35,6 +36,7 @@ export class RhinoRushDO extends sqliteObject<Env>({
     );
     CREATE TABLE recorders (user_id TEXT NOT NULL, recorded_at INTEGER NOT NULL);
     CREATE INDEX idx_recorders_window ON recorders (user_id, recorded_at);
+    CREATE INDEX idx_recorders_expiry ON recorders (recorded_at);
     CREATE TABLE stats (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       runs INTEGER NOT NULL,

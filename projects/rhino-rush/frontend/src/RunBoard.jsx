@@ -46,9 +46,9 @@ export default function RunBoard({ signedIn }) {
           <p>No runs yet. Clear a level to add the first.</p>
         ) : (
           <>
-            <Runs title="Best runs" runs={board.top} />
+            <Runs title="Best of the last 500" runs={board.top} />
             <Runs title="Latest runs" runs={board.recent} />
-            <p>Levels cleared so far: {board.stats.runs.toLocaleString()}</p>
+            <p>Levels cleared since the start: {board.stats.runs.toLocaleString()}</p>
           </>
         )}
         {!signedIn && <p>Sign in to save yours. Names are never shown.</p>}
