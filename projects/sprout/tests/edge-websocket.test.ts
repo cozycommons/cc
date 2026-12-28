@@ -69,12 +69,8 @@ describe("WebSocket 101 through infra/apps/edge", () => {
     runtime.dispatchFetch(url, { headers: { Upgrade: "websocket", ...headers } });
 
   async function coachOnline(): Promise<boolean> {
-    const { SPROUT: users } = (await runtime.getBindings("sprout")) as {
-      SPROUT: DurableObjectNamespace;
-    };
-    const response = await users
-      .getByName(`user:${USER}`)
-      .fetch("https://sprout.test/api/sprout/speech/status", { headers: { "X-Commons-App-User": USER } });
+    const sprout = await runtime.getWorker("sprout");
+    const response = await sprout.fetch("https://sprout.test/api/sprout/speech/status", { headers: { "X-Commons-App-User": USER } });
     return ((await response.json()) as { online: boolean }).online;
   }
 

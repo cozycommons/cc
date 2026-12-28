@@ -1,9 +1,9 @@
 import { blobRoutes, type BlobEnv } from "@cozy/app/blobs";
 import type { AppUser, UserId } from "@cozy/app";
-import { acceptsDirectSql, directSqlPath } from "./direct-sql";
 import { askObject, unavailable } from "./failures";
 import { appManifestRoute, isAppManifestPath } from "./routes/appManifest";
-import { SPEECH_AGENT, speechAgentPath } from "./routes/speech";
+import { under } from "./routes/context";
+import { SPEECH_AGENT, speechAgentPath, speechPath, speechRoutes } from "./routes/speech";
 import { hasMigrationToken, json, matchesFingerprint } from "./storage";
 import { refuseTestReset, testResetPath } from "./testReset";
 
@@ -65,10 +65,6 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
     return askObject(() => env.SPEECH.getByName(SPEECH_AGENT), request);
   }
 
-  if (path === directSqlPath && !acceptsDirectSql(request)) {
-    return json({ detail: "Not Found" }, 404);
-  }
-
   if (path.startsWith("/api/blobs/") || path.startsWith("/api/release/")) {
     const user = verifiedUser(request);
     if (user instanceof Response) return user;
@@ -81,6 +77,7 @@ export function route(request: Request, env: RoutingEnv): Promise<Response> | Re
     if (user instanceof Response) return user;
     const refusal = path === testResetPath ? refuseTestReset(request) : null;
     if (refusal) return refusal;
+    if (under(path, speechPath)) return speechRoutes(request, user.id, env.SPEECH);
     return askObject(() => env.SPROUT.getByName(`user:${user.id}`), request);
   }
 

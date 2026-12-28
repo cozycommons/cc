@@ -2,13 +2,11 @@ import type { z } from "zod";
 import { bundledTexts, insertCard, readCards, type EarCard } from "./cards";
 import openBankData from "./data/open-bank.json";
 import phrasePacksData from "./data/phrase-packs.json";
-import { acceptsDirectSql, directSqlInput, directSqlPath, type DirectSqlRunner } from "./direct-sql";
-import { failureResponse } from "./failures";
+import { errorResponse } from "./failures";
 import { bundledText, cardTexts, DEFAULT_LANGUAGE, getLanguage, hasStarterContent, isSupportedLanguage, usesScript } from "./languages.ts";
 import { parseBody, type RouteContext, type SproutServices } from "./routes/context";
 import { biteRoutes, recentBites } from "./routes/bites";
 import { graphRoutes } from "./routes/graph";
-import { speechRoutes } from "./routes/speech";
 import { tableRoutes } from "./routes/table";
 import { readUserPrefs, reviewWord, wordsRoutes } from "./routes/words";
 import {
@@ -88,7 +86,7 @@ interface TutorSessionRow extends TutorSessionSummary {
   raw_notes: string;
 }
 
-const featureRoutes = [wordsRoutes, tableRoutes, speechRoutes, graphRoutes, biteRoutes];
+const featureRoutes = [wordsRoutes, tableRoutes, graphRoutes, biteRoutes];
 
 const BOOT_CARDS = 40;
 const MAX_STATE_CARDS = 60;
@@ -146,7 +144,6 @@ export class SproutApp {
     private readonly storage: SproutStorage,
     private readonly migrationToken?: string,
     private readonly now: () => number = Date.now,
-    private readonly runDirectSql?: DirectSqlRunner,
     private readonly services: SproutServices = {},
   ) {}
 
@@ -159,10 +156,7 @@ export class SproutApp {
       }
       return await this.dispatch(request, url, path);
     } catch (error) {
-      if (error instanceof ApiError) {
-        return json({ detail: error.message }, error.status);
-      }
-      return failureResponse(error, request);
+      return errorResponse(error, request);
     }
   }
 
@@ -176,14 +170,6 @@ export class SproutApp {
         user_id: request.headers.get("X-Commons-App-User")?.toLowerCase() ?? null,
         role: request.headers.get("X-Commons-App-Role") ?? "member",
       });
-    }
-
-    if (method === "POST" && path === directSqlPath) {
-      if (!acceptsDirectSql(request) || !this.runDirectSql) {
-        return json({ detail: "Not Found" }, 404);
-      }
-      const input = await parseBody(request, directSqlInput);
-      return json(await this.runDirectSql(input));
     }
 
     if (method === "GET" && path === "/api/sprout/state") {

@@ -1,8 +1,9 @@
 import { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { Miniflare } from "miniflare";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { decodeSpeechFrame, encodeSpeechFrame, SPEECH_FRAME_MAX_BYTES, type AsrScore, type SpeechTarget } from "../src/contracts/speech";
-import { agentIsLive, speechRoutes, STALE_PING_MS } from "../src/routes/speech";
+import { agentIsLive, STALE_PING_MS } from "../src/routes/speech";
+import { route, type RoutingEnv } from "../src/routing";
 import { bundleWorker, fingerprint, sproutWorker } from "./runtime";
 
 const KEY = "test-speech-key";
@@ -106,6 +107,196 @@ test("an agent that goes silent stops counting as online, even if it never pinge
   expect(agentIsLive(connected, null, connected + STALE_PING_MS)).toBe(false);
   expect(agentIsLive(connected, last, connected + STALE_PING_MS)).toBe(true);
   expect(agentIsLive(connected, last, last.getTime() + STALE_PING_MS)).toBe(false);
+});
+
+describe("speech routes in the Worker", () => {
+  const STATUS = "/api/sprout/speech/status";
+
+  /** `learner` and `broker` record every Durable Object that `route` opens. */
+  function worker(answer: (request: Request) => Promise<Response> = async () => Response.json({ online: true })) {
+    const learner = vi.fn((_name: string) => ({ fetch: async () => Response.json({ detail: "learner object" }) }));
+    const broker = vi.fn((_name: string) => ({ fetch: (request: Request) => answer(request) }));
+    const env = {
+      ASSETS: { fetch: async () => new Response("asset") },
+      SPROUT: { getByName: learner },
+      SPEECH: { getByName: broker },
+    } as unknown as RoutingEnv;
+    const send = async (path: string, init: RequestInit = {}, userId: string | null = user(1)) => {
+      const headers = new Headers(init.headers);
+      if (userId) headers.set("X-Commons-App-User", userId);
+      return route(new Request(`${BASE}${path}`, { ...init, headers }), env);
+    };
+    return { learner, broker, send };
+  }
+
+  test("status and score never open the learner's object", async () => {
+    const turnId = crypto.randomUUID();
+    const seen: Request[] = [];
+    const { learner, broker, send } = worker(async (request) => {
+      seen.push(request);
+      return Response.json(new URL(request.url).pathname === "/score" ? scoreFor(turnId) : { online: true });
+    });
+
+    const status = await send(STATUS);
+    expect(status.status).toBe(200);
+    expect(await status.json()).toEqual({ online: true });
+
+    const frame = frameFor(turnId);
+    const mixedCase = "ABCDEF00-0000-4000-8000-00000000000A";
+    const score = await send(SCORE, { method: "POST", body: frame }, mixedCase);
+    expect(score.status).toBe(200);
+    expect(score.headers.get("Cache-Control")).toBe("no-store");
+    expect(await score.json()).toEqual(scoreFor(turnId));
+    expect(seen[1].headers.get("X-Sprout-User")).toBe(mixedCase.toLowerCase());
+    expect(seen[1].headers.get("X-Sprout-Turn")).toBe(turnId);
+    expect(new Uint8Array(await seen[1].arrayBuffer())).toEqual(frame);
+
+    expect(broker.mock.calls).toEqual([["mini"], ["mini"]]);
+    for (const path of ["/api/sprout/speech", "/api/sprout/speech/", "/api/sprout/speech/unknown"]) {
+      expect((await send(path)).status).toBe(404);
+    }
+    expect((await send(STATUS, { method: "POST" })).status).toBe(404);
+    expect((await send(SCORE)).status).toBe(404);
+    expect(broker).toHaveBeenCalledTimes(2);
+    expect(learner).not.toHaveBeenCalled();
+
+    await send("/api/sprout/state");
+    expect(learner).toHaveBeenCalledWith(`user:${user(1)}`);
+  });
+
+  test("the caller is checked before anything is read or any object is opened", async () => {
+    const { learner, broker, send } = worker();
+    for (const [path, init] of [
+      [STATUS, {}],
+      [SCORE, { method: "POST", body: new Uint8Array(3) }],
+    ] as const) {
+      expect((await send(path, init, null)).status).toBe(401);
+      expect((await send(path, { ...init, headers: { "X-Sprout-Account": user(2) } })).status).toBe(401);
+      expect((await send(path, init, "not-a-uuid")).status).toBe(503);
+      expect((await send(path, { ...init, headers: { "X-Commons-App-Role": "stranger" } })).status).toBe(503);
+    }
+    expect(learner).not.toHaveBeenCalled();
+    expect(broker).not.toHaveBeenCalled();
+  });
+
+  test("a declared length over the limit is refused without opening the broker", async () => {
+    const { broker, send } = worker();
+    const response = await send(SCORE, {
+      method: "POST",
+      headers: { "Content-Length": String(SPEECH_FRAME_MAX_BYTES + 1) },
+      body: frameFor(crypto.randomUUID()),
+    });
+    expect(response.status).toBe(413);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(await response.json()).toEqual({ detail: "Recording is too long" });
+    expect(broker).not.toHaveBeenCalled();
+  });
+
+  test("a broker that cannot answer is a logged 503 or 500, and a score is never sent twice", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      for (const [error, expected] of [
+        [new Error("Durable Object reset because its code was updated."), 503],
+        [new Error("unexpected"), 500],
+      ] as const) {
+        const { learner, broker, send } = worker(async () => { throw error; });
+        const response = await send(SCORE, { method: "POST", body: frameFor(crypto.randomUUID()) });
+        expect(response.status).toBe(expected);
+        expect(response.headers.get("Retry-After")).toBe(expected === 503 ? "1" : null);
+        expect(broker).toHaveBeenCalledTimes(1);
+        expect(learner).not.toHaveBeenCalled();
+        expect(JSON.parse(String(log.mock.lastCall?.[0]))).toMatchObject({ event: "sprout_request_failed", route: SCORE, status: expected });
+      }
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test("status is asked once more on a new stub, then answers a 503 logged under the caller's route", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const lines = () => log.mock.calls.map(([line]) => JSON.parse(String(line)));
+    const restarting = new Error("Durable Object reset because its code was updated.");
+    const line = { event: "sprout_object_failed", method: "GET", route: STATUS, kind: "object_reset", transient: true };
+    try {
+      let asked = 0;
+      const recovers = worker(async () => {
+        asked += 1;
+        if (asked === 1) throw restarting;
+        return Response.json({ online: true });
+      });
+      const recovered = await recovers.send(STATUS);
+      expect(recovered.status).toBe(200);
+      expect(await recovered.json()).toEqual({ online: true });
+      expect(recovers.broker).toHaveBeenCalledTimes(2);
+      expect(lines()).toEqual([expect.objectContaining({ ...line, retrying: true })]);
+
+      log.mockClear();
+      const down = worker(async () => { throw restarting; });
+      const failed = await down.send(STATUS);
+      expect(failed.status).toBe(503);
+      expect(failed.headers.get("Retry-After")).toBe("5");
+      expect(down.broker).toHaveBeenCalledTimes(2);
+      expect(down.learner).not.toHaveBeenCalled();
+      expect(lines()).toEqual([
+        expect.objectContaining({ ...line, retrying: true }),
+        expect.objectContaining({ ...line, status: 503 }),
+      ]);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test("a streamed recording over the limit is refused and the rest of it is cancelled", async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) { controller.enqueue(new Uint8Array(SPEECH_FRAME_MAX_BYTES / 2 + 1)); },
+      cancel,
+    });
+    const { broker, send } = worker();
+    const response = await send(SCORE, { method: "POST", body, duplex: "half" } as RequestInit);
+    expect(response.status).toBe(413);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(broker).not.toHaveBeenCalled();
+  });
+
+  test("a score the learner gave up on is an unlogged 499", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const rejects = worker(async () => { throw new DOMException("Aborted", "AbortError"); });
+      const dropped = await rejects.send(SCORE, { method: "POST", body: frameFor(crypto.randomUUID()) });
+      expect(dropped.status).toBe(499);
+      expect(await dropped.json()).toEqual({ detail: "request_aborted" });
+      expect(rejects.broker).toHaveBeenCalledTimes(1);
+
+      const unasked = worker();
+      const gone = await unasked.send(SCORE, { method: "POST", body: frameFor(crypto.randomUUID()), signal: AbortSignal.abort() });
+      expect(gone.status).toBe(499);
+      expect(await gone.json()).toEqual({ detail: "request_aborted" });
+      expect(unasked.broker).not.toHaveBeenCalled();
+
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test("aborting the learner's request aborts the one to the broker", async () => {
+    let forwarded: AbortSignal | undefined;
+    let arrived = () => {};
+    const waiting = new Promise<void>((resolve) => { arrived = resolve; });
+    const { send } = worker(({ signal }) => {
+      forwarded = signal;
+      arrived();
+      return new Promise((resolve) => signal.addEventListener("abort", () => resolve(Response.json({ detail: "request_aborted" }, { status: 499 }))));
+    });
+    const controller = new AbortController();
+    const pending = send(SCORE, { method: "POST", body: frameFor(crypto.randomUUID()), signal: controller.signal });
+    await waiting;
+    expect(forwarded?.aborted).toBe(false);
+    controller.abort();
+    expect((await pending).status).toBe(499);
+    expect(forwarded?.aborted).toBe(true);
+  });
 });
 
 describe("speech broker", () => {
@@ -338,25 +529,6 @@ describe("speech broker", () => {
     expect((await post(frame, null)).status).toBe(401);
     expect((await post(new Uint8Array(SPEECH_FRAME_MAX_BYTES + 1), user(8))).status).toBe(413);
     expect((await post(new Uint8Array(SPEECH_FRAME_MAX_BYTES + 2), user(8))).status).toBe(413);
-    await expect(
-      speechRoutes({
-        request: new Request(`${BASE}${SCORE}`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/octet-stream",
-            "Content-Length": String(SPEECH_FRAME_MAX_BYTES + 1),
-          },
-          body: frame,
-        }),
-        url: new URL(`${BASE}${SCORE}`),
-        path: SCORE,
-        method: "POST",
-        userId: user(8),
-        storage: {} as never,
-        services: { speech: { getByName: () => ({ fetch: async () => new Response() }) } },
-        now: Date.now,
-      }),
-    ).rejects.toMatchObject({ status: 413 });
 
     const streamingOversize = new NodeReadableStream<Uint8Array>({
       start(controller) {

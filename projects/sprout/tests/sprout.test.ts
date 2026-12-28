@@ -337,45 +337,22 @@ describe("Sprout Worker + per-user SQLite Durable Object", () => {
     expect(badPercent.status).toBe(400);
   });
 
-  test("gates direct DO SQL strictly to X-Commons-App-Caller: mcp and returns PITR bookmarks", async () => {
-    const blocked = await req("/api/sprout/sql", {
-      method: "POST",
-      user: USER_A,
-      body: { sql: "SELECT COUNT(*) AS n FROM ear_cards", mode: "read" },
-    });
-    expect(blocked.status).toBe(404);
-
-    const readOk = await req("/api/sprout/sql", {
-      method: "POST",
-      user: USER_A,
-      headers: { "X-Commons-App-Caller": "mcp" },
-      body: { sql: "SELECT COUNT(*) AS n FROM ear_cards", mode: "read" },
-    });
-    expect(readOk.status).toBe(200);
-    expect(await readOk.json()).toMatchObject({ mode: "read", row_count: 1 });
-
-    const multiBlocked = await req("/api/sprout/sql", {
-      method: "POST",
-      user: USER_A,
-      headers: { "X-Commons-App-Caller": "mcp" },
-      body: { sql: "SELECT 1; DROP TABLE ear_cards", mode: "read" },
-    });
-    expect(multiBlocked.status).toBe(422);
-
-    const writeOk = await req("/api/sprout/sql", {
-      method: "POST",
-      user: USER_A,
-      headers: { "X-Commons-App-Caller": "mcp" },
-      body: {
-        sql: "UPDATE learner_prefs SET script_mode = ? WHERE id = 1",
-        params: ["traditional"],
-        mode: "write",
-      },
-    });
-    expect(writeOk.status).toBe(200);
-    const writeBody = (await writeOk.json()) as { mode: string; bookmark: string };
-    expect(writeBody.mode).toBe("write");
-    expect(typeof writeBody.bookmark).toBe("string");
+  test("has no raw SQL route for browsers, MCP callers or owners", async () => {
+    const callers: Record<string, string>[] = [
+      {},
+      { "X-Commons-App-Caller": "mcp" },
+      { "X-Commons-App-Caller": "mcp", "X-Commons-App-Role": "owner" },
+    ];
+    for (const headers of callers) {
+      for (const body of [
+        { sql: "SELECT COUNT(*) AS n FROM ear_cards", mode: "read" },
+        { sql: "DELETE FROM ear_cards", mode: "write" },
+      ]) {
+        const response = await req("/api/sprout/sql", { method: "POST", user: USER_A, headers, body });
+        expect(response.status).toBe(404);
+        expect(await response.json()).toEqual({ detail: "Not Found" });
+      }
+    }
   });
 
   test("gates /_admin/export and /_admin/import behind MIGRATION_TOKEN", async () => {

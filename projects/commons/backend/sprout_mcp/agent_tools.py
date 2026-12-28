@@ -2,13 +2,14 @@
 import inspect
 import os
 from typing import Annotated, Literal
+from urllib.parse import quote
 
 import httpx
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware
 from fastmcp.tools import Tool
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from cc_mcp.apps_auth import caller_secret
 from cc_mcp.server import ToolProvider, check_access
@@ -16,6 +17,14 @@ from cc_mcp.server import ToolProvider, check_access
 SPROUT_URL = "https://sprout.cozycommons.dev"
 Lane = Literal["cantonese", "mandarin"]
 LevelFilter = Literal["ALL", "L1", "L2", "L3", "L4"]
+Band = Annotated[int, Field(strict=True, ge=1, le=4)]
+PhraseText = Annotated[str, Field(max_length=300)]
+ReadingText = Annotated[str, Field(max_length=400)]
+RecordId = Annotated[str, Field(min_length=1, max_length=128)]
+CourseKey = Annotated[str, Field(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f\x7f]+$")]
+DESTRUCTIVE = {"sprout_delete_card", "sprout_delete_corpus_item", "sprout_save_level_set", "sprout_set_course_progress"}
+# Sprout finds the cards it makes itself by these kinds, so an agent's card must not look like one of them.
+RESERVED_SOURCE_KINDS = {"phrase-pack", "watch", "corpus", "tutor"}
 
 
 class Payload(BaseModel):
@@ -42,7 +51,7 @@ def _make_client(**kwargs):
     return httpx.AsyncClient(timeout=20, follow_redirects=False, **kwargs)
 
 
-async def request(token, method, path, *, data=None, params=None):
+async def request(token, method, path, *, data=None, params=None, not_found="The Sprout resource is unavailable."):
     try:
         async with _make_client() as client:
             response = await client.request(
@@ -57,7 +66,7 @@ async def request(token, method, path, *, data=None, params=None):
                 400: "Invalid Sprout request. Check the supplied fields.",
                 401: "Sign-in expired. Reconnect your agent.",
                 403: "Your account does not have access to Sprout.",
-                404: "The Sprout resource is unavailable.",
+                404: not_found,
                 422: "Sprout rejected the input. Check the tool parameters.",
                 429: "Sprout is busy. Try again shortly.",
                 503: "Sprout is temporarily unavailable.",
@@ -89,7 +98,7 @@ def register_tools(mcp, context):
             annotations=ToolAnnotations(
                 readOnlyHint=read_only,
                 openWorldHint=False,
-                destructiveHint=name == "sprout_sql",
+                destructiveHint=name in DESTRUCTIVE,
             ),
         )
         tool.parameters["additionalProperties"] = False
@@ -101,6 +110,20 @@ def register_tools(mcp, context):
         token = check_access(server.get_access_token(), provider, level)
         await context.signed_in_user(token)
         return token.token
+
+    async def delete(collection, record_id, dry_run):
+        token = await access("edit")
+        if record_id in {".", ".."}:  # URL parsers drop these segments even when they are escaped.
+            raise ToolError("Use an exact ID from Sprout.")
+        if dry_run:
+            return {
+                "id": record_id,
+                "dry_run": True,
+                "message": "Preview only. This ID has not been checked against Sprout yet. "
+                           "Confirm with the user before rerunning with dry_run=false.",
+            }
+        return await request(token, "DELETE", collection + quote(record_id, safe=""),
+                             not_found="No item with that ID; it may already be deleted.")
 
     @sprout_tool
     async def sprout_overview() -> dict:
@@ -158,24 +181,98 @@ def register_tools(mcp, context):
         return await request(token, "POST", "/review", data={"card_id": card_id, "rating": rating})
 
     @sprout_tool
-    async def sprout_sql(
-        sql: Annotated[str, Field(min_length=1, max_length=8000)],
-        params: list[StrictStr | StrictInt | StrictFloat | None] | None = None,
-        mode: Literal["read", "write"] = "read",
-        dry_run: StrictBool = True,
+    async def sprout_list_cards(after: Annotated[str, Field(max_length=128)] = "") -> dict:
+        """List every Ear Review card with its schedule, up to 200 a page in ID order. While `next` is not null, pass it as `after`."""
+        token = await access("read")
+        return await request(token, "GET", "/cards", params={"after": after} if after else None)
+
+    @sprout_tool
+    async def sprout_create_card(
+        english: Annotated[str, Field(min_length=1, max_length=300)],
+        canto_trad: PhraseText = "",
+        canto_jyutping: ReadingText = "",
+        mando_trad: PhraseText = "",
+        mando_pinyin: ReadingText = "",
+        bridge_note: Annotated[str, Field(max_length=500)] = "",
+        source_kind: Annotated[str, Field(min_length=1, max_length=40)] = "custom",
+        source_id: Annotated[str, Field(max_length=128)] = "",
+        pack_id: Annotated[str, Field(max_length=80)] = "",
     ) -> dict:
-        """Run one SQL statement on your Sprout database. Ask for confirmation before setting dry_run=false for writes."""
+        """Add one Ear Review card, due now. Provide canto_trad, mando_trad or both. Set source_id to make retries safe: a repeated source_kind and source_id returns the existing card. The source kinds phrase-pack, watch, corpus and tutor are reserved."""
         token = await access("edit")
-        if not sql.strip():
-            raise ToolError("Provide a SQL statement.")
-        data = {"sql": sql, "params": params or [], "mode": mode}
-        if mode == "write" and dry_run:
-            return {
-                **data,
-                "dry_run": True,
-                "message": "Preview only. Confirm with the user before rerunning with dry_run=false.",
-            }
-        return await request(token, "POST", "/sql", data=data)
+        if not canto_trad.strip() and not mando_trad.strip():
+            raise ToolError("Provide canto_trad, mando_trad or both.")
+        if source_kind.strip() in RESERVED_SOURCE_KINDS:  # Sprout trims it too.
+            raise ToolError("That source_kind is reserved for cards Sprout makes itself. Use another, such as custom.")
+        return await request(token, "POST", "/cards", data={
+            "english": english,
+            "canto_trad": canto_trad,
+            "canto_jyutping": canto_jyutping,
+            "mando_trad": mando_trad,
+            "mando_pinyin": mando_pinyin,
+            "bridge_note": bridge_note,
+            "source_kind": source_kind,
+            "source_id": source_id,
+            "pack_id": pack_id,
+        })
+
+    @sprout_tool
+    async def sprout_delete_card(card_id: RecordId, dry_run: StrictBool = True) -> dict:
+        """Permanently delete one Ear Review card with its review history and saved word. Ask for confirmation before setting dry_run=false."""
+        return await delete("/cards/", card_id, dry_run)
+
+    @sprout_tool
+    async def sprout_delete_corpus_item(item_id: RecordId, dry_run: StrictBool = True) -> dict:
+        """Permanently delete one phrase from your personal corpus. Review cards made from it stay. Ask for confirmation before setting dry_run=false."""
+        return await delete("/corpus/", item_id, dry_run)
+
+    @sprout_tool
+    async def sprout_save_level_set(
+        lane: Lane,
+        ear_band: Band,
+        tone_score: Annotated[float, Field(strict=True, ge=0, le=100)],
+        read_band: Band,
+        speak_band: Band,
+        summary: Annotated[str, Field(max_length=400)] = "",
+    ) -> dict:
+        """Save a 4-axis Level-Set result for one lane, replacing that lane's previous result. Bands run from 1 to 4; tone_score is a percentage."""
+        token = await access("edit")
+        return await request(token, "POST", "/level-set", data={
+            "lane": lane,
+            "ear_band": ear_band,
+            "tone_score": tone_score,
+            "read_band": read_band,
+            "speak_band": speak_band,
+            "summary": summary,
+        })
+
+    @sprout_tool
+    async def sprout_save_tutor_session(
+        lane: Lane,
+        title: Annotated[str, Field(min_length=1, max_length=140)],
+        raw_notes: Annotated[str, Field(min_length=1, max_length=12000)],
+        ingest_lines: StrictBool = True,
+        add_to_review: StrictBool = False,
+    ) -> dict:
+        """Save notes from a tutor session. By default lines in the lane's script also join your corpus: the first 60 unique ones of 2 to 220 characters. add_to_review makes cards from the new ones. Every call saves another session."""
+        token = await access("edit")
+        return await request(token, "POST", "/tutor", data={
+            "lane": lane,
+            "title": title,
+            "raw_notes": raw_notes,
+            "ingest_lines": ingest_lines,
+            "add_to_review": add_to_review,
+        })
+
+    @sprout_tool
+    async def sprout_set_course_progress(lesson_id: CourseKey, course_id: CourseKey, completed: StrictBool) -> dict:
+        """Mark one course lesson complete, or set completed=false to clear it. Returns every completed lesson ID."""
+        token = await access("edit")
+        return await request(token, "POST", "/course-progress", data={
+            "lesson_id": lesson_id,
+            "course_id": course_id,
+            "completed": completed,
+        })
 
 
 provider = ToolProvider(
@@ -188,7 +285,13 @@ provider = ToolProvider(
         "sprout_tutor_brief": "read",
         "sprout_ingest_corpus": "edit",
         "sprout_review_card": "edit",
-        "sprout_sql": "edit",
+        "sprout_list_cards": "read",
+        "sprout_create_card": "edit",
+        "sprout_delete_card": "edit",
+        "sprout_delete_corpus_item": "edit",
+        "sprout_save_level_set": "edit",
+        "sprout_save_tutor_session": "edit",
+        "sprout_set_course_progress": "edit",
     },
     title="Sprout",
     description="Hong Kong Cantonese and Taiwan Mandarin ear-first practice, phrase packs, personal corpus lake, and pre-class tutor briefs.",

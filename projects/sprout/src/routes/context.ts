@@ -2,11 +2,10 @@ import { z } from "zod";
 import { ApiError } from "../schemas";
 import { json, type SproutStorage } from "../storage";
 
-type ObjectNamespace = { getByName(name: string): Pick<Fetcher, "fetch"> };
+export type ObjectNamespace = { getByName(name: string): Pick<Fetcher, "fetch"> };
 
 export interface SproutServices {
   tables?: ObjectNamespace;
-  speech?: ObjectNamespace;
 }
 
 export interface RouteContext {

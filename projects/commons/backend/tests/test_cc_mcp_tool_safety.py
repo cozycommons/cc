@@ -229,12 +229,20 @@ FIXTURES = {
             'sprout_tutor_brief': {},
             'sprout_ingest_corpus': {'items': [{'language': 'cantonese', 'text': '唔該借借'}]},
             'sprout_review_card': {'card_id': 'card-1', 'rating': 3},
-            'sprout_sql': {'sql': 'SELECT 1'},
+            'sprout_list_cards': {},
+            'sprout_create_card': {'english': 'Excuse me', 'canto_trad': '唔該借借'},
+            'sprout_delete_card': {'card_id': 'card-1', 'dry_run': False},
+            'sprout_delete_corpus_item': {'item_id': 'item-1', 'dry_run': False},
+            'sprout_save_level_set': {'lane': 'cantonese', 'ear_band': 2, 'tone_score': 70, 'read_band': 1, 'speak_band': 2},
+            'sprout_save_tutor_session': {'lane': 'cantonese', 'title': 'Example', 'raw_notes': '唔該借借'},
+            'sprout_set_course_progress': {'lesson_id': 'lesson-1', 'course_id': 'course-1', 'completed': True},
         },
         no_resource={
-            name: 'The signed-in bearer determines the sole Durable Object, including for supplied card IDs and SQL.'
-            for name in ('sprout_overview', 'sprout_phrase_packs', 'sprout_search_corpus',
-                         'sprout_tutor_brief', 'sprout_ingest_corpus', 'sprout_review_card', 'sprout_sql')
+            name: 'Sprout reads the learner from the signed-in bearer, including for supplied card, corpus and lesson IDs.'
+            for name in ('sprout_overview', 'sprout_phrase_packs', 'sprout_search_corpus', 'sprout_tutor_brief',
+                         'sprout_ingest_corpus', 'sprout_review_card', 'sprout_list_cards', 'sprout_create_card',
+                         'sprout_delete_card', 'sprout_delete_corpus_item', 'sprout_save_level_set',
+                         'sprout_save_tutor_session', 'sprout_set_course_progress')
         },
     ),
     'workout': Fixture(

@@ -325,7 +325,7 @@ describe("user-prefs", () => {
   });
 });
 
-test("every feature route is implemented and an offline coach has its own error", async () => {
+test("every feature route is implemented, and speech is not one of them", async () => {
   const { call } = database();
   for (const [method, path] of [
     ["GET", "/words"],
@@ -337,12 +337,11 @@ test("every feature route is implemented and an offline coach has its own error"
     ["GET", "/graph/progress"],
     ["GET", "/graph/focus"],
     ["POST", "/graph/node-event"],
-    ["GET", "/speech/status"],
   ]) {
     const { status } = await call(method, `/api/sprout${path}`, method === "GET" ? undefined : {});
     expect([200, 422, 503], `${method} ${path} answered ${status}`).toContain(status);
   }
-  expect(await call("GET", "/api/sprout/speech/status")).toEqual({ status: 200, body: { online: false } });
-  expect(await call("POST", "/api/sprout/speech/score", {})).toEqual({ status: 503, body: { detail: "coach_offline" } });
+  expect((await call("GET", "/api/sprout/speech/status")).status).toBe(404);
+  expect((await call("POST", "/api/sprout/speech/score", {})).status).toBe(404);
   expect((await call("GET", "/api/sprout/wordsmith")).status).toBe(404);
 });

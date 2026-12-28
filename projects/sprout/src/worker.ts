@@ -1,6 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
 import { SproutApp } from "./app";
-import { directSqlExecutor } from "./direct-sql";
 import { failureResponse, logFailure, READ_AGAIN_S, startTwice, unavailable } from "./failures";
 import { runSproutMigrations } from "./migrations";
 import { route } from "./routing";
@@ -42,13 +41,7 @@ export class SproutAppDO extends DurableObject<Env> {
       transaction: (callback) => storage.transactionSync(callback),
     };
     runSproutMigrations(db);
-    return new SproutApp(
-      db,
-      env.MIGRATION_TOKEN,
-      () => this.now(),
-      directSqlExecutor(ctx),
-      { tables: env.TABLES, speech: env.SPEECH },
-    );
+    return new SproutApp(db, env.MIGRATION_TOKEN, () => this.now(), { tables: env.TABLES });
   }
 
   async fetch(request: Request): Promise<Response> {

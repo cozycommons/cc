@@ -109,7 +109,7 @@ export const sproutMigrations: readonly SproutMigration[] = [
     ],
   },
   {
-    // Cantonese and Mandarin stay in ear_cards. The triggers keep the two tables in step, whoever writes: this Worker, an older one after a rollback, or direct SQL.
+    // Cantonese and Mandarin stay in ear_cards. The triggers keep the two tables in step, whoever writes: this Worker, or an older one after a rollback.
     id: 5,
     name: "card_texts",
     statements: [
