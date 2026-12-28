@@ -331,6 +331,8 @@ def compute_metrics(
             'hot_used_bytes': hot_used,
             'hot_reserved_bytes': hot_reserved,
             'hot_pinned_bytes': hot_pinned,
+            'hot_small_bytes': _safe_int(cache_usage.get('small_hot_bytes')),
+            'hot_bulk_bytes': _safe_int(cache_usage.get('bulk_bytes')),
             'hot_cap_bytes': _safe_int(cap_bytes),
             'cold_offloaded_bytes': cold_offloaded_bytes,
         },

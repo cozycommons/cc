@@ -20,6 +20,7 @@ type Layout struct {
 	Size         uint64
 	Mode         string
 	Block        int
+	Runs         []Run // nil means every block but the last holds Block bytes
 	Lens         []uint32
 	SealedSHA256 string
 }
@@ -27,7 +28,7 @@ type Layout struct {
 func (m Member) Layout(block int) Layout {
 	return Layout{
 		Path: m.Path, Offset: m.Offset, Packed: m.Packed, Size: m.Size, Mode: m.Mode,
-		Block: block, Lens: m.BlockLens, SealedSHA256: m.SealedSHA256,
+		Block: block, Runs: m.Runs, Lens: m.BlockLens, SealedSHA256: m.SealedSHA256,
 	}
 }
 
@@ -51,7 +52,15 @@ func (l Layout) Check() error {
 	if l.Block <= 0 || l.Block > MaxBlock {
 		return fail("block size %d", l.Block)
 	}
-	if want := BlockCount(l.Size, l.Block); len(l.Lens) != want {
+	if l.Runs != nil {
+		want, err := checkRuns(l.Runs, l.Size)
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, l.Path)
+		}
+		if uint64(len(l.Lens)) != want {
+			return fail("%d block lengths, want %d", len(l.Lens), want)
+		}
+	} else if want := BlockCount(l.Size, l.Block); len(l.Lens) != want {
 		return fail("%d block lengths for %d bytes in %d-byte blocks, want %d", len(l.Lens), l.Size, l.Block, want)
 	}
 	var total uint64
@@ -91,6 +100,19 @@ func (l Layout) BlockRange(n int) (int64, int64) {
 }
 
 func (l Layout) PlainRange(n int) (uint64, uint64) {
+	if l.Runs != nil {
+		var start uint64
+		left := uint64(n)
+		for _, r := range l.Runs {
+			size, count := uint64(r[0]), uint64(r[1])
+			if left < count {
+				return start + left*size, size
+			}
+			start += size * count
+			left -= count
+		}
+		return start, 0
+	}
 	start := uint64(n) * uint64(l.Block)
 	if start >= l.Size {
 		return start, 0
@@ -99,6 +121,18 @@ func (l Layout) PlainRange(n int) (uint64, uint64) {
 }
 
 func (l Layout) BlockFor(plainOffset uint64) int {
+	if l.Runs != nil {
+		n := 0
+		for _, r := range l.Runs {
+			size, count := uint64(r[0]), uint64(r[1])
+			if plainOffset < size*count {
+				return n + int(plainOffset/size)
+			}
+			plainOffset -= size * count
+			n += int(count)
+		}
+		return n - 1
+	}
 	n := int(plainOffset / uint64(l.Block))
 	return min(n, len(l.Lens)-1)
 }
@@ -151,6 +185,36 @@ func ReadBlock(r io.ReaderAt, dataKey []byte, l Layout, n int) ([]byte, error) {
 		return nil, fmt.Errorf("%w: block %d of %s: %v", ErrTruncated, n, l.Path, err)
 	}
 	return OpenBlock(dataKey, l, n, framed)
+}
+
+// ReadRange returns length plaintext bytes from off, stopping at the member's end.
+// It fetches only the blocks that cover them, in one read.
+func ReadRange(r io.ReaderAt, dataKey []byte, l Layout, off, length uint64) ([]byte, error) {
+	if err := l.Check(); err != nil {
+		return nil, err
+	}
+	if off >= l.Size || length == 0 {
+		return nil, nil
+	}
+	length = min(length, l.Size-off)
+	first, last := l.BlockFor(off), l.BlockFor(off+length-1)
+	offsets := l.Offsets()
+	sealed := make([]byte, offsets[last+1]-offsets[first])
+	if err := readFull(r, sealed, int64(offsets[first])); err != nil {
+		return nil, fmt.Errorf("%w: blocks %d to %d of %s: %v", ErrTruncated, first, last, l.Path, err)
+	}
+	out := make([]byte, 0, length)
+	for n := first; n <= last; n++ {
+		plain, err := OpenBlock(dataKey, l, n, sealed[offsets[n]-offsets[first]:offsets[n+1]-offsets[first]])
+		if err != nil {
+			return nil, err
+		}
+		start, size := l.PlainRange(n)
+		from := max(off, start) - start
+		to := min(off+length, start+size) - start
+		out = append(out, plain[from:to]...)
+	}
+	return out, nil
 }
 
 func DeriveLayout(r io.ReaderAt, block int, m Member, dataKey []byte) (Layout, error) {

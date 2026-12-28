@@ -257,6 +257,68 @@ def test_reservation_evicts_least_recent_hot_items_and_refuses_past_the_members_
         ('b.mp4', 'hot', False), ('c.mp4', 'queued', False)]
 
 
+MIB = 1 << 20
+
+
+def tiered(client, user_id: str, sql, tmp_path, members: dict[str, int]):
+    """A cache at its real 8 GiB cap, filled in the database only."""
+    settings = config(tmp_path, max_bytes=8 << 30, max_item_bytes=4 << 30)
+    lib = library_for(client, user_id, settings, {'seed.txt': ('text/plain', 0)})
+    values = ','.join(f"('{lib.library_id}','{path}',{size},'{'0' * 64}','video/mp4')" for path, size in members.items())
+    sql(f'INSERT INTO fridge_library_members (library_id, path, size, sha256, content_type) VALUES {values};')
+
+    def read(*paths):
+        assert warm(lib, *paths).status_code == 200
+        sql(f"""UPDATE fridge_cache_items SET state = 'hot', bytes_ready = size WHERE library_id = '{lib.library_id}' AND state = 'queued';
+                UPDATE fridge_tasks SET state = 'done' WHERE owner_user_id = '{user_id}' AND state = 'queued';
+                UPDATE fridge_cache_items SET last_access_at = last_access_at - interval '1 minute';""")
+
+    def hot(prefix):
+        return sql(f"SELECT path FROM fridge_cache_items WHERE library_id = '{lib.library_id}' AND state = 'hot' "
+                   f"AND path LIKE '{prefix}%' ORDER BY path").split()
+
+    return lib, read, hot
+
+
+@needs_database
+def test_a_long_sequential_scan_leaves_small_files_hot(fridge, tmp_path):
+    client, (alice, _), sql = fridge
+    small = {f'small/{n:03}.jpg': (1 + n % 4) * MIB for n in range(200)}
+    bulk = {f'bulk/{n:02}.ff': 512 * MIB for n in range(20)}
+    lib, read, hot = tiered(client, alice, sql, tmp_path, small | bulk)
+    read(*small)
+    for path in bulk:
+        read(path)
+    assert hot('small/') == sorted(small)
+    assert hot('bulk/') == sorted(bulk)[-15:]
+    usage = lib.browser.get('/fridge/cache').json()
+    assert (usage['small_hot_bytes'], usage['bulk_bytes']) == (500 * MIB, 15 * 512 * MIB)
+    assert usage['used_bytes'] == usage['small_hot_bytes'] + usage['bulk_bytes']
+
+
+@needs_database
+def test_small_files_past_a_fifth_of_the_cap_are_evicted_by_age_and_never_block_a_thaw(fridge, tmp_path):
+    client, (alice, bob), sql = fridge
+    small = {f'small/{batch}-{n:03}.jpg': 4 * MIB for batch in range(4) for n in range(150)}
+    bulk = {f'bulk/{n}.ff': 2048 * MIB for n in range(5)}
+    lib, read, hot = tiered(client, alice, sql, tmp_path, small | bulk)
+    for batch in range(4):
+        read(*[path for path in small if path.startswith(f'small/{batch}')])
+    for path in bulk:
+        read(path)
+    kept = hot('small/')
+    by_batch = [sum(path.startswith(f'small/{batch}') for path in kept) for batch in range(4)]
+    assert by_batch == [0, (8 << 30) // 5 // (4 * MIB) - 300, 150, 150]
+    assert hot('bulk/') == ['bulk/2.ff', 'bulk/3.ff', 'bulk/4.ff']
+    for path in ('bulk/3.ff', 'bulk/4.ff'):
+        assert lib.browser.post(f'/fridge/cache/{cache.item_id(lib.library_id, path)}/pin').json() == {'pinned': True}
+    sql(f"UPDATE fridge_cache_items SET pinned = true WHERE item_id = '{cache.item_id(lib.library_id, 'bulk/2.ff')}'")
+    other = library_for(client, bob, config(tmp_path, max_bytes=8 << 30, max_item_bytes=4 << 30),
+                        {'film.mp4': ('video/mp4', 2048 * MIB)})
+    assert warm(other, 'film.mp4').json()['items'][0]['state'] == 'queued'
+    assert hot('small/') == []
+
+
 @needs_database
 def test_a_members_stalled_thaws_leave_the_other_half_for_everyone_else(fridge, tmp_path):
     client, (alice, bob), _ = fridge

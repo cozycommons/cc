@@ -1416,6 +1416,7 @@ def cache_view(request: Request, user=Depends(current_user), fridge: Store = Dep
     usage = fridge.cache_usage(str(user.id))
     return {'used_bytes': usage['used_bytes'], 'reserved_bytes': usage['reserved_bytes'], 'cap_bytes': config.max_bytes,
             'pinned_bytes': usage['pinned_bytes'],
+            'small_hot_bytes': usage.get('small_hot_bytes', 0), 'bulk_bytes': usage.get('bulk_bytes', 0),
             'items': [item_view(item) for item in fridge.cache_items(str(user.id), CACHE_LIST)]}
 
 

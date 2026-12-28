@@ -200,6 +200,8 @@ def cache_status(client, user) -> dict:
         'used_bytes': _safe_int(usage.get('used_bytes')),
         'reserved_bytes': _safe_int(usage.get('reserved_bytes')),
         'pinned_bytes': _safe_int(usage.get('pinned_bytes')),
+        'small_hot_bytes': _safe_int(usage.get('small_hot_bytes')),
+        'bulk_bytes': _safe_int(usage.get('bulk_bytes')),
         'cap_bytes': _safe_int(config.max_bytes),
         'pin_cap_bytes': _safe_int(config.pin_cap),
         'state_counts': counts,

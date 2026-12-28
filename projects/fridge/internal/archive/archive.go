@@ -205,15 +205,18 @@ type Member struct {
 	Size         uint64   `json:"size"`
 	SHA256       string   `json:"sha256"`
 	Mode         string   `json:"mode"`
+	Runs         []Run    `json:"-"`
 	BlockLens    []uint32 `json:"-"`
 	SealedSHA256 string   `json:"-"`
 }
 
+// Schedules sits beside Members because cold rejects a member field it does not know.
 type index struct {
-	Block   int      `json:"block"`
-	DictID  *string  `json:"dict_id"`
-	Format  int      `json:"format"`
-	Members []Member `json:"members"`
+	Block     int              `json:"block"`
+	DictID    *string          `json:"dict_id"`
+	Format    int              `json:"format"`
+	Members   []Member         `json:"members"`
+	Schedules map[string][]Run `json:"schedules,omitempty"`
 }
 
 var ErrCompression = errors.New("compression must be fast, default, better or best")
@@ -236,6 +239,7 @@ func CompressionLevel(name string) (zstd.EncoderLevel, error) {
 type Options struct {
 	Level   zstd.EncoderLevel
 	Block   int
+	Profile Profile // empty means fixed; plain archives have no blocks and ignore it
 	Keys    *keys.Keyring
 	Workers int
 }
@@ -378,7 +382,7 @@ type packJob struct {
 	done   chan struct{}
 }
 
-func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Member, error) {
+func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int, profile Profile) (Member, error) {
 	in, err := os.Open(f.path)
 	if err != nil {
 		return Member{}, err
@@ -392,17 +396,23 @@ func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Mem
 	start := w.count
 	plainHash := sha256.New()
 	sealedHash := sha256.New()
-	blocks := (size + uint64(blockSize) - 1) / uint64(blockSize)
-	lens := make([]uint32, 0, blocks+1)
+	plan := Layout{Size: size, Block: blockSize, Runs: profile.Plan(f.rel, size, blockSize)}
+	blocks := uint64(BlockCount(size, blockSize))
+	largest := blockSize
+	if plan.Runs != nil {
+		blocks, largest = 0, 0
+		for _, r := range plan.Runs {
+			blocks += uint64(r[1])
+			largest = max(largest, int(r[0]))
+		}
+	}
+	lens := make([]uint32, 0, blocks)
 	record := func(sealed []byte) {
 		lens = append(lens, uint32(len(sealed)-4))
 		sealedHash.Write(sealed)
 	}
 	finish := func() Member {
-		return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), sealedPrefix + "zstd", lens, hex.EncodeToString(sealedHash.Sum(nil))}
-	}
-	if blocks == 0 {
-		blocks = 1
+		return Member{f.rel, start, w.count - start, size, hex.EncodeToString(plainHash.Sum(nil)), sealedPrefix + "zstd", plan.Runs, lens, hex.EncodeToString(sealedHash.Sum(nil))}
 	}
 
 	if p.workers == 1 || blocks == 1 {
@@ -412,10 +422,7 @@ func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Mem
 		}
 		var read uint64
 		for b := uint64(0); b < blocks; b++ {
-			want := uint64(blockSize)
-			if size-read < want {
-				want = size - read
-			}
+			_, want := plan.PlainRange(int(b))
 			plain := getBuf(int(want))
 			n, err := io.ReadFull(in, plain)
 			if err != nil && !(errors.Is(err, io.EOF) && want == 0) {
@@ -464,7 +471,7 @@ func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Mem
 	ordered := make(chan *packJob, maxInFlight)
 	var cancelled atomic.Bool
 
-	compInitCap := blockSize + (64 << 10)
+	compInitCap := largest + (64 << 10)
 	if compInitCap > poolLargeCap {
 		compInitCap = poolLargeCap
 	}
@@ -514,10 +521,7 @@ func (p *sealedPacker) packMember(w *countingWriter, f file, blockSize int) (Mem
 				<-sem
 				return
 			}
-			want := uint64(blockSize)
-			if size-readBytes < want {
-				want = size - readBytes
-			}
+			_, want := plan.PlainRange(int(b))
 			plain := getBuf(int(want))
 			n, err := io.ReadFull(in, plain)
 			if err != nil && !(errors.Is(err, io.EOF) && want == 0) {
@@ -660,7 +664,7 @@ func pack(src, dst string, opts Options, fixedKey, fixedWrapped []byte) (*Result
 		packer := newSealedPacker(opts.Level, workers, aead)
 		defer packer.close()
 		for _, f := range files {
-			m, err := packer.packMember(w, f, opts.Block)
+			m, err := packer.packMember(w, f, opts.Block, opts.Profile)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", f.rel, err)
 			}
@@ -708,7 +712,13 @@ func pack(src, dst string, opts Options, fixedKey, fixedWrapped []byte) (*Result
 	if aead != nil {
 		format = 2
 	}
-	raw, err := json.Marshal(index{Block: opts.Block, Format: format, Members: members})
+	schedules := map[string][]Run{}
+	for _, m := range members {
+		if m.Runs != nil {
+			schedules[m.Path] = m.Runs
+		}
+	}
+	raw, err := json.Marshal(index{Block: opts.Block, Format: format, Members: members, Schedules: schedules})
 	if err != nil {
 		return nil, err
 	}
@@ -887,6 +897,15 @@ func open(r io.ReaderAt, size int64, k *keys.Keyring, dataKey []byte) (*Archive,
 	}
 	if err := checkMembers(idx.Members, offset, a.Sealed); err != nil {
 		return nil, err
+	}
+	for i := range idx.Members {
+		m := &idx.Members[i]
+		if runs := idx.Schedules[m.Path]; runs != nil {
+			if _, err := checkRuns(runs, m.Size); err != nil {
+				return nil, fmt.Errorf("%w: %s", err, m.Path)
+			}
+			m.Runs = runs
+		}
 	}
 	a.DictID, a.Members, a.Block = idx.DictID, idx.Members, idx.Block
 	return a, nil

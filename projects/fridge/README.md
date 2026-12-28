@@ -26,6 +26,9 @@ export FRIDGE_FREEZER=/path/to/freezer
 ./fridge usage photos --unused-days 180
 ```
 
+`freeze --chunk-profile` accepts `auto` (the default), `video`, `archive`,
+`small` or `fixed` and sets how each file is split
+([block sizes](../../docs/cozy-fridge/TECH.md#block-sizes)). `--block-size` implies `fixed`.
 `freeze --compression` accepts `fast`, `default`, `better` or `best` (the
 default). `verify --sync` refreshes the catalog before checking objects.
 
@@ -143,7 +146,7 @@ testdata/make-coldfreezer.py testdata/coldfreezer
 testdata/cold/TEST-ONLY-identity.txt`. That identity is for tests only and
 protects nothing.
 
-Sealed `pack` and `unpack` process 8 MiB blocks across `GOMAXPROCS` workers
+Sealed `pack` and `unpack` process blocks (8 MiB from `pack`) across `GOMAXPROCS` workers
 (overridable via `archive.Options.Workers`) with at most `2 * workers` blocks in
 flight; plain `pack` uses concurrent single-frame zstd blocks. Run
 `go test -run '^$' -bench . -benchtime=3x ./internal/archive` for the 256 MiB

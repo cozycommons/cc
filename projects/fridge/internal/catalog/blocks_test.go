@@ -122,3 +122,136 @@ func TestSegmentsCannotRedefineObjects(t *testing.T) {
 		t.Fatal("inconsistent object applied")
 	}
 }
+
+func variableRecord(t *testing.T, id, sha string) Record {
+	t.Helper()
+	r := blockRecord(t, id, sha)
+	layouts := []archive.Layout{
+		{Path: "a.bin", Runs: []archive.Run{{500, 1}, {1000, 1}}, Lens: []uint32{40, 30}, SealedSHA256: strings.Repeat("c", 64)},
+		{Path: "b", Lens: []uint32{20}, SealedSHA256: strings.Repeat("d", 64)},
+	}
+	var err error
+	if r.Meta, err = json.Marshal(map[string]any{"fridge": map[string]any{"class": "cited", "blocks": NewBlocksMeta(1024, layouts)}}); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func checkVariable(t *testing.T, c *Catalog, id string) {
+	t.Helper()
+	all, err := c.Layouts(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, ok, err := c.Layout(id, "a.bin")
+	if err != nil || !ok {
+		t.Fatalf("Layout = %v, %v", ok, err)
+	}
+	for _, l := range []archive.Layout{all["a.bin"], one} {
+		if err := l.Check(); err != nil || !slices.Equal(l.Runs, []archive.Run{{500, 1}, {1000, 1}}) || l.BlockFor(500) != 1 {
+			t.Fatalf("variable layout = %+v, %v", l, err)
+		}
+	}
+	if all["b"].Runs != nil || all["b"].Check() != nil {
+		t.Fatalf("fixed layout = %+v", all["b"])
+	}
+}
+
+func TestVariableBlocksSurviveSnapshotsAndUpgrades(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.sqlite")
+	c, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ApplySegment("s1.jsonl", []Record{variableRecord(t, "e1", strings.Repeat("e", 64))}); err != nil {
+		t.Fatal(err)
+	}
+	checkVariable(t, c, "e1")
+	if found, err := c.Find("500", 5); err != nil || len(found) != 0 {
+		t.Fatalf("block sizes leaked into search: %v %v", found, err)
+	}
+
+	snap := filepath.Join(dir, "snap.sqlite")
+	if _, err := c.db.Exec("VACUUM INTO ?", snap); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(snap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DROP TABLE member_blocks; DROP TABLE member_runs"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	fresh, err := Open(filepath.Join(dir, "b.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if replaced, err := fresh.ReplaceFromSnapshot(snap); err != nil || !replaced {
+		t.Fatalf("replace = %v, %v", replaced, err)
+	}
+	checkVariable(t, fresh, "e1")
+
+	// What an older client leaves behind: the segment applied, the variable layout skipped.
+	var shared int
+	if err := c.db.QueryRow("SELECT COUNT(*) FROM member_blocks WHERE path='a.bin'").Scan(&shared); err != nil || shared != 0 {
+		t.Fatalf("older clients would read %d variable layouts, %v", shared, err)
+	}
+	if _, err := c.db.Exec("DROP TABLE member_runs"); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if c, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	checkVariable(t, c, "e1")
+}
+
+func TestOlderClientsSeeNoLayoutTheyWouldReject(t *testing.T) {
+	r := variableRecord(t, "e1", strings.Repeat("e", 64))
+	var old struct {
+		Fridge struct {
+			Blocks struct {
+				Block   int                     `json:"block"`
+				Members map[string]BlocksMember `json:"members"`
+			} `json:"blocks"`
+		} `json:"fridge"`
+	}
+	if err := json.Unmarshal(r.Meta, &old); err != nil {
+		t.Fatal(err)
+	}
+	if _, variable := old.Fridge.Blocks.Members["a.bin"]; variable || len(old.Fridge.Blocks.Members) != 1 {
+		t.Fatalf("members = %v", old.Fridge.Blocks.Members)
+	}
+	if fixed := blockRecord(t, "e2", strings.Repeat("e", 64)); strings.Contains(string(fixed.Meta), "variable") {
+		t.Fatalf("fixed blocks changed shape: %s", fixed.Meta)
+	}
+}
+
+func TestBadVariableLayoutsRejectTheSegment(t *testing.T) {
+	c, err := Open(filepath.Join(t.TempDir(), "c.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	good := string(variableRecord(t, "f1", strings.Repeat("f", 64)).Meta)
+	for name, change := range map[string][2]string{
+		"size":    {"[[500,1],[1000,1]]", "[[500,1],[999,1]]"},
+		"count":   {"[[500,1],[1000,1]]", "[[500,3]]"},
+		"huge":    {"[[500,1],[1000,1]]", "[[8388608,4294967295]]"},
+		"none":    {"[[500,1],[1000,1]]", "[]"},
+		"unknown": {`"variable":{"a.bin"`, `"variable":{"zz.bin"`},
+		"both":    {`"variable":{"a.bin"`, `"variable":{"b"`},
+	} {
+		r := variableRecord(t, "f1", strings.Repeat("f", 64))
+		if r.Meta = json.RawMessage(strings.Replace(good, change[0], change[1], 1)); string(r.Meta) == good {
+			t.Fatalf("%s: nothing changed in %s", name, good)
+		}
+		if err := c.ApplySegment(name+".jsonl", []Record{r}); !errors.Is(err, ErrBadSegment) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}

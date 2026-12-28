@@ -192,7 +192,8 @@ def test_compute_metrics_calculates_hit_rate_and_cost_savings():
             {'app': 'arcade', 'bytes': 2 * GIB},
         ],
         objects_summary={'object_count': 60, 'unpacked_bytes': 60 * GIB, 'packed_bytes': 58 * GIB},
-        cache_usage={'used_bytes': 4 * GIB, 'reserved_bytes': 0, 'pinned_bytes': GIB},
+        cache_usage={'used_bytes': 4 * GIB, 'reserved_bytes': 0, 'pinned_bytes': GIB, 'small_hot_bytes': GIB,
+                     'bulk_bytes': 3 * GIB},
         cap_bytes=10 * GIB,
         days=30,
     )
@@ -208,6 +209,7 @@ def test_compute_metrics_calculates_hit_rate_and_cost_savings():
         'avg_thaw_ms': 3000,
     }
     assert result['storage']['cold_offloaded_bytes'] == 56 * GIB
+    assert (result['storage']['hot_small_bytes'], result['storage']['hot_bulk_bytes']) == (GIB, 3 * GIB)
     # 56 GiB offloaded * $0.10 = $5.60/mo vs VPS block; 12 GiB served * $0.09 = $1.08 egress avoided.
     assert result['savings']['monthly_storage_saved_usd']['vps_block'] == 5.6
     assert result['savings']['window_egress_saved_usd']['s3_standard'] == 1.08

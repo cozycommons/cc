@@ -450,8 +450,21 @@ type FreezeOptions struct {
 	Class       string
 	Purpose     string
 	Block       int
+	Profile     archive.Profile // empty means auto, or fixed when Block is set
 	TTL         time.Duration
 	Compression zstd.EncoderLevel
+}
+
+func (opts FreezeOptions) chunkProfile() (archive.Profile, error) {
+	switch {
+	case opts.Block != 0 && opts.Profile != "" && opts.Profile != archive.ProfileFixed:
+		return "", archive.ErrProfile
+	case opts.Block != 0:
+		return archive.ProfileFixed, nil
+	case opts.Profile == "":
+		return archive.ProfileAuto, nil
+	}
+	return archive.ParseProfile(string(opts.Profile))
 }
 
 func ParseTTL(s string) (time.Duration, error) {
@@ -609,6 +622,10 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 			return nil, err
 		}
 	}
+	profile, err := opts.chunkProfile()
+	if err != nil {
+		return nil, err
+	}
 	abs, err := filepath.Abs(src)
 	if err != nil {
 		return nil, err
@@ -661,7 +678,7 @@ func (f *Freezer) Freeze(ctx context.Context, src string, opts FreezeOptions) (*
 			return nil, err
 		}
 	}
-	res, err := archive.Pack(abs, local, archive.Options{Keys: f.Keys, Block: block, Level: opts.Compression})
+	res, err := archive.Pack(abs, local, archive.Options{Keys: f.Keys, Block: block, Profile: profile, Level: opts.Compression})
 	if err != nil {
 		return nil, err
 	}
