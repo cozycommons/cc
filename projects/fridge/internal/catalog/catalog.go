@@ -138,9 +138,12 @@ type MemberMatch struct {
 	Member
 }
 
+// Variable is separate from Members because older clients reject a whole segment
+// when a layout in Members does not match Block; they ignore this key.
 type BlocksMeta struct {
-	Block   int                     `json:"block"`
-	Members map[string]BlocksMember `json:"members"`
+	Block    int                       `json:"block"`
+	Members  map[string]BlocksMember   `json:"members"`
+	Variable map[string]VariableMember `json:"variable,omitempty"`
 }
 
 type BlocksMember struct {
@@ -148,10 +151,20 @@ type BlocksMember struct {
 	Lens   string `json:"lens"`
 }
 
+type VariableMember struct {
+	BlocksMember
+	Runs []archive.Run `json:"runs"`
+}
+
 func NewBlocksMeta(block int, layouts []archive.Layout) BlocksMeta {
-	out := BlocksMeta{Block: block, Members: make(map[string]BlocksMember, len(layouts))}
+	out := BlocksMeta{Block: block, Members: make(map[string]BlocksMember, len(layouts)), Variable: map[string]VariableMember{}}
 	for _, l := range layouts {
-		out.Members[l.Path] = BlocksMember{SHA256: l.SealedSHA256, Lens: archive.EncodeLens(l.Lens)}
+		m := BlocksMember{SHA256: l.SealedSHA256, Lens: archive.EncodeLens(l.Lens)}
+		if l.Runs != nil {
+			out.Variable[l.Path] = VariableMember{m, l.Runs}
+		} else {
+			out.Members[l.Path] = m
+		}
 	}
 	return out
 }
@@ -248,7 +261,79 @@ func Open(path string) (*Catalog, error) {
 	return &Catalog{db: db, path: path}, nil
 }
 
+// Variable layouts stay out of member_blocks: an older client on the same catalog fails verification on them.
+const runsSchema = `
+CREATE TABLE IF NOT EXISTS main.member_runs(
+  object_id TEXT NOT NULL,
+  path TEXT NOT NULL,
+  block INTEGER NOT NULL,
+  lens BLOB NOT NULL,
+  sealed_sha256 TEXT NOT NULL,
+  runs TEXT NOT NULL,
+  PRIMARY KEY(object_id, path)
+);
+CREATE INDEX IF NOT EXISTS main.objects_variable ON objects(id) WHERE instr(meta,'"variable"')>0;
+`
+
 func ensureSchema(db *sql.DB, checkBlocks bool) error {
+	if err := ensureBlocksSchema(db, checkBlocks); err != nil {
+		return err
+	}
+	if _, err := db.Exec(runsSchema); err != nil {
+		return err
+	}
+	return backfillRuns(db)
+}
+
+const missingRunsSQL = `SELECT id, meta FROM main.objects INDEXED BY objects_variable
+WHERE instr(meta,'"variable"')>0 AND NOT EXISTS(SELECT 1 FROM main.member_runs r WHERE r.object_id=objects.id)`
+
+// An older client sharing the catalog, or a rollback to one, applies segments without storing their variable layouts.
+func backfillRuns(db *sql.DB) error {
+	objs, err := objectMetas(db, missingRunsSQL)
+	if err != nil {
+		return err
+	}
+	type found struct {
+		objectMeta
+		sealed  *BlocksMeta
+		members []Member
+	}
+	var missing []found
+	for _, o := range objs {
+		sealed, err := storedBlocks(o.meta)
+		if err != nil || sealed == nil || len(sealed.Variable) == 0 {
+			continue
+		}
+		members, err := membersOf(db, o.id, 64)
+		if err != nil {
+			return err
+		}
+		dropBadVariable(o.id, sealed, members)
+		if len(sealed.Variable) == 0 {
+			continue
+		}
+		sealed.Members = nil
+		missing = append(missing, found{o, sealed, members})
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	// The transaction only writes: one that reads first fails at once when another process writes in between.
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, o := range missing {
+		if err := insertBlocks(tx, o.id, o.sealed, o.members); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func ensureBlocksSchema(db *sql.DB, checkBlocks bool) error {
 	var ver int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&ver); err != nil {
 		return err
@@ -573,6 +658,7 @@ type applyBatcher struct {
 	memOne       *sql.Stmt
 	memBatch     *sql.Stmt
 	blockOne     *sql.Stmt
+	runsOne      *sql.Stmt
 	itemOne      *sql.Stmt
 	stats        map[statsKey]statsDelta
 	objBuf       []pendingObj
@@ -609,6 +695,9 @@ func (b *applyBatcher) close() {
 	}
 	if b.blockOne != nil {
 		b.blockOne.Close()
+	}
+	if b.runsOne != nil {
+		b.runsOne.Close()
 	}
 	if b.itemOne != nil {
 		b.itemOne.Close()
@@ -729,7 +818,10 @@ func (b *applyBatcher) ensureBlockOne() error {
 		return nil
 	}
 	var err error
-	b.blockOne, err = b.tx.Prepare("INSERT OR REPLACE INTO member_blocks VALUES(?,?,?,?,?)")
+	if b.blockOne, err = b.tx.Prepare(insertBlockSQL); err != nil {
+		return err
+	}
+	b.runsOne, err = b.tx.Prepare(insertRunsSQL)
 	return err
 }
 
@@ -826,28 +918,7 @@ func (b *applyBatcher) insertBlocksFast(objectID, meta string, members []Member)
 	if err := b.ensureBlockOne(); err != nil {
 		return err
 	}
-	byPath := make(map[string]Member, len(members))
-	for _, m := range members {
-		byPath[m.Path] = m
-	}
-	for path, sm := range sealed.Members {
-		m, ok := byPath[path]
-		if !ok {
-			return fmt.Errorf("%w: object %s block layout names unknown member %q", ErrBadSegment, objectID, path)
-		}
-		lens, err := archive.DecodeLens(sm.Lens)
-		if err != nil {
-			return fmt.Errorf("%w: object %s member %q: %v", ErrBadSegment, objectID, path, err)
-		}
-		l := layoutOf(m, sealed.Block, lens, sm.SHA256)
-		if err := l.Check(); err != nil {
-			return fmt.Errorf("%w: object %s: %v", ErrBadSegment, objectID, err)
-		}
-		if _, err := b.blockOne.Exec(objectID, path, sealed.Block, archive.LensBytes(lens), sm.SHA256); err != nil {
-			return err
-		}
-	}
-	return nil
+	return storeLayouts(b.blockOne, b.runsOne, objectID, sealed, members)
 }
 
 func (b *applyBatcher) recordInsertedObject(po *pendingObj, rowid int64) error {
@@ -1314,76 +1385,184 @@ func blocksMeta(meta string) (*BlocksMeta, error) {
 	return parsed.Fridge.Blocks, nil
 }
 
-func insertBlocks(tx *sql.Tx, objectID, meta string, members []Member) error {
-	sealed, err := blocksMeta(meta)
-	if err != nil || sealed == nil {
+// storedBlocks reads the meta of an object already in the catalog. Older clients store variable layouts
+// without looking at them, so one that does not parse is left out instead of failing the object.
+func storedBlocks(meta string) (*BlocksMeta, error) {
+	var parsed struct {
+		Fridge struct {
+			Blocks *struct {
+				Block    int                     `json:"block"`
+				Members  map[string]BlocksMember `json:"members"`
+				Variable json.RawMessage         `json:"variable"`
+			} `json:"blocks"`
+		} `json:"fridge"`
+	}
+	if err := json.Unmarshal([]byte(meta), &parsed); err != nil {
+		return nil, fmt.Errorf("%w: meta: %v", ErrBadSegment, err)
+	}
+	blocks := parsed.Fridge.Blocks
+	if blocks == nil {
+		return nil, nil
+	}
+	out := &BlocksMeta{Block: blocks.Block, Members: blocks.Members, Variable: map[string]VariableMember{}}
+	var variable map[string]json.RawMessage
+	if json.Unmarshal(blocks.Variable, &variable) != nil {
+		return out, nil
+	}
+	for path, raw := range variable {
+		var vm VariableMember
+		if json.Unmarshal(raw, &vm) == nil {
+			out.Variable[path] = vm
+		}
+	}
+	return out, nil
+}
+
+// dropBadVariable removes the layouts storeLayouts would reject. Those members derive theirs from the archive.
+func dropBadVariable(objectID string, sealed *BlocksMeta, members []Member) {
+	byPath := membersByPath(members)
+	for path, vm := range sealed.Variable {
+		if _, err := variableLayout(objectID, sealed, byPath, path, vm); err != nil {
+			delete(sealed.Variable, path)
+		}
+	}
+}
+
+func insertBlocks(tx *sql.Tx, objectID string, sealed *BlocksMeta, members []Member) error {
+	blockStmt, err := tx.Prepare(insertBlockSQL)
+	if err != nil {
 		return err
 	}
+	defer blockStmt.Close()
+	runsStmt, err := tx.Prepare(insertRunsSQL)
+	if err != nil {
+		return err
+	}
+	defer runsStmt.Close()
+	return storeLayouts(blockStmt, runsStmt, objectID, sealed, members)
+}
+
+const (
+	insertBlockSQL = "INSERT OR REPLACE INTO member_blocks VALUES(?,?,?,?,?)"
+	insertRunsSQL  = "INSERT OR REPLACE INTO member_runs VALUES(?,?,?,?,?,?)"
+)
+
+func membersByPath(members []Member) map[string]Member {
 	byPath := make(map[string]Member, len(members))
 	for _, m := range members {
 		byPath[m.Path] = m
 	}
-	stmt, err := tx.Prepare("INSERT OR REPLACE INTO member_blocks VALUES(?,?,?,?,?)")
-	if err != nil {
-		return err
+	return byPath
+}
+
+func checkedLayout(objectID string, block int, byPath map[string]Member, path string, sm BlocksMember, runs []archive.Run) (archive.Layout, error) {
+	m, ok := byPath[path]
+	if !ok {
+		return archive.Layout{}, fmt.Errorf("%w: object %s block layout names unknown member %q", ErrBadSegment, objectID, path)
 	}
-	defer stmt.Close()
+	lens, err := archive.DecodeLens(sm.Lens)
+	if err != nil {
+		return archive.Layout{}, fmt.Errorf("%w: object %s member %q: %v", ErrBadSegment, objectID, path, err)
+	}
+	l := layoutOf(m, block, runs, lens, sm.SHA256)
+	if err := l.Check(); err != nil {
+		return archive.Layout{}, fmt.Errorf("%w: object %s: %v", ErrBadSegment, objectID, err)
+	}
+	return l, nil
+}
+
+func variableLayout(objectID string, sealed *BlocksMeta, byPath map[string]Member, path string, vm VariableMember) (archive.Layout, error) {
+	if _, both := sealed.Members[path]; both || len(vm.Runs) == 0 {
+		return archive.Layout{}, fmt.Errorf("%w: object %s has no single block layout for %q", ErrBadSegment, objectID, path)
+	}
+	return checkedLayout(objectID, sealed.Block, byPath, path, vm.BlocksMember, vm.Runs)
+}
+
+func storeLayouts(blockStmt, runsStmt *sql.Stmt, objectID string, sealed *BlocksMeta, members []Member) error {
+	byPath := membersByPath(members)
 	for path, sm := range sealed.Members {
-		m, ok := byPath[path]
-		if !ok {
-			return fmt.Errorf("%w: object %s block layout names unknown member %q", ErrBadSegment, objectID, path)
-		}
-		lens, err := archive.DecodeLens(sm.Lens)
+		l, err := checkedLayout(objectID, sealed.Block, byPath, path, sm, nil)
 		if err != nil {
-			return fmt.Errorf("%w: object %s member %q: %v", ErrBadSegment, objectID, path, err)
+			return err
 		}
-		l := layoutOf(m, sealed.Block, lens, sm.SHA256)
-		if err := l.Check(); err != nil {
-			return fmt.Errorf("%w: object %s: %v", ErrBadSegment, objectID, err)
+		if _, err := blockStmt.Exec(objectID, path, l.Block, archive.LensBytes(l.Lens), l.SealedSHA256); err != nil {
+			return err
 		}
-		if _, err := stmt.Exec(objectID, path, sealed.Block, archive.LensBytes(lens), sm.SHA256); err != nil {
+	}
+	for path, vm := range sealed.Variable {
+		l, err := variableLayout(objectID, sealed, byPath, path, vm)
+		if err != nil {
+			return err
+		}
+		runs, err := json.Marshal(l.Runs)
+		if err != nil {
+			return err
+		}
+		if _, err := runsStmt.Exec(objectID, path, l.Block, archive.LensBytes(l.Lens), l.SealedSHA256, string(runs)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func layoutOf(m Member, block int, lens []uint32, sealedSHA256 string) archive.Layout {
-	return archive.Layout{Path: m.Path, Offset: m.Offset, Packed: m.Packed, Size: m.Size, Mode: m.Mode, Block: block, Lens: lens, SealedSHA256: sealedSHA256}
+func parseRuns(raw sql.NullString) ([]archive.Run, error) {
+	if !raw.Valid {
+		return nil, nil
+	}
+	var runs []archive.Run
+	err := json.Unmarshal([]byte(raw.String), &runs)
+	return runs, err
+}
+
+func layoutOf(m Member, block int, runs []archive.Run, lens []uint32, sealedSHA256 string) archive.Layout {
+	return archive.Layout{Path: m.Path, Offset: m.Offset, Packed: m.Packed, Size: m.Size, Mode: m.Mode, Block: block, Runs: runs, Lens: lens, SealedSHA256: sealedSHA256}
 }
 
 func rebuildBlocks(tx *sql.Tx) error {
-	if _, err := tx.Exec("DELETE FROM main.member_blocks"); err != nil {
+	if _, err := tx.Exec(runsSchema + "DELETE FROM main.member_blocks; DELETE FROM main.member_runs;"); err != nil {
 		return err
 	}
-	rows, err := tx.Query("SELECT id, meta FROM main.objects WHERE meta LIKE '%\"blocks\"%'")
+	objs, err := objectMetas(tx, `SELECT id, meta FROM main.objects WHERE meta LIKE '%"blocks"%'`)
 	if err != nil {
 		return err
 	}
-	type pending struct{ id, meta string }
-	var objs []pending
-	for rows.Next() {
-		var p pending
-		if err := rows.Scan(&p.id, &p.meta); err != nil {
-			rows.Close()
+	for _, o := range objs {
+		sealed, err := storedBlocks(o.meta)
+		if err != nil {
 			return err
 		}
-		objs = append(objs, p)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, o := range objs {
+		if sealed == nil {
+			continue
+		}
 		members, err := membersOf(tx, o.id, 64)
 		if err != nil {
 			return err
 		}
-		if err := insertBlocks(tx, o.id, o.meta, members); err != nil {
+		dropBadVariable(o.id, sealed, members)
+		if err := insertBlocks(tx, o.id, sealed, members); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+type objectMeta struct{ id, meta string }
+
+func objectMetas(q querier, query string) ([]objectMeta, error) {
+	rows, err := q.Query(query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []objectMeta
+	for rows.Next() {
+		var o objectMeta
+		if err := rows.Scan(&o.id, &o.meta); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
 }
 
 func copyFileBuffered(src, dst string) error {
@@ -2096,9 +2275,13 @@ func (c *Catalog) Layout(objectID, path string) (archive.Layout, bool, error) {
 	var off, pk, sz int64
 	var block int
 	var raw []byte
-	err := c.db.QueryRow(`SELECT m.path, m.offset, m.packed, m.size, m.sha256, m.mode, b.block, b.lens, b.sealed_sha256
-FROM members m JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.path WHERE m.object_id=? AND m.path=?`,
-		objectID, path).Scan(&p, &off, &pk, &sz, &sha, &mode, &block, &raw, &sealed)
+	var rawRuns sql.NullString
+	err := c.db.QueryRow(`SELECT m.path, m.offset, m.packed, m.size, m.sha256, m.mode,
+  coalesce(b.block, r.block), coalesce(b.lens, r.lens), coalesce(b.sealed_sha256, r.sealed_sha256), r.runs
+FROM members m LEFT JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.path
+LEFT JOIN member_runs r ON r.object_id = m.object_id AND r.path = m.path
+WHERE coalesce(b.path, r.path) IS NOT NULL AND m.object_id=? AND m.path=?`,
+		objectID, path).Scan(&p, &off, &pk, &sz, &sha, &mode, &block, &raw, &sealed, &rawRuns)
 	if errors.Is(err, sql.ErrNoRows) {
 		return archive.Layout{}, false, nil
 	}
@@ -2109,13 +2292,20 @@ FROM members m JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.
 	if err != nil {
 		return archive.Layout{}, false, err
 	}
+	runs, err := parseRuns(rawRuns)
+	if err != nil {
+		return archive.Layout{}, false, err
+	}
 	m := Member{Path: p, Offset: uint64(off), Packed: uint64(pk), Size: uint64(sz), SHA256: sha, Mode: internMode(mode)}
-	return layoutOf(m, block, lens, sealed), true, nil
+	return layoutOf(m, block, runs, lens, sealed), true, nil
 }
 
 func (c *Catalog) Layouts(objectID string) (map[string]archive.Layout, error) {
-	rows, err := c.db.Query(`SELECT m.path, m.offset, m.packed, m.size, m.sha256, m.mode, b.block, b.lens, b.sealed_sha256
-FROM members m JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.path WHERE m.object_id=?`, objectID)
+	rows, err := c.db.Query(`SELECT m.path, m.offset, m.packed, m.size, m.sha256, m.mode,
+  coalesce(b.block, r.block), coalesce(b.lens, r.lens), coalesce(b.sealed_sha256, r.sealed_sha256), r.runs
+FROM members m LEFT JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.path
+LEFT JOIN member_runs r ON r.object_id = m.object_id AND r.path = m.path
+WHERE coalesce(b.path, r.path) IS NOT NULL AND m.object_id=?`, objectID)
 	if err != nil {
 		return nil, err
 	}
@@ -2125,7 +2315,8 @@ FROM members m JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.
 	var off, pk, sz int64
 	var block int
 	var raw []byte
-	dest := []any{&p, &off, &pk, &sz, &sha, &mode, &block, &raw, &sealed}
+	var rawRuns sql.NullString
+	dest := []any{&p, &off, &pk, &sz, &sha, &mode, &block, &raw, &sealed, &rawRuns}
 	for rows.Next() {
 		if err := rows.Scan(dest...); err != nil {
 			return nil, err
@@ -2134,8 +2325,12 @@ FROM members m JOIN member_blocks b ON b.object_id = m.object_id AND b.path = m.
 		if err != nil {
 			return nil, err
 		}
+		runs, err := parseRuns(rawRuns)
+		if err != nil {
+			return nil, err
+		}
 		m := Member{Path: p, Offset: uint64(off), Packed: uint64(pk), Size: uint64(sz), SHA256: sha, Mode: internMode(mode)}
-		out[m.Path] = layoutOf(m, block, lens, sealed)
+		out[m.Path] = layoutOf(m, block, runs, lens, sealed)
 	}
 	return out, rows.Err()
 }
