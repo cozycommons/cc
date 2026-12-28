@@ -67,7 +67,7 @@ class LatestReleaseTests(unittest.TestCase):
 
 
 class GhcrSyncTests(unittest.TestCase):
-    def sync(self, state_dir, digest, code=0, current="sha-000000000000"):
+    def sync(self, state_dir, digest, code=0, current="sha-000000000000", now=1000):
         """Run one sync and return (exit code, the deployments it started)."""
         deployed = []
         app = {"build_pack": "dockerimage", "docker_registry_image_tag": current}
@@ -77,7 +77,7 @@ class GhcrSyncTests(unittest.TestCase):
             patch.object(ghcr_sync, "run_deploy", lambda a, t, d: deployed.append(d) or code),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            return ghcr_sync.sync_app("frontend", state_dir, apply=True), deployed
+            return ghcr_sync.sync_app("frontend", state_dir, apply=True, now=now), deployed
 
     def test_failed_digest_is_not_retried_until_a_newer_release_succeeds(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -91,13 +91,34 @@ class GhcrSyncTests(unittest.TestCase):
             self.assertEqual(self.sync(folder, DIGEST_C), (0, [DIGEST_C]))
             self.assertEqual(json.loads(state_file.read_text()), {"tag": TAG, "digest": DIGEST_C})
 
-    def test_a_check_that_failed_before_any_change_is_retried(self):
+    def test_a_check_that_failed_before_any_change_backs_off_and_retries(self):
         with tempfile.TemporaryDirectory() as folder:
-            for _ in range(2):
-                self.assertEqual(
-                    self.sync(folder, DIGEST_B, code=ghcr_sync.DEPLOY_UNCHANGED), (3, [DIGEST_B])
-                )
-            self.assertFalse((Path(folder) / "frontend.json").exists())
+            state_file = Path(folder) / "frontend.json"
+            # First pre-deploy check failure sets a 60s backoff
+            self.assertEqual(
+                self.sync(folder, DIGEST_B, code=ghcr_sync.DEPLOY_UNCHANGED, now=1000),
+                (3, [DIGEST_B]),
+            )
+            state = json.loads(state_file.read_text())
+            self.assertEqual(state["unchanged_digest"], DIGEST_B)
+            self.assertEqual(state["unchanged_attempts"], 1)
+            self.assertEqual(state["unchanged_until"], 1060)
+            # Inside backoff window: skipped cleanly without hammering GitHub API
+            self.assertEqual(
+                self.sync(folder, DIGEST_B, code=ghcr_sync.DEPLOY_UNCHANGED, now=1030),
+                (0, []),
+            )
+            # After backoff expires: retried with doubled backoff (120s)
+            self.assertEqual(
+                self.sync(folder, DIGEST_B, code=ghcr_sync.DEPLOY_UNCHANGED, now=1060),
+                (3, [DIGEST_B]),
+            )
+            state = json.loads(state_file.read_text())
+            self.assertEqual(state["unchanged_attempts"], 2)
+            self.assertEqual(state["unchanged_until"], 1180)
+            # A newer digest bypasses the backoff immediately and clears it on success
+            self.assertEqual(self.sync(folder, DIGEST_C, code=0, now=1070), (0, [DIGEST_C]))
+            self.assertEqual(json.loads(state_file.read_text()), {"tag": TAG, "digest": DIGEST_C})
 
     def test_second_run_exits_cleanly_while_the_lock_is_held(self):
         with tempfile.TemporaryDirectory() as folder:
