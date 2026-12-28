@@ -1,4 +1,10 @@
 # syntax=docker/dockerfile:1.7
+# Prune here, not in the final image: deleting files after a COPY does not shrink its layer.
+FROM python:3.12-slim AS source
+COPY projects/commons/backend/ /src/
+# test_accounts is a runtime package, so match only directories named tests.
+RUN find /src -type d \( -name tests -o -name __pycache__ \) -prune -exec rm -rf {} +
+
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -17,8 +23,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     && find /usr/local/lib/python3.12/site-packages -type d \( -name '__pycache__' -o -name 'tests' \) -prune -exec rm -rf {} + \
     && groupadd --system --gid 999 app && useradd --system --uid 999 --gid app app \
     && mkdir /data && chown app:app /data
-COPY --chown=app:app projects/commons/backend/ /app/
-RUN rm -rf /app/tests /app/compute/tests && find /app -type d -name '__pycache__' -prune -exec rm -rf {} +
+COPY --from=source --chown=app:app /src/ /app/
 USER 999:999
 EXPOSE 8011
 # This probes the API, the default command. A container that runs `python -m compute.worker`
