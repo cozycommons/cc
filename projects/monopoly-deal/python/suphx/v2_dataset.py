@@ -130,10 +130,8 @@ class _Index:
 
 def _compute_td_lambda(
     order: np.ndarray,
-    starts: np.ndarray,
     ends: np.ndarray,
     exp: np.ndarray,
-    last_exp: np.ndarray,
     seat: np.ndarray,
     abs_winner: np.ndarray,
     root: np.ndarray,
@@ -160,64 +158,34 @@ def _compute_td_lambda(
     inv_idx = (np.arange(p, dtype=np.int64)[None, :] - seat_ord[:, None]) % p
     abs_root = np.take_along_axis(root_norm, inv_idx, axis=1)
 
-    idx = np.arange(total, dtype=np.int64)
-    first_exp = np.minimum.reduceat(np.where(exp, idx, total), starts)
-    has_exp = first_exp < total
+    # Each interval ends at the next exploration (inclusive for the bootstrap only)
+    # or at the terminal row. Adjacent explorations give empty clean intervals.
+    end = np.union1d(ends - 1, np.flatnonzero(exp))
+    start = np.concatenate(([0], end[:-1] + 1))
+    terminal = ~exp[end]
+    # If the exploration has no root, use the latest available root within this
+    # interval. Rows at or after that root have no uncontaminated future target.
+    last_root = np.maximum.reduceat(np.where(has_root, np.arange(total), -1), start)
+    anchor = np.where(terminal, end, last_root - 1)
+    valid = np.where(terminal, win_ord[end] >= 0, anchor >= start)
 
     td_abs = np.zeros((total, p), dtype=np.float32)
     td_valid_ord = np.zeros(total, dtype=bool)
+    tail = end[valid & terminal]
+    td_abs[tail, win_ord[tail]] = 1.0
+    boot = anchor[valid & ~terminal]
+    td_abs[boot] = abs_root[boot + 1]
 
-    # 1. Clean games (all rows) and post-exploration clean tails (t > last_exp): anchor at one_hot(abs_winner).
-    tail_start = np.where(has_exp, last_exp + 1, starts)
-    tail_end = ends - 1
-    tail_ok = (tail_end >= tail_start) & (win_ord[tail_end] >= 0)
-    active = np.flatnonzero(tail_ok)
-    if len(active):
-        g_cur = np.zeros((len(active), p), dtype=np.float32)
-        g_cur[np.arange(len(active)), win_ord[tail_end[active]]] = 1.0
-        td_abs[tail_end[active]] = g_cur
-        td_valid_ord[tail_end[active]] = True
-        k = 1
-        while True:
-            keep = (tail_end[active] - k) >= tail_start[active]
-            if not keep.any():
-                break
-            active = active[keep]
-            g_cur = g_cur[keep]
-            pos = tail_end[active] - k
-            nxt = pos + 1
-            g_cur = np.where(has_root[nxt, None], (1.0 - lam) * abs_root[nxt] + lam * g_cur, g_cur)
-            td_abs[pos] = g_cur
-            td_valid_ord[pos] = True
-            k += 1
-
-    # 2. Pre-exploration prefix (t < first_exp) on explored games: truncated bootstrap from v_root[first_exp]
-    # (or the latest preceding row with a valid root_value if v_root[first_exp] is absent), never the spoiled winner.
-    counts = ends - starts
-    first_exp_row = np.repeat(first_exp, counts)
-    boot_pos = np.maximum.reduceat(np.where((idx <= first_exp_row) & has_root, idx, -1), starts)
-    pre_ok = has_exp & (boot_pos > starts)
-    active = np.flatnonzero(pre_ok)
-    if len(active):
-        g_cur = abs_root[boot_pos[active]].copy()
-        pos = boot_pos[active] - 1
-        td_abs[pos] = g_cur
+    pos, lower = anchor[valid], start[valid]
+    td_valid_ord[pos] = True
+    while len(pos):
+        keep = pos > lower
+        nxt, lower = pos[keep], lower[keep]
+        pos = nxt - 1
+        future = td_abs[nxt]
+        td_abs[pos] = np.where(has_root[nxt, None], (1.0 - lam) * abs_root[nxt] + lam * future, future)
         td_valid_ord[pos] = True
-        k = 2
-        while True:
-            keep = (boot_pos[active] - k) >= starts[active]
-            if not keep.any():
-                break
-            active = active[keep]
-            g_cur = g_cur[keep]
-            pos = boot_pos[active] - k
-            nxt = pos + 1
-            g_cur = np.where(has_root[nxt, None], (1.0 - lam) * abs_root[nxt] + lam * g_cur, g_cur)
-            td_abs[pos] = g_cur
-            td_valid_ord[pos] = True
-            k += 1
 
-    td_valid_ord &= ~exp
     # Rotate td_abs back to each row's acting seat perspective: rel_v[k] = abs_v[(seat + k) % P].
     fwd_idx = (seat_ord[:, None] + np.arange(p, dtype=np.int64)[None, :]) % p
     td_rel_ord = np.take_along_axis(td_abs, fwd_idx, axis=1)
@@ -316,7 +284,7 @@ def _fill_game_targets(
     if td_lambda < 1.0 and index.td_target is not None and index.td_valid is not None:
         assert abs_winner is not None and root is not None
         td_rel, td_valid = _compute_td_lambda(
-            order, starts, ends, exp, last_exp, seat, abs_winner, root, num_players, td_lambda)
+            order, ends, exp, seat, abs_winner, root, num_players, td_lambda)
         index.td_target[part] = td_rel[:count]
         index.td_valid[part] = td_valid[:count]
 
@@ -581,6 +549,12 @@ class ShardDataset:
             total_games += n_games
             total_game_len += sum_len
         self.starts, self.game, self.num_actions = index.starts, index.game, index.num_actions
+        if len(shards) > 1:
+            shared, names = self.duplicate_games()
+            if len(shared):
+                raise ValueError(f"{len(shared):,} game ids are in more than one shard, such as {shared[0]}, in "
+                                 f"{', '.join(names)}. Remove duplicate shards or export disjoint game_id ranges "
+                                 "with --first-game")
         self.flags, self.relative_winner = index.flags, index.winner
         self.spoiled_outcome = index.spoiled_outcome
         self.aux_turns_left = index.aux_turns_left
@@ -623,6 +597,11 @@ class ShardDataset:
             out.append([shard.name, shard.wanted, digest.hexdigest()[:16]])
         return out
 
+    @functools.cached_property
+    def explored_games(self) -> np.ndarray:
+        """Include games cut by --max-samples before their first exploration."""
+        return np.unique(self.game[self.spoiled_outcome])
+
     def duplicate_games(self) -> Tuple[np.ndarray, List[str]]:
         """Game ids found in more than one shard, and the names of those shards."""
         games = [np.unique(self.game[lo:hi]) for lo, hi in zip(self.first, self.first[1:])]
@@ -635,7 +614,7 @@ class ShardDataset:
         return record_bytes(0, self.obs_dim) * len(counts) + _PER_ACTION * int(counts.sum(dtype=np.int64))
 
     def split(self, val_fraction: float, seed: int = 0) -> Tuple[np.ndarray, np.ndarray]:
-        """Rows for training and validation. A game id lands on one side in every shard that uses it."""
+        """Rows for training and validation, keeping each game on one side."""
         if (self.game == self.game[0]).all():
             raise ValueError("the dataset needs at least two games")
         score = np.empty(len(self), np.float64)
