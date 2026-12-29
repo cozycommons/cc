@@ -3,35 +3,24 @@ import {
   Activity,
   AlertTriangle,
   Bluetooth,
-  CheckCircle2,
   Lock,
   RefreshCw,
-  ShieldAlert,
-  Unlock,
-  Upload,
 } from 'lucide-react';
 import {
-  GR4_BLE_CLIENT_NAME,
-  GR4_BLE_DEVICE_NAME,
   GR4_BLE_SHOOTING_SERVICE,
   GR4_BLE_SLOT_DATA,
   GR4_BLE_SLOT_NAMES,
   GR4_BLE_WHITE_BALANCE,
-  bytesToHex,
   decodeGr4BleSlot,
   describeGr4BleWbByte,
   encodeGr4BleSlot,
   encodeGr4BleWhiteBalance,
-  verifyGr4BleReadback,
   type DecodedGr4BleSlot,
-  type Gr4BleSlotNumber,
 } from '../../../src/core/ble.ts';
 import { CAMERAS, type RecipeV1 } from '../../../src/core/recipeV1.ts';
 
 interface WebBluetoothCharacteristicLike {
   readValue(): Promise<DataView>;
-  writeValueWithResponse?(value: BufferSource): Promise<void>;
-  writeValue(value: BufferSource): Promise<void>;
 }
 
 interface WebBluetoothServiceLike {
@@ -69,28 +58,16 @@ function viewToBytes(view: DataView): Uint8Array {
   return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
 }
 
-async function writeCharacteristic(char: WebBluetoothCharacteristicLike, payload: Uint8Array): Promise<void> {
-  const copy = new Uint8Array(payload);
-  if (typeof char.writeValueWithResponse === 'function') {
-    await char.writeValueWithResponse(copy);
-  } else {
-    await char.writeValue(copy);
-  }
-}
-
 export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
   const bluetoothAvailable = typeof navigator !== 'undefined' && Boolean((navigator as WebBluetoothNavigator).bluetooth);
   const deviceRef = useRef<WebBluetoothDeviceLike | null>(null);
 
-  const [readOnlyLock, setReadOnlyLock] = useState(true);
-  const [selectedSlot, setSelectedSlot] = useState<Gr4BleSlotNumber>(3);
   const [connectedName, setConnectedName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [slots, setSlots] = useState<readonly DecodedGr4BleSlot[]>([]);
   const [cameraWb, setCameraWb] = useState<string | null>(null);
-  const [verifyState, setVerifyState] = useState<{ ok: boolean; detail: string } | null>(null);
   const [logs, setLogs] = useState<readonly string[]>([
-    'Read-Only Lock is ON by default. Connect a Ricoh GR IV to inspect Custom 1-3 safely.',
+    'Read-only BLE inspection mode. Connect a Ricoh GR IV to read Custom 1-3 + WB and test reconnects safely.',
   ]);
 
   const appendLog = (entry: string) => {
@@ -148,7 +125,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     try {
       const device = await bt.requestDevice({
         filters: [{ namePrefix: 'GR_' }, { services: [GR4_BLE_SHOOTING_SERVICE] }],
-        optionalServices: [GR4_BLE_SHOOTING_SERVICE, GR4_BLE_DEVICE_NAME],
+        optionalServices: [GR4_BLE_SHOOTING_SERVICE],
       });
       if (!device.gatt) {
         throw new Error('Camera GATT server unavailable.');
@@ -220,95 +197,16 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     }
   };
 
-  const handleWriteSlot = async () => {
-    if (readOnlyLock) {
-      onNotify('Disable Read-Only Lock before writing to a camera slot.');
-      return;
-    }
-    if (!encoded) {
-      onNotify('Only Ricoh GR IV recipes can be written over BLE.');
-      return;
-    }
-    const device = deviceRef.current;
-    if (!device) {
-      onNotify('Connect a Ricoh GR IV first.');
-      return;
-    }
-
-    const confirmText = selectedSlot === 1
-      ? `Overwrite Custom 1 with "${recipe.name}" (${recipe.look.effect})? Custom 1 is often your primary camera preset.`
-      : `Write "${recipe.name}" (${recipe.look.effect}) to Custom ${selectedSlot}?`;
-
-    if (!window.confirm(confirmText)) {
-      appendLog(`Write to Custom ${selectedSlot} cancelled by user.`);
-      return;
-    }
-
-    setBusy(true);
-    setVerifyState(null);
-    try {
-      const service = await getShootingService(device);
-
-      // Register client name if exposed so camera keeps the bond alive
-      try {
-        const nameReg = await service.getCharacteristic(GR4_BLE_DEVICE_NAME);
-        await writeCharacteristic(nameReg, new TextEncoder().encode(GR4_BLE_CLIENT_NAME));
-      } catch {
-        // Device name characteristic may live in control service; non-fatal if absent
-      }
-
-      const dataChar = await service.getCharacteristic(GR4_BLE_SLOT_DATA[selectedSlot]);
-      const nameChar = await service.getCharacteristic(GR4_BLE_SLOT_NAMES[selectedSlot]);
-
-      await writeCharacteristic(dataChar, encoded.data);
-      await writeCharacteristic(nameChar, encoded.name);
-
-      if (wbPlan.wbByte !== null) {
-        const wbChar = await service.getCharacteristic(GR4_BLE_WHITE_BALANCE);
-        await writeCharacteristic(wbChar, new Uint8Array([wbPlan.wbByte & 0xff]));
-      }
-
-      const readBackData = viewToBytes(await dataChar.readValue());
-      const readBackName = viewToBytes(await nameChar.readValue());
-      const verification = verifyGr4BleReadback(encoded.data, readBackData);
-      const decoded = decodeGr4BleSlot(selectedSlot, readBackName, readBackData);
-
-      setSlots((prev) => [
-        ...prev.filter((s) => s.number !== selectedSlot),
-        decoded,
-      ].sort((a, b) => a.number - b.number));
-
-      if (verification.ok) {
-        const detail = `Custom ${selectedSlot} verified byte-for-byte (${encoded.paramCount} params, look "${decoded.look}").`;
-        setVerifyState({ ok: true, detail });
-        appendLog(`VERIFIED: ${detail}`);
-        onNotify(detail);
-      } else {
-        const detail = `Read-back mismatch on Custom ${selectedSlot}: got ${bytesToHex(readBackData.slice(0, 12))}...`;
-        setVerifyState({ ok: false, detail });
-        appendLog(`MISMATCH: ${detail}`);
-        onNotify(detail);
-      }
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      setVerifyState({ ok: false, detail: msg });
-      appendLog(`Write failed: ${msg}`);
-      onNotify(`BLE write failed: ${msg}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <article className="cf-card cf-ble-card" aria-label="Ricoh GR IV Web Bluetooth">
       <div className="cf-card-head">
         <div className="cf-toolbar-group">
           <Bluetooth size={16} aria-hidden="true" />
-          <h2 className="cf-card-name">GR IV Web Bluetooth Uploader</h2>
+          <h2 className="cf-card-name">GR IV Web Bluetooth Inspector</h2>
         </div>
-        <span className={`cf-badge ${readOnlyLock ? 'cf-badge-success' : 'cf-badge-warning'}`}>
-          {readOnlyLock ? <Lock size={12} aria-hidden="true" /> : <Unlock size={12} aria-hidden="true" />}
-          {readOnlyLock ? 'Read-Only Lock ON' : 'Writes Unlocked'}
+        <span className="cf-badge cf-badge-success">
+          <Lock size={12} aria-hidden="true" />
+          Read-Only Mode
         </span>
       </div>
 
@@ -336,18 +234,9 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
       )}
 
       <div className="cf-ble-controls">
-        <label className="cf-ble-lock-toggle">
-          <input
-            type="checkbox"
-            checked={readOnlyLock}
-            onChange={(event) => {
-              const next = event.target.checked;
-              setReadOnlyLock(next);
-              appendLog(next ? 'Read-Only Lock enabled (writes blocked).' : 'Read-Only Lock disabled (writes allowed).');
-            }}
-          />
-          <span>Read-Only Lock (default ON — prevents accidental slot writes)</span>
-        </label>
+        <p className="cf-muted-copy" style={{ margin: 0 }}>
+          Camera slot writes are disabled in this release. Connect to read Custom 1-3 + WB and run a 2x read-only reconnect check; download <code>RECIPES.TXT</code> below for SD-card loading.
+        </p>
 
         <div className="cf-toolbar-group">
           {!connectedName ? (
@@ -392,52 +281,6 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
           </button>
         </div>
       </div>
-
-      <div className="cf-ble-slot-row">
-        <div className="cf-filter-row" role="group" aria-label="Target Custom slot">
-          {([1, 2, 3] as const).map((slotNum) => (
-            <button
-              key={slotNum}
-              type="button"
-              className="cf-camera-btn"
-              style={{ padding: '0 12px' }}
-              aria-pressed={selectedSlot === slotNum}
-              onClick={() => setSelectedSlot(slotNum)}
-            >
-              Custom {slotNum}
-              {slotNum === 1 ? ' (Guarded)' : ''}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          className={`cf-btn cf-btn-sm ${selectedSlot === 1 ? 'cf-btn-danger' : 'cf-btn-primary'}`}
-          disabled={readOnlyLock || !connectedName || !isGr4 || !encoded || busy}
-          data-agent-confirm={
-            selectedSlot === 1
-              ? `Overwrite GR IV Custom 1 with "${recipe.name}"?`
-              : `Write "${recipe.name}" to GR IV Custom ${selectedSlot}?`
-          }
-          onClick={() => void handleWriteSlot()}
-        >
-          {selectedSlot === 1 ? <ShieldAlert size={14} aria-hidden="true" /> : <Upload size={14} aria-hidden="true" />}
-          Write Custom {selectedSlot} &amp; Verify
-        </button>
-      </div>
-
-      {verifyState && (
-        <div
-          className={`cf-status-banner ${verifyState.ok ? '' : 'is-error'}`}
-          style={{ marginTop: 12, marginBottom: 0 }}
-          role="status"
-        >
-          <span className="cf-toolbar-group">
-            <CheckCircle2 size={14} aria-hidden="true" />
-            {verifyState.detail}
-          </span>
-        </div>
-      )}
 
       <div className="cf-ble-grid">
         <div className="cf-ble-subpanel">

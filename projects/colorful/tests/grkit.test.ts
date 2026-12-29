@@ -249,4 +249,43 @@ describe('GRKit v1.6.0 bit-packed RECIPES.TXT encoder & parser', () => {
     expect(back.wb.kelvin).toBe(5200);
     expect(back.wb.shift).toEqual({ a: -14, g: 14 });
   });
+
+  it('generates distinct IDs for duplicate-named, unnamed, and re-imported GRKit recipes', () => {
+    const base: GrkitRecipe = {
+      name: 'Street',
+      family: 'gr4',
+      look: {
+        kind: 'native',
+        imageType: 5,
+        levels: [4, 4, 4, 5, 4, 4, 4, 4, 4],
+        tone: 0,
+        intensity: 0,
+        filter: 0,
+        grainStrength: 0,
+        grainSize: 0,
+        solarization: 0,
+      },
+      grain: null,
+      glow: null,
+      border: null,
+      whiteBalance: { mode: 0, shiftBa: 14, shiftGm: 14, kelvin: 5500 },
+      corrections: [null, null, null, null],
+      exposure: { compensation: null, isoLimit: null, metering: null, nd: null },
+      enabled: true,
+      hidden: false,
+      number: 0,
+      id: 0,
+    };
+
+    const street1 = grkitRecipeToRecipeV1(base);
+    const street2 = grkitRecipeToRecipeV1(base);
+    const unnamed1 = grkitRecipeToRecipeV1({ ...base, name: '' });
+    const unnamed2 = grkitRecipeToRecipeV1({ ...base, name: '' });
+
+    const ids = [street1.id, street2.id, unnamed1.id, unnamed2.id];
+    expect(new Set(ids).size).toBe(4);
+    for (const id of ids) {
+      expect(id.length).toBeLessThanOrEqual(80);
+    }
+  });
 });

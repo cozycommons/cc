@@ -1,3 +1,33 @@
+/**
+ * GRKit v1.6.0 bit-packed RECIPES.TXT encoder and parser.
+ *
+ * Format constants, word layouts, and lookup tables are derived from
+ * ahonn/grkit tag v1.6.0 (licensed under the MIT License; do not copy from
+ * later AGPL-3.0 upstream branches):
+ *
+ * MIT License
+ *
+ * Copyright (c) 2026 ahonn
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
 import { CAMERAS, RecipeV1Schema, type CameraId, type RecipeV1 } from './recipeV1.ts';
 
 // Upstream ahonn/grkit@v1.6.0 constants (crates/grkit-core/src/abi.rs, runtime/state.rs, recipes/layout.rs)
@@ -1443,10 +1473,13 @@ export function grkitRecipeToRecipeV1(grkit: GrkitRecipe, idPrefix = 'grkit'): R
     : 0;
 
   const slug = grkit.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'recipe';
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const maxBase = Math.max(1, 80 - idPrefix.length - suffix.length - 2);
+  const id = `${idPrefix}-${slug.slice(0, maxBase)}-${suffix}`;
 
   return RecipeV1Schema.parse({
     schemaVersion: 1,
-    id: `${idPrefix}-${slug}`,
+    id,
     name: grkit.name || 'GRKit Recipe',
     camera,
     notes: 'Imported from GRKit v1.6.0 RECIPES.TXT',

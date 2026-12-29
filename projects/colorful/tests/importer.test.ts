@@ -120,4 +120,22 @@ White Balance: Daylight, A4 G2
     expect(imported.entries[0].recipe.look.effect).toBe('Positive Film');
     expect(imported.entries[0].recipe.wb.shift).toEqual({ a: 2, g: -1 });
   });
+
+  it('rejects prototype-polluting TOML section names and keys without mutating Object.prototype', () => {
+    const poisonedSamples = [
+      `name = "Evil"\ncamera = "ricoh-gr4"\n[__proto__]\npolluted = "yes"\n[look]\nimage_control = "Positive Film"\n`,
+      `name = "Evil"\ncamera = "ricoh-gr4"\n[constructor.prototype]\npolluted = "yes"\n[look]\nimage_control = "Positive Film"\n`,
+      `name = "Evil"\ncamera = "ricoh-gr4"\n[look]\nimage_control = "Positive Film"\nprototype = "bad"\n`,
+      `name = "Evil"\ncamera = "ricoh-gr4"\n[look]\nimage_control = "Positive Film"\nconstructor = "bad"\n`,
+      `name = "Evil"\ncamera = "ricoh-gr4"\n[look]\nimage_control = "Positive Film"\n[wb]\nmode = "Daylight"\nshift = { __proto__ = 1, a_b = 2 }\n`,
+    ];
+    for (const sample of poisonedSamples) {
+      const res = importRecipesFromText(sample, 'evil.toml');
+      expect(res.entries).toHaveLength(0);
+      expect(res.errors.length).toBeGreaterThan(0);
+      expect(res.errors[0]).toMatch(/Disallowed TOML key/);
+    }
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted')).toBe(false);
+  });
 });

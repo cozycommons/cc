@@ -16,7 +16,7 @@
     { "pattern": "starfall-brawl.cozycommons.dev", "custom_domain": true },
     { "pattern": "maple.cozycommons.dev", "custom_domain": true },
     { "pattern": "rhino-rush.cozycommons.dev", "custom_domain": true },
-    { "pattern": "colorful.cozycommons.dev/*", "zone_name": "cozycommons.dev" }
+    { "pattern": "colorful.cozycommons.dev", "custom_domain": true }
   ],
   "services": [
     { "binding": "WORKOUT", "service": "workout" },

@@ -389,6 +389,14 @@ function splitTopLevel(text: string, delimiter: string): string[] {
   return parts;
 }
 
+const FORBIDDEN_TOML_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function assertSafeTomlKey(key: string): void {
+  if (FORBIDDEN_TOML_KEYS.has(key)) {
+    throw new Error(`Disallowed TOML key: ${key}`);
+  }
+}
+
 function parseTomlValue(raw: string): unknown {
   const s = raw.trim();
   if (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
@@ -407,13 +415,16 @@ function parseTomlValue(raw: string): unknown {
   if (/^[+-]?\d+\.\d+$/.test(s)) return Number.parseFloat(s);
   if (s.startsWith('{') && s.endsWith('}')) {
     const inner = s.slice(1, -1).trim();
-    const out: Record<string, unknown> = {};
+    const out = Object.create(null) as Record<string, unknown>;
     for (const pair of splitTopLevel(inner, ',')) {
       const eq = pair.indexOf('=');
       if (eq < 0) continue;
       const k = pair.slice(0, eq).trim().replace(/^["']|["']$/g, '');
       const v = parseTomlValue(pair.slice(eq + 1));
-      if (k) out[k] = v;
+      if (k) {
+        assertSafeTomlKey(k);
+        out[k] = v;
+      }
     }
     return out;
   }
@@ -426,7 +437,7 @@ function parseTomlValue(raw: string): unknown {
 }
 
 export function parseColorfulToml(text: string): Record<string, unknown> {
-  const root: Record<string, unknown> = {};
+  const root = Object.create(null) as Record<string, unknown>;
   let section: Record<string, unknown> = root;
   let skippingArrayTable = false;
 
@@ -441,11 +452,21 @@ export function parseColorfulToml(text: string): Record<string, unknown> {
 
     if (line.startsWith('[') && line.endsWith(']')) {
       skippingArrayTable = false;
-      const path = line.slice(1, -1).trim().split('.').map((p) => p.trim());
+      const path = line
+        .slice(1, -1)
+        .trim()
+        .split('.')
+        .map((p) => p.trim().replace(/^["']|["']$/g, ''));
       let cursor: Record<string, unknown> = root;
       for (const seg of path) {
-        if (!cursor[seg] || typeof cursor[seg] !== 'object') {
-          cursor[seg] = {};
+        if (!seg) continue;
+        assertSafeTomlKey(seg);
+        if (
+          !Object.prototype.hasOwnProperty.call(cursor, seg) ||
+          !cursor[seg] ||
+          typeof cursor[seg] !== 'object'
+        ) {
+          cursor[seg] = Object.create(null);
         }
         cursor = cursor[seg] as Record<string, unknown>;
       }
@@ -460,6 +481,7 @@ export function parseColorfulToml(text: string): Record<string, unknown> {
     const key = line.slice(0, eq).trim().replace(/^["']|["']$/g, '');
     const value = parseTomlValue(line.slice(eq + 1));
     if (key) {
+      assertSafeTomlKey(key);
       section[key] = value;
     }
   }
