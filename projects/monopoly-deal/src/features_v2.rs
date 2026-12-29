@@ -18,7 +18,7 @@
 use crate::apex::{action_card, attack_targets, one_card_short};
 use crate::cards::{CardKind, Color};
 use crate::coach::{cards_spent, empties_hand};
-use crate::features::{encode_obs, OBS_DIM};
+use crate::features::{completes_with, encode_obs, public_table, OBS_DIM};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect};
 
 pub const OBS_V1_USED: usize = 226;
@@ -182,7 +182,6 @@ pub fn encode_action_codes(s: &GameState, me: usize, a: Action) -> [u8; CODE_DIM
     let (mut from, mut to) = (None, None);
     let mut hits = attack_targets(s, a);
     let mut payee = None;
-    let mut gives = None;
     let mut flags = 0u8;
     let mut raise = |on: bool, bit: u8| flags |= if on { bit } else { 0 };
 
@@ -200,20 +199,19 @@ pub fn encode_action_codes(s: &GameState, me: usize, a: Action) -> [u8; CODE_DIM
             (from, to) = (Some(from_color), Some(to_color));
             raise(mine.breaks_set(from_color, card_idx as usize, cat), BREAKS_MY_SET);
         }
-        Action::PlayForcedDeal { my_color, my_card_idx, target, target_color, .. } => {
+        Action::PlayForcedDeal { my_color, target, target_color, .. } => {
             (from, to) = (Some(target_color), Some(my_color));
-            (payee, gives) = (Some(target as usize), owned(my_color, my_card_idx));
+            payee = Some(target as usize);
             raise(mine.sets[my_color.idx()].len() == 1, LONE_PROPERTY);
-            raise(mine.breaks_set(my_color, my_card_idx as usize, cat), BREAKS_MY_SET);
         }
-        Action::SettleDebt { debt_idx, .. } => (payee, gives) = (mine.debt_owed_to.get(debt_idx as usize).map(|&c| c as usize), card),
+        Action::SettleDebt { debt_idx, .. } => payee = mine.debt_owed_to.get(debt_idx as usize).map(|&c| c as usize),
         Action::PayBank { bank_idx } => (payee, card) = (other, at(&mine.bank, bank_idx)),
         Action::PayBuilding { color, bld_idx } => {
             (payee, card, from) = (other, at(&mine.buildings[color.idx()], bld_idx), Some(color));
         }
         Action::PayProp { color, prop_idx } => {
             card = owned(color, prop_idx);
-            (payee, gives, from) = (other, card, Some(color));
+            (payee, from) = (other, Some(color));
             raise(mine.sets[color.idx()].len() == 1, LONE_PROPERTY);
             raise(mine.breaks_set(color, prop_idx as usize, cat), BREAKS_MY_SET);
         }
@@ -226,7 +224,7 @@ pub fn encode_action_codes(s: &GameState, me: usize, a: Action) -> [u8; CODE_DIM
             match s.decision {
                 PendingDecision::AssignTaxCard { card_id, .. } => card = Some(card_id),
                 PendingDecision::AssignRepossessionCard { card_id, from_color, .. } => {
-                    (card, gives, from) = (Some(card_id), Some(card_id), Some(from_color));
+                    (card, from) = (Some(card_id), Some(from_color));
                 }
                 _ => {}
             }
@@ -246,21 +244,36 @@ pub fn encode_action_codes(s: &GameState, me: usize, a: Action) -> [u8; CODE_DIM
     if let Some(o) = payee.or(other.filter(|_| reaction)) {
         hits[o] = true;
     }
-    if let (Some(o), Some(kind)) = (payee, gives.map(|id| cat[id as usize].kind)) {
-        let ps = &s.players[o];
-        let fills = Color::ALL.into_iter().any(|c| {
-            kind.can_sit_on_color(c)
-                && !ps.is_complete_set(c, cat)
-                && ps.sets[c.idx()].len() + 1 >= c.set_size()
-                && (!kind.is_rainbow_wild() || ps.has_non_rainbow_in(c, cat))
-        });
-        raise(fills, COMPLETES_PAYEE_SET);
-        raise(fills && ps.complete_sets_count(cat) >= 2, GIVES_PAYEE_WIN);
-    }
     if let PendingDecision::PayDebt { payer, creditor, amount, paid } = s.decision {
-        // The engine's own count, since a Shack leaves with its last property.
-        let value = s.clone().hand_over(payer, creditor, a);
+        let mut after = public_table(s, me);
+        // A Shack leaves with its last property and counts toward the bill.
+        let value = after.hand_over(payer, creditor, a);
         raise(value >= amount.saturating_sub(paid) as u32, COVERS_DEBT);
+        let sets = after.players[creditor].complete_sets_count(cat);
+        let fills = sets > s.players[creditor].complete_sets_count(cat);
+        raise(fills, COMPLETES_PAYEE_SET);
+        raise(fills && sets >= 3, GIVES_PAYEE_WIN);
+    } else if let Some(o) = payee {
+        let ps = &s.players[o];
+        if matches!(a, Action::SettleDebt { .. }) {
+            // The creditor chooses the color when playing a debt gift.
+            let fills = kind.is_some_and(|k| Color::ALL.into_iter().any(|c| {
+                k.can_sit_on_color(c) && completes_with(ps, c, k, cat)
+            }));
+            raise(fills, COMPLETES_PAYEE_SET);
+            raise(fills && ps.complete_sets_count(cat) >= 2, GIVES_PAYEE_WIN);
+        } else if matches!(a, Action::PlayForcedDeal { .. })
+            || matches!(s.decision, PendingDecision::AssignRepossessionCard { .. })
+        {
+            let mut after = public_table(s, me);
+            after.step(a);
+            if let Action::PlayForcedDeal { my_color, .. } = a {
+                let broken = mine.is_complete_set(my_color, cat) && !after.players[me].is_complete_set(my_color, cat);
+                raise(broken, BREAKS_MY_SET);
+            }
+            raise(after.players[o].complete_sets_count(cat) > ps.complete_sets_count(cat), COMPLETES_PAYEE_SET);
+            raise(after.winner == Some(o), GIVES_PAYEE_WIN);
+        }
     }
     raise(empties_hand(s, a), EMPTIES_HAND);
     let plays = matches!(s.decision, PendingDecision::MainTurn) && !matches!(a, Action::SettleDebt { .. }) && action_card(s, a).is_some();
@@ -323,6 +336,91 @@ mod tests {
                 });
             }
         }
+    }
+
+    #[test]
+    fn swap_flags_match_both_boards_after_the_exchange() {
+        use CardKind::{DualWild, ForcedDeal};
+        use Color::*;
+        for (browns, target_color) in [(1, Brown), (2, Brown), (2, Green)] {
+            let swap = Action::PlayForcedDeal {
+                hand_idx: 0, my_color: Brown, my_card_idx: 0, target: 1,
+                target_color, target_card_idx: 0,
+            };
+            let mut s = Board::new(Ruleset::Classic, 2)
+                .hand(0, &[ForcedDeal]).props(0, Brown, browns)
+                .props(1, Red, 3).props(1, Yellow, 3).props(1, Green, 1)
+                .group(1, Brown, &[DualWild(LightBlue, Brown)]).done();
+            assert!(s.legal_actions().contains(&swap));
+            let code = encode_action_codes(&s, 0, swap)[4];
+            let full = s.players[0].is_complete_set(Brown, &s.catalog);
+            let sets = s.players[1].complete_sets_count(&s.catalog);
+            s.step(swap);
+            let broken = full && !s.players[0].is_complete_set(Brown, &s.catalog);
+            assert_eq!(code & BREAKS_MY_SET != 0, broken);
+            assert_eq!(code & COMPLETES_PAYEE_SET != 0, s.players[1].complete_sets_count(&s.catalog) > sets);
+            assert_eq!(code & GIVES_PAYEE_WIN != 0, s.winner == Some(1));
+        }
+    }
+
+    #[test]
+    fn transferred_wild_can_give_the_payee_a_win_in_another_color() {
+        use CardKind::{DualWild, ForcedDeal};
+        use Color::*;
+        let mut s = Board::new(Ruleset::Classic, 2)
+            .hand(0, &[ForcedDeal]).group(0, LightBlue, &[DualWild(LightBlue, Brown)])
+            .props(1, Red, 3).props(1, Yellow, 3).props(1, Brown, 1).props(1, Green, 1).done();
+        let swap = Action::PlayForcedDeal {
+            hand_idx: 0, my_color: LightBlue, my_card_idx: 0, target: 1,
+            target_color: Green, target_card_idx: 0,
+        };
+        assert!(s.legal_actions().contains(&swap));
+        let code = encode_action_codes(&s, 0, swap)[4];
+        s.step(swap);
+        assert!(s.players[1].is_complete_set(Brown, &s.catalog));
+        assert_eq!(s.winner, Some(1));
+        assert_eq!(code & (COMPLETES_PAYEE_SET | GIVES_PAYEE_WIN), COMPLETES_PAYEE_SET | GIVES_PAYEE_WIN);
+    }
+
+    #[test]
+    fn only_flips_that_leave_the_source_incomplete_break_a_set() {
+        use Color::*;
+        for count in [1, 2] {
+            let mut s = Board::new(Ruleset::Classic, 2)
+                .group(0, Brown, &[CardKind::RainbowWild]).props(0, Brown, count)
+                .props(0, Utility, 1).done();
+            let a = Action::FlipWild { from_color: Brown, card_idx: 0, to_color: Utility };
+            assert!(s.legal_actions().contains(&a));
+            let code = encode_action_codes(&s, 0, a)[4];
+            s.step(a);
+            assert_eq!(code & BREAKS_MY_SET != 0, !s.players[0].is_complete_set(Brown, &s.catalog));
+        }
+    }
+
+    #[test]
+    fn a_hidden_counter_never_changes_the_unblocked_prediction() {
+        use crate::features::{encode_action, ACT_DIM};
+        use CardKind::*;
+        use Color::*;
+        let mut s = Board::new(Ruleset::Classic, 3)
+            .hand(0, &[SlyDeal, ForcedDeal]).props(0, DarkBlue, 2).props(0, Utility, 2)
+            .props(0, Brown, 1).props(0, Green, 1)
+            .group(1, LightBlue, &[DualWild(LightBlue, Brown)])
+            .hand(1, &[Money(1)]).hand(2, &[JustSayNo]).done();
+        let view = |s: &GameState| {
+            let mut obs = [0.0; OBS_DIM];
+            encode_obs_v2(s, 0, &mut obs);
+            let actions: Vec<_> = s.legal_actions().into_iter().map(|a| {
+                let mut features = [0.0; ACT_DIM];
+                encode_action(s, 0, a, &mut features);
+                (features, encode_action_codes(s, 0, a))
+            }).collect();
+            (obs, actions)
+        };
+        let before = view(&s);
+        let (left, right) = s.players.split_at_mut(2);
+        std::mem::swap(&mut left[1].hand, &mut right[0].hand);
+        assert_eq!(before, view(&s));
     }
 
     #[test]
