@@ -893,8 +893,34 @@ impl Coach<'_> {
             Action::BankCard { hand_idx } => self.bank_note(kind(hand_idx)),
             Action::PlayProperty { hand_idx, color } => {
                 let mut out = self.set_note(color, 1);
+                if matches!(kind(hand_idx), Some(CardKind::DualWild(_, _))) && f[35] < 0.5 {
+                    out += " Flipping a wild is free on your turn, so the side you pick mainly sets which color sits exposed between turns.";
+                }
                 if self.no_mercy() && kind(hand_idx) == Some(CardKind::RainbowWild) && f[35] < 0.5 {
                     out += " Careful: Super Sly Deal sweeps every Rainbow Wild, whatever color is called.";
+                }
+                if f[35] < 0.5 {
+                    let steal = self.any(|r| r.steal_bomb);
+                    if steal >= 0.25 {
+                        let hold_wp = self.legal.iter().position(|&a| a == Action::EndTurn)
+                            .map(|end| self.rating.move_wp[self.rating.twin[end]]);
+                        match hold_wp {
+                            Some(hw) if self.rating.move_wp[index] > hw + 0.01 => {
+                                let edge = (self.rating.move_wp[index] - hw) * 100.0;
+                                out += &format!(
+                                    " Rivals have a {} steal threat, but laying it still beats holding by +{edge:.1}%.",
+                                    pct(steal)
+                                );
+                            }
+                            Some(hw) if hw >= self.rating.move_wp[index] - 0.01 => {
+                                out += &format!(
+                                    " Rivals have a {} steal threat here, so holding it in hand is safer.",
+                                    pct(steal)
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 out
             }
@@ -2172,6 +2198,35 @@ mod tests {
             has(&c.end_turn_note(-0.03), &["1 play", "tempo", "Tough Luck"]);
             has(&c.end_turn_note(-0.01), &["Tough Luck"]);
             assert!(!c.end_turn_note(-0.01).contains("wastes"));
+        });
+    }
+
+    #[test]
+    fn dual_wild_property_explains_free_flip_and_steal_vs_hold_tradeoff() {
+        use CardKind::*;
+        let state = Board::new(Ruleset::NoMercy, 2)
+            .hand(0, &[DualWild(Color::DarkBlue, Color::Green), Money(5)])
+            .hidden(1, 5)
+            .turn(2, 2)
+            .done();
+        coached(&state, |coach, find| {
+            let play = coach.legal.iter().position(|&a| a == Action::PlayProperty { hand_idx: 0, color: Color::DarkBlue }).unwrap();
+            let end = find("End Turn");
+            let mut radar = coach.radar.to_vec();
+            radar[0].steal_bomb = 0.40;
+            let mut r_play = coach.rating.clone();
+            r_play.win_prob = 0.52;
+            r_play.move_wp[play] = 0.52;
+            r_play.move_wp[r_play.twin[end]] = 0.46;
+            let c_play = Coach { radar: &radar, rating: &r_play, ..*coach };
+            has(&c_play.reason(play), &["free on your turn", "40%", "beats holding", "+6.0%"]);
+
+            let mut r_hold = coach.rating.clone();
+            r_hold.win_prob = 0.50;
+            r_hold.move_wp[play] = 0.48;
+            r_hold.move_wp[r_hold.twin[end]] = 0.50;
+            let c_hold = Coach { radar: &radar, rating: &r_hold, ..*coach };
+            has(&c_hold.reason(play), &["free on your turn", "40%", "holding it in hand is safer"]);
         });
     }
 
