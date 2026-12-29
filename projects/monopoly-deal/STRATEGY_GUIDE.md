@@ -7,12 +7,13 @@ This guide covers six formats: Classic and No Mercy (G3071), each with 2, 3 or 4
 - [1. Quick-start cheat sheet](#1-quick-start-cheat-sheet)
 - [2. How sure is each claim?](#2-how-sure-is-each-claim)
 - [3. Three confirmed rules for Classic endgames and debts](#3-three-confirmed-rules-for-classic-endgames-and-debts)
+- [3B. Eight confirmed rules for No Mercy](#3b-eight-confirmed-rules-for-no-mercy)
 - [4. Busted myths and unproven advice](#4-busted-myths-and-unproven-advice)
 - [5. Lay it down or hold it](#5-lay-it-down-or-hold-it)
 - [6. Playing your cards well](#6-playing-your-cards-well)
 - [7. Coming back from behind](#7-coming-back-from-behind)
 - [8. Best opening cards](#8-best-opening-cards)
-- [9. Practice: 30 puzzles](#9-practice-30-puzzles)
+- [9. Practice: 37 puzzles](#9-practice-37-puzzles)
 - [10. Open questions](#10-open-questions)
 - [Appendix A. How strong are the AIs?](#appendix-a-how-strong-are-the-ais)
 - [Appendix B. Running it yourself](#appendix-b-running-it-yourself)
@@ -62,7 +63,7 @@ This guide covers six formats: Classic and No Mercy (G3071), each with 2, 3 or 4
 | **Not confirmed** | It looked good at first, then its interval on fresh deals included zero. | Your choice |
 | **Queued** | A question we have written down and not yet tested. | Do not treat it as advice |
 
-Only the three rules in the next section are **Confirmed**. All results come from AI players, and people may play differently.
+Only the three Classic rules in section 3 and the eight No Mercy rules in section 3B are **Confirmed**. All results come from AI players, and people may play differently.
 
 Explanations of *why* something works are our reading unless a test is named.
 
@@ -141,6 +142,67 @@ Both lean positive, so they may still be right. We cannot rule out that they do 
 
 ---
 
+## 3B. Eight confirmed rules for No Mercy
+
+We discovered eight No Mercy rules on one set of deals, locked their directions first, and then tested all eight once on **4,000 fresh held-out games** covering **11,160 positions** across No Mercy 2P and 4P. All eight passed with their 99% confidence intervals cleanly above zero.
+
+| Rule | Fork | Fresh positions | Lift [99% interval] | 2P / 4P split |
+| --- | --- | ---: | ---: | --- |
+| 1. Always say no to Tough Luck naming Action | J1 | 1,289 | **`+26.12` [`+24.66`, `+27.58`]** | `+35.17` / `+18.77` |
+| 2. With two full sets, block any threat except a bill your Bank covers | J7 | 742 | **`+8.67` [`+6.54`, `+10.81`]** | `+11.16` / `+4.25` |
+| 3. Settle a Debt Chip with a `$1M` to `$3M` bill, not Go Again | D4 | 486 | **`+6.65` [`+5.51`, `+7.78`]** | `+7.59` / `+6.22` |
+| 4. Let `$1M` to `$5M` charges through when your Bank covers them | J3 | 1,638 | **`+5.35` [`+4.79`, `+5.91`]** | `+7.92` / `+3.89` |
+| 5. On your last play, play Go Again instead of a quiet play | A4 | 3,429 | **`+4.93` [`+4.32`, `+5.53`]** | `+4.84` / `+5.00` |
+| 6. Swap Banks with Unfair Trade when a rival leads yours by `$5M+` | A5 | 1,733 | **`+4.18` [`+3.63`, `+4.72`]** | `+6.36` / `+2.58` |
+| 7. Settle a Debt Chip with a `$1M` to `$3M` bill, not a "dead" Deal Breaker | D2 | 866 | **`+4.06` [`+3.40`, `+4.72`]** | `+6.11` / `+2.89` |
+| 8. Even on `$6M+` charges, pay from your Bank if it covers the whole bill | J4 | 1,090 | **`+3.89` [`+3.16`, `+4.63`]** | `+5.99` / `+2.33` |
+
+Every lift is in percentage points of win rate at the moments when that choice comes up. The 2P and 4P columns and full-set breakdowns are post-hoc splits shown for guidance.
+
+### Always block Tough Luck naming Action (J1)
+
+**If you hold Just Say No and someone plays Tough Luck naming Action, say no every time.** Letting it through hands them your Just Say No anyway, along with every steal, rent and extra-turn card in your hand. The lift is huge at every stage of the game: `+24.55` with 0 full sets, `+32.02` with 1 full set, and `+37.59` with 2 full sets.
+
+### Protect two full sets, but pay bills your Bank covers (J7, J3 and J4)
+
+Together, these three rules draw a clean line for Just Say No in No Mercy:
+
+- **With two full sets down, block every non-cash-covered threat (J7).** Once you are one set from winning, saving a shield against a steal, sweep, Tough Luck or unaffordable charge throws games away (`+8.67` overall, `+11.16` in 2P).
+- **Let `$1M` to `$5M` bills through when your Bank covers them (J3).** Spending Just Say No on a small bill your cash already covers wastes your best defense (`+5.35` overall, and `+8.81` when you hold two full sets).
+- **Even on `$6M+` bills such as `$10M` Yoink!, pay in cash if your Bank covers the full bill (J4).** Paying `$10M` feels painful, but keeping your shield intact for a real set breaker wins more games (`+3.89` overall, `+6.33` with two full sets).
+
+### Settle Debt Chips with small bills, not Go Again or Deal Breaker (D4 and D2)
+
+It is tempting to pay off a Debt Chip with an action card the creditor cannot fire back at you. Both tests showed that small cash (`$1M` to `$3M`) is the cheaper payment:
+
+- **Keep Go Again (D4).** A gifted Go Again only banks for `$1M` for your creditor, which looks harmless. Throwing away an extra turn still costs you far more than handing over a `$1M` to `$3M` bill (`+6.65`).
+- **Keep Deal Breaker even when you have no full set to steal (D2).** Even if the creditor can only bank it for `$3M`, giving up a set breaker of your own loses to paying with a `$1M` to `$3M` bill (`+4.06`).
+
+### Use Go Again on your last play (A4)
+
+**When you have one play left, spend it on Go Again instead of a quiet property or bank play.** One play turns into a fresh draw and three new plays before the table moves on (`+4.93` overall). The gain jumps sharply once sets are on the board: `+2.69` with 0 full sets, `+15.97` with 1 full set, and `+15.89` with 2 full sets.
+
+### Swap Banks with Unfair Trade when a rival is `$5M+` ahead (A5)
+
+**Do not bank Unfair Trade for `$4M` if any rival has at least `$5M` more in their Bank than you do.** Swapping swings the cash race in both directions at once and protects you from Yoink! and doubled rents (`+4.18` overall, `+6.36` in 2P).
+
+### Positions to replay (No Mercy)
+
+Each example comes from the fresh confirmation deals, replayed across 128 worlds. Positions were selected on the first 64 worlds and evaluated on the held-out worlds 65 to 128 so the gap is not inflated by selection.
+
+| Rule | Format | Seed, ply | Situation | Better move | Held-out wins (65 to 128) |
+| --- | --- | --- | --- | --- | ---: |
+| J1 | No Mercy 2P | `720415`, `39` | Tough Luck naming Action | Play Just Say No | `55/64` vs `1/64` |
+| J7 | No Mercy 2P | `721380`, `73` | Two full sets, `$4M` Bank, non-cash threat | Play Just Say No | `59/64` vs `2/64` |
+| D4 | No Mercy 4P | `720730`, `127` | Owes Debt Chip, holds `$2M` and Go Again | Give `$2M` Cash | `37/64` vs `10/64` |
+| J3 | No Mercy 4P | `720939`, `67` | Two full sets, `$4M` Bank, `$4M` Rent | Accept and pay | `55/64` vs `30/64` |
+| A4 | No Mercy 2P | `721970`, `124` | One play left, holds Go Again and Rainbow Wild | Play Go Again | `63/64` vs `0/64` |
+| A5 | No Mercy 4P | `720573`, `162` | Your `$4M` Bank vs rival's `$43M` Bank | Swap Banks | `64/64` vs `3/64` |
+| D2 | No Mercy 2P | `720065`, `104` | Owes Debt Chip, 0 full sets, holds `$2M` and Deal Breaker | Give `$2M` Cash | `34/64` vs `1/64` |
+| J4 | No Mercy 2P | `721307`, `72` | Rival plays `$10M` Yoink!, your Bank holds `$14M` | Accept and pay | `39/64` vs `8/64` |
+
+---
+
 ## 4. Busted myths and unproven advice
 
 ### Busted: these cost you games
@@ -161,7 +223,6 @@ There is no `$4M` cap figure here for No Mercy 4P.
 | --- | --- |
 | **"Always give up railroads first when you pay."** | Not confirmed: `+1.10` [`-0.10`, `+2.29`] |
 | **"Always keep your wilds when you pay."** | Not confirmed: `+1.11` [`-0.21`, `+2.44`] |
-| **"Always block a Tough Luck that names Action."** | Queued. See [open questions](#10-open-questions). |
 
 ---
 
@@ -320,17 +381,19 @@ A big steal is Deal Breaker, Super Sly Deal, Repossession or Market Crash.
 
 ---
 
-## 9. Practice: 30 puzzles
+## 9. Practice: 37 puzzles
 
 **Solve each puzzle before reading its row, because the last column gives the idea away.** The IDs match [src/puzzles.rs](src/puzzles.rs).
 
 The project's tests check that the AI rates each answer clearly above every other move. That vouches for the answer in that position. It does not prove the general rule, so each row says what the evidence is.
 
-**Short on time?** Start with these five. They cover the three confirmed rules and where two of them stop:
+**Short on time?** Start with these five. They cover confirmed rules in both editions and where shields stop:
 
-1. `classic-jsn-two-sets`, then `jsn-let-it-go`: when to block, and when not to.
+1. `classic-jsn-two-sets` and `nomercy-jsn-two-sets`, then `nomercy-jsn-pay-yoink`: when to block, and when to pay from your Bank.
 2. `classic-pay-one-big-bill`: one bill that covers the debt.
 3. `classic-pay-lone-property`, then `classic-pay-cash-not-partial-prop`: when a property is the right payment, and when it is not.
+4. `nomercy-settle-keep-go-again`: settle a Debt Chip with a small bill, not an extra turn.
+5. `nomercy-go-again-last-play`: spend your last play on Go Again.
 
 ### Opening & Cash
 
@@ -342,28 +405,34 @@ The project's tests check that the AI rates each answer clearly above every othe
 | `classic-4p-wait-not-lay` | Keep the Pair Hidden | Classic 4P | Hold properties at a Classic table of four. Benchmark: holding `+1.82`, laying `-2.35`. |
 | `nomercy-4p-lay-loose` | Too Many Eggs in Hand | No Mercy 4P | Lay loose properties in No Mercy. Benchmark: holding loses `-1.50 ± 1.22`. |
 | `nomercy-go-again-tempo` | Empty Your Hand First | No Mercy 2P | Start the extra turn with an empty hand and draw five, not two. Benchmark: Go Again is the #3 opening card (`+4.9`). |
+| `nomercy-go-again-last-play` | Take the Extra Turn | No Mercy 2P | Rule A4. **Confirmed:** `+4.93` [`+4.32`, `+5.53`] overall (`+15.97` with one full set). |
 
 ### Just Say No & Tempo
 
 | Puzzle ID | Title | Format | What it drills |
 | --- | --- | --- | --- |
-| `classic-jsn-two-sets` | Two Sets Each | Classic 2P | Rule 1. **Confirmed:** `+4.63` in Classic, with the largest lift in 2P (`+7.0`). |
-| `classic-jsn-double-shield` | Two Shields, One Big Threat | Classic 4P | Rule 1 with a spare shield. **Confirmed:** `+4.63`. Compare the replay at seed `512770`, ply `146`. |
-| `jsn-let-it-go` | Cheap Party | Classic 2P | The limit of Rule 1: do not block small change your bank covers. Tactic, no measured rate. |
-| `jsn-tough-luck` | Use It or Lose It | No Mercy 2P | Block a Tough Luck that would take your shield. Observed: champions block it `66%` of the time. The general rule is **queued**. |
+| `classic-jsn-two-sets` | Two Sets Each | Classic 2P | Classic Rule 1. **Confirmed:** `+4.63` in Classic, with the largest lift in 2P (`+7.0`). |
+| `classic-jsn-double-shield` | Two Shields, One Big Threat | Classic 4P | Classic Rule 1 with a spare shield. **Confirmed:** `+4.63`. Compare the replay at seed `512770`, ply `146`. |
+| `jsn-let-it-go` | Cheap Party | Classic 2P | The limit of Classic Rule 1: do not block small change your bank covers. Tactic, no measured rate. |
+| `jsn-tough-luck` | Use It or Lose It | No Mercy 2P | Rule J1. **Confirmed:** `+26.12` [`+24.66`, `+27.58`] across 1,289 fresh positions (`+35.17` in 2P). |
+| `nomercy-jsn-two-sets` | Guard Two Sets | No Mercy 2P | Rule J7. **Confirmed:** `+8.67` [`+6.54`, `+10.81`] (`+11.16` in 2P). |
+| `nomercy-jsn-pay-rent` | Pay the Small Rent | No Mercy 4P | Rule J3. **Confirmed:** `+5.35` [`+4.79`, `+5.91`] (`+8.81` with two full sets). |
+| `nomercy-jsn-pay-yoink` | Pay the Big Yoink | No Mercy 2P | Rule J4. **Confirmed:** `+3.89` [`+3.16`, `+4.63`] (`+5.99` in 2P). |
 | `jsn-bait` | Bait the Shield | No Mercy 2P | Draw out a known shield before your winning steal. Tactic, no measured rate. |
 
 ### Debt & Gifts
 
 | Puzzle ID | Title | Format | What it drills |
 | --- | --- | --- | --- |
-| `classic-pay-one-big-bill` | One Bill Covers It | Classic 3P | Rule 2. **Confirmed:** `+2.46` overall, `+3.84` in Classic. |
-| `classic-pay-preserve-bills` | Keep Your Small Bills | Classic 4P | Rule 2 with several small bills. **Confirmed:** `+2.46` overall, `+3.84` in Classic. |
-| `classic-pay-lone-property` | The Lonely Railroad | Classic 3P | Rule 3. **Confirmed:** `+1.04` overall, `+1.30` in Classic. |
-| `classic-pay-cash-not-partial-prop` | Not Enough Railroad | Classic 2P | The limit of Rule 3: a property that leaves you short had a negative lift in the first batch. |
+| `classic-pay-one-big-bill` | One Bill Covers It | Classic 3P | Classic Rule 2. **Confirmed:** `+2.46` overall, `+3.84` in Classic. |
+| `classic-pay-preserve-bills` | Keep Your Small Bills | Classic 4P | Classic Rule 2 with several small bills. **Confirmed:** `+2.46` overall, `+3.84` in Classic. |
+| `classic-pay-lone-property` | The Lonely Railroad | Classic 3P | Classic Rule 3. **Confirmed:** `+1.04` overall, `+1.30` in Classic. |
+| `classic-pay-cash-not-partial-prop` | Not Enough Railroad | Classic 2P | The limit of Classic Rule 3: a property that leaves you short had a negative lift in the first batch. |
 | `debt-poison-gift` | The Safest Gift | No Mercy 2P | Give a rent card that charges nothing. Observed: a usual champion gift. |
 | `debt-no-finishers` | Do Not Finish Their Set | No Mercy 2P | Give a loose Railroad, not a two-card color. Observed: a usual champion gift. |
-| `nomercy-settle-banked-action` | Nothing but a Dollar | No Mercy 2P | With no small bill to give, pick the card they can only bank. Tactic. Go Again against a small bill is **queued**. |
+| `nomercy-settle-banked-action` | Nothing but a Dollar | No Mercy 2P | With no small bill to give, pick Go Again because they can only bank it. Compare Rule D4 (**Confirmed:** when you do hold a small bill, pay cash instead). |
+| `nomercy-settle-keep-go-again` | Keep Your Extra Turn | No Mercy 4P | Rule D4. **Confirmed:** `+6.65` [`+5.51`, `+7.78`] (`+6.22` in 4P). |
+| `nomercy-settle-keep-breaker` | Keep the Deal Breaker | No Mercy 2P | Rule D2. **Confirmed:** `+4.06` [`+3.40`, `+4.72`] (`+6.11` in 2P). |
 | `debt-force-a-chip` | More Than They Own | No Mercy 2P | Charge more than they own. Observed: owing a chip while behind, `18.0%` come back, against `33.3%` debt-free. |
 
 ### Lethal & Free Flips
@@ -390,23 +459,21 @@ The project's tests check that the AI rates each answer clearly above every othe
 | --- | --- | --- | --- |
 | `salvage-repossess` | Two Sets Down | No Mercy 2P | Break their sets before building yours. Observed: `43.3%` come back with a big steal, `18.7%` without. |
 | `salvage-one-sweep` | One Call, Two Sets | No Mercy 2P | Pick the color that breaks two sets at once. Observed: the same `43.3%` against `18.7%`. |
+| `nomercy-unfair-trade-swap` | Swap the Bigger Bank | No Mercy 4P | Rule A5. **Confirmed:** `+4.18` [`+3.63`, `+4.72`] (`+6.36` in 2P, `+2.58` in 4P). |
 | `salvage-right-target` | Pick Your Target | Classic 3P | The exception to "do not police": hit the leader when they are about to win. Tactic, no measured rate. |
 
 ---
 
 ## 10. Open questions
 
-**Nothing in this section is advice yet.** [ALPHA_DISCOVERIES.md](ALPHA_DISCOVERIES.md) lists 29 either-or questions. So far only a 16-game pilot has run, which is far too small to say anything about strategy.
-
-These five No Mercy topics look most useful to us. The IDs match [its full list](ALPHA_DISCOVERIES.md#the-forks).
+**Nothing in this section is advice yet.** Eight No Mercy forks (J1, J3, J4, J7, D2, D4, A4 and A5) have now passed fresh confirmation and moved into [section 3B](#3b-eight-confirmed-rules-for-no-mercy). The remaining questions from [ALPHA_DISCOVERIES.md](ALPHA_DISCOVERIES.md#the-forks) are still unconfirmed.
 
 | Topic | The question | Status |
 | --- | --- | --- |
-| **1. Tough Luck and your shield** (J1) | Tough Luck naming Action takes your Just Say No if you let it through. Should you always block it? The guess is yes. Champions block Tough Luck only `66%` of the time in 2P. | **Queued for testing.** Open hypothesis, awaiting fresh deals. |
-| **2. The best Debt Chip gift** (D1 to D5) | Is a rent card they cannot use, a Deal Breaker with no target, or a property nobody collects better than a `$1M` to `$3M` bill? Is Go Again? With no small bill, is Just Say No better than an attack card? | **Queued for testing** |
-| **3. Paying with a Shack** (P2) | If a Shack covers the bill, should you give it up instead of cash? The guess is no. | **Queued for testing** |
-| **4. Fire a big steal now or keep it** (A2) | On your last play, should you use a sweep such as Super Sly Deal or Repossession, or hold it? | **Queued for testing.** No guess. |
-| **5. Who to hit at bigger tables** (T1 to T3) | When one rival alone has two sets, should your steals and charges go to them? Should you attack them instead of laying a property? This covers 3P and 4P in both editions. | **Queued for testing** |
+| **1. Other Debt Chip gifts** (D1, D3, D5) | Is a rent card the creditor cannot use (D1), a property nobody collects (D3), or a Just Say No when you have no small bill (D5) better than the alternative? | **Not yet confirmed** |
+| **2. Paying with a Shack** (P2) | If a Shack covers the bill, should you give it up instead of cash? The guess is no. | **Not yet confirmed** |
+| **3. Fire a big steal now or keep it** (A2) | On your last play, should you use a sweep such as Super Sly Deal or Repossession, or hold it? | **Not yet confirmed** |
+| **4. Who to hit at bigger tables** (T1 to T3) | When one rival alone has two sets, should your steals and charges go to them? Should you attack them instead of laying a property? This covers 3P and 4P in both editions. | **Not yet confirmed** |
 
 A question becomes a rule only by passing [the fixed test](ALPHA_DISCOVERIES.md#the-test): discovery on one set of deals, a locked list, then one run on fresh deals with a 99% interval above zero.
 

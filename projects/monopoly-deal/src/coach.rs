@@ -2205,7 +2205,7 @@ mod tests {
     fn dual_wild_property_explains_free_flip_and_steal_vs_hold_tradeoff() {
         use CardKind::*;
         let state = Board::new(Ruleset::NoMercy, 2)
-            .hand(0, &[DualWild(Color::DarkBlue, Color::Green), Money(5)])
+            .hand(0, &[DualWild(Color::Green, Color::DarkBlue), Money(5)])
             .hidden(1, 5)
             .turn(2, 2)
             .done();
