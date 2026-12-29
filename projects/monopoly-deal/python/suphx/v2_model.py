@@ -92,9 +92,13 @@ class DealSuphxNetV2(nn.Module):
         nn.init.zeros_(self.aux_head[-1].bias)
 
     @torch.no_grad()
+    def zero_obs_tail(self, start: int) -> None:
+        self.trunk[0].weight[:, start:] = 0.0
+
+    @torch.no_grad()
     def zero_new_features(self) -> None:
         """v1 always saw zeros here, so its weights for these inputs are leftover random numbers."""
-        self.trunk[0].weight[:, v2.V1_OBS_USED:] = 0.0
+        self.zero_obs_tail(v2.V1_OBS_USED)
 
     @torch.no_grad()
     def zero_fusion(self) -> None:
@@ -199,10 +203,12 @@ def load_checkpoint(path: Path, device: torch.device) -> Tuple[DealSuphxNetV2, D
 
 
 def warm_start(path: Path, features: bool = True, fusion: bool = True,
-               dropout: Optional[float] = None) -> Tuple[DealSuphxNetV2, Dict[str, Any]]:
-    """Builds a v2 net from a v1 checkpoint, a v2 checkpoint or an exported `MDSW1` or `MDSW2` file.
+               dropout: Optional[float] = None, obs_dim: Optional[int] = None) -> Tuple[DealSuphxNetV2, Dict[str, Any]]:
+    """Builds a v2/v3 net from a v1 checkpoint, a v2/v3 checkpoint or an exported `MDSW1`/`MDSW2`/`MDSW3` file.
 
     From v1 weights the net starts out playing exactly like v1, whatever the new inputs hold.
+    When `obs_dim` exceeds the source's `obs_dim` (e.g. `256 -> 304`), `trunk.0.weight` is zero-padded
+    without touching the trained columns.
     """
     from .v2_export import read_weights
 
@@ -219,7 +225,15 @@ def warm_start(path: Path, features: bool = True, fusion: bool = True,
         known = ModelConfigV2.__dataclass_fields__
         config = ModelConfigV2(**{k: v for k, v in payload["config"].items() if k in known})
         meta, state = payload["meta"], payload["state"]
-    config = replace(config, features=features, fusion=fusion,
+    dst_obs = config.obs_dim if obs_dim is None else obs_dim
+    if dst_obs < config.obs_dim:
+        raise ValueError(f"{path} has obs_dim {config.obs_dim}, cannot shrink to {dst_obs}")
+    if dst_obs > config.obs_dim:
+        state = dict(state)
+        w = state["trunk.0.weight"]
+        pad = torch.zeros(w.shape[0], dst_obs - w.shape[1], dtype=w.dtype, device=w.device)
+        state["trunk.0.weight"] = torch.cat([w, pad], dim=1)
+    config = replace(config, obs_dim=dst_obs, features=features, fusion=fusion,
                      dropout=config.dropout if dropout is None else dropout)
     model = DealSuphxNetV2(config)
     load_state_compat(model, state, allow_missing_fusion=old, ignore_extra=old, source=path)

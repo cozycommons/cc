@@ -1,7 +1,7 @@
 """Compares networks on the same searched decisions, split by the kind of decision.
 
-Takes v1 and v2 checkpoints and `MDSW1` and `MDSW2` files. Every network sees the same rows in one pass over
-the shards. The second table shows each network's gap to the first one with a 95% interval over games.
+Takes v1, v2 and v3 checkpoints and `MDSW1`, `MDSW2` and `MDSW3` files. Every network sees the same rows in one pass
+over the shards. The second table shows each network's gap to the first one with a 95% interval over games.
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ Scores = Dict[str, Tuple[np.ndarray, np.ndarray]]
 
 
 def add_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--data", type=Path, nargs="+", required=True, help="MDSX2 shards, plain or .zst")
+    parser.add_argument("--data", type=Path, nargs="+", required=True, help="MDSX2 or MDSX3 shards, plain or .zst")
     parser.add_argument("--models", type=Path, nargs="+", required=True,
                         help="checkpoints or MDSW files; the others are compared with the first")
     parser.add_argument("--all-rows", action="store_true",
@@ -67,6 +67,8 @@ def load_models(paths: List[Path], data: ShardDataset, args: argparse.Namespace)
     models: Dict[str, DealSuphxNetV2] = {}
     for path in paths:
         model, meta = warm_start(path)
+        if model.config.obs_dim > data.obs_dim:
+            raise ValueError(f"{path} expects obs_dim {model.config.obs_dim}, but shards have {data.obs_dim}")
         if model.config.num_players != data.num_players or meta.get("ruleset") not in (None, data.ruleset):
             raise ValueError(f"{path} plays another table than these shards")
         split = (meta.get("val_fraction", args.val_fraction), meta.get("split_seed", args.split_seed))
@@ -96,7 +98,8 @@ def score(models: Dict[str, DealSuphxNetV2], data: ShardDataset, rows: np.ndarra
         decided = ((batch.winner >= 0) & ~batch.explored).float()
         won = (batch.winner == 0).float()
         for name, model in models.items():
-            out = model(batch.obs, batch.acts, batch.codes, batch.act_mask)
+            obs = batch.obs[:, :model.config.obs_dim]
+            out = model(obs, batch.acts, batch.codes, batch.act_mask)
             chance = out.win_logits.softmax(-1)[:, 0]
             belief = F.binary_cross_entropy_with_logits(out.belief_logits, batch.belief, reduction="none")
             found = {**decision_scores(out, batch, args), "chance": (chance, decided),
