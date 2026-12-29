@@ -25,6 +25,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from storage3.utils import StorageException
@@ -633,8 +634,13 @@ def added_rom(request: Request, user_id: str, game: dict, headers: dict[str, str
         data = vault(request).open_rom(user_id, game)
     except VaultUnavailable:
         raise HTTPException(503, "That game file is not available right now", headers={**HEADERS, "Retry-After": "5"}) from None
-    return StreamingResponse(data, media_type="application/octet-stream",
-                             headers={**headers, "Content-Length": str(game["rom_bytes"])})
+    close = getattr(data, "close", None)
+    return StreamingResponse(
+        data,
+        media_type="application/octet-stream",
+        headers={**headers, "Content-Length": str(game["rom_bytes"])},
+        background=BackgroundTask(close) if callable(close) else None,
+    )
 
 
 @romm.get("/roms/{rom_id}/content/{file_name:path}")
