@@ -51,6 +51,8 @@ export function App() {
   });
   const [recipes, setRecipes] = useState<readonly StoredRecipe[]>(() => initialStarterRecords());
   const [draft, setDraft] = useState<RecipeV1>(STARTER_RECIPES[0]);
+  const draftRef = useRef<RecipeV1>(draft);
+  draftRef.current = draft;
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -100,11 +102,15 @@ export function App() {
           const shared = await colorfulBridge.loadSharedRecipe(sharedToken);
           if (!active) return;
           if (shared) {
-            const copy = { ...shared.recipe, id: `recipe-${crypto.randomUUID()}` };
-            setDraft(current => current === STARTER_RECIPES[0] ? copy : current);
-            setPendingShared({ token: sharedToken, draftId: copy.id });
-            setView('studio');
-            setNotice({ text: `Opened a private copy of “${shared.recipe.name}”. Save it to add to your library.` });
+            if (draftRef.current === STARTER_RECIPES[0]) {
+              const copy = { ...shared.recipe, id: `recipe-${crypto.randomUUID()}` };
+              setDraft(copy);
+              setPendingShared({ token: sharedToken, draftId: copy.id });
+              setView('studio');
+              setNotice({ text: `Opened a private copy of “${shared.recipe.name}”. Save it to add to your library.` });
+            } else {
+              setPendingShared(null);
+            }
           } else {
             setPendingShared(null);
             setNotice({ text: 'Shared recipe not found or revoked.', isError: true });

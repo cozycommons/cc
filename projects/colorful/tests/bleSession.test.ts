@@ -308,4 +308,81 @@ describe('simulated GR IV GATT', () => {
     expect(report.warning).toMatch(/Storage full|browser storage/i);
     expect(values.get(GR4_BLE_SLOT_DATA[1])).toEqual(original.data);
   });
+
+  it('backs up a camera-body preset edited after a failed write without losing either V1 or V2', async () => {
+    const { session, store, device, values, failWrites } = await simulate();
+    const v1 = {
+      data: values.get(GR4_BLE_SLOT_DATA[3])!.slice(),
+      name: values.get(GR4_BLE_SLOT_NAMES[3])!.slice(),
+      wb: values.get(GR4_BLE_WHITE_BALANCE)!.slice(),
+    };
+    // 1. First write is rejected before landing; V1 is now pending.
+    failWrites.add(GR4_BLE_SLOT_DATA[3]);
+    await session.unlock(vi.fn());
+    await expect(session.apply(3, action, store, vi.fn())).rejects.toThrow('Write interrupted');
+
+    // 2. User saves a brand-new preset V2 directly on the camera body.
+    const v2Data = new Uint8Array(56);
+    v2Data.set([1, 0, 13, 0]);
+    v2Data[55] = 77;
+    const v2Name = new Uint8Array(32);
+    v2Name.set([86, 50, 0, 9]);
+    const v2Wb = Uint8Array.of(3);
+    values.set(GR4_BLE_SLOT_DATA[3], v2Data.slice());
+    values.set(GR4_BLE_SLOT_NAMES[3], v2Name.slice());
+    values.set(GR4_BLE_WHITE_BALANCE, v2Wb.slice());
+
+    // 3. Subsequent write must fail closed if storage refuses to append V2, and otherwise back up V2 while keeping V1.
+    failWrites.clear();
+    await session.unlock(vi.fn());
+    await expect(
+      session.apply(3, action, { ...store, setItem() { throw new Error('Quota'); } }, vi.fn()),
+    ).rejects.toThrow('Quota');
+    expect(values.get(GR4_BLE_SLOT_DATA[3])).toEqual(v2Data);
+
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, action, store, vi.fn())).verified).toBe(true);
+
+    const listing = listBackups(store, device, 3);
+    expect(listing.matched.some(item => item.data[55] === 77 && item.wb[0] === 3)).toBe(true);
+    expect(listing.matched.some(item => item.data[55] === 255 && item.wb[0] === 0xfe)).toBe(true);
+    // Default restore choice remains the intact V1 original
+    expect(loadBackup(store, device, 3)).toMatchObject(v1);
+  });
+
+  it('never drops the newest backup when history exceeds 48 entries across many Chrome device IDs', async () => {
+    const { store, values } = await simulate();
+    // Fill 16 device IDs x 3 slots = 48 entries
+    for (let d = 0; d < 16; d += 1) {
+      const sim = await simulate();
+      const dev: Gr4Device = { ...sim.device, id: `chrome-id-${d}`, name: 'GR_MANY' };
+      const sess = await Gr4Session.connect(dev);
+      for (const slot of [1, 2, 3] as const) {
+        await sess.unlock(vi.fn());
+        expect((await sess.apply(slot, action, store, vi.fn())).verified).toBe(true);
+      }
+    }
+    // 17th session writes two distinct presets on slot 2 -> both non-earliest newest backup & earliest survive pruning
+    const sim17 = await simulate();
+    const freshData1 = new Uint8Array(56);
+    freshData1.set([1, 0, 6, 0]);
+    freshData1[55] = 123;
+    sim17.values.set(GR4_BLE_SLOT_DATA[2], freshData1.slice());
+    const dev17: Gr4Device = { ...sim17.device, id: 'chrome-id-16', name: 'GR_MANY' };
+    const sess17 = await Gr4Session.connect(dev17);
+    await sess17.unlock(vi.fn());
+    expect((await sess17.apply(2, action, store, vi.fn())).verified).toBe(true);
+
+    const freshData2 = new Uint8Array(56);
+    freshData2.set([1, 0, 13, 0]);
+    freshData2[55] = 200;
+    sim17.values.set(GR4_BLE_SLOT_DATA[2], freshData2.slice());
+    await sess17.unlock(vi.fn());
+    expect((await sess17.apply(2, action, store, vi.fn())).verified).toBe(true);
+
+    const saved = loadBackup(store, dev17, 2);
+    expect(saved).not.toBeNull();
+    expect(saved?.data[55]).toBe(200);
+    expect(values.size).toBeGreaterThan(0);
+  });
 });

@@ -50,8 +50,8 @@ const BackupRecordSchema = LegacyBackupSchema.extend({
   deviceName: z.string().min(1),
   savedAt: z.string().min(1),
   pending: z.boolean().optional(),
+  duringRetry: z.boolean().optional(),
 });
-const BackupHistorySchema = z.array(BackupRecordSchema);
 
 export type SlotBackup = z.infer<typeof LegacyBackupSchema>;
 export type SlotBackupRecord = z.infer<typeof BackupRecordSchema>;
@@ -78,39 +78,72 @@ function serializeRecord(record: SlotBackupRecord) {
     deviceName: record.deviceName,
     savedAt: record.savedAt,
     pending: record.pending ?? false,
+    duringRetry: record.duringRetry ?? false,
     data: bytesToHex(record.data),
     name: bytesToHex(record.name),
     wb: bytesToHex(record.wb),
   };
 }
 
-function readHistory(store: BackupStore): SlotBackupRecord[] {
+function readHistory(store: BackupStore): { readonly records: SlotBackupRecord[]; readonly rawCorrupt: string | null } {
   const raw = store.getItem(HISTORY_KEY);
-  if (raw === null) return [];
-  return BackupHistorySchema.parse(JSON.parse(raw));
+  if (raw === null) return { records: [], rawCorrupt: null };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return { records: [], rawCorrupt: raw };
+    const records: SlotBackupRecord[] = [];
+    let hadCorrupt = false;
+    for (const item of parsed) {
+      const checked = BackupRecordSchema.safeParse(item);
+      if (checked.success) records.push(checked.data);
+      else hadCorrupt = true;
+    }
+    return { records, rawCorrupt: hadCorrupt ? raw : null };
+  } catch {
+    return { records: [], rawCorrupt: raw };
+  }
 }
 
-function writeHistory(store: BackupStore, records: readonly SlotBackupRecord[]): void {
+function writeHistory(store: BackupStore, records: readonly SlotBackupRecord[], rawCorrupt: string | null = null): void {
+  if (rawCorrupt !== null && store.getItem(`${HISTORY_KEY}.corrupt`) === null) {
+    store.setItem(`${HISTORY_KEY}.corrupt`, rawCorrupt);
+  }
   const pruned = pruneHistory(records);
   store.setItem(HISTORY_KEY, JSON.stringify(pruned.map(serializeRecord)));
 }
 
 function pruneHistory(records: readonly SlotBackupRecord[]): SlotBackupRecord[] {
   if (records.length <= MAX_BACKUPS) return [...records];
-  // Always keep the earliest backup per (deviceId, slot) and any pending pre-failure backup.
-  const earliestIds = new Set<string>();
-  const seenKeys = new Set<string>();
-  for (const record of records) {
-    const key = `${record.deviceId}:${record.slot}`;
-    if (!seenKeys.has(key)) {
-      seenKeys.add(key);
-      earliestIds.add(record.id);
-    }
+  const keep = new Set<string>();
+  // 1. Always preserve the newest backups unconditionally so a fresh write is never evicted.
+  const recentReserve = Math.min(16, records.length);
+  for (let i = records.length - recentReserve; i < records.length; i += 1) {
+    keep.add(records[i].id);
   }
-  const keep = new Set<string>(earliestIds);
+  // 2. Always preserve any pending pre-failure backup.
   for (const record of records) {
     if (record.pending) keep.add(record.id);
   }
+  // 3. Always preserve the earliest original backup per slot (1, 2, 3).
+  const seenSlots = new Set<Gr4BleSlotNumber>();
+  for (const record of records) {
+    if (!seenSlots.has(record.slot)) {
+      seenSlots.add(record.slot);
+      keep.add(record.id);
+    }
+  }
+  // 4. Preserve earliest backup per (deviceId, slot) for the most recent devices while under cap.
+  const earliestByDeviceSlot = new Map<string, SlotBackupRecord>();
+  for (const record of records) {
+    const key = `${record.deviceId}:${record.slot}`;
+    if (!earliestByDeviceSlot.has(key)) earliestByDeviceSlot.set(key, record);
+  }
+  const earliestOrdered = [...earliestByDeviceSlot.values()].reverse();
+  for (const record of earliestOrdered) {
+    if (keep.size >= MAX_BACKUPS) break;
+    keep.add(record.id);
+  }
+  // 5. Fill any remaining budget with the newest records.
   for (let i = records.length - 1; i >= 0 && keep.size < MAX_BACKUPS; i -= 1) {
     keep.add(records[i].id);
   }
@@ -120,21 +153,25 @@ function pruneHistory(records: readonly SlotBackupRecord[]): SlotBackupRecord[] 
 function readLegacyBackup(store: BackupStore, device: Gr4Device, slot: Gr4BleSlotNumber): SlotBackupRecord | null {
   const raw = store.getItem(legacyKey(device, slot));
   if (raw === null) return null;
-  const parsed = LegacyBackupSchema.parse(JSON.parse(raw));
-  return {
-    id: `legacy-${device.id}-${slot}`,
-    slot,
-    deviceId: device.id,
-    deviceName: device.name || 'Ricoh GR IV',
-    savedAt: 'Legacy backup',
-    pending: false,
-    ...parsed,
-  };
+  try {
+    const parsed = LegacyBackupSchema.parse(JSON.parse(raw));
+    return {
+      id: `legacy-${device.id}-${slot}`,
+      slot,
+      deviceId: device.id,
+      deviceName: device.name || 'Ricoh GR IV',
+      savedAt: 'Legacy backup',
+      pending: false,
+      ...parsed,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function listBackups(store: BackupStore, device: Gr4Device, slot: Gr4BleSlotNumber): SlotBackupListing {
   if (!device.id) throw new Error('Cannot identify the camera for backup.');
-  const history = readHistory(store).filter(record => record.slot === slot);
+  const history = readHistory(store).records.filter(record => record.slot === slot);
   const matched: SlotBackupRecord[] = [];
   const otherDevice: SlotBackupRecord[] = [];
   for (let i = history.length - 1; i >= 0; i -= 1) {
@@ -152,7 +189,9 @@ export function listBackups(store: BackupStore, device: Gr4Device, slot: Gr4BleS
 export function loadBackup(store: BackupStore, device: Gr4Device, slot: Gr4BleSlotNumber): SlotBackupRecord | null {
   const { matched } = listBackups(store, device, slot);
   const pending = matched.find(record => record.pending);
-  return pending ?? matched[0] ?? null;
+  if (pending) return pending;
+  const clean = matched.find(record => !record.duringRetry);
+  return clean ?? matched[0] ?? null;
 }
 
 export function describeBackup(slot: Gr4BleSlotNumber, backup: SlotBackup): {
@@ -274,13 +313,16 @@ export class Gr4Session {
     }
 
     let warning: string | undefined;
-    const history = readHistory(store);
+    const { records: history, rawCorrupt } = readHistory(store);
     const pendingMatch = history.find(item => item.deviceId === this.device.id && item.slot === slot && item.pending);
+    const beforeFp = bytesFingerprint(before);
 
     if (action.kind === 'write') {
-      if (pendingMatch) {
-        // Keep the intact pre-failure backup pinned instead of replacing it with a half-written slot.
-        onBackup(pendingMatch);
+      const existingSame = history.find(
+        item => item.deviceId === this.device.id && item.slot === slot && bytesFingerprint(item) === beforeFp,
+      );
+      if (existingSame) {
+        onBackup(pendingMatch ?? existingSame);
       } else {
         const record: SlotBackupRecord = {
           id: crypto.randomUUID(),
@@ -288,15 +330,16 @@ export class Gr4Session {
           deviceId: this.device.id,
           deviceName: this.device.name || 'Ricoh GR IV',
           savedAt: new Date().toISOString(),
-          pending: true,
+          pending: !pendingMatch,
+          duringRetry: Boolean(pendingMatch),
           ...before,
         };
-        writeHistory(store, [...history, record]);
-        onBackup(record);
+        // Always fail closed if appending the pre-write snapshot fails, even during a retry.
+        writeHistory(store, [...history, record], rawCorrupt);
+        onBackup(pendingMatch ?? record);
       }
     } else {
       // Save pre-restore state into append-only history without blocking restore if storage is full.
-      const beforeFp = bytesFingerprint(before);
       const alreadySaved = history.some(item => item.slot === slot && bytesFingerprint(item) === beforeFp);
       if (!alreadySaved) {
         const preRestoreRecord: SlotBackupRecord = {
@@ -306,10 +349,11 @@ export class Gr4Session {
           deviceName: this.device.name || 'Ricoh GR IV',
           savedAt: new Date().toISOString(),
           pending: false,
+          duringRetry: false,
           ...before,
         };
         try {
-          writeHistory(store, [...history, preRestoreRecord]);
+          writeHistory(store, [...history, preRestoreRecord], rawCorrupt);
         } catch {
           warning = 'Storage full: could not save pre-restore snapshot, but restore proceeded.';
         }
@@ -336,13 +380,13 @@ export class Gr4Session {
 
     if (verified) {
       try {
-        const currentHistory = readHistory(store);
-        const cleared = currentHistory.map(item => (
+        const latest = readHistory(store);
+        const cleared = latest.records.map(item => (
           item.deviceId === this.device.id && item.slot === slot && item.pending
             ? { ...item, pending: false }
             : item
         ));
-        writeHistory(store, cleared);
+        writeHistory(store, cleared, latest.rawCorrupt);
       } catch {
         warning = warning ?? 'Camera verified, but browser storage could not update backup metadata.';
       }
