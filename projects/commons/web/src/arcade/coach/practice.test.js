@@ -131,9 +131,9 @@ describe('ghosts', () => {
     expect(seen).toEqual([0.75, 0.45, 0.2, 0, 0, 0.75]);
   });
 
-  it('mark two legal placements in the movie and disappear in test mode', async () => {
+  it('shows two ghosts on an empty opening and hides both in Test mode', async () => {
     const {coach, worker, ghosts, view} = practice('BA');
-    coach.spawn(event(startPosition(DRILLS[0]), 7));
+    coach.spawn(event(startPosition({board: [], queue: 'OISTZJ'}), 7));
     await worker.idle();
     expect(ghosts).toEqual([{serial: 7, items: [expect.objectContaining({kind: 'ghost', n: 1}), expect.objectContaining({n: 2})]}]);
     expect(view().guide).toMatch(/lace [A-Z] on ghost 1\.$/);
@@ -141,6 +141,64 @@ describe('ghosts', () => {
     await worker.idle();
     expect(ghosts.at(-1)).toEqual({serial: 7, items: []});
     expect(view().guide).toBeNull();
+  });
+
+  const square = {piece: 'O', rotation: 'north', x: 8, y: 0, hold: false};
+  const upright = {piece: 'I', rotation: 'east', x: 9, y: 2, hold: false};
+  const single = {board: ['########..'], queue: 'OISTZJ'};
+  const plan = (...line) => ({moves: [{line}]});
+
+  it('previews the move after a single, then draws both ghosts on the new stack', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    const next = {...upright, x: 0};
+    vi.spyOn(client, 'search').mockResolvedValueOnce(plan(square, next))
+      .mockResolvedValueOnce(plan(next, {piece: 'S', rotation: 'north', x: 3, y: 0, hold: false}));
+    coach.spawn(event(startPosition(single), 1));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 1, items: [{kind: 'ghost', n: 1, piece: 'O', cells: [[8, 1], [9, 1], [8, 0], [9, 0]]}]}]);
+    expect(view().guide).toBe('Place O on ghost 1. Next, place I in column 1.');
+    coach.spawn(event(startPosition({board: ['........##'], queue: 'ISTZJL'}), 2));
+    expect(view().guide).toBeNull();
+    await worker.idle();
+    expect(ghosts.at(-1)).toEqual({serial: 2, items: [
+      expect.objectContaining({n: 1, piece: 'I'}), expect.objectContaining({n: 2, piece: 'S'}),
+    ]});
+    expect(view().guide).toBe('Place I on ghost 1.');
+  });
+
+  it('shows both Hold instructions for a Quad and hides the preview in Test mode', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    vi.spyOn(client, 'search').mockResolvedValue(plan({...upright, hold: true}, {...square, x: 0, hold: true}));
+    coach.spawn(event(startPosition({board: Array(4).fill('#########.'), queue: 'OISTZJ'}), 3));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 3, items: [expect.objectContaining({n: 1, piece: 'I'})]}]);
+    expect(view().guide).toBe('Hold, then place I on ghost 1. Next, hold and place O in columns 1 to 2.');
+    coach.setUnaided(true);
+    expect(ghosts.at(-1)).toEqual({serial: 3, items: []});
+    expect(view().guide).toBeNull();
+  });
+
+  it('previews a perfect clear follow-up even when its cells fit the old board', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    vi.spyOn(client, 'search').mockResolvedValue(plan({piece: 'I', rotation: 'north', x: 7, y: 0, hold: false}, square));
+    coach.spawn(event(startPosition({board: ['######....'], queue: 'IOSTZJ'}), 4));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 4, items: [expect.objectContaining({n: 1, piece: 'I'})]}]);
+    expect(view().guide).toBe('Place I on ghost 1. Next, place O in columns 9 to 10.');
+  });
+
+  it('ignores a late line-clear plan after a newer spawn', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    const late = Promise.withResolvers();
+    vi.spyOn(client, 'search').mockReturnValueOnce(late.promise);
+    coach.spawn(event(startPosition(single), 5));
+    coach.spawn(event(startPosition({board: [], queue: 'OISTZJ'}), 6));
+    await worker.idle();
+    const current = view();
+    late.resolve(plan(square, {...upright, x: 0}));
+    await worker.idle();
+    expect(ghosts.map(({serial}) => serial)).toEqual([6]);
+    expect(view()).toBe(current);
   });
 });
 
