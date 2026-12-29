@@ -201,6 +201,9 @@ Useful bot flags for `tournament` and `matrix`: `--no-base`, `--random`, `--gree
 # Gen 2A, the default, against Gen 1 on the same seat-rotated deals. Engines take settings, such as gen1+worlds=32+pass=8
 ./target/release/md-arena h2h classic 2 1024 4 --model classic_2p.mdsw --seed 410000 --base gen1 --champ gen2
 
+# Compare paired sequential halving with the unchanged Gen 2A search
+./target/release/md-arena h2h classic 4 20 4 --model classic_4p.mdsw --base gen2 --champ gen3+halving
+
 # What the search gets right and wrong, one contested decision of every kind per game
 ./target/release/md-arena audit no_mercy 3 24 4 --model no_mercy_3p.mdsw --seed 430000 --champ gen2 --worlds 96 --out audit.jsonl
 
@@ -209,6 +212,8 @@ Useful bot flags for `tournament` and `matrix`: `--no-base`, `--random`, `--gree
 ```
 
 Networks (`.mdsw`) are not in this repository. To split an export over several machines, keep the seed and give each one its own `--first-game`.
+
+`gen3+halving` (also `gen2+halving`) adds up to three distinct policy favorites to the planner's shortlist, capped at six moves. The leader stays in every round. All candidates share the first four worlds, up to three reach 12 worlds and the last two reach 24. A tight race or a final win probability gap under 0.04 triggers another round in those same worlds, weighted 55% first round and 45% second. The schedule is fixed and uses 72 first-round playouts at six candidates. For paired training data, use `export-gen2 --engine gen3+halving` with `--max-actions` of at least 6.
 
 ### 6. Exact CFR+ Micro-Game Nash Equilibria
 

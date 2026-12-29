@@ -74,7 +74,7 @@ fn put_half(bytes: &mut Vec<u8>, values: &[f32]) {
 }
 
 fn valid_shortlist(study: &Study) -> bool {
-    (1..=CANDIDATES).contains(&study.picks.len())
+    (1..=HALVING_CANDIDATES).contains(&study.picks.len())
         && study.picks.len() == study.gains.len()
         && study.gains.iter().all(|(gain, error)| gain.is_finite() && error.is_finite())
 }
@@ -87,7 +87,7 @@ fn sample_opening(study: &Study, rng: &mut Rng) -> Option<usize> {
         return None;
     }
     let max = study.gains.iter().map(|g| g.0).fold(f64::NEG_INFINITY, f64::max);
-    let mut weights = [0.0; CANDIDATES];
+    let mut weights = [0.0; HALVING_CANDIDATES];
     for (w, &(gain, _)) in weights.iter_mut().zip(&study.gains) {
         *w = ((gain - max) / TEMPERATURE).exp();
     }
@@ -290,6 +290,9 @@ pub fn run_export(args: &[String]) -> Result<(), String> {
         return Err(format!("{path}: model does not match {ruleset:?} {players}p"));
     }
     let bot = contender(engine, &net)?.bot;
+    if bot.up.gumbel_halving && export.max_actions < HALVING_CANDIDATES {
+        return Err(format!("halving requires --max-actions >= {HALVING_CANDIDATES}"));
+    }
     let start = Instant::now();
     let samples = export.write(&bot, games, threads, out).map_err(|e| format!("{out}: {e}"))?;
     let elapsed = start.elapsed().as_secs_f64();
@@ -317,6 +320,35 @@ mod tests {
 
     fn float(bytes: &[u8]) -> f32 {
         f32::from_le_bytes(bytes[..4].try_into().unwrap())
+    }
+
+    #[test]
+    fn a_capped_halving_export_keeps_all_six_paired_estimates() {
+        let net = SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 4, Quant::F32, 7)).unwrap();
+        let bot = contender("gen3+halving+window=100", &Arc::new(net)).unwrap().bot;
+        let export = Export { seed: 5, first_game: 0, eps: 0.0, max_actions: 6 };
+        for seed in 1..=40 {
+            let s = GameState::new(Ruleset::Classic, 4, seed);
+            let legal = s.legal_actions();
+            let rating = bot.rate(&s, &legal, &[]);
+            let Some(study) = rating.study.as_ref().filter(|s| s.picks.len() == 6) else { continue };
+            let mut bytes = Vec::new();
+            export.record(&bot, &s, &legal, &rating, &mut bytes);
+            assert_eq!(word(&bytes[4..]), 6);
+            assert_ne!(word(&bytes[14..]) & SEARCHED as usize, 0);
+            assert!(sample_opening(study, &mut Rng::from_seed(5)).is_some());
+            let search = &bytes[HEAD + 2 * OBS_DIM + (2 * ACT_DIM + CODE_DIM) * 6..];
+            let mut rows: Vec<_> = (0..6).collect();
+            rows.sort_by_key(|&k| study.picks[k]);
+            assert_eq!(study.picks[rows[word(&bytes[6..])]], rating.best);
+            for (row, k) in search.chunks_exact(12).zip(rows) {
+                assert_eq!(float(row), (study.odds(0)[0] + study.gains[k].0) as f32);
+                assert_eq!(float(&row[4..]), study.gains[k].1 as f32);
+                assert_eq!(word(&row[8..]), study.shared[k]);
+            }
+            return;
+        }
+        panic!("expected a six-move shortlist");
     }
 
     /// Lines from different numbers of worlds or rounds must not be ranked by their plain means.

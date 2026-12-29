@@ -7,7 +7,7 @@ pub(super) struct Contender {
     pub bot: DealFishBot,
 }
 
-/// Reads `gen0`, `gen1`, `gen2` or settings joined with `+`, then an optional `@FILE` for another network.
+/// Reads an engine preset and settings joined with `+`, then an optional `@FILE` for another network.
 pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender, String> {
     let (parts, file) = spec.split_once('@').map_or((spec, None), |(a, b)| (a, Some(b)));
     let mut up = Upgrades::GEN0;
@@ -18,6 +18,8 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
             "gen0" => up = Upgrades::GEN0,
             "gen1" => up = Upgrades::GEN1,
             "gen2" => up = Upgrades::GEN2,
+            "gen3" => up = Upgrades { gumbel_halving: true, ..Upgrades::GEN2 },
+            "halving" => up.gumbel_halving = true,
             "payments" => up.payments = true,
             "replace" => up.endgame = Endgame::Replace,
             "pool" => up.endgame = Endgame::Pool,
@@ -242,7 +244,32 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::suphx_net::tests::synthetic_model;
+    use crate::suphx_net::tests::{fish, synthetic_model};
+
+    #[test]
+    fn default_matches_the_fixed_gen2_settings_bit_for_bit() {
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for rules in [Ruleset::Classic, Ruleset::NoMercy] {
+            for players in 2..=4 {
+                let bot = fish(rules, players);
+                let settings = "gen1+gap=0.38+debt-gap=0.38+pass=16+worlds=16";
+                let fixed = contender(settings, bot.net.as_ref().unwrap()).unwrap().bot;
+                for seed in [3, 29, 97] {
+                    let s = GameState::new(rules, players, seed);
+                    let legal = s.legal_actions();
+                    let a = bot.rate(&s, &legal, &[]);
+                    let b = fixed.rate(&s, &legal, &[]);
+                    assert_eq!(legal[a.best], legal[b.best]);
+                    assert_eq!(bits(&a.scores), bits(&b.scores));
+                    assert_eq!(bits(&a.move_wp), bits(&b.move_wp));
+                    assert_eq!(a.win_prob.to_bits(), b.win_prob.to_bits());
+                    if let Some(study) = a.study {
+                        assert!(study.picks.len() <= 4 && study.shared.iter().all(|&n| n == 16));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn an_engine_never_beats_itself() {
@@ -258,6 +285,10 @@ mod tests {
         let parts = "gen1+gap=0.38+debt-gap=0.38";
         assert!(contender(parts, &net).unwrap().bot.up == Upgrades::GEN2);
         assert!(DealFishBot::new("", None, ApexBot::new("", 0)).up == Upgrades::GEN2);
+        assert!(!Upgrades::GEN2.gumbel_halving);
+        for spec in ["gen2+halving", "gen3+halving"] {
+            assert_eq!(contender(spec, &net).unwrap().bot.up, Upgrades { gumbel_halving: true, ..Upgrades::GEN2 });
+        }
         assert!(contender("nonsense", &net).is_err() && contender("gen1+pass=1", &net).is_err());
     }
 }

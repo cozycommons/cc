@@ -52,7 +52,7 @@
 //! The target projection reads the largest belief and the mean board over the opponents the action hits. These
 //! networks see `features_v2.rs` instead of `features.rs`.
 
-use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, CERTAIN_WIN, WORLDS};
+use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, Playouts, CERTAIN_WIN, WORLDS};
 use crate::bots::Bot;
 use crate::cards::Ruleset;
 use crate::coach::opponent_radar;
@@ -71,6 +71,8 @@ mod audit;
 mod export;
 #[cfg(not(target_arch = "wasm32"))]
 mod head_to_head;
+#[cfg(test)]
+mod halving_tests;
 mod kernels;
 #[cfg(not(target_arch = "wasm32"))]
 mod mine;
@@ -545,6 +547,8 @@ impl SuphxNet {
 /// A line this likely to win now is played without asking the network.
 const SURE_LETHAL: f64 = 0.70;
 const CANDIDATES: usize = 4;
+const HALVING_CANDIDATES: usize = 6;
+const FINAL_WORLDS: usize = 24;
 /// A flip must add this much before a wild moves, and never more than `FLIP_LIMIT` times between plays.
 const FLIP_GAIN: f64 = 0.02;
 const FLIP_LIMIT: u8 = 4;
@@ -578,12 +582,14 @@ pub(crate) enum Endgame {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Upgrades {
     pub endgame: Endgame,
+    /// Pin the planner's leader and successively narrow its challengers on paired worlds.
+    pub gumbel_halving: bool,
     /// Payments are searched too.
     pub payments: bool,
     pub bar: Bar,
     /// The bar when the player can pay off a debt chip. One round shows little of what that is worth.
     pub debt_bar: Bar,
-    /// Moves whose score trails the leader's by more than this are not searched.
+    /// Score window for the planner's shortlist. Halving also admits policy favorites.
     pub window: f64,
     /// Worlds in one pass and in all. Between passes, moves that are clearly beaten drop out.
     pub worlds: (usize, usize),
@@ -595,6 +601,7 @@ impl Upgrades {
     const WARY: Bar = Bar { margin: 0.01, errors: 1.0, gap: 0.05, in_odds: false };
     pub(crate) const GEN0: Self = Self {
         endgame: Endgame::Off,
+        gumbel_halving: false,
         payments: false,
         bar: Self::WARY,
         debt_bar: Self::WARY,
@@ -607,6 +614,10 @@ impl Upgrades {
     /// regressing long playouts on the score gap.
     pub(crate) const GEN2: Self = Self { bar: Self::FAIR, debt_bar: Self::FAIR, ..Self::GEN1 };
     const FAIR: Bar = Bar { margin: 0.0, errors: 0.0, gap: 0.38, in_odds: true };
+
+    fn world_limit(self) -> usize {
+        if self.gumbel_halving { FINAL_WORLDS } else { self.worlds.1 }
+    }
 }
 
 /// What the search saw of each move it played out.
@@ -642,14 +653,38 @@ impl Study {
         self.shared.iter_mut().zip(&self.values).for_each(|(n, v)| *n = v.len().min(first));
     }
 
+    /// Keep the leader at index zero. Ranking by paired gain minus the calibrated gap
+    /// is equivalent to ranking by mean Q plus the prior on this common prefix.
+    fn halve(&mut self, games: &mut Playouts<'_>, net: Option<&SuphxNet>, gaps: &[f64], share: f64) -> usize {
+        let mut live: Vec<_> = (0..self.picks.len()).collect();
+        let mut start = 0;
+        for (end, keep) in [(4, 3), (12, 2), (FINAL_WORLDS, 2)] {
+            self.add(&live, games.advance(net, &live, start..end));
+            start = end;
+            if live.len() > keep {
+                let mut rank = [0.0; HALVING_CANDIDATES];
+                for &k in &live[1..] {
+                    rank[k] = self.gain(k, 0).0 - share * gaps[k];
+                }
+                live[1..].sort_by(|&a, &b| rank[b].total_cmp(&rank[a]));
+                live.truncate(keep);
+            }
+        }
+        live[1]
+    }
+
     /// Averages pick `k` with what a later round made of it in the same worlds.
-    fn pool(&mut self, k: usize, late: &Self, j: usize) {
+    fn pool(&mut self, k: usize, late: &Self, j: usize, halving: bool) {
         let n = late.values[j].len();
         self.values[k].truncate(n);
-        self.values[k].iter_mut().zip(&late.values[j]).for_each(|(x, y)| *x = 0.5 * (*x + y));
+        for (x, y) in self.values[k].iter_mut().zip(&late.values[j]) {
+            *x = if halving { 0.55 * *x + 0.45 * y } else { 0.5 * (*x + y) };
+        }
         self.seats[k].truncate(n);
         let (early, late) = (self.seats[k].iter_mut().flatten(), late.seats[j].iter().flatten());
-        early.zip(late).for_each(|(x, y)| *x = 0.5 * (*x + y));
+        for (x, y) in early.zip(late) {
+            *x = if halving { 0.55 * *x + 0.45 * y } else { 0.5 * (*x + y) };
+        }
     }
 
     /// Everyone's mean win chance after pick `k`, owner first.
@@ -943,11 +978,11 @@ impl DealFishBot {
         apex: &MoveRatings,
         best: usize,
         score: &mut [f64],
-        neural: bool,
+        policy: Option<&[f64]>,
         question_flips: bool,
     ) -> (usize, Option<Study>) {
         // Without a network the planner judges the playouts, and it needs the cautious bar.
-        let up = if neural { self.up } else { Upgrades::GEN1 };
+        let up = if policy.is_some() { self.up } else { Upgrades::GEN1 };
         let flip = is_flip(legal[best]);
         if (flip && !question_flips) || (!up.payments && matches!(state.decision, PendingDecision::PayDebt { .. })) {
             return (best, None);
@@ -964,6 +999,19 @@ impl DealFishBot {
         picks.sort_by(|&a, &b| score[b].total_cmp(&score[a]));
         picks.truncate(CANDIDATES - 1);
         picks.insert(0, best);
+        if let Some(policy) = policy.filter(|_| up.gumbel_halving) {
+            // Apex's twin representatives already use twin_key. Rank the pooled policy
+            // before removing overlaps so a shared favorite consumes one of its three slots.
+            let mut favorites: Vec<_> = (0..legal.len())
+                .filter(|&i| apex.deep[i] && apex.twin[i] == i && !is_flip(legal[i]))
+                .collect();
+            favorites.sort_by(|&a, &b| policy[b].total_cmp(&policy[a]));
+            for i in favorites.into_iter().take(3) {
+                if picks.len() < HALVING_CANDIDATES && !picks.contains(&i) {
+                    picks.push(i);
+                }
+            }
+        }
         if picks.len() < 2 {
             return (best, None);
         }
@@ -976,38 +1024,44 @@ impl DealFishBot {
         let share = bar.gap * if bar.in_odds { slope } else { 1.0 };
         let lead = |(gain, error): (f64, f64), k: usize| gain - bar.margin - share * gaps[k] - bar.errors * error;
 
-        let net = self.net.as_deref().filter(|_| neural);
-        let (pass, most) = up.worlds;
+        let net = self.net.as_deref().filter(|_| policy.is_some());
+        let most = up.world_limit();
         let mut games = self.apex.playouts(state, legal, &picks, most);
         let mut study = Study::new(picks.clone());
-        let mut live: Vec<usize> = (0..picks.len()).collect();
-        let mut dealt = 0;
-        while dealt < most && live.len() > 1 {
-            let span = dealt..(dealt + pass).min(most);
-            dealt = span.end;
-            study.add(&live, games.advance(net, &live, span));
-            if dealt < most {
-                let ahead = |a: usize, b: usize| {
-                    let (gain, error) = study.gain(a, b);
-                    gain - share * (gaps[a] - gaps[b]) > up.drop * error.max(0.01)
-                };
-                live = live.iter().copied().filter(|&b| !live.iter().any(|&a| ahead(a, b))).collect();
+        let mut finalists = 1..picks.len();
+        if up.gumbel_halving {
+            let k = study.halve(&mut games, net, &gaps, share);
+            finalists = k..k + 1;
+        } else {
+            let mut live: Vec<usize> = (0..picks.len()).collect();
+            let mut dealt = 0;
+            while dealt < most && live.len() > 1 {
+                let span = dealt..(dealt + up.worlds.0).min(most);
+                dealt = span.end;
+                study.add(&live, games.advance(net, &live, span));
+                if dealt < most {
+                    let ahead = |a: usize, b: usize| {
+                        let (gain, error) = study.gain(a, b);
+                        gain - share * (gaps[a] - gaps[b]) > up.drop * error.max(0.01)
+                    };
+                    live = live.iter().copied().filter(|&b| !live.iter().any(|&a| ahead(a, b))).collect();
+                }
             }
         }
+        // Save the early paired comparisons before pooling changes the leader's values.
         let mut gains: Vec<(f64, f64)> = (0..picks.len()).map(|k| study.gain(k, 0)).collect();
-        let mut finalists = 1..picks.len();
-        if up.endgame != Endgame::Off && Self::tight_race(state, state.decision_player()) {
+        let close = up.gumbel_halving && gains[finalists.start].0.abs() < 0.04;
+        if close || ((up.gumbel_halving || up.endgame != Endgame::Off) && Self::tight_race(state, state.decision_player())) {
             let k = finalists.clone().max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
             let both = study.values[0].len().min(study.values[k].len());
             let mut late = Study::new(vec![picks[0], picks[k]]);
             late.add(&[0, 1], games.advance(net, &[0, k], 0..both));
-            gains[k] = match up.endgame {
-                Endgame::Pool => {
-                    study.pool(0, &late, 0);
-                    study.pool(k, &late, 1);
-                    study.gain(k, 0)
-                }
-                _ => late.gain(1, 0),
+            gains[k] = if up.gumbel_halving || up.endgame == Endgame::Pool {
+                study.pool(0, &late, 0, up.gumbel_halving);
+                study.pool(k, &late, 1, up.gumbel_halving);
+                study.gain(k, 0)
+            } else {
+                late.gain(1, 0)
             };
             finalists = k..k + 1;
         }
@@ -1031,7 +1085,7 @@ impl DealFishBot {
     /// Plays out one move alone, for its value.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn study_alone(&self, state: &GameState, legal: &[Action], pick: usize) -> Study {
-        let worlds = self.up.worlds.1;
+        let worlds = self.up.world_limit();
         let mut study = Study::new(vec![pick]);
         let mut games = self.apex.playouts(state, legal, &[pick], worlds);
         study.add(&[0], games.advance(self.net.as_deref(), &[0], 0..worlds));
@@ -1144,7 +1198,7 @@ impl DealFishBot {
         let mut study = None;
         let settled_play = roams && !is_flip(legal[best]);
         if matches!(mode, Mode::Search | Mode::Roam) && !settled_play && sure.is_none() && apex.utility[best].abs() < CERTAIN_WIN {
-            (best, study) = self.search(state, legal, &apex, best, &mut score, eval.is_some(), mode == Mode::Search);
+            (best, study) = self.search(state, legal, &apex, best, &mut score, neural_prob.as_deref(), mode == Mode::Search);
         }
         if let Some((i, p)) = sure {
             score[i] = score[i].max(score[best] + 0.01).max(logit(p));
@@ -1495,7 +1549,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn fish(ruleset: Ruleset, players: usize) -> DealFishBot {
+    pub(super) fn fish(ruleset: Ruleset, players: usize) -> DealFishBot {
         let net = SuphxNet::from_bytes(&synthetic_model(ruleset, players, Quant::F32, 3)).unwrap();
         DealFishBot::new("fish", Some(Arc::new(net)), ApexBot::new("apex", 0))
     }
@@ -1677,8 +1731,8 @@ pub(crate) mod tests {
         assert_eq!(early.gain(1, 0).0, 0.125);
         let mut late = Study::new(vec![7, 3]);
         late.add(&[0, 1], vec![odds(&[0.0, 0.25]), odds(&[1.0, 1.0])]);
-        early.pool(0, &late, 0);
-        early.pool(1, &late, 1);
+        early.pool(0, &late, 0, false);
+        early.pool(1, &late, 1, false);
         assert_eq!((&early.values[0], &early.values[1]), (&vec![0.25, 0.25], &vec![0.875, 0.625]));
         assert_eq!((early.gain(1, 0).0, early.odds(0)), (0.5, vec![0.25, 0.75]));
 
@@ -1686,8 +1740,8 @@ pub(crate) mod tests {
         let mut early = Study::new(vec![7, 3, 5]);
         early.add(&[0, 1, 2], vec![odds(&[0.5; 2]); 3]);
         early.add(&[0, 2], vec![odds(&[0.5; 2]); 2]);
-        early.pool(0, &late, 0);
-        early.pool(1, &late, 1);
+        early.pool(0, &late, 0, false);
+        early.pool(1, &late, 1, false);
         assert_eq!((early.values[0].len(), early.shared), (2, vec![4, 2, 4]));
     }
 
