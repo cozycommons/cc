@@ -13,6 +13,8 @@ from torch import Tensor
 from .batching import ActionStore, upload
 from .losses import mask_oracle
 from .model import DealSuphxNet
+from .v2_layout import CODE_WIDTH, OBS_DIM_V3
+from .v2_model import DealSuphxNetV2
 from .vec_env import SELF_PLAY, SuphxVecEnv, relative_winner
 
 UNFINISHED = -2
@@ -37,7 +39,7 @@ class GameLog:
 
 @dataclass
 class Snapshot:
-    model: DealSuphxNet
+    model: DealSuphxNet | DealSuphxNetV2
     label: str
     win_share: float
     games: int = 0
@@ -47,19 +49,26 @@ class Snapshot:
 class League:
     """Frozen past policies, sampled more often the better they do against the learner (PFSP)."""
 
-    def __init__(self, size: int, num_players: int):
+    def __init__(self, size: int, num_players: int, pin_anchor: bool = False):
+        if size < 1:
+            raise ValueError("league size must be positive")
         self.size = size
+        self.pin_anchor = pin_anchor
         self.fair = 1.0 / num_players
         self.members: Dict[int, Snapshot] = {}
         self._next = 0
 
-    def add(self, model: DealSuphxNet, label: str) -> None:
+    def add(self, model: DealSuphxNet | DealSuphxNetV2, label: str) -> None:
+        # The original PPO league always kept its starting v1 policy.
+        if self._next == 0 and isinstance(model, DealSuphxNet):
+            self.pin_anchor = True
         frozen = copy.deepcopy(model).eval().requires_grad_(False)
         self.members[self._next] = Snapshot(frozen, label, self.fair)
         self._next += 1
-        active = [(m.win_share, uid) for uid, m in self.members.items() if m.active and uid != 0]
-        if len(active) + 1 > self.size:
-            self.members[max(active[:-1] or active)[1]].active = False
+        active = [(m.win_share, uid) for uid, m in self.members.items() if m.active]
+        if len(active) > self.size:
+            eligible = active[1:] if self.pin_anchor else active
+            self.members[max(eligible[:-1] or eligible)[1]].active = False
 
     def sample(self, count: int, rng: np.random.Generator) -> np.ndarray:
         uids = np.array([uid for uid, m in self.members.items() if m.active])
@@ -98,6 +107,7 @@ class Rollout:
     keep: Tensor
     game: np.ndarray
     seat: np.ndarray
+    codes: Optional[Tensor] = None  # Packed in the same order as actions.feats for Gen 3.
 
 
 def advantages(row: np.ndarray, seat: np.ndarray, value: np.ndarray, done: np.ndarray, winner: np.ndarray,
@@ -132,6 +142,14 @@ def advantages(row: np.ndarray, seat: np.ndarray, value: np.ndarray, done: np.nd
     return advantage, keep
 
 
+def require_v3_env(env: SuphxVecEnv) -> None:
+    """Require dense codes aligned with env.act. Never invent missing Gen 3 inputs."""
+    codes = getattr(env, "codes", None)
+    if (env.obs.shape != (env.n_envs, OBS_DIM_V3) or codes is None
+            or codes.shape != (*env.act.shape[:2], CODE_WIDTH)):
+        raise ValueError("ppo-v3 needs SuphxVecEnv with 304 observations and codes [env, action, 5]")
+
+
 class Collector:
     """Steps one Rust pool. In a self-play pool some games pit one learner seat against snapshots."""
 
@@ -153,15 +171,19 @@ class Collector:
         self.learner_seat[envs] = self.rng.integers(self.env.num_players, size=len(envs))
 
     @torch.no_grad()
-    def collect(self, model: DealSuphxNet, steps: int, gamma: float, lam: float,
-                guide_dropout: float) -> Tuple[Rollout, Dict[str, float]]:
+    def collect(self, model: DealSuphxNet | DealSuphxNetV2, steps: int, gamma: float, lam: float,
+                guide_dropout: float = 1.0) -> Tuple[Rollout, Dict[str, float]]:
         env, device = self.env, self.device
+        gen3 = isinstance(model, DealSuphxNetV2)
+        if gen3:
+            require_v3_env(env)
         shape = (steps, env.n_envs)
         row = np.full(shape, -1, np.int64)
         seat, winner = np.zeros(shape, np.int64), np.zeros(shape, np.int64)
         done = np.zeros(shape, bool)
         parts: List[Dict[str, Any]] = []
         packed: List[Tuple[Tensor, Tensor]] = []
+        packed_codes: List[Tensor] = []
         game_ids: List[np.ndarray] = []
         shares: List[float] = []
         total = 0
@@ -169,6 +191,10 @@ class Collector:
             env.observe()
             if not env.act_counts.all():
                 raise RuntimeError("the environment returned a decision without legal actions")
+            codes = None
+            if gen3:
+                width = min(int(env.act_counts.max()), env.max_actions)
+                codes = torch.from_numpy(env.codes[:, :width]).to(device, dtype=torch.long)
             batch = upload(env, device)
             seat[t] = env.players
             mine = (self.opponent < 0) | (seat[t] == self.learner_seat)
@@ -181,12 +207,18 @@ class Collector:
                 guide = mask_oracle(oracle, guide_dropout) if guide_dropout < 1.0 else None
                 obs = batch.obs[rows]
                 acts, mask = batch.actions.pad(rows)
-                out = model(obs, acts, mask, guide)
+                if codes is None:
+                    out = model(obs, acts, mask, guide)
+                    value = model.oracle_value(out.trunk, oracle)
+                else:
+                    chosen_codes = codes[rows, :acts.size(1)].masked_fill(~mask[..., None], 0)
+                    out, value = model.forward_with_critic(obs, acts, chosen_codes, mask, oracle)
+                    packed_codes.append(chosen_codes[mask])
                 action, logp = _sample(out.logits)
                 choice[rows] = action
                 part = {"obs": obs, "oracle": oracle, "belief": batch.belief[rows],
                         "belief_mask": batch.belief_mask[rows], "chosen": action, "logp": logp,
-                        "value": model.oracle_value(out.trunk, oracle)}
+                        "value": value}
                 if guide is not None:
                     part["guide"] = guide
                 parts.append(part)
@@ -197,7 +229,13 @@ class Collector:
 
             for uid in np.unique(self.opponent[~mine]):
                 rows = torch.from_numpy(np.flatnonzero(~mine & (self.opponent == uid))).to(device)
-                out = self.league.members[uid].model(batch.obs[rows], *batch.actions.pad(rows))
+                rival = self.league.members[uid].model
+                acts, mask = batch.actions.pad(rows)
+                if codes is None:
+                    out = rival(batch.obs[rows], acts, mask)
+                else:
+                    rival_codes = codes[rows, :acts.size(1)].masked_fill(~mask[..., None], 0)
+                    out = rival(batch.obs[rows], acts, rival_codes, mask)
                 choice[rows] = _sample(out.logits)[0]
 
             env.step(choice.cpu().numpy())
@@ -214,6 +252,7 @@ class Collector:
         advantage = torch.from_numpy(advantage).to(device)
         rollout = Rollout(
             actions=ActionStore.join(packed), guide=joined.pop("guide", None), advantage=advantage,
+            codes=torch.cat(packed_codes) if packed_codes else None,
             target=advantage + joined["value"], keep=torch.from_numpy(keep).to(device),
             game=np.concatenate(game_ids), seat=seats, **joined)
         stats = {"games": float(done.sum())}
