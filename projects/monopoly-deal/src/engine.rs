@@ -730,6 +730,8 @@ impl GameState {
                             remaining,
                             shacks,
                         };
+                        // Keep undistributed properties and Shacks accounted for even on a win.
+                        self.check_immediate_win();
                     } else {
                         self.check_win_and_continue();
                     }
