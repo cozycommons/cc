@@ -7,6 +7,10 @@ input from a friend's browser over RTCDataChannel.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import base64
+import hashlib
+import hmac
+import os
 import re
 import secrets
 import threading
@@ -21,6 +25,11 @@ from .controls import GAME_ID
 from .store import Store
 
 ROOM_CODE = re.compile(r"^[A-Za-z0-9_-]{3,40}$")
+DEFAULT_STUN_URL = "stun:stun.cloudflare.com:3478"
+DEFAULT_TURN_TTL_S = 600
+MIN_TURN_TTL_S = 60
+MAX_TURN_TTL_S = 3600
+TURN_URL = re.compile(r"^turns?:[A-Za-z0-9.\[\]:-]+(?:\?transport=(?:udp|tcp))?$")
 MAX_ROOMS = 200
 MAX_ROOMS_PER_USER = 5
 MAX_SIGNAL_BYTES = 32 * 1024
@@ -28,6 +37,40 @@ MAX_SIGNALS_PER_ROOM = 256
 IDLE_TTL_S = 15 * 60
 
 router = APIRouter()
+
+
+def _turn_ttl_seconds() -> int:
+    raw = os.environ.get("ARCADE_COOP_TURN_TTL_SECONDS", "").strip()
+    if not raw:
+        return DEFAULT_TURN_TTL_S
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_TURN_TTL_S
+    return max(MIN_TURN_TTL_S, min(MAX_TURN_TTL_S, value))
+
+
+def coop_ice_servers(*, now: float | None = None) -> list[dict]:
+    """Single server-side ICE configuration for WebRTC co-op.
+
+    Defaults to public Cloudflare STUN only. Adds short-lived HMAC-SHA1 TURN
+    credentials (coturn REST API / use-auth-secret format) only when both
+    ARCADE_COOP_TURN_URLS and ARCADE_COOP_TURN_SECRET are configured.
+    """
+    servers: list[dict] = [{"urls": [DEFAULT_STUN_URL]}]
+    raw_urls = os.environ.get("ARCADE_COOP_TURN_URLS", "").strip()
+    secret = os.environ.get("ARCADE_COOP_TURN_SECRET", "").strip()
+    if not raw_urls or not secret:
+        return servers
+    urls = [u for u in (part.strip() for part in raw_urls.split(",")) if u and TURN_URL.fullmatch(u)]
+    if not urls:
+        return servers
+    expires_at = int(time.time() if now is None else now) + _turn_ttl_seconds()
+    username = f"{expires_at}:coop-{secrets.token_urlsafe(9)}"
+    digest = hmac.new(secret.encode("utf-8"), username.encode("utf-8"), hashlib.sha1).digest()
+    credential = base64.b64encode(digest).decode("ascii")
+    servers.append({"urls": urls, "username": username, "credential": credential})
+    return servers
 
 
 @dataclass
@@ -218,6 +261,7 @@ def poll_coop_signal(
     response: Response,
     recipient: Literal["host", "guest"] = "guest",
     since: int = 0,
+    ice: bool = False,
     user=Depends(current_user),
     hub: CoopHub = Depends(coop_hub),
 ):
@@ -232,4 +276,7 @@ def poll_coop_signal(
     except KeyError:
         raise HTTPException(404, "Unknown co-op room") from None
     response.headers["Cache-Control"] = "private, no-store"
-    return {"messages": msgs, "next": nxt}
+    body: dict = {"messages": msgs, "next": nxt}
+    if ice:
+        body["ice_servers"] = coop_ice_servers()
+    return body

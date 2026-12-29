@@ -247,5 +247,6 @@ export function reply(method, path, query, body, origin) {
   if (/^vault\/games\/\d+\/saves\/\d+\/file$/.test(path)) return SAVE_FILE;
   if (game === 'vault') return {ok: true};
   if (path === 'coop/rooms') return {room: 'made-up-room'};
+  if (path === 'coop/signal') return method === 'POST' ? {ok: true, seq: 1} : {messages: [], next: 0, ice_servers: [{urls: ['stun:stun.cloudflare.com:3478']}]};
   return null;
 }
