@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import List
+from unittest import mock
 
 import numpy as np
 import torch
@@ -285,6 +286,33 @@ class ModelAndDistillationTest(FastRolloutCase):
         report = fr.verify_mdfr1_export(model, blob, obs, acts, codes, mask, max_abs_tol=1e-5, min_top1_agreement=1.0)
         self.assertTrue(report["passed"])
 
+    def test_categorical_code_clamping_and_flag_bits_validation(self) -> None:
+        with self.assertRaises(ValueError):
+            fr.FastRolloutConfig(num_players=2, num_flag_bits=9)
+
+        config = fr.FastRolloutConfig(num_players=4)
+        model = fr.FastRolloutNet(config).eval()
+        obs = torch.ones((2, OBS_DIM), dtype=torch.float32) * 0.25
+        acts = torch.ones((2, 2, ACT_DIM), dtype=torch.float32) * 0.1
+        # Row 0: negative and out-of-range categorical codes; Row 1: exact clamped equivalents.
+        codes = torch.tensor(
+            [
+                [[0, -5, 99, -2, 0xFF], [0, 50, -3, 128, 0x05]],
+                [[0, 0, config.num_color_codes - 1, 0, 0xFF], [0, config.num_color_codes - 1, 0, config.num_card_buckets - 1, 0x05]],
+            ],
+            dtype=torch.long,
+        )
+        mask = torch.ones((2, 2), dtype=torch.bool)
+
+        logits_pt = model(obs, acts, codes, mask)
+        self.assertTrue(torch.allclose(logits_pt[0], logits_pt[1], atol=1e-6))
+
+        blob = fr.pack_mdfr1(model.state_dict(), config, "no_mercy", quant="fp32")
+        decoded = fr.read_mdfr1(blob)
+        logits_np = fr.mdfr1_forward_numpy(decoded, obs.numpy(), acts.numpy(), codes.numpy(), mask.numpy())
+        self.assertTrue(np.allclose(logits_np[0], logits_np[1], atol=1e-6))
+        self.assertTrue(np.allclose(logits_pt.detach().numpy(), logits_np, atol=1e-5))
+
 
 class MDFR1ExportTest(FastRolloutCase):
     def test_mdfr1_size_header_roundtrip_and_quantization_parity(self) -> None:
@@ -414,8 +442,10 @@ class CliSmokeTest(FastRolloutCase):
         self.assertEqual(decoded.ruleset, "classic")
         self.assertEqual(decoded.config.num_players, 3)
 
-        log_path = out_mdfr.parent / "fast-rollout.jsonl"
+        log_path = out_mdfr.parent / f"{out_mdfr.stem}.jsonl"
         self.assertTrue(log_path.exists())
+        self.assertTrue((out_mdfr.parent / f"{out_mdfr.stem}.best.pt").exists())
+        self.assertTrue((out_mdfr.parent / f"{out_mdfr.stem}.last.pt").exists())
         rows = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         kinds = {r["kind"] for r in rows}
         self.assertTrue({"eval", "export", "done"}.issubset(kinds))
@@ -451,6 +481,84 @@ class CliSmokeTest(FastRolloutCase):
         self.assertEqual(len(paused), 1)
         self.assertEqual(paused[0]["reason"], "time limit")
         self.assertIn("peak_ram_gb", paused[0])
+
+    def test_stale_checkpoint_is_never_exported_by_paused_second_run(self) -> None:
+        shared_dir = self.dir / "shared_runs"
+        shared_dir.mkdir()
+        # Plant BOTH a legacy unscoped best.pt AND a stem-matching stale c2.best.pt from a different 4p model.
+        stale_model = fr.FastRolloutNet(fr.FastRolloutConfig(num_players=4)).eval()
+        with torch.no_grad():
+            stale_model.act_bias.weight.fill_(7.5)
+        fr.save_fast_checkpoint(shared_dir / "best.pt", stale_model, {"ruleset": "no_mercy"}, {"val_policy": 0.01})
+        fr.save_fast_checkpoint(shared_dir / "c2.best.pt", stale_model, {"ruleset": "no_mercy"}, {"val_policy": 0.01})
+
+        shard_c2 = _make_decision_shard(self.dir / "c2.mdsx2", ruleset="classic", num_players=2, games=12, seed=11)
+        out_c2 = shared_dir / "c2.mdfr"
+        rc = fr.main([
+            "--shards", str(shard_c2),
+            "--out", str(out_c2),
+            "--device", "cpu",
+            "--epochs", "3",
+            "--batch-size", "32",
+            "--max-minutes", "0.0",
+        ])
+        self.assertEqual(rc, 0)
+        decoded = fr.read_mdfr1(out_c2.read_bytes())
+        # Must export THIS run's 2p classic model (zero-init act_bias), never the stale 4p checkpoint (7.5 act_bias).
+        self.assertEqual(decoded.ruleset, "classic")
+        self.assertEqual(decoded.config.num_players, 2)
+        self.assertLess(float(np.abs(decoded.weights["act_bias.weight"]).max()), 1e-3)
+        self.assertTrue((shared_dir / "c2.last.pt").exists())
+        self.assertTrue((shared_dir / "c2.jsonl").exists())
+
+    def test_arg_validation_and_finite_json_when_no_eval_occurs(self) -> None:
+        shard_path = _make_decision_shard(self.dir / "args.mdsx2", ruleset="classic", num_players=2, games=8)
+        bad_cases = [
+            ["--epochs=-1"],
+            ["--lr=0"],
+            ["--lr=-1e-3"],
+            ["--weight-decay=-0.01"],
+            ["--warmup=-0.1"],
+            ["--unsearched-weight=-0.25"],
+        ]
+        for extra in bad_cases:
+            with self.assertRaises(ValueError, msg=f"expected ValueError for {extra}"):
+                fr.main(["--shards", str(shard_path), "--out", str(self.dir / "bad"), "--device", "cpu", *extra])
+
+        # Verify no Infinity is emitted to JSONL even if best_val_policy remains unset.
+        out_dir = self.dir / "no_eval_done"
+        with mock.patch.object(fr, "evaluate_rollout", return_value={"val_policy": None, "by_decision": {}}):
+            rc = fr.main([
+                "--shards", str(shard_path),
+                "--out", str(out_dir),
+                "--device", "cpu",
+                "--epochs", "0",
+            ])
+        self.assertEqual(rc, 0)
+        raw = (out_dir / "fast-rollout.jsonl").read_text(encoding="utf-8")
+        self.assertNotIn("Infinity", raw)
+        rows = [json.loads(line, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+                for line in raw.splitlines() if line.strip()]
+        done = next(r for r in rows if r["kind"] == "done")
+        self.assertIsNone(done["best_val_policy"])
+
+    def test_replace_atomic_retries_permission_error(self) -> None:
+        src = self.dir / "tmp.partial"
+        dst = self.dir / "final.bin"
+        src.write_bytes(b"ok")
+        real_replace = fr.os.replace
+        calls = {"n": 0}
+
+        def flaky_replace(a: Path, b: Path) -> None:
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError("locked by reader")
+            real_replace(a, b)
+
+        with mock.patch.object(fr.os, "replace", side_effect=flaky_replace), mock.patch.object(fr.time, "sleep"):
+            fr._replace_atomic(src, dst)
+        self.assertEqual(calls["n"], 3)
+        self.assertEqual(dst.read_bytes(), b"ok")
 
 
 if __name__ == "__main__":

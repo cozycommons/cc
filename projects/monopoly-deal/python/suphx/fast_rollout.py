@@ -19,7 +19,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 import torch
@@ -120,6 +120,8 @@ class FastRolloutConfig:
                      "num_hit_counts", "num_color_codes", "num_card_buckets", "num_flag_bits"):
             if getattr(self, name) <= 0:
                 raise ValueError(f"{name} must be positive")
+        if self.num_flag_bits > 8:
+            raise ValueError(f"num_flag_bits must be at most 8, got {self.num_flag_bits}")
         validated = validate_obs_indices(self.obs_indices, self.obs_dim, self.fast_obs_dim)
         object.__setattr__(self, "obs_indices", validated)
 
@@ -176,8 +178,12 @@ class FastRolloutNet(nn.Module):
         return self.state_fc2(F.silu(self.state_fc1(obs_fast)))
 
     def encode_actions(self, acts: Tensor, codes: Tensor) -> Tensor:
+        c = self.config
         hit_mask, color_from, color_to, card_bucket, flags = codes.unbind(-1)
-        hit_count = ((hit_mask[..., None] >> self._byte_shifts) & 1).sum(-1).clamp(max=self.config.num_hit_counts - 1)
+        hit_count = ((hit_mask[..., None] >> self._byte_shifts) & 1).sum(-1).clamp(0, c.num_hit_counts - 1)
+        color_from = color_from.clamp(0, c.num_color_codes - 1)
+        color_to = color_to.clamp(0, c.num_color_codes - 1)
+        card_bucket = card_bucket.clamp(0, c.num_card_buckets - 1)
         flag_bits = ((flags[..., None] >> self._flag_shifts) & 1).to(acts.dtype)
         return (
             self.act_fc(acts)
@@ -404,10 +410,10 @@ def mdfr1_forward_numpy(
     s = h @ w["state_fc2.weight"].T + w["state_fc2.bias"]  # [B, D]
 
     hit_mask = codes_i[..., 0]
-    hit_count = np.minimum(((hit_mask[..., None] >> np.arange(8, dtype=np.int64)) & 1).sum(-1), c.num_hit_counts - 1)
-    color_from = codes_i[..., 1]
-    color_to = codes_i[..., 2]
-    card_bucket = codes_i[..., 3]
+    hit_count = np.clip(((hit_mask[..., None] >> np.arange(8, dtype=np.int64)) & 1).sum(-1), 0, c.num_hit_counts - 1)
+    color_from = np.clip(codes_i[..., 1], 0, c.num_color_codes - 1)
+    color_to = np.clip(codes_i[..., 2], 0, c.num_color_codes - 1)
+    card_bucket = np.clip(codes_i[..., 3], 0, c.num_card_buckets - 1)
     flags = codes_i[..., 4]
     flag_bits = ((flags[..., None] >> np.arange(c.num_flag_bits, dtype=np.int64)) & 1).astype(np.float32)
 
@@ -508,6 +514,18 @@ def verify_mdfr1_export(
     return report
 
 
+def _replace_atomic(partial: Path, path: Path) -> None:
+    """Atomically replaces `path` with `partial`, retrying transient Windows `PermissionError`s."""
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, None):
+        try:
+            os.replace(partial, path)
+            return
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 def save_fast_checkpoint(
     path: Path,
     model: FastRolloutNet,
@@ -516,22 +534,25 @@ def save_fast_checkpoint(
     training: Optional[Dict[str, Any]] = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(path.name + ".partial")
-    with open(partial, "wb") as handle:
-        torch.save(
-            {
-                "format": CHECKPOINT_FORMAT,
-                "config": asdict(model.config),
-                "state": model.state_dict(),
-                "meta": plain(meta),
-                "metrics": plain(metrics),
-                "training": training,
-            },
-            handle,
-        )
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(partial, path)
+    partial = path.with_name(f"{path.name}.{os.getpid()}.partial")
+    try:
+        with open(partial, "wb") as handle:
+            torch.save(
+                {
+                    "format": CHECKPOINT_FORMAT,
+                    "config": asdict(model.config),
+                    "state": model.state_dict(),
+                    "meta": plain(meta),
+                    "metrics": plain(metrics),
+                    "training": training,
+                },
+                handle,
+            )
+            handle.flush()
+            os.fsync(handle.fileno())
+        _replace_atomic(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 def load_fast_checkpoint(path: Path, device: torch.device) -> Tuple[FastRolloutNet, Dict[str, Any]]:
@@ -547,9 +568,12 @@ def load_fast_checkpoint(path: Path, device: torch.device) -> Tuple[FastRolloutN
 
 def write_mdfr1_file(path: Path, data: bytes) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    partial = path.with_name(path.name + ".partial")
-    partial.write_bytes(data)
-    os.replace(partial, path)
+    partial = path.with_name(f"{path.name}.{os.getpid()}.partial")
+    try:
+        partial.write_bytes(data)
+        _replace_atomic(partial, path)
+    finally:
+        partial.unlink(missing_ok=True)
     return path
 
 
@@ -638,6 +662,34 @@ def evaluate_rollout(
     return out
 
 
+class _OutputPaths(NamedTuple):
+    work_dir: Path
+    mdfr_out: Path
+    best_pt: Path
+    last_pt: Path
+    log_path: Path
+
+
+def _resolve_outputs(out: Path) -> _OutputPaths:
+    if out.suffix == ".mdfr":
+        work_dir = out.parent
+        stem = out.stem
+        return _OutputPaths(
+            work_dir=work_dir,
+            mdfr_out=out,
+            best_pt=work_dir / f"{stem}.best.pt",
+            last_pt=work_dir / f"{stem}.last.pt",
+            log_path=work_dir / f"{stem}.jsonl",
+        )
+    return _OutputPaths(
+        work_dir=out,
+        mdfr_out=out / "fast_rollout.mdfr",
+        best_pt=out / "best.pt",
+        last_pt=out / "last.pt",
+        log_path=out / "fast-rollout.jsonl",
+    )
+
+
 class FastRolloutTrainer:
     """Streams `MDSX2` shards, distils `FastRolloutNet`, exports & verifies `MDFR1`."""
 
@@ -650,8 +702,7 @@ class FastRolloutTrainer:
         device: torch.device,
         started: float,
         stop: v2_train.StopSignals,
-        work_dir: Path,
-        mdfr_out: Path,
+        outputs: _OutputPaths,
     ):
         self.args = args
         self.data = data
@@ -660,12 +711,14 @@ class FastRolloutTrainer:
         self.device = device
         self.started = started
         self.stop = stop
-        self.work_dir = work_dir
-        self.mdfr_out = mdfr_out
+        self.outputs = outputs
+        self.work_dir = outputs.work_dir
+        self.mdfr_out = outputs.mdfr_out
         self.train_rows, self.val_rows = data.split(args.val_fraction, args.split_seed)
-        self.log = RunLog(work_dir / "fast-rollout.jsonl")
+        self.log = RunLog(outputs.log_path)
         self.optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
         self.best_val_policy = math.inf
+        self._has_best = False
         self.steps = 0
         self.running_sum = torch.zeros((), device=device)
         self.running_weight = torch.zeros((), device=device)
@@ -714,16 +767,15 @@ class FastRolloutTrainer:
         val_policy = row.get("val_policy")
         if val_policy is not None and val_policy < self.best_val_policy:
             self.best_val_policy = val_policy
-            save_fast_checkpoint(self.work_dir / "best.pt", self.model, {**self.meta, "epoch": epoch}, row)
-        save_fast_checkpoint(self.work_dir / "last.pt", self.model, {**self.meta, "epoch": epoch}, row)
+            save_fast_checkpoint(self.outputs.best_pt, self.model, {**self.meta, "epoch": epoch}, row)
+            self._has_best = True
+        save_fast_checkpoint(self.outputs.last_pt, self.model, {**self.meta, "epoch": epoch}, row)
         self.log.write("eval", batch_idx, row)
         return True
 
     def _export_and_verify(self) -> Dict[str, Any]:
-        best_pt = self.work_dir / "best.pt"
-        export_model = self.model
-        if best_pt.exists():
-            export_model, _ = load_fast_checkpoint(best_pt, torch.device("cpu"))
+        if self._has_best and self.outputs.best_pt.exists():
+            export_model, _ = load_fast_checkpoint(self.outputs.best_pt, torch.device("cpu"))
         else:
             export_model = self.model.cpu().eval()
         blob = pack_mdfr1(export_model.state_dict(), export_model.config, self.data.ruleset, self.args.quant)
@@ -764,6 +816,8 @@ class FastRolloutTrainer:
             try:
                 batch_idx = 0
                 while True:
+                    if self.stop or self._out_of_time():
+                        return self._pause(epoch, batch_idx)
                     if batch_idx in marks:
                         if not self._evaluate(epoch, batch_idx):
                             return self._pause(epoch, batch_idx)
@@ -781,10 +835,12 @@ class FastRolloutTrainer:
             finally:
                 batches.close()
         if args.epochs == 0:
-            self._evaluate(0, 0)
+            if self.stop or self._out_of_time() or not self._evaluate(0, 0):
+                return self._pause(0, 0)
         report = self._export_and_verify()
+        best_val = self.best_val_policy if math.isfinite(self.best_val_policy) else None
         self.log.write("done", self.steps, {
-            "best_val_policy": self.best_val_policy,
+            "best_val_policy": best_val,
             "mdfr1_bytes": report["byte_size"],
             "peak_ram_gb": peak_ram_gb(),
         })
@@ -796,7 +852,7 @@ class FastRolloutTrainer:
         train_loss = self._train_loss()
         if train_loss is not None:
             row["train_policy"] = train_loss
-        save_fast_checkpoint(self.work_dir / "last.pt", self.model, {**self.meta, "epoch": epoch}, row)
+        save_fast_checkpoint(self.outputs.last_pt, self.model, {**self.meta, "epoch": epoch}, row)
         self.log.write("paused", batch_idx, row)
         return self._export_and_verify()
 
@@ -829,21 +885,21 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     add_run_args(parser)
 
 
-def _resolve_outputs(out: Path) -> Tuple[Path, Path]:
-    if out.suffix == ".mdfr":
-        return out.parent, out
-    return out, out / "fast_rollout.mdfr"
-
-
 def _check_args(args: argparse.Namespace) -> None:
     if not args.shards:
         raise ValueError("--shards is required (or pass --smoke)")
     for name, low, high in (("val_fraction", 0.0, 1.0), ("prior_mix", 0.0, 1.0), ("unsearched_floor", 0.0, 1.0)):
-        if not low <= getattr(args, name) <= high:
+        value = getattr(args, name)
+        if not (math.isfinite(value) and low <= value <= high):
             raise ValueError(f"--{name.replace('_', '-')} must be between {low:g} and {high:g}")
-    for name in ("eb_s2", "tau", "batch_size", "buffer_mb", "evals_per_epoch", "state_hidden", "emb_dim"):
-        if getattr(args, name) <= 0:
+    for name in ("eb_s2", "tau", "lr", "batch_size", "buffer_mb", "evals_per_epoch", "state_hidden", "emb_dim"):
+        value = getattr(args, name)
+        if not (math.isfinite(value) and value > 0):
             raise ValueError(f"--{name.replace('_', '-')} must be above 0")
+    for name in ("epochs", "weight_decay", "warmup", "unsearched_weight"):
+        value = getattr(args, name)
+        if not (math.isfinite(value) and value >= 0):
+            raise ValueError(f"--{name.replace('_', '-')} must not be negative")
 
 
 def run(args: argparse.Namespace) -> Path:
@@ -852,23 +908,22 @@ def run(args: argparse.Namespace) -> Path:
             return _run(args, stop)
         except v2_train.Stopped:
             print(f"stopped ({stop.received}) before training, nothing to save", flush=True)
-            _, mdfr_out = _resolve_outputs(args.out)
-            return mdfr_out
+            return _resolve_outputs(args.out).mdfr_out
 
 
 def _run(args: argparse.Namespace, stop: v2_train.StopSignals) -> Path:
     started = time.monotonic()
-    work_dir, mdfr_out = _resolve_outputs(args.out)
+    outputs = _resolve_outputs(args.out)
     if args.smoke:
         args.epochs = min(args.epochs, 2)
         args.batch_size = min(args.batch_size, 128)
         args.max_samples = min(args.max_samples or 2000, 2000)
         if not args.shards:
-            args.shards = [write_synthetic(work_dir / "synthetic.mdsx2", games=60)]
+            args.shards = [write_synthetic(outputs.work_dir / "synthetic.mdsx2", games=60)]
     _check_args(args)
     seed_everything(args.seed)
     device = pick_device(args.device)
-    data = ShardDataset.open(args.shards, args.cache or work_dir / "cache", args.max_samples, args.buffer_mb)
+    data = ShardDataset.open(args.shards, args.cache or outputs.work_dir / "cache", args.max_samples, args.buffer_mb)
     config = FastRolloutConfig(
         num_players=data.num_players,
         state_hidden=args.state_hidden,
@@ -889,15 +944,15 @@ def _run(args: argparse.Namespace, stop: v2_train.StopSignals) -> Path:
         f"~{model.estimate_macs(1):,} MACs (1 act) on {device}",
         flush=True,
     )
-    trainer = FastRolloutTrainer(args, data, model, meta, device, started, stop, work_dir, mdfr_out)
+    trainer = FastRolloutTrainer(args, data, model, meta, device, started, stop, outputs)
     stop.loading = False
     report = trainer.run()
     print(
-        f"exported {mdfr_out} ({report['byte_size']:,} B, max_abs_diff={report['max_abs_diff']:.5f}, "
+        f"exported {outputs.mdfr_out} ({report['byte_size']:,} B, max_abs_diff={report['max_abs_diff']:.5f}, "
         f"top1={report['top1_agreement']:.4f}, peak_ram_gb={peak_ram_gb() or 0.0:.2f})",
         flush=True,
     )
-    return mdfr_out
+    return outputs.mdfr_out
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
