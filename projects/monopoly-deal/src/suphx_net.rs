@@ -1191,16 +1191,21 @@ impl Bot for DealFishBot {
     }
 }
 
-/// Slope and offset for the odds shown, fitted on development seeds from 620000 against Apex. They never change the move.
+/// Slope and offset for the odds shown, fitted on development seeds from 620000 with Gen 2A in every seat. `Previous`
+/// keeps its fit against Apex. They never change the move.
 fn calibration(ruleset: Ruleset, players: usize, mode: Mode) -> (f64, f64) {
     match (ruleset, players, mode) {
         (Ruleset::Classic, 2, Mode::Previous) => (0.75, 0.0),
         (Ruleset::Classic, 4, Mode::Previous) => (0.75, 0.75),
         (Ruleset::NoMercy, 4, Mode::Previous) => (0.5, 0.0),
-        (Ruleset::Classic, 2, _) => (1.0, 0.25),
-        (Ruleset::Classic, 4, _) => (1.0, 1.0),
-        (Ruleset::NoMercy, 2 | 4, _) => (1.0, 0.5),
-        (_, 3, _) => (1.25, 0.75),
+        (Ruleset::NoMercy, 2, Mode::Previous) => (1.0, 0.5),
+        (_, 3, Mode::Previous) => (1.25, 0.75),
+        (Ruleset::Classic, 2, _) => (0.95, 0.0),
+        (Ruleset::Classic, 3, _) => (1.2, 0.2),
+        (Ruleset::Classic, 4, _) => (1.0, 0.4),
+        (Ruleset::NoMercy, 2, _) => (1.2, -0.05),
+        (Ruleset::NoMercy, 3, _) => (1.2, 0.1),
+        (Ruleset::NoMercy, 4, _) => (0.95, -0.05),
         _ => (1.0, 0.0),
     }
 }
