@@ -1,10 +1,59 @@
 # DealFish model audit
 
-**Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. Gen 1 adds a small further gain on top. Gen 2A, the first section, passed its held-out test but is not the default yet. The section after Gen 1 covers all six shipped networks. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
+**Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. Gen 1 adds a small further gain on top. Gen 2A, the second section, passed its held-out test and is the default. The section before it covers eight repairs that did not help and the odds it now shows. The section after Gen 1 covers all six shipped networks. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
+
+## Eight planner repairs and a new fit for the odds
+
+**The repairs did not make Gen 2A stronger, so they stay off. The odds it shows are now fitted to equal opponents, and every format forecasts better.**
+
+### The repairs
+
+Eight faults in the planner and its playouts were repaired behind four switches. Each one plays its position correctly in a unit test. We then asked whether any switch wins more games against Gen 2A: 512 development deals per format from seed 430000, paired edge over even in pp with 95% intervals.
+
+| Switch | Classic 2P | Classic 4P | No Mercy 2P | No Mercy 4P | Mean | Brier change, Classic 2P / 4P / No Mercy 2P / 4P | Time per decision |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `last_block` | 0.00 ± 0.00 | 0.00 ± 0.00 | +0.59 ± 0.86 | +0.29 ± 0.61 | **+0.22 ± 0.26** | .0000 / .0000 / −.0031 / +.0009 | 0% to +1% |
+| `plan_cards` | 0.00 ± 0.00 | 0.00 ± 0.14 | 0.00 ± 0.90 | +0.54 ± 1.64 | +0.13 ± 0.47 | .0000 / −.0002 / −.0019 / +.0010 | −1% to 0% |
+| `false_wins` | −0.98 ± 1.46 | −0.20 ± 1.56 | +0.49 ± 1.89 | −0.10 ± 1.58 | −0.20 ± 0.81 | +.0020 / +.0010 / +.0021 / −.0064 | −9% to +2% |
+| `go_again` | | | −0.59 ± 1.21 | −0.24 ± 0.80 | −0.42 ± 0.72 | −.0014 / +.0005 (No Mercy) | +1% |
+| `last_block` + `plan_cards` | 0.00 ± 0.00 | 0.00 ± 0.14 | +0.39 ± 1.15 | +0.44 ± 1.59 | +0.21 ± 0.49 | .0000 / −.0002 / −.0045 / +.0009 | −1% to +1% |
+
+No interval clears zero. `last_block` had the best mean and never lost, and adding `plan_cards` gained nothing, so we locked `last_block` alone before playing any held-out deal: 2,048 deals per format from seed 630000.
+
+| Format | Win rate | Edge over even, pp [95% CI] | Games changed | Brier, Gen 2A → `last_block` | Native ms per decision |
+|---|---:|---:|---:|---:|---:|
+| Classic 2P | 50.00% | +0.00 [+0.00, +0.00] | 0.0% | .1859 → .1859 | 5.49 → 5.51 |
+| Classic 3P | 33.32% | −0.02 [−0.05, +0.02] | 0.3% | .1864 → .1863 | 6.63 → 6.66 |
+| Classic 4P | 24.98% | −0.02 [−0.10, +0.05] | 0.8% | .1614 → .1613 | 4.86 → 4.86 |
+| No Mercy 2P | 49.63% | −0.37 [−0.91, +0.18] | 13.1% | .2108 → .2134 | 4.87 → 4.88 |
+| No Mercy 3P | 33.50% | +0.16 [−0.48, +0.80] | 22.2% | .2074 → .2080 | 3.13 → 3.12 |
+| No Mercy 4P | 24.79% | −0.21 [−0.49, +0.08] | 6.5% | .1741 → .1738 | 3.62 → 3.63 |
+| **Mean** | | **−0.08 [−0.23, +0.06]** | | | |
+
+**It failed the rule we had set, an overall interval above zero, so the switches were not merged onto `main`.** The faults are real but rare: `last_block` changes under 1% of Classic games and 7% to 22% of No Mercy games, and those changes do not add up to wins.
+
+### The odds shown
+
+The old odds were fitted on games against the weaker Apex bot. The new slope and offset come from 512 deals per format from seed 620000 with Gen 2A in every seat. They were picked on a grid with steps of 0.05 to give the lowest Brier. We scored them on the 2,048 held-out deals above, which the fit never saw.
+
+| Format | Slope, offset | Forecast, old → new | Won | Brier, old → new | Change [95% CI] |
+|---|---:|---:|---:|---:|---:|
+| Classic 2P | 0.95, 0.00 | 55.6% → 51.3% | 51.8% | .1859 → .1840 | −.0019 [−.0023, −.0015] |
+| Classic 3P | 1.20, 0.20 | 43.1% → 33.6% | 33.8% | .1863 → .1764 | −.0099 [−.0106, −.0092] |
+| Classic 4P | 1.00, 0.40 | 35.4% → 25.2% | 25.3% | .1613 → .1507 | −.0106 [−.0112, −.0100] |
+| No Mercy 2P | 1.20, −0.05 | 62.1% → 51.5% | 50.7% | .2134 → .2003 | −.0132 [−.0149, −.0115] |
+| No Mercy 3P | 1.20, 0.10 | 47.4% → 35.1% | 35.0% | .2080 → .1914 | −.0166 [−.0185, −.0147] |
+| No Mercy 4P | 0.95, −0.05 | 36.5% → 27.6% | 27.4% | .1738 → .1651 | −.0087 [−.0096, −.0078] |
+| **Mean** | | | | | **−.0102 [−.0107, −.0097]** |
+
+- **Forecasts and win rates are weighted by decision,** so longer games count more.
+- **The held-out forecasts are the `last_block` engine's,** since `h2h` exports only the challenger. It plays exactly like Gen 2A in over 99% of Classic games and 78% to 94% of No Mercy games.
+- **Settled lines keep their own odds.** They skip the fit.
+- **Moves do not change.** Against a weaker player the new odds will read low.
 
 ## Gen 2A: a fairer bar for the reply search
 
-**Gen 2A beats Gen 1 by 0.33 points [+0.04, +0.63], averaged over the six formats.** That clears the bar we set, but only just, and no single format is conclusive. The networks are unchanged. It is now the default. The odds it shows still need a new fit.
+**Gen 2A beats Gen 1 by 0.33 points [+0.04, +0.63], averaged over the six formats.** That clears the bar we set, but only just, and no single format is conclusive. The networks are unchanged. It is now the default. Its odds have since been refitted, as the section above shows.
 
 Gen 2A changes one rule: when the reply search may overrule the first choice. Gen 1 asked a rival move to lead by 1 point, plus one standard error, plus 5% of the score gap. Gen 2A asks only that its lead beat 0.38 of the score gap, measured in win chance. It runs as `gen2` in `h2h`, `audit` and `mine-alpha`.
 
@@ -24,7 +73,7 @@ The engine, sample size and pass rule were written down before any of these deal
 
 The development screen had shown +1.22, so most of that was luck of the pick. The two engines part ways in 96% to 100% of games, which is why the intervals are about twice as wide as in Gen 1's test.
 
-**The odds shown are too high at a table of equals.** Gen 2A forecast 36% on average in Classic 4P and won 26% of the time, weighted by decision. No Mercy 2P forecast 62% and won 50%. All six formats lean the same way, because the odds were fitted on games against the weaker Apex bot. Classic 3P and 4P also got worse than Gen 1 by more than the .002 we allow, so they need a new fit. As a check, we fitted new odds on half of these deals and scored them on the other half: Brier fell by .010 in Classic 3P and .011 in Classic 4P. Those numbers are not in the engine. The real fit belongs on seeds from 620000. It moves the odds shown, never the move.
+**The odds shown are too high at a table of equals.** Gen 2A forecast 36% on average in Classic 4P and won 26% of the time, weighted by decision. No Mercy 2P forecast 62% and won 50%. All six formats lean the same way, because the odds were fitted on games against the weaker Apex bot. Classic 3P and 4P also got worse than Gen 1 by more than the .002 we allow, so they need a new fit. As a check, we fitted new odds on half of these deals and scored them on the other half: Brier fell by .010 in Classic 3P and .011 in Classic 4P. The real fit used seeds from 620000 and is in the section above.
 
 ### Why Gen 1 let good Just Say Nos go
 
@@ -78,7 +127,6 @@ Opening p95 stays between 6.6 and 11.5 ms in every build. **The faster network c
 
 ### Still to do
 
-- Fit the odds on development deals from seed 620000 against opponents of equal strength.
 - Mine new rules for human players. No disagreement between Gen 2A and Gen 1 has been measured yet.
 
 ## Gen 1: searched payments and a second round in tight races
