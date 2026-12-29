@@ -134,6 +134,7 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--out", type=Path, required=True, help="directory for checkpoints and train-v2.jsonl")
     parser.add_argument("--init", type=Path,
                         help="warm start from a v1/v2/v3 checkpoint, or an MDSW1, MDSW2 or MDSW3 file")
+    parser.add_argument("--paired-protocol", type=Path, help="verify the paired-scale data and settings before training")
     parser.add_argument("--select-metric", choices=("val_brier_clean", "composite"), default="val_brier_clean",
                         help="composite also ranks all validation checkpoints for best_ship.pt")
     parser.add_argument("--resume", action="store_true", help="continue from <out>/last.pt if it exists")
@@ -688,6 +689,8 @@ class Trainer:
     def _fingerprint(self) -> Dict[str, Any]:
         settings = {name: getattr(self.args, name) for name in PLAN_ARGS}
         settings["select_metric"] = self.args.select_metric
+        if "protocol_sha256" in self.meta:
+            settings["protocol_sha256"] = self.meta["protocol_sha256"]
         return plain({"trainer_schema_version": TRAINER_SCHEMA_VERSION, **settings,
                       "teacher_ckpt": self._teacher_fp, "obs_dim": self.data.obs_dim,
                       "samples": len(self.data), "record_bytes": self.data.bytes_of(), "shards": self.data.shard_ids})
@@ -977,6 +980,14 @@ def _run(args: argparse.Namespace, stop: StopSignals) -> Path:
     device = pick_device(args.device)
     data = ShardDataset.open(args.data, args.cache or args.out / "cache", args.max_samples, args.buffer_mb,
                              td_lambda=args.td_lambda)
+    protocol = None
+    if args.paired_protocol:
+        from .paired_scale import read_lock, validate_dataset
+        protocol = read_lock(args.paired_protocol)
+        expected = protocol["commands"].get(args.out.name, {}).get("hyperparameters")
+        if expected != plain({k: v for k, v in vars(args).items() if k != "stage"}):
+            raise ValueError("training settings differ from protocol")
+        validate_dataset(protocol, args.data, data)
     payload = None
     if args.resume and last.exists():
         model, payload = load_checkpoint(last, device)
@@ -987,6 +998,11 @@ def _run(args: argparse.Namespace, stop: StopSignals) -> Path:
             "samples": len(data),
             "init": args.init.name if args.init else None,
             "teacher": args.teacher_ckpt.name if args.teacher_ckpt else None}
+    if protocol:
+        meta["protocol_sha256"] = protocol["sha256"]
+        if (model.config.hidden, model.config.num_blocks, model.config.act_hidden) != (
+                args.hidden, args.blocks, args.act_hidden):
+            raise ValueError("resumed architecture differs from protocol")
     trainer = Trainer(args, data, model, meta, device, started, stop)
     if payload:
         trainer.resume(payload)

@@ -51,3 +51,70 @@ class LayoutTest(unittest.TestCase):
             self.assertEqual(inference_cost(h, b)["int8_bytes"], size)
             restored, meta, state = v2_export.read_weights(blob)
             self.assertEqual((restored, meta["version"], state["trunk.0.weight"].shape), (config, 3, (h, 304)))
+
+
+class ProtocolTest(unittest.TestCase):
+    def setUp(self):
+        import argparse
+        from . import export_weights, paired_scale
+        from .model import DealSuphxNet, ModelConfig
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        live = self.root / "live.mdsw"
+        model = DealSuphxNet(ModelConfig(2, hidden=16, num_blocks=1, act_hidden=8))
+        live.write_bytes(export_weights.pack(model.state_dict(), model.config, "no_mercy", "int8"))
+        shards = [write_synthetic(self.root / f"s{i}", games=12, first_game=12*i, obs_dim=304) for i in (1, 0)]
+        parser = argparse.ArgumentParser()
+        paired_scale.add_args(parser)
+        self.args = parser.parse_args(["prepare", "--ruleset", "no_mercy", "--players", "2", "--search", "gen3",
+                                       "--data-shards", *map(str, shards), "--games-target", "24", "--out",
+                                       str(self.root / "run"), "--live", str(live)])
+
+    def test_lock_and_split(self):
+        from . import paired_scale as p
+
+        plan = p.prepare(self.args)
+        self.args.data_shards.reverse()
+        self.assertEqual(p.prepare(self.args), plan)
+        self.assertEqual(plan["h2h"], {"seed_start": 790000, "deals": 2048})
+        small, large = [plan["commands"][k]["hyperparameters"] for k in p.ARMS]
+        self.assertEqual({k for k in small if small[k] != large[k]}, {"hidden", "blocks", "out"})
+        self.assertEqual(small["select_metric"], "composite")
+        data = ShardDataset.open(self.args.data_shards, self.root)
+        from .v2_train import _split_meta
+        import argparse
+        val = data.split(0.1, 0)[1]
+        self.assertEqual(_split_meta(data, val, argparse.Namespace(**small))["val_games_sha256"],
+                         plan["dataset"]["split"]["val_games_sha256"])
+        self.args.search = "gen2"
+        with self.assertRaisesRegex(ValueError, "already locked"):
+            p.prepare(self.args)
+        with self.args.data_shards[0].open("r+b") as shard:
+            shard.seek(80)
+            shard.write(b"ab")
+        with self.assertRaisesRegex(ValueError, "differ"):
+            p.validate_dataset(plan, self.args.data_shards, data)
+
+    def test_boat_caps_and_export_parser(self):
+        import argparse
+        from . import paired_scale as p
+
+        self.args.games_target = 60000
+        plan = p.boat_plan(self.args)
+        parser = argparse.ArgumentParser()
+        p.fleet.add_args(parser)
+        args = parser.parse_args(plan["command"][3:])
+        command = p.fleet.export_command(args)
+        self.assertIn("--v3 --engine gen3", command)
+        self.assertIn("--opponents " + p.OPPONENTS, command)
+        self.assertEqual((args.parallel, args.retries, args.ttl * args.shards), (2, 0, 36000))
+        self.assertEqual([s["first_game"] for s in plan["shards"]], list(range(1000000, 1060000, 6000)))
+        self.args.boat_parallel = 3
+        with self.assertRaises(ValueError):
+            p.boat_plan(self.args)
+        self.args.boat_parallel = 2
+        self.args.boat_ttl = 3601
+        with self.assertRaises(ValueError):
+            p.boat_plan(self.args)
