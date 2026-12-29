@@ -1227,6 +1227,7 @@ impl DealFishBot {
                 !stale[i]
                     && is_cfr_one_play_bait(legal[i])
                     && cfr_action_hand_idx(legal[i]) != Some(bomb_hand_idx)
+                    && apex.twin[i] != apex.twin[bomb_idx]
             });
             best_by_score(&mut baits)
         } else {
@@ -1253,7 +1254,7 @@ impl DealFishBot {
         let bomb_rep = apex.twin[bomb_idx];
         let bait_rep = bait_idx.map(|i| apex.twin[i]);
         let is_hold_candidate = |i: usize| {
-            apex.twin[i] == i && !stale[i] && i != bomb_rep && Some(i) != bait_rep
+            apex.twin[i] == i && !stale[i] && !is_flip(legal[i]) && i != bomb_rep && Some(i) != bait_rep
         };
         let mut deep_holds = (0..legal.len()).filter(|&i| apex.deep[i] && is_hold_candidate(i));
         let hold_rep = best_by_score(&mut deep_holds).or_else(|| {
@@ -1427,6 +1428,9 @@ impl DealFishBot {
                             .fold(f64::NEG_INFINITY, f64::max);
                         score[cfr_best] = score[cfr_best].max(rest + 0.01);
                         best = cfr_best;
+                        if study.as_ref().is_some_and(|s| !s.picks.contains(&cfr_best)) {
+                            study = None;
+                        }
                     }
                     apex.deep[best] = true;
                 }

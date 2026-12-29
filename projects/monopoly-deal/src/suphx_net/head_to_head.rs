@@ -23,7 +23,7 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
             "gen2" => up = Upgrades::GEN2,
             "gen3" => up = Upgrades { gumbel_halving: true, ..Upgrades::GEN2 },
             "halving" => up.gumbel_halving = true,
-            "cfr" if value.is_empty() => up.cfr_subgame = true,
+            "cfr" if part == "cfr" => up.cfr_subgame = true,
             "rollout" => {
                 if value.is_empty() {
                     return Err(format!("missing path in {part}"));
