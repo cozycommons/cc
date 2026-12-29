@@ -304,6 +304,42 @@ describe('Black Ops shell boot', () => {
     expect(splashText(status)).toBe(shown);
   });
 
+  it('takes one real Space or click for the film, and leaves every other key to the game', () => {
+    const code = shellSlice("// While Five's film plays", "window.addEventListener('gamepadconnected'");
+    const heard = {};
+    const note = { hidden: true };
+    const canvas = { addEventListener: (type, fn) => { heard[type] = fn; } };
+    const panelKeys = new Set();
+    let open = false;
+    const offer = new Function('window', '$', 'hud', 'panelKeys', `${code}; return offerFilmSkip;`)(
+      canvas, (id) => (id === 'canvas' ? canvas : note), { classList: { contains: () => !open } }, panelKeys,
+    );
+    const press = (over = {}) => {
+      const event = { code: 'Space', isTrusted: true, repeat: false, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn(), ...over };
+      heard.keydown(event);
+      return event.stopImmediatePropagation.mock.calls.length === 1;
+    };
+    const skip = vi.fn(() => true);
+    expect(press()).toBe(false);
+    offer(skip);
+    expect(note.hidden).toBe(false);
+    expect([press({ code: 'KeyW' }), press({ repeat: true }), press({ isTrusted: false })]).toEqual([false, false, false]);
+    open = true;
+    expect(press()).toBe(false);
+    open = false;
+    expect(skip).not.toHaveBeenCalled();
+    expect(press()).toBe(true);
+    expect([...panelKeys]).toEqual(['Space']);
+    expect(note.hidden).toBe(true);
+    expect(press()).toBe(false);
+    offer(skip);
+    heard.pointerdown({ isTrusted: true });
+    expect(skip).toHaveBeenCalledTimes(2);
+    // Too late: the game no longer takes it, so the key goes to the game.
+    offer(() => false);
+    expect(press()).toBe(false);
+  });
+
   it('dispatches a clean Space keydown/keyup pulse only when collapsed and no input or after-panel is active', async () => {
     const code = shellSlice('function pressSkipKey()', 'async function startMatch()');
     const events = [];

@@ -592,7 +592,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
 
 // The game starts the map again by itself about 25 seconds after everyone dies, unless it is paused. It lifts a pause
 // when it opens its own scoreboard, so the page asks again at every check.
-async function runZombiesAlone(game, match, { score, say, sleep, running, storage = null, pressSkip = null, bootMark = () => {}, thawing = nothing }) {
+async function runZombiesAlone(game, match, { score, say, sleep, running, storage = null, pressSkip = null, offerFilmSkip = () => {}, bootMark = () => {}, thawing = nothing }) {
   const run = commandRunner(game);
   const inMenus = () => game._rex_bo1_in_menus?.() === 1 && game._rex_bo1_client_state() >= IN_MATCH;
   const inGame = () => game._rex_bo1_in_menus?.() === 0 && game._rex_bo1_client_state() >= IN_MATCH;
@@ -603,6 +603,19 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
     const currentMap = readDvar(game, 'mapname');
     if (currentMap !== null) return currentMap === match.map;
     return frames() > startFrames;
+  };
+  // The game names a token while Five's film can be skipped. It takes each token once, and none in a friends' room.
+  const filmReady = () => {
+    const token = game._rex_bo1_film_ready?.() || 0;
+    const skip = () => {
+      const taken = game._rex_bo1_skip_film(token) === 1;
+      if (taken) bootMark('film-skip', match.map);
+      return taken;
+    };
+    const seen = token > 0 && shouldSkip();
+    if (seen) skip();
+    offerFilmSkip(token > 0 && !seen ? skip : null);
+    return token > 0;
   };
   let settled = 0;
   let playing = 0;
@@ -642,12 +655,13 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
     score.check();
     settled = inMenus() ? settled + 1 : 0;
     playing = inGame() ? playing + 1 : 0;
+    const film = filmReady();
     if (!entered && playing > 0) {
       entered = true;
       markIntroSeen(storage, match.map);
       if (skipPresses > 0) bootMark('intro-skip', `${match.map} presses=${skipPresses}`);
       bootMark('in-game', match.map);
-    } else if (!entered && pressSkip && game._rex_bo1_in_menus && shouldSkip() && onTargetMap(startFrames)) {
+    } else if (!entered && !film && pressSkip && game._rex_bo1_in_menus && shouldSkip() && onTargetMap(startFrames)) {
       if (skipTicks % SKIP_PRESS_STEPS === 0) {
         skipPresses += 1;
         await pressSkip();
@@ -713,9 +727,9 @@ async function runPrestige({ game, match, progress, run, read, save, sleep }) {
   return { problem: `You are Prestige ${match.from + 1} in this browser, but your account could not be reached. It is sent the next time you play here.` };
 }
 
-export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, say = () => {}, sleep = pause, running = () => true, storage = null, pressSkip = null, bootMark = () => {}, thawing = nothing }) {
+export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, say = () => {}, sleep = pause, running = () => true, storage = null, pressSkip = null, offerFilmSkip, bootMark = () => {}, thawing = nothing }) {
   const run = commandRunner(game);
-  if (match.solo) return runZombiesAlone(game, match, { score, say, sleep, running, storage, pressSkip, bootMark, thawing });
+  if (match.solo) return runZombiesAlone(game, match, { score, say, sleep, running, storage, pressSkip, offerFilmSkip, bootMark, thawing });
   if (match.zombies) {
     await runZombiesRoom(game, match, { score, say, sleep, running });
     return undefined;

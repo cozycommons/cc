@@ -294,6 +294,39 @@ describe('Black Ops match start', () => {
     expect(score.seen).toEqual([]);
   });
 
+  it('offers to skip the film on Five while the game allows it, and skips it by itself for a returning player', async () => {
+    const play = async (query, storage) => {
+      const steps = [...stretch(2, { state: 0 }), ...stretch(4, { state: 6, menus: 0 }), ...stretch(3, { state: 10, menus: 0 })];
+      let left = steps.length;
+      const offers = [];
+      const taken = [];
+      let presses = 0;
+      const film = () => (left <= 6 && left > 3 && !taken.length ? 7 : 0);
+      const game = Object.assign(fakeRoom(steps), {
+        _rex_bo1_film_ready: film,
+        _rex_bo1_skip_film: (token) => { taken.push(token); return 1; },
+      });
+      await runMatch(game, params(`mode=zm&match=host&players=1&${query}`), {
+        storage,
+        pressSkip: async () => { presses += film() ? 1 : 0; },
+        offerFilmSkip: (skip) => { offers.push(Boolean(skip)); if (skip && offers.filter(Boolean).length === 2) skip(); },
+        sleep: async () => { left -= 1; game.next(); },
+        running: () => left > 0,
+      });
+      return { offers, taken, presses };
+    };
+    const storage = memoryStorage();
+    const first = await play('map=zombie_pentagon', storage);
+    expect(first.taken).toEqual([7]);
+    expect(first.offers.filter(Boolean)).toHaveLength(2);
+    expect(first.offers.at(-1)).toBe(false);
+    const again = await play('map=zombie_pentagon', storage);
+    expect(again).toMatchObject({ taken: [7], presses: 0 });
+    expect(again.offers).not.toContain(true);
+    // skip_intro=0 asks for the film, and then it is the player's choice again.
+    expect((await play('map=zombie_pentagon&skip_intro=0', storage)).offers).toContain(true);
+  });
+
   it('skips the solo opening film for returning players once on the target map, and leaves first visits untouched', async () => {
     const storage = memoryStorage();
     const runSolo = async (query, steps, build = {}) => {
