@@ -14,6 +14,7 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 from .layout import ACT_DIM, BELIEF_DIM, OBS_DIM, ORACLE_DIM, RULESETS
+from .v2_layout import CODE_WIDTH, OBS_DIM_V3
 
 SELF_PLAY = 0
 VS_APEX = 1
@@ -40,6 +41,13 @@ _SIGNATURES = {
     "md_vec_reset_deals": ([_ptr, _u64_p, _u8_p], None),
 }
 
+_SIGNATURES_V3 = {
+    "md_obs_v3_dim": ([], _size),
+    "md_code_dim": ([], _size),
+    "md_vec_observe_v3": (
+        [_ptr, _size, _f32_p, _f32_p, _f32_p, _f32_p, _f32_p, _u8_p, _u32_p, _u8_p, _u16_p], None),
+}
+
 
 def find_library(path: Optional[str] = None) -> Path:
     name = {"Darwin": "libmonopoly_deal.dylib", "Windows": "monopoly_deal.dll"}.get(
@@ -52,18 +60,31 @@ def find_library(path: Optional[str] = None) -> Path:
     return lib.resolve()
 
 
-def load_library(path: Optional[str] = None) -> ctypes.CDLL:
+def load_library(path: Optional[str] = None, obs_version: int = 1) -> ctypes.CDLL:
+    if obs_version not in (1, 3):
+        raise ValueError(f"obs_version must be 1 or 3, got {obs_version}")
     lib = ctypes.CDLL(str(find_library(path)))
     for name, (argtypes, restype) in _SIGNATURES.items():
         try:
             fn = getattr(lib, name)
         except AttributeError:
-            raise RuntimeError(f"{lib._name} has no {name}; rebuild it from the current source") from None
+            raise RuntimeError(f"{lib._name} has no {name}; rebuild library from the current source") from None
         fn.argtypes, fn.restype = argtypes, restype
     got = (lib.md_obs_dim(), lib.md_act_dim(), lib.md_oracle_dim(), lib.md_belief_dim())
     if got != (OBS_DIM, ACT_DIM, ORACLE_DIM, BELIEF_DIM):
         raise RuntimeError(f"library dims (obs, act, oracle, belief) = {got}, expected "
                            f"{(OBS_DIM, ACT_DIM, ORACLE_DIM, BELIEF_DIM)}")
+    if obs_version == 3:
+        for name, (argtypes, restype) in _SIGNATURES_V3.items():
+            try:
+                fn = getattr(lib, name)
+            except AttributeError:
+                raise RuntimeError(f"{lib._name} has no {name}; rebuild library from the current source") from None
+            fn.argtypes, fn.restype = argtypes, restype
+        got_v3 = (lib.md_obs_v3_dim(), lib.md_code_dim())
+        if got_v3 != (OBS_DIM_V3, CODE_WIDTH):
+            raise RuntimeError(f"library v3 dims (obs_v3, code) = {got_v3}, expected "
+                               f"{(OBS_DIM_V3, CODE_WIDTH)}")
     return lib
 
 
@@ -83,13 +104,17 @@ class SuphxVecEnv:
         max_actions: int = DEFAULT_MAX_ACTIONS,
         lib_path: Optional[str] = None,
         pin_memory: bool = False,
+        obs_version: int = 1,
     ):
         self._handle = None
+        if obs_version not in (1, 3):
+            raise ValueError(f"obs_version must be 1 or 3, got {obs_version}")
         if profile and not Path(profile).is_file():
             raise FileNotFoundError(profile)
-        self._lib = load_library(lib_path)
+        self._lib = load_library(lib_path, obs_version=obs_version)
         self.n_envs, self.num_players, self.max_actions = n_envs, num_players, max_actions
         self.ruleset = ruleset
+        self.obs_version = obs_version
         self.truncated = 0
 
         def alloc(shape: Tuple[int, ...], pinned: bool = pin_memory) -> np.ndarray:
@@ -98,7 +123,8 @@ class SuphxVecEnv:
             import torch
             return torch.zeros(shape, dtype=torch.float32, pin_memory=True).numpy()
 
-        self.obs = alloc((n_envs, OBS_DIM))
+        obs_dim = OBS_DIM_V3 if obs_version == 3 else OBS_DIM
+        self.obs = alloc((n_envs, obs_dim))
         self.oracle = alloc((n_envs, ORACLE_DIM))
         self.belief = alloc((n_envs, BELIEF_DIM))
         self.belief_mask = alloc((n_envs, BELIEF_DIM))
@@ -114,12 +140,18 @@ class SuphxVecEnv:
         self._packed = alloc((n_envs * max_actions, ACT_DIM))
         self._row_starts = np.arange(n_envs, dtype=np.int64) * max_actions
 
-        self._observe_args = [
-            max_actions, *(a.ctypes.data_as(_f32_p) for a in
-                           (self.obs, self.oracle, self.belief, self.belief_mask, self.act)),
+        f32_args = [a.ctypes.data_as(_f32_p) for a in (self.obs, self.oracle, self.belief, self.belief_mask, self.act)]
+        tail_args = [
             self.act_counts.ctypes.data_as(_u32_p), self.players.ctypes.data_as(_u8_p),
             self.meta.ctypes.data_as(_u16_p),
         ]
+        if obs_version == 3:
+            self.codes = np.zeros((n_envs, max_actions, CODE_WIDTH), np.uint8)
+            self._observe_fn = self._lib.md_vec_observe_v3
+            self._observe_args = [max_actions, *f32_args, self.codes.ctypes.data_as(_u8_p), *tail_args]
+        else:
+            self._observe_fn = self._lib.md_vec_observe
+            self._observe_args = [max_actions, *f32_args, *tail_args]
         self._step_args = [
             self._actions.ctypes.data_as(_u32_p), self.rewards.ctypes.data_as(_f32_p),
             self.dones.ctypes.data_as(_u8_p), self.winners.ctypes.data_as(_i8_p),
@@ -132,7 +164,7 @@ class SuphxVecEnv:
             raise RuntimeError("md_vec_new failed (check ruleset, players and profile)")
 
     def observe(self) -> None:
-        self._lib.md_vec_observe(self._handle, *self._observe_args)
+        self._observe_fn(self._handle, *self._observe_args)
         self.truncated += int((self.act_counts >= self.max_actions).sum())
 
     def step(self, actions: np.ndarray, auto_reset: bool = True) -> None:

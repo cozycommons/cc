@@ -1,7 +1,8 @@
 """Gen 3 league PPO with a fixed pretrained opponent and supervised MDSX3 replay.
 
-The learner collects on-policy decisions. Its moving average supplies league snapshots
-and ema.pt. Native collection needs 304 features per observation and per-action codes.
+The learner collects on-policy decisions from the native 304-feature v3 vector environment
+with per-action codes and a training-only oracle critic. Its moving average supplies league
+snapshots and ema.pt.
 """
 
 from __future__ import annotations
@@ -237,7 +238,8 @@ def run(args: argparse.Namespace) -> Path:
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4, eps=1e-5)
     with SuphxVecEnv(args.n_envs, args.ruleset, args.players, SELF_PLAY, threads=args.threads, seed=args.seed,
                      budget=args.budget, profile=args.profile,
-                     max_actions=args.max_actions, lib_path=args.lib, pin_memory=device.type == "cuda") as env:
+                     max_actions=args.max_actions, lib_path=args.lib,
+                     pin_memory=device.type == "cuda", obs_version=3) as env:
         require_v3_env(env)
         collector = Collector(env, SELF_PLAY, GameLog(), device, np.random.default_rng(args.seed),
                               league, args.mirror_fraction)

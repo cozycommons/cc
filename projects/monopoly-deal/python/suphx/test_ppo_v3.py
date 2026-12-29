@@ -6,6 +6,7 @@ import argparse
 import copy
 import json
 import math
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,16 +15,16 @@ from unittest import mock
 import numpy as np
 import torch
 
-from . import cli, train_ppo_v3 as ppo, v2_export
+from . import cli, train_ppo_v3 as ppo, v2_export, vec_env
 from .batching import ActionStore
-from .layout import ACT_DIM, BELIEF_DIM, ORACLE_DIM
+from .layout import ACT_DIM, BELIEF_DIM, OBS_DIM, ORACLE_DIM
 from .model import DealSuphxNet, ModelConfig
-from .rollout import Collector, GameLog, League, Rollout
+from .rollout import Collector, GameLog, League, Rollout, require_v3_env
 from .v2_check import probe_batch
 from .v2_dataset import ShardDataset, write_synthetic
-from .v2_layout import CODE_WIDTH, OBS_DIM_V3
+from .v2_layout import CODE_WIDTH, NUM_CARD_BUCKETS, NUM_COLOR_CODES, OBS_DIM_V3
 from .v2_model import DealSuphxNetV2, ModelConfigV2, load_checkpoint, save_checkpoint
-from .vec_env import SELF_PLAY
+from .vec_env import SELF_PLAY, SuphxVecEnv, find_library, load_library
 
 CPU = torch.device("cpu")
 
@@ -258,6 +259,8 @@ class PPOTest(unittest.TestCase):
                                    "--iters", "2", "--snapshot-every", "1", "--league-size", "2",
                                    "--rollout", "8", "--mirror-fraction", "0", "--epochs", "1"])
                 self.assertEqual(result, 0)
+                pool.assert_called_once()
+                self.assertEqual(pool.call_args.kwargs.get("obs_version"), 3)
                 pool.return_value.__exit__.assert_called_once()
             actor, payload = load_checkpoint(self.root / "run" / "ema.pt", CPU)
             self.assertEqual(actor.config.oracle_dim, ORACLE_DIM)
@@ -279,6 +282,177 @@ class PPOTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "validation split"):
                 ppo.run(self.args)
             pool.assert_not_called()
+
+    def test_vec_env_obs_version_validation_and_stale_library_error(self) -> None:
+        from types import SimpleNamespace
+
+        for bad in (0, 2, 4, -1):
+            with self.assertRaises(ValueError):
+                SuphxVecEnv(1, "no_mercy", 2, obs_version=bad)
+            with self.assertRaises(ValueError):
+                load_library(obs_version=bad)
+
+        stale = SimpleNamespace(
+            _name="stale.so",
+            md_obs_dim=lambda: OBS_DIM,
+            md_act_dim=lambda: ACT_DIM,
+            md_oracle_dim=lambda: ORACLE_DIM,
+            md_belief_dim=lambda: BELIEF_DIM,
+            md_vec_new=lambda *_: 1,
+            md_vec_free=lambda *_: None,
+            md_vec_observe=lambda *_: None,
+            md_vec_step=lambda *_: None,
+            md_vec_reset_deals=lambda *_: None,
+        )
+
+        with (
+            mock.patch.object(vec_env, "find_library", return_value=Path("stale.so")),
+            mock.patch.object(vec_env.ctypes, "CDLL", return_value=stale),
+        ):
+            self.assertIs(load_library(obs_version=1), stale)
+            with self.assertRaisesRegex(RuntimeError, "rebuild library"):
+                load_library(obs_version=3)
+
+        called: list[str] = []
+        v3_lib = SimpleNamespace(
+            _name="fresh.so",
+            md_obs_dim=lambda: OBS_DIM,
+            md_act_dim=lambda: ACT_DIM,
+            md_oracle_dim=lambda: ORACLE_DIM,
+            md_belief_dim=lambda: BELIEF_DIM,
+            md_obs_v3_dim=lambda: OBS_DIM_V3,
+            md_code_dim=lambda: CODE_WIDTH,
+            md_vec_new=lambda *_: 1,
+            md_vec_free=lambda *_: None,
+            md_vec_observe=lambda *_: called.append("v1"),
+            md_vec_observe_v3=lambda *_: called.append("v3"),
+            md_vec_step=lambda *_: None,
+            md_vec_reset_deals=lambda *_: None,
+        )
+        with (
+            mock.patch.object(vec_env, "find_library", return_value=Path("fresh.so")),
+            mock.patch.object(vec_env.ctypes, "CDLL", return_value=v3_lib),
+        ):
+            with SuphxVecEnv(3, "no_mercy", 2, max_actions=12, obs_version=3) as env3:
+                require_v3_env(env3)
+                self.assertEqual(env3.obs.shape, (3, OBS_DIM_V3))
+                self.assertEqual(env3.codes.shape, (3, 12, CODE_WIDTH))
+                self.assertEqual(env3.codes.dtype, np.uint8)
+                env3.observe()
+            with SuphxVecEnv(3, "no_mercy", 2, max_actions=12, obs_version=1) as env1:
+                self.assertFalse(hasattr(env1, "codes"))
+                self.assertEqual(env1.obs.shape, (3, OBS_DIM))
+                env1.observe()
+        self.assertEqual(called, ["v3", "v1"])
+
+    def test_oracle_information_isolation_and_critic_stripping(self) -> None:
+        batch = probe_batch(2, size=8, actions=5, obs_dim=OBS_DIM_V3)
+        oracle_a = torch.randn(8, ORACLE_DIM)
+        oracle_b = oracle_a + 1.75
+
+        trunks: list[torch.Tensor] = []
+        hook = self.model.trunk.register_forward_hook(lambda _mod, _inp, out: trunks.append(out.detach().clone()))
+        try:
+            self.model.zero_grad(set_to_none=True)
+            out_a, val_a = self.model.forward_with_critic(
+                batch.obs, batch.acts, batch.codes, batch.act_mask, oracle_a)
+            val_a.sum().backward()
+            grads_a = [p.grad.detach().clone() for p in self.model.oracle_critic.parameters()]
+
+            self.model.zero_grad(set_to_none=True)
+            out_b, val_b = self.model.forward_with_critic(
+                batch.obs, batch.acts, batch.codes, batch.act_mask, oracle_b)
+            val_b.sum().backward()
+            grads_b = [p.grad.detach().clone() for p in self.model.oracle_critic.parameters()]
+        finally:
+            hook.remove()
+            self.model.zero_grad(set_to_none=True)
+
+        self.assertFalse(torch.equal(val_a, val_b))
+        self.assertFalse(torch.equal(grads_a[0], grads_b[0]))
+        self.assertTrue(torch.equal(out_a.logits, out_b.logits))
+        self.assertTrue(torch.equal(out_a.win_logits, out_b.win_logits))
+        self.assertTrue(torch.equal(out_a.belief_logits, out_b.belief_logits))
+        self.assertIsNotNone(out_a.aux)
+        self.assertIsNotNone(out_b.aux)
+        self.assertTrue(torch.equal(out_a.aux, out_b.aux))
+        self.assertEqual(len(trunks), 2)
+        self.assertTrue(torch.equal(trunks[0], trunks[1]))
+
+        before_fp32 = v2_export.pack(self.model.state_dict(), self.model.config, "no_mercy", "fp32")
+        before_int8 = v2_export.pack(self.model.state_dict(), self.model.config, "no_mercy", "int8")
+        with torch.no_grad():
+            for param in self.model.oracle_critic.parameters():
+                param.add_(10.0)
+        after_fp32 = v2_export.pack(self.model.state_dict(), self.model.config, "no_mercy", "fp32")
+        after_int8 = v2_export.pack(self.model.state_dict(), self.model.config, "no_mercy", "int8")
+        self.assertEqual(before_fp32, after_fp32)
+        self.assertEqual(before_int8, after_int8)
+        for packed in (after_fp32, after_int8):
+            _, _, state = v2_export.read_weights(packed)
+            self.assertFalse(any(key.startswith("oracle_critic.") for key in state))
+
+    def test_native_v3_vec_env_end_to_end_if_library_present(self) -> None:
+        try:
+            lib_path = find_library()
+        except FileNotFoundError as exc:
+            if os.environ.get("MD_REQUIRE_NATIVE_LIB") == "1":
+                raise
+            self.skipTest(str(exc))
+
+        with SuphxVecEnv(
+            n_envs=4,
+            ruleset="no_mercy",
+            num_players=2,
+            obs_version=3,
+            threads=1,
+            seed=42,
+            lib_path=str(lib_path),
+        ) as env:
+            require_v3_env(env)
+            env.observe()
+            self.assertEqual(env.obs.shape, (4, OBS_DIM_V3))
+            self.assertEqual(env.codes.shape, (4, env.max_actions, CODE_WIDTH))
+            self.assertEqual(env.codes.dtype, np.uint8)
+            self.assertTrue(np.isfinite(env.obs).all())
+            self.assertTrue(np.isfinite(env.oracle).all())
+            self.assertTrue(np.isfinite(env.act).all())
+            self.assertTrue((env.codes[:, :, 1] < NUM_COLOR_CODES).all())
+            self.assertTrue((env.codes[:, :, 2] < NUM_COLOR_CODES).all())
+            self.assertTrue((env.codes[:, :, 3] < NUM_CARD_BUCKETS).all())
+            for i in range(env.n_envs):
+                count = int(env.act_counts[i])
+                self.assertGreater(count, 0)
+                if count < env.max_actions:
+                    self.assertTrue((env.codes[i, count:] == 0).all())
+                    self.assertTrue((env.act[i, count:] == 0.0).all())
+
+            collector = Collector(env, SELF_PLAY, GameLog(), CPU, np.random.default_rng(7))
+            rollout, _ = collector.collect(self.model, steps=16, gamma=0.995, lam=0.95)
+            self.assertIsNotNone(rollout.codes)
+            self.assertEqual(rollout.obs.shape[1], OBS_DIM_V3)
+            self.assertGreaterEqual(int(rollout.keep.sum()), 2)
+            self.args.epochs = 1
+            self.args.reanalyze_fraction = 0
+            metrics = ppo.ppo_v3_update_step(
+                self.model, self.anchor, self.ema, self.optimizer, rollout, self.args, 1, None)
+            self.assertGreaterEqual(metrics["updates"], 1)
+            self.assertTrue(math.isfinite(metrics["loss"]))
+
+        with SuphxVecEnv(
+            n_envs=2,
+            ruleset="classic",
+            num_players=2,
+            obs_version=1,
+            threads=1,
+            seed=42,
+            lib_path=str(lib_path),
+        ) as env_v1:
+            self.assertFalse(hasattr(env_v1, "codes"))
+            self.assertEqual(env_v1.obs.shape, (2, OBS_DIM))
+            env_v1.observe()
+            self.assertTrue(np.isfinite(env_v1.obs).all())
+            self.assertTrue((env_v1.act_counts > 0).all())
 
 
 if __name__ == "__main__":

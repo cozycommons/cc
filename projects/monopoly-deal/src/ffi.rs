@@ -4,8 +4,10 @@
 use crate::apex::ApexBot;
 use crate::cards::Ruleset;
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
+use crate::features_v2::CODE_DIM;
+use crate::features_v3::OBS_DIM_V3;
 use crate::state::{Action, GameState, MAX_PLAYERS};
-use crate::suphx::{Observation, Outcome, SuphxVecEnv, BELIEF_DIM, ORACLE_DIM};
+use crate::suphx::{Observation, ObservationV3, Outcome, SuphxVecEnv, BELIEF_DIM, ORACLE_DIM};
 use std::ffi::{c_char, CStr};
 use std::path::Path;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -150,6 +152,16 @@ pub extern "C" fn md_belief_dim() -> usize {
     BELIEF_DIM
 }
 
+#[no_mangle]
+pub extern "C" fn md_obs_v3_dim() -> usize {
+    OBS_DIM_V3
+}
+
+#[no_mangle]
+pub extern "C" fn md_code_dim() -> usize {
+    CODE_DIM
+}
+
 /// Deals `n_envs` games. `ruleset` is 0 for Classic and 1 for No Mercy. `opponent_mode` 0 returns
 /// every seat's decisions, 1 has `ApexBot` play all seats but the focal one, planning with
 /// `budget` plays and the profile at `profile_path` (null or empty for the built-in one).
@@ -235,6 +247,39 @@ pub unsafe extern "C" fn md_vec_observe(
         meta: from_raw_parts_mut(meta_out, n * 4),
     };
     env.observe(max_actions, out);
+}
+
+/// See `SuphxVecEnv::observe_v3`. Every buffer is C-contiguous and has `n_envs` rows of
+/// `OBS_DIM_V3`, `ORACLE_DIM`, `BELIEF_DIM`, `BELIEF_DIM`, `max_actions * ACT_DIM`,
+/// `max_actions * CODE_DIM`, 1, 1 and 4 elements.
+#[no_mangle]
+pub unsafe extern "C" fn md_vec_observe_v3(
+    ptr: *mut SuphxVecEnv,
+    max_actions: usize,
+    obs_out: *mut f32,
+    oracle_out: *mut f32,
+    belief_out: *mut f32,
+    belief_mask_out: *mut f32,
+    act_out: *mut f32,
+    codes_out: *mut u8,
+    act_counts_out: *mut u32,
+    players_out: *mut u8,
+    meta_out: *mut u16,
+) {
+    let env = &mut *ptr;
+    let n = env.len();
+    let out = ObservationV3 {
+        obs: from_raw_parts_mut(obs_out, n * OBS_DIM_V3),
+        oracle: from_raw_parts_mut(oracle_out, n * ORACLE_DIM),
+        belief: from_raw_parts_mut(belief_out, n * BELIEF_DIM),
+        belief_mask: from_raw_parts_mut(belief_mask_out, n * BELIEF_DIM),
+        actions: from_raw_parts_mut(act_out, n * max_actions * ACT_DIM),
+        codes: from_raw_parts_mut(codes_out, n * max_actions * CODE_DIM),
+        action_counts: from_raw_parts_mut(act_counts_out, n),
+        players: from_raw_parts_mut(players_out, n),
+        meta: from_raw_parts_mut(meta_out, n * 4),
+    };
+    env.observe_v3(max_actions, out);
 }
 
 /// See `SuphxVecEnv::step`. Every buffer has `n_envs` elements. An out-of-range action aborts the
