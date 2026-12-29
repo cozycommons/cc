@@ -1328,7 +1328,9 @@ mod tests {
         assert!(checked >= 20, "expected at least 20 decisions, got {checked}");
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    #[ignore]
     fn micro_benchmark_native_latency() {
         let spec = random_spec(77, Ruleset::NoMercy, 4, FastRolloutQuant::Int8, 48, 32);
         let net = FastRolloutNet::from_bytes(&pack_test_mdfr1(&spec)).unwrap();

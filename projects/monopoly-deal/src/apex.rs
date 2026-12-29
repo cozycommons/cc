@@ -5848,6 +5848,7 @@ mod tests {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     #[ignore]
     fn bench_playouts_advance_heuristic_vs_fast_rollout_nomercy_4p() {
