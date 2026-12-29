@@ -696,7 +696,14 @@ class Trainer:
         path = self.args.out / f"{destination}.pt"
         partial = path.with_suffix(".pt.partial")
         shutil.copyfile(self.args.out / f"{source}.pt", partial)
-        partial.replace(path)
+        for attempt in range(6):
+            try:
+                partial.replace(path)
+                return
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.05 * (2 ** attempt))
 
     def _keep_best(self, row: Dict[str, Any]) -> None:
         best = self.state["best"]
@@ -720,15 +727,18 @@ class Trainer:
 
     def _select_ship(self) -> None:
         candidates = self.state["ship_candidates"]
-        joint, policy = candidates["best_stage1_joint"], candidates["best_stage2_policy"]
-        key = "val_brier_clean" if joint["val_brier_clean"] is not None else "val_brier"
-        improved = policy["val_policy"] < joint["val_policy"] and policy[key] <= joint[key]
+        joint = candidates["best_stage1_joint"]
+        policy = candidates.get("best_stage2_policy")
+        key = "val_brier_clean" if self.args.mask_spoiled_outcomes and joint["val_brier_clean"] is not None else "val_brier"
+        improved = (policy is not None and policy["val_policy"] is not None and joint["val_policy"] is not None
+                    and policy["val_policy"] < joint["val_policy"] and policy[key] <= joint[key])
         source = "best_stage2_policy" if improved else "best_stage1_joint"
         self._copy_checkpoint(source, "best_ship")
         self.state["best"].update(best_ship=candidates[source]["val_policy"],
                                   ship_source=f"{source}.pt", ship_value_metric=key,
                                   stage1_policy=joint["val_policy"], stage1_brier=joint[key],
-                                  stage2_policy=policy["val_policy"], stage2_brier=policy[key])
+                                  stage2_policy=None if policy is None else policy["val_policy"],
+                                  stage2_brier=None if policy is None else policy[key])
 
     def _evaluate(self) -> bool:
         """Returns false if a stop signal cut it short. The evaluation then runs again after a resume."""

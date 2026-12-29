@@ -842,7 +842,7 @@ def write_shard(path: Path, ruleset: str, num_players: int, records: Sequence[by
 
 
 def write_synthetic(path: Path, ruleset: str = "no_mercy", num_players: int = 2, games: int = 120,
-                    seed: int = 7, obs_dim: int = OBS_DIM) -> Path:
+                    seed: int = 7, obs_dim: int = OBS_DIM, first_game: int = 0) -> Path:
     """Random states where the best action, the winner and the beliefs can be learned from the inputs."""
     rng = np.random.default_rng(seed)
     records = []
@@ -872,7 +872,7 @@ def write_synthetic(path: Path, ruleset: str = "no_mercy", num_players: int = 2,
             active = (1 << 16 * (num_players - 1)) - 1
             belief = sum(1 << i for i in range(BELIEF_DIM) if obs[94 + i] > 0.7) & active
             records.append(pack_record(
-                obs, acts, codes, search, np.full(n, 1.0 / n), game_id=game, chosen=int(acts[:, 41].argmax()),
+                obs, acts, codes, search, np.full(n, 1.0 / n), game_id=first_game + game, chosen=int(acts[:, 41].argmax()),
                 seat=seat, winner=winner, my_sets=turn // 7, max_opp_sets=turn // 6, turn=turn, flags=flags,
                 belief=belief, belief_mask=active, root_value=root))
     return write_shard(path, ruleset, num_players, records, obs_dim=obs_dim)
