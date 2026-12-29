@@ -78,7 +78,7 @@ describe('RecipeV1 contract, canonicalization, and fingerprinting', () => {
     };
 
     const canonical = canonicalRecipePayload(base);
-    expect(canonical).toBe('{"camera":"ricoh-gr4","look":{"effect":"Positive Film","saturation":2},"wb":{"mode":"Daylight"}}');
+    expect(canonical).toBe('{"camera":"ricoh-gr4","look":{"image_control":"Positive Film","saturation":2},"wb":{"mode":"Daylight"}}');
     expect(fingerprintRecipe(base)).toBe(fingerprintRecipe(renamed));
 
     // Adding a non-zero shift includes only that non-zero axis
@@ -87,9 +87,71 @@ describe('RecipeV1 contract, canonicalization, and fingerprinting', () => {
       wb: { mode: 'Daylight', kelvin: null, shift: { a: 3, g: 0 } },
     };
     expect(canonicalRecipePayload(shifted)).toBe(
-      '{"camera":"ricoh-gr4","look":{"effect":"Positive Film","saturation":2},"wb":{"mode":"Daylight","shift":{"a":3}}}',
+      '{"camera":"ricoh-gr4","look":{"image_control":"Positive Film","saturation":2},"wb":{"mode":"Daylight","shift":{"a_b":3}}}',
     );
     expect(fingerprintRecipe(shifted)).not.toBe(fingerprintRecipe(base));
+  });
+
+  it('matches cross-repo Python colorful & local-photo-cull golden rv1 fingerprints bit-for-bit', () => {
+    expect(
+      fingerprintRecipe({
+        camera: 'ricoh-gr4',
+        look: {
+          contrast: 1,
+          contrast_shadow: -2,
+          grain: 'On',
+          grain_size: 2,
+          grain_strength: 1,
+          highlight_correction: 'Off',
+          image_control: 'Cinema (Yellow)',
+          saturation: 2,
+          shadow_correction: 'Medium',
+          sharpness: 0,
+          toning: '2',
+        },
+        wb: { mode: 'Daylight', shift: { a_b: 4, g_m: -2 } },
+      }),
+    ).toBe('rv1:ee358839e7c77e79');
+
+    expect(
+      fingerprintRecipe({
+        camera: 'ricoh-gr3',
+        look: {
+          clarity: 2,
+          contrast: 3,
+          contrast_highlight: -1,
+          contrast_shadow: 2,
+          filter_effect: 'Red',
+          grain: '2',
+          image_control: 'Hard Monotone',
+          key: -1,
+          peripheral_correction: 'On',
+          toning: 'Off',
+        },
+        wb: { mode: 'Color Temperature', kelvin: 5200, shift: { a_b: -3, g_m: 1 } },
+      }),
+    ).toBe('rv1:2740496dba6c78bb');
+
+    expect(
+      fingerprintRecipe({
+        camera: 'fuji-x100v',
+        look: {
+          clarity: 2,
+          color: -1,
+          color_chrome: 'Strong',
+          color_chrome_blue: 'Off',
+          dynamic_range: 'DR200',
+          film_simulation: 'Classic Chrome',
+          grain_roughness: 'Weak',
+          grain_size: 'Small',
+          high_iso_nr: -4,
+          highlight: -1.5,
+          shadow: 0.5,
+          sharpness: 0,
+        },
+        wb: { mode: 'Kelvin', kelvin: 5600, shift: { b: -3, r: 2 } },
+      }),
+    ).toBe('rv1:16afbc33345e8620');
   });
 
   it('rejects unsupported effects, out-of-range WB shifts, and missing Kelvin on manual temp WB', () => {

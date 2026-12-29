@@ -136,8 +136,8 @@ export const CAMERAS: Readonly<Record<CameraId, CameraDefinition>> = {
     wbShiftLabels: {
       aPositive: 'A',
       aNegative: 'B',
-      gPositive: 'G',
-      gNegative: 'M',
+      gPositive: 'M',
+      gNegative: 'G',
     },
     lookRanges: {
       saturation: { min: -4, max: 4, step: 1 },
@@ -172,8 +172,8 @@ export const CAMERAS: Readonly<Record<CameraId, CameraDefinition>> = {
     wbShiftLabels: {
       aPositive: 'A',
       aNegative: 'B',
-      gPositive: 'G',
-      gNegative: 'M',
+      gPositive: 'M',
+      gNegative: 'G',
     },
     lookRanges: {
       saturation: { min: -4, max: 4, step: 1 },
@@ -207,9 +207,9 @@ export const CAMERAS: Readonly<Record<CameraId, CameraDefinition>> = {
     },
     wbShiftLabels: {
       aPositive: 'R',
-      aNegative: 'B',
-      gPositive: 'G',
-      gNegative: 'M',
+      aNegative: 'C',
+      gPositive: 'B',
+      gNegative: 'Y',
     },
     lookRanges: {
       saturation: { min: -4, max: 4, step: 1 },
@@ -240,9 +240,9 @@ export const CAMERAS: Readonly<Record<CameraId, CameraDefinition>> = {
     },
     wbShiftLabels: {
       aPositive: 'R',
-      aNegative: 'B',
-      gPositive: 'G',
-      gNegative: 'M',
+      aNegative: 'C',
+      gPositive: 'B',
+      gNegative: 'Y',
     },
     lookRanges: {
       saturation: { min: -4, max: 4, step: 1 },
@@ -349,13 +349,86 @@ function sortDeep(value: unknown): unknown {
   return value;
 }
 
-export function canonicalRecipePayload(recipe: Pick<RecipeV1, 'camera' | 'look' | 'wb'>): string {
-  const normLook: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(recipe.look)) {
+export interface PortableRecipeV1 {
+  readonly schema: 'colorful.recipe.v1';
+  readonly id: string;
+  readonly name: string;
+  readonly camera: CameraId;
+  readonly look: Readonly<Record<string, string | number>>;
+  readonly wb: {
+    readonly mode: string;
+    readonly kelvin?: number;
+    readonly shift?: Readonly<Record<string, number>>;
+  };
+  readonly fingerprint: RecipeFingerprint;
+}
+
+const PORTABLE_OMIT_STRINGS = new Set(['Off']);
+
+function isWireLookPayload(look: Record<string, unknown>): boolean {
+  return 'image_control' in look || 'film_simulation' in look;
+}
+
+function toCanonicalLookAndWb(recipe: {
+  readonly camera: CameraId;
+  readonly look: Record<string, unknown>;
+  readonly wb: {
+    readonly mode: string;
+    readonly kelvin?: number | null;
+    readonly shift?: Record<string, number>;
+  };
+}): { readonly look: Record<string, string | number>; readonly wb: Record<string, unknown> } {
+  const cam = CAMERAS[recipe.camera];
+  const rawLook: Record<string, unknown> = {};
+
+  if (isWireLookPayload(recipe.look)) {
+    Object.assign(rawLook, recipe.look);
+  } else {
+    const l = recipe.look as Record<string, unknown>;
+    if (cam.brand === 'ricoh') {
+      if (typeof l.effect === 'string') rawLook.image_control = l.effect;
+      if (l.saturation !== undefined) rawLook.saturation = l.saturation;
+      if (l.hue !== undefined) rawLook.hue = l.hue;
+      if (l.highLowKey !== undefined) rawLook.key = l.highLowKey;
+      if (l.contrast !== undefined) rawLook.contrast = l.contrast;
+      if (l.contrastHighlight !== undefined) rawLook.contrast_highlight = l.contrastHighlight;
+      if (l.contrastShadow !== undefined) rawLook.contrast_shadow = l.contrastShadow;
+      if (l.sharpness !== undefined) rawLook.sharpness = l.sharpness;
+      if (l.shading !== undefined) rawLook.shading = l.shading;
+      if (l.clarity !== undefined) rawLook.clarity = l.clarity;
+      if (l.toning !== undefined) rawLook.toning = l.toning;
+      if (l.filterEffect !== undefined) rawLook.filter_effect = l.filterEffect;
+      if (typeof l.grain === 'string' && l.grain !== 'Off') {
+        rawLook.grain = cam.id === 'ricoh-gr3' ? l.grain : 'On';
+      }
+    } else {
+      if (typeof l.effect === 'string') rawLook.film_simulation = l.effect;
+      if (l.saturation !== undefined) rawLook.color = l.saturation;
+      if (l.contrastHighlight !== undefined) rawLook.highlight = l.contrastHighlight;
+      if (l.contrastShadow !== undefined) rawLook.shadow = l.contrastShadow;
+      if (l.sharpness !== undefined) rawLook.sharpness = l.sharpness;
+      if (l.clarity !== undefined) rawLook.clarity = l.clarity;
+      if (l.chromeEffect !== undefined) rawLook.color_chrome = l.chromeEffect;
+      if (l.chromeBlue !== undefined) rawLook.color_chrome_blue = l.chromeBlue;
+      if (l.dynamicRange !== undefined && l.dynamicRange !== 'Off') rawLook.dynamic_range = l.dynamicRange;
+      if (typeof l.grain === 'string' && l.grain !== 'Off') {
+        const [roughness, size] = l.grain.split(' ');
+        if (roughness) rawLook.grain_roughness = roughness;
+        if (size) rawLook.grain_size = size;
+      }
+    }
+  }
+
+  const normLook: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(rawLook)) {
     if (value === null || value === undefined) continue;
-    if (typeof value === 'number' && value === 0) continue;
-    if (typeof value === 'string' && value === 'Off') continue;
-    normLook[key] = value;
+    if (typeof value === 'number') {
+      if (value === 0) continue;
+      normLook[key] = value;
+    } else if (typeof value === 'string') {
+      if (PORTABLE_OMIT_STRINGS.has(value)) continue;
+      normLook[key] = value;
+    }
   }
 
   const normWb: Record<string, unknown> = {
@@ -366,24 +439,59 @@ export function canonicalRecipePayload(recipe: Pick<RecipeV1, 'camera' | 'look' 
   }
 
   const normShift: Record<string, number> = {};
-  if (recipe.wb.shift) {
-    if (recipe.wb.shift.a !== 0) normShift.a = recipe.wb.shift.a;
-    if (recipe.wb.shift.g !== 0) normShift.g = recipe.wb.shift.g;
+  const shiftObj = recipe.wb.shift as Record<string, number | undefined> | undefined;
+  if (shiftObj) {
+    if ('a_b' in shiftObj || 'g_m' in shiftObj || 'r' in shiftObj || 'b' in shiftObj) {
+      for (const [axis, val] of Object.entries(shiftObj)) {
+        if (typeof val === 'number' && val !== 0) normShift[axis] = val;
+      }
+    } else if (cam.brand === 'ricoh') {
+      if (typeof shiftObj.a === 'number' && shiftObj.a !== 0) normShift.a_b = shiftObj.a;
+      if (typeof shiftObj.g === 'number' && shiftObj.g !== 0) normShift.g_m = shiftObj.g;
+    } else {
+      if (typeof shiftObj.a === 'number' && shiftObj.a !== 0) normShift.r = shiftObj.a;
+      if (typeof shiftObj.g === 'number' && shiftObj.g !== 0) normShift.b = shiftObj.g;
+    }
   }
   if (Object.keys(normShift).length > 0) {
     normWb.shift = normShift;
   }
 
+  return { look: normLook, wb: normWb };
+}
+
+export function canonicalRecipePayload(
+  recipe:
+    | Pick<RecipeV1, 'camera' | 'look' | 'wb'>
+    | {
+        readonly camera: CameraId;
+        readonly look: Record<string, unknown>;
+        readonly wb: { readonly mode: string; readonly kelvin?: number | null; readonly shift?: Record<string, number> };
+      },
+): string {
+  const { look, wb } = toCanonicalLookAndWb(recipe as {
+    readonly camera: CameraId;
+    readonly look: Record<string, unknown>;
+    readonly wb: { readonly mode: string; readonly kelvin?: number | null; readonly shift?: Record<string, number> };
+  });
   const canonicalObject = sortDeep({
     camera: recipe.camera,
-    look: normLook,
-    wb: normWb,
+    look,
+    wb,
   });
 
   return JSON.stringify(canonicalObject);
 }
 
-export function fingerprintRecipe(recipe: Pick<RecipeV1, 'camera' | 'look' | 'wb'>): RecipeFingerprint {
+export function fingerprintRecipe(
+  recipe:
+    | Pick<RecipeV1, 'camera' | 'look' | 'wb'>
+    | {
+        readonly camera: CameraId;
+        readonly look: Record<string, unknown>;
+        readonly wb: { readonly mode: string; readonly kelvin?: number | null; readonly shift?: Record<string, number> };
+      },
+): RecipeFingerprint {
   const canonical = canonicalRecipePayload(recipe);
   const digest = sha256Hex(canonical);
   const fp = `rv1:${digest.slice(0, 16)}`;
@@ -391,6 +499,23 @@ export function fingerprintRecipe(recipe: Pick<RecipeV1, 'camera' | 'look' | 'wb
     throw new Error('Failed to construct valid RecipeFingerprint');
   }
   return fp;
+}
+
+export function toPortableRecipeV1(recipe: RecipeV1): PortableRecipeV1 {
+  const { look, wb } = toCanonicalLookAndWb(recipe as unknown as {
+    readonly camera: CameraId;
+    readonly look: Record<string, unknown>;
+    readonly wb: { readonly mode: string; readonly kelvin?: number | null; readonly shift?: Record<string, number> };
+  });
+  return {
+    schema: 'colorful.recipe.v1',
+    id: recipe.id,
+    name: recipe.name,
+    camera: recipe.camera,
+    look: sortDeep(look) as Record<string, string | number>,
+    wb: sortDeep(wb) as PortableRecipeV1['wb'],
+    fingerprint: fingerprintRecipe(recipe),
+  };
 }
 
 export type ValidationResult =

@@ -9,6 +9,11 @@ export function formatWbShiftText(recipe: RecipeV1): string {
   const cam = CAMERAS[recipe.camera];
   const { a, g } = recipe.wb.shift;
   const parts: string[] = [];
+  if (cam.brand === 'fujifilm') {
+    if (a !== 0) parts.push(`R ${formatSigned(a)}`);
+    if (g !== 0) parts.push(`B ${formatSigned(g)}`);
+    return parts.length > 0 ? parts.join(', ') : '0';
+  }
   if (a > 0) parts.push(`${cam.wbShiftLabels.aPositive}${a}`);
   else if (a < 0) parts.push(`${cam.wbShiftLabels.aNegative}${Math.abs(a)}`);
   if (g > 0) parts.push(`${cam.wbShiftLabels.gPositive}${g}`);
@@ -39,7 +44,7 @@ export function exportGrkitRecipesTxt(recipes: readonly RecipeV1[]): GrkitExport
     const fp = fingerprintRecipe(recipe);
     const cleanName = recipe.name.replace(/[\r\n]/g, ' ').trim().slice(0, 32);
     const aAxis = recipe.wb.shift.a >= 0 ? `A${recipe.wb.shift.a}` : `B${Math.abs(recipe.wb.shift.a)}`;
-    const gAxis = recipe.wb.shift.g >= 0 ? `G${recipe.wb.shift.g}` : `M${Math.abs(recipe.wb.shift.g)}`;
+    const gAxis = recipe.wb.shift.g >= 0 ? `M${recipe.wb.shift.g}` : `G${Math.abs(recipe.wb.shift.g)}`;
     const lines = [
       `[Recipe ${slot}]`,
       `Name=${cleanName}`,

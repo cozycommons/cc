@@ -16,11 +16,11 @@ describe('GRKit v1.6.0 RECIPES.TXT, Menu Card, and JSON exporters', () => {
     expect(ricohOnly.content).toContain('[Recipe 1]');
     expect(ricohOnly.content).toContain('Name=Clean Daylight Positive');
     expect(ricohOnly.content).toContain('ImageControl=Positive Film');
-    expect(ricohOnly.content).toContain('WBShift=A2,M1');
+    expect(ricohOnly.content).toContain('WBShift=A2,G1');
     expect(ricohOnly.content).toContain(`Fingerprint=${fingerprintRecipe(STARTER_RECIPES[0])}`);
     expect(ricohOnly.content).toContain('[Recipe 2]');
     expect(ricohOnly.content).toContain('Name=Soft Street Negative');
-    expect(ricohOnly.content).toContain('WBShift=B1,G2');
+    expect(ricohOnly.content).toContain('WBShift=B1,M2');
 
     const withFuji = exportGrkitRecipesTxt([STARTER_RECIPES[2]]);
     expect(withFuji.exportedCount).toBe(1);
@@ -36,7 +36,7 @@ describe('GRKit v1.6.0 RECIPES.TXT, Menu Card, and JSON exporters', () => {
     expect(card.text).toContain('Neutral Chrome Everyday — Fujifilm X100V');
     expect(card.text).toContain('Classic Chrome');
     expect(card.text).toContain(card.fingerprint);
-    expect(formatWbShiftText(STARTER_RECIPES[2])).toBe('R2 M1');
+    expect(formatWbShiftText(STARTER_RECIPES[2])).toBe('R +2, B -1');
 
     const jsonStr = exportRecipeJson(STARTER_RECIPES[0]);
     const parsed: unknown = JSON.parse(jsonStr);
