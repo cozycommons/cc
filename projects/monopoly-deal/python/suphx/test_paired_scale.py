@@ -118,3 +118,33 @@ class ProtocolTest(unittest.TestCase):
         self.args.boat_ttl = 3601
         with self.assertRaises(ValueError):
             p.boat_plan(self.args)
+
+    def test_resumed_export_cannot_buy_more_hours(self):
+        from types import SimpleNamespace
+        from .v2_fleet_export import Fleet, Refused
+
+        worker = SimpleNamespace(args=SimpleNamespace(out=self.root, ttl=3600), live={}, say=lambda _: None)
+        for _ in range(10):
+            Fleet._reserve_budget(worker)
+        with self.assertRaises(Refused):
+            Fleet._reserve_budget(worker)
+
+    def test_gpu_claim_and_release_on_failure_without_running_any_job(self):
+        import subprocess
+        from unittest.mock import Mock, patch
+        from .scale_runner import gpu_chunk
+
+        bid = Mock(stdout='{"bid":{"id":"gpu-1"}}', returncode=0)
+        with patch("subprocess.run", side_effect=[bid, None, subprocess.CalledProcessError(75, "lane"), None]) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                gpu_chunk(Path("fleet_queue.py"), "small", ["python", "train"])
+            calls = [call.args[0] for call in run.call_args_list]
+            self.assertIn("bid", calls[0])
+            self.assertIn("claim", calls[1])
+            self.assertEqual(calls[2][:2], ["lane", "run"])
+            self.assertIn("20", calls[2])
+            self.assertEqual(calls[3][-3:], ["release", "--id", "gpu-1"])
+        with patch("subprocess.run", return_value=Mock(stdout="no", returncode=3)) as run:
+            with self.assertRaises(SystemExit):
+                gpu_chunk(Path("fleet_queue.py"), "small", ["python", "train"])
+            run.assert_called_once()

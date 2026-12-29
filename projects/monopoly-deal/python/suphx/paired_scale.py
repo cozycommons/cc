@@ -63,7 +63,7 @@ def boat_plan(args: argparse.Namespace) -> dict:
     flags = f"--engine {args.search} --eps 0.05 --max-actions 128 --opponents {OPPONENTS}"
     command = ["python", "-m", "python.suphx.v2_fleet_export", args.ruleset, str(args.players),
                str(args.games_target), "--shards", str(count), "--parallel", str(parallel), "--ttl", str(ttl),
-               "--retries", "0", "--obs-version", "3", "--seed", str(EXPORT_SEED), "--first-game", str(FIRST_GAME),
+               "--retries", "0", "--paired-budget", "--obs-version", "3", "--seed", str(EXPORT_SEED), "--first-game", str(FIRST_GAME),
                "--binary", str(args.binary), "--model", str(args.live), "--out", str(args.out / "data"),
                "--export-flags", flags]
     return {"command": command, "shards": [asdict(s) for s in shards], "vm_seconds": count * ttl,
@@ -165,6 +165,25 @@ def prepare(args: argparse.Namespace) -> dict:
     dataset = dataset_manifest(paths, data)
     if dataset["games"] < args.games_target:
         raise ValueError(f"only {dataset['games']} distinct games for a target of {args.games_target}")
+    design_path = args.out / "design.json"
+    if design_path.exists():
+        design_lock = read_lock(design_path)
+        if any(design_lock[k] != v for k, v in plan.items()):
+            raise ValueError("settings differ from pre-export design")
+        manifest = json.loads((args.out / "data/manifest.json").read_text(encoding="utf-8"))
+        expected = {s["name"]: s for s in plan["boat"]["shards"]}
+        if (manifest["plan"]["inputs"] != {"md-arena": design_lock["binary_sha256"],
+                                           "model.mdsw": plan["live"]["sha256"]}
+                or set(expected) != {p.name for p in paths}):
+            raise ValueError("wrong Boat inputs")
+        for path, shard, lo, hi in zip(paths, dataset["shards"], data.first[:-1], data.first[1:], strict=True):
+            item = expected[path.name]
+            start = item["first_game"]
+            if (manifest["shards"][path.name]["sha256"] != shard["sha256"]
+                    or not np.array_equal(np.unique(data.game[lo:hi]), np.arange(start, start + item["games"]))):
+                raise ValueError("Boat shard hash or game range differs from plan")
+        plan["export_manifest"] = manifest
+        plan["design_sha256"] = design_lock["sha256"]
     plan["dataset"] = dataset
     plan["commands"] = commands(plan, paths, args.out)
     protocol = lock(args.out / "protocol.json", plan)
