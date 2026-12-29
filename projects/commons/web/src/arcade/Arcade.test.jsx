@@ -691,6 +691,91 @@ it('renders classic Flash/WASM games with authentic controls, aspect ratio, and 
  expect(await screen.findByDisplayValue(/coop=zomb1234&role=guest/)).toBeInTheDocument();
 });
 
+async function hostBoxhead({expired = false} = {}) {
+ const game = {id: 'boxhead-2play', title: 'Boxhead', kind: 'flash', coop: true};
+ shared.bundle = {installed: true, games: [game]};
+ let launches = 0;
+ let rooms = 0;
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => {
+  if (url.endsWith('/sessions')) {
+   const id = 'run-' + ++launches;
+   return {ok: true, json: async () => ({...game, id, game: game.id})};
+  }
+  if (url.endsWith('/coop/rooms')) {
+   const room = 'invite' + ++rooms;
+   return {ok: true, json: async () => ({room, game_id: game.id})};
+  }
+  if (url.includes('/coop/signal?')) {
+   if (expired && rooms === 1) return {ok: false, status: 404, json: async () => ({detail: 'Unknown co-op room'})};
+   return {ok: true, json: async () => ({messages: [], next: 0})};
+  }
+  return base(url, options);
+ });
+ vi.stubGlobal('MessageChannel', class {
+  port1 = {postMessage: vi.fn(), close: vi.fn()};
+  port2 = {};
+ });
+ renderArcade('/arcade?game=boxhead-2play');
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ const frame = await screen.findByTitle('Boxhead game');
+ fireEvent.click(screen.getByRole('button', {name: 'Host Co-op'}));
+ fireEvent.click(screen.getByRole('button', {name: 'Open Co-op Room'}));
+ await screen.findByDisplayValue(/coop=invite1&role=guest/);
+ return frame;
+}
+
+function readyBoxhead(frame) {
+ vi.spyOn(frame.contentWindow, 'focus').mockImplementation(() => {});
+ const post = vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+ fireEvent(window, new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'}}));
+ return post;
+}
+
+it('lets the host replace an unknown room from the drawer without restarting', async () => {
+ const frame = await hostBoxhead({expired: true});
+ readyBoxhead(frame);
+ fireEvent.click(await screen.findByRole('button', {name: 'Open Co-op Room'}));
+ expect(await screen.findByDisplayValue(/coop=invite2&role=guest/)).toBeInTheDocument();
+ expect(screen.getByTitle('Boxhead game')).toBe(frame);
+});
+
+it('reconnects the host after the same frame reloads', async () => {
+ const frame = await hostBoxhead();
+ const post = readyBoxhead(frame);
+ const handshakes = () => post.mock.calls.filter(([data]) => data.type === 'arcade-coop-host');
+ await waitFor(() => expect(handshakes()).toHaveLength(1));
+ for (const type of ['arcade-ready', 'arcade-input-ready']) {
+  fireEvent(window, new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type}}));
+ }
+ await waitFor(() => expect(handshakes()).toHaveLength(2));
+});
+
+it.each(['New game', 'Play again'])('keeps the invitation and negotiates with the next frame on %s', async action => {
+ const frame = await hostBoxhead();
+ const first = readyBoxhead(frame);
+ const handshake = expect.objectContaining({type: 'arcade-coop-host'});
+ await waitFor(() => expect(first).toHaveBeenCalledWith(handshake, 'http://localhost:8000', expect.any(Array)));
+ if (action === 'Play again') {
+  fireEvent(window, new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-result'}}));
+ }
+ fireEvent.click(screen.getByRole('button', {name: action}));
+ await waitFor(() => expect(frame).not.toBeInTheDocument());
+ expect(screen.getByDisplayValue(/coop=invite1&role=guest/)).toBeInTheDocument();
+ const second = readyBoxhead(screen.getByTitle('Boxhead game'));
+ await waitFor(() => expect(second).toHaveBeenCalledWith(handshake, 'http://localhost:8000', expect.any(Array)));
+ expect(fetch.mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
+});
+
+it('closes the hosted room on leaving the game, but keeps it when the drawer closes', async () => {
+ await hostBoxhead();
+ fireEvent.click(screen.getByRole('button', {name: 'Close'}));
+ const closed = () => fetch.mock.calls.some(([url, options]) => url.endsWith('/coop/rooms/invite1') && options.method === 'DELETE');
+ expect(closed()).toBe(false);
+ fireEvent.click(screen.getByRole('button', {name: /All Games/}));
+ await waitFor(() => expect(closed()).toBe(true));
+});
+
 it('displays Mods & Previews recipes with TTL states and launches ready builds by pinned digest', async () => {
  const digest = 'a'.repeat(64);
  shared.bundle = {

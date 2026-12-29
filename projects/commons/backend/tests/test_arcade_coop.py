@@ -53,6 +53,9 @@ def test_coop_room_and_webrtc_signaling_exchange():
     assert len(host_poll2["messages"]) == 1
     assert host_poll2["messages"][0]["kind"] == "answer"
     assert host_poll2["next"] == 3
+    app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="bob")
+    refreshed = client.get("/arcade/coop/signal?room=zombies1&for=guest&since=0").json()
+    assert not any(msg["kind"] == "offer" for msg in refreshed["messages"])
 
 
 def test_coop_hub_sweeps_idle_rooms():
@@ -121,8 +124,8 @@ def test_coop_oversize_signal_cannot_claim_guest_or_enter_buffer() -> None:
 def test_coop_room_limit_leaves_capacity_for_others() -> None:
     client = _client()
     for index in range(1, MAX_ROOMS_PER_USER):
-        assert client.post(ROOMS, json={**ROOM, "room": f"room{index}"}).status_code == 200
-    assert client.post(ROOMS, json={"game_id": "boxhead-2play"}).status_code == 429
+        assert client.post(ROOMS, json={"game_id": f"game-{index}", "room": f"room{index}"}).status_code == 200
+    assert client.post(ROOMS, json={"game_id": "another-game"}).status_code == 429
     client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="bob")
     created = client.post(ROOMS, json={"game_id": "boxhead-2play"})
     assert created.status_code == 200
@@ -144,3 +147,44 @@ def test_coop_connection_helpers_go_only_to_the_room() -> None:
     client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="eve")
     for role in ("host", "guest"):
         assert client.get(SIGNAL, params={"room": "zombies1", "for": role, "ice": "1"}).status_code == 403
+
+
+def test_reopening_replaces_only_the_hosts_room_for_that_game() -> None:
+    client = _client()
+    assert client.post(ROOMS, json={"game_id": "other", "room": "keep"}).status_code == 200
+    client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="bob")
+    assert client.post(ROOMS, json={**ROOM, "room": "bobs"}).status_code == 200
+    assert client.get(SIGNAL, params={"room": "zombies1"}).status_code == 200
+    client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    for index in range(MAX_ROOMS_PER_USER + 1):
+        assert client.post(ROOMS, json={**ROOM, "room": f"new{index}"}).status_code == 200
+    assert client.get(SIGNAL, params={"room": "zombies1", "for": "host"}).status_code == 404
+    assert {r["room"] for r in client.get(ROOMS).json()["rooms"]} == {"keep", "bobs", f"new{MAX_ROOMS_PER_USER}"}
+
+
+def test_only_the_host_can_close_a_room() -> None:
+    client = _client()
+    client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="bob")
+    assert client.delete(f"{ROOMS}/zombies1").status_code == 403
+    assert client.get(SIGNAL, params={"room": "zombies1"}).status_code == 200
+    client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    assert client.delete(f"{ROOMS}/zombies1").status_code == 204
+    assert client.get(SIGNAL, params={"room": "zombies1", "for": "host"}).status_code == 404
+
+
+def test_refresh_waits_for_a_fresh_offer_without_rewinding_the_signal_cursor() -> None:
+    hub = CoopHub()
+    hub.create_room("boxhead-2play", "alice", "Alice", code="room")
+    hub.post_signal("room", "host", "offer", {"attempt": "first"}, user_id="alice")
+    hub.post_signal("room", "host", "offer", {"attempt": "second"}, user_id="alice")
+    hub.post_signal("room", "guest", "answer", {"attempt": "first"}, user_id="bob")
+    offers, cursor = hub.poll_signals("room", "guest", user_id="bob")
+    assert [m["payload"]["attempt"] for m in offers] == ["second"]
+    assert cursor == 3
+    hub.post_signal("room", "guest", "answer", {"attempt": "second"}, user_id="bob")
+    assert hub.poll_signals("room", "guest", user_id="bob") == ([], 4)
+    assert hub.poll_signals("room", "host", since=cursor, user_id="alice")[0][0]["kind"] == "answer"
+    hub.post_signal("room", "host", "offer", {"attempt": "fresh"}, user_id="alice")
+    offers, cursor = hub.poll_signals("room", "guest", since=4, user_id="bob")
+    assert [m["payload"]["attempt"] for m in offers] == ["fresh"]
+    assert cursor == 5
