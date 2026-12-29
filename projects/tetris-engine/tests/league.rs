@@ -720,6 +720,60 @@ fn json_play_keeps_every_garbage_batch_on_its_own_clock() {
     let error = ask(play_json, &json!({"state": unknown, "inputs": ["hard_drop"]})).unwrap_err();
     assert!(error.contains("without a hole_hint"), "{error}");
     assert_eq!(play(&unknown, &["left"])["lock"], Value::Null, "only the rise needs the hole");
+    assert_eq!(play(&unknown, &[])["rise_if_no_clear"], 2);
+}
+
+#[test]
+fn json_play_previews_rise_if_no_clear_with_cap_and_delay() {
+    let batch = |lines, grace, hole| json!({"lines": lines, "grace_ms": grace, "hole_hint": hole});
+    let garbage = json!([batch(6, 0, 9), batch(4, 334, 4), batch(1, 900, 1)]);
+    let board =
+        ["###....###", "####...###", "###.######", "###.######", "###.######", "###.######"];
+    let state = season_2(&board, "LOISZTJ", json!({"garbage_rows": 4, "garbage": garbage}));
+
+    assert_eq!(play(&state, &[])["rise_if_no_clear"], 8, "10 ready rows cap at 8");
+    let short =
+        ask(play_json, &json!({"state": state, "inputs": [], "config": {"ms_per_piece": 200}}))
+            .unwrap();
+    assert_eq!(short["rise_if_no_clear"], 6, "the 334 ms batch has not arrived at 200 ms");
+
+    let blocked = season_2(&[], "OOOOOOO", json!({"garbage": [batch(3, 900, 1), batch(5, 0, 2)]}));
+    assert_eq!(
+        play(&blocked, &[])["rise_if_no_clear"],
+        0,
+        "a delayed front batch holds back later batches in queue order"
+    );
+
+    // Clearing holds every batch back while keeping the 8-row preview for the next piece.
+    let cleared = play(&state, &["right", "hard_drop"]);
+    assert_eq!(cleared["lock"]["outcome"]["lines"], 1);
+    assert_eq!(cleared["lock"]["outcome"]["garbage_risen"], 0);
+    assert_eq!(cleared["rise_if_no_clear"], 8);
+    assert_eq!(
+        cleared["lock"]["position"]["garbage"],
+        json!([batch(6, 0, 9), batch(4, 0, 4), batch(1, 300, 1)])
+    );
+
+    // Locking without a clear raises 8 rows and leaves 3 queued (2 ready, 1 delayed).
+    let no_clear = play(&state, &["left", "left", "left", "hard_drop"]);
+    assert_eq!(no_clear["lock"]["outcome"]["lines"], 0);
+    assert_eq!(no_clear["lock"]["outcome"]["garbage_risen"], 8);
+    assert_eq!(no_clear["rise_if_no_clear"], 3);
+    assert_eq!(no_clear["lock"]["position"]["garbage"], json!([batch(2, 0, 4), batch(1, 300, 1)]));
+    assert_eq!(play(&no_clear["lock"]["position"], &[])["rise_if_no_clear"], 3);
+
+    // Top-out or no next piece previews zero rise.
+    let last = season_2(&[], "O", json!({"garbage": [batch(10, 0, 2)]}));
+    assert_eq!(play(&last, &[])["rise_if_no_clear"], 8);
+    assert_eq!(play(&last, &["hard_drop"])["rise_if_no_clear"], 0);
+
+    // Non-mutating kernel check.
+    let mut kernel = league(&[]);
+    receive(&mut kernel, 10, None);
+    let before = kernel.key();
+    assert_eq!(kernel.rise_if_no_clear(333), 0);
+    assert_eq!(kernel.rise_if_no_clear(334), 8);
+    assert_eq!(kernel.key(), before);
 }
 
 #[test]
@@ -780,6 +834,7 @@ fn json_play_follows_the_kernel_through_whole_games() {
             assert_eq!(lock["played"], json!(choice.choice));
             assert_eq!(reply["top_out"], json!(game.top_out));
             assert_eq!(reply["surge_charge"], json!(game.surge_charge));
+            assert_eq!(reply["rise_if_no_clear"], json!(game.rise_if_no_clear(600)));
             position = lock["position"].clone();
             assert_eq!(position["hold"], json!(game.hold));
             assert_eq!(position["garbage"], json!(game.garbage.batches().collect::<Vec<_>>()));

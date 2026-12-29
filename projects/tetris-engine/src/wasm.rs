@@ -167,6 +167,8 @@ struct Play {
     /// The back-to-back level as the game shows it, and the lines it has stored for a surge.
     b2b_level: u16,
     surge_charge: u16,
+    /// Garbage rows that would rise if the active piece locked after `ms_per_piece` without a clear.
+    rise_if_no_clear: u8,
     lock: Option<Lock>,
     top_out: Option<TopOut>,
 }
@@ -224,6 +226,7 @@ fn play(state: &GameState, inputs: &[Action], ms: u32) -> Result<Play, String> {
         blocked,
         b2b_level: now.b2b_level(),
         surge_charge: now.surge_charge,
+        rise_if_no_clear: now.rise_if_no_clear(ms),
         lock,
         top_out: now.top_out,
     })
@@ -342,7 +345,7 @@ mod tests {
                 let counts = [combo, b2b].map(|count| json!(cap.min(count + clears)));
                 assert_eq!([&state["combo"], &state["b2b"]], [&counts[0], &counts[1]]);
                 let again = play(&state, &[]).unwrap();
-                for level in ["b2b_level", "surge_charge"] {
+                for level in ["b2b_level", "surge_charge", "rise_if_no_clear"] {
                     assert_eq!(again[level], after[level], "{level} survives the round trip");
                 }
             }

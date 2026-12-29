@@ -95,6 +95,47 @@ test('plays League Season 2 inputs that the explanation then judges', () => {
   assert.throws(() => engine.play({ state: { ...state, ruleset_version: 1 }, inputs: [] }), /unsupported/)
 })
 
+test('previews rise_if_no_clear with the 8-row cap, queue order and elapsed time', () => {
+  const garbage = [
+    { lines: 6, grace_ms: 0, hole_hint: 9 },
+    { lines: 4, grace_ms: 334, hole_hint: 4 },
+    { lines: 1, grace_ms: 900, hole_hint: 1 },
+  ]
+  const state = {
+    ruleset: 'tetrio_league', ruleset_version: 2, pieces_placed: 14,
+    board: ['###....###', '####...###', ...well(4, '###.######')],
+    garbage_rows: 4, active: 'L', queue: [...'OISZTJ'], garbage,
+  }
+  assert.equal(engine.play({ state, inputs: [] }).rise_if_no_clear, 8)
+  assert.equal(engine.play({ state, inputs: [], config: { ms_per_piece: 200 } }).rise_if_no_clear, 6)
+
+  const delayedFront = {
+    ...state, board: [], garbage_rows: 0,
+    garbage: [{ lines: 3, grace_ms: 900, hole_hint: 1 }, { lines: 5, grace_ms: 0, hole_hint: 2 }],
+  }
+  assert.equal(engine.play({ state: delayedFront, inputs: [] }).rise_if_no_clear, 0)
+
+  const cleared = engine.play({ state, inputs: ['right', 'hard_drop'] })
+  assert.equal(cleared.lock.outcome.lines, 1)
+  assert.equal(cleared.lock.outcome.garbage_risen, 0)
+  assert.equal(cleared.rise_if_no_clear, 8)
+  assert.deepEqual(cleared.lock.position.garbage, [
+    { lines: 6, grace_ms: 0, hole_hint: 9 },
+    { lines: 4, grace_ms: 0, hole_hint: 4 },
+    { lines: 1, grace_ms: 300, hole_hint: 1 },
+  ])
+
+  const noClear = engine.play({ state, inputs: ['left', 'left', 'left', 'hard_drop'] })
+  assert.equal(noClear.lock.outcome.lines, 0)
+  assert.equal(noClear.lock.outcome.garbage_risen, 8)
+  assert.equal(noClear.rise_if_no_clear, 3)
+  assert.deepEqual(noClear.lock.position.garbage, [
+    { lines: 2, grace_ms: 0, hole_hint: 4 },
+    { lines: 1, grace_ms: 300, hole_hint: 1 },
+  ])
+  assert.equal(engine.play({ state: noClear.lock.position, inputs: [] }).rise_if_no_clear, 3)
+})
+
 test('replays the position after a clear with combo and b2b at their cap', () => {
   const quad = ['rotate_cw', ...Array(5).fill('right'), 'hard_drop']
   for (const chain of [{ combo: 1000 }, { b2b: 1000 }, { combo: 1000, b2b: 1000 }]) {
