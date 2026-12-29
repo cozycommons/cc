@@ -62,6 +62,24 @@ PLAN_ARGS = ("ablation", "batch_size", "buffer_mb", "epochs", "evals_per_epoch",
              "value_label_smoothing", "td_lambda", "distill_alpha", "distill_temp")
 
 
+COMPOSITE_WEIGHTS = {"brier_clean": 1.0, "policy_kl": 0.002, "regret_pp": 0.001, "ece_clean": 0.02}
+POLICY_TEMPERATURES = (1.0, 0.5, 2.0, 4.0, 8.0)
+
+
+def composite(brier_clean: Optional[float], policy_kl: Optional[float], regret_pp: Optional[float],
+              ece_clean: Optional[float]) -> Optional[float]:
+    """Lower is better. Missing validation evidence cannot win by dropping a penalty."""
+    values = (brier_clean, policy_kl, regret_pp, ece_clean)
+    if any(v is None or not math.isfinite(v) for v in values):
+        return None
+    return sum(w * v for w, v in zip(COMPOSITE_WEIGHTS.values(), values))
+
+
+def policy_temperature(kl: Dict[float, Optional[float]]) -> Optional[float]:
+    """Temperature giving the smallest searched KL. Values above one suggest softening."""
+    return min((t for t, v in kl.items() if v is not None and math.isfinite(v)), key=kl.get, default=None)
+
+
 class Stopped(BaseException):
     """A stop signal arrived before training began, so there is nothing to save."""
 
@@ -116,6 +134,8 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--out", type=Path, required=True, help="directory for checkpoints and train-v2.jsonl")
     parser.add_argument("--init", type=Path,
                         help="warm start from a v1/v2/v3 checkpoint, or an MDSW1, MDSW2 or MDSW3 file")
+    parser.add_argument("--select-metric", choices=("val_brier_clean", "composite"), default="val_brier_clean",
+                        help="composite also ranks all validation checkpoints for best_ship.pt")
     parser.add_argument("--resume", action="store_true", help="continue from <out>/last.pt if it exists")
     parser.add_argument("--ablation", choices=tuple(ABLATIONS), default="full")
     parser.add_argument("--max-minutes", type=float, help="save and stop cleanly before this much time has passed")
@@ -487,7 +507,10 @@ def decision_scores(out: OutputV2, batch: BatchV2, args: argparse.Namespace,
     logp = F.log_softmax(pooled, -1)
     probs = torch.where(legal_group, logp.exp(), 0.0)
     entropy = (-(probs * torch.where(legal_group, logp, 0.0)).sum(1)).clamp(min=0.0)
-    return {"policy_kl": (policy_kl(target.pi, pooled) * soft, soft),
+    top = pooled.topk(min(2, pooled.shape[1]), dim=1).values
+    margin = (top[:, 0] - top[:, -1]) * contested
+    grid = {f"temp_{t}": (policy_kl(target.pi, pooled / t) * soft, soft) for t in POLICY_TEMPERATURES}
+    return {**grid, "logit_margin": (margin, contested), "policy_kl": grid["temp_1.0"],
             "top1": (same[:, 0].float(), torch.ones_like(soft)),
             "top1_search": ((pick[:, 0] == best.argmax(1)) * soft, soft),
             "regret": (torch.where(rated > 0, gap, 0.0), rated),
@@ -544,6 +567,10 @@ def validate(model: DealSuphxNetV2, data: ShardDataset, rows: np.ndarray, args: 
                 "val_clean_rows": clean_report["decisions"], "val_fully_clean_rows": int(fully_clean.sum()),
                 "val_brier_base": report["base_rate_brier"], "val_ece": report["ece"],
                 "calibration": report["bins"]})
+    row["val_policy_temperature"] = policy_temperature({t: row.pop(f"val_temp_{t}") for t in POLICY_TEMPERATURES})
+    regret = row["val_regret"]
+    row["val_composite"] = composite(row["val_brier_clean"], row["val_policy_kl"],
+                                     None if regret is None else 100 * regret, row["val_ece_clean"])
     return row
 
 
@@ -630,6 +657,7 @@ class Trainer:
                 f"cannot resume: checkpoint trainer_schema_version={saved.get('trainer_schema_version')!r} "
                 f"does not match current trainer_schema_version={TRAINER_SCHEMA_VERSION}; "
                 "start a fresh run (optionally with --init) instead")
+        saved.setdefault("select_metric", "val_brier_clean")
         saved.setdefault("obs_dim", self.raw_model.config.obs_dim)
         now = self._fingerprint()
         keys = list(dict.fromkeys([*saved, *now]))
@@ -659,6 +687,7 @@ class Trainer:
 
     def _fingerprint(self) -> Dict[str, Any]:
         settings = {name: getattr(self.args, name) for name in PLAN_ARGS}
+        settings["select_metric"] = self.args.select_metric
         return plain({"trainer_schema_version": TRAINER_SCHEMA_VERSION, **settings,
                       "teacher_ckpt": self._teacher_fp, "obs_dim": self.data.obs_dim,
                       "samples": len(self.data), "record_bytes": self.data.bytes_of(), "shards": self.data.shard_ids})
@@ -713,6 +742,8 @@ class Trainer:
             select = {"best_value": value_key, "best_policy": "val_policy", "best_joint": "val_total"}
         else:
             select = {"best_stage2_policy": "val_policy"}
+        if self.args.select_metric == "composite":
+            select["best_composite"] = "val_composite"
         for name, key in select.items():
             if row[key] is None or not math.isfinite(row[key]) or row[key] >= best.get(name, math.inf):
                 continue
@@ -852,7 +883,14 @@ class Trainer:
                     return False
                 self.state.update(epoch=self.state["epoch"] + 1, batch=0, evaluated=False)
             if self.state["stage"] == 2 or not self.args.stage2_policy_epochs:
-                if self.state["stage"] == 2:
+                if self.args.select_metric == "composite":
+                    best = self.state["best"]
+                    if "best_composite" not in best:
+                        raise ValueError("composite selection needs clean outcomes and rated searched decisions")
+                    self._copy_checkpoint("best_composite", "best_ship")
+                    best.update(best_ship=best["best_composite"], ship_source="best_composite.pt",
+                                ship_value_metric="val_composite")
+                elif self.state["stage"] == 2:
                     self._select_ship()
                 self._save("last", {}, training=True)
                 self.log.write("done", self.steps, dict(self.state["best"]))
@@ -959,6 +997,7 @@ def _run(args: argparse.Namespace, stop: StopSignals) -> Path:
     stop.loading = False
     if not trainer.run():
         return last
-    ship = args.out / ("best_ship.pt" if args.stage2_policy_epochs else "best_joint.pt")
+    use_ship = args.stage2_policy_epochs or args.select_metric == "composite"
+    ship = args.out / ("best_ship.pt" if use_ship else "best_joint.pt")
     print(ship if ship.exists() else last)
     return ship

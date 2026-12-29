@@ -22,7 +22,7 @@ from .layout import ACTION_KINDS
 from .metrics import calibration, clustered_mean_ci
 from .v2_dataset import BatchV2, ShardDataset
 from .v2_model import DealSuphxNetV2, warm_start
-from .v2_train import add_target_args, decision_scores
+from .v2_train import POLICY_TEMPERATURES, add_target_args, composite, decision_scores, policy_temperature
 
 DECISION_AT = 8
 SETTLE_DEBT = ACTION_KINDS.index("SettleDebt")
@@ -31,7 +31,7 @@ _SLOTS = {0: "MainTurn", 1: "RespondJsn", 2: "PayDebt", 7: "Discard"}
 ROWS = ("overall", *PHASES, "tight_race")
 
 METRICS = ("val_brier", "val_ece", "val_policy_kl", "val_top1_search", "val_regret_pp", "regret_coverage",
-           "val_belief_bce")
+           "val_belief_bce", "composite", "policy_temperature", "logit_margin")
 CALIBRATION = ("clean_rows", "brier_clean", "ece_clean", "fully_clean_rows", "brier_fully_clean",
                "ece_fully_clean", "spoiled_rows", "brier_spoiled")
 _MEANS = {"val_brier": "brier", "val_policy_kl": "policy_kl", "val_top1_search": "top1_search",
@@ -144,6 +144,10 @@ def summarize(scores: Scores, on: np.ndarray, games: np.ndarray, won: np.ndarray
     errors = chance[mask] - won[mask]
     row["spoiled_rows"] = len(errors)
     row["brier_spoiled"] = float(np.mean(errors**2)) if len(errors) else None
+    row["logit_margin"] = _mean(scores["logit_margin"], on, 1.0)
+    row["policy_temperature"] = policy_temperature({
+        t: _mean(scores[f"temp_{t}"], on, 1.0) for t in POLICY_TEMPERATURES})
+    row["composite"] = composite(row["brier_clean"], row["val_policy_kl"], row["val_regret_pp"], row["ece_clean"])
     return row
 
 
@@ -202,7 +206,7 @@ def render(result: Dict[str, Any]) -> str:
             continue
         best = {}
         for metric in METRICS:
-            if metric == "regret_coverage":
+            if metric in ("regret_coverage", "policy_temperature", "logit_margin"):
                 continue
             values = [m[metric] for m in row["models"].values() if m[metric] is not None]
             best[metric] = (max if metric in _HIGHER else min)(values) if len(values) > 1 else None
