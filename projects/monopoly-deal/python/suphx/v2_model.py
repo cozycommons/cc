@@ -93,6 +93,8 @@ class DealSuphxNetV2(nn.Module):
         if config.oracle_dim:
             self.oracle_critic = nn.Sequential(
                 nn.Linear(h + config.oracle_dim, h // 2), nn.SiLU(), nn.Linear(h // 2, 1))
+            nn.init.orthogonal_(self.oracle_critic[-1].weight, gain=0.01)
+            nn.init.zeros_(self.oracle_critic[-1].bias)
 
     @torch.no_grad()
     def zero_aux(self) -> None:
@@ -172,6 +174,8 @@ class DealSuphxNetV2(nn.Module):
     def freeze_for_policy(self) -> None:
         for part in (self.trunk, self.value_head, self.belief_head, self.aux_head):
             part.requires_grad_(False)
+        if hasattr(self, "oracle_critic"):
+            self.oracle_critic.requires_grad_(False)
 
     def train(self, mode: bool = True) -> "DealSuphxNetV2":
         """Frozen parts stay in eval mode, so the policy trains on the features it will see in play."""
@@ -282,8 +286,11 @@ def warm_start(path: Path, features: bool = True, fusion: bool = True,
         w = state["trunk.0.weight"]
         pad = torch.zeros(w.shape[0], dst_obs - w.shape[1], dtype=w.dtype, device=w.device)
         state["trunk.0.weight"] = torch.cat([w, pad], dim=1)
+    dst_oracle = config.oracle_dim if oracle_dim is None else oracle_dim
+    if dst_oracle != config.oracle_dim:
+        state = {k: v for k, v in state.items() if not k.startswith("oracle_critic.")}
     config = replace(config, obs_dim=dst_obs, features=features, fusion=fusion,
-                     oracle_dim=config.oracle_dim if oracle_dim is None else oracle_dim,
+                     oracle_dim=dst_oracle,
                      dropout=config.dropout if dropout is None else dropout,
                      value_dropout=config.value_dropout if value_dropout is None else value_dropout)
     model = DealSuphxNetV2(config)

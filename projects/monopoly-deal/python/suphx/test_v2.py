@@ -635,6 +635,16 @@ class ModelTest(Case):
         self.assertEqual(config.oracle_dim, 0)
         self.assertFalse(any(k.startswith("oracle_critic.") for k in state))
 
+        loaded.freeze_for_policy()
+        self.assertFalse(any(p.requires_grad for p in loaded.oracle_critic.parameters()))
+        loaded.train()
+        self.assertFalse(loaded.oracle_critic.training)
+
+        stripped, _ = warm_start(ckpt, oracle_dim=0)
+        self.assertFalse(hasattr(stripped, "oracle_critic"))
+        stripped.eval()
+        torch.testing.assert_close(stripped(*inputs), base(*inputs))
+
     def test_warm_start_from_mdsw2_and_legacy_v2_zero_inits_aux(self) -> None:
         model = random_fusion(DealSuphxNetV2(ModelConfigV2(2, **SMALL)))
         with torch.no_grad():
