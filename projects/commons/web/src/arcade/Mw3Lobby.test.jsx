@@ -91,6 +91,15 @@ async function launched(isHost) {
 describe('Mw3Lobby', () => {
   beforeEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
+  it('lists aiming and holding breath alongside sprint', async () => {
+    serve(null);
+    open('/arcade/mw3');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Controls' }));
+    expect((await screen.findByText('Aim')).nextElementSibling).toHaveTextContent('Right click');
+    expect(screen.getByText('Hold breath while scoped').nextElementSibling).toHaveTextContent('Shift');
+    expect(screen.getByText('Sprint').nextElementSibling).toHaveTextContent('Shift');
+  });
+
   it('shows how the last match went', async () => {
     serve(null);
     recent = [
@@ -156,7 +165,9 @@ describe('Mw3Lobby', () => {
     const navigateTo = open('/arcade/mw2/mw3-rust-a1b2c3');
     fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
-    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('map')).toBe('mp_rust');
+    const { searchParams } = new URL(navigateTo.mock.calls[0][0]);
+    expect(searchParams.get('map')).toBe('mp_rust');
+    expect(searchParams.get('lobby')).toBe('mw2');
     expect(JSON.parse(localStorage.getItem('arcade.recent'))[0].id).toBe('mw2-maps');
   });
 
@@ -266,7 +277,7 @@ describe('Mw3Lobby', () => {
 
   it('starts the match for the host with the room settings, and keeps tokens out of the query', async () => {
     const { url, query, hash } = await launched(true);
-    expect(query).toEqual({ play: '1', room: 'mw3-dome-a1b2c3', map: 'mp_dome', gametype: 'war', bots: '6', bot_skill: 'hard', name: 'Price' });
+    expect(query).toEqual({ play: '1', lobby: 'mw3', room: 'mw3-dome-a1b2c3', map: 'mp_dome', gametype: 'war', bots: '6', bot_skill: 'hard', name: 'Price' });
     expect(hash).toEqual({
       profile: 'wp.me', fridge_api: '/arcade/w/wl.tok/arcade/mw2/fridge',
       relay: 'wss://api.example.test/arcade/relay/mw3-dome-a1b2c3', relay_ticket: 'or.ticket.sig', role: 'host',
