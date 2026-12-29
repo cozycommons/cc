@@ -734,6 +734,30 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_records_keep_each_paired_prefix_and_the_selected_move() {
+        let net = SuphxNet::from_bytes(&synthetic_v3(Ruleset::NoMercy, 2, Quant::F32, 3)).unwrap();
+        let bot = contender("gen2+adaptive", &Arc::new(net)).unwrap().bot;
+        let export = default_export(true, 5, 0, 0.0, 128);
+        let state = GameState::new(Ruleset::NoMercy, 2, 29);
+        let legal = state.legal_actions();
+        let rating = bot.rate(&state, &legal, &[]);
+        let study = rating.study.as_ref().unwrap();
+        assert!(valid_shortlist(study) && study.picks.contains(&rating.best));
+        let mut bytes = Vec::new();
+        export.record(&bot, &state, &legal, &rating, &mut bytes);
+        assert_eq!(word(&bytes[6..]), rating.best);
+        assert_ne!(word(&bytes[14..]) & SEARCHED as usize, 0);
+        let rows = &bytes[HEAD + 2 * OBS_DIM_V3 + (2 * ACT_DIM + CODE_DIM) * legal.len()..];
+        for (k, &i) in study.picks.iter().enumerate() {
+            let row = &rows[12 * i..];
+            assert_eq!(float(row), (study.odds(0)[0] + study.gains[k].0) as f32);
+            assert_eq!(float(&row[4..]), study.gains[k].1 as f32);
+            assert_eq!(word(&row[8..]), study.shared[k]);
+            assert!(word(&row[8..]) > 1);
+        }
+    }
+
+    #[test]
     fn a_capped_halving_export_keeps_all_six_paired_estimates() {
         let net = SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 4, Quant::F32, 7)).unwrap();
         let bot = contender("gen3+halving+window=100", &Arc::new(net)).unwrap().bot;

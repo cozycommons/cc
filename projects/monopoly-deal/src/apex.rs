@@ -3761,14 +3761,10 @@ impl ApexBot {
             })
             .collect();
         let seed = state_key(&blind, &read.belief.jsn) ^ state.turn_number as u64;
-        let worlds = (0..worlds)
-            .map(|w| {
-                let mut rng = Rng::from_seed(mix(seed ^ w as u64));
-                (read.sample_world(state, &mut rng), rng.next_u64())
-            })
-            .collect();
         let runs = picks.iter().map(|_| Vec::new()).collect();
-        Playouts { bot: self, me, read, lines, worlds, runs }
+        let mut games = Playouts { bot: self, me, read, lines, seed, worlds: Vec::new(), runs };
+        games.extend_worlds(state, worlds);
+        games
     }
 
     /// Win-odds logit for a planner utility. The planner is too hopeful, more so at bigger tables, so
@@ -4609,6 +4605,7 @@ pub(crate) struct Playouts<'a> {
     me: usize,
     read: Read,
     lines: Vec<Vec<Action>>,
+    seed: u64,
     worlds: Vec<(GameState, u64)>,
     /// One game per pick and world, as far as it has been played.
     runs: Vec<Vec<Run>>,
@@ -4625,6 +4622,14 @@ struct Run {
 }
 
 impl Playouts<'_> {
+    /// Sample only the new prefix requested by the next pass, with the same seeds as one full batch.
+    pub(crate) fn extend_worlds(&mut self, state: &GameState, end: usize) {
+        self.worlds.extend((self.worlds.len()..end).map(|w| {
+            let mut rng = Rng::from_seed(mix(self.seed ^ w as u64));
+            (self.read.sample_world(state, &mut rng), rng.next_u64())
+        }));
+    }
+
     /// Plays `picks` on for one more round in the worlds of `span`: until their owner's next turn starts. Then asks
     /// the network, or the planner without one, who is winning. Returns the seat odds, owner first, for each pick
     /// and world. New worlds must come in order.
