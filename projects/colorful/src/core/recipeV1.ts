@@ -72,6 +72,8 @@ const RICOH_GR4_EFFECTS = [
 
 const RICOH_WB_MODES = [
   'Auto',
+  'Auto White Priority',
+  'Auto Warmth Priority',
   'Multi Auto',
   'Daylight',
   'Shade',

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Check, Copy, Link2, Save } from 'lucide-react';
+import { AlertTriangle, ArrowRightLeft, Check, Copy, Link2, Save, X } from 'lucide-react';
 import {
   CAMERAS,
   CAMERA_LIST,
@@ -13,6 +13,7 @@ import {
   type RecipeV1,
 } from '../../../src/core/recipeV1.ts';
 import { formatWbShiftText } from '../../../src/core/exporters.ts';
+import { translateRecipe, type TranslationResult } from '../../../src/core/translate.ts';
 
 interface RecipeEditorProps {
   readonly recipe: RecipeV1;
@@ -22,6 +23,7 @@ interface RecipeEditorProps {
   readonly saving: boolean;
   readonly onChange: (next: RecipeV1) => void;
   readonly onSave: () => void;
+  readonly onSaveTranslated: (translated: RecipeV1) => void;
   readonly onDuplicate: () => void;
   readonly onShare: () => void;
   readonly onNotify: (message: string) => void;
@@ -86,12 +88,14 @@ export function RecipeEditor({
   saving,
   onChange,
   onSave,
+  onSaveTranslated,
   onDuplicate,
   onShare,
   onNotify,
 }: RecipeEditorProps) {
   const [compatTarget, setCompatTarget] = useState<CameraId>(recipe.camera);
   const [copiedFp, setCopiedFp] = useState(false);
+  const [translateTarget, setTranslateTarget] = useState<CameraId | null>(null);
 
   const cameraDef = CAMERAS[recipe.camera];
   const fingerprint = useMemo(() => fingerprintRecipe(recipe), [recipe]);
@@ -99,6 +103,11 @@ export function RecipeEditor({
     () => checkCameraCompatibility(recipe, compatTarget),
     [recipe, compatTarget],
   );
+  const translationPreview: TranslationResult | null = useMemo(() => {
+    if (!translateTarget || translateTarget === recipe.camera) return null;
+    return translateRecipe(recipe, translateTarget);
+  }, [recipe, translateTarget]);
+
   const isMono = MONOCHROME_EFFECTS.has(recipe.look.effect);
   const usesKelvin = recipe.wb.mode === 'Color Temp' || recipe.wb.mode === 'Kelvin';
 
@@ -118,6 +127,7 @@ export function RecipeEditor({
     const adapted = adaptRecipeToCamera(recipe, targetCamera);
     onChange(adapted);
     setCompatTarget(targetCamera);
+    setTranslateTarget(null);
     if (report.issues.length > 0) {
       onNotify(`Switched to ${CAMERAS[targetCamera].label} (${report.issues.length} parameter adjustments).`);
     }
@@ -132,6 +142,8 @@ export function RecipeEditor({
       onNotify('Clipboard unavailable in this browser context.');
     }
   };
+
+  const otherCameras = CAMERA_LIST.filter((cam) => cam.id !== recipe.camera);
 
   return (
     <aside className="cf-card cf-editor" aria-label="Recipe controls">
@@ -165,6 +177,81 @@ export function RecipeEditor({
           ))}
         </div>
       </div>
+
+      <div className="cf-field">
+        <span className="cf-label">
+          <ArrowRightLeft size={12} aria-hidden="true" style={{ verticalAlign: 'text-bottom', marginRight: 4 }} />
+          Translate to another body (45° WB projection)
+        </span>
+        <div className="cf-filter-row" role="group" aria-label="Translate recipe target">
+          {otherCameras.map((cam) => (
+            <button
+              key={cam.id}
+              type="button"
+              className="cf-btn cf-btn-sm"
+              aria-pressed={translateTarget === cam.id}
+              onClick={() => setTranslateTarget((prev) => (prev === cam.id ? null : cam.id))}
+            >
+              Translate to {cam.shortLabel}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {translationPreview && (
+        <div className="cf-translate-box" role="region" aria-label="Translation preview">
+          <div className="cf-card-head">
+            <strong style={{ fontSize: 'var(--text-xs)' }}>
+              {CAMERAS[recipe.camera].shortLabel} → {CAMERAS[translationPreview.targetCamera].label}
+            </strong>
+            <button
+              type="button"
+              className="cf-btn cf-btn-sm cf-btn-quiet"
+              onClick={() => setTranslateTarget(null)}
+              aria-label="Close translation preview"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="cf-mono" style={{ fontSize: 12 }}>
+            {translationPreview.summary}
+          </div>
+          {translationPreview.fidelityNotes.length > 0 && (
+            <ul className="cf-ble-notes">
+              {translationPreview.fidelityNotes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          )}
+          <div className="cf-toolbar-group" style={{ marginTop: 6 }}>
+            <button
+              type="button"
+              className="cf-btn cf-btn-sm"
+              onClick={() => {
+                onChange(translationPreview.recipe);
+                setCompatTarget(translationPreview.targetCamera);
+                setTranslateTarget(null);
+                onNotify(`Applied translation to ${CAMERAS[translationPreview.targetCamera].label} in Studio.`);
+              }}
+            >
+              Apply in Studio
+            </button>
+            <button
+              type="button"
+              className="cf-btn cf-btn-sm cf-btn-primary"
+              disabled={!signedIn || saving}
+              onClick={() => {
+                onSaveTranslated(translationPreview.recipe);
+                setCompatTarget(translationPreview.targetCamera);
+                setTranslateTarget(null);
+              }}
+            >
+              <Save size={13} aria-hidden="true" />
+              {signedIn ? 'Save as new recipe' : 'Sign in to save'}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="cf-fp-row">
         <div>

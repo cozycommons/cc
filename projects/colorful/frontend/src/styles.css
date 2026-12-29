@@ -656,9 +656,187 @@ textarea {
   color: var(--danger);
 }
 
+/* Physics score pills & breakdown */
+.cf-score-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-button);
+  background: var(--muted);
+}
+
+.cf-score-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cf-score-details {
+  padding: 12px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+
+.cf-score-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* Translation preview box */
+.cf-translate-box {
+  padding: 12px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--link);
+  background: var(--link-soft);
+  color: var(--foreground);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Web Bluetooth panel */
+.cf-ble-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cf-ble-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-button);
+  background: var(--muted);
+}
+
+.cf-ble-lock-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.cf-ble-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cf-ble-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.cf-ble-subpanel {
+  padding: 12px;
+  border-radius: var(--radius-button);
+  background: var(--background);
+  border: 1px solid var(--border);
+}
+
+.cf-ble-notes {
+  margin: 8px 0 0 0;
+  padding-left: 16px;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cf-ble-log-details summary {
+  cursor: pointer;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.cf-muted-copy {
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+
+/* Library Import Modal */
+.cf-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(12, 13, 18, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.cf-modal-panel {
+  width: 100%;
+  max-width: 680px;
+  max-height: 88vh;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: var(--shadow-overlay);
+}
+
+.cf-dropzone {
+  border: 1.5px dashed var(--border);
+  border-radius: var(--radius-button);
+  padding: 18px 14px;
+  background: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+  transition: border-color var(--ease), background-color var(--ease);
+}
+
+.cf-dropzone.is-dragover {
+  border-color: var(--link);
+  background: var(--link-soft);
+  color: var(--on-link-soft);
+}
+
+.cf-link-btn {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--link);
+  text-decoration: underline;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.cf-import-preview {
+  padding: 10px 12px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--border);
+  background: var(--background);
+  max-height: 190px;
+  overflow: auto;
+}
+
 @media (max-width: 960px) {
   .cf-studio-grid,
-  .cf-export-grid {
+  .cf-export-grid,
+  .cf-ble-grid,
+  .cf-score-detail-grid {
     grid-template-columns: 1fr;
   }
 }

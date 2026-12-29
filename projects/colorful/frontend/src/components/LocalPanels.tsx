@@ -3,6 +3,7 @@ import { HardDrive, RefreshCw, UploadCloud } from 'lucide-react';
 import { exportGrkitRecipesTxt } from '../../../src/core/exporters.ts';
 import { fingerprintRecipe, type RecipeV1 } from '../../../src/core/recipeV1.ts';
 import type { ColorfulBridge, LocalCameraStatus, LocalCullSummary } from '../bridgeTypes.ts';
+import { WebBlePanel } from './WebBlePanel.tsx';
 
 interface LocalPanelProps {
   readonly bridge: ColorfulBridge;
@@ -148,6 +149,10 @@ export function LocalCameraPanel({ bridge, recipe, onNotify }: LocalPanelProps) 
           </button>
         </div>
       </article>
+
+      <div style={{ marginTop: 16 }}>
+        <WebBlePanel recipe={recipe} onNotify={onNotify} />
+      </div>
     </section>
   );
 }

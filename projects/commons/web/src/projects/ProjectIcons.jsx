@@ -178,3 +178,18 @@ export function CanvasIcon() {
     </ProjectIcon>
   );
 }
+
+export function ColorfulIcon() {
+  return (
+    <ProjectIcon>
+      <path fill="#e7dfd3" d="M22 14h14l4 6H18z" />
+      <rect x="7" y="20" width="50" height="35" rx="7" fill="#faf6ee" />
+      <rect x="13" y="26" width="8" height="6" rx="1.5" fill="#d9593f" stroke="none" />
+      <rect x="13" y="34" width="8" height="6" rx="1.5" fill="#f0c477" stroke="none" />
+      <rect x="13" y="42" width="8" height="6" rx="1.5" fill="#69905a" stroke="none" />
+      <circle cx="38" cy="37.5" r="11" fill="#4d8fc4" />
+      <circle cx="38" cy="37.5" r="5" fill="#302434" />
+      <circle cx="49" cy="26" r="2" fill="#d9593f" stroke="none" />
+    </ProjectIcon>
+  );
+}

@@ -5,27 +5,26 @@ import {
   formatMenuEntryCard,
   formatWbShiftText,
 } from '../src/core/exporters.ts';
+import { parseGrkitRecipesTxt } from '../src/core/grkit.ts';
 import { STARTER_RECIPES, fingerprintRecipe, validateRecipeV1 } from '../src/core/recipeV1.ts';
 
 describe('GRKit v1.6.0 RECIPES.TXT, Menu Card, and JSON exporters', () => {
-  it('encodes Ricoh recipes into GRKit RECIPES.TXT with fingerprint and warns on Fuji mapping', () => {
-    const ricohOnly = exportGrkitRecipesTxt([STARTER_RECIPES[0], STARTER_RECIPES[1]]);
+  it('encodes Ricoh recipes into real GRKit v1.6.0 bit-packed RECIPES.TXT and warns on Fuji mapping', () => {
+    const ricohOnly = exportGrkitRecipesTxt([STARTER_RECIPES[0], STARTER_RECIPES[1]], 'gr4');
     expect(ricohOnly.exportedCount).toBe(2);
-    expect(ricohOnly.warnings).toHaveLength(0);
-    expect(ricohOnly.content).toContain('; GRKit v1.6.0 RECIPES.TXT');
-    expect(ricohOnly.content).toContain('[Recipe 1]');
-    expect(ricohOnly.content).toContain('Name=Clean Daylight Positive');
-    expect(ricohOnly.content).toContain('ImageControl=Positive Film');
-    expect(ricohOnly.content).toContain('WBShift=A2,G1');
-    expect(ricohOnly.content).toContain(`Fingerprint=${fingerprintRecipe(STARTER_RECIPES[0])}`);
-    expect(ricohOnly.content).toContain('[Recipe 2]');
-    expect(ricohOnly.content).toContain('Name=Soft Street Negative');
-    expect(ricohOnly.content).toContain('WBShift=B1,M2');
+    expect(ricohOnly.content).toContain('991000000\r\n');
+    expect(ricohOnly.content).toContain('991005000\r\n');
+    expect(ricohOnly.content).not.toContain('[Recipe 1]');
 
-    const withFuji = exportGrkitRecipesTxt([STARTER_RECIPES[2]]);
+    const parsed = parseGrkitRecipesTxt(ricohOnly.content, 'gr4');
+    expect(parsed.recipes).toHaveLength(2);
+    expect(parsed.recipes[0].name).toBe('Clean Daylight P');
+    expect(parsed.recipes[1].name).toBe('Soft Street Nega');
+
+    const withFuji = exportGrkitRecipesTxt([STARTER_RECIPES[2]], 'gr4');
     expect(withFuji.exportedCount).toBe(1);
-    expect(withFuji.warnings).toHaveLength(1);
-    expect(withFuji.warnings[0]).toContain('Fujifilm X100V');
+    expect(withFuji.warnings.some((w) => w.includes('Fujifilm X100V'))).toBe(true);
+    expect(parseGrkitRecipesTxt(withFuji.content, 'gr4').recipes).toHaveLength(1);
   });
 
   it('formats a clean printable Menu Entry Card and round-trips RecipeV1 JSON', () => {

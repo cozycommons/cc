@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Download, FileImage, MoveHorizontal, RotateCcw, ShieldCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  FileImage,
+  MoveHorizontal,
+  RotateCcw,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import {
   applyRecipeToImageBuffer,
   generateCubeLut,
@@ -7,6 +18,7 @@ import {
   type SyntheticImageBuffer,
 } from '../../../src/core/lut.ts';
 import { exportGrkitRecipesTxt, exportRecipeJson } from '../../../src/core/exporters.ts';
+import { scoreRecipe } from '../../../src/core/score.ts';
 import type { RecipeV1 } from '../../../src/core/recipeV1.ts';
 
 interface StudioPreviewProps {
@@ -30,6 +42,12 @@ function slugifyName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'recipe';
 }
 
+function scoreToneClass(score: number): string {
+  if (score >= 75) return 'cf-badge-success';
+  if (score >= 50) return 'cf-badge-warning';
+  return 'cf-badge-danger';
+}
+
 export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -40,11 +58,13 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
   const [sourceLabel, setSourceLabel] = useState<string>('Synthetic ColorChecker');
   const [splitPercent, setSplitPercent] = useState<number>(50);
   const [dragging, setDragging] = useState<boolean>(false);
+  const [showScoreDetails, setShowScoreDetails] = useState<boolean>(false);
 
   const gradedBuffer = useMemo(
     () => applyRecipeToImageBuffer(sourceBuffer, recipe),
     [sourceBuffer, recipe],
   );
+  const score = useMemo(() => scoreRecipe(recipe), [recipe]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -228,6 +248,87 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
         />
         <span className="cf-mono cf-slider-val">{splitPercent}%</span>
       </div>
+
+      <div className="cf-score-strip" aria-label="Color physics score summary">
+        <div className="cf-score-pills">
+          <span className={`cf-badge cf-num ${scoreToneClass(score.daylightSkin.score)}`} data-testid="score-daylight-skin">
+            Daylight Skin {Math.round(score.daylightSkin.score)}
+          </span>
+          <span className={`cf-badge cf-num ${scoreToneClass(score.indoorSkin.score)}`} data-testid="score-indoor-skin">
+            Indoor Skin {Math.round(score.indoorSkin.score)}
+          </span>
+          <span className={`cf-badge cf-num ${scoreToneClass(score.blueSky.score)}`} data-testid="score-blue-sky">
+            Blue Sky {Math.round(score.blueSky.score)}
+          </span>
+          <span className="cf-badge cf-badge-info" data-testid="score-fuji-equiv">
+            <Sparkles size={12} aria-hidden="true" />
+            Fuji ≈ {score.fujiEquivalence.simulation} ({Math.round(score.fujiEquivalence.confidence * 100)}%)
+          </span>
+        </div>
+        <button
+          type="button"
+          className="cf-btn cf-btn-sm cf-btn-quiet"
+          aria-expanded={showScoreDetails}
+          onClick={() => setShowScoreDetails((prev) => !prev)}
+        >
+          {showScoreDetails ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+          {showScoreDetails ? 'Hide breakdown' : 'Breakdown'}
+        </button>
+      </div>
+
+      {score.warnings.length > 0 && (
+        <div className="cf-compat-box is-error" role="status">
+          <div className="cf-toolbar-group">
+            <AlertTriangle size={14} aria-hidden="true" />
+            <strong>Color Science Alert</strong>
+          </div>
+          <ul>
+            {score.warnings.map((warning) => (
+              <li key={warning}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {showScoreDetails && (
+        <div className="cf-score-details">
+          <div className="cf-score-detail-grid">
+            <div>
+              <h3 className="cf-section-title">Daylight Skin ({score.daylightSkin.score}/100)</h3>
+              <ul className="cf-ble-notes">
+                {score.daylightSkin.reasons.slice(0, 4).map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h3 className="cf-section-title">Warm Indoor Skin ({score.indoorSkin.score}/100)</h3>
+              <ul className="cf-ble-notes">
+                {score.indoorSkin.reasons.slice(0, 4).map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h3 className="cf-section-title">Blue Sky ({score.blueSky.score}/100)</h3>
+              <ul className="cf-ble-notes">
+                {score.blueSky.reasons.slice(0, 4).map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h3 className="cf-section-title">Fuji Film Sim Match</h3>
+              <p className="cf-muted-copy" style={{ margin: '0 0 4px 0' }}>
+                {score.fujiEquivalence.reason}
+              </p>
+              <div className="cf-mono" style={{ fontSize: 12 }}>
+                {score.fujiEquivalence.fujiHint}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="cf-export-strip">
         <span className="cf-slider-val">{sourceLabel}</span>

@@ -131,6 +131,39 @@ export function App() {
     }
   };
 
+  const handleSaveTranslated = async (translated: RecipeV1) => {
+    setSaving(true);
+    try {
+      const saved = await colorfulBridge.saveRecipe(translated, `Translated from ${draft.camera}`);
+      setDraft(saved.recipe);
+      setRecipes((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
+      notify(`Saved translated recipe "${saved.recipe.name}" (${saved.fingerprint}).`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Save failed.', true);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleImportRecipes = async (incoming: readonly RecipeV1[]) => {
+    if (incoming.length === 0) return;
+    if (!session.signedIn) {
+      setDraft(incoming[0]);
+      setView('studio');
+      notify(`Loaded "${incoming[0].name}" in Studio. Sign in to save to your private library.`);
+      return;
+    }
+    const savedList: StoredRecipe[] = [];
+    for (const item of incoming) {
+      const saved = await colorfulBridge.saveRecipe(item, 'Imported recipe');
+      savedList.push(saved);
+    }
+    const savedIds = new Set(savedList.map((s) => s.id));
+    setRecipes((prev) => [...savedList, ...prev.filter((r) => !savedIds.has(r.id))]);
+    setDraft(savedList[0].recipe);
+    notify(`Imported ${savedList.length} recipe${savedList.length === 1 ? '' : 's'} into your private library.`);
+  };
+
   const handleDuplicate = (source: RecipeV1 = draft) => {
     const copy: RecipeV1 = {
       ...source,
@@ -268,6 +301,7 @@ export function App() {
               saving={saving}
               onChange={setDraft}
               onSave={() => void handleSave()}
+              onSaveTranslated={(translated) => void handleSaveTranslated(translated)}
               onDuplicate={() => handleDuplicate(draft)}
               onShare={() => void handleShare()}
               onNotify={(msg) => notify(msg)}
@@ -279,12 +313,14 @@ export function App() {
           <LibraryView
             recipes={recipes}
             activeId={draft.id}
+            signedIn={session.signedIn}
             onSelect={(record) => {
               setDraft(record.recipe);
               setView('studio');
             }}
             onDuplicate={(record) => handleDuplicate(record.recipe)}
             onDelete={(record) => void handleDelete(record)}
+            onImportRecipes={handleImportRecipes}
           />
         )}
 

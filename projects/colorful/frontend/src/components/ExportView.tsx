@@ -1,12 +1,14 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Copy, Download, Printer } from 'lucide-react';
 import {
   exportGrkitRecipesTxt,
   exportRecipeJson,
   formatMenuEntryCard,
 } from '../../../src/core/exporters.ts';
+import { GRKIT_STATE_MAX_BYTES } from '../../../src/core/grkit.ts';
 import { generateCubeLut } from '../../../src/core/lut.ts';
 import type { RecipeV1 } from '../../../src/core/recipeV1.ts';
+import { WebBlePanel } from './WebBlePanel.tsx';
 
 interface ExportViewProps {
   readonly recipe: RecipeV1;
@@ -30,7 +32,10 @@ function slugify(value: string): string {
 }
 
 export function ExportView({ recipe, onNotify }: ExportViewProps) {
-  const grkit = useMemo(() => exportGrkitRecipesTxt([recipe]), [recipe]);
+  const [grkitFamily, setGrkitFamily] = useState<'gr4' | 'gr3'>(
+    recipe.camera === 'ricoh-gr3' ? 'gr3' : 'gr4',
+  );
+  const grkit = useMemo(() => exportGrkitRecipesTxt([recipe], grkitFamily), [recipe, grkitFamily]);
   const menuCard = useMemo(() => formatMenuEntryCard(recipe), [recipe]);
   const recipeJson = useMemo(() => exportRecipeJson(recipe), [recipe]);
   const cubePreview = useMemo(() => {
@@ -50,11 +55,68 @@ export function ExportView({ recipe, onNotify }: ExportViewProps) {
   return (
     <section aria-label="Export recipe formats">
       <div className="cf-page-head">
-        <h1 className="cf-page-title">Export</h1>
+        <h1 className="cf-page-title">Export &amp; Camera</h1>
         <span className="cf-mono cf-badge">{menuCard.fingerprint}</span>
       </div>
 
+      <div style={{ marginBottom: 16 }}>
+        <WebBlePanel recipe={recipe} onNotify={onNotify} />
+      </div>
+
       <div className="cf-export-grid">
+        <article className="cf-card">
+          <div className="cf-card-head">
+            <h2 className="cf-card-name">GRKit v1.6.0 RECIPES.TXT</h2>
+            <div className="cf-toolbar-group">
+              <div className="cf-filter-row" role="group" aria-label="GRKit camera family">
+                {(['gr4', 'gr3'] as const).map((fam) => (
+                  <button
+                    key={fam}
+                    type="button"
+                    className="cf-camera-btn"
+                    style={{ padding: '0 8px', minHeight: 28 }}
+                    aria-pressed={grkitFamily === fam}
+                    onClick={() => setGrkitFamily(fam)}
+                  >
+                    {fam.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="cf-btn cf-btn-sm cf-btn-primary"
+                onClick={() => {
+                  downloadFile('RECIPES.TXT', grkit.content);
+                  onNotify(`Downloaded GRKit v1.6.0 RECIPES.TXT (${grkit.byteLength} B).`);
+                }}
+              >
+                <Download size={14} aria-hidden="true" />
+                Download
+              </button>
+              <button
+                type="button"
+                className="cf-btn cf-btn-sm cf-btn-quiet"
+                onClick={() => void copyText('RECIPES.TXT', grkit.content)}
+              >
+                <Copy size={14} aria-hidden="true" />
+                Copy
+              </button>
+            </div>
+          </div>
+          <div className="cf-muted-copy" style={{ marginTop: 8 }}>
+            Bit-packed decimal state format (<code>991000000+</code>, CRLF pairs, 0-words omitted) ·{' '}
+            <span className="cf-mono">
+              {grkit.byteLength} / {GRKIT_STATE_MAX_BYTES} bytes
+            </span>
+          </div>
+          {grkit.warnings.length > 0 && (
+            <div className="cf-compat-box" style={{ marginTop: 10 }}>
+              {grkit.warnings.join(' ')}
+            </div>
+          )}
+          <pre className="cf-code-block" data-testid="grkit-output">{grkit.content}</pre>
+        </article>
+
         <article className="cf-card">
           <div className="cf-card-head">
             <h2 className="cf-card-name">33³ 3D LUT (.cube)</h2>
@@ -71,39 +133,6 @@ export function ExportView({ recipe, onNotify }: ExportViewProps) {
             </button>
           </div>
           <pre className="cf-code-block">{cubePreview}</pre>
-        </article>
-
-        <article className="cf-card">
-          <div className="cf-card-head">
-            <h2 className="cf-card-name">GRKit v1.6.0 RECIPES.TXT</h2>
-            <div className="cf-toolbar-group">
-              <button
-                type="button"
-                className="cf-btn cf-btn-sm"
-                onClick={() => {
-                  downloadFile('RECIPES.TXT', grkit.content);
-                  onNotify('Downloaded RECIPES.TXT.');
-                }}
-              >
-                <Download size={14} aria-hidden="true" />
-                Download
-              </button>
-              <button
-                type="button"
-                className="cf-btn cf-btn-sm cf-btn-quiet"
-                onClick={() => void copyText('RECIPES.TXT', grkit.content)}
-              >
-                <Copy size={14} aria-hidden="true" />
-                Copy
-              </button>
-            </div>
-          </div>
-          {grkit.warnings.length > 0 && (
-            <div className="cf-compat-box" style={{ marginTop: 10 }}>
-              {grkit.warnings.join(' ')}
-            </div>
-          )}
-          <pre className="cf-code-block">{grkit.content}</pre>
         </article>
 
         <article className="cf-card">
