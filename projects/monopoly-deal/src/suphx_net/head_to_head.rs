@@ -8,16 +8,18 @@ pub(super) struct Contender {
 }
 
 /// Reads an engine preset and settings joined with `+`, then an optional `@FILE` for another network.
-/// Place `+cfr`, `+rollout=<path>`, and `+rollout-temp=<f>` before any optional `@FILE` suffix.
+/// `adaptive` is short for `gen2+adaptive`. Place all flags before any optional `@FILE` suffix.
 pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender, String> {
     let (parts, file) = spec.split_once('@').map_or((spec, None), |(a, b)| (a, Some(b)));
-    let mut up = Upgrades::GEN0;
+    let mut up = if parts.split('+').next() == Some("adaptive") { Upgrades::GEN2 } else { Upgrades::GEN0 };
     let mut fast_rollout: Option<Arc<FastRolloutNet>> = None;
     let mut rollout_temp: f32 = 0.0;
     for part in parts.split('+') {
         let (name, value) = part.split_once('=').unwrap_or((part, ""));
         let number = || value.parse::<f64>().map_err(|_| format!("bad value in {part}"));
         match name {
+            "adaptive" if part == "adaptive" && !up.adaptive_search => up.adaptive_search = true,
+            "gen0" | "gen1" | "gen2" | "gen3" if up.adaptive_search => return Err("place the preset before +adaptive".into()),
             "gen0" => up = Upgrades::GEN0,
             "gen1" => up = Upgrades::GEN1,
             "gen2" => up = Upgrades::GEN2,
@@ -270,6 +272,25 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
 mod tests {
     use super::*;
     use crate::suphx_net::tests::{fish, synthetic_model};
+
+    #[test]
+    fn adaptive_is_opt_in_and_takes_no_value() {
+        let bytes = synthetic_model(Ruleset::NoMercy, 2, Quant::F32, 3);
+        let net = Arc::new(SuphxNet::from_bytes(&bytes).unwrap());
+        let path = std::env::temp_dir().join(format!("md-adaptive-{}", std::process::id()));
+        fs::write(&path, bytes).unwrap();
+        for spec in ["adaptive", "gen2+adaptive"] {
+            let loaded = contender(&format!("{spec}@{}", path.display()), &net).unwrap();
+            assert_eq!(loaded.bot.up, Upgrades { adaptive_search: true, ..Upgrades::GEN2 });
+        }
+        fs::remove_file(path).unwrap();
+        for spec in ["gen2", "gen3", "gen3+halving"] {
+            assert!(!contender(spec, &net).unwrap().bot.up.adaptive_search);
+        }
+        for bad in ["adaptive=", "gen2+adaptive=1", "adaptive+adaptive", "adaptive+gen2", "gen2+adapt", "gen2+adaptive+"] {
+            assert!(contender(bad, &net).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn default_matches_the_fixed_gen2_settings_bit_for_bit() {
