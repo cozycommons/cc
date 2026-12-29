@@ -40,6 +40,7 @@ ABLATIONS = {
     "features": Ablation(True, True, False),
     "full": Ablation(True, True, True),
 }
+TRAINER_SCHEMA_VERSION = 2
 SELECT = {"best_value": "val_brier", "best_policy": "val_policy", "best_joint": "val_total"}
 PLAN_ARGS = ("ablation", "batch_size", "buffer_mb", "epochs", "evals_per_epoch", "seed", "split_seed",
              "stage2_policy_epochs", "val_fraction", "lr", "stage2_lr", "weight_decay", "warmup", "eb_s2", "tau",
@@ -339,8 +340,15 @@ class Trainer:
 
     def resume(self, payload: Dict[str, Any]) -> None:
         training = payload["training"]
+        saved = training["fingerprint"]
+        if saved.get("trainer_schema_version") != TRAINER_SCHEMA_VERSION:
+            raise ValueError(
+                f"cannot resume: checkpoint trainer_schema_version={saved.get('trainer_schema_version')!r} "
+                f"does not match current trainer_schema_version={TRAINER_SCHEMA_VERSION}; "
+                "start a fresh run (optionally with --init) instead")
         now = self._fingerprint()
-        changed = [k for k, v in training["fingerprint"].items() if now.get(k) != v]
+        keys = list(dict.fromkeys([*saved, *now]))
+        changed = [k for k in keys if saved.get(k) != now.get(k) or (k in saved) != (k in now)]
         if changed:
             raise ValueError(f"cannot resume, these settings changed: {', '.join(changed)}")
         self.state = training["state"]
@@ -354,8 +362,8 @@ class Trainer:
 
     def _fingerprint(self) -> Dict[str, Any]:
         settings = {name: getattr(self.args, name) for name in PLAN_ARGS}
-        return plain({**settings, "samples": len(self.data), "record_bytes": self.data.bytes_of(),
-                      "shards": self.data.shard_ids})
+        return plain({"trainer_schema_version": TRAINER_SCHEMA_VERSION, **settings, "samples": len(self.data),
+                      "record_bytes": self.data.bytes_of(), "shards": self.data.shard_ids})
 
     def _save(self, name: str, row: Dict[str, Any], training: bool = False) -> None:
         extra = None

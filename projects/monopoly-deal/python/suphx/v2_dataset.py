@@ -103,7 +103,7 @@ def _open_shard(name: str, path: Path, limit: Optional[int]) -> _Shard:
 
 @dataclass
 class _Index:
-    """The few fields needed without reading a record, plus per-game derived training targets."""
+    """The few fields needed without reading a record, plus per-game derived training targets (27 bytes per decision)."""
 
     starts: np.ndarray
     game: np.ndarray
@@ -122,50 +122,67 @@ class _Index:
 
 
 def _fill_game_targets(index: _Index, first: int, count: int, turn: np.ndarray, seat: np.ndarray,
-                       my_sets: np.ndarray, max_opp_sets: np.ndarray) -> None:
-    """Computes clean-tail masks and game-level auxiliary targets for one shard."""
+                       my_sets: np.ndarray, max_opp_sets: np.ndarray,
+                       tail_extra: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray,
+                                                  np.ndarray]] = None) -> None:
+    """Computes clean-tail masks and game-level auxiliary targets for one shard.
+
+    When `--max-samples` cuts a shard mid-game, `tail_extra` supplies the remaining headers of that final
+    game so `spoiled_outcome`, `aux_turns_left`, and `aux_set_swing` reflect the true complete game.
+    """
     if count == 0:
         return
     part = slice(first, first + count)
     game = index.game[part]
     flags = index.flags[part]
+    if tail_extra is not None:
+        e_game, e_flags, e_turn, e_seat, e_my, e_opp = tail_extra
+        game = np.concatenate((game, e_game))
+        flags = np.concatenate((flags, e_flags))
+        turn = np.concatenate((turn, e_turn))
+        seat = np.concatenate((seat, e_seat))
+        my_sets = np.concatenate((my_sets, e_my))
+        max_opp_sets = np.concatenate((max_opp_sets, e_opp))
+    total = len(game)
 
     order = np.lexsort((turn, game))
     g = game[order]
     t = turn[order]
     exp = (flags[order] & v2.EXPLORED) != 0
     starts = np.concatenate(([0], np.flatnonzero(g[1:] != g[:-1]) + 1))
-    ends = np.concatenate((starts[1:], [count]))
+    ends = np.concatenate((starts[1:], [total]))
     counts = ends - starts
-    idx = np.arange(count, dtype=np.int64)
+    idx = np.arange(total, dtype=np.int64)
 
     last_exp = np.maximum.reduceat(np.where(exp, idx, -1), starts)
-    spoiled = np.empty(count, dtype=bool)
+    spoiled = np.empty(total, dtype=bool)
     spoiled[order] = idx <= np.repeat(last_exp, counts)
-    index.spoiled_outcome[part] = spoiled
+    index.spoiled_outcome[part] = spoiled[:count]
 
     max_turn = np.repeat(t[ends - 1], counts)
-    turns_left = np.empty(count, dtype=np.float32)
+    turns_left = np.empty(total, dtype=np.float32)
     turns_left[order] = np.clip((max_turn.astype(np.float32) - t.astype(np.float32)) / 30.0, 0.0, 2.0)
-    index.aux_turns_left[part] = turns_left
+    index.aux_turns_left[part] = turns_left[:count]
 
     gs_order = np.lexsort((turn, seat, game))
     g_gs = game[gs_order]
     s_gs = seat[gs_order]
     change = (g_gs[1:] != g_gs[:-1]) | (s_gs[1:] != s_gs[:-1])
     gs_starts = np.concatenate(([0], np.flatnonzero(change) + 1))
-    gs_ends = np.concatenate((gs_starts[1:], [count]))
+    gs_ends = np.concatenate((gs_starts[1:], [total]))
     gs_counts = gs_ends - gs_starts
     margin = (my_sets[gs_order].astype(np.float32) - max_opp_sets[gs_order].astype(np.float32)) / 3.0
     final_margin = np.repeat(margin[gs_ends - 1], gs_counts)
-    swing_mask = (np.repeat(gs_counts, gs_counts) > 1) & ~spoiled[gs_order]
+    is_final = np.zeros(total, dtype=bool)
+    is_final[gs_ends - 1] = True
+    swing_mask = ~is_final & ~spoiled[gs_order]
     swing = np.where(swing_mask, np.clip(final_margin - margin, -1.0, 1.0), 0.0).astype(np.float32)
-    aux_set_swing = np.empty(count, dtype=np.float32)
-    aux_set_swing_mask = np.empty(count, dtype=bool)
+    aux_set_swing = np.empty(total, dtype=np.float32)
+    aux_set_swing_mask = np.empty(total, dtype=bool)
     aux_set_swing[gs_order] = swing
     aux_set_swing_mask[gs_order] = swing_mask
-    index.aux_set_swing[part] = aux_set_swing
-    index.aux_set_swing_mask[part] = aux_set_swing_mask
+    index.aux_set_swing[part] = aux_set_swing[:count]
+    index.aux_set_swing_mask[part] = aux_set_swing_mask[:count]
 
 
 def _scan(shard: _Shard, index: _Index, first: int) -> None:
@@ -175,6 +192,7 @@ def _scan(shard: _Shard, index: _Index, first: int) -> None:
     seat = np.empty(wanted, np.uint8)
     my_sets = np.empty(wanted, np.uint8)
     max_opp_sets = np.empty(wanted, np.uint8)
+    tail_extra: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
     with open(path, "rb") as handle:
         handle.seek(v2.SHARD_HEADER.size)
         base, tail, i = v2.SHARD_HEADER.size, b"", 0
@@ -208,10 +226,43 @@ def _scan(shard: _Shard, index: _Index, first: int) -> None:
                 max_opp_sets[local] = heads["max_opp_sets"]
                 i += len(found)
             base, tail = base + at, data[at:]
+        if 0 < wanted < shard.count:
+            tail_game = int(index.game[first + wanted - 1])
+            seen, done = wanted, False
+            extra_parts: List[np.ndarray] = []
+            while not done and seen < shard.count:
+                at, found = 0, []
+                while seen + len(found) < shard.count and at + v2.RECORD.itemsize <= len(tail):
+                    end = at + record_bytes(tail[at + 4] | tail[at + 5] << 8)
+                    if end > len(tail):
+                        break
+                    found.append(at)
+                    at = end
+                if found:
+                    starts = np.array(found, np.int64)
+                    heads = _windows(np.frombuffer(tail, np.uint8), starts, v2.RECORD.itemsize, v2.RECORD)[:, 0]
+                    mismatch = np.flatnonzero(heads["game_id"] != tail_game)
+                    if len(mismatch):
+                        heads = heads[:int(mismatch[0])]
+                        done = True
+                    if len(heads):
+                        _check_heads(path, heads, shard.num_players)
+                        extra_parts.append(heads.copy())
+                    seen += len(found)
+                    tail = tail[at:]
+                if not done and seen < shard.count:
+                    fresh = handle.read(_SCAN_BYTES)
+                    if not fresh:
+                        raise ValueError(f"{path} is truncated: header says {shard.count} samples, found {seen}")
+                    tail = tail + fresh
+            if extra_parts:
+                extra = np.concatenate(extra_parts)
+                tail_extra = (extra["game_id"], extra["flags"], extra["turn"], extra["seat"],
+                              extra["my_sets"], extra["max_opp_sets"])
         size = path.stat().st_size
         if wanted == shard.count and base != size:
             raise ValueError(f"{path} has {size - base} bytes after its last sample")
-    _fill_game_targets(index, first, wanted, turn, seat, my_sets, max_opp_sets)
+    _fill_game_targets(index, first, wanted, turn, seat, my_sets, max_opp_sets, tail_extra)
 
 
 def _check_heads(path: Path, heads: np.ndarray, players: int) -> None:
