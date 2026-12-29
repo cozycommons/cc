@@ -34,6 +34,7 @@ struct Deck {
 
 impl Deck {
     fn new(s: &GameState) -> Self {
+        debug_assert!(s.catalog.len() < 128);
         let mut deck = Self::default();
         for def in s.catalog.iter() {
             let bit = 1 << def.id;
@@ -170,7 +171,10 @@ fn shack_burst(s: &GameState, me: usize, goal: usize) -> bool {
     use crate::state::Action;
     use std::collections::HashMap;
 
-    fn reaches(s: &GameState, goal: usize, visited: &mut HashMap<u64, u8>) -> bool {
+    const MAX_NODES: usize = 256;
+
+    fn reaches(s: &GameState, goal: usize, hand: &[u16], visited: &mut HashMap<u64, u8>, budget: &mut usize) -> bool {
+        *budget -= 1;
         let me = s.active_player;
         if s.players[me].complete_sets_count(&s.catalog) as usize >= goal {
             return true;
@@ -181,14 +185,28 @@ fn shack_burst(s: &GameState, me: usize, goal: usize) -> bool {
             return false;
         }
         visited.insert(key, s.flips_left);
-        s.legal_actions().into_iter().any(|a| {
-            if !matches!(a, Action::FlipWild { .. } | Action::PlayProperty { .. }) {
+        for a in s.legal_actions() {
+            if *budget == 0 {
                 return false;
+            }
+            if !matches!(a, Action::FlipWild { .. } | Action::PlayProperty { .. }) || s.retraces(a) {
+                continue;
             }
             let mut next = s.clone();
             next.step(a);
-            reaches(&next, goal, visited)
-        })
+            // Offer each kind once per decision, including its next copy after a lay.
+            if let Action::PlayProperty { hand_idx, .. } = a {
+                let id = s.players[me].hand[hand_idx as usize];
+                let kind = s.catalog[id as usize].kind;
+                if let Some(&copy) = hand.iter().find(|&&h| h > id && s.catalog[h as usize].kind == kind) {
+                    next.players[me].hand.push(copy);
+                }
+            }
+            if reaches(&next, goal, hand, visited, budget) {
+                return true;
+            }
+        }
+        false
     }
 
     let mut view = public_table(s, me);
@@ -196,24 +214,32 @@ fn shack_burst(s: &GameState, me: usize, goal: usize) -> bool {
     view.decision = PendingDecision::MainTurn;
     view.plays_left = 3;
     view.flips_left = MAX_FLIPS_PER_TURN;
-    view.players[me].hand = s.players[me]
+    let mut hand: Vec<_> = s.players[me]
         .hand
         .iter()
         .copied()
         .filter(|&id| s.catalog[id as usize].kind.is_property_like())
         .collect();
-    reaches(&view, goal, &mut HashMap::new())
+    hand.sort_unstable();
+    view.players[me].hand.clone_from(&hand);
+    view.players[me].hand.dedup_by_key(|id| s.catalog[*id as usize].kind);
+    let mut budget = MAX_NODES;
+    reaches(&view, goal, &hand, &mut HashMap::new(), &mut budget)
 }
 
 fn max_rent(s: &GameState, me: usize) -> u8 {
     let ps = &s.players[me];
-    let due = if me == s.active_player { s.debts_due } else { 0 };
-    if s.plays_left <= due || ps.hand.len() <= due as usize {
+    let (plays, due) = if me == s.active_player {
+        (s.plays_left, s.debts_due)
+    } else {
+        (3, 0)
+    };
+    if plays <= due || ps.hand.len() <= due as usize {
         return 0;
     }
     let kinds = || ps.hand.iter().map(|&id| s.catalog[id as usize].kind);
     let doubles = kinds().filter(|&k| k == CardKind::DoubleTheRent).count();
-    let mult = 1 << doubles.min((s.plays_left - due - 1) as usize).min(2);
+    let mult = 1 << doubles.min((plays - due - 1) as usize).min(2);
     let rent = |c| ps.rent_for_color(c, s.ruleset, &s.catalog);
     let best = || Color::ALL.into_iter().map(rent).max().unwrap_or(0);
     kinds()
@@ -269,9 +295,10 @@ pub fn encode_obs_v3(s: &GameState, me: usize, out: &mut [f32; OBS_DIM_V3]) {
         let i = c.idx();
         let size = c.set_size() as f32;
         let outs = (deck.colors[i] & unseen).count_ones();
-        let matches = (deck.colors[i] & hand).count_ones() as usize;
+        let before = deficit(table[i], c, &deck);
+        let after = deficit(table[i] | (deck.colors[i] & hand), c, &deck);
         out[256 + i] = (outs as f32 / (size + 3.0)).min(2.0);
-        out[266 + i] = matches.min(deficit(table[i], c, &deck)) as f32 / size;
+        out[266 + i] = (before - after) as f32 / size;
     }
 
     // Hand potential uses a full three-play turn. Rent uses the plays left now.
@@ -288,7 +315,7 @@ pub fn encode_obs_v3(s: &GameState, me: usize, out: &mut [f32; OBS_DIM_V3]) {
     out[277] = from_hand as f32 / 3.0;
     out[278] = (max_rent(s, me) as f32 / 16.0).min(2.0);
 
-    let rivals = || (0..s.num_players).filter(|&o| o != me);
+    let rivals = || (1..s.num_players).map(|offset| (me + offset) % s.num_players);
     let leader = rivals()
         .max_by(|&a, &b| standing(s, a).total_cmp(&standing(s, b)))
         .unwrap();
@@ -303,10 +330,15 @@ pub fn encode_obs_v3(s: &GameState, me: usize, out: &mut [f32; OBS_DIM_V3]) {
     for slot in 0..s.num_players - 1 {
         let seat = (me + slot + 1) % s.num_players;
         let base = 283 + slot * 4;
-        let draws = memory.draws_since_no_jsn[seat];
+        let known_jsn = mask(&memory.known_hand[seat]) & deck.jsn != 0;
+        let draws = if known_jsn {
+            None
+        } else {
+            memory.draws_since_no_jsn[seat]
+        };
         let decay = draws.map_or(0.0, |n| (-0.35 * n as f32).exp());
         out[base] = draws.is_some() as u8 as f32;
-        out[base + 1] = memory.hard_no_jsn[seat] as u8 as f32;
+        out[base + 1] = (!known_jsn && memory.hard_no_jsn[seat]) as u8 as f32;
         out[base + 2] = decay;
         out[base + 3] = s.players[seat].hand.len() as f32 / 7.0 * (1.0 - decay);
     }
@@ -480,6 +512,17 @@ mod tests {
     }
 
     #[test]
+    fn rainbow_only_coverage_still_needs_a_colored_card() {
+        let empty = Board::new(Classic, 2).hand(0, &[RainbowWild; 2]).done();
+        assert_eq!(obs(&empty, 0)[266 + Brown.idx()], 0.5);
+        let waiting = Board::new(Classic, 2)
+            .group(0, Brown, &[RainbowWild])
+            .hand(0, &[RainbowWild])
+            .done();
+        assert_eq!(obs(&waiting, 0)[266 + Brown.idx()], 0.0);
+    }
+
+    #[test]
     fn burst_counts_only_net_gains_from_legal_flips() {
         let board = || {
             Board::new(NoMercy, 2)
@@ -497,6 +540,28 @@ mod tests {
             .hand(0, &[Property(LightBlue)])
             .done();
         assert_eq!(obs(&unblocked, 0)[276..278], [1.0, 0.0]);
+        let copies = Board::new(NoMercy, 2)
+            .group(0, Yellow, &[DualWild(Red, Yellow)])
+            .shack(0, Yellow)
+            .props(0, Brown, 1)
+            .shack(0, Brown)
+            .hand(0, &[Property(Red); 2])
+            .done();
+        assert_eq!(obs(&copies, 0)[276..278], [1.0, 0.0]);
+    }
+
+    #[test]
+    fn off_turn_rent_uses_my_next_turn_even_after_the_attackers_last_play() {
+        let mut s = Board::new(Classic, 2)
+            .hand(0, &[DebtCollector])
+            .hand(1, &[WildRent, DoubleTheRent])
+            .props(1, DarkBlue, 2)
+            .turn(12, 1)
+            .done();
+        s.step(Action::PlayDebtCollector { hand_idx: 0, target: 1 });
+        assert_eq!(s.plays_left, 0);
+        assert_eq!(s.decision_player(), 1);
+        assert_eq!(obs(&s, 1)[278], 1.0);
     }
 
     #[test]
@@ -554,6 +619,18 @@ mod tests {
     }
 
     #[test]
+    fn tied_leaders_keep_the_same_relative_seat_after_rotation() {
+        let mut s = Board::new(Classic, 3)
+            .bank(1, &[Money(1), Money(1)])
+            .bank(2, &[Money(2)])
+            .done();
+        let before = obs(&s, 0);
+        s.players.rotate_right(1);
+        s.active_player = 1;
+        assert_eq!(obs(&s, 1)[281], before[281]);
+    }
+
+    #[test]
     fn jsn_evidence_is_relative_and_decays_with_draws() {
         let mut s = Board::new(NoMercy, 3)
             .hand(0, &[DealBreaker])
@@ -575,6 +652,14 @@ mod tests {
         s.public_memory.record_no_jsn(0, true);
         assert_eq!(obs(&s, 2)[283..287], [1.0, 1.0, 1.0, 0.0]);
         assert_eq!(obs(&s, 2)[291..299], [0.0; 8]);
+    }
+
+    #[test]
+    fn publicly_known_jsn_overrides_earlier_negative_evidence() {
+        let mut s = Board::new(NoMercy, 2).hand(1, &[JustSayNo]).done();
+        s.public_memory.record_no_jsn(1, true);
+        s.public_memory.reveal_in_hand(1, s.players[1].hand[0]);
+        assert_eq!(obs(&s, 0)[283..287], [0.0, 0.0, 0.0, 1.0 / 7.0]);
     }
 
     #[test]
