@@ -19,8 +19,9 @@ export default function CoopDrawer({gameId, room, creating, onCreateRoom, onClos
       <button ref={closeRef} onClick={onClose}>Close</button>
     </div>
     <p className="arcade-note">
-      Your room appears in Live Co-op Rooms. Any signed-in player can join, see the game and control Player 2.
-      WebRTC shares only the game canvas. Both players need a direct connection.
+      Your room appears in Live Co-op Rooms. Any signed-in player can join, see and hear the game, and control Player 2.
+      Only the game picture and sound are shared, never the rest of your browser. You connect directly, so your networks
+      can see each other&apos;s internet address.
     </p>
     {!room ? <div className="arcade-coop-actions">
       <button type="button" className="arcade-save" onClick={onCreateRoom} disabled={creating}>

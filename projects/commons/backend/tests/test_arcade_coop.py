@@ -129,3 +129,18 @@ def test_coop_room_limit_leaves_capacity_for_others() -> None:
     client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
     assert client.get(SIGNAL, params={"room": created.json()["room"]}).status_code == 429
     assert client.get(SIGNAL, params={"room": "zombies1", "for": "host"}).status_code == 200
+
+
+def test_coop_connection_helpers_go_only_to_the_room() -> None:
+    client = _client()
+    stun = [{"urls": ["stun:stun.cloudflare.com:3478"]}]
+    for uid, role in (("alice", "host"), ("bob", "guest")):
+        client.app.dependency_overrides[current_user] = lambda u=uid: SimpleNamespace(id=u)
+        polled = client.get(SIGNAL, params={"room": "zombies1", "for": role, "ice": "1"})
+        assert polled.status_code == 200
+        assert polled.json()["ice_servers"] == stun
+        assert "ice_servers" not in client.get(SIGNAL, params={"room": "zombies1", "for": role}).json()
+
+    client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="eve")
+    for role in ("host", "guest"):
+        assert client.get(SIGNAL, params={"room": "zombies1", "for": role, "ice": "1"}).status_code == 403

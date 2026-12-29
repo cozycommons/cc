@@ -21,6 +21,8 @@ from .controls import GAME_ID
 from .store import Store
 
 ROOM_CODE = re.compile(r"^[A-Za-z0-9_-]{3,40}$")
+# Lets two players in different homes find a direct route. There is no relay for networks that block one.
+ICE_SERVERS = [{"urls": ["stun:stun.cloudflare.com:3478"]}]
 MAX_ROOMS = 200
 MAX_ROOMS_PER_USER = 5
 MAX_SIGNAL_BYTES = 32 * 1024
@@ -218,6 +220,7 @@ def poll_coop_signal(
     response: Response,
     recipient: Literal["host", "guest"] = "guest",
     since: int = 0,
+    ice: bool = False,
     user=Depends(current_user),
     hub: CoopHub = Depends(coop_hub),
 ):
@@ -232,4 +235,7 @@ def poll_coop_signal(
     except KeyError:
         raise HTTPException(404, "Unknown co-op room") from None
     response.headers["Cache-Control"] = "private, no-store"
-    return {"messages": msgs, "next": nxt}
+    body: dict = {"messages": msgs, "next": nxt}
+    if ice:
+        body["ice_servers"] = ICE_SERVERS
+    return body
