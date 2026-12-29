@@ -30,7 +30,10 @@ PHASES = ("MainTurn", "RespondJsn", "PayDebt", "SettleDebt", "Discard", "Other")
 _SLOTS = {0: "MainTurn", 1: "RespondJsn", 2: "PayDebt", 7: "Discard"}
 ROWS = ("overall", *PHASES, "tight_race")
 
-METRICS = ("val_brier", "val_ece", "val_policy_kl", "val_top1_search", "val_regret_pp", "val_belief_bce")
+METRICS = ("val_brier", "val_ece", "val_policy_kl", "val_top1_search", "val_regret_pp", "regret_coverage",
+           "val_belief_bce")
+CALIBRATION = ("clean_rows", "brier_clean", "ece_clean", "fully_clean_rows", "brier_fully_clean",
+               "ece_fully_clean", "spoiled_rows", "brier_spoiled")
 _MEANS = {"val_brier": "brier", "val_policy_kl": "policy_kl", "val_top1_search": "top1_search",
           "val_regret_pp": "regret", "val_belief_bce": "belief"}
 _SCALE = {"val_regret_pp": 100.0}
@@ -123,11 +126,24 @@ def _mean(pair: Tuple[np.ndarray, np.ndarray], on: np.ndarray, scale: float) -> 
     return float(scale * pair[0][on].sum() / weight) if weight else None
 
 
-def summarize(scores: Scores, on: np.ndarray, games: np.ndarray, won: np.ndarray) -> Dict[str, Optional[float]]:
+def summarize(scores: Scores, on: np.ndarray, games: np.ndarray, won: np.ndarray,
+              spoiled: np.ndarray, explored_game: np.ndarray) -> Dict[str, Optional[float]]:
     row = {metric: _mean(scores[name], on, _SCALE.get(metric, 1.0)) for metric, name in _MEANS.items()}
+    # The regret weight counts rated picks and the policy KL weight counts all searched decisions.
+    row["regret_coverage"] = _mean((scores["regret"][1], scores["policy_kl"][1]), on, 1.0)
     chance, decided = scores["chance"]
     use = on & (decided > 0)
     row["val_ece"] = calibration(chance[use], won[use], games[use])["ece"]
+    clean = use & ~spoiled
+    for label, mask in (("clean", clean), ("fully_clean", clean & ~explored_game)):
+        stats = calibration(chance[mask], won[mask], games[mask])
+        row[f"{label}_rows"] = stats["decisions"]
+        row[f"brier_{label}"] = stats["brier"]
+        row[f"ece_{label}"] = stats["ece"]
+    mask = use & spoiled
+    errors = chance[mask] - won[mask]
+    row["spoiled_rows"] = len(errors)
+    row["brier_spoiled"] = float(np.mean(errors**2)) if len(errors) else None
     return row
 
 
@@ -146,6 +162,8 @@ def report(models: Dict[str, DealSuphxNetV2], data: ShardDataset, rows: np.ndarr
            device: torch.device) -> Dict[str, Any]:
     index, kinds, scores = score(models, data, rows, args, device)
     games, won = data.game[index], (data.relative_winner[index] == 0).astype(np.float64)
+    spoiled = data.spoiled_outcome[index]
+    explored_game = np.isin(games, data.explored_games)
     masks = {"overall": np.ones(len(index), bool), **{name: kinds == i for i, name in enumerate(PHASES)},
              "tight_race": (data.flags[index] & v2.TIGHT_RACE) != 0}
     first = next(iter(scores))
@@ -155,10 +173,13 @@ def report(models: Dict[str, DealSuphxNetV2], data: ShardDataset, rows: np.ndarr
         table[name] = {
             "decisions": int(on.sum()), "games": len(np.unique(games[on])),
             "searched": int(scores[first]["policy_kl"][1][on].sum()),
-            "models": {model: summarize(found, on, games, won) for model, found in scores.items()},
+            "models": {model: summarize(found, on, games, won, spoiled, explored_game)
+                       for model, found in scores.items()},
             "gaps": {model: gap(found, scores[first], on, games) for model, found in scores.items() if model != first},
         }
     return {"ruleset": data.ruleset, "players": data.num_players, "obs_dim": data.obs_dim, "baseline": first,
+            "targets": {"tau": args.tau, "unsearched_floor": args.unsearched_floor,
+                        "eb_s2": args.eb_s2, "prior_mix": args.prior_mix},
             "phases": table}
 
 
@@ -173,6 +194,7 @@ def _table(lines: List[List[str]]) -> str:
 
 def render(result: Dict[str, Any]) -> str:
     lines = [["phase", "model", "decisions", "searched", *METRICS]]
+    subsets = [["phase", "model", *CALIBRATION]]
     gaps = [["phase", "model", *_MEANS]]
     for phase, row in result["phases"].items():
         if not row["decisions"]:
@@ -180,13 +202,18 @@ def render(result: Dict[str, Any]) -> str:
             continue
         best = {}
         for metric in METRICS:
+            if metric == "regret_coverage":
+                continue
             values = [m[metric] for m in row["models"].values() if m[metric] is not None]
             best[metric] = (max if metric in _HIGHER else min)(values) if len(values) > 1 else None
         for i, (model, values) in enumerate(row["models"].items()):
-            cells = ["-" if values[m] is None else f"{values[m]:.4f}{'*' if values[m] == best[m] else ' '}"
+            cells = ["-" if values[m] is None else f"{values[m]:.4f}{'*' if values[m] == best.get(m) else ' '}"
                      for m in METRICS]
             head = [phase, model, f"{row['decisions']:,}", f"{row['searched']:,}"]
             lines.append([*(head if i == 0 else ["", model, "", ""]), *cells])
+            cells = ["-" if values[m] is None else f"{values[m]:,}" if m.endswith("_rows") else f"{values[m]:.4f}"
+                     for m in CALIBRATION]
+            subsets.append([phase if i == 0 else "", model, *cells])
         for i, (model, values) in enumerate(row["gaps"].items()):
             cells = []
             for metric in _MEANS:
@@ -199,6 +226,7 @@ def render(result: Dict[str, Any]) -> str:
     text = f"{_table(lines)}\n* best in its group"
     if len(gaps) > 1:
         text += f"\n\nGap to {result['baseline']}, 95% interval over games\n{_table(gaps)}"
+    text += f"\n\nCalibration on non-explored decided rows\n{_table(subsets)}"
     return text
 
 
