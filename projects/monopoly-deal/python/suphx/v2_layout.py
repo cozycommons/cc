@@ -1,4 +1,4 @@
-"""Byte layouts and slot positions of the v2 formats, `MDSX2` datasets and `MDSW2` weights."""
+"""Byte layouts and slot positions of the v2/v3 formats, `MDSX2`/`MDSX3` datasets and `MDSW2`/`MDSW3` weights."""
 
 from __future__ import annotations
 
@@ -7,9 +7,15 @@ import struct
 import numpy as np
 
 SHARD_MAGIC = b"MDSX2"
+SHARD_MAGIC_V3 = b"MDSX3"
 SHARD_HEADER = struct.Struct("<5sBBBIIIIQ")
 WEIGHTS_MAGIC = b"MDSW2"
+WEIGHTS_MAGIC_V3 = b"MDSW3"
 VERSION = 2
+VERSION_V3 = 3
+
+OBS_DIM_V2 = 256
+OBS_DIM_V3 = 304
 
 RECORD = np.dtype([
     ("game_id", "<u4"), ("num_actions", "<u2"), ("chosen", "<u2"), ("seat", "u1"), ("winner", "i1"),

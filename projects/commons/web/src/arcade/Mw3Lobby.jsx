@@ -49,8 +49,10 @@ const KEYS = [
   ['Move', 'W A S D'],
   ['Look', 'Mouse'],
   ['Fire', 'Left click'],
+  ['Aim', 'Right click'],
   ['Jump', 'Space'],
   ['Sprint', 'Shift'],
+  ['Hold breath while scoped', 'Shift'],
   ['Reload', 'R'],
   ['Call in a killstreak', '4'],
   ['Choose a weapon', 'B'],
@@ -58,11 +60,11 @@ const KEYS = [
   ['Free the mouse', 'Esc'],
 ];
 
-export function buildMw3LaunchUrl(session, room, name = '') {
+export function buildMw3LaunchUrl(session, room, name = '', game = 'mw3') {
   if (!session?.launch_url) throw new Error('Modern Warfare is not available right now. Try again in a minute.');
   const url = new URL(session.launch_url);
   const { map, mode, bots, bot_skill: skill = '' } = room.settings;
-  Object.entries({ play: '1', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, bot_skill: room.is_host ? skill : '', name })
+  Object.entries({ play: '1', lobby: game === 'mw2' ? 'mw2' : 'mw3', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, bot_skill: room.is_host ? skill : '', name })
     .forEach(([key, value]) => { if (value !== '') url.searchParams.set(key, String(value)); });
   const hash = new URLSearchParams(webBundleHash(session));
   hash.set('relay', room.relay.url);
@@ -217,7 +219,7 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
     signal.throwIfAborted();
     const me = current.members.find((m) => m.user_id === account);
     rememberGame(gameId);
-    navigateTo(withMouse(buildMw3LaunchUrl(launch, current, me?.name || ''), 'mw2'));
+    navigateTo(withMouse(buildMw3LaunchUrl(launch, current, me?.name || '', game), 'mw2'));
   });
 
   const invite = () => run(async (send, signal) => {

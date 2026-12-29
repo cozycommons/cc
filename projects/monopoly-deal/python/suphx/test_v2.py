@@ -396,6 +396,69 @@ class DatasetTest(Case):
         kernel32 = SimpleNamespace(GetCurrentProcess=mock.Mock(return_value=-1), K32GetProcessMemoryInfo=query)
         self.assertEqual(v2_dataset._windows_peak(kernel32), 3 << 30)
 
+    def test_mdsx3_round_trip_and_mixed_obs_dim_rejection(self) -> None:
+        rng = np.random.default_rng(11)
+        blobs, truth = [], []
+        for game in range(25):
+            for turn in range(1, int(rng.integers(3, 7))):
+                n = int(rng.integers(2, 8))
+                obs = rng.normal(size=v2.OBS_DIM_V3).astype("<f2")
+                acts = rng.normal(size=(n, 64)).astype("<f2")
+                codes = np.stack([rng.integers(k, size=n) for k in v2.CODE_LIMITS], 1).astype(np.uint8)
+                search = np.zeros(n, v2.SEARCH)
+                search["q"] = rng.random(n).astype("<f4")
+                search["se"] = rng.random(n).astype("<f4")
+                search["worlds"] = rng.integers(0, 3, n)
+                search["twin"] = np.arange(n)
+                prior = rng.dirichlet(np.ones(n)).astype("<f2")
+                blobs.append(pack_record(
+                    obs, acts, codes, search, prior, game_id=2000 + game, chosen=0, seat=turn % 2, winner=game % 2,
+                    my_sets=turn // 3, max_opp_sets=turn // 4, turn=turn, flags=0, belief=0x55, belief_mask=0xFFFF,
+                    root_value=[0.6, 0.4, 0.0, 0.0]))
+                truth.append((obs, acts, codes))
+        s3 = write_shard(self.dir / "v3.mdsx3", "no_mercy", 2, blobs, obs_dim=v2.OBS_DIM_V3)
+        self.assertEqual(struct.unpack_from("<5sBBBIIIIQ", s3.read_bytes()),
+                         (b"MDSX3", 3, 1, 2, 304, 64, 64, 0, len(blobs)))
+        with mock.patch.object(v2_dataset, "_SCAN_BYTES", 4096), mock.patch.object(v2_dataset, "_BLOCK_ROWS", 8):
+            data = ShardDataset.open([s3], self.dir)
+            data.buffer_bytes = 32_000
+            batches = list(data.plan(np.arange(len(data)), 11, seed=(4, 1, 0)).batches(CPU))
+        self.assertEqual(data.obs_dim, v2.OBS_DIM_V3)
+        self.assertEqual(sum(len(b.index) for b in batches), len(truth))
+        for batch in batches:
+            self.assertEqual(batch.obs.shape[1], v2.OBS_DIM_V3)
+            for i, at in enumerate(batch.index.tolist()):
+                obs, acts, codes = truth[at]
+                n = len(acts)
+                np.testing.assert_array_equal(batch.obs[i].numpy(), obs)
+                np.testing.assert_array_equal(batch.acts[i, :n].numpy(), acts)
+                np.testing.assert_array_equal(batch.codes[i, :n].numpy(), codes)
+
+        # Mid-game max_samples tail scan on MDSX3 must step by 304-dim record sizes.
+        with mock.patch.object(v2_dataset, "_SCAN_BYTES", 2048):
+            cut = ShardDataset.open([s3], self.dir, max_samples=2)
+        self.assertEqual((len(cut), cut.obs_dim), (2, v2.OBS_DIM_V3))
+
+        # Mixed 256-dim and 304-dim shards in one ShardDataset must be rejected cleanly.
+        s2 = write_synthetic(self.dir / "v2.mdsx2", games=10, seed=1)
+        with self.assertRaisesRegex(ValueError, "obs_dim"):
+            ShardDataset.open([s2, s3], self.dir)
+        with self.assertRaisesRegex(ValueError, "obs_dim"):
+            ShardDataset.open([s3, s2], self.dir)
+
+        # Invalid (magic, version, obs_dim) header combinations must be rejected.
+        raw3 = s3.read_bytes()
+        for label, bad_head in (
+            ("v3_magic_v2_ver", struct.pack("<5sBBBIIIIQ", b"MDSX3", 2, 1, 2, 256, 64, 64, 0, len(blobs))),
+            ("v3_magic_256_obs", struct.pack("<5sBBBIIIIQ", b"MDSX3", 3, 1, 2, 256, 64, 64, 0, len(blobs))),
+            ("v2_magic_304_obs", struct.pack("<5sBBBIIIIQ", b"MDSX2", 2, 1, 2, 304, 64, 64, 0, len(blobs))),
+            ("v2_magic_v3_ver", struct.pack("<5sBBBIIIIQ", b"MDSX2", 3, 1, 2, 304, 64, 64, 0, len(blobs))),
+        ):
+            with self.subTest(label), self.assertRaises(ValueError):
+                bad = self.dir / f"{label}.mdsx3"
+                bad.write_bytes(bad_head + raw3[v2.SHARD_HEADER.size:])
+                ShardDataset.open([bad], self.dir)
+
 
 class ModelTest(Case):
     def test_shapes_for_every_table(self) -> None:
@@ -532,6 +595,51 @@ class ModelTest(Case):
         reduced, _ = warm_start(self.dir / "v2.pt", features=False, fusion=False)
         self.assertEqual(int(reduced.trunk[0].weight[:, 226:].count_nonzero()), 0)
         self.assertEqual(int(reduced.target_proj.weight.count_nonzero()), 0)
+
+    def test_warm_start_v2_to_v3_preserves_weights_and_step0_parity(self) -> None:
+        parent = random_fusion(DealSuphxNetV2(ModelConfigV2(2, **SMALL)))
+        with torch.no_grad():
+            parent.trunk[0].weight.normal_()
+        self.assertGreater(int(parent.trunk[0].weight[:, 226:256].count_nonzero()), 0)
+        parent.eval()
+
+        v2_pt = self.dir / "parent.pt"
+        save_checkpoint(v2_pt, parent, {"ruleset": "no_mercy"}, {})
+        v2_mdsw = self.dir / "parent.mdsw2"
+        v2_mdsw.write_bytes(v2_export.pack(parent.state_dict(), parent.config, "no_mercy", "fp32"))
+
+        batch = probe_batch(2, obs_dim=v2.OBS_DIM_V3, seed=42)
+        self.assertGreater(float(batch.obs[:, 256:304].abs().max()), 0.5)
+        with torch.no_grad():
+            want = parent(batch.obs[:, :256], batch.acts, batch.codes, batch.act_mask)
+
+        for source in (v2_pt, v2_mdsw):
+            with self.subTest(source=source.name):
+                upgraded, meta = warm_start(source, obs_dim=v2.OBS_DIM_V3)
+                upgraded.eval()
+                self.assertEqual(meta["ruleset"], "no_mercy")
+                self.assertEqual(upgraded.config.obs_dim, v2.OBS_DIM_V3)
+                self.assertEqual(tuple(upgraded.trunk[0].weight.shape), (SMALL["hidden"], v2.OBS_DIM_V3))
+                self.assertTrue(torch.equal(upgraded.trunk[0].weight[:, :256], parent.trunk[0].weight))
+                self.assertGreater(int(upgraded.trunk[0].weight[:, 226:256].count_nonzero()), 0)
+                self.assertEqual(int(upgraded.trunk[0].weight[:, 256:304].count_nonzero()), 0)
+                with torch.no_grad():
+                    got = upgraded(batch.obs, batch.acts, batch.codes, batch.act_mask)
+                self.assertTrue(torch.equal(got.logits, want.logits))
+                self.assertTrue(torch.equal(got.win_logits, want.win_logits))
+                self.assertTrue(torch.equal(got.belief_logits, want.belief_logits))
+
+        # zero_obs_tail zeroes only the requested suffix; shrinking obs_dim is rejected.
+        v3_pt = self.dir / "v3.pt"
+        v3_model = DealSuphxNetV2(ModelConfigV2(2, obs_dim=v2.OBS_DIM_V3, **SMALL))
+        with torch.no_grad():
+            v3_model.trunk[0].weight.fill_(1.0)
+        v3_model.zero_obs_tail(256)
+        self.assertEqual(int(v3_model.trunk[0].weight[:, :256].count_nonzero()), SMALL["hidden"] * 256)
+        self.assertEqual(int(v3_model.trunk[0].weight[:, 256:].count_nonzero()), 0)
+        save_checkpoint(v3_pt, v3_model, {"ruleset": "no_mercy"}, {})
+        with self.assertRaises(ValueError):
+            warm_start(v3_pt, obs_dim=v2.OBS_DIM_V2)
 
 
 class LossTest(Case):
@@ -988,6 +1096,61 @@ class TrainTest(Case):
         self.assertLess(rows[-1]["val_policy"], 0.8 * rows[0]["val_policy"])
         self.assertLess(min(row["val_brier"] for row in rows), 0.8 * rows[0]["val_brier"])
 
+    def test_mdsx3_two_stage_warm_start_resume_and_obs_dim_mismatch(self) -> None:
+        s3 = write_synthetic(self.dir / "d3.mdsx3", games=60, seed=9, obs_dim=v2.OBS_DIM_V3)
+        parent = random_fusion(DealSuphxNetV2(ModelConfigV2(2, **SMALL)))
+        with torch.no_grad():
+            parent.trunk[0].weight.normal_()
+        init = self.dir / "parent.mdsw2"
+        init.write_bytes(v2_export.pack(parent.state_dict(), parent.config, "no_mercy", "fp32"))
+
+        common = ["--data", str(s3), "--init", str(init), "--epochs", "2", "--stage2-policy-epochs", "1"]
+        whole = self.args(*common, "--out", str(self.dir / "whole3"))
+        self.assertEqual(v2_train.run(whole), whole.out / "best_ship.pt")
+
+        value, _ = load_checkpoint(whole.out / "best_value.pt", CPU)
+        ship, _ = load_checkpoint(whole.out / "best_ship.pt", CPU)
+        last, payload = load_checkpoint(whole.out / "last.pt", CPU)
+        self.assertEqual((value.config.obs_dim, ship.config.obs_dim, last.config.obs_dim), (304, 304, 304))
+        self.assertEqual(payload["training"]["state"]["stage"], 2)
+        self.assertEqual(payload["training"]["fingerprint"]["obs_dim"], v2.OBS_DIM_V3)
+        for name, before in value.state_dict().items():
+            if name.split(".")[0] in ("trunk", "value_head", "belief_head", "aux_head"):
+                self.assertTrue(torch.equal(before, ship.state_dict()[name]), name)
+
+        # Pause/resume on MDSX3 produces identical weights.
+        parts = self.args(*common, "--out", str(self.dir / "parts3"), "--resume")
+
+        def tired(trainer: v2_train.Trainer, needed: float = 0.0) -> bool:
+            return trainer.steps >= 3
+
+        with mock.patch.object(v2_train.Trainer, "_out_of_time", tired):
+            for _ in range(40):
+                v2_train.run(parts)
+                if '"done"' in (parts.out / "train-v2.jsonl").read_text():
+                    break
+        self._assert_same_weights(whole.out, parts.out)
+
+        # Resuming a 256-dim checkpoint on 304-dim shards must fail fast mentioning obs_dim.
+        s2 = write_synthetic(self.dir / "d2.mdsx2", games=40, seed=5, obs_dim=v2.OBS_DIM_V2)
+        run2 = self.args("--data", str(s2), "--epochs", "1", "--out", str(self.dir / "run2"))
+        v2_train.run(run2)
+        bad_resume = self.args("--data", str(s3), "--epochs", "1", "--out", str(self.dir / "run2"), "--resume")
+        with self.assertRaisesRegex(ValueError, "obs_dim"):
+            v2_train.run(bad_resume)
+
+        # Pre-v3 256-dim checkpoint (no obs_dim in saved fingerprint) still resumes on 256-dim shards, fails on 304-dim.
+        last2 = self.dir / "run2" / "last.pt"
+        p2 = torch.load(last2, map_location="cpu", weights_only=True)
+        p2["training"]["fingerprint"].pop("obs_dim", None)
+        torch.save(p2, last2)
+        v2_train.run(self.args("--data", str(s2), "--epochs", "1", "--out", str(self.dir / "run2"), "--resume"))
+        p2 = torch.load(last2, map_location="cpu", weights_only=True)
+        p2["training"]["fingerprint"].pop("obs_dim", None)
+        torch.save(p2, last2)
+        with self.assertRaisesRegex(ValueError, "obs_dim"):
+            v2_train.run(bad_resume)
+
 
 class ExportTest(Case):
     def test_header_size_and_error(self) -> None:
@@ -1034,6 +1197,56 @@ class ExportTest(Case):
         self.assertEqual(cli.main(["export-v2", str(out / "best_ship.pt"), weights]), 0)
         self.assertEqual(cli.main(["check-v2", "--data", str(out / "synthetic.mdsx2"), "--weights", weights,
                                    "--checkpoint", str(out / "best_ship.pt")]), 0)
+
+    def test_mdsw3_export_read_and_check_parity(self) -> None:
+        model = random_fusion(DealSuphxNetV2(ModelConfigV2(2, obs_dim=v2.OBS_DIM_V3)))
+        with torch.no_grad():
+            model.trunk[0].weight.normal_(std=0.05)
+        d, h = 192, 384
+        extra = 4 * (d * 44 + d + 11 * d + 11 * d + 32 * d + d * 8 + d)
+        sizes = {}
+        for quant, code in (("fp32", 0), ("fp16", 1), ("int8", 2)):
+            with self.subTest(quant=quant):
+                data = v2_export.pack(model.state_dict(), model.config, "no_mercy", quant)
+                self.assertEqual(struct.unpack_from("<5s4B3x6I", data),
+                                 (b"MDSW3", 3, 1, 2, code, 304, 64, 64, h, 4, d))
+                sizes[quant] = len(data)
+                config, meta, state = v2_export.read_weights(data)
+                self.assertEqual((config.num_players, config.obs_dim, meta["version"], meta["ruleset"], meta["quant"]),
+                                 (2, 304, 3, "no_mercy", quant))
+                self.assertFalse(any(k.split(".")[0] in AUX for k in state))
+                self.assertEqual(tuple(state["trunk.0.weight"].shape), (h, 304))
+                for name, value in state.items():
+                    orig = model.state_dict()[name]
+                    step = orig.abs().amax(-1, keepdim=True) / 127 if orig.dim() == 2 else torch.zeros(1)
+                    limit = {"fp32": 0.0, "fp16": 1e-3, "int8": float(step.max()) * 0.501}[quant]
+                    self.assertLessEqual(float((value - orig).abs().max()), limit, name)
+                again = DealSuphxNetV2(config)
+                load_state_compat(again, state)
+                gaps = compare(again, model)
+                self.assertLess(max(gaps.values()), {"fp32": 1e-7, "fp16": 1e-3, "int8": 2e-2}[quant])
+                # Mismatched (magic, version, obs_dim) headers must be rejected.
+                bad_v2_magic = struct.pack("<5s4B3x6I", b"MDSW2", 2, 1, 2, code, 304, 64, 64, h, 4, d) + data[36:]
+                bad_v3_obs = struct.pack("<5s4B3x6I", b"MDSW3", 3, 1, 2, code, 256, 64, 64, h, 4, d) + data[36:]
+                bad_v3_ver = struct.pack("<5s4B3x6I", b"MDSW3", 2, 1, 2, code, 304, 64, 64, h, 4, d) + data[36:]
+                for broken in (data[:-1], data + b"\0", bad_v2_magic, bad_v3_obs, bad_v3_ver):
+                    with self.assertRaises(ValueError):
+                        v2_export.read_weights(broken)
+        linear = [(304, h), *[(h, h)] * 8, (h, h // 2), (h // 2, 64), (h + 64, d), (d, d), (64, d), (d, d),
+                  (3 * d, d // 2), (d // 2, 1), (h, h // 2), (h // 2, 2)]
+        norms = 2 * 4 * (h * 6 + 3 * d)
+        self.assertEqual(sizes["int8"], 36 + sum(a * b + 8 * b for a, b in linear) + norms + extra)
+        self.assertEqual(sizes["fp32"], 36 + sum(4 * (a * b + b) for a, b in linear) + norms + extra)
+
+        # CLI export-v2 + check-v2 round-trip on MDSX3 + 304-dim checkpoint + MDSW3.
+        s3 = write_synthetic(self.dir / "c3.mdsx3", games=30, seed=13, obs_dim=v2.OBS_DIM_V3)
+        ckpt = self.dir / "v3_small.pt"
+        small = random_fusion(DealSuphxNetV2(ModelConfigV2(2, obs_dim=v2.OBS_DIM_V3, **SMALL)))
+        save_checkpoint(ckpt, small, {"ruleset": "no_mercy"}, {})
+        weights = self.dir / "v3_small.mdsw3"
+        self.assertEqual(cli.main(["export-v2", str(ckpt), str(weights), "--quant", "int8"]), 0)
+        self.assertEqual(cli.main(["check-v2", "--data", str(s3), "--weights", str(weights),
+                                   "--checkpoint", str(ckpt)]), 0)
 
 
 class ScorecardTest(Case):
@@ -1127,6 +1340,47 @@ class ScorecardTest(Case):
             classic = write_shard(self.dir / "c.mdsx2", "classic", 2, [])
             classic.write_bytes(path.read_bytes()[:6] + b"\0" + path.read_bytes()[7:])
             self.score("--data", str(classic), "--models", *models)
+
+    def test_scorecard_head_to_head_v1_v2_v3_on_mdsx3(self) -> None:
+        s3 = write_synthetic(self.dir / "eval3.mdsx3", games=40, seed=17, obs_dim=v2.OBS_DIM_V3)
+        old = DealSuphxNet(ModelConfig(2, **SMALL)).eval()
+        v1_path = self.dir / "v1.mdsw"
+        v1_path.write_bytes(export_weights.pack(old.state_dict(), old.config, "no_mercy", "fp32"))
+
+        v2_model = random_fusion(DealSuphxNetV2(ModelConfigV2(2, **SMALL)))
+        with torch.no_grad():
+            v2_model.trunk[0].weight.normal_(std=0.2)
+            for head in (v2_model.scorer, v2_model.value_head, v2_model.belief_head):
+                head[-1].weight.normal_(std=0.3)
+        v2_path = self.dir / "v2.mdsw2"
+        v2_path.write_bytes(v2_export.pack(v2_model.state_dict(), v2_model.config, "no_mercy", "fp32"))
+
+        v3_step0, _ = warm_start(v2_path, obs_dim=v2.OBS_DIM_V3)
+        v3_step0_path = self.dir / "v3_step0.mdsw3"
+        v3_step0_path.write_bytes(v2_export.pack(v3_step0.state_dict(), v3_step0.config, "no_mercy", "fp32"))
+
+        v3_trained, _ = warm_start(v2_path, obs_dim=v2.OBS_DIM_V3)
+        with torch.no_grad():
+            v3_trained.trunk[0].weight[:, 256:304].normal_(std=0.2)
+        v3_trained_path = self.dir / "v3_trained.mdsw3"
+        v3_trained_path.write_bytes(v2_export.pack(v3_trained.state_dict(), v3_trained.config, "no_mercy", "fp32"))
+
+        result = self.score(
+            "--data", str(s3),
+            "--models", str(v2_path), str(v1_path), str(v3_step0_path), str(v3_trained_path),
+            "--all-rows", "--batch-size", "64",
+        )
+        overall = result["phases"]["overall"]["models"]
+        self.assertEqual(set(overall), {"v2.mdsw2", "v1.mdsw", "v3_step0.mdsw3", "v3_trained.mdsw3"})
+        # Step-0 warm-started MDSW3 matches parent MDSW2 identically on the exact same 304-dim shard.
+        for metric in v2_scorecard.METRICS:
+            self.assertAlmostEqual(overall["v3_step0.mdsw3"][metric], overall["v2.mdsw2"][metric], places=7, msg=metric)
+        self.assertNotAlmostEqual(overall["v3_trained.mdsw3"]["val_brier"], overall["v2.mdsw2"]["val_brier"], places=4)
+
+        # Scoring a 304-dim model on a 256-dim shard must fail cleanly.
+        s2 = write_synthetic(self.dir / "eval2.mdsx2", games=20, seed=19, obs_dim=v2.OBS_DIM_V2)
+        with self.assertRaisesRegex(ValueError, "obs_dim"):
+            self.score("--data", str(s2), "--models", str(v3_step0_path), "--all-rows")
 
 
 FAKE_BOAT = """

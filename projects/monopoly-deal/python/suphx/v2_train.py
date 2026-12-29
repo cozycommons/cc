@@ -97,9 +97,11 @@ def add_target_args(parser: argparse.ArgumentParser) -> Any:
 
 
 def add_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--data", type=Path, nargs="+", help="MDSX2 shards, plain or .zst (synthetic with --smoke)")
+    parser.add_argument("--data", type=Path, nargs="+",
+                        help="MDSX2 or MDSX3 shards, plain or .zst (synthetic with --smoke)")
     parser.add_argument("--out", type=Path, required=True, help="directory for checkpoints and train-v2.jsonl")
-    parser.add_argument("--init", type=Path, help="warm start from a v1 or v2 checkpoint, or an MDSW1 or MDSW2 file")
+    parser.add_argument("--init", type=Path,
+                        help="warm start from a v1/v2/v3 checkpoint, or an MDSW1, MDSW2 or MDSW3 file")
     parser.add_argument("--resume", action="store_true", help="continue from <out>/last.pt if it exists")
     parser.add_argument("--ablation", choices=tuple(ABLATIONS), default="full")
     parser.add_argument("--max-minutes", type=float, help="save and stop cleanly before this much time has passed")
@@ -340,17 +342,21 @@ class Trainer:
 
     def resume(self, payload: Dict[str, Any]) -> None:
         training = payload["training"]
-        saved = training["fingerprint"]
+        saved = dict(training["fingerprint"])
         if saved.get("trainer_schema_version") != TRAINER_SCHEMA_VERSION:
             raise ValueError(
                 f"cannot resume: checkpoint trainer_schema_version={saved.get('trainer_schema_version')!r} "
                 f"does not match current trainer_schema_version={TRAINER_SCHEMA_VERSION}; "
                 "start a fresh run (optionally with --init) instead")
+        saved.setdefault("obs_dim", self.model.config.obs_dim)
         now = self._fingerprint()
         keys = list(dict.fromkeys([*saved, *now]))
         changed = [k for k in keys if saved.get(k) != now.get(k) or (k in saved) != (k in now)]
         if changed:
             raise ValueError(f"cannot resume, these settings changed: {', '.join(changed)}")
+        if self.model.config.obs_dim != self.data.obs_dim:
+            raise ValueError(
+                f"cannot resume: checkpoint obs_dim={self.model.config.obs_dim} != dataset obs_dim={self.data.obs_dim}")
         self.state = training["state"]
         if self.state["stage"] == 2:
             self.model.freeze_for_policy()
@@ -362,8 +368,8 @@ class Trainer:
 
     def _fingerprint(self) -> Dict[str, Any]:
         settings = {name: getattr(self.args, name) for name in PLAN_ARGS}
-        return plain({"trainer_schema_version": TRAINER_SCHEMA_VERSION, **settings, "samples": len(self.data),
-                      "record_bytes": self.data.bytes_of(), "shards": self.data.shard_ids})
+        return plain({"trainer_schema_version": TRAINER_SCHEMA_VERSION, **settings, "obs_dim": self.data.obs_dim,
+                      "samples": len(self.data), "record_bytes": self.data.bytes_of(), "shards": self.data.shard_ids})
 
     def _save(self, name: str, row: Dict[str, Any], training: bool = False) -> None:
         extra = None
@@ -520,8 +526,8 @@ def _build(args: argparse.Namespace, data: ShardDataset) -> DealSuphxNetV2:
     ablation = ABLATIONS[args.ablation]
     if not args.init:
         return DealSuphxNetV2(ModelConfigV2(data.num_players, args.hidden, args.blocks, args.act_hidden, args.dropout,
-                                            features=ablation.features, fusion=ablation.fusion))
-    model, meta = warm_start(args.init, ablation.features, ablation.fusion, args.dropout)
+                                            obs_dim=data.obs_dim, features=ablation.features, fusion=ablation.fusion))
+    model, meta = warm_start(args.init, ablation.features, ablation.fusion, args.dropout, obs_dim=data.obs_dim)
     if model.config.num_players != data.num_players or meta.get("ruleset") not in (None, data.ruleset):
         raise ValueError(f"{args.init} was trained for another table than this dataset")
     return model

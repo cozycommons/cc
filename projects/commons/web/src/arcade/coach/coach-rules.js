@@ -67,6 +67,12 @@ export function moveCells({piece, rotation, x, y}) {
   return cellsOf(piece, {x: x - px, y: y - py, r});
 }
 
+/** Which columns a move fills, for players who cannot see the board. */
+export function columnsOf(cells) {
+  const columns = cells.map(([x]) => x + 1), [left, right] = [Math.min(...columns), Math.max(...columns)];
+  return left === right ? `column ${left}` : `columns ${left} to ${right}`;
+}
+
 /** What a T may have scored if turning it was the last input, best first. */
 export const SPUN = ['full', 'mini', 'none'];
 
