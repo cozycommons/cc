@@ -152,7 +152,8 @@ def report(models: Dict[str, DealSuphxNetV2], data: ShardDataset, rows: np.ndarr
             "models": {model: summarize(found, on, games, won) for model, found in scores.items()},
             "gaps": {model: gap(found, scores[first], on, games) for model, found in scores.items() if model != first},
         }
-    return {"ruleset": data.ruleset, "players": data.num_players, "baseline": first, "phases": table}
+    return {"ruleset": data.ruleset, "players": data.num_players, "obs_dim": data.obs_dim, "baseline": first,
+            "phases": table}
 
 
 def _line(cells: List[str], widths: List[int]) -> str:

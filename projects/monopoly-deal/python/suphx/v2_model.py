@@ -229,6 +229,8 @@ def warm_start(path: Path, features: bool = True, fusion: bool = True,
     if dst_obs < config.obs_dim:
         raise ValueError(f"{path} has obs_dim {config.obs_dim}, cannot shrink to {dst_obs}")
     if dst_obs > config.obs_dim:
+        if "trunk.0.weight" not in state:
+            raise ValueError(f"{path} lacks trunk.0.weight needed for obs_dim expansion")
         state = dict(state)
         w = state["trunk.0.weight"]
         pad = torch.zeros(w.shape[0], dst_obs - w.shape[1], dtype=w.dtype, device=w.device)
