@@ -80,12 +80,12 @@ impl Concept {
     fn observation(i: usize) -> Option<Self> {
         Some(match i {
             0..=2 | 5..=6 => Self::Stage,
-            3..=4 | 7..=21 => Self::Decision,
+            3..=4 | 7..=21 | 226..=239 => Self::Decision,
             22..=63 => Self::Cards,
-            64 | 72..=93 | 222 => Self::Sets,
-            65..=67 => Self::Bank,
+            64 | 72..=93 | 222 | 240..=241 | 253 => Self::Sets,
+            65..=67 | 244..=247 | 254 => Self::Bank,
             68 | 225 => Self::Hands,
-            69..=71 => Self::Debt,
+            69..=71 | 248..=252 => Self::Debt,
             94..=205 => match (i - 94) % 28 {
                 0 | 22 => Self::Decision,
                 2..=4 | 23 | 25 => Self::Cash,
@@ -94,10 +94,21 @@ impl Concept {
                 _ => Self::Threat,
             },
             206 | 220 | 224 => Self::Shields,
-            207..=219 => Self::Unseen,
-            221 | 223 => Self::Threat,
+            207..=219 | 255 => Self::Unseen,
+            221 | 223 | 242..=243 => Self::Threat,
             _ => return None,
         })
+    }
+
+    pub(super) fn flags(self) -> u8 {
+        use crate::features_v2::*;
+        match self {
+            Self::Money => COVERS_DEBT,
+            Self::Progress => LONE_PROPERTY | BREAKS_MY_SET,
+            Self::Target => COMPLETES_PAYEE_SET | GIVES_PAYEE_WIN,
+            Self::Tactics => EMPTIES_HAND | LAST_PLAY | COUNTERS_JSN,
+            _ => 0,
+        }
     }
 
     fn action(i: usize) -> Self {
@@ -170,7 +181,7 @@ impl<'a> Probe<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::suphx_net::tests::synthetic_model;
+    use crate::suphx_net::tests::{synthetic_model, synthetic_v2, synthetic_v2_with_width};
 
     #[test]
     fn ablation_respects_the_network_graph() {
@@ -196,9 +207,95 @@ mod tests {
     }
 
     #[test]
-    fn groups_cover_the_encoder_without_masking_padding() {
-        assert!((0..226).all(|i| Concept::observation(i).is_some()));
-        assert!((226..OBS_DIM).all(|i| Concept::observation(i).is_none()));
+    fn mdsw2_ablation_masks_v2_obs_and_fusion_codes() {
+        use Concept::*;
+        let s = crate::puzzles::Puzzle::find("classic-pay-one-big-bill").unwrap().state();
+        let legal = s.legal_actions();
+        let v1 = SuphxNet::from_bytes(&synthetic_model(s.ruleset, s.num_players, Quant::F32, 7)).unwrap();
+        let old = Probe::new(&v1, &s, &legal);
+        // Reproduce the original mask, which stopped at the start of v1 padding.
+        for group in [Decision, Sets, Threat, Bank, Debt, Unseen] {
+            let mut inputs = old.inputs.clone();
+            for i in 0..226 {
+                if Concept::observation(i) == Some(group) {
+                    inputs.obs[i] = 0.0;
+                }
+            }
+            assert_eq!(old.without(group), v1.heads(v1.trunk(&inputs.obs), &inputs, None));
+        }
+
+        let mut v2 = SuphxNet::from_bytes(&synthetic_v2(s.ruleset, s.num_players, Quant::F32, 7, 0.3)).unwrap();
+        // Isolate the payment features from the old bank inputs.
+        for row in v2.input.weight.chunks_mut(OBS_DIM) {
+            row[..244].fill(0.0);
+            row[248..].fill(0.0);
+        }
+        let mut probe = Probe::new(&v2, &s, &legal);
+        let base = v2.evaluate(&s, 0, &legal);
+        assert_ne!(probe.without(Bank).win_prob, base.win_prob);
+        assert_eq!(probe.without(Debt), base);
+
+        // Only the codes can change the score now. Check learned row zero as well as nonzero rows.
+        probe.inputs.acts.fill([0.0; ACT_DIM]);
+        probe.inputs.codes[0] = [1, 0, 2, 0, 255];
+        let eval = v2.heads(v2.trunk(&probe.inputs.obs), &probe.inputs, None);
+        for group in [Kind, Progress, Target, Money, Tactics] {
+            let masked = probe.without(group);
+            assert_eq!(masked.seat_win_probs, eval.seat_win_probs);
+            assert_ne!(masked.action_logits[0], eval.action_logits[0], "{group:?}");
+        }
+    }
+
+    #[test]
+    fn fusion_matches_separate_projections_and_skips_masked_embeddings() {
+        // Four-row blocks followed by zero, one, two and three remaining rows.
+        for d in [16, 25, 26, 27] {
+            check_fusion(d);
+        }
+    }
+
+    fn check_fusion(d: usize) {
+        use Concept::*;
+        let model = synthetic_v2_with_width(Ruleset::Classic, 4, Quant::F32, 9, 0.3, d);
+        let net = SuphxNet::from_bytes(&model).unwrap();
+        assert_eq!(net.act_hidden, d);
+        let f = net.fusion.unwrap();
+        let obs = std::array::from_fn(|i| i as f32 / 271.0);
+        let belief = std::array::from_fn(|i| i as f32 / 95.0);
+        for (mask, flags) in [
+            (None, 255u8), (Some(Kind), 255), (Some(Progress), 237), (Some(Target), 243),
+            (Some(Money), 254), (Some(Tactics), 31),
+        ] {
+            let mut actual = vec![0.123; d];
+            let mut expected = actual.clone();
+            f.add(&mut actual, &obs, &belief, 3, &[7, 0, 2, 0, 255], mask);
+            let mut target = [0.0; 44];
+            if mask != Some(Target) {
+                target[..16].copy_from_slice(&belief[32..48]);
+                for slot in 0..3 {
+                    for j in 0..28 {
+                        target[16 + j] += obs[94 + 28 * slot + j] / 3.0;
+                    }
+                }
+            }
+            let bits: [f32; 8] = std::array::from_fn(|b| (flags >> b & 1) as f32);
+            let mut add = |part: &[f32]| expected.iter_mut().zip(part).for_each(|(k, v)| *k += v);
+            add(&f.target.run(&target));
+            if mask != Some(Progress) {
+                add(&f.color_from[..d]);
+                add(&f.color_to[2 * d..3 * d]);
+            }
+            if mask != Some(Kind) {
+                add(&f.card[..d]);
+            }
+            add(&f.flags.run(&bits));
+            assert!(actual.iter().zip(expected).all(|(a, b)| a.to_bits() == b.to_bits()), "d={d}, {mask:?}");
+        }
+    }
+
+    #[test]
+    fn groups_cover_the_encoder() {
+        assert!((0..OBS_DIM).all(|i| Concept::observation(i).is_some()));
         assert_eq!(Concept::observation(64), Some(Concept::Sets));
         for seat in 0..4 {
             assert_eq!(Concept::observation(94 + seat * 28 + 26), Some(Concept::Threat));

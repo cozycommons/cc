@@ -14,6 +14,8 @@ use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerStat
 pub struct Puzzle {
     pub id: &'static str,
     pub title: &'static str,
+    /// Estimated difficulty, from direct plays (1050) to multi-rival strategy (1700).
+    pub rating: u16,
     pub category: &'static str,
     pub ruleset: Ruleset,
     pub players: usize,
@@ -211,6 +213,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Comeback
     Puzzle {
         id: "salvage-repossess",
+        rating: 1150,
         title: "Two Sets Down",
         category: "salvage",
         ruleset: NoMercy,
@@ -227,6 +230,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "salvage-right-target",
+        rating: 1175,
         title: "Pick Your Target",
         category: "salvage",
         ruleset: Classic,
@@ -244,6 +248,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "salvage-one-sweep",
+        rating: 1575,
         title: "One Call, Two Sets",
         category: "salvage",
         ruleset: NoMercy,
@@ -262,6 +267,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Just Say No
     Puzzle {
         id: "jsn-tough-luck",
+        rating: 1075,
         title: "Use It or Lose It",
         category: "jsn",
         ruleset: NoMercy,
@@ -280,6 +286,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "jsn-let-it-go",
+        rating: 1200,
         title: "Cheap Party",
         category: "jsn",
         ruleset: Classic,
@@ -298,6 +305,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "jsn-bait",
+        rating: 1650,
         title: "Bait the Shield",
         category: "jsn",
         ruleset: NoMercy,
@@ -317,6 +325,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Debt Chips
     Puzzle {
         id: "debt-poison-gift",
+        rating: 1375,
         title: "The Safest Gift",
         category: "debt",
         ruleset: NoMercy,
@@ -334,6 +343,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "debt-no-finishers",
+        rating: 1250,
         title: "Do Not Finish Their Set",
         category: "debt",
         ruleset: NoMercy,
@@ -351,6 +361,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "debt-force-a-chip",
+        rating: 1450,
         title: "More Than They Own",
         category: "debt",
         ruleset: NoMercy,
@@ -368,6 +379,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Lethal
     Puzzle {
         id: "lethal-free-flip",
+        rating: 1125,
         title: "The Free Move",
         category: "lethal",
         ruleset: Classic,
@@ -385,6 +397,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "lethal-two-step",
+        rating: 1350,
         title: "Two Cards From Home",
         category: "lethal",
         ruleset: Classic,
@@ -405,6 +418,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "lethal-sweep",
+        rating: 1600,
         title: "Sweep for the Win",
         category: "lethal",
         ruleset: NoMercy,
@@ -424,6 +438,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Hidden hands
     Puzzle {
         id: "reads-unarmed",
+        rating: 1400,
         title: "The Unarmed Rival",
         category: "reads",
         ruleset: NoMercy,
@@ -440,6 +455,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "reads-count-the-hand",
+        rating: 1325,
         title: "Count the Hand",
         category: "reads",
         ruleset: Classic,
@@ -456,6 +472,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "reads-name-the-category",
+        rating: 1500,
         title: "Name the Category",
         category: "reads",
         ruleset: NoMercy,
@@ -472,6 +489,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Opening
     Puzzle {
         id: "opening-hotel-cash",
+        rating: 1100,
         title: "The Hotel Is Money",
         category: "opening",
         ruleset: Classic,
@@ -486,6 +504,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "opening-tax-cash",
+        rating: 1225,
         title: "Nothing to Tax",
         category: "opening",
         ruleset: NoMercy,
@@ -500,6 +519,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "opening-draw-first",
+        rating: 1140,
         title: "Look Before You Leap",
         category: "opening",
         ruleset: Classic,
@@ -515,6 +535,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Two sets down
     Puzzle {
         id: "classic-jsn-two-sets",
+        rating: 1275,
         title: "Two Sets Each",
         category: "jsn",
         ruleset: Classic,
@@ -533,6 +554,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "classic-jsn-double-shield",
+        rating: 1050,
         title: "Two Shields, One Big Threat",
         category: "jsn",
         ruleset: Classic,
@@ -554,6 +576,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Paying a bill
     Puzzle {
         id: "classic-pay-one-big-bill",
+        rating: 1300,
         title: "One Bill Covers It",
         category: "debt",
         ruleset: Classic,
@@ -572,6 +595,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "classic-pay-preserve-bills",
+        rating: 1525,
         title: "Keep Your Small Bills",
         category: "debt",
         ruleset: Classic,
@@ -591,6 +615,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "classic-pay-lone-property",
+        rating: 1475,
         title: "The Lonely Railroad",
         category: "debt",
         ruleset: Classic,
@@ -609,6 +634,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "classic-pay-cash-not-partial-prop",
+        rating: 1190,
         title: "Not Enough Railroad",
         category: "debt",
         ruleset: Classic,
@@ -626,6 +652,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "nomercy-settle-banked-action",
+        rating: 1550,
         title: "Nothing but a Dollar",
         category: "debt",
         ruleset: NoMercy,
@@ -644,6 +671,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Lay it down or hold it
     Puzzle {
         id: "classic-4p-wait-not-lay",
+        rating: 1625,
         title: "Keep the Pair Hidden",
         category: "opening",
         ruleset: Classic,
@@ -659,6 +687,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "nomercy-4p-lay-loose",
+        rating: 1675,
         title: "Too Many Eggs in Hand",
         category: "opening",
         ruleset: NoMercy,
@@ -678,6 +707,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "nomercy-go-again-tempo",
+        rating: 1425,
         title: "Empty Your Hand First",
         category: "opening",
         ruleset: NoMercy,
@@ -696,6 +726,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     // Win from the weaker seat
     Puzzle {
         id: "nomercy-super-sly-rainbow",
+        rating: 1590,
         title: "Follow the Rainbows",
         category: "lethal",
         ruleset: NoMercy,
@@ -714,6 +745,7 @@ pub static PUZZLES: [Puzzle; 30] = [
     },
     Puzzle {
         id: "classic-3p-race-not-police",
+        rating: 1700,
         title: "Win, Do Not Police",
         category: "lethal",
         ruleset: Classic,

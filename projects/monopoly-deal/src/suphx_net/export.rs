@@ -60,7 +60,7 @@ pub const TIGHT_RACE: u16 = 1 << 2;
 struct Export {
     seed: u64,
     first_game: usize,
-    /// Chance of a random move on a main-turn decision where the engine sees no winning line.
+    /// Enables opening sampling and sets the chance of trying a close second on a reaction.
     eps: f64,
     max_actions: usize,
 }
@@ -73,15 +73,88 @@ fn put_half(bytes: &mut Vec<u8>, values: &[f32]) {
     bytes.extend(values.iter().flat_map(|&x| f32_to_f16(x).to_le_bytes()));
 }
 
+fn valid_shortlist(study: &Study) -> bool {
+    (1..=CANDIDATES).contains(&study.picks.len())
+        && study.picks.len() == study.gains.len()
+        && study.gains.iter().all(|(gain, error)| gain.is_finite() && error.is_finite())
+}
+
+/// Each gain differs from mean_q by the same constant, which cancels in the softmax.
+/// An invalid search leaves the engine's pick in place without spending a random draw.
+fn sample_opening(study: &Study, rng: &mut Rng) -> Option<usize> {
+    const TEMPERATURE: f64 = 0.03;
+    if !valid_shortlist(study) {
+        return None;
+    }
+    let max = study.gains.iter().map(|g| g.0).fold(f64::NEG_INFINITY, f64::max);
+    let mut weights = [0.0; CANDIDATES];
+    for (w, &(gain, _)) in weights.iter_mut().zip(&study.gains) {
+        *w = ((gain - max) / TEMPERATURE).exp();
+    }
+    let mut draw = rng.next_f64() * weights.iter().sum::<f64>();
+    for (&i, w) in study.picks.iter().zip(weights) {
+        draw -= w;
+        if draw < 0.0 {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn play(state: &GameState, legal: &[Action], rating: &Rating, eps: f64, rng: &mut Rng) -> usize {
+    let best = rating.best;
+    if eps == 0.0 || rating.lethal.is_some() {
+        return best;
+    }
+    // Settling a Debt Chip is a mandatory choice at the start of MainTurn.
+    let reaction = matches!(state.decision, PendingDecision::RespondJsn { .. } | PendingDecision::PayDebt { .. })
+        || matches!(legal.first(), Some(Action::SettleDebt { .. }));
+    if reaction {
+        if rng.next_f64() >= eps {
+            return best;
+        }
+    } else if !matches!(state.decision, PendingDecision::MainTurn) || !(1..=8).contains(&state.turn_number) {
+        return best;
+    }
+    if matches!(state.decision, PendingDecision::MainTurn) && state.winning_flip().is_some() {
+        return best;
+    }
+
+    let (second, gap) = if let Some(study) = &rating.study {
+        if !reaction {
+            return sample_opening(study, rng).unwrap_or(best);
+        }
+        if !valid_shortlist(study) {
+            return best;
+        }
+        let scores = || study.picks.iter().copied().zip(study.gains.iter().map(|g| g.0));
+        let Some((_, first)) = scores().find(|&(i, _)| i == best) else { return best };
+        let Some((i, q)) = scores().filter(|&(i, _)| i != best).max_by(|a, b| a.1.total_cmp(&b.1)) else { return best };
+        (i, (first - q).abs())
+    } else {
+        let others = (0..legal.len()).filter(|&i| rating.twin[i] == i && i != best && !state.retraces(legal[i]));
+        let Some(i) = others.max_by(|&a, &b| rating.move_wp[a].total_cmp(&rating.move_wp[b])) else { return best };
+        (i, rating.win_prob - rating.move_wp[i])
+    };
+    let take_second = if reaction { gap <= 0.06 } else { rng.gen_range(2) == 1 };
+    if take_second { second } else { best }
+}
+
 impl Export {
-    /// Appends one decision. Returns where it starts, the engine's move and whether it sees a winning line.
-    fn record(&self, bot: &DealFishBot, state: &GameState, legal: &[Action], bytes: &mut Vec<u8>) -> (usize, usize, bool) {
+    /// Keep the engine's choice and root value as the targets even when the game takes another line.
+    fn record(&self, bot: &DealFishBot, state: &GameState, legal: &[Action], rating: &Rating, bytes: &mut Vec<u8>) {
         let net = bot.net.as_deref().expect("the exporter needs a network");
         let seat = state.decision_player();
-        let rating = bot.rate(state, legal, &[]);
         let pick = rating.best;
-        let searched = rating.study.as_ref().is_some_and(|s| s.picks.len() > 1);
-        let study = rating.study.unwrap_or_else(|| bot.study_alone(state, legal, pick));
+        let alone;
+        let study = match rating.study.as_ref().filter(|s| valid_shortlist(s)) {
+            Some(study) => study,
+            None => {
+                alone = bot.study_alone(state, legal, pick);
+                &alone
+            }
+        };
+        let searched = study.picks.len() > 1;
         let mut seen = vec![None; legal.len()];
         let lead = study.odds(0)[0];
         for (k, &i) in study.picks.iter().enumerate() {
@@ -103,7 +176,6 @@ impl Export {
         encode_belief_targets(state, seat, &mut belief, &mut mask);
         let tight = DealFishBot::tight_race(state, seat);
 
-        let start = bytes.len();
         bytes.extend([0; 4]);
         bytes.extend((kept.len() as u16).to_le_bytes());
         bytes.extend((row_of(pick) as u16).to_le_bytes());
@@ -134,13 +206,13 @@ impl Export {
         let probs = net.evaluate(state, seat, legal).action_probs;
         let mass: f32 = kept.iter().map(|&i| probs[i]).sum();
         put_half(bytes, &kept.iter().map(|&i| probs[i] / mass.max(1e-9)).collect::<Vec<_>>());
-        (start, pick, rating.lethal.is_some())
     }
 
     /// Plays one game and returns its records with their count.
     fn game(&self, bot: &DealFishBot, index: usize) -> (u64, Vec<u8>) {
         let net = bot.net.as_deref().expect("the exporter needs a network");
         let id = self.first_game + index;
+        let eps = if id % 10 < 3 { 0.0 } else { self.eps };
         let mut explorer = Rng::from_seed(mix_seed(self.seed, 2, id as u64));
         let mut state = GameState::new(net.ruleset, net.num_players, mix_seed(self.seed, 1, id as u64));
         let mut bytes = Vec::new();
@@ -152,13 +224,12 @@ impl Export {
                 state.step(forced);
                 continue;
             }
-            let (start, pick, wins) = self.record(bot, &state, &legal, &mut bytes);
+            let rating = bot.rate(&state, &legal, &[]);
+            let pick = rating.best;
+            let played = play(&state, &legal, &rating, eps, &mut explorer);
+            let start = bytes.len();
+            self.record(bot, &state, &legal, &rating, &mut bytes);
             starts.push(start);
-            let explore = matches!(state.decision, PendingDecision::MainTurn)
-                && explorer.next_f64() < self.eps
-                && !wins
-                && state.winning_flip().is_none();
-            let played = if explore { explorer.gen_range(legal.len()) } else { pick };
             bytes[start..start + 4].copy_from_slice(&(id as u32).to_le_bytes());
             bytes[start + 14] |= (played != pick) as u8 * EXPLORED as u8;
             state.step(legal[played]);
@@ -264,8 +335,10 @@ mod tests {
                     continue;
                 }
                 let mut bytes = Vec::new();
-                let (_, pick, _) = export.record(&bot, &state, &legal, &mut bytes);
-                if let Some(study) = bot.rate(&state, &legal, &[]).study {
+                let rating = bot.rate(&state, &legal, &[]);
+                let pick = rating.best;
+                export.record(&bot, &state, &legal, &rating, &mut bytes);
+                if let Some(study) = rating.study {
                     let search = &bytes[HEAD + 2 * OBS_DIM + (2 * ACT_DIM + CODE_DIM) * legal.len()..];
                     let lead = study.odds(0)[0];
                     for (k, &i) in study.picks.iter().enumerate() {
@@ -287,15 +360,111 @@ mod tests {
     }
 
     #[test]
-    fn exported_records_parse_and_do_not_depend_on_threads() {
+    fn invalid_searches_keep_the_engine_pick_and_export_only_its_value() {
+        let net = SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 2, Quant::F32, 7)).unwrap();
+        let bot = contender("gen2", &Arc::new(net)).unwrap().bot;
+        let export = Export { seed: 5, first_game: 3, eps: 1.0, max_actions: 128 };
+        let state = GameState::new(Ruleset::Classic, 2, 5);
+        let legal = state.legal_actions();
+        let mut rating = bot.rate(&state, &legal, &[]);
+        let best = rating.best;
+        let other = (best + 1) % legal.len();
+        let mut rng = Rng::from_seed(4);
+        let before = rng.clone();
+        rating.study = None;
+        let mut expected = Vec::new();
+        export.record(&bot, &state, &legal, &rating, &mut expected);
+        for bad in [None, Some(f64::NAN), Some(f64::INFINITY), Some(f64::NEG_INFINITY)] {
+            let mut study = Study::new(Vec::new());
+            if let Some(gain) = bad {
+                study = Study::new(vec![other, best]);
+                study.gains[0].0 = gain;
+            }
+            assert_eq!(sample_opening(&study, &mut rng), None);
+            rating.study = Some(study);
+            assert_eq!(play(&state, &legal, &rating, export.eps, &mut rng), best);
+            assert_eq!(rng, before);
+            let mut bytes = Vec::new();
+            export.record(&bot, &state, &legal, &rating, &mut bytes);
+            assert_eq!(bytes, expected);
+        }
+    }
+
+    #[test]
+    fn opening_samples_only_searched_moves_or_the_two_highest_rated() {
+        let mut state = GameState::new(Ruleset::Classic, 2, 5);
+        let legal = state.legal_actions();
+        let bot = DealFishBot::new("test", None, ApexBot::new("planner", 0));
+        let mut rating = bot.rate(&state, &legal, &[]);
+        let mut rng = Rng::from_seed(5);
+        let best = rating.best;
+        let mut others = (0..legal.len()).filter(|&i| rating.twin[i] == i && i != best);
+        let (second, third) = (others.next().unwrap(), others.next().unwrap());
+        rating.move_wp.fill(0.001);
+        rating.move_wp[best] = 0.6;
+        rating.move_wp[second] = 0.59;
+        rating.win_prob = 0.6;
+        rating.study = None;
+        for searched in [false, true] {
+            if searched {
+                let mut study = Study::new(vec![best, third]);
+                study.gains[1].0 = -0.03;
+                rating.study = Some(study);
+            }
+            let alternative = if searched { third } else { second };
+            let mut changed = 0usize;
+            for _ in 0..1000 {
+                let i = play(&state, &legal, &rating, 0.05, &mut rng);
+                assert!(i == best || i == alternative);
+                changed += (i != best) as usize;
+            }
+            let expected = if searched { 269 } else { 500 };
+            assert!(changed.abs_diff(expected) < 65, "{changed}");
+        }
+        state.turn_number = 9;
+        assert_eq!(play(&state, &legal, &rating, 1.0, &mut rng), best);
+        state.turn_number = 8;
+        rating.lethal = Some((best, 1.0));
+        assert_eq!(play(&state, &legal, &rating, 1.0, &mut rng), best);
+    }
+
+    #[test]
+    fn reactions_only_try_a_close_runner_up_even_after_the_opening() {
+        let bot = DealFishBot::new("test", None, ApexBot::new("planner", 0));
+        let mut rng = Rng::from_seed(3);
+        for id in ["jsn-let-it-go", "classic-pay-one-big-bill", "debt-poison-gift"] {
+            let mut state = crate::puzzles::Puzzle::find(id).unwrap().state();
+            state.turn_number = 12;
+            let legal = state.legal_actions();
+            let mut rating = bot.rate(&state, &legal, &[]);
+            let best = rating.best;
+            let second = (0..legal.len()).find(|&i| i != best && rating.twin[i] == i).unwrap();
+            for gap in [0.05, 0.07] {
+                rating.win_prob = 0.6;
+                rating.move_wp.fill(0.0);
+                rating.move_wp[best] = 0.6;
+                rating.move_wp[second] = 0.6 - gap;
+                let mut study = Study::new(vec![best, second]);
+                study.gains[1].0 = -gap;
+                for search in [None, Some(study)] {
+                    rating.study = search;
+                    assert_eq!(play(&state, &legal, &rating, 0.0, &mut rng), best);
+                    assert_eq!(play(&state, &legal, &rating, 1.0, &mut rng), if gap < 0.06 { second } else { best }, "{id}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn exported_records_are_clean_for_three_game_ids_and_do_not_depend_on_threads() {
         for (ruleset, players, cap, engine) in [(Ruleset::Classic, 3, 128, "gen1"), (Ruleset::NoMercy, 2, 6, "gen1+pool+pass=4+drop=1")] {
             let net = SuphxNet::from_bytes(&synthetic_model(ruleset, players, Quant::F32, 7)).unwrap();
             let bot = contender(engine, &Arc::new(net)).unwrap().bot;
-            let export = Export { seed: 5, first_game: 40, eps: 0.2, max_actions: cap };
+            let export = Export { seed: 5, first_game: 39, eps: 0.2, max_actions: cap };
             let file = std::env::temp_dir().join(format!("mdsx2-{}-{players}", std::process::id()));
             let path = file.to_str().unwrap();
             let run = |threads| {
-                let samples = export.write(&bot, 2, threads, path).unwrap();
+                let samples = export.write(&bot, 5, threads, path).unwrap();
                 (samples, fs::read(path).unwrap())
             };
             let (samples, bytes) = run(2);
@@ -310,7 +479,7 @@ mod tests {
             while at < bytes.len() {
                 let head = &bytes[at..at + HEAD];
                 let (n, chosen) = (word(&head[4..]), word(&head[6..]));
-                assert!((40..42).contains(&word(head)) && (2..=cap).contains(&n) && chosen < n);
+                assert!((39..44).contains(&word(head)) && (2..=cap).contains(&n) && chosen < n);
                 assert!((head[8] as usize) < players && (head[9] as i8) < players as i8);
                 let root: Vec<f32> = head[32..].chunks(4).map(float).collect();
                 let sum: f32 = root.iter().sum();
@@ -321,6 +490,9 @@ mod tests {
                 let search: Vec<&[u8]> = codes[5 * n..17 * n].chunks(12).collect();
                 let tried = search.iter().filter(|row| word(&row[8..]) > 0).count();
                 let flags = word(&head[14..]) as u16;
+                if (40..=42).contains(&word(head)) {
+                    assert_eq!(flags & EXPLORED, 0);
+                }
                 assert_eq!(flags & SEARCHED != 0, tried > 1);
                 assert!(word(&search[chosen][8..]) > 1);
                 let leads = |row: &&&[u8]| word(&row[8..]) > 0 && float(&row[4..]) == 0.0;

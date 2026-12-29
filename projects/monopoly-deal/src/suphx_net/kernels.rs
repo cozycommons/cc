@@ -167,18 +167,29 @@ impl Linear {
     /// position before the next is read, since the weights outgrow the cache.
     pub fn run(&self, x: &[f32]) -> Vec<f32> {
         assert_eq!(x.len() % self.input, 0);
-        let height = self.bias.len();
-        let mut out = vec![0.0; x.len() / self.input * height];
-        let whole = height / ROWS * ROWS;
-        for r in (0..whole).step_by(ROWS) {
-            self.run_rows::<ROWS>(r, x, &mut out);
-        }
-        (whole..height).for_each(|r| self.run_rows::<1>(r, x, &mut out));
+        let mut out = vec![0.0; x.len() / self.input * self.bias.len()];
+        self.project::<false>(x, &mut out);
         out
     }
 
+    /// Accumulate a single projection without materializing an intermediate vector.
+    pub fn add_to(&self, x: &[f32], out: &mut [f32]) {
+        assert_eq!(x.len(), self.input);
+        assert_eq!(out.len(), self.bias.len());
+        self.project::<true>(x, out);
+    }
+
+    fn project<const ADD: bool>(&self, x: &[f32], out: &mut [f32]) {
+        let height = self.bias.len();
+        let whole = height / ROWS * ROWS;
+        for r in (0..whole).step_by(ROWS) {
+            self.run_rows::<ROWS, ADD>(r, x, out);
+        }
+        (whole..height).for_each(|r| self.run_rows::<1, ADD>(r, x, out));
+    }
+
     #[inline]
-    fn run_rows<const R: usize>(&self, r: usize, x: &[f32], out: &mut [f32]) {
+    fn run_rows<const R: usize, const ADD: bool>(&self, r: usize, x: &[f32], out: &mut [f32]) {
         let rows = &self.weight[r * self.input..][..R * self.input];
         let whole = self.input / DOT * DOT;
         for (x, out) in x.chunks_exact(self.input).zip(out.chunks_exact_mut(self.bias.len())) {
@@ -191,7 +202,12 @@ impl Linear {
             }
             for (i, total) in totals.into_iter().enumerate() {
                 let rest: f32 = rows[i * self.input + whole..][..tail.len()].iter().zip(tail).map(|(w, x)| w * x).sum();
-                out[r + i] = total + rest + self.bias[r + i];
+                let value = total + rest + self.bias[r + i];
+                if ADD {
+                    out[r + i] += value;
+                } else {
+                    out[r + i] = value;
+                }
             }
         }
     }
