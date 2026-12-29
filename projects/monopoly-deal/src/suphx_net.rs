@@ -1438,9 +1438,15 @@ impl DealFishBot {
             score[best] = score[best].max(rest + 0.01);
         }
         let mut study = None;
-        let settled_play = roams && !is_flip(legal[best]);
-        if matches!(mode, Mode::Search | Mode::Roam) && !settled_play && sure.is_none()
-            && apex.utility.get(best).is_some_and(|u| u.abs() < CERTAIN_WIN) {
+        // A hypothetical wild layout can lead to another search at the actual root. Spend
+        // the adaptive reply budget only there, where the study indexes the real legal moves.
+        let search = if self.up.adaptive_search && eval.is_some() {
+            mode == Mode::Search
+        } else {
+            let settled_play = roams && !is_flip(legal[best]);
+            matches!(mode, Mode::Search | Mode::Roam) && !settled_play
+        };
+        if search && sure.is_none() && apex.utility.get(best).is_some_and(|u| u.abs() < CERTAIN_WIN) {
             (best, study) = self.search(state, legal, &apex, best, &mut score, neural_prob.as_deref(), mode == Mode::Search);
         }
         if let Some((i, p)) = sure {
@@ -1843,6 +1849,15 @@ pub(crate) mod tests {
         assert_eq!(worlds(&low, 0.0), 4);
         assert_eq!(worlds(&high, 0.0), 28);
 
+        // A four-way tie uses all 64 runs, reducing the last batch to fit the budget.
+        let s = Board::new(Ruleset::NoMercy, 2).props(1, Color::Brown, 2)
+            .hand(0, &[Money(1), Money(2), Money(3)]).hidden(1, 2).done();
+        let legal = s.legal_actions();
+        let mut apex = bot.apex.rate_moves(&s, &legal, &[]);
+        apex.utility.fill(0.0);
+        let (_, study) = bot.search(&s, &legal, &apex, 0, &mut [0.0; 4], Some(&[0.25; 4]), true);
+        assert_eq!(study.unwrap().shared, [25, 25, 10, 4]);
+
         // The same average gain is inconclusive when it swings across worlds, decisive when paired.
         let mut study = Study::new(vec![0, 1, 2]);
         study.values = vec![vec![0.25, 0.75, 0.25, 0.75], vec![0.85, 0.35, 0.85, 0.35], vec![0.0; 4]];
@@ -1863,6 +1878,11 @@ pub(crate) mod tests {
         let legal = s.legal_actions();
         let r = bot.rate(&s, &legal, &[]);
         let study = r.study.as_ref().unwrap();
+        assert!(bot.rate_inner(&s, &legal, &[], Mode::Roam).study.is_none());
+        let other = s.determinize(0, &mut Rng::from_seed(99));
+        let replay = bot.rate(&other, &legal, &[]);
+        assert_eq!((r.best, &r.scores), (replay.best, &replay.scores));
+        assert_eq!(study.values, replay.study.unwrap().values);
         let report = crate::coach::CoachReport::new(&s, &legal, &r, &["A".into(), "B".into()]);
         assert_eq!(report.top_moves[0].action_idx, r.best);
         assert!(report.top_moves.iter().all(|m| m.win_prob.is_finite() && m.delta_wp.is_finite()));

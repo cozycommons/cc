@@ -105,11 +105,15 @@ impl Tally {
         self.miss / self.ms.len() as f64
     }
 
-    fn speed(&self) -> String {
+    fn speed(&self, include_p99: bool) -> String {
         let mut ms = self.ms.clone();
         ms.sort_unstable_by(f32::total_cmp);
         let mean = ms.iter().map(|&t| t as f64).sum::<f64>() / ms.len() as f64;
-        format!("{mean:.2} ms/decision, p95 {:.2}", ms[ms.len() * 95 / 100])
+        let mut speed = format!("{mean:.2} ms/decision, p95 {:.2}", ms[ms.len() * 95 / 100]);
+        if include_p99 {
+            write!(speed, ", p99 {:.2}", ms[ms.len() * 99 / 100]).unwrap();
+        }
+        speed
     }
 }
 
@@ -251,9 +255,10 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
         }
     }
     let games = deals * n;
+    let include_p99 = base.bot.up.adaptive_search || champs.iter().any(|c| c.bot.up.adaptive_search);
     let mut out = format!(
         "{:?} {n}p, {deals} deals from {seed}, against {} ({base_draws} drawn deals, Brier {:.5}, {})",
-        net.ruleset, base.name, own.brier(), own.speed()
+        net.ruleset, base.name, own.brier(), own.speed(include_p99)
     );
     for ((champ, edge), total) in champs.iter().zip(&edges).zip(&totals) {
         let (gain, half) = super::experiments::interval(edge);
@@ -261,7 +266,7 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
             out,
             "\n  {}: {}/{games} wins ({:.2}%), {} draws, paired {gain:+.2} pp, 95% CI [{:+.2}, {:+.2}], {:.1}% of games changed, Brier {:.5} ({:+.5}), {}",
             champ.name, total.wins, 100.0 * total.wins as f64 / games as f64, total.draws, gain - half, gain + half,
-            100.0 * total.changed as f64 / games as f64, total.tally.brier(), total.tally.brier() - own.brier(), total.tally.speed()
+            100.0 * total.changed as f64 / games as f64, total.tally.brier(), total.tally.brier() - own.brier(), total.tally.speed(include_p99)
         )
         .unwrap();
     }
@@ -272,6 +277,13 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
 mod tests {
     use super::*;
     use crate::suphx_net::tests::{fish, synthetic_model};
+
+    #[test]
+    fn adaptive_timings_include_the_tail_without_changing_fixed_reports() {
+        let tally = Tally { ms: (1..=100).rev().map(|i| i as f32).collect(), ..Tally::default() };
+        assert_eq!(tally.speed(false), "50.50 ms/decision, p95 96.00");
+        assert_eq!(tally.speed(true), "50.50 ms/decision, p95 96.00, p99 100.00");
+    }
 
     #[test]
     fn adaptive_is_opt_in_and_takes_no_value() {
