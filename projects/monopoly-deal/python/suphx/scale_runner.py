@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 from . import paired_scale as paired
@@ -16,21 +17,24 @@ from .v2_model import load_checkpoint
 
 
 def gpu_chunk(queue: Path, name: str, train: list[str]) -> None:
-    job = f"monopoly-deal-{name}"
+    base = os.environ.get("RIG_API", "http://127.0.0.1:8829").rstrip("/")
+    with urllib.request.urlopen(f"{base}/api/fleet/admit?host=pc&kind=gpu", timeout=10) as response:
+        if json.load(response).get("admit") is not True:
+            raise SystemExit(75)
+    commands = paired.gpu_commands(name, train)
     tool = [sys.executable, str(queue)]
-    bid = subprocess.run([*tool, "bid", "--json", "--project", "arcade", "--host", "pc",
-                          "--resource", "gpu", "--job", job, "--duration-min", "20", "--need-ram-gb", "6"],
-                         text=True, stdout=subprocess.PIPE)
+    bid = subprocess.run([*tool, *commands["bid"][2:]], text=True, stdout=subprocess.PIPE)
     print(bid.stdout, flush=True)
     if bid.returncode:
         raise SystemExit(bid.returncode)
     identity = json.loads(bid.stdout)["bid"]["id"]
     try:
-        subprocess.run([*tool, "claim", "--id", identity], check=True)
-        subprocess.run(["lane", "run", "--project", "arcade", "--job", job, "--max-min", "20",
-                        "--", sys.executable, *train[1:]], check=True)
+        subprocess.run([*tool, *commands["claim"][2:-1], identity], check=True)
+        lane = commands["lane"]
+        lane[lane.index("--") + 1] = sys.executable
+        subprocess.run(lane, check=True)
     finally:
-        subprocess.run([*tool, "release", "--id", identity], check=True)
+        subprocess.run([*tool, *commands["release"][2:-1], identity], check=True)
 
 
 def train_pair(protocol: dict, out: Path, queue: Path) -> None:
@@ -39,6 +43,8 @@ def train_pair(protocol: dict, out: Path, queue: Path) -> None:
     for name in paired.ARMS:
         commands = protocol["commands"][name]
         folder = out / name
+        if paired.gpu_commands(name, commands["train"]) != commands["gpu"]:
+            raise ValueError("GPU lane command differs from protocol")
         while True:
             log = folder / "train-v2.jsonl"
             if log.exists():

@@ -56,7 +56,7 @@ def read_lock(path: Path) -> dict:
 
 
 def boat_plan(args: argparse.Namespace) -> dict:
-    count, ttl, parallel = args.boat_shards, args.boat_ttl, args.boat_parallel
+    count, ttl, parallel = min(args.games_target, args.boat_shards), args.boat_ttl, args.boat_parallel
     if not 1 <= parallel <= 2 or ttl < 900 or count * ttl > 10 * 3600:
         raise ValueError("Boat requires 1-2 concurrent VMs, TTL >= 900 s and <= 10 VM-hours in total")
     shards = fleet.plan_shards(args.ruleset, args.players, args.games_target, count, EXPORT_SEED, FIRST_GAME, 3)
@@ -106,6 +106,8 @@ def design(args: argparse.Namespace) -> dict:
         raise ValueError("invalid H2H seed range")
     if args.max_bytes <= 0 or not (math.isfinite(args.max_latency_ratio) and args.max_latency_ratio > 0):
         raise ValueError("invalid size or latency cap")
+    if any(c in str(args.out) for c in (",", "\n", "\r")):
+        raise ValueError("arena CSV engine names cannot contain commas or line breaks")
     live, meta, _ = read_weights(args.live.read_bytes())
     if (meta["version"], meta["ruleset"], live.num_players) != (1, args.ruleset, args.players):
         raise ValueError("expected live v1 weights for the requested table")
@@ -126,6 +128,18 @@ def design(args: argparse.Namespace) -> dict:
                      "tie_break": "Prefer Small if both pass unless paired Large minus Small lower 95% bound > 0"}}
 
 
+def gpu_commands(name: str, train: list[str]) -> dict:
+    job = f"monopoly-deal-{name}"
+    queue = ["python", "{fleet_queue}"]
+    return {
+        "bid": [*queue, "bid", "--json", "--project", "arcade", "--host", "pc", "--resource", "gpu",
+                "--job", job, "--duration-min", "20", "--need-ram-gb", "6"],
+        "claim": [*queue, "claim", "--id", "{bid_id}"],
+        "lane": ["lane", "run", "--project", "arcade", "--job", job, "--max-min", "20", "--", *train],
+        "release": [*queue, "release", "--id", "{bid_id}"],
+    }
+
+
 def commands(plan: dict, paths: list[Path], out: Path) -> dict:
     protocol = str(out / "protocol.json")
     common = ["--data", *map(str, paths), "--cache", str(out / "cache"), "--paired-protocol", protocol]
@@ -136,7 +150,9 @@ def commands(plan: dict, paths: list[Path], out: Path) -> dict:
     for name, shape in plan["arms"].items():
         args = [*common, *plan["training_args"], "--out", str(out / name), "--hidden", str(shape["hidden"]),
                 "--blocks", str(shape["blocks"]), "--act-hidden", str(shape["act_hidden"])]
-        result[name] = {"train": [*CLI, "train-v2", *args], "hyperparameters": plain(vars(parser.parse_args(args))),
+        train = [*CLI, "train-v2", *args]
+        result[name] = {"train": train, "gpu": gpu_commands(name, train), "weights": weights[name],
+                        "hyperparameters": plain(vars(parser.parse_args(args))),
                         "export": [*CLI, "export-v2", str(out / name / "best_ship.pt"), weights[name], "--quant", "int8"]}
     live = plan["live"]["path"]
     match = plan["h2h"]
@@ -158,6 +174,9 @@ def commands(plan: dict, paths: list[Path], out: Path) -> dict:
 
 def prepare(args: argparse.Namespace) -> dict:
     plan = design(args)
+    if not (args.out / "protocol.json").exists() and any(
+            (args.out / arm / "last.pt").exists() for arm in ARMS):
+        raise ValueError("cannot preregister over an existing training run")
     paths = sorted(args.data_shards)
     data = ShardDataset.open(paths, args.out / "cache")
     if (data.ruleset, data.num_players, data.obs_dim) != (args.ruleset, args.players, OBS_DIM_V3):
@@ -185,6 +204,7 @@ def prepare(args: argparse.Namespace) -> dict:
         plan["export_manifest"] = manifest
         plan["design_sha256"] = design_lock["sha256"]
     plan["dataset"] = dataset
+    plan["data_origin"] = "verified Boat export" if design_path.exists() else "operator-supplied shards"
     plan["commands"] = commands(plan, paths, args.out)
     protocol = lock(args.out / "protocol.json", plan)
     print(f"Locked {args.out / 'protocol.json'} {protocol['sha256']}")

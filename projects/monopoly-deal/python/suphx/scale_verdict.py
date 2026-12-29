@@ -21,7 +21,7 @@ def artifacts(plan: dict) -> dict:
         raise ValueError("live weights differ from protocol")
     weights = {"live": {"sha256": plan["live"]["sha256"], "bytes": live.stat().st_size}}
     for arm in ARMS:
-        path = Path(plan["commands"][arm]["export"][-3])
+        path = Path(plan["commands"][arm]["weights"])
         shape = plan["arms"][arm]
         config, meta, _ = read_weights(path.read_bytes())
         if ((config.hidden, config.num_blocks, config.act_hidden, config.num_players)
@@ -93,6 +93,9 @@ def adjudicate(plan: dict, scores: dict, h2h: dict, weights: dict) -> dict:
             raise ValueError("evidence from another protocol")
     if (scores["ruleset"], scores["players"], scores["obs_dim"]) != (plan["ruleset"], plan["players"], 304):
         raise ValueError("wrong scorecard table")
+    expected = plan["commands"]["small"]["hyperparameters"]
+    if scores["targets"] != {k: expected[k] for k in ("tau", "eb_s2", "prior_mix", "unsearched_floor")}:
+        raise ValueError("scorecard targets differ from protocol")
     overall = scores["phases"]["overall"]
     if overall["games"] != plan["dataset"]["split"]["val_games"]:
         raise ValueError("scorecard validation game count differs")
@@ -110,9 +113,12 @@ def adjudicate(plan: dict, scores: dict, h2h: dict, weights: dict) -> dict:
     effects["small_at_fixed_search"] = interval([a-b for a, b in zip(cols["small"], search)], 1.96)
     candidates = {}
     for arm in ARMS:
-        row = overall["models"][scores["weights"][arm]["model"]]
+        name = scores["weights"][arm]["model"]
+        if name != Path(plan["commands"][arm]["weights"]).name:
+            raise ValueError(f"wrong scorecard model for {arm}")
+        row = overall["models"][name]
         score = composite(row["brier_clean"], row["val_policy_kl"], row["val_regret_pp"], row["ece_clean"])
-        if score is None or not math.isclose(score, row["composite"], abs_tol=1e-9):
+        if score is None or row["composite"] is None or not math.isclose(score, row["composite"], abs_tol=1e-9):
             raise ValueError(f"missing or inconsistent {arm} composite")
         ratio = timings[arm] / timings["live"]
         failures = []

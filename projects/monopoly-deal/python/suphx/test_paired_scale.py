@@ -41,6 +41,12 @@ class LayoutTest(unittest.TestCase):
             self.assertEqual(obs.tobytes(), live.astype("<f2").astype("<f4").tobytes())
             self.assertNotEqual(obs[277], live[277])
 
+    def test_live_reference_size(self):
+        from . import export_weights
+        from .model import DealSuphxNet, ModelConfig
+        live = DealSuphxNet(ModelConfig(2, hidden=384, num_blocks=4, act_hidden=192))
+        self.assertEqual(len(export_weights.pack(live.state_dict(), live.config, "no_mercy", "int8")), 1726748)
+
     def test_actual_int8_packing(self):
         for h, b, size in [(384, 4, 1828124), (512, 6, 4017564), (640, 6, 6024732)]:
             config = ModelConfigV2(2, h, b, obs_dim=304)
@@ -134,6 +140,10 @@ class ProtocolTest(unittest.TestCase):
         from unittest.mock import Mock, patch
         from .scale_runner import gpu_chunk
 
+        admit = patch("urllib.request.urlopen")
+        response = admit.start()
+        self.addCleanup(admit.stop)
+        response.return_value.__enter__.return_value.read.return_value = b'{"admit":true}'
         bid = Mock(stdout='{"bid":{"id":"gpu-1"}}', returncode=0)
         with patch("subprocess.run", side_effect=[bid, None, subprocess.CalledProcessError(75, "lane"), None]) as run:
             with self.assertRaises(subprocess.CalledProcessError):
@@ -227,3 +237,35 @@ class ProtocolTest(unittest.TestCase):
         values = [0.5]*1070 + [-0.5]*978
         self.assertLess(interval(values, 2.2414)["lower_pp"], 0)
         self.assertGreater(interval(values, 1.96)["lower_pp"], 0)
+
+    def test_opt_in_selects_best_ship_without_stage_two(self):
+        import contextlib
+        import io
+        import json
+        from . import cli
+        from .v2_model import load_checkpoint
+
+        out = self.root / "selection"
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["train-v2", "--select-metric", "composite", "--epochs", "0", "--device", "cpu",
+                      "--hidden", "16", "--blocks", "1", "--act-hidden", "8", "--out", str(out),
+                      "--data", *map(str, self.args.data_shards)])
+        chosen = out / "best_ship.pt"
+        self.assertEqual(chosen.read_bytes(), (out / "best_composite.pt").read_bytes())
+        metrics = load_checkpoint(chosen, torch.device("cpu"))[1]["metrics"]
+        self.assertGreaterEqual(metrics["val_logit_margin"], 0)
+        self.assertIn(metrics["val_policy_temperature"], (0.5, 1.0, 2.0, 4.0, 8.0))
+        last = json.loads((out / "train-v2.jsonl").read_text().splitlines()[-1])
+        self.assertEqual(last["best_ship"], metrics["val_composite"])
+
+    def test_changed_shape_or_arguments_never_reach_training(self):
+        from unittest.mock import patch
+        from . import cli, paired_scale as p
+
+        protocol = p.prepare(self.args)
+        with patch("python.suphx.v2_train.Trainer") as trainer:
+            for arm in p.ARMS:
+                command = protocol["commands"][arm]["train"][3:]
+                with self.assertRaisesRegex(ValueError, "settings differ"):
+                    cli.main([*command, "--device", "cpu", "--epochs", "0"])
+            trainer.assert_not_called()

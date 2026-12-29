@@ -63,3 +63,104 @@ columns and all fusion. Each extra player adds h/2 + 8 bytes and h/2 MACs per st
 Use 512×6 by default. Under the proposed 4 MiB raw download cap, 640×6 is
 teacher-only. If a stronger model misses budget, pre-register a fresh test of a
 512×5 (3,480,988 bytes) or 384×4 student using the same split and `--teacher-ckpt`.
+
+## Run after the rematch
+
+Use the PC's Python environment from `projects/monopoly-deal` with PyTorch,
+NumPy, zstandard, Boat, the GPU lane wrapper and the current fleet queue script.
+Set `RIG_API`, `MD_BOAT_TEMPLATE`, `FLEET_QUEUE`, `MD_LIVE_V1` (actual deployed
+weights), `MD_ARENA_LINUX` (Linux x86-64 binary), `MD_OUT` (dedicated directory
+outside Git) and `WINNING_SEARCH`. The latter must be `gen2`, `gen3` or
+`gen2+adaptive`. The last one requires the separate adaptive build for both
+export and matches. The base revision rejects that engine. The runner checks for
+the adaptive string as a sanity check only.
+
+```sh
+python -m python.suphx.cli paired-scale start --ruleset no_mercy --players 2 --search "$WINNING_SEARCH" --live "$MD_LIVE_V1" --binary "$MD_ARENA_LINUX" --fleet-queue "$FLEET_QUEUE" --out "$MD_OUT"
+```
+
+Only `start` launches work. It writes an exclusive `design.json` before Boat,
+verifies the downloaded manifest, then locks `protocol.json` before GPU training.
+The design includes the arena and live weights hashes. The protocol adds all shard
+hashes, indices by game split, exact command arrays, effective trainer settings,
+and the win rule. Reuse the command and directory on admission refusal or
+interruption. An abandoned `.active` file requires checking the recorded PID and
+any remaining VMs before clearing it. Keep checkpoints, logs and shelf files.
+
+The default export is ten 6,000-game ranges starting at 1,000,000 under fresh
+seed 20261230. The weighted opponent strata are 40% mirror, 10% Apex, 15% rush,
+10% fortress, 15% predator and 10% noisy. Teacher search labels all seats. Two
+simultaneous forks, one hour TTL each, zero replacement retries. Rig admits
+each fork. The directory ledger conservatively charges each attempted TTL through
+24 hours after expiry. Rig controls other jobs. Actual throughput is unmeasured.
+Each shard has 3,240 seconds of game generation time after margins. If a shard
+cannot finish, recalibrate shard size and TTL before a fresh design. Do not run
+multiple designs against the same daily allowance.
+
+For existing shards, `prepare` only locks local data. Their provenance must be
+verified separately because MDSX3 does not encode the search or opponent mix.
+
+```sh
+python -m python.suphx.cli paired-scale prepare --ruleset no_mercy --players 2 --search "$WINNING_SEARCH" --live "$MD_LIVE_V1" --data-shards "$SHARDS"/*.mdsx3.zst --out "$MD_OUT"
+```
+
+Both arms train from scratch. Using v1 as an initializer would inherit its width.
+The split uses ShardDataset.split with seed 0 and validation fraction 0.1. It
+hashes each game ID with SplitMix64, holding out scores below 0.1. If either side
+is empty it moves the extreme game. Each side's digest covers sorted unique
+little-endian u32 IDs. Resume rechecks compressed and unpacked hashes, settings
+and architecture. Each 20-minute lane starts with admission, bid and claim.
+The trainer has 18 minutes to save, then the wrapper releases the bid. It requests
+another slot only for a time-limited pause. A refusal stops the run. CPU scorecard
+evaluation uses the exported int8 files.
+
+## Selection and match evidence
+
+The opt-in selector minimizes clean Brier + 0.002 × searched KL + 0.001 ×
+regret in percentage points + 0.02 × clean ECE across both stages. The coefficients
+are fixed hypotheses, not a fitted win predictor. A 0.1 KL reduction offsets
+0.0002 Brier. Missing metrics disqualify a checkpoint. The default keeps the
+original value, joint and two-stage logic. Inspect regret coverage because only
+searched picks are rated. The mean top-two logit gap excludes forced twin groups.
+Temperature minimizes searched KL after dividing pooled logits by 0.5, 1, 2, 4
+or 8. Values above one indicate the policy would benefit from softening against
+these labels. Neither diagnostic tunes the search on match deals.
+
+Run the two argument arrays in `protocol.json` under `commands.vs_live` and
+`commands.direct` with the matching native arena. Both use seeds 790000 through
+792047 and rotate seats. The first also runs v1 at the new search if it changed.
+For the same browser, device and move suite, record measured p95 move milliseconds
+in a timing file using this schema. Fill in the hashes from the protocol and
+scorecard and replace all three nulls with actual measurements.
+
+```json
+{
+  "protocol_sha256": "<protocol sha256>",
+  "weights_sha256": {"live": "<sha256>", "small": "<sha256>", "large": "<sha256>"},
+  "browser_p95_ms": {"live": null, "small": null, "large": null}
+}
+```
+
+```sh
+python -m python.suphx.cli paired-scale collect --protocol "$MD_OUT/protocol.json" --timing "$MD_OUT/timing.json" --out "$MD_OUT/h2h.json"
+python -m python.suphx.cli paired-scale evaluate --protocol "$MD_OUT/protocol.json" --scorecard "$MD_OUT/scorecard.json" --h2h "$MD_OUT/h2h.json" --out "$MD_OUT"
+```
+
+The H2H JSON adds a `deals` array to timing. Each entry contains the seed and
+fractional seat-rotated edges `small`, `large`, `direct` and, when applicable,
+`search_only`. The arena CSV has no base identity or hashes. Keep the exact
+commands and original CSVs together. The evaluator checks seed coverage, weight
+files and evidence identities. It cannot authenticate the source of manual timing
+or CSV files.
+
+For each of two candidates against live, require mean deal edge minus 2.2414
+times its sample standard error strictly above zero (Bonferroni 97.5% two-sided).
+Also require at least 60,000 games, 2,048 deals, raw int8 size at most 4 MiB and
+browser p95 at most live p95 by default. The last two budgets can be set before
+locking. Never count seats as independent samples. If both pass, prefer Small
+unless the paired difference in live edges clears a two-sided 95% lower bound
+of zero. Direct Large vs Small is a separate descriptive matchup. The additive
+decomposition is search-only + Small at fixed search minus v1 at that search +
+Large minus Small against the common live opponent. Small also changes the training
+recipe, so this cannot isolate inputs alone. One immutable `shelf_record.json`
+and its `report.md` cover both arms, including the losing arm and retry criteria.

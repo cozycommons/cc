@@ -246,9 +246,13 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
             from .v2_fleet_export import file_sha256
             protocol = read_lock(args.paired_protocol)
             validate_dataset(protocol, args.data, data)
+            expected_args = protocol["commands"]["small"]["hyperparameters"]
+            target_keys = ("tau", "eb_s2", "prior_mix", "unsearched_floor")
+            if any(getattr(args, k) != expected_args[k] for k in target_keys):
+                raise ValueError("scorecard targets differ from protocol")
             if args.all_rows or any(getattr(args, k) != v for k, v in SPLIT.items()):
                 raise ValueError("scorecard must use the locked validation split")
-            expected = [protocol["live"]["path"], *(protocol["commands"][k]["export"][-3] for k in ARMS)]
+            expected = [protocol["live"]["path"], *(protocol["commands"][k]["weights"] for k in ARMS)]
             if list(map(str, args.models)) != expected:
                 raise ValueError("scorecard models differ from protocol")
         result = report(models, data, rows, args, device)
