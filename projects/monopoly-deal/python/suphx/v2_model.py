@@ -21,6 +21,7 @@ from .model import MASKED, ResidualBlock
 
 CHECKPOINT_FORMAT = "dealsuphx-2"
 FUSION = ("target_proj", "emb_color_from", "emb_color_to", "emb_card_bucket", "flags_proj")
+AUX = ("aux_head",)
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ class OutputV2(NamedTuple):
     logits: Tensor
     belief_logits: Tensor
     win_logits: Tensor
+    aux: Optional[Tensor] = None
 
 
 class DealSuphxNetV2(nn.Module):
@@ -64,6 +66,7 @@ class DealSuphxNetV2(nn.Module):
         self.scorer = nn.Sequential(
             nn.LayerNorm(3 * d), nn.SiLU(), nn.Linear(3 * d, d // 2), nn.SiLU(), nn.Linear(d // 2, 1))
         self.value_head = nn.Sequential(nn.Linear(h, h // 2), nn.SiLU(), nn.Linear(h // 2, config.num_players))
+        self.aux_head = nn.Sequential(nn.Linear(h, h // 2), nn.SiLU(), nn.Linear(h // 2, 2))
         self.target_proj = nn.Linear(BELIEF_PER_SLOT + v2.OPPONENT_WIDTH, d)
         self.emb_color_from = nn.Embedding(v2.NUM_COLOR_CODES, d)
         self.emb_color_to = nn.Embedding(v2.NUM_COLOR_CODES, d)
@@ -78,8 +81,15 @@ class DealSuphxNetV2(nn.Module):
         for head in (self.scorer, self.belief_head, self.value_head):
             nn.init.orthogonal_(head[-1].weight, gain=0.01)
             nn.init.zeros_(head[-1].bias)
+        self.zero_aux()
         self.zero_new_features()
         self.zero_fusion()
+
+    @torch.no_grad()
+    def zero_aux(self) -> None:
+        """Zeroes the aux output layer so fresh or warm-started heads emit 0 while keeping gradients alive."""
+        nn.init.zeros_(self.aux_head[-1].weight)
+        nn.init.zeros_(self.aux_head[-1].bias)
 
     @torch.no_grad()
     def zero_new_features(self) -> None:
@@ -120,10 +130,11 @@ class DealSuphxNetV2(nn.Module):
                  + self.flags_proj(bits.to(obs.dtype)))
         k = self.act_proj[2](F.silu(k))
         scores = self.scorer(torch.cat([q.expand_as(k), k, q * k], -1)).squeeze(-1).float()
-        return OutputV2(scores.masked_fill(~act_mask, MASKED), belief_logits.float(), self.value_head(trunk).float())
+        return OutputV2(scores.masked_fill(~act_mask, MASKED), belief_logits.float(), self.value_head(trunk).float(),
+                        self.aux_head(trunk).float())
 
     def freeze_for_policy(self) -> None:
-        for part in (self.trunk, self.value_head, self.belief_head):
+        for part in (self.trunk, self.value_head, self.belief_head, self.aux_head):
             part.requires_grad_(False)
 
     def train(self, mode: bool = True) -> "DealSuphxNetV2":
@@ -154,13 +165,36 @@ def save_checkpoint(path: Path, model: DealSuphxNetV2, meta: Dict[str, Any], met
             time.sleep(wait)
 
 
+def load_state_compat(model: DealSuphxNetV2, state: Dict[str, Tensor], *, allow_missing_fusion: bool = False,
+                      ignore_extra: bool = False, source: Any = "weights") -> None:
+    """Loads `state` into `model`, allowing `aux_head` to be either all-present or all-absent."""
+    wanted = model.state_dict()
+    aux_keys = {name for name in wanted if name.split(".")[0] in AUX}
+    fusion_keys = {name for name in wanted if name.split(".")[0] in FUSION} if allow_missing_fusion else set()
+
+    extra = sorted(name for name in state if name not in wanted)
+    if extra and not ignore_extra:
+        raise ValueError(f"{source} has unexpected weights: {extra}")
+
+    present_aux = aux_keys & state.keys()
+    if present_aux and present_aux != aux_keys:
+        raise ValueError(f"{source} has partial aux_head weights (missing {sorted(aux_keys - present_aux)})")
+
+    missing = {name for name in wanted if name not in state}
+    bad_missing = sorted(missing - aux_keys - fusion_keys)
+    if bad_missing:
+        raise ValueError(f"{source} lacks {bad_missing}")
+
+    model.load_state_dict({**wanted, **{k: v for k, v in state.items() if k in wanted}})
+
+
 def load_checkpoint(path: Path, device: torch.device) -> Tuple[DealSuphxNetV2, Dict[str, Any]]:
     """Returns the model in eval mode and the whole payload."""
     payload = torch.load(path, map_location=device, weights_only=True)
     if payload.get("format") != CHECKPOINT_FORMAT:
         raise ValueError(f"{path} is not a {CHECKPOINT_FORMAT} checkpoint")
     model = DealSuphxNetV2(ModelConfigV2(**payload["config"])).to(device)
-    model.load_state_dict(payload["state"])
+    load_state_compat(model, payload["state"], source=path)
     return model.eval(), payload
 
 
@@ -188,11 +222,7 @@ def warm_start(path: Path, features: bool = True, fusion: bool = True,
     config = replace(config, features=features, fusion=fusion,
                      dropout=config.dropout if dropout is None else dropout)
     model = DealSuphxNetV2(config)
-    wanted = model.state_dict()
-    missing = {name for name in wanted if name not in state}
-    if missing - {name for name in wanted if old and name.split(".")[0] in FUSION}:
-        raise ValueError(f"{path} lacks {sorted(missing)}")
-    model.load_state_dict({**wanted, **{k: v for k, v in state.items() if k in wanted}})
+    load_state_compat(model, state, allow_missing_fusion=old, ignore_extra=old, source=path)
     if old or not features:
         model.zero_new_features()
     if not fusion:

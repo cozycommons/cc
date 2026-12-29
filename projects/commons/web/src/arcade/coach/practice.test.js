@@ -1,11 +1,11 @@
 // @vitest-environment node
 import {describe, expect, it, vi} from 'vitest';
-import {engineWorker} from './coach.fixture.js';
+import {engineWorker, loadBytes} from './coach.fixture.js';
 import {costOf, createGhostFade, createHintGate, factRows, friendsStatus, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';
 import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {createPracticeCoach} from './practice-coach.js';
 import {firstStop} from './review.js';
-import {createCoachClient} from './wasm-coach.js';
+import {createCoachClient, createWasmCoach} from './wasm-coach.js';
 
 const bags = 'TSZOLJIOITLJSZLOSTZIJJTLSOIZTOZSIL';
 const event = ({board, active, hold, hold_available, queue}, serial) =>
@@ -412,6 +412,15 @@ describe('answers that come late', () => {
     }
   });
 
+  it.each(['why', 'review'])('does not count an engine failure during %s as recovery', async ask => {
+    const explainMove = vi.fn().mockRejectedValueOnce(failure('Unavailable')).mockRejectedValue(failure('EngineFailure'));
+    const game = scripted('S', {explainMove});
+    await game.lock();
+    await game.coach[ask]();
+    expect(explainMove).toHaveBeenCalledTimes(2);
+    expect(game.view().unavailable).toBe(true);
+  });
+
   it('is available again once the engine answers', async () => {
     const {moves} = await createCoachClient(engineWorker()).search({state: startPosition({board: [], queue: 'OOOOOO'}), top: 1});
     const search = vi.fn(async () => ({moves})).mockRejectedValueOnce(failure('Unavailable'));
@@ -451,13 +460,13 @@ describe('a worker that crashed', () => {
     coach.spawn(second);
     await workers[0].idle();
     workers[0].onerror();
-    return {coach, workers, view: () => views.at(-1)};
+    return {coach, workers, views, view: () => views.at(-1)};
   }
 
   it.each(['why', 'review'])('is replaced when the player asks for %s', async ask => {
     const {coach, workers, view} = await crashed();
     coach.spawn({...second, serial: 3});
-    await vi.waitFor(() => expect(view().unavailable).toBe(true));
+    expect(view().unavailable).toBe(true);
     // Play goes on, but no piece starts a worker by itself.
     expect(workers).toHaveLength(1);
     await coach[ask]();
@@ -465,8 +474,88 @@ describe('a worker that crashed', () => {
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     expect(view()).toMatchObject({unavailable: false, reviewing: false,
       ...(ask === 'why' ? {why: expect.any(Array)} : {review: [expect.objectContaining({number: 1})]})});
-    // The move was good and already judged, so its review had nothing to ask the new worker.
-    if (ask === 'review') expect(workers[1].replies).toEqual([]);
+    if (ask === 'review') expect(workers[1].replies).toEqual([{id: 1, ok: true}]);
+  });
+
+  it('shows the cached review while waiting for the replacement to load the engine', async () => {
+    const bytes = Promise.withResolvers();
+    const load = vi.fn(() => bytes.promise);
+    const worker = engineWorker(createWasmCoach(load));
+    const {coach, view} = await crashed(() => createCoachClient(worker));
+    const pending = coach.review();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    expect(view()).toMatchObject({unavailable: true, reviewing: false, review: [expect.objectContaining({number: 1})]});
+    bytes.resolve(await loadBytes());
+    await pending;
+    expect(view().unavailable).toBe(false);
+    await coach.review();
+    expect(worker.replies).toHaveLength(1);
+    await coach.why();
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it('never reports recovery if the replacement crashes before answering', async () => {
+    const worker = {postMessage: vi.fn(), terminate: vi.fn()};
+    const {coach, view, views} = await crashed(() => createCoachClient(worker));
+    const start = views.length;
+    const pending = coach.review();
+    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({op: 'ready'}));
+    worker.onerror();
+    await pending;
+    expect(views.slice(start).every(state => state.unavailable)).toBe(true);
+    expect(view()).toMatchObject({reviewing: false, review: [expect.objectContaining({number: 1})]});
+  });
+
+  it('keeps the review after a failed WASM load and retries on the next Review', async () => {
+    const load = vi.fn(loadBytes).mockResolvedValueOnce(new Uint8Array());
+    const worker = engineWorker(createWasmCoach(load));
+    const {coach, view} = await crashed(() => createCoachClient(worker));
+    await coach.review();
+    expect(worker.replies[0].error.code).toBe('Unavailable');
+    expect(view()).toMatchObject({unavailable: true, reviewing: false, review: [expect.objectContaining({number: 1})]});
+    await coach.review();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(view().unavailable).toBe(false);
+  });
+
+  it('reports idle crashes immediately and keeps the finished review visible', async () => {
+    const {coach, workers, view} = await crashed();
+    expect(view()).toMatchObject({unavailable: true, guide: null, hint: null});
+    await coach.review();
+    const {review} = view();
+    workers[1].onerror();
+    expect(view()).toMatchObject({unavailable: true, reviewing: false});
+    expect(view().review).toBe(review);
+    expect(workers).toHaveLength(2);
+  });
+
+  it('ignores a late failure notification from a replaced client', async () => {
+    let notify;
+    const first = createCoachClient(engineWorker());
+    const subscribe = first.onFailure;
+    first.onFailure = listener => {notify = listener; subscribe(listener);};
+    const next = createCoachClient(engineWorker());
+    const {coach, view} = await crashed(vi.fn().mockReturnValueOnce(first).mockReturnValue(next));
+    await coach.review();
+    first.close();
+    await coach.why();
+    expect(view().unavailable).toBe(false);
+    notify({code: 'Unavailable'});
+    expect(view().unavailable).toBe(false);
+  });
+
+  it('closes cleanly with a readiness check pending and ignores subsequent errors', async () => {
+    const worker = {postMessage: vi.fn(), terminate: vi.fn()};
+    const client = createCoachClient(worker);
+    const failed = vi.fn();
+    client.onFailure(failed);
+    const pending = expect(client.ready()).rejects.toMatchObject({code: 'Closed'});
+    client.close();
+    worker.onerror();
+    await pending;
+    await expect(client.ready()).rejects.toMatchObject({code: 'Closed'});
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it('is still gone after a review that needed no engine if no other one starts', async () => {

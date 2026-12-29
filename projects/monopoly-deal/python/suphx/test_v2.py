@@ -36,7 +36,16 @@ from .model import MASKED, DealSuphxNet, ModelConfig
 from .model import save_checkpoint as save_v1
 from .v2_check import check_shards, compare, probe_batch
 from .v2_dataset import ShardDataset, pack_record, write_shard, write_synthetic
-from .v2_model import FUSION, DealSuphxNetV2, ModelConfigV2, load_checkpoint, save_checkpoint, warm_start
+from .v2_model import (
+    AUX,
+    FUSION,
+    DealSuphxNetV2,
+    ModelConfigV2,
+    load_checkpoint,
+    load_state_compat,
+    save_checkpoint,
+    warm_start,
+)
 
 CPU = torch.device("cpu")
 SMALL = {"hidden": 32, "num_blocks": 1, "act_hidden": 16}
@@ -266,8 +275,10 @@ class DatasetTest(Case):
             self.addCleanup(tracemalloc.stop)
             data = ShardDataset.open(paths, self.dir)
             self.assertLess(tracemalloc.get_traced_memory()[1], 2 << 20)
-            index = sum(a.nbytes for a in (data.starts, data.game, data.num_actions, data.flags, data.relative_winner))
-            self.assertEqual(index, 17 * len(data))
+            index = sum(a.nbytes for a in (
+                data.starts, data.game, data.num_actions, data.flags, data.relative_winner,
+                data.spoiled_outcome, data.aux_turns_left, data.aux_set_swing, data.aux_set_swing_mask))
+            self.assertEqual(index, 27 * len(data))
             data.buffer_bytes = buffer
             plan = data.plan(np.arange(len(data)), 64, seed=(1,))
             tracemalloc.reset_peak()
@@ -281,6 +292,97 @@ class DatasetTest(Case):
         rows = np.arange(len(data))
         self.assertIsNone(data.load(rows, lambda: True))
         self.assertEqual(list(data.plan(rows, 100).batches(CPU, stopping=lambda: True)), [])
+
+    def test_spoiled_outcome_and_aux_targets(self) -> None:
+        def rec(game: int, turn: int, seat: int, my_sets: int, opp_sets: int, flags: int = 0) -> bytes:
+            return pack_record(
+                np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)), np.zeros(2, v2.SEARCH), np.full(2, 0.5),
+                game_id=game, chosen=0, seat=seat, winner=0, my_sets=my_sets, max_opp_sets=opp_sets, turn=turn,
+                flags=flags, root_value=[0.5, 0.5, 0, 0])
+
+        # Game 10: explored on turn 3 (and a second ply on turn 3 after it, plus turns 4-5 clean tail).
+        # Game 20: clean game (0 explored moves); seat 1 only acts once -> swing masked for seat 1.
+        # Game 30: two explored moves (turns 2 and 4) -> turns 1..4 spoiled, turn 5 clean; large turn gap clamped to 2.0.
+        blobs = [
+            rec(10, 1, 0, 0, 0, 0),
+            rec(10, 2, 1, 0, 1, 0),
+            rec(10, 3, 0, 1, 1, v2.EXPLORED),
+            rec(10, 3, 1, 1, 2, 0),
+            rec(10, 4, 0, 2, 1, 0),
+            rec(10, 5, 1, 2, 2, 0),
+            rec(20, 1, 0, 0, 2, 0),
+            rec(20, 2, 1, 2, 0, 0),
+            rec(20, 4, 0, 3, 0, 0),
+            rec(30, 1, 0, 0, 0, 0),
+            rec(30, 2, 1, 0, 0, v2.EXPLORED),
+            rec(30, 3, 0, 1, 0, 0),
+            rec(30, 4, 1, 0, 1, v2.EXPLORED),
+            rec(30, 80, 0, 2, 0, 0),
+        ]
+        data = ShardDataset.open([write_shard(self.dir / "tail.mdsx2", "no_mercy", 2, blobs)], self.dir)
+        self.assertEqual(data.spoiled_outcome.tolist(), [
+            True, True, True, False, False, False,
+            False, False, False,
+            True, True, True, True, False,
+        ])
+        want_turns = [
+            4 / 30, 3 / 30, 2 / 30, 2 / 30, 1 / 30, 0.0,
+            3 / 30, 2 / 30, 0.0,
+            2.0, 2.0, 2.0, 2.0, 0.0,
+        ]
+        np.testing.assert_allclose(data.aux_turns_left, want_turns, atol=1e-6)
+        self.assertEqual(data.aux_set_swing_mask.tolist(), [
+            False, False, False, True, False, False,
+            True, False, False,
+            False, False, False, False, False,
+        ])
+        want_swing = [
+            0.0, 0.0, 0.0, 1 / 3, 0.0, 0.0,
+            1.0, 0.0, 0.0,
+            0.0, 0.0, 0.0, 0.0, 0.0,
+        ]
+        np.testing.assert_allclose(data.aux_set_swing, want_swing, atol=1e-6)
+
+        batch = next(data.plan(np.arange(len(data)), 99).batches(CPU))
+        self.assertEqual(batch.spoiled_outcome.tolist(), data.spoiled_outcome.tolist())
+        np.testing.assert_allclose(batch.aux_turns_left.numpy(), data.aux_turns_left, atol=1e-6)
+        np.testing.assert_allclose(batch.aux_set_swing.numpy(), data.aux_set_swing, atol=1e-6)
+        self.assertEqual(batch.aux_set_swing_mask.tolist(), data.aux_set_swing_mask.tolist())
+
+    def test_max_samples_mid_game_reads_tail_metadata(self) -> None:
+        def rec(game: int, turn: int, seat: int, my_sets: int, opp_sets: int, flags: int = 0) -> bytes:
+            return pack_record(
+                np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)), np.zeros(2, v2.SEARCH), np.full(2, 0.5),
+                game_id=game, chosen=0, seat=seat, winner=0, my_sets=my_sets, max_opp_sets=opp_sets, turn=turn,
+                flags=flags, root_value=[0.5, 0.5, 0, 0])
+
+        # 3-decision game where decision 3 (beyond --max-samples 2) is EXPLORED on turn 5, followed by another game.
+        explored_shard = write_shard(self.dir / "exp_trunc.mdsx2", "no_mercy", 2, [
+            rec(1, 1, 0, 0, 0, 0),
+            rec(1, 2, 1, 0, 0, 0),
+            rec(1, 5, 0, 2, 0, v2.EXPLORED),
+            rec(2, 1, 0, 0, 0, 0),
+        ])
+        with mock.patch.object(v2_dataset, "_SCAN_BYTES", 1024):
+            data = ShardDataset.open([explored_shard], self.dir, max_samples=2)
+        self.assertEqual(len(data), 2)
+        self.assertEqual(data.spoiled_outcome.tolist(), [True, True])
+        np.testing.assert_allclose(data.aux_turns_left, [4 / 30, 3 / 30], atol=1e-6)
+        self.assertEqual(data.aux_set_swing_mask.tolist(), [False, False])
+
+        # Clean 3-decision game cut at --max-samples 2: decision 1 (seat 0) sees true future set swing from decision 3.
+        clean_shard = write_shard(self.dir / "clean_trunc.mdsx2", "no_mercy", 2, [
+            rec(1, 1, 0, 0, 0, 0),
+            rec(1, 2, 1, 0, 0, 0),
+            rec(1, 5, 0, 2, 0, 0),
+        ])
+        with mock.patch.object(v2_dataset, "_SCAN_BYTES", 1024):
+            clean = ShardDataset.open([clean_shard], self.dir, max_samples=2)
+        self.assertEqual(len(clean), 2)
+        self.assertEqual(clean.spoiled_outcome.tolist(), [False, False])
+        np.testing.assert_allclose(clean.aux_turns_left, [4 / 30, 3 / 30], atol=1e-6)
+        self.assertEqual(clean.aux_set_swing_mask.tolist(), [True, False])
+        np.testing.assert_allclose(clean.aux_set_swing, [2 / 3, 0.0], atol=1e-6)
 
     def test_peak_memory(self) -> None:
         self.assertGreater(v2_dataset.peak_ram_gb(), 0.01)
@@ -304,6 +406,8 @@ class ModelTest(Case):
             self.assertEqual(tuple(out.logits.shape), (64, 12))
             self.assertEqual(tuple(out.belief_logits.shape), (64, 64))
             self.assertEqual(tuple(out.win_logits.shape), (64, players))
+            self.assertEqual(tuple(out.aux.shape), (64, 2))
+            self.assertTrue(torch.equal(out.aux, torch.zeros(64, 2)))
             self.assertTrue((out.logits[~batch.act_mask] == MASKED).all())
             self.assertTrue(torch.isfinite(out.logits).all())
         with self.assertRaises(ValueError):
@@ -364,9 +468,59 @@ class ModelTest(Case):
             self.assertEqual(meta["ruleset"], "no_mercy")
             self.assertEqual(int(model.trunk[0].weight[:, 226:256].count_nonzero()), 0)
             self.assertTrue(torch.equal(model.trunk[0].weight[:, :226], old.trunk[0].weight[:, :226]))
+            self.assertEqual(int(model.aux_head[-1].weight.count_nonzero()), 0)
+            self.assertEqual(int(model.aux_head[-1].bias.count_nonzero()), 0)
             out = model(batch.obs, batch.acts, batch.codes, batch.act_mask)
             torch.testing.assert_close(out.logits, want.logits)
             torch.testing.assert_close(out.win_logits, old.win_logits(want.trunk))
+            self.assertTrue(torch.equal(out.aux, torch.zeros(len(batch.obs), 2)))
+
+    def test_warm_start_from_mdsw2_and_legacy_v2_zero_inits_aux(self) -> None:
+        model = random_fusion(DealSuphxNetV2(ModelConfigV2(2, **SMALL)))
+        with torch.no_grad():
+            model.aux_head[-1].weight.fill_(0.5)
+            model.aux_head[-1].bias.fill_(0.25)
+        mdsw2 = self.dir / "v2.mdsw2"
+        mdsw2.write_bytes(v2_export.pack(model.state_dict(), model.config, "no_mercy", "fp32"))
+        legacy_pt = self.dir / "legacy_v2.pt"
+        save_checkpoint(legacy_pt, model, {"ruleset": "no_mercy"}, {})
+        payload = torch.load(legacy_pt, map_location="cpu", weights_only=True)
+        payload["state"] = {k: v for k, v in payload["state"].items() if k.split(".")[0] not in AUX}
+        torch.save(payload, legacy_pt)
+
+        batch = probe_batch(2)
+        want = model.eval()(batch.obs, batch.acts, batch.codes, batch.act_mask)
+        for source in (mdsw2, legacy_pt):
+            loaded, _ = warm_start(source)
+            loaded.eval()
+            self.assertEqual(int(loaded.aux_head[-1].weight.count_nonzero()), 0)
+            self.assertEqual(int(loaded.aux_head[-1].bias.count_nonzero()), 0)
+            out = loaded(batch.obs, batch.acts, batch.codes, batch.act_mask)
+            torch.testing.assert_close(out.logits, want.logits)
+            torch.testing.assert_close(out.win_logits, want.win_logits)
+            self.assertTrue(torch.equal(out.aux, torch.zeros(len(batch.obs), 2)))
+
+        reloaded, _ = load_checkpoint(legacy_pt, CPU)
+        self.assertEqual(int(reloaded.aux_head[-1].weight.count_nonzero()), 0)
+        # Partial aux_head weights (some keys present, some missing) must be rejected everywhere.
+        partial_pt = self.dir / "partial_aux_v2.pt"
+        full_payload = torch.load(legacy_pt, map_location="cpu", weights_only=True)
+        full_payload["state"] = {k: v for k, v in model.state_dict().items() if k != "aux_head.2.weight"}
+        torch.save(full_payload, partial_pt)
+        with self.assertRaisesRegex(ValueError, "partial aux_head"):
+            load_checkpoint(partial_pt, CPU)
+        with self.assertRaisesRegex(ValueError, "partial aux_head"):
+            warm_start(partial_pt)
+        with self.assertRaisesRegex(ValueError, "partial aux_head"):
+            load_state_compat(DealSuphxNetV2(ModelConfigV2(2, **SMALL)), full_payload["state"])
+        # Missing any non-aux weight must still fail strictly.
+        broken = self.dir / "broken_v2.pt"
+        payload["state"].pop("value_head.0.weight")
+        torch.save(payload, broken)
+        with self.assertRaises(ValueError):
+            load_checkpoint(broken, CPU)
+        with self.assertRaises(ValueError):
+            warm_start(broken)
 
     def test_warm_start_from_v2_keeps_new_weights(self) -> None:
         model = random_fusion(DealSuphxNetV2(ModelConfigV2(2, **SMALL)))
@@ -404,8 +558,9 @@ class LossTest(Case):
         want = torch.tensor([0.95 * soft[0] + 0.05 * 0.5, 0.95 * soft[1] + 0.05 * 0.25, 0.0, 0.0])
         torch.testing.assert_close(target.pi[0], want / want.sum())
         self.assertEqual(target.pi[1].tolist(), [0.0, 1.0, 0.0, 0.0])
-        floor = v2_train.policy_target(batch, self.args("--unsearched-floor", "1"))
-        self.assertAlmostEqual(float(floor.pi[0, 3]), 0.05 * 0.25, places=6)
+        floor = v2_train.policy_target(batch, self.args("--unsearched-floor", "0.05"))
+        self.assertAlmostEqual(float(floor.pi[0, 3]), 0.05, places=6)
+        self.assertAlmostEqual(float(floor.pi[0].sum()), 1.0, places=6)
 
         logits = torch.tensor([[1.0, 0.5, 2.0, -1.0], [0.3, 0.1, MASKED, MASKED]], requires_grad=True)
         pooled = v2_train.pool_logits(logits, batch.twin, batch.act_mask)
@@ -443,6 +598,29 @@ class LossTest(Case):
         mixed = v2_train.policy_target(batch, self.args("--prior-mix", "0.5"))
         self.assertGreater(float(mixed.pi[0, 0]), 0.9)
 
+    def test_unsearched_floor_keeps_unsearched_moves_positive_and_sums_to_one(self) -> None:
+        # Row 0: 2 searched twin groups (actions 0 & 2 are twins, action 1) + 2 unsearched moves with 0 prior!
+        # Row 1: all legal moves searched (floor does not alter sum=1).
+        rows = [
+            [(0.60, 0.01, 9, 0, 0.5), (0.50, 0.01, 9, 1, 0.5), (0.60, 0.01, 9, 0, 0.0),
+             (0.0, 0.0, 0, 3, 0.0), (0.0, 0.0, 0, 4, 0.0)],
+            [(0.60, 0.01, 9, 0, 0.5), (0.40, 0.01, 9, 1, 0.5)],
+        ]
+        batch = self.batch(rows, chosen=[0, 0])
+        target = v2_train.policy_target(batch, self.args("--unsearched-floor", "0.05"))
+        self.assertAlmostEqual(float(target.pi[0, 3]), 0.025, places=6)
+        self.assertAlmostEqual(float(target.pi[0, 4]), 0.025, places=6)
+        self.assertEqual(float(target.pi[0, 2]), 0.0)
+        self.assertGreater(float(target.pi[0, 0]), 0.0)
+        self.assertGreater(float(target.pi[0, 1]), 0.0)
+        torch.testing.assert_close(target.pi.sum(1), torch.ones(2))
+        self.assertEqual(target.pi[1, 2:].tolist(), [0.0, 0.0, 0.0])
+        logits = torch.randn(2, 5, requires_grad=True)
+        out = v2_train.OutputV2(logits, torch.zeros(2, 64), torch.zeros(2, 2))
+        loss = v2_train.losses(out, batch, self.args("--unsearched-floor", "0.05"))["policy"][0]
+        loss.backward()
+        self.assertTrue(torch.isfinite(loss) and torch.isfinite(logits.grad).all())
+
     def test_policy_weights(self) -> None:
         rows = [[(0.6, 0.01, 9, 0, 0.5), (0.5, 0.01, 9, 1, 0.5)], [(0, 0, 0, 0, 0.5), (0, 0, 0, 1, 0.5)]]
         batch = self.batch(rows)
@@ -463,6 +641,63 @@ class LossTest(Case):
         total, weight = v2_train.value_loss(logits, batch, 0.6)
         torch.testing.assert_close(total, want)
         self.assertAlmostEqual(float(weight), 1.0 + 0.6 + 0.4 + 0.6, places=6)
+
+    def test_value_loss_masks_spoiled_outcomes_and_keeps_root(self) -> None:
+        # One game of 3 turns: turn 1 (before explored), turn 2 (explored), turn 3 (clean tail).
+        blobs = [
+            pack_record(np.zeros(256), np.zeros((1, 64)), np.zeros((1, 5)), np.array([(0, 0, 0, 0)], v2.SEARCH),
+                        np.ones(1), game_id=7, turn=t, seat=0, winner=0, flags=f, root_value=[0.7, 0.3, 0, 0])
+            for t, f in ((1, 0), (2, v2.EXPLORED), (3, 0))
+        ]
+        data = ShardDataset.open([write_shard(self.dir / "spoil.mdsx2", "classic", 2, blobs)], self.dir)
+        batch = next(data.plan(np.arange(3), 10).batches(CPU))
+        logits = torch.randn(3, 2)
+        logp = logits.log_softmax(-1)
+        from_root = -(torch.tensor([0.7, 0.3]) * logp).sum(1)
+        # Default mask_spoiled_outcomes=True: turns 1 and 2 drop winner CE, keep root CE; turn 3 keeps both.
+        total_masked, w_masked = v2_train.value_loss(logits, batch, 0.6, mask_spoiled_outcomes=True)
+        want_masked = 0.6 * from_root.sum() - 0.4 * logp[2, 0]
+        torch.testing.assert_close(total_masked, want_masked)
+        self.assertAlmostEqual(float(w_masked), 3 * 0.6 + 0.4, places=6)
+        # --no-mask-spoiled-outcomes: turn 1 also keeps winner CE.
+        total_unmasked, w_unmasked = v2_train.value_loss(logits, batch, 0.6, mask_spoiled_outcomes=False)
+        want_unmasked = 0.6 * from_root.sum() - 0.4 * (logp[0, 0] + logp[2, 0])
+        torch.testing.assert_close(total_unmasked, want_unmasked)
+        self.assertAlmostEqual(float(w_unmasked), 3 * 0.6 + 2 * 0.4, places=6)
+
+    def test_aux_loss_and_policy_entropy(self) -> None:
+        # Same game (id=5) with 2 rows for seat 0 (clean) and 1 row for seat 1 (single-record -> swing masked).
+        blobs = [
+            pack_record(np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)),
+                        np.array([(0.6, 0.01, 9, 0), (0.5, 0.01, 9, 1)], v2.SEARCH), np.full(2, 0.5),
+                        game_id=5, turn=1, seat=0, winner=0, my_sets=0, max_opp_sets=1, flags=0),
+            pack_record(np.zeros(256), np.zeros((1, 64)), np.zeros((1, 5)),
+                        np.array([(0.6, 0.01, 9, 0)], v2.SEARCH), np.ones(1),
+                        game_id=5, turn=2, seat=1, winner=0, my_sets=1, max_opp_sets=0, flags=0),
+            pack_record(np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)),
+                        np.array([(0.6, 0.01, 9, 0), (0.5, 0.01, 9, 1)], v2.SEARCH), np.full(2, 0.5),
+                        game_id=5, turn=4, seat=0, winner=0, my_sets=2, max_opp_sets=1, flags=0),
+        ]
+        data = ShardDataset.open([write_shard(self.dir / "aux.mdsx2", "classic", 2, blobs)], self.dir)
+        batch = next(data.plan(np.arange(3), 10).batches(CPU))
+        # Uniform logits on contested rows 0 and 2 -> entropy == ln(2); forced row 1 excluded.
+        logits = torch.tensor([[0.0, 0.0], [0.0, MASKED], [0.0, 0.0]])
+        aux = torch.tensor([[0.25, -0.5], [0.1, 0.2], [-0.1, 0.3]], requires_grad=True)
+        out = v2_train.OutputV2(logits, torch.zeros(3, 64), torch.zeros(3, 2), aux)
+        scores = v2_train.decision_scores(out, batch, self.args())
+        ent_vals, ent_weights = scores["policy_entropy"]
+        self.assertEqual(ent_weights.tolist(), [1.0, 0.0, 1.0])
+        self.assertAlmostEqual(float(ent_vals[0]), float(np.log(2.0)), places=6)
+        self.assertAlmostEqual(float(ent_vals[2]), float(np.log(2.0)), places=6)
+        aux_total, aux_weight = v2_train.losses(out, batch, self.args())["aux"]
+        self.assertEqual(float(aux_weight), 4.0)  # 3 turns_left + 1 non-final seat-0 swing row (row 0)
+        want_aux = (F.huber_loss(aux[:, 0], batch.aux_turns_left, reduction="sum")
+                    + F.huber_loss(aux[0, 1], torch.tensor(2 / 3)))
+        torch.testing.assert_close(aux_total, want_aux)
+        aux_total.backward()
+        self.assertTrue(torch.isfinite(aux.grad).all())
+        self.assertEqual(float(aux.grad[1, 1]), 0.0)
+        self.assertEqual(float(aux.grad[2, 1]), 0.0)
 
     def test_belief_loss_uses_the_mask(self) -> None:
         batch = self.batch([[(0, 0, 0, 0, 1.0)]], belief=[0b101], belief_mask=[0b011])
@@ -488,19 +723,65 @@ class TrainTest(Case):
             self.assertTrue((args.out / name).exists())
         changed = set()
         for name, before in value.state_dict().items():
-            frozen = name.split(".")[0] in ("trunk", "value_head", "belief_head")
+            frozen = name.split(".")[0] in ("trunk", "value_head", "belief_head", "aux_head")
             for model in (ship, last):
                 if frozen:
                     self.assertTrue(torch.equal(before, model.state_dict()[name]), name)
             if not torch.equal(before, last.state_dict()[name]):
                 changed.add(name.split(".")[0])
         self.assertEqual(changed, {"state_proj", "act_proj", "scorer", *FUSION})
-        rows = [line for line in (args.out / "train-v2.jsonl").read_text().splitlines() if '"stage1"' in line]
+        rows = [json.loads(line) for line in (args.out / "train-v2.jsonl").read_text().splitlines()
+                if '"stage1"' in line]
         self.assertEqual(len(rows), 5)
-        self.assertEqual(first["metrics"]["val_brier"],
-                         min(json.loads(line)["val_brier"] for line in rows))
+        self.assertEqual(first["metrics"]["val_brier"], min(row["val_brier"] for row in rows))
+        for row in rows:
+            self.assertIn("val_brier_clean", row)
+            self.assertIn("val_policy_entropy", row)
+            self.assertIsNotNone(row["val_policy_entropy"])
+            self.assertGreaterEqual(row["val_policy_entropy"], 0.0)
         with self.assertRaisesRegex(ValueError, "--resume"):
             v2_train.run(args)
+
+    def test_aux_weight_zero_disables_aux_head_and_clean_brier_logged(self) -> None:
+        args = self.args(*self.data(40), "--epochs", "1", "--aux-weight", "0.0")
+        v2_train.run(args)
+        model, _ = load_checkpoint(args.out / "last.pt", CPU)
+        # With --aux-weight 0.0, aux_head never receives a gradient so its output layer stays zero.
+        self.assertEqual(int(model.aux_head[-1].weight.count_nonzero()), 0)
+        self.assertEqual(int(model.aux_head[-1].bias.count_nonzero()), 0)
+        rows = self._rows(args.out, "stage1")
+        self.assertTrue(all("val_brier_clean" in r and "val_policy_entropy" in r for r in rows))
+        self.assertTrue(all("train_aux" not in r for r in rows))
+
+    def test_val_brier_clean_excludes_spoiled_prefixes(self) -> None:
+        # 20 games: half clean (winner=0), half explored on turn 2 (winner=1, turn 1 spoiled, turn 3 clean tail).
+        blobs = []
+        for g in range(20):
+            if g % 2 == 0:
+                for t in (1, 2, 3):
+                    blobs.append(pack_record(
+                        np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)), np.zeros(2, v2.SEARCH),
+                        np.full(2, 0.5), game_id=g, turn=t, seat=0, winner=0, flags=0, root_value=[0.5, 0.5, 0, 0]))
+            else:
+                for t, f in ((1, 0), (2, v2.EXPLORED), (3, 0)):
+                    blobs.append(pack_record(
+                        np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)), np.zeros(2, v2.SEARCH),
+                        np.full(2, 0.5), game_id=g, turn=t, seat=0, winner=1, flags=f, root_value=[0.5, 0.5, 0, 0]))
+        path = write_shard(self.dir / "clean_brier.mdsx2", "no_mercy", 2, blobs)
+        data = ShardDataset.open([path], self.dir)
+        model = DealSuphxNetV2(ModelConfigV2(2, **SMALL)).eval()
+        with torch.no_grad():
+            model.value_head[-1].weight.zero_()
+            model.value_head[-1].bias.copy_(torch.tensor([2.0, 0.0]))
+        row = v2_train.validate(model, data, np.arange(len(data)), self.args("--data", str(path)), CPU)
+        p0 = float(torch.tensor([2.0, 0.0]).softmax(0)[0])
+        # All non-explored rows: 30 clean winner=0 + 20 (turns 1 & 3) winner=1.
+        want_all = (30 * (p0 - 1.0) ** 2 + 20 * (p0 - 0.0) ** 2) / 50
+        # Unspoiled rows only: 30 clean winner=0 + 10 (turn 3 clean tails) winner=1.
+        want_clean = (30 * (p0 - 1.0) ** 2 + 10 * (p0 - 0.0) ** 2) / 40
+        self.assertAlmostEqual(row["val_brier"], want_all, places=6)
+        self.assertAlmostEqual(row["val_brier_clean"], want_clean, places=6)
+        self.assertNotAlmostEqual(row["val_brier"], row["val_brier_clean"], places=3)
 
     def test_pause_and_resume_change_nothing(self) -> None:
         data = self.data()
@@ -525,6 +806,26 @@ class TrainTest(Case):
         parts.tau = 0.5
         with self.assertRaisesRegex(ValueError, "tau"):
             v2_train.run(parts)
+
+    def test_resume_rejects_legacy_checkpoint_schema(self) -> None:
+        data = self.data(30)
+        args = self.args(*data, "--epochs", "1", "--stage2-policy-epochs", "1", "--out", str(self.dir / "legacy"))
+        v2_train.run(args)
+        last = args.out / "last.pt"
+        for stage in (1, 2):
+            with self.subTest(stage=stage):
+                payload = torch.load(last, map_location="cpu", weights_only=True)
+                payload["training"]["state"]["stage"] = stage
+                payload["training"]["fingerprint"].pop("trainer_schema_version", None)
+                payload["training"]["fingerprint"].pop("aux_weight", None)
+                payload["training"]["fingerprint"].pop("mask_spoiled_outcomes", None)
+                if stage == 1:
+                    payload["state"] = {k: v for k, v in payload["state"].items() if k.split(".")[0] not in AUX}
+                torch.save(payload, last)
+                resume_args = self.args(*data, "--epochs", "1", "--stage2-policy-epochs", "1",
+                                        "--out", str(self.dir / "legacy"), "--resume")
+                with self.assertRaisesRegex(ValueError, "trainer_schema_version"):
+                    v2_train.run(resume_args)
 
     def test_resume_needs_the_same_shards_in_order(self) -> None:
         def shard(name: str, winner: int) -> Path:
@@ -673,7 +974,9 @@ class TrainTest(Case):
                 config, _, state = v2_export.read_weights(
                     v2_export.pack(model.state_dict(), model.config, "no_mercy", "fp32"))
                 rust_view = DealSuphxNetV2(config)
-                rust_view.load_state_dict(state)
+                missing, unexpected = rust_view.load_state_dict(state, strict=False)
+                self.assertEqual(unexpected, [])
+                self.assertTrue(all(k.split(".")[0] in AUX for k in missing))
                 gaps = compare(rust_view, model)
                 self.assertLess(max(gaps.values()), 1e-6)
 
@@ -703,12 +1006,16 @@ class ExportTest(Case):
             np.testing.assert_array_equal(fusion, np.concatenate(want))
             config, meta, state = v2_export.read_weights(data)
             self.assertEqual((config.num_players, meta["ruleset"], meta["quant"]), (2, "no_mercy", quant))
-            for name, value in model.state_dict().items():
-                step = value.abs().amax(-1, keepdim=True) / 127 if value.dim() == 2 else torch.zeros(1)
+            self.assertFalse(any(k.split(".")[0] in AUX for k in state))
+            for name, value in state.items():
+                orig = model.state_dict()[name]
+                step = orig.abs().amax(-1, keepdim=True) / 127 if orig.dim() == 2 else torch.zeros(1)
                 limit = {"fp32": 0.0, "fp16": 1e-3, "int8": float(step.max()) * 0.501}[quant]
-                self.assertLessEqual(float((state[name] - value).abs().max()), limit, name)
+                self.assertLessEqual(float((value - orig).abs().max()), limit, name)
             again = DealSuphxNetV2(config)
-            again.load_state_dict(state)
+            missing, unexpected = again.load_state_dict(state, strict=False)
+            self.assertEqual(unexpected, [])
+            self.assertTrue(all(k.split(".")[0] in AUX for k in missing))
             self.assertLess(max(compare(again, model).values()), {"fp32": 1e-7, "fp16": 1e-3, "int8": 2e-2}[quant])
             for broken in (data[:-1], data + b"\0", b"MDSW3" + data[5:]):
                 with self.assertRaises(ValueError):
