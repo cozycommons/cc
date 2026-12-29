@@ -22,19 +22,22 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
     view = {...view, ...change};
     onChange(view);
   };
-  const failed = error => {
-    if (error.code === 'Unavailable') show({unavailable: true, hint: null, guide: null});
+  const failed = source => error => {
+    if (source === client && error.code === 'Unavailable' && !view.unavailable) {
+      show({unavailable: true, hint: null, guide: null});
+    }
   };
-  // The engine loads again after a failure, so any answer means it is back.
-  const back = () => {if (view.unavailable) show({unavailable: false});};
-  const answered = async request => {
+  const back = source => {
+    if (source === client && !source.closed && view.unavailable) show({unavailable: false});
+  };
+  const answered = async (request, source = client) => {
     try {
       const answer = await request;
-      back();
+      back(source);
       return answer;
     } catch (error) {
       // The engine has to run to refuse a move, so that is an answer too.
-      if (!['Unavailable', 'Closed', 'Superseded'].includes(error.code)) back();
+      if (!['Unavailable', 'Closed', 'Superseded', 'EngineFailure'].includes(error.code)) back(source);
       throw error;
     }
   };
@@ -46,6 +49,7 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
       const next = reconnect();
       client.close();
       client = next;
+      client.onFailure?.(failed(client));
     } catch { /* The old one goes on saying that it is unavailable. */ }
   }
   function reset() {
@@ -78,7 +82,7 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
       // runs from the lock on screen now, which can be later than the one this judges.
       const hint = report.rank === rank && gate.offer(locks.length, report);
       if (hint) show({hint});
-    }, failed);
+    }, failed(client));
   }
   function guide() {
     if (!live) return;
@@ -94,9 +98,10 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
       showGhosts(serial, best.line.slice(0, 2).map((move, index) =>
         ({kind: 'ghost', piece: move.piece, cells: moveCells(move), n: index + 1})));
       show({guide: `${best.line[0].hold ? 'Hold, then place' : 'Place'} ${best.line[0].piece} on ghost 1.`});
-    }, failed);
+    }, failed(client));
   }
 
+  client.onFailure?.(failed(client));
   reset();
   return {
     spawn({serial, ...event}) {
@@ -137,6 +142,7 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
       const lock = locks.at(-1);
       if (!lock) return;
       revive();
+      const source = client;
       try {
         const report = await explain(lock, 'why');
         if (lock !== locks.at(-1)) return;
@@ -144,7 +150,7 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
         if (report.rank !== rank) {await this.why(); return;}
         show({why: [report.headline, ...report.bullets.slice(0, 2)].map(({text}) => text)});
       } catch (error) {
-        failed(error);
+        failed(source)(error);
         if (lock === locks.at(-1) && !['Unavailable', 'Closed', 'Superseded'].includes(error.code)) {
           show({why: ['The coach cannot judge this piece.']});
         }
@@ -157,8 +163,10 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
     async review() {
       const asked = ++round;
       revive();
+      const source = client;
       show({reviewing: true, review: null});
       try {
+        const cached = locks.every(({report}) => report?.estimated_advantage.about_equal);
         for (const lock of locks) {
           if (lock.report) continue;
           const report = await judged(lock);
@@ -178,11 +186,11 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
         }
         finished = {rank, review: moves.filter(({report}) => report)};
         show({reviewing: false, review: finished.review});
-        // Judged, good moves ask the engine nothing, so no answer has said that the coach is back.
-        if (moves.length && !client.closed) back();
+        // A cached review is useful even while the replacement is still loading the engine.
+        if (cached && view.unavailable && !source.closed && await source.ready()) back(source);
       } catch (error) {
         if (asked === round) show({reviewing: false, review: finished?.rank === rank ? finished.review : null});
-        failed(error);
+        failed(source)(error);
       }
     },
     close() {
