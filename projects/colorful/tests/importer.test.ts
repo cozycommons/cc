@@ -168,5 +168,15 @@ shift = { a_b = 3, g_m = -1 }
       expect(res.entries[0].recipe.look.saturation).toBe(1);
       expect(res.entries[0].recipe.wb.shift).toEqual({ a: 3, g: -1 });
     }
+
+    const spacedSectionToml = `[ look ]
+image_control = "Positive Film"
+[ wb ]
+mode = "Shade"
+`;
+    const spacedRes = importRecipesFromText(spacedSectionToml);
+    expect(spacedRes.errors).toHaveLength(0);
+    expect(spacedRes.entries).toHaveLength(1);
+    expect(spacedRes.entries[0].recipe.look.effect).toBe('Positive Film');
   });
 });

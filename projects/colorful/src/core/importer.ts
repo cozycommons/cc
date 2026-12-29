@@ -697,9 +697,9 @@ function looksLikeGrkitTxt(text: string): boolean {
 
 function looksLikeToml(text: string): boolean {
   return (
-    /^\s*\[(look|wb)\]\s*(?:#.*)?$/m.test(text)
+    /^\s*\[\s*(look|wb)\s*\]\s*(?:#.*)?$/m.test(text)
     || /^\s*(camera|name)\s*=\s*["']/m.test(text)
-    || (/^\s*\[[A-Za-z0-9_."'-]+\]\s*(?:#.*)?$/m.test(text) && /^\s*[A-Za-z0-9_."'-]+\s*=/m.test(text))
+    || (/^\s*\[\s*[A-Za-z0-9_."'-]+\s*\]\s*(?:#.*)?$/m.test(text) && /^\s*[A-Za-z0-9_."'-]+\s*=/m.test(text))
   );
 }
 

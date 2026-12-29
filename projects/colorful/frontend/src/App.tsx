@@ -60,6 +60,10 @@ export function App() {
 
   const initialParams = useRef<URLSearchParams | null>(new URLSearchParams(window.location.search));
   const [loaded, setLoaded] = useState(false);
+  const [pendingShared, setPendingShared] = useState<{ token: string; draftId: string | null } | null>(() => {
+    const token = new URLSearchParams(window.location.search).get('shared');
+    return token ? { token, draftId: null } : null;
+  });
   const [libraryError, setLibraryError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -67,11 +71,16 @@ export function App() {
   useEffect(() => {
     if (!loaded) return;
     const url = new URL(window.location.href);
-    url.searchParams.delete('shared');
     url.searchParams.set('view', view);
-    url.searchParams.set('recipe', draft.id);
+    if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draft.id)) {
+      url.searchParams.set('shared', pendingShared.token);
+      url.searchParams.delete('recipe');
+    } else {
+      url.searchParams.delete('shared');
+      url.searchParams.set('recipe', draft.id);
+    }
     window.history.replaceState(window.history.state, '', url);
-  }, [loaded, view, draft.id]);
+  }, [loaded, view, draft.id, pendingShared]);
 
   useEffect(() => {
     let active = true;
@@ -87,15 +96,25 @@ export function App() {
       const params = initialParams.current;
       const sharedToken = params?.get('shared');
       if (sharedToken) {
-        const shared = await colorfulBridge.loadSharedRecipe(sharedToken);
-        if (!active) return;
-        if (shared) {
-          const copy = { ...shared.recipe, id: `recipe-${crypto.randomUUID()}` };
-          setDraft(current => current === STARTER_RECIPES[0] ? copy : current);
-          setView('studio');
-          setNotice({ text: `Opened a private copy of “${shared.recipe.name}”.` });
-        } else {
-          setNotice({ text: 'Shared recipe unavailable.', isError: true });
+        try {
+          const shared = await colorfulBridge.loadSharedRecipe(sharedToken);
+          if (!active) return;
+          if (shared) {
+            const copy = { ...shared.recipe, id: `recipe-${crypto.randomUUID()}` };
+            setDraft(current => current === STARTER_RECIPES[0] ? copy : current);
+            setPendingShared({ token: sharedToken, draftId: copy.id });
+            setView('studio');
+            setNotice({ text: `Opened a private copy of “${shared.recipe.name}”. Save it to add to your library.` });
+          } else {
+            setPendingShared(null);
+            setNotice({ text: 'Shared recipe not found or revoked.', isError: true });
+          }
+        } catch (error) {
+          if (!active) return;
+          setNotice({
+            text: error instanceof Error ? `${error.message} Reload to retry.` : 'Could not load shared recipe. Reload to retry.',
+            isError: true,
+          });
         }
       } else if (params) {
         const match = list.find(item => item.id === params.get('recipe'));
@@ -130,6 +149,7 @@ export function App() {
         : draft.id;
       const toSave: RecipeV1 = { ...draft, id: idToSave };
       const saved = await colorfulBridge.saveRecipe(toSave);
+      setPendingShared(null);
       setDraft(saved.recipe);
       setRecipes((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
       notify(`Saved "${saved.recipe.name}" (${saved.fingerprint}).`);

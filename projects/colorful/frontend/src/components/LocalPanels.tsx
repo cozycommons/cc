@@ -86,7 +86,8 @@ export function LocalCameraPanel({ bridge, recipe, onNotify }: LocalPanelProps) 
   }, [bridge]);
 
   const targetName = status?.targetLabel ?? 'Local Camera Bridge';
-  const targetEndpoint = status?.endpoint ?? bridge.localCapabilities?.cameraBaseUrl ?? 'local bridge';
+  const cameraBase = bridge.localCapabilities?.cameraBaseUrl?.replace(/\/$/, '') ?? '';
+  const targetEndpoint = cameraBase ? `${cameraBase}/push` : 'local bridge';
   const pushConfirmText = `Send RECIPES.TXT for "${recipe.name}" (${recipe.look.effect}) to ${targetName} (${targetEndpoint})?`;
 
   const handlePush = async () => {

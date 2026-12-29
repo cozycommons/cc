@@ -3,7 +3,9 @@ import {
   GR4_BLE_CLIENT_NAME, GR4_BLE_DEVICE_NAME, GR4_BLE_SHOOTING_SERVICE,
   GR4_BLE_SLOT_DATA, GR4_BLE_SLOT_NAMES, GR4_BLE_WHITE_BALANCE, encodeGr4BleSlot,
 } from '../src/core/ble.ts';
-import { Gr4Session, confirmation, gr4DeviceOptions, loadBackup, type Gr4Device } from '../src/core/bleSession.ts';
+import {
+  Gr4Session, confirmation, gr4DeviceOptions, listBackups, loadBackup, type Gr4Device,
+} from '../src/core/bleSession.ts';
 import { STARTER_RECIPES } from '../src/core/recipeV1.ts';
 
 const control = '0f291746-0c80-4726-87a7-3c501fd3b4b6';
@@ -98,14 +100,14 @@ describe('simulated GR IV GATT', () => {
     await session.unlock(vi.fn());
     const beforeWrite = vi.fn();
     const report = await session.apply(slot, action, store, beforeWrite);
-    expect(beforeWrite).toHaveBeenCalledWith(original);
+    expect(beforeWrite).toHaveBeenCalledWith(expect.objectContaining(original));
     expect(report).toEqual({ verified: true, fields: pass, wbWritten: true });
     expect(writes).toEqual([GR4_BLE_DEVICE_NAME, data, name, wb]);
     expect(values.get(data)).toEqual(encoded.data);
     expect(values.get(name)).toEqual(encoded.name);
     expect(values.get(wb)).toEqual(Uint8Array.of(1));
     const backup = loadBackup(store, device, slot);
-    expect(backup).toEqual(original);
+    expect(backup).toMatchObject(original);
     expect(loadBackup(store, { ...device, id: 'another' }, slot)).toBeNull();
     if (!backup) throw Error('Missing backup');
     const restore = { kind: 'restore', backup } as const;
@@ -113,7 +115,7 @@ describe('simulated GR IV GATT', () => {
     const next = await Gr4Session.connect(device);
     await next.unlock(vi.fn());
     expect(await next.apply(slot, restore, store, vi.fn())).toEqual({ verified: true, fields: pass, wbWritten: true });
-    expect(loadBackup(store, device, slot)).toEqual({ data: encoded.data, name: encoded.name, wb: Uint8Array.of(1) });
+    expect(loadBackup(store, device, slot)).toMatchObject({ data: encoded.data, name: encoded.name, wb: Uint8Array.of(1) });
     expect({ data: values.get(data), name: values.get(name), wb: values.get(wb) }).toEqual(original);
   });
 
@@ -128,7 +130,7 @@ describe('simulated GR IV GATT', () => {
       if (!backup) throw new Error('Missing backup');
       await session.unlock(vi.fn());
       expect(await session.apply(2, { kind: 'restore', backup }, store, vi.fn())).toMatchObject(expected);
-      expect(loadBackup(store, device, 2)).toEqual(backup);
+      expect(loadBackup(store, device, 2)).toMatchObject({ data: backup.data, name: backup.name, wb: backup.wb });
     },
   );
 
@@ -145,14 +147,14 @@ describe('simulated GR IV GATT', () => {
   it('durably captures all fields before a partial write and keeps the restore target after interruption', async () => {
     const { session, store, device, values, failWrites } = await simulate();
     const original = {
-      data: values.get(GR4_BLE_SLOT_DATA[1]),
-      name: values.get(GR4_BLE_SLOT_NAMES[1]),
-      wb: values.get(GR4_BLE_WHITE_BALANCE),
+      data: values.get(GR4_BLE_SLOT_DATA[1])!.slice(),
+      name: values.get(GR4_BLE_SLOT_NAMES[1])!.slice(),
+      wb: values.get(GR4_BLE_WHITE_BALANCE)!.slice(),
     };
     failWrites.add(GR4_BLE_SLOT_NAMES[1]);
     await session.unlock(vi.fn());
     const onBackup = vi.fn(() => {
-      expect(loadBackup(store, device, 1)).toEqual(original);
+      expect(loadBackup(store, device, 1)).toMatchObject(original);
       expect(values.get(GR4_BLE_SLOT_DATA[1])).toEqual(original.data);
     });
     await expect(session.apply(1, action, store, onBackup)).rejects.toThrow('Write interrupted');
@@ -162,7 +164,7 @@ describe('simulated GR IV GATT', () => {
     if (!backup) throw new Error('Missing backup');
     await session.unlock(vi.fn());
     await expect(session.apply(1, { kind: 'restore', backup }, store, vi.fn())).rejects.toThrow('Write interrupted');
-    expect(loadBackup(store, device, 1)).toEqual(original);
+    expect(loadBackup(store, device, 1)).toMatchObject(original);
     failWrites.clear();
     await session.unlock(vi.fn());
     expect((await session.apply(1, { kind: 'restore', backup }, store, vi.fn())).verified).toBe(true);
@@ -189,5 +191,121 @@ describe('simulated GR IV GATT', () => {
     await session.unlock(vi.fn());
     expect(await session.apply(2, manual, store, vi.fn())).toEqual({ verified: true, fields: pass, wbWritten: false });
     expect(writes).not.toContain(GR4_BLE_WHITE_BALANCE);
+  });
+
+  it('preserves the original backup when retrying after a failed write (B1)', async () => {
+    const { session, store, device, values, failWrites } = await simulate();
+    const original = {
+      data: values.get(GR4_BLE_SLOT_DATA[3])!.slice(),
+      name: values.get(GR4_BLE_SLOT_NAMES[3])!.slice(),
+      wb: values.get(GR4_BLE_WHITE_BALANCE)!.slice(),
+    };
+    failWrites.add(GR4_BLE_SLOT_NAMES[3]);
+    await session.unlock(vi.fn());
+    await expect(session.apply(3, action, store, vi.fn())).rejects.toThrow('Write interrupted');
+
+    // Retry succeeds: original pre-failure backup must still be preserved and restorable
+    failWrites.clear();
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, action, store, vi.fn())).verified).toBe(true);
+
+    const backup = loadBackup(store, device, 3);
+    expect(backup).toMatchObject(original);
+    if (!backup) throw new Error('Original backup was lost on retry');
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, { kind: 'restore', backup }, store, vi.fn())).verified).toBe(true);
+    expect(values.get(GR4_BLE_SLOT_DATA[3])).toEqual(original.data);
+    expect(values.get(GR4_BLE_SLOT_NAMES[3])).toEqual(original.name);
+    expect(values.get(GR4_BLE_WHITE_BALANCE)).toEqual(original.wb);
+  });
+
+  it('keeps append-only backup history across consecutive writes so the original stays restorable (B1)', async () => {
+    const { session, store, device, values } = await simulate();
+    const original = {
+      data: values.get(GR4_BLE_SLOT_DATA[3])!.slice(),
+      name: values.get(GR4_BLE_SLOT_NAMES[3])!.slice(),
+      wb: values.get(GR4_BLE_WHITE_BALANCE)!.slice(),
+    };
+    const secondRecipe = { ...recipe, name: 'Second Try', look: { ...recipe.look, effect: 'Negative Film' } };
+
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, action, store, vi.fn())).verified).toBe(true);
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, { kind: 'write', recipe: secondRecipe }, store, vi.fn())).verified).toBe(true);
+
+    const listing = listBackups(store, device, 3);
+    expect(listing.matched).toHaveLength(2);
+    const earliest = listing.matched[listing.matched.length - 1];
+    expect(earliest).toMatchObject(original);
+
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, { kind: 'restore', backup: earliest }, store, vi.fn())).verified).toBe(true);
+    expect(values.get(GR4_BLE_SLOT_DATA[3])).toEqual(original.data);
+    expect(values.get(GR4_BLE_SLOT_NAMES[3])).toEqual(original.name);
+    expect(values.get(GR4_BLE_WHITE_BALANCE)).toEqual(original.wb);
+  });
+
+  it('lists saved backups for explicit restore when Chrome assigns a new device.id (B2 + N2)', async () => {
+    const { session, store, device, values } = await simulate();
+    const original = {
+      data: values.get(GR4_BLE_SLOT_DATA[2])!.slice(),
+      name: values.get(GR4_BLE_SLOT_NAMES[2])!.slice(),
+      wb: values.get(GR4_BLE_WHITE_BALANCE)!.slice(),
+    };
+    await session.unlock(vi.fn());
+    expect((await session.apply(2, action, store, vi.fn())).verified).toBe(true);
+
+    // Same physical camera reconnects after browser restart with a new random Web Bluetooth device.id
+    const restartedDevice: Gr4Device = { ...device, id: 'chrome-restart-new-id', name: 'GR_TEST' };
+    expect(loadBackup(store, restartedDevice, 2)).toBeNull();
+    const listing = listBackups(store, restartedDevice, 2);
+    expect(listing.matched).toHaveLength(0);
+    expect(listing.otherDevice).toHaveLength(1);
+    const saved = listing.otherDevice[0];
+    expect(saved).toMatchObject(original);
+
+    const restoreAction = {
+      kind: 'restore',
+      backup: saved,
+      fromOtherDevice: true,
+      deviceName: saved.deviceName,
+      savedAt: saved.savedAt,
+    } as const;
+    const dialog = confirmation(2, restoreAction);
+    expect(dialog).toContain('Custom 2');
+    expect(dialog).toContain('Monotone');
+    expect(dialog).toContain('different browser session ID');
+    expect(dialog).toContain('global white balance');
+
+    const restartedSession = await Gr4Session.connect(restartedDevice);
+    await restartedSession.unlock(vi.fn());
+    expect((await restartedSession.apply(2, restoreAction, store, vi.fn())).verified).toBe(true);
+    expect(values.get(GR4_BLE_SLOT_DATA[2])).toEqual(original.data);
+    expect(values.get(GR4_BLE_SLOT_NAMES[2])).toEqual(original.name);
+    expect(values.get(GR4_BLE_WHITE_BALANCE)).toEqual(original.wb);
+  });
+
+  it('still reports verified restore with warning when storage quota is full (N4)', async () => {
+    const { session, store, device, values } = await simulate();
+    const original = {
+      data: values.get(GR4_BLE_SLOT_DATA[1])!.slice(),
+      name: values.get(GR4_BLE_SLOT_NAMES[1])!.slice(),
+      wb: values.get(GR4_BLE_WHITE_BALANCE)!.slice(),
+    };
+    await session.unlock(vi.fn());
+    expect((await session.apply(1, action, store, vi.fn())).verified).toBe(true);
+    const backup = loadBackup(store, device, 1);
+    if (!backup) throw new Error('Missing backup');
+
+    const quotaStore = {
+      getItem: (key: string) => store.getItem(key),
+      setItem() { throw new Error('QuotaExceededError'); },
+    };
+    await session.unlock(vi.fn());
+    const report = await session.apply(1, { kind: 'restore', backup }, quotaStore, vi.fn());
+    expect(report.verified).toBe(true);
+    expect(report.fields).toEqual(pass);
+    expect(report.warning).toMatch(/Storage full|browser storage/i);
+    expect(values.get(GR4_BLE_SLOT_DATA[1])).toEqual(original.data);
   });
 });

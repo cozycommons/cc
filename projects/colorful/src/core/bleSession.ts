@@ -34,27 +34,146 @@ export const gr4DeviceOptions = {
   optionalServices: [GR4_BLE_SHOOTING_SERVICE, GR4_BLE_CONTROL_SERVICE],
 };
 
+const HISTORY_KEY = 'colorful.gr4.backups.v2';
+const MAX_BACKUPS = 48;
+
 const hexField = (size: number) => z.string().length(2 * size).regex(/^[0-9a-f]+$/i).transform(hexToBytes);
-const BackupSchema = z.object({
+const LegacyBackupSchema = z.object({
   data: hexField(GR4_BLE_DATA_SIZE),
   name: hexField(GR4_BLE_NAME_SIZE),
   wb: hexField(1),
 });
-export type SlotBackup = z.infer<typeof BackupSchema>;
+const BackupRecordSchema = LegacyBackupSchema.extend({
+  id: z.string().min(1),
+  slot: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+  deviceId: z.string().min(1),
+  deviceName: z.string().min(1),
+  savedAt: z.string().min(1),
+  pending: z.boolean().optional(),
+});
+const BackupHistorySchema = z.array(BackupRecordSchema);
+
+export type SlotBackup = z.infer<typeof LegacyBackupSchema>;
+export type SlotBackupRecord = z.infer<typeof BackupRecordSchema>;
+export interface SlotBackupListing {
+  readonly matched: readonly SlotBackupRecord[];
+  readonly otherDevice: readonly SlotBackupRecord[];
+}
 type BackupStore = Pick<Storage, 'getItem' | 'setItem'>;
 
-function backupKey(device: Gr4Device, slot: Gr4BleSlotNumber) {
+function legacyKey(device: Gr4Device, slot: Gr4BleSlotNumber) {
   if (!device.id) throw new Error('Cannot identify the camera for backup.');
   return `colorful.gr4.v1.${device.id}.custom${slot}`;
 }
 
-export function loadBackup(store: BackupStore, device: Gr4Device, slot: Gr4BleSlotNumber): SlotBackup | null {
-  const raw = store.getItem(backupKey(device, slot));
-  return raw === null ? null : BackupSchema.parse(JSON.parse(raw));
+function bytesFingerprint(backup: SlotBackup): string {
+  return `${bytesToHex(backup.data)}:${bytesToHex(backup.name)}:${bytesToHex(backup.wb)}`;
 }
 
-function serialize({ data, name, wb }: SlotBackup) {
-  return JSON.stringify({ data: bytesToHex(data), name: bytesToHex(name), wb: bytesToHex(wb) });
+function serializeRecord(record: SlotBackupRecord) {
+  return {
+    id: record.id,
+    slot: record.slot,
+    deviceId: record.deviceId,
+    deviceName: record.deviceName,
+    savedAt: record.savedAt,
+    pending: record.pending ?? false,
+    data: bytesToHex(record.data),
+    name: bytesToHex(record.name),
+    wb: bytesToHex(record.wb),
+  };
+}
+
+function readHistory(store: BackupStore): SlotBackupRecord[] {
+  const raw = store.getItem(HISTORY_KEY);
+  if (raw === null) return [];
+  return BackupHistorySchema.parse(JSON.parse(raw));
+}
+
+function writeHistory(store: BackupStore, records: readonly SlotBackupRecord[]): void {
+  const pruned = pruneHistory(records);
+  store.setItem(HISTORY_KEY, JSON.stringify(pruned.map(serializeRecord)));
+}
+
+function pruneHistory(records: readonly SlotBackupRecord[]): SlotBackupRecord[] {
+  if (records.length <= MAX_BACKUPS) return [...records];
+  // Always keep the earliest backup per (deviceId, slot) and any pending pre-failure backup.
+  const earliestIds = new Set<string>();
+  const seenKeys = new Set<string>();
+  for (const record of records) {
+    const key = `${record.deviceId}:${record.slot}`;
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      earliestIds.add(record.id);
+    }
+  }
+  const keep = new Set<string>(earliestIds);
+  for (const record of records) {
+    if (record.pending) keep.add(record.id);
+  }
+  for (let i = records.length - 1; i >= 0 && keep.size < MAX_BACKUPS; i -= 1) {
+    keep.add(records[i].id);
+  }
+  return records.filter(record => keep.has(record.id));
+}
+
+function readLegacyBackup(store: BackupStore, device: Gr4Device, slot: Gr4BleSlotNumber): SlotBackupRecord | null {
+  const raw = store.getItem(legacyKey(device, slot));
+  if (raw === null) return null;
+  const parsed = LegacyBackupSchema.parse(JSON.parse(raw));
+  return {
+    id: `legacy-${device.id}-${slot}`,
+    slot,
+    deviceId: device.id,
+    deviceName: device.name || 'Ricoh GR IV',
+    savedAt: 'Legacy backup',
+    pending: false,
+    ...parsed,
+  };
+}
+
+export function listBackups(store: BackupStore, device: Gr4Device, slot: Gr4BleSlotNumber): SlotBackupListing {
+  if (!device.id) throw new Error('Cannot identify the camera for backup.');
+  const history = readHistory(store).filter(record => record.slot === slot);
+  const matched: SlotBackupRecord[] = [];
+  const otherDevice: SlotBackupRecord[] = [];
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const record = history[i];
+    if (record.deviceId === device.id) matched.push(record);
+    else otherDevice.push(record);
+  }
+  const legacy = readLegacyBackup(store, device, slot);
+  if (legacy && !matched.some(item => bytesFingerprint(item) === bytesFingerprint(legacy))) {
+    matched.push(legacy);
+  }
+  return { matched, otherDevice };
+}
+
+export function loadBackup(store: BackupStore, device: Gr4Device, slot: Gr4BleSlotNumber): SlotBackupRecord | null {
+  const { matched } = listBackups(store, device, slot);
+  const pending = matched.find(record => record.pending);
+  return pending ?? matched[0] ?? null;
+}
+
+export function describeBackup(slot: Gr4BleSlotNumber, backup: SlotBackup): {
+  readonly slotName: string;
+  readonly lookName: string;
+  readonly wbLabel: string;
+} {
+  try {
+    const decoded = decodeGr4BleSlot(slot, backup.name, backup.data);
+    return {
+      slotName: decoded.name || '(unnamed)',
+      lookName: decoded.look,
+      wbLabel: describeGr4BleWbByte(backup.wb[0]),
+    };
+  } catch {
+    return {
+      slotName: '(raw bytes)',
+      lookName: 'Unknown look',
+      wbLabel: describeGr4BleWbByte(backup.wb[0]),
+    };
+  }
 }
 
 async function read(characteristic: Characteristic) {
@@ -68,18 +187,24 @@ async function write(characteristic: Characteristic, bytes: Uint8Array) {
   throw new Error('Characteristic does not support acknowledged writes.');
 }
 
-export type SlotAction = { kind: 'write'; recipe: RecipeV1 } | { kind: 'restore'; backup: SlotBackup };
+export type SlotAction =
+  | { readonly kind: 'write'; readonly recipe: RecipeV1 }
+  | { readonly kind: 'restore'; readonly backup: SlotBackup; readonly fromOtherDevice?: boolean; readonly deviceName?: string; readonly savedAt?: string };
 
 export function confirmation(slot: Gr4BleSlotNumber, action: SlotAction) {
   const caution = slot === 1 ? 'Caution! This replaces Custom 1. Double-check the slot.\n' : '';
-  const target = action.kind === 'write'
-    ? `Write “${action.recipe.name}” (${action.recipe.look.effect}) to Custom ${slot}?`
-    : `Restore previous Custom ${slot} data and name?`;
-  const wb = action.kind === 'write' ? encodeGr4BleWhiteBalance(action.recipe).wbByte : action.backup.wb[0];
-  const change = wb === null
-    ? 'Global white balance mode will stay unchanged.'
-    : `This will also set the camera’s global white balance mode to ${describeGr4BleWbByte(wb)}.`;
-  return `${caution}${target}\n${change}`;
+  if (action.kind === 'write') {
+    const wb = encodeGr4BleWhiteBalance(action.recipe).wbByte;
+    const change = wb === null
+      ? 'Global white balance mode will stay unchanged.'
+      : `This will also set the camera’s global white balance mode to ${describeGr4BleWbByte(wb)}.`;
+    return `${caution}Write “${action.recipe.name}” (${action.recipe.look.effect}) to Custom ${slot}?\n${change}`;
+  }
+  const summary = describeBackup(slot, action.backup);
+  const crossSession = action.fromOtherDevice
+    ? `\nNote: This backup was saved under a different browser session ID (${action.deviceName || 'Ricoh GR IV'}, ${action.savedAt || 'earlier session'}).`
+    : '';
+  return `${caution}Restore Custom ${slot} to “${summary.slotName}” (${summary.lookName})?${crossSession}\nThis will also set the camera’s global white balance mode to ${summary.wbLabel}.`;
 }
 
 export class Gr4Session {
@@ -119,16 +244,25 @@ export class Gr4Session {
     return { slots, wb: describeGr4BleWbByte(wb[0]) };
   }
 
-  async apply(slot: Gr4BleSlotNumber, action: SlotAction, store: BackupStore, onBackup: (backup: SlotBackup) => void) {
+  async apply(
+    slot: Gr4BleSlotNumber,
+    action: SlotAction,
+    store: BackupStore,
+    onBackup: (backup: SlotBackupRecord) => void,
+  ) {
     if (this.locked) throw new Error('Read-Only Lock is on.');
     this.lock();
     if (!this.device.gatt?.connected) throw new Error('Reconnect the camera first.');
+    if (!this.device.id) throw new Error('Cannot identify the camera for backup.');
+
     const target = action.kind === 'write' ? encodeGr4BleSlot(action.recipe) : action.backup;
     const wbByte = action.kind === 'write' ? encodeGr4BleWhiteBalance(action.recipe).wbByte : action.backup.wb[0];
-    const key = backupKey(this.device, slot);
+
+    const listing = listBackups(store, this.device, slot);
     if (action.kind === 'restore') {
-      const saved = loadBackup(store, this.device, slot);
-      if (!saved || serialize(saved) !== serialize(action.backup)) throw new Error('Backup changed. Reload before restoring.');
+      const targetFp = bytesFingerprint(action.backup);
+      const exists = [...listing.matched, ...listing.otherDevice].some(item => bytesFingerprint(item) === targetFp);
+      if (!exists) throw new Error('Backup not found in browser storage. Reload before restoring.');
     }
 
     const data = await this.shooting.getCharacteristic(GR4_BLE_SLOT_DATA[slot]);
@@ -138,9 +272,50 @@ export class Gr4Session {
     if (before.data.length !== GR4_BLE_DATA_SIZE || before.name.length !== GR4_BLE_NAME_SIZE || before.wb.length !== 1) {
       throw new Error('Incomplete camera backup. No slot changes made.');
     }
-    // Keep the original restore target available even if restoring it is interrupted.
-    store.setItem(action.kind === 'write' ? key : `${key}.beforeRestore`, serialize(before));
-    if (action.kind === 'write') onBackup(before);
+
+    let warning: string | undefined;
+    const history = readHistory(store);
+    const pendingMatch = history.find(item => item.deviceId === this.device.id && item.slot === slot && item.pending);
+
+    if (action.kind === 'write') {
+      if (pendingMatch) {
+        // Keep the intact pre-failure backup pinned instead of replacing it with a half-written slot.
+        onBackup(pendingMatch);
+      } else {
+        const record: SlotBackupRecord = {
+          id: crypto.randomUUID(),
+          slot,
+          deviceId: this.device.id,
+          deviceName: this.device.name || 'Ricoh GR IV',
+          savedAt: new Date().toISOString(),
+          pending: true,
+          ...before,
+        };
+        writeHistory(store, [...history, record]);
+        onBackup(record);
+      }
+    } else {
+      // Save pre-restore state into append-only history without blocking restore if storage is full.
+      const beforeFp = bytesFingerprint(before);
+      const alreadySaved = history.some(item => item.slot === slot && bytesFingerprint(item) === beforeFp);
+      if (!alreadySaved) {
+        const preRestoreRecord: SlotBackupRecord = {
+          id: crypto.randomUUID(),
+          slot,
+          deviceId: this.device.id,
+          deviceName: this.device.name || 'Ricoh GR IV',
+          savedAt: new Date().toISOString(),
+          pending: false,
+          ...before,
+        };
+        try {
+          writeHistory(store, [...history, preRestoreRecord]);
+        } catch {
+          warning = 'Storage full: could not save pre-restore snapshot, but restore proceeded.';
+        }
+      }
+    }
+
     await write(data, target.data);
     await write(name, target.name);
     if (wbByte !== null) await write(wb, Uint8Array.of(wbByte));
@@ -158,10 +333,21 @@ export class Gr4Session {
       wb: await check(wb, wbByte === null ? before.wb : Uint8Array.of(wbByte)),
     };
     const verified = Object.values(fields).every(status => status === 'pass');
-    if (action.kind === 'restore' && verified) {
-      store.setItem(key, serialize(before));
-      onBackup(before);
+
+    if (verified) {
+      try {
+        const currentHistory = readHistory(store);
+        const cleared = currentHistory.map(item => (
+          item.deviceId === this.device.id && item.slot === slot && item.pending
+            ? { ...item, pending: false }
+            : item
+        ));
+        writeHistory(store, cleared);
+      } catch {
+        warning = warning ?? 'Camera verified, but browser storage could not update backup metadata.';
+      }
     }
-    return { verified, fields, wbWritten: wbByte !== null };
+
+    return warning ? { verified, fields, wbWritten: wbByte !== null, warning } : { verified, fields, wbWritten: wbByte !== null };
   }
 }

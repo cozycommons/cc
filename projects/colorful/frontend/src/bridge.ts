@@ -100,17 +100,21 @@ export const colorfulBridge: ColorfulBridge = {
   },
 
   async loadSharedRecipe(token: string) {
-    try {
-      const data = await fetchJson<{ shared: { recipe: RecipeV1; fingerprint: string } }>(
-        `/api/colorful/shared/${encodeURIComponent(token)}`,
-        { method: 'GET' },
-      );
-      return {
-        recipe: data.shared.recipe,
-        fingerprint: fingerprintRecipe(data.shared.recipe),
-      };
-    } catch {
+    const response = await fetch(`/api/colorful/shared/${encodeURIComponent(token)}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    });
+    if (response.status === 404) {
       return null;
     }
+    if (!response.ok) {
+      throw new Error(`Could not load shared recipe (${response.status}).`);
+    }
+    const data = (await response.json()) as { shared: { recipe: RecipeV1; fingerprint: string } };
+    return {
+      recipe: data.shared.recipe,
+      fingerprint: fingerprintRecipe(data.shared.recipe),
+    };
   },
 };

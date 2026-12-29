@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import {
   Activity,
@@ -16,8 +16,8 @@ import {
 } from '../../../src/core/ble.ts';
 import { CAMERAS, type RecipeV1 } from '../../../src/core/recipeV1.ts';
 import {
-  Gr4Session, confirmation, gr4DeviceOptions, loadBackup,
-  type Gr4Device, type SlotAction, type SlotBackup,
+  Gr4Session, confirmation, describeBackup, gr4DeviceOptions, listBackups, loadBackup,
+  type Gr4Device, type SlotAction, type SlotBackupListing, type SlotBackupRecord,
 } from '../../../src/core/bleSession.ts';
 
 interface WebBluetoothNavigator extends Navigator {
@@ -29,18 +29,44 @@ interface WebBlePanelProps {
   readonly onNotify: (message: string) => void;
 }
 
+const EMPTY_LISTING: SlotBackupListing = { matched: [], otherDevice: [] };
+
 export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
   const bluetooth = typeof navigator === 'undefined' ? undefined : (navigator as WebBluetoothNavigator).bluetooth;
   const [session, setSession] = useState<Gr4Session | null>(null);
   const [locked, setLocked] = useState(true);
   const [slot, setSlot] = useState<Gr4BleSlotNumber>(3);
-  const [backups, setBackups] = useState<Partial<Record<Gr4BleSlotNumber, SlotBackup>>>({});
+  const [backupLists, setBackupLists] = useState<Partial<Record<Gr4BleSlotNumber, SlotBackupListing>>>({});
+  const [selectedBackupIds, setSelectedBackupIds] = useState<Partial<Record<Gr4BleSlotNumber, string>>>({});
   const [result, setResult] = useState<{ message: string; error: boolean } | null>(null);
   const connectedName = session && (session.device.name || 'Ricoh GR IV');
   const device = session?.device;
-  useEffect(() => () => device?.gatt?.disconnect(), [device]);
 
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const pendingDisconnectRef = useRef<Gr4Device | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (!device) return;
+      if (busyRef.current) {
+        pendingDisconnectRef.current = device;
+      } else {
+        device.gatt?.disconnect();
+      }
+    };
+  }, [device]);
+
+  useEffect(() => {
+    if (!busy) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [busy]);
+
   const [slots, setSlots] = useState<readonly DecodedGr4BleSlot[]>([]);
   const [cameraWb, setCameraWb] = useState<string | null>(null);
   const [logs, setLogs] = useState<readonly string[]>([
@@ -50,6 +76,36 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
   const appendLog = (entry: string) => {
     const stamp = new Date().toTimeString().slice(0, 8);
     setLogs((prev) => [`[${stamp}] ${entry}`, ...prev].slice(0, 14));
+  };
+
+  const refreshBackups = (targetDevice: Gr4Device) => {
+    const lists: Partial<Record<Gr4BleSlotNumber, SlotBackupListing>> = {};
+    const defaults: Partial<Record<Gr4BleSlotNumber, string>> = {};
+    for (const number of [1, 2, 3] as const) {
+      try {
+        const listing = listBackups(localStorage, targetDevice, number);
+        lists[number] = listing;
+        const primary = loadBackup(localStorage, targetDevice, number);
+        if (primary) defaults[number] = primary.id;
+      } catch {
+        appendLog(`Cannot load backups for Custom ${number}.`);
+      }
+    }
+    setBackupLists(lists);
+    setSelectedBackupIds((prev) => {
+      const next: Partial<Record<Gr4BleSlotNumber, string>> = {};
+      for (const number of [1, 2, 3] as const) {
+        const listing = lists[number] ?? EMPTY_LISTING;
+        const all = [...listing.matched, ...listing.otherDevice];
+        const prevId = prev[number];
+        if (prevId && all.some(item => item.id === prevId)) {
+          next[number] = prevId;
+        } else if (defaults[number]) {
+          next[number] = defaults[number];
+        }
+      }
+      return next;
+    });
   };
 
   const isGr4 = recipe.camera === 'ricoh-gr4';
@@ -66,6 +122,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
   const wbPlan = useMemo(() => encodeGr4BleWhiteBalance(recipe), [recipe]);
 
   const run = async (operation: () => Promise<void>) => {
+    busyRef.current = true;
     setBusy(true);
     setResult(null);
     try {
@@ -75,7 +132,12 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
       appendLog(message);
       setResult({ message, error: true });
     } finally {
+      busyRef.current = false;
       setBusy(false);
+      if (pendingDisconnectRef.current) {
+        pendingDisconnectRef.current.gatt?.disconnect();
+        pendingDisconnectRef.current = null;
+      }
     }
   };
 
@@ -92,16 +154,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     const current = await Gr4Session.connect(selected);
     setSession(current);
     setLocked(true);
-    const saved: Partial<Record<Gr4BleSlotNumber, SlotBackup>> = {};
-    for (const number of [1, 2, 3] as const) {
-      try {
-        const backup = loadBackup(localStorage, selected, number);
-        if (backup) saved[number] = backup;
-      } catch {
-        appendLog(`Cannot load the backup for Custom ${number}.`);
-      }
-    }
-    setBackups(saved);
+    refreshBackups(selected);
     await readSnapshot(current);
     onNotify('Connected to the GR IV with Read-Only Lock on.');
   };
@@ -110,7 +163,8 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     session?.lock();
     setSession(null);
     setLocked(true);
-    setBackups({});
+    setBackupLists({});
+    setSelectedBackupIds({});
     setSlots([]);
     setCameraWb(null);
     setResult(null);
@@ -145,13 +199,16 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     await run(async () => {
       setSlots([]);
       setCameraWb(null);
-      const report = await session.apply(slot, action, localStorage, (before) => {
-        setBackups(prev => ({ ...prev, [slot]: before }));
+      const report = await session.apply(slot, action, localStorage, (savedRecord) => {
+        refreshBackups(session.device);
+        setSelectedBackupIds((prev) => ({ ...prev, [slot]: savedRecord.id }));
         appendLog(`Backed up Custom ${slot} and global white balance.`);
       });
+      refreshBackups(session.device);
       const { data, name, wb } = report.fields;
       const mode = report.wbWritten ? 'white balance' : 'white balance (unchanged expected)';
-      const message = `Custom ${slot} ${action.kind} ${report.verified ? 'verified' : 'failed verification'}. Data: ${data}. Name: ${name}. Global ${mode}: ${wb}.`;
+      const warningText = report.warning ? ` Warning: ${report.warning}` : '';
+      const message = `Custom ${slot} ${action.kind} ${report.verified ? 'verified' : 'failed verification'}. Data: ${data}. Name: ${name}. Global ${mode}: ${wb}.${warningText}`;
       setResult({ message, error: !report.verified });
       appendLog(message);
       await readSnapshot(session).catch(() => appendLog('Could not refresh the camera snapshot.'));
@@ -159,8 +216,27 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
   };
 
   const writeAction: SlotAction = { kind: 'write', recipe };
-  const backup = backups[slot];
-  const restoreAction: SlotAction | null = backup ? { kind: 'restore', backup } : null;
+  const slotListing = backupLists[slot] ?? EMPTY_LISTING;
+  const selectedBackupId = selectedBackupIds[slot] ?? '';
+  const selectedMatched: SlotBackupRecord | undefined = slotListing.matched.find(item => item.id === selectedBackupId);
+  const selectedOther: SlotBackupRecord | undefined = slotListing.otherDevice.find(item => item.id === selectedBackupId);
+  const selectedBackup = selectedMatched ?? selectedOther ?? null;
+  const restoreAction: SlotAction | null = selectedBackup
+    ? {
+        kind: 'restore',
+        backup: selectedBackup,
+        fromOtherDevice: Boolean(selectedOther),
+        deviceName: selectedBackup.deviceName,
+        savedAt: selectedBackup.savedAt,
+      }
+    : null;
+
+  const formatBackupOption = (record: SlotBackupRecord) => {
+    const info = describeBackup(slot, record);
+    const stamp = record.savedAt.length > 19 ? record.savedAt.slice(0, 19).replace('T', ' ') : record.savedAt;
+    const tag = record.pending ? ' [pre-failure original]' : '';
+    return `${info.slotName} (${info.lookName}, ${info.wbLabel}) — ${record.deviceName} · ${stamp}${tag}`;
+  };
 
   return (
     <article className="cf-card cf-ble-card" aria-label="Ricoh GR IV Web Bluetooth">
@@ -201,7 +277,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
 
       <div className="cf-ble-controls">
         <p className="cf-muted-copy" style={{ margin: 0 }}>
-          Connect to inspect slots. Turning off the lock registers Colorful and allows one confirmed write or restore. Backups stay in this browser.
+          Connect to inspect slots. Turning off the lock registers Colorful and allows one confirmed write or restore. Backups are saved as an append-only history in this browser; if Chrome assigns a new camera ID after restart, select an earlier session backup explicitly below.
         </p>
 
         <div className="cf-toolbar-group">
@@ -265,11 +341,48 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
           {restoreAction && (
             <Button className="cf-btn cf-btn-sm" disabled={!session || busy || locked}
               data-agent-confirm={confirmation(slot, restoreAction)} onClick={() => apply(restoreAction)}>
-              Restore Previous Custom {slot}
+              Restore Selected Custom {slot}
             </Button>
           )}
         </div>
       </div>
+
+      {session && (slotListing.matched.length > 0 || slotListing.otherDevice.length > 0) && (
+        <div className="cf-ble-subpanel" style={{ marginTop: 10 }}>
+          <label className="cf-muted-copy" htmlFor={`ble-backup-select-${slot}`} style={{ display: 'block', marginBottom: 6 }}>
+            Saved backups for Custom {slot}
+            {slotListing.matched.length === 0 && slotListing.otherDevice.length > 0
+              ? ' — no backup matches this browser session ID; pick one explicitly below if Chrome restarted:'
+              : ':'}
+          </label>
+          <select
+            id={`ble-backup-select-${slot}`}
+            className="cf-select"
+            value={selectedBackupId}
+            disabled={busy}
+            onChange={(event) => setSelectedBackupIds((prev) => ({ ...prev, [slot]: event.target.value }))}
+          >
+            {slotListing.matched.length === 0 && (
+              <option value="">Select a saved backup to restore…</option>
+            )}
+            {slotListing.matched.length > 0 && (
+              <optgroup label="This camera session">
+                {slotListing.matched.map(record => (
+                  <option key={record.id} value={record.id}>{formatBackupOption(record)}</option>
+                ))}
+              </optgroup>
+            )}
+            {slotListing.otherDevice.length > 0 && (
+              <optgroup label="Other browser sessions / camera IDs (explicit choice)">
+                {slotListing.otherDevice.map(record => (
+                  <option key={record.id} value={record.id}>{formatBackupOption(record)}</option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </div>
+      )}
+
       {result && (
         <div className={result.error ? 'cf-compat-box is-error' : 'cf-status-banner'} role="status">
           {result.message}
