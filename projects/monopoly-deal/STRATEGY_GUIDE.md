@@ -149,7 +149,7 @@ We discovered eight No Mercy rules on one set of deals, locked their directions 
 | Rule | Fork | Fresh positions | Lift [99% interval] | 2P / 4P split |
 | --- | --- | ---: | ---: | --- |
 | 1. Always say no to Tough Luck naming Action | J1 | 1,289 | **`+26.12` [`+24.66`, `+27.58`]** | `+35.17` / `+18.77` |
-| 2. With two full sets, block any threat except a bill your Bank covers | J7 | 742 | **`+8.67` [`+6.54`, `+10.81`]** | `+11.16` / `+4.25` |
+| 2. With two full sets, block set threats and Tough Luck (Action); let bank and debt-chip attacks through | J7 | 742 | **`+8.67` [`+6.54`, `+10.81`]** | `+11.16` / `+4.25` |
 | 3. Settle a Debt Chip with a `$1M` to `$3M` bill, not Go Again | D4 | 486 | **`+6.65` [`+5.51`, `+7.78`]** | `+7.59` / `+6.22` |
 | 4. Let `$1M` to `$5M` charges through when your Bank covers them | J3 | 1,638 | **`+5.35` [`+4.79`, `+5.91`]** | `+7.92` / `+3.89` |
 | 5. On your last play, play Go Again instead of a quiet play | A4 | 3,429 | **`+4.93` [`+4.32`, `+5.53`]** | `+4.84` / `+5.00` |
@@ -157,7 +157,7 @@ We discovered eight No Mercy rules on one set of deals, locked their directions 
 | 7. Settle a Debt Chip with a `$1M` to `$3M` bill, not a "dead" Deal Breaker | D2 | 866 | **`+4.06` [`+3.40`, `+4.72`]** | `+6.11` / `+2.89` |
 | 8. Even on `$6M+` charges, pay from your Bank if it covers the whole bill | J4 | 1,090 | **`+3.89` [`+3.16`, `+4.63`]** | `+5.99` / `+2.33` |
 
-Every lift is in percentage points of win rate at the moments when that choice comes up. The 2P and 4P columns and full-set breakdowns are post-hoc splits shown for guidance.
+Every lift is in percentage points of win rate at the moments when that choice comes up. The 2P and 4P columns and full-set breakdowns are post-hoc splits shown for guidance. On 2,000 fresh No Mercy 2P games finished by live v1, J7 splits cleanly by attack type: blocking set threats and Tough Luck naming Action adds `+17.42` [`+15.49`, `+19.36`], while letting bank and debt-chip attacks (Heist, Tax Collector, Unfair Trade and Forced Debt) through adds `+8.63` [`+7.45`, `+9.81`].
 
 ### Always block Tough Luck naming Action (J1)
 
@@ -167,7 +167,7 @@ Every lift is in percentage points of win rate at the moments when that choice c
 
 Together, these three rules draw a clean line for Just Say No in No Mercy:
 
-- **With two full sets down, block every non-cash-covered threat (J7).** Once you are one set from winning, saving a shield against a steal, sweep, Tough Luck or unaffordable charge throws games away (`+8.67` overall, `+11.16` in 2P).
+- **With two full sets down, block threats to your sets or Action cards, not bank or debt-chip attacks (J7).** Once you are one set from winning, block Deal Breaker, Super Sly Deal, Repossession, Market Crash, Tough Luck naming Action, or any charge that would break a full set (+17.42 pp [+15.49, +19.36] on 2,000 fresh No Mercy 2P games finished by live v1; +8.67 overall in the planner confirmation). **Confirmed exception:** let bank and debt-chip attacks through (Heist, Tax Collector, Unfair Trade and Forced Debt). Saving Just Say No against those four wins +8.63 pp [+7.45, +9.81] on 2,000 fresh games, because keeping your shield for a real set breaker matters more than protecting cash.
 - **Let `$1M` to `$5M` bills through when your Bank covers them (J3).** Spending Just Say No on a small bill your cash already covers wastes your best defense (`+5.35` overall, and `+8.81` when you hold two full sets).
 - **Even on `$6M+` bills such as `$10M` Yoink!, pay in cash if your Bank covers the full bill (J4).** Paying `$10M` feels painful, but keeping your shield intact for a real set breaker wins more games (`+3.89` overall, `+6.33` with two full sets).
 
@@ -415,7 +415,7 @@ The project's tests check that the AI rates each answer clearly above every othe
 | `classic-jsn-double-shield` | Two Shields, One Big Threat | Classic 4P | Classic Rule 1 with a spare shield. **Confirmed:** `+4.63`. Compare the replay at seed `512770`, ply `146`. |
 | `jsn-let-it-go` | Cheap Party | Classic 2P | The limit of Classic Rule 1: do not block small change your bank covers. Tactic, no measured rate. |
 | `jsn-tough-luck` | Use It or Lose It | No Mercy 2P | Rule J1. **Confirmed:** `+26.12` [`+24.66`, `+27.58`] across 1,289 fresh positions (`+35.17` in 2P). |
-| `nomercy-jsn-two-sets` | Guard Two Sets | No Mercy 2P | Rule J7. **Confirmed:** `+8.67` [`+6.54`, `+10.81`] (`+11.16` in 2P). |
+| `nomercy-jsn-two-sets` | Guard Two Sets | No Mercy 2P | Rule J7. **Confirmed:** block set threats and Tough Luck naming Action (`+17.42` [`+15.49`, `+19.36`] on 2,000 fresh live-v1 2P games; `+8.67` [`+6.54`, `+10.81`] overall in planner confirmation), while letting bank and debt-chip attacks (Heist, Tax Collector, Unfair Trade, Forced Debt) through (`+8.63` [`+7.45`, `+9.81`]). |
 | `nomercy-jsn-pay-rent` | Pay the Small Rent | No Mercy 4P | Rule J3. **Confirmed:** `+5.35` [`+4.79`, `+5.91`] (`+8.81` with two full sets). |
 | `nomercy-jsn-pay-yoink` | Pay the Big Yoink | No Mercy 2P | Rule J4. **Confirmed:** `+3.89` [`+3.16`, `+4.63`] (`+5.99` in 2P). |
 | `jsn-bait` | Bait the Shield | No Mercy 2P | Draw out a known shield before your winning steal. Tactic, no measured rate. |

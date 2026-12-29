@@ -659,11 +659,11 @@ pub static PUZZLES: [Puzzle; 37] = [
         players: 2,
         prompt: "You owe a Debt Chip and must hand over a card, which they play at once. Which one hurts you least?",
         hint: "One of these gives no extra turn when it is a gift.",
-        explanation: "Hand over Go Again. As a gift it gives no extra turn, so all they can do is bank it for $1M. Orange would finish a second full set for them, and Super Sly Deal or Yoink! would be aimed straight at you.",
+        explanation: "Hand over Go Again. As a gift it gives no extra turn, so all they can do is bank it for $1M. Orange would finish their winning third set on the spot, and Super Sly Deal or Yoink! would be aimed straight at you.",
         build: |b| {
             b.props(0, Red, 2).props(0, Brown, 1).bank(0, &[Money(3)])
                 .hand(0, &[GoAgain, SuperSlyDeal, Property(Orange), Yoink])
-                .props(1, Orange, 2).props(1, DarkBlue, 1).props(1, Utility, 2).bank(1, &[Money(4), Money(2)]).hidden(1, 4)
+                .props(1, Orange, 2).props(1, DarkBlue, 2).props(1, Utility, 2).bank(1, &[Money(4), Money(2)]).hidden(1, 4)
                 .owing(1).turn(12, 3)
         },
         solves: |s, a| gives(s, a, GoAgain),
@@ -771,7 +771,7 @@ pub static PUZZLES: [Puzzle; 37] = [
         players: 2,
         prompt: "You have two full sets and $4M in the Bank. Your rival plays Repossession to strip your table down to one card. Do you spend your Just Say No?",
         hint: "Count how many full sets survive if you let Repossession land.",
-        explanation: "Play Just Say No. With two full sets already down, you are one step from winning and cannot afford to have your board wiped. In No Mercy, blocking any threat your Bank cannot cover when you hold two full sets adds almost 9 points of win rate.",
+        explanation: "Play Just Say No. With two full sets already down, you are one step from winning and cannot afford to have your board wiped. In No Mercy, blocking set threats and Tough Luck (Action) at two full sets adds +17.4 points of win rate, while letting bank and debt-chip attacks through saves your shield for a real set breaker.",
         build: |b| {
             b.group(0, DarkBlue, &[Property(DarkBlue), DualWild(Green, DarkBlue)])
                 .group(0, Utility, &[Property(Utility), DualWild(Railroad, Utility)])
