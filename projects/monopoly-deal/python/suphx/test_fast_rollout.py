@@ -24,6 +24,7 @@ from . import v2_train
 from .layout import ACT_DIM, OBS_DIM
 from .model import MASKED
 from .v2_dataset import ShardDataset, pack_record, write_shard
+from .v2_model import DealSuphxNetV2, ModelConfigV2, save_checkpoint
 
 CPU = torch.device("cpu")
 
@@ -34,8 +35,9 @@ def _make_decision_shard(
     num_players: int = 4,
     games: int = 40,
     seed: int = 19,
+    obs_dim: int = OBS_DIM,
 ) -> Path:
-    """Writes a synthetic `MDSX2` shard spanning MainTurn, RespondJsn, PayDebt, DebtCardPlay, and Discard.
+    """Writes a synthetic `MDSX2`/`MDSX3` shard spanning MainTurn, RespondJsn, PayDebt, DebtCardPlay, and Discard.
 
     The optimal action is learnable from `obs[FAST_OBS_INDICES]`, `acts`, and `codes` (including twins,
     JSN polarity, debt-payment flags, and unsearched legal moves).
@@ -52,7 +54,9 @@ def _make_decision_shard(
             dec_slot = decision_slots[step % len(decision_slots)]
             n = 2 if dec_slot == 1 else int(rng.integers(4, 10))
 
-            obs = np.zeros(OBS_DIM, dtype=np.float32)
+            obs = np.zeros(obs_dim, dtype=np.float32)
+            if obs_dim > OBS_DIM:
+                obs[OBS_DIM:] = rng.normal(0.0, 0.5, size=obs_dim - OBS_DIM).astype(np.float32)
             obs[0] = 1.0 if ruleset == "no_mercy" else 0.0
             obs[1] = num_players / 5.0
             obs[2] = (step + 1) / 60.0
@@ -148,7 +152,7 @@ def _make_decision_shard(
                     root_value=root,
                 )
             )
-    return write_shard(path, ruleset, num_players, records)
+    return write_shard(path, ruleset, num_players, records, obs_dim=obs_dim)
 
 
 class FastRolloutCase(unittest.TestCase):
@@ -559,6 +563,121 @@ class CliSmokeTest(FastRolloutCase):
             fr._replace_atomic(src, dst)
         self.assertEqual(calls["n"], 3)
         self.assertEqual(dst.read_bytes(), b"ok")
+
+    def test_teacher_distillation_on_mdsx3_and_mdfr1_parity(self) -> None:
+        shard_v3 = _make_decision_shard(
+            self.dir / "v3_4p.mdsx3", ruleset="no_mercy", num_players=4, games=30, seed=23, obs_dim=v2.OBS_DIM_V3
+        )
+        # Build a 304-dim teacher with structured action logits learnable by FastRolloutNet.
+        teacher_cfg = ModelConfigV2(num_players=4, hidden=64, num_blocks=2, act_hidden=32, obs_dim=v2.OBS_DIM_V3)
+        teacher = DealSuphxNetV2(teacher_cfg).eval()
+        with torch.no_grad():
+            for head in (teacher.scorer, teacher.value_head, teacher.belief_head):
+                head[-1].weight.normal_(std=0.25)
+        teacher_pt = self.dir / "teacher_4p_v3.pt"
+        save_checkpoint(teacher_pt, teacher, {"ruleset": "no_mercy"}, {})
+
+        # 1. Pure teacher KL distillation (--distill-alpha 1.0) on MDSX3 (304-dim).
+        out_pure = self.dir / "pure_v3" / "rollout.mdfr"
+        rc = fr.main([
+            "--shards", str(shard_v3),
+            "--out", str(out_pure),
+            "--teacher-ckpt", str(teacher_pt),
+            "--distill-temp", "1.5",
+            "--distill-alpha", "1.0",
+            "--device", "cpu",
+            "--epochs", "4",
+            "--evals-per-epoch", "1",
+            "--batch-size", "64",
+            "--lr", "8e-3",
+        ])
+        self.assertEqual(rc, 0)
+        self.assertTrue(out_pure.exists())
+        blob = out_pure.read_bytes()
+        self.assertLessEqual(len(blob), fr.MAX_INT8_BYTES)
+        decoded = fr.read_mdfr1(blob)
+        self.assertEqual(decoded.ruleset, "no_mercy")
+        self.assertEqual(decoded.config.num_players, 4)
+        self.assertEqual(decoded.config.obs_dim, OBS_DIM)
+
+        log_rows = [
+            json.loads(line)
+            for line in (out_pure.parent / "rollout.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        eval_rows = [r for r in log_rows if r["kind"] == "eval"]
+        self.assertGreaterEqual(len(eval_rows), 2)
+        self.assertIn("val_teacher_kl", eval_rows[0])
+        self.assertLess(eval_rows[-1]["val_teacher_kl"], eval_rows[0]["val_teacher_kl"])
+        export_row = next(r for r in log_rows if r["kind"] == "export")
+        self.assertTrue(export_row["passed"])
+
+        # 2. Blended teacher + search distillation (--distill-alpha 0.5) on MDSX3.
+        out_blend = self.dir / "blend_v3" / "rollout.mdfr"
+        rc_blend = fr.main([
+            "--shards", str(shard_v3),
+            "--out", str(out_blend),
+            "--teacher-ckpt", str(teacher_pt),
+            "--distill-temp", "1.5",
+            "--distill-alpha", "0.5",
+            "--device", "cpu",
+            "--epochs", "2",
+            "--evals-per-epoch", "1",
+            "--batch-size", "64",
+        ])
+        self.assertEqual(rc_blend, 0)
+        self.assertTrue(out_blend.exists())
+
+        # 3. Mismatched teacher obs_dim (256 teacher on 304 shard) must fail fast.
+        teacher_v2 = DealSuphxNetV2(ModelConfigV2(num_players=4, hidden=32, num_blocks=1, act_hidden=16, obs_dim=OBS_DIM))
+        teacher_v2_pt = self.dir / "teacher_4p_v2.pt"
+        save_checkpoint(teacher_v2_pt, teacher_v2, {"ruleset": "no_mercy"}, {})
+        with self.assertRaisesRegex(ValueError, "obs_dim"):
+            fr.main([
+                "--shards", str(shard_v3),
+                "--out", str(self.dir / "bad_v2_teacher"),
+                "--teacher-ckpt", str(teacher_v2_pt),
+                "--device", "cpu",
+                "--epochs", "1",
+            ])
+
+    def test_compile_unwrapped_fast_checkpoint_save_and_load(self) -> None:
+        class FakeCompiled(torch.nn.Module):
+            def __init__(self, inner: fr.FastRolloutNet) -> None:
+                super().__init__()
+                self._orig_mod = inner
+
+            def forward(self, *a: object, **kw: object) -> object:
+                return self._orig_mod(*a, **kw)
+
+        raw = fr.FastRolloutNet(fr.FastRolloutConfig(num_players=2))
+        wrapped = FakeCompiled(raw)
+        self.assertTrue(all(k.startswith("_orig_mod.") for k in wrapped.state_dict()))
+
+        ckpt = self.dir / "unwrapped_fast.pt"
+        fr.save_fast_checkpoint(ckpt, wrapped, {"ruleset": "classic"}, {"val_policy": 0.5})
+        payload = torch.load(ckpt, map_location="cpu", weights_only=True)
+        self.assertFalse(any(k.startswith("_orig_mod.") for k in payload["state"]))
+        loaded, _ = fr.load_fast_checkpoint(ckpt, CPU)
+        for k, v in raw.state_dict().items():
+            self.assertTrue(torch.equal(v, loaded.state_dict()[k]), k)
+
+        shard = _make_decision_shard(self.dir / "comp.mdsx2", ruleset="classic", num_players=2, games=16, seed=7)
+        out_dir = self.dir / "comp_run"
+        with mock.patch.object(v2_train, "maybe_compile", side_effect=lambda m, en, dev: FakeCompiled(m)):
+            rc = fr.main([
+                "--shards", str(shard),
+                "--out", str(out_dir),
+                "--device", "cpu",
+                "--epochs", "1",
+                "--batch-size", "64",
+                "--compile",
+            ])
+        self.assertEqual(rc, 0)
+        for name in ("best.pt", "last.pt"):
+            p = torch.load(out_dir / name, map_location="cpu", weights_only=True)
+            self.assertFalse(any(k.startswith("_orig_mod.") for k in p["state"]), name)
+            fr.load_fast_checkpoint(out_dir / name, CPU)
 
 
 if __name__ == "__main__":

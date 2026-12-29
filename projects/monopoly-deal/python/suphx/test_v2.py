@@ -908,6 +908,267 @@ class LossTest(Case):
         torch.testing.assert_close(total, F.softplus(-logits[0, 0]) + F.softplus(logits[0, 1]))
         self.assertEqual(float(weight), 2.0)
 
+    def test_game_length_inv_sqrt_multi_shard_and_max_samples(self) -> None:
+        def make_shard(name: str, lengths: list[int], start_gid: int, obs_dim: int = v2.OBS_DIM_V2) -> Path:
+            blobs = []
+            for idx, length in enumerate(lengths):
+                gid = start_gid + idx
+                for t in range(1, length + 1):
+                    blobs.append(pack_record(
+                        np.zeros(obs_dim), np.zeros((2, 64)), np.zeros((2, 5)),
+                        np.array([(0.6, 0.01, 9, 0), (0.5, 0.01, 9, 1)], v2.SEARCH), np.full(2, 0.5),
+                        game_id=gid, turn=t, seat=t % 2, winner=0, flags=v2.SEARCHED,
+                        belief=0b1, belief_mask=0b1, root_value=[0.6, 0.4, 0, 0]))
+            return write_shard(self.dir / name, "no_mercy", 2, blobs, obs_dim=obs_dim)
+
+        # Shard 1: games of length 1 and 4; Shard 2: game of length 25 -> exact mean_game_len = (1+4+25)/3 = 10.0.
+        s1 = make_shard("gl1.mdsx2", [1, 4], 10)
+        s2 = make_shard("gl2.mdsx2", [25], 20)
+        data = ShardDataset.open([s1, s2], self.dir)
+        self.assertEqual(data.game_len.dtype, np.uint16)
+        self.assertEqual(data.game_len.nbytes, 2 * len(data))
+        self.assertEqual(data.game_len.tolist(), [1] + [4] * 4 + [25] * 25)
+        self.assertAlmostEqual(data.mean_game_len, 10.0, places=6)
+
+        # Mid-game --max-samples cut on MDSX3 must recover full game_len and mean_game_len via tail scan.
+        s3 = make_shard("gl3.mdsx3", [3, 9], 30, obs_dim=v2.OBS_DIM_V3)
+        with mock.patch.object(v2_dataset, "_SCAN_BYTES", 1024):
+            cut = ShardDataset.open([s3], self.dir, max_samples=5)
+        self.assertEqual(cut.game_len.tolist(), [3, 3, 3, 9, 9])
+        self.assertAlmostEqual(cut.mean_game_len, 6.0, places=6)
+
+        # Verify clamping [0.35, 2.0], normalization to dataset mean 1.0, and weighting across all 4 losses.
+        # 9 short games of length 1 + 1 long game of length 100 -> mean_game_len = 10.9:
+        # sqrt(10.9 / 1) = 3.30 -> upper clamp 2.0; sqrt(10.9 / 100) = 0.33 -> lower clamp 0.35.
+        s_ext = make_shard("glext.mdsx2", [1] * 9 + [100], 50)
+        ext = ShardDataset.open([s_ext], self.dir)
+        batch = next(ext.plan(np.arange(len(ext)), len(ext)).batches(CPU))
+        w = v2_train.game_length_weights(batch, "inv_sqrt", ext.mean_game_len, ext.inv_sqrt_weight_mean)
+        self.assertAlmostEqual(float(w.mean()), 1.0, places=6)
+        expected_raw = torch.clamp((ext.mean_game_len / batch.game_len.float()).sqrt(), 0.35, 2.0)
+        self.assertAlmostEqual(float(expected_raw[0]), 2.0, places=6)
+        self.assertAlmostEqual(float(expected_raw[-1]), 0.35, places=6)
+        torch.testing.assert_close(w, expected_raw / ext.inv_sqrt_weight_mean)
+        self.assertAlmostEqual(float(w[0] / w[-1]), 2.0 / 0.35, places=5)
+
+        n = len(batch.obs)
+        # Give short games (rows 0..8) higher logits/errors than the long game (rows 9..108) so weighted mean shifts up.
+        pol_logits = torch.zeros(n, 2)
+        pol_logits[:9, 1] = 3.0
+        bel_logits = torch.zeros(n, 64)
+        bel_logits[:9, 0] = -3.0
+        val_logits = torch.zeros(n, 2)
+        val_logits[:9, 1] = 3.0
+        aux_pred = torch.zeros(n, 2)
+        aux_pred[:9, 0] = 2.0
+        out = v2_train.OutputV2(pol_logits, bel_logits, val_logits, aux_pred)
+        parts_none = v2_train.losses(out, batch, self.args("--game-length-weight", "none"),
+                                     mean_game_len=ext.mean_game_len, game_len_norm=ext.inv_sqrt_weight_mean)
+        parts_inv = v2_train.losses(out, batch, self.args("--game-length-weight", "inv_sqrt"),
+                                    mean_game_len=ext.mean_game_len, game_len_norm=ext.inv_sqrt_weight_mean)
+        for key in ("policy", "value", "belief", "aux"):
+            mean_none = float(parts_none[key][0] / parts_none[key][1])
+            mean_inv = float(parts_inv[key][0] / parts_inv[key][1])
+            self.assertGreater(mean_inv, mean_none, msg=key)
+
+    def test_value_label_smoothing_and_dropout_strict_compat(self) -> None:
+        # Label smoothing analytical check on 4P.
+        blobs = [pack_record(
+            np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)), np.zeros(2, v2.SEARCH), np.full(2, 0.5),
+            game_id=i, seat=1, winner=2, flags=0, root_value=[0.0, 0.0, 0.0, 0.0]) for i in range(2)]
+        data = ShardDataset.open([write_shard(self.dir / "ls4.mdsx2", "no_mercy", 4, blobs)], self.dir)
+        batch = next(data.plan(np.arange(2), 10).batches(CPU))
+        logits = torch.tensor([[0.2, 1.5, -0.3, 0.7], [-0.4, 0.1, 0.9, -0.2]])
+        logp = logits.log_softmax(-1)
+        # Relative winner for seat=1, winner=2 in 4P is (2 - 1) % 4 = 1.
+        eps = 0.04
+        smooth = torch.full((2, 4), eps / 4.0)
+        smooth[:, 1] += 1.0 - eps
+        want = -(smooth * logp).sum()
+        got, w = v2_train.value_loss(logits, batch, root_weight=0.0, label_smoothing=eps)
+        torch.testing.assert_close(got, want)
+        self.assertAlmostEqual(float(w), 2.0, places=6)
+
+        # value_dropout adds ZERO state_dict keys and loads old checkpoints (no value_dropout in config) with strict=True.
+        old = DealSuphxNetV2(ModelConfigV2(2, **SMALL))
+        drop_net = DealSuphxNetV2(ModelConfigV2(2, value_dropout=0.5, **SMALL))
+        self.assertEqual(list(old.state_dict().keys()), list(drop_net.state_dict().keys()))
+        ckpt = self.dir / "old_no_vdrop.pt"
+        save_checkpoint(ckpt, old, {"ruleset": "no_mercy"}, {})
+        payload = torch.load(ckpt, map_location="cpu", weights_only=True)
+        payload["config"].pop("value_dropout", None)
+        torch.save(payload, ckpt)
+        reloaded, _ = load_checkpoint(ckpt, CPU)
+        self.assertEqual(reloaded.config.value_dropout, 0.0)
+        drop_net.load_state_dict(payload["state"], strict=True)
+
+        # Stochastic in Stage 1 train(), deterministic in eval() and after freeze_for_policy() + train().
+        probe = probe_batch(2, size=16)
+        drop_net.train()
+        torch.manual_seed(1)
+        a = drop_net(probe.obs, probe.acts, probe.codes, probe.act_mask).win_logits
+        torch.manual_seed(2)
+        b = drop_net(probe.obs, probe.acts, probe.codes, probe.act_mask).win_logits
+        self.assertFalse(torch.equal(a, b))
+
+        drop_net.eval()
+        c = drop_net(probe.obs, probe.acts, probe.codes, probe.act_mask).win_logits
+        d = drop_net(probe.obs, probe.acts, probe.codes, probe.act_mask).win_logits
+        self.assertTrue(torch.equal(c, d))
+
+        drop_net.freeze_for_policy()
+        drop_net.train()
+        e = drop_net(probe.obs, probe.acts, probe.codes, probe.act_mask).win_logits
+        self.assertTrue(torch.equal(c, e))
+
+    def test_seat_rotated_td_lambda_2p_4p_explored_and_identity(self) -> None:
+        def rec(game: int, turn: int, seat: int, winner: int, root: list[float], flags: int = 0) -> bytes:
+            padded = [*root, *([0.0] * (4 - len(root)))]
+            return pack_record(
+                np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)), np.zeros(2, v2.SEARCH), np.full(2, 0.5),
+                game_id=game, turn=turn, seat=seat, winner=winner, flags=flags, root_value=padded)
+
+        # Clean 4P game with rotating seats [0, 1, 2, 3, 0], abs_winner = 2.
+        # Stored root_value is relative to acting seat: root_rel[k] = P(abs seat (seat + k) % 4 wins).
+        r0 = [0.40, 0.20, 0.30, 0.10]  # seat 0 -> abs [0.40, 0.20, 0.30, 0.10]
+        r1 = [0.50, 0.20, 0.20, 0.10]  # seat 1 -> abs [0.10, 0.50, 0.20, 0.20]
+        r2 = [0.60, 0.10, 0.20, 0.10]  # seat 2 -> abs [0.20, 0.10, 0.60, 0.10]
+        r3 = [0.15, 0.15, 0.20, 0.50]  # seat 3 -> abs [0.15, 0.20, 0.50, 0.15]
+        r4 = [0.10, 0.10, 0.70, 0.10]  # seat 0 -> abs [0.10, 0.10, 0.70, 0.10]
+        blobs_4p = [
+            rec(1, 1, 0, 2, r0),
+            rec(1, 2, 1, 2, r1),
+            rec(1, 3, 2, 2, r2),
+            rec(1, 4, 3, 2, r3),
+            rec(1, 5, 0, 2, r4),
+        ]
+        # Explored 4P game: ply 2 (seat 2) is explored; winner=3 is spoiled for plies 0,1.
+        blobs_4p += [
+            rec(2, 1, 0, 3, [0.5, 0.2, 0.2, 0.1]),
+            rec(2, 2, 1, 3, [0.4, 0.3, 0.2, 0.1]),  # seat 1 -> abs [0.1, 0.4, 0.3, 0.2]
+            rec(2, 3, 2, 3, [0.5, 0.1, 0.3, 0.1], v2.EXPLORED),  # seat 2 -> abs [0.3, 0.1, 0.5, 0.1]
+            rec(2, 4, 3, 3, [0.7, 0.1, 0.1, 0.1]),  # seat 3 -> abs [0.1, 0.1, 0.1, 0.7]
+            rec(2, 5, 0, 3, [0.05, 0.05, 0.1, 0.8]),  # seat 0 -> abs [0.05, 0.05, 0.1, 0.8]
+        ]
+        path_4p = write_shard(self.dir / "td4.mdsx2", "no_mercy", 4, blobs_4p)
+
+        lam = 0.8
+        data4 = ShardDataset.open([path_4p], self.dir, td_lambda=lam)
+        self.assertIsNotNone(data4.td_target)
+        self.assertEqual(data4.td_target.dtype, np.float16)
+
+        # Analytical solution for clean 4P game 1:
+        abs_roots = [
+            np.array([0.40, 0.20, 0.30, 0.10]),
+            np.array([0.10, 0.50, 0.20, 0.20]),
+            np.array([0.20, 0.10, 0.60, 0.10]),
+            np.array([0.15, 0.20, 0.50, 0.15]),
+            np.array([0.10, 0.10, 0.70, 0.10]),
+        ]
+        seats = [0, 1, 2, 3, 0]
+        g = [None] * 5
+        g[4] = np.array([0.0, 0.0, 1.0, 0.0])
+        for t in range(3, -1, -1):
+            g[t] = (1.0 - lam) * abs_roots[t + 1] + lam * g[t + 1]
+        for t in range(5):
+            self.assertTrue(bool(data4.td_valid[t]))
+            want_rel = np.roll(g[t], -seats[t])
+            np.testing.assert_allclose(data4.td_target[t].astype(np.float32), want_rel, atol=2e-3)
+
+        # Analytical solution for explored 4P game 2 (rows 5..9):
+        # Pre-exploration rows 5 (t=0, seat=0) and 6 (t=1, seat=1) bootstrap from abs_root[2] = [0.3, 0.1, 0.5, 0.1].
+        abs_r2 = np.array([0.3, 0.1, 0.5, 0.1])
+        abs_r1 = np.array([0.1, 0.4, 0.3, 0.2])
+        g2_1 = abs_r2
+        g2_0 = (1.0 - lam) * abs_r1 + lam * g2_1
+        # Post-exploration tail rows 8 (t=3, seat=3) and 9 (t=4, seat=0) anchor at abs_winner=3.
+        g2_4 = np.array([0.0, 0.0, 0.0, 1.0])
+        g2_3 = (1.0 - lam) * np.array([0.05, 0.05, 0.1, 0.8]) + lam * g2_4
+        self.assertEqual(data4.td_valid[5:10].tolist(), [True, True, False, True, True])
+        np.testing.assert_allclose(data4.td_target[5].astype(np.float32), np.roll(g2_0, 0), atol=2e-3)
+        np.testing.assert_allclose(data4.td_target[6].astype(np.float32), np.roll(g2_1, -1), atol=2e-3)
+        np.testing.assert_allclose(data4.td_target[8].astype(np.float32), np.roll(g2_3, -3), atol=2e-3)
+        np.testing.assert_allclose(data4.td_target[9].astype(np.float32), np.roll(g2_4, 0), atol=2e-3)
+
+        # Verify zero outcome leakage on pre-exploration rows in 2P when flipping terminal winner.
+        def build_2p(winner: int) -> ShardDataset:
+            blobs = [
+                rec(1, 1, 0, winner, [0.5, 0.5]),
+                rec(1, 2, 1, winner, [0.4, 0.6]),  # seat 1 -> abs [0.6, 0.4]
+                rec(1, 3, 0, winner, [0.7, 0.3], v2.EXPLORED),  # abs [0.7, 0.3]
+                rec(1, 4, 1, winner, [0.8, 0.2]),
+                rec(1, 5, 0, winner, [0.1, 0.9]),
+            ]
+            p = write_shard(self.dir / f"td2_w{winner}.mdsx2", "classic", 2, blobs)
+            return ShardDataset.open([p], self.dir, td_lambda=0.8)
+
+        d2_w0, d2_w1 = build_2p(0), build_2p(1)
+        np.testing.assert_array_equal(d2_w0.td_target[:2], d2_w1.td_target[:2])
+        self.assertEqual(d2_w0.td_valid.tolist(), [True, True, False, True, True])
+        # Tail DOES reflect the true winner.
+        self.assertFalse(np.allclose(d2_w0.td_target[3:], d2_w1.td_target[3:]))
+
+        # --max-samples mid-game tail scan must match full-game td_target identically.
+        with mock.patch.object(v2_dataset, "_SCAN_BYTES", 1024):
+            cut4 = ShardDataset.open([path_4p], self.dir, max_samples=7, td_lambda=lam)
+        self.assertEqual(cut4.td_valid.tolist(), data4.td_valid[:7].tolist())
+        np.testing.assert_array_equal(cut4.td_target, data4.td_target[:7])
+
+        # td_lambda == 1.0 allocates ZERO td arrays and matches legacy value_loss bit-for-bit.
+        d_one = ShardDataset.open([path_4p], self.dir, td_lambda=1.0)
+        self.assertIsNone(d_one.td_target)
+        self.assertIsNone(d_one.td_valid)
+        b_one = next(d_one.plan(np.arange(len(d_one)), 20).batches(CPU))
+        self.assertIsNone(b_one.td_target)
+        logits4 = torch.randn(len(d_one), 4)
+        v_def = v2_train.value_loss(logits4, b_one, 0.6, mask_spoiled_outcomes=True)
+        # Compare clean game 1 with td_lambda approaching 1.0.
+        d_almost = ShardDataset.open([path_4p], self.dir, td_lambda=1.0 - 1e-6)
+        b_clean_one = next(d_one.plan(np.arange(5), 10).batches(CPU))
+        b_clean_almost = next(d_almost.plan(np.arange(5), 10).batches(CPU))
+        v_a = v2_train.value_loss(logits4[:5], b_clean_one, 0.6)
+        v_b = v2_train.value_loss(logits4[:5], b_clean_almost, 0.6)
+        torch.testing.assert_close(v_a[0], v_b[0], atol=1e-4, rtol=1e-4)
+        torch.testing.assert_close(v_a[1], v_b[1])
+        self.assertTrue(torch.isfinite(v_def[0]))
+
+    def test_cosine_tau_annealing_and_adv_weight_scale(self) -> None:
+        args = self.args("--tau", "0.02", "--tau-start", "0.04", "--tau-end", "0.01")
+        self.assertAlmostEqual(v2_train.current_tau(args, stage=1, progress=0.0), 0.04, places=7)
+        self.assertAlmostEqual(v2_train.current_tau(args, stage=1, progress=0.5), 0.025, places=7)
+        self.assertAlmostEqual(v2_train.current_tau(args, stage=1, progress=1.0), 0.01, places=7)
+        self.assertAlmostEqual(v2_train.current_tau(args, stage=2, progress=0.0), 0.01, places=7)
+        self.assertAlmostEqual(v2_train.current_tau(self.args("--tau", "0.03"), stage=1, progress=0.5), 0.03, places=7)
+
+        # Partial tau-start without tau-end must raise ValueError.
+        with self.assertRaisesRegex(ValueError, "tau-start"):
+            v2_train._check_args(self.args("--data", str(self.dir / "x.mdsx2"), "--tau-start", "0.04"))
+
+        # adv_weight_scale on: high spread (clamped 3.0), moderate spread, zero spread (0.35),
+        # 1-searched-action (keeps unsearched_weight), 0-searched-action (keeps unsearched_weight).
+        rows = [
+            [(0.90, 0.0, 64, 0, 0.5), (0.30, 0.0, 64, 1, 0.5)],  # spread 0.60 -> 0.35 + 15 = clamp 3.0
+            [(0.54, 0.0, 64, 0, 0.5), (0.50, 0.0, 64, 1, 0.5)],  # spread 0.04 -> 0.35 + 1.0 = 1.35
+            [(0.50, 0.0, 64, 0, 0.5), (0.50, 0.0, 64, 1, 0.5)],  # spread 0.00 -> 0.35
+            [(0.60, 0.0, 64, 0, 1.0)],                           # 1 legal/searched action -> unsearched_weight (0.25)
+            [(0.00, 0.0, 0, 0, 0.5), (0.00, 0.0, 0, 1, 0.5)],    # unsearched -> unsearched_weight (0.25)
+        ]
+        batch = self.batch(rows, chosen=[0, 0, 0, 0, 0])
+        out = v2_train.OutputV2(torch.zeros(5, 2), torch.zeros(5, 64), torch.zeros(5, 2))
+        _, total_w = v2_train.losses(out, batch, self.args("--adv-weight-scale", "0.04", "--unsearched-weight", "0.25"))["policy"]
+        self.assertAlmostEqual(float(total_w), 3.0 + 1.35 + 0.35 + 0.25 + 0.25, places=5)
+
+    def test_teacher_policy_kl_zero_nan_on_single_legal_action(self) -> None:
+        student = torch.tensor([[0.7, MASKED, MASKED], [0.2, -0.5, 0.4]], requires_grad=True)
+        teacher = torch.tensor([[1.3, MASKED, MASKED], [0.8, 0.1, -0.3]])
+        mask = torch.tensor([[True, False, False], [True, True, True]])
+        kl = v2_train.teacher_policy_kl(student, teacher, mask, temp=1.5)
+        self.assertEqual(float(kl[0]), 0.0)
+        self.assertGreater(float(kl[1]), 0.0)
+        kl.sum().backward()
+        self.assertTrue(torch.isfinite(student.grad).all())
+        self.assertEqual(float(student.grad[0, 0]), 0.0)
+
 
 class TrainTest(Case):
     def data(self, games: int = 60) -> list:
@@ -1243,6 +1504,180 @@ class TrainTest(Case):
         torch.save(p2, last2)
         with self.assertRaisesRegex(ValueError, "obs_dim"):
             v2_train.run(bad_resume)
+
+    def test_ema_tracking_eval_save_and_resume_continuity(self) -> None:
+        data = self.data(50)
+        common = [*data, "--epochs", "2", "--stage2-policy-epochs", "1", "--ema-decay", "0.95", "--lr", "3e-3"]
+        whole = self.args(*common, "--out", str(self.dir / "ema_whole"))
+        v2_train.run(whole)
+
+        last, last_payload = load_checkpoint(whole.out / "last.pt", CPU)
+        best_val, _ = load_checkpoint(whole.out / "best_value.pt", CPU)
+        best_ship, _ = load_checkpoint(whole.out / "best_ship.pt", CPU)
+        ema_state = last_payload["training"]["ema_state"]
+        ema_steps = last_payload["training"]["ema_steps"]
+        self.assertIsNotNone(ema_state)
+        self.assertGreater(ema_steps, 0)
+        # Live weights in last.pt must differ from EMA shadow weights on trained policy layers.
+        self.assertFalse(torch.equal(last.state_dict()["scorer.4.weight"], ema_state["scorer.4.weight"]))
+        # Frozen layers in best_ship.pt must match best_value.pt exactly (zero EMA drift on frozen params).
+        for name, before in best_val.state_dict().items():
+            if name.split(".")[0] in ("trunk", "value_head", "belief_head", "aux_head"):
+                self.assertTrue(torch.equal(before, best_ship.state_dict()[name]), name)
+
+        # Verify analytical EMA warmup ramp mu_t = min(decay, (1 + step) / (10 + step)) and validate() using EMA.
+        shard = ShardDataset.open([Path(data[1])], self.dir / "cache")
+        model = DealSuphxNetV2(ModelConfigV2(2, **SMALL))
+        args = self.args(*data, "--epochs", "1", "--ema-decay", "0.9", "--lr", "1e-2", "--out", str(self.dir / "ema_unit"))
+        trainer = v2_train.Trainer(args, shard, model, {"ruleset": "no_mercy"}, CPU, time.monotonic(),
+                                   v2_train.StopSignals())
+        batch = next(shard.plan(trainer.train_rows, 64, (0,)).batches(CPU))
+        expected_ema = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        for step_idx in range(1, 4):
+            trainer._step(batch, 0.1 * step_idx)
+            mu = min(0.9, (1.0 + step_idx) / (10.0 + step_idx))
+            for k, v in model.state_dict().items():
+                if v.is_floating_point():
+                    expected_ema[k].lerp_(v.detach(), 1.0 - mu)
+                else:
+                    expected_ema[k].copy_(v.detach())
+        self.assertEqual(trainer.ema_steps, 3)
+        for k in expected_ema:
+            torch.testing.assert_close(trainer.ema_state[k], expected_ema[k], atol=1e-6, rtol=1e-6)
+        # _evaluate() must evaluate EMA weights and restore live weights afterward.
+        live_before_eval = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        seen_weights: list[torch.Tensor] = []
+        real_val = v2_train.validate
+
+        def spy_val(m: DealSuphxNetV2, *a: object, **kw: object) -> object:
+            seen_weights.append(m.state_dict()["scorer.4.weight"].detach().clone())
+            return real_val(m, *a, **kw)
+
+        with mock.patch.object(v2_train, "validate", spy_val):
+            self.assertTrue(trainer._evaluate())
+        self.assertTrue(torch.equal(seen_weights[0], trainer.ema_state["scorer.4.weight"]))
+        self.assertTrue(torch.equal(model.state_dict()["scorer.4.weight"], live_before_eval["scorer.4.weight"]))
+        saved_best, _ = load_checkpoint(args.out / "best_joint.pt", CPU)
+        self.assertTrue(torch.equal(saved_best.state_dict()["scorer.4.weight"], trainer.ema_state["scorer.4.weight"]))
+
+        # Pause and --resume across Stage 1 and Stage 2 must match whole EMA run bit-for-bit.
+        parts = self.args(*common, "--out", str(self.dir / "ema_parts"), "--resume")
+
+        def tired(tr: v2_train.Trainer, needed: float = 0.0) -> bool:
+            return tr.steps >= 3
+
+        with mock.patch.object(v2_train.Trainer, "_out_of_time", tired):
+            for _ in range(40):
+                v2_train.run(parts)
+                if '"done"' in (parts.out / "train-v2.jsonl").read_text():
+                    break
+        self._assert_same_weights(whole.out, parts.out)
+        p_whole = load_checkpoint(whole.out / "last.pt", CPU)[1]["training"]
+        p_parts = load_checkpoint(parts.out / "last.pt", CPU)[1]["training"]
+        self.assertEqual(p_whole["ema_steps"], p_parts["ema_steps"])
+        for k, v in p_whole["ema_state"].items():
+            self.assertTrue(torch.equal(v, p_parts["ema_state"][k]), k)
+
+    def test_value_head_optimizer_group_stage1_and_stage2(self) -> None:
+        data = self.data(30)
+        shard = ShardDataset.open([Path(data[1])], self.dir / "cache")
+        model = DealSuphxNetV2(ModelConfigV2(2, **SMALL))
+        args = self.args(*data, "--lr", "2e-3", "--weight-decay", "0.02",
+                         "--value-weight-decay", "0.10", "--value-lr-scale", "0.5",
+                         "--out", str(self.dir / "vopt"))
+        trainer = v2_train.Trainer(args, shard, model, {"ruleset": "no_mercy"}, CPU, time.monotonic(),
+                                   v2_train.StopSignals())
+        self.assertEqual(len(trainer.optimizer.param_groups), 2)
+        by_name = {g["group_name"]: g for g in trainer.optimizer.param_groups}
+        self.assertAlmostEqual(by_name["main"]["weight_decay"], 0.02)
+        self.assertAlmostEqual(by_name["value_head"]["weight_decay"], 0.10)
+        self.assertAlmostEqual(by_name["value_head"]["lr"], 1e-3)
+        self.assertEqual(len(by_name["value_head"]["params"]), len(list(model.value_head.parameters())))
+
+        batch = next(shard.plan(trainer.train_rows, 32, (0,)).batches(CPU))
+        trainer._step(batch, 0.5)
+        self.assertAlmostEqual(by_name["value_head"]["lr"], 0.5 * by_name["main"]["lr"], places=9)
+
+        # Stage 2 freezes value_head -> only 1 optimizer param group remains.
+        model.freeze_for_policy()
+        trainer.state["stage"] = 2
+        opt2 = trainer._optimizer()
+        self.assertEqual(len(opt2.param_groups), 1)
+        self.assertEqual(opt2.param_groups[0]["group_name"], "main")
+
+    def test_teacher_to_student_distillation_on_mdsx3(self) -> None:
+        s3 = write_synthetic(self.dir / "distill3.mdsx3", games=80, seed=31, obs_dim=v2.OBS_DIM_V3)
+        # Build a larger teacher (hidden=64, blocks=2, act_hidden=32, obs_dim=304) with non-trivial weights.
+        teacher_cfg = ModelConfigV2(2, hidden=64, num_blocks=2, act_hidden=32, obs_dim=v2.OBS_DIM_V3)
+        teacher = random_fusion(DealSuphxNetV2(teacher_cfg))
+        with torch.no_grad():
+            for head in (teacher.scorer, teacher.value_head, teacher.belief_head):
+                head[-1].weight.normal_(std=0.2)
+        teacher_pt = self.dir / "teacher_v3.pt"
+        save_checkpoint(teacher_pt, teacher, {"ruleset": "no_mercy"}, {})
+        teacher_before = {k: v.clone() for k, v in teacher.state_dict().items()}
+
+        # Train a smaller student (hidden=32, blocks=1, act_hidden=16) with distillation + Gen 3 flags.
+        args = self.args(
+            "--data", str(s3), "--out", str(self.dir / "student_run"),
+            "--teacher-ckpt", str(teacher_pt), "--distill-alpha", "0.6", "--distill-temp", "1.5",
+            "--td-lambda", "0.85", "--game-length-weight", "inv_sqrt",
+            "--value-dropout", "0.1", "--value-weight-decay", "0.05", "--value-lr-scale", "0.5",
+            "--value-label-smoothing", "0.03", "--tau-start", "0.04", "--tau-end", "0.02",
+            "--adv-weight-scale", "0.04", "--ema-decay", "0.95",
+            "--epochs", "4", "--lr", "5e-3",
+        )
+        v2_train.run(args)
+        rows = self._rows(args.out, "stage1")
+        self.assertGreaterEqual(len(rows), 4)
+        self.assertLess(rows[-1]["val_policy"], rows[0]["val_policy"])
+        self.assertLess(rows[-1]["val_total"], rows[0]["val_total"])
+
+        # Teacher checkpoint must never be modified and obs_dim mismatch must be rejected.
+        reloaded_teacher, _ = load_checkpoint(teacher_pt, CPU)
+        for k, v in teacher_before.items():
+            self.assertTrue(torch.equal(v, reloaded_teacher.state_dict()[k]))
+
+        s2 = write_synthetic(self.dir / "mismatch2.mdsx2", games=20, seed=3, obs_dim=v2.OBS_DIM_V2)
+        with self.assertRaisesRegex(ValueError, "obs_dim"):
+            v2_train.run(self.args("--data", str(s2), "--out", str(self.dir / "bad_distill"),
+                                   "--teacher-ckpt", str(teacher_pt), "--epochs", "1"))
+
+    def test_compile_unwrapped_checkpoint_save_and_fallback(self) -> None:
+        class FakeCompiled(torch.nn.Module):
+            def __init__(self, inner: DealSuphxNetV2) -> None:
+                super().__init__()
+                self._orig_mod = inner
+
+            def forward(self, *a: object, **kw: object) -> object:
+                return self._orig_mod(*a, **kw)
+
+        raw = DealSuphxNetV2(ModelConfigV2(2, **SMALL))
+        wrapped = FakeCompiled(raw)
+        self.assertTrue(all(k.startswith("_orig_mod.") for k in wrapped.state_dict()))
+
+        ckpt = self.dir / "unwrapped.pt"
+        save_checkpoint(ckpt, wrapped, {"ruleset": "no_mercy"}, {})
+        payload = torch.load(ckpt, map_location="cpu", weights_only=True)
+        self.assertFalse(any(k.startswith("_orig_mod.") for k in payload["state"]))
+        loaded, _ = load_checkpoint(ckpt, CPU)
+        for k, v in raw.state_dict().items():
+            self.assertTrue(torch.equal(v, loaded.state_dict()[k]), k)
+
+        # Trainer with --compile mocked to FakeCompiled must save clean checkpoints and load them back.
+        data = self.data(30)
+        args = self.args(*data, "--epochs", "1", "--compile", "--out", str(self.dir / "compiled_run"))
+        with mock.patch.object(v2_train, "maybe_compile", side_effect=lambda m, en, dev: FakeCompiled(m)):
+            v2_train.run(args)
+        for name in ("last.pt", "best_joint.pt", "best_value.pt"):
+            p = torch.load(args.out / name, map_location="cpu", weights_only=True)
+            self.assertFalse(any(k.startswith("_orig_mod.") for k in p["state"]), name)
+            load_checkpoint(args.out / name, CPU)
+
+        # Fallback when torch.compile raises on CUDA.
+        with mock.patch.object(torch, "compile", side_effect=RuntimeError("no triton")):
+            got = v2_train.maybe_compile(raw, True, torch.device("cuda"))
+        self.assertIs(got, raw)
 
 
 class ExportTest(Case):
