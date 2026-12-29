@@ -2,7 +2,7 @@
 
 Stage 1 trains everything and keeps the best value, policy and joint checkpoints apart, because the win
 odds overfit long before the policy does. Stage 2 reloads the best value checkpoint, freezes the trunk,
-win odds and belief, and finishes the policy into `best_ship.pt`.
+win odds and belief, and competes with the Stage 1 joint checkpoint for `best_ship.pt`.
 """
 
 from __future__ import annotations
@@ -10,9 +10,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import math
+import shutil
 import signal
 import threading
 import time
+import warnings
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
@@ -50,9 +52,8 @@ ABLATIONS = {
     "features": Ablation(True, True, False),
     "full": Ablation(True, True, True),
 }
-TRAINER_SCHEMA_VERSION = 3
+TRAINER_SCHEMA_VERSION = 4
 GAME_LENGTH_WEIGHTS = ("none", "inv_sqrt")
-SELECT = {"best_value": "val_brier", "best_policy": "val_policy", "best_joint": "val_total"}
 PLAN_ARGS = ("ablation", "batch_size", "buffer_mb", "epochs", "evals_per_epoch", "seed", "split_seed",
              "stage2_policy_epochs", "val_fraction", "lr", "stage2_lr", "weight_decay", "warmup", "eb_s2", "tau",
              "tau_start", "tau_end", "adv_weight_scale", "prior_mix", "unsearched_floor", "unsearched_weight",
@@ -167,6 +168,8 @@ def add_args(parser: argparse.ArgumentParser) -> None:
                       help="EMA shadow weight decay in [0, 1) (0 disables)")
     gen3.add_argument("--teacher-ckpt", type=Path, default=None,
                       help="optional frozen DealSuphxNetV2 teacher checkpoint for distillation")
+    gen3.add_argument("--allow-mismatched-teacher-split", action="store_true",
+                      help="allow distillation even if the teacher may have trained on validation games")
     gen3.add_argument("--distill-alpha", type=float, default=0.6,
                       help="blend weight on teacher targets in [0, 1] when --teacher-ckpt is set")
     gen3.add_argument("--distill-temp", type=float, default=1.5,
@@ -212,8 +215,17 @@ def maybe_compile(model: nn.Module, enabled: bool, device: torch.device) -> Any:
         return model
 
 
-def load_teacher(path: Path, data: ShardDataset, device: torch.device) -> DealSuphxNetV2:
-    """Loads a frozen `DealSuphxNetV2` teacher and verifies table and observation compatibility."""
+def _split_meta(data: ShardDataset, rows: np.ndarray, args: argparse.Namespace) -> Dict[str, Any]:
+    """Hash sorted, distinct game IDs as little-endian uint32, independent of shard order."""
+    games = np.unique(data.game[rows]).astype("<u4", copy=False)
+    return {"split_seed": args.split_seed, "val_fraction": args.val_fraction,
+            "val_games_sha256": hashlib.sha256(games).hexdigest()}
+
+
+def load_teacher(path: Path, data: ShardDataset, device: torch.device, *,
+                 student_split: Optional[Dict[str, Any]] = None,
+                 allow_mismatched_teacher_split: bool = False) -> DealSuphxNetV2:
+    """Loads a frozen teacher and checks table, observation and holdout compatibility."""
     teacher, payload = load_checkpoint(path, device)
     meta = payload.get("meta", {})
     if teacher.config.obs_dim != data.obs_dim:
@@ -223,6 +235,19 @@ def load_teacher(path: Path, data: ShardDataset, device: torch.device) -> DealSu
         raise ValueError(
             f"teacher {path} ({meta.get('ruleset')}, {teacher.config.num_players}p) does not match "
             f"dataset ({data.ruleset}, {data.num_players}p)")
+    if not student_split:
+        warnings.warn(f"no student split supplied for teacher {path}, cannot verify validation games", stacklevel=2)
+    else:
+        changed = [key for key, value in student_split.items() if key in meta and meta[key] != value]
+        if changed:
+            message = f"teacher {path} validation split mismatch: {', '.join(changed)}"
+            if not allow_mismatched_teacher_split:
+                raise ValueError(f"{message}. Pass --allow-mismatched-teacher-split to override")
+            warnings.warn(f"{message}. Teacher may have trained on validation games", stacklevel=2)
+        missing = [key for key in student_split if key not in meta]
+        if missing:
+            warnings.warn(f"legacy teacher {path} lacks split metadata ({', '.join(missing)}), "
+                          "cannot fully verify validation games", stacklevel=2)
     teacher.eval()
     teacher.requires_grad_(False)
     return teacher
@@ -506,12 +531,17 @@ def validate(model: DealSuphxNetV2, data: ShardDataset, rows: np.ndarray, args: 
     index, prob = (np.concatenate(c) for c in zip(*kept))
     winner = data.relative_winner[index]
     decided = (winner >= 0) & ((data.flags[index] & v2.EXPLORED) == 0)
-    report = calibration(prob[decided].astype(np.float64), (winner[decided] == 0).astype(np.float64),
-                         data.game[index][decided])
-    clean = (winner >= 0) & ~data.spoiled_outcome[index]
-    clean_report = calibration(prob[clean].astype(np.float64), (winner[clean] == 0).astype(np.float64),
-                               data.game[index][clean])
+    games = data.game[index]
+    wins = (winner == 0).astype(np.float64)
+    prob = prob.astype(np.float64)
+    clean = decided & ~data.spoiled_outcome[index]
+    fully_clean = clean & ~np.isin(games, data.explored_games)
+    report = calibration(prob[decided], wins[decided], games[decided])
+    clean_report = calibration(prob[clean], wins[clean], games[clean])
+    fully_clean_brier = float(np.mean((prob[fully_clean] - wins[fully_clean]) ** 2)) if fully_clean.any() else None
     row.update({"val_brier": report["brier"], "val_brier_clean": clean_report["brier"],
+                "val_brier_fully_clean": fully_clean_brier, "val_ece_clean": clean_report["ece"],
+                "val_clean_rows": clean_report["decisions"], "val_fully_clean_rows": int(fully_clean.sum()),
                 "val_brier_base": report["base_rate_brier"], "val_ece": report["ece"],
                 "calibration": report["bins"]})
     return row
@@ -527,17 +557,22 @@ def _teacher_id(path: Optional[Path]) -> Optional[List[Any]]:
 
 class Trainer:
     def __init__(self, args: argparse.Namespace, data: ShardDataset, model: DealSuphxNetV2, meta: Dict[str, Any],
-                 device: torch.device, started: float, stop: StopSignals,
-                 teacher: Optional[DealSuphxNetV2] = None):
+                 device: torch.device, started: float, stop: StopSignals):
         self.stop = stop
-        self.args, self.data, self.meta = args, data, meta
+        self.args, self.data = args, data
         self.raw_model: DealSuphxNetV2 = unwrap_model(model)
         self.model: Any = model
-        self.teacher = teacher
         self.device, self.started = device, started
         self.train_rows, self.val_rows = data.split(args.val_fraction, args.split_seed)
+        split = _split_meta(data, self.val_rows, args)
+        self.meta = {**meta, **split}
+        self.teacher = None
+        if args.teacher_ckpt is not None:
+            self.teacher = load_teacher(args.teacher_ckpt, data, device, student_split=split,
+                                        allow_mismatched_teacher_split=args.allow_mismatched_teacher_split)
         self.log = RunLog(args.out / "train-v2.jsonl")
-        self.state: Dict[str, Any] = {"stage": 1, "epoch": 0, "batch": 0, "evaluated": False, "best": {}}
+        self.state: Dict[str, Any] = {"stage": 1, "epoch": 0, "batch": 0, "evaluated": False, "best": {},
+                                      "ship_candidates": {}}
         self.val_seconds: Optional[float] = None
         self.steps = 0
         self.saved_at = time.monotonic()
@@ -657,6 +692,54 @@ class Trainer:
         every = self.args.save_every_minutes
         return every > 0 and time.monotonic() - self.saved_at >= 60.0 * every
 
+    def _copy_checkpoint(self, source: str, destination: str) -> None:
+        path = self.args.out / f"{destination}.pt"
+        partial = path.with_suffix(".pt.partial")
+        shutil.copyfile(self.args.out / f"{source}.pt", partial)
+        for attempt in range(6):
+            try:
+                partial.replace(path)
+                return
+            except PermissionError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.05 * (2 ** attempt))
+
+    def _keep_best(self, row: Dict[str, Any]) -> None:
+        best = self.state["best"]
+        if self.state["stage"] == 1:
+            value_key = "val_brier_clean" if self.args.mask_spoiled_outcomes and row["val_clean_rows"] else "val_brier"
+            row["value_selection_metric"] = value_key
+            select = {"best_value": value_key, "best_policy": "val_policy", "best_joint": "val_total"}
+        else:
+            select = {"best_stage2_policy": "val_policy"}
+        for name, key in select.items():
+            if row[key] is None or not math.isfinite(row[key]) or row[key] >= best.get(name, math.inf):
+                continue
+            best[name] = row[key]
+            self._save(name, row)
+            if name == "best_joint":
+                self._copy_checkpoint(name, "best_stage1_joint")
+                name = "best_stage1_joint"
+            if name in ("best_stage1_joint", "best_stage2_policy"):
+                self.state["ship_candidates"][name] = {
+                    k: row[k] for k in ("val_policy", "val_brier_clean", "val_brier")}
+
+    def _select_ship(self) -> None:
+        candidates = self.state["ship_candidates"]
+        joint = candidates["best_stage1_joint"]
+        policy = candidates.get("best_stage2_policy")
+        key = "val_brier_clean" if self.args.mask_spoiled_outcomes and joint["val_brier_clean"] is not None else "val_brier"
+        improved = (policy is not None and policy["val_policy"] is not None and joint["val_policy"] is not None
+                    and policy["val_policy"] < joint["val_policy"] and policy[key] <= joint[key])
+        source = "best_stage2_policy" if improved else "best_stage1_joint"
+        self._copy_checkpoint(source, "best_ship")
+        self.state["best"].update(best_ship=candidates[source]["val_policy"],
+                                  ship_source=f"{source}.pt", ship_value_metric=key,
+                                  stage1_policy=joint["val_policy"], stage1_brier=joint[key],
+                                  stage2_policy=None if policy is None else policy["val_policy"],
+                                  stage2_brier=None if policy is None else policy[key])
+
     def _evaluate(self) -> bool:
         """Returns false if a stop signal cut it short. The evaluation then runs again after a resume."""
         begun = time.monotonic()
@@ -673,11 +756,8 @@ class Trainer:
             row.update(scores)
             self.val_seconds = time.monotonic() - begun
             self.state["evaluated"] = True
-            stage, best = self.state["stage"], self.state["best"]
-            for name, key in (SELECT if stage == 1 else {"best_ship": "val_policy"}).items():
-                if row[key] is not None and row[key] < best.get(name, math.inf):
-                    best[name] = row[key]
-                    self._save(name, row)
+            stage = self.state["stage"]
+            self._keep_best(row)
         finally:
             if live_state is not None:
                 self.raw_model.load_state_dict(live_state)
@@ -772,12 +852,16 @@ class Trainer:
                     return False
                 self.state.update(epoch=self.state["epoch"] + 1, batch=0, evaluated=False)
             if self.state["stage"] == 2 or not self.args.stage2_policy_epochs:
+                if self.state["stage"] == 2:
+                    self._select_ship()
                 self._save("last", {}, training=True)
                 self.log.write("done", self.steps, dict(self.state["best"]))
                 return True
             self._start_stage2()
 
     def _start_stage2(self) -> None:
+        if "best_value" not in self.state["best"]:
+            raise ValueError("Stage 2 needs a validation split with decided, non-explored rows for best_value.pt")
         model, payload = load_checkpoint(self.args.out / "best_value.pt", self.device)
         self.raw_model.load_state_dict(model.state_dict())
         self.raw_model.freeze_for_policy()
@@ -860,13 +944,12 @@ def _run(args: argparse.Namespace, stop: StopSignals) -> Path:
         model, payload = load_checkpoint(last, device)
     else:
         model = _build(args, data).to(device)
-    teacher = load_teacher(args.teacher_ckpt, data, device) if args.teacher_ckpt is not None else None
     searched = (data.flags & v2.SEARCHED) != 0
     meta = {"ruleset": data.ruleset, "ablation": args.ablation, "data": [p.name for p in args.data],
-            "samples": len(data), "val_fraction": args.val_fraction, "split_seed": args.split_seed,
+            "samples": len(data),
             "init": args.init.name if args.init else None,
             "teacher": args.teacher_ckpt.name if args.teacher_ckpt else None}
-    trainer = Trainer(args, data, model, meta, device, started, stop, teacher=teacher)
+    trainer = Trainer(args, data, model, meta, device, started, stop)
     if payload:
         trainer.resume(payload)
     trainer.model = maybe_compile(trainer.raw_model, args.compile, device)

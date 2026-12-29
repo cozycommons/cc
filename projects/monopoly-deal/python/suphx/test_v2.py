@@ -84,14 +84,14 @@ class DatasetTest(Case):
         self.assertEqual(v2.RECORD.itemsize, 48)
         self.assertEqual(v2.SEARCH.itemsize, struct.calcsize("<ffHH"))
 
-    def _records(self, rng: np.random.Generator, games: int, players: int = 3) -> tuple:
+    def _records(self, rng: np.random.Generator, games: int, players: int = 3, first_game: int = 1000) -> tuple:
         """Written with `struct` from the documented layout, not with the package's own writer."""
         blobs, truth = [], []
         for game in range(games):
             for turn in range(1, int(rng.integers(2, 6))):
                 n = int(rng.integers(1, 9))
                 row = {
-                    "game": 1000 + game, "chosen": int(rng.integers(n)), "seat": int(rng.integers(players)),
+                    "game": first_game + game, "chosen": int(rng.integers(n)), "seat": int(rng.integers(players)),
                     "winner": int(rng.integers(-1, players)), "turn": turn, "flags": int(rng.integers(8)),
                     "belief": int(rng.integers(2**64, dtype=np.uint64)),
                     "mask": int(rng.integers(2**64, dtype=np.uint64)),
@@ -119,7 +119,7 @@ class DatasetTest(Case):
 
     def test_round_trip_is_exact(self) -> None:
         rng = np.random.default_rng(1)
-        (one, left), (two, right) = self._records(rng, 40), self._records(rng, 25)
+        (one, left), (two, right) = self._records(rng, 40, first_game=1000), self._records(rng, 25, first_game=1040)
         truth = left + right
         with mock.patch.object(v2_dataset, "_SCAN_BYTES", 5000), mock.patch.object(v2_dataset, "_BLOCK_ROWS", 16):
             data = ShardDataset.open([self._shard("a.mdsx2", one), self._shard("b.mdsx2", two)], self.dir)
@@ -155,8 +155,8 @@ class DatasetTest(Case):
                 self.assertEqual(int(batch.winner[i]), want)
 
     def test_split_never_shares_a_game(self) -> None:
-        a = write_synthetic(self.dir / "a.mdsx2", games=60, seed=1)
-        b = write_synthetic(self.dir / "b.mdsx2", games=90, seed=2)
+        a = write_synthetic(self.dir / "a.mdsx2", games=60, seed=1, first_game=0)
+        b = write_synthetic(self.dir / "b.mdsx2", games=90, seed=2, first_game=60)
         data = ShardDataset.open([a, b], self.dir)
         train, val = data.split(0.2)
         self.assertEqual(len(train) + len(val), len(data))
@@ -266,7 +266,7 @@ class DatasetTest(Case):
         self.assertEqual(list(cache.iterdir()), [])
 
     def test_streaming_many_shards_stays_within_the_buffers(self) -> None:
-        paths = [write_synthetic(self.dir / f"{i}.mdsx2", games=250, seed=i) for i in range(4)]
+        paths = [write_synthetic(self.dir / f"{i}.mdsx2", games=250, seed=i, first_game=i * 250) for i in range(4)]
         total = sum(p.stat().st_size for p in paths)
         buffer = 2 << 20
         self.assertGreater(total, 8 * buffer)
@@ -1355,12 +1355,12 @@ class TrainTest(Case):
                     v2_train.run(resume_args)
 
     def test_resume_needs_the_same_shards_in_order(self) -> None:
-        def shard(name: str, winner: int) -> Path:
+        def shard(name: str, winner: int, first_game: int = 0) -> Path:
             blobs = [pack_record(np.zeros(256), np.zeros((2, 64)), np.zeros((2, 5)), np.zeros(2, v2.SEARCH),
-                                 np.full(2, 0.5), game_id=i, winner=winner) for i in range(40)]
+                                 np.full(2, 0.5), game_id=first_game + i, winner=winner) for i in range(40)]
             return write_shard(self.dir / name, "no_mercy", 2, blobs)
 
-        a, b = shard("a.mdsx2", 0), shard("b.mdsx2", 1)
+        a, b = shard("a.mdsx2", 0, first_game=0), shard("b.mdsx2", 1, first_game=40)
         self.assertEqual(a.stat().st_size, b.stat().st_size)
 
         def train(*paths: Path) -> None:
@@ -1370,11 +1370,11 @@ class TrainTest(Case):
         with self.assertRaisesRegex(ValueError, "changed: shards$"):
             train(b, a)
         with self.assertRaisesRegex(ValueError, "changed: shards$"):
-            train(a, shard("c.mdsx2", 1))
+            train(a, shard("c.mdsx2", 1, first_game=40))
         moved = self.dir / "moved"
         moved.mkdir()
         train(shutil.copy(a, moved), shutil.copy(b, moved))
-        shard("b.mdsx2", 0)
+        shard("b.mdsx2", 0, first_game=40)
         with self.assertRaisesRegex(ValueError, "changed: shards$"):
             train(a, b)
 
