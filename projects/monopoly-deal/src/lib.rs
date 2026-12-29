@@ -8,6 +8,7 @@ pub mod bots;
 pub mod card_list;
 pub mod cards;
 pub mod cfr_micro;
+pub mod cfr_subgame;
 pub mod coach;
 pub mod describe;
 pub mod engine;
