@@ -189,8 +189,9 @@ def execute(root, control, job, ffmpeg, ffprobe, encoder):
             code = [sys.executable, '-m', 'crowdset.youtube', str(directory), job['url'], str(limits.file_bytes),
                     str(limits.recording_seconds), str(limits.media_seconds)]
             try:
-                subprocess.run(code, check=True, timeout=limits.media_seconds + 10,
-                               stdout=subprocess.DEVNULL, stderr=(directory / 'youtube.log').open('wb'))
+                with (directory / 'youtube.log').open('wb') as log:
+                    subprocess.run(code, check=True, timeout=limits.media_seconds + 10,
+                                   stdout=subprocess.DEVNULL, stderr=log)
             except subprocess.CalledProcessError:
                 failure = directory / 'failure.json'
                 raise ValueError(json.loads(failure.read_text())['error'] if failure.exists() else 'YouTube download failed on the PC.') from None

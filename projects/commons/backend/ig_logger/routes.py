@@ -7,13 +7,13 @@ jobs, a personal token scopes the job to the caller's account.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
 
 from . import jobs, runner, sources
 from .accounts import AccountError, get_account_row_by_token
-from .auth import resolve_scan_scope
+from .auth import authorize_job_completion, resolve_scan_scope
 
 router = APIRouter()
 _bearer = HTTPBearer(auto_error=False)
@@ -106,14 +106,18 @@ def create_scan(body: ScanBody, request: Request):
 @router.get("/scans/pending")
 def scans_pending(
     request: Request,
-    account: dict = Depends(_account),  # noqa: B008
     source_handle: str | None = Query(default=None),
 ):
-    """Oldest pending scan job, for the fetch-box poller."""
-    job = jobs.oldest_pending(_supabase(request), source_handle)
-    if not job:
-        from fastapi import Response
+    """Oldest pending scan job visible to the caller.
 
+    Service key sees all pending jobs ('all' and single-account); a personal
+    token sees only pending jobs scoped to its own account.
+    """
+    caller_scope = resolve_scan_scope(request)
+    job = jobs.oldest_pending(
+        _supabase(request), source_handle, scope=caller_scope
+    )
+    if not job:
         return Response(status_code=204)
     return job
 
@@ -123,24 +127,23 @@ def scan_complete(
     job_id: str,
     body: ScanCompleteBody,
     request: Request,
-    account: dict = Depends(_account),  # noqa: B008
 ):
-    """Complete a scan job with posts fetched by the fetch box.
+    """Complete a scan job with posts fetched by the poller.
 
-    CC runs the ingest pipeline under the job's stored scope and source:
-    'all' fans out to every account subscribed to the source, via CC's
-    internal authority (the poller never holds the service key).
+    Service key may complete 'all' or any single-account job. A personal
+    token may only complete a job scoped to its own account, runs ingest
+    for that account only, and only receives its own digest.
     """
+    caller_scope = resolve_scan_scope(request)
     supabase = _supabase(request)
     job = jobs.get_job(supabase, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="unknown scan job")
+    only_account_id = authorize_job_completion(caller_scope, job)
     if job.get("status") != "pending":
         raise HTTPException(status_code=409, detail="job is not pending")
     jobs.mark_running(supabase, job_id)
     posts = [p.model_dump() for p in body.posts]
-    scope = job.get("scope")
-    only_account_id = None if scope == "all" else scope
     try:
         digests = runner.run_ingest(
             supabase, posts, job.get("source_handle") or "", only_account_id
@@ -148,6 +151,8 @@ def scan_complete(
     except Exception as e:  # noqa: BLE001 - recorded on the job, then reported
         jobs.mark_failed(supabase, job_id, str(e))
         raise HTTPException(status_code=502, detail=f"ingest failed: {e}")
+    if caller_scope is not None:
+        digests = [d for d in digests if d.get("account_id") == caller_scope]
     jobs.mark_done(supabase, job_id, digests)
     return {"job_id": job_id, "status": "done", "digests": digests}
 

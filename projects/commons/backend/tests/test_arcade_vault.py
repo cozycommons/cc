@@ -1073,3 +1073,102 @@ def test_add_rom_and_rom_downloads_avoid_full_game_scans(monkeypatch, tmp_path):
     assert asyncio.run(vault_routes.romm_rom_file(1, "Game.gba", req, user_id="alice")) == "Game.gba"
     assert asyncio.run(handheld.handheld_rom(1, req, claims={"user_id": "alice"})) == "Game.gba"
 
+
+def test_open_rom_and_added_rom_close_resources_when_never_iterated(monkeypatch):
+    import gc
+    import gzip
+
+    payload = gzip.compress(b"hello rom payload")
+    events: list[tuple[str, int]] = []
+
+    def make_vault():
+        class FakeResponse:
+            def __init__(self, idx, status_error=False):
+                self.idx = idx
+                self.status_error = status_error
+
+            def raise_for_status(self):
+                if self.status_error:
+                    raise httpx.HTTPStatusError(
+                        "502", request=httpx.Request("GET", "https://files.example.test/rom"), response=httpx.Response(502)
+                    )
+
+            def iter_raw(self, _chunk_size):
+                yield payload[:5]
+                yield payload[5:]
+
+            def close(self):
+                events.append(("response_close", self.idx))
+
+        counter = [0]
+        fail_status = [False]
+
+        class FakeHttpClient:
+            def __init__(self, **_kwargs):
+                counter[0] += 1
+                self.idx = counter[0]
+
+            def build_request(self, method, url, headers=None):
+                return (method, url, headers)
+
+            def send(self, _req, stream=False):
+                assert stream is True
+                return FakeResponse(self.idx, status_error=fail_status[0])
+
+            def close(self):
+                events.append(("client_close", self.idx))
+
+        monkeypatch.setattr(save_vault.httpx, "Client", FakeHttpClient)
+        storage = SimpleNamespace(
+            from_=lambda _b: SimpleNamespace(
+                create_signed_url=lambda _k, _s: {"signedURL": "https://files.example.test/rom"}
+            )
+        )
+        return save_vault.SaveVault(SimpleNamespace(storage=storage)), fail_status
+
+    vault, fail_status = make_vault()
+    game = {"rom_blob": "blob-1", "rom_bytes": len(b"hello rom payload")}
+
+    # 1. Explicit close on an unstarted stream closes response and client exactly once.
+    stream = vault.open_rom("alice", game)
+    stream.close()
+    stream.close()
+    assert events == [("response_close", 1), ("client_close", 1)]
+
+    # 2. Dropping an unstarted stream without iterating or calling close() still cleans up.
+    events.clear()
+    stream = vault.open_rom("alice", game)
+    del stream
+    gc.collect()
+    assert events == [("response_close", 2), ("client_close", 2)]
+
+    # 3. Full iteration yields exact decompressed bytes and closes response + client once.
+    events.clear()
+    stream = vault.open_rom("alice", game)
+    assert b"".join(stream) == b"hello rom payload"
+    assert events == [("response_close", 3), ("client_close", 3)]
+
+    # 4. StreamingResponse returned by added_rom cleans up even if client disconnects
+    #    before the first chunk is ever pulled.
+    events.clear()
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    monkeypatch.setattr(vault_routes, "vault", lambda _r: vault)
+    resp = vault_routes.added_rom(req, "alice", game, vault_routes.HEADERS)
+    assert resp.background is not None
+
+    async def disconnected_receive():
+        return {"type": "http.disconnect"}
+
+    async def noop_send(_message):
+        pass
+
+    asyncio.run(resp({"type": "http", "asgi": {"spec_version": "2.3"}}, disconnected_receive, noop_send))
+    assert events == [("response_close", 4), ("client_close", 4)]
+
+    # 5. HTTP status error during open_rom closes both response and client.
+    events.clear()
+    fail_status[0] = True
+    with pytest.raises(save_vault.VaultUnavailable):
+        vault.open_rom("alice", game)
+    assert events == [("response_close", 5), ("client_close", 5)]
+

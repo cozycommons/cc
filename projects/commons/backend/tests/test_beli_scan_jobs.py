@@ -242,12 +242,12 @@ def test_pending_204_when_empty(two_accounts, monkeypatch):
 
 
 def test_pending_returns_oldest_job(two_accounts, monkeypatch):
-    sb, alice_token, bob_token = two_accounts
+    sb, _alice_token, bob_token = two_accounts
     client = _app(sb, monkeypatch)
     client.post("/beli/eats/scan", headers={"Authorization": "Bearer svc-key-123"})
     client.post("/beli/eats/scan", headers={"Authorization": f"Bearer {bob_token}"})
     r = client.get(
-        "/beli/eats/scan/pending", headers={"Authorization": f"Bearer {alice_token}"}
+        "/beli/eats/scan/pending", headers={"Authorization": "Bearer svc-key-123"}
     )
     assert r.status_code == 200
     assert r.json()["scope"] == "all"  # the first enqueued job
@@ -292,19 +292,18 @@ def test_complete_runs_pipeline_and_stores_digest(two_accounts, monkeypatch):
 
 
 def test_complete_all_scope_fans_out(two_accounts, monkeypatch):
-    sb, alice_token, _ = two_accounts
+    sb, _alice_token, _ = two_accounts
     _fake_process(monkeypatch)
     client = _app(sb, monkeypatch)
     job_id = client.post(
         "/beli/eats/scan", headers={"Authorization": "Bearer svc-key-123"}
     ).json()["job_id"]
 
-    # the poller only holds a personal token; the job's stored scope ('all')
-    # still drives the fan-out via CC's internal authority
+    # Completing an 'all'-scoped job requires the service key.
     r = client.post(
         f"/beli/eats/scan/{job_id}/complete",
         json={"posts": _posts()},
-        headers={"Authorization": f"Bearer {alice_token}"},
+        headers={"Authorization": "Bearer svc-key-123"},
     )
     assert r.status_code == 200
     digests = r.json()["digests"]
@@ -365,14 +364,14 @@ def test_scan_status_scoped_and_sliced(two_accounts, monkeypatch):
     assert r.status_code == 200
     assert r.json()["digest"]["account_id"] == "b2"
 
-    # 'all'-scoped job: alice sees only her own slice, not bob's
+    # 'all'-scoped job: completed with service key; alice sees only her own slice, not bob's
     all_job = client.post(
         "/beli/eats/scan", headers={"Authorization": "Bearer svc-key-123"}
     ).json()["job_id"]
     client.post(
         f"/beli/eats/scan/{all_job}/complete",
         json={"posts": _posts()},
-        headers={"Authorization": f"Bearer {alice_token}"},
+        headers={"Authorization": "Bearer svc-key-123"},
     )
     r = client.get(
         f"/beli/eats/scan/{all_job}",
@@ -412,7 +411,7 @@ def test_digest_returns_caller_slice_after_scan(two_accounts, monkeypatch):
     client.post(
         f"/beli/eats/scan/{job_id}/complete",
         json={"posts": _posts()},
-        headers={"Authorization": f"Bearer {alice_token}"},
+        headers={"Authorization": "Bearer svc-key-123"},
     )
 
     r = client.get(
@@ -436,3 +435,127 @@ def test_digest_returns_caller_slice_after_scan(two_accounts, monkeypatch):
     )
     assert r.status_code == 200
     assert r.json()["account_id"] == "a1"
+
+
+# --- Cross-account poller authorization regression tests ----------------------------
+
+def test_pending_hides_other_users_and_all_jobs_from_personal_tokens(
+    two_accounts, monkeypatch
+):
+    sb, alice_token, bob_token = two_accounts
+    client = _app(sb, monkeypatch)
+
+    all_job = client.post(
+        "/beli/eats/scan", headers={"Authorization": "Bearer svc-key-123"}
+    ).json()["job_id"]
+    bob_job = client.post(
+        "/beli/eats/scan", headers={"Authorization": f"Bearer {bob_token}"}
+    ).json()["job_id"]
+
+    # Alice cannot poll 'all' or Bob's pending jobs.
+    assert (
+        client.get(
+            "/beli/eats/scan/pending",
+            headers={"Authorization": f"Bearer {alice_token}"},
+        ).status_code
+        == 204
+    )
+
+    # Bob sees only his own job, skipping the older 'all' job.
+    r = client.get(
+        "/beli/eats/scan/pending",
+        headers={"Authorization": f"Bearer {bob_token}"},
+    )
+    assert r.status_code == 200
+    assert r.json()["job_id"] == bob_job
+    assert r.json()["scope"] == "b2"
+
+    # Service key poller sees the oldest pending job across all scopes.
+    r = client.get(
+        "/beli/eats/scan/pending",
+        headers={"Authorization": "Bearer svc-key-123"},
+    )
+    assert r.status_code == 200
+    assert r.json()["job_id"] == all_job
+    assert r.json()["scope"] == "all"
+
+
+def test_complete_forbids_personal_token_on_other_users_and_all_jobs(
+    two_accounts, monkeypatch
+):
+    sb, alice_token, bob_token = two_accounts
+    processed = []
+
+    def tracking_process(self, posts, account):
+        processed.append(account["id"])
+        return {
+            "account": account["label"],
+            "checked": len(posts),
+            "bookmarked": ["Some Place"],
+            "already": [],
+            "skipped": [],
+            "newest_ts": "2026-09-26T17:14:52+00:00",
+        }
+
+    monkeypatch.setattr(beli_sink.BeliSink, "process", tracking_process)
+    client = _app(sb, monkeypatch)
+
+    all_job = client.post(
+        "/beli/eats/scan", headers={"Authorization": "Bearer svc-key-123"}
+    ).json()["job_id"]
+    bob_job = client.post(
+        "/beli/eats/scan", headers={"Authorization": f"Bearer {bob_token}"}
+    ).json()["job_id"]
+
+    for target_job in (all_job, bob_job):
+        r = client.post(
+            f"/beli/eats/scan/{target_job}/complete",
+            json={"posts": _posts()},
+            headers={"Authorization": f"Bearer {alice_token}"},
+        )
+        assert r.status_code == 403
+
+    assert [j["status"] for j in sb.jobs] == ["pending", "pending"]
+    assert processed == []
+    assert sb.watermark("b2") == ""
+
+
+def test_complete_personal_token_filters_returned_digests_to_caller(
+    two_accounts, monkeypatch
+):
+    from ig_logger import runner
+
+    sb, alice_token, _ = two_accounts
+    client = _app(sb, monkeypatch)
+    alice_job = client.post(
+        "/beli/eats/scan", headers={"Authorization": f"Bearer {alice_token}"}
+    ).json()["job_id"]
+
+    seen_scope = []
+
+    def fake_run_ingest(_sb, _posts, _source, only_account_id=None):
+        seen_scope.append(only_account_id)
+        return [
+            {
+                "account_id": "a1",
+                "account": "alice",
+                "scanned_at": "2026-09-27T18:00:00Z",
+                "sinks": {"beli": {"account": "alice", "checked": 1, "bookmarked": ["A"]}},
+            },
+            {
+                "account_id": "b2",
+                "account": "bob",
+                "scanned_at": "2026-09-27T18:00:00Z",
+                "sinks": {"beli": {"account": "bob", "checked": 1, "bookmarked": ["B"]}},
+            },
+        ]
+
+    monkeypatch.setattr(runner, "run_ingest", fake_run_ingest)
+    r = client.post(
+        f"/beli/eats/scan/{alice_job}/complete",
+        json={"posts": _posts()},
+        headers={"Authorization": f"Bearer {alice_token}"},
+    )
+    assert r.status_code == 200
+    assert seen_scope == ["a1"]
+    assert [d["account_id"] for d in r.json()["digests"]] == ["a1"]
