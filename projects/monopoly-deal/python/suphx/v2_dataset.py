@@ -1,4 +1,4 @@
-"""Streams `MDSX2` shards: a small index stays in memory and records are read in shuffled buffers."""
+"""Streams `MDSX2`/`MDSX3` shards: a small index stays in memory and records are read in shuffled buffers."""
 
 from __future__ import annotations
 
@@ -23,9 +23,7 @@ from . import v2_layout as v2
 from .layout import ACT_DIM, BELIEF_DIM, OBS_DIM, RULESETS
 from .vec_env import relative_winner
 
-_OBS_BYTES = 2 * OBS_DIM
 _ACT_BYTES = 2 * ACT_DIM
-_FIXED = v2.RECORD.itemsize + _OBS_BYTES
 _PER_ACTION = _ACT_BYTES + v2.CODE_WIDTH + v2.SEARCH.itemsize + 2
 _SCAN_BYTES = 16 << 20
 _PARSE_BYTES = 32 << 20
@@ -36,8 +34,8 @@ _BLOCK_ROWS = 512
 _Q_RANGE = (-1.05, 2.05)
 
 
-def record_bytes(num_actions: Any) -> Any:
-    return _FIXED + num_actions * _PER_ACTION
+def record_bytes(num_actions: Any, obs_dim: int = OBS_DIM) -> Any:
+    return v2.RECORD.itemsize + 2 * obs_dim + num_actions * _PER_ACTION
 
 
 def _windows(raw: np.ndarray, at: np.ndarray, width: int, dtype: Any) -> np.ndarray:
@@ -53,6 +51,7 @@ class _Shard:
     path: Path
     ruleset: int
     num_players: int
+    obs_dim: int
     count: int
     wanted: int
 
@@ -85,10 +84,13 @@ def plain_shard(path: Path, cache: Path) -> Path:
 def _open_shard(name: str, path: Path, limit: Optional[int]) -> _Shard:
     with open(path, "rb") as handle:
         head = handle.read(v2.SHARD_HEADER.size)
-    if len(head) < v2.SHARD_HEADER.size or head[:5] != v2.SHARD_MAGIC:
-        raise ValueError(f"{path} is not an MDSX2 file")
-    _, version, ruleset, players, obs, act, belief, flags, count = v2.SHARD_HEADER.unpack(head)
-    if (version, obs, act, belief, flags) != (v2.VERSION, OBS_DIM, ACT_DIM, BELIEF_DIM, 0):
+    if len(head) < v2.SHARD_HEADER.size or head[:5] not in (v2.SHARD_MAGIC, v2.SHARD_MAGIC_V3):
+        raise ValueError(f"{path} is not an MDSX2 or MDSX3 file")
+    magic, version, ruleset, players, obs, act, belief, flags, count = v2.SHARD_HEADER.unpack(head)
+    if (magic, version, obs) not in (
+        (v2.SHARD_MAGIC, v2.VERSION, v2.OBS_DIM_V2),
+        (v2.SHARD_MAGIC_V3, v2.VERSION_V3, v2.OBS_DIM_V3),
+    ) or (act, belief, flags) != (ACT_DIM, BELIEF_DIM, 0):
         raise ValueError(f"{path}: unsupported version {version}, dims {(obs, act, belief)} or flags {flags}")
     if ruleset >= len(RULESETS) or not 2 <= players <= v2.MAX_PLAYERS:
         raise ValueError(f"{path}: unknown ruleset {ruleset} or {players} players")
@@ -96,9 +98,9 @@ def _open_shard(name: str, path: Path, limit: Optional[int]) -> _Shard:
     if count == 0 and size > v2.SHARD_HEADER.size:
         raise ValueError(f"{path} is unfinished: its header says 0 samples but {size - v2.SHARD_HEADER.size} bytes "
                          "follow, so its export was interrupted. Export it again")
-    if count * record_bytes(1) > size:
+    if count * record_bytes(1, obs) > size:
         raise ValueError(f"{path} is truncated: {count} samples cannot fit")
-    return _Shard(name, path, ruleset, players, count, count if limit is None else min(count, limit))
+    return _Shard(name, path, ruleset, players, obs, count, count if limit is None else min(count, limit))
 
 
 @dataclass
@@ -204,7 +206,7 @@ def _scan(shard: _Shard, index: _Index, first: int) -> None:
             del fresh
             at, found = 0, []
             while i + len(found) < wanted and at + v2.RECORD.itemsize <= len(data):
-                end = at + record_bytes(data[at + 4] | data[at + 5] << 8)
+                end = at + record_bytes(data[at + 4] | data[at + 5] << 8, shard.obs_dim)
                 if end > len(data):
                     break
                 found.append(at)
@@ -233,7 +235,7 @@ def _scan(shard: _Shard, index: _Index, first: int) -> None:
             while not done and seen < shard.count:
                 at, found = 0, []
                 while seen + len(found) < shard.count and at + v2.RECORD.itemsize <= len(tail):
-                    end = at + record_bytes(tail[at + 4] | tail[at + 5] << 8)
+                    end = at + record_bytes(tail[at + 4] | tail[at + 5] << 8, shard.obs_dim)
                     if end > len(tail):
                         break
                     found.append(at)
@@ -400,8 +402,12 @@ class ShardDataset:
     def __init__(self, shards: List[_Shard], buffer_bytes: int = 384 << 20):
         if len({(s.ruleset, s.num_players) for s in shards}) != 1:
             raise ValueError("the shards must hold samples of one ruleset and player count")
+        if len({s.obs_dim for s in shards}) != 1:
+            dims = sorted({s.obs_dim for s in shards})
+            raise ValueError(f"the shards must share one obs_dim, got {dims}")
         self.shards, self.buffer_bytes = shards, buffer_bytes
         self.ruleset, self.num_players = RULESETS[shards[0].ruleset], shards[0].num_players
+        self.obs_dim = shards[0].obs_dim
         self.first = np.cumsum([0, *(s.wanted for s in shards)])
         index = _Index.empty(int(self.first[-1]))
         for shard, first in zip(shards, self.first):
@@ -452,7 +458,7 @@ class ShardDataset:
 
     def bytes_of(self, rows: Any = slice(None)) -> int:
         counts = self.num_actions[rows]
-        return record_bytes(0) * len(counts) + _PER_ACTION * int(counts.sum(dtype=np.int64))
+        return record_bytes(0, self.obs_dim) * len(counts) + _PER_ACTION * int(counts.sum(dtype=np.int64))
 
     def split(self, val_fraction: float, seed: int = 0) -> Tuple[np.ndarray, np.ndarray]:
         """Rows for training and validation. A game id lands on one side in every shard that uses it."""
@@ -476,10 +482,10 @@ class ShardDataset:
         """
         counts = self.num_actions[rows].astype(np.int64)
         offsets = np.concatenate([[0], np.cumsum(counts)])
-        sizes = record_bytes(counts)
+        sizes = record_bytes(counts, self.obs_dim)
         n, total = len(rows), int(offsets[-1])
         out = Rows(
-            index=rows, offsets=offsets, obs=np.empty((n, OBS_DIM), "<f2"), chosen=np.empty(n, np.int64),
+            index=rows, offsets=offsets, obs=np.empty((n, self.obs_dim), "<f2"), chosen=np.empty(n, np.int64),
             winner=np.empty(n, np.int64), explored=np.empty(n, bool), root=np.empty((n, self.num_players), np.float32),
             belief=np.empty(n, np.int64), belief_mask=np.empty(n, np.int64), acts=np.empty((total, ACT_DIM), "<f2"),
             codes=np.empty((total, v2.CODE_WIDTH), np.uint8), q=np.empty(total, np.float32),
@@ -527,7 +533,8 @@ class ShardDataset:
         here, moves = slice(row, row + len(at)), slice(action, action + int(offsets[-1]))
         owner = np.repeat(np.arange(len(at)), counts)
         within = np.arange(offsets[-1]) - offsets[owner]
-        section = at + _FIXED
+        obs_bytes = 2 * self.obs_dim
+        section = at + v2.RECORD.itemsize + obs_bytes
         out.acts[moves] = _windows(raw, section[owner] + within * _ACT_BYTES, _ACT_BYTES, "<f2")
         section = section + counts * _ACT_BYTES
         codes = _windows(raw, section[owner] + within * v2.CODE_WIDTH, v2.CODE_WIDTH, np.uint8)
@@ -549,7 +556,7 @@ class ShardDataset:
         out.twin[moves] = _first_twin(search["twin"], owner, within, offsets)
 
         head = _windows(raw, at, v2.RECORD.itemsize, v2.RECORD)[:, 0]
-        out.obs[here] = _windows(raw, at + v2.RECORD.itemsize, _OBS_BYTES, "<f2")
+        out.obs[here] = _windows(raw, at + v2.RECORD.itemsize, obs_bytes, "<f2")
         out.chosen[here] = head["chosen"]
         out.winner[here] = relative_winner(head["winner"], head["seat"], self.num_players)
         out.explored[here] = (head["flags"] & v2.EXPLORED) != 0
@@ -663,16 +670,23 @@ def pack_record(obs: np.ndarray, acts: np.ndarray, codes: np.ndarray, search: np
                      prior.astype("<f2").tobytes()])
 
 
-def write_shard(path: Path, ruleset: str, num_players: int, records: Sequence[bytes]) -> Path:
+def write_shard(path: Path, ruleset: str, num_players: int, records: Sequence[bytes],
+                obs_dim: int = OBS_DIM) -> Path:
+    if obs_dim == v2.OBS_DIM_V3:
+        magic, version = v2.SHARD_MAGIC_V3, v2.VERSION_V3
+    elif obs_dim == v2.OBS_DIM_V2:
+        magic, version = v2.SHARD_MAGIC, v2.VERSION
+    else:
+        raise ValueError(f"unsupported obs_dim {obs_dim}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    header = v2.SHARD_HEADER.pack(v2.SHARD_MAGIC, v2.VERSION, RULESETS.index(ruleset), num_players, OBS_DIM, ACT_DIM,
+    header = v2.SHARD_HEADER.pack(magic, version, RULESETS.index(ruleset), num_players, obs_dim, ACT_DIM,
                                   BELIEF_DIM, 0, len(records))
     path.write_bytes(header + b"".join(records))
     return path
 
 
 def write_synthetic(path: Path, ruleset: str = "no_mercy", num_players: int = 2, games: int = 120,
-                    seed: int = 7) -> Path:
+                    seed: int = 7, obs_dim: int = OBS_DIM) -> Path:
     """Random states where the best action, the winner and the beliefs can be learned from the inputs."""
     rng = np.random.default_rng(seed)
     records = []
@@ -681,7 +695,7 @@ def write_synthetic(path: Path, ruleset: str = "no_mercy", num_players: int = 2,
         for turn in range(1, int(rng.integers(6, 20))):
             seat = (turn - 1) % num_players
             n = int(rng.integers(2, 14))
-            obs = rng.random(OBS_DIM)
+            obs = rng.random(obs_dim)
             obs[0] = float(winner == seat)
             acts = rng.random((n, ACT_DIM)) * 0.1
             acts[:, 41] = rng.random(n)
@@ -705,4 +719,4 @@ def write_synthetic(path: Path, ruleset: str = "no_mercy", num_players: int = 2,
                 obs, acts, codes, search, np.full(n, 1.0 / n), game_id=game, chosen=int(acts[:, 41].argmax()),
                 seat=seat, winner=winner, my_sets=turn // 7, max_opp_sets=turn // 6, turn=turn, flags=flags,
                 belief=belief, belief_mask=active, root_value=root))
-    return write_shard(path, ruleset, num_players, records)
+    return write_shard(path, ruleset, num_players, records, obs_dim=obs_dim)

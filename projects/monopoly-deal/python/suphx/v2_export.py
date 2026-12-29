@@ -1,4 +1,4 @@
-"""Packs a v2 checkpoint into an `MDSW2` file, and reads `MDSW1` and `MDSW2` files back.
+"""Packs a v2/v3 checkpoint into an `MDSW2`/`MDSW3` file, and reads `MDSW1`, `MDSW2` and `MDSW3` files back.
 
 The header and v1 layers match `MDSW1`. The fusion layers follow and are always `f32`.
 """
@@ -39,8 +39,14 @@ def fusion_tensors(d: int) -> List[Tuple[str, Tuple[int, ...]]]:
 
 
 def pack(state: Dict[str, Tensor], config: ModelConfigV2, ruleset: str, quant: str) -> bytes:
+    if config.obs_dim == v2.OBS_DIM_V3:
+        magic, version = v2.WEIGHTS_MAGIC_V3, v2.VERSION_V3
+    elif config.obs_dim == v2.OBS_DIM_V2:
+        magic, version = v2.WEIGHTS_MAGIC, v2.VERSION
+    else:
+        raise ValueError(f"unsupported obs_dim {config.obs_dim}")
     base = v1.pack(state, config, ruleset, quant)
-    out = [v2.WEIGHTS_MAGIC, bytes([v2.VERSION]), base[len(v2.WEIGHTS_MAGIC) + 1:]]
+    out = [magic, bytes([version]), base[len(magic) + 1:]]
     for name, shape in fusion_tensors(config.act_hidden):
         values = state[name].detach().cpu().float().numpy()
         if values.shape != shape or not np.isfinite(values).all():
@@ -54,8 +60,18 @@ def read_weights(data: bytes) -> Tuple[ModelConfigV2, Dict[str, Any], Dict[str, 
     if len(data) < _HEADER.size:
         raise ValueError("the weights file is truncated")
     magic, version, ruleset, players, quant, obs, act, belief, hidden, blocks, d = _HEADER.unpack_from(data)
-    if (magic, version) not in ((v1.MAGIC, v1.VERSION), (v2.WEIGHTS_MAGIC, v2.VERSION)):
-        raise ValueError("not an MDSW1 or MDSW2 file")
+    if (magic, version) not in (
+        (v1.MAGIC, v1.VERSION),
+        (v2.WEIGHTS_MAGIC, v2.VERSION),
+        (v2.WEIGHTS_MAGIC_V3, v2.VERSION_V3),
+    ):
+        raise ValueError("not an MDSW1, MDSW2 or MDSW3 file")
+    if (version, obs) not in (
+        (v1.VERSION, v2.OBS_DIM_V2),
+        (v2.VERSION, v2.OBS_DIM_V2),
+        (v2.VERSION_V3, v2.OBS_DIM_V3),
+    ):
+        raise ValueError(f"unsupported weights version {version} with obs_dim {obs}")
     if ruleset >= len(RULESETS) or quant not in v1.QUANTS.values():
         raise ValueError(f"unknown ruleset {ruleset} or quant {quant}")
     config = ModelConfigV2(players, hidden, blocks, d, obs_dim=obs, act_dim=act, belief_dim=belief)
@@ -80,7 +96,7 @@ def read_weights(data: bytes) -> Tuple[ModelConfigV2, Dict[str, Any], Dict[str, 
         else:
             state[f"{name}.weight"] = take(shape, plain)
         state[f"{name}.bias"] = take(shapes[f"{name}.bias"], plain)
-    if version == v2.VERSION:
+    if version in (v2.VERSION, v2.VERSION_V3):
         for name, shape in fusion_tensors(d):
             state[name] = take(shape, "<f4")
     if at != len(data):
