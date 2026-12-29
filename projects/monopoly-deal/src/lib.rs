@@ -11,6 +11,7 @@ pub mod cfr_micro;
 pub mod coach;
 pub mod describe;
 pub mod engine;
+pub mod fast_rollout;
 pub mod features;
 pub mod features_v2;
 pub mod features_v3;
