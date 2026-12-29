@@ -1,4 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '@ui-sdk/react/button';
 import {
   Activity,
   AlertTriangle,
@@ -8,45 +9,19 @@ import {
 } from 'lucide-react';
 import {
   GR4_BLE_SHOOTING_SERVICE,
-  GR4_BLE_SLOT_DATA,
-  GR4_BLE_SLOT_NAMES,
-  GR4_BLE_WHITE_BALANCE,
-  decodeGr4BleSlot,
-  describeGr4BleWbByte,
+  type Gr4BleSlotNumber,
   encodeGr4BleSlot,
   encodeGr4BleWhiteBalance,
   type DecodedGr4BleSlot,
 } from '../../../src/core/ble.ts';
 import { CAMERAS, type RecipeV1 } from '../../../src/core/recipeV1.ts';
-
-interface WebBluetoothCharacteristicLike {
-  readValue(): Promise<DataView>;
-}
-
-interface WebBluetoothServiceLike {
-  getCharacteristic(uuid: string): Promise<WebBluetoothCharacteristicLike>;
-}
-
-interface WebBluetoothGattLike {
-  connected: boolean;
-  connect(): Promise<WebBluetoothGattLike>;
-  disconnect(): void;
-  getPrimaryService(uuid: string): Promise<WebBluetoothServiceLike>;
-}
-
-interface WebBluetoothDeviceLike {
-  name?: string;
-  gatt?: WebBluetoothGattLike;
-}
+import {
+  Gr4Session, confirmation, describeBackup, gr4DeviceOptions, listBackups, loadBackup,
+  type Gr4Device, type SlotAction, type SlotBackupListing, type SlotBackupRecord,
+} from '../../../src/core/bleSession.ts';
 
 interface WebBluetoothNavigator extends Navigator {
-  bluetooth?: {
-    requestDevice(options: {
-      filters?: { namePrefix?: string; services?: string[] }[];
-      acceptAllDevices?: boolean;
-      optionalServices?: string[];
-    }): Promise<WebBluetoothDeviceLike>;
-  };
+  bluetooth?: { requestDevice(options: typeof gr4DeviceOptions): Promise<Gr4Device> };
 }
 
 interface WebBlePanelProps {
@@ -54,25 +29,83 @@ interface WebBlePanelProps {
   readonly onNotify: (message: string) => void;
 }
 
-function viewToBytes(view: DataView): Uint8Array {
-  return new Uint8Array(view.buffer, view.byteOffset, view.byteLength).slice();
-}
+const EMPTY_LISTING: SlotBackupListing = { matched: [], otherDevice: [] };
 
 export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
-  const bluetoothAvailable = typeof navigator !== 'undefined' && Boolean((navigator as WebBluetoothNavigator).bluetooth);
-  const deviceRef = useRef<WebBluetoothDeviceLike | null>(null);
+  const bluetooth = typeof navigator === 'undefined' ? undefined : (navigator as WebBluetoothNavigator).bluetooth;
+  const [session, setSession] = useState<Gr4Session | null>(null);
+  const [locked, setLocked] = useState(true);
+  const [slot, setSlot] = useState<Gr4BleSlotNumber>(3);
+  const [backupLists, setBackupLists] = useState<Partial<Record<Gr4BleSlotNumber, SlotBackupListing>>>({});
+  const [selectedBackupIds, setSelectedBackupIds] = useState<Partial<Record<Gr4BleSlotNumber, string>>>({});
+  const [result, setResult] = useState<{ message: string; error: boolean } | null>(null);
+  const connectedName = session && (session.device.name || 'Ricoh GR IV');
+  const device = session?.device;
 
-  const [connectedName, setConnectedName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const pendingDisconnectRef = useRef<Gr4Device | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (!device) return;
+      if (busyRef.current) {
+        pendingDisconnectRef.current = device;
+      } else {
+        device.gatt?.disconnect();
+      }
+    };
+  }, [device]);
+
+  useEffect(() => {
+    if (!busy) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [busy]);
+
   const [slots, setSlots] = useState<readonly DecodedGr4BleSlot[]>([]);
   const [cameraWb, setCameraWb] = useState<string | null>(null);
   const [logs, setLogs] = useState<readonly string[]>([
-    'Read-only BLE inspection mode. Connect a Ricoh GR IV to read Custom 1-3 + WB and test reconnects safely.',
+    'Read-Only Lock is on. Unlocking registers Colorful with the camera.',
   ]);
 
   const appendLog = (entry: string) => {
     const stamp = new Date().toTimeString().slice(0, 8);
     setLogs((prev) => [`[${stamp}] ${entry}`, ...prev].slice(0, 14));
+  };
+
+  const refreshBackups = (targetDevice: Gr4Device) => {
+    const lists: Partial<Record<Gr4BleSlotNumber, SlotBackupListing>> = {};
+    const defaults: Partial<Record<Gr4BleSlotNumber, string>> = {};
+    for (const number of [1, 2, 3] as const) {
+      try {
+        const listing = listBackups(localStorage, targetDevice, number);
+        lists[number] = listing;
+        const primary = loadBackup(localStorage, targetDevice, number);
+        if (primary) defaults[number] = primary.id;
+      } catch {
+        appendLog(`Cannot load backups for Custom ${number}.`);
+      }
+    }
+    setBackupLists(lists);
+    setSelectedBackupIds((prev) => {
+      const next: Partial<Record<Gr4BleSlotNumber, string>> = {};
+      for (const number of [1, 2, 3] as const) {
+        const listing = lists[number] ?? EMPTY_LISTING;
+        const all = [...listing.matched, ...listing.otherDevice];
+        const prevId = prev[number];
+        if (prevId && all.some(item => item.id === prevId)) {
+          next[number] = prevId;
+        } else if (defaults[number]) {
+          next[number] = defaults[number];
+        }
+      }
+      return next;
+    });
   };
 
   const isGr4 = recipe.camera === 'ricoh-gr4';
@@ -88,113 +121,121 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
 
   const wbPlan = useMemo(() => encodeGr4BleWhiteBalance(recipe), [recipe]);
 
-  const getShootingService = async (device: WebBluetoothDeviceLike): Promise<WebBluetoothServiceLike> => {
-    if (!device.gatt) {
-      throw new Error('Selected BLE device does not expose a GATT server.');
+  const run = async (operation: () => Promise<void>) => {
+    busyRef.current = true;
+    setBusy(true);
+    setResult(null);
+    try {
+      await operation();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(message);
+      setResult({ message, error: true });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      if (pendingDisconnectRef.current) {
+        pendingDisconnectRef.current.gatt?.disconnect();
+        pendingDisconnectRef.current = null;
+      }
     }
-    const gatt = device.gatt.connected ? device.gatt : await device.gatt.connect();
-    return gatt.getPrimaryService(GR4_BLE_SHOOTING_SERVICE);
   };
 
-  const readSnapshot = async (device: WebBluetoothDeviceLike): Promise<void> => {
-    const service = await getShootingService(device);
-    const readSlots: DecodedGr4BleSlot[] = [];
-    for (const num of [1, 2, 3] as const) {
-      const nameChar = await service.getCharacteristic(GR4_BLE_SLOT_NAMES[num]);
-      const dataChar = await service.getCharacteristic(GR4_BLE_SLOT_DATA[num]);
-      const nameBytes = viewToBytes(await nameChar.readValue());
-      const dataBytes = viewToBytes(await dataChar.readValue());
-      readSlots.push(decodeGr4BleSlot(num, nameBytes, dataBytes));
-    }
-    const wbChar = await service.getCharacteristic(GR4_BLE_WHITE_BALANCE);
-    const wbBytes = viewToBytes(await wbChar.readValue());
-    const wbRaw = wbBytes[0] ?? 0;
-    const wbDesc = describeGr4BleWbByte(wbRaw);
-    setSlots(readSlots);
-    setCameraWb(`${wbDesc} (0x${wbRaw.toString(16).padStart(2, '0')})`);
-    appendLog(`Read Custom 1-3 + WB (${wbDesc}) without writing.`);
+  const readSnapshot = async (current: Gr4Session) => {
+    const snapshot = await current.snapshot();
+    setSlots(snapshot.slots);
+    setCameraWb(snapshot.wb);
+    appendLog(`Read Custom 1–3 and white balance (${snapshot.wb}).`);
   };
 
   const handleConnect = async () => {
-    const bt = (navigator as WebBluetoothNavigator).bluetooth;
-    if (!bt) {
-      onNotify('Web Bluetooth is not available in this browser.');
-      return;
-    }
-    setBusy(true);
-    try {
-      const device = await bt.requestDevice({
-        filters: [{ namePrefix: 'GR_' }, { services: [GR4_BLE_SHOOTING_SERVICE] }],
-        optionalServices: [GR4_BLE_SHOOTING_SERVICE],
-      });
-      if (!device.gatt) {
-        throw new Error('Camera GATT server unavailable.');
-      }
-      await device.gatt.connect();
-      deviceRef.current = device;
-      setConnectedName(device.name || 'Ricoh GR IV');
-      appendLog(`Connected to ${device.name || 'Ricoh GR IV'}.`);
-      await readSnapshot(device);
-      onNotify(`Connected to ${device.name || 'Ricoh GR IV'} (read-only snapshot loaded).`);
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      appendLog(`Connect failed: ${msg}`);
-      onNotify(`Web Bluetooth: ${msg}`);
-    } finally {
-      setBusy(false);
-    }
+    if (!bluetooth) return;
+    const selected = await bluetooth.requestDevice(gr4DeviceOptions);
+    const current = await Gr4Session.connect(selected);
+    setSession(current);
+    setLocked(true);
+    refreshBackups(selected);
+    await readSnapshot(current);
+    onNotify('Connected to the GR IV with Read-Only Lock on.');
   };
 
   const handleDisconnect = () => {
-    deviceRef.current?.gatt?.disconnect();
-    deviceRef.current = null;
-    setConnectedName(null);
+    session?.lock();
+    setSession(null);
+    setLocked(true);
+    setBackupLists({});
+    setSelectedBackupIds({});
+    setSlots([]);
+    setCameraWb(null);
+    setResult(null);
     appendLog('Disconnected from camera.');
   };
 
-  const handleReadDiagnostic = async () => {
-    const device = deviceRef.current;
-    if (!device) {
-      onNotify('Connect a Ricoh GR IV first.');
-      return;
+  const handleReconnectCheck = async () => {
+    if (!device?.gatt) return;
+    session?.lock();
+    setLocked(true);
+    for (let round = 1; round <= 2; round += 1) {
+      device.gatt.disconnect();
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      const current = await Gr4Session.connect(device);
+      setSession(current);
+      await readSnapshot(current);
+      appendLog(`Reconnect pass ${round}/2 succeeded (read-only).`);
     }
-    setBusy(true);
-    try {
-      await readSnapshot(device);
-      onNotify('Read-only diagnostic complete (Custom 1-3 + WB).');
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      appendLog(`Diagnostic read failed: ${msg}`);
-      onNotify(`Diagnostic failed: ${msg}`);
-    } finally {
-      setBusy(false);
-    }
+    onNotify('2x read-only reconnect check passed.');
   };
 
-  const handleReconnectCheck = async () => {
-    const device = deviceRef.current;
-    if (!device?.gatt) {
-      onNotify('Connect a Ricoh GR IV first.');
-      return;
-    }
-    setBusy(true);
-    try {
-      appendLog('Starting read-only 2x reconnect check...');
-      for (let round = 1; round <= 2; round += 1) {
-        device.gatt.disconnect();
-        await new Promise((resolve) => window.setTimeout(resolve, 450));
-        await device.gatt.connect();
-        await readSnapshot(device);
-        appendLog(`Reconnect pass ${round}/2 succeeded (read-only).`);
+  const toggleLock = async () => {
+    if (!session) return;
+    if (locked) await session.unlock(appendLog);
+    else session.lock();
+    setLocked(!locked);
+  };
+
+  const apply = async (action: SlotAction) => {
+    if (!session || locked || !window.confirm(confirmation(slot, action))) return;
+    setLocked(true);
+    await run(async () => {
+      setSlots([]);
+      setCameraWb(null);
+      const report = await session.apply(slot, action, localStorage, (savedRecord) => {
+        refreshBackups(session.device);
+        setSelectedBackupIds((prev) => ({ ...prev, [slot]: savedRecord.id }));
+        appendLog(`Backed up Custom ${slot} and global white balance.`);
+      });
+      refreshBackups(session.device);
+      const { data, name, wb } = report.fields;
+      const mode = report.wbWritten ? 'white balance' : 'white balance (unchanged expected)';
+      const warningText = report.warning ? ` Warning: ${report.warning}` : '';
+      const message = `Custom ${slot} ${action.kind} ${report.verified ? 'verified' : 'failed verification'}. Data: ${data}. Name: ${name}. Global ${mode}: ${wb}.${warningText}`;
+      setResult({ message, error: !report.verified });
+      appendLog(message);
+      await readSnapshot(session).catch(() => appendLog('Could not refresh the camera snapshot.'));
+    });
+  };
+
+  const writeAction: SlotAction = { kind: 'write', recipe };
+  const slotListing = backupLists[slot] ?? EMPTY_LISTING;
+  const selectedBackupId = selectedBackupIds[slot] ?? '';
+  const selectedMatched: SlotBackupRecord | undefined = slotListing.matched.find(item => item.id === selectedBackupId);
+  const selectedOther: SlotBackupRecord | undefined = slotListing.otherDevice.find(item => item.id === selectedBackupId);
+  const selectedBackup = selectedMatched ?? selectedOther ?? null;
+  const restoreAction: SlotAction | null = selectedBackup
+    ? {
+        kind: 'restore',
+        backup: selectedBackup,
+        fromOtherDevice: Boolean(selectedOther),
+        deviceName: selectedBackup.deviceName,
+        savedAt: selectedBackup.savedAt,
       }
-      onNotify('2x read-only reconnect check passed.');
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      appendLog(`2x reconnect check failed: ${msg}`);
-      onNotify(`Reconnect check failed: ${msg}`);
-    } finally {
-      setBusy(false);
-    }
+    : null;
+
+  const formatBackupOption = (record: SlotBackupRecord) => {
+    const info = describeBackup(slot, record);
+    const stamp = record.savedAt.length > 19 ? record.savedAt.slice(0, 19).replace('T', ' ') : record.savedAt;
+    const tag = record.pending ? ' [pre-failure original]' : '';
+    return `${info.slotName} (${info.lookName}, ${info.wbLabel}) — ${record.deviceName} · ${stamp}${tag}`;
   };
 
   return (
@@ -202,15 +243,16 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
       <div className="cf-card-head">
         <div className="cf-toolbar-group">
           <Bluetooth size={16} aria-hidden="true" />
-          <h2 className="cf-card-name">GR IV Web Bluetooth Inspector</h2>
+          <h2 className="cf-card-name">GR IV Web Bluetooth</h2>
         </div>
-        <span className="cf-badge cf-badge-success">
+        <Button className="cf-btn cf-btn-sm" disabled={!session || busy} aria-pressed={locked}
+          onClick={() => run(toggleLock)}>
           <Lock size={12} aria-hidden="true" />
-          Read-Only Mode
-        </span>
+          Read-Only Lock {locked ? 'On' : 'Off'}
+        </Button>
       </div>
 
-      {!bluetoothAvailable && (
+      {!bluetooth && (
         <div className="cf-compat-box" role="status" style={{ marginTop: 12 }}>
           <div className="cf-toolbar-group">
             <AlertTriangle size={14} aria-hidden="true" />
@@ -235,7 +277,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
 
       <div className="cf-ble-controls">
         <p className="cf-muted-copy" style={{ margin: 0 }}>
-          Camera slot writes are disabled in this release. Connect to read Custom 1-3 + WB and run a 2x read-only reconnect check; download <code>RECIPES.TXT</code> below for SD-card loading.
+          Connect to inspect slots. Turning off the lock registers Colorful and allows one confirmed write or restore. Backups are saved as an append-only history in this browser; if Chrome assigns a new camera ID after restart, select an earlier session backup explicitly below.
         </p>
 
         <div className="cf-toolbar-group">
@@ -243,8 +285,8 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
             <button
               type="button"
               className="cf-btn cf-btn-sm cf-btn-primary"
-              disabled={!bluetoothAvailable || busy}
-              onClick={() => void handleConnect()}
+              disabled={!bluetooth || busy}
+              onClick={() => void run(handleConnect)}
             >
               <Bluetooth size={14} aria-hidden="true" />
               Connect GR IV
@@ -264,7 +306,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
             type="button"
             className="cf-btn cf-btn-sm"
             disabled={!connectedName || busy}
-            onClick={() => void handleReadDiagnostic()}
+            onClick={() => session && void run(() => readSnapshot(session))}
           >
             <Activity size={14} aria-hidden="true" />
             Read-Only Diagnostic
@@ -274,13 +316,78 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
             type="button"
             className="cf-btn cf-btn-sm"
             disabled={!connectedName || busy}
-            onClick={() => void handleReconnectCheck()}
+            onClick={() => void run(handleReconnectCheck)}
           >
             <RefreshCw size={14} aria-hidden="true" />
             2x Reconnect Check
           </button>
         </div>
       </div>
+
+      <div className="cf-ble-slot-row">
+        <div className="cf-toolbar-group" role="group" aria-label="Target slot">
+          {([1, 2, 3] as const).map(number => (
+            <Button key={number} className="cf-camera-btn" disabled={busy}
+              aria-pressed={slot === number} onClick={() => setSlot(number)}>
+              Custom {number}
+            </Button>
+          ))}
+        </div>
+        <div className="cf-toolbar-group">
+          <Button className="cf-btn cf-btn-sm" disabled={!session || busy || locked || !encoded}
+            data-agent-confirm={confirmation(slot, writeAction)} onClick={() => apply(writeAction)}>
+            Write Custom {slot}
+          </Button>
+          {restoreAction && (
+            <Button className="cf-btn cf-btn-sm" disabled={!session || busy || locked}
+              data-agent-confirm={confirmation(slot, restoreAction)} onClick={() => apply(restoreAction)}>
+              Restore Selected Custom {slot}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {session && (slotListing.matched.length > 0 || slotListing.otherDevice.length > 0) && (
+        <div className="cf-ble-subpanel" style={{ marginTop: 10 }}>
+          <label className="cf-muted-copy" htmlFor={`ble-backup-select-${slot}`} style={{ display: 'block', marginBottom: 6 }}>
+            Saved backups for Custom {slot}
+            {slotListing.matched.length === 0 && slotListing.otherDevice.length > 0
+              ? ' — no backup matches this browser session ID; pick one explicitly below if Chrome restarted:'
+              : ':'}
+          </label>
+          <select
+            id={`ble-backup-select-${slot}`}
+            className="cf-select"
+            value={selectedBackupId}
+            disabled={busy}
+            onChange={(event) => setSelectedBackupIds((prev) => ({ ...prev, [slot]: event.target.value }))}
+          >
+            {slotListing.matched.length === 0 && (
+              <option value="">Select a saved backup to restore…</option>
+            )}
+            {slotListing.matched.length > 0 && (
+              <optgroup label="This camera session">
+                {slotListing.matched.map(record => (
+                  <option key={record.id} value={record.id}>{formatBackupOption(record)}</option>
+                ))}
+              </optgroup>
+            )}
+            {slotListing.otherDevice.length > 0 && (
+              <optgroup label="Other browser sessions / camera IDs (explicit choice)">
+                {slotListing.otherDevice.map(record => (
+                  <option key={record.id} value={record.id}>{formatBackupOption(record)}</option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        </div>
+      )}
+
+      {result && (
+        <div className={result.error ? 'cf-compat-box is-error' : 'cf-status-banner'} role="status">
+          {result.message}
+        </div>
+      )}
 
       <div className="cf-ble-grid">
         <div className="cf-ble-subpanel">

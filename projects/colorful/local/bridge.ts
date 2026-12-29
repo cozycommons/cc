@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { STARTER_RECIPES, RecipeV1Schema, fingerprintRecipe, type RecipeV1 } from '../src/core/recipeV1.ts';
 import type {
   ColorfulBridge,
@@ -11,41 +12,41 @@ import type {
 
 const LOCAL_STORAGE_KEY = 'colorful.local.recipes.v1';
 
-function readLocalCache(): StoredRecipe[] {
-  try {
-    const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const results: StoredRecipe[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object') continue;
-      const record = item as Partial<StoredRecipe>;
-      const recipeCheck = RecipeV1Schema.safeParse(record.recipe);
-      if (!recipeCheck.success) continue;
-      results.push({
-        id: recipeCheck.data.id,
-        recipe: recipeCheck.data,
-        fingerprint: fingerprintRecipe(recipeCheck.data),
-        source: 'local',
-        revisionCount: typeof record.revisionCount === 'number' ? record.revisionCount : 1,
-        shareToken: null,
-        createdAt: typeof record.createdAt === 'string' ? record.createdAt : new Date().toISOString(),
-        updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : new Date().toISOString(),
-      });
-    }
-    return results;
-  } catch {
-    return [];
-  }
+const CachedRecipe = z.object({
+  recipe: RecipeV1Schema,
+  revisionCount: z.number().int().positive().default(1),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  history: z.array(z.object({
+    recipe: RecipeV1Schema,
+    revisionNumber: z.number().int().positive(),
+    note: z.string(),
+    createdAt: z.string(),
+  })).default([]),
+});
+
+function readLocalCache() {
+  const raw = window.localStorage.getItem(LOCAL_STORAGE_KEY);
+  const parsed = CachedRecipe.array().parse(JSON.parse(raw ?? '[]'));
+  return parsed.map(item => ({
+    ...item,
+    id: item.recipe.id,
+    fingerprint: fingerprintRecipe(item.recipe),
+    source: 'local' as const,
+    shareToken: null,
+  }));
 }
 
-function writeLocalCache(recipes: readonly StoredRecipe[]): void {
-  try {
-    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(recipes));
-  } catch {
-    // ignore storage quota errors
-  }
+function writeLocalCache(recipes: readonly z.infer<typeof CachedRecipe>[]): void {
+  window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(recipes));
+}
+
+async function localApi(path: string, init?: RequestInit) {
+  const response = await fetch('/api/local/recipes' + path, init).catch(() => null);
+  if (!response || response.status === 404 || response.status === 405) return null;
+  if (!response.ok) throw new Error(`Local library request failed (HTTP ${response.status}).`);
+  if (response.headers.get('content-type')?.includes('text/html')) return null;
+  return response;
 }
 
 function starterRecords(): StoredRecipe[] {
@@ -80,77 +81,79 @@ export const colorfulBridge: ColorfulBridge = {
     };
   },
 
-  async listRecipes(): Promise<readonly StoredRecipe[]> {
-    try {
-      const response = await fetch('/api/local/recipes', { headers: { Accept: 'application/json' } });
-      if (response.ok) {
-        const data = (await response.json()) as { recipes?: StoredRecipe[] };
-        if (Array.isArray(data.recipes)) {
-          return data.recipes;
-        }
-      }
-    } catch {
-      // fall back to local browser cache + starters
+  async listRecipes(onWarning): Promise<readonly StoredRecipe[]> {
+    const response = await localApi('');
+    if (response) {
+      const data = (await response.json()) as { recipes?: StoredRecipe[] };
+      if (!Array.isArray(data.recipes)) throw new Error('Invalid local library response.');
+      return data.recipes;
     }
+    onWarning?.('Local server unavailable. Showing recipes stored in this browser.');
     const localSaved = readLocalCache();
     const localIds = new Set(localSaved.map((item) => item.id));
     return [...localSaved, ...starterRecords().filter((item) => !localIds.has(item.id))];
   },
 
   async saveRecipe(recipe: RecipeV1, note = ''): Promise<StoredRecipe> {
-    try {
-      const response = await fetch('/api/local/recipes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recipe, note }),
-      });
-      if (response.ok) {
-        const data = (await response.json()) as { recipe: StoredRecipe };
-        return data.recipe;
-      }
-    } catch {
-      // persist in local browser storage when daemon is offline
+    const response = await localApi('', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipe, note }),
+    });
+    if (response) {
+      const data = (await response.json()) as { recipe: StoredRecipe };
+      return data.recipe;
     }
-
     const now = new Date().toISOString();
     const existing = readLocalCache();
     const prev = existing.find((item) => item.id === recipe.id);
-    const saved: StoredRecipe = {
+    const revisionCount = (prev?.revisionCount ?? 0) + 1;
+    const history = prev && !prev.history.length
+      ? [{ recipe: prev.recipe, revisionNumber: prev.revisionCount, note: '', createdAt: prev.updatedAt }]
+      : prev?.history ?? [];
+    const saved = {
       id: recipe.id,
       recipe,
       fingerprint: fingerprintRecipe(recipe),
-      source: 'local',
-      revisionCount: (prev?.revisionCount ?? 0) + 1,
+      source: 'local' as const,
+      revisionCount,
+      history: [{ recipe, revisionNumber: revisionCount, note, createdAt: now }, ...history],
       shareToken: null,
       createdAt: prev?.createdAt ?? now,
       updatedAt: now,
     };
-    const next = [saved, ...existing.filter((item) => item.id !== recipe.id)];
-    writeLocalCache(next);
+    writeLocalCache([saved, ...existing.filter((item) => item.id !== recipe.id)]);
     return saved;
   },
 
   async deleteRecipe(id: string): Promise<void> {
-    try {
-      const response = await fetch(`/api/local/recipes/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      if (response.ok) return;
-    } catch {
-      // fall through to local cache
-    }
-    const next = readLocalCache().filter((item) => item.id !== id);
-    writeLocalCache(next);
+    if (await localApi('/' + encodeURIComponent(id), { method: 'DELETE' })) return;
+    writeLocalCache(readLocalCache().filter((item) => item.id !== id));
   },
 
   async shareRecipe(): Promise<ShareLinkInfo> {
     throw new Error('Sharing links requires the hosted Cozy Commons build. Export RecipeV1 JSON or RECIPES.TXT locally.');
   },
 
-  async revokeShare(): Promise<void> {
-    // no-op in local mode
+  async revokeShare(id): Promise<void> {
+    const response = await localApi(`/${encodeURIComponent(id)}/share`, { method: 'DELETE' });
+    if (!response) throw new Error('The local server could not revoke this share.');
   },
 
-  async listRevisions(): Promise<readonly RecipeRevision[]> {
-    return [];
+  async listRevisions(id): Promise<readonly RecipeRevision[]> {
+    const response = await localApi(`/${encodeURIComponent(id)}/revisions`);
+    if (response) {
+      const data = (await response.json()) as { revisions: RecipeRevision[] };
+      return data.revisions;
+    }
+    const saved = readLocalCache().find(item => item.id === id);
+    if (!saved) throw new Error('Revision history unavailable on the local server.');
+    const history = saved.history.length ? saved.history : [
+      { recipe: saved.recipe, revisionNumber: saved.revisionCount, note: '', createdAt: saved.updatedAt },
+    ];
+    return history.map(item => ({
+      ...item, id: `${id}-${item.revisionNumber}`, recipeId: id, fingerprint: fingerprintRecipe(item.recipe),
+    }));
   },
 
   async loadSharedRecipe() {

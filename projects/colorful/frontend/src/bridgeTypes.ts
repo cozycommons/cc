@@ -70,7 +70,7 @@ export interface ColorfulBridge {
   readonly mode: BridgeMode;
   readonly localCapabilities: LocalCapabilities | null;
   getSession(): Promise<SessionInfo>;
-  listRecipes(): Promise<readonly StoredRecipe[]>;
+  listRecipes(onWarning?: (message: string) => void): Promise<readonly StoredRecipe[]>;
   saveRecipe(recipe: RecipeV1, note?: string): Promise<StoredRecipe>;
   deleteRecipe(id: string): Promise<void>;
   shareRecipe(id: string): Promise<ShareLinkInfo>;

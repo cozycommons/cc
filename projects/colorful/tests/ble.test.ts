@@ -64,6 +64,7 @@ describe('GR IV Web-BLE 56-byte slot encoder & decoder', () => {
 
     const verified = verifyGr4BleReadback(encoded.data, new Uint8Array(encoded.data));
     expect(verified.ok).toBe(true);
+    expect(verifyGr4BleReadback(encoded.data, encoded.data.slice(0, -1)).ok).toBe(false);
 
     const tampered = new Uint8Array(encoded.data);
     tampered[5] = 0x7f;

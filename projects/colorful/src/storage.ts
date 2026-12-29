@@ -8,6 +8,8 @@ import {
   RecipeV1Schema,
 } from './core/recipeV1.ts';
 
+export const MAX_RECIPES_PER_USER = 500;
+
 export type SqlValue = string | number | null;
 
 export interface SqlStorageAdapter {
@@ -278,6 +280,11 @@ export class ColorfulService {
           recipe.id,
         );
       } else {
+        const [{ count }] = this.db.query<{ count: number }>(
+          'SELECT COUNT(*) AS count FROM recipes WHERE user_id = ?',
+          userId,
+        );
+        if (count >= MAX_RECIPES_PER_USER) return null;
         this.db.query(
           `INSERT INTO recipes (user_id, id, name, camera, fingerprint, recipe_json, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -319,6 +326,9 @@ export class ColorfulService {
       return saved;
     });
 
+    if (!record) {
+      return { ok: false, status: 409, errors: [`Library limit of ${MAX_RECIPES_PER_USER} recipes reached. Delete a recipe to add another.`] };
+    }
     return { ok: true, record };
   }
 

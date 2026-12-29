@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { encodeGrkitRecipesTxt } from '../src/core/grkit.ts';
+import { encodeGrkitRecipesTxt, formatGrkitRecipesTxt, recipeV1ToGrkit } from '../src/core/grkit.ts';
 import { importRecipesFromText } from '../src/core/importer.ts';
 import { STARTER_RECIPES, toPortableRecipeV1, validateRecipeV1 } from '../src/core/recipeV1.ts';
 
@@ -121,6 +121,16 @@ White Balance: Daylight, A4 G2
     expect(imported.entries[0].recipe.wb.shift).toEqual({ a: 2, g: -1 });
   });
 
+  it('warns about custom .GRF looks mapped to Standard', () => {
+    const { grkit } = recipeV1ToGrkit(STARTER_RECIPES[0], 'gr4');
+    const text = formatGrkitRecipesTxt([{
+      ...grkit, look: { kind: 'effect', code: 42, adjustments: [4, 4, 4, 4, 4, 4, 4, 4, 4] },
+    }]);
+    const { entries } = importRecipesFromText(text, 'RECIPES.TXT');
+    expect(entries[0].recipe.look.effect).toBe('Standard');
+    expect(entries[0].warnings[0]).toMatch(/\.GRF.*mapped to "Standard"/);
+  });
+
   it('rejects prototype-polluting TOML section names and keys without mutating Object.prototype', () => {
     const poisonedSamples = [
       `name = "Evil"\ncamera = "ricoh-gr4"\n[__proto__]\npolluted = "yes"\n[look]\nimage_control = "Positive Film"\n`,
@@ -137,5 +147,36 @@ White Balance: Daylight, A4 G2
     }
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted')).toBe(false);
+  });
+
+  it('imports TOML whose first line is a section header such as [look] instead of treating it as JSON', () => {
+    const sectionFirstToml = `[look]
+image_control = "Negative Film"
+saturation = 1
+contrast = 2
+
+[wb]
+mode = "Daylight"
+shift = { a_b = 3, g_m = -1 }
+`;
+    for (const filename of ['section-first.toml', undefined]) {
+      const res = importRecipesFromText(sectionFirstToml, filename);
+      expect(res.errors).toHaveLength(0);
+      expect(res.entries).toHaveLength(1);
+      expect(res.entries[0].format).toBe('colorful-toml');
+      expect(res.entries[0].recipe.look.effect).toBe('Negative Film');
+      expect(res.entries[0].recipe.look.saturation).toBe(1);
+      expect(res.entries[0].recipe.wb.shift).toEqual({ a: 3, g: -1 });
+    }
+
+    const spacedSectionToml = `[ look ]
+image_control = "Positive Film"
+[ wb ]
+mode = "Shade"
+`;
+    const spacedRes = importRecipesFromText(spacedSectionToml);
+    expect(spacedRes.errors).toHaveLength(0);
+    expect(spacedRes.entries).toHaveLength(1);
+    expect(spacedRes.entries[0].recipe.look.effect).toBe('Positive Film');
   });
 });

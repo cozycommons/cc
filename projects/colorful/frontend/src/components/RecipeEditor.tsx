@@ -1,4 +1,7 @@
 import React, { useMemo, useState } from 'react';
+import { Button } from '@ui-sdk/react/button';
+import { colorfulBridge } from '../bridge.ts';
+import type { RecipeRevision, StoredRecipe } from '../bridgeTypes.ts';
 import { AlertTriangle, ArrowRightLeft, Check, Copy, Link2, Save, X } from 'lucide-react';
 import {
   CAMERAS,
@@ -19,13 +22,14 @@ interface RecipeEditorProps {
   readonly recipe: RecipeV1;
   readonly signedIn: boolean;
   readonly canShare: boolean;
-  readonly isSaved: boolean;
+  readonly saved: StoredRecipe | null;
+  readonly onRevoke: () => Promise<void>;
   readonly saving: boolean;
   readonly onChange: (next: RecipeV1) => void;
   readonly onSave: () => void;
   readonly onSaveTranslated: (translated: RecipeV1) => void;
   readonly onDuplicate: () => void;
-  readonly onShare: () => void;
+  readonly onShare: () => Promise<void>;
   readonly onNotify: (message: string) => void;
 }
 
@@ -84,7 +88,8 @@ export function RecipeEditor({
   recipe,
   signedIn,
   canShare,
-  isSaved,
+  saved,
+  onRevoke,
   saving,
   onChange,
   onSave,
@@ -97,6 +102,7 @@ export function RecipeEditor({
   const [copiedFp, setCopiedFp] = useState(false);
   const [translateTarget, setTranslateTarget] = useState<CameraId | null>(null);
 
+  const revokeMessage = `Revoke the share link for “${saved?.recipe.name ?? recipe.name}”? Anyone using it will lose access.`;
   const cameraDef = CAMERAS[recipe.camera];
   const fingerprint = useMemo(() => fingerprintRecipe(recipe), [recipe]);
   const compatibility = useMemo(
@@ -637,13 +643,85 @@ export function RecipeEditor({
         <button type="button" className="cf-btn" onClick={onDuplicate}>
           Duplicate
         </button>
-        {canShare && isSaved && (
-          <button type="button" className="cf-btn cf-btn-quiet" onClick={onShare}>
+        {canShare && saved && (
+          <Button className="cf-btn cf-btn-quiet" onClick={onShare} disabled={saving}>
             <Link2 size={14} aria-hidden="true" />
-            Share
-          </button>
+            {saved.shareToken ? 'Copy share link' : 'Share'}
+          </Button>
+        )}
+        {saved?.shareToken && (
+          <>
+            <span className="cf-badge cf-badge-info">Share active</span>
+            <Button className="cf-btn cf-btn-danger" disabled={saving} data-agent-confirm={revokeMessage}
+              onClick={async () => {
+                if (window.confirm(revokeMessage)) await onRevoke();
+              }}>
+              Revoke Share
+            </Button>
+          </>
         )}
       </div>
+      {saved && (
+        <RevisionHistory key={`${saved.id}-${saved.revisionCount}`} saved={saved} saving={saving}
+          onLoad={revision => {
+            onChange({ ...revision.recipe, id: saved.id });
+            onNotify(`Loaded revision ${revision.revisionNumber}. Save to make it the current version.`);
+          }} />
+      )}
     </aside>
+  );
+}
+
+function RevisionHistory({ saved, saving, onLoad }: {
+  saved: StoredRecipe;
+  saving: boolean;
+  onLoad: (revision: RecipeRevision) => void;
+}) {
+  const [revisions, setRevisions] = useState<readonly RecipeRevision[] | null>(null);
+  const [error, setError] = useState('');
+  const toggle = async () => {
+    if (revisions) {
+      setRevisions(null);
+      return;
+    }
+    setError('');
+    try {
+      setRevisions(await colorfulBridge.listRevisions(saved.id));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load revisions.');
+    }
+  };
+  return (
+    <section aria-label="Saved revisions">
+      <Button className="cf-btn cf-btn-sm" onClick={toggle} aria-expanded={Boolean(revisions)}>
+        Revision History ({saved.revisionCount})
+      </Button>
+      {error && <p className="cf-compat-box is-error" role="alert">{error}</p>}
+      {revisions && (
+        <div className="cf-revisions">
+          {!revisions.length && <p>No revisions available.</p>}
+          {revisions.map(revision => {
+            const message = `Replace your unsaved edits with revision ${revision.revisionNumber} of “${revision.recipe.name}”? You can review it before saving.`;
+            return (
+              <div key={revision.id} className="cf-card-head">
+                <div>
+                  <strong>Revision {revision.revisionNumber} · {revision.recipe.name}</strong>
+                  <div className="cf-muted-copy">
+                    {new Date(revision.createdAt).toLocaleString()} · {revision.recipe.look.effect}
+                  </div>
+                  {revision.note && <div>{revision.note}</div>}
+                </div>
+                <Button className="cf-btn cf-btn-sm" disabled={saving} data-agent-confirm={message}
+                  onClick={() => {
+                    if (window.confirm(message)) onLoad(revision);
+                  }}>
+                  Load revision {revision.revisionNumber}
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
   );
 }

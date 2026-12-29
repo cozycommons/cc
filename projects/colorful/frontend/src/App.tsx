@@ -1,13 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '@ui-sdk/react/button';
 import { Camera, Download, FolderOpen, Layers, LogIn, Moon, Sliders, Sun, User } from 'lucide-react';
 import { STARTER_RECIPES, fingerprintRecipe, type RecipeV1 } from '../../src/core/recipeV1.ts';
 import { colorfulBridge } from './bridge.ts';
 import type { SessionInfo, StoredRecipe } from './bridgeTypes.ts';
 import { StudioPreview } from './components/StudioPreview.tsx';
 import { RecipeEditor } from './components/RecipeEditor.tsx';
-import { LibraryView } from './components/LibraryView.tsx';
 import { ExportView } from './components/ExportView.tsx';
 import { LocalCameraPanel, LocalCullPanel } from './components/LocalPanels.tsx';
+
+const LibraryView = lazy(() => import('./components/LibraryView.tsx').then(module => ({ default: module.LibraryView })));
 
 type StudioView = 'library' | 'studio' | 'export' | 'cull' | 'camera';
 
@@ -49,6 +51,8 @@ export function App() {
   });
   const [recipes, setRecipes] = useState<readonly StoredRecipe[]>(() => initialStarterRecords());
   const [draft, setDraft] = useState<RecipeV1>(STARTER_RECIPES[0]);
+  const draftRef = useRef<RecipeV1>(draft);
+  draftRef.current = draft;
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -56,53 +60,84 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
+  const initialParams = useRef<URLSearchParams | null>(new URLSearchParams(window.location.search));
+  const [loaded, setLoaded] = useState(false);
+  const [pendingShared, setPendingShared] = useState<{ token: string; draftId: string | null } | null>(() => {
+    const token = new URLSearchParams(window.location.search).get('shared');
+    return token ? { token, draftId: null } : null;
+  });
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
+
   useEffect(() => {
+    if (!loaded) return;
     const url = new URL(window.location.href);
     url.searchParams.set('view', view);
-    url.searchParams.set('recipe', draft.id);
-    window.history.replaceState(null, '', url.toString());
-  }, [view, draft.id]);
+    if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draft.id)) {
+      url.searchParams.set('shared', pendingShared.token);
+      url.searchParams.delete('recipe');
+    } else {
+      url.searchParams.delete('shared');
+      url.searchParams.set('recipe', draft.id);
+    }
+    window.history.replaceState(window.history.state, '', url);
+  }, [loaded, view, draft.id, pendingShared]);
 
   useEffect(() => {
     let active = true;
-    const params = new URLSearchParams(window.location.search);
-    const sharedToken = params.get('shared');
-    const requestedId = params.get('recipe');
-
     async function bootstrap() {
-      const [sessionInfo, list] = await Promise.all([
-        colorfulBridge.getSession(),
-        colorfulBridge.listRecipes(),
-      ]);
+      const sessionInfo = await colorfulBridge.getSession();
       if (!active) return;
       setSession(sessionInfo);
-      if (list.length > 0) {
-        setRecipes(list);
-      }
-
+      let warning: string | null = null;
+      const list = await colorfulBridge.listRecipes(message => { warning = message; });
+      if (!active) return;
+      setLibraryError(warning);
+      setRecipes(list);
+      const params = initialParams.current;
+      const sharedToken = params?.get('shared');
       if (sharedToken) {
-        const shared = await colorfulBridge.loadSharedRecipe(sharedToken);
-        if (active && shared) {
-          setDraft(shared.recipe);
-          setView('studio');
-          setNotice({ text: `Loaded shared recipe "${shared.recipe.name}".` });
-          return;
+        try {
+          const shared = await colorfulBridge.loadSharedRecipe(sharedToken);
+          if (!active) return;
+          if (shared) {
+            if (draftRef.current === STARTER_RECIPES[0]) {
+              const copy = { ...shared.recipe, id: `recipe-${crypto.randomUUID()}` };
+              setDraft(copy);
+              setPendingShared({ token: sharedToken, draftId: copy.id });
+              setView('studio');
+              setNotice({ text: `Opened a private copy of “${shared.recipe.name}”. Save it to add to your library.` });
+            } else {
+              setPendingShared(null);
+              setNotice({ text: 'Shared recipe not opened because you already changed the active recipe.' });
+            }
+          } else {
+            setPendingShared(null);
+            setNotice({ text: 'Shared recipe not found or revoked.', isError: true });
+          }
+        } catch (error) {
+          if (!active) return;
+          setNotice({
+            text: error instanceof Error ? `${error.message} Reload to retry.` : 'Could not load shared recipe. Reload to retry.',
+            isError: true,
+          });
         }
+      } else if (params) {
+        const match = list.find(item => item.id === params.get('recipe'));
+        if (match) setDraft(current => current === STARTER_RECIPES[0] ? match.recipe : current);
       }
-
-      if (requestedId) {
-        const match = list.find((item) => item.id === requestedId);
-        if (match) {
-          setDraft(match.recipe);
-        }
-      }
+      initialParams.current = null;
+      setLoaded(true);
     }
 
-    void bootstrap();
-    return () => {
-      active = false;
-    };
-  }, []);
+    void bootstrap().catch(error => {
+      if (active) setLibraryError(error instanceof Error ? error.message : 'Unable to load recipes.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [attempt]);
 
   const notify = (text: string, isError = false) => {
     setNotice({ text, isError });
@@ -121,6 +156,7 @@ export function App() {
         : draft.id;
       const toSave: RecipeV1 = { ...draft, id: idToSave };
       const saved = await colorfulBridge.saveRecipe(toSave);
+      setPendingShared(null);
       setDraft(saved.recipe);
       setRecipes((prev) => [saved, ...prev.filter((item) => item.id !== saved.id)]);
       notify(`Saved "${saved.recipe.name}" (${saved.fingerprint}).`);
@@ -145,23 +181,15 @@ export function App() {
     }
   };
 
-  const handleImportRecipes = async (incoming: readonly RecipeV1[]) => {
-    if (incoming.length === 0) return;
+  const handleImportRecipe = async (recipe: RecipeV1) => {
     if (!session.signedIn) {
-      setDraft(incoming[0]);
+      setDraft(recipe);
       setView('studio');
-      notify(`Loaded "${incoming[0].name}" in Studio. Sign in to save to your private library.`);
+      notify(`Loaded "${recipe.name}" in Studio. Sign in to save to your private library.`);
       return;
     }
-    const savedList: StoredRecipe[] = [];
-    for (const item of incoming) {
-      const saved = await colorfulBridge.saveRecipe(item, 'Imported recipe');
-      savedList.push(saved);
-    }
-    const savedIds = new Set(savedList.map((s) => s.id));
-    setRecipes((prev) => [...savedList, ...prev.filter((r) => !savedIds.has(r.id))]);
-    setDraft(savedList[0].recipe);
-    notify(`Imported ${savedList.length} recipe${savedList.length === 1 ? '' : 's'} into your private library.`);
+    const saved = await colorfulBridge.saveRecipe(recipe, 'Imported recipe');
+    setRecipes(prev => [saved, ...prev.filter(item => item.id !== saved.id)]);
   };
 
   const handleDuplicate = (source: RecipeV1 = draft) => {
@@ -188,10 +216,26 @@ export function App() {
     }
   };
 
+  const updateShare = (id: string, shareToken: string | null) => {
+    setRecipes(prev => prev.map(item => item.id === id ? { ...item, shareToken } : item));
+  };
+
+  const handleRevoke = async () => {
+    if (!activeSavedRecord) return;
+    try {
+      await colorfulBridge.revokeShare(activeSavedRecord.id);
+      updateShare(activeSavedRecord.id, null);
+      notify('Share link revoked.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not revoke share.', true);
+    }
+  };
+
   const handleShare = async () => {
     if (!activeSavedRecord) return;
     try {
       const share = await colorfulBridge.shareRecipe(activeSavedRecord.id);
+      updateShare(activeSavedRecord.id, share.token);
       await navigator.clipboard?.writeText(share.shareUrl).catch(() => {});
       notify(`Share link ready: ${share.shareUrl}`);
     } catch (error) {
@@ -276,6 +320,17 @@ export function App() {
       </header>
 
       <main className="cf-main">
+        {libraryError && (
+          <div className="cf-status-banner is-error" role="alert">
+            <span>Could not load the full library. {libraryError}</span>
+            <Button className="cf-btn cf-btn-sm" disabled={loading} onClick={() => {
+              setLoading(true);
+              setAttempt(previous => previous + 1);
+            }}>
+              {loading ? 'Retrying…' : 'Retry'}
+            </Button>
+          </div>
+        )}
         {notice && (
           <div className={`cf-status-banner ${notice.isError ? 'is-error' : ''}`} role="status">
             <span>{notice.text}</span>
@@ -297,31 +352,38 @@ export function App() {
               recipe={draft}
               signedIn={session.signedIn}
               canShare={!isLocal}
-              isSaved={activeSavedRecord !== null}
+              saved={activeSavedRecord}
+              onRevoke={handleRevoke}
               saving={saving}
               onChange={setDraft}
               onSave={() => void handleSave()}
               onSaveTranslated={(translated) => void handleSaveTranslated(translated)}
               onDuplicate={() => handleDuplicate(draft)}
-              onShare={() => void handleShare()}
+              onShare={handleShare}
               onNotify={(msg) => notify(msg)}
             />
           </div>
         )}
 
         {view === 'library' && (
-          <LibraryView
-            recipes={recipes}
-            activeId={draft.id}
-            signedIn={session.signedIn}
-            onSelect={(record) => {
-              setDraft(record.recipe);
-              setView('studio');
-            }}
-            onDuplicate={(record) => handleDuplicate(record.recipe)}
-            onDelete={(record) => void handleDelete(record)}
-            onImportRecipes={handleImportRecipes}
-          />
+          <Suspense fallback={<p role="status">Loading library…</p>}>
+            <LibraryView
+              recipes={recipes}
+              activeId={draft.id}
+              signedIn={session.signedIn}
+              onSelect={(record) => {
+                setDraft(record.recipe);
+                setView('studio');
+              }}
+              onDuplicate={(record) => handleDuplicate(record.recipe)}
+              onDelete={(record) => void handleDelete(record)}
+              onImportRecipe={handleImportRecipe}
+              onImported={(first, count) => {
+                setDraft(first);
+                notify(`Imported ${count} recipe${count === 1 ? '' : 's'} into your library.`);
+              }}
+            />
+          </Suspense>
         )}
 
         {view === 'export' && (
