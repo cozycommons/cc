@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useState} from 'react';
-import {boardOf, DEFAULT_RANK, factRows, isMistake, isRank, moveCells, RANKS, RULES, verdictOf} from './coach-rules.js';
+import {boardOf, columnsOf, DEFAULT_RANK, factRows, isMistake, isRank, moveCells, RANKS, RULES, verdictOf} from './coach-rules.js';
 import {firstStop, stepFrom, stepOf, tally} from './review.js';
 
 const RANK_KEY = 'arcade.coach.rank';
@@ -55,12 +55,6 @@ export function CoachBoard({position, layers = [], rows = 20, label}) {
     <g data-kind="garbage">{filled.filter(([, y]) => y < garbage).map(cell)}</g>
     {layers.map(({kind, cells, opacity = 1}) => <g key={kind} data-kind={kind} opacity={opacity}>{cells.map(cell)}</g>)}
   </svg>;
-}
-
-/** Which columns a move fills, for players who cannot see the board. */
-function columnsOf(cells) {
-  const columns = cells.map(([x]) => x + 1), [left, right] = [Math.min(...columns), Math.max(...columns)];
-  return left === right ? `column ${left}` : `columns ${left} to ${right}`;
 }
 
 function Moment({moment: {number, state, played, report}, last}) {
@@ -121,7 +115,7 @@ function Review({moves, finished}) {
   </>;
 }
 
-/** The one line at the top: a hint, where the ghost goes, or why there is neither. */
+/** A hint, where the ghost goes, or why there is neither. */
 function lineOf({hint, guide, unavailable, locks}, unaided) {
   if (unavailable) return locks ? 'The coach stopped. Review tries again.' : 'Hints are unavailable in this browser.';
   return hint ?? guide ?? (unaided ? 'Test mode: no ghosts.' : 'Good placements fade the ghosts.');

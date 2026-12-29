@@ -1,4 +1,4 @@
-import {createGhostFade, createHintGate, inferLock, moveCells, streakAfter, toPosition} from './coach-rules.js';
+import {boardOf, columnsOf, createGhostFade, createHintGate, inferLock, moveCells, streakAfter, toPosition} from './coach-rules.js';
 
 const REVIEWED = 5;
 const IDLE = {hint: null, guide: null, why: null, review: null, reviewing: false, locks: 0, unavailable: false};
@@ -94,10 +94,21 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
       if (unaided) return;
     }
     answered(client.search({state: position, top: 1}, 'ghost')).then(({moves: [best]}) => {
-      if (live?.serial !== serial || !best || !fade.opacity(unaided)) return;
-      showGhosts(serial, best.line.slice(0, 2).map((move, index) =>
-        ({kind: 'ghost', piece: move.piece, cells: moveCells(move), n: index + 1})));
-      show({guide: `${best.line[0].hold ? 'Hold, then place' : 'Place'} ${best.line[0].piece} on ghost 1.`});
+      if (live?.serial !== serial || !best?.line.length || !fade.opacity(unaided)) return;
+      const [first, second] = best.line;
+      const ghosts = [{kind: 'ghost', piece: first.piece, cells: moveCells(first), n: 1}];
+      let text = `${first.hold ? 'Hold, then place' : 'Place'} ${first.piece} on ghost 1.`;
+      if (second) {
+        const cells = moveCells(second);
+        // The second move uses the rows left after the first lock.
+        if (boardOf(position).place(ghosts[0].cells).lines) {
+          text += ` Next, ${second.hold ? 'hold and ' : ''}place ${second.piece} in ${columnsOf(cells)}.`;
+        } else {
+          ghosts.push({kind: 'ghost', piece: second.piece, cells, n: 2});
+        }
+      }
+      showGhosts(serial, ghosts);
+      show({guide: text});
     }, failed(client));
   }
 
@@ -105,6 +116,7 @@ export function createPracticeCoach({client, reconnect, rank, unaided = false, s
   reset();
   return {
     spawn({serial, ...event}) {
+      if (view.guide) show({guide: null});
       const seen = toPosition(event);
       if (!seen) {live = null; decision = null; return;}
       if (event.canHold) {
