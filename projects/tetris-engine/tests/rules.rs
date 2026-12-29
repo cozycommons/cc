@@ -99,6 +99,25 @@ fn the_well_holds_twenty_garbage_rows() {
 }
 
 #[test]
+fn rise_if_no_clear_previews_friends_caps_without_mutating() {
+    let mut game = game(&[]);
+    receive(&mut game, 10);
+    let before = game.key();
+    assert_eq!(game.rise_if_no_clear(499), 0);
+    assert_eq!(game.rise_if_no_clear(500), 8);
+    assert_eq!(game.key(), before, "preview does not mutate state");
+
+    game.garbage_rows = 15;
+    assert_eq!(game.rise_if_no_clear(500), 5, "capped by the 20-row well limit");
+    game.garbage_rows = 20;
+    assert_eq!(game.rise_if_no_clear(500), 0);
+
+    game.garbage_rows = 0;
+    game.active = None;
+    assert_eq!(game.rise_if_no_clear(500), 0, "no active piece means no lock");
+}
+
+#[test]
 fn garbage_can_lift_a_stack_past_row_forty() {
     let mut game = GameState::new(Rules::tetris_friends(), 724);
     for piece in Dealer::new(723).take(10) {

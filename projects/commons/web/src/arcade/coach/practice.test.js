@@ -688,7 +688,7 @@ describe('drills', () => {
   it('cover every rank', () => {
     expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank && rulesOf(drill) === 'friends').length)).toEqual([2, 2, 2, 2]);
     expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank && rulesOf(drill) === 'league').map(({topic}) => topic)))
-      .toEqual([['half_turn'], ['garbage_timing'], ['surge', 'all_mini'], ['opener']]);
+      .toEqual([['half_turn'], ['garbage_timing'], ['surge', 'all_mini'], ['opener', 'garbage_timing']]);
   });
 
   it('are well formed', () => {
@@ -788,7 +788,55 @@ describe('drills', () => {
     const {lock: opener} = await best(league('opener'));
     expect(opener.outcome).toMatchObject({attack: 4, sent: 0, opener_cancelled: 4});
     expect(opener.position).toMatchObject({pieces_placed: 5, garbage: []});
+    const pressure = league('pressure');
+    expect(pressure.state.pieces_placed).toBe(14);
+    expect(pressure.state.garbage.reduce((sum, {lines}) => sum + lines, 0)).toBeGreaterThanOrEqual(10);
+    const {lock: held} = await best(pressure);
+    expect(held.outcome).toMatchObject({lines: 1, garbage_risen: 0});
+    expect(held.position.garbage).toEqual([
+      {lines: 6, grace_ms: 0, hole_hint: 9},
+      {lines: 4, grace_ms: 0, hole_hint: 4},
+      {lines: 1, grace_ms: 300, hole_hint: 1},
+    ]);
   });
+
+  it('caps immediate League garbage at 8 rows and agrees live and deep on SS–U pressure', async () => {
+    const {state, rank} = league('pressure');
+    const pose = await client.play({state, inputs: []});
+    expect(pose.rise_if_no_clear).toBe(8);
+    expect(leagueStatus(state, pose, rank)).toEqual(['8 garbage rows can rise at this lock', '3 more on the way']);
+
+    // Clearing defers the 11-row wave; locking without a clear lets 8 rise and leaves 3 queued.
+    const noClear = await client.play({state, inputs: ['left', 'left', 'left', 'hard_drop']});
+    expect(noClear.lock.outcome).toMatchObject({lines: 0, garbage_risen: 8});
+    expect(noClear.lock.position.garbage).toEqual([
+      {lines: 2, grace_ms: 0, hole_hint: 4},
+      {lines: 1, grace_ms: 300, hole_hint: 1},
+    ]);
+    expect(noClear.rise_if_no_clear).toBe(3);
+
+    for (const preset of ['live', 'deep']) {
+      const report = await client.explainMove({state, played: noClear.lock.played, spins: [noClear.lock.played.spin], rank, preset});
+      expect(['mistake', 'blunder']).toContain(report.estimated_advantage.grade);
+      expect(report.headline.topic).toBe('garbage_timing');
+      expect(report.best_line[0].outcome).toMatchObject({lines: 1, garbage_risen: 0});
+      expect(report.verified_continuations).toEqual(expect.arrayContaining([
+        expect.objectContaining({side: 'best', kind: 'quad', placement: 2}),
+        expect.objectContaining({side: 'best', kind: 'garbage_dug'}),
+      ]));
+    }
+
+    // A delayed front batch blocks later batches in queue order.
+    const delayed = {...state, board: [], garbage_rows: 0,
+      garbage: [{lines: 3, grace_ms: 900, hole_hint: 1}, {lines: 5, grace_ms: 0, hole_hint: 2}]};
+    const delayedPose = await client.play({state: delayed, inputs: []});
+    expect(delayedPose.rise_if_no_clear).toBe(0);
+    expect(leagueStatus(delayed, delayedPose, 'DC')).toEqual(['8 more on the way']);
+
+    // Legacy mocks without rise_if_no_clear still cap immediate rise at 8 in queue order.
+    expect(leagueStatus(state, {b2b_level: 0, surge_charge: 0}, 'DC')).toEqual(['8 garbage rows can rise at this lock', '3 more on the way']);
+    expect(leagueStatus(delayed, {b2b_level: 0, surge_charge: 0}, 'DC')).toEqual(['8 more on the way']);
+  }, 20000);
 
   it('word a League lock for the rank', async () => {
     const {lock: {outcome}} = await best(league('surge'));
@@ -801,7 +849,8 @@ describe('drills', () => {
     const {state} = league('surge'), pose = await client.play({state, inputs: []});
     expect(leagueStatus(state, pose, 'DC')).toEqual(['2 more on the way']);
     expect(leagueStatus(state, pose, 'S')).toEqual(['B2B x4', '4 lines stored for a Surge', '2 more on the way']);
-    expect(leagueStatus(league('timing').state, pose, 'DC')).toEqual(['5 garbage rows can rise at this lock', '3 more on the way']);
+    const timing = league('timing').state, timingPose = await client.play({state: timing, inputs: []});
+    expect(leagueStatus(timing, timingPose, 'DC')).toEqual(['5 garbage rows can rise at this lock', '3 more on the way']);
   });
 
   it('say when a Friends chain is alive, once the rank knows about it', async () => {
