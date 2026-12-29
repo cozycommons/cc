@@ -44,7 +44,7 @@ SELECT = {"best_value": "val_brier", "best_policy": "val_policy", "best_joint": 
 PLAN_ARGS = ("ablation", "batch_size", "buffer_mb", "epochs", "evals_per_epoch", "seed", "split_seed",
              "stage2_policy_epochs", "val_fraction", "lr", "stage2_lr", "weight_decay", "warmup", "eb_s2", "tau",
              "prior_mix", "unsearched_floor", "unsearched_weight", "root_weight", "policy_coef", "value_coef",
-             "belief_coef")
+             "belief_coef", "aux_weight", "mask_spoiled_outcomes")
 
 
 class Stopped(BaseException):
@@ -91,7 +91,7 @@ def add_target_args(parser: argparse.ArgumentParser) -> Any:
     group.add_argument("--tau", type=float, default=0.02, help="softmax temperature over shrunk Q")
     group.add_argument("--prior-mix", type=float, default=0.05, help="share of the v1 prior in the soft target")
     group.add_argument("--unsearched-floor", type=float, default=0.0,
-                       help="how much of that prior share unsearched moves keep, from 0 to 1")
+                       help="uniform probability mass distributed over unsearched legal moves in searched decisions")
     return group
 
 
@@ -124,6 +124,10 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--policy-coef", type=float, default=1.0)
     group.add_argument("--value-coef", type=float, default=1.0)
     group.add_argument("--belief-coef", type=float, default=0.25)
+    group.add_argument("--aux-weight", type=float, default=0.15,
+                       help="weight of the training-only auxiliary value head (0 disables)")
+    group.add_argument("--mask-spoiled-outcomes", action=argparse.BooleanOptionalAction, default=True,
+                       help="drop game-winner CE on rows at or before an explored ply")
     add_model_args(parser)
     add_run_args(parser)
 
@@ -169,12 +173,19 @@ def policy_target(batch: BatchV2, args: argparse.Namespace) -> PolicyTarget:
     lead = torch.where(soft[:, None], lead, 0.0)
     shrunk = lead + (q - lead) * args.eb_s2 / (args.eb_s2 + variance)
     pi = (shrunk / args.tau).masked_fill(~searched, MASKED).softmax(-1)
-    prior = pool_sum(batch.prior, batch.twin) * torch.where(searched, 1.0, args.unsearched_floor)
+    prior = pool_sum(batch.prior, batch.twin) * searched
     pi = (1.0 - args.prior_mix) * pi + args.prior_mix * prior
     # With --prior-mix 1 nothing is left if the prior is 0 on every searched move.
     total = pi.sum(1, keepdim=True)
     uniform = searched / searched.sum(1, keepdim=True).clamp(min=1)
     pi = torch.where(total > 0, pi / torch.where(total > 0, total, 1.0), uniform)
+    if args.unsearched_floor > 0.0:
+        legal_group = pool_sum(batch.act_mask.float(), batch.twin) > 0
+        unsearched = legal_group & ~searched
+        unsearched_count = unsearched.sum(1, keepdim=True)
+        unsearched_dist = unsearched / unsearched_count.clamp(min=1)
+        pi = torch.where(unsearched_count > 0,
+                         (1.0 - args.unsearched_floor) * pi + args.unsearched_floor * unsearched_dist, pi)
     hard = F.one_hot(batch.twin.gather(1, batch.chosen[:, None])[:, 0], pi.shape[1]).to(pi.dtype)
     return PolicyTarget(torch.where(soft[:, None], pi, hard), hard, soft, q, searched)
 
@@ -184,16 +195,32 @@ def policy_kl(pi: Tensor, pooled: Tensor) -> Tensor:
     return (torch.xlogy(pi, pi) - pi * F.log_softmax(pooled, -1)).sum(1)
 
 
-def value_loss(win_logits: Tensor, batch: BatchV2, root_weight: float) -> Tuple[Tensor, Tensor]:
+def value_loss(win_logits: Tensor, batch: BatchV2, root_weight: float,
+               mask_spoiled_outcomes: bool = True) -> Tuple[Tensor, Tensor]:
     """Sum and weight of the value loss. A random move spoils the result but not the search value."""
     logp = F.log_softmax(win_logits, -1)
     mass = batch.root.sum(1)
     has_root = mass > 1e-3
-    has_result = (batch.winner >= 0) & ~batch.explored
+    spoiled = batch.spoiled_outcome if (mask_spoiled_outcomes and batch.spoiled_outcome is not None) else batch.explored
+    has_result = (batch.winner >= 0) & ~spoiled
     root = -(batch.root / mass.clamp(min=1e-3)[:, None] * logp).sum(1)
     result = -logp.gather(1, batch.winner.clamp(min=0)[:, None])[:, 0]
     w_root, w_result = root_weight * has_root, (1.0 - root_weight) * has_result
     return (w_root * root + w_result * result).sum(), (w_root + w_result).sum()
+
+
+def aux_loss(aux: Optional[Tensor], batch: BatchV2) -> Tuple[Tensor, Tensor]:
+    """Sum and weight of the training-only auxiliary Huber losses (turns left and seat set swing)."""
+    if (aux is None or batch.aux_turns_left is None or batch.aux_set_swing is None
+            or batch.aux_set_swing_mask is None):
+        zero = torch.zeros((), device=batch.obs.device)
+        return zero, zero
+    turns = F.huber_loss(aux[:, 0], batch.aux_turns_left, reduction="none")
+    swing = F.huber_loss(aux[:, 1], batch.aux_set_swing, reduction="none")
+    swing_mask = batch.aux_set_swing_mask.float()
+    total = turns.sum() + (swing * swing_mask).sum()
+    weight = torch.tensor(float(len(turns)), device=aux.device) + swing_mask.sum()
+    return total, weight
 
 
 def losses(out: OutputV2, batch: BatchV2, args: argparse.Namespace) -> Dict[str, Tuple[Tensor, Tensor]]:
@@ -207,15 +234,19 @@ def losses(out: OutputV2, batch: BatchV2, args: argparse.Namespace) -> Dict[str,
     belief = F.binary_cross_entropy_with_logits(out.belief_logits, batch.belief, reduction="none")
     return {
         "policy": ((policy_kl(pi, pooled) * weight).sum(), weight.sum()),
-        "value": value_loss(out.win_logits, batch, args.root_weight),
+        "value": value_loss(out.win_logits, batch, args.root_weight, args.mask_spoiled_outcomes),
         "belief": ((belief * batch.belief_mask).sum(), batch.belief_mask.sum()),
+        "aux": aux_loss(out.aux, batch),
     }
 
 
 def _coefs(args: argparse.Namespace, stage: int) -> Dict[str, float]:
     if stage == 2:
         return {"policy": 1.0}
-    return {"policy": args.policy_coef, "value": args.value_coef, "belief": args.belief_coef}
+    coefs = {"policy": args.policy_coef, "value": args.value_coef, "belief": args.belief_coef}
+    if args.aux_weight > 0.0:
+        coefs["aux"] = args.aux_weight
+    return coefs
 
 
 def decision_scores(out: OutputV2, batch: BatchV2, args: argparse.Namespace) -> Dict[str, Tuple[Tensor, Tensor]]:
@@ -228,10 +259,16 @@ def decision_scores(out: OutputV2, batch: BatchV2, args: argparse.Namespace) -> 
     rated = soft * target.searched.gather(1, pick)[:, 0]
     gap = best.amax(1) - target.q.gather(1, pick)[:, 0]
     same = pick == batch.twin.gather(1, batch.chosen[:, None])
+    legal_group = pool_sum(batch.act_mask.float(), batch.twin) > 0
+    contested = (legal_group.sum(1) >= 2).float()
+    logp = F.log_softmax(pooled, -1)
+    probs = torch.where(legal_group, logp.exp(), 0.0)
+    entropy = (-(probs * torch.where(legal_group, logp, 0.0)).sum(1)).clamp(min=0.0)
     return {"policy_kl": (policy_kl(target.pi, pooled) * soft, soft),
             "top1": (same[:, 0].float(), torch.ones_like(soft)),
             "top1_search": ((pick[:, 0] == best.argmax(1)) * soft, soft),
-            "regret": (torch.where(rated > 0, gap, 0.0), rated)}
+            "regret": (torch.where(rated > 0, gap, 0.0), rated),
+            "policy_entropy": (entropy * contested, contested)}
 
 
 @torch.no_grad()
@@ -268,7 +305,11 @@ def validate(model: DealSuphxNetV2, data: ShardDataset, rows: np.ndarray, args: 
     decided = (winner >= 0) & ((data.flags[index] & v2.EXPLORED) == 0)
     report = calibration(prob[decided].astype(np.float64), (winner[decided] == 0).astype(np.float64),
                          data.game[index][decided])
-    row.update({"val_brier": report["brier"], "val_brier_base": report["base_rate_brier"], "val_ece": report["ece"],
+    clean = (winner >= 0) & ~data.spoiled_outcome[index]
+    clean_report = calibration(prob[clean].astype(np.float64), (winner[clean] == 0).astype(np.float64),
+                               data.game[index][clean])
+    row.update({"val_brier": report["brier"], "val_brier_clean": clean_report["brier"],
+                "val_brier_base": report["base_rate_brier"], "val_ece": report["ece"],
                 "calibration": report["bins"]})
     return row
 
@@ -463,6 +504,8 @@ def _check_args(args: argparse.Namespace) -> None:
             raise ValueError(f"--{name.replace('_', '-')} must be above 0")
     if args.save_every_minutes < 0:
         raise ValueError("--save-every-minutes must not be negative")
+    if args.aux_weight < 0:
+        raise ValueError("--aux-weight must not be negative")
 
 
 def _build(args: argparse.Namespace, data: ShardDataset) -> DealSuphxNetV2:
