@@ -26,16 +26,32 @@ function jsonResponse(data: unknown, status = 200, isPrivate = true): Response {
   });
 }
 
+const MAX_BODY_BYTES = 256 * 1024;
+
 async function parseJsonBody(request: Request): Promise<{ ok: true; data: unknown } | { ok: false; response: Response }> {
+  const tooLarge = () => ({ ok: false, response: jsonResponse({ detail: 'Payload too large' }, 413) } as const);
+  if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) return tooLarge();
+  const reader = request.body?.getReader();
+  if (!reader) return { ok: false, response: jsonResponse({ detail: 'Invalid JSON body' }, 400) };
   try {
-    const text = await request.text();
-    if (text.length > 256 * 1024) {
-      return { ok: false, response: jsonResponse({ detail: 'Payload too large' }, 413) };
+    const decoder = new TextDecoder();
+    let size = 0;
+    let text = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        void reader.cancel().catch(() => {});
+        return tooLarge();
+      }
+      text += decoder.decode(value, { stream: true });
     }
-    const data: unknown = JSON.parse(text);
-    return { ok: true, data };
+    return { ok: true, data: JSON.parse(text + decoder.decode()) };
   } catch {
     return { ok: false, response: jsonResponse({ detail: 'Invalid JSON body' }, 400) };
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -89,58 +105,63 @@ export function createColorfulRouter(service: ColorfulService) {
       return jsonResponse({ recipe: saved.record }, 200, true);
     }
 
-    const recipeRevisionsMatch = /^\/api\/colorful\/recipes\/([^/]+)\/revisions$/.exec(path);
-    if (recipeRevisionsMatch && method === 'GET') {
-      const recipeId = decodeURIComponent(recipeRevisionsMatch[1]);
-      const revisions = service.listRevisions(identity.userId, recipeId);
-      if (!revisions) {
-        return jsonResponse({ detail: 'Recipe not found' }, 404, true);
+    const recipeMatch = /^\/api\/colorful\/recipes\/([^/]+)(?:\/(revisions|share))?$/.exec(path);
+    if (recipeMatch) {
+      const resource = recipeMatch[2];
+      let recipeId: string;
+      try {
+        recipeId = decodeURIComponent(recipeMatch[1]);
+      } catch {
+        return jsonResponse({ detail: 'Invalid recipe ID encoding' }, 400);
       }
-      return jsonResponse({ revisions }, 200, true);
-    }
 
-    const recipeShareMatch = /^\/api\/colorful\/recipes\/([^/]+)\/share$/.exec(path);
-    if (recipeShareMatch) {
-      const recipeId = decodeURIComponent(recipeShareMatch[1]);
-      if (method === 'POST') {
-        const share = service.shareRecipe(identity.userId, recipeId);
-        if (!share) {
+      if (resource === 'revisions' && method === 'GET') {
+        const revisions = service.listRevisions(identity.userId, recipeId);
+        if (!revisions) {
           return jsonResponse({ detail: 'Recipe not found' }, 404, true);
         }
-        return jsonResponse({
-          token: share.token,
-          createdAt: share.createdAt,
-          shareUrl: `${url.origin}/?shared=${share.token}`,
-        }, 200, true);
+        return jsonResponse({ revisions }, 200, true);
       }
-      if (method === 'DELETE') {
-        const revoked = service.revokeShare(identity.userId, recipeId);
-        if (!revoked) {
-          return jsonResponse({ detail: 'No active share for recipe' }, 404, true);
-        }
-        return jsonResponse({ revoked: true }, 200, true);
-      }
-      return jsonResponse({ detail: 'Method not allowed' }, 405, true);
-    }
 
-    const recipeByIdMatch = /^\/api\/colorful\/recipes\/([^/]+)$/.exec(path);
-    if (recipeByIdMatch) {
-      const recipeId = decodeURIComponent(recipeByIdMatch[1]);
-      if (method === 'GET') {
-        const found = service.getRecipe(identity.userId, recipeId);
-        if (!found) {
-          return jsonResponse({ detail: 'Recipe not found' }, 404, true);
+      if (resource === 'share') {
+        if (method === 'POST') {
+          const share = service.shareRecipe(identity.userId, recipeId);
+          if (!share) {
+            return jsonResponse({ detail: 'Recipe not found' }, 404, true);
+          }
+          return jsonResponse({
+            token: share.token,
+            createdAt: share.createdAt,
+            shareUrl: `${url.origin}/?shared=${share.token}`,
+          }, 200, true);
         }
-        return jsonResponse({ recipe: found }, 200, true);
-      }
-      if (method === 'DELETE') {
-        const deleted = service.deleteRecipe(identity.userId, recipeId);
-        if (!deleted) {
-          return jsonResponse({ detail: 'Recipe not found' }, 404, true);
+        if (method === 'DELETE') {
+          const revoked = service.revokeShare(identity.userId, recipeId);
+          if (!revoked) {
+            return jsonResponse({ detail: 'No active share for recipe' }, 404, true);
+          }
+          return jsonResponse({ revoked: true }, 200, true);
         }
-        return jsonResponse({ deleted: true }, 200, true);
+        return jsonResponse({ detail: 'Method not allowed' }, 405, true);
       }
-      return jsonResponse({ detail: 'Method not allowed' }, 405, true);
+
+      if (!resource) {
+        if (method === 'GET') {
+          const found = service.getRecipe(identity.userId, recipeId);
+          if (!found) {
+            return jsonResponse({ detail: 'Recipe not found' }, 404, true);
+          }
+          return jsonResponse({ recipe: found }, 200, true);
+        }
+        if (method === 'DELETE') {
+          const deleted = service.deleteRecipe(identity.userId, recipeId);
+          if (!deleted) {
+            return jsonResponse({ detail: 'Recipe not found' }, 404, true);
+          }
+          return jsonResponse({ deleted: true }, 200, true);
+        }
+        return jsonResponse({ detail: 'Method not allowed' }, 405, true);
+      }
     }
 
     if (path === '/api/colorful/collections') {

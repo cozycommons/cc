@@ -745,7 +745,9 @@ export function importRecipesFromText(rawText: string, filename?: string): Impor
     const entries: ImportedRecipeEntry[] = parsed.recipes.map((r) => ({
       recipe: grkitRecipeToRecipeV1(r),
       format: 'grkit-txt',
-      warnings: [],
+      warnings: r.look.kind === 'effect'
+        ? ['The custom .GRF effect was mapped to "Standard". Colorful cannot reproduce the original effect.']
+        : [],
       skipped: [],
     }));
     const errors = parsed.invalidSlots.map((s) => `GRKit slot #${s.slot + 1}: ${s.error}`);

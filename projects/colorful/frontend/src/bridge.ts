@@ -1,4 +1,4 @@
-import { STARTER_RECIPES, fingerprintRecipe, type RecipeV1 } from '../../src/core/recipeV1.ts';
+import { fingerprintRecipe, type RecipeV1 } from '../../src/core/recipeV1.ts';
 import type {
   ColorfulBridge,
   RecipeRevision,
@@ -6,20 +6,6 @@ import type {
   ShareLinkInfo,
   StoredRecipe,
 } from './bridgeTypes.ts';
-
-function fallbackStarters(): readonly StoredRecipe[] {
-  const now = '2026-01-01T00:00:00.000Z';
-  return STARTER_RECIPES.map((recipe) => ({
-    id: recipe.id,
-    recipe,
-    fingerprint: fingerprintRecipe(recipe),
-    source: 'starter',
-    revisionCount: 1,
-    shareToken: null,
-    createdAt: now,
-    updatedAt: now,
-  }));
-}
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -73,12 +59,9 @@ export const colorfulBridge: ColorfulBridge = {
   },
 
   async listRecipes(): Promise<readonly StoredRecipe[]> {
-    try {
-      const data = await fetchJson<{ recipes: StoredRecipe[] }>('/api/colorful/recipes', { method: 'GET' });
-      return data.recipes;
-    } catch {
-      return fallbackStarters();
-    }
+    const data = await fetchJson<{ recipes: StoredRecipe[] }>('/api/colorful/recipes');
+    if (!Array.isArray(data.recipes)) throw new Error('Invalid library response.');
+    return data.recipes;
   },
 
   async saveRecipe(recipe: RecipeV1, note = ''): Promise<StoredRecipe> {

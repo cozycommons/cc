@@ -1,3 +1,4 @@
+@layer ui-sdk;
 @import "../../../../packages/design-system/commons/tokens.css";
 
 *,
@@ -513,6 +514,16 @@ textarea {
   border-top: 1px solid var(--border);
 }
 
+.cf-revisions {
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  max-height: 320px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--text-xs);
+}
+
 /* Library */
 .cf-page-head {
   display: flex;
@@ -639,6 +650,7 @@ textarea {
 
 .cf-status-banner {
   margin-bottom: 16px;
+  overflow-wrap: anywhere;
   padding: 10px 14px;
   border-radius: var(--radius-button);
   background: var(--link-soft);
@@ -776,14 +788,15 @@ textarea {
   inset: 0;
   z-index: 50;
   background: rgba(12, 13, 18, 0.55);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
 }
 
 .cf-modal-panel {
-  width: 100%;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  color: var(--foreground);
+  width: calc(100% - 24px);
   max-width: 680px;
   max-height: 88vh;
   overflow: auto;
@@ -791,6 +804,11 @@ textarea {
   flex-direction: column;
   gap: 14px;
   box-shadow: var(--shadow-overlay);
+}
+
+.cf-modal-panel > * {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
 }
 
 .cf-dropzone {
@@ -837,7 +855,7 @@ textarea {
   .cf-export-grid,
   .cf-ble-grid,
   .cf-score-detail-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -846,6 +864,18 @@ textarea {
   .cf-main {
     padding-left: 12px;
     padding-right: 12px;
+  }
+  .cf-page-head,
+  .cf-ble-card > .cf-card-head,
+  .cf-revisions .cf-card-head {
+    flex-wrap: wrap;
+  }
+  .cf-import-preview td {
+    display: block;
+    text-align: left;
+  }
+  .cf-import-preview td:first-child {
+    border-bottom: none;
   }
   .cf-slider-row {
     grid-template-columns: 96px 1fr 40px;

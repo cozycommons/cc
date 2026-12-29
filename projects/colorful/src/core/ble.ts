@@ -2,7 +2,7 @@ import { CAMERAS, type RecipeV1 } from './recipeV1.ts';
 
 // Ricoh GR IV BLE GATT UUIDs (Shooting service + device name registration)
 export const GR4_BLE_SHOOTING_SERVICE = '9f00f387-8345-4bbc-8b92-b87b52e3091a';
-export const GR4_BLE_CONTROL_SERVICE = 'fe3a32f8-a189-42de-a391-bc81ae4daa76';
+export const GR4_BLE_CONTROL_SERVICE = '0f291746-0c80-4726-87a7-3c501fd3b4b6';
 export const GR4_BLE_DEVICE_NAME = 'fe3a32f8-a189-42de-a391-bc81ae4daa76';
 export const GR4_BLE_WHITE_BALANCE = '2361f4ff-2c7e-4fc5-876b-f9b0efbc06fd';
 
@@ -373,24 +373,12 @@ export function describeGr4BleWbByte(wbByte: number): string {
   return WB_NAME_BY_VALUE.get(wbByte) ?? `Mode #${wbByte}`;
 }
 
-export function trimTrailingZeros(bytes: Uint8Array): Uint8Array {
-  let end = bytes.length;
-  while (end > 0 && bytes[end - 1] === 0) {
-    end -= 1;
-  }
-  return bytes.slice(0, end);
-}
-
 export function verifyGr4BleReadback(expected: Uint8Array, actual: Uint8Array): {
   readonly ok: boolean;
   readonly expectedHex: string;
   readonly actualHex: string;
 } {
-  const expTrimmed = trimTrailingZeros(expected);
-  const actTrimmed = trimTrailingZeros(actual);
-  const ok =
-    expTrimmed.length === actTrimmed.length &&
-    expTrimmed.every((byte, idx) => byte === actTrimmed[idx]);
+  const ok = expected.length === actual.length && expected.every((byte, idx) => byte === actual[idx]);
   return {
     ok,
     expectedHex: bytesToHex(expected),

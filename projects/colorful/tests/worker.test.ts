@@ -4,6 +4,7 @@ import { STARTER_RECIPES, fingerprintRecipe, type RecipeV1 } from '../src/core/r
 import { createColorfulRouter, routeWorkerRequest } from '../src/router.ts';
 import {
   ColorfulService,
+  MAX_RECIPES_PER_USER,
   colorfulIndexes,
   colorfulSchema,
   type SqlStorageAdapter,
@@ -60,7 +61,7 @@ function createTestHarness() {
     );
   };
 
-  return { db, req, close: () => db.close() };
+  return { db, req, handle, close: () => db.close() };
 }
 
 describe('Colorful Worker & SQLite DO CRUD, revisions, sharing, and auth isolation', () => {
@@ -214,6 +215,62 @@ describe('Colorful Worker & SQLite DO CRUD, revisions, sharing, and auth isolati
     expect(saveCol.status).toBe(200);
     const bCols = await h.req('/api/colorful/collections', { userId: USER_B, role: 'member' });
     expect((await bCols.json()) as { collections: unknown[] }).toEqual({ collections: [] });
+  });
+
+  it.each(['', '/share', '/revisions'])('rejects malformed recipe ID encoding on %s', async suffix => {
+    const h = createTestHarness();
+    cleanups.push(h.close);
+    const result = await h.req(`/api/colorful/recipes/%zz${suffix}`, { userId: USER_A, role: 'member' });
+    expect(result.status).toBe(400);
+    expect(await result.json()).toEqual({ detail: 'Invalid recipe ID encoding' });
+  });
+
+  it('checks declared size first and cancels oversized UTF-8 streams without reading to EOF', async () => {
+    const h = createTestHarness();
+    cleanups.push(h.close);
+    const limit = 256 * 1024;
+    const headers = { 'X-Commons-App-User': USER_A, 'X-Commons-App-Role': 'member' };
+    const url = 'https://colorful.cozycommons.dev/api/colorful/collections';
+    const declared = new Request(url, {
+      method: 'POST', headers: { ...headers, 'Content-Length': String(limit + 1) }, body: '{}',
+    });
+    expect((await h.handle(declared)).status).toBe(413);
+    expect(declared.bodyUsed).toBe(false);
+    let cancelled = false;
+    let pulls = 0;
+    const init = {
+      method: 'POST', headers, duplex: 'half',
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulls++;
+          if (pulls === 1) controller.enqueue(new TextEncoder().encode('é'.repeat(limit / 2)));
+          else if (pulls === 2) controller.enqueue(Uint8Array.of(32));
+          else controller.error(new Error('Read beyond limit'));
+        },
+        cancel() { cancelled = true; },
+      }, { highWaterMark: 0 }),
+    };
+    expect((await h.handle(new Request(url, init))).status).toBe(413);
+    expect(cancelled).toBe(true);
+    expect(pulls).toBe(2);
+    const exact = JSON.stringify({ name: 'test' }).padEnd(limit);
+    expect((await h.handle(new Request(url, { method: 'POST', headers, body: exact }))).status).toBe(200);
+  });
+
+  it('caps new recipes per user while allowing updates at the limit', async () => {
+    const h = createTestHarness();
+    cleanups.push(h.close);
+    const save = (userId: string, id: string) => h.req('/api/colorful/recipes', {
+      method: 'POST', userId, role: 'member', body: { recipe: { ...STARTER_RECIPES[0], id } },
+    });
+    for (let i = 0; i < MAX_RECIPES_PER_USER; i++) {
+      expect((await save(USER_A, `test-${i}`)).status).toBe(200);
+    }
+    const rejected = await save(USER_A, 'extra');
+    expect(rejected.status).toBe(409);
+    expect(await rejected.text()).toContain('Library limit');
+    expect((await save(USER_A, 'test-0')).status).toBe(200);
+    expect((await save(USER_B, 'extra')).status).toBe(200);
   });
 
   it('blocks /_admin/* routes and serves /health on the Worker entrypoint', async () => {

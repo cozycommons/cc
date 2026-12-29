@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { encodeGrkitRecipesTxt } from '../src/core/grkit.ts';
+import { encodeGrkitRecipesTxt, formatGrkitRecipesTxt, recipeV1ToGrkit } from '../src/core/grkit.ts';
 import { importRecipesFromText } from '../src/core/importer.ts';
 import { STARTER_RECIPES, toPortableRecipeV1, validateRecipeV1 } from '../src/core/recipeV1.ts';
 
@@ -119,6 +119,16 @@ White Balance: Daylight, A4 G2
     expect(imported.entries[0].format).toBe('grkit-txt');
     expect(imported.entries[0].recipe.look.effect).toBe('Positive Film');
     expect(imported.entries[0].recipe.wb.shift).toEqual({ a: 2, g: -1 });
+  });
+
+  it('warns about custom .GRF looks mapped to Standard', () => {
+    const { grkit } = recipeV1ToGrkit(STARTER_RECIPES[0], 'gr4');
+    const text = formatGrkitRecipesTxt([{
+      ...grkit, look: { kind: 'effect', code: 42, adjustments: [4, 4, 4, 4, 4, 4, 4, 4, 4] },
+    }]);
+    const { entries } = importRecipesFromText(text, 'RECIPES.TXT');
+    expect(entries[0].recipe.look.effect).toBe('Standard');
+    expect(entries[0].warnings[0]).toMatch(/\.GRF.*mapped to "Standard"/);
   });
 
   it('rejects prototype-polluting TOML section names and keys without mutating Object.prototype', () => {
