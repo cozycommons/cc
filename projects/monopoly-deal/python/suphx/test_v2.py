@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ctypes
+import dataclasses
 import http.server
 import io
 import itertools
@@ -459,6 +460,47 @@ class DatasetTest(Case):
                 bad.write_bytes(bad_head + raw3[v2.SHARD_HEADER.size:])
                 ShardDataset.open([bad], self.dir)
 
+    def test_mdsx3_max_samples_mid_game_tail_scan_parity(self) -> None:
+        rng = np.random.default_rng(29)
+
+        def rec(game: int, turn: int, seat: int, my_sets: int, opp_sets: int, flags: int = 0) -> bytes:
+            obs = np.zeros(v2.OBS_DIM_V3, dtype=np.float32)
+            obs[256:304] = rng.normal(size=48)
+            return pack_record(
+                obs, np.zeros((2, 64)), np.zeros((2, 5)), np.zeros(2, v2.SEARCH), np.full(2, 0.5),
+                game_id=game, chosen=0, seat=seat, winner=0, my_sets=my_sets, max_opp_sets=opp_sets, turn=turn,
+                flags=flags, root_value=[0.5, 0.5, 0, 0])
+
+        cases = (
+            ("explored_tail", [
+                rec(1, 1, 0, 0, 0, 0),
+                rec(1, 2, 1, 0, 0, 0),
+                rec(1, 5, 0, 2, 0, v2.EXPLORED),
+                rec(2, 1, 0, 0, 0, 0),
+            ], [True, True], [4 / 30, 3 / 30], [0.0, 0.0], [False, False]),
+            ("clean_tail", [
+                rec(1, 1, 0, 0, 0, 0),
+                rec(1, 2, 1, 0, 0, 0),
+                rec(1, 5, 0, 2, 0, 0),
+                rec(2, 1, 0, 0, 0, 0),
+            ], [False, False], [4 / 30, 3 / 30], [2 / 3, 0.0], [True, False]),
+        )
+        for label, blobs, want_spoiled, want_turns, want_swing, want_mask in cases:
+            with self.subTest(label):
+                shard = write_shard(self.dir / f"{label}.mdsx3", "no_mercy", 2, blobs, obs_dim=v2.OBS_DIM_V3)
+                full = ShardDataset.open([shard], self.dir)
+                with mock.patch.object(v2_dataset, "_SCAN_BYTES", 1024):
+                    cut = ShardDataset.open([shard], self.dir, max_samples=2)
+                self.assertEqual((len(cut), cut.obs_dim), (2, v2.OBS_DIM_V3))
+                self.assertEqual(cut.spoiled_outcome.tolist(), full.spoiled_outcome[:2].tolist())
+                self.assertEqual(cut.spoiled_outcome.tolist(), want_spoiled)
+                np.testing.assert_allclose(cut.aux_turns_left, full.aux_turns_left[:2], atol=0.0)
+                np.testing.assert_allclose(cut.aux_turns_left, want_turns, atol=1e-6)
+                np.testing.assert_allclose(cut.aux_set_swing, full.aux_set_swing[:2], atol=0.0)
+                np.testing.assert_allclose(cut.aux_set_swing, want_swing, atol=1e-6)
+                self.assertEqual(cut.aux_set_swing_mask.tolist(), full.aux_set_swing_mask[:2].tolist())
+                self.assertEqual(cut.aux_set_swing_mask.tolist(), want_mask)
+
 
 class ModelTest(Case):
     def test_shapes_for_every_table(self) -> None:
@@ -640,6 +682,57 @@ class ModelTest(Case):
         save_checkpoint(v3_pt, v3_model, {"ruleset": "no_mercy"}, {})
         with self.assertRaises(ValueError):
             warm_start(v3_pt, obs_dim=v2.OBS_DIM_V2)
+
+    def test_warm_start_v1_to_v3_zeroes_tail_and_rejects_mdsw3_shrink(self) -> None:
+        old = DealSuphxNet(ModelConfig(2, **SMALL)).eval()
+        with torch.no_grad():
+            old.trunk[0].weight.normal_()
+            for head in (old.scorer, old.value_head, old.belief_head):
+                head[-1].weight.normal_(std=0.2)
+        self.assertGreater(int(old.trunk[0].weight[:, 226:256].count_nonzero()), 0)
+
+        v1_pt = self.dir / "v1.pt"
+        save_v1(v1_pt, old, {"ruleset": "no_mercy"}, {})
+        v1_mdsw = self.dir / "v1.mdsw"
+        v1_mdsw.write_bytes(export_weights.pack(old.state_dict(), old.config, "no_mercy", "fp32"))
+
+        batch = probe_batch(2, obs_dim=v2.OBS_DIM_V3, seed=55)
+        v1_obs = batch.obs[:, :256].clone()
+        v1_obs[:, 226:] = 0.0
+        with torch.no_grad():
+            want = old(v1_obs, batch.acts, batch.act_mask)
+
+        for source in (v1_pt, v1_mdsw):
+            with self.subTest(source=source.name):
+                upgraded, meta = warm_start(source, obs_dim=v2.OBS_DIM_V3)
+                upgraded.eval()
+                self.assertEqual(meta["ruleset"], "no_mercy")
+                self.assertEqual(upgraded.config.obs_dim, v2.OBS_DIM_V3)
+                self.assertEqual(tuple(upgraded.trunk[0].weight.shape), (SMALL["hidden"], v2.OBS_DIM_V3))
+                self.assertTrue(torch.equal(upgraded.trunk[0].weight[:, :226], old.trunk[0].weight[:, :226]))
+                self.assertEqual(int(upgraded.trunk[0].weight[:, 226:304].count_nonzero()), 0)
+                with torch.no_grad():
+                    got = upgraded(batch.obs, batch.acts, batch.codes, batch.act_mask)
+                torch.testing.assert_close(got.logits, want.logits)
+                torch.testing.assert_close(got.win_logits, old.win_logits(want.trunk))
+                torch.testing.assert_close(got.belief_logits, want.belief_logits)
+
+        v3_mdsw = self.dir / "v3.mdsw3"
+        v3_mdsw.write_bytes(v2_export.pack(upgraded.state_dict(), upgraded.config, "no_mercy", "fp32"))
+        cfg, meta, _ = v2_export.read_weights(v3_mdsw.read_bytes())
+        self.assertEqual((meta["version"], cfg.obs_dim), (3, v2.OBS_DIM_V3))
+        with self.assertRaisesRegex(ValueError, "cannot shrink"):
+            warm_start(v3_mdsw, obs_dim=v2.OBS_DIM_V2)
+
+    def test_warm_start_expansion_missing_trunk_weight_raises_value_error(self) -> None:
+        model = DealSuphxNetV2(ModelConfigV2(2, **SMALL))
+        corrupt = self.dir / "corrupt.pt"
+        save_checkpoint(corrupt, model, {"ruleset": "no_mercy"}, {})
+        payload = torch.load(corrupt, map_location="cpu", weights_only=True)
+        payload["state"].pop("trunk.0.weight")
+        torch.save(payload, corrupt)
+        with self.assertRaisesRegex(ValueError, r"trunk\.0\.weight"):
+            warm_start(corrupt, obs_dim=v2.OBS_DIM_V3)
 
 
 class LossTest(Case):
@@ -1198,6 +1291,71 @@ class ExportTest(Case):
         self.assertEqual(cli.main(["check-v2", "--data", str(out / "synthetic.mdsx2"), "--weights", weights,
                                    "--checkpoint", str(out / "best_ship.pt")]), 0)
 
+    def test_cli_fast_rollout_and_cfr_lab_dispatch(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()) as help_out:
+            with self.assertRaises(SystemExit) as exited:
+                cli.main(["fast-rollout", "--help"])
+        self.assertEqual(exited.exception.code, 0)
+        self.assertIn("--shards", help_out.getvalue())
+        self.assertIn("--state-hidden", help_out.getvalue())
+
+        with mock.patch.object(cli.fast_rollout, "main", return_value=0) as mocked_fr:
+            self.assertEqual(cli.main(["fast-rollout", "--smoke", "--out", str(self.dir / "fr")]), 0)
+        mocked_fr.assert_called_once_with(["--smoke", "--out", str(self.dir / "fr")])
+
+        with contextlib.redirect_stdout(io.StringIO()) as cfr_help:
+            with self.assertRaises(SystemExit) as exited:
+                cli.main(["cfr-lab", "--help"])
+        self.assertEqual(exited.exception.code, 0)
+        self.assertIn("--iterations", cfr_help.getvalue())
+        self.assertIn("--json", cfr_help.getvalue())
+
+        @dataclasses.dataclass(frozen=True)
+        class FakeRegime:
+            name: str
+            dcfr_exploitability: float
+            ev_gain_vs_br_pp: float
+
+        @dataclasses.dataclass(frozen=True)
+        class FakeSummary:
+            regimes: tuple[FakeRegime, ...]
+            mean_ev_gain_vs_br_pp: float
+            max_dcfr_exploitability: float
+
+        fake_summary = FakeSummary(
+            regimes=(FakeRegime(name="1-JSN bait", dcfr_exploitability=1e-4, ev_gain_vs_br_pp=4.25),),
+            mean_ev_gain_vs_br_pp=4.25,
+            max_dcfr_exploitability=1e-4,
+        )
+        seen_iters: list[int] = []
+
+        def fake_compare(*, iterations: int = 200) -> FakeSummary:
+            seen_iters.append(iterations)
+            return fake_summary
+
+        fake_lab = SimpleNamespace(
+            compare_determinized_vs_dcfr=fake_compare,
+            format_benchmark_report=lambda s: f"DCFR report: +{s.mean_ev_gain_vs_br_pp:.2f} pp",
+        )
+        with mock.patch.object(cli, "_load_cfr_subgame_lab", return_value=fake_lab):
+            with contextlib.redirect_stdout(io.StringIO()) as json_stdout:
+                self.assertEqual(cli.main(["cfr-lab", "--json"]), 0)
+            parsed = json.loads(json_stdout.getvalue())
+            self.assertEqual(parsed["mean_ev_gain_vs_br_pp"], 4.25)
+            self.assertEqual(parsed["regimes"][0]["name"], "1-JSN bait")
+
+            out_json = self.dir / "cfr_summary.json"
+            with contextlib.redirect_stdout(io.StringIO()) as report_stdout:
+                self.assertEqual(cli.main(["cfr-lab", "--iterations", "25", "--json", str(out_json)]), 0)
+            self.assertIn("DCFR report: +4.25 pp", report_stdout.getvalue())
+            self.assertEqual(json.loads(out_json.read_text()), parsed)
+        self.assertEqual(seen_iters, [200, 25])
+
+        missing = ModuleNotFoundError("no module", name=f"{cli.__package__}.cfr_subgame_lab")
+        with mock.patch.object(cli.importlib, "import_module", side_effect=missing):
+            with self.assertRaisesRegex(RuntimeError, "cfr_subgame_lab"):
+                cli.main(["cfr-lab", "--json"])
+
     def test_mdsw3_export_read_and_check_parity(self) -> None:
         model = random_fusion(DealSuphxNetV2(ModelConfigV2(2, obs_dim=v2.OBS_DIM_V3)))
         with torch.no_grad():
@@ -1289,6 +1447,7 @@ class ScorecardTest(Case):
         result = self.score("--data", str(path), "--models", *models, "--all-rows", "--batch-size", "50",
                             "--json", str(self.dir / "out.json"))
         table = result["phases"]
+        self.assertEqual(result["obs_dim"], v2.OBS_DIM_V2)
         self.assertEqual(result["baseline"], "v1.mdsw")
         self.assertEqual({name: row["decisions"] for name, row in table.items()},
                          {"overall": 240, **{name: 40 for name in v2_scorecard.PHASES}, "tight_race": 40})
@@ -1371,6 +1530,7 @@ class ScorecardTest(Case):
             "--all-rows", "--batch-size", "64",
         )
         overall = result["phases"]["overall"]["models"]
+        self.assertEqual(result["obs_dim"], v2.OBS_DIM_V3)
         self.assertEqual(set(overall), {"v2.mdsw2", "v1.mdsw", "v3_step0.mdsw3", "v3_trained.mdsw3"})
         # Step-0 warm-started MDSW3 matches parent MDSW2 identically on the exact same 304-dim shard.
         for metric in v2_scorecard.METRICS:
@@ -1432,12 +1592,14 @@ elif command == "exec":
     for line in disk(vm, "inputs.sha256").read_text().splitlines():
         want, name = line.split()
         assert hashlib.sha256(disk(vm, name).read_bytes()).hexdigest() == want
-    games, first = re.search(r"no_mercy 2 (\\d+) .*--first-game (\\d+)", disk(vm, "run.sh").read_text()).groups()
+    script = disk(vm, "run.sh").read_text()
+    games, first = re.search(r"no_mercy 2 (\\d+) .*--first-game (\\d+)", script).groups()
     if first in faults.get("broken_games", []) or claim("exec_fails"):
         fail(exitCode=1)
+    out_zst = "shard.mdsx3.zst" if "shard.mdsx3.zst" in script else "shard.mdsx2.zst"
     data = f"shard {first} {games}".encode()
-    disk(vm, "shard.mdsx2.zst").write_bytes(data)
-    disk(vm, "shard.sha256").write_text(hashlib.sha256(data).hexdigest() + "  shard.mdsx2.zst\\n")
+    disk(vm, out_zst).write_bytes(data)
+    disk(vm, "shard.sha256").write_text(hashlib.sha256(data).hexdigest() + f"  {out_zst}\\n")
     disk(vm, "report.txt").write_text(json.dumps({"games": int(games), "samples": 7}) + "\\n")
 elif args[1] == "put":
     disk(args[2], args[4]).write_bytes(Path(args[3]).read_bytes())
@@ -1663,11 +1825,63 @@ class FleetTest(Case):
     def test_the_remote_scripts_parse(self) -> None:
         parser = argparse.ArgumentParser()
         fleet.add_args(parser)
-        for source in ("--binary", "--source"):
-            args = parser.parse_args(["no_mercy", "2", "9", source, "x", "--model", "m", "--out", "o"])
-            text = fleet.run_script(args, fleet.Shard("s", 0, 9))
-            subprocess.run(["bash", "-n"], input=text, text=True, check=True)
-            self.assertIn(f"{'./source/target/release/' if source == '--source' else './'}md-arena", text)
+        for obs_ver in ("2", "3"):
+            for source in ("--binary", "--source"):
+                args = parser.parse_args([
+                    "no_mercy", "2", "9", "--obs-version", obs_ver, source, "x", "--model", "m", "--out", "o"])
+                text = fleet.run_script(args, fleet.Shard("s", 0, 9))
+                subprocess.run(["bash", "-n"], input=text, text=True, check=True)
+                self.assertIn(f"{'./source/target/release/' if source == '--source' else './'}md-arena", text)
+                self.assertIn(f"shard.mdsx{obs_ver}.zst", text)
+
+    def test_obs_version_3_seed_flags_and_full_run(self) -> None:
+        # Dry-run defaults to disjoint Gen 3 seed 20261229, passes --v3, and names .mdsx3.zst shards.
+        self.assertEqual(self.run_fleet("--dry-run", "--obs-version", "3"), 0)
+        self.assertIn("--seed 20261229 ", self.text)
+        self.assertIn("--v3", self.text)
+        self.assertIn("shard.mdsx3", self.text)
+        self.assertIn("shard.mdsx3.zst", self.text)
+        self.assertIn("job=md-export-v3", self.text)
+        self.assertIn("no_mercy-2p-s20261229-g000000000-n4.mdsx3.zst", self.text)
+        self.assertNotIn("20261226", self.text)
+        self.assertNotIn("20261228", self.text)
+        self.assertNotIn(".mdsx2", self.text)
+
+        # Explicit --seed overrides 20261229, and --v3 is not duplicated when already in --export-flags.
+        self.assertEqual(self.run_fleet("--dry-run", "--obs-version", "3", "--seed", "20270001",
+                                        "--export-flags", "--v3 --engine gen2"), 0)
+        self.assertIn("--seed 20270001 ", self.text)
+        self.assertEqual(self.text.count("--v3"), 1)
+
+        # Full mocked run with --obs-version 3 preserves Rig /api/boat/admit and boat stop.
+        self.assertEqual(self.run_fleet("--obs-version", "3"), 0, self.text)
+        manifest = json.loads((self.dir / "out" / "manifest.json").read_text())
+        self.assertEqual(manifest["plan"]["obs_version"], 3)
+        self.assertEqual(manifest["plan"]["seed"], fleet.DEFAULT_SEED_V3)
+        self.assertIn("--v3", manifest["plan"]["command"])
+        self.assertEqual(len(manifest["shards"]), 3)
+        self.assertTrue(all(name.endswith(".mdsx3.zst") for name in manifest["shards"]))
+        self.assert_no_vm_left()
+        self.assertEqual(len(self.calls("stop")), 3)
+        self.assertEqual(len(self.asked), 3)
+        self.assertIn("project=cozy-commons&kind=dev&need_vms=1", self.asked[0][0])
+        for fork in self.calls("fork"):
+            self.assertIn("job=md-export-v3", fork)
+
+        # Reusing a v3 output directory for v2 must fail fast.
+        with self.assertRaisesRegex(ValueError, "obs_version"):
+            self.run_fleet("--obs-version", "2")
+
+        # Legacy v2 manifest without an obs_version key still resumes cleanly under default --obs-version 2.
+        shutil.rmtree(self.dir / "out")
+        self.assertEqual(self.run_fleet(), 0, self.text)
+        mpath = self.dir / "out" / "manifest.json"
+        legacy = json.loads(mpath.read_text())
+        legacy["plan"].pop("obs_version", None)
+        mpath.write_text(json.dumps(legacy, indent=2) + "\n")
+        forks_before = len(self.calls("fork"))
+        self.assertEqual(self.run_fleet(), 0, self.text)
+        self.assertEqual(len(self.calls("fork")), forks_before)
 
 
 if __name__ == "__main__":

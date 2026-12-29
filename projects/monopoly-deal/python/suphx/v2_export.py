@@ -29,7 +29,7 @@ def _shapes(config: ModelConfigV2) -> Dict[str, Tuple[int, ...]]:
 
 
 def fusion_tensors(d: int) -> List[Tuple[str, Tuple[int, ...]]]:
-    """Name and shape of the tensors that `MDSW2` adds, in file order."""
+    """Name and shape of the tensors that `MDSW2`/`MDSW3` add, in file order."""
     return [
         ("target_proj.weight", (d, BELIEF_PER_SLOT + v2.OPPONENT_WIDTH)), ("target_proj.bias", (d,)),
         ("emb_color_from.weight", (v2.NUM_COLOR_CODES, d)), ("emb_color_to.weight", (v2.NUM_COLOR_CODES, d)),
