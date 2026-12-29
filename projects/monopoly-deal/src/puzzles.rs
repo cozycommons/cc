@@ -1,4 +1,4 @@
-//! Thirty fixed positions, at least three per theme, each with one right idea.
+//! Thirty-seven fixed positions, at least three per theme, each with one right idea.
 //!
 //! A test holds every answer to the engine's own judgment: the solution has to beat all other moves
 //! by a clear margin, with the planner alone and with the shipped networks.
@@ -209,7 +209,7 @@ fn pays_bill(s: &GameState, a: Action, value: u8) -> bool {
     s.catalog[id as usize].kind == Money(value)
 }
 
-pub static PUZZLES: [Puzzle; 30] = [
+pub static PUZZLES: [Puzzle; 37] = [
     // Comeback
     Puzzle {
         id: "salvage-repossess",
@@ -760,6 +760,187 @@ pub static PUZZLES: [Puzzle; 30] = [
                 .props(2, Red, 1).props(2, Railroad, 1).bank(2, &[Money(2)]).hidden(2, 4)
         },
         solves: |_, a| matches!(a, Action::PlaySlyDeal { target: 2, color: Red, .. }),
+    },
+    // Confirmed No Mercy rules
+    Puzzle {
+        id: "nomercy-jsn-two-sets",
+        rating: 1335,
+        title: "Guard Two Sets",
+        category: "jsn",
+        ruleset: NoMercy,
+        players: 2,
+        prompt: "You have two full sets and $4M in the Bank. Your rival plays Repossession to strip your table down to one card. Do you spend your Just Say No?",
+        hint: "Count how many full sets survive if you let Repossession land.",
+        explanation: "Play Just Say No. With two full sets already down, you are one step from winning and cannot afford to have your board wiped. In No Mercy, blocking any threat your Bank cannot cover when you hold two full sets adds almost 9 points of win rate.",
+        build: |b| {
+            b.group(0, DarkBlue, &[Property(DarkBlue), DualWild(Green, DarkBlue)])
+                .group(0, Utility, &[Property(Utility), DualWild(Railroad, Utility)])
+                .props(0, Red, 1).group(0, Railroad, &[Property(Railroad), DualWild(Green, Railroad)])
+                .bank(0, &[Money(4)])
+                .hand(0, &[JustSayNo, DealBreaker, PassGoGoGo, Money(4), Property(Orange)])
+                .props(1, LightBlue, 2).props(1, Red, 1).props(1, Green, 1).props(1, Utility, 1)
+                .group(1, Yellow, &[DualWild(Red, Yellow)])
+                .group(1, Railroad, &[DualWild(LightBlue, Railroad)])
+                .bank(1, &[Money(15), Money(5), Money(4), Money(3), Money(1), TaxCollector, Shack, UnfairTrade])
+                .hidden(1, 3)
+                .discard(&[Repossession])
+                .attacked(PendingEffect::Repossession, 1)
+                .turn(13, 1)
+        },
+        solves: |_, a| matches!(a, Action::PlayJsn { .. }),
+    },
+    Puzzle {
+        id: "nomercy-jsn-pay-rent",
+        rating: 1360,
+        title: "Pay the Small Rent",
+        category: "jsn",
+        ruleset: NoMercy,
+        players: 4,
+        prompt: "You have two full sets and $4M in the Bank. Seat 1 charges $4M rent while you hold one Just Say No. Do you block or pay?",
+        hint: "Your Bank covers the bill, so what leaves your table if you pay?",
+        explanation: "Accept and pay the $4M from your Bank. None of your properties move, you take no Debt Chip, and you keep Just Say No for a real set breaker. In No Mercy, letting covered bills of $5M or less through instead of spending a shield adds over 5 points of win rate.",
+        build: |b| {
+            b.group(0, Red, &[Property(Red), DualWild(Red, Yellow), DualWild(Red, Yellow)]).shack(0, Red)
+                .props(0, DarkBlue, 2).props(0, Green, 2).props(0, Yellow, 1).props(0, Railroad, 1).props(0, Utility, 1)
+                .group(0, Orange, &[Property(Orange), DualWild(Pink, Orange)])
+                .group(0, Brown, &[DualWild(LightBlue, Brown)])
+                .bank(0, &[Money(4)])
+                .hand(0, &[Repossession, JustSayNo, TaxCollector])
+                .props(1, Red, 1).hidden(1, 5)
+                .bank(2, &[Money(5), Money(4), Money(4), Money(2), Money(2), Money(1), Money(1), DualRent(Railroad, Utility)]).hidden(2, 2)
+                .bank(3, &[WildDoubleRent]).hidden(3, 1)
+                .discard(&[WildRent])
+                .attacked(PendingEffect::ChargeRent { amount: 4 }, 1)
+                .turn(13, 1)
+        },
+        solves: |_, a| a == Action::AcceptEffect,
+    },
+    Puzzle {
+        id: "nomercy-jsn-pay-yoink",
+        rating: 1460,
+        title: "Pay the Big Yoink",
+        category: "jsn",
+        ruleset: NoMercy,
+        players: 2,
+        prompt: "Your rival has two full sets and plays Yoink! for $10M. Your Bank holds $14M, and you have one Just Say No. Block it or pay?",
+        hint: "Can you cover all $10M in cash without losing a property or taking a Debt Chip?",
+        explanation: "Accept and pay the $10M from your Bank. Cash can be rebuilt, while Just Say No protects your comeback and stops a winning steal. Even on charges of $6M or more in No Mercy, paying when your Bank covers the whole bill adds nearly 4 points of win rate.",
+        build: |b| {
+            b.props(0, DarkBlue, 2).props(0, Brown, 1).props(0, Utility, 1)
+                .bank(0, &[Money(3), Money(3), Money(2), Money(2), Money(1), Money(1), Money(1), DualDoubleRent(Red, Yellow)])
+                .hand(0, &[DealBreaker, UnfairTrade, JustSayNo])
+                .group(1, Pink, &[Property(Pink), DualWild(Pink, Orange), RainbowWild])
+                .group(1, Green, &[Property(Green), Property(Green), DualWild(Green, DarkBlue)])
+                .props(1, Yellow, 2).shack(1, Yellow).props(1, Railroad, 2).props(1, LightBlue, 1).props(1, Utility, 1)
+                .bank(1, &[Money(10), Money(5), UnfairTrade])
+                .hidden(1, 3)
+                .discard(&[Yoink])
+                .attacked(PendingEffect::Yoink { amount: 10 }, 1)
+                .turn(14, 1)
+        },
+        solves: |_, a| a == Action::AcceptEffect,
+    },
+    Puzzle {
+        id: "nomercy-settle-keep-go-again",
+        rating: 1485,
+        title: "Keep Your Extra Turn",
+        category: "debt",
+        ruleset: NoMercy,
+        players: 4,
+        prompt: "You owe a Debt Chip to seat 1 and must hand over a card from your hand. Go Again only banks for $1M as a gift. What do you give?",
+        hint: "Think about what Go Again is worth in your own hand on your turn, not just what it gives them.",
+        explanation: "Give the $2M bill and keep Go Again. Even though a gifted Go Again only gives them $1M in the Bank, giving up an extra turn costs you far more than $2M. In No Mercy, paying a Debt Chip with a small bill instead of Go Again adds almost 7 points of win rate.",
+        build: |b| {
+            b.props(0, Pink, 1).props(0, Yellow, 1).props(0, Green, 1).props(0, Railroad, 1).props(0, Utility, 1)
+                .hand(0, &[MarketCrash, GoAgain, Money(2)])
+                .props(1, LightBlue, 1).props(1, Pink, 1).props(1, DarkBlue, 1).props(1, Railroad, 2)
+                .bank(1, &[Money(5), Money(4), Money(4), Money(2), Money(2), Money(1), Money(1), Shack, DualRent(Pink, Orange), DualDoubleRent(Brown, LightBlue), JustSayNo])
+                .hidden(1, 6)
+                .props(2, Brown, 1).group(2, LightBlue, &[Property(LightBlue), DualWild(LightBlue, Brown)])
+                .props(2, Orange, 1).props(2, Red, 1).props(2, Yellow, 1).props(2, Railroad, 1).props(2, Utility, 1)
+                .bank(2, &[Money(15), Money(5), DualRent(Railroad, Utility), DualRent(Green, DarkBlue)])
+                .hidden(2, 4)
+                .props(3, Red, 1).props(3, Green, 1).props(3, DarkBlue, 1)
+                .hidden(3, 3)
+                .owing(1).turn(21, 3)
+        },
+        solves: |s, a| gives(s, a, Money(2)),
+    },
+    Puzzle {
+        id: "nomercy-settle-keep-breaker",
+        rating: 1510,
+        title: "Keep the Deal Breaker",
+        category: "debt",
+        ruleset: NoMercy,
+        players: 2,
+        prompt: "You owe a Debt Chip and have no full sets, so your rival cannot use Deal Breaker on you right now. Which card do you hand over?",
+        hint: "A card that looks safe to give away can still be the strongest card in your own hand.",
+        explanation: "Give the $2M bill and keep Deal Breaker. Even when they have no full set to steal from you, handing over Deal Breaker gives them $3M and throws away a set breaker you can use on them. In No Mercy, paying a Debt Chip with a small bill instead of Deal Breaker adds over 4 points of win rate.",
+        build: |b| {
+            b.props(0, Green, 2).props(0, Yellow, 1).props(0, Railroad, 1)
+                .bank(0, &[TaxCollector, Money(4), Money(3), Money(2)])
+                .hand(0, &[DualDoubleRent(Railroad, Utility), DualWild(Pink, Orange), Property(Railroad), RainbowWild, Money(2), Property(Utility), DealBreaker, Shack])
+                .group(1, LightBlue, &[Property(LightBlue), Property(LightBlue), DualWild(LightBlue, Railroad)])
+                .props(1, Brown, 1).props(1, Pink, 1).props(1, Orange, 1).props(1, Red, 2).props(1, Yellow, 1).props(1, DarkBlue, 1).props(1, Railroad, 2)
+                .group(1, Utility, &[DualWild(Railroad, Utility)])
+                .bank(1, &[Money(10), Money(2), Money(1), Money(1), DualRent(Red, Yellow)])
+                .hidden(1, 2)
+                .owing(1).turn(18, 3)
+        },
+        solves: |s, a| gives(s, a, Money(2)),
+    },
+    Puzzle {
+        id: "nomercy-go-again-last-play",
+        rating: 1385,
+        title: "Take the Extra Turn",
+        category: "opening",
+        ruleset: NoMercy,
+        players: 2,
+        prompt: "One play left on your turn. You hold Go Again alongside properties and cash. Do you play Go Again or make a quiet play?",
+        hint: "Spending your last play on Go Again starts a fresh turn with new cards and three plays.",
+        explanation: "Play Go Again right now. Trading your last play for Go Again gives you a fresh draw and three new plays before your rival acts, instead of ending your turn on one quiet card. In No Mercy, playing Go Again on your last play adds almost 5 points of win rate overall and over 15 points once you have a full set.",
+        build: |b| {
+            b.props(0, Brown, 2)
+                .props(0, Orange, 1).props(0, Red, 1).props(0, Green, 1).props(0, Railroad, 1)
+                .bank(0, &[Money(5), Money(2), Money(2), Money(1), Money(1), TaxCollector])
+                .hand(0, &[GoAgain, Property(Pink), Property(LightBlue), Property(Railroad), Money(5)])
+                .props(1, Yellow, 3).props(1, LightBlue, 2).props(1, Pink, 1)
+                .group(1, Orange, &[Property(Orange), DualWild(Pink, Orange)]).shack(1, Orange)
+                .props(1, Green, 1).props(1, Railroad, 2)
+                .bank(1, &[Money(10), Money(4), Money(4), Money(2), Money(2), Money(1), Money(1), Shack, TaxCollector])
+                .hidden(1, 3)
+                .turn(14, 1)
+        },
+        solves: |_, a| matches!(a, Action::PlayGoAgain { .. }),
+    },
+    Puzzle {
+        id: "nomercy-unfair-trade-swap",
+        rating: 1260,
+        title: "Swap the Bigger Bank",
+        category: "salvage",
+        ruleset: NoMercy,
+        players: 4,
+        prompt: "Your Bank holds $4M while seat 1 is sitting on $43M. You hold Unfair Trade alongside properties and cash. What is your first play?",
+        hint: "Banking Unfair Trade gives you $4M, while playing it swaps the two Banks.",
+        explanation: "Play Unfair Trade on seat 1. Swapping a $4M Bank for $43M flips who can absorb Yoink! and doubled rents while locking down your two full sets. In No Mercy, swapping whenever a rival leads your Bank by $5M or more beats banking Unfair Trade by over 4 points of win rate.",
+        build: |b| {
+            b.group(0, Red, &[Property(Red), DualWild(Red, Yellow), RainbowWild])
+                .group(0, Green, &[Property(Green), Property(Green), DualWild(Green, Railroad)])
+                .props(0, Orange, 1)
+                .bank(0, &[Money(3), DualDoubleRent(Brown, LightBlue)])
+                .hand(0, &[UnfairTrade, Property(Railroad), DualDoubleRent(Pink, Orange), Property(Brown), Money(10)])
+                .props(1, LightBlue, 2).props(1, Pink, 2).group(1, Orange, &[Property(Orange), DualWild(Pink, Orange)])
+                .props(1, Red, 1).props(1, Yellow, 2).props(1, DarkBlue, 1).props(1, Railroad, 2).props(1, Utility, 1)
+                .bank(1, &[Money(15), Money(5), Money(4), Money(4), Money(3), Money(3), Money(2), Money(2), Money(2), Money(1), Money(1), GoAgain])
+                .hidden(1, 3)
+                .bank(2, &[Money(5)]).hidden(2, 6)
+                .group(3, Orange, &[DualWild(Pink, Orange)])
+                .group(3, Yellow, &[DualWild(Red, Yellow)])
+                .group(3, Utility, &[DualWild(Railroad, Utility)])
+                .bank(3, &[Money(2)]).hidden(3, 1)
+                .turn(22, 3)
+        },
+        solves: |_, a| matches!(a, Action::PlayUnfairTrade { target: 1, .. }),
     },
 ];
 

@@ -1792,8 +1792,8 @@ mod tests {
         let info = ask(&mut engine, r#"{"cmd":"info"}"#);
         assert_eq!(rows(&info, "bot_tiers").len(), 5);
         let catalog = rows(&info, "puzzles");
-        assert_eq!(catalog.len(), 30);
-        assert_eq!((num(&catalog[0], "rating"), num(&catalog[29], "rating")), (1050.0, 1700.0));
+        assert_eq!(catalog.len(), 37);
+        assert_eq!((num(&catalog[0], "rating"), num(&catalog[36], "rating")), (1050.0, 1700.0));
         assert!(catalog.windows(2).all(|p| num(&p[0], "rating") < num(&p[1], "rating")));
         for p in catalog {
             assert_eq!(num(p, "rating"), Puzzle::find(p.get_str("id").unwrap()).unwrap().rating as f64);
