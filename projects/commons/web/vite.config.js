@@ -173,6 +173,8 @@ export default defineConfig(({ mode }) => {
       // and defaults to Safari 16, which would drop those browsers.
       target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
       manifest: true,
+      // Safari before 17 and Firefox before 115 then load the entry's imports one step later. Every page is 400 bytes smaller.
+      modulePreload: { polyfill: false },
       rollupOptions: {
         input: ['index.html', 'fantasy.html', 'workout-canvas.html'].map((name) => path.resolve(__dirname, name)),
         output: {
