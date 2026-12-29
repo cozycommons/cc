@@ -694,7 +694,7 @@ function bindCoop(player, audioTap) {
       if (stopCurrent === stop) stopCurrent = null;
       clearTimeout(gatherTimer);
       clearTimeout(recoverTimer);
-      for (const code of [...held]) press(code, false);
+      for (const code of held) press(code, false);
       audioCapture?.stop();
       audioCapture = null;
       stream?.getTracks().forEach(track => track.stop());
@@ -729,7 +729,7 @@ function bindCoop(player, audioTap) {
             peer.iceConnectionState === 'failed') stop();
         else if (peer.connectionState === 'disconnected') {
           // Player 2 must not keep walking or shooting while their keys cannot arrive.
-          for (const code of [...held]) press(code, false);
+          for (const code of held) press(code, false);
           recoverTimer = setTimeout(stop, COOP_RECOVER_MS);
         }
       };
