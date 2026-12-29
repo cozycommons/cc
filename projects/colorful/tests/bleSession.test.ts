@@ -385,4 +385,49 @@ describe('simulated GR IV GATT', () => {
     expect(saved?.data[55]).toBe(200);
     expect(values.size).toBeGreaterThan(0);
   });
+
+  it('keeps V1 as the pending default when Write A -> Restore V1 -> Write B fails -> Retry B', async () => {
+    const { session, store, device, values, failWrites } = await simulate();
+    const v1 = {
+      data: values.get(GR4_BLE_SLOT_DATA[3])!.slice(),
+      name: values.get(GR4_BLE_SLOT_NAMES[3])!.slice(),
+      wb: values.get(GR4_BLE_WHITE_BALANCE)!.slice(),
+    };
+    const recipeB = { ...recipe, name: 'Recipe B', look: { ...recipe.look, effect: 'Negative Film' } };
+
+    // 1. Write A succeeds; V1 backed up and pending cleared.
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, action, store, vi.fn())).verified).toBe(true);
+
+    // 2. Restore V1 succeeds.
+    const v1Backup = loadBackup(store, device, 3);
+    expect(v1Backup).toMatchObject(v1);
+    if (!v1Backup) throw new Error('Missing V1 backup');
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, { kind: 'restore', backup: v1Backup }, store, vi.fn())).verified).toBe(true);
+
+    // 3. Write B fails halfway after writing data; V1 must be marked pending and stay the default.
+    failWrites.add(GR4_BLE_SLOT_NAMES[3]);
+    await session.unlock(vi.fn());
+    await expect(session.apply(3, { kind: 'write', recipe: recipeB }, store, vi.fn())).rejects.toThrow('Write interrupted');
+    expect(loadBackup(store, device, 3)).toMatchObject(v1);
+
+    // 4. Retry B succeeds; both onBackup and loadBackup must still select V1 (not the half-written slot or A).
+    failWrites.clear();
+    const onRetryBackup = vi.fn();
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, { kind: 'write', recipe: recipeB }, store, onRetryBackup)).verified).toBe(true);
+    expect(onRetryBackup).toHaveBeenCalledWith(expect.objectContaining(v1));
+    expect(loadBackup(store, device, 3)).toMatchObject(v1);
+  });
+
+  it('skips corrupt backup entries without blocking listing or new writes and preserves raw corrupt JSON', async () => {
+    const { session, store, device } = await simulate();
+    store.setItem('colorful.gr4.backups.v2', JSON.stringify([{ bad: true }]));
+    expect(listBackups(store, device, 1).matched).toEqual([]);
+    await session.unlock(vi.fn());
+    expect((await session.apply(1, action, store, vi.fn())).verified).toBe(true);
+    expect(loadBackup(store, device, 1)).not.toBeNull();
+    expect(store.getItem('colorful.gr4.backups.v2.corrupt')).toBe(JSON.stringify([{ bad: true }]));
+  });
 });

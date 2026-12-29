@@ -110,6 +110,7 @@ export function App() {
               setNotice({ text: `Opened a private copy of “${shared.recipe.name}”. Save it to add to your library.` });
             } else {
               setPendingShared(null);
+              setNotice({ text: 'Shared recipe not opened because you already changed the active recipe.' });
             }
           } else {
             setPendingShared(null);

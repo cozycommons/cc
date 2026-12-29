@@ -318,11 +318,11 @@ export class Gr4Session {
     const beforeFp = bytesFingerprint(before);
 
     if (action.kind === 'write') {
-      const existingSame = history.find(
+      const existingSame = pendingMatch && history.find(
         item => item.deviceId === this.device.id && item.slot === slot && bytesFingerprint(item) === beforeFp,
       );
       if (existingSame) {
-        onBackup(pendingMatch ?? existingSame);
+        onBackup(pendingMatch);
       } else {
         const record: SlotBackupRecord = {
           id: crypto.randomUUID(),
