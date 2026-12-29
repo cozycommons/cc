@@ -22,7 +22,7 @@ from .layout import ACTION_KINDS
 from .metrics import calibration, clustered_mean_ci
 from .v2_dataset import BatchV2, ShardDataset
 from .v2_model import DealSuphxNetV2, warm_start
-from .v2_train import add_target_args, decision_scores
+from .v2_train import POLICY_TEMPERATURES, add_target_args, composite, decision_scores, policy_temperature
 
 DECISION_AT = 8
 SETTLE_DEBT = ACTION_KINDS.index("SettleDebt")
@@ -31,7 +31,7 @@ _SLOTS = {0: "MainTurn", 1: "RespondJsn", 2: "PayDebt", 7: "Discard"}
 ROWS = ("overall", *PHASES, "tight_race")
 
 METRICS = ("val_brier", "val_ece", "val_policy_kl", "val_top1_search", "val_regret_pp", "regret_coverage",
-           "val_belief_bce")
+           "val_belief_bce", "composite", "policy_temperature", "logit_margin")
 CALIBRATION = ("clean_rows", "brier_clean", "ece_clean", "fully_clean_rows", "brier_fully_clean",
                "ece_fully_clean", "spoiled_rows", "brier_spoiled")
 _MEANS = {"val_brier": "brier", "val_policy_kl": "policy_kl", "val_top1_search": "top1_search",
@@ -46,6 +46,7 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--data", type=Path, nargs="+", required=True, help="MDSX2 or MDSX3 shards, plain or .zst")
     parser.add_argument("--models", type=Path, nargs="+", required=True,
                         help="checkpoints or MDSW files; the others are compared with the first")
+    parser.add_argument("--paired-protocol", type=Path, help="verify and record paired-scale provenance")
     parser.add_argument("--all-rows", action="store_true",
                         help="score every row; only right for shards that no network here was trained on")
     parser.add_argument("--val-fraction", type=float, default=0.1, help="as in train-v2")
@@ -144,6 +145,10 @@ def summarize(scores: Scores, on: np.ndarray, games: np.ndarray, won: np.ndarray
     errors = chance[mask] - won[mask]
     row["spoiled_rows"] = len(errors)
     row["brier_spoiled"] = float(np.mean(errors**2)) if len(errors) else None
+    row["logit_margin"] = _mean(scores["logit_margin"], on, 1.0)
+    row["policy_temperature"] = policy_temperature({
+        t: _mean(scores[f"temp_{t}"], on, 1.0) for t in POLICY_TEMPERATURES})
+    row["composite"] = composite(row["brier_clean"], row["val_policy_kl"], row["val_regret_pp"], row["ece_clean"])
     return row
 
 
@@ -202,7 +207,7 @@ def render(result: Dict[str, Any]) -> str:
             continue
         best = {}
         for metric in METRICS:
-            if metric == "regret_coverage":
+            if metric in ("regret_coverage", "policy_temperature", "logit_margin"):
                 continue
             values = [m[metric] for m in row["models"].values() if m[metric] is not None]
             best[metric] = (max if metric in _HIGHER else min)(values) if len(values) > 1 else None
@@ -235,7 +240,26 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
     with tempfile.TemporaryDirectory() as scratch:
         data = ShardDataset.open(args.data, args.cache or Path(scratch), args.max_samples, args.buffer_mb)
         rows = np.arange(len(data)) if args.all_rows else data.split(args.val_fraction, args.split_seed)[1]
-        result = report(load_models(args.models, data, args), data, rows, args, device)
+        models = load_models(args.models, data, args)
+        if args.paired_protocol:
+            from .paired_scale import ARMS, SPLIT, read_lock, validate_dataset
+            from .v2_fleet_export import file_sha256
+            protocol = read_lock(args.paired_protocol)
+            validate_dataset(protocol, args.data, data)
+            expected_args = protocol["commands"]["small"]["hyperparameters"]
+            target_keys = ("tau", "eb_s2", "prior_mix", "unsearched_floor")
+            if any(getattr(args, k) != expected_args[k] for k in target_keys):
+                raise ValueError("scorecard targets differ from protocol")
+            if args.all_rows or any(getattr(args, k) != v for k, v in SPLIT.items()):
+                raise ValueError("scorecard must use the locked validation split")
+            expected = [protocol["live"]["path"], *(protocol["commands"][k]["weights"] for k in ARMS)]
+            if list(map(str, args.models)) != expected:
+                raise ValueError("scorecard models differ from protocol")
+        result = report(models, data, rows, args, device)
+        if args.paired_protocol:
+            result["protocol_sha256"] = protocol["sha256"]
+            result["weights"] = {k: {"model": name, "sha256": file_sha256(path)}
+                                 for k, name, path in zip(("live", *ARMS), models, args.models, strict=True)}
     print(f"{len(rows):,} of {len(data):,} decisions, {data.num_players}-player {data.ruleset}, "
           f"{'all rows' if args.all_rows else 'held-out games'}\n\n{render(result)}")
     if args.json:

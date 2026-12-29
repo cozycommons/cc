@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, List, Optional
 
 from . import evaluate, fast_rollout, pretrain, train_ppo, train_ppo_v3, v2_check, v2_export, v2_scorecard, v2_train
+from . import paired_scale
 from .common import write_json
 
 
@@ -62,6 +63,7 @@ STAGES = {
     "ppo": (train_ppo, "improve by playing ApexBot and past selves"),
     "ppo-v3": (train_ppo_v3, "train an anchored MDSW3 league policy with MDSX3 replay"),
     "eval": (evaluate, "held-out match, calibration, hand reading and disagreements"),
+    "paired-scale": (paired_scale, "lock and evaluate paired MDSW3 scaling experiments"),
     "train-v2": (v2_train, "distil searched MDSX2/MDSX3 decisions into the v2/v3 network"),
     "export-v2": (v2_export, "pack a v2/v3 checkpoint into an MDSW2/MDSW3 file"),
     "check-v2": (v2_check, "validate MDSX2/MDSX3 shards and MDSW2/MDSW3 files"),

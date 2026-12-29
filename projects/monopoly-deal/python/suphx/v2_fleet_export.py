@@ -283,6 +283,18 @@ class Fleet:
                 self.say(f"Rig refuses new VMs: {error}")
         raise Refused(self.refusal)
 
+    def _reserve_budget(self) -> None:
+        """Under the launch lock, charge a full TTL even for interrupted paired-scale runs."""
+        ledger = self.args.out / "boat-budget.json"
+        now = time.time()
+        history = json.loads(ledger.read_text("utf-8")) if ledger.exists() else []
+        recent = [(at, ttl) for at, ttl in history if at + ttl + 86400 > now]
+        if sum(ttl for _, ttl in recent) + self.args.ttl > 36000 or len(self.live) >= 2:
+            self.refusal = "paired Boat budget exhausted"
+            self.say(self.refusal)
+            raise Refused(self.refusal)
+        _write_atomic(ledger, json.dumps([*recent, (now, self.args.ttl)]))
+
     def _fork(self, shard: Shard) -> str:
         """Starts a VM and waits until it is ready. The next fork may ask Rig once this VM exists."""
         ids: List[str] = []
@@ -302,6 +314,8 @@ class Fleet:
             self.launch.acquire()
             try:
                 self._admit()
+                if getattr(self.args, "paired_budget", False):
+                    self._reserve_budget()
                 self.limiter.note()
                 self.forked = True
                 self.boat.call(*fork_command(self.args, self.run_id), timeout=600, watch=created)
@@ -517,6 +531,8 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--retries", type=int, default=3, help="replacement VMs over the whole run")
     parser.add_argument("--starts-per-hour", type=int, default=60)
     parser.add_argument("--starts-per-minute", type=int, default=12)
+    parser.add_argument("--paired-budget", action="store_true",
+                        help="account for at most ten VM-hours per day across resumes in this directory")
     parser.add_argument("--dry-run", action="store_true", help="print the commands; ask, start and write nothing")
 
 
