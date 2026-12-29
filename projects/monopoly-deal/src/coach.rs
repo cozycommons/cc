@@ -422,9 +422,10 @@ impl CoachReport {
             (best.plan, best.contrast) = (coach.plan(best.action_idx), contrast);
         }
         let move_deltas = (0..legal.len()).map(|i| Some(coach.delta(i))).collect();
+        // End Turn already has the exact table evaluation even when it missed the search shortlist.
         let hold = legal.iter().position(|&a| a == Action::EndTurn && state.plays_left > 0).map(|i| HoldAdvice {
             action_idx: i,
-            win_prob: rating.move_wp[i],
+            win_prob: rating.move_wp[rating.twin[i]],
             delta_wp: coach.delta(i),
             why: coach.why(i),
         });
@@ -763,8 +764,15 @@ impl Coach<'_> {
                 }
             }
             Action::FlipWild { .. } if self.hides_set(i) => tags.push("Hides Set"),
+            Action::FlipWild { .. } if self.loses_buildings(a) => {
+                tags.push("Loses Buildings");
+                risk = 2;
+            }
             Action::PlayProperty { .. } | Action::FlipWild { .. } => {
-                let theft = if f[35] > 0.0 { self.set_theft_odds() } else { self.any(|r| r.steal_bomb) };
+                // A flip can finish a new set and break the old one, for a net change of zero.
+                let replaces = matches!(a, Action::FlipWild { from_color, card_idx, .. }
+                    if f[35] == 0.0 && self.breaks_set(from_color, card_idx));
+                let theft = if f[35] > 0.0 || replaces { self.set_theft_odds() } else { self.any(|r| r.steal_bomb) };
                 if theft >= 0.25 {
                     tags.push("Steal Risk");
                     risk = if theft > 0.6 { 2 } else { 1 };
@@ -892,6 +900,10 @@ impl Coach<'_> {
             }
             Action::FlipWild { from_color, .. } if self.hides_set(index) => {
                 format!("Splitting your {} set keeps Deal Breaker from taking it between turns. You can flip the wild back for free next turn.", color_name(from_color))
+            }
+            Action::FlipWild { from_color, .. } if self.loses_buildings(action) => {
+                let buildings = if self.mine().buildings[from_color.idx()].len() > 1 { "House and Hotel" } else { "House" };
+                format!("Splitting {} discards your {buildings}. Flipping the wild back later cannot restore the buildings.", color_name(from_color))
             }
             Action::FlipWild { from_color, to_color, .. } => {
                 format!("Moving a wild is free. {} It leaves {}.", self.set_note(to_color, 1), color_name(from_color))
@@ -1178,10 +1190,16 @@ impl Coach<'_> {
         if self.no_mercy() { self.steal_odds() } else { self.any(|r| r.deal_breaker) }
     }
 
+    fn loses_buildings(&self, a: Action) -> bool {
+        let Action::FlipWild { from_color, card_idx, .. } = a else { return false };
+        !self.no_mercy() && !self.mine().buildings[from_color.idx()].is_empty() && self.breaks_set(from_color, card_idx)
+    }
+
     fn hides_set(&self, i: usize) -> bool {
-        let Action::FlipWild { from_color, card_idx, .. } = self.legal[i] else { return false };
+        let a = self.legal[i];
         self.rating.move_wp[i] >= self.rating.win_prob - 0.01
-            && self.breaks_set(from_color, card_idx)
+            && self.flip_breaks_set(a)
+            && !self.loses_buildings(a)
             && self.set_theft_odds() >= 0.15
     }
 
@@ -2115,14 +2133,17 @@ mod tests {
         use CardKind::*;
         use Color::*;
         let hand = [JustSayNo, DealBreaker, RainbowWild, Property(DarkBlue), Property(Green), Money(10), PassGo];
+        // Five winning plays leave End Turn outside the top five. A rival can also finish next turn.
         let state = Board::new(Ruleset::Classic, 3).props(0, Brown, 2).props(0, Utility, 2)
-            .props(0, DarkBlue, 1).hand(0, &hand).hidden(1, 5).hidden(2, 5).turn(10, 1).done();
+            .props(0, DarkBlue, 1).props(0, Green, 2).props(0, Red, 2)
+            .props(1, Pink, 3).props(1, Orange, 3).props(1, Yellow, 2).props(1, LightBlue, 2)
+            .hand(0, &hand).hidden(1, 5).hidden(2, 5).turn(10, 1).done();
         coached(&state, |coach, find| {
             let r = coach.rating;
             let end = find("End Turn");
-            assert!(r.deep[end]);
-            assert!(r.deep.contains(&false));
+            assert!(!r.deep[end]);
             let report = CoachReport::new(&state, coach.legal, r, coach.names);
+            assert!(report.top_moves.iter().all(|m| m.action_idx != end));
             for (i, delta) in report.move_deltas.iter().enumerate() {
                 assert_eq!(*delta, Some((r.move_wp[i] - r.win_prob).min(0.0)));
             }
@@ -2133,6 +2154,7 @@ mod tests {
             assert_eq!(hold.action_idx, end);
             assert_eq!(Some(hold.delta_wp), report.move_deltas[end]);
             assert_eq!(hold.win_prob, r.move_wp[end]);
+            assert!(hold.delta_wp < -0.02, "hold delta was {}", hold.delta_wp);
             has(&hold.why, &["1 play", "tempo"]);
         });
     }
@@ -2199,6 +2221,37 @@ mod tests {
                 assert_eq!(Coach { radar: &radar, rating: &rating, ..*coach }.risks(flip).0, "high");
             });
         }
+    }
+
+    #[test]
+    fn a_replacement_set_or_lost_buildings_make_a_flip_unsafe_to_hide() {
+        use CardKind::*;
+        use Color::*;
+        let board = || Board::new(Ruleset::Classic, 2).group(0, Brown, &[Property(Brown), DualWild(LightBlue, Brown)])
+            .hidden(1, 5).turn(10, 3);
+        let check = |state: &GameState, tag: &str| {
+            coached(state, |coach, _| {
+                let flip = coach.legal.iter().position(|a| matches!(a, Action::FlipWild { .. })).unwrap();
+                let mut radar = coach.radar.to_vec();
+                radar[0].deal_breaker = 0.4;
+                radar[0].steal_bomb = 0.0;
+                let mut rating = coach.rating.clone();
+                rating.best = flip;
+                rating.move_wp[flip] = rating.win_prob;
+                let c = Coach { radar: &radar, rating: &rating, ..*coach };
+                assert_ne!(c.tag(flip), "Hides Set");
+                let (level, tags, _) = c.risks(flip);
+                assert_ne!(level, "low");
+                assert!(tags.contains(&tag) && !tags.contains(&"Hides Set"));
+                assert!(!c.why(flip).contains("free next turn"));
+            });
+        };
+        check(&board().props(0, LightBlue, 2).done(), "Steal Risk");
+        let mut state = board().hand(0, &[House, Hotel, Money(1)]).done();
+        state.step(Action::PlayHouse { hand_idx: 0, color: Brown });
+        check(&state, "Loses Buildings");
+        state.step(Action::PlayHotel { hand_idx: 0, color: Brown });
+        check(&state, "Loses Buildings");
     }
 
     #[test]

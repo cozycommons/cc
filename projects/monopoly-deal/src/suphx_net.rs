@@ -1271,22 +1271,25 @@ pub(crate) mod tests {
 
     /// A small random network. The same seed gives the same weights in every `quant`, up to rounding.
     pub(crate) fn synthetic_model(ruleset: Ruleset, players: usize, quant: Quant, seed: u64) -> Vec<u8> {
-        synthetic(ruleset, players, quant, seed).out
+        synthetic(ruleset, players, quant, seed, 16).out
     }
 
     /// The same network with `fusion` layers of the given spread behind it.
     pub(crate) fn synthetic_v2(ruleset: Ruleset, players: usize, quant: Quant, seed: u64, spread: f32) -> Vec<u8> {
-        let mut w = synthetic(ruleset, players, quant, seed);
+        synthetic_v2_with_width(ruleset, players, quant, seed, spread, 16)
+    }
+
+    pub(super) fn synthetic_v2_with_width(ruleset: Ruleset, players: usize, quant: Quant, seed: u64, spread: f32, d: usize) -> Vec<u8> {
+        let mut w = synthetic(ruleset, players, quant, seed, d);
         w.out[..6].copy_from_slice(&[MAGIC_V2.as_slice(), &[VERSION_V2]].concat());
         w.quant = Quant::F32;
-        let d = 16;
         let extra = w.random(d * (44 + 1 + 11 + 11 + 32 + 8 + 1), 0.0, spread);
         w.floats(&extra);
         w.out
     }
 
-    fn synthetic(ruleset: Ruleset, players: usize, quant: Quant, seed: u64) -> Writer {
-        let (h, blocks, d) = (24, 2, 16);
+    fn synthetic(ruleset: Ruleset, players: usize, quant: Quant, seed: u64, d: usize) -> Writer {
+        let (h, blocks) = (24, 2);
         let mut w = Writer { out: MAGIC.to_vec(), quant, rng: Rng::from_seed(seed) };
         w.out.extend([VERSION, ruleset as u8, players as u8, quant as u8, 0, 0, 0]);
         for size in [OBS_DIM, ACT_DIM, BELIEF_DIM, h, blocks, d] {

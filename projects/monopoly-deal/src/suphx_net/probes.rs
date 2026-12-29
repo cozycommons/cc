@@ -181,7 +181,7 @@ impl<'a> Probe<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::suphx_net::tests::{synthetic_model, synthetic_v2};
+    use crate::suphx_net::tests::{synthetic_model, synthetic_v2, synthetic_v2_with_width};
 
     #[test]
     fn ablation_respects_the_network_graph() {
@@ -248,12 +248,20 @@ mod tests {
 
     #[test]
     fn fusion_matches_separate_projections_and_skips_masked_embeddings() {
+        // Four-row blocks followed by zero, one, two and three remaining rows.
+        for d in [16, 25, 26, 27] {
+            check_fusion(d);
+        }
+    }
+
+    fn check_fusion(d: usize) {
         use Concept::*;
-        let net = SuphxNet::from_bytes(&synthetic_v2(Ruleset::Classic, 4, Quant::F32, 9, 0.3)).unwrap();
+        let model = synthetic_v2_with_width(Ruleset::Classic, 4, Quant::F32, 9, 0.3, d);
+        let net = SuphxNet::from_bytes(&model).unwrap();
+        assert_eq!(net.act_hidden, d);
         let f = net.fusion.unwrap();
         let obs = std::array::from_fn(|i| i as f32 / 271.0);
         let belief = std::array::from_fn(|i| i as f32 / 95.0);
-        let d = net.act_hidden;
         for (mask, flags) in [
             (None, 255u8), (Some(Kind), 255), (Some(Progress), 237), (Some(Target), 243),
             (Some(Money), 254), (Some(Tactics), 31),
@@ -281,7 +289,7 @@ mod tests {
                 add(&f.card[..d]);
             }
             add(&f.flags.run(&bits));
-            assert!(actual.iter().zip(expected).all(|(a, b)| a.to_bits() == b.to_bits()), "{mask:?}");
+            assert!(actual.iter().zip(expected).all(|(a, b)| a.to_bits() == b.to_bits()), "d={d}, {mask:?}");
         }
     }
 

@@ -73,10 +73,19 @@ fn put_half(bytes: &mut Vec<u8>, values: &[f32]) {
     bytes.extend(values.iter().flat_map(|&x| f32_to_f16(x).to_le_bytes()));
 }
 
-/// The search already caps its shortlist at CANDIDATES. Each gain differs from mean_q by
-/// the same constant, which cancels in the softmax.
-fn sample_opening(study: &Study, rng: &mut Rng) -> usize {
+fn valid_shortlist(study: &Study) -> bool {
+    (1..=CANDIDATES).contains(&study.picks.len())
+        && study.picks.len() == study.gains.len()
+        && study.gains.iter().all(|(gain, error)| gain.is_finite() && error.is_finite())
+}
+
+/// Each gain differs from mean_q by the same constant, which cancels in the softmax.
+/// An invalid search leaves the engine's pick in place without spending a random draw.
+fn sample_opening(study: &Study, rng: &mut Rng) -> Option<usize> {
     const TEMPERATURE: f64 = 0.03;
+    if !valid_shortlist(study) {
+        return None;
+    }
     let max = study.gains.iter().map(|g| g.0).fold(f64::NEG_INFINITY, f64::max);
     let mut weights = [0.0; CANDIDATES];
     for (w, &(gain, _)) in weights.iter_mut().zip(&study.gains) {
@@ -86,10 +95,10 @@ fn sample_opening(study: &Study, rng: &mut Rng) -> usize {
     for (&i, w) in study.picks.iter().zip(weights) {
         draw -= w;
         if draw < 0.0 {
-            return i;
+            return Some(i);
         }
     }
-    study.picks[0]
+    None
 }
 
 fn play(state: &GameState, legal: &[Action], rating: &Rating, eps: f64, rng: &mut Rng) -> usize {
@@ -113,7 +122,10 @@ fn play(state: &GameState, legal: &[Action], rating: &Rating, eps: f64, rng: &mu
 
     let (second, gap) = if let Some(study) = &rating.study {
         if !reaction {
-            return sample_opening(study, rng);
+            return sample_opening(study, rng).unwrap_or(best);
+        }
+        if !valid_shortlist(study) {
+            return best;
         }
         let scores = || study.picks.iter().copied().zip(study.gains.iter().map(|g| g.0));
         let Some((_, first)) = scores().find(|&(i, _)| i == best) else { return best };
@@ -135,7 +147,7 @@ impl Export {
         let seat = state.decision_player();
         let pick = rating.best;
         let alone;
-        let study = match &rating.study {
+        let study = match rating.study.as_ref().filter(|s| valid_shortlist(s)) {
             Some(study) => study,
             None => {
                 alone = bot.study_alone(state, legal, pick);
@@ -345,6 +357,37 @@ mod tests {
             }
         }
         assert!(checked > 100 && uneven > 20 && late > 0 && kept > 0, "{checked} {uneven} {late} {kept}");
+    }
+
+    #[test]
+    fn invalid_searches_keep_the_engine_pick_and_export_only_its_value() {
+        let net = SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 2, Quant::F32, 7)).unwrap();
+        let bot = contender("gen2", &Arc::new(net)).unwrap().bot;
+        let export = Export { seed: 5, first_game: 3, eps: 1.0, max_actions: 128 };
+        let state = GameState::new(Ruleset::Classic, 2, 5);
+        let legal = state.legal_actions();
+        let mut rating = bot.rate(&state, &legal, &[]);
+        let best = rating.best;
+        let other = (best + 1) % legal.len();
+        let mut rng = Rng::from_seed(4);
+        let before = rng.clone();
+        rating.study = None;
+        let mut expected = Vec::new();
+        export.record(&bot, &state, &legal, &rating, &mut expected);
+        for bad in [None, Some(f64::NAN), Some(f64::INFINITY), Some(f64::NEG_INFINITY)] {
+            let mut study = Study::new(Vec::new());
+            if let Some(gain) = bad {
+                study = Study::new(vec![other, best]);
+                study.gains[0].0 = gain;
+            }
+            assert_eq!(sample_opening(&study, &mut rng), None);
+            rating.study = Some(study);
+            assert_eq!(play(&state, &legal, &rating, export.eps, &mut rng), best);
+            assert_eq!(rng, before);
+            let mut bytes = Vec::new();
+            export.record(&bot, &state, &legal, &rating, &mut bytes);
+            assert_eq!(bytes, expected);
+        }
     }
 
     #[test]
