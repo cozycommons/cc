@@ -85,8 +85,16 @@ export function LocalCameraPanel({ bridge, recipe, onNotify }: LocalPanelProps) 
     void refresh();
   }, [bridge]);
 
+  const targetName = status?.targetLabel ?? 'Local Camera Bridge';
+  const targetEndpoint = status?.endpoint ?? bridge.localCapabilities?.cameraBaseUrl ?? 'local bridge';
+  const pushConfirmText = `Send RECIPES.TXT for "${recipe.name}" (${recipe.look.effect}) to ${targetName} (${targetEndpoint})?`;
+
   const handlePush = async () => {
     if (!bridge.pushRecipeToCamera) return;
+    if (!window.confirm(pushConfirmText)) {
+      onNotify('Bridge push cancelled.');
+      return;
+    }
     setPushing(true);
     try {
       const grkit = exportGrkitRecipesTxt([recipe]);
@@ -111,7 +119,7 @@ export function LocalCameraPanel({ bridge, recipe, onNotify }: LocalPanelProps) 
         <div className="cf-card-head">
           <h2 className="cf-card-name">
             <HardDrive size={16} aria-hidden="true" style={{ verticalAlign: 'text-bottom', marginRight: 6 }} />
-            {status?.targetLabel ?? 'Local Camera Bridge'}
+            {targetName}
           </h2>
           <span className={`cf-badge ${status?.connected ? 'cf-badge-success' : 'cf-badge-warning'}`}>
             {loading ? 'Checking' : status?.connected ? 'Ready' : 'Standby'}
@@ -142,6 +150,7 @@ export function LocalCameraPanel({ bridge, recipe, onNotify }: LocalPanelProps) 
             type="button"
             className="cf-btn cf-btn-primary"
             disabled={pushing}
+            data-agent-confirm={pushConfirmText}
             onClick={() => void handlePush()}
           >
             <UploadCloud size={14} aria-hidden="true" />

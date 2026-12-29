@@ -148,4 +148,25 @@ White Balance: Daylight, A4 G2
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     expect(Object.prototype.hasOwnProperty.call(Object.prototype, 'polluted')).toBe(false);
   });
+
+  it('imports TOML whose first line is a section header such as [look] instead of treating it as JSON', () => {
+    const sectionFirstToml = `[look]
+image_control = "Negative Film"
+saturation = 1
+contrast = 2
+
+[wb]
+mode = "Daylight"
+shift = { a_b = 3, g_m = -1 }
+`;
+    for (const filename of ['section-first.toml', undefined]) {
+      const res = importRecipesFromText(sectionFirstToml, filename);
+      expect(res.errors).toHaveLength(0);
+      expect(res.entries).toHaveLength(1);
+      expect(res.entries[0].format).toBe('colorful-toml');
+      expect(res.entries[0].recipe.look.effect).toBe('Negative Film');
+      expect(res.entries[0].recipe.look.saturation).toBe(1);
+      expect(res.entries[0].recipe.wb.shift).toEqual({ a: 3, g: -1 });
+    }
+  });
 });

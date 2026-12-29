@@ -696,7 +696,11 @@ function looksLikeGrkitTxt(text: string): boolean {
 }
 
 function looksLikeToml(text: string): boolean {
-  return /^\s*\[(look|wb)\]\s*$/m.test(text) || /^\s*(camera|name)\s*=\s*["']/m.test(text);
+  return (
+    /^\s*\[(look|wb)\]\s*(?:#.*)?$/m.test(text)
+    || /^\s*(camera|name)\s*=\s*["']/m.test(text)
+    || (/^\s*\[[A-Za-z0-9_."'-]+\]\s*(?:#.*)?$/m.test(text) && /^\s*[A-Za-z0-9_."'-]+\s*=/m.test(text))
+  );
 }
 
 export function importRecipesFromText(rawText: string, filename?: string): ImportParseResult {
@@ -706,9 +710,11 @@ export function importRecipesFromText(rawText: string, filename?: string): Impor
   }
 
   const baseName = filename ? filename.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim() : undefined;
+  const isToml = (Boolean(filename && filename.toLowerCase().endsWith('.toml')))
+    || (!text.startsWith('{') && looksLikeToml(text));
 
   // 1. JSON (single RecipeV1 / portable recipe / array / { recipes: [...] })
-  if (text.startsWith('{') || text.startsWith('[')) {
+  if (!isToml && (text.startsWith('{') || text.startsWith('['))) {
     try {
       const parsed: unknown = JSON.parse(text);
       const items: unknown[] = Array.isArray(parsed)
