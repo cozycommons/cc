@@ -694,6 +694,18 @@ receipt for each match id, so a repeated report counts once. The Worker takes ro
 sockets from the Commons, player and API origins, so rooms also work while
 `ARCADE_PLAYER_ORIGIN` is unset. Co-op signaling still runs in the API.
 
+### Boxhead 2Play online co-op
+
+The host's browser runs the game and sends its picture and sound to Player 2 over WebRTC; Player 2 sends back only that
+player's seven keys. `GET /arcade/coop/signal?...&ice=1` gives both sides their connection helpers: a public STUN server,
+and a TURN relay when `ARCADE_COOP_TURN_URLS` (comma-separated `turn:`/`turns:` addresses) and `ARCADE_COOP_TURN_SECRET`
+(the relay's `use-auth-secret` value) are both set. Relay logins last `ARCADE_COOP_TURN_TTL_SECONDS` (default 600, 60 to
+3600) and go only to the two people in the room. Without a relay, players behind strict networks (some mobile, office and
+campus networks) cannot connect and are told so after 15 seconds.
+
+An offer stays open for 14 minutes. When Player 2 drops out, the host's page offers the seat again by itself. A direct
+connection shows each player's network the other's internet address, which both co-op panels say.
+
 ### Connection and identity
 
 Connect to `wss://<api>/arcade/rooms/socket`. The first text frame must be

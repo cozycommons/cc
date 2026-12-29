@@ -3,8 +3,13 @@ import {Button} from '@/components/ui/button';
 import {Toggle} from '@/components/ui/toggle';
 
 export const CONNECT_TIMEOUT_MS = 15000;
-const OFFER_WAIT_TIMEOUT_MS = 120000;
+// The host's page keeps its room alive by polling, so a friend has time to find and open the link.
+const GUEST_WAIT_TIMEOUT_MS = 14 * 60000;
 const POLL_INTERVAL_MS = 1200;
+const SLOW_POLL_AFTER_MS = 60000;
+const SLOW_POLL_INTERVAL_MS = 3000;
+// A home connection can drop out for a moment and come back by itself.
+const RECOVER_MS = 5000;
 const ICE_GATHER_TIMEOUT_MS = 5000;
 
 function sleep(ms, signal) {
@@ -28,14 +33,15 @@ async function waitForSignal(request, room, role, kind, {
   since = 0,
   attempt = null,
   includeIce = false,
-  timeoutMs = OFFER_WAIT_TIMEOUT_MS,
+  timeoutMs,
   timeoutMessage = 'Room timed out. Try again.',
   signal,
 }) {
   let cursor = since;
   let iceServers = null;
   let askedIce = false;
-  const deadline = Date.now() + timeoutMs;
+  const started = Date.now();
+  const deadline = started + timeoutMs;
   while (!signal.aborted && Date.now() < deadline) {
     const iceQuery = includeIce && !askedIce ? '&ice=1' : '';
     askedIce = true;
@@ -52,7 +58,8 @@ async function waitForSignal(request, room, role, kind, {
     if (match) return {message: match, next: cursor, iceServers: iceServers || []};
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
-    await sleep(Math.min(POLL_INTERVAL_MS, remaining), signal);
+    const interval = Date.now() - started < SLOW_POLL_AFTER_MS ? POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
+    await sleep(Math.min(interval, remaining), signal);
   }
   signal.throwIfAborted();
   throw new Error(timeoutMessage);
@@ -63,6 +70,7 @@ export function CoopHost({room, player, origin, request}) {
   const [canRetry, setCanRetry] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const sinceRef = useRef(0);
+  const noteRef = useRef('');
 
   useEffect(() => { sinceRef.current = 0; }, [room]);
 
@@ -73,6 +81,7 @@ export function CoopHost({room, player, origin, request}) {
     let prepareTimer = null;
     let connectTimer = null;
     let connected = false;
+    let answered = false;
 
     const cleanupPort = () => {
       if (!port1) return;
@@ -86,15 +95,22 @@ export function CoopHost({room, player, origin, request}) {
       if (signal.aborted) return;
       clearTimeout(prepareTimer);
       clearTimeout(connectTimer);
-      setStatus(message);
-      setCanRetry(true);
       controller.abort();
       cleanupPort();
+      if (answered) {
+        // Someone did join. The host is busy playing, so offer the seat again without a click.
+        noteRef.current = message + ' ';
+        setRetryCount(c => c + 1);
+        return;
+      }
+      noteRef.current = '';
+      setStatus(message);
+      setCanRetry(true);
     };
 
     async function start() {
       setCanRetry(false);
-      setStatus('Preparing co-op…');
+      setStatus(noteRef.current + 'Preparing co-op…');
       const init = await request(
         'coop/signal?room=' + encodeURIComponent(room) + '&for=host&since=' + sinceRef.current + '&ice=1'
       );
@@ -111,6 +127,7 @@ export function CoopHost({room, player, origin, request}) {
         if (signal.aborted) return;
         if (data.type === 'connected') {
           connected = true;
+          noteRef.current = '';
           clearTimeout(connectTimer);
           connectTimer = null;
           setStatus('Player 2 connected');
@@ -119,7 +136,7 @@ export function CoopHost({room, player, origin, request}) {
         }
         if (data.type === 'closed') {
           fail(connected
-            ? 'Connection to Player 2 was lost. Try again to reconnect.'
+            ? 'Connection to Player 2 was lost.'
             : 'Could not connect to Player 2. Your networks may be blocking a direct connection.');
           return;
         }
@@ -134,19 +151,20 @@ export function CoopHost({room, player, origin, request}) {
           if (signal.aborted) return;
           const afterOffer = typeof posted?.seq === 'number' ? posted.seq : sinceRef.current;
           sinceRef.current = afterOffer;
-          setStatus('Waiting for Player 2…');
+          setStatus(noteRef.current + 'Waiting for Player 2…');
           const {message: answer, next} = await waitForSignal(request, room, 'host', 'answer', {
             since: afterOffer,
             attempt,
-            timeoutMs: OFFER_WAIT_TIMEOUT_MS,
+            timeoutMs: GUEST_WAIT_TIMEOUT_MS,
             timeoutMessage: 'Player 2 did not join in time. Try again.',
             signal,
           });
           sinceRef.current = next;
           if (signal.aborted) return;
+          answered = true;
           setStatus('Connecting to Player 2…');
           connectTimer = setTimeout(() => {
-            fail('Could not connect to Player 2 within 15 seconds. Try again.');
+            fail('Could not connect to Player 2 within 15 seconds.');
           }, CONNECT_TIMEOUT_MS);
           port1?.postMessage({type: 'answer', sdp: answer.payload.sdp});
         } catch (error) {
@@ -217,6 +235,7 @@ export function CoopGuest({room, request}) {
     let peer = null;
     let padRaf = null;
     let gatherTimer = null;
+    let recoverTimer = null;
     let connected = false;
     let gotOffer = false;
     let fallbackStream = null;
@@ -225,6 +244,7 @@ export function CoopGuest({room, request}) {
       if (signal.aborted) return;
       clearTimeout(connectTimer);
       clearTimeout(gatherTimer);
+      clearTimeout(recoverTimer);
       controller.abort();
       if (padRaf !== null) {
         cancelAnimationFrame(padRaf);
@@ -239,11 +259,16 @@ export function CoopGuest({room, request}) {
       setJoining(false);
     };
 
-    const connectTimer = setTimeout(() => {
-      fail(gotOffer
-        ? 'Could not connect to the host within 15 seconds. Your networks may be blocking a direct connection.'
-        : 'Could not reach the host within 15 seconds. Check that the host is ready and try again.');
-    }, CONNECT_TIMEOUT_MS);
+    let connectTimer = null;
+    const startTimer = () => {
+      clearTimeout(connectTimer);
+      connectTimer = setTimeout(() => {
+        fail(gotOffer
+          ? 'Could not connect to the host within 15 seconds. Your networks may be blocking a direct connection.'
+          : 'Could not reach the host within 15 seconds. Check that the host is ready and try again.');
+      }, CONNECT_TIMEOUT_MS);
+    };
+    startTimer();
 
     const startPlayback = async () => {
       if (!stage || signal.aborted) return;
@@ -271,16 +296,17 @@ export function CoopGuest({room, request}) {
         signal,
       });
       gotOffer = true;
-      sinceRef.current = next;
       if (signal.aborted) return;
       peer = new RTCPeerConnection(iceServers.length ? {iceServers} : undefined);
+      const lost = () => fail(connected
+        ? 'Connection to the host was lost. Try again to reconnect.'
+        : 'Could not connect to the host. Your networks may be blocking a direct connection.');
       const checkConnection = () => {
-        if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected' ||
-            peer.connectionState === 'closed' || peer.iceConnectionState === 'failed') {
-          fail(connected
-            ? 'Connection to the host was lost. Try again to reconnect.'
-            : 'Could not connect to the host. Your networks may be blocking a direct connection.');
-        }
+        clearTimeout(recoverTimer);
+        if (!peer) return;
+        if (peer.connectionState === 'failed' || peer.connectionState === 'closed' ||
+            peer.iceConnectionState === 'failed') lost();
+        else if (peer.connectionState === 'disconnected') recoverTimer = setTimeout(lost, RECOVER_MS);
       };
       peer.onconnectionstatechange = checkConnection;
       peer.oniceconnectionstatechange = checkConnection;
@@ -372,6 +398,10 @@ export function CoopGuest({room, request}) {
               ...(offer.payload?.attempt ? {attempt: offer.payload.attempt} : {}),
             },
           });
+          // Only an answered offer is used up. Leaving earlier must find the same offer on the next Join.
+          sinceRef.current = next;
+          // Finding the route took part of the 15 seconds. The host's side starts counting only now.
+          if (!signal.aborted && !connected) startTimer();
         } catch (error) { fail(error?.message || 'Could not send reply to the host. Try again.'); }
       };
       peer.onicecandidate = ({candidate}) => {
@@ -387,6 +417,7 @@ export function CoopGuest({room, request}) {
     return () => {
       clearTimeout(connectTimer);
       clearTimeout(gatherTimer);
+      clearTimeout(recoverTimer);
       controller.abort();
       if (padRaf !== null) cancelAnimationFrame(padRaf);
       peer?.close();
@@ -430,6 +461,7 @@ export function CoopGuest({room, request}) {
 
   return <section className="portal-panel portal-panel-body">
     <strong>Player 2 · Room {room}</strong>
+    {!joining && <p className="arcade-note">You connect directly to the host, so your networks can see each other&apos;s internet address.</p>}
     {!window.RTCPeerConnection && <p>This browser does not support WebRTC.</p>}
     {joining && <video ref={video} tabIndex={0} autoPlay muted={muted || soundBlocked} playsInline aria-label="Player 2 game" />}
     {status && <p role="status">{status}</p>}

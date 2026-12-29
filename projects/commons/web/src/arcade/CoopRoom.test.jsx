@@ -176,19 +176,84 @@ describe('CoopGuest', () => {
     });
     expect(screen.getByRole('status')).toHaveTextContent(/Connected as Player 2/i);
 
-    // Dropping after connecting also shows a clear message and allows Try again.
-    await act(async () => {
-      peers[1].connectionState = 'disconnected';
+    const connection = state => act(async () => {
+      peers[1].connectionState = state;
       peers[1].onconnectionstatechange();
     });
+    const wait = ms => act(async () => { vi.advanceTimersByTime(ms); });
+
+    // A short drop that comes back by itself changes nothing.
+    await connection('disconnected');
+    await wait(4000);
+    await connection('connected');
+    await wait(10000);
+    expect(peers[1].close).not.toHaveBeenCalled();
+
+    // A lasting drop shows a clear message and allows Try again.
+    await connection('disconnected');
+    await wait(5000);
     expect(peers[1].close).toHaveBeenCalledOnce();
     expect(screen.getByRole('status')).toHaveTextContent(/lost/i);
     expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
   });
 });
 
+describe('CoopGuest leaving early', () => {
+  it('finds the same offer again unless it was answered', async () => {
+    const peers = stubGuestPeer();
+    const polls = [];
+    let answer;
+    const request = vi.fn((path, method) => {
+      if (method === 'POST') return new Promise(resolve => { answer = resolve; });
+      const since = Number(new URLSearchParams(path.split('?')[1]).get('since'));
+      polls.push(since);
+      const offers = [{from: 'host', kind: 'offer', payload: {sdp: 'host-offer', attempt: 'a1'}}];
+      return Promise.resolve({messages: offers.slice(since), next: 1, ice_servers: STUN});
+    });
+    render(<CoopGuest room="zombies1" request={request} />);
+    const click = name => act(async () => { fireEvent.click(screen.getByRole('button', {name})); });
+
+    await click('Join as Player 2');
+    await vi.waitFor(() => expect(peers).toHaveLength(1));
+    await click('Leave room');
+    await click('Join as Player 2');
+    await vi.waitFor(() => expect(peers).toHaveLength(2));
+    expect(polls).toEqual([0, 0]);
+
+    await act(async () => { answer({ok: true, seq: 2}); });
+    await click('Leave room');
+    await click('Join as Player 2');
+    await vi.waitFor(() => expect(polls).toEqual([0, 0, 1]));
+    expect(peers).toHaveLength(2);
+  });
+});
+
 describe('CoopHost', () => {
-  it('fetches ICE servers for the frame, times out after 15 seconds, and retries with a fresh port', async () => {
+  it('waits minutes for a friend to open the link', async () => {
+    vi.useFakeTimers();
+    let port;
+    const player = {current: {contentWindow: {postMessage: (_data, _origin, [sent]) => { port = sent; }}}};
+    vi.stubGlobal('MessageChannel', class {
+      constructor() {
+        this.port1 = {postMessage: vi.fn(), close: vi.fn()};
+        this.port2 = {offer: () => this.port1.onmessage({data: {type: 'offer', sdp: 'host-offer'}})};
+      }
+    });
+    let answered = false;
+    const request = vi.fn(async (path, method) => method === 'POST' ? {ok: true, seq: 1} :
+      {messages: answered ? [{from: 'guest', kind: 'answer', payload: {sdp: 'late-answer'}}] : [], next: 1, ice_servers: STUN});
+    render(<CoopHost room="zombies1" player={player} origin="https://play.example.test" request={request} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { port.offer(); await vi.advanceTimersByTimeAsync(10 * 60000); });
+    expect(screen.getByRole('status')).toHaveTextContent('Waiting for Player 2…');
+    expect(request.mock.calls.length).toBeLessThan(260);
+
+    answered = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(screen.getByRole('status')).toHaveTextContent('Connecting to Player 2…');
+  });
+
+  it('fetches ICE servers for the frame, times out after 15 seconds, and offers the seat again by itself', async () => {
     vi.useFakeTimers();
     const postedToFrame = [];
     const player = {
@@ -260,28 +325,30 @@ describe('CoopHost', () => {
     });
     expect(channels[0].port1.sent).toContainEqual({type: 'stop'});
     expect(channels[0].port1.closed).toBe(true);
-    expect(screen.getByRole('status')).toHaveTextContent(/15 seconds/i);
-
-    // Click Try again -> fetches fresh ICE config and opens a second frame port.
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', {name: 'Try again'}));
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    // Player 2 did answer, so the host's page asks for a new offer without a click.
+    await act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
+    expect(screen.getByRole('status')).toHaveTextContent('Could not connect to Player 2 within 15 seconds. Preparing co-op…');
     expect(postedToFrame).toHaveLength(2);
     expect(postedToFrame[1].data).toEqual({type: 'arcade-coop-host', iceServers: STUN});
 
+    await act(async () => {
+      postedToFrame[1].port.postMessage({type: 'offer', sdp: 'host-offer-2'});
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+    });
     await act(async () => {
       postedToFrame[1].port.postMessage({type: 'connected'});
     });
     expect(screen.getByRole('status')).toHaveTextContent('Player 2 connected');
 
-    // Mid-game drop -> shows plain drop message and Try again button.
+    // A drop during the game also reopens the seat. A frame that then fails before anyone joins needs a click.
     await act(async () => {
       postedToFrame[1].port.postMessage({type: 'closed'});
+      for (let i = 0; i < 5; i++) await Promise.resolve();
     });
-    expect(screen.getByRole('status')).toHaveTextContent(/lost/i);
-    expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
+    expect(postedToFrame).toHaveLength(3);
+    expect(screen.getByRole('status')).toHaveTextContent('Connection to Player 2 was lost. Preparing co-op…');
+    await act(async () => { postedToFrame[2].port.postMessage({type: 'closed'}); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Try again'})); });
+    expect(postedToFrame).toHaveLength(4);
   });
 });

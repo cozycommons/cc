@@ -30,11 +30,13 @@ it('shares only the game canvas with its parent and releases Player 2 keys on di
   const track = {stop: vi.fn()};
   canvas.captureStream = vi.fn(() => ({getTracks: () => [track], getVideoTracks: () => [track]}));
   const channel = {};
+  let peer;
   const port = {postMessage: vi.fn(), close: vi.fn()};
   const keys = [];
   for (const type of ['keydown', 'keyup']) canvas.addEventListener(type, event => keys.push([type, event.code]));
   vi.stubGlobal('RufflePlayer', {newest: () => ({createPlayer: () => player})});
   vi.stubGlobal('RTCPeerConnection', class {
+    constructor() {peer = this;}
     addTrack() {}
     createDataChannel() {return channel;}
     async createOffer() {return {type: 'offer', sdp: 'test'};}
@@ -61,10 +63,22 @@ it('shares only the game canvas with its parent and releases Player 2 keys on di
     for (const code of ['KeyW', 'KeyW', 'Escape', 'ArrowLeft']) {
       channel.onmessage({data: JSON.stringify({code, down: true})});
     }
-    channel.onclose();
+    // A short drop lets go of the keys, then the room carries on.
+    vi.useFakeTimers();
+    peer.connectionState = 'disconnected';
+    peer.onconnectionstatechange();
     expect(keys).toEqual([['keydown', 'KeyW'], ['keyup', 'KeyW']]);
+    vi.advanceTimersByTime(4000);
+    peer.connectionState = 'connected';
+    peer.onconnectionstatechange();
+    vi.advanceTimersByTime(10000);
+    expect(track.stop).not.toHaveBeenCalled();
+    channel.onmessage({data: JSON.stringify({code: 'KeyA', down: true})});
+    channel.onclose();
+    expect(keys.slice(2)).toEqual([['keydown', 'KeyA'], ['keyup', 'KeyA']]);
     expect(track.stop).toHaveBeenCalledOnce();
   } finally {
+    vi.useRealTimers();
     send.mockRestore();
     vi.unstubAllGlobals();
   }

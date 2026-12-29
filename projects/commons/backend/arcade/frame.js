@@ -661,6 +661,8 @@ function sanitizeIceServers(raw) {
 }
 
 const COOP_ICE_GATHER_MS = 5000;
+// A home connection can drop out for a moment and come back by itself.
+const COOP_RECOVER_MS = 5000;
 
 // Only the embedded player can see its canvas and audio. Share only the game, never the tab,
 // and restrict remote input to the game's Player 2 keys.
@@ -673,7 +675,7 @@ function bindCoop(player, audioTap) {
     if (!port) return;
     if (stopCurrent) stopCurrent();
     let active = true;
-    let peer, stream, audioCapture, gatherTimer;
+    let peer, stream, audioCapture, gatherTimer, recoverTimer;
     let offerSent = false;
     const held = new Set();
     const press = (code, down) => {
@@ -691,6 +693,7 @@ function bindCoop(player, audioTap) {
       active = false;
       if (stopCurrent === stop) stopCurrent = null;
       clearTimeout(gatherTimer);
+      clearTimeout(recoverTimer);
       for (const code of [...held]) press(code, false);
       audioCapture?.stop();
       audioCapture = null;
@@ -720,8 +723,15 @@ function bindCoop(player, audioTap) {
         } catch { /* Ignore malformed input from the remote player. */ }
       };
       const checkConnection = () => {
-        if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected' ||
-            peer.connectionState === 'closed' || peer.iceConnectionState === 'failed') stop();
+        clearTimeout(recoverTimer);
+        if (!active) return;
+        if (peer.connectionState === 'failed' || peer.connectionState === 'closed' ||
+            peer.iceConnectionState === 'failed') stop();
+        else if (peer.connectionState === 'disconnected') {
+          // Player 2 must not keep walking or shooting while their keys cannot arrive.
+          for (const code of [...held]) press(code, false);
+          recoverTimer = setTimeout(stop, COOP_RECOVER_MS);
+        }
       };
       peer.onconnectionstatechange = checkConnection;
       peer.oniceconnectionstatechange = checkConnection;
