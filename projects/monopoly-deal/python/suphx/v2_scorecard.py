@@ -1,7 +1,8 @@
 """Compares networks on the same searched decisions, split by the kind of decision.
 
 Takes v1, v2 and v3 checkpoints and `MDSW1`, `MDSW2` and `MDSW3` files. Every network sees the same rows in one pass
-over the shards. The second table shows each network's gap to the first one with a 95% interval over games.
+over the shards. Older networks read just the first 256 features of MDSX3 rows.
+The second table shows each network's gap to the first one with a 95% interval over games.
 """
 
 from __future__ import annotations
@@ -67,8 +68,7 @@ def load_models(paths: List[Path], data: ShardDataset, args: argparse.Namespace)
     models: Dict[str, DealSuphxNetV2] = {}
     for path in paths:
         model, meta = warm_start(path)
-        if model.config.obs_dim > data.obs_dim:
-            raise ValueError(f"{path} expects obs_dim {model.config.obs_dim}, but shards have {data.obs_dim}")
+        _check_width(path, model, data)
         if model.config.num_players != data.num_players or meta.get("ruleset") not in (None, data.ruleset):
             raise ValueError(f"{path} plays another table than these shards")
         split = (meta.get("val_fraction", args.val_fraction), meta.get("split_seed", args.split_seed))
@@ -83,6 +83,11 @@ def load_models(paths: List[Path], data: ShardDataset, args: argparse.Namespace)
     return models
 
 
+def _check_width(name: object, model: DealSuphxNetV2, data: ShardDataset) -> None:
+    if model.config.obs_dim > data.obs_dim:
+        raise ValueError(f"{name} expects obs_dim {model.config.obs_dim}, but shards have {data.obs_dim}")
+
+
 @torch.no_grad()
 def score(models: Dict[str, DealSuphxNetV2], data: ShardDataset, rows: np.ndarray, args: argparse.Namespace,
           device: torch.device) -> Tuple[np.ndarray, np.ndarray, Dict[str, Scores]]:
@@ -90,7 +95,8 @@ def score(models: Dict[str, DealSuphxNetV2], data: ShardDataset, rows: np.ndarra
     seen: List[np.ndarray] = []
     kinds: List[np.ndarray] = []
     parts: Dict[str, Dict[str, List[torch.Tensor]]] = {name: {} for name in models}
-    for model in models.values():
+    for name, model in models.items():
+        _check_width(name, model, data)
         model.to(device)
     for batch in data.plan(rows, args.batch_size).batches(device):
         seen.append(batch.index.cpu().numpy())

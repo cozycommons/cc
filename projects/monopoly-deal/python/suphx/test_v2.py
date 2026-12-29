@@ -571,6 +571,7 @@ class ModelTest(Case):
             model, meta = warm_start(source)
             model.eval()
             self.assertEqual(meta["ruleset"], "no_mercy")
+            self.assertEqual(model.config.oracle_dim, 0)
             self.assertEqual(int(model.trunk[0].weight[:, 226:256].count_nonzero()), 0)
             self.assertTrue(torch.equal(model.trunk[0].weight[:, :226], old.trunk[0].weight[:, :226]))
             self.assertEqual(int(model.aux_head[-1].weight.count_nonzero()), 0)
@@ -579,6 +580,70 @@ class ModelTest(Case):
             torch.testing.assert_close(out.logits, want.logits)
             torch.testing.assert_close(out.win_logits, old.win_logits(want.trunk))
             self.assertTrue(torch.equal(out.aux, torch.zeros(len(batch.obs), 2)))
+
+    def test_legacy_supervised_checkpoint_has_no_critic_keys(self) -> None:
+        for width in (v2.OBS_DIM_V2, v2.OBS_DIM_V3):
+            base = DealSuphxNetV2(ModelConfigV2(2, **SMALL, obs_dim=width))
+            path = self.dir / "supervised.pt"
+            save_checkpoint(path, base, {"ruleset": "no_mercy"}, {})
+            payload = torch.load(path, map_location=CPU, weights_only=True)
+            del payload["config"]["oracle_dim"]
+            torch.save(payload, path)
+            loaded, _ = load_checkpoint(path, CPU)
+            self.assertFalse(hasattr(loaded, "oracle_critic"))
+            loaded.load_state_dict(payload["state"], strict=True)
+            ppo, _ = warm_start(path, oracle_dim=7)
+            for name, tensor in base.state_dict().items():
+                self.assertTrue(torch.equal(ppo.state_dict()[name], tensor), name)
+
+    def test_oracle_critic_is_optional_private_and_dropped_at_export(self) -> None:
+        base = random_fusion(DealSuphxNetV2(ModelConfigV2(2, **SMALL, obs_dim=v2.OBS_DIM_V3)))
+        self.assertFalse(hasattr(base, "oracle_critic"))
+        path = self.dir / "base.mdsw3"
+        path.write_bytes(v2_export.pack(base.state_dict(), base.config, "no_mercy", "fp32"))
+        model, meta = warm_start(path, oracle_dim=7)
+        model.eval()
+        batch = probe_batch(2, size=8, obs_dim=v2.OBS_DIM_V3)
+        inputs = batch.obs, batch.acts, batch.codes, batch.act_mask
+        oracle = torch.randn(8, 7)
+        public, value = model.forward_with_critic(*inputs, oracle)
+        torch.testing.assert_close(public, base(*inputs))
+        torch.testing.assert_close(value, model.critic_value(batch.obs, oracle))
+        self.assertEqual(value.shape, (8,))
+        self.assertFalse(torch.equal(value, model.critic_value(batch.obs, -oracle)))
+        with self.assertRaisesRegex(ValueError, "oracle_dim"):
+            base.critic_value(batch.obs, oracle)
+        with self.assertRaisesRegex(ValueError, "oracle shape"):
+            model.critic_value(batch.obs, oracle[:, :-1])
+
+        ckpt = self.dir / "ppo.pt"
+        save_checkpoint(ckpt, model, meta, {})
+        loaded, payload = load_checkpoint(ckpt, CPU)
+        loaded.load_state_dict(payload["state"], strict=True)
+        torch.testing.assert_close(loaded.critic_value(batch.obs, oracle), value)
+        partial = dict(payload["state"])
+        del partial["oracle_critic.0.bias"]
+        with self.assertRaisesRegex(ValueError, "partial oracle_critic"):
+            load_state_compat(model, partial)
+        with torch.no_grad():
+            loaded.oracle_critic[-1].bias.add_(100)
+        exported = self.dir / "ppo.mdsw3"
+        v2_export.run(argparse.Namespace(checkpoint=ckpt, out=exported, quant="fp32"))
+        self.assertEqual(exported.read_bytes(), path.read_bytes())
+        self.assertEqual(v2_export.pack(loaded.state_dict(), loaded.config, "no_mercy", "fp32"), path.read_bytes())
+        config, _, state = v2_export.read_weights(exported.read_bytes())
+        self.assertEqual(config.oracle_dim, 0)
+        self.assertFalse(any(k.startswith("oracle_critic.") for k in state))
+
+        loaded.freeze_for_policy()
+        self.assertFalse(any(p.requires_grad for p in loaded.oracle_critic.parameters()))
+        loaded.train()
+        self.assertFalse(loaded.oracle_critic.training)
+
+        stripped, _ = warm_start(ckpt, oracle_dim=0)
+        self.assertFalse(hasattr(stripped, "oracle_critic"))
+        stripped.eval()
+        torch.testing.assert_close(stripped(*inputs), base(*inputs))
 
     def test_warm_start_from_mdsw2_and_legacy_v2_zero_inits_aux(self) -> None:
         model = random_fusion(DealSuphxNetV2(ModelConfigV2(2, **SMALL)))
@@ -1372,7 +1437,10 @@ class TrainTest(Case):
                 raise MemoryError
             step(trainer, *args)
 
-        with mock.patch.object(v2_train.Trainer, "_step", die), self.assertRaises(MemoryError):
+        # On Windows a whole step can fit inside one monotonic clock tick.
+        clock = SimpleNamespace(monotonic=time.perf_counter)
+        with (mock.patch.object(v2_train, "time", clock), mock.patch.object(v2_train.Trainer, "_step", die),
+              self.assertRaises(MemoryError)):
             v2_train.run(parts)
         self.assertEqual(load_checkpoint(parts.out / "last.pt", CPU)[1]["training"]["state"]["batch"], 4)
         v2_train.run(parts)
@@ -1934,6 +2002,24 @@ class ScorecardTest(Case):
             classic = write_shard(self.dir / "c.mdsx2", "classic", 2, [])
             classic.write_bytes(path.read_bytes()[:6] + b"\0" + path.read_bytes()[7:])
             self.score("--data", str(classic), "--models", *models)
+
+    def test_mixed_width_scorecard_uses_identical_held_out_rows(self) -> None:
+        shard = write_synthetic(self.dir / "held.mdsx3", games=45, obs_dim=v2.OBS_DIM_V3)
+        legacy, _ = self.models()
+        expanded, meta = warm_start(Path(legacy), obs_dim=v2.OBS_DIM_V3, oracle_dim=7)
+        ckpt, weights = self.dir / "run" / "ppo.pt", self.dir / "ppo.mdsw3"
+        save_checkpoint(ckpt, expanded, meta, {})
+        weights.write_bytes(v2_export.pack(expanded.state_dict(), expanded.config, "no_mercy", "fp32"))
+        result = self.score("--data", str(shard), "--models", legacy, str(weights), str(ckpt),
+                            "--batch-size", "7")
+        overall = result["phases"]["overall"]
+        _, held = ShardDataset.open([shard], self.dir).split(0.1, 0)
+        self.assertEqual(overall["decisions"], len(held))
+        self.assertEqual(set(overall["models"]), {"v1.mdsw", "ppo.mdsw3", "run/ppo"})
+        for name in ("ppo.mdsw3", "run/ppo"):
+            for metric in v2_scorecard.METRICS:
+                self.assertAlmostEqual(overall["models"][name][metric], overall["models"]["v1.mdsw"][metric],
+                                       places=6, msg=metric)
 
     def test_scorecard_head_to_head_v1_v2_v3_on_mdsx3(self) -> None:
         s3 = write_synthetic(self.dir / "eval3.mdsx3", games=40, seed=17, obs_dim=v2.OBS_DIM_V3)

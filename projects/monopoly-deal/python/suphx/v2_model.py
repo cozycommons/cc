@@ -39,6 +39,7 @@ class ModelConfigV2:
     features: bool = True
     fusion: bool = True
     value_dropout: float = 0.0
+    oracle_dim: int = 0
 
 
 class OutputV2(NamedTuple):
@@ -58,6 +59,8 @@ class DealSuphxNetV2(nn.Module):
             raise ValueError(f"v2 plays 2 to {v2.MAX_PLAYERS} players, not {config.num_players}")
         if not 0.0 <= config.value_dropout < 1.0:
             raise ValueError(f"value_dropout must be in [0.0, 1.0), not {config.value_dropout}")
+        if config.oracle_dim < 0:
+            raise ValueError("oracle_dim must be nonnegative")
         self.config = config
         h, d = config.hidden, config.act_hidden
         self.trunk = nn.Sequential(
@@ -87,6 +90,11 @@ class DealSuphxNetV2(nn.Module):
         self.zero_aux()
         self.zero_new_features()
         self.zero_fusion()
+        if config.oracle_dim:
+            self.oracle_critic = nn.Sequential(
+                nn.Linear(h + config.oracle_dim, h // 2), nn.SiLU(), nn.Linear(h // 2, 1))
+            nn.init.orthogonal_(self.oracle_critic[-1].weight, gain=0.01)
+            nn.init.zeros_(self.oracle_critic[-1].bias)
 
     @torch.no_grad()
     def zero_aux(self) -> None:
@@ -124,7 +132,26 @@ class DealSuphxNetV2(nn.Module):
     def forward(self, obs: Tensor, acts: Tensor, codes: Tensor, act_mask: Tensor) -> OutputV2:
         """`codes` holds `[hit_mask, color_from, color_to, card_bucket, flags]` per action, as int64."""
         obs = obs * self.obs_keep
+        return self._heads(self.trunk(obs), obs, acts, codes, act_mask)
+
+    def _critic(self, trunk: Tensor, oracle: Tensor) -> Tensor:
+        if not self.config.oracle_dim:
+            raise ValueError("the training critic requires oracle_dim > 0")
+        if oracle.shape != (len(trunk), self.config.oracle_dim):
+            raise ValueError(f"expected oracle shape {(len(trunk), self.config.oracle_dim)}, got {oracle.shape}")
+        return self.oracle_critic(torch.cat([trunk, oracle], -1)).squeeze(-1).float()
+
+    def critic_value(self, obs: Tensor, oracle: Tensor) -> Tensor:
+        return self._critic(self.trunk(obs * self.obs_keep), oracle)
+
+    def forward_with_critic(self, obs: Tensor, acts: Tensor, codes: Tensor, act_mask: Tensor,
+                            oracle: Tensor) -> Tuple[OutputV2, Tensor]:
+        """Share the public trunk, exposing hidden cards only to the training critic."""
+        obs = obs * self.obs_keep
         trunk = self.trunk(obs)
+        return self._heads(trunk, obs, acts, codes, act_mask), self._critic(trunk, oracle)
+
+    def _heads(self, trunk: Tensor, obs: Tensor, acts: Tensor, codes: Tensor, act_mask: Tensor) -> OutputV2:
         belief_logits = self.belief_head(trunk)
         belief = torch.sigmoid(belief_logits.detach()) * self.opponent_slots
         q = self.state_proj(torch.cat([trunk, belief], -1))[:, None]
@@ -147,6 +174,8 @@ class DealSuphxNetV2(nn.Module):
     def freeze_for_policy(self) -> None:
         for part in (self.trunk, self.value_head, self.belief_head, self.aux_head):
             part.requires_grad_(False)
+        if hasattr(self, "oracle_critic"):
+            self.oracle_critic.requires_grad_(False)
 
     def train(self, mode: bool = True) -> "DealSuphxNetV2":
         """Frozen parts stay in eval mode, so the policy trains on the features it will see in play."""
@@ -186,21 +215,22 @@ def save_checkpoint(path: Path, model: DealSuphxNetV2, meta: Dict[str, Any], met
 
 def load_state_compat(model: DealSuphxNetV2, state: Dict[str, Tensor], *, allow_missing_fusion: bool = False,
                       ignore_extra: bool = False, source: Any = "weights") -> None:
-    """Loads `state` into `model`, allowing `aux_head` to be either all-present or all-absent."""
+    """Each training-only head may independently be all-present or all-absent."""
     wanted = model.state_dict()
-    aux_keys = {name for name in wanted if name.split(".")[0] in AUX}
     fusion_keys = {name for name in wanted if name.split(".")[0] in FUSION} if allow_missing_fusion else set()
 
     extra = sorted(name for name in state if name not in wanted)
     if extra and not ignore_extra:
         raise ValueError(f"{source} has unexpected weights: {extra}")
 
-    present_aux = aux_keys & state.keys()
-    if present_aux and present_aux != aux_keys:
-        raise ValueError(f"{source} has partial aux_head weights (missing {sorted(aux_keys - present_aux)})")
-
     missing = {name for name in wanted if name not in state}
-    bad_missing = sorted(missing - aux_keys - fusion_keys)
+    for head in (*AUX, "oracle_critic"):
+        keys = {name for name in wanted if name.startswith(head + ".")}
+        absent = keys & missing
+        if absent and absent != keys:
+            raise ValueError(f"{source} has partial {head} weights (missing {sorted(absent)})")
+        missing -= absent
+    bad_missing = sorted(missing - fusion_keys)
     if bad_missing:
         raise ValueError(f"{source} lacks {bad_missing}")
 
@@ -219,7 +249,8 @@ def load_checkpoint(path: Path, device: torch.device) -> Tuple[DealSuphxNetV2, D
 
 def warm_start(path: Path, features: bool = True, fusion: bool = True,
                dropout: Optional[float] = None, obs_dim: Optional[int] = None,
-               value_dropout: Optional[float] = None) -> Tuple[DealSuphxNetV2, Dict[str, Any]]:
+               value_dropout: Optional[float] = None,
+               oracle_dim: Optional[int] = None) -> Tuple[DealSuphxNetV2, Dict[str, Any]]:
     """Builds a v2/v3 net from a v1 checkpoint, a v2/v3 checkpoint or an exported `MDSW1`/`MDSW2`/`MDSW3` file.
 
     From v1 weights the net starts out playing exactly like v1, whatever the new inputs hold.
@@ -241,6 +272,10 @@ def warm_start(path: Path, features: bool = True, fusion: bool = True,
         known = ModelConfigV2.__dataclass_fields__
         config = ModelConfigV2(**{k: v for k, v in payload["config"].items() if k in known})
         meta, state = payload["meta"], payload["state"]
+        if old:
+            # V1 encodes the oracle separately and has an incompatible critic with the same name.
+            config = replace(config, oracle_dim=0)
+            state = {k: v for k, v in state.items() if not k.startswith("oracle_critic.")}
     dst_obs = config.obs_dim if obs_dim is None else obs_dim
     if dst_obs < config.obs_dim:
         raise ValueError(f"{path} has obs_dim {config.obs_dim}, cannot shrink to {dst_obs}")
@@ -251,7 +286,11 @@ def warm_start(path: Path, features: bool = True, fusion: bool = True,
         w = state["trunk.0.weight"]
         pad = torch.zeros(w.shape[0], dst_obs - w.shape[1], dtype=w.dtype, device=w.device)
         state["trunk.0.weight"] = torch.cat([w, pad], dim=1)
+    dst_oracle = config.oracle_dim if oracle_dim is None else oracle_dim
+    if dst_oracle != config.oracle_dim:
+        state = {k: v for k, v in state.items() if not k.startswith("oracle_critic.")}
     config = replace(config, obs_dim=dst_obs, features=features, fusion=fusion,
+                     oracle_dim=dst_oracle,
                      dropout=config.dropout if dropout is None else dropout,
                      value_dropout=config.value_dropout if value_dropout is None else value_dropout)
     model = DealSuphxNetV2(config)
