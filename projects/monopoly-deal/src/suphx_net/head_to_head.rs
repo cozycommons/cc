@@ -8,9 +8,12 @@ pub(super) struct Contender {
 }
 
 /// Reads an engine preset and settings joined with `+`, then an optional `@FILE` for another network.
+/// Place `+cfr`, `+rollout=<path>`, and `+rollout-temp=<f>` before any optional `@FILE` suffix.
 pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender, String> {
     let (parts, file) = spec.split_once('@').map_or((spec, None), |(a, b)| (a, Some(b)));
     let mut up = Upgrades::GEN0;
+    let mut fast_rollout: Option<Arc<FastRolloutNet>> = None;
+    let mut rollout_temp: f32 = 0.0;
     for part in parts.split('+') {
         let (name, value) = part.split_once('=').unwrap_or((part, ""));
         let number = || value.parse::<f64>().map_err(|_| format!("bad value in {part}"));
@@ -20,6 +23,27 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
             "gen2" => up = Upgrades::GEN2,
             "gen3" => up = Upgrades { gumbel_halving: true, ..Upgrades::GEN2 },
             "halving" => up.gumbel_halving = true,
+            "cfr" if part == "cfr" => up.cfr_subgame = true,
+            "rollout" => {
+                if value.is_empty() {
+                    return Err(format!("missing path in {part}"));
+                }
+                let fr = FastRolloutNet::from_file(value)?;
+                if !fr.matches_game(shared.ruleset, shared.num_players) {
+                    return Err(format!(
+                        "{value} is for {:?} {}p, expected {:?} {}p",
+                        fr.ruleset, fr.num_players, shared.ruleset, shared.num_players
+                    ));
+                }
+                fast_rollout = Some(Arc::new(fr));
+            }
+            "rollout-temp" => {
+                let t = value.parse::<f32>().map_err(|_| format!("bad value in {part}"))?;
+                if !t.is_finite() || t < 0.0 {
+                    return Err(format!("bad value in {part}: rollout-temp must be finite and >= 0"));
+                }
+                rollout_temp = t;
+            }
             "payments" => up.payments = true,
             "replace" => up.endgame = Endgame::Replace,
             "pool" => up.endgame = Endgame::Pool,
@@ -47,6 +71,7 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
     };
     let mut bot = DealFishBot::new(spec, Some(net), ApexBot::new("planner", 0));
     bot.up = up;
+    bot.set_fast_rollout(fast_rollout, rollout_temp);
     Ok(Contender { name: spec.into(), bot })
 }
 
@@ -286,9 +311,121 @@ mod tests {
         assert!(contender(parts, &net).unwrap().bot.up == Upgrades::GEN2);
         assert!(DealFishBot::new("", None, ApexBot::new("", 0)).up == Upgrades::GEN2);
         assert!(!Upgrades::GEN2.gumbel_halving);
+        assert!(!Upgrades::GEN0.cfr_subgame && !Upgrades::GEN1.cfr_subgame && !Upgrades::GEN2.cfr_subgame);
         for spec in ["gen2+halving", "gen3+halving"] {
             assert_eq!(contender(spec, &net).unwrap().bot.up, Upgrades { gumbel_halving: true, ..Upgrades::GEN2 });
         }
+        assert_eq!(
+            contender("gen3+cfr", &net).unwrap().bot.up,
+            Upgrades { gumbel_halving: true, cfr_subgame: true, ..Upgrades::GEN2 }
+        );
+        assert!(contender("gen3+cfr=1", &net).is_err());
         assert!(contender("nonsense", &net).is_err() && contender("gen1+pass=1", &net).is_err());
+    }
+
+    fn minimal_mdfr1_bytes(ruleset: Ruleset, num_players: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(crate::fast_rollout::MAGIC);
+        out.push(crate::fast_rollout::VERSION);
+        out.push(ruleset as u8);
+        out.push(num_players as u8);
+        out.push(0); // fp32
+        for field in [
+            OBS_DIM as u16,
+            1u16, // fast_obs_dim
+            ACT_DIM as u16,
+            1u16, // state_hidden
+            1u16, // emb_dim
+            1u16, // num_hit_counts
+            1u16, // num_color_codes
+            1u16, // num_card_buckets
+            1u16, // num_flag_bits
+            0u16, // flags
+        ] {
+            out.extend_from_slice(&field.to_le_bytes());
+        }
+        out.extend_from_slice(&0u16.to_le_bytes()); // obs_indices = [0]
+        // Total f32 weights for (fast_obs_dim=1, state_hidden=1, emb_dim=1, tables=1, flags=1):
+        // fc1_w(1) + fc1_b(1) + fc2_w(1) + fc2_b(1) + act_w(ACT_DIM) + act_b(1)
+        // + hit(1) + cf(1) + ct(1) + cb(1) + flags_proj(1) + act_bias(ACT_DIM)
+        let n_floats = 1 + 1 + 1 + 1 + ACT_DIM + 1 + 1 + 1 + 1 + 1 + 1 + ACT_DIM;
+        for i in 0..n_floats {
+            let v = ((i % 7) as f32 - 3.0) * 0.05;
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn gen3_default_matches_bit_for_bit_without_cfr_or_rollout() {
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        for rules in [Ruleset::Classic, Ruleset::NoMercy] {
+            for players in 2..=4 {
+                let mut baseline = fish(rules, players);
+                baseline.up = Upgrades { gumbel_halving: true, ..Upgrades::GEN2 };
+                let parsed = contender("gen3", baseline.net.as_ref().unwrap()).unwrap().bot;
+                assert!(!parsed.up.cfr_subgame);
+                assert!(parsed.fast_rollout.is_none());
+                assert_eq!(parsed.rollout_temp, 0.0);
+                for seed in [5, 31] {
+                    let s = GameState::new(rules, players, seed);
+                    let legal = s.legal_actions();
+                    let a = baseline.rate(&s, &legal, &[]);
+                    let b = parsed.rate(&s, &legal, &[]);
+                    assert_eq!(legal[a.best], legal[b.best]);
+                    assert_eq!(bits(&a.scores), bits(&b.scores));
+                    assert_eq!(bits(&a.move_wp), bits(&b.move_wp));
+                    assert_eq!(a.win_prob.to_bits(), b.win_prob.to_bits());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn contender_parses_rollout_and_rejects_mismatches() {
+        let net = Arc::new(SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 2, Quant::F32, 11)).unwrap());
+        let dir = std::env::temp_dir();
+        let pid = std::process::id();
+        let good_path = dir.join(format!("md_test_good_{pid}.mdfr"));
+        let bad_rules_path = dir.join(format!("md_test_rules_{pid}.mdfr"));
+        let bad_players_path = dir.join(format!("md_test_players_{pid}.mdfr"));
+
+        fs::write(&good_path, minimal_mdfr1_bytes(Ruleset::Classic, 2)).unwrap();
+        fs::write(&bad_rules_path, minimal_mdfr1_bytes(Ruleset::NoMercy, 2)).unwrap();
+        fs::write(&bad_players_path, minimal_mdfr1_bytes(Ruleset::Classic, 3)).unwrap();
+
+        let good_str = good_path.to_string_lossy();
+        let spec = format!("gen3+rollout={good_str}+rollout-temp=0.5");
+        let c = contender(&spec, &net).expect("valid rollout spec should parse");
+        assert!(c.bot.fast_rollout.is_some());
+        assert!((c.bot.rollout_temp - 0.5).abs() < 1e-6);
+        assert!(c.bot.up.gumbel_halving && !c.bot.up.cfr_subgame);
+
+        let state = GameState::new(Ruleset::Classic, 2, 13);
+        let legal = state.legal_actions();
+        let rating = c.bot.rate(&state, &legal, &[]);
+        assert!(rating.best < legal.len() && rating.win_prob.is_finite());
+
+        let combo_spec = format!("gen3+cfr+rollout={good_str}");
+        let combo = contender(&combo_spec, &net).expect("valid cfr + rollout spec should parse");
+        assert!(combo.bot.up.cfr_subgame && combo.bot.fast_rollout.is_some() && combo.bot.rollout_temp == 0.0);
+        let combo_rating = combo.bot.rate(&state, &legal, &[]);
+        assert!(combo_rating.best < legal.len() && combo_rating.win_prob.is_finite());
+
+        // Mismatched ruleset or player count must be rejected cleanly.
+        assert!(contender(&format!("gen3+rollout={}", bad_rules_path.to_string_lossy()), &net).is_err());
+        assert!(contender(&format!("gen3+rollout={}", bad_players_path.to_string_lossy()), &net).is_err());
+
+        // Missing files, empty paths, and invalid temperatures must be rejected cleanly.
+        assert!(contender("gen3+rollout=", &net).is_err());
+        assert!(contender("gen3+rollout=/definitely/missing/file.mdfr", &net).is_err());
+        assert!(contender("gen3+rollout-temp=-0.1", &net).is_err());
+        assert!(contender("gen3+rollout-temp=nan", &net).is_err());
+        assert!(contender("gen3+rollout-temp=inf", &net).is_err());
+        assert!(contender("gen3+rollout-temp=abc", &net).is_err());
+
+        let _ = fs::remove_file(&good_path);
+        let _ = fs::remove_file(&bad_rules_path);
+        let _ = fs::remove_file(&bad_players_path);
     }
 }

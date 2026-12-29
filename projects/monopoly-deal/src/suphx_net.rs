@@ -57,8 +57,13 @@
 
 use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, Playouts, CERTAIN_WIN, WORLDS};
 use crate::bots::Bot;
-use crate::cards::Ruleset;
+use crate::cards::{CardKind, Color, Ruleset};
+use crate::cfr_subgame::{
+    build_board_outcomes, evaluate_board_outcomes_batched, prior_from_read, BoardOutcome, ClassicJsnSubgame,
+    DcfrConfig, RootAction, SubgameConfig,
+};
 use crate::coach::opponent_radar;
+use crate::fast_rollout::FastRolloutNet;
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::features_v2::{encode_action_codes, encode_obs_v2, CARD_BUCKETS, CODE_DIM, COLOR_CODES, FLAG_BITS};
 use crate::features_v3::{encode_obs_v3, OBS_DIM_V3};
@@ -613,6 +618,8 @@ pub(crate) struct Upgrades {
     pub worlds: (usize, usize),
     /// Standard errors a move must trail by to drop out.
     pub drop: f64,
+    /// Opt-in Classic 2P depth-limited Predictive DCFR subgame re-solver for JSN/bomb/bait spots.
+    pub(crate) cfr_subgame: bool,
 }
 
 impl Upgrades {
@@ -626,6 +633,7 @@ impl Upgrades {
         window: 0.6,
         worlds: (WORLDS, WORLDS),
         drop: 2.0,
+        cfr_subgame: false,
     };
     pub(crate) const GEN1: Self = Self { endgame: Endgame::Replace, payments: true, ..Self::GEN0 };
     /// Without the standard error a real gain is no longer vetoed for being noisy. The gap weight comes from
@@ -673,11 +681,18 @@ impl Study {
 
     /// Keep the leader at index zero. Ranking by paired gain minus the calibrated gap
     /// is equivalent to ranking by mean Q plus the prior on this common prefix.
-    fn halve(&mut self, games: &mut Playouts<'_>, net: Option<&SuphxNet>, gaps: &[f64], share: f64) -> usize {
+    fn halve(
+        &mut self,
+        games: &mut Playouts<'_>,
+        net: Option<&SuphxNet>,
+        rollout: Option<(&FastRolloutNet, f32)>,
+        gaps: &[f64],
+        share: f64,
+    ) -> usize {
         let mut live: Vec<_> = (0..self.picks.len()).collect();
         let mut start = 0;
         for (end, keep) in [(4, 3), (12, 2), (FINAL_WORLDS, 2)] {
-            self.add(&live, games.advance(net, &live, start..end));
+            self.add(&live, advance_playouts(games, net, rollout, &live, start..end));
             start = end;
             if live.len() > keep {
                 let mut rank = [0.0; HALVING_CANDIDATES];
@@ -833,12 +848,41 @@ pub struct DealFishBot {
     pub label: String,
     pub net: Option<Arc<SuphxNet>>,
     pub apex: ApexBot,
+    pub fast_rollout: Option<Arc<FastRolloutNet>>,
+    pub(crate) rollout_temp: f32,
     pub(crate) up: Upgrades,
 }
 
 impl DealFishBot {
     pub fn new(label: impl Into<String>, net: Option<Arc<SuphxNet>>, apex: ApexBot) -> Self {
-        Self { label: label.into(), net, apex, up: Upgrades::GEN2 }
+        Self {
+            label: label.into(),
+            net,
+            apex,
+            fast_rollout: None,
+            rollout_temp: 0.0,
+            up: Upgrades::GEN2,
+        }
+    }
+
+    /// Attaches an optional distilled `MDFR1` fast rollout policy and sampling temperature (`0.0` = greedy).
+    pub fn with_fast_rollout(
+        mut self,
+        fast_rollout: impl Into<Option<Arc<FastRolloutNet>>>,
+        rollout_temp: f32,
+    ) -> Self {
+        self.set_fast_rollout(fast_rollout.into(), rollout_temp);
+        self
+    }
+
+    /// Updates the optional distilled `MDFR1` fast rollout policy and sampling temperature.
+    pub fn set_fast_rollout(&mut self, fast_rollout: Option<Arc<FastRolloutNet>>, rollout_temp: f32) {
+        self.fast_rollout = fast_rollout;
+        self.rollout_temp = if rollout_temp.is_finite() && rollout_temp >= 0.0 {
+            rollout_temp
+        } else {
+            0.0
+        };
     }
 
     /// Win-odds logit a move gains per nat of policy log-probability. The network beat ApexBot in No
@@ -1043,12 +1087,13 @@ impl DealFishBot {
         let lead = |(gain, error): (f64, f64), k: usize| gain - bar.margin - share * gaps[k] - bar.errors * error;
 
         let net = self.net.as_deref().filter(|_| policy.is_some());
+        let rollout = self.fast_rollout.as_deref().map(|fr| (fr, self.rollout_temp));
         let most = up.world_limit();
         let mut games = self.apex.playouts(state, legal, &picks, most);
         let mut study = Study::new(picks.clone());
         let mut finalists = 1..picks.len();
         if up.gumbel_halving {
-            let k = study.halve(&mut games, net, &gaps, share);
+            let k = study.halve(&mut games, net, rollout, &gaps, share);
             finalists = k..k + 1;
         } else {
             let mut live: Vec<usize> = (0..picks.len()).collect();
@@ -1056,7 +1101,7 @@ impl DealFishBot {
             while dealt < most && live.len() > 1 {
                 let span = dealt..(dealt + up.worlds.0).min(most);
                 dealt = span.end;
-                study.add(&live, games.advance(net, &live, span));
+                study.add(&live, advance_playouts(&mut games, net, rollout, &live, span));
                 if dealt < most {
                     let ahead = |a: usize, b: usize| {
                         let (gain, error) = study.gain(a, b);
@@ -1073,7 +1118,7 @@ impl DealFishBot {
             let k = finalists.clone().max_by(|&a, &b| lead(gains[a], a).total_cmp(&lead(gains[b], b))).unwrap();
             let both = study.values[0].len().min(study.values[k].len());
             let mut late = Study::new(vec![picks[0], picks[k]]);
-            late.add(&[0, 1], games.advance(net, &[0, k], 0..both));
+            late.add(&[0, 1], advance_playouts(&mut games, net, rollout, &[0, k], 0..both));
             gains[k] = if up.gumbel_halving || up.endgame == Endgame::Pool {
                 study.pool(0, &late, 0, up.gumbel_halving);
                 study.pool(k, &late, 1, up.gumbel_halving);
@@ -1104,10 +1149,159 @@ impl DealFishBot {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn study_alone(&self, state: &GameState, legal: &[Action], pick: usize) -> Study {
         let worlds = self.up.world_limit();
+        let rollout = self.fast_rollout.as_deref().map(|fr| (fr, self.rollout_temp));
         let mut study = Study::new(vec![pick]);
         let mut games = self.apex.playouts(state, legal, &[pick], worlds);
-        study.add(&[0], games.advance(self.net.as_deref(), &[0], 0..worlds));
+        study.add(&[0], advance_playouts(&mut games, self.net.as_deref(), rollout, &[0], 0..worlds));
         study
+    }
+
+    /// Classic 2P depth-limited Predictive DCFR subgame re-solver for JSN/bomb/bait tactics.
+    /// Uses strictly public board info and `me`'s own hand; returns the twin-canonicalized legal
+    /// action index recommended by DCFR, or `None` to fall back cleanly to normal DealFishBot.
+    fn cfr_subgame_pick(
+        &self,
+        state: &GameState,
+        legal: &[Action],
+        apex: &MoveRatings,
+        eval: &SuphxEval,
+        stale: &[bool],
+        score: &[f64],
+        best: usize,
+    ) -> Option<usize> {
+        if !self.up.cfr_subgame
+            || state.ruleset != Ruleset::Classic
+            || state.num_players != 2
+            || !matches!(state.decision, PendingDecision::MainTurn)
+            || state.plays_left == 0
+            || legal.len() < 2
+        {
+            return None;
+        }
+        let net = self.net.as_deref().filter(|n| n.fits(state))?;
+        let me = state.decision_player();
+        if me != state.active_player || me >= state.num_players {
+            return None;
+        }
+        let opp = 1 - me;
+
+        let a_jsn = state.players[me]
+            .hand
+            .iter()
+            .filter(|&&id| state.catalog[id as usize].kind == CardKind::JustSayNo)
+            .count();
+        if a_jsn >= 3 {
+            return None;
+        }
+
+        let reads = opponent_radar(state, me, Some(eval));
+        let read = reads.into_iter().find(|r| r.seat == opp)?;
+        if !read.jsn.is_finite() || read.jsn <= 0.01 {
+            return None;
+        }
+
+        let move_score = |i: usize| score[apex.twin[i]];
+        let best_by_score = |indices: &mut dyn Iterator<Item = usize>| -> Option<usize> {
+            let mut chosen: Option<(usize, f64)> = None;
+            for i in indices {
+                let s = move_score(i);
+                if chosen.is_none_or(|(_, best_s)| s > best_s) {
+                    chosen = Some((i, s));
+                }
+            }
+            chosen.map(|(i, _)| i)
+        };
+
+        let mut deal_breakers = (0..legal.len())
+            .filter(|&i| !stale[i] && matches!(legal[i], Action::PlayDealBreaker { .. }));
+        let bomb_idx = best_by_score(&mut deal_breakers).or_else(|| {
+            let mut steals = (0..legal.len())
+                .filter(|&i| !stale[i] && is_cfr_steal_bomb(state, me, legal[i]));
+            best_by_score(&mut steals)
+        })?;
+        let bomb_action = legal[bomb_idx];
+        let bomb_hand_idx = cfr_action_hand_idx(bomb_action)?;
+
+        let bait_idx = if state.plays_left >= 2 {
+            let mut baits = (0..legal.len()).filter(|&i| {
+                !stale[i]
+                    && is_cfr_one_play_bait(legal[i])
+                    && cfr_action_hand_idx(legal[i]) != Some(bomb_hand_idx)
+                    && apex.twin[i] != apex.twin[bomb_idx]
+            });
+            best_by_score(&mut baits)
+        } else {
+            None
+        };
+        let bait_action = bait_idx.map(|i| legal[i]);
+
+        let leaves = build_board_outcomes(state, me, bomb_action, bait_action);
+        if leaves.is_empty() {
+            return None;
+        }
+        let outcomes: Vec<BoardOutcome> = leaves.iter().map(|(o, _)| *o).collect();
+        let wps = evaluate_board_outcomes_batched(net, &leaves, me);
+
+        let cfg = SubgameConfig {
+            a_jsn: a_jsn as u8,
+            plays_left: state.plays_left.min(3),
+            has_bait: bait_action.is_some(),
+            prior: prior_from_read(&read, a_jsn as u8),
+        };
+        let sg = ClassicJsnSubgame::from_board_values(cfg, &outcomes, &wps, 0.04).ok()?;
+        let sol = sg.solve_dcfr(DcfrConfig::default());
+
+        let bomb_rep = apex.twin[bomb_idx];
+        let bait_rep = bait_idx.map(|i| apex.twin[i]);
+        let is_hold_candidate = |i: usize| {
+            apex.twin[i] == i && !stale[i] && !is_flip(legal[i]) && i != bomb_rep && Some(i) != bait_rep
+        };
+        let mut deep_holds = (0..legal.len()).filter(|&i| apex.deep[i] && is_hold_candidate(i));
+        let hold_rep = best_by_score(&mut deep_holds).or_else(|| {
+            let mut any_holds = (0..legal.len()).filter(|&i| is_hold_candidate(i));
+            best_by_score(&mut any_holds)
+        });
+
+        let active: [(RootAction, f64, Option<usize>); 3] = [
+            (RootAction::FireBombNow, sol.root_strategy[RootAction::FireBombNow as usize], Some(bomb_rep)),
+            (RootAction::FireBaitFirst, sol.root_strategy[RootAction::FireBaitFirst as usize], bait_rep),
+            (RootAction::Hold, sol.root_strategy[RootAction::Hold as usize], hold_rep),
+        ];
+        let mut max_prob = f64::NEG_INFINITY;
+        for &(act, p, _) in &active {
+            if act == RootAction::FireBaitFirst && bait_idx.is_none() {
+                continue;
+            }
+            if !p.is_finite() {
+                return None;
+            }
+            if p > max_prob {
+                max_prob = p;
+            }
+        }
+        if !max_prob.is_finite() {
+            return None;
+        }
+        const TIE_EPS: f64 = 1e-12;
+        for &(act, p, target) in &active {
+            if act == RootAction::FireBaitFirst && bait_idx.is_none() {
+                continue;
+            }
+            if (max_prob - p) <= TIE_EPS && target == Some(best) {
+                return Some(best);
+            }
+        }
+        let mut picked: Option<(f64, Option<usize>)> = None;
+        for &(act, p, target) in &active {
+            if act == RootAction::FireBaitFirst && bait_idx.is_none() {
+                continue;
+            }
+            if picked.is_none_or(|(best_p, _)| p > best_p) {
+                picked = Some((p, target));
+            }
+        }
+        let chosen = picked.and_then(|(_, target)| target)?;
+        (chosen < legal.len()).then_some(chosen)
     }
 
     /// Rates `legal` for the player deciding. Moves in `focus` are always looked at closely.
@@ -1222,8 +1416,29 @@ impl DealFishBot {
             score[i] = score[i].max(score[best] + 0.01).max(logit(p));
             best = i;
         }
+        let has_certain_win = apex.lethal.is_some_and(|(_, p)| p >= 0.999)
+            || apex.utility.get(best).is_some_and(|&u| u >= CERTAIN_WIN);
+        if mode == Mode::Search && self.up.cfr_subgame && !has_certain_win {
+            if let Some(eval_ref) = eval.as_ref() {
+                if let Some(cfr_best) = self.cfr_subgame_pick(state, legal, &apex, eval_ref, &stale, &score, best) {
+                    if cfr_best != best {
+                        let rest = (0..legal.len())
+                            .filter(|&j| j != cfr_best)
+                            .map(|j| score[j])
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        score[cfr_best] = score[cfr_best].max(rest + 0.01);
+                        best = cfr_best;
+                        if study.as_ref().is_some_and(|s| !s.picks.contains(&cfr_best)) {
+                            study = None;
+                        }
+                    }
+                    apex.deep[best] = true;
+                }
+            }
+        }
         // Only a finished game is certain, and then the planner knows better than the network.
-        let settled = apex.utility.get(best).is_some_and(|u| u.abs() >= CERTAIN_WIN) || sure.is_some();
+        let settled = apex.utility.get(best).is_some_and(|u| u.abs() >= CERTAIN_WIN)
+            || sure.is_some_and(|(i, _)| i == best);
         let planner = score.get(best).copied().unwrap_or(0.0);
         let (slope, bias) = if baseline || eval.is_none() || settled {
             (1.0, 0.0)
@@ -1276,6 +1491,94 @@ impl Bot for DealFishBot {
     }
 }
 
+#[inline]
+fn advance_playouts(
+    games: &mut Playouts<'_>,
+    net: Option<&SuphxNet>,
+    rollout: Option<(&FastRolloutNet, f32)>,
+    picks: &[usize],
+    span: std::ops::Range<usize>,
+) -> Vec<Vec<Vec<f32>>> {
+    match rollout {
+        Some(r) => games.advance_with_rollout(net, Some(r), picks, span),
+        None => games.advance(net, picks, span),
+    }
+}
+
+fn cfr_action_hand_idx(action: Action) -> Option<u8> {
+    match action {
+        Action::PlayDealBreaker { hand_idx, .. }
+        | Action::PlaySlyDeal { hand_idx, .. }
+        | Action::PlayForcedDeal { hand_idx, .. }
+        | Action::PlayDebtCollector { hand_idx, .. }
+        | Action::PlayBirthday { hand_idx }
+        | Action::PlayRent { hand_idx, .. } => Some(hand_idx),
+        _ => None,
+    }
+}
+
+fn is_cfr_one_play_bait(action: Action) -> bool {
+    matches!(
+        action,
+        Action::PlaySlyDeal { .. }
+            | Action::PlayForcedDeal { .. }
+            | Action::PlayDebtCollector { .. }
+            | Action::PlayBirthday { .. }
+            | Action::PlayRent { double_count: 0, .. }
+    )
+}
+
+fn is_cfr_steal_bomb(state: &GameState, me: usize, action: Action) -> bool {
+    let cat = &state.catalog;
+    let my_ps = &state.players[me];
+    match action {
+        Action::PlaySlyDeal { target, color, card_idx, .. } => {
+            let opp_sets = &state.players[target as usize].sets[color.idx()];
+            let Some(&stolen_id) = opp_sets.get(card_idx as usize) else {
+                return false;
+            };
+            if opp_sets.len() >= 2 {
+                return true;
+            }
+            let stolen_kind = cat[stolen_id as usize].kind;
+            Color::ALL.into_iter().any(|c| {
+                stolen_kind.can_sit_on_color(c)
+                    && !my_ps.is_complete_set(c, cat)
+                    && my_ps.sets[c.idx()].len() + 1 >= c.set_size()
+                    && (!stolen_kind.is_rainbow_wild() || my_ps.has_non_rainbow_in(c, cat))
+            })
+        }
+        Action::PlayForcedDeal { my_color, my_card_idx, target, target_color, target_card_idx, .. } => {
+            let opp_sets = &state.players[target as usize].sets[target_color.idx()];
+            let Some(&stolen_id) = opp_sets.get(target_card_idx as usize) else {
+                return false;
+            };
+            if opp_sets.len() >= 2 && my_color != target_color {
+                return true;
+            }
+            let stolen_kind = cat[stolen_id as usize].kind;
+            Color::ALL.into_iter().any(|c| {
+                if !stolen_kind.can_sit_on_color(c) || my_ps.is_complete_set(c, cat) {
+                    return false;
+                }
+                let remaining = my_ps.sets[c.idx()].len().saturating_sub(usize::from(c == my_color));
+                if remaining + 1 < c.set_size() {
+                    return false;
+                }
+                !stolen_kind.is_rainbow_wild()
+                    || my_ps.sets[c.idx()]
+                        .iter()
+                        .enumerate()
+                        .any(|(idx, &id)| {
+                            !(c == my_color && idx == my_card_idx as usize)
+                                && !cat[id as usize].kind.is_rainbow_wild()
+                        })
+            })
+        }
+        _ => false,
+    }
+}
+
 /// Slope and offset for the odds shown, fitted on development seeds from 620000 against Apex. They never change the move.
 fn calibration(ruleset: Ruleset, players: usize, mode: Mode) -> (f64, f64) {
     match (ruleset, players, mode) {
@@ -1293,7 +1596,6 @@ fn calibration(ruleset: Ruleset, players: usize, mode: Mode) -> (f64, f64) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::cards::CardKind;
     use crate::puzzles::Board;
     use crate::state::Flip;
 
@@ -1855,5 +2157,181 @@ pub(crate) mod tests {
         let s = GameState::new(Ruleset::NoMercy, 3, 1);
         let r = bot.rate(&s, &s.legal_actions(), &[]);
         assert_eq!((r.source, r.eval, r.neural_prob), (Source::Apex, None, None));
+    }
+
+    #[test]
+    fn cfr_subgame_triggers_is_infoset_safe_and_handles_edge_cases() {
+        use crate::cards::Color::*;
+        let bits = |xs: &[f64]| xs.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+
+        // Classic 2P board with Deal Breaker + 1-play Bait (DebtCollector) vs hidden opponent hand.
+        let s = Board::new(Ruleset::Classic, 2)
+            .props(0, Brown, 2)
+            .props(0, DarkBlue, 1)
+            .props(1, Utility, 2)
+            .props(1, Red, 2)
+            .hand(0, &[CardKind::DealBreaker, CardKind::DebtCollector, CardKind::Money(3), CardKind::Money(1)])
+            .hidden(1, 5)
+            .done();
+        let legal = s.legal_actions();
+        let mut bot = fish(Ruleset::Classic, 2);
+        bot.up.cfr_subgame = true;
+
+        let (apex, eval) = bot.look(&s, &legal, &[]);
+        let eval = eval.expect("compatible net");
+        let stale = vec![false; legal.len()];
+        let score: Vec<f64> = apex.utility.iter().map(|&u| bot.apex.win_logit(&s, u)).collect();
+        let picked = bot.cfr_subgame_pick(&s, &legal, &apex, &eval, &stale, &score, 0);
+        assert!(picked.is_some(), "DCFR should trigger on Classic 2P Deal Breaker + Bait spot");
+        assert!(picked.unwrap() < legal.len());
+
+        let r1 = bot.rate(&s, &legal, &[]);
+        let r2 = bot.rate(&s, &legal, &[]);
+        assert_eq!((r1.best, r1.win_prob.to_bits()), (r2.best, r2.win_prob.to_bits()));
+        assert!(r1.deep[r1.best]);
+        assert_eq!(r1.move_wp[r1.best], r1.win_prob);
+        assert!(r1.move_wp.iter().all(|p| *p > 0.0 && *p <= r1.win_prob));
+
+        // Information-set safety: shuffling opponent's hidden hand (including JSN count changes)
+        // must leave DCFR decisions and scores 100% bit-identical.
+        let mut rng = Rng::from_seed(42);
+        let mut shuffled = 0;
+        for _ in 0..8 {
+            let other = s.determinize(0, &mut rng);
+            if other.players[1].hand != s.players[1].hand {
+                shuffled += 1;
+            }
+            let r_other = bot.rate(&other, &legal, &[]);
+            assert_eq!(r1.best, r_other.best);
+            assert_eq!(r1.win_prob.to_bits(), r_other.win_prob.to_bits());
+            assert_eq!(bits(&r1.scores), bits(&r_other.scores));
+            assert_eq!(bits(&r1.move_wp), bits(&r_other.move_wp));
+        }
+        assert!(shuffled >= 4, "expected opponent hidden hand to vary across determinizations");
+
+        // Secondary steal bomb (SlyDeal completing a set) + 1-play Rent bait check.
+        let s_steal = Board::new(Ruleset::Classic, 2)
+            .props(0, Brown, 1)
+            .props(1, Brown, 1)
+            .props(1, Red, 2)
+            .hand(0, &[CardKind::SlyDeal, CardKind::ItsMyBirthday, CardKind::Money(2)])
+            .hidden(1, 5)
+            .done();
+        let steal_legal = s_steal.legal_actions();
+        let (steal_apex, steal_eval) = bot.look(&s_steal, &steal_legal, &[]);
+        let steal_score: Vec<f64> = steal_apex.utility.iter().map(|&u| bot.apex.win_logit(&s_steal, u)).collect();
+        let steal_pick = bot.cfr_subgame_pick(
+            &s_steal,
+            &steal_legal,
+            &steal_apex,
+            steal_eval.as_ref().unwrap(),
+            &vec![false; steal_legal.len()],
+            &steal_score,
+            0,
+        );
+        assert!(steal_pick.is_some(), "DCFR should trigger on set-completing SlyDeal bomb");
+        assert!(is_cfr_one_play_bait(Action::PlayRent { hand_idx: 0, color: Brown, target: None, double_count: 0 }));
+        assert!(!is_cfr_one_play_bait(Action::PlayRent { hand_idx: 0, color: Brown, target: None, double_count: 1 }));
+        assert!(!is_cfr_one_play_bait(Action::PlayRent { hand_idx: 0, color: Brown, target: None, double_count: 2 }));
+
+        // Confirmed certain win (playing 2nd DarkBlue for 3rd complete set) must NEVER be overridden.
+        let s_win = Board::new(Ruleset::Classic, 2)
+            .props(0, Brown, 2)
+            .props(0, Utility, 2)
+            .props(0, DarkBlue, 1)
+            .props(1, LightBlue, 3)
+            .hand(0, &[CardKind::Property(DarkBlue), CardKind::DealBreaker, CardKind::DebtCollector])
+            .hidden(1, 5)
+            .done();
+        let win_legal = s_win.legal_actions();
+        let r_win = bot.rate(&s_win, &win_legal, &[]);
+        assert_eq!(win_legal[r_win.best], Action::PlayProperty { hand_idx: 0, color: DarkBlue });
+        assert!(r_win.win_prob > 0.99);
+
+        // Edge cases must fall back cleanly without panicking and stay bit-identical to cfr_subgame = false.
+        // 1) plays_left == 0
+        let mut s_zero = s.clone();
+        s_zero.plays_left = 0;
+        let z_legal = s_zero.legal_actions();
+        let mut plain = fish(Ruleset::Classic, 2);
+        plain.up.cfr_subgame = false;
+        assert_eq!(bot.rate(&s_zero, &z_legal, &[]).best, plain.rate(&s_zero, &z_legal, &[]).best);
+
+        // 2) a_jsn == 3
+        let s_three_jsn = Board::new(Ruleset::Classic, 2)
+            .props(0, Brown, 2)
+            .props(1, Utility, 2)
+            .hand(
+                0,
+                &[
+                    CardKind::DealBreaker,
+                    CardKind::JustSayNo,
+                    CardKind::JustSayNo,
+                    CardKind::JustSayNo,
+                    CardKind::DebtCollector,
+                ],
+            )
+            .hidden(1, 5)
+            .done();
+        let j_legal = s_three_jsn.legal_actions();
+        let r_cfr = bot.rate(&s_three_jsn, &j_legal, &[]);
+        let r_plain = plain.rate(&s_three_jsn, &j_legal, &[]);
+        assert_eq!(r_cfr.best, r_plain.best);
+        assert_eq!(r_cfr.win_prob.to_bits(), r_plain.win_prob.to_bits());
+
+        // 3) No Mercy 2P, Classic 3P, Classic 4P
+        for (ruleset, players) in [(Ruleset::NoMercy, 2), (Ruleset::Classic, 3), (Ruleset::Classic, 4)] {
+            let state = GameState::new(ruleset, players, 7);
+            let acts = state.legal_actions();
+            let mut cfr_bot = fish(ruleset, players);
+            cfr_bot.up.cfr_subgame = true;
+            let base_bot = fish(ruleset, players);
+            let a = cfr_bot.rate(&state, &acts, &[]);
+            let b = base_bot.rate(&state, &acts, &[]);
+            assert_eq!(a.best, b.best);
+            assert_eq!(a.win_prob.to_bits(), b.win_prob.to_bits());
+            assert_eq!(bits(&a.scores), bits(&b.scores));
+        }
+    }
+
+    #[test]
+    fn fast_rollout_none_is_bit_identical_and_some_runs_cleanly() {
+        use crate::fast_rollout::FastRolloutQuant;
+        let bits = |xs: &[f64]| xs.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+
+        for halving in [false, true] {
+            let s = GameState::new(Ruleset::Classic, 2, 19);
+            let legal = s.legal_actions();
+            let mut base = fish(Ruleset::Classic, 2);
+            base.up.gumbel_halving = halving;
+            let explicit_none = fish(Ruleset::Classic, 2).with_fast_rollout(None, 0.0);
+            let mut explicit_none = explicit_none;
+            explicit_none.up.gumbel_halving = halving;
+            let a = base.rate(&s, &legal, &[]);
+            let b = explicit_none.rate(&s, &legal, &[]);
+            assert_eq!(a.best, b.best);
+            assert_eq!(a.win_prob.to_bits(), b.win_prob.to_bits());
+            assert_eq!(bits(&a.scores), bits(&b.scores));
+            assert_eq!(bits(&a.move_wp), bits(&b.move_wp));
+
+            let fr = Arc::new(FastRolloutNet::test_random(7, Ruleset::Classic, 2, FastRolloutQuant::Fp32, 8, 8));
+            for temp in [0.0f32, 0.5f32] {
+                let mut with_fr = fish(Ruleset::Classic, 2).with_fast_rollout(fr.clone(), temp);
+                with_fr.up.gumbel_halving = halving;
+                let r = with_fr.rate(&s, &legal, &[]);
+                assert!(r.best < legal.len() && r.deep[r.best]);
+                assert!(r.win_prob.is_finite() && r.scores.iter().all(|v| v.is_finite()));
+                assert_eq!(r.move_wp[r.best], r.win_prob);
+                let solo = with_fr.study_alone(&s, &legal, r.best);
+                assert_eq!(solo.values[0].len(), with_fr.up.world_limit());
+
+                // Information-set safety with fast rollout attached.
+                let other = s.determinize(s.decision_player(), &mut Rng::from_seed(99));
+                let r_other = with_fr.rate(&other, &legal, &[]);
+                assert_eq!(r.best, r_other.best);
+                assert_eq!(r.win_prob.to_bits(), r_other.win_prob.to_bits());
+                assert_eq!(bits(&r.scores), bits(&r_other.scores));
+            }
+        }
     }
 }
