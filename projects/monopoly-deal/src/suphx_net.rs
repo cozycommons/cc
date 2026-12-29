@@ -51,6 +51,9 @@
 //!
 //! The target projection reads the largest belief and the mean board over the opponents the action hits. These
 //! networks see `features_v2.rs` instead of `features.rs`.
+//!
+//! `MDSW3` (version 3) keeps the fusion layers and extends the first linear layer to the 304 inputs
+//! from `features_v3.rs`. Both fused formats are written by `python/suphx/v2_export.py`.
 
 use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, Playouts, CERTAIN_WIN, WORLDS};
 use crate::bots::Bot;
@@ -58,6 +61,7 @@ use crate::cards::Ruleset;
 use crate::coach::opponent_radar;
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::features_v2::{encode_action_codes, encode_obs_v2, CARD_BUCKETS, CODE_DIM, COLOR_CODES, FLAG_BITS};
+use crate::features_v3::{encode_obs_v3, OBS_DIM_V3};
 use crate::rng::Rng;
 use crate::state::{Action, GameState, PendingDecision, MAX_FLIPS_PER_TURN, MAX_PLAYERS};
 use crate::suphx::{BELIEF_DIM, BELIEF_PER_OPP};
@@ -84,6 +88,16 @@ const MAGIC: &[u8; 5] = b"MDSW1";
 const VERSION: u8 = 1;
 const MAGIC_V2: &[u8; 5] = b"MDSW2";
 const VERSION_V2: u8 = 2;
+const MAGIC_V3: &[u8; 5] = b"MDSW3";
+const VERSION_V3: u8 = 3;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObsKind {
+    V1,
+    V2,
+    V3,
+}
+
 /// Where `encode_obs` puts the opponents, and how much it says about each.
 const OPPONENT_AT: usize = 94;
 const OPPONENT_WIDTH: usize = 28;
@@ -234,7 +248,7 @@ impl Fusion {
     fn add(
         &self,
         key: &mut [f32],
-        obs: &[f32; OBS_DIM],
+        obs: &[f32],
         belief: &[f32; BELIEF_DIM],
         rivals: usize,
         code: &[u8; CODE_DIM],
@@ -271,7 +285,7 @@ impl Fusion {
 /// What a network reads at one decision.
 #[derive(Clone)]
 struct Inputs {
-    obs: [f32; OBS_DIM],
+    obs: [f32; OBS_DIM_V3],
     acts: Vec<[f32; ACT_DIM]>,
     /// Empty for `MDSW1`.
     codes: Vec<[u8; CODE_DIM]>,
@@ -284,6 +298,8 @@ pub struct SuphxNet {
     pub hidden: usize,
     pub blocks: usize,
     pub act_hidden: usize,
+    obs_kind: ObsKind,
+    obs_dim: usize,
     input: Linear,
     input_norm: Norm,
     residual: Vec<(Norm, Mlp)>,
@@ -320,14 +336,12 @@ impl SuphxNet {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         let mut r = Reader { bytes: data, quant: Quant::F32 };
         let head = r.take(12)?;
-        let fused = match &head[..5] {
-            m if m == MAGIC => false,
-            m if m == MAGIC_V2 => true,
-            _ => return Err("not an MDSW1 or MDSW2 file".into()),
+        let (obs_kind, obs_dim, fused) = match (&head[..5], head[5]) {
+            (m, VERSION) if m == MAGIC => (ObsKind::V1, OBS_DIM, false),
+            (m, VERSION_V2) if m == MAGIC_V2 => (ObsKind::V2, OBS_DIM, true),
+            (m, VERSION_V3) if m == MAGIC_V3 => (ObsKind::V3, OBS_DIM_V3, true),
+            _ => return Err("unsupported MDSW magic or version".into()),
         };
-        if head[5] != if fused { VERSION_V2 } else { VERSION } {
-            return Err(format!("network file version {} is not supported", head[5]));
-        }
         let ruleset = match head[6] {
             0 => Ruleset::Classic,
             1 => Ruleset::NoMercy,
@@ -349,8 +363,8 @@ impl SuphxNet {
             .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) as usize)
             .collect();
         let [obs, act, belief, h, blocks, d] = sizes[..] else { unreachable!("six header fields") };
-        if (obs, act, belief) != (OBS_DIM, ACT_DIM, BELIEF_DIM) {
-            return Err(format!("network reads {obs}/{act}/{belief} features, the encoders write {OBS_DIM}/{ACT_DIM}/{BELIEF_DIM}"));
+        if (obs, act, belief) != (obs_dim, ACT_DIM, BELIEF_DIM) {
+            return Err(format!("network reads {obs}/{act}/{belief} features, the encoders write {obs_dim}/{ACT_DIM}/{BELIEF_DIM}"));
         }
         if !(2..=MAX_WIDTH).contains(&h) || !(2..=MAX_WIDTH).contains(&d) || blocks > MAX_BLOCKS {
             return Err(format!("bad network shape: hidden {h}, blocks {blocks}, act_hidden {d}"));
@@ -364,6 +378,8 @@ impl SuphxNet {
             hidden: h,
             blocks,
             act_hidden: d,
+            obs_kind,
+            obs_dim,
             input: r.linear(obs, h)?,
             input_norm: r.norm(h)?,
             residual: (0..blocks)
@@ -393,18 +409,19 @@ impl SuphxNet {
     /// The network knows one table size, so check `fits` first.
     pub fn evaluate(&self, state: &GameState, seat: usize, legal: &[Action]) -> SuphxEval {
         let x = self.inputs(state, seat, legal);
-        self.heads(self.trunk(&x.obs), &x, None)
+        self.heads(self.trunk(&x.obs[..self.obs_dim]), &x, None)
     }
 
-    fn encode(&self, state: &GameState, seat: usize, obs: &mut [f32; OBS_DIM]) {
-        match self.fusion {
-            Some(_) => encode_obs_v2(state, seat, obs),
-            None => encode_obs(state, seat, obs),
+    fn encode(&self, state: &GameState, seat: usize, obs: &mut [f32; OBS_DIM_V3]) {
+        match self.obs_kind {
+            ObsKind::V1 => encode_obs(state, seat, obs.first_chunk_mut().unwrap()),
+            ObsKind::V2 => encode_obs_v2(state, seat, obs.first_chunk_mut().unwrap()),
+            ObsKind::V3 => encode_obs_v3(state, seat, obs),
         }
     }
 
     fn inputs(&self, state: &GameState, seat: usize, legal: &[Action]) -> Inputs {
-        let mut obs = [0.0; OBS_DIM];
+        let mut obs = [0.0; OBS_DIM_V3];
         self.encode(state, seat, &mut obs);
         let row = |&a: &Action| {
             let mut row = [0.0; ACT_DIM];
@@ -423,12 +440,12 @@ impl SuphxNet {
     /// Everyone's win odds in each state, `seat` first and then clockwise.
     pub(crate) fn seat_odds(&self, states: &[&GameState], seat: usize) -> Vec<Vec<f32>> {
         // Lines that differ only in the order of their plays often end on the same table.
-        let mut views: Vec<[f32; OBS_DIM]> = Vec::with_capacity(states.len());
+        let mut views: Vec<[f32; OBS_DIM_V3]> = Vec::with_capacity(states.len());
         let mut view_of = Vec::with_capacity(states.len());
         for state in states {
-            let mut obs = [0.0; OBS_DIM];
+            let mut obs = [0.0; OBS_DIM_V3];
             self.encode(state, seat, &mut obs);
-            view_of.push(views.iter().position(|view| *view == obs).unwrap_or_else(|| {
+            view_of.push(views.iter().position(|view| view[..self.obs_dim] == obs[..self.obs_dim]).unwrap_or_else(|| {
                 views.push(obs);
                 views.len() - 1
             }));
@@ -441,13 +458,14 @@ impl SuphxNet {
     }
 
     /// Everyone's win odds in each view, `L` views to a panel.
-    fn odds_of<const L: usize>(&self, views: &[[f32; OBS_DIM]]) -> Vec<Vec<f32>> {
+    fn odds_of<const L: usize>(&self, views: &[[f32; OBS_DIM_V3]]) -> Vec<Vec<f32>> {
         if views.is_empty() {
             return Vec::new();
         }
-        let mut x = vec![[0.0; L]; views.len().div_ceil(L) * OBS_DIM];
+        let mut x = vec![[0.0; L]; views.len().div_ceil(L) * self.obs_dim];
         for (i, obs) in views.iter().enumerate() {
-            x[i / L * OBS_DIM..][..OBS_DIM].iter_mut().zip(obs).for_each(|(row, &v)| row[i % L] = v);
+            let panel = &mut x[i / L * self.obs_dim..][..self.obs_dim];
+            panel.iter_mut().zip(&obs[..self.obs_dim]).for_each(|(row, &v)| row[i % L] = v);
         }
         let logits = self.win_head.run_wide(&self.trunk_wide(&x));
         (0..views.len())
@@ -515,7 +533,7 @@ impl SuphxNet {
         let mut keys = self.act_proj.0.run(&flat);
         if let Some(fusion) = &self.fusion {
             for (key, &i) in keys.chunks_exact_mut(self.act_hidden).zip(&rows) {
-                fusion.add(key, &inputs.obs, &belief_probs, self.num_players - 1, &inputs.codes[i], mask);
+                fusion.add(key, &inputs.obs[..self.obs_dim], &belief_probs, self.num_players - 1, &inputs.codes[i], mask);
             }
         }
         silu(&mut keys);
@@ -1325,7 +1343,7 @@ pub(crate) mod tests {
 
     /// A small random network. The same seed gives the same weights in every `quant`, up to rounding.
     pub(crate) fn synthetic_model(ruleset: Ruleset, players: usize, quant: Quant, seed: u64) -> Vec<u8> {
-        synthetic(ruleset, players, quant, seed, 16).out
+        synthetic(ruleset, players, quant, seed, 16, ObsKind::V1, 0.0)
     }
 
     /// The same network with `fusion` layers of the given spread behind it.
@@ -1334,22 +1352,26 @@ pub(crate) mod tests {
     }
 
     pub(super) fn synthetic_v2_with_width(ruleset: Ruleset, players: usize, quant: Quant, seed: u64, spread: f32, d: usize) -> Vec<u8> {
-        let mut w = synthetic(ruleset, players, quant, seed, d);
-        w.out[..6].copy_from_slice(&[MAGIC_V2.as_slice(), &[VERSION_V2]].concat());
-        w.quant = Quant::F32;
-        let extra = w.random(d * (44 + 1 + 11 + 11 + 32 + 8 + 1), 0.0, spread);
-        w.floats(&extra);
-        w.out
+        synthetic(ruleset, players, quant, seed, d, ObsKind::V2, spread)
     }
 
-    fn synthetic(ruleset: Ruleset, players: usize, quant: Quant, seed: u64, d: usize) -> Writer {
+    pub(super) fn synthetic_v3(ruleset: Ruleset, players: usize, quant: Quant, seed: u64) -> Vec<u8> {
+        synthetic(ruleset, players, quant, seed, 16, ObsKind::V3, 0.3)
+    }
+
+    fn synthetic(ruleset: Ruleset, players: usize, quant: Quant, seed: u64, d: usize, kind: ObsKind, spread: f32) -> Vec<u8> {
         let (h, blocks) = (24, 2);
-        let mut w = Writer { out: MAGIC.to_vec(), quant, rng: Rng::from_seed(seed) };
-        w.out.extend([VERSION, ruleset as u8, players as u8, quant as u8, 0, 0, 0]);
-        for size in [OBS_DIM, ACT_DIM, BELIEF_DIM, h, blocks, d] {
+        let (magic, version, obs) = match kind {
+            ObsKind::V1 => (MAGIC, VERSION, OBS_DIM),
+            ObsKind::V2 => (MAGIC_V2, VERSION_V2, OBS_DIM),
+            ObsKind::V3 => (MAGIC_V3, VERSION_V3, OBS_DIM_V3),
+        };
+        let mut w = Writer { out: magic.to_vec(), quant, rng: Rng::from_seed(seed) };
+        w.out.extend([version, ruleset as u8, players as u8, quant as u8, 0, 0, 0]);
+        for size in [obs, ACT_DIM, BELIEF_DIM, h, blocks, d] {
             w.out.extend((size as u32).to_le_bytes());
         }
-        w.linear(OBS_DIM, h);
+        w.linear(obs, h);
         w.norm(h);
         for _ in 0..blocks {
             w.norm(h);
@@ -1368,7 +1390,12 @@ pub(crate) mod tests {
         w.linear(d / 2, 1);
         w.linear(h, h / 2);
         w.linear(h / 2, players);
-        w
+        if kind != ObsKind::V1 {
+            w.quant = Quant::F32;
+            let extra = w.random(d * (44 + 1 + 11 + 11 + 32 + 8 + 1), 0.0, spread);
+            w.floats(&extra);
+        }
+        w.out
     }
 
     /// Visits every decision with a choice in a game of random moves.
@@ -1436,6 +1463,74 @@ pub(crate) mod tests {
                         assert!((a - b).abs() < tolerance, "{:?}: {a} against {b}", net.quant);
                     }
                 }
+            });
+        }
+    }
+
+    #[test]
+    fn mdsw3_reads_the_full_observation_in_single_and_batched_views() {
+        let states: Vec<_> = (0..LANES + 3).map(|i| GameState::new(Ruleset::NoMercy, 4, i as u64)).collect();
+        let mut views: Vec<_> = states.iter().collect();
+        views.push(&states[0]);
+        for quant in [Quant::F32, Quant::F16, Quant::Int8PerRow] {
+            let bytes = synthetic_v3(Ruleset::NoMercy, 4, quant, 9);
+            let net = SuphxNet::from_bytes(&bytes).unwrap();
+            assert_eq!((net.obs_dim, net.obs_kind), (304, ObsKind::V3));
+            assert!(net.fusion.is_some());
+            let odds = net.seat_odds(&views, 0);
+            assert_eq!(odds.len(), views.len());
+            assert_eq!(odds.first(), odds.last());
+            for (state, row) in views.iter().zip(odds) {
+                let legal = state.legal_actions();
+                let eval = net.evaluate(state, 0, &legal);
+                let mut obs = [0.0; OBS_DIM_V3];
+                encode_obs_v3(state, 0, &mut obs);
+                let inputs = net.inputs(state, 0, &legal);
+                assert_eq!(inputs.obs, obs);
+                assert_eq!(eval, net.heads(net.trunk(&obs), &inputs, None));
+                assert_eq!(eval.action_logits.len(), legal.len());
+                assert_eq!(row.len(), 4);
+                assert!(row.iter().zip(eval.seat_win_probs).all(|(a, b)| (a - b).abs() < 1e-5));
+            }
+        }
+    }
+
+    #[test]
+    fn fused_headers_must_match_the_version_and_input_width() {
+        // Keep each payload valid for its declared width, so length checks alone cannot catch this.
+        let mut v2 = synthetic_v2(Ruleset::Classic, 2, Quant::F32, 9, 0.3);
+        let mut v3 = synthetic_v3(Ruleset::Classic, 2, Quant::F32, 9);
+        v2[..5].swap_with_slice(&mut v3[..5]);
+        assert!(SuphxNet::from_bytes(&v2).is_err());
+        assert!(SuphxNet::from_bytes(&v3).is_err());
+        std::mem::swap(&mut v2[5], &mut v3[5]);
+        assert!(SuphxNet::from_bytes(&v2).is_err());
+        assert!(SuphxNet::from_bytes(&v3).is_err());
+    }
+
+    #[test]
+    fn legacy_networks_match_the_original_256_input_path_bit_for_bit() {
+        let ruleset = Ruleset::Classic;
+        let v1 = synthetic_model(ruleset, 2, Quant::Int8PerRow, 17);
+        let v2 = synthetic_v2(ruleset, 2, Quant::Int8PerRow, 17, 0.3);
+        for (bytes, fused) in [(v1, false), (v2, true)] {
+            let net = SuphxNet::from_bytes(&bytes).unwrap();
+            assert_eq!(net.obs_dim, OBS_DIM);
+            assert_eq!(net.fusion.is_some(), fused);
+            walk(ruleset, 2, 40, |s, legal, _| {
+                let seat = s.decision_player();
+                let mut obs = [0.0; OBS_DIM];
+                if fused {
+                    encode_obs_v2(s, seat, &mut obs);
+                } else {
+                    encode_obs(s, seat, &mut obs);
+                }
+                let inputs = net.inputs(s, seat, legal);
+                assert_eq!(inputs.obs[..OBS_DIM], obs);
+                let expected = net.heads(net.trunk(&obs), &inputs, None);
+                let actual = net.evaluate(s, seat, legal);
+                assert_eq!(actual, expected);
+                assert!(actual.action_logits.iter().zip(expected.action_logits).all(|(a, b)| a.to_bits() == b.to_bits()));
             });
         }
     }
