@@ -513,6 +513,9 @@
 .arcade-lobby-history .arcade-runs>:is(ul,ol,p){margin:12px}
 .arcade-coop-drawer input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);font:inherit;font-size:.82rem}
 .arcade-coop-actions{display:flex;gap:8px;margin-top:10px}
+.arcade-coop-host{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.arcade-coop-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px}
+.arcade-coop-controls .portal-host{margin-top:0}
 .arcade[data-portal] .arcade-lobby-history :is(p,time,.run-label,.run-detail){color:#29475b}
 .arcade[data-portal] .arcade-lobby-history [data-mode=sprint]{--chip:#3272a3;--tint:#e2f5ff}
 .arcade[data-portal] .arcade-lobby-history [data-mode=marathon]{--chip:#568a2e;--tint:#e6f8b1}

@@ -515,17 +515,166 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
   return enableTouch;
 };
 const finish = () => {if (!finished) {finished = true; send('arcade-result');}};
-// Only the embedded player can see its canvas. Share its video, never the tab,
+// Tap Ruffle's Web Audio output for co-op without modifying Ruffle or doubling host audio.
+// Installed before Ruffle loads so its AudioContext and persistent destination connections are seen.
+function installCoopAudioTap() {
+  const tapNodes = new WeakSet();
+  const buses = new WeakMap(); // AudioContext -> GainNode (never connected to ctx.destination)
+  const createdContexts = new Set();
+  const connectedContexts = new Set();
+  let activeDest = null;
+  let activeBus = null;
+
+  const ensureBus = ctx => {
+    if (!ctx || typeof ctx.createGain !== 'function' || typeof ctx.createMediaStreamDestination !== 'function') {
+      return null;
+    }
+    let bus = buses.get(ctx);
+    if (!bus) {
+      bus = ctx.createGain();
+      tapNodes.add(bus);
+      buses.set(ctx, bus);
+    }
+    createdContexts.add(ctx);
+    return bus;
+  };
+
+  const wrappedCtors = new Map();
+  for (const key of ['AudioContext', 'webkitAudioContext']) {
+    const NativeCtx = window[key];
+    if (typeof NativeCtx !== 'function') continue;
+    let Wrapped = wrappedCtors.get(NativeCtx);
+    if (!Wrapped) {
+      Wrapped = class extends NativeCtx {
+        constructor(...args) {
+          super(...args);
+          try { ensureBus(this); } catch { /* Lazy capture in connect() still works. */ }
+        }
+      };
+      wrappedCtors.set(NativeCtx, Wrapped);
+    }
+    window[key] = Wrapped;
+  }
+
+  const proto = window.AudioNode?.prototype;
+  const rawConnect = proto?.connect;
+  const rawDisconnect = proto?.disconnect;
+  if (typeof rawConnect === 'function') {
+    proto.connect = function connect(target, ...rest) {
+      const result = rawConnect.call(this, target, ...rest);
+      if (!tapNodes.has(this) && target && this.context && target === this.context.destination) {
+        const bus = ensureBus(this.context);
+        if (bus) {
+          connectedContexts.add(this.context);
+          try {
+            if (rest.length > 0 && typeof rest[0] === 'number') rawConnect.call(this, bus, rest[0]);
+            else rawConnect.call(this, bus);
+          } catch { /* Keep host playback unaffected if a node cannot fan out. */ }
+        }
+      }
+      return result;
+    };
+  }
+  if (typeof rawDisconnect === 'function') {
+    proto.disconnect = function disconnect(...args) {
+      const result = rawDisconnect.apply(this, args);
+      if (!tapNodes.has(this) && args.length > 0 && this.context && args[0] === this.context.destination) {
+        const bus = buses.get(this.context);
+        if (bus) {
+          try { rawDisconnect.call(this, bus); } catch { /* Ignore if not connected to bus. */ }
+        }
+      }
+      return result;
+    };
+  }
+
+  const pickContext = () => {
+    const latestLive = set => {
+      let chosen = null;
+      for (const ctx of set) if (ctx.state !== 'closed') chosen = ctx;
+      return chosen;
+    };
+    return latestLive(connectedContexts) || latestLive(createdContexts);
+  };
+
+  const detachActive = () => {
+    if (!activeDest) return;
+    const prevDest = activeDest;
+    const prevBus = activeBus;
+    activeDest = null;
+    activeBus = null;
+    if (prevBus) {
+      try {
+        if (typeof rawDisconnect === 'function') rawDisconnect.call(prevBus, prevDest);
+        else prevBus.disconnect?.(prevDest);
+      } catch { /* ignore */ }
+    }
+    prevDest.stream?.getTracks?.().forEach(track => track.stop());
+  };
+
+  return {
+    capture() {
+      const ctx = pickContext();
+      const bus = ctx ? buses.get(ctx) : null;
+      if (!ctx || !bus) return null;
+      detachActive();
+      const dest = ctx.createMediaStreamDestination();
+      tapNodes.add(dest);
+      if (typeof rawConnect === 'function') rawConnect.call(bus, dest);
+      else bus.connect(dest);
+      activeDest = dest;
+      activeBus = bus;
+      const track = dest.stream?.getAudioTracks?.()[0] || null;
+      return {
+        track,
+        stop() {
+          if (activeDest === dest) {
+            detachActive();
+          } else {
+            try {
+              if (typeof rawDisconnect === 'function') rawDisconnect.call(bus, dest);
+              else bus.disconnect?.(dest);
+            } catch { /* ignore */ }
+            dest.stream?.getTracks?.().forEach(t => t.stop());
+          }
+        },
+      };
+    },
+  };
+}
+
+function sanitizeIceServers(raw) {
+  if (!Array.isArray(raw)) return [];
+  const servers = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const urls = typeof item.urls === 'string' && item.urls
+      ? [item.urls]
+      : Array.isArray(item.urls) ? item.urls.filter(u => typeof u === 'string' && u) : [];
+    if (!urls.length) continue;
+    const entry = {urls};
+    if (typeof item.username === 'string' && item.username) entry.username = item.username;
+    if (typeof item.credential === 'string' && item.credential) entry.credential = item.credential;
+    servers.push(entry);
+  }
+  return servers;
+}
+
+const COOP_ICE_GATHER_MS = 5000;
+
+// Only the embedded player can see its canvas and audio. Share only the game, never the tab,
 // and restrict remote input to the game's Player 2 keys.
-function bindCoop(player) {
+function bindCoop(player, audioTap) {
   const keys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyQ', 'KeyE']);
-  let hosting = false;
+  let stopCurrent = null;
   addEventListener('message', async event => {
-    if (event.source !== parent || event.origin !== commons || event.data?.type !== 'arcade-coop-host' || hosting) return;
+    if (event.source !== parent || event.origin !== commons || event.data?.type !== 'arcade-coop-host') return;
     const port = event.ports[0];
     if (!port) return;
-    hosting = true;
-    let peer, stream;
+    if (stopCurrent) stopCurrent();
+    let active = true;
+    let peer, stream, audioCapture, gatherTimer;
+    let offerSent = false;
     const held = new Set();
     const press = (code, down) => {
       if (!keys.has(code) || typeof down !== 'boolean' || held.has(code) === down) return;
@@ -538,22 +687,30 @@ function bindCoop(player) {
       (player.shadowRoot.activeElement || player.shadowRoot.querySelector('canvas')).dispatchEvent(input);
     };
     const stop = () => {
-      if (!hosting) return;
-      hosting = false;
-      for (const code of held) press(code, false);
+      if (!active) return;
+      active = false;
+      if (stopCurrent === stop) stopCurrent = null;
+      clearTimeout(gatherTimer);
+      for (const code of [...held]) press(code, false);
+      audioCapture?.stop();
+      audioCapture = null;
       stream?.getTracks().forEach(track => track.stop());
       peer?.close();
       port.postMessage({type: 'closed'});
       port.close();
     };
+    stopCurrent = stop;
     try {
+      const iceServers = sanitizeIceServers(event.data.iceServers);
       stream = player.shadowRoot.querySelector('canvas').captureStream(60);
       const track = stream.getVideoTracks()[0];
       if (track && 'contentHint' in track) track.contentHint = 'motion';
-      peer = new RTCPeerConnection();
-      peer.addTrack(track, stream);
+      peer = new RTCPeerConnection(iceServers.length ? {iceServers} : undefined);
+      if (track) peer.addTrack(track, stream);
+      audioCapture = audioTap?.capture() || null;
+      if (audioCapture?.track) peer.addTrack(audioCapture.track, stream);
       const channel = peer.createDataChannel('player2');
-      channel.onopen = () => port.postMessage({type: 'connected'});
+      channel.onopen = () => { if (active) port.postMessage({type: 'connected'}); };
       channel.onclose = stop;
       channel.onmessage = ({data}) => {
         if (typeof data !== 'string' || data.length > 64) return;
@@ -562,17 +719,27 @@ function bindCoop(player) {
           press(code, down);
         } catch { /* Ignore malformed input from the remote player. */ }
       };
-      peer.onconnectionstatechange = () => {
-        if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected') stop();
+      const checkConnection = () => {
+        if (peer.connectionState === 'failed' || peer.connectionState === 'disconnected' ||
+            peer.connectionState === 'closed' || peer.iceConnectionState === 'failed') stop();
+      };
+      peer.onconnectionstatechange = checkConnection;
+      peer.oniceconnectionstatechange = checkConnection;
+      const sendOffer = () => {
+        if (offerSent || !active || !peer.localDescription?.sdp) return;
+        offerSent = true;
+        clearTimeout(gatherTimer);
+        port.postMessage({type: 'offer', sdp: peer.localDescription.sdp});
       };
       peer.onicecandidate = ({candidate}) => {
-        if (!candidate && hosting) port.postMessage({type: 'offer', sdp: peer.localDescription.sdp});
+        if (!candidate) sendOffer();
       };
       port.onmessage = ({data}) => {
         if (data.type === 'stop') stop();
         if (data.type === 'answer') peer.setRemoteDescription(data).catch(stop);
       };
       await peer.setLocalDescription(await peer.createOffer());
+      if (!offerSent && active) gatherTimer = setTimeout(sendOffer, COOP_ICE_GATHER_MS);
     } catch { stop(); }
   });
 }
@@ -955,6 +1122,7 @@ addEventListener('message', async event => {
     const pinnedPractice = practicing || battlePractice;
     const bridged = pinnedPractice || (shelled && launch.bridge === true);
     const isTouchDevice = Boolean(window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+    const coopAudioTap = launch.coop && launch.game === 'boxhead-2play' ? installCoopAudioTap() : null;
     const [runtime, detectedFps] = await Promise.all([
       loadPlayer(base + '/player/' + (bridged ? 'ruffle-practice-v1.js' : 'ruffle.js'), pinnedPractice || shelled),
       shelled ? detectDisplayFps(isTouchDevice) : Promise.resolve(0),
@@ -1083,7 +1251,7 @@ addEventListener('message', async event => {
     if (shelled && isTouchDevice && typeof player.as3_touchActive === 'function') {
       try { player.as3_touchActive(true); } catch {}
     }
-    if (launch.coop && launch.game === 'boxhead-2play') bindCoop(player);
+    if (launch.coop && launch.game === 'boxhead-2play') bindCoop(player, coopAudioTap);
     send('arcade-input-ready');
     if (launch.reports) {
       import(new URL(launch.reports.root + 'cozy-perf-auto.mjs', location.href).href)
