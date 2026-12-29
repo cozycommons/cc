@@ -7,6 +7,7 @@
 
 use crate::bots::{Bot, MlpPolicyBot};
 use crate::cards::{CardCategory, CardDef, CardKind, Color, Ruleset, NUM_COLORS};
+use crate::fast_rollout::FastRolloutNet;
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::linear_policy::{LinearPolicyBot, NUM_GATES};
 use crate::rng::Rng;
@@ -4628,8 +4629,23 @@ impl Playouts<'_> {
     /// the network, or the planner without one, who is winning. Returns the seat odds, owner first, for each pick
     /// and world. New worlds must come in order.
     pub(crate) fn advance(&mut self, net: Option<&SuphxNet>, picks: &[usize], span: std::ops::Range<usize>) -> Vec<Vec<Vec<f32>>> {
+        self.advance_with_rollout(net, None, picks, span)
+    }
+
+    /// Like `advance`, with an optional distilled `MDFR1` fast rollout policy (`Some((net, temp))`).
+    /// If the provided rollout policy does not match `(ruleset, num_players)`, falls back cleanly to
+    /// the heuristic `rollout_policy`.
+    pub(crate) fn advance_with_rollout(
+        &mut self,
+        net: Option<&SuphxNet>,
+        rollout: Option<(&FastRolloutNet, f32)>,
+        picks: &[usize],
+        span: std::ops::Range<usize>,
+    ) -> Vec<Vec<Vec<f32>>> {
         let me = self.me;
+        let ruleset = self.worlds[0].0.ruleset;
         let n = self.worlds[0].0.num_players;
+        let rollout = rollout.filter(|(fr, _)| fr.matches_game(ruleset, n));
         let mut legal = Vec::with_capacity(64);
         for w in span.clone() {
             for &k in picks {
@@ -4640,7 +4656,7 @@ impl Playouts<'_> {
                     let left = world.active_player != me;
                     self.runs[k].push(Run { world, rng: Rng::from_seed(*seed), made: 1, on_plan: true, left });
                 }
-                play_round(&mut self.runs[k][w], &self.lines[k], me, &self.read, &mut legal);
+                play_round(&mut self.runs[k][w], &self.lines[k], me, &self.read, rollout, &mut legal);
             }
         }
         let ends: Vec<&GameState> = span.flat_map(|w| picks.iter().map(move |&k| (k, w))).map(|(k, w)| &self.runs[k][w].world).collect();
@@ -4665,8 +4681,17 @@ impl Playouts<'_> {
     }
 }
 
-/// Follows the planned `line` while it is legal. Every other choice is a quick noisy one. `legal` is scratch space.
-fn play_round(run: &mut Run, line: &[Action], me: usize, read: &Read, legal: &mut Vec<Action>) {
+/// Follows the planned `line` while it is legal. Every other choice is either a quick noisy heuristic
+/// one (`rollout == None`) or delegated to the distilled `FastRolloutNet` (`rollout == Some`).
+/// `legal` is scratch space.
+fn play_round(
+    run: &mut Run,
+    line: &[Action],
+    me: usize,
+    read: &Read,
+    rollout: Option<(&FastRolloutNet, f32)>,
+    legal: &mut Vec<Action>,
+) {
     let world = &mut run.world;
     for _ in 0..240 {
         run.left |= world.active_player != me;
@@ -4686,7 +4711,17 @@ fn play_round(run: &mut Run, line: &[Action], me: usize, read: &Read, legal: &mu
         run.made += next.is_some() as usize;
         let planned = next.filter(|a| legal.contains(a));
         run.on_plan &= !mine || planned.is_some();
-        let a = planned.copied().unwrap_or_else(|| rollout_policy(world, legal, read, &mut run.rng));
+        let a = planned.copied().unwrap_or_else(|| match rollout {
+            Some((fr, temp)) => {
+                if legal.len() == 1 {
+                    legal[0]
+                } else {
+                    let acting = world.decision_player();
+                    fr.choose_state_action(world, acting, legal, temp, &mut run.rng)
+                }
+            }
+            None => rollout_policy(world, legal, read, &mut run.rng),
+        });
         world.step(a);
     }
 }
@@ -5560,5 +5595,344 @@ mod tests {
                 assert!(legal.contains(&a.action));
             });
         }
+    }
+
+    fn playout_midgame_state(ruleset: Ruleset, players: usize, seed: u64) -> (GameState, Vec<Action>, Vec<usize>) {
+        let mut s = GameState::new(ruleset, players, seed);
+        let mut rng = Rng::from_seed(seed ^ 0x5A5A);
+        for _ in 0..24 {
+            if s.is_terminal() {
+                break;
+            }
+            let legal = s.legal_actions();
+            if legal.is_empty() {
+                break;
+            }
+            let a = legal[rng.gen_range(legal.len())];
+            s.step(a);
+            if matches!(s.decision, PendingDecision::MainTurn) && s.legal_actions().len() >= 3 && s.turn_number >= 3 {
+                break;
+            }
+        }
+        let legal = s.legal_actions();
+        let pick_count = legal.len().min(4);
+        assert!(pick_count >= 2, "expected >= 2 legal actions for {ruleset:?} {players}P");
+        let picks: Vec<usize> = (0..pick_count).collect();
+        (s, legal, picks)
+    }
+
+    fn odds_bits(odds: &[Vec<Vec<f32>>]) -> Vec<Vec<Vec<u32>>> {
+        odds.iter()
+            .map(|p| p.iter().map(|w| w.iter().map(|v| v.to_bits()).collect()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn playouts_advance_and_advance_with_rollout_none_are_bit_identical() {
+        let bot = ApexBot::new("apex", 0);
+        for (idx, (ruleset, players)) in [
+            (Ruleset::Classic, 2),
+            (Ruleset::Classic, 4),
+            (Ruleset::NoMercy, 2),
+            (Ruleset::NoMercy, 4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (s, legal, picks) = playout_midgame_state(ruleset, players, 101 + idx as u64);
+            let active: Vec<usize> = (0..picks.len()).collect();
+            let mut p_base = bot.playouts(&s, &legal, &picks, 6);
+            let mut p_none = bot.playouts(&s, &legal, &picks, 6);
+
+            let r1_base = p_base.advance(None, &active, 0..3);
+            let r1_none = p_none.advance_with_rollout(None, None, &active, 0..3);
+            assert_eq!(odds_bits(&r1_base), odds_bits(&r1_none), "{ruleset:?} {players}P round 1 (0..3)");
+
+            let r2_base = p_base.advance(None, &active, 3..6);
+            let r2_none = p_none.advance_with_rollout(None, None, &active, 3..6);
+            assert_eq!(odds_bits(&r2_base), odds_bits(&r2_none), "{ruleset:?} {players}P round 1 (3..6)");
+
+            let r3_base = p_base.advance(None, &active, 0..6);
+            let r3_none = p_none.advance_with_rollout(None, None, &active, 0..6);
+            assert_eq!(odds_bits(&r3_base), odds_bits(&r3_none), "{ruleset:?} {players}P round 2 (0..6)");
+        }
+    }
+
+    #[test]
+    fn playouts_advance_with_fast_rollout_produces_valid_odds_and_invariants() {
+        use crate::fast_rollout::FastRolloutQuant;
+
+        let bot = ApexBot::new("apex", 0);
+        for (idx, (ruleset, players)) in [
+            (Ruleset::Classic, 2),
+            (Ruleset::Classic, 4),
+            (Ruleset::NoMercy, 2),
+            (Ruleset::NoMercy, 4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (s, legal, picks) = playout_midgame_state(ruleset, players, 201 + idx as u64);
+            let active: Vec<usize> = (0..picks.len()).collect();
+            let fr = FastRolloutNet::test_random(
+                301 + idx as u64,
+                ruleset,
+                players,
+                FastRolloutQuant::Int8,
+                48,
+                32,
+            );
+
+            for temp in [0.0f32, 0.5f32] {
+                let mut playouts = bot.playouts(&s, &legal, &picks, 6);
+                for span in [0..3, 3..6, 0..6] {
+                    let odds = playouts.advance_with_rollout(None, Some((&fr, temp)), &active, span.clone());
+                    assert_eq!(odds.len(), active.len());
+                    for pick_odds in &odds {
+                        assert_eq!(pick_odds.len(), span.len());
+                        for seat_odds in pick_odds {
+                            assert_eq!(seat_odds.len(), players);
+                            let mut sum = 0.0f32;
+                            for &p in seat_odds {
+                                assert!(p.is_finite() && (0.0..=1.0).contains(&p), "bad prob {p}");
+                                sum += p;
+                            }
+                            assert!(
+                                (sum - 1.0).abs() < 1e-4,
+                                "{ruleset:?} {players}P temp={temp} odds sum={sum} ({seat_odds:?})"
+                            );
+                        }
+                    }
+                    for &k in &active {
+                        for w in span.clone() {
+                            playouts.runs[k][w]
+                                .world
+                                .verify_invariants()
+                                .expect("playout world invariants");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn playouts_mismatched_fast_rollout_falls_back_bit_identically_to_heuristic() {
+        use crate::fast_rollout::FastRolloutQuant;
+
+        let bot = ApexBot::new("apex", 0);
+        let (s, legal, picks) = playout_midgame_state(Ruleset::NoMercy, 4, 404);
+        let active: Vec<usize> = (0..picks.len()).collect();
+
+        let wrong_ruleset = FastRolloutNet::test_random(1, Ruleset::Classic, 4, FastRolloutQuant::Int8, 16, 16);
+        let wrong_players = FastRolloutNet::test_random(2, Ruleset::NoMercy, 2, FastRolloutQuant::Int8, 16, 16);
+
+        let mut p_heur = bot.playouts(&s, &legal, &picks, 6);
+        let mut p_wr = bot.playouts(&s, &legal, &picks, 6);
+        let mut p_wp = bot.playouts(&s, &legal, &picks, 6);
+
+        let heur = p_heur.advance_with_rollout(None, None, &active, 0..6);
+        let wr = p_wr.advance_with_rollout(None, Some((&wrong_ruleset, 0.5)), &active, 0..6);
+        let wp = p_wp.advance_with_rollout(None, Some((&wrong_players, 0.0)), &active, 0..6);
+
+        assert_eq!(odds_bits(&heur), odds_bits(&wr));
+        assert_eq!(odds_bits(&heur), odds_bits(&wp));
+    }
+
+    #[test]
+    fn play_round_fast_rollout_uses_true_responding_seat_on_jsn_and_pay_debt() {
+        // Case 1: RespondJsn — active_player is 0 (attacker), decision_player is 1 (defender).
+        // Seat 0 plays DealBreaker on seat 1's complete DarkBlue set (which would be seat 0's 3rd set!).
+        // obs[230] is `defender == seat` (1.0 for seat 1, 0.0 for seat 0).
+        // Gate net picks PlayJsn (slot 26) when obs[230] == 1.0, AcceptEffect (slot 25) when 0.0.
+        let s_jsn = Setup::new(Ruleset::NoMercy, 2)
+            .set(0, Color::Brown, &[natural(Color::Brown); 2])
+            .set(0, Color::Utility, &[natural(Color::Utility); 2])
+            .set(1, Color::DarkBlue, &[natural(Color::DarkBlue); 2])
+            .hand(0, &[CardKind::DealBreaker])
+            .hand(1, &[CardKind::JustSayNo])
+            .done();
+        let db = Action::PlayDealBreaker {
+            hand_idx: 0,
+            target: 1,
+            color: Color::DarkBlue,
+        };
+        let mut after_db = s_jsn.clone();
+        after_db.step(db);
+        assert_eq!(after_db.active_player, 0);
+        assert_eq!(after_db.decision_player(), 1);
+        assert!(matches!(after_db.decision, PendingDecision::RespondJsn { whose_turn: 1, .. }));
+
+        let jsn_net = FastRolloutNet::test_obs_action_gate(Ruleset::NoMercy, 2, 230, 26, 25);
+        let legal_jsn = after_db.legal_actions();
+        assert!(matches!(
+            jsn_net.choose_state_action(&after_db, 1, &legal_jsn, 0.0, &mut Rng::from_seed(1)),
+            Action::PlayJsn { .. }
+        ));
+        assert_eq!(
+            jsn_net.choose_state_action(&after_db, 0, &legal_jsn, 0.0, &mut Rng::from_seed(1)),
+            Action::AcceptEffect
+        );
+
+        let read_jsn = Read::new(&s_jsn, 0, ApexProfile::for_table(Ruleset::NoMercy, 2), true);
+        let mut run_jsn = Run {
+            world: after_db,
+            rng: Rng::from_seed(7),
+            made: 1,
+            on_plan: true,
+            left: false,
+        };
+        let mut scratch = Vec::with_capacity(64);
+        play_round(&mut run_jsn, &[db], 0, &read_jsn, Some((&jsn_net, 0.0)), &mut scratch);
+        run_jsn.world.verify_invariants().unwrap();
+        assert!(
+            run_jsn.world.telemetry.jsn_played >= 1,
+            "defender seat 1 must have played JSN using decision_player() rather than active_player"
+        );
+
+        // Case 2: PayDebt — active_player is 0 (creditor), decision_player is 1 (payer).
+        // Seat 0 has 2 complete sets + 1 DarkBlue; seat 1 has $5 bank AND 1 DarkBlue on table.
+        // Seat 0 plays DebtCollector ($5) on seat 1.
+        // obs[244] is `due / bank` (1.0 when seat == payer == 1; 0.0 when seat == active_player == 0).
+        // Gate net picks PayProp (slot 28) when obs[244] >= 0.5, PayBank (slot 27) when 0.0.
+        // If play_round uses seat 1 (payer), seat 1 pays DarkBlue -> seat 0 IMMEDIATELY wins!
+        let s_pay = Setup::new(Ruleset::Classic, 2)
+            .set(0, Color::Brown, &[natural(Color::Brown); 2])
+            .set(0, Color::Utility, &[natural(Color::Utility); 2])
+            .set(0, Color::DarkBlue, &[natural(Color::DarkBlue)])
+            .set(1, Color::DarkBlue, &[natural(Color::DarkBlue)])
+            .bank(0, &[5])
+            .bank(1, &[5])
+            .hand(0, &[CardKind::DebtCollector])
+            .hand(1, &[CardKind::Money(1)])
+            .done();
+        let dc = Action::PlayDebtCollector { hand_idx: 0, target: 1 };
+        let mut after_dc = s_pay.clone();
+        after_dc.step(dc);
+        assert_eq!(after_dc.active_player, 0);
+        assert_eq!(after_dc.decision_player(), 1);
+        assert!(matches!(after_dc.decision, PendingDecision::PayDebt { payer: 1, creditor: 0, amount: 5, paid: 0 }));
+
+        let pay_net = FastRolloutNet::test_obs_action_gate(Ruleset::Classic, 2, 244, 28, 27);
+        let legal_pay = after_dc.legal_actions();
+        // Verify obs[244] (due/bank) is populated only for the true payer (seat 1), not active_player (seat 0).
+        let (mut obs_payer, mut obs_active) = ([0.0f32; OBS_DIM], [0.0f32; OBS_DIM]);
+        crate::features_v2::encode_obs_v2(&after_dc, 1, &mut obs_payer);
+        crate::features_v2::encode_obs_v2(&after_dc, 0, &mut obs_active);
+        assert!((obs_payer[244] - 1.0).abs() < 1e-6);
+        assert_eq!(obs_active[244], 0.0);
+        assert!(matches!(
+            pay_net.choose_state_action(&after_dc, 1, &legal_pay, 0.0, &mut Rng::from_seed(1)),
+            Action::PayProp { color: Color::DarkBlue, .. }
+        ));
+
+        let read_pay = Read::new(&s_pay, 0, ApexProfile::for_table(Ruleset::Classic, 2), true);
+        let mut run_pay = Run {
+            world: after_dc,
+            rng: Rng::from_seed(9),
+            made: 1,
+            on_plan: true,
+            left: false,
+        };
+        play_round(&mut run_pay, &[dc], 0, &read_pay, Some((&pay_net, 0.0)), &mut scratch);
+        run_pay.world.verify_invariants().unwrap();
+        assert_eq!(
+            run_pay.world.winner,
+            Some(0),
+            "payer seat 1 must have paid DarkBlue via decision_player(), giving seat 0 immediate win"
+        );
+        assert_eq!(
+            run_pay.world.turn_number,
+            s_pay.turn_number,
+            "win must occur immediately during seat 1's PayDebt step"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore]
+    fn bench_playouts_advance_heuristic_vs_fast_rollout_nomercy_4p() {
+        use crate::fast_rollout::FastRolloutQuant;
+
+        let bot = ApexBot::new("apex", 0);
+        let (s, legal, picks) = playout_midgame_state(Ruleset::NoMercy, 4, 777);
+        assert_eq!(picks.len(), 4, "benchmark expects 4 picks");
+        let active: Vec<usize> = (0..picks.len()).collect();
+        let fr = FastRolloutNet::test_random(888, Ruleset::NoMercy, 4, FastRolloutQuant::Int8, 48, 32);
+
+        let rounds_per_trial = 3usize;
+        let trials = 25usize;
+        let worlds = WORLDS; // 16
+
+        // Warmup
+        for _ in 0..3 {
+            let mut p0 = bot.playouts(&s, &legal, &picks, worlds);
+            let mut p1 = bot.playouts(&s, &legal, &picks, worlds);
+            let _ = p0.advance_with_rollout(None, None, &active, 0..worlds);
+            let _ = p1.advance_with_rollout(None, Some((&fr, 0.0)), &active, 0..worlds);
+        }
+
+        let mut checksum = 0.0f64;
+
+        let t_heur = std::time::Instant::now();
+        for _ in 0..trials {
+            let mut p = bot.playouts(&s, &legal, &picks, worlds);
+            for _ in 0..rounds_per_trial {
+                let odds = p.advance_with_rollout(None, None, &active, 0..worlds);
+                checksum += odds[0][0][0] as f64;
+            }
+        }
+        let d_heur = t_heur.elapsed();
+
+        let t_fr0 = std::time::Instant::now();
+        for _ in 0..trials {
+            let mut p = bot.playouts(&s, &legal, &picks, worlds);
+            for _ in 0..rounds_per_trial {
+                let odds = p.advance_with_rollout(None, Some((&fr, 0.0)), &active, 0..worlds);
+                checksum += odds[0][0][0] as f64;
+            }
+        }
+        let d_fr0 = t_fr0.elapsed();
+
+        let t_fr_temp = std::time::Instant::now();
+        for _ in 0..trials {
+            let mut p = bot.playouts(&s, &legal, &picks, worlds);
+            for _ in 0..rounds_per_trial {
+                let odds = p.advance_with_rollout(None, Some((&fr, 0.5)), &active, 0..worlds);
+                checksum += odds[0][0][0] as f64;
+            }
+        }
+        let d_fr_temp = t_fr_temp.elapsed();
+
+        assert!(checksum.is_finite());
+        let total_rounds = (trials * rounds_per_trial) as f64;
+        let total_world_pick_rounds = total_rounds * (worlds * picks.len()) as f64;
+        let heur_us_call = d_heur.as_secs_f64() * 1e6 / total_rounds;
+        let fr0_us_call = d_fr0.as_secs_f64() * 1e6 / total_rounds;
+        let frt_us_call = d_fr_temp.as_secs_f64() * 1e6 / total_rounds;
+        let heur_us_wp = d_heur.as_secs_f64() * 1e6 / total_world_pick_rounds;
+        let fr0_us_wp = d_fr0.as_secs_f64() * 1e6 / total_world_pick_rounds;
+        let frt_us_wp = d_fr_temp.as_secs_f64() * 1e6 / total_world_pick_rounds;
+
+        eprintln!(
+            "Playouts NoMercy 4P ({worlds} worlds x {} picks, {trials} trials x {rounds_per_trial} rounds):",
+            picks.len()
+        );
+        eprintln!(
+            "  heuristic:       {:8.1} us/advance-round ({:6.2} us/world-pick-round)",
+            heur_us_call, heur_us_wp
+        );
+        eprintln!(
+            "  MDFR1 (t=0.0):   {:8.1} us/advance-round ({:6.2} us/world-pick-round) [{:.2}x]",
+            fr0_us_call,
+            fr0_us_wp,
+            fr0_us_call / heur_us_call
+        );
+        eprintln!(
+            "  MDFR1 (t=0.5):   {:8.1} us/advance-round ({:6.2} us/world-pick-round) [{:.2}x]",
+            frt_us_call,
+            frt_us_wp,
+            frt_us_call / heur_us_call
+        );
     }
 }

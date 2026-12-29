@@ -217,7 +217,7 @@ fn silu_scalar(x: f32) -> f32 {
     x / (1.0 + (-clipped).exp())
 }
 
-fn sample_from_logits(logits: &[f32], temperature: f32, rng: &mut Rng) -> usize {
+fn sample_from_logits_u(logits: &[f32], temperature: f32, u_unit: f64) -> usize {
     let mut max_idx = 0usize;
     let mut max_logit = f32::NEG_INFINITY;
     for (i, &l) in logits.iter().enumerate() {
@@ -233,24 +233,28 @@ fn sample_from_logits(logits: &[f32], temperature: f32, rng: &mut Rng) -> usize 
     let mut total = 0.0f64;
     for &l in logits {
         let w = ((l as f64 - max_logit as f64) * inv_t).exp();
-        if w.is_finite() {
+        if w.is_finite() && w > 0.0 {
             total += w;
         }
     }
     if !(total.is_finite() && total > 0.0) {
         return max_idx;
     }
-    let mut u = rng.next_f64() * total;
+    let mut u = u_unit * total;
     for (i, &l) in logits.iter().enumerate() {
         let w = ((l as f64 - max_logit as f64) * inv_t).exp();
-        if w.is_finite() {
-            u -= w;
-            if u <= 0.0 {
+        if w.is_finite() && w > 0.0 {
+            if u < w {
                 return i;
             }
+            u -= w;
         }
     }
     max_idx
+}
+
+fn sample_from_logits(logits: &[f32], temperature: f32, rng: &mut Rng) -> usize {
+    sample_from_logits_u(logits, temperature, rng.next_f64())
 }
 
 impl FastRolloutNet {
@@ -435,9 +439,16 @@ impl FastRolloutNet {
         &self.obs_indices
     }
 
+    /// Returns true if this policy was trained for `(ruleset, num_players)`.
+    #[inline]
+    pub fn matches_game(&self, ruleset: Ruleset, num_players: usize) -> bool {
+        self.ruleset == ruleset && self.num_players == num_players
+    }
+
     /// Returns true if this policy was trained for `state`'s ruleset and player count.
+    #[inline]
     pub fn fits(&self, state: &GameState) -> bool {
-        self.ruleset == state.ruleset && self.num_players == state.num_players
+        self.matches_game(state.ruleset, state.num_players)
     }
 
     fn prepare_state<'a>(
@@ -556,6 +567,12 @@ impl FastRolloutNet {
             acts.len(),
             out_logits.len(),
             "acts and out_logits length mismatch"
+        );
+        assert!(
+            obs.len() >= self.obs_dim,
+            "MDFR1 observation length {} is shorter than obs_dim {}",
+            obs.len(),
+            self.obs_dim
         );
         if acts.is_empty() {
             return;
@@ -724,6 +741,101 @@ impl FastRolloutNet {
         };
         Some(legal[idx])
     }
+
+    /// Zero-allocation (for `<= 128` legal actions and stack-sized weights) rollout action selector
+    /// for `Playouts::play_round`.
+    ///
+    /// - Fast-path: returns `legal[0]` immediately when `legal.len() == 1` (zero obs encoding,
+    ///   zero matmul, zero RNG consumption).
+    /// - When `temp <= 0.0 || !temp.is_finite()`, selects the greedy argmax (zero RNG consumption).
+    /// - Otherwise computes logits on the stack (`[0.0f32; 128]`, heap fallback only when
+    ///   `legal.len() > 128`) and samples via `sample_from_logits`.
+    pub fn choose_state_action(
+        &self,
+        state: &GameState,
+        seat: usize,
+        legal: &[Action],
+        temp: f32,
+        rng: &mut Rng,
+    ) -> Action {
+        assert!(
+            !legal.is_empty(),
+            "choose_state_action called with empty legal actions"
+        );
+        if legal.len() == 1 {
+            return legal[0];
+        }
+        if !(temp.is_finite() && temp > 0.0) {
+            return self
+                .pick_state_action(state, seat, legal, 0.0, None)
+                .expect("non-empty legal actions");
+        }
+        let idx = if legal.len() <= STACK_MAX_ACTIONS {
+            let mut logits = [0.0f32; STACK_MAX_ACTIONS];
+            let buf = &mut logits[..legal.len()];
+            self.score_state(state, seat, legal, buf);
+            sample_from_logits(buf, temp, rng)
+        } else {
+            let mut logits = vec![0.0f32; legal.len()];
+            self.score_state(state, seat, legal, &mut logits);
+            sample_from_logits(&logits, temp, rng)
+        };
+        legal[idx]
+    }
+}
+
+#[cfg(test)]
+impl FastRolloutNet {
+    pub(crate) fn test_random(
+        seed: u64,
+        ruleset: Ruleset,
+        num_players: usize,
+        quant: FastRolloutQuant,
+        state_hidden: usize,
+        emb_dim: usize,
+    ) -> Self {
+        let spec = tests::random_spec(seed, ruleset, num_players, quant, state_hidden, emb_dim);
+        Self::from_bytes(&tests::pack_test_mdfr1(&spec)).expect("valid test MDFR1")
+    }
+
+    /// Tiny deterministic network whose preference between `pos_act_slot` and `neg_act_slot` flips
+    /// sign based on whether `obs[obs_index]` is `>= 0.5` (`pos_act_slot`) or `0.0` (`neg_act_slot`).
+    pub(crate) fn test_obs_action_gate(
+        ruleset: Ruleset,
+        num_players: usize,
+        obs_index: u16,
+        pos_act_slot: usize,
+        neg_act_slot: usize,
+    ) -> Self {
+        let mut act_fc_w = vec![0.0f32; ACT_DIM];
+        act_fc_w[pos_act_slot] = 1.0;
+        act_fc_w[neg_act_slot] = -1.0;
+        let spec = tests::TestModelSpec {
+            ruleset,
+            num_players,
+            quant: FastRolloutQuant::Fp32,
+            obs_indices: vec![obs_index],
+            state_hidden: 1,
+            emb_dim: 1,
+            num_hit_counts: 1,
+            num_color_codes: 1,
+            num_card_buckets: 1,
+            num_flag_bits: 1,
+            state_fc1_w: vec![10.0],
+            state_fc1_b: vec![-5.0],
+            state_fc2_w: vec![1.0],
+            state_fc2_b: vec![-1.0],
+            act_fc_w,
+            act_fc_b: vec![0.0],
+            emb_hit_count: vec![0.0],
+            emb_color_from: vec![0.0],
+            emb_color_to: vec![0.0],
+            emb_card_bucket: vec![0.0],
+            flags_proj: vec![0.0],
+            act_bias: vec![0.0; ACT_DIM],
+        };
+        Self::from_bytes(&tests::pack_test_mdfr1(&spec)).expect("valid gate test MDFR1")
+    }
 }
 
 #[cfg(test)]
@@ -739,36 +851,36 @@ mod tests {
         241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 252, 253, 254, 255,
     ];
 
-    struct TestModelSpec {
-        ruleset: Ruleset,
-        num_players: usize,
-        quant: FastRolloutQuant,
-        obs_indices: Vec<u16>,
-        state_hidden: usize,
-        emb_dim: usize,
-        num_hit_counts: usize,
-        num_color_codes: usize,
-        num_card_buckets: usize,
-        num_flag_bits: usize,
-        state_fc1_w: Vec<f32>,
-        state_fc1_b: Vec<f32>,
-        state_fc2_w: Vec<f32>,
-        state_fc2_b: Vec<f32>,
-        act_fc_w: Vec<f32>,
-        act_fc_b: Vec<f32>,
-        emb_hit_count: Vec<f32>,
-        emb_color_from: Vec<f32>,
-        emb_color_to: Vec<f32>,
-        emb_card_bucket: Vec<f32>,
-        flags_proj: Vec<f32>,
-        act_bias: Vec<f32>,
+    pub(super) struct TestModelSpec {
+        pub(super) ruleset: Ruleset,
+        pub(super) num_players: usize,
+        pub(super) quant: FastRolloutQuant,
+        pub(super) obs_indices: Vec<u16>,
+        pub(super) state_hidden: usize,
+        pub(super) emb_dim: usize,
+        pub(super) num_hit_counts: usize,
+        pub(super) num_color_codes: usize,
+        pub(super) num_card_buckets: usize,
+        pub(super) num_flag_bits: usize,
+        pub(super) state_fc1_w: Vec<f32>,
+        pub(super) state_fc1_b: Vec<f32>,
+        pub(super) state_fc2_w: Vec<f32>,
+        pub(super) state_fc2_b: Vec<f32>,
+        pub(super) act_fc_w: Vec<f32>,
+        pub(super) act_fc_b: Vec<f32>,
+        pub(super) emb_hit_count: Vec<f32>,
+        pub(super) emb_color_from: Vec<f32>,
+        pub(super) emb_color_to: Vec<f32>,
+        pub(super) emb_card_bucket: Vec<f32>,
+        pub(super) flags_proj: Vec<f32>,
+        pub(super) act_bias: Vec<f32>,
     }
 
     fn random_vec(rng: &mut Rng, len: usize, scale: f32) -> Vec<f32> {
         (0..len).map(|_| rng.next_normal() as f32 * scale).collect()
     }
 
-    fn random_spec(
+    pub(super) fn random_spec(
         seed: u64,
         ruleset: Ruleset,
         num_players: usize,
@@ -840,7 +952,7 @@ mod tests {
         }
     }
 
-    fn pack_test_mdfr1(spec: &TestModelSpec) -> Vec<u8> {
+    pub(super) fn pack_test_mdfr1(spec: &TestModelSpec) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(MAGIC);
         out.push(VERSION);
@@ -1216,7 +1328,9 @@ mod tests {
         assert!(checked >= 20, "expected at least 20 decisions, got {checked}");
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    #[ignore]
     fn micro_benchmark_native_latency() {
         let spec = random_spec(77, Ruleset::NoMercy, 4, FastRolloutQuant::Int8, 48, 32);
         let net = FastRolloutNet::from_bytes(&pack_test_mdfr1(&spec)).unwrap();
@@ -1414,5 +1528,90 @@ mod tests {
             );
         }
         eprintln!("Python parity overall max_abs_diff = {overall_max_diff:.3e}");
+    }
+
+    #[test]
+    fn sample_from_logits_never_picks_zero_weight_action_at_u_zero() {
+        // Exact u == 0.0 must skip -inf, NaN, and underflowed (exp -> 0.0) logits.
+        assert_eq!(sample_from_logits_u(&[f32::NEG_INFINITY, 0.0], 1.0, 0.0), 1);
+        assert_eq!(sample_from_logits_u(&[f32::NEG_INFINITY, -1e20, 0.0], 1.0, 0.0), 2);
+        assert_eq!(sample_from_logits_u(&[f32::NAN, f32::NEG_INFINITY, 0.0], 1.0, 0.0), 2);
+        assert_eq!(sample_from_logits_u(&[f32::NEG_INFINITY, 0.0], 1.0, 1.0 - f64::EPSILON), 1);
+
+        // Direct RNG-driven calls must also never pick the -inf action.
+        let mut rng = Rng::from_seed(12345);
+        for _ in 0..256 {
+            assert_eq!(sample_from_logits(&[f32::NEG_INFINITY, 0.0], 1.0, &mut rng), 1);
+            assert_eq!(sample_from_logits(&[f32::NEG_INFINITY, -1e20, 0.0], 0.5, &mut rng), 2);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "shorter than obs_dim")]
+    fn score_actions_checks_obs_len_even_when_acts_empty() {
+        let net = FastRolloutNet::test_random(11, Ruleset::Classic, 2, FastRolloutQuant::Fp32, 8, 8);
+        let short_obs = [0.0f32; OBS_DIM - 1];
+        net.score_actions(&short_obs, &[], &[], &mut []);
+    }
+
+    #[test]
+    fn choose_state_action_fast_paths_matches_game_and_reads_no_hidden_hands() {
+        let net = FastRolloutNet::test_random(44, Ruleset::NoMercy, 4, FastRolloutQuant::Int8, 48, 32);
+        assert!(net.matches_game(Ruleset::NoMercy, 4));
+        assert!(!net.matches_game(Ruleset::Classic, 4));
+        assert!(!net.matches_game(Ruleset::NoMercy, 2));
+
+        let mut state = GameState::new(Ruleset::NoMercy, 4, 77);
+        let mut rng = Rng::from_seed(999);
+
+        // Single-action fast-path consumes zero RNG draws.
+        let rng_before = rng.clone();
+        let single = [Action::EndTurn];
+        assert_eq!(
+            net.choose_state_action(&state, state.decision_player(), &single, 0.7, &mut rng),
+            Action::EndTurn
+        );
+        assert_eq!(rng, rng_before);
+
+        // Greedy (temp <= 0 or NaN) consumes zero RNG draws and matches pick_state_action.
+        let legal = state.legal_actions();
+        assert!(legal.len() > 1);
+        let me = state.decision_player();
+        let want_greedy = net.pick_state_action(&state, me, &legal, 0.0, None).unwrap();
+        for temp in [0.0f32, -1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let rng_snap = rng.clone();
+            let got = net.choose_state_action(&state, me, &legal, temp, &mut rng);
+            assert_eq!(got, want_greedy);
+            assert_eq!(rng, rng_snap);
+        }
+
+        // Hidden-hand invariance: determinizing opponent hands & draw pile never changes choice.
+        let mut det_rng = Rng::from_seed(1234);
+        let other = state.determinize(me, &mut det_rng);
+        let mut rng_a = Rng::from_seed(555);
+        let mut rng_b = Rng::from_seed(555);
+        assert_eq!(
+            net.choose_state_action(&state, me, &legal, 0.0, &mut rng_a),
+            net.choose_state_action(&other, me, &legal, 0.0, &mut rng_b)
+        );
+        assert_eq!(
+            net.choose_state_action(&state, me, &legal, 0.6, &mut rng_a),
+            net.choose_state_action(&other, me, &legal, 0.6, &mut rng_b)
+        );
+
+        // Advance a bit and verify sampled actions are always legal.
+        for _ in 0..20 {
+            if state.is_terminal() {
+                break;
+            }
+            let legal = state.legal_actions();
+            if legal.is_empty() {
+                break;
+            }
+            let acting = state.decision_player();
+            let a = net.choose_state_action(&state, acting, &legal, 0.5, &mut rng);
+            assert!(legal.contains(&a));
+            state.step(a);
+        }
     }
 }
