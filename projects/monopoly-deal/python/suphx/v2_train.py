@@ -1,4 +1,4 @@
-"""Distils searched `MDSX2` decisions into `DealSuphxNetV2`.
+"""Distils searched `MDSX2`/`MDSX3` decisions into `DealSuphxNetV2`.
 
 Stage 1 trains everything and keeps the best value, policy and joint checkpoints apart, because the win
 odds overfit long before the policy does. Stage 2 reloads the best value checkpoint, freezes the trunk,

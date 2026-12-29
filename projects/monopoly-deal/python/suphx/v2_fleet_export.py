@@ -1,4 +1,4 @@
-"""Exports one `MDSX2` dataset on many short-lived Boat VMs. Needs only the standard library.
+"""Exports one `MDSX2` or `MDSX3` dataset on many short-lived Boat VMs. Needs only the standard library.
 
 Run it as `python -m python.suphx.v2_fleet_export`. Each shard gets its own VM and its own range of game ids
 under one seed, so no two shards share a deal. Rig is asked before every fork, and without its yes nothing is
@@ -38,9 +38,13 @@ COMMAND = ("export-gen2 {ruleset} {players} {games} {threads} {out} --model {mod
            "--first-game {first_game}")
 BUILD = "cargo build --release --locked --bin md-arena"
 MAX_GAME_ID = 2**32 - 1
+OBS_VERSIONS = (2, 3)
 # `export-suphx` made the v1 training deals 0 to 14,999 with seed 20261226, and both exporters deal the same game
 # for the same seed and id. Reusing it would validate v2 on deals its v1 warm start was trained on.
+# Gen 3 (`--obs-version 3`) uses fresh disjoint seed 20261229 so its shards never collide with v1 or v2 deals.
 DEFAULT_SEED = 20_261_228
+DEFAULT_SEED_V3 = 20_261_229
+DEFAULT_SEEDS = {2: DEFAULT_SEED, 3: DEFAULT_SEED_V3}
 STOP_MARGIN = 300
 DOWNLOADS = 3
 FAILED, NOT_ADMITTED, INTERRUPTED = 1, 75, 130
@@ -52,8 +56,8 @@ sha256sum -c inputs.sha256
 {prepare}
 command -v zstd >/dev/null || sudo apt-get install -y zstd
 timeout {seconds} "$BIN" {command} > report.txt
-zstd -3 -q -f -T0 --rm shard.mdsx2 -o shard.mdsx2.zst
-sha256sum shard.mdsx2.zst > shard.sha256
+zstd -3 -q -f -T0 --rm {shard_file} -o {shard_zst}
+sha256sum {shard_zst} > shard.sha256
 """
 
 
@@ -78,8 +82,23 @@ class Shard:
     games: int
 
 
-def plan_shards(ruleset: str, players: int, games: int, shards: int, seed: int, first_game: int) -> List[Shard]:
+def shard_ext(obs_version: int) -> str:
+    if obs_version not in OBS_VERSIONS:
+        raise ValueError(f"--obs-version must be one of {OBS_VERSIONS}, not {obs_version}")
+    return f"mdsx{obs_version}"
+
+
+def resolved_seed(args: argparse.Namespace) -> int:
+    obs_version = getattr(args, "obs_version", 2)
+    if obs_version not in OBS_VERSIONS:
+        raise ValueError(f"--obs-version must be one of {OBS_VERSIONS}, not {obs_version}")
+    return DEFAULT_SEEDS[obs_version] if args.seed is None else args.seed
+
+
+def plan_shards(ruleset: str, players: int, games: int, shards: int, seed: int, first_game: int,
+                obs_version: int = 2) -> List[Shard]:
     """Splits the games into neighbouring id ranges whose sizes differ by at most one."""
+    ext = shard_ext(obs_version)
     if not 1 <= shards <= games:
         raise ValueError("--shards must be between 1 and --games")
     if first_game < 0 or first_game + games > MAX_GAME_ID:
@@ -87,7 +106,7 @@ def plan_shards(ruleset: str, players: int, games: int, shards: int, seed: int, 
     out, at = [], first_game
     for i in range(shards):
         size = games // shards + (i < games % shards)
-        out.append(Shard(f"{ruleset}-{players}p-s{seed}-g{at:09d}-n{size}.mdsx2.zst", at, size))
+        out.append(Shard(f"{ruleset}-{players}p-s{seed}-g{at:09d}-n{size}.{ext}.zst", at, size))
         at += size
     return out
 
@@ -222,9 +241,10 @@ class Fleet:
         self.inputs = {"model.mdsw": args.model, ("source.tar" if args.source else "md-arena"):
                        args.source or args.binary}
         self.hashes = {name: file_sha256(path) for name, path in self.inputs.items()}
+        self.obs_version = getattr(args, "obs_version", 2)
         self.plan = {"ruleset": args.ruleset, "players": args.players, "games": args.games, "shards": args.shards,
-                     "seed": args.seed, "first_game": args.first_game, "command": export_command(args),
-                     "inputs": self.hashes}
+                     "obs_version": self.obs_version, "seed": resolved_seed(args), "first_game": args.first_game,
+                     "command": export_command(args), "inputs": self.hashes}
         self.manifest: Dict[str, Any] = {"plan": self.plan, "shards": {}}
 
     def say(self, text: str) -> None:
@@ -235,7 +255,8 @@ class Fleet:
         self.args.out.mkdir(parents=True, exist_ok=True)
         if self.manifest_path.exists():
             old = json.loads(self.manifest_path.read_text("utf-8"))
-            changed = [k for k, v in self.plan.items() if old["plan"].get(k) != v]
+            old_plan = {"obs_version": 2, **old["plan"]}
+            changed = [k for k, v in self.plan.items() if old_plan.get(k) != v]
             if changed:
                 raise ValueError(f"{self.args.out} holds another export ({', '.join(changed)} differ), "
                                  "choose another --out")
@@ -327,10 +348,11 @@ class Fleet:
         facts = reports[-1] if reports else {}
         if facts.get("games", shard.games) != shard.games or facts.get("samples") == 0:
             raise BoatError(f"the exporter reported {facts} for {shard.games} games")
+        shard_zst = f"shard.{shard_ext(self.obs_version)}.zst"
         try:
             for turn in range(DOWNLOADS):
                 partial.unlink(missing_ok=True)
-                self.boat.call("files", "get", vm, f"{REMOTE}/shard.mdsx2.zst", str(partial), timeout=1800)
+                self.boat.call("files", "get", vm, f"{REMOTE}/{shard_zst}", str(partial), timeout=1800)
                 if partial.exists() and file_sha256(partial) == want:
                     os.replace(partial, self.args.out / shard.name)
                     return {"first_game": shard.first_game, "games": shard.games, "samples": facts.get("samples"),
@@ -408,26 +430,45 @@ class Fleet:
 
 
 def export_command(args: argparse.Namespace) -> str:
-    return f"{args.export_command} {args.export_flags}".strip()
+    base = args.export_command.strip()
+    flags = args.export_flags.strip()
+    obs_version = getattr(args, "obs_version", 2)
+    parts = [base]
+    if obs_version == 3:
+        combined = f"{base} {flags}"
+        try:
+            tokens = shlex.split(combined)
+        except ValueError:
+            tokens = combined.split()
+        if "--v3" not in tokens:
+            parts.append("--v3")
+    if flags:
+        parts.append(flags)
+    return " ".join(p for p in parts if p)
 
 
 def fork_command(args: argparse.Namespace, run_id: str) -> List[str]:
-    labels = ("ephemeral=1", "job=md-export-v2", f"project={args.project}", f"run={run_id}")
+    obs_version = getattr(args, "obs_version", 2)
+    labels = ("ephemeral=1", f"job=md-export-v{obs_version}", f"project={args.project}", f"run={run_id}")
     return ["fork", args.template, "--no-snapshots", "--ttl", str(args.ttl),
             *(part for label in labels for part in ("--label", label)), "--wait"]
 
 
 def run_script(args: argparse.Namespace, shard: Shard) -> str:
+    ext = shard_ext(getattr(args, "obs_version", 2))
+    shard_file = f"shard.{ext}"
+    shard_zst = f"{shard_file}.zst"
     command = export_command(args).format(
-        ruleset=args.ruleset, players=args.players, games=shard.games, first_game=shard.first_game, seed=args.seed,
-        threads=args.threads or '"$(nproc)"', out="shard.mdsx2", model="model.mdsw")
+        ruleset=args.ruleset, players=args.players, games=shard.games, first_game=shard.first_game,
+        seed=resolved_seed(args), threads=args.threads or '"$(nproc)"', out=shard_file, model="model.mdsw")
     if args.source:
         prepare = ('[ ! -f "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"\nmkdir -p source\n'
                    "tar -xf source.tar -C source\n"
                    f"(cd source && {args.build})\nBIN={shlex.quote('./source/' + args.built_binary)}")
     else:
         prepare = "chmod +x md-arena\nBIN=./md-arena"
-    return SCRIPT.format(prepare=prepare, seconds=args.ttl - STOP_MARGIN - 60, command=command)
+    return SCRIPT.format(prepare=prepare, seconds=args.ttl - STOP_MARGIN - 60, command=command,
+                         shard_file=shard_file, shard_zst=shard_zst)
 
 
 def check_binary(path: Path) -> None:
@@ -456,8 +497,12 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--built-binary", default="target/release/md-arena")
     parser.add_argument("--model", type=Path, required=True, help="MDSW file that plays and labels")
     parser.add_argument("--out", type=Path, required=True, help="directory for the shards and manifest.json")
-    parser.add_argument("--seed", type=int, default=DEFAULT_SEED,
-                        help="one seed for all shards; 20261226 would repeat the v1 training deals")
+    parser.add_argument("--obs-version", type=int, choices=OBS_VERSIONS, default=2,
+                        help="observation schema version: 2 writes .mdsx2 (default seed 20261228), "
+                             "3 passes --v3 and writes .mdsx3 (default seed 20261229)")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="one seed for all shards (default: 20261228 for v2, 20261229 for v3; "
+                             "20261226 would repeat the v1 training deals)")
     parser.add_argument("--first-game", type=int, default=0,
                         help="first game id; start after an older export to add new deals under the same seed")
     parser.add_argument("--export-command", default=COMMAND, help="md-arena arguments with placeholders")
@@ -477,19 +522,22 @@ def add_args(parser: argparse.ArgumentParser) -> None:
 
 def dry_run(args: argparse.Namespace, shards: List[Shard]) -> None:
     args.template = args.template or "TEMPLATE"
+    shard_zst = f"shard.{shard_ext(getattr(args, 'obs_version', 2))}.zst"
     print(f"{args.games:,} games on {len(shards)} VMs, at most {len(shards) * args.ttl / 3600:.1f} VM-hours "
           f"without retries\nBefore every fork: GET /api/boat/admit?project={args.project} must allow it\n")
     print(shlex.join(["boat", "--json", *fork_command(args, "RUN_ID")]))
     print(f"boat files put VM {args.binary or args.source} {args.model} -> {REMOTE}\n"
           f"boat exec --timeout {args.ttl - STOP_MARGIN} VM 'bash {REMOTE}/run.sh'\n"
-          f"boat files get VM {REMOTE}/shard.mdsx2.zst, compare SHA-256\nboat stop VM\n")
+          f"boat files get VM {REMOTE}/{shard_zst}, compare SHA-256\nboat stop VM\n")
     print(f"run.sh of the first shard:\n{run_script(args, shards[0])}")
     for shard in shards:
         print(f"{shard.name}: games {shard.first_game} to {shard.first_game + shard.games - 1}")
 
 
 def run(args: argparse.Namespace, program: Sequence[str] = ("boat",)) -> int:
-    shards = plan_shards(args.ruleset, args.players, args.games, args.shards, args.seed, args.first_game)
+    obs_version = getattr(args, "obs_version", 2)
+    seed = resolved_seed(args)
+    shards = plan_shards(args.ruleset, args.players, args.games, args.shards, seed, args.first_game, obs_version)
     if args.ttl < 900:
         raise ValueError("--ttl must be at least 900")
     if min(args.starts_per_hour, args.starts_per_minute, len(shards) if args.parallel is None else args.parallel) < 1:
