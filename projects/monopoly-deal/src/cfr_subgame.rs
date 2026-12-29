@@ -9,7 +9,7 @@
 //! `<= 14` unique public `BoardOutcome` leaves (`<= 28` terminal `(BoardOutcome, d_jsn)`
 //! leaves, `<= 15` infosets) with zero hidden-hand access when constructing leaf states.
 
-use crate::cards::{CardKind, Color};
+use crate::cards::{CardKind, Color, Ruleset};
 use crate::coach::OpponentRead;
 use crate::rng::Rng;
 use crate::state::{Action, GameState, PendingDecision, PlayerState, Telemetry};
@@ -137,8 +137,12 @@ impl SubgameConfig {
 ///
 /// Explicitly zeroes `p1 = 0.0, p2 = 0.0` when `a_jsn >= 3`, and `p2 = 0.0` when `a_jsn >= 2`.
 pub fn prior_from_opponent_radar(jsn_prob: f32, two_plus_jsn: f32, a_jsn: u8) -> [f64; 3] {
+    prior_from_probs_f64(jsn_prob as f64, two_plus_jsn as f64, a_jsn)
+}
+
+fn prior_from_probs_f64(jsn_prob: f64, two_plus_jsn: f64, a_jsn: u8) -> [f64; 3] {
     let p_any = if jsn_prob.is_finite() {
-        (jsn_prob as f64).clamp(0.0, 1.0)
+        jsn_prob.clamp(0.0, 1.0)
     } else {
         0.0
     };
@@ -146,7 +150,7 @@ pub fn prior_from_opponent_radar(jsn_prob: f32, two_plus_jsn: f32, a_jsn: u8) ->
     let p2 = if a_jsn >= 2 || !two_plus_jsn.is_finite() {
         0.0
     } else {
-        (two_plus_jsn as f64).clamp(0.0, p_any)
+        two_plus_jsn.clamp(0.0, p_any)
     };
     let p1 = if a_jsn >= 3 {
         0.0
@@ -164,7 +168,7 @@ pub fn prior_from_opponent_radar(jsn_prob: f32, two_plus_jsn: f32, a_jsn: u8) ->
 
 /// Convenience bridge directly from `coach::OpponentRead`.
 pub fn prior_from_read(read: &OpponentRead, a_jsn: u8) -> [f64; 3] {
-    prior_from_opponent_radar(read.jsn as f32, read.two_plus_jsn as f32, a_jsn)
+    prior_from_probs_f64(read.jsn, read.two_plus_jsn, a_jsn)
 }
 
 /// Hyperparameters for alternating (Predictive) Discounted CFR.
@@ -1356,7 +1360,14 @@ impl ClassicJsnSubgame {
         let mut leaf_values = [0.0f64; MAX_TERMINAL_LEAVES];
         for i in 0..num_terminal_leaves {
             let leaf = terminal_leaves[i];
-            leaf_values[i] = leaf_eval(leaf.outcome, leaf.d_jsn_orig);
+            let v = leaf_eval(leaf.outcome, leaf.d_jsn_orig);
+            if !v.is_finite() {
+                return Err(format!(
+                    "leaf_eval returned non-finite value {v} for ({:?}, d_jsn={})",
+                    leaf.outcome, leaf.d_jsn_orig
+                ));
+            }
+            leaf_values[i] = v;
         }
 
         let game = build_extensive_game(
@@ -1394,6 +1405,14 @@ impl ClassicJsnSubgame {
                 board_wps.len()
             ));
         }
+        if !d_jsn_rem_penalty.is_finite() {
+            return Err(format!(
+                "d_jsn_rem_penalty must be finite, got {d_jsn_rem_penalty}"
+            ));
+        }
+        if let Some((idx, &wp)) = board_wps.iter().enumerate().find(|(_, wp)| !wp.is_finite()) {
+            return Err(format!("board_wps[{idx}] must be finite, got {wp}"));
+        }
         let effective_prior = config.effective_prior()?;
         let (unique_outcomes, num_unique_outcomes, terminal_leaves, num_terminal_leaves) =
             enumerate_leaves(config, effective_prior);
@@ -1406,6 +1425,12 @@ impl ClassicJsnSubgame {
                 .position(|&o| o == leaf.outcome)
                 .ok_or_else(|| format!("missing BoardOutcome {:?} in board_wps", leaf.outcome))?;
             let wp = board_wps[pos] - (leaf.d_jsn_rem() as f64) * d_jsn_rem_penalty;
+            if !wp.is_finite() {
+                return Err(format!(
+                    "computed leaf value is non-finite ({wp}) for ({:?}, d_jsn={})",
+                    leaf.outcome, leaf.d_jsn_orig
+                ));
+            }
             leaf_values[i] = wp.clamp(0.0, 1.0);
         }
 
@@ -2168,7 +2193,8 @@ pub fn build_board_outcomes(
     bomb_action: Action,
     bait_action: Option<Action>,
 ) -> Vec<(BoardOutcome, GameState)> {
-    if state.num_players != 2
+    if state.ruleset != Ruleset::Classic
+        || state.num_players != 2
         || me >= state.num_players
         || state.active_player != me
         || !matches!(state.decision, PendingDecision::MainTurn)
@@ -2178,6 +2204,28 @@ pub fn build_board_outcomes(
     }
     let opp = 1 - me;
     let (unseen_jsns, unseen_other) = unseen_public_pools(state, me);
+
+    if state.plays_left == 0 {
+        let hold = BoardOutcome {
+            bait: EffectOutcome::NotPlayed,
+            bomb: EffectOutcome::NotPlayed,
+            a_jsn_spent: 0,
+            d_jsn_spent: 0,
+            plays_left_rem: 0,
+        };
+        let leaf = redacted_world_with_opp_jsn(state, me, opp, &unseen_jsns, &unseen_other, 0);
+        return vec![(hold, leaf)];
+    }
+
+    let legal = state.legal_actions();
+    if !legal.contains(&bomb_action) {
+        return Vec::new();
+    }
+    if let Some(bait) = bait_action {
+        if !legal.contains(&bait) {
+            return Vec::new();
+        }
+    }
 
     let a_jsn_in_hand = state.players[me]
         .hand
@@ -2192,18 +2240,6 @@ pub fn build_board_outcomes(
         .min(state.players[opp].hand.len())
         .min((CLASSIC_TOTAL_JSN as usize).saturating_sub(a_jsn_in_hand))
         .min(2);
-
-    if state.plays_left == 0 {
-        let hold = BoardOutcome {
-            bait: EffectOutcome::NotPlayed,
-            bomb: EffectOutcome::NotPlayed,
-            a_jsn_spent: 0,
-            d_jsn_spent: 0,
-            plays_left_rem: 0,
-        };
-        let leaf = redacted_world_with_opp_jsn(state, me, opp, &unseen_jsns, &unseen_other, 0);
-        return vec![(hold, leaf)];
-    }
 
     let mut prior = [0.0f64; 3];
     for d in 0..=max_d_possible {
@@ -2240,7 +2276,9 @@ pub fn build_board_outcomes(
 
         if outcome.bait != EffectOutcome::NotPlayed {
             if let Some(bait) = bait_action {
-                step_with_jsn_stack(&mut world, me, opp, bait, d_bait_jsn, 0);
+                if world.legal_actions().contains(&bait) {
+                    step_with_jsn_stack(&mut world, me, opp, bait, d_bait_jsn, 0);
+                }
             }
         }
 
@@ -2251,19 +2289,20 @@ pub fn build_board_outcomes(
                     .hand
                     .iter()
                     .position(|&id| id == cid)
-                    .map(|pos| remap_action_hand_idx(bomb_action, pos as u8))
-                    .unwrap_or(bomb_action),
-                None => bomb_action,
+                    .map(|pos| remap_action_hand_idx(bomb_action, pos as u8)),
+                None => Some(bomb_action),
             };
-            if world.legal_actions().contains(&remapped_bomb) {
-                step_with_jsn_stack(
-                    &mut world,
-                    me,
-                    opp,
-                    remapped_bomb,
-                    d_bomb_jsn,
-                    outcome.a_jsn_spent,
-                );
+            if let Some(remapped_bomb) = remapped_bomb {
+                if world.legal_actions().contains(&remapped_bomb) {
+                    step_with_jsn_stack(
+                        &mut world,
+                        me,
+                        opp,
+                        remapped_bomb,
+                        d_bomb_jsn,
+                        outcome.a_jsn_spent,
+                    );
+                }
             }
         }
 
@@ -2353,7 +2392,6 @@ mod tests {
     use super::*;
     use crate::cards::CardKind::*;
     use crate::cards::Color::*;
-    use crate::cards::Ruleset;
     use crate::features::{encode_obs, OBS_DIM};
     use crate::features_v2::encode_obs_v2;
     use crate::features_v3::{encode_obs_v3, OBS_DIM_V3};
@@ -3123,6 +3161,185 @@ mod tests {
             encode_obs_v3(sb, 0, &mut v3_b);
             assert_eq!(v3_a, v3_b, "DC bait v3 obs leak on {oa:?}");
         }
+    }
+
+    #[test]
+    fn build_board_outcomes_rejects_illegal_actions_and_handles_same_card_bait_bomb() {
+        let state = Board::new(Ruleset::Classic, 2)
+            .props(0, Brown, 2)
+            .hand(0, &[DealBreaker, SlyDeal, JustSayNo, Money(1)])
+            .props(1, DarkBlue, 2)
+            .props(1, Orange, 1)
+            .hand(1, &[Money(1), Money(2), Property(Yellow)])
+            .turn(12, 3)
+            .done();
+
+        let legal_bomb = Action::PlayDealBreaker {
+            hand_idx: 0,
+            target: 1,
+            color: DarkBlue,
+        };
+        let legal_bait = Action::PlaySlyDeal {
+            hand_idx: 1,
+            target: 1,
+            color: Orange,
+            card_idx: 0,
+        };
+        assert!(state.legal_actions().contains(&legal_bomb));
+        assert!(state.legal_actions().contains(&legal_bait));
+
+        // 1. Illegal bait_action (Action::AcceptEffect) returns empty without panicking.
+        assert!(build_board_outcomes(&state, 0, legal_bomb, Some(Action::AcceptEffect)).is_empty());
+
+        // 2. Out-of-bounds hand_idx bait_action returns empty without panicking.
+        let oob_bait = Action::PlaySlyDeal {
+            hand_idx: 99,
+            target: 1,
+            color: Orange,
+            card_idx: 0,
+        };
+        assert!(build_board_outcomes(&state, 0, legal_bomb, Some(oob_bait)).is_empty());
+
+        // 3. Illegal bomb_action (AcceptEffect / out-of-bounds hand_idx) returns empty cleanly.
+        assert!(build_board_outcomes(&state, 0, Action::AcceptEffect, Some(legal_bait)).is_empty());
+        let oob_bomb = Action::PlayDealBreaker {
+            hand_idx: 99,
+            target: 1,
+            color: DarkBlue,
+        };
+        assert!(build_board_outcomes(&state, 0, oob_bomb, None).is_empty());
+
+        // 4. Same-card bait+bomb collision: player holds TWO SlyDeals at hand_idx 0 and 1,
+        //    and opponent holds two loose Orange properties. Passing the same SlyDeal (hand_idx 0)
+        //    for both bait and bomb must NOT play the second SlyDeal shifted into hand_idx 0!
+        let state_dup = Board::new(Ruleset::Classic, 2)
+            .props(0, Brown, 2)
+            .hand(0, &[SlyDeal, SlyDeal, JustSayNo])
+            .props(1, Orange, 2)
+            .hand(1, &[Money(1), Money(2), Property(Yellow)])
+            .turn(12, 3)
+            .done();
+        let same_sly = Action::PlaySlyDeal {
+            hand_idx: 0,
+            target: 1,
+            color: Orange,
+            card_idx: 0,
+        };
+        assert!(state_dup.legal_actions().contains(&same_sly));
+        let second_sly_id = state_dup.players[0].hand[1];
+
+        let leaves = build_board_outcomes(&state_dup, 0, same_sly, Some(same_sly));
+        assert!(!leaves.is_empty());
+        for (outcome, leaf) in &leaves {
+            leaf.verify_invariants()
+                .expect("same-card collision leaf invariants");
+            if outcome.bait != EffectOutcome::NotPlayed {
+                // The second SlyDeal card must never be played as a fallback bomb!
+                assert!(
+                    leaf.players[0].hand.contains(&second_sly_id),
+                    "second SlyDeal was erroneously played on {outcome:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn build_board_outcomes_rejects_no_mercy_ruleset() {
+        let nm_state = Board::new(Ruleset::NoMercy, 2)
+            .props(0, Brown, 2)
+            .hand(0, &[Repossession, SuperSlyDeal, JustSayNo, Money(1)])
+            .props(1, DarkBlue, 2)
+            .props(1, Orange, 1)
+            .hand(1, &[Money(1), Money(2), Property(Yellow)])
+            .turn(10, 3)
+            .done();
+
+        let legal_bomb = nm_state
+            .legal_actions()
+            .into_iter()
+            .find(|a| matches!(a, Action::PlayRepossession { .. }))
+            .expect("NoMercy state should have legal PlayRepossession");
+        let legal_bait = nm_state
+            .legal_actions()
+            .into_iter()
+            .find(|a| matches!(a, Action::PlaySuperSlyDeal { .. }))
+            .expect("NoMercy state should have legal PlaySuperSlyDeal");
+
+        assert!(build_board_outcomes(&nm_state, 0, legal_bomb, Some(legal_bait)).is_empty());
+        assert!(build_board_outcomes(&nm_state, 0, legal_bomb, None).is_empty());
+    }
+
+    #[test]
+    fn subgame_rejects_non_finite_leaf_values() {
+        let cfg = SubgameConfig {
+            a_jsn: 0,
+            plays_left: 2,
+            has_bait: true,
+            prior: [0.45, 0.45, 0.10],
+        };
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let err = ClassicJsnSubgame::from_leaf_fn(cfg, |o, _| {
+                if o.bomb == EffectOutcome::Landed { bad } else { 0.5 }
+            });
+            assert!(err.is_err(), "from_leaf_fn accepted non-finite {bad}");
+        }
+
+        let valid_sg = ClassicJsnSubgame::from_leaf_fn(cfg, dummy_leaf_eval).unwrap();
+        let outcomes = valid_sg.unique_outcomes().to_vec();
+        let base_wps = vec![0.5; outcomes.len()];
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bad_wps = base_wps.clone();
+            bad_wps[0] = bad;
+            assert!(
+                ClassicJsnSubgame::from_board_values(cfg, &outcomes, &bad_wps, 0.04).is_err(),
+                "from_board_values accepted non-finite board_wps {bad}"
+            );
+            assert!(
+                ClassicJsnSubgame::from_board_values(cfg, &outcomes, &base_wps, bad).is_err(),
+                "from_board_values accepted non-finite d_jsn_rem_penalty {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn prior_from_read_preserves_f64_precision() {
+        let jsn = 0.6500000001234567_f64;
+        let two_plus_jsn = 0.1800000009876543_f64;
+        let read = OpponentRead {
+            seat: 1,
+            hand_count: 5,
+            jsn,
+            jsn_counting: jsn,
+            two_plus_jsn,
+            deal_breaker: 0.0,
+            steal_bomb: 0.0,
+            tempo_bomb: 0.0,
+            wild: 0.0,
+            top_colors: Vec::new(),
+            cues: Vec::new(),
+        };
+
+        let p = prior_from_read(&read, 1);
+        let expected_p0 = 1.0 - jsn;
+        let expected_p1 = jsn - two_plus_jsn;
+        let expected_p2 = two_plus_jsn;
+        assert!((p[0] - expected_p0).abs() < 1e-15, "p0={}", p[0]);
+        assert!((p[1] - expected_p1).abs() < 1e-15, "p1={}", p[1]);
+        assert!((p[2] - expected_p2).abs() < 1e-15, "p2={}", p[2]);
+
+        // Confirm this actually avoided f32 truncation error (> 1e-9).
+        let truncated = prior_from_opponent_radar(jsn as f32, two_plus_jsn as f32, 1);
+        assert!((p[0] - truncated[0]).abs() > 1e-9);
+        assert!((p[2] - truncated[2]).abs() > 1e-9);
+
+        // Verify Classic conservation masking still holds in f64.
+        let p_a2 = prior_from_read(&read, 2);
+        assert_eq!(p_a2[2], 0.0);
+        assert!((p_a2[0] - expected_p0).abs() < 1e-15);
+        assert!((p_a2[1] - jsn).abs() < 1e-15);
+        assert_eq!(prior_from_read(&read, 3), [1.0, 0.0, 0.0]);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
