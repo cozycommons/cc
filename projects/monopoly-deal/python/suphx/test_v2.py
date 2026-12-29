@@ -1945,6 +1945,79 @@ class ScorecardTest(Case):
         save_checkpoint(new, model, {"ruleset": "no_mercy", "val_fraction": 0.1, "split_seed": 0}, {})
         return [str(base), str(new)]
 
+    def fixed_model(self) -> str:
+        """Predict 75% wins and tie all moves, so top-1 picks the first distinct action."""
+        model = DealSuphxNetV2(ModelConfigV2(2, obs_dim=v2.OBS_DIM_V3, **SMALL))
+        with torch.no_grad():
+            model.value_head[-1].weight.zero_()
+            model.value_head[-1].bias.copy_(torch.tensor([3.0, 1.0]).log())
+            model.scorer[-1].weight.zero_()
+        path = self.dir / "fixed.mdsw3"
+        path.write_bytes(v2_export.pack(model.state_dict(), model.config, "no_mercy", "fp32"))
+        return str(path)
+
+    def test_clean_and_spoiled_calibration(self) -> None:
+        def record(game, turn, winner, flags=0):
+            return pack_record(np.zeros(v2.OBS_DIM_V3), np.zeros((1, 64)), np.zeros((1, 5)),
+                               np.zeros(1, v2.SEARCH), np.ones(1), game_id=game, turn=turn, winner=winner, flags=flags)
+
+        path = write_shard(self.dir / "clean.mdsx3", "no_mercy", 2, [
+            record(1, 1, 0), record(1, 2, 0),
+            record(2, 1, 1), record(2, 2, 1, v2.EXPLORED), record(2, 3, 1),
+            record(3, 1, -1, v2.TIGHT_RACE),
+        ], obs_dim=v2.OBS_DIM_V3)
+        output = self.dir / "report.json"
+        self.score("--data", str(path), "--models", self.fixed_model(), "--all-rows", "--batch-size", "1",
+                   "--json", str(output))
+        table = json.loads(output.read_text())["phases"]
+        got = table["overall"]["models"]["fixed.mdsw3"]
+        p = float(torch.tensor([3.0, 1.0]).log().softmax(0)[0])
+        self.assertEqual((got["clean_rows"], got["fully_clean_rows"], got["spoiled_rows"]), (3, 2, 1))
+        self.assertAlmostEqual(got["brier_clean"], (2 * (1 - p)**2 + p**2) / 3)
+        self.assertAlmostEqual(got["ece_clean"], p - 2 / 3)
+        self.assertAlmostEqual(got["brier_fully_clean"], (1 - p)**2)
+        self.assertAlmostEqual(got["ece_fully_clean"], 1 - p)
+        self.assertAlmostEqual(got["brier_spoiled"], p**2)
+        self.assertIsNone(got["regret_coverage"])
+        draw = table["tight_race"]["models"]["fixed.mdsw3"]
+        for metric in v2_scorecard.CALIBRATION:
+            self.assertIn(metric, self.text)
+            self.assertEqual(draw[metric], 0 if metric.endswith("_rows") else None, metric)
+        self.assertIn("0.2292", self.text)
+
+    def test_policy_targets_and_regret_coverage(self) -> None:
+        def record(game, worlds, flags):
+            search = np.array([(q, 0.05, worlds[i], i) for i, q in enumerate((0.5, 0.55, 0.5))], v2.SEARCH)
+            return pack_record(np.zeros(v2.OBS_DIM_V3), np.zeros((3, 64)), np.zeros((3, 5)), search,
+                               np.array([0.25, 0.5, 0.25]), game_id=game, flags=flags)
+
+        path = write_shard(self.dir / "partial.mdsx3", "no_mercy", 2, [
+            record(1, [32, 32, 0], v2.SEARCHED),
+            record(2, [0, 32, 32], v2.SEARCHED | v2.TIGHT_RACE),
+            record(3, [0, 0, 0], 0),
+        ], obs_dim=v2.OBS_DIM_V3)
+        args = ["--data", str(path), "--models", self.fixed_model(), "--all-rows"]
+        defaults = self.score(*args)
+        self.assertEqual(defaults["targets"],
+                         {"tau": 0.02, "unsearched_floor": 0.0, "eb_s2": 0.0025, "prior_mix": 0.05})
+        output = self.dir / "aligned.json"
+        self.score(*args, "--tau", "0.015", "--unsearched-floor", "0.05", "--eb-s2", "0.01", "--prior-mix", "0.2",
+                   "--json", str(output))
+        result = json.loads(output.read_text())
+        self.assertEqual(result["targets"], {"tau": 0.015, "unsearched_floor": 0.05, "eb_s2": 0.01, "prior_mix": 0.2})
+        got = result["phases"]["overall"]["models"]["fixed.mdsw3"]
+        # Both searches have the same shrunk gap, prior and floor up to action order.
+        gap = 0.05 * 0.01 / (0.01 + 0.05**2)
+        soft = torch.tensor([-gap / 0.015, 0.0]).softmax(0)
+        mixed = 0.8 * soft + 0.2 * torch.tensor([0.25, 0.5])
+        pi = torch.cat([0.95 * mixed / mixed.sum(), torch.tensor([0.05])])
+        self.assertAlmostEqual(got["val_policy_kl"], float((pi * (3 * pi).log()).sum()), places=6)
+        self.assertEqual(got["regret_coverage"], 0.5)
+        self.assertAlmostEqual(got["val_regret_pp"], 5.0, places=5)
+        unrated = result["phases"]["tight_race"]["models"]["fixed.mdsw3"]
+        self.assertEqual(unrated["regret_coverage"], 0.0)
+        self.assertIsNone(unrated["val_regret_pp"])
+
     def test_phases_and_metrics_by_hand(self) -> None:
         path, models = self.shard(), self.models()
         result = self.score("--data", str(path), "--models", *models, "--all-rows", "--batch-size", "50",
@@ -1991,6 +2064,8 @@ class ScorecardTest(Case):
         values = got["models"]["run/best_value"]
         for name in ("val_brier", "val_ece", "val_policy_kl", "val_top1_search"):
             self.assertAlmostEqual(values[name], payload["metrics"][name], places=5)
+        for name in ("brier_clean", "ece_clean", "brier_fully_clean", "clean_rows", "fully_clean_rows"):
+            self.assertAlmostEqual(values[name], payload["metrics"][f"val_{name}"], places=6)
         self.assertAlmostEqual(values["val_regret_pp"], 100 * payload["metrics"]["val_regret"], places=3)
         self.assertAlmostEqual(values["val_belief_bce"], payload["metrics"]["val_belief"], places=5)
 
