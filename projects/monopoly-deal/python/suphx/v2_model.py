@@ -38,6 +38,7 @@ class ModelConfigV2:
     belief_dim: int = BELIEF_DIM
     features: bool = True
     fusion: bool = True
+    value_dropout: float = 0.0
 
 
 class OutputV2(NamedTuple):
@@ -55,6 +56,8 @@ class DealSuphxNetV2(nn.Module):
         super().__init__()
         if not 2 <= config.num_players <= v2.MAX_PLAYERS:
             raise ValueError(f"v2 plays 2 to {v2.MAX_PLAYERS} players, not {config.num_players}")
+        if not 0.0 <= config.value_dropout < 1.0:
+            raise ValueError(f"value_dropout must be in [0.0, 1.0), not {config.value_dropout}")
         self.config = config
         h, d = config.hidden, config.act_hidden
         self.trunk = nn.Sequential(
@@ -134,7 +137,11 @@ class DealSuphxNetV2(nn.Module):
                  + self.flags_proj(bits.to(obs.dtype)))
         k = self.act_proj[2](F.silu(k))
         scores = self.scorer(torch.cat([q.expand_as(k), k, q * k], -1)).squeeze(-1).float()
-        return OutputV2(scores.masked_fill(~act_mask, MASKED), belief_logits.float(), self.value_head(trunk).float(),
+        vh = self.value_head[1](self.value_head[0](trunk))
+        if self.config.value_dropout > 0.0:
+            vh = F.dropout(vh, p=self.config.value_dropout, training=self.value_head.training)
+        win_logits = self.value_head[2](vh).float()
+        return OutputV2(scores.masked_fill(~act_mask, MASKED), belief_logits.float(), win_logits,
                         self.aux_head(trunk).float())
 
     def freeze_for_policy(self) -> None:
@@ -150,12 +157,20 @@ class DealSuphxNetV2(nn.Module):
         return self
 
 
+def unwrap_model(model: nn.Module) -> Any:
+    """Strips `torch.compile` (`_orig_mod`) wrappers so checkpoints never leak `_orig_mod.` keys."""
+    while hasattr(model, "_orig_mod"):
+        model = model._orig_mod
+    return model
+
+
 def save_checkpoint(path: Path, model: DealSuphxNetV2, meta: Dict[str, Any], metrics: Dict[str, Any],
                     training: Optional[Dict[str, Any]] = None) -> None:
+    raw = unwrap_model(model)
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(path.name + ".partial")
     with open(partial, "wb") as handle:
-        torch.save({"format": CHECKPOINT_FORMAT, "config": asdict(model.config), "state": model.state_dict(),
+        torch.save({"format": CHECKPOINT_FORMAT, "config": asdict(raw.config), "state": raw.state_dict(),
                     "meta": plain(meta), "metrics": plain(metrics), "training": training}, handle)
         handle.flush()
         os.fsync(handle.fileno())
@@ -203,7 +218,8 @@ def load_checkpoint(path: Path, device: torch.device) -> Tuple[DealSuphxNetV2, D
 
 
 def warm_start(path: Path, features: bool = True, fusion: bool = True,
-               dropout: Optional[float] = None, obs_dim: Optional[int] = None) -> Tuple[DealSuphxNetV2, Dict[str, Any]]:
+               dropout: Optional[float] = None, obs_dim: Optional[int] = None,
+               value_dropout: Optional[float] = None) -> Tuple[DealSuphxNetV2, Dict[str, Any]]:
     """Builds a v2/v3 net from a v1 checkpoint, a v2/v3 checkpoint or an exported `MDSW1`/`MDSW2`/`MDSW3` file.
 
     From v1 weights the net starts out playing exactly like v1, whatever the new inputs hold.
@@ -236,7 +252,8 @@ def warm_start(path: Path, features: bool = True, fusion: bool = True,
         pad = torch.zeros(w.shape[0], dst_obs - w.shape[1], dtype=w.dtype, device=w.device)
         state["trunk.0.weight"] = torch.cat([w, pad], dim=1)
     config = replace(config, obs_dim=dst_obs, features=features, fusion=fusion,
-                     dropout=config.dropout if dropout is None else dropout)
+                     dropout=config.dropout if dropout is None else dropout,
+                     value_dropout=config.value_dropout if value_dropout is None else value_dropout)
     model = DealSuphxNetV2(config)
     load_state_compat(model, state, allow_missing_fusion=old, ignore_extra=old, source=path)
     if old or not features:

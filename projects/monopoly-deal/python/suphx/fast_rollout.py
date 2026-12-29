@@ -33,6 +33,7 @@ from .common import RunLog, add_run_args, autocast, pick_device, plain, seed_eve
 from .layout import ACT_DIM, DECISION_KINDS, OBS_DIM, RULESETS
 from .model import MASKED
 from .v2_dataset import BatchV2, ShardDataset, peak_ram_gb, write_synthetic
+from .v2_model import DealSuphxNetV2, unwrap_model
 
 MDFR_MAGIC = b"MDFR1\0\0\0"
 MDFR_VERSION = 1
@@ -533,6 +534,7 @@ def save_fast_checkpoint(
     metrics: Dict[str, Any],
     training: Optional[Dict[str, Any]] = None,
 ) -> None:
+    raw = unwrap_model(model)
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(f"{path.name}.{os.getpid()}.partial")
     try:
@@ -540,8 +542,8 @@ def save_fast_checkpoint(
             torch.save(
                 {
                     "format": CHECKPOINT_FORMAT,
-                    "config": asdict(model.config),
-                    "state": model.state_dict(),
+                    "config": asdict(raw.config),
+                    "state": raw.state_dict(),
                     "meta": plain(meta),
                     "metrics": plain(metrics),
                     "training": training,
@@ -581,14 +583,31 @@ def distillation_loss(
     logits: Tensor,
     batch: BatchV2,
     args: argparse.Namespace,
+    teacher_logits: Optional[Tensor] = None,
 ) -> Tuple[Tensor, Tensor, Dict[str, Tuple[Tensor, Tensor]]]:
-    """Soft KL distillation loss + policy metrics using `v2_train.policy_target` and twin pooling."""
+    """Soft KL distillation loss + policy metrics using `v2_train.policy_target` and optional teacher logits."""
     pooled = v2_train.pool_logits(logits, batch.twin, batch.act_mask)
     target = v2_train.policy_target(batch, args)
     weight = torch.where(target.soft, 1.0, args.unsearched_weight)
     kl_each = v2_train.policy_kl(target.pi, pooled)
-    loss_sum = (kl_each * weight).sum()
-    loss_weight = weight.sum()
+    search_sum = (kl_each * weight).sum()
+    search_weight = weight.sum()
+
+    alpha = float(getattr(args, "distill_alpha", 1.0)) if teacher_logits is not None else 0.0
+    distill_temp = float(getattr(args, "distill_temp", 1.5))
+    kd_pair: Optional[Tuple[Tensor, Tensor]] = None
+    if teacher_logits is not None and alpha > 0.0:
+        kd_each = v2_train.teacher_policy_kl(logits, teacher_logits, batch.act_mask, distill_temp)
+        kd_sum = kd_each.sum()
+        kd_weight = torch.tensor(float(len(kd_each)), device=logits.device)
+        kd_pair = (kd_sum.detach(), kd_weight.detach())
+        if alpha >= 1.0:
+            loss_sum, loss_weight = kd_sum, kd_weight
+        else:
+            loss_sum = (1.0 - alpha) * search_sum + alpha * kd_sum
+            loss_weight = (1.0 - alpha) * search_weight + alpha * kd_weight
+    else:
+        loss_sum, loss_weight = search_sum, search_weight
 
     pick = pooled.argmax(1, keepdim=True)
     soft = target.soft.float()
@@ -603,6 +622,8 @@ def distillation_loss(
         "top1_search": (((pick[:, 0] == best.argmax(1)).float() * soft).sum().detach(), soft.sum().detach()),
         "regret": (torch.where(rated > 0, gap, 0.0).sum().detach(), rated.sum().detach()),
     }
+    if kd_pair is not None:
+        metrics["teacher_kl"] = kd_pair
     return loss_sum, loss_weight, metrics
 
 
@@ -619,9 +640,11 @@ def evaluate_rollout(
     args: argparse.Namespace,
     device: torch.device,
     stopping: Callable[[], bool] = lambda: False,
+    teacher: Optional[DealSuphxNetV2] = None,
 ) -> Optional[Dict[str, Any]]:
     """Evaluates policy KL, top-1, regret, and per-decision-type accuracy on held-out games."""
-    model.eval()
+    raw = unwrap_model(model)
+    raw.eval()
     sums: Dict[str, Tensor] = {}
     dec_correct = torch.zeros(len(DECISION_KINDS), dtype=torch.float64)
     dec_total = torch.zeros(len(DECISION_KINDS), dtype=torch.float64)
@@ -633,8 +656,11 @@ def evaluate_rollout(
     for batch in data.plan(rows, args.batch_size).batches(device, stopping=stopping):
         if stopping():
             return None
-        logits = model(batch.obs, batch.acts, batch.codes, batch.act_mask)
-        _, _, metrics = distillation_loss(logits, batch, args)
+        logits = raw(batch.obs, batch.acts, batch.codes, batch.act_mask)
+        teacher_logits = None
+        if teacher is not None and float(getattr(args, "distill_alpha", 1.0)) > 0.0:
+            teacher_logits = teacher(batch.obs, batch.acts, batch.codes, batch.act_mask).logits
+        _, _, metrics = distillation_loss(logits, batch, args, teacher_logits=teacher_logits)
         for name, (total, weight) in metrics.items():
             add(name, total, weight)
         pooled = v2_train.pool_logits(logits, batch.twin, batch.act_mask)
@@ -691,7 +717,7 @@ def _resolve_outputs(out: Path) -> _OutputPaths:
 
 
 class FastRolloutTrainer:
-    """Streams `MDSX2` shards, distils `FastRolloutNet`, exports & verifies `MDFR1`."""
+    """Streams `MDSX2`/`MDSX3` shards, distils `FastRolloutNet`, exports & verifies `MDFR1`."""
 
     def __init__(
         self,
@@ -703,10 +729,13 @@ class FastRolloutTrainer:
         started: float,
         stop: v2_train.StopSignals,
         outputs: _OutputPaths,
+        teacher: Optional[DealSuphxNetV2] = None,
     ):
         self.args = args
         self.data = data
-        self.model = model
+        self.raw_model: FastRolloutNet = unwrap_model(model)
+        self.model: Any = model
+        self.teacher = teacher
         self.meta = meta
         self.device = device
         self.started = started
@@ -716,7 +745,7 @@ class FastRolloutTrainer:
         self.mdfr_out = outputs.mdfr_out
         self.train_rows, self.val_rows = data.split(args.val_fraction, args.split_seed)
         self.log = RunLog(outputs.log_path)
-        self.optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+        self.optimizer = torch.optim.AdamW(self.raw_model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
         self.best_val_policy = math.inf
         self._has_best = False
         self.steps = 0
@@ -733,13 +762,17 @@ class FastRolloutTrainer:
         lr = args.lr * min(warm, 0.02 + 0.49 * (1.0 + math.cos(math.pi * progress)))
         for group in self.optimizer.param_groups:
             group["lr"] = lr
+        teacher_logits = None
+        if self.teacher is not None and float(getattr(args, "distill_alpha", 1.0)) > 0.0:
+            with torch.no_grad(), autocast(self.device):
+                teacher_logits = self.teacher(batch.obs, batch.acts, batch.codes, batch.act_mask).logits
         with autocast(self.device):
             logits = self.model(batch.obs, batch.acts, batch.codes, batch.act_mask)
-        loss_sum, loss_weight, _ = distillation_loss(logits, batch, args)
+        loss_sum, loss_weight, _ = distillation_loss(logits, batch, args, teacher_logits=teacher_logits)
         loss = loss_sum / loss_weight.clamp(min=1e-9)
         self.optimizer.zero_grad(set_to_none=True)
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(self.model.parameters(), 1.0)
+        torch.nn.utils.clip_grad_norm_(self.raw_model.parameters(), 1.0)
         self.optimizer.step()
         self.steps += 1
         self.running_sum = self.running_sum + loss_sum.detach()
@@ -756,7 +789,10 @@ class FastRolloutTrainer:
 
     def _evaluate(self, epoch: int, batch_idx: int) -> bool:
         train_loss = self._train_loss()
-        scores = evaluate_rollout(self.model, self.data, self.val_rows, self.args, self.device, lambda: bool(self.stop))
+        scores = evaluate_rollout(
+            self.raw_model, self.data, self.val_rows, self.args, self.device,
+            lambda: bool(self.stop), teacher=self.teacher,
+        )
         if scores is None:
             return False
         self.running_sum.zero_()
@@ -767,9 +803,9 @@ class FastRolloutTrainer:
         val_policy = row.get("val_policy")
         if val_policy is not None and val_policy < self.best_val_policy:
             self.best_val_policy = val_policy
-            save_fast_checkpoint(self.outputs.best_pt, self.model, {**self.meta, "epoch": epoch}, row)
+            save_fast_checkpoint(self.outputs.best_pt, self.raw_model, {**self.meta, "epoch": epoch}, row)
             self._has_best = True
-        save_fast_checkpoint(self.outputs.last_pt, self.model, {**self.meta, "epoch": epoch}, row)
+        save_fast_checkpoint(self.outputs.last_pt, self.raw_model, {**self.meta, "epoch": epoch}, row)
         self.log.write("eval", batch_idx, row)
         return True
 
@@ -777,7 +813,7 @@ class FastRolloutTrainer:
         if self._has_best and self.outputs.best_pt.exists():
             export_model, _ = load_fast_checkpoint(self.outputs.best_pt, torch.device("cpu"))
         else:
-            export_model = self.model.cpu().eval()
+            export_model = self.raw_model.cpu().eval()
         blob = pack_mdfr1(export_model.state_dict(), export_model.config, self.data.ruleset, self.args.quant)
         write_mdfr1_file(self.mdfr_out, blob)
 
@@ -821,7 +857,7 @@ class FastRolloutTrainer:
                     if batch_idx in marks:
                         if not self._evaluate(epoch, batch_idx):
                             return self._pause(epoch, batch_idx)
-                        self.model.train()
+                        self.raw_model.train()
                     if batch_idx == len(plan):
                         break
                     if self.stop or self._out_of_time():
@@ -852,14 +888,14 @@ class FastRolloutTrainer:
         train_loss = self._train_loss()
         if train_loss is not None:
             row["train_policy"] = train_loss
-        save_fast_checkpoint(self.outputs.last_pt, self.model, {**self.meta, "epoch": epoch}, row)
+        save_fast_checkpoint(self.outputs.last_pt, self.raw_model, {**self.meta, "epoch": epoch}, row)
         self.log.write("paused", batch_idx, row)
         return self._export_and_verify()
 
 
 def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--shards", "--data", dest="shards", type=Path, nargs="+",
-                        help="MDSX2 shards, plain or .zst (synthetic with --smoke)")
+                        help="MDSX2 or MDSX3 shards, plain or .zst (synthetic with --smoke)")
     parser.add_argument("--out", type=Path, required=True,
                         help="output .mdfr file path or output directory (writes <out>/fast_rollout.mdfr)")
     parser.add_argument("--cache", type=Path, help="where .zst shards are unpacked (default <work>/cache)")
@@ -878,6 +914,14 @@ def add_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--emb-dim", type=int, default=DEFAULT_EMB_DIM)
     parser.add_argument("--quant", choices=tuple(MDFR_QUANTS), default="int8")
     parser.add_argument("--unsearched-weight", type=float, default=0.25)
+    parser.add_argument("--teacher-ckpt", type=Path, default=None,
+                        help="optional frozen DealSuphxNetV2 teacher checkpoint for policy distillation")
+    parser.add_argument("--distill-temp", type=float, default=1.5,
+                        help="temperature for teacher policy KL distillation")
+    parser.add_argument("--distill-alpha", type=float, default=1.0,
+                        help="blend weight on teacher KL vs search policy target (1.0 = pure teacher KL)")
+    parser.add_argument("--compile", action="store_true",
+                        help="wrap training model with torch.compile on CUDA (falls back cleanly if unavailable)")
     parser.add_argument("--verify-max-abs-tol", type=float, default=0.08)
     parser.add_argument("--verify-min-top1", type=float, default=0.95)
     parser.add_argument("--strict-verify", action=argparse.BooleanOptionalAction, default=True)
@@ -888,11 +932,13 @@ def add_args(parser: argparse.ArgumentParser) -> None:
 def _check_args(args: argparse.Namespace) -> None:
     if not args.shards:
         raise ValueError("--shards is required (or pass --smoke)")
-    for name, low, high in (("val_fraction", 0.0, 1.0), ("prior_mix", 0.0, 1.0), ("unsearched_floor", 0.0, 1.0)):
+    for name, low, high in (("val_fraction", 0.0, 1.0), ("prior_mix", 0.0, 1.0), ("unsearched_floor", 0.0, 1.0),
+                            ("distill_alpha", 0.0, 1.0)):
         value = getattr(args, name)
         if not (math.isfinite(value) and low <= value <= high):
             raise ValueError(f"--{name.replace('_', '-')} must be between {low:g} and {high:g}")
-    for name in ("eb_s2", "tau", "lr", "batch_size", "buffer_mb", "evals_per_epoch", "state_hidden", "emb_dim"):
+    for name in ("eb_s2", "tau", "lr", "batch_size", "buffer_mb", "evals_per_epoch",
+                 "state_hidden", "emb_dim", "distill_temp"):
         value = getattr(args, name)
         if not (math.isfinite(value) and value > 0):
             raise ValueError(f"--{name.replace('_', '-')} must be above 0")
@@ -924,12 +970,14 @@ def _run(args: argparse.Namespace, stop: v2_train.StopSignals) -> Path:
     seed_everything(args.seed)
     device = pick_device(args.device)
     data = ShardDataset.open(args.shards, args.cache or outputs.work_dir / "cache", args.max_samples, args.buffer_mb)
+    teacher = v2_train.load_teacher(args.teacher_ckpt, data, device) if args.teacher_ckpt is not None else None
     config = FastRolloutConfig(
         num_players=data.num_players,
         state_hidden=args.state_hidden,
         emb_dim=args.emb_dim,
     )
     model = FastRolloutNet(config).to(device)
+    compiled = v2_train.maybe_compile(model, args.compile, device)
     meta = {
         "ruleset": data.ruleset,
         "shards": [p.name for p in args.shards],
@@ -937,14 +985,16 @@ def _run(args: argparse.Namespace, stop: v2_train.StopSignals) -> Path:
         "val_fraction": args.val_fraction,
         "split_seed": args.split_seed,
         "quant": args.quant,
+        "obs_dim": data.obs_dim,
+        "teacher": args.teacher_ckpt.name if args.teacher_ckpt else None,
     }
     print(
-        f"MDFR1 distill: {len(data):,} decisions ({data.num_players}p {data.ruleset}), "
+        f"MDFR1 distill: {len(data):,} decisions ({data.num_players}p {data.ruleset}, obs_dim={data.obs_dim}), "
         f"{model.param_count():,} params ({model.fp32_param_bytes() / 1024:.1f} KiB fp32), "
         f"~{model.estimate_macs(1):,} MACs (1 act) on {device}",
         flush=True,
     )
-    trainer = FastRolloutTrainer(args, data, model, meta, device, started, stop, outputs)
+    trainer = FastRolloutTrainer(args, data, compiled, meta, device, started, stop, outputs, teacher=teacher)
     stop.loading = False
     report = trainer.run()
     print(

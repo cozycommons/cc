@@ -105,7 +105,7 @@ def _open_shard(name: str, path: Path, limit: Optional[int]) -> _Shard:
 
 @dataclass
 class _Index:
-    """The few fields needed without reading a record, plus per-game derived training targets (27 bytes per decision)."""
+    """The few fields needed without reading a record, plus per-game derived training targets (29 bytes per decision)."""
 
     starts: np.ndarray
     game: np.ndarray
@@ -116,38 +116,160 @@ class _Index:
     aux_turns_left: np.ndarray
     aux_set_swing: np.ndarray
     aux_set_swing_mask: np.ndarray
+    game_len: np.ndarray
+    td_target: Optional[np.ndarray] = None
+    td_valid: Optional[np.ndarray] = None
 
     @staticmethod
-    def empty(rows: int) -> "_Index":
-        dtypes = (np.int64, np.uint32, np.uint16, np.uint16, np.int8, bool, np.float32, np.float32, bool)
-        return _Index(*(np.empty(rows, dtype) for dtype in dtypes))
+    def empty(rows: int, num_players: int = 0, need_td: bool = False) -> "_Index":
+        dtypes = (np.int64, np.uint32, np.uint16, np.uint16, np.int8, bool, np.float32, np.float32, bool, np.uint16)
+        td_target = np.zeros((rows, num_players), np.float16) if need_td else None
+        td_valid = np.zeros(rows, bool) if need_td else None
+        return _Index(*(np.empty(rows, dtype) for dtype in dtypes), td_target=td_target, td_valid=td_valid)
 
 
-def _fill_game_targets(index: _Index, first: int, count: int, turn: np.ndarray, seat: np.ndarray,
-                       my_sets: np.ndarray, max_opp_sets: np.ndarray,
-                       tail_extra: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray,
-                                                  np.ndarray]] = None) -> None:
-    """Computes clean-tail masks and game-level auxiliary targets for one shard.
+def _compute_td_lambda(
+    order: np.ndarray,
+    starts: np.ndarray,
+    ends: np.ndarray,
+    exp: np.ndarray,
+    last_exp: np.ndarray,
+    seat: np.ndarray,
+    abs_winner: np.ndarray,
+    root: np.ndarray,
+    num_players: int,
+    td_lambda: float,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Computes seat-rotated backward TD(lambda) targets along each game's chronological sequence.
+
+    Inputs `seat`, `abs_winner`, `root` are in original (unsorted) order; `order` sorts them by
+    `(game, turn, row_index)`. Returns `(td_rel, td_valid)` in original order.
+    """
+    total = len(order)
+    p = num_players
+    lam = float(td_lambda)
+    seat_ord = seat[order].astype(np.int64)
+    win_ord = abs_winner[order].astype(np.int64)
+    root_ord = root[order].astype(np.float32)
+
+    mass = root_ord.sum(axis=1)
+    has_root = mass > 1e-3
+    root_norm = np.where(has_root[:, None], root_ord / np.maximum(mass, 1e-3)[:, None], 0.0)
+    # Rotate each row's root_value from acting-seat-relative coordinates into absolute seat order:
+    # abs_v[a] = rel_v[(a - seat) % P].
+    inv_idx = (np.arange(p, dtype=np.int64)[None, :] - seat_ord[:, None]) % p
+    abs_root = np.take_along_axis(root_norm, inv_idx, axis=1)
+
+    idx = np.arange(total, dtype=np.int64)
+    first_exp = np.minimum.reduceat(np.where(exp, idx, total), starts)
+    has_exp = first_exp < total
+
+    td_abs = np.zeros((total, p), dtype=np.float32)
+    td_valid_ord = np.zeros(total, dtype=bool)
+
+    # 1. Clean games (all rows) and post-exploration clean tails (t > last_exp): anchor at one_hot(abs_winner).
+    tail_start = np.where(has_exp, last_exp + 1, starts)
+    tail_end = ends - 1
+    tail_ok = (tail_end >= tail_start) & (win_ord[tail_end] >= 0)
+    active = np.flatnonzero(tail_ok)
+    if len(active):
+        g_cur = np.zeros((len(active), p), dtype=np.float32)
+        g_cur[np.arange(len(active)), win_ord[tail_end[active]]] = 1.0
+        td_abs[tail_end[active]] = g_cur
+        td_valid_ord[tail_end[active]] = True
+        k = 1
+        while True:
+            keep = (tail_end[active] - k) >= tail_start[active]
+            if not keep.any():
+                break
+            active = active[keep]
+            g_cur = g_cur[keep]
+            pos = tail_end[active] - k
+            nxt = pos + 1
+            g_cur = np.where(has_root[nxt, None], (1.0 - lam) * abs_root[nxt] + lam * g_cur, g_cur)
+            td_abs[pos] = g_cur
+            td_valid_ord[pos] = True
+            k += 1
+
+    # 2. Pre-exploration prefix (t < first_exp) on explored games: truncated bootstrap from v_root[first_exp]
+    # (or the latest preceding row with a valid root_value if v_root[first_exp] is absent), never the spoiled winner.
+    counts = ends - starts
+    first_exp_row = np.repeat(first_exp, counts)
+    boot_pos = np.maximum.reduceat(np.where((idx <= first_exp_row) & has_root, idx, -1), starts)
+    pre_ok = has_exp & (boot_pos > starts)
+    active = np.flatnonzero(pre_ok)
+    if len(active):
+        g_cur = abs_root[boot_pos[active]].copy()
+        pos = boot_pos[active] - 1
+        td_abs[pos] = g_cur
+        td_valid_ord[pos] = True
+        k = 2
+        while True:
+            keep = (boot_pos[active] - k) >= starts[active]
+            if not keep.any():
+                break
+            active = active[keep]
+            g_cur = g_cur[keep]
+            pos = boot_pos[active] - k
+            nxt = pos + 1
+            g_cur = np.where(has_root[nxt, None], (1.0 - lam) * abs_root[nxt] + lam * g_cur, g_cur)
+            td_abs[pos] = g_cur
+            td_valid_ord[pos] = True
+            k += 1
+
+    td_valid_ord &= ~exp
+    # Rotate td_abs back to each row's acting seat perspective: rel_v[k] = abs_v[(seat + k) % P].
+    fwd_idx = (seat_ord[:, None] + np.arange(p, dtype=np.int64)[None, :]) % p
+    td_rel_ord = np.take_along_axis(td_abs, fwd_idx, axis=1)
+
+    td_rel = np.empty((total, p), dtype=np.float16)
+    td_valid = np.empty(total, dtype=bool)
+    td_rel[order] = td_rel_ord.astype(np.float16)
+    td_valid[order] = td_valid_ord
+    return td_rel, td_valid
+
+
+def _fill_game_targets(
+    index: _Index,
+    first: int,
+    count: int,
+    turn: np.ndarray,
+    seat: np.ndarray,
+    my_sets: np.ndarray,
+    max_opp_sets: np.ndarray,
+    tail_extra: Optional[Tuple[Any, ...]] = None,
+    *,
+    num_players: int = 0,
+    td_lambda: float = 1.0,
+    abs_winner: Optional[np.ndarray] = None,
+    root: Optional[np.ndarray] = None,
+) -> Tuple[int, int]:
+    """Computes clean-tail masks, game lengths, auxiliary targets, and optional TD(lambda) targets for one shard.
 
     When `--max-samples` cuts a shard mid-game, `tail_extra` supplies the remaining headers of that final
-    game so `spoiled_outcome`, `aux_turns_left`, and `aux_set_swing` reflect the true complete game.
+    game so `spoiled_outcome`, `game_len`, `aux_turns_left`, `aux_set_swing`, and `td_target` reflect
+    the true complete game. Returns `(num_games, sum_game_len)` for this shard.
     """
     if count == 0:
-        return
+        return 0, 0
     part = slice(first, first + count)
     game = index.game[part]
     flags = index.flags[part]
     if tail_extra is not None:
-        e_game, e_flags, e_turn, e_seat, e_my, e_opp = tail_extra
+        e_game, e_flags, e_turn, e_seat, e_my, e_opp = tail_extra[:6]
         game = np.concatenate((game, e_game))
         flags = np.concatenate((flags, e_flags))
         turn = np.concatenate((turn, e_turn))
         seat = np.concatenate((seat, e_seat))
         my_sets = np.concatenate((my_sets, e_my))
         max_opp_sets = np.concatenate((max_opp_sets, e_opp))
+        if td_lambda < 1.0 and abs_winner is not None and root is not None:
+            e_winner, e_root = tail_extra[6], tail_extra[7]
+            abs_winner = np.concatenate((abs_winner, e_winner))
+            root = np.concatenate((root, e_root))
     total = len(game)
 
-    order = np.lexsort((turn, game))
+    order = np.lexsort((np.arange(total, dtype=np.int64), turn, game))
     g = game[order]
     t = turn[order]
     exp = (flags[order] & v2.EXPLORED) != 0
@@ -155,6 +277,11 @@ def _fill_game_targets(index: _Index, first: int, count: int, turn: np.ndarray, 
     ends = np.concatenate((starts[1:], [total]))
     counts = ends - starts
     idx = np.arange(total, dtype=np.int64)
+
+    clamped_counts = np.clip(counts, 1, 65535).astype(np.uint16)
+    game_len = np.empty(total, dtype=np.uint16)
+    game_len[order] = np.repeat(clamped_counts, counts)
+    index.game_len[part] = game_len[:count]
 
     last_exp = np.maximum.reduceat(np.where(exp, idx, -1), starts)
     spoiled = np.empty(total, dtype=bool)
@@ -166,7 +293,7 @@ def _fill_game_targets(index: _Index, first: int, count: int, turn: np.ndarray, 
     turns_left[order] = np.clip((max_turn.astype(np.float32) - t.astype(np.float32)) / 30.0, 0.0, 2.0)
     index.aux_turns_left[part] = turns_left[:count]
 
-    gs_order = np.lexsort((turn, seat, game))
+    gs_order = np.lexsort((np.arange(total, dtype=np.int64), turn, seat, game))
     g_gs = game[gs_order]
     s_gs = seat[gs_order]
     change = (g_gs[1:] != g_gs[:-1]) | (s_gs[1:] != s_gs[:-1])
@@ -186,15 +313,27 @@ def _fill_game_targets(index: _Index, first: int, count: int, turn: np.ndarray, 
     index.aux_set_swing[part] = aux_set_swing[:count]
     index.aux_set_swing_mask[part] = aux_set_swing_mask[:count]
 
+    if td_lambda < 1.0 and index.td_target is not None and index.td_valid is not None:
+        assert abs_winner is not None and root is not None
+        td_rel, td_valid = _compute_td_lambda(
+            order, starts, ends, exp, last_exp, seat, abs_winner, root, num_players, td_lambda)
+        index.td_target[part] = td_rel[:count]
+        index.td_valid[part] = td_valid[:count]
 
-def _scan(shard: _Shard, index: _Index, first: int) -> None:
+    return int(len(counts)), int(clamped_counts.sum(dtype=np.int64))
+
+
+def _scan(shard: _Shard, index: _Index, first: int, td_lambda: float = 1.0) -> Tuple[int, int]:
     """Fills `index[first:first + shard.wanted]` in one pass over the file."""
     path, wanted = shard.path, shard.wanted
+    need_td = td_lambda < 1.0
     turn = np.empty(wanted, np.uint16)
     seat = np.empty(wanted, np.uint8)
     my_sets = np.empty(wanted, np.uint8)
     max_opp_sets = np.empty(wanted, np.uint8)
-    tail_extra: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
+    abs_winner = np.empty(wanted, np.int8) if need_td else None
+    root = np.empty((wanted, shard.num_players), np.float32) if need_td else None
+    tail_extra: Optional[Tuple[Any, ...]] = None
     with open(path, "rb") as handle:
         handle.seek(v2.SHARD_HEADER.size)
         base, tail, i = v2.SHARD_HEADER.size, b"", 0
@@ -226,6 +365,10 @@ def _scan(shard: _Shard, index: _Index, first: int) -> None:
                 seat[local] = heads["seat"]
                 my_sets[local] = heads["my_sets"]
                 max_opp_sets[local] = heads["max_opp_sets"]
+                if need_td:
+                    assert abs_winner is not None and root is not None
+                    abs_winner[local] = heads["winner"]
+                    root[local] = heads["root_value"][:, :shard.num_players]
                 i += len(found)
             base, tail = base + at, data[at:]
         if 0 < wanted < shard.count:
@@ -259,12 +402,19 @@ def _scan(shard: _Shard, index: _Index, first: int) -> None:
                     tail = tail + fresh
             if extra_parts:
                 extra = np.concatenate(extra_parts)
-                tail_extra = (extra["game_id"], extra["flags"], extra["turn"], extra["seat"],
-                              extra["my_sets"], extra["max_opp_sets"])
+                if need_td:
+                    tail_extra = (extra["game_id"], extra["flags"], extra["turn"], extra["seat"],
+                                  extra["my_sets"], extra["max_opp_sets"], extra["winner"],
+                                  extra["root_value"][:, :shard.num_players])
+                else:
+                    tail_extra = (extra["game_id"], extra["flags"], extra["turn"], extra["seat"],
+                                  extra["my_sets"], extra["max_opp_sets"])
         size = path.stat().st_size
         if wanted == shard.count and base != size:
             raise ValueError(f"{path} has {size - base} bytes after its last sample")
-    _fill_game_targets(index, first, wanted, turn, seat, my_sets, max_opp_sets, tail_extra)
+    return _fill_game_targets(
+        index, first, wanted, turn, seat, my_sets, max_opp_sets, tail_extra,
+        num_players=shard.num_players, td_lambda=td_lambda, abs_winner=abs_winner, root=root)
 
 
 def _check_heads(path: Path, heads: np.ndarray, players: int) -> None:
@@ -301,12 +451,18 @@ class Rows:
     aux_turns_left: Any
     aux_set_swing: Any
     aux_set_swing_mask: Any
+    game_len: Any
+    td_target: Any = None
+    td_valid: Any = None
 
     def __len__(self) -> int:
         return len(self.obs)
 
     def to(self, device: torch.device) -> "Rows":
-        return Rows(*(_upload(getattr(self, f.name), device) for f in fields(self)))
+        return Rows(*(
+            None if getattr(self, f.name) is None else _upload(getattr(self, f.name), device)
+            for f in fields(self)
+        ))
 
 
 @functools.lru_cache(None)
@@ -353,6 +509,9 @@ class BatchV2(NamedTuple):
     aux_turns_left: Optional[Tensor] = None
     aux_set_swing: Optional[Tensor] = None
     aux_set_swing_mask: Optional[Tensor] = None
+    game_len: Optional[Tensor] = None
+    td_target: Optional[Tensor] = None
+    td_valid: Optional[Tensor] = None
 
 
 def _bits(words: Tensor) -> Tensor:
@@ -375,7 +534,9 @@ def make_batch(rows: Rows, pick: Tensor) -> BatchV2:
         pad(rows.q), pad(rows.se), pad(rows.worlds).float(), pad(rows.twin).long(), pad(rows.prior).float(),
         rows.chosen[pick], rows.winner[pick], rows.explored[pick], rows.root[pick], _bits(rows.belief[pick]),
         _bits(rows.belief_mask[pick]), rows.spoiled_outcome[pick], rows.aux_turns_left[pick],
-        rows.aux_set_swing[pick], rows.aux_set_swing_mask[pick])
+        rows.aux_set_swing[pick], rows.aux_set_swing_mask[pick], rows.game_len[pick],
+        rows.td_target[pick].float() if rows.td_target is not None else None,
+        rows.td_valid[pick] if rows.td_valid is not None else None)
 
 
 def _first_twin(label: np.ndarray, owner: np.ndarray, within: np.ndarray, offsets: np.ndarray) -> np.ndarray:
@@ -399,29 +560,42 @@ def _hash(ids: np.ndarray, seed: int) -> np.ndarray:
 class ShardDataset:
     """Index over one or more shards. Row numbers run across the shards in the given order."""
 
-    def __init__(self, shards: List[_Shard], buffer_bytes: int = 384 << 20):
+    def __init__(self, shards: List[_Shard], buffer_bytes: int = 384 << 20, td_lambda: float = 1.0):
         if len({(s.ruleset, s.num_players) for s in shards}) != 1:
             raise ValueError("the shards must hold samples of one ruleset and player count")
         if len({s.obs_dim for s in shards}) != 1:
             dims = sorted({s.obs_dim for s in shards})
             raise ValueError(f"the shards must share one obs_dim, got {dims}")
+        if not 0.0 <= td_lambda <= 1.0:
+            raise ValueError(f"td_lambda must be between 0 and 1, got {td_lambda}")
         self.shards, self.buffer_bytes = shards, buffer_bytes
         self.ruleset, self.num_players = RULESETS[shards[0].ruleset], shards[0].num_players
         self.obs_dim = shards[0].obs_dim
+        self.td_lambda = float(td_lambda)
         self.first = np.cumsum([0, *(s.wanted for s in shards)])
-        index = _Index.empty(int(self.first[-1]))
+        index = _Index.empty(int(self.first[-1]), num_players=self.num_players, need_td=self.td_lambda < 1.0)
+        total_games = 0
+        total_game_len = 0
         for shard, first in zip(shards, self.first):
-            _scan(shard, index, int(first))
+            n_games, sum_len = _scan(shard, index, int(first), self.td_lambda)
+            total_games += n_games
+            total_game_len += sum_len
         self.starts, self.game, self.num_actions = index.starts, index.game, index.num_actions
         self.flags, self.relative_winner = index.flags, index.winner
         self.spoiled_outcome = index.spoiled_outcome
         self.aux_turns_left = index.aux_turns_left
         self.aux_set_swing = index.aux_set_swing
         self.aux_set_swing_mask = index.aux_set_swing_mask
+        self.game_len = index.game_len
+        self.td_target = index.td_target
+        self.td_valid = index.td_valid
+        self.mean_game_len = float(total_game_len / max(total_games, 1))
+        raw_w = np.clip(np.sqrt(self.mean_game_len / np.maximum(self.game_len.astype(np.float64), 1.0)), 0.35, 2.0)
+        self.inv_sqrt_weight_mean = float(raw_w.mean()) if len(raw_w) else 1.0
 
     @staticmethod
     def open(paths: Sequence[Path], cache: Path, max_samples: Optional[int] = None,
-             buffer_mb: int = 384) -> "ShardDataset":
+             buffer_mb: int = 384, td_lambda: float = 1.0) -> "ShardDataset":
         shards: List[_Shard] = []
         left = max_samples
         for path in paths:
@@ -433,7 +607,7 @@ class ShardDataset:
             left = left - shard.wanted if left is not None else None
         if not shards:
             raise ValueError("no samples found")
-        return ShardDataset(shards, buffer_mb << 20)
+        return ShardDataset(shards, buffer_mb << 20, td_lambda=td_lambda)
 
     def __len__(self) -> int:
         return len(self.game)
@@ -492,7 +666,10 @@ class ShardDataset:
             se=np.empty(total, np.float32), worlds=np.empty(total, np.int32), twin=np.empty(total, np.int32),
             prior=np.empty(total, "<f2"), spoiled_outcome=self.spoiled_outcome[rows],
             aux_turns_left=self.aux_turns_left[rows], aux_set_swing=self.aux_set_swing[rows],
-            aux_set_swing_mask=self.aux_set_swing_mask[rows])
+            aux_set_swing_mask=self.aux_set_swing_mask[rows],
+            game_len=self.game_len[rows].astype(np.int32),
+            td_target=self.td_target[rows] if self.td_target is not None else None,
+            td_valid=self.td_valid[rows] if self.td_valid is not None else None)
         cuts = np.flatnonzero(np.diff((np.cumsum(sizes) - sizes) // _PARSE_BYTES)) + 1
         pieces = list(zip([0, *cuts], [*cuts, n]))
         scratch = np.empty(max(int(sizes[lo:hi].sum()) for lo, hi in pieces), np.uint8)
