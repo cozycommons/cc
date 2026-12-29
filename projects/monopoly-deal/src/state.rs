@@ -112,20 +112,24 @@ impl PlayerState {
 
     /// Cards of `color` that Sly Deal and Forced Deal may touch: everything outside a full set.
     pub fn loose_indices(&self, color: Color, catalog: &[CardDef]) -> Vec<usize> {
-        let count = self.sets[color.idx()].len();
-        if count <= color.set_size() {
+        let cards = &self.sets[color.idx()];
+        let count = cards.len();
+        let size = color.set_size();
+        if count <= size {
             // The usual case, without a look at which cards make the set.
             return if self.is_complete_set(color, catalog) { Vec::new() } else { (0..count).collect() };
         }
-        if !self.is_complete_set(color, catalog) {
-            return (0..count).collect();
+        let mut loose: Vec<_> = (0..count).collect();
+        for _ in 0..self.full_sets_of(color, catalog) {
+            // Keep the earliest cards, skipping ahead for the last slot only if all are rainbows.
+            let solid = loose
+                .iter()
+                .position(|&i| !catalog[cards[i] as usize].kind.is_rainbow_wild())
+                .expect("a full set contains a non-rainbow card");
+            loose.remove(solid.max(size - 1));
+            loose.drain(..size - 1);
         }
-        let full = self.full_set_indices(color, catalog);
-        if self.full_sets_of(color, catalog) > 1 {
-            Vec::new()
-        } else {
-            (0..count).filter(|i| !full.contains(i)).collect()
-        }
+        loose
     }
 
     /// Full sets of one color, counting a second one built from the extra cards.
@@ -802,6 +806,57 @@ mod tests {
         assert_eq!(breaks(Orange, &[orange, orange]), [false; 2]);
         // Rainbow Wilds alone are not a set, so the one real card holds it together.
         assert_eq!(breaks(Brown, &[Property(Brown), RainbowWild, RainbowWild]), [true, false, false]);
+    }
+
+    fn assert_only_theft_target(color: Color, cards: &[CardKind], loose: usize) {
+        let s = Board::new(Ruleset::Classic, 2)
+            .hand(0, &[SlyDeal, ForcedDeal])
+            .props(0, Red, 1)
+            .group(1, color, cards)
+            .done();
+        let defender = &s.players[1];
+        assert!(defender.is_complete_set(color, &s.catalog));
+        assert_eq!(defender.full_sets_of(color, &s.catalog), 2);
+        assert_eq!(defender.complete_sets_count(&s.catalog), 1);
+        assert_eq!(defender.loose_indices(color, &s.catalog), [loose], "{cards:?}");
+
+        let thefts: Vec<_> = s
+            .legal_actions()
+            .into_iter()
+            .filter(|a| matches!(a, Action::PlaySlyDeal { .. } | Action::PlayForcedDeal { .. }))
+            .collect();
+        let card_idx = loose as u8;
+        assert_eq!(thefts.len(), 2, "{cards:?}: {thefts:?}");
+        assert!(thefts.contains(&Action::PlaySlyDeal { hand_idx: 0, target: 1, color, card_idx }));
+        assert!(thefts.contains(&Action::PlayForcedDeal {
+            hand_idx: 1,
+            my_color: Red,
+            my_card_idx: 0,
+            target: 1,
+            target_color: color,
+            target_card_idx: card_idx,
+        }));
+    }
+
+    #[test]
+    fn only_the_extra_card_can_be_stolen_after_two_full_sets() {
+        for (color, other) in [(Brown, LightBlue), (DarkBlue, Green), (Utility, Railroad)] {
+            let p = Property(color);
+            let wild = DualWild(other, color);
+            assert_only_theft_target(color, &[p, p, wild, RainbowWild, RainbowWild], 4);
+            assert_only_theft_target(color, &[RainbowWild, RainbowWild, p, p, wild], 4);
+            assert_only_theft_target(color, &[wild, RainbowWild, p, RainbowWild, p], 4);
+            // The second pair needs the late dual wild, leaving the second rainbow loose.
+            assert_only_theft_target(color, &[p, p, RainbowWild, RainbowWild, wild], 3);
+        }
+    }
+
+    #[test]
+    fn two_trailing_rainbows_are_not_a_second_set() {
+        let cards = [Property(Brown), Property(Brown), RainbowWild, RainbowWild];
+        let s = Board::new(Ruleset::Classic, 2).group(1, Brown, &cards).done();
+        assert_eq!(s.players[1].full_sets_of(Brown, &s.catalog), 1);
+        assert_eq!(s.players[1].loose_indices(Brown, &s.catalog), [2, 3]);
     }
 
     fn flip(from_color: Color, card_idx: u8, to_color: Color) -> Action {
