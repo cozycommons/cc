@@ -19,7 +19,8 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
         let number = || value.parse::<f64>().map_err(|_| format!("bad value in {part}"));
         match name {
             "adaptive" if part == "adaptive" && !up.adaptive_search => up.adaptive_search = true,
-            "gen0" | "gen1" | "gen2" | "gen3" if up.adaptive_search => return Err("place the preset before +adaptive".into()),
+            "gen3" if up.adaptive_search => return Err(format!("{spec} cannot combine adaptive with halving or gen3")),
+            "gen0" | "gen1" | "gen2" if up.adaptive_search => return Err("place the preset before +adaptive".into()),
             "gen0" => up = Upgrades::GEN0,
             "gen1" => up = Upgrades::GEN1,
             "gen2" => up = Upgrades::GEN2,
@@ -57,6 +58,9 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
             "worlds" => up.worlds.1 = number()? as usize,
             _ => return Err(format!("unknown engine {part}")),
         }
+    }
+    if up.adaptive_search && up.gumbel_halving {
+        return Err(format!("{spec} cannot combine adaptive with halving or gen3"));
     }
     if up.worlds.0 < 2 || up.worlds.1 < up.worlds.0 {
         return Err(format!("{spec} deals too few worlds"));
@@ -299,7 +303,10 @@ mod tests {
         for spec in ["gen2", "gen3", "gen3+halving"] {
             assert!(!contender(spec, &net).unwrap().bot.up.adaptive_search);
         }
-        for bad in ["adaptive=", "gen2+adaptive=1", "adaptive+adaptive", "adaptive+gen2", "gen2+adapt", "gen2+adaptive+"] {
+        for bad in [
+            "adaptive=", "gen2+adaptive=1", "adaptive+adaptive", "adaptive+gen2", "gen2+adapt", "gen2+adaptive+",
+            "gen3+adaptive", "adaptive+gen3", "adaptive+halving", "gen2+adaptive+halving", "gen2+halving+adaptive",
+        ] {
             assert!(contender(bad, &net).is_err(), "{bad}");
         }
     }
