@@ -148,3 +148,82 @@ class ProtocolTest(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 gpu_chunk(Path("fleet_queue.py"), "small", ["python", "train"])
             run.assert_called_once()
+
+    def test_int8_scorecard_csv_pairing_and_shelf(self):
+        import contextlib
+        import io
+        import json
+        from types import SimpleNamespace
+        from . import cli, paired_scale as p, scale_verdict as verdict
+
+        out = self.args.out
+        plan = p.prepare(self.args)
+        for arm in p.ARMS:
+            config = ModelConfigV2(2, plan["arms"][arm]["hidden"], plan["arms"][arm]["blocks"], obs_dim=304)
+            net = DealSuphxNetV2(config)
+            (out / f"{arm}.mdsw3").write_bytes(v2_export.pack(net.state_dict(), config, "no_mercy", "int8"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(plan["commands"]["scorecard"][3:]), 0)
+        scorecard = out / "scorecard.json"
+        scores = json.loads(scorecard.read_text())
+        timings = {"protocol_sha256": plan["sha256"],
+                   "weights_sha256": {k: v["sha256"] for k, v in scores["weights"].items()},
+                   "browser_p95_ms": {"live": 10, "small": 9, "large": 10}}
+        timing = out / "timing.json"
+        timing.write_text(json.dumps(timings))
+        h2h = out / "h2h.json"
+        for match in ("vs_live", "direct"):
+            cmd = plan["commands"][match]
+            engines = [cmd[i+1] for i, arg in enumerate(cmd) if arg == "--champ"]
+            with Path(cmd[-1]).open("w") as handle:
+                handle.write("seed,engine,edge\n")
+                for seed in reversed(verdict.seeds(plan)):
+                    for i, engine in enumerate(engines):
+                        period = 8 if match == "direct" else (8, 4, 16)[i]
+                        handle.write(f"{seed},{engine},{0.5 if seed % period == 0 else 0}\n")
+        protocol = out / "protocol.json"
+        verdict.collect(SimpleNamespace(protocol=protocol, timing=timing, out=h2h))
+        args = SimpleNamespace(protocol=protocol, scorecard=scorecard, h2h=h2h, out=out / "rehearsal")
+        record = verdict.evaluate(args)
+        self.assertEqual(record["verdict"], "SHELVE")
+        self.assertEqual(record["effects"]["small"]["mean_pp"], 6.25)
+        self.assertEqual(record["effects"]["small_at_fixed_search"]["mean_pp"], 3.125)
+        self.assertEqual(record["effects"]["parameter_scale"]["mean_pp"], 6.25)
+        self.assertEqual(record["effects"]["direct"]["mean_pp"], 6.25)
+        self.assertEqual(record["effects"]["small"]["z"], 2.2414)
+        self.assertTrue((args.out / "report.md").is_file())
+        self.assertEqual(p.read_lock(args.out / "shelf_record.json")["verdict"], "SHELVE")
+
+        # A synthetic full-size summary exercises the same evaluator without generating 60K games.
+        plan.pop("sha256")
+        plan["dataset"]["games"] = 60000
+        plan["dataset"]["split"]["train_games"] = 60000 - plan["dataset"]["split"]["val_games"]
+        args.protocol = out / "full.json"
+        full = p.lock(args.protocol, plan)
+        evidence = p.read_lock(h2h)
+        evidence.pop("sha256")
+        scores["protocol_sha256"] = evidence["protocol_sha256"] = full["sha256"]
+        args.scorecard, args.h2h, args.out = out / "full-scores.json", out / "full-h2h.json", out / "win"
+        args.scorecard.write_text(json.dumps(scores))
+        args.h2h.write_text(json.dumps(evidence))
+        record = verdict.evaluate(args)
+        self.assertEqual((record["verdict"], record["winner"]), ("SHIP", "large"))
+        self.assertEqual(p.read_lock(args.out / "shelf_record.json")["arms"]["small"]["verdict"], "SHELVE")
+        for k in p.ARMS:
+            evidence["browser_p95_ms"][k] = 12
+        args.h2h.write_text(json.dumps(evidence))
+        args.out = out / "slow"
+        self.assertEqual(verdict.evaluate(args)["verdict"], "SHELVE")
+        evidence["weights_sha256"]["large"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "weights"):
+            verdict.adjudicate(full, scores, evidence, record["weights"])
+        evidence["deals"][0] = evidence["deals"][1]
+        with self.assertRaisesRegex(ValueError, "exactly once"):
+            verdict.paired_rows(full, evidence)
+
+    def test_zero_and_adjusted_interval(self):
+        from .scale_verdict import interval
+        self.assertEqual(interval([0.0]*2048, 2.2414)["lower_pp"], 0)
+        values = [0.5]*1070 + [-0.5]*978
+        self.assertLess(interval(values, 2.2414)["lower_pp"], 0)
+        self.assertGreater(interval(values, 1.96)["lower_pp"], 0)

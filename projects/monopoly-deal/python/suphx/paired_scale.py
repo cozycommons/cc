@@ -215,6 +215,10 @@ def add_args(parser: argparse.ArgumentParser) -> None:
             p.add_argument("--data-shards", nargs="+", required=True, type=Path)
         else:
             p.add_argument("--fleet-queue", type=Path, default=Path(os.getenv("FLEET_QUEUE", "fleet_queue.py")))
+    p = actions.add_parser("collect")
+    p.add_argument("--protocol", required=True, type=Path)
+    p.add_argument("--timing", required=True, type=Path)
+    p.add_argument("--out", required=True, type=Path)
     p = actions.add_parser("evaluate")
     p.add_argument("--protocol", required=True, type=Path)
     p.add_argument("--scorecard", required=True, type=Path)
@@ -228,6 +232,9 @@ def run(args: argparse.Namespace) -> None:
     elif args.action == "start":
         from .scale_runner import start
         start(args)
+    elif args.action == "collect":
+        from .scale_verdict import collect
+        collect(args)
     else:
         from .scale_verdict import evaluate
         evaluate(args)
