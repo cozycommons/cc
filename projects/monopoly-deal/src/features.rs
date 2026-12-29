@@ -1,8 +1,8 @@
 //! Strictly information-set-safe State Observation (`OBS_DIM`) and Action Feature (`ACT_DIM`)
 //! extraction for both Rust ML/RL bots and PyTorch CUDA Deep RL via C-ABI.
 
-use crate::cards::{CardCategory, CardKind, Color, Ruleset, NUM_BUCKETS};
-use crate::state::{Action, GameState, PendingDecision, PendingEffect};
+use crate::cards::{CardCategory, CardDef, CardKind, Color, Ruleset, NUM_BUCKETS};
+use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState};
 
 /// Fixed-size observation vector dimension (never leaks opponent hands or draw order).
 pub const OBS_DIM: usize = 256;
@@ -302,6 +302,53 @@ fn effect_severity(e: &PendingEffect) -> f32 {
     }
 }
 
+/// Resolve transfers through the engine so swaps, wild placement and win order
+/// stay in sync. Only this decision matters. No hidden cards or later effects
+/// can influence an unblocked action.
+pub(crate) fn public_table(s: &GameState, me: usize) -> GameState {
+    let mut players: Vec<_> = s.players.iter().map(|p| PlayerState {
+        hand: Vec::new(),
+        bank: Vec::new(),
+        sets: p.sets,
+        buildings: p.buildings,
+        debt_chips_available: p.debt_chips_available,
+        debt_owed_to: Vec::new(),
+    }).collect();
+    match s.decision {
+        PendingDecision::MainTurn => players[me].hand = s.players[me].hand.clone(),
+        PendingDecision::PayDebt { .. } => players[me].bank = s.players[me].bank.clone(),
+        _ => {}
+    }
+    GameState {
+        ruleset: s.ruleset,
+        catalog: s.catalog.clone(),
+        num_players: s.num_players,
+        players,
+        draw_pile: Vec::new(),
+        discard_pile: Vec::new(),
+        active_player: s.active_player,
+        plays_left: s.plays_left,
+        flips_left: s.flips_left,
+        flip_trail: Vec::new(),
+        debts_due: 0,
+        turn_number: s.turn_number,
+        decision: s.decision.clone(),
+        continuations: Vec::new(),
+        winner: None,
+        is_draw: false,
+        rng: crate::rng::Rng::from_seed(0),
+        telemetry: crate::state::Telemetry::new(),
+        public_memory: Default::default(),
+    }
+}
+
+/// Gaining a color requires both enough cards and at least one solid card.
+pub(crate) fn completes_with(ps: &PlayerState, c: Color, kind: CardKind, cat: &[CardDef]) -> bool {
+    !ps.is_complete_set(c, cat)
+        && ps.sets[c.idx()].len() + 1 >= c.set_size()
+        && (!kind.is_rainbow_wild() || ps.has_non_rainbow_in(c, cat))
+}
+
 /// Encodes a candidate legal `Action` in `state` for `player` into `out[0..ACT_DIM]`.
 /// Strictly information-set-safe (never peeks at opponent hands!).
 pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut [f32; ACT_DIM]) {
@@ -350,7 +397,7 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
     out[kind_slot] = 1.0;
 
     // Slots 35..63: Rich semantic tactical features (29 floats!)
-    // 35: immediate_sets_gained (normalized)
+    // 35: change in distinct complete colors
     // 36: immediate_win (1.0 if this action immediately wins!)
     // 37: target_sets_broken
     // 38: target_complete_sets / 3.0
@@ -386,6 +433,19 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
         .max()
         .unwrap_or(0);
     let my_sets = ps.complete_sets_count(cat);
+
+    let transfer = |out: &mut [f32; ACT_DIM], incoming: Option<u16>| {
+        let mut after = public_table(state, player);
+        after.step(action);
+        let mine = &after.players[player];
+        out[35] = mine.complete_sets_count(cat) as f32 - my_sets as f32;
+        out[36] = (after.winner == Some(player)) as u8 as f32;
+        if let Some(id) = incoming {
+            if let Some(c) = Color::ALL.into_iter().find(|c| mine.sets[c.idx()].contains(&id)) {
+                out[44] = (mine.sets[c.idx()].len() as f32 / c.set_size() as f32).min(1.0);
+            }
+        }
+    };
 
     out[62] = state.plays_left.saturating_sub(1) as f32 / 3.0;
     out[63] = (ps.bank_value(cat) as f32 / 15.0).min(2.0);
@@ -432,9 +492,7 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
                 let def = cat[cid as usize];
                 let cur = ps.sets[color.idx()].len();
                 let sz = color.set_size();
-                let has_non_rw =
-                    ps.has_non_rainbow_in(color, cat) || !def.kind.is_rainbow_wild();
-                let completes = cur + 1 == sz && has_non_rw;
+                let completes = completes_with(ps, color, def.kind, cat);
                 out[35] = if completes { 1.0 } else { 0.0 };
                 out[36] = if completes && my_sets + 1 >= 3 { 1.0 } else { 0.0 };
                 out[42] = def.bank_value as f32 / 15.0;
@@ -451,13 +509,12 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
         Action::FlipWild {
             from_color,
             to_color,
-            ..
+            card_idx,
         } => {
-            let from_was_comp = ps.is_complete_set(from_color, cat);
-            let to_will_comp = !ps.is_complete_set(to_color, cat)
-                && ps.sets[to_color.idx()].len() + 1 >= to_color.set_size()
-                && ps.has_non_rainbow_in(to_color, cat);
-            let delta = (to_will_comp as i32) - (from_was_comp as i32);
+            let id = ps.sets[from_color.idx()][card_idx as usize];
+            let lost = ps.breaks_set(from_color, card_idx as usize, cat);
+            let gained = completes_with(ps, to_color, cat[id as usize].kind, cat);
+            let delta = gained as i32 - lost as i32;
             out[35] = delta as f32;
             out[36] = if delta > 0 && my_sets + 1 >= 3 { 1.0 } else { 0.0 };
             out[43] = 1.0;
@@ -557,11 +614,8 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
         } => {
             let t = target as usize;
             fill_target(out, t);
-            let completes = !ps.is_complete_set(color, cat)
-                && ps.sets[color.idx()].len() + 1 >= color.set_size();
-            out[35] = if completes { 1.0 } else { 0.0 };
-            out[36] = if completes && my_sets + 1 >= 3 { 1.0 } else { 0.0 };
             if let Some(&cid) = state.players[t].sets[color.idx()].get(card_idx as usize) {
+                transfer(out, Some(cid));
                 out[43] = if matches!(
                     cat[cid as usize].kind,
                     CardKind::DualWild(_, _) | CardKind::RainbowWild
@@ -571,30 +625,25 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
                     0.0
                 };
             }
-            out[44] = ((ps.sets[color.idx()].len() + 1) as f32 / color.set_size() as f32).min(1.0);
         }
         Action::PlayForcedDeal {
             my_color,
             target,
             target_color,
+            target_card_idx,
             ..
         } => {
             let t = target as usize;
             fill_target(out, t);
-            let completes = !ps.is_complete_set(target_color, cat)
-                && ps.sets[target_color.idx()].len() + 1 >= target_color.set_size();
-            out[35] = if completes { 1.0 } else { 0.0 };
-            out[36] = if completes && my_sets + 1 >= 3 { 1.0 } else { 0.0 };
-            out[44] = ((ps.sets[target_color.idx()].len() + 1) as f32
-                / target_color.set_size() as f32)
-                .min(1.0);
+            let id = state.players[t].sets[target_color.idx()][target_card_idx as usize];
+            transfer(out, Some(id));
             out[50] = (ps.sets[my_color.idx()].len() as f32 / my_color.set_size() as f32).min(1.0);
         }
         Action::PlayDealBreaker { target, color, .. } => {
             let t = target as usize;
             fill_target(out, t);
             let new_set = !ps.is_complete_set(color, cat);
-            out[35] = if new_set { 1.0 } else { 0.2 };
+            out[35] = if new_set { 1.0 } else { 0.0 };
             out[36] = if new_set && my_sets + 1 >= 3 { 1.0 } else { 0.0 };
             out[37] = 1.0;
             out[58] = state.players[t].rent_for_color(color, state.ruleset, cat) as f32 / 15.0;
@@ -672,10 +721,7 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
                     }
                 }
             }
-            let completes = !ps.is_complete_set(color, cat)
-                && ps.sets[color.idx()].len() + stolen_cnt >= color.set_size();
-            out[35] = if completes { 1.0 } else { 0.0 };
-            out[36] = if completes && my_sets + 1 >= 3 { 1.0 } else { 0.0 };
+            transfer(out, None);
             out[37] = sets_broken as f32;
             out[41] = (stolen_cnt as f32 / 5.0).min(2.0);
             out[44] = ((ps.sets[color.idx()].len() + stolen_cnt) as f32 / color.set_size() as f32)
@@ -767,7 +813,7 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
                 let val = cat[ps.sets[color.idx()][prop_idx as usize] as usize].bank_value;
                 out[42] = val as f32 / 15.0;
                 out[48] = val.saturating_sub(rem) as f32 / 10.0;
-                out[49] = if ps.is_complete_set(color, cat) { 1.0 } else { 0.0 };
+                out[49] = ps.breaks_set(color, prop_idx as usize, cat) as u8 as f32;
                 out[50] = (ps.sets[color.idx()].len() as f32 / color.set_size() as f32).min(1.0);
             }
         }
@@ -782,11 +828,8 @@ pub fn encode_action(state: &GameState, player: usize, action: Action, out: &mut
         Action::PickMarketCrashProp { color, prop_idx } => {
             if let PendingDecision::ChooseMarketCrashPick { victim, .. } = state.decision {
                 let v = &state.players[victim];
-                let breaks = v.is_complete_set(color, cat);
-                let completes_mine = !ps.is_complete_set(color, cat)
-                    && ps.sets[color.idx()].len() + 1 >= color.set_size();
-                out[35] = if completes_mine { 1.0 } else { 0.0 };
-                out[36] = if completes_mine && my_sets + 1 >= 3 { 1.0 } else { 0.0 };
+                let breaks = v.breaks_set(color, prop_idx as usize, cat);
+                transfer(out, None);
                 out[37] = if breaks { 1.0 } else { 0.0 };
                 if let Some(&cid) = v.sets[color.idx()].get(prop_idx as usize) {
                     out[43] = if matches!(
@@ -927,5 +970,95 @@ fn debt_gift_danger(state: &GameState, debtor: usize, creditor: usize, kind: Car
         }
         CardKind::Heist | CardKind::TaxCollector | CardKind::ForcedDebt => 0.7,
         _ => 0.3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cards::CardKind::*;
+    use crate::cards::Color::*;
+    use crate::puzzles::Board;
+
+    fn check(mut s: GameState, a: Action, delta: i8, winner: Option<usize>) {
+        assert!(s.legal_actions().contains(&a), "{a:?}");
+        let mut features = [0.0; ACT_DIM];
+        encode_action(&s, 0, a, &mut features);
+        let before = s.players[0].complete_sets_count(&s.catalog);
+        s.step(a);
+        let after = s.players[0].complete_sets_count(&s.catalog);
+        assert_eq!(after as i8 - before as i8, delta, "{a:?}");
+        assert_eq!(s.winner, winner, "{a:?}");
+        assert_eq!(features[35], delta as f32, "{a:?}");
+        assert_eq!(features[36], (winner == Some(0)) as u8 as f32, "{a:?}");
+    }
+
+    #[test]
+    fn dual_wild_completes_a_lone_rainbow() {
+        let s = Board::new(Ruleset::Classic, 2)
+            .props(0, DarkBlue, 2).props(0, Utility, 2)
+            .group(0, Brown, &[RainbowWild])
+            .group(0, LightBlue, &[DualWild(LightBlue, Brown)]).done();
+        check(s, Action::FlipWild { from_color: LightBlue, card_idx: 0, to_color: Brown }, 1, Some(0));
+    }
+
+    #[test]
+    fn a_pair_of_rainbows_only_counts_after_a_solid_card_arrives() {
+        let board = || Board::new(Ruleset::Classic, 2)
+            .props(0, DarkBlue, 2).props(0, Utility, 2).group(0, Brown, &[RainbowWild]);
+        let s = board().hand(0, &[SlyDeal]).group(1, Brown, &[RainbowWild]).done();
+        let steal = Action::PlaySlyDeal { hand_idx: 0, target: 1, color: Brown, card_idx: 0 };
+        check(s, steal, 0, None);
+        let s = board().group(0, Brown, &[RainbowWild]).hand(0, &[Property(Brown)]).done();
+        check(s, Action::PlayProperty { hand_idx: 0, color: Brown }, 1, Some(0));
+    }
+
+    #[test]
+    fn spare_wild_leaves_a_complete_set_intact() {
+        let s = Board::new(Ruleset::Classic, 2)
+            .props(0, DarkBlue, 2).props(0, Brown, 2)
+            .group(0, Brown, &[RainbowWild]).props(0, Utility, 1).done();
+        check(s, Action::FlipWild { from_color: Brown, card_idx: 2, to_color: Utility }, 1, Some(0));
+    }
+
+    #[test]
+    fn forced_deal_counts_both_removals_before_placement() {
+        let swap = Action::PlayForcedDeal {
+            hand_idx: 0, my_color: Brown, my_card_idx: 0, target: 1,
+            target_color: Brown, target_card_idx: 0,
+        };
+        let board = || Board::new(Ruleset::Classic, 2)
+            .hand(0, &[ForcedDeal]).props(0, DarkBlue, 2).props(0, Utility, 2)
+            .props(1, Red, 3).props(1, Yellow, 3)
+            .group(1, Brown, &[DualWild(LightBlue, Brown)]);
+        check(board().props(0, Brown, 1).done(), swap, 0, None);
+        // Once Brown leaves, the incoming wild prefers the two Light Blues.
+        check(board().props(0, Brown, 1).props(0, LightBlue, 2).done(), swap, 1, Some(0));
+    }
+
+    #[test]
+    fn forced_deal_losing_one_set_and_gaining_another_is_not_a_win() {
+        let s = Board::new(Ruleset::Classic, 2)
+            .hand(0, &[ForcedDeal]).props(0, Brown, 2).props(0, Utility, 2)
+            .props(0, DarkBlue, 1).props(1, DarkBlue, 1).done();
+        let swap = Action::PlayForcedDeal {
+            hand_idx: 0, my_color: Brown, my_card_idx: 0, target: 1,
+            target_color: DarkBlue, target_card_idx: 0,
+        };
+        check(s, swap, 0, None);
+    }
+
+    #[test]
+    fn wild_theft_uses_the_receiving_color() {
+        let board = |rules| Board::new(rules, 2)
+            .props(0, DarkBlue, 2).props(0, Utility, 2).props(0, Brown, 1)
+            .group(1, LightBlue, &[DualWild(LightBlue, Brown)]);
+        let sly = Action::PlaySlyDeal { hand_idx: 0, target: 1, color: LightBlue, card_idx: 0 };
+        check(board(Ruleset::Classic).hand(0, &[SlyDeal]).done(), sly, 1, Some(0));
+        let super_sly = Action::PlaySuperSlyDeal { hand_idx: 0, color: LightBlue };
+        check(board(Ruleset::NoMercy).hand(0, &[SuperSlyDeal]).done(), super_sly, 1, Some(0));
+        let mut s = board(Ruleset::NoMercy).done();
+        s.decision = PendingDecision::ChooseMarketCrashPick { attacker: 0, victim: 1 };
+        check(s, Action::PickMarketCrashProp { color: LightBlue, prop_idx: 0 }, 1, Some(0));
     }
 }

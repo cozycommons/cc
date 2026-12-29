@@ -9,7 +9,7 @@ export const PRESETS = {
   deep: {depth: 5, width: 200, extension: 2, ms_per_piece: MS_PER_PIECE},
 };
 const LANES = ['play', 'live', 'ghost', 'why', 'review'];
-const OPERATIONS = ['search', 'explainMove', 'play'];
+const OPERATIONS = ['search', 'explainMove', 'play', 'ready'];
 
 function coachError(code, message = code) {
   return Object.assign(new Error(message), {code});
@@ -41,6 +41,10 @@ export function createWasmCoach(loadBytes) {
     }
   };
   return {
+    async ready() {
+      await load();
+      return true;
+    },
     search: request => run('search', request),
     /** `inputs` holds every press since the piece appeared, so a request that was replaced loses none. */
     play: request => run('play', request),
@@ -100,6 +104,7 @@ export function createCoachClient(worker) {
   const pending = new Map();
   let nextId = 0;
   let closed = null;
+  let onFailure;
   const close = code => {
     closed = code;
     for (const {reject} of pending.values()) reject(coachError(code));
@@ -112,7 +117,11 @@ export function createCoachClient(worker) {
     if (data.error) request.reject(coachError(data.error.code, data.error.message));
     else request.resolve(data.ok);
   };
-  worker.onerror = () => close('Unavailable');
+  worker.onerror = () => {
+    if (closed) return;
+    close('Unavailable');
+    onFailure?.(coachError('Unavailable'));
+  };
   const ask = op => (request, lane = 'live') => new Promise((resolve, reject) => {
     if (closed) {reject(coachError(closed)); return;}
     const id = ++nextId;
@@ -122,10 +131,13 @@ export function createCoachClient(worker) {
   return {
     /** Nothing is answered any more: the worker crashed or was closed. */
     get closed() {return closed !== null;},
+    onFailure(listener) {onFailure = listener;},
+    ready: () => ask('ready')({}, 'review'),
     search: ask('search'),
     explainMove: ask('explainMove'),
     play: request => ask('play')(request, 'play'),
     close() {
+      onFailure = null;
       close('Closed');
       worker.terminate();
     },

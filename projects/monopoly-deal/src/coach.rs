@@ -360,13 +360,22 @@ pub struct MoveLine {
 }
 
 #[derive(Clone, Debug)]
+pub struct HoldAdvice {
+    pub action_idx: usize,
+    pub win_prob: f64,
+    pub delta_wp: f64,
+    pub why: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct CoachReport {
     pub source: &'static str,
     pub win_prob: f64,
     pub danger: &'static str,
     pub top_moves: Vec<MoveLine>,
-    /// Win odds lost by each legal move, or `None` if it was not looked at closely.
+    /// Win odds lost by each legal move, using the short evaluation outside the shortlist.
     pub move_deltas: Vec<Option<f64>>,
+    pub hold: Option<HoldAdvice>,
     pub opponent_radar: Vec<OpponentRead>,
     pub tip: String,
 }
@@ -387,7 +396,7 @@ impl CoachReport {
                 break;
             }
             if top_moves.iter().all(|m| m.label != label) {
-                let delta_wp = rating.move_wp[i] - rating.win_prob;
+                let delta_wp = coach.delta(i);
                 let (risk_level, risk_tags, if_blocked_wp) = coach.risks(i);
                 top_moves.push(MoveLine {
                     action_idx: i,
@@ -412,8 +421,14 @@ impl CoachReport {
         if let Some(best) = top_moves.first_mut() {
             (best.plan, best.contrast) = (coach.plan(best.action_idx), contrast);
         }
-        let delta = |&t: &usize| rating.deep[t].then(|| rating.move_wp[t] - rating.win_prob);
-        let move_deltas = rating.twin.iter().map(delta).collect();
+        let move_deltas = (0..legal.len()).map(|i| Some(coach.delta(i))).collect();
+        // End Turn already has the exact table evaluation even when it missed the search shortlist.
+        let hold = legal.iter().position(|&a| a == Action::EndTurn && state.plays_left > 0).map(|i| HoldAdvice {
+            action_idx: i,
+            win_prob: rating.move_wp[rating.twin[i]],
+            delta_wp: coach.delta(i),
+            why: coach.why(i),
+        });
         let danger = coach.danger();
         let tip = coach.tip(danger);
         Self {
@@ -422,6 +437,7 @@ impl CoachReport {
             danger,
             top_moves,
             move_deltas,
+            hold,
             opponent_radar: radar,
             tip,
         }
@@ -429,8 +445,12 @@ impl CoachReport {
 
     pub fn to_json(&self, names: &[String]) -> String {
         let deltas: Vec<String> = self.move_deltas.iter().map(|d| d.map_or("null".into(), json_f64)).collect();
+        let hold = self.hold.as_ref().map_or_else(|| "null".into(), |h| format!(
+            r#"{{"action_idx":{},"win_prob":{},"delta_wp":{},"why":{}}}"#,
+            h.action_idx, json_f64(h.win_prob), json_f64(h.delta_wp), json_str(&h.why)
+        ));
         format!(
-            r#"{{"source":{},"win_prob":{},"danger":{},"top_moves":{},"move_deltas":[{}],"opponent_radar":{},"tip":{}}}"#,
+            r#"{{"source":{},"win_prob":{},"danger":{},"top_moves":{},"move_deltas":[{}],"hold":{hold},"opponent_radar":{},"tip":{}}}"#,
             json_str(self.source),
             json_f64(self.win_prob),
             json_str(self.danger),
@@ -515,12 +535,15 @@ pub fn verdict(state: &GameState, legal: &[Action], rating: &Rating, played: usi
         return coach.why(rating.best);
     }
     let best = action_label(state, legal[rating.best], names);
-    if Grade::of(-lost) == Grade::Best {
-        return format!("As good as {best}. {}", coach.why(played));
+    let mut text = if Grade::of(-lost) == Grade::Best {
+        format!("As good as {best}. {}", coach.why(played))
+    } else {
+        format!("{best} would improve your win chance by {:.1}%. {}", 100.0 * lost, coach.why(rating.best))
+    };
+    if let Some(reason) = coach.sharp_reason(legal[rating.best], legal[played]) {
+        text += &format!(" {}.", sentence(&reason));
     }
-    let points = (100.0 * lost).round();
-    let s = if points == 1.0 { "" } else { "s" };
-    format!("{best} was better by {points:.0} point{s} of win odds. {}", coach.why(rating.best))
+    humanize(&text, names)
 }
 
 // ---------------------------------------------------------------------------
@@ -537,6 +560,10 @@ struct Coach<'a> {
 }
 
 impl Coach<'_> {
+    fn delta(&self, i: usize) -> f64 {
+        (self.rating.move_wp[self.rating.twin[i]] - self.rating.win_prob).min(0.0)
+    }
+
     fn no_mercy(&self) -> bool {
         self.state.ruleset == Ruleset::NoMercy
     }
@@ -669,7 +696,7 @@ impl Coach<'_> {
         if held + added >= size {
             let n = self.sets_of(self.me) + 1;
             let mut out = format!("Completes {}, your {} full set.", color_name(color), ordinal(n));
-            let steal = self.any(|r| r.steal_bomb.max(r.deal_breaker));
+            let steal = self.set_theft_odds();
             if n == 2 && steal >= 0.3 {
                 out += &format!(" It also paints a target on you: someone holds a steal {} of the time.", pct(steal));
             }
@@ -720,8 +747,32 @@ impl Coach<'_> {
                 tags.push("Gives Up Action");
                 risk = if f[53] > 0.75 { 2 } else { 1 };
             }
+            Action::DiscardCard { .. } => {
+                let kind = self.card_of(a);
+                let prized = kind.is_some_and(|k| {
+                    matches!(k, CardKind::JustSayNo | CardKind::DealBreaker | CardKind::ToughLuck) || is_steal(k)
+                });
+                let delta = self.delta(i);
+                if prized || delta <= -0.06 {
+                    tags.push("Costly Discard");
+                    risk = 2;
+                } else if delta < -0.01 || kind.is_some_and(is_wild) {
+                    tags.push("Gives Up Options");
+                    risk = 1;
+                } else {
+                    tags.push("Spare Card");
+                }
+            }
+            Action::FlipWild { .. } if self.hides_set(i) => tags.push("Hides Set"),
+            Action::FlipWild { .. } if self.loses_buildings(a) => {
+                tags.push("Loses Buildings");
+                risk = 2;
+            }
             Action::PlayProperty { .. } | Action::FlipWild { .. } => {
-                let theft = if f[35] > 0.0 { self.any(|r| r.deal_breaker) } else { self.any(|r| r.steal_bomb) };
+                // A flip can finish a new set and break the old one, for a net change of zero.
+                let replaces = matches!(a, Action::FlipWild { from_color, card_idx, .. }
+                    if f[35] == 0.0 && self.breaks_set(from_color, card_idx));
+                let theft = if f[35] > 0.0 || replaces { self.set_theft_odds() } else { self.any(|r| r.steal_bomb) };
                 if theft >= 0.25 {
                     tags.push("Steal Risk");
                     risk = if theft > 0.6 { 2 } else { 1 };
@@ -838,7 +889,7 @@ impl Coach<'_> {
             return format!("Lethal: if it lands you have three full sets.{}", self.shield_note(&attacked, None));
         }
         let body = match action {
-            Action::EndTurn => self.end_turn_note(),
+            Action::EndTurn => self.end_turn_note(self.delta(index)),
             Action::BankCard { hand_idx } => self.bank_note(kind(hand_idx)),
             Action::PlayProperty { hand_idx, color } => {
                 let mut out = self.set_note(color, 1);
@@ -846,6 +897,13 @@ impl Coach<'_> {
                     out += " Careful: Super Sly Deal sweeps every Rainbow Wild, whatever color is called.";
                 }
                 out
+            }
+            Action::FlipWild { from_color, .. } if self.hides_set(index) => {
+                format!("Splitting your {} set keeps Deal Breaker from taking it between turns. You can flip the wild back for free next turn.", color_name(from_color))
+            }
+            Action::FlipWild { from_color, .. } if self.loses_buildings(action) => {
+                let buildings = if self.mine().buildings[from_color.idx()].len() > 1 { "House and Hotel" } else { "House" };
+                format!("Splitting {} discards your {buildings}. Flipping the wild back later cannot restore the buildings.", color_name(from_color))
             }
             Action::FlipWild { from_color, to_color, .. } => {
                 format!("Moving a wild is free. {} It leaves {}.", self.set_note(to_color, 1), color_name(from_color))
@@ -983,29 +1041,37 @@ impl Coach<'_> {
         }
     }
 
-    fn end_turn_note(&self) -> String {
+    fn end_turn_note(&self, delta_wp: f64) -> String {
         let hand = self.mine().hand.len();
-        if hand > 7 {
-            return format!("You would have to discard {} card{} first.", hand - 7, if hand == 8 { "" } else { "s" });
-        }
-        if self.state.plays_left == 0 {
+        let plays = self.state.plays_left as usize;
+        let mut note = if plays == 0 {
             let shield = if self.holds(CardKind::JustSayNo) > 0 { ", with a Just Say No ready" } else { "" };
-            return format!(
+            format!(
                 "No plays left. You pass with {}, ${}M in the Bank and {}{shield}.",
                 self.full_sets(self.sets_of(self.me)), self.bank(self.me),
-                if hand == 0 { "an empty hand".into() } else { count(hand, "card") + " in hand" }
-            );
+                if hand == 0 { "an empty hand".into() } else { count(hand.min(7), "card") + " in hand" }
+            )
+        } else if delta_wp < -0.02 {
+            let best = self.aim(self.legal[self.rating.best]);
+            format!("Ending now wastes {} and costs you tempo. You can still {best} before your rivals act.", count(plays, "play"))
+        } else if self.holds(CardKind::JustSayNo) > 0 && self.sets_of(self.me) > 0 {
+            "Keeps your Just Say No behind the sets you have down.".into()
+        } else if hand == 0 {
+            "With an empty hand you draw five cards next turn.".into()
+        } else if !self.no_mercy() && self.state.num_players > 2 {
+            "Holding back keeps your properties safe until you can lay several together.".into()
+        } else if self.no_mercy() {
+            "Cards in hand stay out of reach of sweeps and Repossession, which only hit the table.".into()
+        } else {
+            "Saving your cards for next turn costs little here.".into()
+        };
+        if hand > 7 {
+            note += &format!(" You would have to discard {} first.", count(hand - 7, "card"));
         }
-        if self.holds(CardKind::JustSayNo) > 0 && self.sets_of(self.me) > 0 {
-            return "Keeps your Just Say No behind the sets you have down.".into();
+        if self.no_mercy() && matches!(self.state.num_players, 3 | 4) && hand >= 4 && self.any(|r| r.tempo_bomb) >= 0.25 {
+            note += " Watch for Tough Luck. A rival could take every card of one type from your hand.";
         }
-        if !self.no_mercy() && self.state.num_players > 2 {
-            return "Holding back is fine here: at Classic tables of three or more, waiting for one big turn beats laying everything down.".into();
-        }
-        if self.no_mercy() {
-            return format!("The {} in your hand stay out of reach of sweeps and Repossession, which only hit the table.", count(hand, "card"));
-        }
-        "Nothing left in hand improves the table. In a two-player Classic race, though, unused plays are usually lost tempo.".into()
+        note
     }
 
     fn bank_note(&self, kind: Option<CardKind>) -> String {
@@ -1118,6 +1184,23 @@ impl Coach<'_> {
     fn flip_breaks_set(&self, a: Action) -> bool {
         let Action::FlipWild { from_color, card_idx, .. } = a else { return false };
         self.breaks_set(from_color, card_idx) && self.features(a)[35] < 0.0
+    }
+
+    fn set_theft_odds(&self) -> f64 {
+        if self.no_mercy() { self.steal_odds() } else { self.any(|r| r.deal_breaker) }
+    }
+
+    fn loses_buildings(&self, a: Action) -> bool {
+        let Action::FlipWild { from_color, card_idx, .. } = a else { return false };
+        !self.no_mercy() && !self.mine().buildings[from_color.idx()].is_empty() && self.breaks_set(from_color, card_idx)
+    }
+
+    fn hides_set(&self, i: usize) -> bool {
+        let a = self.legal[i];
+        self.rating.move_wp[i] >= self.rating.win_prob - 0.01
+            && self.flip_breaks_set(a)
+            && !self.loses_buildings(a)
+            && self.set_theft_odds() >= 0.15
     }
 
     fn gift(&self, a: Action) -> Option<Gift> {
@@ -1858,6 +1941,9 @@ impl Coach<'_> {
 
     /// The runner-up's cost in board terms, or `None` where the plain comparison already names one.
     fn sharp_reason(&self, a: Action, b: Action) -> Option<String> {
+        if let Some(reason) = self.wild_trade_off(a, b) {
+            return Some(reason);
+        }
         match &self.state.decision {
             PendingDecision::PayDebt { .. } => self.payment_reason(a, b),
             PendingDecision::RespondJsn { .. } => self.shield_reason(b),
@@ -2043,6 +2129,150 @@ mod tests {
     }
 
     #[test]
+    fn ending_early_and_banking_defenses_have_costs_even_outside_the_shortlist() {
+        use CardKind::*;
+        use Color::*;
+        let hand = [JustSayNo, DealBreaker, RainbowWild, Property(DarkBlue), Property(Green), Money(10), PassGo];
+        // Five winning plays leave End Turn outside the top five. A rival can also finish next turn.
+        let state = Board::new(Ruleset::Classic, 3).props(0, Brown, 2).props(0, Utility, 2)
+            .props(0, DarkBlue, 1).props(0, Green, 2).props(0, Red, 2)
+            .props(1, Pink, 3).props(1, Orange, 3).props(1, Yellow, 2).props(1, LightBlue, 2)
+            .hand(0, &hand).hidden(1, 5).hidden(2, 5).turn(10, 1).done();
+        coached(&state, |coach, find| {
+            let r = coach.rating;
+            let end = find("End Turn");
+            assert!(!r.deep[end]);
+            let report = CoachReport::new(&state, coach.legal, r, coach.names);
+            assert!(report.top_moves.iter().all(|m| m.action_idx != end));
+            for (i, delta) in report.move_deltas.iter().enumerate() {
+                assert_eq!(*delta, Some((r.move_wp[i] - r.win_prob).min(0.0)));
+            }
+            for i in [find("Bank Just Say No"), find("Bank Deal Breaker")] {
+                assert!(report.move_deltas[i].unwrap() < 0.0);
+            }
+            let hold = report.hold.unwrap();
+            assert_eq!(hold.action_idx, end);
+            assert_eq!(Some(hold.delta_wp), report.move_deltas[end]);
+            assert_eq!(hold.win_prob, r.move_wp[end]);
+            assert!(hold.delta_wp < -0.02, "hold delta was {}", hold.delta_wp);
+            has(&hold.why, &["1 play", "tempo"]);
+        });
+    }
+
+    #[test]
+    fn holding_in_no_mercy_warns_about_tough_luck_even_when_close() {
+        let state = crate::puzzles::Puzzle::find("nomercy-4p-lay-loose").unwrap().state();
+        coached(&state, |coach, _| {
+            let mut radar = coach.radar.to_vec();
+            for r in &mut radar {
+                r.tempo_bomb = 0.0;
+            }
+            radar[0].tempo_bomb = 0.25;
+            let c = Coach { radar: &radar, ..*coach };
+            has(&c.end_turn_note(-0.03), &["1 play", "tempo", "Tough Luck"]);
+            has(&c.end_turn_note(-0.01), &["Tough Luck"]);
+            assert!(!c.end_turn_note(-0.01).contains("wastes"));
+        });
+    }
+
+    #[test]
+    fn discard_risk_accounts_for_both_the_card_and_the_loss() {
+        use CardKind::*;
+        let hand = [JustSayNo, DealBreaker, SuperSlyDeal, Money(1), Money(2), Money(3), Money(4), Money(5)];
+        let mut state = Board::new(Ruleset::NoMercy, 2).hand(0, &hand).hidden(1, 4).done();
+        state.decision = PendingDecision::Discard { player: 0 };
+        coached(&state, |coach, _| {
+            let mut r = coach.rating.clone();
+            r.win_prob = 0.6;
+            r.move_wp.fill(0.6);
+            let i = |hand_idx| coach.legal.iter().position(|&a| a == Action::DiscardCard { hand_idx }).unwrap();
+            r.move_wp[i(4)] = 0.56;
+            r.move_wp[i(5)] = 0.5;
+            let c = Coach { rating: &r, ..*coach };
+            for h in [0, 1, 2, 5] {
+                assert_eq!(c.risks(i(h)).0, "high");
+            }
+            assert_eq!(c.risks(i(3)).0, "low");
+            assert_eq!(c.risks(i(4)).0, "medium");
+        });
+    }
+
+    #[test]
+    fn a_close_defensive_flip_hides_a_set_but_a_costly_split_does_not() {
+        use CardKind::*;
+        use Color::*;
+        for rules in [Ruleset::Classic, Ruleset::NoMercy] {
+            let state = Board::new(rules, 2).group(0, Brown, &[Property(Brown), DualWild(LightBlue, Brown)])
+                .props(0, Utility, 1).hand(0, &[Property(Utility)]).hidden(1, 5).done();
+            coached(&state, |coach, _| {
+                let flip = coach.legal.iter().position(|a| matches!(a, Action::FlipWild { .. })).unwrap();
+                let lay = coach.legal.iter().position(|a| matches!(a, Action::PlayProperty { .. })).unwrap();
+                let mut radar = coach.radar.to_vec();
+                radar[0].deal_breaker = if rules == Ruleset::Classic { 0.30 } else { 0.0 };
+                radar[0].steal_bomb = 0.30;
+                let mut rating = coach.rating.clone();
+                rating.move_wp[flip] = rating.win_prob - 0.005;
+                let c = Coach { radar: &radar, rating: &rating, ..*coach };
+                assert_eq!(c.tag(flip), "Hides Set");
+                assert_eq!(c.risks(flip), ("low", vec!["Hides Set"], None));
+                has(&c.why(flip), &["Brown", "Deal Breaker", "free next turn"]);
+                assert!(c.risks(lay).1.contains(&"Steal Risk"));
+                rating.move_wp[flip] = rating.win_prob - 0.05;
+                assert_eq!(Coach { radar: &radar, rating: &rating, ..*coach }.risks(flip).0, "high");
+            });
+        }
+    }
+
+    #[test]
+    fn a_replacement_set_or_lost_buildings_make_a_flip_unsafe_to_hide() {
+        use CardKind::*;
+        use Color::*;
+        let board = || Board::new(Ruleset::Classic, 2).group(0, Brown, &[Property(Brown), DualWild(LightBlue, Brown)])
+            .hidden(1, 5).turn(10, 3);
+        let check = |state: &GameState, tag: &str| {
+            coached(state, |coach, _| {
+                let flip = coach.legal.iter().position(|a| matches!(a, Action::FlipWild { .. })).unwrap();
+                let mut radar = coach.radar.to_vec();
+                radar[0].deal_breaker = 0.4;
+                radar[0].steal_bomb = 0.0;
+                let mut rating = coach.rating.clone();
+                rating.best = flip;
+                rating.move_wp[flip] = rating.win_prob;
+                let c = Coach { radar: &radar, rating: &rating, ..*coach };
+                assert_ne!(c.tag(flip), "Hides Set");
+                let (level, tags, _) = c.risks(flip);
+                assert_ne!(level, "low");
+                assert!(tags.contains(&tag) && !tags.contains(&"Hides Set"));
+                assert!(!c.why(flip).contains("free next turn"));
+            });
+        };
+        check(&board().props(0, LightBlue, 2).done(), "Steal Risk");
+        let mut state = board().hand(0, &[House, Hotel, Money(1)]).done();
+        state.step(Action::PlayHouse { hand_idx: 0, color: Brown });
+        check(&state, "Loses Buildings");
+        state.step(Action::PlayHotel { hand_idx: 0, color: Brown });
+        check(&state, "Loses Buildings");
+    }
+
+    #[test]
+    fn wild_contrasts_distinguish_parking_from_risking_a_flexible_card() {
+        use CardKind::*;
+        use Color::*;
+        let state = Board::new(Ruleset::Classic, 2).hand(0, &[DualWild(LightBlue, Brown), Property(Red)]).hidden(1, 5).done();
+        coached(&state, |coach, _| {
+            let play = |hand_idx, color| Action::PlayProperty { hand_idx, color };
+            let (a, b) = (play(0, Brown), play(1, Red));
+            let mut radar = coach.radar.to_vec();
+            radar[0].steal_bomb = 0.4;
+            let mut rating = coach.rating.clone();
+            rating.move_wp.fill(rating.win_prob - 0.014);
+            let c = Coach { radar: &radar, rating: &rating, ..*coach };
+            has(&c.sharp_reason(a, b).unwrap(), &["shorter Brown", "plain Red", "safer against a steal"]);
+            has(&c.sharp_reason(a, play(0, LightBlue)).unwrap(), &["free on your turn", "while rivals act"]);
+        });
+    }
+
+    #[test]
     fn one_big_bill_beats_a_pile_of_small_ones() {
         let cash = [CardKind::Money(5), CardKind::Money(2), CardKind::Money(1)];
         coached(&owes(Board::new(Ruleset::Classic, 2).bank(0, &cash), 5), |coach, find| {
@@ -2051,6 +2281,10 @@ mod tests {
             assert_eq!(coach.sharp_tag(coach.legal[small]), None);
             has(&coach.why(one), &["whole $5M bill in one card", "remaining 2 bills ($3M)", "future debts"]);
             has(&coach.sharp_reason(coach.legal[one], coach.legal[small]).unwrap(), &["leaves $3M still due", "whole $5M at once"]);
+            let mut rating = coach.rating.clone();
+            rating.best = one;
+            rating.move_wp[small] = rating.win_prob - 0.014;
+            has(&verdict(coach.state, coach.legal, &rating, small, coach.names), &["1.4%", "leaves $3M still due"]);
         });
     }
 
@@ -2206,6 +2440,11 @@ mod tests {
                         moved += (0..players).any(|s| blind.players[s].hand != state.players[s].hand) as usize;
                         let [seen, unseen] = [&state, &blind].map(|s| CoachReport::new(s, &legal, &bot.rate(s, &legal, &[]), &names));
                         assert_eq!(format!("{seen:?}"), format!("{unseen:?}"));
+                        let played = legal.iter().position(|&a| a == action).unwrap();
+                        let review = verdict(&state, &legal, &rating, played, &names);
+                        assert_eq!(review, verdict(&blind, &legal, &rating, played, &names));
+                        let text = format!("{} {}", review, seen.hold.as_ref().map_or("", |h| &h.why)).to_lowercase();
+                        assert!(!jargon.iter().any(|word| text.contains(word)), "{text}");
                         for m in &seen.top_moves {
                             let text = format!("{} {} {}", m.tag, m.why, m.contrast.as_deref().unwrap_or("")).to_lowercase();
                             assert!(!jargon.iter().any(|word| text.contains(word)), "{text}");

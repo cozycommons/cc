@@ -103,22 +103,96 @@ def _open_shard(name: str, path: Path, limit: Optional[int]) -> _Shard:
 
 @dataclass
 class _Index:
-    """The few fields needed without reading a record, 17 bytes per decision."""
+    """The few fields needed without reading a record, plus per-game derived training targets (27 bytes per decision)."""
 
     starts: np.ndarray
     game: np.ndarray
     num_actions: np.ndarray
     flags: np.ndarray
     winner: np.ndarray
+    spoiled_outcome: np.ndarray
+    aux_turns_left: np.ndarray
+    aux_set_swing: np.ndarray
+    aux_set_swing_mask: np.ndarray
 
     @staticmethod
     def empty(rows: int) -> "_Index":
-        return _Index(*(np.empty(rows, dtype) for dtype in (np.int64, np.uint32, np.uint16, np.uint16, np.int8)))
+        dtypes = (np.int64, np.uint32, np.uint16, np.uint16, np.int8, bool, np.float32, np.float32, bool)
+        return _Index(*(np.empty(rows, dtype) for dtype in dtypes))
+
+
+def _fill_game_targets(index: _Index, first: int, count: int, turn: np.ndarray, seat: np.ndarray,
+                       my_sets: np.ndarray, max_opp_sets: np.ndarray,
+                       tail_extra: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray,
+                                                  np.ndarray]] = None) -> None:
+    """Computes clean-tail masks and game-level auxiliary targets for one shard.
+
+    When `--max-samples` cuts a shard mid-game, `tail_extra` supplies the remaining headers of that final
+    game so `spoiled_outcome`, `aux_turns_left`, and `aux_set_swing` reflect the true complete game.
+    """
+    if count == 0:
+        return
+    part = slice(first, first + count)
+    game = index.game[part]
+    flags = index.flags[part]
+    if tail_extra is not None:
+        e_game, e_flags, e_turn, e_seat, e_my, e_opp = tail_extra
+        game = np.concatenate((game, e_game))
+        flags = np.concatenate((flags, e_flags))
+        turn = np.concatenate((turn, e_turn))
+        seat = np.concatenate((seat, e_seat))
+        my_sets = np.concatenate((my_sets, e_my))
+        max_opp_sets = np.concatenate((max_opp_sets, e_opp))
+    total = len(game)
+
+    order = np.lexsort((turn, game))
+    g = game[order]
+    t = turn[order]
+    exp = (flags[order] & v2.EXPLORED) != 0
+    starts = np.concatenate(([0], np.flatnonzero(g[1:] != g[:-1]) + 1))
+    ends = np.concatenate((starts[1:], [total]))
+    counts = ends - starts
+    idx = np.arange(total, dtype=np.int64)
+
+    last_exp = np.maximum.reduceat(np.where(exp, idx, -1), starts)
+    spoiled = np.empty(total, dtype=bool)
+    spoiled[order] = idx <= np.repeat(last_exp, counts)
+    index.spoiled_outcome[part] = spoiled[:count]
+
+    max_turn = np.repeat(t[ends - 1], counts)
+    turns_left = np.empty(total, dtype=np.float32)
+    turns_left[order] = np.clip((max_turn.astype(np.float32) - t.astype(np.float32)) / 30.0, 0.0, 2.0)
+    index.aux_turns_left[part] = turns_left[:count]
+
+    gs_order = np.lexsort((turn, seat, game))
+    g_gs = game[gs_order]
+    s_gs = seat[gs_order]
+    change = (g_gs[1:] != g_gs[:-1]) | (s_gs[1:] != s_gs[:-1])
+    gs_starts = np.concatenate(([0], np.flatnonzero(change) + 1))
+    gs_ends = np.concatenate((gs_starts[1:], [total]))
+    gs_counts = gs_ends - gs_starts
+    margin = (my_sets[gs_order].astype(np.float32) - max_opp_sets[gs_order].astype(np.float32)) / 3.0
+    final_margin = np.repeat(margin[gs_ends - 1], gs_counts)
+    is_final = np.zeros(total, dtype=bool)
+    is_final[gs_ends - 1] = True
+    swing_mask = ~is_final & ~spoiled[gs_order]
+    swing = np.where(swing_mask, np.clip(final_margin - margin, -1.0, 1.0), 0.0).astype(np.float32)
+    aux_set_swing = np.empty(total, dtype=np.float32)
+    aux_set_swing_mask = np.empty(total, dtype=bool)
+    aux_set_swing[gs_order] = swing
+    aux_set_swing_mask[gs_order] = swing_mask
+    index.aux_set_swing[part] = aux_set_swing[:count]
+    index.aux_set_swing_mask[part] = aux_set_swing_mask[:count]
 
 
 def _scan(shard: _Shard, index: _Index, first: int) -> None:
     """Fills `index[first:first + shard.wanted]` in one pass over the file."""
     path, wanted = shard.path, shard.wanted
+    turn = np.empty(wanted, np.uint16)
+    seat = np.empty(wanted, np.uint8)
+    my_sets = np.empty(wanted, np.uint8)
+    max_opp_sets = np.empty(wanted, np.uint8)
+    tail_extra: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
     with open(path, "rb") as handle:
         handle.seek(v2.SHARD_HEADER.size)
         base, tail, i = v2.SHARD_HEADER.size, b"", 0
@@ -140,16 +214,55 @@ def _scan(shard: _Shard, index: _Index, first: int) -> None:
                 heads = _windows(np.frombuffer(data, np.uint8), starts, v2.RECORD.itemsize, v2.RECORD)[:, 0]
                 _check_heads(path, heads, shard.num_players)
                 part = slice(first + i, first + i + len(found))
+                local = slice(i, i + len(found))
                 index.starts[part] = starts + base
                 index.game[part] = heads["game_id"]
                 index.num_actions[part] = heads["num_actions"]
                 index.flags[part] = heads["flags"]
                 index.winner[part] = relative_winner(heads["winner"], heads["seat"], shard.num_players)
+                turn[local] = heads["turn"]
+                seat[local] = heads["seat"]
+                my_sets[local] = heads["my_sets"]
+                max_opp_sets[local] = heads["max_opp_sets"]
                 i += len(found)
             base, tail = base + at, data[at:]
+        if 0 < wanted < shard.count:
+            tail_game = int(index.game[first + wanted - 1])
+            seen, done = wanted, False
+            extra_parts: List[np.ndarray] = []
+            while not done and seen < shard.count:
+                at, found = 0, []
+                while seen + len(found) < shard.count and at + v2.RECORD.itemsize <= len(tail):
+                    end = at + record_bytes(tail[at + 4] | tail[at + 5] << 8)
+                    if end > len(tail):
+                        break
+                    found.append(at)
+                    at = end
+                if found:
+                    starts = np.array(found, np.int64)
+                    heads = _windows(np.frombuffer(tail, np.uint8), starts, v2.RECORD.itemsize, v2.RECORD)[:, 0]
+                    mismatch = np.flatnonzero(heads["game_id"] != tail_game)
+                    if len(mismatch):
+                        heads = heads[:int(mismatch[0])]
+                        done = True
+                    if len(heads):
+                        _check_heads(path, heads, shard.num_players)
+                        extra_parts.append(heads.copy())
+                    seen += len(found)
+                    tail = tail[at:]
+                if not done and seen < shard.count:
+                    fresh = handle.read(_SCAN_BYTES)
+                    if not fresh:
+                        raise ValueError(f"{path} is truncated: header says {shard.count} samples, found {seen}")
+                    tail = tail + fresh
+            if extra_parts:
+                extra = np.concatenate(extra_parts)
+                tail_extra = (extra["game_id"], extra["flags"], extra["turn"], extra["seat"],
+                              extra["my_sets"], extra["max_opp_sets"])
         size = path.stat().st_size
         if wanted == shard.count and base != size:
             raise ValueError(f"{path} has {size - base} bytes after its last sample")
+    _fill_game_targets(index, first, wanted, turn, seat, my_sets, max_opp_sets, tail_extra)
 
 
 def _check_heads(path: Path, heads: np.ndarray, players: int) -> None:
@@ -182,6 +295,10 @@ class Rows:
     worlds: Any
     twin: Any
     prior: Any
+    spoiled_outcome: Any
+    aux_turns_left: Any
+    aux_set_swing: Any
+    aux_set_swing_mask: Any
 
     def __len__(self) -> int:
         return len(self.obs)
@@ -230,6 +347,10 @@ class BatchV2(NamedTuple):
     root: Tensor
     belief: Tensor
     belief_mask: Tensor
+    spoiled_outcome: Optional[Tensor] = None
+    aux_turns_left: Optional[Tensor] = None
+    aux_set_swing: Optional[Tensor] = None
+    aux_set_swing_mask: Optional[Tensor] = None
 
 
 def _bits(words: Tensor) -> Tensor:
@@ -251,7 +372,8 @@ def make_batch(rows: Rows, pick: Tensor) -> BatchV2:
         rows.index[pick], rows.obs[pick].float(), pad(rows.acts).float(), pad(rows.codes).long(), mask,
         pad(rows.q), pad(rows.se), pad(rows.worlds).float(), pad(rows.twin).long(), pad(rows.prior).float(),
         rows.chosen[pick], rows.winner[pick], rows.explored[pick], rows.root[pick], _bits(rows.belief[pick]),
-        _bits(rows.belief_mask[pick]))
+        _bits(rows.belief_mask[pick]), rows.spoiled_outcome[pick], rows.aux_turns_left[pick],
+        rows.aux_set_swing[pick], rows.aux_set_swing_mask[pick])
 
 
 def _first_twin(label: np.ndarray, owner: np.ndarray, within: np.ndarray, offsets: np.ndarray) -> np.ndarray:
@@ -286,6 +408,10 @@ class ShardDataset:
             _scan(shard, index, int(first))
         self.starts, self.game, self.num_actions = index.starts, index.game, index.num_actions
         self.flags, self.relative_winner = index.flags, index.winner
+        self.spoiled_outcome = index.spoiled_outcome
+        self.aux_turns_left = index.aux_turns_left
+        self.aux_set_swing = index.aux_set_swing
+        self.aux_set_swing_mask = index.aux_set_swing_mask
 
     @staticmethod
     def open(paths: Sequence[Path], cache: Path, max_samples: Optional[int] = None,
@@ -358,7 +484,9 @@ class ShardDataset:
             belief=np.empty(n, np.int64), belief_mask=np.empty(n, np.int64), acts=np.empty((total, ACT_DIM), "<f2"),
             codes=np.empty((total, v2.CODE_WIDTH), np.uint8), q=np.empty(total, np.float32),
             se=np.empty(total, np.float32), worlds=np.empty(total, np.int32), twin=np.empty(total, np.int32),
-            prior=np.empty(total, "<f2"))
+            prior=np.empty(total, "<f2"), spoiled_outcome=self.spoiled_outcome[rows],
+            aux_turns_left=self.aux_turns_left[rows], aux_set_swing=self.aux_set_swing[rows],
+            aux_set_swing_mask=self.aux_set_swing_mask[rows])
         cuts = np.flatnonzero(np.diff((np.cumsum(sizes) - sizes) // _PARSE_BYTES)) + 1
         pieces = list(zip([0, *cuts], [*cuts, n]))
         scratch = np.empty(max(int(sizes[lo:hi].sum()) for lo, hi in pieces), np.uint8)

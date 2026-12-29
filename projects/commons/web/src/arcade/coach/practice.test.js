@@ -1,11 +1,11 @@
 // @vitest-environment node
 import {describe, expect, it, vi} from 'vitest';
-import {engineWorker} from './coach.fixture.js';
+import {engineWorker, loadBytes} from './coach.fixture.js';
 import {costOf, createGhostFade, createHintGate, factRows, friendsStatus, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';
 import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {createPracticeCoach} from './practice-coach.js';
 import {firstStop} from './review.js';
-import {createCoachClient} from './wasm-coach.js';
+import {createCoachClient, createWasmCoach} from './wasm-coach.js';
 
 const bags = 'TSZOLJIOITLJSZLOSTZIJJTLSOIZTOZSIL';
 const event = ({board, active, hold, hold_available, queue}, serial) =>
@@ -131,9 +131,9 @@ describe('ghosts', () => {
     expect(seen).toEqual([0.75, 0.45, 0.2, 0, 0, 0.75]);
   });
 
-  it('mark two legal placements in the movie and disappear in test mode', async () => {
+  it('shows two ghosts on an empty opening and hides both in Test mode', async () => {
     const {coach, worker, ghosts, view} = practice('BA');
-    coach.spawn(event(startPosition(DRILLS[0]), 7));
+    coach.spawn(event(startPosition({board: [], queue: 'OISTZJ'}), 7));
     await worker.idle();
     expect(ghosts).toEqual([{serial: 7, items: [expect.objectContaining({kind: 'ghost', n: 1}), expect.objectContaining({n: 2})]}]);
     expect(view().guide).toMatch(/lace [A-Z] on ghost 1\.$/);
@@ -141,6 +141,64 @@ describe('ghosts', () => {
     await worker.idle();
     expect(ghosts.at(-1)).toEqual({serial: 7, items: []});
     expect(view().guide).toBeNull();
+  });
+
+  const square = {piece: 'O', rotation: 'north', x: 8, y: 0, hold: false};
+  const upright = {piece: 'I', rotation: 'east', x: 9, y: 2, hold: false};
+  const single = {board: ['########..'], queue: 'OISTZJ'};
+  const plan = (...line) => ({moves: [{line}]});
+
+  it('previews the move after a single, then draws both ghosts on the new stack', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    const next = {...upright, x: 0};
+    vi.spyOn(client, 'search').mockResolvedValueOnce(plan(square, next))
+      .mockResolvedValueOnce(plan(next, {piece: 'S', rotation: 'north', x: 3, y: 0, hold: false}));
+    coach.spawn(event(startPosition(single), 1));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 1, items: [{kind: 'ghost', n: 1, piece: 'O', cells: [[8, 1], [9, 1], [8, 0], [9, 0]]}]}]);
+    expect(view().guide).toBe('Place O on ghost 1. Next, place I in column 1.');
+    coach.spawn(event(startPosition({board: ['........##'], queue: 'ISTZJL'}), 2));
+    expect(view().guide).toBeNull();
+    await worker.idle();
+    expect(ghosts.at(-1)).toEqual({serial: 2, items: [
+      expect.objectContaining({n: 1, piece: 'I'}), expect.objectContaining({n: 2, piece: 'S'}),
+    ]});
+    expect(view().guide).toBe('Place I on ghost 1.');
+  });
+
+  it('shows both Hold instructions for a Quad and hides the preview in Test mode', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    vi.spyOn(client, 'search').mockResolvedValue(plan({...upright, hold: true}, {...square, x: 0, hold: true}));
+    coach.spawn(event(startPosition({board: Array(4).fill('#########.'), queue: 'OISTZJ'}), 3));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 3, items: [expect.objectContaining({n: 1, piece: 'I'})]}]);
+    expect(view().guide).toBe('Hold, then place I on ghost 1. Next, hold and place O in columns 1 to 2.');
+    coach.setUnaided(true);
+    expect(ghosts.at(-1)).toEqual({serial: 3, items: []});
+    expect(view().guide).toBeNull();
+  });
+
+  it('previews a perfect clear follow-up even when its cells fit the old board', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    vi.spyOn(client, 'search').mockResolvedValue(plan({piece: 'I', rotation: 'north', x: 7, y: 0, hold: false}, square));
+    coach.spawn(event(startPosition({board: ['######....'], queue: 'IOSTZJ'}), 4));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 4, items: [expect.objectContaining({n: 1, piece: 'I'})]}]);
+    expect(view().guide).toBe('Place I on ghost 1. Next, place O in columns 9 to 10.');
+  });
+
+  it('ignores a late line-clear plan after a newer spawn', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    const late = Promise.withResolvers();
+    vi.spyOn(client, 'search').mockReturnValueOnce(late.promise);
+    coach.spawn(event(startPosition(single), 5));
+    coach.spawn(event(startPosition({board: [], queue: 'OISTZJ'}), 6));
+    await worker.idle();
+    const current = view();
+    late.resolve(plan(square, {...upright, x: 0}));
+    await worker.idle();
+    expect(ghosts.map(({serial}) => serial)).toEqual([6]);
+    expect(view()).toBe(current);
   });
 });
 
@@ -412,6 +470,15 @@ describe('answers that come late', () => {
     }
   });
 
+  it.each(['why', 'review'])('does not count an engine failure during %s as recovery', async ask => {
+    const explainMove = vi.fn().mockRejectedValueOnce(failure('Unavailable')).mockRejectedValue(failure('EngineFailure'));
+    const game = scripted('S', {explainMove});
+    await game.lock();
+    await game.coach[ask]();
+    expect(explainMove).toHaveBeenCalledTimes(2);
+    expect(game.view().unavailable).toBe(true);
+  });
+
   it('is available again once the engine answers', async () => {
     const {moves} = await createCoachClient(engineWorker()).search({state: startPosition({board: [], queue: 'OOOOOO'}), top: 1});
     const search = vi.fn(async () => ({moves})).mockRejectedValueOnce(failure('Unavailable'));
@@ -451,13 +518,13 @@ describe('a worker that crashed', () => {
     coach.spawn(second);
     await workers[0].idle();
     workers[0].onerror();
-    return {coach, workers, view: () => views.at(-1)};
+    return {coach, workers, views, view: () => views.at(-1)};
   }
 
   it.each(['why', 'review'])('is replaced when the player asks for %s', async ask => {
     const {coach, workers, view} = await crashed();
     coach.spawn({...second, serial: 3});
-    await vi.waitFor(() => expect(view().unavailable).toBe(true));
+    expect(view().unavailable).toBe(true);
     // Play goes on, but no piece starts a worker by itself.
     expect(workers).toHaveLength(1);
     await coach[ask]();
@@ -465,8 +532,88 @@ describe('a worker that crashed', () => {
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     expect(view()).toMatchObject({unavailable: false, reviewing: false,
       ...(ask === 'why' ? {why: expect.any(Array)} : {review: [expect.objectContaining({number: 1})]})});
-    // The move was good and already judged, so its review had nothing to ask the new worker.
-    if (ask === 'review') expect(workers[1].replies).toEqual([]);
+    if (ask === 'review') expect(workers[1].replies).toEqual([{id: 1, ok: true}]);
+  });
+
+  it('shows the cached review while waiting for the replacement to load the engine', async () => {
+    const bytes = Promise.withResolvers();
+    const load = vi.fn(() => bytes.promise);
+    const worker = engineWorker(createWasmCoach(load));
+    const {coach, view} = await crashed(() => createCoachClient(worker));
+    const pending = coach.review();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    expect(view()).toMatchObject({unavailable: true, reviewing: false, review: [expect.objectContaining({number: 1})]});
+    bytes.resolve(await loadBytes());
+    await pending;
+    expect(view().unavailable).toBe(false);
+    await coach.review();
+    expect(worker.replies).toHaveLength(1);
+    await coach.why();
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it('never reports recovery if the replacement crashes before answering', async () => {
+    const worker = {postMessage: vi.fn(), terminate: vi.fn()};
+    const {coach, view, views} = await crashed(() => createCoachClient(worker));
+    const start = views.length;
+    const pending = coach.review();
+    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({op: 'ready'}));
+    worker.onerror();
+    await pending;
+    expect(views.slice(start).every(state => state.unavailable)).toBe(true);
+    expect(view()).toMatchObject({reviewing: false, review: [expect.objectContaining({number: 1})]});
+  });
+
+  it('keeps the review after a failed WASM load and retries on the next Review', async () => {
+    const load = vi.fn(loadBytes).mockResolvedValueOnce(new Uint8Array());
+    const worker = engineWorker(createWasmCoach(load));
+    const {coach, view} = await crashed(() => createCoachClient(worker));
+    await coach.review();
+    expect(worker.replies[0].error.code).toBe('Unavailable');
+    expect(view()).toMatchObject({unavailable: true, reviewing: false, review: [expect.objectContaining({number: 1})]});
+    await coach.review();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(view().unavailable).toBe(false);
+  });
+
+  it('reports idle crashes immediately and keeps the finished review visible', async () => {
+    const {coach, workers, view} = await crashed();
+    expect(view()).toMatchObject({unavailable: true, guide: null, hint: null});
+    await coach.review();
+    const {review} = view();
+    workers[1].onerror();
+    expect(view()).toMatchObject({unavailable: true, reviewing: false});
+    expect(view().review).toBe(review);
+    expect(workers).toHaveLength(2);
+  });
+
+  it('ignores a late failure notification from a replaced client', async () => {
+    let notify;
+    const first = createCoachClient(engineWorker());
+    const subscribe = first.onFailure;
+    first.onFailure = listener => {notify = listener; subscribe(listener);};
+    const next = createCoachClient(engineWorker());
+    const {coach, view} = await crashed(vi.fn().mockReturnValueOnce(first).mockReturnValue(next));
+    await coach.review();
+    first.close();
+    await coach.why();
+    expect(view().unavailable).toBe(false);
+    notify({code: 'Unavailable'});
+    expect(view().unavailable).toBe(false);
+  });
+
+  it('closes cleanly with a readiness check pending and ignores subsequent errors', async () => {
+    const worker = {postMessage: vi.fn(), terminate: vi.fn()};
+    const client = createCoachClient(worker);
+    const failed = vi.fn();
+    client.onFailure(failed);
+    const pending = expect(client.ready()).rejects.toMatchObject({code: 'Closed'});
+    client.close();
+    worker.onerror();
+    await pending;
+    await expect(client.ready()).rejects.toMatchObject({code: 'Closed'});
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it('is still gone after a review that needed no engine if no other one starts', async () => {

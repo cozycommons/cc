@@ -15,7 +15,7 @@ from . import v2_layout as v2
 from .common import plain
 from .v2_dataset import BatchV2, ShardDataset
 from .v2_export import read_weights
-from .v2_model import DealSuphxNetV2, load_checkpoint
+from .v2_model import DealSuphxNetV2, load_checkpoint, load_state_compat
 
 
 def add_args(parser: argparse.ArgumentParser) -> None:
@@ -92,7 +92,7 @@ def run(args: argparse.Namespace) -> Dict[str, Any]:
         if args.checkpoint:
             model, _ = load_checkpoint(args.checkpoint, torch.device("cpu"))
             exported = DealSuphxNetV2(config)
-            exported.load_state_dict(state)
+            load_state_compat(exported, state, source=args.weights)
             report["weights"].update(compare(exported, model))
     print(json.dumps(plain(report), indent=2))
     return report

@@ -504,6 +504,67 @@ fn test_repossession_moves_the_shack_with_the_split_set() {
     s.verify_invariants().unwrap();
 }
 
+fn repossession_race() -> GameState {
+    let mut s = empty_table(Ruleset::NoMercy, 3);
+    to_hand(&mut s, 0, CardKind::Repossession);
+    full_set(&mut s, 0, Color::Pink);
+    full_set(&mut s, 0, Color::Orange);
+    to_set(&mut s, 0, Color::Brown, CardKind::Property(Color::Brown));
+    full_set(&mut s, 2, Color::Red);
+    full_set(&mut s, 2, Color::Yellow);
+    to_set(&mut s, 2, Color::DarkBlue, CardKind::Property(Color::DarkBlue));
+    for color in [Color::Brown, Color::Green, Color::DarkBlue] {
+        to_set(&mut s, 1, color, CardKind::Property(color));
+    }
+    s
+}
+
+#[test]
+fn test_repossession_first_winning_transfer_is_immediate() {
+    let mut s = repossession_race();
+    s.step(Action::PlayRepossession { hand_idx: 0, target: 1 });
+    s.step(Action::KeepRepossessionProp { color: Color::Green, prop_idx: 0 });
+    s.step(Action::AssignToPlayer { target: 2 });
+
+    assert_eq!(s.players[2].sets[Color::DarkBlue.idx()].len(), 2);
+    assert_eq!(s.winner, Some(2));
+    assert!(s.legal_actions().is_empty());
+    s.verify_invariants().unwrap();
+
+    // Brown would give the active player a third set, but the game is over.
+    s.step(Action::AssignToPlayer { target: 0 });
+    assert_eq!(s.players[0].sets[Color::Brown.idx()].len(), 1);
+    assert_eq!(s.winner, Some(2));
+    s.verify_invariants().unwrap();
+}
+
+#[test]
+fn test_repossession_win_preserves_undistributed_properties_and_shacks() {
+    let mut s = repossession_race();
+    let brown = s.players[1].sets[Color::Brown.idx()][0];
+    let blue = s.players[1].sets[Color::DarkBlue.idx()][0];
+    to_set(&mut s, 1, Color::DarkBlue, CardKind::DualWild(Color::Green, Color::DarkBlue));
+    let brown_shack = to_buildings(&mut s, 1, Color::Brown, CardKind::Shack);
+    let blue_shack = to_buildings(&mut s, 1, Color::DarkBlue, CardKind::Shack);
+    s.step(Action::PlayRepossession { hand_idx: 0, target: 1 });
+    s.step(Action::KeepRepossessionProp { color: Color::Green, prop_idx: 0 });
+    let give_wild = Action::AssignWithoutShack { target: 2 };
+    assert!(s.legal_actions().contains(&give_wild));
+    s.step(give_wild);
+
+    assert_eq!(s.winner, Some(2));
+    assert!(s.legal_actions().is_empty());
+    let PendingDecision::AssignRepossessionCard { card_id, remaining, shacks, .. } = &s.decision
+    else {
+        panic!("undistributed cards must stay in the pending decision");
+    };
+    assert_eq!(*card_id, blue);
+    assert_eq!(remaining, &[(Color::Brown, brown)]);
+    assert!(shacks.contains(&(Color::Brown, brown_shack)));
+    assert!(shacks.contains(&(Color::DarkBlue, blue_shack)));
+    s.verify_invariants().unwrap();
+}
+
 fn banked(s: &GameState, p: usize) -> u8 {
     s.players[p].bank.iter().map(|&id| s.catalog[id as usize].bank_value).sum()
 }
