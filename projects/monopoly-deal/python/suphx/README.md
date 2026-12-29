@@ -57,7 +57,7 @@ python -m unittest python.suphx.test_v2
 - Ctrl-C, Ctrl-Break and SIGTERM save `last.pt` after the current step and exit with code 0. For kills that
   cannot be caught, `--save-every-minutes` (default 5) limits the loss. `--resume` gives the same weights as
   a run that was never stopped.
-- Host memory is about two `--buffer-mb` buffers and 17 bytes per decision, however many shards there are.
+- Host memory is about two `--buffer-mb` buffers and 27 bytes per decision, however many shards there are.
   Lower `--buffer-mb` if RAM is short, but keep it fixed within a run. `peak_ram_gb` is in the log.
 - Stage 1 keeps `best_value.pt` (win-odds Brier), `best_policy.pt` and `best_joint.pt` apart. Stage 2
   freezes the trunk, win odds and belief of `best_value.pt` and finishes the policy into `best_ship.pt`.
