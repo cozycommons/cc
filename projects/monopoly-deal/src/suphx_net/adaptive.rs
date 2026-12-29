@@ -42,19 +42,19 @@ const REPLY_SHARE: f64 = 0.72;
 
 /// Keep the original root as the paired reference even when two challengers are leading.
 /// A minimum uncertainty protects against observing the same reply four times.
-fn narrow(study: &Study, live: &mut Vec<usize>, pooled: &[f64]) -> usize {
+pub(super) fn narrow(study: &Study, live: &mut Vec<usize>, pooled: &[f64]) -> usize {
     live.sort_by(|&a, &b| pooled[b].total_cmp(&pooled[a]).then(a.cmp(&b)));
     let first = live[0];
-    let n = study.values[first].len() as f64;
+    let n = study.values[first].len();
     live.retain(|&k| {
         if k == first {
             return true;
         }
         let (_, se) = study.gain(first, k);
-        pooled[first] - pooled[k] <= 2.0 * REPLY_SHARE * se.max(0.03 / n.sqrt())
+        pooled[first] - pooled[k] <= 2.0 * REPLY_SHARE * se.max(0.03 / (n as f64).sqrt())
     });
     if live.len() > 1 {
-        let keep = if n == 4.0 { 3 } else { 2 };
+        let keep = if n == STAGES[0] { 3 } else { 2 };
         live.truncate(keep);
         if !live.contains(&0) {
             live.truncate(2);
@@ -86,7 +86,6 @@ impl DealFishBot {
         let limit = match (high, gap) {
             (true, g) if g <= 0.08 => 28,
             (true, g) if g <= 0.14 => 10,
-            (false, g) if g <= 0.035 => 10,
             _ if high || gap <= 0.08 || is_flip(legal[best]) => 4,
             _ => return (best, None),
         };

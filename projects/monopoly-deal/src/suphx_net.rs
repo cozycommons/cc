@@ -1786,6 +1786,132 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn adaptive_sharp_policy_cannot_starve_debt_replies() {
+        use CardKind::Money;
+        let s = Board::new(Ruleset::NoMercy, 2).hand(0, &[Money(1), Money(2)]).owing(1).hidden(1, 4).done();
+        let legal = s.legal_actions();
+        assert_eq!(legal.len(), 2);
+        for bytes in [
+            synthetic_model(s.ruleset, 2, Quant::F32, 3),
+            synthetic_v2(s.ruleset, 2, Quant::F32, 3, 0.3),
+            synthetic_v3(s.ruleset, 2, Quant::F32, 3),
+        ] {
+            let mut reference = None;
+            for scale in [1.0, 2.0, 5.0] {
+                let mut net = SuphxNet::from_bytes(&bytes).unwrap();
+                let logits = net.evaluate(&s, 0, &legal).action_logits;
+                // Align the policy with the cheaper gift. Only the policy projection changes.
+                let factor = scale * 4.8 / (logits[0] - logits[1]);
+                assert!(factor.is_finite());
+                for x in net.scorer.1.weight.iter_mut().chain(&mut net.scorer.1.bias) {
+                    *x *= factor;
+                }
+                let mut bot = DealFishBot::new("test", Some(Arc::new(net)), ApexBot::new("", 0));
+                let fixed = bot.rate(&s, &legal, &[]);
+                assert_eq!(fixed.study.is_some(), scale == 1.0, "{scale} {:?}", fixed.scores);
+                bot.up.adaptive_search = true;
+                let r = bot.rate(&s, &legal, &[]);
+                let study = r.study.unwrap();
+                assert_eq!(study.picks.len(), 2);
+                assert!(study.shared[0] >= 10);
+                let signature = (r.best, r.scores, r.move_wp, study.picks, study.shared, study.gains, study.values);
+                assert_eq!(reference.get_or_insert_with(|| signature.clone()), &signature);
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_allocation_tracks_stakes_and_paired_uncertainty() {
+        use CardKind::Money;
+        let mut bot = fish(Ruleset::NoMercy, 2);
+        bot.up.adaptive_search = true;
+        // Constant leaf odds make the two real replies indistinguishable in every sampled world.
+        Arc::get_mut(bot.net.as_mut().unwrap()).unwrap().win_head.1.weight.fill(0.0);
+        let board = || Board::new(Ruleset::NoMercy, 2).hand(0, &[Money(1)]).hidden(1, 2);
+        let low = board().done();
+        let high = board().props(1, Color::Brown, 2).done();
+        let worlds = |s: &GameState, gap: f64| {
+            let legal = s.legal_actions();
+            assert_eq!(legal.len(), 2);
+            let mut apex = bot.apex.rate_moves(s, &legal, &[]);
+            apex.utility = vec![gap, 0.0];
+            let (_, study) = bot.search(s, &legal, &apex, 0, &mut [gap, 0.0], Some(&[0.5; 2]), true);
+            study.map_or(0, |s| s.shared[0])
+        };
+        assert_eq!(worlds(&low, 0.9), 0);
+        assert_eq!(worlds(&high, 0.9), 4);
+        assert_eq!(worlds(&low, 0.0), 4);
+        assert_eq!(worlds(&high, 0.0), 28);
+
+        // The same average gain is inconclusive when it swings across worlds, decisive when paired.
+        let mut study = Study::new(vec![0, 1, 2]);
+        study.values = vec![vec![0.25, 0.75, 0.25, 0.75], vec![0.85, 0.35, 0.85, 0.35], vec![0.0; 4]];
+        let mut live = vec![0, 1, 2];
+        let pooled = [0.0, 0.072, -0.36];
+        assert_eq!(adaptive::narrow(&study, &mut live, &pooled), 1);
+        assert_eq!(live, [1, 0]);
+        study.values[1] = vec![0.35, 0.85, 0.35, 0.85];
+        assert_eq!(adaptive::narrow(&study, &mut live, &pooled), 1);
+        assert_eq!(live, [1]);
+    }
+
+    #[test]
+    fn adaptive_study_preserves_coach_and_export_pairs() {
+        let mut bot = fish(Ruleset::NoMercy, 2);
+        bot.up.adaptive_search = true;
+        let s = GameState::new(Ruleset::NoMercy, 2, 29);
+        let legal = s.legal_actions();
+        let r = bot.rate(&s, &legal, &[]);
+        let study = r.study.as_ref().unwrap();
+        let report = crate::coach::CoachReport::new(&s, &legal, &r, &["A".into(), "B".into()]);
+        assert_eq!(report.top_moves[0].action_idx, r.best);
+        assert!(report.top_moves.iter().all(|m| m.win_prob.is_finite() && m.delta_wp.is_finite()));
+        assert!(study.picks.contains(&r.best) && (2..=4).contains(&study.picks.len()));
+        assert!(study.shared.iter().sum::<usize>() <= 64);
+        assert_eq!(study.gains[0], (0.0, 0.0));
+        assert!(r.move_wp.iter().all(|p| (0.0..=1.0).contains(p)));
+        let intact = bot.net.as_ref().unwrap().evaluate(&s, 0, &legal);
+        let wp = r.masked_wp(&s, &(0..legal.len()).collect::<Vec<_>>(), &intact);
+        for (k, &i) in study.picks.iter().enumerate() {
+            assert_eq!(r.twin[i], i);
+            assert!(r.deep[i] && !study.picks[..k].contains(&i));
+            assert!((r.move_wp[i] - wp[i]).abs() < 1e-9);
+            assert_eq!(study.shared[k], study.values[k].len());
+            assert!((4..=28).contains(&study.shared[k]));
+            assert_eq!(study.gains[k], study.gain(k, 0));
+            assert!(study.gains[k].0.is_finite() && study.gains[k].1.is_finite());
+            assert!(study.values[k].iter().all(|p| (0.0..=1.0).contains(p)));
+            assert!((study.odds(k).iter().sum::<f64>() - 1.0).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn adaptive_handles_empty_forced_tied_twins_hold_and_flip() {
+        use CardKind::{DualWild, Money};
+        use Color::{Brown, LightBlue};
+        let mut bot = fish(Ruleset::Classic, 2);
+        bot.up.adaptive_search = true;
+        let s = Board::new(Ruleset::Classic, 2)
+            .group(0, Brown, &[DualWild(LightBlue, Brown)])
+            .hand(0, &[Money(1), Money(1)]).hidden(1, 3).done();
+        let legal = s.legal_actions();
+        assert_eq!(legal[0], Action::EndTurn);
+        assert!(is_flip(legal[1]));
+        for n in [0, 1] {
+            let r = bot.rate(&s, &legal[..n], &[]);
+            assert!(r.study.is_none() && r.win_prob.is_finite());
+        }
+        let (mut apex, _) = bot.rate_apart(&s, &legal, &[]);
+        assert_eq!(apex.twin, [0, 1, 2, 2]);
+        assert_eq!(adaptive::rank_terms(&apex.twin, &[1.0; 4], 0.07), [0.0; 4]);
+        apex.utility.fill(0.0);
+        let search = |best, flips| bot.search(&s, &legal, &apex, best, &mut [0.0; 4], Some(&[0.25; 4]), flips).1;
+        assert_eq!(search(2, true).unwrap().picks, [2, 0]);
+        assert_eq!(search(1, true).unwrap().picks, [1, 0, 2]);
+        assert!(search(1, false).is_none());
+    }
+
+    #[test]
     fn half_floats_decode_exactly() {
         for (bits, value) in [
             (0x0000, 0.0),
@@ -2174,10 +2300,11 @@ pub(crate) mod tests {
         let picks = [0, legal.len() - 1];
         let net = bot.net.as_deref();
         let mut whole = bot.apex.playouts(&s, &legal, &picks, 6);
-        let mut parts = bot.apex.playouts(&s, &legal, &picks, 6);
+        let mut parts = bot.apex.playouts(&s, &legal, &picks, 2);
         for _round in 0..2 {
             let all = whole.advance(net, &[0, 1], 0..6);
             let mut first = parts.advance(net, &[0, 1], 0..2);
+            parts.extend_worlds(&s, 6);
             let rest = parts.advance(net, &[0, 1], 2..6);
             first.iter_mut().zip(rest).for_each(|(a, b)| a.extend(b));
             assert_eq!(first, all);
