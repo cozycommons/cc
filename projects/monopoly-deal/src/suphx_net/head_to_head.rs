@@ -58,6 +58,13 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
     Ok(Contender { name: spec.into(), bot })
 }
 
+/// A win chance shown to the player. A settled line skips the calibration, so a new fit must leave it alone.
+#[derive(Clone, Copy)]
+struct Forecast {
+    p: f64,
+    settled: bool,
+}
+
 /// Forecasts of the final result, and the time each took.
 #[derive(Default, Clone)]
 struct Tally {
@@ -66,15 +73,15 @@ struct Tally {
 }
 
 impl Tally {
-    fn choose(&mut self, bot: &DealFishBot, state: &GameState, legal: &[Action]) -> (Action, f64) {
+    fn choose(&mut self, bot: &DealFishBot, state: &GameState, legal: &[Action]) -> (Action, Forecast) {
         let start = Instant::now();
         let rating = bot.rate(state, legal, &[]);
         self.ms.push(start.elapsed().as_secs_f32() * 1000.0);
-        (legal[rating.best], rating.win_prob)
+        (legal[rating.best], Forecast { p: rating.win_prob, settled: rating.calibration == (1.0, 0.0) })
     }
 
-    fn settle(&mut self, odds: &[f64], won: bool) {
-        self.miss += odds.iter().map(|p| (p - won as u8 as f64).powi(2)).sum::<f64>();
+    fn settle(&mut self, odds: &[Forecast], won: bool) {
+        self.miss += odds.iter().map(|f| (f.p - won as u8 as f64).powi(2)).sum::<f64>();
     }
 
     fn absorb(&mut self, other: Tally) {
@@ -131,7 +138,7 @@ struct Score {
     changed: usize,
     tally: Tally,
     /// Each game's forecasts and whether they came true.
-    odds: Vec<(Vec<f64>, bool)>,
+    odds: Vec<(Vec<Forecast>, bool)>,
 }
 
 fn challenge(hero: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64, line: &Line) -> Score {
@@ -191,6 +198,7 @@ pub(super) fn spread<T: Send>(count: usize, threads: usize, job: impl Fn(usize) 
 
 /// Seat-rotated matches of each challenger against the base on the same deals. A deal is one observation.
 /// Returns a summary, one CSV row per deal and engine, and one line of forecasts per game.
+/// A forecast ending in `!` skipped the calibration.
 pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, deals: usize, threads: usize, seed: u64) -> (String, String, String) {
     let n = net.num_players;
     let rows = spread(deals, threads, |i| {
@@ -208,7 +216,7 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
     for (i, (line, scores)) in rows.into_iter().enumerate() {
         for (score, champ) in scores.iter().zip(champs) {
             for (seat, (odds, won)) in score.odds.iter().enumerate() {
-                let odds: Vec<String> = odds.iter().map(|p| format!("{p:.4}")).collect();
+                let odds: Vec<String> = odds.iter().map(|f| format!("{:.6}{}", f.p, if f.settled { "!" } else { "" })).collect();
                 writeln!(forecasts, "{},{},{seat},{},{}", seed.wrapping_add(i as u64), champ.name, *won as u8, odds.join(" ")).unwrap();
             }
             writeln!(
