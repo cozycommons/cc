@@ -359,7 +359,7 @@ describe('Black Ops match start', () => {
   });
 
   describe('a solo game that is carried on', () => {
-    const LINE = 'v1|zombie_theater|5|3250|mp40_zm:32:160,m1911_zm:8:32|0|frag_grenade_zm:3|-|specialty_armorvest|0|1|0,2|1|start_chest|7:1';
+    const LINE = 'v2|zombie_theater|5|3250|mp40_zm:32:160,m1911_zm:8:32|0|frag_grenade_zm:3|-|specialty_armorvest|0|1|0,2|1|start_chest|7:1|5500';
     const KEY = 'cozy-bo1-solo-run:zombie_theater';
     const solo = (resume, storage, extra = {}) => matchFromParams(new URLSearchParams({ mode: 'zm', match: 'host', players: '1', map: 'zombie_theater', ...(resume && { resume }), ...extra }), storage);
     const play = async (match, storage, lines, score = fakeScore()) => {
@@ -383,7 +383,11 @@ describe('Black Ops match start', () => {
       expect(solo('', storage)).toEqual({ solo: true, map: 'zombie_theater' });
       expect(solo(LINE, storage, { rules: 'freeDoors' }).resume).toBeUndefined();
       expect(solo(LINE, storage, { map: 'zombie_moon' })).toEqual({ solo: true, map: 'zombie_moon' });
-      for (const bad of ['v1|zombie_theater|0|1', 'v2|zombie_theater|5|1', `${LINE};quit`, `${LINE} x`, `${LINE}"`, `${LINE}\nquit`, LINE + '0'.repeat(900)]) expect(solo(bad, storage)).toEqual({ solo: true, map: 'zombie_theater' });
+      for (const bad of [
+        LINE.replace('v2', 'v1').split('|').slice(0, -1).join('|'), LINE.replace('|5|', '|0|'),
+        LINE.slice(0, LINE.lastIndexOf('|')), LINE.replace('|5500', '|2500'), LINE.replace('|5500', '|'),
+        'v2|zombie_theater|5|1', `${LINE};quit`, `${LINE} x`, `${LINE}"`, `${LINE}\nquit`, LINE + '0'.repeat(900),
+      ]) expect(solo(bad, storage)).toEqual({ solo: true, map: 'zombie_theater' });
 
       const { game } = await play(solo(LINE, storage), storage, ['', '']);
       expect(withoutRules(game)).toEqual([`set bo1zm_resume ${LINE}`, 'map zombie_theater']);
@@ -393,7 +397,7 @@ describe('Black Ops match start', () => {
       const next = LINE.replace('|5|', '|6|');
       const storage = memoryStorage();
       storage.setItem(KEY, LINE);
-      const { kept } = await play(solo('1', storage), storage, ['', '', next, next, 'v1|broken', '']);
+      const { kept } = await play(solo('1', storage), storage, ['', '', next, next, 'v2|broken', '']);
       expect(kept).toEqual([LINE, LINE, next, next, next, null]);
 
       let checks = 0;

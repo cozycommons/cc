@@ -246,7 +246,8 @@ export function reply(method, path, query, body, origin) {
   if (game === 'h1' && area === 'rooms' && code) return H1_ROOM;
   if (/^vault\/games\/\d+\/saves\/\d+\/file$/.test(path)) return SAVE_FILE;
   if (game === 'vault') return {ok: true};
-  if (path === 'coop/rooms') return {room: 'made-up-room'};
+  if (path === 'coop/rooms') return {room: 'made-up-room', game_id: body.game_id};
+  if (method === 'DELETE' && path === 'coop/rooms/made-up-room') return {ok: true};
   if (path === 'coop/signal') return method === 'POST' ? {ok: true, seq: 1} : {messages: [], next: 0, ice_servers: [{urls: ['stun:stun.cloudflare.com:3478']}]};
   return null;
 }

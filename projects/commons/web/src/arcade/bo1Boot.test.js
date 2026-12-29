@@ -13,6 +13,19 @@ const shellSlice = (from, to) => {
 };
 
 describe('Black Ops shell boot', () => {
+  it('leaves prewarm depth to the engine unless the URL specifies it', () => {
+    const page = new DOMParser().parseFromString(shell(), 'text/html');
+    const build = new Function('document', 'params', 'fridgeToken', 'isSoloZombiesLaunch', 'packMap', `
+      ${shellSlice('var fields =', 'var status =')}
+      ${shellSlice('function buildArguments()', 'function haveGame()')}
+      return buildArguments();
+    `);
+    const depth = (query) => build(page, new URLSearchParams(query), '', () => false, () => '')
+      .filter(arg => arg.startsWith('--webgpu_prewarm_in_flight='));
+    expect(depth('webgpu_prewarm_in_flight=9')).toEqual(['--webgpu_prewarm_in_flight=9']);
+    expect(depth('')).toEqual([]);
+  });
+
   it('parses the inline script cleanly with no syntax errors', () => {
     const script = new DOMParser().parseFromString(shell(), 'text/html').querySelector('script:not([src])');
     expect(script.textContent).toContain('startMatch');

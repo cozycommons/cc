@@ -69,14 +69,18 @@ describe('CoopGuest', () => {
       expect(muteToggle).toHaveAttribute('data-slot', 'toggle');
       expect(muteToggle).toHaveAttribute('aria-pressed', 'false');
 
+      muteToggle.focus();
       fireEvent.click(muteToggle);
+      expect(video).toHaveFocus();
       expect(muteToggle).toHaveAttribute('aria-pressed', 'true');
       expect(video.muted).toBe(true);
 
       await act(async () => {
+        muteToggle.focus();
         fireEvent.click(muteToggle);
         await Promise.resolve();
       });
+      expect(video).toHaveFocus();
       expect(muteToggle).toHaveAttribute('aria-pressed', 'false');
       expect(video.muted).toBe(false);
     } finally {
@@ -121,8 +125,10 @@ describe('CoopGuest', () => {
       expect(screen.queryByRole('button', {name: 'Mute'})).toBeNull();
 
       await act(async () => {
+        unmuteBtn.focus();
         fireEvent.click(unmuteBtn);
       });
+      expect(video).toHaveFocus();
       expect(video.muted).toBe(false);
       expect(screen.queryByRole('button', {name: 'Turn sound on'})).toBeNull();
       expect(screen.getByRole('button', {name: 'Mute'})).toHaveAttribute('aria-pressed', 'false');
@@ -229,6 +235,32 @@ describe('CoopGuest leaving early', () => {
 });
 
 describe('CoopHost', () => {
+  it('keeps a connected room alive through the idle limit and stops on unmount', async () => {
+    vi.useFakeTimers();
+    let send;
+    vi.stubGlobal('MessageChannel', class {
+      constructor() {
+        this.port1 = {postMessage: vi.fn(), close: vi.fn()};
+        this.port2 = data => this.port1.onmessage({data});
+      }
+    });
+    const player = {current: {contentWindow: {postMessage: (_data, _origin, [port]) => { send = port; }}}};
+    const request = vi.fn(async (_path, method) => method === 'POST' ? {seq: 1} :
+      {messages: [{kind: 'answer', payload: {sdp: 'answer'}}], next: 2});
+    const {unmount} = render(<CoopHost room="room" player={player} origin="https://play.example.test" request={request} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await act(async () => { await send({type: 'offer', sdp: 'offer'}); await send({type: 'connected'}); });
+    request.mockClear();
+    request.mockRejectedValueOnce(new TypeError('offline'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60000); });
+    expect(request).toHaveBeenCalledTimes(16);
+    expect(request).toHaveBeenLastCalledWith('coop/signal?room=room&for=host&since=2');
+    expect(screen.getByRole('status')).toHaveTextContent('Player 2 connected');
+    unmount();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(request).toHaveBeenCalledTimes(16);
+  });
+
   it('waits minutes for a friend to open the link', async () => {
     vi.useFakeTimers();
     let port;

@@ -8,6 +8,7 @@ const GUEST_WAIT_TIMEOUT_MS = 14 * 60000;
 const POLL_INTERVAL_MS = 1200;
 const SLOW_POLL_AFTER_MS = 60000;
 const SLOW_POLL_INTERVAL_MS = 3000;
+const HEARTBEAT_MS = 60000;
 // A home connection can drop out for a moment and come back by itself.
 const RECOVER_MS = 5000;
 const ICE_GATHER_TIMEOUT_MS = 5000;
@@ -65,7 +66,7 @@ async function waitForSignal(request, room, role, kind, {
   throw new Error(timeoutMessage);
 }
 
-export function CoopHost({room, player, origin, request}) {
+export function CoopHost({room, player, origin, request, onRoomGone}) {
   const [status, setStatus] = useState('Preparing co-op…');
   const [canRetry, setCanRetry] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
@@ -80,6 +81,7 @@ export function CoopHost({room, player, origin, request}) {
     let port1 = null;
     let prepareTimer = null;
     let connectTimer = null;
+    let heartbeatTimer = null;
     let connected = false;
     let answered = false;
 
@@ -95,8 +97,13 @@ export function CoopHost({room, player, origin, request}) {
       if (signal.aborted) return;
       clearTimeout(prepareTimer);
       clearTimeout(connectTimer);
+      clearTimeout(heartbeatTimer);
       controller.abort();
       cleanupPort();
+      if (message === 'Unknown co-op room' && onRoomGone) {
+        onRoomGone(room);
+        return;
+      }
       if (answered) {
         // Someone did join. The host is busy playing, so offer the seat again without a click.
         noteRef.current = message + ' ';
@@ -107,6 +114,16 @@ export function CoopHost({room, player, origin, request}) {
       setStatus(message);
       setCanRetry(true);
     };
+
+    async function heartbeat() {
+      try {
+        await request('coop/signal?room=' + encodeURIComponent(room) + '&for=host&since=' + sinceRef.current);
+      } catch (error) {
+        // A transient API failure need not interrupt a working peer connection.
+        if (error?.message === 'Unknown co-op room') fail(error.message);
+      }
+      if (!signal.aborted) heartbeatTimer = setTimeout(heartbeat, HEARTBEAT_MS);
+    }
 
     async function start() {
       setCanRetry(false);
@@ -126,7 +143,9 @@ export function CoopHost({room, player, origin, request}) {
       port1.onmessage = async ({data}) => {
         if (signal.aborted) return;
         if (data.type === 'connected') {
+          if (connected) return;
           connected = true;
+          heartbeatTimer = setTimeout(heartbeat, HEARTBEAT_MS);
           noteRef.current = '';
           clearTimeout(connectTimer);
           connectTimer = null;
@@ -185,10 +204,11 @@ export function CoopHost({room, player, origin, request}) {
     return () => {
       clearTimeout(prepareTimer);
       clearTimeout(connectTimer);
+      clearTimeout(heartbeatTimer);
       controller.abort();
       cleanupPort();
     };
-  }, [room, player, origin, request, retryCount]);
+  }, [room, player, origin, request, retryCount, onRoomGone]);
 
   return <div className="arcade-coop-host">
     <p role="status">{status}</p>
@@ -438,6 +458,7 @@ export function CoopGuest({room, request}) {
     } else {
       setSoundBlocked(false);
     }
+    stage.focus();
   }
 
   function handleMuteChange(nextMuted) {
@@ -457,6 +478,7 @@ export function CoopGuest({room, request}) {
           }
         });
     }
+    stage.focus();
   }
 
   return <section className="portal-panel portal-panel-body">
