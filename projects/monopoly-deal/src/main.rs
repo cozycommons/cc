@@ -2,6 +2,10 @@
 //! verification, benchmarking, pairwise matrix reports, strategy ablations,
 //! pure-Rust PPO/PFSP/Linear-ES/Genome-ES training, and Grand Championship evaluation.
 
+// The browser calls the library through wasm_api. The CLI needs native files, sockets and threads.
+#![cfg_attr(target_arch = "wasm32", no_main)]
+#![cfg(not(target_arch = "wasm32"))]
+
 use monopoly_deal::analytics::{
     run_full_matrix_report, run_strategy_ablations, AblationConfig, MatrixConfig,
 };

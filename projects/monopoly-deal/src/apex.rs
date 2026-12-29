@@ -3601,6 +3601,11 @@ impl ApexBot {
             wanted.extend(order.iter().take(5).map(|&c| legal[classes[c].1[0]]));
             wanted.extend_from_slice(focus);
             for (c, (_, twins)) in classes.iter().enumerate() {
+                // Ending the turn already returned the exact table utility, independent of budget.
+                if legal[twins[0]] == Action::EndTurn {
+                    deep[c] = true;
+                    continue;
+                }
                 deep[c] = twins.iter().any(|&i| wanted.contains(&legal[i]));
                 if deep[c] {
                     value[c] = rate(legal[twins[0]], slice);

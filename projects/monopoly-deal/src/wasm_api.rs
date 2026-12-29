@@ -365,7 +365,8 @@ impl Engine {
             "watch_step" => self.watch_step(&req),
             "take_over" => self.take_over(),
             "start_puzzle" => self.start_puzzle(&req),
-            "solve_puzzle" => self.solve_puzzle(&req),
+            "solve_puzzle" => self.puzzle_answer(Some(&req)),
+            "reveal_puzzle" => self.puzzle_answer(None),
             other => Err(format!("unknown cmd {other}")),
         }
     }
@@ -389,11 +390,14 @@ impl Engine {
                 format!(r#"{{"tier":{i},"name":{name},"elo":{},"description":{about}}}"#, t.elo)
             })
             .collect();
-        let puzzles = list(&PUZZLES, |p| {
+        let mut catalog: Vec<_> = PUZZLES.iter().collect();
+        catalog.sort_by_key(|p| p.rating);
+        let puzzles = list(&catalog, |p| {
             format!(
-                r#"{{"id":{},"title":{},"category":{},"ruleset":{},"players":{},"prompt":{}}}"#,
+                r#"{{"id":{},"title":{},"rating":{},"category":{},"ruleset":{},"players":{},"prompt":{}}}"#,
                 json_str(p.id),
                 json_str(p.title),
+                p.rating,
                 json_str(p.category),
                 json_str(p.ruleset.name()),
                 p.players,
@@ -571,28 +575,31 @@ impl Engine {
     }
 
     /// Judges an answer. The position stays as it is, so a wrong answer can be tried again.
-    fn solve_puzzle(&mut self, req: &JsonVal) -> Reply {
+    /// A correct attempt reveals the chosen solution. An explicit reveal shows the first valid one.
+    fn puzzle_answer(&mut self, attempt: Option<&JsonVal>) -> Reply {
         let session = self.session.as_mut().ok_or("no puzzle in progress")?;
         let puzzle = session.puzzle.ok_or("no puzzle in progress")?;
-        let index = legal_index(session, req)?;
         let legal = session.state.legal_actions();
-        let correct = puzzle.is_solution(&session.state, legal[index]);
-        session.solved |= correct;
-        let session = &*session;
-        let state = &session.state;
-        let solution = if correct {
-            index
+        let label = |i: usize| json_str(&action_label(&session.state, legal[i], &session.names));
+        let (played, solution) = if let Some(req) = attempt {
+            let i = legal_index(session, req)?;
+            let correct = puzzle.is_solution(&session.state, legal[i]);
+            (format!(r#""correct":{correct},"played_label":{},"#, label(i)), correct.then_some(i))
         } else {
-            legal.iter().position(|&a| puzzle.is_solution(state, a)).ok_or("the puzzle has no answer")?
+            let i = legal.iter().position(|&a| puzzle.is_solution(&session.state, a)).ok_or("the puzzle has no answer")?;
+            (String::new(), Some(i))
         };
-        let [played, best] = [index, solution].map(|i| json_str(&action_label(state, legal[i], &session.names)));
-        let explanation = json_str(&humanize(puzzle.explanation, &session.names));
+        let answer = match solution {
+            Some(i) => {
+                let explanation = json_str(&humanize(puzzle.explanation, &session.names));
+                format!(r#""solution_idx":{i},"solution_label":{},"explanation":{explanation}"#, label(i))
+            }
+            None => r#""solution_idx":null,"solution_label":null,"explanation":null"#.into(),
+        };
+        session.solved |= solution.is_some();
         Ok(format!(
-            r#"{{"ok":true,"puzzle_id":{},"correct":{correct},"played_label":{},"solution_idx":{solution},"solution_label":{},"explanation":{},"snapshot":{}}}"#,
+            r#"{{"ok":true,"puzzle_id":{},{played}{answer},"snapshot":{}}}"#,
             json_str(puzzle.id),
-            played,
-            best,
-            explanation,
             self.snapshot()
         ))
     }
@@ -1000,7 +1007,7 @@ mod tests {
     }
 
     fn check_coach(c: &JsonVal, moves: usize) {
-        has_fields(c, "source win_prob danger top_moves move_deltas opponent_radar tip");
+        has_fields(c, "source win_prob danger top_moves move_deltas hold opponent_radar tip");
         assert!((0.0..=1.0).contains(&num(c, "win_prob")));
         assert!(["ahead", "even", "behind", "critical"].contains(&c.get_str("danger").unwrap()));
         let top = rows(c, "top_moves");
@@ -1011,6 +1018,13 @@ mod tests {
         assert_eq!(top[0].get_str("contrast").is_some(), top.len() > 1);
         let deltas = rows(c, "move_deltas");
         assert_eq!(deltas.len(), moves);
+        assert!(deltas.iter().all(|d| d.as_f64().is_some_and(|v| (-1.0..=0.0).contains(&v))));
+        if let Some(hold @ JsonVal::Object(_)) = c.get("hold") {
+            has_fields(hold, "action_idx win_prob delta_wp why");
+            assert_eq!(deltas[num(hold, "action_idx") as usize].as_f64(), Some(num(hold, "delta_wp")));
+            assert!((num(hold, "win_prob") - num(c, "win_prob") - num(hold, "delta_wp")).abs() < 3e-5);
+            assert!(!hold.get_str("why").unwrap().is_empty());
+        }
         for (i, m) in top.iter().enumerate() {
             assert_eq!(deltas[num(m, "action_idx") as usize].as_f64(), Some(num(m, "delta_wp")));
             assert!(!m.get_str("tag").unwrap().is_empty());
@@ -1079,7 +1093,13 @@ mod tests {
         let coached = coached && !over(s);
         match s.get("coach").unwrap() {
             JsonVal::Null => assert!(!coached),
-            c => check_coach(c, legal.len()),
+            c => {
+                check_coach(c, legal.len());
+                let end = legal.iter().position(|a| a.get_str("label") == Some("End Turn") && num(s, "plays_left") > 0.0);
+                let hold = c.get("hold").unwrap();
+                assert_eq!(hold.get("action_idx").and_then(JsonVal::as_f64), end.map(|i| i as f64));
+                assert_eq!(hold == &JsonVal::Null, end.is_none());
+            }
         }
         if let g @ JsonVal::Object(_) = s.get("last_grade").unwrap() {
             has_fields(g, "played_label best_label delta_wp grade why");
@@ -1228,12 +1248,44 @@ mod tests {
         let (right, wrong): (Vec<usize>, Vec<usize>) =
             (0..legal.len()).partition(|&i| puzzle.is_solution(&puzzle.state(), legal[i]));
         assert_eq!(engine.handle(r#"{"cmd":"analyze"}"#), Err(LOCKED.into()));
-        ask(&mut engine, &format!(r#"{{"cmd":"solve_puzzle","action_idx":{}}}"#, wrong[0]));
+        let miss = ask(&mut engine, &format!(r#"{{"cmd":"solve_puzzle","action_idx":{}}}"#, wrong[0]));
+        assert_eq!(miss.get("correct"), Some(&JsonVal::Bool(false)));
+        assert_eq!(miss.get_str("played_label"), rows(&snap, "legal_actions")[wrong[0]].get_str("label"));
+        for key in ["solution_idx", "solution_label", "explanation"] {
+            assert_eq!(miss.get(key), Some(&JsonVal::Null));
+        }
         assert_eq!(engine.handle(r#"{"cmd":"analyze"}"#), Err(LOCKED.into()));
         ask(&mut engine, &format!(r#"{{"cmd":"solve_puzzle","action_idx":{}}}"#, right[0]));
         ask(&mut engine, r#"{"cmd":"analyze"}"#);
         ask(&mut engine, r#"{"cmd":"start_puzzle","puzzle_id":"lethal-free-flip"}"#);
         assert_eq!(engine.handle(r#"{"cmd":"analyze"}"#), Err(LOCKED.into()));
+    }
+
+    #[test]
+    fn revealing_requires_a_puzzle_and_unlocks_only_that_puzzle() {
+        let mut engine = Engine::default();
+        let reveal = r#"{"cmd":"reveal_puzzle"}"#;
+        let analyze = r#"{"cmd":"analyze"}"#;
+        let start = r#"{"cmd":"start_puzzle","puzzle_id":"lethal-free-flip"}"#;
+        assert!(engine.handle(reveal).is_err());
+        ask(&mut engine, RATED);
+        assert!(engine.handle(reveal).is_err());
+        let snap = ask(&mut engine, start);
+        assert_eq!(engine.handle(analyze), Err(LOCKED.into()));
+        let answer = ask(&mut engine, reveal);
+        has_fields(&answer, "ok puzzle_id solution_idx solution_label explanation snapshot");
+        assert_eq!(answer.get_str("puzzle_id"), Some("lethal-free-flip"));
+        assert_eq!(answer.get("snapshot"), Some(&snap));
+        let i = num(&answer, "solution_idx") as usize;
+        assert_eq!(answer.get_str("solution_label"), rows(&snap, "legal_actions")[i].get_str("label"));
+        let puzzle = Puzzle::find("lethal-free-flip").unwrap();
+        assert!(puzzle.is_solution(&puzzle.state(), puzzle.state().legal_actions()[i]));
+        assert!(answer.get_str("explanation").unwrap().len() > 80);
+        ask(&mut engine, analyze);
+        ask(&mut engine, start);
+        assert_eq!(engine.handle(analyze), Err(LOCKED.into()));
+        ask(&mut engine, r#"{"cmd":"resume"}"#);
+        assert_eq!(engine.handle(analyze), Err(LOCKED.into()));
     }
 
     #[test]
@@ -1739,8 +1791,12 @@ mod tests {
         let mut engine = Engine::default();
         let info = ask(&mut engine, r#"{"cmd":"info"}"#);
         assert_eq!(rows(&info, "bot_tiers").len(), 5);
-        assert_eq!(rows(&info, "puzzles").len(), 30);
-        for p in rows(&info, "puzzles") {
+        let catalog = rows(&info, "puzzles");
+        assert_eq!(catalog.len(), 30);
+        assert_eq!((num(&catalog[0], "rating"), num(&catalog[29], "rating")), (1050.0, 1700.0));
+        assert!(catalog.windows(2).all(|p| num(&p[0], "rating") < num(&p[1], "rating")));
+        for p in catalog {
+            assert_eq!(num(p, "rating"), Puzzle::find(p.get_str("id").unwrap()).unwrap().rating as f64);
             let start = format!(r#"{{"cmd":"start_puzzle","puzzle_id":"{}"}}"#, p.get_str("id").unwrap());
             let snap = ask(&mut engine, &start);
             check_snapshot(&snap);
@@ -1751,8 +1807,17 @@ mod tests {
             for i in 0..rows(&snap, "legal_actions").len() {
                 let reply = ask(&mut engine, &format!(r#"{{"cmd":"solve_puzzle","action_idx":{i}}}"#));
                 assert_eq!(reply.get("snapshot"), Some(&snap));
-                assert!(reply.get_str("explanation").unwrap().len() > 80);
-                right += (reply.get("correct") == Some(&JsonVal::Bool(true))) as usize;
+                assert_eq!(reply.get_str("played_label"), rows(&snap, "legal_actions")[i].get_str("label"));
+                if reply.get("correct") == Some(&JsonVal::Bool(true)) {
+                    assert_eq!(num(&reply, "solution_idx") as usize, i);
+                    assert_eq!(reply.get_str("solution_label"), reply.get_str("played_label"));
+                    assert!(reply.get_str("explanation").unwrap().len() > 80);
+                    right += 1;
+                } else {
+                    for key in ["solution_idx", "solution_label", "explanation"] {
+                        assert_eq!(reply.get(key), Some(&JsonVal::Null));
+                    }
+                }
             }
             assert!(right > 0 && right < rows(&snap, "legal_actions").len());
         }

@@ -229,27 +229,40 @@ impl Fusion {
         })
     }
 
-    fn add(&self, key: &mut [f32], obs: &[f32; OBS_DIM], belief: &[f32; BELIEF_DIM], rivals: usize, code: &[u8; CODE_DIM]) {
+    fn add(
+        &self,
+        key: &mut [f32],
+        obs: &[f32; OBS_DIM],
+        belief: &[f32; BELIEF_DIM],
+        rivals: usize,
+        code: &[u8; CODE_DIM],
+        mask: Option<Concept>,
+    ) {
         let d = key.len();
         let [hits, from, to, card, flags] = *code;
+        let hits = if mask == Some(Concept::Target) { 0 } else { hits & ((1 << rivals) - 1) };
+        let count = hits.count_ones() as f32;
         let mut target = [0.0f32; BELIEF_PER_OPP + OPPONENT_WIDTH];
         let (hands, board) = target.split_at_mut(BELIEF_PER_OPP);
-        let slots: Vec<usize> = (0..rivals).filter(|s| hits >> s & 1 == 1).collect();
-        for &s in &slots {
+        for s in (0..rivals).filter(|s| hits >> s & 1 == 1) {
             hands.iter_mut().zip(&belief[s * BELIEF_PER_OPP..]).for_each(|(m, &p)| *m = m.max(p));
-            board.iter_mut().zip(&obs[OPPONENT_AT + s * OPPONENT_WIDTH..]).for_each(|(m, &x)| *m += x / slots.len() as f32);
+            board.iter_mut().zip(&obs[OPPONENT_AT + s * OPPONENT_WIDTH..]).for_each(|(m, &x)| *m += x / count);
         }
+        self.target.add_to(&target, key);
+        // Row zero is learned too. Withholding an embedding must skip the addition entirely.
+        let mut add_row = |table: &[f32], at: u8| {
+            key.iter_mut().zip(&table[at as usize * d..][..d]).for_each(|(k, v)| *k += v);
+        };
+        if mask != Some(Concept::Progress) {
+            add_row(&self.color_from, from);
+            add_row(&self.color_to, to);
+        }
+        if mask != Some(Concept::Kind) {
+            add_row(&self.card, card);
+        }
+        let flags = flags & !mask.map_or(0, Concept::flags);
         let bits: [f32; FLAG_BITS] = std::array::from_fn(|b| (flags >> b & 1) as f32);
-        let row = |table: &[f32], at: u8| table[at as usize * d..][..d].to_vec();
-        for part in [
-            self.target.run(&target),
-            row(&self.color_from, from),
-            row(&self.color_to, to),
-            row(&self.card, card),
-            self.flags.run(&bits),
-        ] {
-            key.iter_mut().zip(part).for_each(|(k, v)| *k += v);
-        }
+        self.flags.add_to(&bits, key);
     }
 }
 
@@ -500,7 +513,7 @@ impl SuphxNet {
         let mut keys = self.act_proj.0.run(&flat);
         if let Some(fusion) = &self.fusion {
             for (key, &i) in keys.chunks_exact_mut(self.act_hidden).zip(&rows) {
-                fusion.add(key, &inputs.obs, &belief_probs, self.num_players - 1, &inputs.codes[i]);
+                fusion.add(key, &inputs.obs, &belief_probs, self.num_players - 1, &inputs.codes[i], mask);
             }
         }
         silu(&mut keys);
