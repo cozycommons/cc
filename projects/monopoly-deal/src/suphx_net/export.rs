@@ -1,14 +1,14 @@
-//! `MDSX2` datasets: decisions with the reply search's verdict on every move it played out.
+//! `MDSX2` and `MDSX3` datasets: decisions with the reply search's verdict on every move it played out.
 //!
 //! Little-endian, no padding. A 32-byte header:
 //!
 //! | offset | field | type |
 //! | --- | --- | --- |
-//! | 0 | magic `MDSX2` | `[u8; 5]` |
-//! | 5 | version, 2 | `u8` |
+//! | 0 | magic `MDSX2` or `MDSX3` | `[u8; 5]` |
+//! | 5 | version, 2 or 3 | `u8` |
 //! | 6 | ruleset, 0 Classic, 1 No Mercy | `u8` |
 //! | 7 | num_players, 2 to 4 | `u8` |
-//! | 8, 12, 16, 20 | obs_dim 256, act_dim 64, belief_dim 64, flags 0 | `u32` |
+//! | 8, 12, 16, 20 | obs_dim 256 or 304, act_dim 64, belief_dim 64, flags 0 | `u32` |
 //! | 24 | num_samples, 0 if the export did not finish | `u64` |
 //!
 //! Then `num_samples` records. Each has a 48-byte head:
@@ -26,11 +26,11 @@
 //! | 16, 24 | belief, belief_mask, target `i` in bit `i` | `u64` |
 //! | 32 | root_value, uncalibrated win odds after chosen_idx, `seat` first, then clockwise | `[f32; 4]` |
 //!
-//! and a body of `512 + 147 * n` bytes:
+//! and a body of `2 * obs_dim + 147 * n` bytes:
 //!
 //! | field | type |
 //! | --- | --- |
-//! | obs, `features_v2::encode_obs_v2` | `[f16; 256]` |
+//! | obs, `encode_obs_v2` or `encode_obs_v3` | `[f16; obs_dim]` |
 //! | actions, `features::encode_action` | `[[f16; 64]; n]` |
 //! | codes, `features_v2::encode_action_codes` | `[[u8; 5]; n]` |
 //! | search: mean_q `f32`, se_q `f32`, worlds `u16`, twin_id `u16` | `[12 bytes; n]` |
@@ -51,6 +51,8 @@ use std::{fs, io::Write, time::Instant};
 
 const MAGIC: &[u8; 5] = b"MDSX2";
 const VERSION: u8 = 2;
+const MAGIC_V3: &[u8; 5] = b"MDSX3";
+const VERSION_V3: u8 = 3;
 const WINNER_AT: usize = 9;
 /// Record flag: at least two moves were played out against each other.
 pub const SEARCHED: u16 = 1 << 1;
@@ -58,6 +60,8 @@ pub const SEARCHED: u16 = 1 << 1;
 pub const TIGHT_RACE: u16 = 1 << 2;
 
 struct Export {
+    /// The shard format is independent of the network playing the game.
+    v3: bool,
     seed: u64,
     first_game: usize,
     /// Enables opening sampling and sets the chance of trying a close second on a reaction.
@@ -186,9 +190,15 @@ impl Export {
         bytes.extend(bits(&mask).to_le_bytes());
         bytes.extend(root.iter().flat_map(|x| x.to_le_bytes()));
 
-        let mut obs = [0.0; OBS_DIM];
-        encode_obs_v2(state, seat, &mut obs);
-        put_half(bytes, &obs);
+        if self.v3 {
+            let mut obs = [0.0; OBS_DIM_V3];
+            encode_obs_v3(state, seat, &mut obs);
+            put_half(bytes, &obs);
+        } else {
+            let mut obs = [0.0; OBS_DIM];
+            encode_obs_v2(state, seat, &mut obs);
+            put_half(bytes, &obs);
+        }
         let mut row = [0.0; ACT_DIM];
         for &i in &kept {
             encode_action(state, seat, legal[i], &mut row);
@@ -241,9 +251,10 @@ impl Export {
 
     fn write(&self, bot: &DealFishBot, games: usize, threads: usize, out: &str) -> std::io::Result<u64> {
         let net = bot.net.as_deref().expect("the exporter needs a network");
-        let mut header = MAGIC.to_vec();
-        header.extend([VERSION, net.ruleset as u8, net.num_players as u8]);
-        header.extend([OBS_DIM as u32, ACT_DIM as u32, BELIEF_DIM as u32, 0].iter().flat_map(|x| x.to_le_bytes()));
+        let (magic, version, dim) = if self.v3 { (MAGIC_V3, VERSION_V3, OBS_DIM_V3) } else { (MAGIC, VERSION, OBS_DIM) };
+        let mut header = magic.to_vec();
+        header.extend([version, net.ruleset as u8, net.num_players as u8]);
+        header.extend([dim as u32, ACT_DIM as u32, BELIEF_DIM as u32, 0].iter().flat_map(|x| x.to_le_bytes()));
         header.extend(0u64.to_le_bytes());
         let mut file = fs::File::create(out)?;
         file.write_all(&header)?;
@@ -252,7 +263,7 @@ impl Export {
 }
 
 pub fn run_export(args: &[String]) -> Result<(), String> {
-    let usage = "export-gen2 <classic|no_mercy> <2..4> <games> <threads> <out.mdsx2> --model m.mdsw [--engine gen2] [--seed 20261228] [--first-game 0] [--eps 0.05] [--max-actions 128]";
+    let usage = "export-gen2 <classic|no_mercy> <2..4> <games> <threads> <out> --model m.mdsw [--v3] [--engine gen2] [--seed 20261228] [--first-game 0] [--eps 0.05] [--max-actions 128]";
     let [ruleset, players, games, threads, out, flags @ ..] = args else {
         return Err(usage.into());
     };
@@ -261,12 +272,15 @@ pub fn run_export(args: &[String]) -> Result<(), String> {
     }
     let ruleset = Ruleset::from_str(ruleset).ok_or(usage)?;
     let (players, games, threads): (usize, usize, usize) = (number(players)?, number(games)?, number(threads)?);
-    let mut export = Export { seed: 20_261_228, first_game: 0, eps: 0.05, max_actions: 128 };
+    let mut export = Export { v3: false, seed: 20_261_228, first_game: 0, eps: 0.05, max_actions: 128 };
     let (mut model, mut engine) = (None, "gen2");
-    for pair in flags.chunks(2) {
-        let [flag, value] = pair else {
-            return Err(usage.into());
-        };
+    let mut flags = flags.iter();
+    while let Some(flag) = flags.next() {
+        if flag == "--v3" {
+            export.v3 = true;
+            continue;
+        }
+        let value = flags.next().ok_or(usage)?;
         match flag.as_str() {
             "--model" => model = Some(value),
             "--engine" => engine = value,
@@ -326,7 +340,7 @@ mod tests {
     fn a_capped_halving_export_keeps_all_six_paired_estimates() {
         let net = SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 4, Quant::F32, 7)).unwrap();
         let bot = contender("gen3+halving+window=100", &Arc::new(net)).unwrap().bot;
-        let export = Export { seed: 5, first_game: 0, eps: 0.0, max_actions: 6 };
+        let export = Export { v3: false, seed: 5, first_game: 0, eps: 0.0, max_actions: 6 };
         for seed in 1..=40 {
             let s = GameState::new(Ruleset::Classic, 4, seed);
             let legal = s.legal_actions();
@@ -356,7 +370,7 @@ mod tests {
     fn search_columns_hold_paired_gains_over_the_first_choice() {
         let net = SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 2, Quant::F32, 7)).unwrap();
         let bot = contender("gen1+gap=0+pool+pass=4+drop=0.5", &Arc::new(net)).unwrap().bot;
-        let export = Export { seed: 5, first_game: 0, eps: 0.0, max_actions: 128 };
+        let export = Export { v3: false, seed: 5, first_game: 0, eps: 0.0, max_actions: 128 };
         let (mut checked, mut uneven, mut late, mut kept) = (0, 0, 0, 0);
         for seed in 1..=6 {
             let mut state = GameState::new(Ruleset::Classic, 2, seed);
@@ -395,7 +409,7 @@ mod tests {
     fn invalid_searches_keep_the_engine_pick_and_export_only_its_value() {
         let net = SuphxNet::from_bytes(&synthetic_model(Ruleset::Classic, 2, Quant::F32, 7)).unwrap();
         let bot = contender("gen2", &Arc::new(net)).unwrap().bot;
-        let export = Export { seed: 5, first_game: 3, eps: 1.0, max_actions: 128 };
+        let export = Export { v3: false, seed: 5, first_game: 3, eps: 1.0, max_actions: 128 };
         let state = GameState::new(Ruleset::Classic, 2, 5);
         let legal = state.legal_actions();
         let mut rating = bot.rate(&state, &legal, &[]);
@@ -488,11 +502,56 @@ mod tests {
     }
 
     #[test]
+    fn v3_flag_extends_only_the_observation_of_each_record() {
+        let base = std::env::temp_dir().join(format!("md-export-v3-{}", std::process::id()));
+        let model = base.with_extension("mdsw");
+        fs::write(&model, synthetic_model(Ruleset::Classic, 2, Quant::Int8PerRow, 7)).unwrap();
+        let run = |v3| {
+            let out = base.with_extension(if v3 { "mdsx3" } else { "mdsx2" });
+            let mut args = vec!["classic", "2", "1", "1", out.to_str().unwrap(), "--model", model.to_str().unwrap()];
+            if v3 {
+                args.push("--v3");
+            }
+            args.extend(["--seed", "5", "--engine", "gen1"]);
+            run_export(&args.into_iter().map(String::from).collect::<Vec<_>>()).unwrap();
+            let bytes = fs::read(&out).unwrap();
+            fs::remove_file(out).unwrap();
+            bytes
+        };
+        let (old, new) = (run(false), run(true));
+        fs::remove_file(model).unwrap();
+        assert_eq!(&old[..8], b"MDSX2\x02\x00\x02");
+        assert_eq!(&new[..8], b"MDSX3\x03\x00\x02");
+        assert_eq!(&old[8..12], &256u32.to_le_bytes());
+        assert_eq!(&new[8..12], &304u32.to_le_bytes());
+        assert_eq!(&new[12..32], &old[12..32]);
+        let count = u64::from_le_bytes(new[24..32].try_into().unwrap());
+        assert!(count > 0);
+        let state = GameState::new(Ruleset::Classic, 2, mix_seed(5, 1, 0));
+        let mut obs = [0.0; OBS_DIM_V3];
+        encode_obs_v3(&state, state.decision_player(), &mut obs);
+        let mut encoded = Vec::new();
+        put_half(&mut encoded, &obs);
+        assert_eq!(&new[32 + HEAD..32 + HEAD + 608], encoded);
+        let (mut a, mut b) = (32, 32);
+        for _ in 0..count {
+            let n = word(&new[b + 4..]);
+            assert_eq!(old[a..a + HEAD + 512], new[b..b + HEAD + 512]);
+            a += HEAD + 512;
+            b += HEAD + 608;
+            assert_eq!(old[a..a + 147 * n], new[b..b + 147 * n]);
+            a += 147 * n;
+            b += 147 * n;
+        }
+        assert_eq!((a, b), (old.len(), new.len()));
+    }
+
+    #[test]
     fn exported_records_are_clean_for_three_game_ids_and_do_not_depend_on_threads() {
         for (ruleset, players, cap, engine) in [(Ruleset::Classic, 3, 128, "gen1"), (Ruleset::NoMercy, 2, 6, "gen1+pool+pass=4+drop=1")] {
             let net = SuphxNet::from_bytes(&synthetic_model(ruleset, players, Quant::F32, 7)).unwrap();
             let bot = contender(engine, &Arc::new(net)).unwrap().bot;
-            let export = Export { seed: 5, first_game: 39, eps: 0.2, max_actions: cap };
+            let export = Export { v3: false, seed: 5, first_game: 39, eps: 0.2, max_actions: cap };
             let file = std::env::temp_dir().join(format!("mdsx2-{}-{players}", std::process::id()));
             let path = file.to_str().unwrap();
             let run = |threads| {

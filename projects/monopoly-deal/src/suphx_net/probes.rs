@@ -96,6 +96,14 @@ impl Concept {
             206 | 220 | 224 => Self::Shields,
             207..=219 | 255 => Self::Unseen,
             221 | 223 | 242..=243 => Self::Threat,
+            256..=265 | 303 => Self::Unseen,
+            266..=277 | 299 | 301 => Self::Sets,
+            278 => Self::Cards,
+            279..=280 | 282 => Self::Bank,
+            281 => Self::Cash,
+            283..=298 => Self::Shields,
+            300 => Self::Threat,
+            302 => Self::Stage,
             _ => return None,
         })
     }
@@ -151,16 +159,29 @@ impl<'a> Probe<'a> {
     /// What the network says with each group of features hidden in turn. Asking for all of them at once is
     /// faster than one by one, since they share a pass over the weights.
     pub(crate) fn without_each(&self, groups: &[Concept]) -> Vec<SuphxEval> {
-        let views: Vec<[f32; OBS_DIM]> = groups
+        let dim = self.net.obs_dim;
+        let views: Vec<_> = groups
             .iter()
-            .map(|&group| std::array::from_fn(|i| if Concept::observation(i) == Some(group) { 0.0 } else { self.inputs.obs[i] }))
+            .map(|&group| {
+                let mut obs = self.inputs.obs;
+                for (i, value) in obs[..dim].iter_mut().enumerate() {
+                    if Concept::observation(i) == Some(group) {
+                        *value = 0.0;
+                    }
+                }
+                obs
+            })
             .collect();
-        let changed: Vec<f32> = views.iter().filter(|&obs| *obs != self.inputs.obs).flatten().copied().collect();
+        let changed: Vec<f32> = views.iter()
+            .filter(|&obs| *obs != self.inputs.obs)
+            .flat_map(|obs| &obs[..dim])
+            .copied()
+            .collect();
         let trunks = self.net.trunk(&changed);
         let mut trunks = trunks.chunks_exact(self.net.hidden);
         let evals = groups.iter().zip(&views).map(|(&group, obs)| {
             let hidden = match *obs == self.inputs.obs {
-                true => self.hidden.get_or_init(|| self.net.trunk(&self.inputs.obs)).clone(),
+                true => self.hidden.get_or_init(|| self.net.trunk(&self.inputs.obs[..dim])).clone(),
                 false => trunks.next().expect("one for each changed view").to_vec(),
             };
             let mut inputs = Inputs { obs: *obs, ..self.inputs.clone() };
@@ -221,7 +242,7 @@ mod tests {
                     inputs.obs[i] = 0.0;
                 }
             }
-            assert_eq!(old.without(group), v1.heads(v1.trunk(&inputs.obs), &inputs, None));
+            assert_eq!(old.without(group), v1.heads(v1.trunk(&inputs.obs[..OBS_DIM]), &inputs, None));
         }
 
         let mut v2 = SuphxNet::from_bytes(&synthetic_v2(s.ruleset, s.num_players, Quant::F32, 7, 0.3)).unwrap();
@@ -238,11 +259,51 @@ mod tests {
         // Only the codes can change the score now. Check learned row zero as well as nonzero rows.
         probe.inputs.acts.fill([0.0; ACT_DIM]);
         probe.inputs.codes[0] = [1, 0, 2, 0, 255];
-        let eval = v2.heads(v2.trunk(&probe.inputs.obs), &probe.inputs, None);
+        let eval = v2.heads(v2.trunk(&probe.inputs.obs[..OBS_DIM]), &probe.inputs, None);
         for group in [Kind, Progress, Target, Money, Tactics] {
             let masked = probe.without(group);
             assert_eq!(masked.seat_win_probs, eval.seat_win_probs);
             assert_ne!(masked.action_logits[0], eval.action_logits[0], "{group:?}");
+        }
+    }
+
+    #[test]
+    fn mdsw3_ablation_masks_each_tail_slot_in_batched_views() {
+        use Concept::*;
+        let bytes = crate::suphx_net::tests::synthetic_v3(Ruleset::Classic, 2, Quant::Int8PerRow, 7);
+        let net = SuphxNet::from_bytes(&bytes).unwrap();
+        let state = GameState::new(net.ruleset, 2, 5);
+        let mut probe = Probe::new(&net, &state, &state.legal_actions());
+        // Isolate the tail and exercise even the slots that are empty at this table.
+        probe.inputs.obs[..OBS_DIM].fill(0.0);
+        probe.inputs.obs[OBS_DIM..].fill(1.0);
+        let groups = [Unseen, Sets, Cards, Bank, Cash, Shields, Threat, Stage, Hands];
+        for (group, masked) in groups.into_iter().zip(probe.without_each(&groups)) {
+            let mut expected = probe.inputs.clone();
+            let obs = &mut expected.obs;
+            match group {
+                Unseen => {
+                    obs[256..266].fill(0.0);
+                    obs[303] = 0.0;
+                }
+                Sets => {
+                    obs[266..278].fill(0.0);
+                    obs[299] = 0.0;
+                    obs[301] = 0.0;
+                }
+                Cards => obs[278] = 0.0,
+                Bank => {
+                    obs[279..281].fill(0.0);
+                    obs[282] = 0.0;
+                }
+                Cash => obs[281] = 0.0,
+                Shields => obs[283..299].fill(0.0),
+                Threat => obs[300] = 0.0,
+                Stage => obs[302] = 0.0,
+                Hands => {}
+                _ => unreachable!(),
+            }
+            assert_eq!(masked, net.heads(net.trunk(obs), &expected, None), "{group:?}");
         }
     }
 
@@ -260,7 +321,7 @@ mod tests {
         let net = SuphxNet::from_bytes(&model).unwrap();
         assert_eq!(net.act_hidden, d);
         let f = net.fusion.unwrap();
-        let obs = std::array::from_fn(|i| i as f32 / 271.0);
+        let obs: [f32; OBS_DIM] = std::array::from_fn(|i| i as f32 / 271.0);
         let belief = std::array::from_fn(|i| i as f32 / 95.0);
         for (mask, flags) in [
             (None, 255u8), (Some(Kind), 255), (Some(Progress), 237), (Some(Target), 243),
@@ -295,7 +356,7 @@ mod tests {
 
     #[test]
     fn groups_cover_the_encoder() {
-        assert!((0..OBS_DIM).all(|i| Concept::observation(i).is_some()));
+        assert!((0..OBS_DIM_V3).all(|i| Concept::observation(i).is_some()));
         assert_eq!(Concept::observation(64), Some(Concept::Sets));
         for seat in 0..4 {
             assert_eq!(Concept::observation(94 + seat * 28 + 26), Some(Concept::Threat));
