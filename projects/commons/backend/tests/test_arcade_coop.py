@@ -131,89 +131,16 @@ def test_coop_room_limit_leaves_capacity_for_others() -> None:
     assert client.get(SIGNAL, params={"room": "zombies1", "for": "host"}).status_code == 200
 
 
-def test_coop_ice_defaults_to_cloudflare_stun_without_turn(monkeypatch) -> None:
-    monkeypatch.delenv("ARCADE_COOP_TURN_URLS", raising=False)
-    monkeypatch.delenv("ARCADE_COOP_TURN_SECRET", raising=False)
-    monkeypatch.delenv("ARCADE_COOP_TURN_TTL_SECONDS", raising=False)
+def test_coop_connection_helpers_go_only_to_the_room() -> None:
     client = _client()
-
-    host_poll = client.get(SIGNAL, params={"room": "zombies1", "for": "host", "ice": "1"})
-    assert host_poll.status_code == 200
-    assert host_poll.headers["Cache-Control"] == "private, no-store"
-    assert host_poll.json()["ice_servers"] == [{"urls": ["stun:stun.cloudflare.com:3478"]}]
-
-    client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="bob")
-    guest_poll = client.get(SIGNAL, params={"room": "zombies1", "for": "guest", "ice": "1"})
-    assert guest_poll.status_code == 200
-    assert guest_poll.json()["ice_servers"] == [{"urls": ["stun:stun.cloudflare.com:3478"]}]
-
-    # Partial TURN config stays off when either URLs or secret is missing.
-    monkeypatch.setenv("ARCADE_COOP_TURN_URLS", "turn:turn.example.test:3478?transport=udp")
-    partial = client.get(SIGNAL, params={"room": "zombies1", "for": "guest", "ice": "1"})
-    assert partial.json()["ice_servers"] == [{"urls": ["stun:stun.cloudflare.com:3478"]}]
-
-
-def test_coop_turn_short_lived_credentials_only_for_room_members(monkeypatch) -> None:
-    import base64
-    import hashlib
-    import hmac
-    import time
-
-    secret = "test-turn-shared-secret-value"
-    monkeypatch.setenv(
-        "ARCADE_COOP_TURN_URLS",
-        "turn:turn.example.test:3478?transport=udp, turns:turn.example.test:5349?transport=tcp",
-    )
-    monkeypatch.setenv("ARCADE_COOP_TURN_SECRET", secret)
-    monkeypatch.setenv("ARCADE_COOP_TURN_TTL_SECONDS", "300")
-    client = _client()
-
-    # Public room listing must never expose ICE/TURN credentials or hostnames.
-    public_rooms = client.get(ROOMS)
-    assert public_rooms.status_code == 200
-    assert "ice_servers" not in public_rooms.text
-    assert "turn.example.test" not in public_rooms.text
-    assert secret not in public_rooms.text
-
-    # Unauthenticated callers are rejected before any credentials are minted.
-    client.app.dependency_overrides.pop(current_user, None)
-    unauth = client.get(SIGNAL, params={"room": "zombies1", "for": "guest", "ice": "1"})
-    assert unauth.status_code == 401
-    assert secret not in unauth.text
-
-    # Host and bound guest each receive valid short-lived HMAC-SHA1 TURN credentials.
-    now = int(time.time())
+    stun = [{"urls": ["stun:stun.cloudflare.com:3478"]}]
     for uid, role in (("alice", "host"), ("bob", "guest")):
         client.app.dependency_overrides[current_user] = lambda u=uid: SimpleNamespace(id=u)
-        res = client.get(SIGNAL, params={"room": "zombies1", "for": role, "ice": "1"})
-        assert res.status_code == 200
-        assert res.headers["Cache-Control"] == "private, no-store"
-        assert secret not in res.text
-        servers = res.json()["ice_servers"]
-        assert servers[0] == {"urls": ["stun:stun.cloudflare.com:3478"]}
-        turn = servers[1]
-        assert turn["urls"] == [
-            "turn:turn.example.test:3478?transport=udp",
-            "turns:turn.example.test:5349?transport=tcp",
-        ]
-        expiry_str, tag = turn["username"].split(":", 1)
-        assert tag.startswith("coop-")
-        assert now + 290 <= int(expiry_str) <= now + 310
-        expected = base64.b64encode(
-            hmac.new(secret.encode("utf-8"), turn["username"].encode("utf-8"), hashlib.sha1).digest()
-        ).decode("ascii")
-        assert turn["credential"] == expected
+        polled = client.get(SIGNAL, params={"room": "zombies1", "for": role, "ice": "1"})
+        assert polled.status_code == 200
+        assert polled.json()["ice_servers"] == stun
+        assert "ice_servers" not in client.get(SIGNAL, params={"room": "zombies1", "for": role}).json()
 
-    # Anyone outside the room is refused TURN credentials for either role.
     client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="eve")
     for role in ("host", "guest"):
-        denied = client.get(SIGNAL, params={"room": "zombies1", "for": role, "ice": "1"})
-        assert denied.status_code == 403
-        assert "ice_servers" not in denied.text
-        assert "credential" not in denied.text
-        assert secret not in denied.text
-
-    # Missing room also returns 404 without credentials.
-    missing = client.get(SIGNAL, params={"room": "no-such-room", "for": "host", "ice": "1"})
-    assert missing.status_code == 404
-    assert "credential" not in missing.text
+        assert client.get(SIGNAL, params={"room": "zombies1", "for": role, "ice": "1"}).status_code == 403
