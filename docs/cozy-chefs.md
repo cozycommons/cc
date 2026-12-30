@@ -4,11 +4,11 @@ Cozy Chefs (`/chefs`) is one app: kitchen planners that work out the heat
 through the meat, with one card on the home page. Sous vide
 (`/chefs/sousvide`, `docs/cozy-sous-vide.md`) was the first; oven roasting
 (`/chefs/roast`) is the second, and a steak cooked from frozen
-(`/chefs/frozen`) is the third. The old `/sousvide` page link redirects to
+(`/chefs/frozen`) and a whole roast fish (`/chefs/fish`) came next. The old `/sousvide` page link redirects to
 `/chefs/sousvide`, keeping its screen hash. Each technique is its own page and
 the first two share the sous vide heat model
-(`projects/commons/backend/sousvide/model.py`). The frozen steak has its own,
-which runs in the browser.
+(`projects/commons/backend/sousvide/model.py`). The frozen steak and the fish have
+their own, which run in the browser.
 
 ## Science & Sources
 
@@ -165,6 +165,36 @@ No published log of a frozen steak cooked only in a pan was found. Known limits:
   [Cook's Illustrated](https://www.americastestkitchen.com/cooksillustrated/how-tos/8741-the-science-of-cooking-frozen-steaks)
   took 18 to 22 (thickness not given), so the page quotes theirs.
 
+## Whole roast fish
+
+`/chefs/fish` takes a whole or butterflied fish's thickest part and a doneness, and
+gives the temperature to pull at, a time range at 425 °F and where to put the
+thermometer. The method and the two toppings come from
+[@brickitybrick.cooks' video](https://www.tiktok.com/@brickitybrick.cooks/video/7720382056894663950),
+which gives no amounts, roasting times or temperature for the fish.
+
+`projects/commons/web/src/chefs/fish.js` conducts heat from the surface to the center.
+A plan takes about a millisecond, so it runs in the page. The constants:
+
+| Constant | Value | Basis |
+| --- | --- | --- |
+| Cod | 0.515 W/(m K), 3650 J/(kg K), 1060 kg/m³ | Skipnes et al. (2007), through Blikra et al. |
+| Oven to fish | 30 W/(m² K), range 18 to 55 | 14 matches a foil-wrapped salmon fillet in a home oven, plus about 15 of radiation without foil. 55 was measured in a fan oven |
+| Shape | 0.25 for a whole fish, range 0 to 0.5; 0 butterflied | (thickness / width)², from a flounder to a slim round fish |
+| Surface | Held at or below 100 °C | Wet flesh, as in Blikra et al. |
+
+`fishEvidence.js` holds the measured cooks and `fish.test.js` replays them. Known limits:
+
+- No published temperature log of a whole fish in an oven was found. The measured pieces are
+  15 mm thick or less.
+- The two cod cooks come out 8 % fast with nothing fitted. The salmon set the oven's heat, so
+  it isn't a test.
+- America's Test Kitchen's 15 to 20 minutes for a 1½ to 2 lb fish at 500 °F gives no thickness.
+  The model gives 14 minutes at 1¼″ and 25 at 1¾″.
+- The climb during the rest isn't modelled, because no measurement of it for fish was found.
+  The plan pulls 5 °F short and asks for a second reading.
+- Bones, the belly cavity and evaporation below boiling are left out.
+
 ## Model compatibility
 
 The default v1 oven solver follows carryover for up to four hours, correcting
@@ -221,5 +251,6 @@ include a dry-rest control and the probe protocol needed before switching defaul
   `technique='sousvide'` and the bath as `equipment`, with no migration.
 - From frozen: predict the oven finish, log a thermometer to tune the pan, add a flip timer,
   and cover bone-in steaks and other cuts.
+- Fish: other oven temperatures, fillets, foil or salt crusts, and a thermometer log.
 - Microwave: the same solver with a heat source inside the outer 1 to 2 cm, a
   water-test wattage calibration, and standing time.
