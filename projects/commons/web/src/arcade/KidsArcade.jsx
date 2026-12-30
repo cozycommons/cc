@@ -206,9 +206,12 @@ function saveCachedBundle(games, owner) {
 function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaLabel, buttonRef, icon: Icon, says, children}) {
   const [hold, setHold] = useState('');
   const rafRef = useRef(null);
+  const activePointerRef = useRef(null);
+  const suppressClickRef = useRef(false);
   const nudged = useRef(nudge);
 
   const stop = useCallback(() => {
+    activePointerRef.current = null;
     if (!rafRef.current) return;
     cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
@@ -231,6 +234,7 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
     document.addEventListener('visibilitychange', stop);
     return () => {
       document.removeEventListener('visibilitychange', stop);
+      activePointerRef.current = null;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     };
@@ -250,6 +254,7 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
         return;
       }
       rafRef.current = null;
+      activePointerRef.current = null;
       setHold('');
       onComplete();
     };
@@ -257,9 +262,48 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
   }, [requireHold, onComplete]);
 
   const start = useCallback((event) => {
+    const isSecondary = event.isPrimary === false && (Boolean(event.pointerType) || event.pointerId !== 0);
+    if (isSecondary || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
+    if (!requireHold) {
+      suppressClickRef.current = true;
+      beginHold();
+      return;
+    }
+    if (rafRef.current) return;
+    activePointerRef.current = event.pointerId ?? null;
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without an active browser pointer.
+    }
     beginHold();
-  }, [beginHold]);
+  }, [requireHold, beginHold]);
+
+  const handlePointerMove = useCallback((event) => {
+    if (!rafRef.current) return;
+    if (activePointerRef.current !== null && event.pointerId !== activePointerRef.current) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!(rect.width > 0 || rect.height > 0)) return;
+    if (
+      event.clientX < rect.left - 18
+      || event.clientX > rect.right + 18
+      || event.clientY < rect.top - 18
+      || event.clientY > rect.bottom + 18
+    ) {
+      stop();
+    }
+  }, [stop]);
+
+  const handlePointerEnd = useCallback((event) => {
+    if (activePointerRef.current === null || event.pointerId === activePointerRef.current) stop();
+  }, [stop]);
+
+  const handleClick = useCallback(() => {
+    const suppressed = suppressClickRef.current;
+    suppressClickRef.current = false;
+    if (!requireHold && !suppressed) onComplete();
+  }, [requireHold, onComplete]);
 
   return (
     <button
@@ -268,9 +312,10 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
       className={className}
       aria-label={ariaLabel}
       onPointerDown={start}
-      onPointerUp={stop}
-      onPointerLeave={stop}
-      onPointerCancel={stop}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
+      onClick={handleClick}
       onBlur={stop}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
@@ -1350,6 +1395,7 @@ function KidsArcade({session}) {
   const gameLoading = reopening ? {stage: 'opening', at: 0, more: 'We are trying again.'}
     : loading.stage === 'stuck' ? {...loading, more: loading.midPlay ? 'The game stopped. You can try again.' : 'The game did not open this time. You can try again.'} : loading;
   const locked = Boolean(launch) && kidsSettings.hold_to_exit && ['ready', 'unsure'].includes(loading.stage);
+  const homeLocked = kidsSettings.hold_to_exit && loading.stage !== 'stuck';
   useGameEntry(Boolean(launch || openingId), () => {
     if (locked) setNudge((count) => count + 1);
     else exitGame();
@@ -1383,16 +1429,16 @@ function KidsArcade({session}) {
             </div>
           )}
           <HoldButton
-            requireHold={kidsSettings.hold_to_exit}
+            requireHold={homeLocked}
             nudge={nudge}
             onComplete={exitGame}
             className="kids-exit-btn"
-            ariaLabel={kidsSettings.hold_to_exit ? 'Hold to go back to Cozy Kids' : 'Back to Cozy Kids'}
+            ariaLabel={homeLocked ? 'Hold to go back to Cozy Kids' : 'Back to Cozy Kids'}
             icon={Home}
             says="to go home"
           >
             <Home size={21} className="kids-exit-glyph" aria-hidden="true" />
-            <span className="kids-exit-tip">{kidsSettings.hold_to_exit ? 'Hold' : 'Home'}</span>
+            <span className="kids-exit-tip">{homeLocked ? 'Hold' : 'Home'}</span>
           </HoldButton>
         </div>
       )}
