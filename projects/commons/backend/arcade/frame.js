@@ -735,7 +735,7 @@ function bindCoop(player, audioTap) {
         if (!held.has(code)) dispatchKey(code, false);
       }
       latchTimers.clear();
-      for (const code of [...held]) press(code, false, true);
+      for (const code of Array.from(held)) press(code, false, true);
       downAt.clear();
     };
 
@@ -777,7 +777,7 @@ function bindCoop(player, audioTap) {
             for (const code of msg.held) if (keys.has(code)) desired.add(code);
             const wasHeld = keys.has(msg.code) && (held.has(msg.code) || latchTimers.has(msg.code));
             for (const code of desired) if (!held.has(code)) press(code, true);
-            for (const code of [...held]) if (!desired.has(code)) press(code, false);
+            for (const code of Array.from(held)) if (!desired.has(code)) press(code, false);
             if (msg.tap === true && keys.has(msg.code) && !desired.has(msg.code) && !wasHeld) {
               press(msg.code, true);
               press(msg.code, false);

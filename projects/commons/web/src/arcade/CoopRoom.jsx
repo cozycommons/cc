@@ -434,7 +434,7 @@ export function CoopGuest({room, request}) {
         const sendState = (extra = null) => {
           if (channel.readyState !== 'open') return;
           seq += 1;
-          channel.send(JSON.stringify({...(extra || {}), held: [...held.keys()], seq}));
+          channel.send(JSON.stringify({...extra, held: [...held.keys()], seq}));
         };
         const scheduleResync = () => {
           clearTimeout(syncTimer);
