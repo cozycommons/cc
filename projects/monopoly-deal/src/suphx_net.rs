@@ -55,9 +55,9 @@
 //! `MDSW3` (version 3) keeps the fusion layers and extends the first linear layer to the 304 inputs
 //! from `features_v3.rs`. Both fused formats are written by `python/suphx/v2_export.py`.
 
-use crate::apex::{attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, Playouts, CERTAIN_WIN, WORLDS};
+use crate::apex::{action_kind, attack_targets, one_card_short, twin_key, ApexBot, MoveRatings, Phase, Playouts, CERTAIN_WIN, WORLDS};
 use crate::bots::Bot;
-use crate::cards::{CardKind, Color, Ruleset};
+use crate::cards::{CardCategory, CardKind, Color, Ruleset};
 use crate::cfr_subgame::{
     build_board_outcomes, evaluate_board_outcomes_batched, prior_from_read, BoardOutcome, ClassicJsnSubgame,
     DcfrConfig, RootAction, SubgameConfig,
@@ -68,7 +68,7 @@ use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::features_v2::{encode_action_codes, encode_obs_v2, CARD_BUCKETS, CODE_DIM, COLOR_CODES, FLAG_BITS};
 use crate::features_v3::{encode_obs_v3, OBS_DIM_V3};
 use crate::rng::Rng;
-use crate::state::{Action, GameState, PendingDecision, MAX_FLIPS_PER_TURN, MAX_PLAYERS};
+use crate::state::{Action, GameState, PendingDecision, PendingEffect, MAX_FLIPS_PER_TURN, MAX_PLAYERS};
 use crate::suphx::{BELIEF_DIM, BELIEF_PER_OPP};
 use std::sync::Arc;
 
@@ -298,6 +298,7 @@ struct Inputs {
 }
 
 pub struct SuphxNet {
+    pub version: u8,
     pub ruleset: Ruleset,
     pub num_players: usize,
     pub quant: Quant,
@@ -348,6 +349,7 @@ impl SuphxNet {
             (m, VERSION_V3) if m == MAGIC_V3 => (ObsKind::V3, OBS_DIM_V3, true),
             _ => return Err("unsupported MDSW magic or version".into()),
         };
+        let version = head[5];
         let ruleset = match head[6] {
             0 => Ruleset::Classic,
             1 => Ruleset::NoMercy,
@@ -378,6 +380,7 @@ impl SuphxNet {
 
         r.quant = quant;
         let net = Self {
+            version,
             ruleset,
             num_players,
             quant,
@@ -623,7 +626,17 @@ pub(crate) struct Upgrades {
     pub(crate) cfr_subgame: bool,
     /// Rank-based root prior and progressive paired replies instead of the fixed search.
     pub adaptive_search: bool,
+    /// Optional base policy weight override (preserves the x1.5 behind multiplier).
+    pub(crate) policy_weight_override: Option<f64>,
+    /// Opt-in No Mercy A4 rule: on last play with fresh flips and no debt settle, play Go Again over a non-winning quiet play.
+    pub(crate) a4_go_again_guard: bool,
+    /// Opt-in No Mercy J7 big-4 JSN guard: at 2 complete sets on jsn_count == 0, block DealBreaker, SuperSlyDeal, Repossession, or ToughLuck(Action).
+    pub(crate) j7_big4_guard: bool,
 }
+
+/// Master switch for automatic No Mercy 2P `MDSW3` search upgrades (`pw=0.28`, `a4`, `j7big4`).
+/// Swapping `no_mercy_2p.mdsw` back to `MDSW1` also reverts all three settings automatically.
+pub const ENABLE_NM2_V3_UPGRADES: bool = true;
 
 impl Upgrades {
     const WARY: Bar = Bar { margin: 0.01, errors: 1.0, gap: 0.05, in_odds: false };
@@ -638,12 +651,32 @@ impl Upgrades {
         drop: 2.0,
         cfr_subgame: false,
         adaptive_search: false,
+        policy_weight_override: None,
+        a4_go_again_guard: false,
+        j7_big4_guard: false,
     };
     pub(crate) const GEN1: Self = Self { endgame: Endgame::Replace, payments: true, ..Self::GEN0 };
     /// Without the standard error a real gain is no longer vetoed for being noisy. The gap weight comes from
     /// regressing long playouts on the score gap.
     pub(crate) const GEN2: Self = Self { bar: Self::FAIR, debt_bar: Self::FAIR, ..Self::GEN1 };
+    /// Release search profile for No Mercy 2P `MDSW3` models only.
+    pub(crate) const NM2_V3: Self = Self {
+        policy_weight_override: Some(0.28),
+        a4_go_again_guard: true,
+        j7_big4_guard: true,
+        ..Self::GEN2
+    };
     const FAIR: Bar = Bar { margin: 0.0, errors: 0.0, gap: 0.38, in_odds: true };
+
+    pub(crate) fn for_net(net: Option<&SuphxNet>) -> Self {
+        if ENABLE_NM2_V3_UPGRADES
+            && net.is_some_and(|n| n.ruleset == Ruleset::NoMercy && n.num_players == 2 && n.version == VERSION_V3)
+        {
+            Self::NM2_V3
+        } else {
+            Self::GEN2
+        }
+    }
 
     fn world_limit(self) -> usize {
         if self.gumbel_halving { FINAL_WORLDS } else { self.worlds.1 }
@@ -786,6 +819,7 @@ pub struct Rating {
     pub(crate) net: Option<Arc<SuphxNet>>,
     scores: Vec<f64>,
     adaptive_search: bool,
+    policy_weight_override: Option<f64>,
     calibration: (f64, f64),
     pub(crate) planner_wp: Vec<f64>,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -835,7 +869,7 @@ impl Rating {
                 *v = masked.action_logits[j];
             }
         }
-        let weight = DealFishBot::policy_weight(state, state.decision_player());
+        let weight = DealFishBot::policy_weight_with(state, state.decision_player(), self.policy_weight_override);
         let scores: Vec<_> = if self.adaptive_search {
             let old = adaptive::rank_terms(&self.twin, &self.eval.as_ref().unwrap().action_logits, weight);
             let new = adaptive::rank_terms(&self.twin, &logits, weight);
@@ -866,13 +900,14 @@ pub struct DealFishBot {
 
 impl DealFishBot {
     pub fn new(label: impl Into<String>, net: Option<Arc<SuphxNet>>, apex: ApexBot) -> Self {
+        let up = Upgrades::for_net(net.as_deref());
         Self {
             label: label.into(),
             net,
             apex,
             fast_rollout: None,
             rollout_temp: 0.0,
-            up: Upgrades::GEN2,
+            up,
         }
     }
 
@@ -896,11 +931,38 @@ impl DealFishBot {
         };
     }
 
+    /// Overrides the base policy weight (preserving the x1.5 behind multiplier). `None` keeps the default.
+    pub fn with_policy_weight_override(mut self, base: Option<f64>) -> Self {
+        self.up.policy_weight_override = base.filter(|w| w.is_finite() && *w >= 0.0);
+        self
+    }
+
+    /// Enables or disables the opt-in No Mercy A4 Go Again guard.
+    pub fn with_a4_go_again_guard(mut self, enabled: bool) -> Self {
+        self.up.a4_go_again_guard = enabled;
+        self
+    }
+
+    /// Enables or disables the opt-in No Mercy J7 big-4 JSN guard.
+    pub fn with_j7_big4_guard(mut self, enabled: bool) -> Self {
+        self.up.j7_big4_guard = enabled;
+        self
+    }
+
     /// Win-odds logit a move gains per nat of policy log-probability. The network beat ApexBot in No
     /// Mercy and from behind, and lost to it in the Classic race.
-    fn policy_weight(state: &GameState, seat: usize) -> f64 {
-        let base = if state.ruleset == Ruleset::NoMercy { 0.07 } else { 0.04 };
+    fn policy_weight_with(state: &GameState, seat: usize, override_base: Option<f64>) -> f64 {
+        let base = override_base.unwrap_or_else(|| if state.ruleset == Ruleset::NoMercy { 0.07 } else { 0.04 });
         base * if Phase::of(state, seat).behind { 1.5 } else { 1.0 }
+    }
+
+    #[cfg(test)]
+    fn policy_weight(state: &GameState, seat: usize) -> f64 {
+        Self::policy_weight_with(state, seat, None)
+    }
+
+    fn policy_weight_for(&self, state: &GameState, seat: usize) -> f64 {
+        Self::policy_weight_with(state, seat, self.up.policy_weight_override)
     }
 
     fn tactics(&self, s: &GameState, legal: &[Action], apex: &MoveRatings, eval: &SuphxEval, score: &mut [f64]) {
@@ -1383,12 +1445,12 @@ impl DealFishBot {
         let mut score: Vec<f64> = apex.utility.iter().map(|&u| self.apex.win_logit(state, u)).collect();
         let neural_prob = eval.as_ref().map(|e| pooled_policy(&apex.twin, &e.action_probs));
         if let Some(e) = eval.as_ref().filter(|_| self.up.adaptive_search) {
-            let terms = adaptive::rank_terms(&apex.twin, &e.action_logits, Self::policy_weight(state, seat));
+            let terms = adaptive::rank_terms(&apex.twin, &e.action_logits, self.policy_weight_for(state, seat));
             for (s, term) in score.iter_mut().zip(terms) {
                 *s += term;
             }
         } else if let Some(policy) = &neural_prob {
-            let terms = policy_terms(policy, Self::policy_weight(state, seat));
+            let terms = policy_terms(policy, self.policy_weight_for(state, seat));
             for (s, term) in score.iter_mut().zip(terms) {
                 *s += term;
             }
@@ -1473,6 +1535,74 @@ impl DealFishBot {
                 }
             }
         }
+        if mode == Mode::Search
+            && self.up.a4_go_again_guard
+            && state.ruleset == Ruleset::NoMercy
+            && matches!(state.decision, PendingDecision::MainTurn)
+            && !legal.iter().any(|a| matches!(a, Action::SettleDebt { .. }))
+            && state.plays_left == 1
+            && state.flips_left == MAX_FLIPS_PER_TURN
+            && sure.is_none()
+            && apex.utility.get(best).is_some_and(|u| u.abs() < CERTAIN_WIN)
+            && is_a4_quiet_play(state, legal[best])
+        {
+            let mut after = state.clone();
+            after.step(legal[best]);
+            if after.winner != Some(seat) {
+                if let Some(ga) = (0..legal.len())
+                    .filter(|&i| matches!(legal[i], Action::PlayGoAgain { .. }) && apex.twin[i] == i && !stale[i])
+                    .max_by(|&a, &b| score[a].total_cmp(&score[b]))
+                {
+                    if ga != best {
+                        let rest = (0..legal.len())
+                            .filter(|&j| j != ga)
+                            .map(|j| score[j])
+                            .fold(f64::NEG_INFINITY, f64::max);
+                        score[ga] = score[ga].max(rest + 0.01);
+                        best = ga;
+                        if study.as_ref().is_some_and(|s| !s.picks.contains(&ga)) {
+                            study = None;
+                        }
+                    }
+                    apex.deep[best] = true;
+                }
+            }
+        }
+        if mode == Mode::Search
+            && self.up.j7_big4_guard
+            && state.ruleset == Ruleset::NoMercy
+            && state.players[seat].complete_sets_count(&state.catalog) == 2
+        {
+            if let PendingDecision::RespondJsn { defender, jsn_count: 0, ref effect, .. } = state.decision {
+                if defender == seat
+                    && matches!(
+                        effect,
+                        PendingEffect::DealBreaker { .. }
+                            | PendingEffect::SuperSlyDeal { .. }
+                            | PendingEffect::Repossession
+                            | PendingEffect::ToughLuck { category: CardCategory::Action }
+                    )
+                {
+                    if let Some(jsn) = (0..legal.len())
+                        .filter(|&i| matches!(legal[i], Action::PlayJsn { .. }) && apex.twin[i] == i)
+                        .max_by(|&a, &b| score[a].total_cmp(&score[b]))
+                    {
+                        if jsn != best {
+                            let rest = (0..legal.len())
+                                .filter(|&j| j != jsn)
+                                .map(|j| score[j])
+                                .fold(f64::NEG_INFINITY, f64::max);
+                            score[jsn] = score[jsn].max(rest + 0.01);
+                            best = jsn;
+                            if study.as_ref().is_some_and(|s| !s.picks.contains(&jsn)) {
+                                study = None;
+                            }
+                        }
+                        apex.deep[best] = true;
+                    }
+                }
+            }
+        }
         // Only a finished game is certain, and then the planner knows better than the network.
         let settled = apex.utility.get(best).is_some_and(|u| u.abs() >= CERTAIN_WIN)
             || sure.is_some_and(|(i, _)| i == best);
@@ -1505,6 +1635,7 @@ impl DealFishBot {
             net: self.net.clone().filter(|_| eval.is_some() && !settled),
             scores: score,
             adaptive_search: self.up.adaptive_search,
+            policy_weight_override: self.up.policy_weight_override,
             calibration: (slope, bias),
             study,
             planner_wp: apex.utility.iter().map(|&u| from_logit(self.apex.win_logit(state, u))).collect(),
@@ -1541,6 +1672,27 @@ fn advance_playouts(
         Some(r) => games.advance_with_rollout(net, Some(r), picks, span),
         None => games.advance(net, picks, span),
     }
+}
+
+fn is_a4_quiet_play(state: &GameState, action: Action) -> bool {
+    if is_flip(action) || attack_targets(state, action).into_iter().any(|h| h) {
+        return false;
+    }
+    !matches!(
+        action_kind(state, action),
+        Some(
+            CardKind::Repossession
+                | CardKind::MarketCrash
+                | CardKind::SuperSlyDeal
+                | CardKind::DealBreaker
+                | CardKind::Yoink
+                | CardKind::UnfairTrade
+                | CardKind::TaxCollector
+                | CardKind::Heist
+                | CardKind::ToughLuck
+                | CardKind::GoAgain
+        )
+    )
 }
 
 fn cfr_action_hand_idx(action: Action) -> Option<u8> {
@@ -1813,6 +1965,7 @@ pub(crate) mod tests {
                     *x *= factor;
                 }
                 let mut bot = DealFishBot::new("test", Some(Arc::new(net)), ApexBot::new("", 0));
+                bot.up = Upgrades::GEN2;
                 let fixed = bot.rate(&s, &legal, &[]);
                 assert_eq!(fixed.study.is_some(), scale == 1.0, "{scale} {:?}", fixed.scores);
                 bot.up.adaptive_search = true;
@@ -2549,5 +2702,309 @@ pub(crate) mod tests {
                 assert_eq!(bits(&r.scores), bits(&r_other.scores));
             }
         }
+    }
+
+    #[test]
+    fn pw_override_and_a4_guard_default_off_and_trigger_only_when_enabled() {
+        use crate::cards::Color::*;
+        let bits = |xs: &[f64]| xs.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+
+        assert_eq!(Upgrades::GEN0.policy_weight_override, None);
+        assert_eq!(Upgrades::GEN1.policy_weight_override, None);
+        assert_eq!(Upgrades::GEN2.policy_weight_override, None);
+        assert!(!Upgrades::GEN0.a4_go_again_guard);
+        assert!(!Upgrades::GEN1.a4_go_again_guard);
+        assert!(!Upgrades::GEN2.a4_go_again_guard);
+        assert!(!Upgrades::GEN0.j7_big4_guard);
+        assert!(!Upgrades::GEN1.j7_big4_guard);
+        assert!(!Upgrades::GEN2.j7_big4_guard);
+
+        // Policy weight override matches default bit-for-bit when set to 0.07 in No Mercy,
+        // and preserves the x1.5 behind multiplier when overridden.
+        let s_ahead = GameState::new(Ruleset::NoMercy, 2, 11);
+        let s_behind = Board::new(Ruleset::NoMercy, 2)
+            .props(1, Brown, 2)
+            .props(1, Utility, 2)
+            .hand(0, &[CardKind::Money(1), CardKind::Money(2), CardKind::GoAgain])
+            .hidden(1, 3)
+            .done();
+        assert!(!Phase::of(&s_ahead, 0).behind);
+        assert!(Phase::of(&s_behind, 0).behind);
+
+        let base = fish(Ruleset::NoMercy, 2);
+        let same_pw = fish(Ruleset::NoMercy, 2).with_policy_weight_override(Some(0.07));
+        let high_pw = fish(Ruleset::NoMercy, 2).with_policy_weight_override(Some(0.28));
+        assert!((high_pw.policy_weight_for(&s_ahead, 0) - 0.28).abs() < 1e-12);
+        assert!((high_pw.policy_weight_for(&s_behind, 0) - 0.42).abs() < 1e-12);
+
+        for s in [&s_ahead, &s_behind] {
+            let legal = s.legal_actions();
+            let a = base.rate(s, &legal, &[]);
+            let b = same_pw.rate(s, &legal, &[]);
+            assert_eq!(a.best, b.best);
+            assert_eq!(a.win_prob.to_bits(), b.win_prob.to_bits());
+            assert_eq!(bits(&a.scores), bits(&b.scores));
+            assert_eq!(bits(&a.move_wp), bits(&b.move_wp));
+
+            let c = high_pw.rate(s, &legal, &[]);
+            let indices: Vec<_> = (0..legal.len()).filter(|&i| c.deep[i] && c.twin[i] == i).collect();
+            let acts: Vec<_> = indices.iter().map(|&i| legal[i]).collect();
+            let intact = high_pw.net.as_ref().unwrap().evaluate(s, 0, &acts);
+            let wp = c.masked_wp(s, &indices, &intact);
+            for (&i, v) in indices.iter().zip(wp) {
+                assert!((c.move_wp[i] - v).abs() < 1e-9);
+            }
+        }
+
+        // A4 guard triggers on No Mercy last play with fresh flips when quiet play leads,
+        // never triggers when off or when plays_left != 1 or when winning immediately.
+        let mut s_a4 = Board::new(Ruleset::NoMercy, 2)
+            .props(0, Brown, 1)
+            .hand(0, &[CardKind::Property(Brown), CardKind::GoAgain])
+            .hidden(1, 4)
+            .done();
+        s_a4.plays_left = 1;
+        let legal_a4 = s_a4.legal_actions();
+        let ga_idx = legal_a4.iter().position(|a| matches!(a, Action::PlayGoAgain { .. })).unwrap();
+        let mut net = SuphxNet::from_bytes(&synthetic_model(Ruleset::NoMercy, 2, Quant::F32, 3)).unwrap();
+        net.scorer.1.weight.fill(0.0);
+        net.scorer.1.bias.fill(0.0);
+        let net = Arc::new(net);
+        let off = DealFishBot::new("off", Some(net.clone()), ApexBot::new("apex", 0));
+        let on = DealFishBot::new("on", Some(net.clone()), ApexBot::new("apex", 0)).with_a4_go_again_guard(true);
+
+        let r_off = off.rate(&s_a4, &legal_a4, &[]);
+        let r_on = on.rate(&s_a4, &legal_a4, &[]);
+        assert!(is_a4_quiet_play(&s_a4, legal_a4[r_off.best]) || r_off.best == ga_idx);
+        assert_eq!(legal_a4[r_on.best], legal_a4[ga_idx]);
+        assert!(r_on.deep[r_on.best] && r_on.move_wp[r_on.best] == r_on.win_prob);
+        assert!(r_on.move_wp.iter().all(|p| *p > 0.0 && *p <= r_on.win_prob));
+
+        // Information-set safety of A4 guard.
+        let other_a4 = s_a4.determinize(0, &mut Rng::from_seed(77));
+        let r_other = on.rate(&other_a4, &legal_a4, &[]);
+        assert_eq!((r_on.best, r_on.win_prob.to_bits()), (r_other.best, r_other.win_prob.to_bits()));
+        assert_eq!(bits(&r_on.scores), bits(&r_other.scores));
+
+        // Does NOT trigger when plays_left == 2 or flips_left < MAX_FLIPS_PER_TURN.
+        let mut s_two = s_a4.clone();
+        s_two.plays_left = 2;
+        assert_eq!(on.rate(&s_two, &s_two.legal_actions(), &[]).best, off.rate(&s_two, &s_two.legal_actions(), &[]).best);
+        let mut s_flipped = s_a4.clone();
+        s_flipped.flips_left = MAX_FLIPS_PER_TURN - 1;
+        assert_eq!(on.rate(&s_flipped, &legal_a4, &[]).best, r_off.best);
+
+        // Does NOT override an immediate winning quiet play.
+        let mut s_win = Board::new(Ruleset::NoMercy, 2)
+            .props(0, Brown, 2)
+            .props(0, Utility, 2)
+            .props(0, DarkBlue, 1)
+            .hand(0, &[CardKind::Property(DarkBlue), CardKind::GoAgain])
+            .hidden(1, 3)
+            .done();
+        s_win.plays_left = 1;
+        let win_legal = s_win.legal_actions();
+        let r_win = on.rate(&s_win, &win_legal, &[]);
+        assert_eq!(win_legal[r_win.best], Action::PlayProperty { hand_idx: 0, color: DarkBlue });
+
+        // Quiet-play classifier matches alpha_forks.py on attack/non-quiet vs quiet actions.
+        let s_mix = Board::new(Ruleset::NoMercy, 2)
+            .props(1, Brown, 2)
+            .hand(0, &[CardKind::Money(1), CardKind::DealBreaker, CardKind::GoAgain, CardKind::ToughLuck])
+            .hidden(1, 3)
+            .done();
+        assert!(is_a4_quiet_play(&s_mix, Action::BankCard { hand_idx: 0 }));
+        assert!(is_a4_quiet_play(&s_mix, Action::EndTurn));
+        assert!(!is_a4_quiet_play(&s_mix, Action::BankCard { hand_idx: 1 }));
+        assert!(!is_a4_quiet_play(&s_mix, Action::PlayDealBreaker { hand_idx: 1, target: 1, color: Brown }));
+        assert!(!is_a4_quiet_play(&s_mix, Action::PlayGoAgain { hand_idx: 2 }));
+        assert!(!is_a4_quiet_play(&s_mix, Action::BankCard { hand_idx: 2 }));
+        assert!(!is_a4_quiet_play(&s_mix, Action::BankCard { hand_idx: 3 }));
+    }
+
+    #[test]
+    fn j7_big4_guard_triggers_only_on_exact_locked_condition() {
+        use crate::cards::Color::*;
+        let bits = |xs: &[f64]| xs.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+
+        let make_state = |ruleset: Ruleset, sets: usize, jsn_count: u8, defender: usize, effect: PendingEffect| {
+            let mut b = Board::new(ruleset, 2)
+                .hand(0, &[CardKind::JustSayNo, CardKind::Money(2)])
+                .hidden(1, 4);
+            if sets >= 1 {
+                b = b.props(0, Brown, 2);
+            }
+            if sets >= 2 {
+                b = b.props(0, Utility, 2);
+            }
+            let mut s = b.done();
+            s.active_player = if defender == 0 { 1 } else { 0 };
+            s.decision = PendingDecision::RespondJsn {
+                attacker: 1 - defender,
+                defender,
+                whose_turn: 0,
+                jsn_count,
+                passed: 0,
+                effect,
+            };
+            s
+        };
+
+        // Construct a network that strongly favors AcceptEffect on a given JSN decision.
+        let accept_biased_bots = |s: &GameState| -> (DealFishBot, DealFishBot) {
+            let legal = s.legal_actions();
+            let acc_idx = legal.iter().position(|a| matches!(a, Action::AcceptEffect)).unwrap();
+            let jsn_idx = legal.iter().position(|a| matches!(a, Action::PlayJsn { .. })).unwrap();
+            let mut net = SuphxNet::from_bytes(&synthetic_model(s.ruleset, 2, Quant::F32, 13)).unwrap();
+            let logits = net.evaluate(s, 0, &legal).action_logits;
+            if logits[acc_idx] <= logits[jsn_idx] {
+                for w in &mut net.scorer.1.weight {
+                    *w = -*w;
+                }
+            }
+            for w in net.scorer.1.weight.iter_mut().chain(&mut net.scorer.1.bias) {
+                *w *= 20.0;
+            }
+            let net = Arc::new(net);
+            let off = DealFishBot::new("off", Some(net.clone()), ApexBot::new("apex", 0))
+                .with_policy_weight_override(Some(5.0))
+                .with_j7_big4_guard(false);
+            let on = DealFishBot::new("on", Some(net), ApexBot::new("apex", 0))
+                .with_policy_weight_override(Some(5.0))
+                .with_j7_big4_guard(true);
+            (off, on)
+        };
+
+        // Exact 4 locked threats MUST be blocked when guard is enabled at 2 sets, jsn_count=0, NoMercy.
+        let locked_big4 = [
+            PendingEffect::DealBreaker { color: Brown },
+            PendingEffect::SuperSlyDeal { color: Utility },
+            PendingEffect::Repossession,
+            PendingEffect::ToughLuck { category: CardCategory::Action },
+        ];
+        for effect in locked_big4 {
+            let s = make_state(Ruleset::NoMercy, 2, 0, 0, effect.clone());
+            assert_eq!(s.players[0].complete_sets_count(&s.catalog), 2);
+            let legal = s.legal_actions();
+            let (off, on) = accept_biased_bots(&s);
+            let r_off = off.rate(&s, &legal, &[]);
+            assert!(matches!(legal[r_off.best], Action::AcceptEffect), "precondition failed for {effect:?}");
+            let r_on = on.rate(&s, &legal, &[]);
+            assert!(matches!(legal[r_on.best], Action::PlayJsn { .. }), "guard did not block {effect:?}");
+            assert!(r_on.deep[r_on.best] && r_on.move_wp[r_on.best] == r_on.win_prob);
+            assert!(r_on.move_wp.iter().all(|p| *p > 0.0 && *p <= r_on.win_prob));
+
+            // Information-set safety.
+            let other = s.determinize(0, &mut Rng::from_seed(55));
+            let r_other = on.rate(&other, &legal, &[]);
+            assert_eq!((r_on.best, r_on.win_prob.to_bits()), (r_other.best, r_other.win_prob.to_bits()));
+            assert_eq!(bits(&r_on.scores), bits(&r_other.scores));
+        }
+
+        // Untouched effects at 2 sets, jsn_count=0, NoMercy MUST remain bit-identical to guard-off.
+        let untouched = [
+            PendingEffect::MarketCrash,
+            PendingEffect::Heist,
+            PendingEffect::TaxCollector,
+            PendingEffect::UnfairTrade,
+            PendingEffect::ForcedDebt,
+            PendingEffect::ChargeRent { amount: 8 },
+            PendingEffect::Yoink { amount: 4 },
+            PendingEffect::ToughLuck { category: CardCategory::Money },
+            PendingEffect::ToughLuck { category: CardCategory::Property },
+        ];
+        for effect in untouched {
+            let s = make_state(Ruleset::NoMercy, 2, 0, 0, effect.clone());
+            let legal = s.legal_actions();
+            let (off, on) = accept_biased_bots(&s);
+            let r_off = off.rate(&s, &legal, &[]);
+            let r_on = on.rate(&s, &legal, &[]);
+            assert_eq!(r_off.best, r_on.best, "unexpected trigger on {effect:?}");
+            assert_eq!(r_off.win_prob.to_bits(), r_on.win_prob.to_bits(), "{effect:?}");
+            assert_eq!(bits(&r_off.scores), bits(&r_on.scores), "{effect:?}");
+            assert_eq!(bits(&r_off.move_wp), bits(&r_on.move_wp), "{effect:?}");
+        }
+
+        // Must NEVER trigger on jsn_count > 0, defender != seat, < 2 complete sets, or Classic ruleset.
+        let excluded_states = [
+            ("jsn_count=1", make_state(Ruleset::NoMercy, 2, 1, 0, PendingEffect::DealBreaker { color: Brown })),
+            ("jsn_count=2", make_state(Ruleset::NoMercy, 2, 2, 0, PendingEffect::DealBreaker { color: Brown })),
+            ("attacker_counter", make_state(Ruleset::NoMercy, 2, 1, 1, PendingEffect::DealBreaker { color: Brown })),
+            ("sets=1", make_state(Ruleset::NoMercy, 1, 0, 0, PendingEffect::DealBreaker { color: Brown })),
+            ("sets=0", make_state(Ruleset::NoMercy, 0, 0, 0, PendingEffect::Repossession)),
+            ("classic_2p", make_state(Ruleset::Classic, 2, 0, 0, PendingEffect::DealBreaker { color: Brown })),
+        ];
+        for (label, s) in excluded_states {
+            let legal = s.legal_actions();
+            let (off, on) = accept_biased_bots(&s);
+            let r_off = off.rate(&s, &legal, &[]);
+            let r_on = on.rate(&s, &legal, &[]);
+            assert_eq!(r_off.best, r_on.best, "unexpected trigger on {label}");
+            assert_eq!(r_off.win_prob.to_bits(), r_on.win_prob.to_bits(), "{label}");
+            assert_eq!(bits(&r_off.scores), bits(&r_on.scores), "{label}");
+            assert_eq!(bits(&r_off.move_wp), bits(&r_on.move_wp), "{label}");
+        }
+    }
+
+    #[test]
+    fn release_upgrades_activate_only_for_nomercy_2p_v3_and_other_modes_are_bit_identical() {
+        let bits = |xs: &[f64]| xs.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+
+        // None -> GEN2.
+        assert_eq!(Upgrades::for_net(None), Upgrades::GEN2);
+        assert_eq!(DealFishBot::new("none", None, ApexBot::new("apex", 0)).up, Upgrades::GEN2);
+
+        // Classic 2P/3P/4P (v1/v2/v3), No Mercy 3P/4P (v1/v2/v3), and No Mercy 2P (v1/v2) -> 100% GEN2 bit-identical.
+        let non_nm2_v3_tables = [
+            (Ruleset::Classic, 2, 1u8),
+            (Ruleset::Classic, 2, 2u8),
+            (Ruleset::Classic, 2, 3u8),
+            (Ruleset::Classic, 3, 1u8),
+            (Ruleset::Classic, 3, 3u8),
+            (Ruleset::Classic, 4, 1u8),
+            (Ruleset::Classic, 4, 3u8),
+            (Ruleset::NoMercy, 3, 1u8),
+            (Ruleset::NoMercy, 3, 3u8),
+            (Ruleset::NoMercy, 4, 1u8),
+            (Ruleset::NoMercy, 4, 3u8),
+            (Ruleset::NoMercy, 2, 1u8),
+            (Ruleset::NoMercy, 2, 2u8),
+        ];
+        for (ruleset, players, ver) in non_nm2_v3_tables {
+            let bytes = match ver {
+                1 => synthetic_model(ruleset, players, Quant::F32, 7),
+                2 => synthetic_v2(ruleset, players, Quant::F32, 7, 0.2),
+                3 => synthetic_v3(ruleset, players, Quant::F32, 7),
+                _ => unreachable!(),
+            };
+            let net = Arc::new(SuphxNet::from_bytes(&bytes).unwrap());
+            assert_eq!(net.version, ver);
+            assert_eq!(Upgrades::for_net(Some(&net)), Upgrades::GEN2, "{ruleset:?} {players}p v{ver}");
+
+            let bot = DealFishBot::new("auto", Some(net.clone()), ApexBot::new("apex", 0));
+            assert_eq!(bot.up, Upgrades::GEN2, "{ruleset:?} {players}p v{ver}");
+            let mut explicit_gen2 = DealFishBot::new("gen2", Some(net), ApexBot::new("apex", 0));
+            explicit_gen2.up = Upgrades::GEN2;
+
+            let s = GameState::new(ruleset, players, 19);
+            let legal = s.legal_actions();
+            let a = bot.rate(&s, &legal, &[]);
+            let b = explicit_gen2.rate(&s, &legal, &[]);
+            assert_eq!(a.best, b.best);
+            assert_eq!(a.win_prob.to_bits(), b.win_prob.to_bits());
+            assert_eq!(bits(&a.scores), bits(&b.scores));
+            assert_eq!(bits(&a.move_wp), bits(&b.move_wp));
+        }
+
+        // No Mercy 2P v3 -> Upgrades::NM2_V3 when ENABLE_NM2_V3_UPGRADES is true.
+        let nm2_v3 = Arc::new(SuphxNet::from_bytes(&synthetic_v3(Ruleset::NoMercy, 2, Quant::F32, 7)).unwrap());
+        assert_eq!(nm2_v3.version, 3);
+        let expected = if ENABLE_NM2_V3_UPGRADES { Upgrades::NM2_V3 } else { Upgrades::GEN2 };
+        assert_eq!(Upgrades::for_net(Some(&nm2_v3)), expected);
+        assert_eq!(Upgrades::NM2_V3.policy_weight_override, Some(0.28));
+        assert!(Upgrades::NM2_V3.a4_go_again_guard);
+        assert!(Upgrades::NM2_V3.j7_big4_guard);
+        let auto_bot = DealFishBot::new("auto", Some(nm2_v3.clone()), ApexBot::new("apex", 0));
+        assert_eq!(auto_bot.up, expected);
     }
 }

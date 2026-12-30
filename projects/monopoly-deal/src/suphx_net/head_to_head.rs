@@ -27,6 +27,15 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
             "gen3" => up = Upgrades { gumbel_halving: true, ..Upgrades::GEN2 },
             "halving" => up.gumbel_halving = true,
             "cfr" if part == "cfr" => up.cfr_subgame = true,
+            "a4" if part == "a4" => up.a4_go_again_guard = true,
+            "j7big4" if part == "j7big4" => up.j7_big4_guard = true,
+            "pw" => {
+                let w = number()?;
+                if !w.is_finite() || w < 0.0 {
+                    return Err(format!("bad value in {part}: pw must be finite and >= 0"));
+                }
+                up.policy_weight_override = Some(w);
+            }
             "rollout" => {
                 if value.is_empty() {
                     return Err(format!("missing path in {part}"));
@@ -467,5 +476,63 @@ mod tests {
         let _ = fs::remove_file(&good_path);
         let _ = fs::remove_file(&bad_rules_path);
         let _ = fs::remove_file(&bad_players_path);
+    }
+
+    #[test]
+    fn contender_parses_pw_a4_and_j7big4_opt_in_flags() {
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let net = Arc::new(SuphxNet::from_bytes(&synthetic_model(Ruleset::NoMercy, 2, Quant::F32, 3)).unwrap());
+        let plain = contender("gen2", &net).unwrap();
+        assert_eq!(plain.bot.up, Upgrades::GEN2);
+        assert_eq!(plain.bot.up.policy_weight_override, None);
+        assert!(!plain.bot.up.a4_go_again_guard);
+        assert!(!plain.bot.up.j7_big4_guard);
+
+        let pw14 = contender("gen2+pw=0.14", &net).unwrap();
+        assert_eq!(pw14.bot.up, Upgrades { policy_weight_override: Some(0.14), ..Upgrades::GEN2 });
+        let pw28_a4_j7 = contender("gen2+pw=0.28+a4+j7big4", &net).unwrap();
+        assert_eq!(pw28_a4_j7.bot.up, Upgrades::NM2_V3);
+        let j7_only = contender("gen2+j7big4", &net).unwrap();
+        assert_eq!(j7_only.bot.up, Upgrades { j7_big4_guard: true, ..Upgrades::GEN2 });
+
+        // Even with an MDSW3 No Mercy 2P network, explicit `contender("gen2", ...)` stays pure GEN2,
+        // while `contender("gen2+pw=0.28+a4+j7big4", ...)` matches `DealFishBot::new` bit-for-bit.
+        let v3_net = Arc::new(SuphxNet::from_bytes(&crate::suphx_net::tests::synthetic_v3(Ruleset::NoMercy, 2, Quant::F32, 3)).unwrap());
+        let explicit_v3_gen2 = contender("gen2", &v3_net).unwrap();
+        assert_eq!(explicit_v3_gen2.bot.up, Upgrades::GEN2);
+        let explicit_v3_cand = contender("gen2+pw=0.28+a4+j7big4", &v3_net).unwrap();
+        let auto_v3 = DealFishBot::new("auto", Some(v3_net.clone()), ApexBot::new("planner", 0));
+        assert_eq!(explicit_v3_cand.bot.up, auto_v3.up);
+
+        let pw07 = contender("gen2+pw=0.07", &net).unwrap();
+        for seed in [3, 29, 97] {
+            let s = GameState::new(Ruleset::NoMercy, 2, seed);
+            let legal = s.legal_actions();
+            let a = plain.bot.rate(&s, &legal, &[]);
+            let b = pw07.bot.rate(&s, &legal, &[]);
+            assert_eq!(a.best, b.best);
+            assert_eq!(bits(&a.scores), bits(&b.scores));
+            assert_eq!(bits(&a.move_wp), bits(&b.move_wp));
+            assert_eq!(a.win_prob.to_bits(), b.win_prob.to_bits());
+
+            let c = explicit_v3_cand.bot.rate(&s, &legal, &[]);
+            let d = auto_v3.rate(&s, &legal, &[]);
+            assert_eq!(c.best, d.best);
+            assert_eq!(bits(&c.scores), bits(&d.scores));
+            assert_eq!(bits(&c.move_wp), bits(&d.move_wp));
+            assert_eq!(c.win_prob.to_bits(), d.win_prob.to_bits());
+        }
+
+        for bad in [
+            "gen2+pw=",
+            "gen2+pw=-0.1",
+            "gen2+pw=nan",
+            "gen2+pw=inf",
+            "gen2+pw=abc",
+            "gen2+a4=1",
+            "gen2+j7big4=1",
+        ] {
+            assert!(contender(bad, &net).is_err(), "{bad}");
+        }
     }
 }
