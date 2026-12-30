@@ -420,4 +420,110 @@ describe('CoopHost', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Try again'})); });
     expect(postedToFrame).toHaveLength(4);
   });
+
+  it('shows a non-blocking restart hint when the server forgets a live room and clears it on disconnect', async () => {
+    vi.useFakeTimers();
+    const channels = [];
+    vi.stubGlobal('MessageChannel', class {
+      constructor() {
+        this.port1 = {postMessage: vi.fn(), close: vi.fn()};
+        this.port2 = data => this.port1.onmessage({data});
+        channels.push(this);
+      }
+    });
+    const player = {current: {contentWindow: {postMessage: vi.fn()}}};
+    let restarted = false;
+    const request = vi.fn(async (_path, method) => {
+      if (restarted) throw new Error('Unknown co-op room');
+      return method === 'POST' ? {seq: 1} : {messages: [{kind: 'answer', payload: {sdp: 'answer'}}], next: 2};
+    });
+    const onRoomGone = vi.fn();
+    render(<CoopHost room="room" player={player} origin="https://play.example.test" request={request} onRoomGone={onRoomGone} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const [{port2: send}] = channels;
+    await act(async () => { await send({type: 'offer', sdp: 'offer'}); await send({type: 'connected'}); });
+
+    restarted = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(screen.getByRole('status')).toHaveTextContent('Player 2 connected');
+    expect(screen.getByText(/Server restarted/i)).toHaveTextContent(/New invite link/i);
+    expect(onRoomGone).not.toHaveBeenCalled();
+
+    await act(async () => { await send({type: 'closed'}); await vi.advanceTimersByTimeAsync(0); });
+    expect(onRoomGone).toHaveBeenCalledExactlyOnceWith('room');
+  });
+
+  it('trickles ICE candidates for host and guest immediately without 5s gather stall and surfaces NAT/ICE failure', async () => {
+    vi.useFakeTimers();
+    const peers = [];
+    class TricklePeer {
+      constructor(config) {
+        this.config = config;
+        this.close = vi.fn();
+        this.addedIce = [];
+        peers.push(this);
+      }
+      async setRemoteDescription(desc) { this.remoteDescription = desc; }
+      async createAnswer() { return {type: 'answer', sdp: 'guest-trickle-answer'}; }
+      // Never fires null candidate synchronously — verifies we do NOT stall for 5s!
+      async setLocalDescription(answer) { this.localDescription = answer; }
+      async addIceCandidate(c) { this.addedIce.push(c); }
+    }
+    vi.stubGlobal('RTCPeerConnection', TricklePeer);
+
+    const posted = [];
+    const request = vi.fn(async (path, method, body) => {
+      if (method === 'POST') {
+        posted.push(body);
+        return {ok: true, seq: posted.length + 2};
+      }
+      return {
+        messages: [
+          {from: 'host', kind: 'offer', payload: {sdp: 'host-trickle-offer', attempt: 'att1'}},
+          {from: 'host', kind: 'ice', payload: {candidate: {candidate: 'host-cand-1', sdpMid: '0'}, attempt: 'att1'}},
+        ],
+        next: 2,
+        ice_servers: STUN,
+      };
+    });
+
+    render(<CoopGuest room="zombies1" request={request} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', {name: 'Join as Player 2'}));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(peers).toHaveLength(1);
+    // Answer posted immediately at t=0ms (no 5000ms ICE gather stall).
+    expect(posted.some(p => p.kind === 'answer' && p.payload.sdp === 'guest-trickle-answer')).toBe(true);
+    // Host ICE candidate delivered alongside offer was applied.
+    expect(peers[0].addedIce).toEqual([{candidate: 'host-cand-1', sdpMid: '0'}]);
+
+    // Guest trickles a local ICE candidate.
+    await act(async () => {
+      peers[0].onicecandidate({candidate: {toJSON: () => ({candidate: 'guest-cand-1', sdpMid: '0'})}});
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(posted.some(p => p.kind === 'ice' && p.payload.candidate.candidate === 'guest-cand-1')).toBe(true);
+
+    // Guest input sends full state + monotonic seq.
+    const sentFrames = [];
+    const channel = {readyState: 'open', send: vi.fn(msg => sentFrames.push(JSON.parse(msg)))};
+    await act(async () => {
+      peers[0].ondatachannel({channel});
+      channel.onopen();
+    });
+    const video = screen.getByLabelText('Player 2 game');
+    fireEvent.keyDown(video, {code: 'KeyW'});
+    fireEvent.keyUp(video, {code: 'KeyW'});
+    expect(sentFrames[0]).toMatchObject({code: 'KeyW', down: true, held: ['KeyW'], seq: 1});
+    expect(sentFrames[1]).toMatchObject({code: 'KeyW', down: false, held: [], seq: 2});
+
+    // NAT/ICE failure surfaces an actionable diagnostic.
+    peers[0].iceConnectionState = 'failed';
+    await act(async () => {
+      peers[0].oniceconnectionstatechange();
+    });
+    expect(screen.getByRole('status')).toHaveTextContent(/lost|NAT|ICE/i);
+  });
 });

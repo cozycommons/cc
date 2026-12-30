@@ -62,6 +62,8 @@ class Bo1RelayLimits:
     controls_per_s: float = 20.0
     control_burst: int = 40
     max_control_drops: int = 100
+    # Per-peer idle read timeout; live clients stay connected via datagrams or {"type":"ping"} keepalives.
+    idle_s: float = 60.0
     # Longer than the 15 s after which a game itself gives up on a silent peer.
     write_timeout_s: float = 25.0
 
@@ -283,7 +285,14 @@ class Bo1Relay:
 
     async def _read(self, peer: Bo1Peer) -> None:
         while peer.closing is None:
-            message = await peer.websocket.receive()
+            if self.limits.idle_s > 0:
+                try:
+                    message = await asyncio.wait_for(peer.websocket.receive(), self.limits.idle_s)
+                except asyncio.TimeoutError:
+                    peer.close(4408, "idle")
+                    return
+            else:
+                message = await peer.websocket.receive()
             if message["type"] == "websocket.disconnect":
                 return
             data = message.get("bytes")

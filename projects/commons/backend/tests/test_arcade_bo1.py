@@ -498,28 +498,42 @@ def test_bo1_room_expiry_and_host_grace_cleanup(bo1):
 
 
 @pytest.mark.asyncio
-async def test_bo1_relay_keeps_a_host_that_plays_only_bots_and_sends_nothing(monkeypatch):
-    class SilentWebSocket:
+async def test_bo1_relay_keeps_a_host_that_plays_only_bots_alive_with_pings():
+    class PingWebSocket:
         def __init__(self):
-            self.gone = asyncio.Event()
+            self.incoming: asyncio.Queue[dict] = asyncio.Queue()
+            self.sent_text: asyncio.Queue[str] = asyncio.Queue()
+            self.closed: tuple[int, str] | None = None
 
         async def receive(self) -> dict:
-            await self.gone.wait()
-            return {"type": "websocket.disconnect", "code": 1000}
+            return await self.incoming.get()
 
-    async def time_out_at_once(awaitable, timeout):
-        awaitable.close()
-        raise asyncio.TimeoutError
+        async def send_text(self, text: str) -> None:
+            await self.sent_text.put(text)
 
-    peer = SimpleNamespace(websocket=SilentWebSocket(), closing=None)
-    peer.close = lambda code, reason: setattr(peer, "closing", (code, reason))
-    with monkeypatch.context() as patched:
-        patched.setattr(asyncio, "wait_for", time_out_at_once)
-        reader = asyncio.create_task(Bo1Relay(Bo1RoomHub(max_rooms=1))._read(peer))
-        await asyncio.sleep(0.05)
-    assert peer.closing is None and not reader.done()
-    peer.websocket.gone.set()
-    await asyncio.wait_for(reader, timeout=2.0)
+        async def send_bytes(self, data: bytes) -> None:
+            pass
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            self.closed = (code, reason)
+
+    hub = Bo1RoomHub(max_rooms=1)
+    code = hub.create(user_id="host", name="Mason", settings=Bo1Settings())["code"]
+    ws = PingWebSocket()
+    ws.query_params = {"ticket": issue_bo1_relay_ticket(code, "host")["ticket"]}
+    relay = Bo1Relay(hub, limits=Bo1RelayLimits(idle_s=0.12))
+    task = asyncio.create_task(relay.serve(ws, code))
+    assert json.loads(await asyncio.wait_for(ws.sent_text.get(), timeout=1.0))["type"] == "hello"
+
+    # Periodic keepalive pings keep a silent bot-match host alive past multiple idle_s windows.
+    for _ in range(3):
+        await asyncio.sleep(0.06)
+        await ws.incoming.put({"type": "websocket.receive", "text": '{"type":"ping"}'})
+        assert json.loads(await asyncio.wait_for(ws.sent_text.get(), timeout=1.0)) == {"type": "pong"}
+    assert ws.closed is None and not task.done()
+
+    await ws.incoming.put({"type": "websocket.disconnect", "code": 1000})
+    await asyncio.wait_for(task, timeout=1.0)
 
 
 @pytest.mark.asyncio
@@ -695,3 +709,41 @@ def test_bo1_room_shows_how_much_of_the_map_each_player_has(bo1):
     assert files()["bob"] is None
     assert report("cara", "mp_villa", 1) == 403
     assert [report("bob", "mp_villa", percent) for percent in (-1, 101, "all")] == [422, 422, 422]
+
+
+@pytest.mark.asyncio
+async def test_bo1_relay_closes_half_open_idle_peer_after_idle_timeout():
+    class HalfOpenWebSocket:
+        def __init__(self, ticket: str):
+            self.query_params = {"ticket": ticket}
+            self.sent_text: asyncio.Queue[str] = asyncio.Queue()
+            self.closed: tuple[int, str] | None = None
+
+        async def receive(self) -> dict:
+            await asyncio.Future()
+
+        async def send_text(self, text: str) -> None:
+            await self.sent_text.put(text)
+
+        async def send_bytes(self, data: bytes) -> None:
+            pass
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            self.closed = (code, reason)
+
+    hub = Bo1RoomHub(max_rooms=4)
+    relay = Bo1Relay(hub, limits=Bo1RelayLimits(idle_s=0.05))
+    code = hub.create(user_id="p1", name="P1", settings=Bo1Settings(mode="zm"))["code"]
+    ws = HalfOpenWebSocket(issue_bo1_relay_ticket(code, "p1")["ticket"])
+    task = asyncio.create_task(relay.serve(ws, code))
+    hello = json.loads(await asyncio.wait_for(ws.sent_text.get(), timeout=1.0))
+    assert hello["ip"] == "10.36.0.1"
+    await asyncio.wait_for(task, timeout=1.0)
+    assert ws.closed == (4408, "idle")
+    assert relay.peer_count(code) == 0
+
+
+def test_bo1_shell_keeps_relay_websocket_alive_with_pings():
+    shell = (Path(__file__).parent.parent / "arcade/bo1_web/cozy_bo1_shell.html").read_text(encoding="utf-8")
+    assert "/arcade/bo1/relay/" in shell
+    assert '{"type":"ping"}' in shell

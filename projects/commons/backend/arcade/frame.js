@@ -660,9 +660,13 @@ function sanitizeIceServers(raw) {
   return servers;
 }
 
-const COOP_ICE_GATHER_MS = 5000;
 // A home connection can drop out for a moment and come back by itself.
 const COOP_RECOVER_MS = 5000;
+const COOP_VIDEO_FPS = 30;
+const COOP_MAX_VIDEO_BITRATE = 2_500_000;
+const COOP_MAX_VIDEO_WIDTH = 1280;
+const COOP_MAX_VIDEO_HEIGHT = 720;
+const COOP_MAX_TRICKLE_ICE = 32;
 
 // Only the embedded player can see its canvas and audio. Share only the game, never the tab,
 // and restrict remote input to the game's Player 2 keys.
@@ -675,62 +679,123 @@ function bindCoop(player, audioTap) {
     if (!port) return;
     if (stopCurrent) stopCurrent();
     let active = true;
-    let peer, stream, audioCapture, gatherTimer, recoverTimer;
+    let peer, stream, audioCapture, recoverTimer;
     let offerSent = false;
+    let remoteReady = false;
+    let localIceCount = 0;
+    let lastSeq = 0;
+    const localIceQueue = [];
+    const remoteIceQueue = [];
     const held = new Set();
-    const press = (code, down) => {
-      if (!keys.has(code) || typeof down !== 'boolean' || held.has(code) === down) return;
-      if (down) held.add(code);
-      else held.delete(code);
+    const downAt = new Map();
+    const latchTimers = new Map();
+
+    const dispatchKey = (code, down) => {
       const key = code === 'Space' ? ' ' : code.slice(-1).toLowerCase();
       const keyCode = key.toUpperCase().charCodeAt(0);
       const input = new KeyboardEvent(down ? 'keydown' : 'keyup', {code, key, bubbles: true, cancelable: true, composed: true});
       for (const name of ['keyCode', 'which']) Object.defineProperty(input, name, {value: keyCode});
       (player.shadowRoot.activeElement || player.shadowRoot.querySelector('canvas')).dispatchEvent(input);
     };
-    const stop = () => {
+
+    const press = (code, down, immediate = false) => {
+      if (!keys.has(code) || typeof down !== 'boolean') return;
+      if (down) {
+        const pending = latchTimers.get(code);
+        if (pending !== undefined) {
+          clearTimeout(pending);
+          latchTimers.delete(code);
+          held.add(code);
+          downAt.set(code, performance.now());
+          return;
+        }
+        if (held.has(code)) return;
+        held.add(code);
+        downAt.set(code, performance.now());
+        dispatchKey(code, true);
+        return;
+      }
+      if (!held.has(code)) return;
+      held.delete(code);
+      const elapsed = performance.now() - (downAt.get(code) || 0);
+      if (!immediate && elapsed < BOXHEAD_MIN_TAP_MS && !document.hidden) {
+        const timer = setTimeout(() => {
+          latchTimers.delete(code);
+          if (!held.has(code)) dispatchKey(code, false);
+        }, Math.max(1, Math.ceil(BOXHEAD_MIN_TAP_MS - elapsed)));
+        latchTimers.set(code, timer);
+        return;
+      }
+      dispatchKey(code, false);
+    };
+
+    const releaseAll = () => {
+      for (const [code, timer] of latchTimers) {
+        clearTimeout(timer);
+        if (!held.has(code)) dispatchKey(code, false);
+      }
+      latchTimers.clear();
+      for (const code of [...held]) press(code, false, true);
+      downAt.clear();
+    };
+
+    const stop = (reason = '') => {
       if (!active) return;
       active = false;
       if (stopCurrent === stop) stopCurrent = null;
-      clearTimeout(gatherTimer);
       clearTimeout(recoverTimer);
-      for (const code of held) press(code, false);
+      releaseAll();
       audioCapture?.stop();
       audioCapture = null;
       stream?.getTracks().forEach(track => track.stop());
       peer?.close();
-      port.postMessage({type: 'closed'});
+      port.postMessage(reason ? {type: 'closed', reason} : {type: 'closed'});
       port.close();
     };
     stopCurrent = stop;
     try {
       const iceServers = sanitizeIceServers(event.data.iceServers);
-      stream = player.shadowRoot.querySelector('canvas').captureStream(60);
+      const canvas = player.shadowRoot.querySelector('canvas');
+      stream = canvas.captureStream(COOP_VIDEO_FPS);
       const track = stream.getVideoTracks()[0];
       if (track && 'contentHint' in track) track.contentHint = 'motion';
       peer = new RTCPeerConnection(iceServers.length ? {iceServers} : undefined);
-      if (track) peer.addTrack(track, stream);
+      const videoSender = track ? peer.addTrack(track, stream) : null;
       audioCapture = audioTap?.capture() || null;
       if (audioCapture?.track) peer.addTrack(audioCapture.track, stream);
-      const channel = peer.createDataChannel('player2');
+      const channel = peer.createDataChannel('player2', {ordered: false, maxRetransmits: 0});
       channel.onopen = () => { if (active) port.postMessage({type: 'connected'}); };
-      channel.onclose = stop;
+      channel.onclose = () => stop();
       channel.onmessage = ({data}) => {
-        if (typeof data !== 'string' || data.length > 64) return;
+        if (typeof data !== 'string' || data.length > 256) return;
         try {
-          const {code, down} = JSON.parse(data);
-          press(code, down);
+          const msg = JSON.parse(data);
+          if (Array.isArray(msg.held) && Number.isSafeInteger(msg.seq) && msg.seq > 0) {
+            if (msg.seq <= lastSeq) return;
+            lastSeq = msg.seq;
+            const desired = new Set();
+            for (const code of msg.held) if (keys.has(code)) desired.add(code);
+            const wasHeld = keys.has(msg.code) && (held.has(msg.code) || latchTimers.has(msg.code));
+            for (const code of desired) if (!held.has(code)) press(code, true);
+            for (const code of [...held]) if (!desired.has(code)) press(code, false);
+            if (msg.tap === true && keys.has(msg.code) && !desired.has(msg.code) && !wasHeld) {
+              press(msg.code, true);
+              press(msg.code, false);
+            }
+            return;
+          }
+          press(msg.code, msg.down);
         } catch { /* Ignore malformed input from the remote player. */ }
       };
       const checkConnection = () => {
         clearTimeout(recoverTimer);
         if (!active) return;
-        if (peer.connectionState === 'failed' || peer.connectionState === 'closed' ||
-            peer.iceConnectionState === 'failed') stop();
-        else if (peer.connectionState === 'disconnected') {
+        if (peer.connectionState === 'failed' || peer.iceConnectionState === 'failed') stop('ice-failed');
+        else if (peer.connectionState === 'closed') stop();
+        else if (peer.connectionState === 'disconnected' || peer.iceConnectionState === 'disconnected') {
           // Player 2 must not keep walking or shooting while their keys cannot arrive.
-          for (const code of held) press(code, false);
-          recoverTimer = setTimeout(stop, COOP_RECOVER_MS);
+          releaseAll();
+          recoverTimer = setTimeout(() => stop('ice-failed'), COOP_RECOVER_MS);
         }
       };
       peer.onconnectionstatechange = checkConnection;
@@ -738,18 +803,64 @@ function bindCoop(player, audioTap) {
       const sendOffer = () => {
         if (offerSent || !active || !peer.localDescription?.sdp) return;
         offerSent = true;
-        clearTimeout(gatherTimer);
         port.postMessage({type: 'offer', sdp: peer.localDescription.sdp});
+        while (localIceQueue.length) {
+          port.postMessage({type: 'ice', candidate: localIceQueue.shift()});
+        }
       };
       peer.onicecandidate = ({candidate}) => {
-        if (!candidate) sendOffer();
+        if (!active) return;
+        if (!candidate) {
+          sendOffer();
+          return;
+        }
+        if (localIceCount >= COOP_MAX_TRICKLE_ICE) return;
+        localIceCount += 1;
+        const serialized = typeof candidate.toJSON === 'function' ? candidate.toJSON() : candidate;
+        if (offerSent) port.postMessage({type: 'ice', candidate: serialized});
+        else localIceQueue.push(serialized);
+      };
+      const addRemoteIce = candidate => {
+        if (!active || !candidate || typeof peer.addIceCandidate !== 'function') return;
+        if (!remoteReady) {
+          if (remoteIceQueue.length < COOP_MAX_TRICKLE_ICE) remoteIceQueue.push(candidate);
+          return;
+        }
+        peer.addIceCandidate(candidate).catch(() => {});
       };
       port.onmessage = ({data}) => {
         if (data.type === 'stop') stop();
-        if (data.type === 'answer') peer.setRemoteDescription(data).catch(stop);
+        else if (data.type === 'answer') {
+          peer.setRemoteDescription(data).then(() => {
+            if (!active) return;
+            remoteReady = true;
+            while (remoteIceQueue.length) {
+              peer.addIceCandidate?.(remoteIceQueue.shift()).catch(() => {});
+            }
+          }).catch(() => stop());
+        } else if (data.type === 'ice') {
+          addRemoteIce(data.candidate);
+        }
       };
       await peer.setLocalDescription(await peer.createOffer());
-      if (!offerSent && active) gatherTimer = setTimeout(sendOffer, COOP_ICE_GATHER_MS);
+      if (videoSender && typeof videoSender.getParameters === 'function' && typeof videoSender.setParameters === 'function') {
+        const params = videoSender.getParameters() || {};
+        const encodings = Array.isArray(params.encodings) && params.encodings.length ? params.encodings : [{}];
+        const dpr = Number.isFinite(window.devicePixelRatio) && window.devicePixelRatio > 1 ? window.devicePixelRatio : 1;
+        const wScale = canvas.width > COOP_MAX_VIDEO_WIDTH ? canvas.width / COOP_MAX_VIDEO_WIDTH : 1;
+        const hScale = canvas.height > COOP_MAX_VIDEO_HEIGHT ? canvas.height / COOP_MAX_VIDEO_HEIGHT : 1;
+        const scale = Math.max(dpr, wScale, hScale);
+        encodings[0] = {
+          ...encodings[0],
+          maxBitrate: COOP_MAX_VIDEO_BITRATE,
+          maxFramerate: COOP_VIDEO_FPS,
+          ...(scale > 1 ? {scaleResolutionDownBy: scale} : {}),
+        };
+        params.encodings = encodings;
+        if ('degradationPreference' in params) params.degradationPreference = 'maintain-framerate';
+        Promise.resolve(videoSender.setParameters(params)).catch(() => {});
+      }
+      sendOffer();
     } catch { stop(); }
   });
 }
