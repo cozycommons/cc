@@ -261,6 +261,43 @@ describe('CoopHost', () => {
     expect(request).toHaveBeenCalledTimes(16);
   });
 
+  it('keeps a live connection when the server forgets the room, and gives the room up once Player 2 drops', async () => {
+    vi.useFakeTimers();
+    const channels = [];
+    vi.stubGlobal('MessageChannel', class {
+      constructor() {
+        this.port1 = {postMessage: vi.fn(), close: vi.fn()};
+        this.port2 = data => this.port1.onmessage({data});
+        channels.push(this);
+      }
+    });
+    const player = {current: {contentWindow: {postMessage: vi.fn()}}};
+    let restarted = false;
+    const request = vi.fn(async (_path, method) => {
+      if (restarted) throw new Error('Unknown co-op room');
+      return method === 'POST' ? {seq: 1} : {messages: [{kind: 'answer', payload: {sdp: 'answer'}}], next: 2};
+    });
+    const onRoomGone = vi.fn();
+    render(<CoopHost room="room" player={player} origin="https://play.example.test" request={request} onRoomGone={onRoomGone} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const [{port1, port2: send}] = channels;
+    await act(async () => { await send({type: 'offer', sdp: 'offer'}); await send({type: 'connected'}); });
+
+    restarted = true;
+    request.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60000); });
+    expect(port1.postMessage).not.toHaveBeenCalledWith({type: 'stop'});
+    expect(port1.close).not.toHaveBeenCalled();
+    expect(onRoomGone).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('Player 2 connected');
+    expect(request).toHaveBeenCalledOnce();
+
+    // Reconnecting needs the server's room, so only now is it gone.
+    await act(async () => { await send({type: 'closed'}); await vi.advanceTimersByTimeAsync(0); });
+    expect(port1.close).toHaveBeenCalledOnce();
+    expect(onRoomGone).toHaveBeenCalledExactlyOnceWith('room');
+  });
+
   it('waits minutes for a friend to open the link', async () => {
     vi.useFakeTimers();
     let port;

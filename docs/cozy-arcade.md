@@ -704,6 +704,10 @@ told so after 15 seconds.
 An offer stays open for 14 minutes. When Player 2 drops out, the host's page offers the seat again by itself. A direct
 connection shows each player's network the other's internet address, which both co-op panels say.
 
+The first friend to open the link keeps the Player 2 seat, also when the host starts a new game. **New invite link** in the
+host's panel replaces the room, so someone else can join. Rooms live in the API's memory: after an API restart a connected
+pair plays on, but once Player 2 drops the host has to open a new room.
+
 ### Connection and identity
 
 Connect to `wss://<api>/arcade/rooms/socket`. The first text frame must be

@@ -1134,7 +1134,7 @@ export default function Arcade() {
           <RunHistory runs={runs} game={game} titled={false}/>
         </aside>}
         {launch && coopSupported && session && panel === 'coop' && <CoopDrawer
-          key={coopRoom?.room} gameId={launch.game || game} room={coopRoom} creating={creatingCoop}
+          gameId={launch.game || game} room={coopRoom} creating={creatingCoop}
           onCreateRoom={openCoopRoom} onClose={closePanel} closeRef={panelClose} />}
         {boxheadCabinet && panel === 'classic-controls' && <aside id="arcade-classic-controls" className="arcade-drawer" aria-label="Boxhead controls and display">
           <div className="arcade-drawer-head"><h2>Controls &amp; Display</h2><button ref={panelClose} onClick={closePanel}>Close</button></div>

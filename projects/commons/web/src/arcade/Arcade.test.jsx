@@ -767,6 +767,44 @@ it.each(['New game', 'Play again'])('keeps the invitation and negotiates with th
  expect(fetch.mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
 });
 
+it('gives the host a new invite link for a different friend without restarting the game', async () => {
+ const frame = await hostBoxhead();
+ const post = readyBoxhead(frame);
+ const handshakes = () => post.mock.calls.filter(([data]) => data.type === 'arcade-coop-host');
+ await waitFor(() => expect(handshakes()).toHaveLength(1));
+ const calls = (method, path) => fetch.mock.calls.filter(([url, options]) => options?.method === method && url.endsWith(path));
+ vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce();
+ fireEvent.click(screen.getByRole('button', {name: 'Copy invite link'}));
+ expect(screen.getByRole('button', {name: 'Link copied'})).toBeInTheDocument();
+
+ const renew = screen.getByRole('button', {name: 'New invite link'});
+ expect(renew).toHaveAttribute('data-slot', 'button');
+ expect(renew).toHaveAccessibleDescription(/disconnects/i);
+ renew.focus();
+ fireEvent.click(renew);
+ fireEvent.click(renew);
+ expect(await screen.findByDisplayValue(/coop=invite2&role=guest/)).toBeInTheDocument();
+ expect(screen.queryByDisplayValue(/coop=invite1/)).toBeNull();
+ // The new link has not been copied yet, and a keyboard user keeps their place.
+ expect(screen.getByRole('button', {name: 'Copy invite link'})).toBeInTheDocument();
+ expect(screen.getByRole('button', {name: 'New invite link'})).toHaveFocus();
+ expect(calls('POST', '/coop/rooms').map(([, options]) => JSON.parse(options.body))).toEqual(
+  [{game_id: 'boxhead-2play'}, {game_id: 'boxhead-2play'}]);
+ expect(calls('DELETE', '/coop/rooms/invite2')).toHaveLength(0);
+ await waitFor(() => expect(handshakes()).toHaveLength(2));
+ expect(screen.getByTitle('Boxhead game')).toBe(frame);
+});
+
+it('keeps the current invite link when a new one cannot be made', async () => {
+ await hostBoxhead();
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => url.endsWith('/coop/rooms')
+  ? {ok: false, status: 503, json: async () => ({detail: 'Co-op room limit reached'})} : base(url, options));
+ fireEvent.click(screen.getByRole('button', {name: 'New invite link'}));
+ expect(await screen.findByText('Co-op room limit reached')).toBeInTheDocument();
+ expect(screen.getByDisplayValue(/coop=invite1&role=guest/)).toBeInTheDocument();
+});
+
 it('closes the hosted room on leaving the game, but keeps it when the drawer closes', async () => {
  await hostBoxhead();
  fireEvent.click(screen.getByRole('button', {name: 'Close'}));
