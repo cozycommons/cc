@@ -148,6 +148,26 @@ struct View {
     report: CoachReport,
 }
 
+/// One announced action and the table it left behind, so the page can replay a rival's turn.
+struct Beat {
+    seat: usize,
+    events: Vec<String>,
+    card: Option<String>,
+    table: String,
+}
+
+impl Beat {
+    fn to_json(&self) -> String {
+        format!(
+            r#"{{"seat":{},"card":{},"events":{},{}}}"#,
+            self.seat,
+            or_null(self.card.clone()),
+            list(&self.events, |e| json_str(e)),
+            self.table
+        )
+    }
+}
+
 struct Session {
     mode: Mode,
     tier: usize,
@@ -159,6 +179,7 @@ struct Session {
     rngs: Vec<Rng>,
     names: Vec<String>,
     events: Vec<String>,
+    beats: Vec<Beat>,
     /// Why the bots moved as they did since the last turn at seat 0. Only kept with the coach on.
     notes: Vec<BotNote>,
     /// Human decisions before this position.
@@ -183,6 +204,7 @@ impl Session {
             rngs: (0..players as u64).map(|p| Rng::from_seed(seed ^ (p + 1).wrapping_mul(0xA076_1D64_78BD_642F))).collect(),
             names: seat_names(players),
             events: Vec::new(),
+            beats: Vec::new(),
             notes: Vec::new(),
             ply: 0,
             decisions: Vec::new(),
@@ -251,6 +273,7 @@ impl Session {
         });
         self.ply += 1;
         self.events.clear();
+        self.beats.clear();
         self.apply(action);
         self.run_bots(models);
     }
@@ -273,9 +296,14 @@ impl Session {
     fn apply(&mut self, action: Action) {
         let seat = self.state.decision_player();
         // Letting something happen is not announced for bots: only a player who holds a Just Say No is asked.
-        if seat == 0 || action != Action::AcceptEffect {
+        let announced = seat == 0 || action != Action::AcceptEffect;
+        let first_event = self.events.len();
+        if announced {
             self.events.push(format!("{}: {}", self.names[seat], action_label(&self.state, action, &self.names)));
         }
+        let card = describe_action(&self.state, action)
+            .card_id
+            .map(|id| format!("{{{}}}", card_fields(&self.state.catalog[id as usize])));
         let table = |s: &GameState| -> Vec<([bool; 10], usize)> {
             let full = |p: &PlayerState| Color::ALL.map(|c| p.is_complete_set(c, &s.catalog));
             s.players.iter().map(|p| (full(p), p.debt_owed_to.len())).collect()
@@ -312,6 +340,16 @@ impl Session {
             self.events.push(format!("{} win{} the game", self.names[w], if w == 0 { "" } else { "s" }));
         } else if self.state.is_draw {
             self.events.push("The turn limit ends the game in a draw".into());
+        }
+        let events = self.events[first_event..].to_vec();
+        let table = table_json(&self.state, &self.names, self.tier);
+        match self.beats.last_mut().filter(|_| !announced) {
+            // A beat of its own would tell the player that this bot holds a Just Say No.
+            Some(last) => {
+                last.events.extend(events);
+                last.table = table;
+            }
+            None => self.beats.push(Beat { seat, events, card, table }),
         }
     }
 }
@@ -450,6 +488,9 @@ impl Engine {
             }
         }
         session.events = events;
+        if plies > 1 {
+            session.beats.clear();
+        }
         Ok(self.snapshot())
     }
 
@@ -730,6 +771,36 @@ fn public_fields(state: &GameState, seat: usize) -> String {
     )
 }
 
+/// The table as seat 0 sees it, as JSON fields without braces.
+fn table_json(state: &GameState, names: &[String], tier: usize) -> String {
+    let hand: Vec<String> = state.players[0]
+        .hand
+        .iter()
+        .enumerate()
+        .map(|(idx, &id)| format!(r#"{{"idx":{idx},{}}}"#, card_fields(&state.catalog[id as usize])))
+        .collect();
+    let opponents: Vec<String> = (1..state.num_players)
+        .map(|seat| {
+            format!(
+                r#"{{"seat":{seat},"name":{},"elo":{},"hand_count":{},{}}}"#,
+                json_str(&names[seat]),
+                TIERS[tier].elo,
+                state.players[seat].hand.len(),
+                public_fields(state, seat)
+            )
+        })
+        .collect();
+    let top_discard = state.discard_pile.last().map(|&id| format!("{{{}}}", card_fields(&state.catalog[id as usize])));
+    [
+        format!(r#""active":{},"plays_left":{}"#, state.active_player, state.plays_left),
+        format!(r#""draw_pile":{},"discard_pile":{}"#, state.draw_pile.len(), state.discard_pile.len()),
+        format!(r#""top_discard":{}"#, or_null(top_discard)),
+        format!(r#""me":{{"seat":0,"hand":[{}],{}}}"#, hand.join(","), public_fields(state, 0)),
+        format!(r#""opponents":[{}]"#, opponents.join(",")),
+    ]
+    .join(",")
+}
+
 fn decision_json(session: &Session) -> String {
     let state = &session.state;
     let (kind, prompt) = describe_decision(state);
@@ -825,24 +896,6 @@ impl Engine {
         let session = &*session;
         let state = &session.state;
         let legal = if my_move { state.legal_actions() } else { Vec::new() };
-        let hand: Vec<String> = state.players[0]
-            .hand
-            .iter()
-            .enumerate()
-            .map(|(idx, &id)| format!(r#"{{"idx":{idx},{}}}"#, card_fields(&state.catalog[id as usize])))
-            .collect();
-        let hand = hand.join(",");
-        let opponents: Vec<String> = (1..state.num_players)
-            .map(|seat| {
-                format!(
-                    r#"{{"seat":{seat},"name":{},"elo":{},"hand_count":{},{}}}"#,
-                    json_str(&session.names[seat]),
-                    TIERS[session.tier].elo,
-                    state.players[seat].hand.len(),
-                    public_fields(state, seat)
-                )
-            })
-            .collect();
         let last_grade = session.decisions.last().filter(|_| !session.locked()).map(|d| {
             format!(
                 r#"{{"played_label":{},"best_label":{},"delta_wp":{},"grade":{},"why":{}}}"#,
@@ -866,22 +919,19 @@ impl Engine {
         let notes = (session.coach && !session.locked())
             .then(|| format!(r#","bot_notes":{}"#, list(&session.notes, BotNote::to_json)))
             .unwrap_or_default();
-        let top_discard = state.discard_pile.last().map(|&id| format!("{{{}}}", card_fields(&state.catalog[id as usize])));
         [
             format!(r#"{{"ok":true,"mode":"{}""#, session.mode.name()),
             format!(r#""ruleset":"{}","players":{}"#, state.ruleset.name(), state.num_players),
             format!(r#""bot_tier":{},"rated":{}"#, session.tier, session.rated),
             format!(r#""coach_enabled":{},"seed":{}"#, session.coach, session.seed),
             format!(r#""turn":{},"ply":{}"#, state.turn_number, session.ply),
-            format!(r#""plays_left":{},"flips_left":{}"#, state.plays_left, state.flips_left),
-            format!(r#""draw_pile":{},"discard_pile":{}"#, state.draw_pile.len(), state.discard_pile.len()),
-            format!(r#""top_discard":{},"game_over":{}"#, or_null(top_discard), state.is_terminal()),
+            format!(r#""flips_left":{},"game_over":{}"#, state.flips_left, state.is_terminal()),
             format!(r#""winner":{}"#, or_null(state.winner.map(|w| w.to_string()))),
             format!(r#""decision":{}"#, decision_json(session)),
-            format!(r#""me":{{"seat":0,"hand":[{hand}],{}}}"#, public_fields(state, 0)),
-            format!(r#""opponents":[{}]"#, opponents.join(",")),
+            table_json(state, &session.names, session.tier),
             format!(r#""legal_actions":{}"#, legal_json(session, &legal)),
             format!(r#""recent_events":{}{notes}"#, list(&session.events, |e| json_str(e))),
+            format!(r#""beats":{}"#, list(&session.beats, Beat::to_json)),
             format!(r#""last_grade":{},"coach":{}"#, or_null(last_grade), or_null(coach)),
             format!(r#""puzzle":{}}}"#, or_null(puzzle)),
         ]
@@ -1062,7 +1112,7 @@ mod tests {
     fn check_snapshot(s: &JsonVal) {
         let coached = s.get("coach_enabled").and_then(JsonVal::as_bool).unwrap();
         let fields = "ok mode ruleset players bot_tier rated coach_enabled seed turn ply plays_left flips_left \
-            draw_pile discard_pile top_discard game_over winner decision me opponents legal_actions recent_events \
+            active draw_pile discard_pile top_discard game_over winner decision me opponents legal_actions recent_events beats \
             last_grade coach puzzle";
         has_fields(s, &format!("{fields}{}", if coached { " bot_notes" } else { "" }));
         for note in s.get_array("bot_notes").unwrap_or_default() {
@@ -1764,6 +1814,63 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn beats_replay_the_step_and_end_on_the_final_table() {
+        let mut replayed = 0;
+        for (seed, (rules, players)) in [("classic", 2), ("no_mercy", 2), ("no_mercy", 4)].into_iter().cycle().take(12).enumerate() {
+            let mut engine = Engine::default();
+            let mut snap = new_game(&mut engine, rules, players, 0, seed as u64, false);
+            let mut rng = Rng::from_seed(seed as u64);
+            for _ in 0..60 {
+                if over(&snap) {
+                    break;
+                }
+                let pick = rng.gen_range(rows(&snap, "legal_actions").len());
+                snap = step(&mut engine, pick);
+                let beats = rows(&snap, "beats");
+                let told: Vec<_> = beats.iter().flat_map(|b| rows(b, "events").to_vec()).collect();
+                assert_eq!(told, rows(&snap, "recent_events"));
+                for part in ["me", "opponents", "draw_pile", "discard_pile", "top_discard", "active", "plays_left"] {
+                    assert_eq!(beats.last().unwrap().get(part), snap.get(part), "{part}");
+                }
+                for beat in beats {
+                    let first = rows(beat, "events").first().and_then(|e| e.as_str()).unwrap();
+                    let who = engine.session.as_ref().unwrap().names[num(beat, "seat") as usize].clone();
+                    assert!(first.starts_with(&format!("{who}: ")), "{who} | {first}");
+                    assert_eq!(beat.get("decision"), None);
+                    for rival in rows(beat, "opponents") {
+                        assert_eq!(rival.get("hand"), None);
+                    }
+                }
+                replayed += beats.len();
+            }
+        }
+        assert!(replayed > 100);
+    }
+
+    #[test]
+    fn a_silent_accept_never_gets_a_beat_of_its_own() {
+        let mut silent = 0;
+        for seed in 0..30 {
+            let mut rng = Rng::from_seed(seed);
+            let mut s = Session::new(Mode::Game, 0, seed, GameState::new(Ruleset::NoMercy, 3, seed));
+            for _ in 0..400 {
+                if s.state.is_terminal() {
+                    break;
+                }
+                let legal = s.state.legal_actions();
+                let quiet = s.state.decision_player() != 0 && legal.contains(&Action::AcceptEffect);
+                let action = if quiet { Action::AcceptEffect } else { legal[rng.gen_range(legal.len())] };
+                let beats = s.beats.len();
+                s.apply(action);
+                assert_eq!(s.beats.len(), beats + !quiet as usize);
+                assert_eq!(s.beats.last().unwrap().table, table_json(&s.state, &s.names, s.tier));
+                silent += quiet as usize;
+            }
+        }
+        assert!(silent > 20, "{silent}");
     }
 
     #[test]
