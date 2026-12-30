@@ -2,6 +2,17 @@
 
 **Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. Gen 1 adds a small further gain on top. Gen 2A, the second section, passed its held-out test and is the default. The section before it covers eight repairs that did not help and the odds it now shows. The section after Gen 1 covers all six shipped networks. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
 
+## Can a player exploit DealFish?
+
+### The locked test
+
+Written before any of its deals were played.
+
+- **Candidate:** `live+style=keeper` in No Mercy only. DealFish values the cards in its own hand 1.25 times as much (`hand_value_scale`, capped at 1.8). Nothing else changes.
+- **Deals:** 4,096 per table size from seed 1700000, one look, against the shipped bot in every other seat.
+- **Pass:** the mean edge over the three tables has a 95% interval above zero. It then ships at each table whose own edge is above zero.
+- **Odds:** refit a table if its Brier score rises by more than .002.
+
 ## Eight planner repairs and a new fit for the odds
 
 **The repairs did not make Gen 2A stronger, so they stay off. The odds it shows are now fitted to equal opponents, and every format forecasts better.**

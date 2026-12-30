@@ -81,6 +81,8 @@ mod audit;
 mod export;
 #[cfg(not(target_arch = "wasm32"))]
 mod head_to_head;
+#[cfg(not(target_arch = "wasm32"))]
+mod habits;
 #[cfg(test)]
 mod halving_tests;
 mod kernels;
