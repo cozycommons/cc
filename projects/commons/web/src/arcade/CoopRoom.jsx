@@ -119,8 +119,9 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
       try {
         await request('coop/signal?room=' + encodeURIComponent(room) + '&for=host&since=' + sinceRef.current);
       } catch (error) {
-        // A transient API failure need not interrupt a working peer connection.
-        if (error?.message === 'Unknown co-op room') fail(error.message);
+        // The peer connection works without the server. A lost room, such as after an API restart, ends only
+        // the polling: if Player 2 drops later, the reconnect finds the room gone and gives it up.
+        if (error?.message === 'Unknown co-op room') return;
       }
       if (!signal.aborted) heartbeatTimer = setTimeout(heartbeat, HEARTBEAT_MS);
     }

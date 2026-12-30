@@ -512,7 +512,8 @@
 .portal-main .arcade-lobby-history{max-width:none;margin:0;padding:0}
 .arcade-lobby-history .arcade-runs>:is(ul,ol,p){margin:12px}
 .arcade-coop-drawer input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);font:inherit;font-size:.82rem}
-.arcade-coop-actions{display:flex;gap:8px;margin-top:10px}
+.arcade-coop-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.arcade-coop-actions+.arcade-note{margin-top:10px}
 .arcade-coop-host{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .arcade-coop-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px}
 .arcade-coop-controls .portal-host{margin-top:0}

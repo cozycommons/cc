@@ -1,7 +1,8 @@
 import React, {useState} from 'react';
+import {Button} from '@/components/ui/button';
 
 export default function CoopDrawer({gameId, room, creating, onCreateRoom, onClose, closeRef}) {
-  const [copied, setCopied] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState('');
   const joinUrl = room
     ? `${location.origin}/arcade?game=${encodeURIComponent(gameId)}&coop=${encodeURIComponent(room.room)}&role=guest`
     : '';
@@ -9,8 +10,8 @@ export default function CoopDrawer({gameId, room, creating, onCreateRoom, onClos
   function copyLink() {
     if (!joinUrl) return;
     navigator.clipboard?.writeText(joinUrl).catch(() => {});
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    setCopiedUrl(joinUrl);
+    setTimeout(() => setCopiedUrl(''), 2000);
   }
 
   return <aside id="arcade-coop-panel" className="arcade-drawer arcade-coop-drawer" aria-label="Co-op room">
@@ -33,8 +34,15 @@ export default function CoopDrawer({gameId, room, creating, onCreateRoom, onClos
         <input type="text" readOnly value={joinUrl} onFocus={e => e.target.select()} />
       </label>
       <div className="arcade-coop-actions">
-        <button type="button" className="arcade-save" onClick={copyLink}>{copied ? 'Link copied' : 'Copy invite link'}</button>
+        <button type="button" className="arcade-save" onClick={copyLink}>{copiedUrl === joinUrl ? 'Link copied' : 'Copy invite link'}</button>
+        <Button type="button" variant="outline" disabled={creating} focusableWhenDisabled onClick={onCreateRoom}
+          aria-describedby="arcade-coop-renew-note" data-agent-confirm="Disconnects Player 2 and replaces the invite link">
+          {creating ? 'Making a new link…' : 'New invite link'}
+        </Button>
       </div>
+      <p id="arcade-coop-renew-note" className="arcade-note">
+        To play with someone else, make a new link. It replaces this one and disconnects the current Player 2.
+      </p>
     </div>}
   </aside>;
 }

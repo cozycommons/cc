@@ -162,6 +162,27 @@ def test_reopening_replaces_only_the_hosts_room_for_that_game() -> None:
     assert {r["room"] for r in client.get(ROOMS).json()["rooms"]} == {"keep", "bobs", f"new{MAX_ROOMS_PER_USER}"}
 
 
+def test_a_new_invite_frees_the_guest_seat_for_someone_else_at_the_room_limit() -> None:
+    client = _client()
+
+    def join(uid: str, room: str) -> int:
+        client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=uid)
+        return client.get(SIGNAL, params={"room": room}).status_code
+
+    for index in range(1, MAX_ROOMS_PER_USER):
+        assert client.post(ROOMS, json={"game_id": f"game-{index}"}).status_code == 200
+    assert join("bob", "zombies1") == 200
+    assert join("charlie", "zombies1") == 403
+
+    client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="alice")
+    created = client.post(ROOMS, json={"game_id": "boxhead-2play"})
+    assert created.status_code == 200
+    fresh = created.json()["room"]
+    assert join("charlie", fresh) == 200
+    assert join("bob", fresh) == 403
+    assert join("bob", "zombies1") == 404
+
+
 def test_only_the_host_can_close_a_room() -> None:
     client = _client()
     client.app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="bob")
