@@ -22,7 +22,6 @@ from .room_base import (
     ROOM_CODE_RE,
     BaseRoomHub,
     KickRequest,
-    ReadyRequest,
     RelayTicketSigner,
     checked_code,
     display_name,
@@ -207,6 +206,7 @@ class Bo1Member:
     seat_octet: int = 1
     membership_seq: int = 1
     ready: bool = False
+    local_players: int = 1
     relay_connected: bool = False
     peer_ip: int | None = None
     joined_at: float = field(default_factory=time.time)
@@ -311,6 +311,10 @@ class Bo1RoomHub(BaseRoomHub):
     def on_wt_relay(self, room: Bo1Room) -> bool:
         return False
 
+    @staticmethod
+    def _total_players(room: Bo1Room) -> int:
+        return sum(max(1, min(4, m.local_players)) for m in room.members.values())
+
     def serialize(self, room: Bo1Room, *, viewer_user_id: str | None = None) -> dict[str, Any]:
         s = room.settings
         members = sorted(
@@ -318,6 +322,7 @@ class Bo1RoomHub(BaseRoomHub):
             key=lambda m: (0 if m.user_id == room.host_user_id else 1, m.peer_ip or 0xFFFFFFFF, m.joined_at),
         )
         connected_count = sum(1 for m in members if m.relay_connected)
+        total_human_players = sum(max(1, min(4, m.local_players)) for m in members)
         return {
             "code": room.code,
             "game": GAME_ID,
@@ -330,6 +335,7 @@ class Bo1RoomHub(BaseRoomHub):
             "match_seq": room.match_seq,
             "max_players": s.max_players,
             "member_count": len(members),
+            "total_human_players": total_human_players,
             "peer_count": connected_count,
             "subnet": SUBNET_CIDR,
             "settings": {
@@ -349,6 +355,7 @@ class Bo1RoomHub(BaseRoomHub):
                     "user_id": m.user_id,
                     "name": m.name,
                     "ready": m.ready,
+                    "local_players": max(1, min(4, m.local_players)),
                     "is_host": m.user_id == room.host_user_id,
                     "connected": m.relay_connected,
                     "files": m.files_percent if viewer_user_id in room.members and m.files_map == s.map_name else None,
@@ -369,14 +376,18 @@ class Bo1RoomHub(BaseRoomHub):
             rooms = [r for r in rooms if r.settings.mode == mode]
         return [self.serialize(room, viewer_user_id=viewer_user_id) for room in rooms]
 
-    def create(self, *, user_id: str, name: str, settings: Bo1Settings) -> dict[str, Any]:
+    def create(self, *, user_id: str, name: str, settings: Bo1Settings, local_players: int = 1) -> dict[str, Any]:
         validate_settings(settings)
+        if not 1 <= local_players <= 4:
+            raise HTTPException(400, "Local players must be between 1 and 4.")
+        if local_players > settings.max_players:
+            raise HTTPException(400, f"Local players ({local_players}) cannot exceed room limit ({settings.max_players}).")
         self._check_create_capacity(user_id)
         now = self.clock()
         code = self._allocate_code(settings.mode)
         room = Bo1Room(code=code, host_user_id=user_id, settings=settings, created_at=now, touched_at=now)
         room.members[user_id] = Bo1Member(
-            user_id=user_id, name=name, seat_octet=1, ready=True, joined_at=now, last_seen_at=now,
+            user_id=user_id, name=name, seat_octet=1, ready=True, local_players=local_players, joined_at=now, last_seen_at=now,
         )
         self.rooms[code] = room
         return self.serialize(room, viewer_user_id=user_id)
@@ -409,7 +420,7 @@ class Bo1RoomHub(BaseRoomHub):
                 raise HTTPException(429, f"The host removed you a moment ago. Try again in {wait} s.")
         member = room.members.get(user_id)
         if member is None:
-            if len(room.members) >= room.settings.max_players:
+            if self._total_players(room) >= room.settings.max_players:
                 raise HTTPException(409, "This Black Ops 1 room is full.")
             seat_octet = self._allocate_seat_octet(room)
             seq = room.next_membership_seq
@@ -460,8 +471,9 @@ class Bo1RoomHub(BaseRoomHub):
             bot_difficulty=changes.get("bot_difficulty") or room.settings.bot_difficulty,
         )
         validate_settings(merged)
-        if len(room.members) > merged.max_players:
-            raise HTTPException(409, f"Cannot reduce room limit to {merged.max_players} with {len(room.members)} players present.")
+        total = self._total_players(room)
+        if total > merged.max_players:
+            raise HTTPException(409, f"Cannot reduce room limit to {merged.max_players} with {total} players present.")
         room.settings = merged
         if not room.members[user_id].relay_connected:
             room.alone = False
@@ -474,6 +486,27 @@ class Bo1RoomHub(BaseRoomHub):
         if not ban:
             room.kicked[target_user_id] = self.clock() + KICK_COOLDOWN_SECONDS
         return payload
+
+    def set_ready(self, code: str, *, user_id: str, ready: bool | None = None, local_players: int | None = None) -> dict[str, Any]:
+        room = self._room(code)
+        member = self._require_member(room, user_id)
+        if local_players is not None:
+            if not 1 <= local_players <= 4:
+                raise HTTPException(400, "Local players must be between 1 and 4.")
+            other_players = sum(
+                max(1, min(4, m.local_players))
+                for uid, m in room.members.items()
+                if uid != user_id
+            )
+            if other_players + local_players > room.settings.max_players:
+                raise HTTPException(409, f"Not enough seats in this room ({room.settings.max_players} max).")
+            member.local_players = local_players
+        if ready is not None:
+            member.ready = ready
+        now = self.clock()
+        member.last_seen_at = now
+        self._touch(room, now)
+        return self.serialize(room, viewer_user_id=user_id)
 
     def set_files(self, code: str, *, user_id: str, map_name: str, percent: int | None) -> dict[str, Any]:
         room = self._room(code)
@@ -598,6 +631,7 @@ class CreateBo1RoomRequest(BaseModel):
     max_players: int | None = Field(default=None, ge=2, le=18)
     bots: int | None = Field(default=None, ge=0, le=MAX_BOTS)
     bot_difficulty: str | None = None
+    local_players: int = Field(default=1, ge=1, le=4)
 
     def settings(self) -> Bo1Settings:
         return default_settings_for_mode(
@@ -608,6 +642,12 @@ class CreateBo1RoomRequest(BaseModel):
             bots=self.bots,
             bot_difficulty=self.bot_difficulty,
         )
+
+
+class Bo1ReadyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ready: bool | None = None
+    local_players: int | None = Field(default=None, ge=1, le=4)
 
 
 class Bo1FilesRequest(BaseModel):
@@ -682,8 +722,9 @@ async def create_bo1_room(
     state: Store = Depends(room_store),
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
+    req = payload or CreateBo1RoomRequest()
     name = await display_name(state, str(user.id), "Operator")
-    return hub.create(user_id=str(user.id), name=name, settings=(payload or CreateBo1RoomRequest()).settings())
+    return hub.create(user_id=str(user.id), name=name, settings=req.settings(), local_players=req.local_players)
 
 
 @router.get("/rooms/{code}")
@@ -754,11 +795,16 @@ async def update_bo1_room(
 @router.post("/rooms/{code}/ready")
 async def ready_bo1_room(
     code: str,
-    payload: ReadyRequest,
+    payload: Bo1ReadyRequest,
     user=Depends(current_user),
     hub: Bo1RoomHub = Depends(bo1_hub),
 ):
-    return hub.set_ready(_checked_code(code), user_id=str(user.id), ready=payload.ready)
+    return hub.set_ready(
+        _checked_code(code),
+        user_id=str(user.id),
+        ready=payload.ready,
+        local_players=payload.local_players,
+    )
 
 
 @router.post("/rooms/{code}/files")

@@ -300,7 +300,7 @@ export function ControlsPanel({ mouse, keys, children }) {
 }
 
 export function PartyPanel({
-  room, count = room && `${room.member_count}/${room.max_players}`, bots = room?.settings.bots, wholeMap = true, leaveLabel, busy, onInvite, onKick, onLeave, children,
+  room, count = room && `${room.total_human_players ?? room.member_count}/${room.max_players}`, bots = room?.settings.bots, wholeMap = true, leaveLabel, busy, onInvite, onKick, onLeave, children,
 }) {
   return (
     <section className="halo-card" aria-label="Party">
@@ -368,7 +368,7 @@ export function OpenRooms({ base, rooms, describe, linkSuffix = () => '', disabl
               <li key={r.code}>
                 <div>
                   <strong>{describe(r)}</strong>
-                  <p>{r.max_players ? `${r.member_count}/${r.max_players}` : r.total_human_players ?? r.member_count} players · {r.is_host ? 'Your room' : r.status === 'in_progress' ? 'In match' : 'Waiting'}</p>
+                  <p>{r.max_players ? `${r.total_human_players ?? r.member_count}/${r.max_players}` : r.total_human_players ?? r.member_count} players · {r.is_host ? 'Your room' : r.status === 'in_progress' ? 'In match' : 'Waiting'}</p>
                 </div>
                 <Link
                   to={`${base}/${r.code}${linkSuffix(r)}`}

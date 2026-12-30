@@ -36,6 +36,7 @@ import {readEvidence} from '../perf/forensics.js';
 import IncidentStamp from '../perf/IncidentStamp.jsx';
 import {useArcadeLoad} from '../perf/useArcadeLoad.jsx';
 import {takeGuestCatalog} from './guestCatalog';
+import {useCouchGamepads} from './useCouchGamepads.js';
 import './arcade.css';
 
 const TetrisDrills = React.lazy(() => import('./coach/TetrisDrills.jsx'));
@@ -251,6 +252,7 @@ export default function Arcade() {
   const [launchingExternal, setLaunchingExternal] = useState('');
   const panelButton = useRef(null);
   const panelClose = useRef(null);
+  const arcadeRef = useRef(null);
 
   useEffect(() => registerPageAgent(), []);
 
@@ -645,6 +647,15 @@ export default function Arcade() {
     panelButton.current = event.currentTarget;
     setPanel(open => open === name ? null : name);
   }
+  const refocusVisible = Boolean(launch && away && !finished && !panel);
+  const finishedVisible = Boolean(launch && !shell && finished && !panel);
+  useCouchGamepads({
+    active: Boolean(panel || refocusVisible || finishedVisible),
+    rootRef: arcadeRef,
+    onCloseDrawer: panel ? closePanel : undefined,
+    onAccept: refocusVisible ? refocus : undefined,
+    onStart: refocusVisible ? refocus : (finishedVisible ? () => play() : undefined),
+  });
   useEffect(() => {
     const back = event => {if (event.persisted) setOpening(null);};
     addEventListener('pageshow', back);
@@ -896,7 +907,7 @@ export default function Arcade() {
   const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
   const battleWins = runs.filter(run => run.game === 'battle' && run.complete && run.metrics?.won).length;
   const unifiedCabinet = shell || classicCabinet;
-  return <main className="arcade" data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={unifiedCabinet || undefined} data-standalone={standalone || undefined} data-immersive={immersive || undefined}>
+  return <main className="arcade" ref={arcadeRef} data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={unifiedCabinet || undefined} data-standalone={standalone || undefined} data-immersive={immersive || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/"><House size={18} className="arcade-bar-icon" aria-hidden="true" /><span className="arcade-bar-label">Cozy Commons</span></a>
       <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}><PortalLogo /></Link></h1>
@@ -999,6 +1010,7 @@ export default function Arcade() {
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
       (listing || guest || settings) && <>
         {!launch ? <Portal series={series} identity={session ? {...identity, user_id: session.user.id} : null} games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready} request={request}
+          couchNavDisabled={Boolean(panel)}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
           guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
             <SignInGate title={`Sign in to join ${detail.title}`}>Your friend saved you the Player 2 seat in room {invite}.</SignInGate>)

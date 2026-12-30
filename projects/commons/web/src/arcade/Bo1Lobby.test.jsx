@@ -1326,4 +1326,107 @@ describe('Black Ops files in a room', () => {
     expect(screen.queryByTitle('Black Ops files')).toBeNull();
     expect(screen.queryByRole('button', { name: /maps ready/ })).toBeNull();
   });
+
+  it('offers 1P-4P local split-screen in solo and rooms, hints connected gamepads, and forwards local_players & splitscreen=1', async () => {
+    const built = buildBo1LaunchUrl('https://bo1.cozycommons.dev/zm/', {
+      roomCode: 'zm-split1',
+      wsUrl: 'wss://x',
+      mode: 'zm',
+      settings: { map: 'zombie_theater', gametype: 'zclassic' },
+      isHost: true,
+      players: 2,
+      localPlayers: 2,
+    });
+    const builtParams = new URL(built).searchParams;
+    expect([builtParams.get('local_players'), builtParams.get('splitscreen')]).toEqual(['2', '1']);
+
+    const built1p = buildBo1LaunchUrl('https://bo1.cozycommons.dev/zm/', {
+      roomCode: 'zm-solo1',
+      wsUrl: 'wss://x',
+      mode: 'zm',
+      settings: { map: 'zombie_theater', gametype: 'zclassic' },
+      isHost: true,
+      players: 1,
+      localPlayers: 1,
+    });
+    expect(new URL(built1p).searchParams.get('local_players')).toBeNull();
+    expect(new URL(built1p).searchParams.get('splitscreen')).toBeNull();
+
+    const origGetGamepads = navigator.getGamepads;
+    Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true,
+      value: () => [
+        { index: 0, id: 'Xbox Controller', connected: true, buttons: [], axes: [] },
+        { index: 1, id: 'DualSense Controller', connected: true, buttons: [], axes: [] },
+      ],
+    });
+    try {
+      signIn('u-host');
+      const posted = [];
+      const splitRoom = makeRoom({
+        code: 'zm-split1',
+        total_human_players: 2,
+        members: [{ user_id: 'u-host', name: 'Mason', ready: true, is_host: true, local_players: 2, connected: false }],
+      });
+      vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+        if (opts.method === 'POST' && opts.body) posted.push({ url, body: JSON.parse(opts.body) });
+        if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+        if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-360' }] }) };
+        if (url.endsWith('/arcade/bo1/rooms') && opts.method !== 'POST') return { ok: true, json: async () => ({ rooms: [] }) };
+        return { ok: true, json: async () => splitRoom };
+      }));
+      const navigateTo = renderAt('/arcade/bo1');
+      const picker = await screen.findByLabelText(/Local players/i);
+      expect(screen.getByText(/2 controllers/i)).toBeTruthy();
+      fireEvent.change(picker, { target: { value: '2' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+      await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+      const roomCreate = posted.find(({ url }) => url.endsWith('/arcade/bo1/rooms'));
+      expect(roomCreate.body.local_players).toBe(2);
+      const launched = new URL(navigateTo.mock.calls[0][0]);
+      expect(launched.searchParams.get('local_players')).toBe('2');
+      expect(launched.searchParams.get('splitscreen')).toBe('1');
+      expect(launched.searchParams.get('players')).toBe('2');
+    } finally {
+      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: origGetGamepads });
+    }
+  });
+
+  it('syncs local_players via /ready for room guests and hosts in BO1 rooms', async () => {
+    signIn('u-guest');
+    const readyBodies = [];
+    const baseRoom = makeRoom({
+      is_host: false,
+      total_human_players: 2,
+      members: [
+        { user_id: 'u-host', name: 'Mason', ready: true, is_host: true, local_players: 1, connected: false },
+        { user_id: 'u-guest', name: 'Woods', ready: false, is_host: false, local_players: 1, connected: false },
+      ],
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/bo1/meta')) return { ok: true, json: async () => META };
+      if (url.endsWith('/arcade/bo1/fridge/status')) return { ok: true, json: async () => ({ ready: true, libraries: [{ label: 'bo1-360' }] }) };
+      if (url.endsWith('/arcade/bo1/rooms/zm-a1b2c3/ready') && opts.method === 'POST') {
+        const body = JSON.parse(opts.body);
+        readyBodies.push(body);
+        return {
+          ok: true,
+          json: async () => ({
+            ...baseRoom,
+            total_human_players: 1 + body.local_players,
+            members: [
+              baseRoom.members[0],
+              { ...baseRoom.members[1], local_players: body.local_players },
+            ],
+          }),
+        };
+      }
+      return { ok: true, json: async () => baseRoom };
+    }));
+    renderAt('/arcade/bo1/zm-a1b2c3');
+    const picker = await screen.findByLabelText(/Local players/i);
+    fireEvent.change(picker, { target: { value: '2' } });
+    await waitFor(() => expect(readyBodies).toContainEqual({ local_players: 2 }));
+    expect(await screen.findByText('2 on one screen')).toBeTruthy();
+  });
 });
