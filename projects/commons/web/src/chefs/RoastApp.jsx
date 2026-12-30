@@ -1,3 +1,4 @@
+import Doneness from './Doneness.jsx';
 import { Evidence } from './Evidence.jsx';
 import React, { Suspense, use, useDeferredValue, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
@@ -27,9 +28,6 @@ export const METHODS = [
   { key: 'roast', name: 'Roast', what: 'Oven, then a rest' },
 ];
 const SHAPES = [{ key: 'slab', name: 'Steak' }, { key: 'cylinder', name: 'Roast' }];
-// The center after the rest. roast.MAX_TARGET_C is 63: past that the model's wet surface would cap it.
-const DONENESS = [{ c: 51.5, name: 'Rare' }, { c: 54.5, name: 'Medium rare' }, { c: 57.5, name: 'Medium' },
-  { c: 63, name: 'Medium well' }];
 const OVENS_F = { reverse_sear: [200, 225, 250, 275], roast: [325, 350, 400, 450] };
 const STARTS = [{ c: 4, name: 'Fridge' }, { c: 12, name: 'Out an hour' }];
 const DEFAULT = { method: 'reverse_sear', shape: 'slab', mm: 51, lb: 1.3, target: 54.5, ovenF: 250, fan: false, start: 4 };
@@ -379,9 +377,7 @@ export default function RoastApp() {
                   items={STARTS.map((s) => ({ key: s.c, label: s.name, name: tile(s.name, fmtF(s.c)) }))} />
               </div>
               <div className="sv-form__col">
-                <Segmented label="Doneness, after the rest" className="sv-tiles" value={form.target} onChange={set('target')}
-                  items={DONENESS.map((d) => ({ key: d.c, label: `${d.name}, ${fmtF(d.c)}`,
-                    name: <><i className="sv-meat" style={{ background: shade(d.c + 0.5) }} />{tile(d.name, fmtF(d.c))}</> }))} />
+                <Doneness value={form.target} onChange={set('target')} />
                 <Segmented label="Oven" className="sv-tiles" value={form.ovenF} onChange={set('ovenF')}
                   items={OVENS_F[form.method].map((f) => ({ key: f, label: `${f}°F`, name: <b>{f}°F</b> }))} />
                 <Segmented label="Fan (convection)" items={[{ key: false, name: 'Off' }, { key: true, name: 'On' }]}
