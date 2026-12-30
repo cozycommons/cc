@@ -11,6 +11,7 @@ import RecipesShelf from './RecipesShelf';
 import {FILTERS, MW3_MAPS, findCard, gameLink, homeShelves, matchesSearch} from './games';
 import {playedWhen, recentGames} from './recentGames';
 import {SAVED_RANKS} from './savedRanks';
+import {useCouchGamepads} from './useCouchGamepads.js';
 
 const ROOM_REFRESH_MS = 20_000;
 const ROOM_GAMES = [
@@ -137,12 +138,13 @@ export function HomeCard({card, priority, brief, ...launch}) {
 
 export default function ArcadeHome({
   games, covers, hub, guest, ready = true, canSignIn, request, identity, recipes = [], coopRooms = [], onPlayRecipe, launching, guestSeat,
-  externalServices = [], launchingExternal = '', onLaunchExternal, children,
+  externalServices = [], launchingExternal = '', onLaunchExternal, couchNavDisabled = false, children,
 }) {
   const [search, setSearch] = useSearchParams();
   const [text, setText] = useState('');
   const [recent] = useState(recentGames);
   const [ranks, setRanks] = useState({});
+  const rootRef = useRef(null);
   const searchInputRef = useRef(null);
   const signedIn = ready && !guest;
   const rooms = useLiveRooms(request, signedIn);
@@ -189,6 +191,15 @@ export default function ArcadeHome({
     }, {replace: true});
   }
 
+  const {count: padCount, anyConnected: padsConnected} = useCouchGamepads({
+    active: !couchNavDisabled,
+    rootRef,
+    onBack: () => {
+      if (text) setText('');
+      else if (filter !== 'all') show('all');
+    },
+  });
+
   const onSearchKeyDown = useCallback(event => {
     if (event.key !== 'Escape') return;
     if (text) {
@@ -220,7 +231,7 @@ export default function ArcadeHome({
     }
   }, []);
 
-  return <div className="arcade-portal">
+  return <div className="arcade-portal" ref={rootRef}>
     <ArcadeSubNav active="all" />
     <div className="home">
       {guestSeat}
@@ -261,6 +272,11 @@ export default function ArcadeHome({
           {FILTERS.filter(entry => entry.id === 'all' || shelves.some(shelf => shelf.id === entry.id))
             .map(entry => <SegmentedControlItem key={entry.id} value={entry.id}>{entry.label}</SegmentedControlItem>)}
         </SegmentedControl>
+        {padsConnected && (
+          <span className="arcade-pad-pill" role="status">
+            {padCount === 1 ? '1 controller ready' : `${padCount} controllers ready`}
+          </span>
+        )}
       </div>
       {shown.map((shelf, index) => <section key={shelf.id} aria-labelledby={`home-${shelf.id}`}>
         <h2 id={`home-${shelf.id}`}>{shelf.title}</h2>

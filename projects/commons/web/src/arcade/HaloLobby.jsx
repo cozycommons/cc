@@ -13,7 +13,7 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { webBundleHash } from './playerOrigin.js';
-import { useCouchGamepads } from './haloGamepads.js';
+import { useCouchGamepads } from './useCouchGamepads.js';
 import { useOrbitalChoirMusic } from './haloMusic.js';
 import {
   ControlsPanel, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, copyText, loadMatch, saveMatch, useArcadeRequest, useMouse, usePageTitle,
@@ -123,6 +123,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
   const [inviteMessage, setInviteMessage] = useState(null);
   const [joining, setJoining] = useState(false);
   const busy = pendingAction || joining;
+  const rootRef = useRef(null);
   const polledCodeRef = useRef(null);
   const sentPlayersRef = useRef(null);
   const launchedSeqRef = useRef(null);
@@ -215,8 +216,11 @@ function HaloLobby({ session, navigateTo = openGame }) {
     navigate('/arcade/halo');
   });
 
-  const { pads, testRumble } = useCouchGamepads({
+  const { pads, confirmingBack, testRumble } = useCouchGamepads({
+    active: Boolean(session),
+    rootRef,
     onStart: play,
+    confirmBack: Boolean(room),
     onBack: () => { if (room) leaveRoom(); else navigate(code ? '/arcade/halo' : '/arcade'); },
   });
 
@@ -379,7 +383,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
   );
 
   return (
-    <main className="halo-lobby-page cod-lobby-page halo-ce-page">
+    <main className="halo-lobby-page cod-lobby-page halo-ce-page" ref={rootRef}>
       <LobbyBar title="Halo: Combat Evolved" />
 
       <div className="halo-lobby-wrap">
@@ -395,6 +399,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
         </header>
 
         {(error || pollError) && <div className="halo-error" role="alert">{error || pollError}</div>}
+        {confirmingBack && <p className="halo-toast" role="status">Press B again to leave this room.</p>}
         {joining && <p className="halo-toast" role="status">Dropping you into the match…</p>}
 
         {session === undefined ? (

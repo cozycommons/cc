@@ -126,20 +126,66 @@ function resumeFromParams(asked, map, storage) {
   return { keepsRun: true, resume: asked === '1' ? readSoloRun(storage, map) : asked };
 }
 
+function systemLinkCommands(match) {
+  const local = match?.localPlayers || 1;
+  if (local <= 1) return SYSTEM_LINK;
+  return [
+    'setclientbeingusedandprimary',
+    'xsignin',
+    'systemlink 1',
+    'splitscreen 1',
+    `party_maxlocalplayers ${local}`,
+    `splitscreen_playerCount ${local}`,
+    'exec default_systemlink.cfg',
+    'ui_mptype 1',
+    'set sv_connectTimeout 600',
+    'set cl_connectTimeout 600',
+    'set sv_timeout 60',
+    'set cl_timeout 600',
+  ];
+}
+
+function zombiesLinkCommands(match) {
+  const local = match?.localPlayers || 1;
+  if (local <= 1) return ZOMBIES_LINK;
+  return [
+    'setclientbeingusedandprimary',
+    'xsignin',
+    'systemlink 1',
+    'splitscreen 1',
+    `party_maxlocalplayers ${local}`,
+    `splitscreen_playerCount ${local}`,
+    'exec default_systemlink.cfg',
+    'set sv_connectTimeout 600',
+    'set cl_connectTimeout 600',
+    ...LOADING_TIMEOUTS,
+  ];
+}
+
+function localPlayersFromParams(params) {
+  const raw = Math.trunc(Number(params.get('local_players'))) || 0;
+  if (raw > 1) return Math.min(MAX_ZOMBIES_PLAYERS, raw);
+  if (params.get('splitscreen') === '1') return 2;
+  return 1;
+}
+
 export function matchFromParams(params, storage = null) {
   const kind = params.get('match');
+  const localPlayers = localPlayersFromParams(params);
+  const withLocal = localPlayers > 1 ? { localPlayers } : {};
   if (params.get('mode') === 'zm') {
-    const players = Math.min(MAX_ZOMBIES_PLAYERS, Math.trunc(Number(params.get('players'))) || 0);
+    const requestedPlayers = Math.trunc(Number(params.get('players'))) || 0;
+    const players = Math.min(MAX_ZOMBIES_PLAYERS, localPlayers > 1 ? Math.max(requestedPlayers, localPlayers) : requestedPlayers);
     if (players < 1 || !(kind === 'host' || (kind === 'join' && players > 1))) return null;
-    const alone = players === 1 && params.get('friends') !== '1';
+    const alone = (players === 1 || (localPlayers > 1 && players <= localPlayers && kind === 'host')) && params.get('friends') !== '1';
     const asked = params.get('map') || '';
     const map = ZOMBIES_MAP.test(asked) ? asked : 'zombie_theater';
-    if (!alone) return { zombies: true, kind, map, players };
+    if (!alone) return { zombies: true, kind, map, players, ...withLocal };
     const rules = rulesFromParams(params, map);
     const withRules = rules.length ? { rules } : resumeFromParams(params.get('resume'), map, storage);
     const skipParam = params.get('skip_intro');
-    if (skipParam === '1' || skipParam === '0') return { solo: true, map, skipIntro: skipParam === '1', ...withRules };
-    return { solo: true, map, ...withRules };
+    if (skipParam === '1' || skipParam === '0') return { solo: true, map, skipIntro: skipParam === '1', ...withRules, ...withLocal };
+    return { solo: true, map, ...withRules, ...withLocal };
   }
   if (params.get('mode') !== 'mp' || !['host', 'join', 'classes', 'prestige'].includes(kind)) return null;
   if (kind === 'prestige') return { kind, map: '', from: wholeNumber(params.get('from')), rev: wholeNumber(params.get('rev')) };
@@ -147,7 +193,7 @@ export function matchFromParams(params, storage = null) {
   const gametype = params.get('gametype') || 'tdm';
   const difficulty = params.get('bot_difficulty') || 'normal';
   const whole = (name, low, high) => Math.max(low, Math.min(high, Math.trunc(Number(params.get(name))) || low));
-  const players = whole('players', 1, MAX_PLAYERS);
+  const players = Math.max(whole('players', 1, MAX_PLAYERS), localPlayers);
   return {
     kind,
     map: NAME.test(map) ? map : 'mp_nuked',
@@ -155,6 +201,7 @@ export function matchFromParams(params, storage = null) {
     difficulty: DIFFICULTIES.has(difficulty) ? difficulty : 'normal',
     bots: whole('bots', 0, MAX_PLAYERS - players),
     players,
+    ...withLocal,
   };
 }
 
@@ -175,7 +222,7 @@ export const matchLine = (match) => [mapName(match.map), modeName(match.gametype
 export function hostCommands(match) {
   const { friends, enemies } = botTeams(match);
   return [
-    ...SYSTEM_LINK,
+    ...systemLinkCommands(match),
     `ui_gametype ${match.gametype}`,
     `g_gametype ${match.gametype}`,
     ...COMBAT_TRAINING,
@@ -421,7 +468,7 @@ function commandRunner(game) {
 
 export function zombiesHostCommands(match) {
   return [
-    ...ZOMBIES_LINK,
+    ...zombiesLinkCommands(match),
     'xblive_rankedmatch 0',
     'party_timerVisible 0',
     `set ui_mapname ${match.map}`,
@@ -540,7 +587,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
       ZOMBIES_START.forEach(run);
     } else if (inMenus()) {
       if (!kept) {
-        ZOMBIES_LINK.forEach(run);
+        zombiesLinkCommands(match).forEach(run);
         say('looking for the host');
       }
       let refused = false;
@@ -630,7 +677,19 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
     else if (line !== written && (!line || checkpointRound(line, match.map))) writeSoloRun(storage, match.map, line);
     written = line;
   };
+  const splitscreenSetup = () => {
+    const local = match.localPlayers || 1;
+    if (local <= 1) return;
+    [
+      'splitscreen 1',
+      'systemlink 0',
+      `party_maxlocalplayers ${local}`,
+      `splitscreen_playerCount ${local}`,
+      'exec default_splitscreen.cfg',
+    ].forEach(run);
+  };
   ruleCommands(match.rules, match.map).forEach(run);
+  splitscreenSetup();
   if (match.resume) run(`set bo1zm_resume ${match.resume}`);
   run(`map ${match.map}`);
   bootMark('map-sent', match.map);
@@ -667,6 +726,7 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
     score.close();
     const fromMenus = settled > 0;
     ruleCommands(match.rules, match.map).forEach(run);
+    if (fromMenus) splitscreenSetup();
     run(fromMenus ? `map ${match.map}` : 'fast_restart');
     say('starting a new game');
     playing = 0;
@@ -762,7 +822,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   };
   const join = (text) => {
     typeBefore = null;
-    [...SYSTEM_LINK, ...COMBAT_TRAINING].forEach(run);
+    [...systemLinkCommands(match), ...COMBAT_TRAINING].forEach(run);
     game._rex_bo1_join_begin();
     say(text);
   };

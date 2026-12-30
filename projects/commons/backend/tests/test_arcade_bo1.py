@@ -695,3 +695,43 @@ def test_bo1_room_shows_how_much_of_the_map_each_player_has(bo1):
     assert files()["bob"] is None
     assert report("cara", "mp_villa", 1) == 403
     assert [report("bob", "mp_villa", percent) for percent in (-1, 101, "all")] == [422, 422, 422]
+
+
+def test_bo1_room_local_players_splitscreen_validation_and_seat_caps(bo1):
+    env = bo1()
+    alice = env.as_user("alice")
+
+    # Rejects local_players outside 1..4 or exceeding room max_players.
+    assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "local_players": 0}).status_code == 422
+    assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "local_players": 5}).status_code == 422
+    assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "max_players": 2, "local_players": 3}).status_code == 400
+
+    # Host opens 4-player Zombies room with 3 local split-screen players.
+    created = alice.post("/arcade/bo1/rooms", json={"mode": "zm", "local_players": 3})
+    assert created.status_code == 200
+    room = created.json()
+    code = room["code"]
+    assert room["total_human_players"] == 3
+    assert room["members"][0]["local_players"] == 3
+
+    # 1 friend can join (3 + 1 = 4 seats), 2nd friend is rejected with 409.
+    bob_join = env.as_user("bob").get(f"/arcade/bo1/rooms/{code}")
+    assert bob_join.status_code == 200
+    assert bob_join.json()["total_human_players"] == 4
+    assert env.as_user("cara").get(f"/arcade/bo1/rooms/{code}").status_code == 409
+
+    # Bob cannot raise local_players to 2 while Alice holds 3 seats (3 + 2 > 4).
+    assert env.as_user("bob").post(f"/arcade/bo1/rooms/{code}/ready", json={"local_players": 2}).status_code == 409
+
+    # Alice lowers to 2 local players -> Bob can now take 2 local players (2 + 2 = 4).
+    alice_two = env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/ready", json={"local_players": 2})
+    assert alice_two.status_code == 200
+    assert alice_two.json()["total_human_players"] == 3
+    bob_two = env.as_user("bob").post(f"/arcade/bo1/rooms/{code}/ready", json={"local_players": 2})
+    assert bob_two.status_code == 200
+    assert bob_two.json()["total_human_players"] == 4
+    assert {m["user_id"]: m["local_players"] for m in bob_two.json()["members"]} == {"alice": 2, "bob": 2}
+
+    # Host cannot shrink max_players below total_human_players.
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"max_players": 3}).status_code == 409
+
