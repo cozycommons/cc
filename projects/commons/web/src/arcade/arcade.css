@@ -685,7 +685,7 @@
   box-shadow:inset 0 1px #ffffff1f,0 3px 8px #02081440;
 }
 .arcade-classic-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px}
-.arcade-pad-pill{padding:2px 8px;border-radius:999px;background:#75e8c8;color:#142336;font:800 11px/1.4 Arial,sans-serif;letter-spacing:.04em;text-transform:uppercase}
+.arcade-pad-pill{display:inline-flex;align-items:center;align-self:center;padding:4px 10px;border-radius:999px;background:#75e8c8;color:#142336;font:800 11px/1.2 Arial,sans-serif;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
 .arcade-classic-coop-status p{margin:0;font-size:12px;font-weight:700;color:#9cf2d6}
 .arcade[data-shell-cabinet][data-theme=light] .arcade-classic-coop-status p{color:#155e49}
 #arcade-classic-controls .arcade-check{grid-column:1 / -1;padding-bottom:0;text-transform:none;letter-spacing:0;font-size:.84rem;color:var(--text)}
