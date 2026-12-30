@@ -252,6 +252,50 @@ describe('the meadow to play in', () => {
     expect(spoken).toEqual([]);
   });
 
+  it('matches the shared Kids lexicon for Cantonese bear, duck, and moon cards', () => {
+    localStorage.setItem('peekaboo-lang', 'yue');
+    const root = open();
+    const tapPal = (kind) => {
+      const el = root.querySelector(`.ct-pal.is-${kind}.is-up`);
+      expect(el).not.toBeNull();
+      tap(root, parseFloat(el.style.left), parseFloat(el.style.top) - 40);
+    };
+
+    // First friend up is bear.
+    wait(250);
+    tapPal('bear');
+    wait(500);
+    expect(word(root)).toBe('熊仔');
+    expect(root.querySelector('.ct-sounds').textContent).toBe('hung4 zai2');
+
+    // Bring up frog, pig, and duck, then tap duck once the word slot is free.
+    for (const [x, y] of [[300, 650], [200, 720], [340, 720]]) {
+      tap(root, x, y);
+      wait(1600);
+    }
+    tapPal('duck');
+    wait(500);
+    expect(word(root)).toBe('鴨仔');
+    expect(root.querySelector('.ct-sounds').textContent).toBe('aap3 zai2');
+
+    // Tapping the sun turns it to night and shows the moon card.
+    wait(1600);
+    const sun = root.querySelector('.ct-sun');
+    sun.getBoundingClientRect = () => ({x: 260, y: 60, left: 260, top: 60, width: 80, height: 80});
+    tap(root, 300, 100);
+    wait(600);
+    expect(word(root)).toBe('月亮');
+    expect(root.querySelector('.ct-sounds').textContent).toBe('jyut6 loeng6');
+  });
+
+  it('primes speech synthesis immediately on pointerdown for iOS Safari', () => {
+    const speakSpy = vi.fn();
+    vi.stubGlobal('speechSynthesis', {getVoices: () => [{lang: 'zh-CN'}], speak: speakSpy, cancel: vi.fn()});
+    const root = open();
+    touch(root, 'pointerdown', 300, 600);
+    expect(speakSpy).toHaveBeenCalledWith(expect.objectContaining({text: ' ', volume: 0}));
+  });
+
   it('changes the language only when the badge is held, so a small hand cannot', () => {
     const root = open();
     const badge = root.querySelector('.ct-lang');
@@ -267,6 +311,41 @@ describe('the meadow to play in', () => {
       expect(badge).toHaveTextContent(next);
     }
     expect(localStorage.getItem('peekaboo-lang')).toBe('zh');
+  });
+
+  it('cancels a language badge hold on >40px drag, visibilitychange, and blur, and ignores secondary pointers', () => {
+    const root = open();
+    const badge = root.querySelector('.ct-lang');
+
+    // Non-primary pointer cannot start a hold.
+    badge.dispatchEvent(Object.assign(new MouseEvent('pointerdown', {bubbles: true, clientX: 380, clientY: 20}), {pointerId: 2, isPrimary: false}));
+    expect(badge).not.toHaveClass('is-holding');
+
+    // Dragging beyond 40px from the press point cancels the hold.
+    touch(badge, 'pointerdown', 380, 20);
+    expect(badge).toHaveClass('is-holding');
+    touch(root, 'pointermove', 350, 20);
+    expect(badge).toHaveClass('is-holding');
+    touch(root, 'pointermove', 330, 20);
+    expect(badge).not.toHaveClass('is-holding');
+    wait(1500);
+    expect(badge).toHaveTextContent('中');
+
+    // visibilitychange cancels an active hold.
+    touch(badge, 'pointerdown', 380, 20);
+    expect(badge).toHaveClass('is-holding');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(badge).not.toHaveClass('is-holding');
+    wait(1500);
+    expect(badge).toHaveTextContent('中');
+
+    // window blur cancels an active hold.
+    touch(badge, 'pointerdown', 380, 20);
+    expect(badge).toHaveClass('is-holding');
+    window.dispatchEvent(new Event('blur'));
+    expect(badge).not.toHaveClass('is-holding');
+    wait(1500);
+    expect(badge).toHaveTextContent('中');
   });
 
   it('plays by itself when nobody touches it, silently, through a dance and into a new meadow', () => {

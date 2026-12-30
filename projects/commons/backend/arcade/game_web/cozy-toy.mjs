@@ -3,10 +3,10 @@
 
 // The same words, tones and spellings as the Cozy Kids games.
 const WORDS = {
-  bear: {zh: ['熊', 'xióng'], yue: ['熊', 'hung4'], en: ['bear']},
+  bear: {zh: ['熊', 'xióng'], yue: ['熊仔', 'hung4 zai2'], en: ['bear']},
   pig: {zh: ['猪', 'zhū'], yue: ['豬', 'zyu1'], en: ['pig']},
   frog: {zh: ['青蛙', 'qīngwā'], yue: ['青蛙', 'cing1 waa1'], en: ['frog']},
-  duck: {zh: ['鸭子', 'yāzi'], yue: ['鴨', 'aap3'], en: ['duck']},
+  duck: {zh: ['鸭子', 'yāzi'], yue: ['鴨仔', 'aap3 zai2'], en: ['duck']},
   cat: {zh: ['猫', 'māo'], yue: ['貓', 'maau1'], en: ['cat']},
   cow: {zh: ['牛', 'niú'], yue: ['牛', 'ngau4'], en: ['cow']},
   sheep: {zh: ['羊', 'yáng'], yue: ['羊', 'joeng4'], en: ['sheep']},
@@ -14,7 +14,7 @@ const WORDS = {
   bird: {zh: ['鸟', 'niǎo'], yue: ['雀仔', 'zoek3 zai2'], en: ['bird']},
   flower: {zh: ['花', 'huā'], yue: ['花', 'faa1'], en: ['flower']},
   tree: {zh: ['树', 'shù'], yue: ['樹', 'syu6'], en: ['tree']},
-  moon: {zh: ['月亮', 'yuèliang'], yue: ['月光', 'jyut6 gwong1'], en: ['moon']},
+  moon: {zh: ['月亮', 'yuèliang'], yue: ['月亮', 'jyut6 loeng6'], en: ['moon']},
   star: {zh: ['星星', 'xīngxing'], yue: ['星星', 'sing1 sing1'], en: ['star']},
 };
 const LANGS = ['zh', 'yue', 'en'];
@@ -671,8 +671,10 @@ export function mountToy(root, {muted = false} = {}) {
     touched = true;
     lastAct = performance.now();
     sound.wake();
+    sound.prime();
     if (event.target.closest?.('.ct-lang')) {
-      if (holding) return;
+      const secondary = event.isPrimary === false && (Boolean(event.pointerType) || event.pointerId !== 0);
+      if (holding || secondary) return;
       holding = {pointer: event.pointerId, x, y, timer: setTimeout(() => { letGo(event.pointerId); nextLang(); }, HOLD_MS)};
       badge.classList.add('is-holding');
       return;
@@ -684,6 +686,9 @@ export function mountToy(root, {muted = false} = {}) {
 
   root.addEventListener('pointermove', (event) => {
     const {x, y} = point(event);
+    if (holding?.pointer === event.pointerId && Math.hypot(x - holding.x, y - holding.y) > 40) {
+      letGo(event.pointerId);
+    }
     const now = performance.now();
     if (now - lastLook > 60) { lastLook = now; look(x, y); }
     const finger = fingers.get(event.pointerId);
@@ -706,6 +711,9 @@ export function mountToy(root, {muted = false} = {}) {
     const tapped = letGo(event.pointerId);
     if (tapped && type === 'pointerup') touch(tapped.x, tapped.y);
   }, {signal});
+  const cancelHold = () => { if (holding) letGo(holding.pointer); };
+  window.addEventListener('blur', cancelHold, {signal});
+  document.addEventListener('visibilitychange', cancelHold, {signal});
   root.addEventListener('contextmenu', (event) => event.preventDefault(), {signal});
   badge.addEventListener('click', (event) => { if (event.detail === 0) nextLang(); }, {signal});
   root.addEventListener('keydown', (event) => {
