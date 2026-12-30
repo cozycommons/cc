@@ -8,10 +8,12 @@ const GUEST_WAIT_TIMEOUT_MS = 14 * 60000;
 const POLL_INTERVAL_MS = 1200;
 const SLOW_POLL_AFTER_MS = 60000;
 const SLOW_POLL_INTERVAL_MS = 3000;
+const ICE_POLL_INTERVAL_MS = 400;
 const HEARTBEAT_MS = 60000;
 // A home connection can drop out for a moment and come back by itself.
 const RECOVER_MS = 5000;
-const ICE_GATHER_TIMEOUT_MS = 5000;
+const MAX_TRICKLE_CANDIDATES = 32;
+const INPUT_RESYNC_MS = 60;
 
 function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
@@ -28,8 +30,14 @@ function sleep(ms, signal) {
   });
 }
 
+function iceCandidateFrom(message) {
+  const payload = message?.payload;
+  if (!payload || typeof payload !== 'object') return null;
+  return payload.candidate && typeof payload.candidate === 'object' ? payload.candidate : payload;
+}
+
 // The API requires a Commons session. Keep it here, outside the game frame.
-// Each side sends one description with its candidates once gathering finishes.
+// Offers/answers are sent immediately and ICE candidates trickle in parallel.
 async function waitForSignal(request, room, role, kind, {
   since = 0,
   attempt = null,
@@ -56,7 +64,15 @@ async function waitForSignal(request, room, role, kind, {
       (!attempt || !message.payload?.attempt || message.payload.attempt === attempt));
     const match = matching[matching.length - 1];
     if (typeof response.next === 'number') cursor = response.next;
-    if (match) return {message: match, next: cursor, iceServers: iceServers || []};
+    if (match) {
+      const matchAttempt = attempt || match.payload?.attempt || null;
+      const ice = messages
+        .filter(message => message.kind === 'ice' &&
+          (!matchAttempt || !message.payload?.attempt || message.payload.attempt === matchAttempt))
+        .map(iceCandidateFrom)
+        .filter(Boolean);
+      return {message: match, ice, next: cursor, iceServers: iceServers || []};
+    }
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
     const interval = Date.now() - started < SLOW_POLL_AFTER_MS ? POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
@@ -68,12 +84,16 @@ async function waitForSignal(request, room, role, kind, {
 
 export function CoopHost({room, player, origin, request, onRoomGone}) {
   const [status, setStatus] = useState('Preparing co-op…');
+  const [roomExpired, setRoomExpired] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const sinceRef = useRef(0);
   const noteRef = useRef('');
 
-  useEffect(() => { sinceRef.current = 0; }, [room]);
+  useEffect(() => {
+    sinceRef.current = 0;
+    setRoomExpired(false);
+  }, [room]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -84,6 +104,13 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
     let heartbeatTimer = null;
     let connected = false;
     let answered = false;
+    let currentAttempt = null;
+    let offerReady = null;
+    let resolveOfferReady = null;
+    const resetOfferReady = () => {
+      offerReady = new Promise(resolve => { resolveOfferReady = resolve; });
+    };
+    resetOfferReady();
 
     const cleanupPort = () => {
       if (!port1) return;
@@ -100,6 +127,7 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
       clearTimeout(heartbeatTimer);
       controller.abort();
       cleanupPort();
+      setRoomExpired(false);
       if (message === 'Unknown co-op room' && onRoomGone) {
         onRoomGone(room);
         return;
@@ -121,13 +149,44 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
       } catch (error) {
         // The peer connection works without the server. A lost room, such as after an API restart, ends only
         // the polling: if Player 2 drops later, the reconnect finds the room gone and gives it up.
-        if (error?.message === 'Unknown co-op room') return;
+        if (error?.message === 'Unknown co-op room') {
+          if (!signal.aborted) setRoomExpired(true);
+          return;
+        }
       }
       if (!signal.aborted) heartbeatTimer = setTimeout(heartbeat, HEARTBEAT_MS);
     }
 
+    async function pollTrickleIce(attempt) {
+      while (!signal.aborted && !connected) {
+        try {
+          await sleep(ICE_POLL_INTERVAL_MS, signal);
+        } catch {
+          return;
+        }
+        if (signal.aborted || connected) return;
+        try {
+          const response = await request(
+            'coop/signal?room=' + encodeURIComponent(room) + '&for=host&since=' + sinceRef.current
+          );
+          if (signal.aborted || connected) return;
+          if (typeof response?.next === 'number') sinceRef.current = response.next;
+          const messages = Array.isArray(response?.messages) ? response.messages : [];
+          for (const message of messages) {
+            if (message.kind !== 'ice') continue;
+            if (attempt && message.payload?.attempt && message.payload.attempt !== attempt) continue;
+            const candidate = iceCandidateFrom(message);
+            if (candidate) port1?.postMessage({type: 'ice', candidate});
+          }
+        } catch {
+          // Transient poll errors during ICE trickle are retried until connected or connectTimer fires.
+        }
+      }
+    }
+
     async function start() {
       setCanRetry(false);
+      setRoomExpired(false);
       setStatus(noteRef.current + 'Preparing co-op…');
       const init = await request(
         'coop/signal?room=' + encodeURIComponent(room) + '&for=host&since=' + sinceRef.current + '&ice=1'
@@ -155,9 +214,21 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
           return;
         }
         if (data.type === 'closed') {
+          const iceFailed = data.reason === 'ice-failed';
           fail(connected
             ? 'Connection to Player 2 was lost.'
-            : 'Could not connect to Player 2. Your networks may be blocking a direct connection.');
+            : iceFailed
+              ? 'Direct peer-to-peer (ICE) connection failed — a strict NAT, firewall, or VPN may be blocking direct traffic between you and Player 2.'
+              : 'Could not connect to Player 2. Your networks may be blocking a direct connection.');
+          return;
+        }
+        if (data.type === 'ice' && data.candidate) {
+          offerReady.then(() => {
+            if (signal.aborted || connected || !currentAttempt) return;
+            request('coop/signal', 'POST', {
+              room, from: 'host', kind: 'ice', payload: {candidate: data.candidate, attempt: currentAttempt},
+            }).catch(() => {});
+          });
           return;
         }
         if (data.type !== 'offer') return;
@@ -165,14 +236,16 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
         prepareTimer = null;
         try {
           const attempt = globalThis.crypto?.randomUUID?.() || (Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+          currentAttempt = attempt;
           const posted = await request('coop/signal', 'POST', {
             room, from: 'host', kind: 'offer', payload: {sdp: data.sdp, attempt},
           });
           if (signal.aborted) return;
           const afterOffer = typeof posted?.seq === 'number' ? posted.seq : sinceRef.current;
           sinceRef.current = afterOffer;
+          resolveOfferReady?.();
           setStatus(noteRef.current + 'Waiting for Player 2…');
-          const {message: answer, next} = await waitForSignal(request, room, 'host', 'answer', {
+          const {message: answer, ice: initialIce, next} = await waitForSignal(request, room, 'host', 'answer', {
             since: afterOffer,
             attempt,
             timeoutMs: GUEST_WAIT_TIMEOUT_MS,
@@ -187,6 +260,8 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
             fail('Could not connect to Player 2 within 15 seconds.');
           }, CONNECT_TIMEOUT_MS);
           port1?.postMessage({type: 'answer', sdp: answer.payload.sdp});
+          for (const candidate of initialIce) port1?.postMessage({type: 'ice', candidate});
+          void pollTrickleIce(attempt);
         } catch (error) {
           fail(error?.message || 'Could not connect to Player 2. Try again.');
         }
@@ -213,6 +288,11 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
 
   return <div className="arcade-coop-host">
     <p role="status">{status}</p>
+    {roomExpired && (
+      <p className="arcade-note">
+        Server restarted — you&apos;re still connected, click New invite link if Player 2 drops.
+      </p>
+    )}
     {canRetry && (
       <Button type="button" variant="outline" size="sm" onClick={() => setRetryCount(c => c + 1)}>
         Try again
@@ -255,8 +335,8 @@ export function CoopGuest({room, request}) {
     const stage = video.current;
     let peer = null;
     let padRaf = null;
-    let gatherTimer = null;
     let recoverTimer = null;
+    let syncTimer = null;
     let connected = false;
     let gotOffer = false;
     let fallbackStream = null;
@@ -264,8 +344,8 @@ export function CoopGuest({room, request}) {
     const fail = message => {
       if (signal.aborted) return;
       clearTimeout(connectTimer);
-      clearTimeout(gatherTimer);
       clearTimeout(recoverTimer);
+      clearTimeout(syncTimer);
       controller.abort();
       if (padRaf !== null) {
         cancelAnimationFrame(padRaf);
@@ -285,7 +365,7 @@ export function CoopGuest({room, request}) {
       clearTimeout(connectTimer);
       connectTimer = setTimeout(() => {
         fail(gotOffer
-          ? 'Could not connect to the host within 15 seconds. Your networks may be blocking a direct connection.'
+          ? 'Could not connect to the host within 15 seconds (ICE negotiation timed out). A strict NAT, firewall, or VPN may be blocking a direct connection.'
           : 'Could not reach the host within 15 seconds. Check that the host is ready and try again.');
       }, CONNECT_TIMEOUT_MS);
     };
@@ -309,7 +389,7 @@ export function CoopGuest({room, request}) {
     };
 
     async function connect() {
-      const {message: offer, next, iceServers} = await waitForSignal(request, room, 'guest', 'offer', {
+      const {message: offer, ice: initialIce, next, iceServers} = await waitForSignal(request, room, 'guest', 'offer', {
         since: sinceRef.current,
         includeIce: true,
         timeoutMs: CONNECT_TIMEOUT_MS,
@@ -319,15 +399,19 @@ export function CoopGuest({room, request}) {
       gotOffer = true;
       if (signal.aborted) return;
       peer = new RTCPeerConnection(iceServers.length ? {iceServers} : undefined);
-      const lost = () => fail(connected
+      const lost = (iceFailed = false) => fail(connected
         ? 'Connection to the host was lost. Try again to reconnect.'
-        : 'Could not connect to the host. Your networks may be blocking a direct connection.');
+        : iceFailed
+          ? 'Direct peer-to-peer (ICE) connection failed — a strict NAT, firewall, or VPN may be blocking direct traffic.'
+          : 'Could not connect to the host. Your networks may be blocking a direct connection.');
       const checkConnection = () => {
         clearTimeout(recoverTimer);
         if (!peer) return;
-        if (peer.connectionState === 'failed' || peer.connectionState === 'closed' ||
-            peer.iceConnectionState === 'failed') lost();
-        else if (peer.connectionState === 'disconnected') recoverTimer = setTimeout(lost, RECOVER_MS);
+        if (peer.connectionState === 'failed' || peer.iceConnectionState === 'failed') lost(true);
+        else if (peer.connectionState === 'closed') lost(false);
+        else if (peer.connectionState === 'disconnected' || peer.iceConnectionState === 'disconnected') {
+          recoverTimer = setTimeout(() => lost(true), RECOVER_MS);
+        }
       };
       peer.onconnectionstatechange = checkConnection;
       peer.oniceconnectionstatechange = checkConnection;
@@ -345,23 +429,44 @@ export function CoopGuest({room, request}) {
       };
       peer.ondatachannel = ({channel}) => {
         const held = new Map(); // mapped code -> Set of sources
-        const send = (code, down) => {
-          if (channel.readyState === 'open') channel.send(JSON.stringify({code, down}));
+        const pressedAt = new Map();
+        let seq = 0;
+        const sendState = (extra = null) => {
+          if (channel.readyState !== 'open') return;
+          seq += 1;
+          channel.send(JSON.stringify({...extra, held: [...held.keys()], seq}));
+        };
+        const scheduleResync = () => {
+          clearTimeout(syncTimer);
+          syncTimer = setTimeout(() => {
+            syncTimer = null;
+            if (!signal.aborted && channel.readyState === 'open') sendState();
+          }, INPUT_RESYNC_MS);
+        };
+        const send = (code, down, tap = false) => {
+          sendState({code, down, ...(tap ? {tap: true} : {})});
+          scheduleResync();
         };
         const setSource = (code, source, down) => {
           const sources = held.get(code);
           if (down) {
             if (sources) { sources.add(source); return; }
             held.set(code, new Set([source]));
+            pressedAt.set(code, performance.now());
             send(code, true);
           } else if (sources?.delete(source) && !sources.size) {
             held.delete(code);
-            send(code, false);
+            const tap = (performance.now() - (pressedAt.get(code) || 0)) < 120;
+            pressedAt.delete(code);
+            send(code, false, tap);
           }
         };
         const releaseAll = () => {
-          for (const code of held.keys()) send(code, false);
+          clearTimeout(syncTimer);
+          const hadKeys = held.size > 0;
           held.clear();
+          pressedAt.clear();
+          if (hadKeys) sendState();
         };
         channel.onopen = () => {
           connected = true;
@@ -406,39 +511,91 @@ export function CoopGuest({room, request}) {
         }
       };
 
+      const attempt = offer.payload?.attempt || null;
       let answerSent = false;
+      let resolveAnswerPosted = null;
+      const answerPosted = new Promise(resolve => { resolveAnswerPosted = resolve; });
+      let localIceCount = 0;
+
+      const pollHostIce = async () => {
+        let cursor = next;
+        while (!signal.aborted && !connected) {
+          try {
+            await sleep(ICE_POLL_INTERVAL_MS, signal);
+          } catch {
+            return;
+          }
+          if (signal.aborted || connected || !peer) return;
+          if (peer.iceConnectionState === 'connected' || peer.iceConnectionState === 'completed') return;
+          try {
+            const response = await request(
+              'coop/signal?room=' + encodeURIComponent(room) + '&for=guest&since=' + cursor
+            );
+            if (signal.aborted || connected || !peer) return;
+            if (typeof response?.next === 'number') cursor = response.next;
+            const messages = Array.isArray(response?.messages) ? response.messages : [];
+            for (const message of messages) {
+              if (message.kind !== 'ice') continue;
+              if (attempt && message.payload?.attempt && message.payload.attempt !== attempt) continue;
+              const candidate = iceCandidateFrom(message);
+              if (candidate) peer.addIceCandidate?.(candidate).catch(() => {});
+            }
+          } catch {
+            // Transient poll errors during ICE trickle are retried until connected or connectTimer fires.
+          }
+        }
+      };
+
       const sendAnswer = async () => {
         if (answerSent || signal.aborted || !peer?.localDescription?.sdp) return;
         answerSent = true;
-        clearTimeout(gatherTimer);
         try {
           await request('coop/signal', 'POST', {
             room, from: 'guest', kind: 'answer',
             payload: {
               sdp: peer.localDescription.sdp,
-              ...(offer.payload?.attempt ? {attempt: offer.payload.attempt} : {}),
+              ...(attempt ? {attempt} : {}),
             },
           });
           // Only an answered offer is used up. Leaving earlier must find the same offer on the next Join.
           sinceRef.current = next;
+          resolveAnswerPosted?.();
           // Finding the route took part of the 15 seconds. The host's side starts counting only now.
-          if (!signal.aborted && !connected) startTimer();
+          if (!signal.aborted && !connected) {
+            startTimer();
+            void pollHostIce();
+          }
         } catch (error) { fail(error?.message || 'Could not send reply to the host. Try again.'); }
       };
       peer.onicecandidate = ({candidate}) => {
-        if (!candidate) void sendAnswer();
+        if (signal.aborted) return;
+        if (!candidate) {
+          void sendAnswer();
+          return;
+        }
+        if (localIceCount >= MAX_TRICKLE_CANDIDATES) return;
+        localIceCount += 1;
+        const serialized = typeof candidate.toJSON === 'function' ? candidate.toJSON() : candidate;
+        answerPosted.then(() => {
+          if (signal.aborted || connected) return;
+          request('coop/signal', 'POST', {
+            room, from: 'guest', kind: 'ice',
+            payload: {candidate: serialized, ...(attempt ? {attempt} : {})},
+          }).catch(() => {});
+        });
       };
       await peer.setRemoteDescription({type: 'offer', sdp: offer.payload.sdp});
       if (signal.aborted) return;
+      for (const candidate of initialIce) peer.addIceCandidate?.(candidate).catch(() => {});
       await peer.setLocalDescription(await peer.createAnswer());
-      if (!answerSent && !signal.aborted) gatherTimer = setTimeout(() => void sendAnswer(), ICE_GATHER_TIMEOUT_MS);
+      void sendAnswer();
     }
 
     connect().catch(error => fail(error?.message || 'Could not connect to the host. Try again.'));
     return () => {
       clearTimeout(connectTimer);
-      clearTimeout(gatherTimer);
       clearTimeout(recoverTimer);
+      clearTimeout(syncTimer);
       controller.abort();
       if (padRaf !== null) cancelAnimationFrame(padRaf);
       peer?.close();

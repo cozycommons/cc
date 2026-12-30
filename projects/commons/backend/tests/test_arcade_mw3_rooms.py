@@ -152,3 +152,76 @@ def test_warm_mw3_map_lists_fridge_once(env, monkeypatch):
     assert resp.status_code == 200
     assert [item["name"] for item in resp.json()["items"]] == ["mp_dome.ff"]
     assert fridge.calls == 1
+
+
+def test_mw3_wt_ticket_refreshes_on_player_origin_and_room_endpoint(monkeypatch):
+    import base64
+    import json
+    from arcade import mw3_rooms
+    from arcade.origin import PlayerOriginGuard
+    from arcade.routes import router as arcade_router
+    from arcade.web_profiles import issue_launch_ticket
+
+    player_origin = "https://play.cozycommons.dev"
+    api_origin = "https://api.cozycommons.dev"
+    monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", player_origin)
+    monkeypatch.setenv("ARCADE_WT_RELAY_URL", "https://relay.cozycommons.dev:4433")
+    monkeypatch.setenv("ARCADE_RELAY_TICKET_SECRET", "mw3-wt-test-secret-0123456789")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("ARCADE_RELAY_ADMIN_SECRET", "s" * 24)
+    monkeypatch.setattr(mw3_rooms, "wt_relay_ready", lambda: True)
+
+    hub = Mw3RoomHub(max_rooms=4, max_players=8)
+    hub.engine_has_wt = True
+    app = routed_app((arcade_router, "/arcade"))
+    app.state.arcade_mw3_rooms = hub
+    active = {"user": SimpleNamespace(id="alice")}
+    app.dependency_overrides[current_user] = lambda: active["user"]
+    app.dependency_overrides[room_store] = Names
+    app.add_middleware(PlayerOriginGuard, origin=player_origin)
+
+    api = TestClient(app, base_url=api_origin)
+    player = TestClient(app, base_url=player_origin)
+
+    def decode_wt(ticket: str) -> dict:
+        payload = ticket.removeprefix("wt2.").split(".", 1)[0]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)).decode("utf-8"))
+
+    code = api.post("/arcade/mw3/rooms", json={"map": "mp_dome"}).json()["code"]
+    host_wt = api.get(f"/arcade/mw3/rooms/{code}").json()["relay"]["wt"]
+    assert host_wt["wt_url"] == f"https://relay.cozycommons.dev:4433/wt/peer16/{code}"
+    assert host_wt["ws_url"] == f"wss://relay.cozycommons.dev:4433/ws/peer16/{code}"
+
+    active["user"] = SimpleNamespace(id="bob")
+    api.get(f"/arcade/mw3/rooms/{code}")
+
+    # Player-origin refresh endpoint works with mw2 launch ticket and keeps seat_id / host stable.
+    digest = "b" * 64
+    bob_launch = issue_launch_ticket("bob", "mw2", digest)["ticket"]
+    refreshed = player.post(f"/arcade/w/{bob_launch}/relay-ticket", json={"room": code})
+    assert refreshed.status_code == 200
+    assert refreshed.headers["cross-origin-resource-policy"] == "same-origin"
+    refreshed_body = refreshed.json()
+    assert refreshed_body["wt_url"] == host_wt["wt_url"]
+    claims = decode_wt(refreshed_body["ticket"])
+    assert claims["id"] == 1 and claims["h"] is False and claims["u"] == "bob" and claims["r"] == code
+
+    # Authenticated lobby/room relay-ticket refresh endpoint also works for members.
+    room_refresh = api.post(f"/arcade/mw3/rooms/{code}/relay-ticket")
+    assert room_refresh.status_code == 200
+    assert room_refresh.json()["wt"]["wt_url"] == host_wt["wt_url"]
+    assert room_refresh.json()["peer_id"] == 1
+
+    # Wrong game launch ticket is rejected with 404.
+    wrong_game = issue_launch_ticket("bob", "bo1", digest)["ticket"]
+    assert player.post(f"/arcade/w/{wrong_game}/relay-ticket", json={"room": code}).status_code == 404
+
+    # Kicked player cannot refresh a wt2 ticket.
+    active["user"] = SimpleNamespace(id="alice")
+    assert api.post(f"/arcade/mw3/rooms/{code}/kick", json={"user_id": "bob"}).status_code == 200
+    assert player.post(f"/arcade/w/{bob_launch}/relay-ticket", json={"room": code}).status_code == 403
+
+    # Closed room returns 404 on refresh.
+    alice_launch = issue_launch_ticket("alice", "mw2", digest)["ticket"]
+    assert api.post(f"/arcade/mw3/rooms/{code}/close").status_code == 200
+    assert player.post(f"/arcade/w/{alice_launch}/relay-ticket", json={"room": code}).status_code == 404

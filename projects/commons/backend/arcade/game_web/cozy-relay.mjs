@@ -10,6 +10,10 @@ const WT_CLOSE_CODE_WAIT_MS = 250;
 const DEFAULT_PING_INTERVAL_MS = 25000;
 const DEFAULT_MAX_DATAGRAM_BYTES = 1200;
 const MAX_SPILL_FRAME_BYTES = 12 + 4096;
+const DEFAULT_RECONNECT_BASE_MS = 500;
+const DEFAULT_RECONNECT_MAX_MS = 15000;
+const DEFAULT_MAX_RECONNECT_ATTEMPTS = 8;
+const TERMINAL_CLOSE_CODES = new Set([4401, 4403, 4404, 4409, 4410, 4413, 4429]);
 
 function toBytes(input) {
   if (input instanceof Uint8Array) return input;
@@ -32,6 +36,12 @@ export function createArcadeRelay({
   profile = 'peer16',
   timeoutMs = DEFAULT_WT_TIMEOUT_MS,
   pingIntervalMs = DEFAULT_PING_INTERVAL_MS,
+  reconnect = undefined,
+  maxReconnectAttempts = DEFAULT_MAX_RECONNECT_ATTEMPTS,
+  reconnectBaseMs = DEFAULT_RECONNECT_BASE_MS,
+  reconnectMaxMs = DEFAULT_RECONNECT_MAX_MS,
+  refreshTicket = null,
+  random = Math.random,
   onControl = () => {},
   onDatagram = () => {},
   onState = () => {},
@@ -39,7 +49,15 @@ export function createArcadeRelay({
   WebTransportImpl = globalThis.WebTransport,
   WebSocketImpl = globalThis.WebSocket,
 } = {}) {
-  let state = 'idle'; // idle | connecting | open | closed
+  const autoReconnect = reconnect === undefined ? typeof refreshTicket === 'function' : Boolean(reconnect);
+  const maxAttempts = Math.max(0, Math.floor(Number(maxReconnectAttempts) || 0));
+  const baseBackoffMs = Math.max(0, Number(reconnectBaseMs) || DEFAULT_RECONNECT_BASE_MS);
+  const maxBackoffMs = Math.max(baseBackoffMs, Number(reconnectMaxMs) || DEFAULT_RECONNECT_MAX_MS);
+
+  let currentWtUrl = wtUrl;
+  let currentWsUrl = wsUrl;
+  let currentTicket = ticket;
+  let state = 'idle'; // idle | connecting | open | reconnecting | closed
   let activeTransport = null; // 'wt' | 'ws' | null
   let wt = null;
   let wtCtrlWriter = null;
@@ -47,6 +65,8 @@ export function createArcadeRelay({
   let ws = null;
   let pending = null; // the transport still being opened
   let pingTimer = null;
+  let reconnectTimer = null;
+  let reconnectAttempt = 0;
   let maxDatagramSize = DEFAULT_MAX_DATAGRAM_BYTES;
   let closed = false;
 
@@ -59,10 +79,12 @@ export function createArcadeRelay({
     uniSpillsSent: 0,
     uniSpillsReceived: 0,
     droppedSend: 0,
+    reconnectAttempts: 0,
+    reconnectSuccesses: 0,
   };
 
   function setState(next, detail = null) {
-    if (state === next) return;
+    if (state === next && next !== 'reconnecting') return;
     state = next;
     try {
       onState(next, { transport: activeTransport, detail });
@@ -95,6 +117,13 @@ export function createArcadeRelay({
     }
   }
 
+  function stopReconnectTimer() {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+  }
+
   function startPing() {
     stopPing();
     const ms = Number(pingIntervalMs);
@@ -105,11 +134,20 @@ export function createArcadeRelay({
     }, ms);
   }
 
+  function clearActiveTransport() {
+    stopPing();
+    wt = null;
+    ws = null;
+    wtCtrlWriter = null;
+    wtDgramWriter = null;
+    activeTransport = null;
+  }
+
   function safeClose(code, reason) {
     if (closed) return;
     closed = true;
-    stopPing();
-    activeTransport = null;
+    stopReconnectTimer();
+    clearActiveTransport();
     setState('closed', { code, reason });
     try {
       onClose({ code, reason });
@@ -118,8 +156,74 @@ export function createArcadeRelay({
     }
   }
 
+  function applyTicketUpdate(refreshed) {
+    if (typeof refreshed === 'string' && refreshed) {
+      currentTicket = refreshed;
+      return;
+    }
+    if (refreshed && typeof refreshed === 'object') {
+      if (typeof refreshed.ticket === 'string' && refreshed.ticket) currentTicket = refreshed.ticket;
+      const nextWt = refreshed.wtUrl ?? refreshed.wt_url;
+      const nextWs = refreshed.wsUrl ?? refreshed.ws_url;
+      if (typeof nextWt === 'string' && nextWt) currentWtUrl = nextWt;
+      if (typeof nextWs === 'string' && nextWs) currentWsUrl = nextWs;
+    }
+  }
+
+  function handleUnexpectedDrop(code, reason) {
+    if (closed) return;
+    clearActiveTransport();
+    if (!autoReconnect || TERMINAL_CLOSE_CODES.has(code) || reconnectAttempt >= maxAttempts) {
+      safeClose(code, reason);
+      return;
+    }
+    reconnectAttempt += 1;
+    counters.reconnectAttempts += 1;
+    const exp = Math.min(maxBackoffMs, baseBackoffMs * Math.pow(2, reconnectAttempt - 1));
+    const jitterFactor = 0.5 + 0.5 * Math.min(1, Math.max(0, Number(random()) || 0));
+    const delayMs = Math.floor(exp * jitterFactor);
+    setState('reconnecting', {
+      attempt: reconnectAttempt,
+      maxAttempts,
+      delayMs,
+      code,
+      reason,
+    });
+    stopReconnectTimer();
+    reconnectTimer = setTimeout(async () => {
+      reconnectTimer = null;
+      if (closed) return;
+      if (typeof refreshTicket === 'function') {
+        try {
+          const refreshed = await refreshTicket({ attempt: reconnectAttempt, code, reason });
+          if (closed) return;
+          applyTicketUpdate(refreshed);
+        } catch (err) {
+          if (closed) return;
+          const status = Number(err?.status);
+          if (err?.terminal === true || status === 403 || status === 404) {
+            safeClose(status === 403 ? 4403 : 4404, err?.message || 'ticket_refresh_rejected');
+            return;
+          }
+          handleUnexpectedDrop(1006, 'ticket_refresh_failed');
+          return;
+        }
+      }
+      if (closed) return;
+      const chosen = await openOnce();
+      if (closed) return;
+      if (chosen) {
+        reconnectAttempt = 0;
+        counters.reconnectSuccesses += 1;
+        startPing();
+      } else {
+        handleUnexpectedDrop(1006, 'all_transports_failed');
+      }
+    }, delayMs);
+  }
+
   async function tryWebTransport() {
-    if (!wtUrl || typeof WebTransportImpl !== 'function') return false;
+    if (!currentWtUrl || typeof WebTransportImpl !== 'function') return false;
     counters.wtAttempts += 1;
     const decoder = new TextDecoder();
     const encoder = new TextEncoder();
@@ -128,7 +232,7 @@ export function createArcadeRelay({
     let helloResolved = false;
 
     try {
-      instance = new WebTransportImpl(wtUrl);
+      instance = new WebTransportImpl(currentWtUrl);
       pending = instance;
       // Safari reports a promise that fails unheard as an error of the page.
       instance.closed?.then?.(() => {}, () => {});
@@ -146,8 +250,8 @@ export function createArcadeRelay({
         if (closed) throw new Error('closed while connecting');
 
         const helloFrame = profile === 'ipv4_12'
-          ? { type: 'hello', ticket }
-          : { t: 'hello', ticket };
+          ? { type: 'hello', ticket: currentTicket }
+          : { t: 'hello', ticket: currentTicket };
         await writer.write(encoder.encode(`${JSON.stringify(helloFrame)}\n`));
 
         // Wait for the server's first newline-delimited hello control frame before declaring WT healthy.
@@ -230,7 +334,7 @@ export function createArcadeRelay({
               new Promise((resolve) => setTimeout(resolve, WT_CLOSE_CODE_WAIT_MS)),
             ]);
           }
-          if (!closed && wt === instance) safeClose(1000, 'wt_control_closed');
+          if (!closed && wt === instance) handleUnexpectedDrop(1000, 'wt_control_closed');
         }
       })();
 
@@ -268,10 +372,10 @@ export function createArcadeRelay({
 
       instance.closed?.then(
         (info) => {
-          if (!closed && wt === instance) safeClose(info?.closeCode ?? 1000, info?.reason || 'wt_closed');
+          if (!closed && wt === instance) handleUnexpectedDrop(info?.closeCode ?? 1000, info?.reason || 'wt_closed');
         },
         () => {
-          if (!closed && wt === instance) safeClose(1006, 'wt_error');
+          if (!closed && wt === instance) handleUnexpectedDrop(1006, 'wt_error');
         },
       );
       return true;
@@ -324,7 +428,7 @@ export function createArcadeRelay({
   function tryWebSocketUrl(rawUrl) {
     if (!rawUrl || typeof WebSocketImpl !== 'function') return Promise.resolve(false);
     counters.wsAttempts += 1;
-    const targetUrl = profile === 'ipv4_12' ? appendTicket(rawUrl, ticket) : rawUrl;
+    const targetUrl = profile === 'ipv4_12' ? appendTicket(rawUrl, currentTicket) : rawUrl;
     return new Promise((resolve) => {
       let settled = false;
       let opened = false;
@@ -354,8 +458,8 @@ export function createArcadeRelay({
         opened = true;
         ws = socket;
         activeTransport = 'ws';
-        if (profile !== 'ipv4_12' && ticket) {
-          socket.send(JSON.stringify({ t: 'hello', ticket }));
+        if (profile !== 'ipv4_12' && currentTicket) {
+          socket.send(JSON.stringify({ t: 'hello', ticket: currentTicket }));
         }
         setState('open', { transport: 'ws' });
         finish(true);
@@ -384,25 +488,44 @@ export function createArcadeRelay({
           finish(false);
           return;
         }
-        if (!closed && ws === socket) safeClose(event?.code ?? 1000, event?.reason || '');
+        if (!closed && ws === socket) handleUnexpectedDrop(event?.code ?? 1000, event?.reason || '');
       });
     });
   }
 
-  async function connect() {
+  async function openOnce() {
     if (closed) return null;
     setState('connecting');
-    if (await tryWebTransport()) {
-      startPing();
-      return 'wt';
-    }
+    if (await tryWebTransport()) return 'wt';
     if (closed) return null;
-    if (wsUrl && (await tryWebSocketUrl(wsUrl))) {
-      startPing();
-      return 'ws';
-    }
+    if (currentWsUrl && (await tryWebSocketUrl(currentWsUrl))) return 'ws';
+    return null;
+  }
+
+  async function connect() {
     if (closed) return null;
-    safeClose(1006, 'all_transports_failed');
+    if (!currentTicket && typeof refreshTicket === 'function') {
+      try {
+        const refreshed = await refreshTicket({ attempt: 0, code: 0, reason: 'connect' });
+        if (closed) return null;
+        applyTicketUpdate(refreshed);
+      } catch (err) {
+        if (closed) return null;
+        const status = Number(err?.status);
+        if (err?.terminal === true || status === 403 || status === 404) {
+          safeClose(status === 403 ? 4403 : 4404, err?.message || 'ticket_refresh_rejected');
+          return null;
+        }
+      }
+    }
+    const chosen = await openOnce();
+    if (closed) return null;
+    if (chosen) {
+      reconnectAttempt = 0;
+      startPing();
+      return chosen;
+    }
+    handleUnexpectedDrop(1006, 'all_transports_failed');
     return null;
   }
 

@@ -313,3 +313,97 @@ it('closed while connecting, it sends no hello and drops the transport', async (
   expect(sockets[0].readyState).toBe(3);
   expect(sockets[0].sent).toEqual([]);
 });
+
+it('reconnects with bounded exponential backoff + jitter and refreshes the ticket before reconnecting', async () => {
+  vi.useFakeTimers();
+  try {
+    const { MockWebSocket, instances } = makeMockWebSocketClass();
+    const states = [];
+    const onClose = vi.fn();
+    let refreshCount = 0;
+    const refreshTicket = vi.fn(async () => {
+      refreshCount += 1;
+      return {
+        ticket: `wt2.fresh-${refreshCount}.sig`,
+        ws_url: `wss://relay.cozycommons.dev/ws/peer16/mw3-alpha?r=${refreshCount}`,
+      };
+    });
+
+    const relay = createArcadeRelay({
+      wtUrl: null,
+      wsUrl: 'wss://relay.cozycommons.dev/ws/peer16/mw3-alpha',
+      ticket: 'wt2.initial.sig',
+      profile: 'peer16',
+      reconnect: true,
+      maxReconnectAttempts: 3,
+      reconnectBaseMs: 100,
+      reconnectMaxMs: 500,
+      random: () => 0.5,
+      refreshTicket,
+      onState: (s, meta) => states.push([s, meta?.detail?.delayMs ?? null]),
+      onClose,
+      WebTransportImpl: undefined,
+      WebSocketImpl: MockWebSocket,
+    });
+
+    expect(await relay.connect()).toBe('ws');
+    expect(instances).toHaveLength(1);
+    expect(JSON.parse(instances[0].sent[0])).toEqual({ t: 'hello', ticket: 'wt2.initial.sig' });
+
+    // Simulate an unexpected network drop (1006).
+    instances[0].emit('close', { code: 1006, reason: 'network_drop' });
+    expect(relay.state).toBe('reconnecting');
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Jitter formula: floor(100 * (0.5 + 0.5 * 0.5)) = 75ms.
+    await vi.advanceTimersByTimeAsync(75);
+    expect(refreshTicket).toHaveBeenCalledTimes(1);
+    expect(instances).toHaveLength(2);
+    expect(instances[1].url).toBe('wss://relay.cozycommons.dev/ws/peer16/mw3-alpha?r=1');
+    expect(JSON.parse(instances[1].sent[0])).toEqual({ t: 'hello', ticket: 'wt2.fresh-1.sig' });
+    expect(relay.state).toBe('open');
+    expect(relay.stats().reconnectAttempts).toBe(1);
+    expect(relay.stats().reconnectSuccesses).toBe(1);
+
+    // Terminal close code (4403 kicked) must NOT trigger reconnect.
+    instances[1].emit('close', { code: 4403, reason: 'kicked' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(instances).toHaveLength(2);
+    expect(relay.state).toBe('closed');
+    expect(onClose).toHaveBeenCalledWith({ code: 4403, reason: 'kicked' });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('stops reconnecting after maxReconnectAttempts are exhausted or when closed explicitly', async () => {
+  vi.useFakeTimers();
+  try {
+    const url = 'wss://relay.cozycommons.dev/ws/peer16/mw3-down';
+    const { MockWebSocket, instances } = makeMockWebSocketClass({ failUrls: new Set([url]) });
+    const onClose = vi.fn();
+    const relay = createArcadeRelay({
+      wtUrl: null,
+      wsUrl: url,
+      ticket: 'wt2.down.sig',
+      profile: 'peer16',
+      reconnect: true,
+      maxReconnectAttempts: 2,
+      reconnectBaseMs: 50,
+      reconnectMaxMs: 200,
+      random: () => 0,
+      onClose,
+      WebTransportImpl: undefined,
+      WebSocketImpl: MockWebSocket,
+    });
+
+    await relay.connect();
+    // Initial attempt fails -> schedules attempt 1 (25ms), then attempt 2 (50ms), then gives up.
+    await vi.advanceTimersByTimeAsync(200);
+    expect(instances).toHaveLength(3);
+    expect(relay.state).toBe('closed');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

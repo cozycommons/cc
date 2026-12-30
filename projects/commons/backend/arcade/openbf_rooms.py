@@ -699,17 +699,8 @@ _WT_REFRESH_HEADERS = {
 }
 
 
-@router.post("/w/{launch_ticket}/relay-ticket", include_in_schema=False)
-async def refresh_openbf_wt_ticket(
-    launch_ticket: str,
-    payload: RefreshWtTicketRequest,
-    hub: OpenbfRoomHub = Depends(openbf_hub),
-):
-    claims = verify_launch_ticket(launch_ticket)
-    if claims is None or claims["game"] != GAME_ID:
-        raise HTTPException(404)
-    code = checked_code(payload.room, hub.label)
-    user_id = claims["user_id"]
+def refresh_wt_ticket_for_hub(hub: OpenbfRoomHub, *, room_code: str, user_id: str) -> JSONResponse:
+    code = checked_code(room_code, hub.label)
     asking = code in hub.rooms and hub.rooms[code].members.get(user_id)
     if asking:
         asking.last_seen_at = hub.clock()
@@ -735,3 +726,24 @@ async def refresh_openbf_wt_ticket(
     if wt_info is None:
         raise HTTPException(404, "WebTransport relay is not configured.")
     return JSONResponse(wt_info, headers=_WT_REFRESH_HEADERS)
+
+
+@router.post("/w/{launch_ticket}/relay-ticket", include_in_schema=False)
+async def refresh_openbf_wt_ticket(
+    launch_ticket: str,
+    payload: RefreshWtTicketRequest,
+    request: Request,
+):
+    claims = verify_launch_ticket(launch_ticket)
+    if claims is None:
+        raise HTTPException(404)
+    game = claims["game"]
+    if game == GAME_ID:
+        hub = openbf_hub(request)
+    else:
+        from . import mw3_rooms
+        if game == mw3_rooms.Mw3RoomHub.game_id:
+            hub = mw3_rooms.mw3_hub(request)
+        else:
+            raise HTTPException(404)
+    return refresh_wt_ticket_for_hub(hub, room_code=payload.room, user_id=claims["user_id"])

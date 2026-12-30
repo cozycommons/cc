@@ -388,6 +388,38 @@
     function relayForRoom(room) {
       return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/arcade/bo1/relay/' + encodeURIComponent(room);
     }
+    (function keepBo1RelayAlive() {
+      var NativeWebSocket = window.WebSocket;
+      if (typeof NativeWebSocket !== 'function') return;
+      var PING_MS = 25000;
+      window.WebSocket = function Bo1RelayWebSocket(url, protocols) {
+        var ws = arguments.length > 1 ? new NativeWebSocket(url, protocols) : new NativeWebSocket(url);
+        if (String(url).indexOf('/arcade/bo1/relay/') !== -1) {
+          var timer = null;
+          var stop = function() {
+            if (timer !== null) { clearInterval(timer); timer = null; }
+          };
+          ws.addEventListener('open', function() {
+            stop();
+            timer = setInterval(function() {
+              if (ws.readyState === 1) {
+                try { ws.send('{"type":"ping"}'); } catch (e) { stop(); }
+              } else if (ws.readyState > 1) {
+                stop();
+              }
+            }, PING_MS);
+          });
+          ws.addEventListener('close', stop);
+          ws.addEventListener('error', stop);
+        }
+        return ws;
+      };
+      window.WebSocket.prototype = NativeWebSocket.prototype;
+      window.WebSocket.CONNECTING = NativeWebSocket.CONNECTING;
+      window.WebSocket.OPEN = NativeWebSocket.OPEN;
+      window.WebSocket.CLOSING = NativeWebSocket.CLOSING;
+      window.WebSocket.CLOSED = NativeWebSocket.CLOSED;
+    })();
 
     function updateBinaryPills() {
       var fridgePill = $('fridge-pill');

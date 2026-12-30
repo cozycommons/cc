@@ -205,3 +205,109 @@ it('passes ICE servers, taps Ruffle audio once without doubling host output, and
     vi.unstubAllGlobals();
   }
 });
+
+it('trickles ICE immediately, uses an unordered input channel with seq/tap-latch, caps HiDPI video, and reports ice-failed', async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML = '<div id="game"></div><p id="status"></p>';
+  const player = document.createElement('div');
+  player.ruffle = () => ({load: async () => {}});
+  const canvas = document.createElement('canvas');
+  canvas.width = 2560;
+  canvas.height = 1440;
+  player.attachShadow({mode: 'open'}).append(canvas);
+  const track = {kind: 'video', stop: vi.fn()};
+  canvas.captureStream = vi.fn(() => ({getTracks: () => [track], getVideoTracks: () => [track]}));
+
+  let peer;
+  let dataChannelArgs = null;
+  const channel = {};
+  const addedCandidates = [];
+  const senderParams = [];
+  const videoSender = {
+    getParameters: vi.fn(() => ({encodings: [{}], degradationPreference: 'balanced'})),
+    setParameters: vi.fn(async params => { senderParams.push(structuredClone(params)); }),
+  };
+  const port = {postMessage: vi.fn(), close: vi.fn()};
+  const keys = [];
+  for (const type of ['keydown', 'keyup']) canvas.addEventListener(type, event => keys.push([type, event.code]));
+
+  vi.stubGlobal('devicePixelRatio', 2);
+  vi.stubGlobal('RufflePlayer', {newest: () => ({createPlayer: () => player})});
+  vi.stubGlobal('RTCPeerConnection', class {
+    constructor() { peer = this; }
+    addTrack(t) { return t.kind === 'video' ? videoSender : null; }
+    createDataChannel(label, opts) { dataChannelArgs = {label, opts}; return channel; }
+    async createOffer() { return {type: 'offer', sdp: 'trickle-offer'}; }
+    // Note: does NOT emit onicecandidate({candidate: null}) synchronously — simulates slow ICE gathering!
+    async setLocalDescription(offer) { this.localDescription = offer; }
+    async setRemoteDescription(desc) { this.remoteDescription = desc; }
+    async addIceCandidate(c) { addedCandidates.push(c); }
+    close() {}
+  });
+  vi.stubGlobal('fetch', vi.fn());
+  const send = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+
+  try {
+    new Function(source)();
+    window.dispatchEvent(new MessageEvent('message', {origin, source: window, data: {
+      type: 'arcade-launch', settings: {}, launch: {
+        game: 'boxhead-2play', coop: true, origins: {}, input: {targets: {}, keys: {}, buttons: {}},
+      },
+    }}));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({type: 'arcade-input-ready'}, origin));
+
+    window.dispatchEvent(new MessageEvent('message', {
+      origin, source: window, data: {type: 'arcade-coop-host'}, ports: [port],
+    }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    // 1. Trickle ICE: offer sent immediately without waiting 5s for null candidate.
+    expect(port.postMessage).toHaveBeenCalledWith({type: 'offer', sdp: 'trickle-offer'});
+    // Local candidate is trickled out to parent.
+    peer.onicecandidate({candidate: {toJSON: () => ({candidate: 'cand-host-1', sdpMid: '0'})}});
+    expect(port.postMessage).toHaveBeenCalledWith({
+      type: 'ice',
+      candidate: {candidate: 'cand-host-1', sdpMid: '0'},
+    });
+    // Remote candidate arriving before answer is buffered until setRemoteDescription resolves.
+    port.onmessage({data: {type: 'ice', candidate: {candidate: 'cand-guest-1', sdpMid: '0'}}});
+    expect(addedCandidates).toEqual([]);
+    port.onmessage({data: {type: 'answer', sdp: 'trickle-answer'}});
+    await vi.advanceTimersByTimeAsync(0);
+    expect(addedCandidates).toEqual([{candidate: 'cand-guest-1', sdpMid: '0'}]);
+
+    // 2. Unordered, unreliable data channel for zero HoL blocking.
+    expect(dataChannelArgs).toEqual({label: 'player2', opts: {ordered: false, maxRetransmits: 0}});
+
+    // 3. HiDPI captureStream(30) + sender encoding caps.
+    expect(canvas.captureStream).toHaveBeenCalledWith(30);
+    expect(senderParams).toHaveLength(1);
+    expect(senderParams[0].encodings[0].maxFramerate).toBe(30);
+    expect(senderParams[0].encodings[0].maxBitrate).toBeLessThanOrEqual(2_500_000);
+    expect(senderParams[0].encodings[0].scaleResolutionDownBy).toBeGreaterThanOrEqual(2);
+
+    // 4. P2 short-tap latch (<48 ms) + unordered seq drop.
+    channel.onmessage({data: JSON.stringify({code: 'Space', down: true, held: ['Space'], seq: 2})});
+    expect(keys).toEqual([['keydown', 'Space']]);
+    // Stale out-of-order seq=1 must be ignored.
+    channel.onmessage({data: JSON.stringify({code: 'KeyW', down: true, held: ['KeyW'], seq: 1})});
+    expect(keys).toEqual([['keydown', 'Space']]);
+    // Release Space after only 10ms -> latched until 48ms elapses.
+    vi.advanceTimersByTime(10);
+    channel.onmessage({data: JSON.stringify({code: 'Space', down: false, held: [], seq: 3})});
+    expect(keys).toEqual([['keydown', 'Space']]);
+    vi.advanceTimersByTime(37);
+    expect(keys).toEqual([['keydown', 'Space']]);
+    vi.advanceTimersByTime(2);
+    expect(keys).toEqual([['keydown', 'Space'], ['keyup', 'Space']]);
+
+    // 5. ICE failure reports actionable reason 'ice-failed'.
+    peer.iceConnectionState = 'failed';
+    peer.oniceconnectionstatechange();
+    expect(port.postMessage).toHaveBeenCalledWith({type: 'closed', reason: 'ice-failed'});
+  } finally {
+    vi.useRealTimers();
+    send.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

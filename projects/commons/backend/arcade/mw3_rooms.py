@@ -5,14 +5,29 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.requests import HTTPConnection
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from commons_account.routes import current_user
 from .fridge_maps import MAX_WARM_MAPS, FridgeMapAsset, list_fridge_maps, recent_fridge_names, warm_fridge_maps
-from .openbf_rooms import OpenbfRoom, OpenbfRoomHub, add_member_routes, checked_code, display_name, env_int, room_store
+from .openbf_rooms import (
+    OpenbfRoom,
+    OpenbfRoomHub,
+    _WT_REFRESH_HEADERS,
+    add_member_routes,
+    checked_code,
+    display_name,
+    env_int,
+    issue_relay_ticket,
+    relay_url,
+    room_store,
+)
+from .room_base import wt_relay_descriptor, wt_relay_ready
 from .store import Store
 
 CODE_PREFIX = "mw3-"
+WT_RELAY_ASSET = "web/mw2/wt-relay.json"
 MW2_MAPS = {
     "mp_afghan": "Afghan", "mp_derail": "Derail", "mp_estate": "Estate", "mp_favela": "Favela",
     "mp_highrise": "Highrise", "mp_invasion": "Invasion", "mp_checkpoint": "Karachi", "mp_quarry": "Quarry",
@@ -113,7 +128,15 @@ def files_for_map(files: dict[str, FridgeMapAsset], map_name: str) -> list[str]:
     return wanted
 
 
-router = APIRouter(prefix="/mw3", tags=["arcade-mw3"])
+async def note_active_mw3_engine(conn: HTTPConnection, hub: Mw3RoomHub = Depends(mw3_hub)) -> None:
+    packages = getattr(conn.app.state, "arcade_packages", None)
+    bundle = packages.loaded.get(packages.active) if packages else None
+    if bundle:
+        assets = bundle.manifest["assets"]
+        hub.engine_has_wt = WT_RELAY_ASSET in assets
+
+
+router = APIRouter(prefix="/mw3", tags=["arcade-mw3"], dependencies=[Depends(note_active_mw3_engine)])
 
 
 @router.post("/warm")
@@ -153,7 +176,8 @@ async def create_mw3_room(
 ):
     name = await display_name(state, str(user.id), "Soldier")
     settings = Mw3Settings(**(payload or CreateMw3RoomRequest()).model_dump())
-    return hub.create(user_id=str(user.id), name=name, settings=settings)
+    wt_relay = hub.engine_has_wt and await run_in_threadpool(wt_relay_ready)
+    return hub.create(user_id=str(user.id), name=name, settings=settings, wt_relay=wt_relay)
 
 
 @router.patch("/rooms/{code}")
@@ -166,6 +190,49 @@ async def update_mw3_room(
     return hub.update_settings(
         checked_code(code, hub.label), user_id=str(user.id), changes=payload.model_dump(exclude_none=True),
     )
+
+
+@router.post("/rooms/{code}/relay-ticket")
+async def refresh_mw3_relay_ticket(
+    code: str,
+    request: Request,
+    user=Depends(current_user),
+    hub: Mw3RoomHub = Depends(mw3_hub),
+):
+    room_code = checked_code(code, hub.label)
+    user_id = str(user.id)
+    asking = room_code in hub.rooms and hub.rooms[room_code].members.get(user_id)
+    if asking:
+        asking.last_seen_at = hub.clock()
+    hub.sweep()
+    room = hub.rooms.get(room_code)
+    if room is None:
+        raise HTTPException(404, f"{hub.label} room not found or closed.")
+    if user_id in room.banned:
+        raise HTTPException(403, "The host removed you from this room.")
+    member = room.members.get(user_id)
+    if member is None:
+        raise HTTPException(403, "You are no longer in this room.")
+    ticket = issue_relay_ticket(room_code, user_id)
+    relay_info: dict[str, Any] = {
+        "url": relay_url(request, room_code),
+        "ticket": ticket["ticket"],
+        "expires_at": ticket["expires_at"],
+        "peer_id": member.peer_id,
+    }
+    wt_info = wt_relay_descriptor(
+        code=room_code,
+        user_id=user_id,
+        profile="peer16",
+        seat_id=int(member.peer_id),
+        is_host=(user_id == room.host_user_id),
+        name=member.name,
+        max_players=hub.max_players,
+        membership_seq=member.membership_seq,
+    ) if room.wt_relay else None
+    if wt_info is not None:
+        relay_info["wt"] = wt_info
+    return JSONResponse(relay_info, headers=_WT_REFRESH_HEADERS)
 
 
 add_member_routes(router, mw3_hub, fallback_name="Soldier")
