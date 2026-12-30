@@ -28,7 +28,7 @@ export const PROJECT_SHELVES = [
     projects: [
       { name: 'Workout', href: 'https://workout.cozycommons.dev', summary: 'Lifting, runs, and exercise history.', Icon: WorkoutIcon },
       { name: 'Colorful', href: 'https://colorful.cozycommons.dev', summary: 'Film recipes, LUT studio, and camera presets.', Icon: ColorfulIcon },
-      { name: 'Chefs', href: 'https://chefs.cozycommons.dev', summary: 'Sous vide, roasts, and steaks from frozen.', Icon: ChefsIcon },
+      { name: 'Chefs', href: 'https://chefs.cozycommons.dev', summary: 'Sous vide, roasts, frozen steaks, and whole fish.', Icon: ChefsIcon },
       { name: 'Floor Planner', href: '/floor-planner', summary: 'Measured room plans you can share.', Icon: FloorPlannerIcon },
       { name: 'Fridge', href: '/fridge', summary: 'Encrypted file storage in Google Drive.', Icon: FridgeIcon },
       { name: 'Smart Home', href: '/smart-home', summary: 'Your apartment at a glance.', Icon: SmartHomeIcon },

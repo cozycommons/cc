@@ -1,9 +1,10 @@
 import SiteHeader from '../components/SiteHeader.jsx';
-import { BeefGuidance, ovenGuidance } from './Evidence.jsx';
+import { BeefGuidance, FishGuidance, ovenGuidance } from './Evidence.jsx';
+import { BAKED, FISH_SOURCES, WHOLE } from './fishEvidence.js';
 import { GRILLED, PATTIES, RESTED, SOURCES } from './frozenEvidence.js';
 
 const backend = 'https://github.com/cozycommons/cc/blob/3d0e22e87b3b3701b9ccd7f92de306423ea3dc1b/projects/commons/backend';
-const frozen = 'https://github.com/cozycommons/cc/blob/main/projects/commons/web/src/chefs';
+const pages = 'https://github.com/cozycommons/cc/blob/main/projects/commons/web/src/chefs';
 const experiments = backend + '/sousvide/experiments';
 
 const signed = (value, digits) => `${value < 0 ? '−' : '+'}${Math.abs(value).toFixed(digits)}`;
@@ -19,6 +20,7 @@ export default function Science() {
           <span className="cc-label">Official guidance</span>
           <h2 className="cc-h3">Doneness and food safety</h2>
           <BeefGuidance />
+          <FishGuidance />
           <p>A center reading of 130°F describes doneness. It can’t tell you how long the coldest part
             stayed at that temperature. None of the planners checks a pasteurization schedule.</p>
           <p><a href={SOURCES.freezing}>USDA says</a> meat can be cooked from frozen, and takes about one and a half
@@ -83,7 +85,29 @@ export default function Science() {
             plan’s 5 minute rest comes from those tests.</p>
           <p>Each layer has to absorb the heat of thawing before it warms past 29°F. The time range covers slower and faster
             steaks and cooler and hotter pans. At 1½″ it runs to about 35 minutes on high heat, so from there we switch to browning and a 275°F oven, the method <a href={SOURCES.oven}>Cook’s Illustrated tested</a>. We don’t predict the oven time.</p>
-          <p><a href={frozen + '/frozen.js'}>Frozen steak model</a>{' and '}<a href={frozen + '/frozenEvidence.js'}>measurements</a></p>
+          <p><a href={pages + '/frozen.js'}>Frozen steak model</a>{' and '}<a href={pages + '/frozenEvidence.js'}>measurements</a></p>
+        </section>
+        <section>
+          <span className="cc-label">Measured cooks</span>
+          <h2 className="cc-h3">How close are the fish times?</h2>
+          <p>We found <strong>no published temperature log of a whole fish in an oven</strong>. These are the nearest
+            measured cooks: small pieces, timed until the center reached 140°F.</p>
+          <div className="ch-scroll"><table className="ch-sweep">
+            <thead><tr><th scope="col">Cook</th><th scope="col">Measured</th><th scope="col">Model</th><th scope="col">Error</th></tr></thead>
+            <tbody>
+              {BAKED.map((r) => <tr key={r.name}><th scope="row">{r.name}</th><td>{r.measured.toFixed(1)} min</td>
+                <td>{r.model.toFixed(1)} min</td><td>{percent(r)}</td></tr>)}
+            </tbody>
+          </table></div>
+          <p>For the <a href={FISH_SOURCES.cod}>cod</a>, every number came from published measurements, with nothing adjusted. For
+            the <a href={FISH_SOURCES.salmon}>salmon</a>, we set the oven’s heat to match, so that row isn’t a test. We add heat
+            radiated from the oven walls for fish without foil.</p>
+          <p>America’s Test Kitchen roasts <a href={FISH_SOURCES.whole}>whole fish of 1½ to 2 lb</a> at 500°F
+            for {WHOLE.recipe.join(' to ')} minutes, until it reads 140°F. It gives no thickness. We
+            get {WHOLE.model[0]} minutes at 1¼″ and {WHOLE.model[1]} at 1¾″.</p>
+          <p>The time range covers weak and strong ovens, and flat and round fish. We don’t predict the climb while resting,
+            because we found no measurement of it for fish. The plan pulls 5°F short and has you check again after 5 minutes.</p>
+          <p><a href={pages + '/fish.js'}>Fish model</a>{' and '}<a href={pages + '/fishEvidence.js'}>measurements</a></p>
         </section>
         <section>
           <span className="cc-label">Personalized</span>

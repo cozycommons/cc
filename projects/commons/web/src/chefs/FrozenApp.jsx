@@ -65,7 +65,7 @@ function OvenPlan({ plan, targetC }) {
 
 function Butter() {
   return (
-    <section className="ch-butter" aria-labelledby="butter">
+    <section className="ch-extra" aria-labelledby="butter">
       <h2 className="cc-h3" id="butter">Gochujang butter (optional)</h2>
       <ul>{BUTTER.map((item) => <li key={item}>{item}</li>)}</ul>
       <p>Mix, then spread it on top near the end. After the steak moves to the rack, pour the pan juices over it.

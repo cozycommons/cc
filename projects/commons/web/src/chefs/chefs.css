@@ -22,14 +22,14 @@
 .ch-tuned .sv-link{padding:0;border:0;background:none;color:inherit;text-decoration:underline;cursor:pointer;font:inherit}
 .ch-evidence,.ch-evidence .cc-accordion__content,.ch-science section{display:grid;gap:10px;line-height:1.5}
 .ch-evidence{font-size:15px;border-top:1px solid var(--line,#e4d6bd);padding-top:12px}
-.ch-evidence a,.ch-science a,.ch-steps a,.ch-butter a,.ch-answer>.cc-help a,.ch-reference{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.ch-evidence a,.ch-science a,.ch-steps a,.ch-extra a,.ch-answer>.cc-help a,.ch-reference{color:inherit;text-decoration:underline;text-underline-offset:3px}
 .ch-science.sv-main{max-width:72ch;padding-bottom:48px}
 .ch-science section{border-top:1px solid var(--line,#e4d6bd);padding-top:16px}
 .ch-science p{margin:0}
 .ch-science .cc-help{font:inherit;color:inherit}
-.ch-butter{display:grid;gap:8px;padding-top:14px;border-top:1px solid var(--line,#e4d6bd);line-height:1.5}
-.ch-butter p,.ch-butter ul,.ch-butter h2{margin:0}
-.ch-butter ul{list-style:none;padding:0}
+.ch-extra{display:grid;gap:8px;padding-top:14px;border-top:1px solid var(--line,#e4d6bd);line-height:1.5}
+.ch-extra p,.ch-extra ul,.ch-extra h2{margin:0}
+.ch-extra ul{list-style:none;padding:0}
 .ch-sweep td{white-space:nowrap}
 .ch-scroll{overflow-x:auto}
-@media (min-width:960px){.sv-answer>.ch-butter{grid-column:2;grid-row:1/span 4;padding-top:0;border-top:0}}
+@media (min-width:960px){.sv-answer>.ch-extra{grid-column:2;grid-row:1/span 4;padding-top:0;border-top:0}}
