@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { useSupabase } from '../contexts/SupabaseContext';
@@ -12,6 +12,7 @@ import {
   KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, ROOM_LOST, RankBar, Tiles, botOptions, copyText, guestNote,
   hostRoom, loadMatch, pollRoom, saveMatch, useArcadeRequest, useMouse, useOnReturn, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
+import { useCouchGamepads } from './useCouchGamepads.js';
 import { withMouse } from './mouse.js';
 import Bo1Controls from './Bo1Controls.jsx';
 import Bo1Challenges from './Bo1Challenges.jsx';
@@ -32,6 +33,12 @@ import './bo1-lobby.css';
 
 const MATCH_KEY = 'arcade.bo1.match';
 const LEAVE_MS = 5000;
+const LOCAL_PLAYERS = [
+  { id: 1, label: '1P (Just me)' },
+  { id: 2, label: '2P split-screen' },
+  { id: 3, label: '3P split-screen' },
+  { id: 4, label: '4P split-screen' },
+];
 
 const DEFAULT_META = {
   modes: [
@@ -114,7 +121,7 @@ function playsFrom(gameUrl, api) {
   }
 }
 
-export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, prestige = null, players = 1, friends = false, skipIntro = false, rules = [], name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
+export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, prestige = null, players = 1, localPlayers = 1, friends = false, skipIntro = false, rules = [], name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
   if (!trimmed) return null;
   let target;
@@ -134,6 +141,11 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
     if (prestige) for (const [name, value] of Object.entries(prestige)) target.searchParams.set(name, String(value));
     target.searchParams.set('map', settings.map);
     target.searchParams.set('players', String(players));
+    const local = Math.max(1, Math.min(4, Math.trunc(Number(localPlayers)) || 1));
+    if (local > 1) {
+      target.searchParams.set('local_players', String(local));
+      target.searchParams.set('splitscreen', '1');
+    }
     if (friends) target.searchParams.set('friends', '1');
     if (skipIntro) target.searchParams.set('skip_intro', '1');
     if (mode === 'zm' && isHost) appendRulesParam(target.searchParams, rules, settings.map);
@@ -348,6 +360,8 @@ function Bo1Lobby({
   const bestRounds = useBestRounds(request, session);
   const lastSettings = useRef(null);
   const warmedRef = useRef('');
+  const rootRef = useRef(null);
+  const sentPlayersRef = useRef(null);
   const [liveMeta, setMeta] = useState(null);
   const [rooms, setRooms] = useState([]);
   const [fridgeStatus, setFridgeStatus] = useState(null);
@@ -357,6 +371,7 @@ function Bo1Lobby({
   const stopPollingRef = useRef(() => null);
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [zombiesRules, setZombiesRules] = useState(loadZombiesRules);
+  const [localPlayers, setLocalPlayers] = useState(1);
   const [tab, setTab] = useState('play');
   const [busy, setBusy] = useState(false);
   const [launching, setLaunching] = useState(false);
@@ -471,6 +486,34 @@ function Bo1Lobby({
   }, [userId, code, request, loseRoom, rejoins]);
 
   const me = room?.members.find((m) => m.user_id === session?.user.id);
+  const joinedCode = me && room.code === code ? code : null;
+  const readReservedPlayers = useEffectEvent(() => me?.local_players ?? 1);
+  useEffect(() => () => { sentPlayersRef.current = null; }, [joinedCode]);
+
+  useEffect(() => {
+    if (!joinedCode) return;
+    const previous = sentPlayersRef.current;
+    if (previous?.count === localPlayers) return;
+    const sent = { count: localPlayers, pending: Promise.resolve() };
+    sentPlayersRef.current = sent;
+    if (!previous && readReservedPlayers() === localPlayers) return;
+    sent.pending = (previous?.pending ?? Promise.resolve()).then(async () => {
+      if (sentPlayersRef.current !== sent) return;
+      try {
+        const next = await request(`bo1/rooms/${encodeURIComponent(joinedCode)}/ready`, 'POST', { local_players: localPlayers });
+        if (sentPlayersRef.current !== sent) return;
+        setRoom((prev) => (prev?.code === joinedCode
+          ? { ...prev, members: next.members, total_human_players: next.total_human_players }
+          : prev));
+      } catch (err) {
+        if (sentPlayersRef.current !== sent) return;
+        sent.count = readReservedPlayers();
+        setLocalPlayers(sent.count);
+        setError(err.message);
+      }
+    });
+  }, [joinedCode, localPlayers, request]);
+
   const clientUrl = (mode) => meta.client_urls?.[mode] || meta.client_url;
   const noWebGpu = typeof navigator !== 'undefined' && !navigator.gpu;
   const [wantsFiles, setWantsFiles] = useState(readWantsFiles);
@@ -510,7 +553,11 @@ function Bo1Lobby({
     });
   }
 
-  const openRoom = async (wanted, ask = request) => (room ? room.code : (await hostRoom(ask, 'bo1', wanted)).code);
+  const openRoom = async (wanted, ask = request) => (
+    room
+      ? room.code
+      : (await hostRoom(ask, 'bo1', localPlayers > 1 ? { ...wanted, local_players: localPlayers } : wanted)).code
+  );
 
   const reopenRoom = () => run(async () => {
     const last = lastSettings.current || { mode: code.startsWith('mp') ? 'mp' : 'zm' };
@@ -592,6 +639,7 @@ function Bo1Lobby({
       ]);
       if (prestige && (!profile?.token || current.settings.mode !== 'mp')) throw new Error('Prestige could not start, so nothing was reset. Try again.');
       const alone = !room && current.settings.mode === 'zm' && !(current.members?.length > 1);
+      const totalPlayers = Math.max(current.total_human_players || current.members?.length || 1, localPlayers);
       const target = buildBo1LaunchUrl(clientUrl(current.settings.mode), {
         roomCode: current.code,
         wsUrl: current.relay?.url,
@@ -600,7 +648,8 @@ function Bo1Lobby({
         isHost: current.is_host,
         classes,
         prestige,
-        players: current.members?.length || 1,
+        players: totalPlayers,
+        localPlayers,
         friends: Boolean(room) && current.settings.mode === 'zm',
         skipIntro: alone && Boolean(bestRounds[current.settings.map]),
         rules: alone ? zombiesRules : [],
@@ -639,9 +688,21 @@ function Bo1Lobby({
     if (next !== settings.mode && !modeLocked) change(snapSettings(meta, settings, { ...draft?.byMode?.[next], mode: next }));
   }
   const cannotPlay = busy || launching || !liveMeta || noGame || soloBlocked || (!room && modeMaps.length === 0);
+  const { pads, count: padCount, anyConnected: padsConnected, confirmingBack } = useCouchGamepads({
+    active: Boolean(session),
+    rootRef,
+    onStart: () => { if (!cannotPlay && !roomProblem && (!code || room)) play(); },
+    confirmBack: Boolean(room),
+    onBack: () => { if (room) leaveRoom(); else navigate(code ? '/arcade/bo1' : '/arcade'); },
+  });
+  const otherRoomPlayers = room
+    ? room.members.filter((m) => m.user_id !== session?.user?.id).reduce((sum, m) => sum + (m.local_players || 1), 0)
+    : 0;
+  const maxLocalPlayers = Math.max(1, Math.min(4, (room ? room.max_players : settings.max_players || 4) - otherRoomPlayers));
+  const localPlayerOptions = LOCAL_PLAYERS.filter((opt) => opt.id <= maxLocalPlayers || opt.id === localPlayers);
 
   return (
-    <main className="halo-lobby-page cod-lobby-page bo1-lobby-page" data-mode={settings.mode}>
+    <main className="halo-lobby-page cod-lobby-page bo1-lobby-page" ref={rootRef} data-mode={settings.mode}>
       <div className="bo1-room" aria-hidden="true" />
       <LobbyBar title="Black Ops" />
 
@@ -652,6 +713,7 @@ function Bo1Lobby({
         </header>
 
         {(error || linkError) && <div className="halo-error" role="alert">{error || linkError}{stamp(error)}</div>}
+        {confirmingBack && <p className="halo-toast" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
         {toast && <p className="halo-toast" role="status">{toast}</p>}
 
         {session === undefined ? (
@@ -711,6 +773,21 @@ function Bo1Lobby({
                     <h3>{settings.map_label} · {settings.gametype_label}</h3>
                     {!room.alone && <p>{guestNote(room)}</p>}
                   </>
+                )}
+                <div className="cod-picks">
+                  <Pick
+                    label="Local players"
+                    value={localPlayers}
+                    options={localPlayerOptions}
+                    disabled={busy || launching}
+                    onChange={(n) => setLocalPlayers(Number(n))}
+                  />
+                </div>
+                {padsConnected && (
+                  <p>
+                    {padCount === 1 ? '1 controller detected' : `${padCount} controllers detected`}
+                    {`: ${pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}`}
+                  </p>
                 )}
                 <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={() => play()} disabled={cannotPlay}>
                   {launching ? 'Opening Black Ops…' : `Play ${gameName}`}

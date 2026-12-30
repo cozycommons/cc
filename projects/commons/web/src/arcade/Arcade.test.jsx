@@ -1245,3 +1245,66 @@ it('offers a way back to live games when preview access is refused', async () =>
  expect(exit).toHaveAttribute('href', '/arcade?game=sprint');
  expect(exit.closest('aside')).not.toHaveClass('commons-theme');
 });
+
+it('traps gamepad focus inside cabinet drawers and dismisses the refocus overlay on any gamepad A or Start', async () => {
+ const rafQueue = [];
+ let nowMs = 1000;
+ let pads = [{index: 0, id: 'Pad 1', connected: true, buttons: Array.from({length: 16}, () => ({pressed: false, value: 0})), axes: [0, 0, 0, 0]}];
+ const origGetGamepads = navigator.getGamepads;
+ Object.defineProperty(navigator, 'getGamepads', {configurable: true, value: () => pads});
+ const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { rafQueue.push(cb); return rafQueue.length; });
+ const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+ const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
+ const makePad = (index, pressed = {}) => ({
+  index, id: `Pad ${index + 1}`, connected: true,
+  buttons: Array.from({length: 16}, (_, i) => ({pressed: Boolean(pressed[i]), value: pressed[i] ? 1 : 0})),
+  axes: [0, 0, 0, 0],
+ });
+ const step = (dt = 200) => {
+  nowMs += dt;
+  const queued = rafQueue.splice(0, rafQueue.length);
+  act(() => { for (const cb of queued) cb(nowMs); });
+ };
+ try {
+  renderArcade();
+  const settingsBtn = await screen.findByRole('button', {name: 'Settings'});
+  fireEvent.click(settingsBtn);
+  const drawer = document.querySelector('.arcade-drawer');
+  expect(drawer).toBeTruthy();
+
+  // D-pad Down stays inside the drawer, and B closes it and restores focus to Settings toggle.
+  pads = [makePad(0, {13: true})];
+  step(200);
+  expect(drawer.contains(document.activeElement)).toBe(true);
+  pads = [makePad(0, {1: true})];
+  step(50);
+  expect(document.querySelector('.arcade-drawer')).toBeNull();
+  expect(settingsBtn).toHaveFocus();
+
+  // Start the game and trigger the refocus overlay while a header button holds focus.
+  pads = [makePad(0), null, makePad(2)];
+  fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+  const frame = await screen.findByTitle('Sprint game');
+  const focusGame = vi.spyOn(frame.contentWindow, 'focus').mockImplementation(() => {});
+  fireEvent(window, new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'}}));
+  await waitFor(() => expect(focusGame).toHaveBeenCalled());
+  const modesBtn = screen.getByRole('button', {name: '← Modes'});
+  modesBtn.focus();
+  await screen.findByRole('button', {name: /Click to keep playing/});
+  focusGame.mockClear();
+
+  // Pad 2 (slot 3, not Pad 0) presses A -> dismisses refocus overlay & focuses game without clicking ← Modes!
+  step(50);
+  pads = [makePad(0), null, makePad(2, {0: true})];
+  step(50);
+  expect(focusGame).toHaveBeenCalled();
+  expect(document.activeElement).toBe(frame);
+  expect(screen.getByTitle('Sprint game')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('button', {name: /Click to keep playing/})).not.toBeInTheDocument());
+ } finally {
+  rafSpy.mockRestore();
+  cafSpy.mockRestore();
+  perfSpy.mockRestore();
+  Object.defineProperty(navigator, 'getGamepads', {configurable: true, value: origGetGamepads});
+ }
+});

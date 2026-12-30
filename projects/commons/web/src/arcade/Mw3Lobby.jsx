@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { registerPageAgent } from '@/components/ui/agent';
@@ -17,6 +17,7 @@ import {
   ControlsPanel, KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, RankBar, Tiles, botOptions, copyText, guestNote,
   hostRoom, loadMatch, saveMatch, useMatchRoom, useMatchRequest, useMouse, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
+import { useCouchGamepads } from './useCouchGamepads.js';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
 import './cod-lobby.css';
@@ -125,6 +126,7 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
   const [draft, setDraft] = useState(() => loadMatch(matchKey));
   const [listError, setListError] = useState('');
   const [toast, setToast] = useState(null);
+  const rootRef = useRef(null);
   usePageTitle(title);
   useEffect(() => registerPageAgent(), []);
 
@@ -248,8 +250,16 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
 
   const chooseWeapon = (id) => run(() => updateSaved((files) => withWeapon(files, id)));
 
+  const { pads, anyConnected: padsConnected, confirmingBack } = useCouchGamepads({
+    active: Boolean(session),
+    rootRef,
+    onStart: () => { if (!busy && meta && !noMaps && !roomProblem && (!code || room)) play(); },
+    confirmBack: Boolean(room),
+    onBack: () => { if (room) leaveRoom(); else navigate(code ? base : '/arcade'); },
+  });
+
   return (
-    <main className="halo-lobby-page cod-lobby-page mw3-lobby-page">
+    <main className="halo-lobby-page cod-lobby-page mw3-lobby-page" ref={rootRef}>
       <LobbyBar title={title} />
 
       <div className="halo-lobby-wrap">
@@ -277,6 +287,7 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
         </header>
 
         {(error || listError) && <div className="halo-error" role="alert">{error || listError}</div>}
+        {confirmingBack && <p className="halo-toast" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
         {toast && toast.id === code && !roomProblem && <p className="halo-toast" role="status">{toast.text}</p>}
 
         {session === undefined ? (
@@ -343,6 +354,7 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
                 )}
               </section>
               <PartyPanel room={room} busy={busy || (!room && (!meta || noMaps))} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+                {padsConnected && <p>Controllers: {pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}</p>}
                 {!room && (
                   <OpenRooms
                     base={base}

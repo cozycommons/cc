@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  botTeams, hostCommands, markIntroSeen, matchFromParams, matchLine, openProgress, readProgress, readSeenIntros, runMatch, supportsMatches, writeProgress,
+  botTeams, hostCommands, markIntroSeen, matchFromParams, matchLine, openProgress, readProgress, readSeenIntros, runMatch, supportsMatches, writeProgress, zombiesHostCommands,
 } from '../../../backend/arcade/bo1_web/match.mjs';
 import { readProgress as savedBytes } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame } from './bo1SavedGame.fixture.js';
@@ -1383,5 +1383,76 @@ describe('Black Ops match start', () => {
     });
     expect(show.mock.calls.at(-1)[2].saved).toMatch(/another tab or on another device/);
     expect(uploads).toHaveBeenCalledOnce();
+  });
+
+  describe('local split-screen (2P-4P)', () => {
+    it('parses local_players and splitscreen=1 without changing 1P match objects', () => {
+      expect(params('mode=zm&match=host&map=zombie_theater&players=1')).toEqual({ solo: true, map: 'zombie_theater' });
+      expect(params('mode=zm&match=host&map=zombie_theater&players=1&local_players=1')).toEqual({ solo: true, map: 'zombie_theater' });
+      expect(params('mode=zm&match=host&map=zombie_theater&players=2&local_players=2')).toEqual({
+        solo: true, map: 'zombie_theater', localPlayers: 2,
+      });
+      expect(params('mode=zm&match=host&map=zombie_theater&players=1&splitscreen=1')).toEqual({
+        solo: true, map: 'zombie_theater', localPlayers: 2,
+      });
+      expect(params('mode=zm&match=host&map=zombie_theater&players=4&local_players=2&friends=1')).toEqual({
+        zombies: true, kind: 'host', map: 'zombie_theater', players: 4, localPlayers: 2,
+      });
+      expect(params('mode=mp&match=host&map=mp_nuked&gametype=tdm&bots=6&players=1&local_players=4')).toEqual({
+        kind: 'host', map: 'mp_nuked', gametype: 'tdm', difficulty: 'normal', bots: 6, players: 4, localPlayers: 4,
+      });
+    });
+
+    it('launches MP split-screen host and join without disableallclients or party_maxlocalplayers 1', async () => {
+      const mp1 = hostCommands(params('mode=mp&match=host&map=mp_nuked&gametype=tdm&bots=6&players=1'));
+      expect(mp1).toContain('disableallclients');
+      expect(mp1).toContain('party_maxlocalplayers 1');
+
+      const mp3 = hostCommands(params('mode=mp&match=host&map=mp_nuked&gametype=tdm&bots=6&players=3&local_players=3'));
+      expect(mp3).not.toContain('disableallclients');
+      expect(mp3).not.toContain('splitscreen 0');
+      expect(mp3).not.toContain('party_maxlocalplayers 1');
+      expect(mp3).toContain('splitscreen 1');
+      expect(mp3).toContain('party_maxlocalplayers 3');
+      expect(mp3).toContain('splitscreen_playerCount 3');
+      expect(mp3.at(-1)).toBe('map mp_nuked');
+
+      const joinGame = fakeGame({ states: [0] });
+      await runMatch(joinGame, params('mode=mp&match=join&map=mp_nuked&gametype=tdm&players=2&local_players=2'), {
+        progress: await openProgress({ storage: memoryStorage() }),
+        sleep: async () => {},
+        running: forChecks(1),
+      });
+      expect(joinGame.ran).not.toContain('disableallclients');
+      expect(joinGame.ran).not.toContain('party_maxlocalplayers 1');
+      expect(joinGame.ran).toContain('splitscreen 1');
+      expect(joinGame.ran).toContain('party_maxlocalplayers 2');
+    });
+
+    it('launches Zombies solo couch and online room split-screen with splitscreen 1 and N local clients', async () => {
+      const zm1 = zombiesHostCommands(params('mode=zm&match=host&map=zombie_theater&players=2'));
+      expect(zm1).toContain('disableallclients');
+      expect(zm1).toContain('splitscreen 0');
+
+      const zmRoom = zombiesHostCommands(params('mode=zm&match=host&map=zombie_theater&players=4&local_players=2&friends=1'));
+      expect(zmRoom).not.toContain('disableallclients');
+      expect(zmRoom).not.toContain('splitscreen 0');
+      expect(zmRoom).not.toContain('party_maxlocalplayers 1');
+      expect(zmRoom).toContain('splitscreen 1');
+      expect(zmRoom).toContain('party_maxlocalplayers 2');
+      expect(zmRoom).toContain('splitscreen_playerCount 2');
+
+      const soloSplit = fakeGame();
+      await runMatch(soloSplit, params('mode=zm&match=host&map=zombie_theater&players=2&local_players=2'), {
+        sleep: async () => {},
+        running: forChecks(2),
+      });
+      expect(soloSplit.ran).not.toContain('disableallclients');
+      expect(soloSplit.ran).not.toContain('splitscreen 0');
+      expect(soloSplit.ran).toContain('splitscreen 1');
+      expect(soloSplit.ran).toContain('party_maxlocalplayers 2');
+      expect(soloSplit.ran).toContain('splitscreen_playerCount 2');
+      expect(soloSplit.ran.at(-1)).toBe('map zombie_theater');
+    });
   });
 });

@@ -562,4 +562,53 @@ describe('HaloLobby', () => {
     expect(await screen.findByText('This room closed')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Start your own match' }).getAttribute('href')).toBe('/arcade/halo');
   });
+
+  it('requires a second B press on a controller before leaving an active Halo room', async () => {
+    const rafQueue = [];
+    let nowMs = 1000;
+    const makePad = (pressed = {}) => ({
+      index: 0,
+      id: 'Xbox Wireless Controller',
+      connected: true,
+      buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: Boolean(pressed[i]), value: pressed[i] ? 1 : 0 })),
+      axes: [0, 0, 0, 0],
+    });
+    let pads = [makePad()];
+    const origGetGamepads = navigator.getGamepads;
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => pads });
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { rafQueue.push(cb); return rafQueue.length; });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
+    const step = (dt = 50) => {
+      nowMs += dt;
+      const queued = rafQueue.splice(0, rafQueue.length);
+      act(() => { for (const cb of queued) cb(nowMs); });
+    };
+    try {
+      const { calls } = openAt('/arcade/halo/blood-abc123', {
+        replies: {
+          'GET rooms/blood-abc123': makeRoom({ is_host: false }),
+          'POST rooms/blood-abc123/leave': { left: true },
+        },
+      });
+      await screen.findByRole('button', { name: 'Leave room' });
+      // First B press shows confirmation without leaving the room.
+      pads = [makePad({ 1: true })];
+      step(50);
+      expect(await screen.findByText(/Press B again to leave this room/i)).toBeTruthy();
+      expect(calls).not.toContain('POST rooms/blood-abc123/leave');
+
+      // Release and press B again confirms leaving.
+      pads = [makePad()];
+      step(50);
+      pads = [makePad({ 1: true })];
+      step(50);
+      await waitFor(() => expect(calls).toContain('POST rooms/blood-abc123/leave'));
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+      perfSpy.mockRestore();
+      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: origGetGamepads });
+    }
+  });
 });
