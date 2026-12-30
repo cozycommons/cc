@@ -503,6 +503,16 @@ One Neural AI seat plays against planners in every other seat, on deals that no 
 
 The current version also searches its payments and looks further ahead in tight races. That adds `+0.33` [`+0.19`, `+0.46`], averaged over the six formats. [NEURAL_INSIGHTS.md](NEURAL_INSIGHTS.md) has the full record.
 
+### Can you exploit the Neural AI?
+
+**We have not found a way.** We bent the bot's own play seven ways that target its blind spots, tried thirteen playing styles, and none beat it on fresh deals. People have not been measured against it.
+
+- **Do not hoard to surprise it.** Never laying a property until it completes a set loses `5.6` to `18.8` points across the six formats. Section 5 compares milder holding styles, between 1-Turn Planners.
+- **Do not dump your action cards to dodge Tough Luck.** That loses `2.0` to `5.6` points.
+- **Bluffing that you have no Just Say No** neither gains nor loses anything we could measure.
+
+[NEURAL_INSIGHTS.md](NEURAL_INSIGHTS.md#can-a-player-exploit-dealfish) has every result.
+
 ### What tuning gave the 1-Turn Planner
 
 | Format | Gain over untuned settings | What changed |
