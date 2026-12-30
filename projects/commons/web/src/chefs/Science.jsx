@@ -1,8 +1,13 @@
 import SiteHeader from '../components/SiteHeader.jsx';
 import { BeefGuidance, ovenGuidance } from './Evidence.jsx';
+import { GRILLED, PATTIES, RESTED, SOURCES } from './frozenEvidence.js';
 
 const backend = 'https://github.com/cozycommons/cc/blob/3d0e22e87b3b3701b9ccd7f92de306423ea3dc1b/projects/commons/backend';
+const frozen = 'https://github.com/cozycommons/cc/blob/main/projects/commons/web/src/chefs';
 const experiments = backend + '/sousvide/experiments';
+
+const signed = (value, digits) => `${value < 0 ? '−' : '+'}${Math.abs(value).toFixed(digits)}`;
+const percent = ({ measured, model }) => `${signed((model / measured - 1) * 100, 0)}%`;
 
 export default function Science() {
   return (
@@ -15,7 +20,9 @@ export default function Science() {
           <h2 className="cc-h3">Doneness and food safety</h2>
           <BeefGuidance />
           <p>A center reading of 130°F describes doneness. It can’t tell you how long the coldest part
-            stayed at that temperature. Neither planner checks a pasteurization schedule.</p>
+            stayed at that temperature. None of the planners checks a pasteurization schedule.</p>
+          <p><a href={SOURCES.freezing}>USDA says</a> meat can be cooked from frozen, and takes about one and a half
+            times as long.</p>
           <p>For conventional ovens, <a href={ovenGuidance}>USDA recommends at least 325°F</a>.
             The reverse sear presets run below that. The sous vide planner’s four-hour warning below 130°F
             is an app limit. A shorter time alone doesn’t establish safety.</p>
@@ -24,7 +31,7 @@ export default function Science() {
           <span className="cc-label">Model estimate</span>
           <h2 className="cc-h3">Why the center keeps warming</h2>
           <p>Heat moves from the hotter outer layers toward the cooler center, even after you pull the steak.
-            Both planners use the heat equation <span aria-label="rate of temperature change equals thermal diffusivity times the Laplacian of temperature">∂T/∂t = α∇²T</span>.
+            The planners use the heat equation <span aria-label="rate of temperature change equals thermal diffusivity times the Laplacian of temperature">∂T/∂t = α∇²T</span>.
             The temperature difference between neighboring layers drives heat flow. The meat’s thermal
             diffusivity (α) sets how quickly the temperature evens out.</p>
           <p>We start with a uniform temperature and a simple shape. A thicker steak gives heat farther to travel.
@@ -52,6 +59,31 @@ export default function Science() {
             predict too much time and too thin a gray band beneath the crust.</p>
           <p>We simulate both faces searing at once. Pan contact varies, and our <a href={experiments + '/data/SOURCES.md#sear-and-rest'}>sear measurements</a> don’t
             track the center through a full rest. The predicted peak and its timing remain uncertain.</p>
+        </section>
+        <section>
+          <span className="cc-label">Measured cooks</span>
+          <h2 className="cc-h3">How close is the frozen steak plan?</h2>
+          <p>We found <strong>no published temperature log of a frozen steak cooked only in a pan</strong>. These are the
+            nearest measured cooks. The frozen rows weren’t used to set the model.</p>
+          <div className="ch-scroll"><table className="ch-sweep">
+            <thead><tr><th scope="col">Cook</th><th scope="col">Measured</th><th scope="col">Model</th><th scope="col">Error</th></tr></thead>
+            <tbody>
+              {[...GRILLED.map((r) => ({ ...r, unit: 'min', digits: 1 })), ...PATTIES.map((r) => ({ ...r, unit: 's', digits: 0 }))]
+                .map((r) => <tr key={r.name}><th scope="row">{r.name}</th><td>{r.measured.toFixed(r.digits)} {r.unit}</td>
+                  <td>{r.model.toFixed(r.digits)} {r.unit}</td><td>{percent(r)}</td></tr>)}
+              {RESTED.map((r) => <tr key={r.inches}><th scope="row">{r.inches}″ thawed steak, climb while resting</th>
+                <td>{r.measured}°F</td><td>{r.model.toFixed(1)}°F</td><td>{signed(r.model - r.measured, 1)}°F</td></tr>)}
+            </tbody>
+          </table></div>
+          <p>The steaks are from <a href={SOURCES.kansas}>Kansas State</a>, grilled on both sides at once to 158°F. The paper
+            leaves out the starting temperature and the gap between the plates, so we assumed both. The frozen patties
+            are from <a href={SOURCES.patties}>Zorrilla and Singh</a>, timed to 140°F. We run slow on those.
+            The resting climbs are one cook’s averages at <a href={SOURCES.rest}>SteakAdvisor</a>, and we set the
+            pan’s heat to match them. Our center peaks up to 8 minutes later than theirs did, so the
+            plan’s 5 minute rest comes from those tests.</p>
+          <p>Each layer has to absorb the heat of thawing before it warms past 29°F. The time range covers slower and faster
+            steaks and cooler and hotter pans. At 1½″ it runs to about 35 minutes on high heat, so from there we switch to browning and a 275°F oven, the method <a href={SOURCES.oven}>Cook’s Illustrated tested</a>. We don’t predict the oven time.</p>
+          <p><a href={frozen + '/frozen.js'}>Frozen steak model</a>{' and '}<a href={frozen + '/frozenEvidence.js'}>measurements</a></p>
         </section>
         <section>
           <span className="cc-label">Personalized</span>

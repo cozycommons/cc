@@ -596,7 +596,7 @@ local storage and sends it with each plan.
   from weight ignores that bone is denser than meat.
 - Bath h is one number. A crowded bath, a floating bag or an air pocket lowers
   it, and h moves the time ±15 % and the free boundary by a degree.
-- Frozen steaks, evaporation during the rest, the crust's own heat, uneven
+- Frozen steaks (`/chefs/frozen` has [its own model](cozy-chefs.md#steak-from-frozen)), evaporation during the rest, the crust's own heat, uneven
   thickness and fat seams as separate material (in the planner) are not
   modelled. One 2-D run with a 6 mm fat seam beside the bone moved the classic
   time 2 %.

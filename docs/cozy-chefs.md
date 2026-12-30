@@ -3,17 +3,19 @@
 Cozy Chefs (`/chefs`) is one app: kitchen planners that work out the heat
 through the meat, with one card on the home page. Sous vide
 (`/chefs/sousvide`, `docs/cozy-sous-vide.md`) was the first; oven roasting
-(`/chefs/roast`) is the second. The old `/sousvide` page link redirects to
+(`/chefs/roast`) is the second, and a steak cooked from frozen
+(`/chefs/frozen`) is the third. The old `/sousvide` page link redirects to
 `/chefs/sousvide`, keeping its screen hash. Each technique is its own page and
-its own backend module, and they share the sous vide heat model
-(`projects/commons/backend/sousvide/model.py`).
+the first two share the sous vide heat model
+(`projects/commons/backend/sousvide/model.py`). The frozen steak has its own,
+which runs in the browser.
 
 ## Science & Sources
 
 `/chefs/science` links the safety guidance, heat equations, assumptions and
-measured cook comparisons behind both planners. Each plan labels estimates
+measured cook comparisons behind the planners. Each plan labels estimates
 and marks personalization when it uses fitted parameters. “Why this works”
-opens the supporting explanation. Neither planner checks pasteurization.
+opens the supporting explanation. No planner checks pasteurization.
 
 When the defaults change, rerun the bath comparisons in
 `projects/commons/backend/sousvide/experiments/validate.py` and update the
@@ -128,6 +130,41 @@ save or a second import is harmless. An id that belongs to someone else's cook
 is refused. The table is server-only: RLS on, no grants to `anon` or
 `authenticated`, and the API reaches it with the service role.
 
+## Steak from frozen
+
+`/chefs/frozen` takes a boneless steak's thickness and a doneness. Below 1½″ it
+gives the pan schedule: two minutes a side, then a flip every minute on high heat.
+It leads with the temperature to pull at, because the time varies too much from
+one pan and steak to the next. From 1½″ it switches to 90 seconds a side and a
+275 °F oven, pulling 5 °F short, and doesn't predict the oven time. The method
+and the gochujang butter come from
+[@ash.atethat's video](https://www.tiktok.com/@ash.atethat/video/7724859792476392718).
+The video gives no thickness, total time or temperature.
+
+`projects/commons/web/src/chefs/frozen.js` solves the heat equation across the
+thickness by enthalpy, so thawing takes its latent heat. A plan takes about 10 ms,
+so it runs in the page and has no API or Python copy. The constants:
+
+| Constant | Value | Basis |
+| --- | --- | --- |
+| Freezing point, water | −1.7 °C, 71.7 % (part of it bound) | ASHRAE values for lean sirloin |
+| Thawed diffusivity | 1.8 × 10⁻⁷ m²/s, range 1.2 to 2.4 | The thawed Kansas State steaks. Higher than the bath's 1.2, which would make them 40 % slow |
+| Pan | 400 W/(m² K) toward 130 °C, range 115 to 150 | The climb in SteakAdvisor's rests. An effective value for a wet face, not the pan's temperature |
+| Open face and rest | v2's `air` stage | `sousvide/thermal.py` |
+
+`frozenEvidence.js` holds the measured cooks and the model's result for each.
+`frozen.test.js` replays them, so the table on the science page can't go stale.
+No published log of a frozen steak cooked only in a pan was found. Known limits:
+
+- Frozen patties between two plates come out 26 to 35 % slow.
+- At this diffusivity the model runs 8 °C or more hot at the end of the Moya pan cooks in
+  `sousvide/experiments/data`, which used narrow strips with open sides.
+- The rest peaks up to 8 minutes later than measured, so the page's 5 minute rest is
+  the measured one.
+- An oven stage on this model ran 27 to 38 minutes for a 1″ steak where
+  [Cook's Illustrated](https://www.americastestkitchen.com/cooksillustrated/how-tos/8741-the-science-of-cooking-frozen-steaks)
+  took 18 to 22 (thickness not given), so the page quotes theirs.
+
 ## Model compatibility
 
 The default v1 oven solver follows carryover for up to four hours, correcting
@@ -182,5 +219,7 @@ include a dry-rest control and the probe protocol needed before switching defaul
 
 - Sous vide cooks (`sousvide.cooks`) can join `chefs_cooks` with
   `technique='sousvide'` and the bath as `equipment`, with no migration.
+- From frozen: predict the oven finish, log a thermometer to tune the pan, add a flip timer,
+  and cover bone-in steaks and other cuts.
 - Microwave: the same solver with a heat source inside the outer 1 to 2 cm, a
   water-test wattage calibration, and standing time.

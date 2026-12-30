@@ -8,6 +8,7 @@ import './chefs.css';
 export const TECHNIQUES = [
   { to: '/chefs/sousvide', icon: '🥩', name: 'Sous vide', what: 'Bath time for any steak, and what a hotter bath saves.' },
   { to: '/chefs/roast', icon: '🔥', name: 'Oven roast', what: 'Reverse sear or roast: when to pull, and how far the rest carries it.' },
+  { to: '/chefs/frozen', icon: '🧊', name: 'From frozen', what: 'Freezer to hot pan: when to flip a steak, and when to pull it.' },
 ];
 
 export default function ChefsHome() {

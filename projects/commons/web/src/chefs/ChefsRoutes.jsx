@@ -7,6 +7,7 @@ import ChefsHome from './ChefsHome.jsx';
 // app's initial bundle (scripts/check-bundle-size.js).
 const Science = lazyWithRecovery(() => import('./Science.jsx'));
 const RoastApp = lazyWithRecovery(() => import('./RoastApp.jsx'));
+const FrozenApp = lazyWithRecovery(() => import('./FrozenApp.jsx'));
 const SousVideApp = lazyWithRecovery(() => import('../sousvide/SousVideApp.jsx'));
 
 export default function ChefsRoutes() {
@@ -16,6 +17,7 @@ export default function ChefsRoutes() {
       <Route index element={<ChefsHome />} />
       <Route path="sousvide" element={<Suspense fallback={null}><SousVideApp /></Suspense>} />
       <Route path="roast" element={<Suspense fallback={null}><RoastApp /></Suspense>} />
+      <Route path="frozen" element={<Suspense fallback={null}><FrozenApp /></Suspense>} />
     </Routes>
   );
 }
