@@ -509,11 +509,11 @@ pub static PUZZLES: [Puzzle; 37] = [
         category: "opening",
         ruleset: NoMercy,
         players: 2,
-        prompt: "Opening turn, one play left, and nobody has a Bank yet. What do you play?",
+        prompt: "Opening turn, two plays left, and nobody has a Bank yet. What do you play?",
         hint: "Which card is worth less every turn you hold it?",
         explanation: "Bank Tax Collector for $5M. There is nothing to tax this early, and cash keeps you out of Debt Chips. Champions bank it in more than 8 openings out of 10.",
         build: |b| {
-            b.hand(0, &[TaxCollector, JustSayNo, Repossession, MarketCrash, GoAgain]).hidden(1, 5).turn(1, 2)
+            b.hand(0, &[TaxCollector, JustSayNo, Repossession, MarketCrash, SuperSlyDeal]).hidden(1, 5).turn(1, 2)
         },
         solves: |s, a| banks(s, a, TaxCollector),
     },
