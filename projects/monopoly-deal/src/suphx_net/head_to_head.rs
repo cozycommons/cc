@@ -1,10 +1,14 @@
+use super::habits::{bend, style, Habit};
 use super::*;
+use crate::apex::ApexProfile;
 use std::{fmt::Write, fs, time::Instant};
 
 /// One version of DealFish: its upgrades and its network.
 pub(super) struct Contender {
     pub name: String,
     pub bot: DealFishBot,
+    /// Bends the engine's choices, in order.
+    pub habits: Vec<Habit>,
 }
 
 /// Reads an engine preset and settings joined with `+`, then an optional `@FILE` for another network.
@@ -14,6 +18,8 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
     let mut up = if parts.split('+').next() == Some("adaptive") { Upgrades::GEN2 } else { Upgrades::GEN0 };
     let mut fast_rollout: Option<Arc<FastRolloutNet>> = None;
     let mut rollout_temp: f32 = 0.0;
+    let mut habits = Vec::new();
+    let mut profile = ApexProfile::for_table(shared.ruleset, shared.num_players);
     for part in parts.split('+') {
         let (name, value) = part.split_once('=').unwrap_or((part, ""));
         let number = || value.parse::<f64>().map_err(|_| format!("bad value in {part}"));
@@ -21,6 +27,7 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
             "adaptive" if part == "adaptive" && !up.adaptive_search => up.adaptive_search = true,
             "gen3" if up.adaptive_search => return Err(format!("{spec} cannot combine adaptive with halving or gen3")),
             "gen0" | "gen1" | "gen2" if up.adaptive_search => return Err("place the preset before +adaptive".into()),
+            "live" => up = Upgrades::for_net(Some(shared)),
             "gen0" => up = Upgrades::GEN0,
             "gen1" => up = Upgrades::GEN1,
             "gen2" => up = Upgrades::GEN2,
@@ -56,6 +63,13 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
                 }
                 rollout_temp = t;
             }
+            "style" => profile = style(value, &profile).ok_or(format!("unknown {part}"))?,
+            // `tune=FIELD*TIMES` scales one planner weight.
+            "tune" => {
+                let (field, times) = value.split_once('*').ok_or(format!("bad value in {part}"))?;
+                let times = times.parse::<f64>().ok().filter(|t| t.is_finite()).ok_or(format!("bad value in {part}"))?;
+                profile = bend(&profile, field, times, 0.0).ok_or(format!("unknown weight in {part}"))?;
+            }
             "payments" => up.payments = true,
             "replace" => up.endgame = Endgame::Replace,
             "pool" => up.endgame = Endgame::Pool,
@@ -65,7 +79,10 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
             "pass" => up.worlds.0 = number()? as usize,
             "drop" => up.drop = number()?,
             "worlds" => up.worlds.1 = number()? as usize,
-            _ => return Err(format!("unknown engine {part}")),
+            _ => match Habit::parse(name, value) {
+                Some(habit) => habits.push(habit?),
+                None => return Err(format!("unknown engine {part}")),
+            },
         }
     }
     if up.adaptive_search && up.gumbel_halving {
@@ -84,10 +101,10 @@ pub(super) fn contender(spec: &str, shared: &Arc<SuphxNet>) -> Result<Contender,
         }
         None => shared.clone(),
     };
-    let mut bot = DealFishBot::new(spec, Some(net), ApexBot::new("planner", 0));
+    let mut bot = DealFishBot::new(spec, Some(net), ApexBot::new("planner", 0).with_profile(profile));
     bot.up = up;
     bot.set_fast_rollout(fast_rollout, rollout_temp);
-    Ok(Contender { name: spec.into(), bot })
+    Ok(Contender { name: spec.into(), bot, habits })
 }
 
 /// Forecasts of the final result, and the time each took.
@@ -98,10 +115,13 @@ struct Tally {
 }
 
 impl Tally {
-    fn choose(&mut self, bot: &DealFishBot, state: &GameState, legal: &[Action]) -> (Action, f64) {
+    fn choose(&mut self, bot: &DealFishBot, habits: &[Habit], state: &GameState, legal: &[Action]) -> (Action, f64) {
         let start = Instant::now();
-        let rating = bot.rate(state, legal, &[]);
+        let mut rating = bot.rate(state, legal, &[]);
         self.ms.push(start.elapsed().as_secs_f32() * 1000.0);
+        for habit in habits {
+            rating.best = habit.bend(state, legal, &rating);
+        }
         (legal[rating.best], rating.win_prob)
     }
 
@@ -148,7 +168,7 @@ fn base_line(base: &DealFishBot, net: &SuphxNet, seed: u64) -> Line {
         let action = if legal.len() == 1 {
             legal[0]
         } else {
-            let (action, p) = line.tally.choose(base, &state, &legal);
+            let (action, p) = line.tally.choose(base, &[], &state, &legal);
             odds[state.decision_player()].push(p);
             action
         };
@@ -170,7 +190,7 @@ struct Score {
     odds: Vec<(Vec<f64>, bool)>,
 }
 
-fn challenge(hero: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64, line: &Line) -> Score {
+fn challenge(hero: &DealFishBot, habits: &[Habit], base: &DealFishBot, net: &SuphxNet, seed: u64, line: &Line) -> Score {
     let mut score = Score::default();
     for seat in 0..net.num_players {
         let mut state = GameState::new(net.ruleset, net.num_players, seed);
@@ -184,7 +204,7 @@ fn challenge(hero: &DealFishBot, base: &DealFishBot, net: &SuphxNet, seed: u64, 
             let action = if legal.len() == 1 {
                 legal[0]
             } else if state.decision_player() == seat {
-                let (action, p) = score.tally.choose(hero, &state, &legal);
+                let (action, p) = score.tally.choose(hero, habits, &state, &legal);
                 odds.push(p);
                 shared &= action == line.actions[ply.min(line.actions.len() - 1)];
                 action
@@ -232,7 +252,7 @@ pub(super) fn report(champs: &[Contender], base: &Contender, net: &SuphxNet, dea
     let rows = spread(deals, threads, |i| {
         let seed = seed.wrapping_add(i as u64);
         let line = base_line(&base.bot, net, seed);
-        let scores: Vec<Score> = champs.iter().map(|c| challenge(&c.bot, &base.bot, net, seed, &line)).collect();
+        let scores: Vec<Score> = champs.iter().map(|c| challenge(&c.bot, &c.habits, &base.bot, net, seed, &line)).collect();
         (line, scores)
     });
     let mut own = Tally::default();
@@ -351,7 +371,7 @@ mod tests {
         let base = contender("gen0", &net).unwrap();
         for seed in 1..=2 {
             let line = base_line(&base.bot, &net, seed);
-            let score = challenge(&base.bot, &base.bot, &net, seed, &line);
+            let score = challenge(&base.bot, &[], &base.bot, &net, seed, &line);
             assert_eq!((score.wins, score.changed), (line.winner.is_some() as usize, 0));
             assert!((score.tally.miss - line.tally.miss).abs() < 1e-9);
         }
@@ -370,6 +390,42 @@ mod tests {
         );
         assert!(contender("gen3+cfr=1", &net).is_err());
         assert!(contender("nonsense", &net).is_err() && contender("gen1+pass=1", &net).is_err());
+    }
+
+    #[test]
+    fn a_habit_bends_only_its_own_kind_of_choice() {
+        let net = Arc::new(SuphxNet::from_bytes(&synthetic_model(Ruleset::NoMercy, 2, Quant::F32, 3)).unwrap());
+        let live = contender("live", &net).unwrap();
+        assert_eq!((live.bot.up, live.habits.len()), (Upgrades::for_net(Some(&net)), 0));
+        let ambush = contender("live+ambush", &net).unwrap();
+        assert_eq!(ambush.habits, [Habit::Ambush]);
+        let lazy = contender("live+unblocked=0+strip=0+pounce=0+hide=9", &net).unwrap();
+        let styled = |spec: &str| contender(spec, &net).unwrap().bot.apex.profile.unwrap();
+        assert_eq!(styled("live+style=solo"), styled("live+tune=opp_table_weight*0.65"));
+        for bad in ["live+style=", "live+tune=duo_bonus", "live+tune=nothing*2", "live+tune=duo_bonus*x", "live+hide=", "live+strip=-1", "live+pounce=nan", "live+bluff="] {
+            assert!(contender(bad, &net).is_err(), "{bad}");
+        }
+        let mut held = 0;
+        for seed in 1..=3 {
+            let mut s = GameState::new(Ruleset::NoMercy, 2, seed);
+            for _ in 0..60 {
+                if s.is_terminal() {
+                    break;
+                }
+                let legal = s.legal_actions();
+                let rating = live.bot.rate(&s, &legal, &[]);
+                // No lean and an unreachable set count leave the engine alone.
+                assert!(lazy.habits.iter().all(|h| h.bend(&s, &legal, &rating) == rating.best));
+                let kept = ambush.habits[0].bend(&s, &legal, &rating);
+                if kept != rating.best {
+                    assert!(matches!(legal[rating.best], Action::PlayProperty { .. }));
+                    assert!(!matches!(legal[kept], Action::PlayProperty { .. } | Action::FlipWild { .. }));
+                    held += 1;
+                }
+                s.step(legal[rating.best]);
+            }
+        }
+        assert!(held > 0);
     }
 
     fn minimal_mdfr1_bytes(ruleset: Ruleset, num_players: usize) -> Vec<u8> {

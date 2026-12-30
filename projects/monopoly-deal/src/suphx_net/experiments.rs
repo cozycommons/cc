@@ -74,11 +74,17 @@ pub fn run(cmd: &str, args: &[String]) -> Result<(), String> {
             return Err("--champ ENGINE is required".into());
         }
         let champs = champs.into_iter().map(|spec| contender(spec, &net)).collect::<Result<Vec<_>, _>>()?;
+        if (auditing || mining) && champs.iter().any(|c| !c.habits.is_empty()) {
+            return Err("habits only work in h2h".into());
+        }
         if auditing {
             let lines = audit::report(&champs, &net, games, threads, seed, worlds, at);
             return out.map_or(Ok(()), |file| fs::write(file, lines).map_err(|e| e.to_string()));
         }
         let base = contender(base, &net)?;
+        if !base.habits.is_empty() {
+            return Err("--base cannot have habits".into());
+        }
         if plan.quota > 0 {
             plan.worlds = if scout { 0 } else { worlds };
             let lines = mine::forks::explore(&champs[0], &net, games, threads, seed, &plan);

@@ -2,6 +2,60 @@
 
 **Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. Gen 1 adds a small further gain on top. Gen 2A, the second section, passed its held-out test and is the default. The section before it covers eight repairs that did not help and the odds it now shows. The section after Gen 1 covers all six shipped networks. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
 
+## Can a player exploit DealFish?
+
+**We found no habit or playing style that beats the shipped bot, so the bot is unchanged.** One seat kept DealFish's own play and bent it one way. The shipped bot held every other seat. Figures are paired edges over even in pp, a deal is one observation, and bold means the 95% interval excludes zero. A person can still win by other means: this rules out only what is listed here.
+
+### Habits taken from the bot's blind spots
+
+The bot assumes you would have laid a property that fits your table, almost always names Action with Tough Luck, and seldom blocks Heist, Forced Debt or Market Crash. Playing around that costs more than it gains.
+
+| Habit | `h2h` switch | Classic 2P / 3P / 4P | No Mercy 2P / 3P / 4P |
+|---|---|---:|---:|
+| Never lay a property that completes nothing | `hide=0` | **−11.9** / **−5.6** / **−8.8** | **−18.8** / **−10.6** / **−11.3** |
+| The same, once you hold a full set | `hide=1` | **−8.2** / −0.6 / **−2.2** | **−4.3** / −1.7 / +0.2 |
+| Hold every property for one winning turn | `ambush` | **−18.4** / **−6.9** / **−10.0** | **−19.1** / **−10.8** / **−11.0** |
+| Let a set breaker through to look unarmed | `bluff=0.5` | 0.0 / +0.2 / −0.2 | 0.0 / +0.2 / +0.1 |
+| Lean to attacks it seldom blocks | `unblocked=0.3` | n/a | +0.2 / −0.4 / −1.1 |
+| Use up action cards before Tough Luck | `strip=0.3` | n/a | −2.0 / **−5.6** / **−2.9** |
+| Lean to stealing from a rival with two sets | `pounce=0.3` | +0.2 / +0.1 / −0.4 | 0.0 / −0.1 / **−0.6** |
+
+These used 160 to 512 development deals per format from seeds 1500000 and 1510000. `hide=0` is a blanket rule. It does not say that holding a given card is wrong.
+
+### Repairs that did not help
+
+- **Quicker Just Say No with two sets (`shield=0.3`):** **−0.5** in Classic 2P and between −0.1 and +0.1 elsewhere. The stronger `shield=1` lost **−0.8** in Classic 2P and 3P. The Classic rule below holds in contested positions, but a blanket lean overshoots.
+- **Last-play Go Again (`a4`) outside No Mercy 2P:** +0.2 in 3P and **−0.8** in 4P.
+- **Two-set guard (`j7big4`) outside No Mercy 2P:** +0.1 in 3P and 4P.
+
+### Playing styles
+
+Thirteen reweighted planners and three search settings played 192 to 320 deals per format from seed 1520000. Of 92 results, five were clearly positive, where chance alone should give two or three. The leads went to 512 to 1,024 new deals from seed 1530000, alone and combined, and none was clear there. Caring less about rival boards (`style=solo`) had led in all six formats and fell to between −1.1 and +0.3. Valuing one's own hand more (`style=keeper`) stayed near +1 in all three No Mercy formats, so it alone went to a locked test.
+
+### The locked test: failed
+
+The rules were committed before any of its deals were played.
+
+- **Candidate:** `live+style=keeper` in No Mercy only. DealFish values the cards in its own hand 1.25 times as much (`hand_value_scale`, capped at 1.8). Nothing else changes.
+- **Deals:** 4,096 per table size from seed 1700000, one look, against the shipped bot in every other seat.
+- **Pass:** the mean edge over the three tables has a 95% interval above zero. It then ships at each table whose own edge is above zero.
+- **Odds:** refit a table if its Brier score rises by more than .002.
+
+| Format | Deals | Edge over even, pp [95% CI] |
+|---|---:|---:|
+| No Mercy 2P | 4,096 | −0.16 [−0.91, +0.59] |
+| No Mercy 3P | 4,096 | −0.09 [−0.73, +0.55] |
+| No Mercy 4P | 4,096 | −0.24 [−0.73, +0.25] |
+| **Mean** | | **−0.16 [−0.53, +0.20]** |
+
+The style does not ship. Two rounds near +1 were luck, so judge any style by a locked run.
+
+To test another, add it to `h2h`. `live` is the shipped engine, `style=NAME` a preset and `tune=FIELD*TIMES` scales one planner weight:
+
+```sh
+target/release/md-arena h2h no_mercy 2 512 4 --model "$MODEL" --base live --champ live+hide=1 --champ live+tune=opp_table_weight*0.65 --seed 1800000
+```
+
 ## Eight planner repairs and a new fit for the odds
 
 **The repairs did not make Gen 2A stronger, so they stay off. The odds it shows are now fitted to equal opponents, and every format forecasts better.**
