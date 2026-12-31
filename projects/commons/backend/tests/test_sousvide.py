@@ -289,6 +289,8 @@ def test_alarm_rings_before_and_at_each_moment_a_cook_must_act(client):
     assert 'SUMMARY:Out at 123°F\\, sear\\; now' in body
     assert [line for line in body if line.startswith('TRIGGER')] == ['TRIGGER:-PT10M', 'TRIGGER:PT0M']
     assert client.get('/sousvide/alarm.ics', params={'start': 1_795_800_000, 'at': [1, 2], 'what': ['x']}).status_code == 422
+    short = client.get('/sousvide/alarm.ics', params={'start': 1_795_800_000, 'at': [13], 'what': ['Check'], 'early': 0})
+    assert [line for line in short.text.split('\r\n') if line.startswith('TRIGGER')] == ['TRIGGER:PT0M']
 
 
 def test_plan_compares_classic_with_both_shortcuts(client):

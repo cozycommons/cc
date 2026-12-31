@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
+import CookClock from './CookClock.jsx';
 import { Evidence, FishGuidance } from './Evidence.jsx';
 import { fishPlan } from './fish.js';
 import { load, save } from './cooks.js';
@@ -51,6 +52,7 @@ export default function FishApp() {
   const { cut, mm, doneF } = form;
   const pullF = doneF - SHORT_F;
   const { minutes, minutesRange: [fast, slow] } = useMemo(() => fishPlan({ mm, cut, pullC: toC(pullF) }), [mm, cut, pullF]);
+  const checkAt = Math.max(2, Math.floor(fast) - 1);
   return (
     <div className="sv-page ch-page">
       <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" />
@@ -78,10 +80,14 @@ export default function FishApp() {
           <ol className="ch-steps">
             <li>Heat the oven to 425°F. {PREP[cut]}</li>
             <li>Season it and set it on a lined sheet pan{cut === 'butterflied' && ', skin side down'}.</li>
-            <li>Roast. From minute <b>{Math.max(2, Math.floor(fast) - 1)}</b>, check {PROBE[cut]}.</li>
+            <li>Roast. From minute <b>{checkAt}</b>, check {PROBE[cut]}.</li>
             <li>Pull it at <b>{pullF}°F</b> and rest it 5 minutes.</li>
             <li>Check again. If it hasn’t reached {doneF}°F, put it back in the oven.</li>
           </ol>
+          <CookClock id="fish" start="The fish is in the oven" moments={[
+            { at: checkAt, label: `Start checking the fish. Pull it at ${pullF}°F` },
+            { at: Math.round(minutes), label: `The fish is probably at ${pullF}°F. Check it` },
+          ]} />
           <Toppings />
           <Evidence guidance={<FishGuidance />}>
             <p>Heat has to travel from the surface to the middle, so thickness sets the time more than weight does.

@@ -499,16 +499,21 @@ export function expectedF(trace, elapsed, last) {
   return Math.min(212, Math.max(32, Math.round(f)));
 }
 
-// The moments a running cook has to act (cool the bath, take it out), as a calendar
-// file the API serves, so the phone's own calendar rings with the page closed.
-export function alarmUrl(cook, marks) {
-  const q = new URLSearchParams({ start: String(Math.round(cook.startedAt / 1000)) });
-  marks.filter((m) => m.key === 'cool' || m.key === 'out').forEach((m) => {
+// The moments a running cook has to act, as a calendar file the API serves, so the
+// phone's own calendar rings with the page closed. It warns 10 minutes ahead unless
+// `early` says otherwise.
+export function calendarUrl(startedAt, moments, early) {
+  const q = new URLSearchParams({ start: String(Math.round(startedAt / 1000)) });
+  moments.forEach((m) => {
     q.append('at', String(Math.round(m.at * 10) / 10));
     q.append('what', m.label);
   });
+  if (early != null) q.set('early', String(early));
   return `${getUrl()}/sousvide/alarm.ics?${q}`;
 }
+// In a bath: cool it, take the bag out.
+export const alarmUrl = (cook, marks) =>
+  calendarUrl(cook.startedAt, marks.filter((m) => m.key === 'cool' || m.key === 'out'));
 
 const EAT_STEPS = [{ d: 60, text: '1 h' }, { d: 15, text: '15' }];
 const READING_STEPS = [{ d: 5 }, { d: 1 }];

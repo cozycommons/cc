@@ -180,8 +180,9 @@ def alarm(
     start: int = Query(ge=1_700_000_000, le=4_000_000_000, description='When the bag went in, unix seconds'),
     at: list[float] = Query(min_length=1, max_length=4, description='Minutes after start, one per alarm'),
     what: list[str] = Query(min_length=1, max_length=4),
+    early: int = Query(10, ge=0, le=60, description='Minutes of warning before each time, 0 for none'),
 ):
-    """A calendar file with an event, and an alarm 10 min before and at it, for each moment a cook must act.
+    """A calendar file with an event for each moment a cook must act, ringing `early` min before and at it.
 
     The phone's own calendar rings, so the cook needs no open page and the page needs
     no timer. Served rather than built in the page because iOS Safari adds events
@@ -190,18 +191,19 @@ def alarm(
     if len(at) != len(what) or any(not 0 <= m <= 24 * 60 for m in at) or any(len(w) > 120 for w in what):
         raise HTTPException(422, 'Give one label of up to 120 characters for each time, within a day of the start.')
     begin = datetime.fromtimestamp(start, timezone.utc)
+    warning = [(f'-PT{early}M', f'{early} min: ')] if early else []
     lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Cozy Commons//Sous vide//EN', 'METHOD:PUBLISH']
     for i, (minutes, label) in enumerate(zip(at, what)):
         text = ics_text(label)
         lines += ['BEGIN:VEVENT', f'UID:sousvide-{start}-{i}@cozycommons', f'DTSTAMP:{ics_time(begin)}',
                   f'DTSTART:{ics_time(begin + timedelta(minutes=minutes))}', 'DURATION:PT10M', f'SUMMARY:{text}',
                   'DESCRIPTION:Estimated. Verify with a thermometer.']
-        for trigger, note in (('-PT10M', f'10 min: {text}'), ('PT0M', text)):
-            lines += ['BEGIN:VALARM', 'ACTION:DISPLAY', f'TRIGGER:{trigger}', f'DESCRIPTION:{note}', 'END:VALARM']
+        for trigger, prefix in (*warning, ('PT0M', '')):
+            lines += ['BEGIN:VALARM', 'ACTION:DISPLAY', f'TRIGGER:{trigger}', f'DESCRIPTION:{prefix}{text}', 'END:VALARM']
         lines.append('END:VEVENT')
     lines.append('END:VCALENDAR')
     return Response('\r\n'.join(lines) + '\r\n', media_type='text/calendar; charset=utf-8',
-                    headers={'Content-Disposition': 'inline; filename="sous-vide.ics"'})
+                    headers={'Content-Disposition': 'inline; filename="cook.ics"'})
 
 
 class FinishedCook(BaseModel):

@@ -1,5 +1,6 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
+import CookClock from './CookClock.jsx';
 import Doneness from './Doneness.jsx';
 import { Evidence } from './Evidence.jsx';
 import { SOURCES } from './frozenEvidence.js';
@@ -20,25 +21,33 @@ const DEFAULT = { mm: MM_PER_IN, target: 54.5 };
 // From here the pan alone can take over half an hour on high heat, so the oven finishes it.
 const OVEN_FROM_MM = 1.5 * MM_PER_IN;
 const OVEN_SHORT_C = 5 / 1.8;
+const OVEN_CHECK_MIN = 15;
 const BUTTER = ['1 tbsp gochujang', '1 tbsp unsalted butter', '1 tsp sesame oil', '1 tsp sugar'];
 
 const minutesRange = ([lo, hi]) => `${Math.floor(lo)} to ${Math.ceil(hi)} min`;
 const degreesRange = ([lo, hi]) => `${Math.round(toF(lo))} to ${fmtF(hi)}`;
 
 function PanPlan({ plan }) {
+  const pull = fmtF(plan.pullC);
+  const checkAt = Math.max(4, Math.floor(plan.minutesRange[0]) - 1);
+  const likelyAt = Math.round(plan.minutes);
   return (
     <>
-      <p className="ch-pull"><span className="cc-label">Pull it out at</span><b>{fmtF(plan.pullC)}</b>
+      <p className="ch-pull"><span className="cc-label">Pull it out at</span><b>{pull}</b>
         <small>after about {Math.round(plan.minutes)} min, anywhere from {minutesRange(plan.minutesRange)}</small></p>
       <ol className="ch-steps">
-        <li>Pat the frozen steak dry. Get a cast iron pan very hot with enough oil to cover the bottom. It will splatter.</li>
+        <li>Pat the frozen boneless steak dry. Get a cast iron pan very hot with enough oil to cover the bottom. It will splatter.</li>
         <li><b>2 minutes</b> on the first side, then <b>2 minutes</b> on the second. Keep the heat high.</li>
         <li>Then <b>flip every minute</b>.</li>
-        <li>From minute {Math.max(4, Math.floor(plan.minutesRange[0]) - 1)}, check the center at every flip.
-          Pull at {fmtF(plan.pullC)}.</li>
+        <li>From minute {checkAt}, check the center at every flip.
+          Pull at {pull}.</li>
         <li>Rest 5 minutes on a wire rack. The center climbs to about {fmtF(plan.peakC)}
           {' '}({degreesRange(plan.peakRangeC)}). If it stops short, put it back in the pan.</li>
       </ol>
+      <CookClock id="frozen" start="The steak is in the pan" moments={[
+        { at: checkAt, label: `Start checking the steak. Pull it at ${pull}` },
+        ...(likelyAt > checkAt ? [{ at: likelyAt, label: `The steak is probably at ${pull}. Check it` }] : []),
+      ]} />
     </>
   );
 }
@@ -52,13 +61,16 @@ function OvenPlan({ plan, targetC }) {
       <p className="cc-notice">This steak is too thick for the pan alone. It could
         take {minutesRange(plan.minutesRange)} on high heat.</p>
       <ol className="ch-steps">
-        <li>Heat the oven to 275°F. Pat the frozen steak dry. Get a cast iron pan very hot with enough oil to cover
+        <li>Heat the oven to 275°F. Pat the frozen boneless steak dry. Get a cast iron pan very hot with enough oil to cover
           the bottom. It will splatter.</li>
         <li>Brown it <b>90 seconds a side</b>.</li>
-        <li>Move it to a rack in the oven. Check the center from 15 minutes. <a href={SOURCES.oven} target="_blank"
+        <li>Move it to a rack in the oven. Check the center from {OVEN_CHECK_MIN} minutes. <a href={SOURCES.oven} target="_blank"
           rel="noreferrer">Cook’s Illustrated</a> took 18 to 22 minutes but doesn’t give a thickness, so yours may take longer.</li>
         <li>Pull at {pull}, then rest 5 minutes on a wire rack.</li>
       </ol>
+      <CookClock id="frozen" start="The steak is in the oven" moments={[
+        { at: OVEN_CHECK_MIN, label: `Start checking the steak. Pull it at ${pull}` },
+      ]} />
     </>
   );
 }
@@ -94,7 +106,7 @@ export default function FrozenApp() {
         <section className="sv-form ch-form" aria-label="The steak">
           <div className="sv-form__col">
             <Stepper label="Thickness" steps={[{ d: MM_PER_IN / 2, text: '½″' }, { d: EIGHTH, text: '⅛″' }]}
-              shown={fmtDepth(form.mm)} note={`${Math.round(form.mm)} mm, boneless`}
+              shown={fmtDepth(form.mm)} note={`${Math.round(form.mm)} mm`}
               onStep={(d) => set('mm')(stepValue(form.mm, d, { min: 5 * EIGHTH, max: 2 * MM_PER_IN, fine: EIGHTH }))} />
           </div>
           <div className="sv-form__col"><Doneness value={form.target} onChange={set('target')} /></div>
