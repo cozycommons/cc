@@ -1135,6 +1135,15 @@ Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `bac
 zero-dependency runtime helpers to every shooter (all served on `/arcade/`, `/arcade/w/{ticket}/`, and `/arcade/s/{code}/`
 with `Cross-Origin-Resource-Policy: same-origin`):
 
+- `cozy-sha256.mjs` hashes complete buffers with `sha256Hex` using Web Crypto when available. Use `createSha256`
+  for incremental updates and `hashFile` to read a file in chunks.
+- `cozy-range-stream.mjs` exports `fetchWithRetry`, `pauseFor` and `openResumableStream`. Pass the expected byte
+  count as `size`. The `connect` callback receives `{ received, headers, signal }`. Forward the signal to fetch so
+  cancellation stops pending requests. Verify a checksum with the default `etag: 'match'` or with `etag: 'ignore'`.
+  Use `etag: 'strong'` to require a matching strong ETag for resumption.
+- `cozy-session.mjs` reads web profiles, formats byte counts and converts base64. `captureProfileToken` can read
+  a saved fragment while removing `profile` only from the live URL. Pass `storage: () => window.localStorage` so a
+  blocked storage getter cannot prevent URL cleanup.
 - `cozy-quality.mjs`: shared quality, physical-pixel sizing, and scaling (`auto`, `performance`, `balanced`, `high`).
   `auto` picks `performance` (downscaled up to 720p / 75% with sharpening) on laptops, iGPUs and phones, `balanced` on
   masked Safari `"Apple GPU"` / mid-range GPUs (and never downgrades unknown desktop NVIDIA/AMD/Radeon GPUs to

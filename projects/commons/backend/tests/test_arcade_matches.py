@@ -323,6 +323,9 @@ def test_page_files_sit_beside_the_save_address(arcade):
         "cozy-perf-report.mjs",
         "cozy-perf-auto.mjs",
         "cozy-relay.mjs",
+        "cozy-sha256.mjs",
+        "cozy-range-stream.mjs",
+        "cozy-session.mjs",
         "cozy-toy.mjs",
     ):
         for client, path in ((arcade.api, f"/arcade/{name}"), (arcade.player, f"/arcade/w/{launch}/{name}")):
@@ -330,4 +333,5 @@ def test_page_files_sit_beside_the_save_address(arcade):
             assert reply.status_code == 200, path
             assert reply.headers["content-type"].startswith("text/javascript")
             assert reply.headers["cross-origin-resource-policy"] == "same-origin"
+            assert reply.headers["x-content-type-options"] == "nosniff"
     assert arcade.player.get(f"/arcade/s/{'x' * 16}/cozy-match.mjs").status_code == 404

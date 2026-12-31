@@ -309,6 +309,8 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
                 if path.startswith(ARCADE_PLAYER):
                     frontend.add("arcade")
                     full_arcade = True
+                if path == "projects/commons/backend/arcade/launch_contract.json":
+                    frontend.add("arcade")
                 if path == "projects/commons/backend/fridge/share_games.json":
                     frontend.add("fridge")
                 backend.update({project, *BACKEND_DEPENDENTS.get(project, ())})
