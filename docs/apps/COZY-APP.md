@@ -161,7 +161,21 @@ Private apps cannot use this pattern: the edge refuses anonymous requests before
 3. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
 4. Deploy `Cozy Commons Apps Pilot` in Coolify from the same revision. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. See [Apps hosting](HOSTING.md) for the control-plane release checks and default route visibility behavior.
 
-### 6. Move an existing Commons feature
+### 6. Measure it with our own tools
+
+Cozy sites use only analytics we build and host. Do not add an outside tracker, or allow one in an app's
+`Content-Security-Policy`. The edge [keeps Cloudflare's script out](../../infra/apps/edge/README.md) of every page.
+
+| To learn | Use |
+| --- | --- |
+| Whether pages load, how fast, and what broke | [`@cozy/perf`](../../packages/cozy-perf/README.md) and the [Perf app](../../projects/perf/README.md), as Kids Arcade does |
+| Visits and what people do | [`trackEvent`](../admin-analytics/README.md#add-a-product-event), shown in `/admin` |
+| Requests against the free plan | `/admin` → **Usage**, counted on Cloudflare's servers |
+
+No Cozy App is connected to the first two yet. Perf takes events only from the origins in
+[`cc-perf-ingest`](../../infra/apps/perf-ingest/wrangler.jsonc), and `trackEvent` only for the projects it lists.
+
+### 7. Move an existing Commons feature
 
 A feature that already lives at `cozycommons.dev/<slug>` keeps its old page until its data has moved. The last step is to
 replace that route in `projects/commons/web/src/App.jsx` with a redirect that keeps the path, query and hash, and to point its
