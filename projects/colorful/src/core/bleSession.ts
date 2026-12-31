@@ -310,7 +310,9 @@ export class Gr4Session {
     try {
       const control = await gatt.getPrimaryService(GR4_BLE_CONTROL_SERVICE);
       this.assertActive();
-      await write(await control.getCharacteristic(GR4_BLE_DEVICE_NAME), new TextEncoder().encode(GR4_BLE_CLIENT_NAME));
+      const deviceNameChar = await control.getCharacteristic(GR4_BLE_DEVICE_NAME);
+      this.assertActive();
+      await write(deviceNameChar, new TextEncoder().encode(GR4_BLE_CLIENT_NAME));
     } catch (error) {
       if (this.invalidated || !gatt.connected) throw error;
       warn('Warning: Control Command registration unavailable. The camera may reject writes.');

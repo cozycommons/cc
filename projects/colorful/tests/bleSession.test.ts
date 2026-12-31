@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  GR4_BLE_CLIENT_NAME, GR4_BLE_DEVICE_NAME, GR4_BLE_SHOOTING_SERVICE,
+  GR4_BLE_CLIENT_NAME, GR4_BLE_CONTROL_SERVICE, GR4_BLE_DEVICE_NAME, GR4_BLE_SHOOTING_SERVICE,
   GR4_BLE_SLOT_DATA, GR4_BLE_SLOT_NAMES, GR4_BLE_WHITE_BALANCE, encodeGr4BleSlot,
 } from '../src/core/ble.ts';
 import {
@@ -564,4 +564,89 @@ describe('simulated GR IV GATT', () => {
       expect(listeners.size).toBe(0);
     },
   );
+
+  it('B5: stale unlock characteristic lookup after same-device reconnect performs zero control writes', async () => {
+    const controlWrites: Uint8Array[] = [];
+    const listeners = new Set<() => void>();
+    let connected = false;
+    let releaseCharLookup: (() => void) | null = null;
+    let markLookupStarted: (() => void) | null = null;
+    const lookupStarted = new Promise<void>(resolve => { markLookupStarted = resolve; });
+
+    const controlChar = {
+      async readValue() {
+        return new DataView(new Uint8Array(0).buffer);
+      },
+      async writeValueWithResponse(bytes: Uint8Array) {
+        controlWrites.push(bytes.slice());
+      },
+    };
+    const controlService = {
+      async getCharacteristic(uuid: string) {
+        if (uuid === GR4_BLE_DEVICE_NAME) {
+          markLookupStarted?.();
+          await new Promise<void>(resolve => { releaseCharLookup = resolve; });
+        }
+        return controlChar;
+      },
+    };
+    const shootingService = {
+      async getCharacteristic() {
+        return controlChar;
+      },
+    };
+    const device: Gr4Device = {
+      id: 'gr4-b5-unlock',
+      name: 'GR_IV',
+      gatt: {
+        get connected() {
+          return connected;
+        },
+        async connect() {
+          connected = true;
+          return this;
+        },
+        disconnect() {
+          if (!connected) return;
+          connected = false;
+          const snapshot = Array.from(listeners);
+          for (const listener of snapshot) listener();
+        },
+        async getPrimaryService(uuid: string) {
+          return uuid === GR4_BLE_CONTROL_SERVICE ? controlService : shootingService;
+        },
+      },
+      addEventListener(_type, listener) {
+        listeners.add(listener);
+      },
+      removeEventListener(_type, listener) {
+        listeners.delete(listener);
+      },
+    };
+
+    const session1 = await Gr4Session.connect(device);
+    const warn = vi.fn();
+    const pendingUnlock = session1.unlock(warn);
+    await lookupStarted;
+    expect(releaseCharLookup).not.toBeNull();
+
+    // Unexpected disconnect invalidates session1
+    device.gatt!.disconnect();
+    expect(session1.isInvalidated()).toBe(true);
+    expect(listeners.size).toBe(0);
+
+    // Reconnect SAME device into a fresh Read-Only-Locked session2
+    const session2 = await Gr4Session.connect(device);
+    expect(device.gatt!.connected).toBe(true);
+    expect(listeners.size).toBe(1);
+
+    // Resolve old characteristic lookup -> must reject with zero control writes
+    releaseCharLookup!();
+    await expect(pendingUnlock).rejects.toThrow('Reconnect the camera first.');
+    expect(controlWrites).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+    expect(session2.isInvalidated()).toBe(false);
+    session2.invalidate();
+    expect(listeners.size).toBe(0);
+  });
 });
