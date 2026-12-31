@@ -27,6 +27,7 @@ VECTORS = json.loads((Path(__file__).parents[3] / "arcade-rooms/tests/vectors.js
 def test_coop_http_exchanges_match_the_worker(monkeypatch):
     monkeypatch.delenv("CLOUDFLARE_TURN_TOKEN_ID", raising=False)
     app = routed_app((coop.router, "/arcade"))
+    created = {}
     with TestClient(app) as client:
         for step in VECTORS["exchanges"]:
             user, method, path = step["user"], step["method"], step["path"]
@@ -39,7 +40,7 @@ def test_coop_http_exchanges_match_the_worker(monkeypatch):
                 code, query = match.groups()
                 path = "/coop/signal" + query
                 if method == "GET":
-                    path += f"&room={code}"
+                    path += ("&" if "?" in query else "?") + f"room={code}"
                 else:
                     body = {**body, "room": code}
             response = client.request(method, "/arcade" + path, json=body)
@@ -48,9 +49,14 @@ def test_coop_http_exchanges_match_the_worker(monkeypatch):
                 assert not response.content
             if "expect" in step:
                 actual = response.json()
-                if "room" in step["expect"]:
-                    assert isinstance(actual.pop("created_at"), int)
-                assert actual == step["expect"], step
+                expected = step["expect"]
+                if "room" in expected:
+                    created_at = actual.pop("created_at")
+                    assert type(created_at) is int and abs(created_at - time.time()) <= 5, step
+                    created[expected["room"]] = created_at
+                elif "rooms" in expected:
+                    expected = {"rooms": [dict(room, created_at=created[room["room"]]) for room in expected["rooms"]]}
+                assert actual == expected, step
 
 
 class Sessions:

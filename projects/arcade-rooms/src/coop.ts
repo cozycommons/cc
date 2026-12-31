@@ -39,6 +39,7 @@ const fromRow = ({ created_at: createdAt, touched_at: touchedAt, ...row }: Row):
 export class CoopIndexDO extends DurableObject<Env> {
   protected limits: CoopLimits = COOP;
   private readonly opening = new Set<string>();
+  private readonly released = new Map<string, { createdAt: number; releasedAt: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -51,7 +52,11 @@ export class CoopIndexDO extends DurableObject<Env> {
   /** At most 200 rows, so every question reads them all. */
   private rows() {
     const { sql } = this.ctx.storage;
-    sql.exec("DELETE FROM rooms WHERE touched_at < ?", Date.now() - this.limits.idleMs);
+    const cutoff = Date.now() - this.limits.idleMs;
+    for (const [code, room] of this.released) {
+      if (room.releasedAt < cutoff) this.released.delete(code);
+    }
+    sql.exec("DELETE FROM rooms WHERE touched_at < ?", cutoff);
     return sql.exec<Row>("SELECT * FROM rooms").toArray().map(fromRow);
   }
 
@@ -65,20 +70,20 @@ export class CoopIndexDO extends DurableObject<Env> {
     const key = JSON.stringify([entry.host, entry.game]);
     if (this.opening.has(key)) return EXISTS;
     const previous = rows.filter(({ host, game }) => host === entry.host && game === entry.game);
-    if (!previous.length) {
-      if (this.full(rows, entry.host)) return LIMIT;
-      if (rows.length >= this.limits.rooms) return refuse(503, "Co-op room limit reached");
-    }
+    const remaining = rows.filter(row => !previous.includes(row));
+    if (this.full(remaining, entry.host)) return LIMIT;
+    if (remaining.length >= this.limits.rooms) return refuse(503, "Co-op room limit reached");
     this.report(entry);
     this.opening.add(key);
     try {
       const opened = await this.env.COOP.getByName(`coop:${entry.code}`).open(entry).catch((error) => {
-        this.release(entry.code, entry.createdAt);
+        this.cancelOpen(entry.code, entry.createdAt);
         throw error;
       });
       if ("refused" in opened) return opened;
       for (const { code, createdAt } of previous) {
-        await this.env.COOP.getByName(`coop:${code}`).close(entry.host, createdAt);
+        await this.env.COOP.getByName(`coop:${code}`).close(entry.host, createdAt).catch(() => {});
+        this.release(code, createdAt);
       }
       return { ok: true };
     } finally {
@@ -104,6 +109,7 @@ export class CoopIndexDO extends DurableObject<Env> {
    * from an older room with this code changes nothing.
    */
   report({ code, game, host, name, guest, createdAt, touchedAt, signals }: Entry): void {
+    if (createdAt <= (this.released.get(code)?.createdAt ?? -1)) return;
     this.ctx.storage.sql.exec(`INSERT INTO rooms (code, game, host, name, guest, created_at, touched_at, signals) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (code) DO UPDATE SET game = excluded.game, host = excluded.host, name = excluded.name,
         guest = CASE WHEN excluded.created_at = rooms.created_at THEN COALESCE(excluded.guest, rooms.guest) ELSE excluded.guest END,
@@ -112,9 +118,17 @@ export class CoopIndexDO extends DurableObject<Env> {
       code, game, host, name, guest, createdAt, touchedAt, signals);
   }
 
-  /** Forgets one room, and not a newer one that has its code by now. */
-  release(code: string, createdAt: number): void {
+  /** A rejected reservation must not suppress reports from the live room that owns this code. */
+  cancelOpen(code: string, createdAt: number): void {
     this.ctx.storage.sql.exec("DELETE FROM rooms WHERE code = ? AND created_at = ?", code, createdAt);
+  }
+
+  /** Forgets one room, including reports still in flight, but not a newer one with its code. */
+  release(code: string, createdAt: number): void {
+    this.cancelOpen(code, createdAt);
+    if (createdAt > (this.released.get(code)?.createdAt ?? -1)) {
+      this.released.set(code, { createdAt, releasedAt: Date.now() });
+    }
   }
 
   list(game: string | null) {
@@ -163,7 +177,7 @@ export class CoopRoomDO extends DurableObject<Env> {
     const existing = this.room();
     if (existing) {
       // The index had forgotten this room. Put it back in place of the one that was just refused.
-      await this.index.release(entry.code, entry.createdAt);
+      await this.index.cancelOpen(entry.code, entry.createdAt);
       await this.index.report(existing);
       return EXISTS;
     }
@@ -182,7 +196,8 @@ export class CoopRoomDO extends DurableObject<Env> {
     if (!room || (createdAt !== undefined && createdAt !== room.createdAt)) return { ok: true };
     if (room.host !== user) return refuse(403, "Only the room host can close it");
     for (const ws of this.ctx.getWebSockets()) this.shut(ws, 4410, "closed");
-    await this.ctx.storage.deleteAll();
+    this.touchedAt = 0;
+    await Promise.all([this.ctx.storage.deleteAlarm(), this.ctx.storage.deleteAll()]);
     await this.index.release(room.code, room.createdAt).catch(() => {});
     return { ok: true };
   }

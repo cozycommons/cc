@@ -219,7 +219,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
         elif path.startswith("projects/arcade-rooms/"):
             arcade_rooms = True
             if path == "projects/arcade-rooms/tests/vectors.json":
-                backend.add("arcade")  # the API's tests check the same signatures
+                backend.add("arcade")  # shared signatures, held seats and co-op HTTP exchanges
         elif path.startswith("projects/commons/backend/compute/") or path in {"projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"}:
             compute = True
             if not path.startswith("projects/commons/backend/compute/tests/"):

@@ -121,7 +121,7 @@ export async function start() {
     api: api.state, send, open,
     hub: () => object<ArcadeRoomHubDO, "setLimits" | "setDelivery" | "setPunctual" | "instance" | "keys" | "crash" | "breakPuts" | "writes">("ROOMS", "hub"),
     index: () => object<CoopIndexDO, "setLimits" | "report" | "claim" | "release">("COOP_INDEX", "index"),
-    coopRoom: (code: string) => object<CoopRoomDO, "setLimits" | "size" | "ring" | "seatAll">("COOP", `coop:${code}`),
+    coopRoom: (code: string) => object<CoopRoomDO, "setLimits" | "size" | "getAlarm" | "breakClose" | "ring" | "seatAll">("COOP", `coop:${code}`),
     /** Hibernates the hub. An eviction asked for while the object still works never ends, so this lets it finish. */
     hibernate: async () => { await sleep(300); await runtime.unsafeEvictDurableObject(NAME, "ArcadeRoomHubDO", { name: "hub", webSockets: "hibernate" }); },
     evictCoop: (code: string) => runtime.unsafeEvictDurableObject(NAME, "CoopRoomDO", { name: `coop:${code}`, webSockets: "hibernate" }),

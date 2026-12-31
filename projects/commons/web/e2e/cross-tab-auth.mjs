@@ -187,19 +187,38 @@ const checks = {
     }), SESSION_KEY, LOCK);
     const stored = tab => tab.run(key => JSON.parse(localStorage.getItem(key)), SESSION_KEY);
     await until('the other tab sees the expired session', async () => (await stored(kids))?.expires_at === 1);
-    await Promise.all(tabs.map(tab => tab.setHidden(false)));
-    const lockUsers = async () => {
-      const {held, pending} = await first.run(async () => JSON.parse(JSON.stringify(await navigator.locks.query())));
-      return new Set([...held, ...pending].filter(({name}) => name === LOCK).map(({clientId}) => clientId)).size;
-    };
-    await until('both tabs want to refresh', async () => refresh.arrived > 1 || (refresh.arrived === 1 && await lockUsers() === 2));
-    assert.equal(refresh.arrived, 1, 'both tabs sent the same refresh token');
-    refresh.release();
-    await until('both tabs are done refreshing', async () => {
+    const lockUsers = () => first.run(async lock => {
+      const {held, pending} = await navigator.locks.query();
+      return new Set([...held, ...pending].filter(({name}) => name === lock).map(({clientId}) => clientId)).size;
+    }, LOCK);
+    const refreshed = async () => {
       const [one, two] = await Promise.all(tabs.map(stored));
-      if (!one?.access_token || one.access_token === old.access_token || one.access_token !== two?.access_token) return false;
-      return await lockUsers() === 0;
-    });
+      return Boolean(one?.access_token && one.access_token !== old.access_token && one.access_token === two?.access_token);
+    };
+    await kids.setHidden(false);
+    await until('the kids tab starts refreshing', async () => refresh.arrived === 1);
+    // Chromium can grant the next Web Lock before that renderer sees the localStorage write.
+    // Queue ahead of the other tab and let it through only once both caches agree.
+    try {
+      await kids.run(lock => {
+        const {promise, resolve} = Promise.withResolvers();
+        window.letGo = resolve;
+        navigator.locks.request(lock, () => promise);
+      }, LOCK);
+      await until('the kids tab queues the barrier', () => kids.run(async lock => {
+        const {held, pending} = await navigator.locks.query();
+        const owner = held.find(({name}) => name === lock);
+        return pending.some(({name, clientId}) => name === lock && clientId === owner?.clientId);
+      }, LOCK));
+      await first.setHidden(false);
+      await until('both tabs want to refresh', async () => refresh.arrived > 1 || (refresh.arrived === 1 && await lockUsers() === 2));
+      assert.equal(refresh.arrived, 1, 'both tabs sent the same refresh token');
+      refresh.release();
+      await until('both tabs see the refreshed session', refreshed);
+    } finally {
+      await kids.run(() => { window.letGo?.(); delete window.letGo; });
+    }
+    await until('both tabs are done refreshing', async () => await lockUsers() === 0 && await refreshed());
     assert.deepEqual(server.refreshes, [old.refresh_token]);
 
     // The next account load in each tab uses the new token.
@@ -224,6 +243,7 @@ try {
     } catch (err) {
       failed += 1;
       console.log(`✗ ${name}\n  ${err.message.replaceAll('\n', '\n  ')}`);
+      console.log('  server.refreshes:', server.refreshes);
       for (const {path, problems, loads} of tabs) console.log(`  ${path}: ${loads} loads${problems.map(problem => `\n    ${problem}`).join('')}`);
     }
     server.releaseAll();

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, assert, beforeAll, describe, expect, test } from "vitest";
+import { isRecord } from "../src/protocol";
 import { API, COMMONS, PLAY, sleep, start, ticket, type Json, type Socket } from "./runtime";
 import { exchanges } from "./vectors.json";
 
@@ -83,6 +84,7 @@ describe("setup", () => {
 });
 
 test("co-op HTTP exchanges match the Commons API", async () => {
+  const created = new Map<string, number>();
   for (const { user, method, path, body, status, expect: expected } of exchanges) {
     const headers: Record<string, string> = { Origin: COMMONS };
     if (user) headers.Authorization = `Bearer ${ticket({ kind: "coop", sub: user, game: "contract-game", name: "Player" })}`;
@@ -91,7 +93,17 @@ test("co-op HTTP exchanges match the Commons API", async () => {
     if (status === 204) expect(await response.text()).toBe("");
     if (expected) {
       const actual = await response.json();
-      expect(actual).toEqual(expected.room ? { ...expected, created_at: expect.any(Number) } : expected);
+      if (expected.room) {
+        assert(isRecord(actual) && typeof actual.created_at === "number");
+        expect(Number.isInteger(actual.created_at)).toBe(true);
+        expect(Math.abs(actual.created_at - Date.now() / 1000)).toBeLessThanOrEqual(5);
+        created.set(expected.room, actual.created_at);
+        expect(actual).toEqual({ ...expected, created_at: actual.created_at });
+      } else if (expected.rooms) {
+        expect(actual).toEqual({ rooms: expected.rooms.map(room => ({ ...room, created_at: created.get(room.room) })) });
+      } else {
+        expect(actual).toEqual(expected);
+      }
     }
   }
 });
@@ -156,8 +168,8 @@ describe("signals", () => {
 
   test("a late word from a room neither empties its seat in the index nor touches a newer room", async () => {
     const [host, guest, eve, code] = [randomUUID(), randomUUID(), randomUUID(), fresh()];
-    const now = Date.now();
-    const entry = { code, game: GAME, host, name: "Sam", guest: null, createdAt: now, touchedAt: now, signals: 0 };
+    const createdAt = Date.now() - 16 * 60_000;
+    const entry = { code, game: GAME, host, name: "Sam", guest: null, createdAt, touchedAt: Date.now(), signals: 0 };
     const index = world.index();
     await index.report(entry);
     expect(await index.claim(entry, guest)).toEqual({ ok: true });
@@ -165,15 +177,31 @@ describe("signals", () => {
     expect(await index.claim(entry, eve)).toMatchObject({ refused: { status: 403 } });
     expect(await listed()).not.toContain(code);
 
-    const newer = { ...entry, host: eve, createdAt: now + 1 };
+    const newer = { ...entry, host: eve, createdAt: createdAt + 1 };
     await index.report(newer);
     expect(await listed()).toContain(code);
     await index.report({ ...entry, guest });
-    await index.release(code, now);
+    await index.release(code, createdAt);
     expect(await index.claim(entry, guest)).toMatchObject({ refused: { status: 404 } });
     expect(await listed()).toContain(code);
-    await index.release(code, now + 1);
+    await index.release(code, createdAt + 1);
     expect(await listed()).not.toContain(code);
+    await index.report(newer);
+    expect(await listed()).not.toContain(code);
+    await index.report({ ...entry, createdAt: createdAt + 2 });
+    expect(await listed()).toContain(code);
+  });
+
+  test("a failed close cannot hide the new invite or put the old one back in the lobby", async () => {
+    const [host, previous, replacement] = [randomUUID(), fresh(), fresh()];
+    expect((await create(host, previous)).status).toBe(200);
+    const room = world.coopRoom(previous);
+    await room.breakClose();
+    expect((await create(host, replacement)).status).toBe(200);
+    await room.ring();
+    const lobby = await listed();
+    expect(lobby).toContain(replacement);
+    expect(lobby).not.toContain(previous);
   });
 
   test("what is refused neither takes the seat nor enters the room", async () => {
@@ -204,13 +232,47 @@ describe("signals", () => {
     await world.coopRoom(code).setLimits({ signals: 3 });
     for (let seq = 1; seq <= 3; seq += 1) expect((await post(host, code, "host")).body.seq).toBe(seq);
     expect((await post(host, code, "host")).status).toBe(429);
-    await world.index().setLimits({ rooms: 1 });
-    expect((await create(randomUUID())).status).toBe(503);
-    await world.index().setLimits({ rooms: 200 });
+    try {
+      await world.index().setLimits({ rooms: 1 });
+      expect((await create(randomUUID())).status).toBe(503);
+      expect((await create(host, fresh())).status).toBe(503);
+      await world.index().setLimits({ rooms: 200, roomsPerUser: 4 });
+      expect((await create(host, fresh())).status).toBe(429);
+    } finally {
+      await world.index().setLimits({ rooms: 200, roomsPerUser: 5 });
+    }
   });
 });
 
 describe("signals over a socket", () => {
+  test("reopening a game retires only that host's old room, sockets and alarm", async () => {
+    const [host, other, code, neighbor, different, replacement] = [randomUUID(), randomUUID(), fresh(), fresh(), fresh(), fresh()];
+    await create(host, code);
+    await create(other, neighbor);
+    await create(host, different, "another-game");
+    expect(await listed()).toContain(code);
+    const room = world.coopRoom(code);
+    expect(await room.getAlarm()).toBeGreaterThan(0);
+    const hostWs = await socket(host, code, "host");
+    const guestWs = await socket(randomUUID(), code, "guest");
+    await Promise.all([hostWs.next(), guestWs.next()]);
+    hostWs.send({ t: "signal", kind: "ice", id: "first" });
+    expect(await hostWs.next()).toMatchObject({ t: "ack", seq: 1 });
+    expect(await guestWs.next()).toMatchObject({ t: "signal", seq: 1 });
+    await guestWs.quiet();
+
+    expect((await create(host, replacement)).status).toBe(200);
+    await Promise.all([hostWs.closes(4410), guestWs.closes(4410)]);
+    expect(await room.size()).toBe(0);
+    expect(await room.getAlarm()).toBeNull();
+    expect((await poll(host, code, "host")).status).toBe(404);
+    const lobby = await listed();
+    expect(lobby).not.toContain(code);
+    expect(lobby).toEqual(expect.arrayContaining([replacement, neighbor, different]));
+    expect((await poll(other, neighbor, "host")).status).toBe(200);
+    expect((await poll(host, different, "host")).status).toBe(200);
+  });
+
   test("they arrive at once, through hibernation, and mix with polling", async () => {
     const [host, guest, code] = [randomUUID(), randomUUID(), fresh()];
     await create(host, code);
