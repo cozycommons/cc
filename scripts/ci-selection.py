@@ -112,7 +112,8 @@ COMMONS_SHELL = tuple(WEB + name for name in (
     "src/lazyWithRecovery.js", "src/projects/",
 ))
 CHEFS_SOURCES = (*COMMONS_SHELL, *(WEB + name for name in (
-    "src/chefs/", "src/optionalImport.js", "src/perf/incident.js", "src/perf/perfClient.js", "src/sousvide/",
+    "src/analytics/measureApp.js", "src/analytics/visit.js", "src/chefs/", "src/optionalImport.js",
+    "src/perf/forensics.js", "src/perf/incident.js", "src/perf/perfClient.js", "src/sousvide/",
 )))
 SMART_HOME_SOURCES = (*COMMONS_SHELL, "packages/apartment-3d/", *(WEB + name for name in (
     "sandboxConstants.js", "src/auth/authHint.js", "src/auth/sessionSync.js", "src/lib/", "src/runtimeConfig.js", "src/smart-home/",

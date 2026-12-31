@@ -93,7 +93,7 @@ from threading import Lock
 from fastapi import HTTPException
 from pydantic import ConfigDict, model_validator
 
-PROJECTS = {'commons', 'dice', 'trips', 'crowdset', 'fantasy'}
+PROJECTS = {'commons', 'dice', 'trips', 'crowdset', 'fantasy', 'chefs'}
 
 
 class EventType(str, Enum):

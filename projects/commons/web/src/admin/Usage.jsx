@@ -7,7 +7,7 @@ import DailyBars from './DailyBars.jsx';
 
 const DAY = 86400000;
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days']];
-const NAMES = { commons: 'Cozy Commons', arcade: 'Arcade', dice: 'Dice', trips: 'Trips', crowdset: 'Crowdset', fantasy: 'Fantasy' };
+const NAMES = { commons: 'Cozy Commons', arcade: 'Arcade', dice: 'Dice', trips: 'Trips', crowdset: 'Crowdset', fantasy: 'Fantasy', chefs: 'Chefs' };
 const IN_RANGE = 'created_at >= $1::timestamptz AND created_at < $2::timestamptz';
 const AGENT_VISITS = `SELECT session_id FROM analytics.events WHERE ${IN_RANGE} AND actor = 'agent' AND session_id IS NOT NULL`;
 const BY_PEOPLE = `actor = 'person' AND coalesce(session_id, '') NOT IN (${AGENT_VISITS})`;
@@ -31,8 +31,18 @@ GROUP BY user_id, surface, display_name ORDER BY last_at DESC`,
   errors: `SELECT route, sum(calls) AS errors, max(last_called_at) AS last_at
 FROM analytics.route_usage WHERE status_class = 5 AND day >= $1::timestamptz::date AND day::timestamptz < $2::timestamptz
 GROUP BY route ORDER BY errors DESC, route`,
+  pages: `SELECT project, event_name, path, metadata, count(*) AS times, max(created_at) AS last_at
+FROM analytics.events WHERE ${IN_RANGE} AND ${BY_PEOPLE} AND (event_name LIKE '%.page_loaded' OR event_name LIKE '%.page_error')
+GROUP BY project, event_name, path, metadata ORDER BY last_at DESC`,
 };
 const plural = (count, one, many = `${one}s`) => `${count.toLocaleString()} ${count === 1 ? one : many}`;
+
+/** The middle load of each app, in ms. Half of its loads were faster. */
+function usualLoads(rows) {
+  const loads = {};
+  for (const { project, metadata, times } of rows) (loads[project] ||= []).push(...Array(times).fill(metadata.load_ms));
+  return Object.fromEntries(Object.entries(loads).map(([project, all]) => [project, all.sort((a, b) => a - b)[Math.floor(all.length / 2)]]));
+}
 
 function ago(value) {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(value)) / 60000));
@@ -94,6 +104,9 @@ export default function Usage({ onAccessLost, more }) {
   const people = useReport('people', range, reportLost);
   const agents = useReport('agents', range, reportLost);
   const errors = useReport('errors', range, reportLost);
+  const pages = useReport('pages', range, reportLost);
+  const loads = usualLoads(pages.rows?.filter((row) => Number.isFinite(row.metadata?.load_ms)) || []);
+  const problems = pages.rows?.filter((row) => typeof row.metadata?.error === 'string') || [];
   const total = apps.rows?.find((row) => row.project === 'all');
   const agentVisits = apps.rows?.find((row) => row.project === 'agents')?.visits || 0;
   const byApp = apps.rows?.filter((row) => row.project !== 'all' && row.project !== 'agents') || [];
@@ -117,7 +130,7 @@ export default function Usage({ onAccessLost, more }) {
     <Report title="Apps" report={apps}>{() => byApp.length === 0 ? <p className="admin-muted">No visits yet.</p>
       : <ul className="admin-list">{byApp.map((row) => <li key={row.project} className="admin-app-bar">
         <strong>{NAMES[row.project] || row.project}</strong>
-        <span className="admin-muted">{plural(row.visits, 'visit')} · {plural(row.people, 'person', 'people')}</span>
+        <span className="admin-muted">{plural(row.visits, 'visit')}{row.people > 0 && ` · ${plural(row.people, 'person', 'people')}`}{loads[row.project] !== undefined && ` · opens in ${(loads[row.project] / 1000).toFixed(1)} s`}</span>
         <i style={{ width: `${row.visits / most * 100}%` }} aria-hidden="true" />
       </li>)}</ul>}</Report>
 
@@ -130,6 +143,12 @@ export default function Usage({ onAccessLost, more }) {
 
     {(agents.error || agents.rows?.length > 0) && <Report title="Agents" report={agents}>{(rows) => <ShortList rows={rows}>{(row) => <li key={row.id + row.surface} className="admin-line">
         <strong>{row.surface === 'mcp' ? `${row.name}’s agent` : row.name}</strong><span className="admin-muted">{plural(row.calls, 'call')} · {ago(row.last_at)}</span>
+      </li>}</ShortList>}</Report>}
+
+    {(pages.error || problems.length > 0) && <Report title="Page problems" report={pages}>{() => <ShortList rows={problems}>{(row) => <li key={`${row.project}${row.path}${JSON.stringify(row.metadata)}`} className="admin-line">
+        <code>{row.metadata.error}</code>
+        <span className="admin-muted">{NAMES[row.project] || row.project} {row.path} · {plural(row.times, 'time')} · {ago(row.last_at)}</span>
+        {row.metadata.where && <span className="admin-muted admin-where">{row.metadata.where}</span>}
       </li>}</ShortList>}</Report>}
 
     {(errors.error || errors.rows?.length > 0) && <Report title="Errors" report={errors}>{(rows) => <ShortList rows={rows}>{(row) => <li key={row.route} className="admin-line">

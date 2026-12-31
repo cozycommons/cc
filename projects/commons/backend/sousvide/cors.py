@@ -9,6 +9,7 @@ PUBLIC_ROUTES = {
     '/sousvide/calibrate': 'POST',
     '/sousvide/tune': 'POST',
     '/sousvide/alarm.ics': 'GET',
+    '/track/events': 'POST',
 }
 
 
