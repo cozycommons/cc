@@ -211,10 +211,15 @@ export function findNearestRecipes(
   const ranked = candidates
     .map((recipe) => ({
       recipe,
-      distance: Math.round(tasteDistance(target, recipe, { opposite }) * 1000) / 1000,
+      rawDistance: tasteDistance(target, recipe, { opposite }),
       description: describeTaste(recipe),
     }))
-    .sort((a, b) => a.distance - b.distance || a.recipe.id.localeCompare(b.recipe.id));
+    .sort((a, b) => a.rawDistance - b.rawDistance || a.recipe.id.localeCompare(b.recipe.id))
+    .map(({ recipe, rawDistance, description }) => ({
+      recipe,
+      distance: Math.round(rawDistance * 1000) / 1000,
+      description,
+    }));
 
   return typeof limit === 'number' && limit >= 0 ? ranked.slice(0, limit) : ranked;
 }

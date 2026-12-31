@@ -218,6 +218,31 @@ describe('9-Axis Taste Space, Numeric Diff & Find Similar (taste.ts)', () => {
     expect(oppMatches[1].recipe.id).toBe('cand-sat-contrast');
     expect(oppMatches[1].distance).toBe(0.354);
 
+    // Close-distance full-precision sort parity (both round to 0.763, z-near 0.762648 < a-far 0.763484)
+    const zNear = buildRecipe({
+      id: 'z-near',
+      name: 'Z Near',
+      camera: 'ricoh-gr4',
+      effect: 'Positive Film',
+      wbMode: 'Auto',
+      saturation: 2,
+      wbA: 4,
+      wbG: 7,
+    });
+    const aFar = buildRecipe({
+      id: 'a-far',
+      name: 'A Far',
+      camera: 'ricoh-gr4',
+      effect: 'Positive Film',
+      wbMode: 'Auto',
+      saturation: 3,
+      wbA: 2,
+      wbG: 0,
+    });
+    const closeMatches = findNearestRecipes(target, [aFar, zNear]);
+    expect(closeMatches[0].recipe.id).toBe('z-near');
+    expect(closeMatches[1].recipe.id).toBe('a-far');
+
     // Fuji Weak Small grain === 0.5 (exact match to taste.py _FUJI_GRAIN['Weak'] = 0.5)
     const fujiWeakSmall = buildRecipe({
       id: 'fuji-weak-small',

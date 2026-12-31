@@ -21,11 +21,36 @@ function readInitialView(isLocal: boolean): StudioView {
   return 'studio';
 }
 
-function buildCommonsLoginUrl(hideRecipeParams: boolean): string {
-  if (hideRecipeParams) {
-    return `/_commons/login?return_to=${encodeURIComponent(`${window.location.pathname}?view=blind`)}`;
+function buildStudioUrl(
+  baseHref: string,
+  view: StudioView,
+  isBlindVoting: boolean,
+  draftId: string,
+  pendingShared: { token: string; draftId: string | null } | null,
+): URL {
+  const url = new URL(baseHref);
+  url.searchParams.set('view', view);
+  if (view === 'blind' || isBlindVoting) {
+    url.searchParams.delete('shared');
+    url.searchParams.delete('recipe');
+  } else if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draftId)) {
+    url.searchParams.set('shared', pendingShared.token);
+    url.searchParams.delete('recipe');
+  } else {
+    url.searchParams.delete('shared');
+    url.searchParams.set('recipe', draftId);
   }
-  const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  return url;
+}
+
+function buildCommonsLoginUrl(
+  view: StudioView,
+  isBlindVoting: boolean,
+  draftId: string,
+  pendingShared: { token: string; draftId: string | null } | null,
+): string {
+  const url = buildStudioUrl(window.location.href, view, isBlindVoting, draftId, pendingShared);
+  const returnTo = `${url.pathname}${url.search}${url.hash}`;
   return `/_commons/login?return_to=${encodeURIComponent(returnTo)}`;
 }
 
@@ -83,18 +108,7 @@ export function App() {
 
   useEffect(() => {
     if (!loaded) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('view', view);
-    if (view === 'blind' || isBlindVoting) {
-      url.searchParams.delete('shared');
-      url.searchParams.delete('recipe');
-    } else if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draft.id)) {
-      url.searchParams.set('shared', pendingShared.token);
-      url.searchParams.delete('recipe');
-    } else {
-      url.searchParams.delete('shared');
-      url.searchParams.set('recipe', draft.id);
-    }
+    const url = buildStudioUrl(window.location.href, view, view === 'blind' && isBlindVoting, draft.id, pendingShared);
     window.history.replaceState(window.history.state, '', url);
   }, [loaded, view, isBlindVoting, draft.id, pendingShared]);
 
@@ -325,7 +339,7 @@ export function App() {
                 Commons
               </span>
             ) : (
-              <a className="cf-btn cf-btn-sm" href={buildCommonsLoginUrl(view === 'blind' || isBlindVoting)}>
+              <a className="cf-btn cf-btn-sm" href={buildCommonsLoginUrl(view, view === 'blind' && isBlindVoting, draft.id, pendingShared)}>
                 <LogIn size={14} aria-hidden="true" />
                 Sign in
               </a>

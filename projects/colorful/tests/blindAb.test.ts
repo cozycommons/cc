@@ -460,9 +460,11 @@ describe('Client-side Blind A/B engine (blindAb.ts)', () => {
     await harness.clickButton('Reveal early');
     await harness.clickButton('Load Winner into Editor');
 
-    // Back in Studio: global notice mentions the winner name and URL tracks recipe=
+    // Back in Studio: global notice mentions the winner name, URL tracks recipe=, AND sign-in href matches immediately!
     expect(harness.container.textContent).toContain('Loaded Blind A/B winner');
     expect(currentHref).toContain('recipe=');
+    const signInAfterWinner = harness.findByTag('A').find((a) => (a.getAttribute('href') ?? '').includes('/_commons/login'));
+    expect(signInAfterWinner?.getAttribute('href')).toContain(encodeURIComponent('?view=studio&recipe='));
 
     // Return to Blind A/B and start a brand-new round
     await harness.clickButton('Blind A/B');
@@ -484,6 +486,11 @@ describe('Client-side Blind A/B engine (blindAb.ts)', () => {
       expect(fullAppDom).not.toContain(fingerprintRecipe(starter));
       expect(fullAppDom).not.toContain(renderIdentityKey(starter));
     }
+
+    // Leaving mid-vote directly to Studio immediately restores ?view=studio&recipe=... in sign-in return_to
+    await harness.clickButton('Studio');
+    const signInAfterLeave = harness.findByTag('A').find((a) => (a.getAttribute('href') ?? '').includes('/_commons/login'));
+    expect(signInAfterLeave?.getAttribute('href')).toContain(encodeURIComponent('?view=studio&recipe='));
   });
 
   it('revokes pending photo object URL and suppresses late onerror notifications on unmount', async () => {
