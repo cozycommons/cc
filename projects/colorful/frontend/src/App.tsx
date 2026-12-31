@@ -21,7 +21,10 @@ function readInitialView(isLocal: boolean): StudioView {
   return 'studio';
 }
 
-function buildCommonsLoginUrl(): string {
+function buildCommonsLoginUrl(hideRecipeParams: boolean): string {
+  if (hideRecipeParams) {
+    return `/_commons/login?return_to=${encodeURIComponent(`${window.location.pathname}?view=blind`)}`;
+  }
   const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
   return `/_commons/login?return_to=${encodeURIComponent(returnTo)}`;
 }
@@ -56,6 +59,13 @@ export function App() {
   draftRef.current = draft;
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [isBlindVoting, setIsBlindVoting] = useState(false);
+
+  useEffect(() => {
+    if (view !== 'blind' && isBlindVoting) {
+      setIsBlindVoting(false);
+    }
+  }, [view, isBlindVoting]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -75,7 +85,10 @@ export function App() {
     if (!loaded) return;
     const url = new URL(window.location.href);
     url.searchParams.set('view', view);
-    if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draft.id)) {
+    if (view === 'blind' || isBlindVoting) {
+      url.searchParams.delete('shared');
+      url.searchParams.delete('recipe');
+    } else if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draft.id)) {
       url.searchParams.set('shared', pendingShared.token);
       url.searchParams.delete('recipe');
     } else {
@@ -83,7 +96,7 @@ export function App() {
       url.searchParams.set('recipe', draft.id);
     }
     window.history.replaceState(window.history.state, '', url);
-  }, [loaded, view, draft.id, pendingShared]);
+  }, [loaded, view, isBlindVoting, draft.id, pendingShared]);
 
   useEffect(() => {
     let active = true;
@@ -312,7 +325,7 @@ export function App() {
                 Commons
               </span>
             ) : (
-              <a className="cf-btn cf-btn-sm" href={buildCommonsLoginUrl()}>
+              <a className="cf-btn cf-btn-sm" href={buildCommonsLoginUrl(view === 'blind' || isBlindVoting)}>
                 <LogIn size={14} aria-hidden="true" />
                 Sign in
               </a>
@@ -322,7 +335,7 @@ export function App() {
       </header>
 
       <main className="cf-main">
-        {libraryError && (
+        {!isBlindVoting && libraryError && (
           <div className="cf-status-banner is-error" role="alert">
             <span>Could not load the full library. {libraryError}</span>
             <Button className="cf-btn cf-btn-sm" disabled={loading} onClick={() => {
@@ -333,7 +346,7 @@ export function App() {
             </Button>
           </div>
         )}
-        {notice && (
+        {!isBlindVoting && notice && (
           <div className={`cf-status-banner ${notice.isError ? 'is-error' : ''}`} role="status">
             <span>{notice.text}</span>
             <button
@@ -376,6 +389,10 @@ export function App() {
           <Suspense fallback={<p role="status">Loading Blind A/B…</p>}>
             <BlindAbPanel
               recipes={recipes}
+              onVotingActiveChange={(active) => {
+                setIsBlindVoting(active);
+                if (active) setNotice(null);
+              }}
               onLoadRecipe={(winner) => {
                 setDraft(winner);
                 setView('studio');

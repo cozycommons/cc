@@ -22,6 +22,7 @@ import {
   getBlindTrialView,
   loadBlindVotes,
   recordBlindVote,
+  renderIdentityKey,
   resolveTrialSides,
   saveBlindVotes,
   type BlindReasonTag,
@@ -36,13 +37,14 @@ import {
   generateSyntheticReferenceChart,
   type SyntheticImageBuffer,
 } from '../../../src/core/lut.ts';
-import { CAMERAS, fingerprintRecipe, type RecipeV1 } from '../../../src/core/recipeV1.ts';
+import { CAMERAS, type RecipeV1 } from '../../../src/core/recipeV1.ts';
 import type { StoredRecipe } from '../bridgeTypes.ts';
 
 interface BlindAbPanelProps {
   readonly recipes: readonly StoredRecipe[];
   readonly onLoadRecipe: (recipe: RecipeV1) => void;
   readonly onNotify: (message: string) => void;
+  readonly onVotingActiveChange?: (active: boolean) => void;
   readonly initialSeed?: string;
 }
 
@@ -95,21 +97,30 @@ export function BlindAbPanel({
   recipes,
   onLoadRecipe,
   onNotify,
+  onVotingActiveChange,
   initialSeed,
 }: BlindAbPanelProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const leftCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rightCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const trialStartRef = useRef<number>(Date.now());
+  const mountedRef = useRef<boolean>(true);
+  const loadSeqRef = useRef<number>(0);
+  const pendingUrlRef = useRef<string | null>(null);
+  const committedUrlRef = useRef<string | null>(null);
+  const onVotingActiveChangeRef = useRef(onVotingActiveChange);
+  onVotingActiveChangeRef.current = onVotingActiveChange;
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
 
-  // Deduplicate library entries by canonical RecipeV1 fingerprint
+  // Deduplicate library entries by full render identity (preserving visually distinct recipes)
   const uniqueEntries = useMemo(() => {
     const seen = new Set<string>();
     const out: StoredRecipe[] = [];
     for (const item of recipes) {
-      const fp = fingerprintRecipe(item.recipe);
-      if (!seen.has(fp)) {
-        seen.add(fp);
+      const key = renderIdentityKey(item.recipe);
+      if (!seen.has(key)) {
+        seen.add(key);
         out.push(item);
       }
     }
@@ -128,6 +139,7 @@ export function BlindAbPanel({
   const [selectedTags, setSelectedTags] = useState<readonly BlindReasonTag[]>([]);
   const [roundVotes, setRoundVotes] = useState<readonly BlindVote[]>([]);
   const [storedVotes, setStoredVotes] = useState<readonly BlindVote[]>(() => loadBlindVotes());
+  const [isLoadingPhoto, setIsLoadingPhoto] = useState<boolean>(false);
   const [zoomState, setZoomState] = useState<{
     readonly active: boolean;
     readonly originX: number;
@@ -137,6 +149,27 @@ export function BlindAbPanel({
   const syntheticChart = useMemo(() => generateSyntheticReferenceChart(600, 400), []);
   const [sourceBuffer, setSourceBuffer] = useState<SyntheticImageBuffer>(syntheticChart);
   const [sourceLabel, setSourceLabel] = useState<string>('Synthetic ColorChecker');
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+      if (pendingUrlRef.current) {
+        URL.revokeObjectURL(pendingUrlRef.current);
+        pendingUrlRef.current = null;
+      }
+      if (committedUrlRef.current) {
+        URL.revokeObjectURL(committedUrlRef.current);
+        committedUrlRef.current = null;
+      }
+      onVotingActiveChangeRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    onVotingActiveChangeRef.current?.(phase === 'voting');
+  }, [phase]);
 
   // Keep selectedIds valid if library list updates
   useEffect(() => {
@@ -180,11 +213,11 @@ export function BlindAbPanel({
     return fitBradleyTerry(roundVotes, round.participants);
   }, [phase, round, roundVotes]);
 
-  const participantByFp = useMemo(() => {
+  const participantByKey = useMemo(() => {
     const map = new Map<string, RecipeV1>();
     if (!round) return map;
     for (const p of round.participants) {
-      map.set(p.fingerprint, p.recipe);
+      map.set(p.renderKey, p.recipe);
     }
     return map;
   }, [round]);
@@ -202,56 +235,94 @@ export function BlindAbPanel({
     });
   };
 
-  const handlePhotoSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
     event.target.value = '';
 
-    // Inspect EXIF in memory (zero uploads) to suggest lighting bucket if present
-    try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const exif = parseJpegExif(bytes);
-      if (exif.hasExif) {
-        const bucket = classifyLightingBucket({
-          ev100: exif.ev100,
-          iso: exif.iso,
-          wbMode: exif.wbMode,
-          flashFired: exif.flashFired,
-        });
-        if (bucket !== 'unknown') {
-          setLightingBucket(bucket);
-        }
-      }
-    } catch {
-      // Non-JPEG or unreadable EXIF is fine; image still loads locally
+    const seq = ++loadSeqRef.current;
+    if (pendingUrlRef.current) {
+      URL.revokeObjectURL(pendingUrlRef.current);
+      pendingUrlRef.current = null;
     }
+    setIsLoadingPhoto(true);
+
+    // Inspect EXIF in memory (zero uploads), committed ONLY if image decode succeeds
+    const exifPromise = file
+      .arrayBuffer()
+      .then((buf) => parseJpegExif(new Uint8Array(buf)))
+      .catch(() => null);
 
     const objectUrl = URL.createObjectURL(file);
+    pendingUrlRef.current = objectUrl;
     const img = new Image();
+
     img.onload = () => {
+      if (pendingUrlRef.current === objectUrl) {
+        pendingUrlRef.current = null;
+      }
+      if (!mountedRef.current || loadSeqRef.current !== seq) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+
+      let decodedBuffer: SyntheticImageBuffer | null = null;
       try {
         const maxDim = 720;
-        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-        const width = Math.max(1, Math.round(img.naturalWidth * scale));
-        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+        const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
         const offscreen = document.createElement('canvas');
         offscreen.width = width;
         offscreen.height = height;
         const ctx = offscreen.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, width, height);
-        const imageData = ctx.getImageData(0, 0, width, height);
-        setSourceBuffer({ width, height, data: imageData.data });
-        setSourceLabel(file.name);
-        onNotify(`Loaded "${file.name}" locally for Blind A/B (never uploaded).`);
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const imageData = ctx.getImageData(0, 0, width, height);
+          decodedBuffer = { width, height, data: imageData.data };
+        }
       } finally {
         URL.revokeObjectURL(objectUrl);
       }
+
+      void exifPromise.then((exif) => {
+        if (!mountedRef.current || loadSeqRef.current !== seq) return;
+        setIsLoadingPhoto(false);
+        if (!decodedBuffer) {
+          onNotifyRef.current('Could not decode selected image file.');
+          return;
+        }
+        if (committedUrlRef.current) {
+          URL.revokeObjectURL(committedUrlRef.current);
+          committedUrlRef.current = null;
+        }
+        setSourceBuffer(decodedBuffer);
+        setSourceLabel(file.name);
+        if (exif?.hasExif) {
+          const bucket = classifyLightingBucket({
+            ev100: exif.ev100,
+            iso: exif.iso,
+            wbMode: exif.wbMode,
+            flashFired: exif.flashFired,
+          });
+          if (bucket !== 'unknown') {
+            setLightingBucket(bucket);
+          }
+        }
+        onNotifyRef.current(`Loaded "${file.name}" locally for Blind A/B (never uploaded).`);
+      });
     };
+
     img.onerror = () => {
+      if (pendingUrlRef.current === objectUrl) {
+        pendingUrlRef.current = null;
+      }
       URL.revokeObjectURL(objectUrl);
-      onNotify('Could not decode selected image file.');
+      if (!mountedRef.current || loadSeqRef.current !== seq) return;
+      setIsLoadingPhoto(false);
+      onNotifyRef.current('Could not decode selected image file.');
     };
+
     img.src = objectUrl;
   };
 
@@ -277,6 +348,7 @@ export function BlindAbPanel({
       setRoundVotes([]);
     }
     trialStartRef.current = Date.now();
+    onVotingActiveChangeRef.current?.(true);
     setPhase('voting');
   };
 
@@ -324,6 +396,7 @@ export function BlindAbPanel({
     setZoomState({ active: false, originX: 50, originY: 50 });
 
     if (trialCursor + 1 >= round.trials.length) {
+      onVotingActiveChangeRef.current?.(false);
       setPhase('results');
     } else {
       setTrialCursor(trialCursor + 1);
@@ -383,7 +456,10 @@ export function BlindAbPanel({
             <button
               type="button"
               className="cf-btn cf-btn-sm"
-              onClick={() => setPhase('results')}
+              onClick={() => {
+                onVotingActiveChangeRef.current?.(false);
+                setPhase('results');
+              }}
             >
               <Eye size={14} aria-hidden="true" />
               Reveal early
@@ -486,8 +562,9 @@ export function BlindAbPanel({
   }
 
   if (phase === 'results' && round && resultsSummary) {
-    const winnerRow = resultsSummary.rankings[0] ?? null;
-    const winnerRecipe = winnerRow ? (participantByFp.get(winnerRow.fingerprint) ?? null) : null;
+    const winnerRecipe = resultsSummary.winnerId
+      ? (participantByKey.get(resultsSummary.winnerId) ?? null)
+      : null;
 
     return (
       <section className="cf-card cf-blind-shell" aria-label="Blind A/B Results">
@@ -521,7 +598,7 @@ export function BlindAbPanel({
             </thead>
             <tbody>
               {resultsSummary.rankings.map((row) => {
-                const recipe = participantByFp.get(row.fingerprint);
+                const recipe = participantByKey.get(row.fingerprint);
                 const reasonText = Object.entries(row.reasonTagCounts)
                   .map(([tag, count]) => `${tag} (${count})`)
                   .join(', ');
@@ -553,7 +630,9 @@ export function BlindAbPanel({
                             ? 'cf-badge-success'
                             : row.confidenceLabel === 'leaning'
                               ? 'cf-badge-warning'
-                              : ''
+                              : row.confidenceLabel === 'insufficient'
+                                ? 'cf-badge-info'
+                                : ''
                         }`}
                       >
                         {row.confidenceLabel}
@@ -663,7 +742,7 @@ export function BlindAbPanel({
               accept="image/jpeg,image/png,image/webp"
               hidden
               aria-label="Choose local photo for Blind A/B comparison"
-              onChange={(event) => void handlePhotoSelect(event)}
+              onChange={handlePhotoSelect}
             />
             <button
               type="button"
@@ -678,6 +757,12 @@ export function BlindAbPanel({
                 type="button"
                 className="cf-btn cf-btn-sm cf-btn-quiet"
                 onClick={() => {
+                  loadSeqRef.current += 1;
+                  if (pendingUrlRef.current) {
+                    URL.revokeObjectURL(pendingUrlRef.current);
+                    pendingUrlRef.current = null;
+                  }
+                  setIsLoadingPhoto(false);
                   setSourceBuffer(syntheticChart);
                   setSourceLabel('Synthetic ColorChecker');
                 }}
@@ -717,11 +802,11 @@ export function BlindAbPanel({
         <button
           type="button"
           className="cf-btn cf-btn-primary"
-          disabled={selectedRecipes.length < 2}
+          disabled={selectedRecipes.length < 2 || isLoadingPhoto}
           onClick={() => startRound(0, false)}
         >
           <Play size={14} aria-hidden="true" />
-          Start Blind Round
+          {isLoadingPhoto ? 'Loading photo…' : 'Start Blind Round'}
         </button>
         {storedVotes.length > 0 && (
           <span className="cf-muted-copy">

@@ -135,6 +135,7 @@ export function classifyLightingBucket(input: ClassifyLightingBucketInput): Ligh
 }
 
 export interface BlindParticipant {
+  readonly renderKey: string;
   readonly fingerprint: RecipeFingerprint;
   readonly recipe: RecipeV1;
 }
@@ -145,11 +146,57 @@ export interface BlindTrial {
   readonly total: number;
   readonly captureId: string;
   readonly lightingBucket: LightingBucket;
-  readonly leftFingerprint: RecipeFingerprint;
-  readonly rightFingerprint: RecipeFingerprint;
+  readonly leftFingerprint: string;
+  readonly rightFingerprint: string;
   readonly wasSwapped: boolean;
   readonly leftRecipe: RecipeV1;
   readonly rightRecipe: RecipeV1;
+}
+
+function normalizeNum(value: number | null | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return 0;
+  return Object.is(value, -0) ? 0 : value;
+}
+
+/**
+ * Render-identity key used for Blind A/B deduplication and participant tracking.
+ * Incorporates the portable `rv1:` fingerprint plus every rendering-relevant
+ * parameter consumed by `lut.ts` (including `exposureBias`, exact `grain` level,
+ * `shading`, `clarity`, `chromeEffect`, `chromeBlue`, `toning`, `filterEffect`,
+ * `sharpness`, `dynamicRange`, and white balance) so visually distinct looks
+ * never collapse into one participant.
+ */
+export function renderIdentityKey(recipe: RecipeV1): string {
+  const payload = {
+    fp: fingerprintRecipe(recipe),
+    camera: recipe.camera,
+    look: {
+      effect: recipe.look.effect,
+      saturation: normalizeNum(recipe.look.saturation),
+      hue: normalizeNum(recipe.look.hue),
+      highLowKey: normalizeNum(recipe.look.highLowKey),
+      contrast: normalizeNum(recipe.look.contrast),
+      contrastHighlight: normalizeNum(recipe.look.contrastHighlight),
+      contrastShadow: normalizeNum(recipe.look.contrastShadow),
+      sharpness: normalizeNum(recipe.look.sharpness),
+      shading: normalizeNum(recipe.look.shading),
+      clarity: normalizeNum(recipe.look.clarity),
+      exposureBias: normalizeNum(recipe.look.exposureBias),
+      grain: recipe.look.grain,
+      toning: recipe.look.toning,
+      filterEffect: recipe.look.filterEffect,
+      chromeEffect: recipe.look.chromeEffect,
+      chromeBlue: recipe.look.chromeBlue,
+      dynamicRange: recipe.look.dynamicRange,
+    },
+    wb: {
+      mode: recipe.wb.mode,
+      kelvin: recipe.wb.kelvin === null ? null : normalizeNum(recipe.wb.kelvin),
+      a: normalizeNum(recipe.wb.shift.a),
+      g: normalizeNum(recipe.wb.shift.g),
+    },
+  };
+  return `rk1:${sha256Hex(JSON.stringify(payload)).slice(0, 16)}`;
 }
 
 /**
@@ -208,43 +255,47 @@ export function createBlindRound(
     throw new Error('roundIndex must be a non-negative integer');
   }
 
-  const byFp = new Map<RecipeFingerprint, RecipeV1>();
+  const byKey = new Map<string, RecipeV1>();
   for (const recipe of recipes) {
-    const fp = fingerprintRecipe(recipe);
-    if (!byFp.has(fp)) {
-      byFp.set(fp, recipe);
+    const key = renderIdentityKey(recipe);
+    if (!byKey.has(key)) {
+      byKey.set(key, recipe);
     }
   }
 
-  const sortedFps = [...byFp.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  if (sortedFps.length < 2 || sortedFps.length > 6) {
-    throw new Error(`Blind A/B round requires between 2 and 6 distinct recipes (received ${sortedFps.length}).`);
+  const sortedKeys = [...byKey.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  if (sortedKeys.length < 2 || sortedKeys.length > 6) {
+    throw new Error(`Blind A/B round requires between 2 and 6 distinct recipes (received ${sortedKeys.length}).`);
   }
 
-  const participants: BlindParticipant[] = sortedFps.map((fp) => ({
-    fingerprint: fp,
-    recipe: byFp.get(fp)!,
-  }));
+  const participants: BlindParticipant[] = sortedKeys.map((renderKey) => {
+    const recipe = byKey.get(renderKey)!;
+    return {
+      renderKey,
+      fingerprint: fingerprintRecipe(recipe),
+      recipe,
+    };
+  });
 
   const rawTrials: Omit<BlindTrial, 'index' | 'total'>[] = [];
-  for (let i = 0; i < sortedFps.length; i += 1) {
-    for (let j = i + 1; j < sortedFps.length; j += 1) {
-      const fpA = sortedFps[i];
-      const fpB = sortedFps[j];
+  for (let i = 0; i < sortedKeys.length; i += 1) {
+    for (let j = i + 1; j < sortedKeys.length; j += 1) {
+      const keyA = sortedKeys[i];
+      const keyB = sortedKeys[j];
 
       // Separate SHA-256 hash domains for swap bit vs opaque trial ID
       const swapDigest = sha256Hex(
-        JSON.stringify(['blind_ab_swap_v1', seed, captureId, fpA, fpB, roundIndex]),
+        JSON.stringify(['blind_ab_swap_v1', seed, captureId, keyA, keyB, roundIndex]),
       );
       const wasSwapped = (Number.parseInt(swapDigest.slice(0, 2), 16) & 1) === 1;
 
       const idDigest = sha256Hex(
-        JSON.stringify(['blind_ab_id_v1', seed, captureId, fpA, fpB, roundIndex]),
+        JSON.stringify(['blind_ab_id_v1', seed, captureId, keyA, keyB, roundIndex]),
       );
       const trialId = `abt_${idDigest.slice(0, 16)}`;
 
-      const leftFingerprint = wasSwapped ? fpB : fpA;
-      const rightFingerprint = wasSwapped ? fpA : fpB;
+      const leftFingerprint = wasSwapped ? keyB : keyA;
+      const rightFingerprint = wasSwapped ? keyA : keyB;
 
       rawTrials.push({
         trialId,
@@ -253,8 +304,8 @@ export function createBlindRound(
         leftFingerprint,
         rightFingerprint,
         wasSwapped,
-        leftRecipe: byFp.get(leftFingerprint)!,
-        rightRecipe: byFp.get(rightFingerprint)!,
+        leftRecipe: byKey.get(leftFingerprint)!,
+        rightRecipe: byKey.get(rightFingerprint)!,
       });
     }
   }
@@ -304,16 +355,18 @@ export function resolveTrialSides(trial: BlindTrial): {
   };
 }
 
+const PARTICIPANT_KEY_RE = /^(?:rv1|rk1):[0-9a-f]{16}$/;
+
 export const BlindVoteSchema = z
   .object({
     trialId: z.string().min(1).max(80),
     captureId: z.string().min(1).max(120),
     lightingBucket: z.enum(LIGHTING_BUCKETS),
-    leftFingerprint: z.string().regex(/^rv1:[0-9a-f]{16}$/),
-    rightFingerprint: z.string().regex(/^rv1:[0-9a-f]{16}$/),
+    leftFingerprint: z.string().regex(PARTICIPANT_KEY_RE),
+    rightFingerprint: z.string().regex(PARTICIPANT_KEY_RE),
     outcome: z.enum(BLIND_VOTE_OUTCOMES),
-    winnerFingerprint: z.string().regex(/^rv1:[0-9a-f]{16}$/).nullable(),
-    loserFingerprint: z.string().regex(/^rv1:[0-9a-f]{16}$/).nullable(),
+    winnerFingerprint: z.string().regex(PARTICIPANT_KEY_RE).nullable(),
+    loserFingerprint: z.string().regex(PARTICIPANT_KEY_RE).nullable(),
     wasSwapped: z.boolean(),
     reasonTags: z.array(z.enum(BLIND_REASON_TAGS)).max(BLIND_REASON_TAGS.length),
     durationMs: z.number().int().min(0).nullable().optional().default(null),
@@ -553,7 +606,7 @@ export function wilsonInterval(wins: number, n: number, z = 1.96): WilsonInterva
 }
 
 export type BradleyTerryStatus = 'separated' | 'leaning' | 'insufficient';
-export type ConfidenceLabel = 'clear lead' | 'leaning' | 'low confidence';
+export type ConfidenceLabel = 'clear lead' | 'leaning' | 'low confidence' | 'insufficient';
 
 export interface BradleyTerryRankingRow {
   readonly rank: number;
@@ -591,6 +644,9 @@ export interface BradleyTerryPairwiseRow {
 export interface BradleyTerrySummary {
   readonly lightingBucket: LightingBucket | 'all';
   readonly status: BradleyTerryStatus;
+  readonly connected: boolean;
+  readonly winnerId: string | null;
+  readonly hasClearLeader: boolean;
   readonly totalVotes: number;
   readonly decisiveVotes: number;
   readonly tieVotes: number;
@@ -692,15 +748,44 @@ function resolveParticipantLabel(
   item: BradleyTerryParticipantInput,
 ): { readonly fingerprint: string; readonly label: string | null } {
   if ('schemaVersion' in item) {
-    return { fingerprint: fingerprintRecipe(item), label: item.name };
+    return { fingerprint: renderIdentityKey(item), label: item.name };
   }
   if ('recipe' in item) {
-    return { fingerprint: item.fingerprint, label: item.recipe.name };
+    return { fingerprint: item.renderKey, label: item.recipe.name };
   }
   return {
     fingerprint: item.fingerprint,
     label: item.label ?? item.name ?? null,
   };
+}
+
+function isComparisonGraphConnected(
+  fingerprints: readonly string[],
+  pairTotals: ReadonlyMap<string, number>,
+): boolean {
+  if (fingerprints.length <= 1) return true;
+  const adjacency = new Map<string, string[]>();
+  for (const fp of fingerprints) {
+    adjacency.set(fp, []);
+  }
+  for (const [pairKey, total] of pairTotals.entries()) {
+    if (total <= 0) continue;
+    const [fpA, fpB] = pairKey.split('|');
+    adjacency.get(fpA)?.push(fpB);
+    adjacency.get(fpB)?.push(fpA);
+  }
+  const visited = new Set<string>([fingerprints[0]]);
+  const queue: string[] = [fingerprints[0]];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    for (const neighbor of adjacency.get(current) ?? []) {
+      if (!visited.has(neighbor)) {
+        visited.add(neighbor);
+        queue.push(neighbor);
+      }
+    }
+  }
+  return visited.size === fingerprints.length;
 }
 
 export function fitBradleyTerry(
@@ -873,8 +958,10 @@ export function fitBradleyTerry(
       (a.fingerprint < b.fingerprint ? -1 : a.fingerprint > b.fingerprint ? 1 : 0),
   );
 
+  const connected = isComparisonGraphConnected(fingerprints, pairTotals);
+
   let separated = false;
-  if (draftRows.length >= 2 && decisiveVotes >= minComparisons) {
+  if (connected && draftRows.length >= 2 && decisiveVotes >= minComparisons) {
     const top = draftRows[0];
     const runnerUp = draftRows[1];
     if (top.comparisons >= minComparisons && runnerUp.comparisons >= minComparisons) {
@@ -893,17 +980,36 @@ export function fitBradleyTerry(
 
   const rankings: BradleyTerryRankingRow[] = draftRows.map((row, idx) => {
     const rank = idx + 1;
-    const confidenceLabel: ConfidenceLabel = row.lowConfidence
-      ? 'low confidence'
-      : separated && rank === 1
-        ? 'clear lead'
-        : 'leaning';
+    const hasDecisiveOutcome = row.wins > 0 || row.losses > 0;
+    const confidenceLabel: ConfidenceLabel = !hasDecisiveOutcome
+      ? 'insufficient'
+      : row.lowConfidence
+        ? 'low confidence'
+        : separated && rank === 1
+          ? 'clear lead'
+          : 'leaning';
     return {
       rank,
       ...row,
       confidenceLabel,
     };
   });
+
+  const topRow = rankings[0] ?? null;
+  const secondRow = rankings[1] ?? null;
+  const topOutranksSecond =
+    secondRow === null ||
+    topRow === null ||
+    topRow.elo > secondRow.elo ||
+    topRow.btScore > secondRow.btScore;
+  const winnerId =
+    status !== 'insufficient' &&
+    topRow !== null &&
+    topRow.wins > 0 &&
+    topOutranksSecond
+      ? topRow.fingerprint
+      : null;
+  const hasClearLeader = status === 'separated' && winnerId !== null;
 
   const pairwise: BradleyTerryPairwiseRow[] = [...pairTotals.keys()]
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
@@ -931,6 +1037,9 @@ export function fitBradleyTerry(
   return {
     lightingBucket: lightingBucket ?? 'all',
     status,
+    connected,
+    winnerId,
+    hasClearLeader,
     totalVotes: filtered.length,
     decisiveVotes,
     tieVotes,

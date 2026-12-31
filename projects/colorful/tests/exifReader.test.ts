@@ -233,7 +233,12 @@ function buildRicohSyntheticJpeg(options: {
   return wrapTiffAsJpeg(tiff.subarray(0, cursor.offset));
 }
 
-function buildFujiSyntheticJpeg(): Uint8Array {
+function buildFujiSyntheticJpeg(options?: {
+  readonly model?: string;
+  readonly filmModeCode?: number;
+  readonly wbCode?: number;
+  readonly satCode?: number;
+}): Uint8Array {
   const tiff = new Uint8Array(1024);
   const view = new DataView(tiff.buffer);
 
@@ -247,7 +252,7 @@ function buildFujiSyntheticJpeg(): Uint8Array {
   const cursor = { offset: 720 };
 
   const makeBytes = writeAsciiBytes('FUJIFILM');
-  const modelBytes = writeAsciiBytes('X100V');
+  const modelBytes = writeAsciiBytes(options?.model ?? 'X100V');
   writeIfdBlock(
     tiff,
     view,
@@ -272,10 +277,10 @@ function buildFujiSyntheticJpeg(): Uint8Array {
     view,
     mnOff + 12,
     [
-      { tag: 0x1002, type: 3, count: 1, rawData: u16Bytes(0x100, true) },             // Daylight
-      { tag: 0x1003, type: 3, count: 1, rawData: u16Bytes(0x180, true) },             // Color -1
-      { tag: 0x100a, type: 9, count: 2, rawData: i32PairBytes(40, -60, true) },       // R+2, B-3
-      { tag: 0x1401, type: 3, count: 1, rawData: u16Bytes(0x600, true) },             // Classic Chrome
+      { tag: 0x1002, type: 3, count: 1, rawData: u16Bytes(options?.wbCode ?? 0x100, true) },       // Daylight
+      { tag: 0x1003, type: 3, count: 1, rawData: u16Bytes(options?.satCode ?? 0x180, true) },      // Color -1
+      { tag: 0x100a, type: 9, count: 2, rawData: i32PairBytes(40, -60, true) },                    // R+2, B-3
+      { tag: 0x1401, type: 3, count: 1, rawData: u16Bytes(options?.filmModeCode ?? 0x600, true) }, // Classic Chrome
     ],
     true,
     fujiCursor,
@@ -398,6 +403,25 @@ describe('Pure-TS JPEG EXIF & Ricoh/Fuji MakerNote reader (exifReader.ts)', () =
     expect(validateRecipeV1(patched.recipe).ok).toBe(true);
   });
 
+  it('classifies FUJIFILM X100VI as fuji-x (not fuji-x100v) and preserves REALA ACE', () => {
+    const jpeg = buildFujiSyntheticJpeg({
+      model: 'X100VI',
+      filmModeCode: 0xb00, // REALA ACE
+    });
+    const exif = parseJpegExif(jpeg);
+
+    expect(exif.hasExif).toBe(true);
+    expect(exif.model).toBe('X100VI');
+    expect(exif.detectedCamera).toBe('fuji-x');
+    expect(exif.lookEffect).toBe('REALA ACE');
+
+    const patched = exifToRecipePatch(exif, STARTER_RECIPES[2]);
+    expect(patched.changed).toBe(true);
+    expect(patched.recipe.camera).toBe('fuji-x');
+    expect(patched.recipe.look.effect).toBe('REALA ACE');
+    expect(validateRecipeV1(patched.recipe).ok).toBe(true);
+  });
+
   it('computes EV100, lighting regimes, and WB normalization accurately', () => {
     expect(estimateEv100(8, 1 / 500, 100)).toBe(15);
     expect(estimateEv100(2.8, 1 / 250, 200)).toBe(9.9);
@@ -481,7 +505,7 @@ describe('Pure-TS JPEG EXIF & Ricoh/Fuji MakerNote reader (exifReader.ts)', () =
     }
   });
 
-  it('displays EXIF summary bar in StudioPreview and applies a validated draft patch on click', async () => {
+  it('displays EXIF summary bar in StudioPreview after decode succeeds and applies a validated draft patch on click', async () => {
     const jpegBytes = buildRicohSyntheticJpeg({
       model: 'RICOH GR IV',
       wbCode: 1,
@@ -491,22 +515,41 @@ describe('Pure-TS JPEG EXIF & Ricoh/Fuji MakerNote reader (exifReader.ts)', () =
     });
     const applied: RecipeV1[] = [];
     const notices: string[] = [];
+    const revokedUrls: string[] = [];
 
     const prevCreateObjUrl = URL.createObjectURL;
     const prevRevokeObjUrl = URL.revokeObjectURL;
     const prevImage = (globalThis as Record<string, unknown>).Image;
     URL.createObjectURL = () => 'blob:synthetic-exif-test';
-    URL.revokeObjectURL = () => {};
+    URL.revokeObjectURL = (u: string) => {
+      revokedUrls.push(u);
+    };
     (globalThis as Record<string, unknown>).Image = class {
+      naturalWidth = 2;
+      naturalHeight = 2;
       onload: (() => void) | null = null;
       onerror: (() => void) | null = null;
       set src(_v: string) {
-        // Keep synthetic chart buffer without requiring full canvas decoding in Node
+        queueMicrotask(() => this.onload?.());
       }
     };
 
     try {
       harness = createDomHarness();
+      const origCreateElement = harness.document.createElement.bind(harness.document);
+      harness.document.createElement = (tag: string) => {
+        const el = origCreateElement(tag);
+        if (tag.toLowerCase() === 'canvas') {
+          (el as unknown as { getContext: () => unknown }).getContext = () => ({
+            drawImage() {},
+            getImageData: () => ({ data: new Uint8ClampedArray(16) }),
+            createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+            putImageData() {},
+          });
+        }
+        return el;
+      };
+
       await harness.render(
         React.createElement(StudioPreview, {
           recipe: STARTER_RECIPES[2],
@@ -543,8 +586,10 @@ describe('Pure-TS JPEG EXIF & Ricoh/Fuji MakerNote reader (exifReader.ts)', () =
         });
         await Promise.resolve();
         await Promise.resolve();
+        await Promise.resolve();
       });
 
+      expect(revokedUrls).toContain('blob:synthetic-exif-test');
       expect(harness.container.textContent).toContain('RICOH GR IV');
       expect(harness.container.textContent).toContain('Positive Film');
       expect(harness.container.textContent).toContain('Apply Photo EXIF to Draft');
@@ -556,6 +601,77 @@ describe('Pure-TS JPEG EXIF & Ricoh/Fuji MakerNote reader (exifReader.ts)', () =
       expect(applied[0].wb.shift).toEqual({ a: 3, g: -1 });
       expect(validateRecipeV1(applied[0]).ok).toBe(true);
       expect(notices.at(-1)).toContain('Applied photo EXIF');
+    } finally {
+      URL.createObjectURL = prevCreateObjUrl;
+      URL.revokeObjectURL = prevRevokeObjUrl;
+      (globalThis as Record<string, unknown>).Image = prevImage;
+    }
+  });
+
+  it('never shows Apply Photo EXIF to Draft when EXIF parses but image decode fails, and revokes the failed URL', async () => {
+    const jpegBytes = buildRicohSyntheticJpeg({ model: 'RICOH GR IV' });
+    const notices: string[] = [];
+    const revokedUrls: string[] = [];
+
+    const prevCreateObjUrl = URL.createObjectURL;
+    const prevRevokeObjUrl = URL.revokeObjectURL;
+    const prevImage = (globalThis as Record<string, unknown>).Image;
+    URL.createObjectURL = () => 'blob:corrupt-image-body';
+    URL.revokeObjectURL = (u: string) => {
+      revokedUrls.push(u);
+    };
+    (globalThis as Record<string, unknown>).Image = class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_v: string) {
+        queueMicrotask(() => this.onerror?.());
+      }
+    };
+
+    try {
+      harness = createDomHarness();
+      await harness.render(
+        React.createElement(StudioPreview, {
+          recipe: STARTER_RECIPES[2],
+          onNotify: (msg) => notices.push(msg),
+          onApplyExifRecipe: () => {},
+        }),
+      );
+
+      const fileInput = harness
+        .findByTag('INPUT')
+        .find((el) => el.type === 'file' || el.getAttribute('type') === 'file');
+      expect(fileInput).toBeDefined();
+
+      const fakeFile = {
+        name: 'corrupt-body-with-exif.jpg',
+        arrayBuffer: async () =>
+          jpegBytes.buffer.slice(jpegBytes.byteOffset, jpegBytes.byteOffset + jpegBytes.byteLength),
+      };
+      (fileInput as unknown as { files: unknown[] }).files = [fakeFile];
+
+      await React.act(async () => {
+        fileInput!.dispatchEvent({
+          type: 'change',
+          bubbles: true,
+          cancelable: true,
+          target: fileInput!,
+          currentTarget: fileInput!,
+          defaultPrevented: false,
+          cancelBubble: false,
+          returnValue: true,
+          preventDefault() {},
+          stopPropagation() {},
+          stopImmediatePropagation() {},
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(revokedUrls).toContain('blob:corrupt-image-body');
+      expect(harness.container.textContent).not.toContain('Apply Photo EXIF to Draft');
+      expect(harness.container.textContent).not.toContain('RICOH GR IV');
+      expect(notices.at(-1)).toContain('Could not decode selected image file');
     } finally {
       URL.createObjectURL = prevCreateObjUrl;
       URL.revokeObjectURL = prevRevokeObjUrl;

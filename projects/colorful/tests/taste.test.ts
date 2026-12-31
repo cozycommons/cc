@@ -157,24 +157,88 @@ describe('9-Axis Taste Space, Numeric Diff & Find Similar (taste.ts)', () => {
     const fFujiX = extractTasteFeatures(fujiX);
 
     expect(fGr4.warmth).toBeGreaterThan(0.5);
-    expect(fGr4.contrast).toBeGreaterThan(0.7);
+    expect(fGr4.contrast).toBeCloseTo(0.75, 5);
     expect(fGr4.grain).toBe(1);
-    expect(fGr4.key).toBeGreaterThan(0.3);
+    expect(fGr4.key).toBeCloseTo(0.25, 5);
 
     expect(fGr3.warmth).toBeLessThan(-0.3);
     expect(fGr3.tint).toBeLessThan(-0.1);
-    expect(fGr3.contrast).toBeLessThan(-0.4);
+    expect(fGr3.contrast).toBeCloseTo(-0.5, 5);
     expect(fGr3.grain).toBe(0);
 
-    // Fuji R+4, B-4 + 6500K is strongly warm and near-neutral tint
+    // Fuji R+4, B-4 + 6500K is strongly warm and near-neutral tint; Weak Large grain === 0.5
     expect(fX100v.warmth).toBeGreaterThan(0.5);
     expect(Math.abs(fX100v.tint)).toBeLessThan(0.05);
-    expect(fX100v.saturation).toBeLessThan(-0.3);
-    expect(fX100v.grain).toBeCloseTo(0.55, 2);
+    expect(fX100v.saturation).toBeCloseTo(-0.25, 5);
+    expect(fX100v.key).toBe(0);
+    expect(fX100v.grain).toBe(0.5);
 
-    // Fuji Velvia + Color +3 is strongly saturated and grainy
-    expect(fFujiX.saturation).toBeGreaterThan(0.9);
+    // Fuji Velvia + Color +3 is 0.75 saturation and Strong Large grain === 1.0
+    expect(fFujiX.saturation).toBeCloseTo(0.75, 5);
     expect(fFujiX.grain).toBe(1);
+  });
+
+  it('matches exact Python taste.py parity on opposite search, Fuji Weak Small grain, and undefined-safe diffRecipes', () => {
+    // Astra exact opposite-search regression case:
+    // GR IV Positive Film, Auto WB, neutral settings -> sat -1, contrast 0 (0.250) < sat -1, contrast -1 (0.354)
+    const target = buildRecipe({
+      id: 'gr4-neutral-pos',
+      name: 'GR4 Neutral Positive',
+      camera: 'ricoh-gr4',
+      effect: 'Positive Film',
+      wbMode: 'Auto',
+    });
+    const candSatOnly = buildRecipe({
+      id: 'cand-sat-minus-1',
+      name: 'Sat -1 Contrast 0',
+      camera: 'ricoh-gr4',
+      effect: 'Positive Film',
+      wbMode: 'Auto',
+      saturation: -1,
+      contrast: 0,
+    });
+    const candSatContrast = buildRecipe({
+      id: 'cand-sat-contrast',
+      name: 'Sat -1 Contrast -1',
+      camera: 'ricoh-gr4',
+      effect: 'Positive Film',
+      wbMode: 'Auto',
+      saturation: -1,
+      contrast: -1,
+    });
+
+    const targetFeatures = extractTasteFeatures(target);
+    for (const axis of TASTE_AXES) {
+      expect(targetFeatures[axis]).toBe(0);
+    }
+
+    const oppMatches = findNearestRecipes(target, [candSatContrast, candSatOnly], { opposite: true });
+    expect(oppMatches[0].recipe.id).toBe('cand-sat-minus-1');
+    expect(oppMatches[0].distance).toBe(0.25);
+    expect(oppMatches[1].recipe.id).toBe('cand-sat-contrast');
+    expect(oppMatches[1].distance).toBe(0.354);
+
+    // Fuji Weak Small grain === 0.5 (exact match to taste.py _FUJI_GRAIN['Weak'] = 0.5)
+    const fujiWeakSmall = buildRecipe({
+      id: 'fuji-weak-small',
+      name: 'Fuji Weak Small',
+      camera: 'fuji-x100v',
+      effect: 'Classic Chrome',
+      grain: 'Weak Small',
+    });
+    expect(extractTasteFeatures(fujiWeakSmall).grain).toBe(0.5);
+
+    // diffRecipes guards raw/optional undefined fields so "undefined" is never rendered
+    const sparseOld = {
+      ...STARTER_RECIPES[0],
+      wb: { mode: 'Daylight', shift: {} },
+      look: { effect: 'Positive Film' },
+    } as unknown as RecipeV1;
+    const sparseDiffs = diffRecipes(sparseOld, STARTER_RECIPES[0]);
+    for (const item of sparseDiffs) {
+      expect(item.beforeDisplay).not.toBe('undefined');
+      expect(item.afterDisplay).not.toBe('undefined');
+    }
   });
 
   it('detects monochrome recipes and builds readable taste descriptions', () => {

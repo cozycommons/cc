@@ -230,7 +230,8 @@ function detectCameraId(make: string | null, model: string | null): CameraId | n
   const combined = `${make ?? ''} ${model ?? ''}`.toUpperCase();
   if (combined.includes('GR IV') || combined.includes('GR4')) return 'ricoh-gr4';
   if (combined.includes('GR III') || combined.includes('GR3')) return 'ricoh-gr3';
-  if (combined.includes('X100V')) return 'fuji-x100v';
+  if (/\bX100VI\b/.test(combined)) return 'fuji-x';
+  if (/\bX100V\b/.test(combined)) return 'fuji-x100v';
   if (combined.includes('FUJIFILM') || /\bX-(?:T|E|PRO|H|S|M|A)\d/i.test(combined) || combined.includes('X100')) {
     return 'fuji-x';
   }

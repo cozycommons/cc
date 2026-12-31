@@ -59,6 +59,28 @@ export function StudioPreview({ recipe, onNotify, onApplyExifRecipe }: StudioPre
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const loadSeqRef = useRef<number>(0);
+  const pendingUrlRef = useRef<string | null>(null);
+  const committedUrlRef = useRef<string | null>(null);
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+      if (pendingUrlRef.current) {
+        URL.revokeObjectURL(pendingUrlRef.current);
+        pendingUrlRef.current = null;
+      }
+      if (committedUrlRef.current) {
+        URL.revokeObjectURL(committedUrlRef.current);
+        committedUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const syntheticChart = useMemo(() => generateSyntheticReferenceChart(720, 480), []);
   const [sourceBuffer, setSourceBuffer] = useState<SyntheticImageBuffer>(syntheticChart);
@@ -135,45 +157,79 @@ export function StudioPreview({ recipe, onNotify, onApplyExifRecipe }: StudioPre
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    event.target.value = '';
 
-    void file
+    const seq = ++loadSeqRef.current;
+    if (pendingUrlRef.current) {
+      URL.revokeObjectURL(pendingUrlRef.current);
+      pendingUrlRef.current = null;
+    }
+
+    // Parse EXIF in memory alongside image decode; commit BOTH atomically only on decode success
+    const exifPromise = file
       .arrayBuffer()
-      .then((buf) => {
-        const parsed = parseJpegExif(new Uint8Array(buf));
-        setPhotoExif(parsed.hasExif ? parsed : null);
-      })
-      .catch(() => {
-        setPhotoExif(null);
-      });
+      .then((buf) => parseJpegExif(new Uint8Array(buf)))
+      .catch(() => null);
 
     const objectUrl = URL.createObjectURL(file);
+    pendingUrlRef.current = objectUrl;
     const img = new Image();
+
     img.onload = () => {
+      if (pendingUrlRef.current === objectUrl) {
+        pendingUrlRef.current = null;
+      }
+      if (!mountedRef.current || loadSeqRef.current !== seq) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+
+      let decodedBuffer: SyntheticImageBuffer | null = null;
       try {
         const maxDim = 960;
-        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-        const width = Math.max(1, Math.round(img.naturalWidth * scale));
-        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+        const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
         const offscreen = document.createElement('canvas');
         offscreen.width = width;
         offscreen.height = height;
         const ctx = offscreen.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, width, height);
-        const imageData = ctx.getImageData(0, 0, width, height);
-        setSourceBuffer({ width, height, data: imageData.data });
-        setSourceLabel(file.name);
-        onNotify(`Loaded "${file.name}" locally in browser memory.`);
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const imageData = ctx.getImageData(0, 0, width, height);
+          decodedBuffer = { width, height, data: imageData.data };
+        }
       } finally {
         URL.revokeObjectURL(objectUrl);
       }
+
+      void exifPromise.then((parsedExif) => {
+        if (!mountedRef.current || loadSeqRef.current !== seq) return;
+        if (!decodedBuffer) {
+          onNotifyRef.current('Could not decode selected image file.');
+          return;
+        }
+        if (committedUrlRef.current) {
+          URL.revokeObjectURL(committedUrlRef.current);
+          committedUrlRef.current = null;
+        }
+        setSourceBuffer(decodedBuffer);
+        setSourceLabel(file.name);
+        setPhotoExif(parsedExif?.hasExif ? parsedExif : null);
+        onNotifyRef.current(`Loaded "${file.name}" locally in browser memory.`);
+      });
     };
+
     img.onerror = () => {
+      if (pendingUrlRef.current === objectUrl) {
+        pendingUrlRef.current = null;
+      }
       URL.revokeObjectURL(objectUrl);
-      onNotify('Could not decode selected image file.');
+      if (!mountedRef.current || loadSeqRef.current !== seq) return;
+      onNotifyRef.current('Could not decode selected image file.');
     };
+
     img.src = objectUrl;
-    event.target.value = '';
   };
 
   const handleDownloadCube = () => {
@@ -222,6 +278,11 @@ export function StudioPreview({ recipe, onNotify, onApplyExifRecipe }: StudioPre
               type="button"
               className="cf-btn cf-btn-sm cf-btn-quiet"
               onClick={() => {
+                loadSeqRef.current += 1;
+                if (pendingUrlRef.current) {
+                  URL.revokeObjectURL(pendingUrlRef.current);
+                  pendingUrlRef.current = null;
+                }
                 setSourceBuffer(syntheticChart);
                 setSourceLabel('Synthetic ColorChecker');
                 setPhotoExif(null);
