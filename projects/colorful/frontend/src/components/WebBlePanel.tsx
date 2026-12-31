@@ -31,6 +31,25 @@ interface WebBlePanelProps {
 
 const EMPTY_LISTING: SlotBackupListing = { matched: [], otherDevice: [] };
 
+export type CameraWbReadbackState =
+  | { readonly kind: 'disconnected' }
+  | { readonly kind: 'refreshing' }
+  | { readonly kind: 'unavailable' }
+  | { readonly kind: 'ready'; readonly value: string };
+
+export function formatCameraWbReadback(state: CameraWbReadbackState): string {
+  switch (state.kind) {
+    case 'disconnected':
+      return 'Not connected';
+    case 'refreshing':
+      return 'Refreshing…';
+    case 'unavailable':
+      return 'Readback unavailable';
+    case 'ready':
+      return state.value;
+  }
+}
+
 export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
   const bluetooth = typeof navigator === 'undefined' ? undefined : (navigator as WebBluetoothNavigator).bluetooth;
   const [session, setSession] = useState<Gr4Session | null>(null);
@@ -68,7 +87,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
   }, [busy]);
 
   const [slots, setSlots] = useState<readonly DecodedGr4BleSlot[]>([]);
-  const [cameraWb, setCameraWb] = useState<string | null>(null);
+  const [wbState, setWbState] = useState<CameraWbReadbackState>({ kind: 'disconnected' });
   const [logs, setLogs] = useState<readonly string[]>([
     'Read-Only Lock is on. Unlocking registers Colorful with the camera.',
   ]);
@@ -142,10 +161,16 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
   };
 
   const readSnapshot = async (current: Gr4Session) => {
-    const snapshot = await current.snapshot();
-    setSlots(snapshot.slots);
-    setCameraWb(snapshot.wb);
-    appendLog(`Read Custom 1–3 and white balance (${snapshot.wb}).`);
+    setWbState({ kind: 'refreshing' });
+    try {
+      const snapshot = await current.snapshot();
+      setSlots(snapshot.slots);
+      setWbState({ kind: 'ready', value: snapshot.wb });
+      appendLog(`Read Custom 1–3 and white balance (${snapshot.wb}).`);
+    } catch (error) {
+      setWbState({ kind: 'unavailable' });
+      throw error;
+    }
   };
 
   const handleConnect = async () => {
@@ -154,6 +179,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     const current = await Gr4Session.connect(selected);
     setSession(current);
     setLocked(true);
+    setWbState({ kind: 'refreshing' });
     refreshBackups(selected);
     await readSnapshot(current);
     onNotify('Connected to the GR IV with Read-Only Lock on.');
@@ -166,7 +192,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     setBackupLists({});
     setSelectedBackupIds({});
     setSlots([]);
-    setCameraWb(null);
+    setWbState({ kind: 'disconnected' });
     setResult(null);
     appendLog('Disconnected from camera.');
   };
@@ -198,12 +224,18 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     setLocked(true);
     await run(async () => {
       setSlots([]);
-      setCameraWb(null);
-      const report = await session.apply(slot, action, localStorage, (savedRecord) => {
-        refreshBackups(session.device);
-        setSelectedBackupIds((prev) => ({ ...prev, [slot]: savedRecord.id }));
-        appendLog(`Backed up Custom ${slot} and global white balance.`);
-      });
+      setWbState({ kind: 'refreshing' });
+      let report: Awaited<ReturnType<Gr4Session['apply']>>;
+      try {
+        report = await session.apply(slot, action, localStorage, (savedRecord) => {
+          refreshBackups(session.device);
+          setSelectedBackupIds((prev) => ({ ...prev, [slot]: savedRecord.id }));
+          appendLog(`Backed up Custom ${slot} and global white balance.`);
+        });
+      } catch (error) {
+        setWbState({ kind: 'unavailable' });
+        throw error;
+      }
       refreshBackups(session.device);
       const { data, name, wb } = report.fields;
       const mode = report.wbWritten ? 'white balance' : 'white balance (unchanged expected)';
@@ -400,7 +432,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
               </tr>
               <tr>
                 <td>Camera WB Readback</td>
-                <td>{cameraWb ?? 'Not connected'}</td>
+                <td>{formatCameraWbReadback(wbState)}</td>
               </tr>
               <tr>
                 <td>Shooting Service UUID</td>

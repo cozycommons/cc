@@ -140,8 +140,8 @@ export function LocalCameraPanel({ bridge, recipe, onNotify }: LocalPanelProps) 
               <td>{fingerprintRecipe(recipe)}</td>
             </tr>
             <tr>
-              <td>Bridge endpoint</td>
-              <td>{status?.endpoint ?? bridge.localCapabilities?.cameraBaseUrl ?? 'Unavailable'}</td>
+              <td>Push endpoint</td>
+              <td>{targetEndpoint}</td>
             </tr>
           </tbody>
         </table>
