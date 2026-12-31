@@ -32,7 +32,7 @@ const show = (state) => { vi.spyOn(document, 'visibilityState', 'get').mockRetur
 
 it('sends nothing from another host, such as a local build', async () => {
   measureApp('chefs').viewed('a');
-  fail(new Error('broke'));
+  reject(new Error('broke')); // Vitest itself fails on an `error` event that nothing listens for
   await settle();
   expect(fetch).not.toHaveBeenCalled();
 });

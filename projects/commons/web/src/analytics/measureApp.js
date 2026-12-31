@@ -39,7 +39,7 @@ export function measureApp(project, { host = `${project}.cozycommons.dev` } = {}
   window.addEventListener('error', ({ error, message, filename, lineno, colno }) => {
     // Scripts that an extension or the browser adds are not ours to fix. Theirs carry no error, or another address.
     if (filename ? !filename.startsWith(`${window.location.origin}/`) : !error) return;
-    if (/^ResizeObserver loop/.test(message)) return;
+    if (message.startsWith('ResizeObserver loop')) return;
     problem(error || { message }, error?.stack || `${filename}:${lineno}:${colno}`);
   });
   window.addEventListener('unhandledrejection', ({ reason }) => problem(reason));
