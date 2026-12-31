@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "scope": "Signed-in room launches. Parse query and fragment separately as URLSearchParams. Examples use synthetic origins, tickets and profiles. A profile is wp. followed by a signed JWT. Never log live URLs.",
+  "haloMultiplayer": {
+    "query": { "required": ["play", "join"], "optional": ["lobby", "map", "couch", "aimhelp", "cs_sens"] },
+    "hash": { "required": ["profile"], "optional": [] },
+    "notes": "play=1. join is the invite, lobby is the room code. couch is 2 to 4 local players. aimhelp=off disables phone aim help.",
+    "example": "https://play.example.test/arcade/w/wl.tok/?play=1&join=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&lobby=bloodgulch-abc123&map=bloodgulch&couch=2&aimhelp=off#profile=wp.tok"
+  },
+  "haloCoop": {
+    "query": { "required": ["play", "join", "mode"], "optional": ["lobby", "mission", "difficulty", "couch", "aimhelp", "cs_sens"] },
+    "hash": { "required": ["profile"], "optional": [] },
+    "notes": "mode=campaign. mission is the campaign map id.",
+    "example": "https://play.example.test/arcade/w/wl.tok/?play=1&join=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&lobby=a10-abc123&mode=campaign&mission=a10&difficulty=heroic#profile=wp.tok"
+  },
+  "openbf": {
+    "query": { "required": ["play", "room", "mode", "difficulty"], "optional": ["map", "era", "bots", "cheats", "awards", "survival", "mission", "scenario", "players", "couch", "name", "cs_sens"] },
+    "hash": { "required": ["relay", "relay_ticket", "role"], "optional": ["profile", "wt_relay"] },
+    "notes": "role is host or guest. Only hosts send players=1. Battles carry map and era, campaign carries mission, galactic carries scenario. wt_relay is JSON with profile, wt_url, ws_url, ticket and expires_at.",
+    "example": "https://play.example.test/arcade/w/wl.tok/?play=1&room=bf2-kas2-abc123&map=bf2_kas2&mode=con&era=gcw&bots=16&cheats=none&difficulty=normal&awards=1&players=1&name=Rex#profile=wp.tok&relay=wss%3A%2F%2Fplay.example.test%2Farcade%2Frelay%2Fbf2-kas2-abc123&relay_ticket=or.ticket.sig&role=host"
+  },
+  "mw3": {
+    "query": { "required": ["play", "lobby", "room", "map", "gametype", "bots"], "optional": ["bot_skill", "name", "cs_sens"] },
+    "hash": { "required": ["relay", "relay_ticket", "role"], "optional": ["profile", "fridge_api"] },
+    "notes": "lobby=mw3 launches the mw2 bundle. Hosts send their bot settings. Guests send bots=0 and omit bot_skill.",
+    "example": "https://play.example.test/arcade/w/wl.tok/?play=1&lobby=mw3&room=mw3-dome-abc123&map=mp_dome&gametype=war&bots=6&bot_skill=normal&name=Rex#profile=wp.tok&fridge_api=%2Farcade%2Fw%2Fwl.tok%2Farcade%2Fmw2%2Ffridge&relay=wss%3A%2F%2Fplay.example.test%2Farcade%2Frelay%2Fmw3-dome-abc123&relay_ticket=or.ticket.sig&role=host"
+  },
+  "bo1Zombies": {
+    "query": { "required": ["room", "ws", "net_cozy_relay_url", "mode", "autostart", "match", "map", "players"], "optional": ["local_players", "splitscreen", "friends", "skip_intro", "rules", "cs_sens", "controls"] },
+    "hash": { "required": [], "optional": ["fridge_token", "web_game_url", "web_update_url", "name", "profile_token"] },
+    "notes": "Both BO1 modes use the same ticketed WebSocket URL for ws and net_cozy_relay_url. BO1 does not emit wt_relay. autostart=1. players counts all humans. Send local_players=2 to 4 together with splitscreen=1, omit both for one player.",
+    "example": "https://api.example.test/arcade/bo1/web/?room=zm-abc123&ws=wss%3A%2F%2Fplay.example.test%2Farcade%2Fbo1%2Frelay%2Fzm-abc123%3Fticket%3Ddemo&net_cozy_relay_url=wss%3A%2F%2Fplay.example.test%2Farcade%2Fbo1%2Frelay%2Fzm-abc123%3Fticket%3Ddemo&mode=zm&autostart=1&match=host&map=zombie_theater&players=2&local_players=2&splitscreen=1&friends=1#fridge_token=demo&web_game_url=https%3A%2F%2Fapi.example.test%2Farcade%2Fbo1%2Ffridge%2Fgame%2F&name=Rex&profile_token=wp.tok&web_update_url=https%3A%2F%2Fapi.example.test%2Farcade%2Fbo1%2Ffridge%2Fupdate%2F"
+  },
+  "bo1Multiplayer": {
+    "query": { "required": ["room", "ws", "net_cozy_relay_url", "mode", "autostart", "match", "map", "players", "gametype", "bots", "bot_difficulty"], "optional": ["local_players", "splitscreen", "cs_sens", "controls"] },
+    "hash": { "required": [], "optional": ["fridge_token", "web_game_url", "web_update_url", "name", "profile_token"] },
+    "notes": "mode=mp. match is host or join. Both BO1 modes send profile_token only with Fridge details on the API origin.",
+    "example": "https://api.example.test/arcade/bo1/web/?room=mp-abc123&ws=wss%3A%2F%2Fplay.example.test%2Farcade%2Fbo1%2Frelay%2Fmp-abc123%3Fticket%3Ddemo&net_cozy_relay_url=wss%3A%2F%2Fplay.example.test%2Farcade%2Fbo1%2Frelay%2Fmp-abc123%3Fticket%3Ddemo&mode=mp&autostart=1&match=host&map=mp_nuked&players=4&local_players=4&splitscreen=1&gametype=tdm&bots=6&bot_difficulty=normal#fridge_token=demo&web_game_url=https%3A%2F%2Fapi.example.test%2Farcade%2Fbo1%2Ffridge%2Fgame%2F&name=Rex&profile_token=wp.tok&web_update_url=https%3A%2F%2Fapi.example.test%2Farcade%2Fbo1%2Ffridge%2Fupdate%2F"
+  }
+}

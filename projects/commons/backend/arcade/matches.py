@@ -64,6 +64,9 @@ PAGE_FILES = {
         "cozy-load.js",
         "cozy-toy.mjs",
         "cozy-relay.mjs",
+        "cozy-sha256.mjs",
+        "cozy-range-stream.mjs",
+        "cozy-session.mjs",
     )
 }
 

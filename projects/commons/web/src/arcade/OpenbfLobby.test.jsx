@@ -20,6 +20,7 @@ vi.mock('../api', () => ({
   getUrl: () => 'https://api.example.test',
 }));
 
+import contract from '../../../backend/arcade/launch_contract.json';
 import OpenbfDaily from './OpenbfDaily.jsx';
 import OpenbfLobby from './OpenbfLobby.jsx';
 import { STORIES } from './openbfStory.js';
@@ -190,6 +191,10 @@ describe('OpenbfLobby', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const url = new URL(navigateTo.mock.calls[0][0]);
+    const example = new URL(contract.openbf.example);
+    expect(url.origin + url.pathname).toBe(example.origin + example.pathname);
+    expect([...url.searchParams].sort()).toEqual([...example.searchParams].sort());
+    expect([...new URLSearchParams(url.hash.slice(1))].sort()).toEqual([...new URLSearchParams(example.hash.slice(1))].sort());
     expect(url.searchParams.get('play')).toBe('1');
     expect(url.searchParams.get('room')).toBe('bf2-kas2-abc123');
     expect(url.searchParams.get('map')).toBe('bf2_kas2');
