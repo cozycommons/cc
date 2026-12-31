@@ -144,7 +144,7 @@ it('keeps a shared key down until the last local pad or remote source releases i
   expect(keys).toEqual([down, up]);
 });
 
-it('keeps native P2 input held across remote snapshots and ignores stale releases', async () => {
+it.each(['blur', 'arcade-controls'])('releases only the local P2 hold on host %s', async change => {
   // As in frame-keyboard, only detail 1 simulates a trusted key in jsdom.
   const {keys, receive, canvas} = await startHost(source.replace(
     'if (!event.isTrusted) return;', 'if (!event.isTrusted && event.detail !== 1) return;',
@@ -159,9 +159,14 @@ it('keeps native P2 input held across remote snapshots and ignores stale release
   expect(keys).toEqual([['keydown', 'KeyW']]);
   receive({held: ['KeyW'], seq: 4});
   receive({held: [], seq: 3});
-  key('keyup');
+  if (change === 'blur') window.dispatchEvent(new Event('blur'));
+  else window.dispatchEvent(new MessageEvent('message', {
+    origin, source: window, data: {type: 'arcade-controls', keys: {}, buttons: {}},
+  }));
+  vi.advanceTimersByTime(1000);
   expect(keys).toEqual([['keydown', 'KeyW']]);
-  window.dispatchEvent(new Event('blur'));
+  // No local keyup arrives after focus leaves. Only the guest can still hold W.
+  receive({held: [], seq: 5});
   expect(keys).toEqual([['keydown', 'KeyW'], ['keyup', 'KeyW']]);
 });
 

@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function launchFrame(game) {
+async function launchFrame(game, buttons = {0: 'left'}) {
   for (const target of [window, document]) {
     const add = target.addEventListener;
     vi.spyOn(target, 'addEventListener').mockImplementation((...args) => {
@@ -38,7 +38,7 @@ async function launchFrame(game) {
   vi.stubGlobal('RufflePlayer', {newest: () => ({createPlayer: () => Object.assign(host, {as3_touchActive: touchActive, ruffle: () => ({load: loaded})})})});
   new Function(source)();
   const launch = {game, entry: 'game.swf', session: 's', origins: {}, callbacks: {}, frame_rate: 60,
-    input: {targets: {left: {code: 'ArrowLeft', key: 'ArrowLeft', key_code: 37}}, keys: {KeyJ: 'left'}, buttons: {0: 'left'}}};
+    input: {targets: {left: {code: 'ArrowLeft', key: 'ArrowLeft', key_code: 37}}, keys: {KeyJ: 'left'}, buttons}};
   window.dispatchEvent(new MessageEvent('message', {source: window, origin: 'http://localhost:8080',
     data: {type: 'arcade-launch', launch, settings: {sound: false}}}));
   await vi.waitFor(() => expect(loaded).toHaveBeenCalled());
@@ -92,6 +92,20 @@ it('keeps a held touch on blur but flushes a released touch and cancels its time
   expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
   vi.advanceTimersByTime(48);
   expect(seen).toHaveLength(2);
+});
+
+it('ignores unmapped launch buttons and disconnect events without a gamepad', async () => {
+  const {pad, tick, seen} = await launchFrame('sprint', {0: 'missing', 1: 'left'});
+  pad.buttons[0].pressed = true;
+  tick();
+  expect(seen).toEqual([]);
+  pad.buttons[1] = {pressed: true};
+  tick();
+  window.dispatchEvent(new Event('gamepaddisconnected'));
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37]]);
+  pad.buttons[1].pressed = false;
+  tick();
+  expect(seen).toEqual([['keydown', 'ArrowLeft', 37], ['keyup', 'ArrowLeft', 37]]);
 });
 
 it('delivers key releases immediately for native and remapped keys', async () => {

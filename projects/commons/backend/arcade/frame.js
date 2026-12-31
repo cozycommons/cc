@@ -102,7 +102,9 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
   const isBoxhead2P = options.game === 'boxhead-2play';
   const hasAimMod = BOXHEAD_AIM_GAMES.has(options.game);
   let keys = new Map(Object.entries(initialKeys || {}));
-  let buttons = new Map(Object.entries(initialButtons || {}));
+  const buttonBindings = raw => new Map(Object.entries(raw).filter(([button, action]) =>
+    /^\d{1,2}$/.test(button) && typeof action === 'string' && Object.hasOwn(targets, action)));
+  let buttons = buttonBindings(initialButtons || {});
   let mouseAssist = Boolean(isBoxhead && options.mouseAssist === true);
   let autoPause = Boolean(isBoxhead && options.game !== 'boxhead-zombie-wars' && options.autoPause === true);
   let gameTarget = null; // Ruffle listens inside its shadow root, not on the host.
@@ -275,11 +277,11 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
     }
   };
   const fallbackAimDirs = new Set();
-  const releaseAll = () => {
+  const resetInput = matches => {
     rightMouseDown = false;
     fallbackAimDirs.clear();
     releaseAim();
-    input.flush();
+    input.flush(matches);
   };
   const syncFallbackAim = next => {
     for (const dir of next) if (!fallbackAimDirs.has(dir) && Object.hasOwn(targets, dir)) {
@@ -299,7 +301,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
       return;
     }
     if (data.type === 'arcade-controls' && !finished) {
-      releaseAll();
+      resetInput(source => source !== 'remote');
       if (data.keys && typeof data.keys === 'object') {
         const nextKeys = new Map();
         for (const [code, action] of Object.entries(data.keys)) {
@@ -310,15 +312,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
         }
         keys = nextKeys;
       }
-      if (data.buttons && typeof data.buttons === 'object') {
-        const nextButtons = new Map();
-        for (const [btn, action] of Object.entries(data.buttons)) {
-          if (typeof action === 'string' && Object.hasOwn(targets, action) && /^\d{1,2}$/.test(btn)) {
-            nextButtons.set(btn, action);
-          }
-        }
-        buttons = nextButtons;
-      }
+      if (data.buttons && typeof data.buttons === 'object') buttons = buttonBindings(data.buttons);
       if (typeof data.mouseAssist === 'boolean') mouseAssist = Boolean(isBoxhead && data.mouseAssist);
       if (typeof data.autoPause === 'boolean') {
         autoPause = Boolean(isBoxhead && options.game !== 'boxhead-zombie-wars' && data.autoPause);
@@ -361,18 +355,17 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
     input.set(targets[action], 'touch:' + action, down);
   });
   // A physical key released while another window has focus never reports its keyup here.
-  // Release non-touch sources on blur, while keeping held on-screen touch buttons intact
-  // (TouchControls owns pointerup/pointercancel/pagehide cleanup in the parent).
+  // Guest keys and held on-screen buttons still report releases when the host moves focus.
   addEventListener('blur', () => {
     rightMouseDown = false;
     aimSources.delete('mouse');
     aimSources.delete('pad');
     syncAim();
-    input.flush((source, pending) => pending || !source.startsWith('touch:'));
+    input.flush((source, pending) => source !== 'remote' && (pending || !source.startsWith('touch:')));
   });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
-    releaseAll();
+    resetInput();
     if (autoPause && !finished && touchReady && targets.pause) {
       dispatch('keydown', targets.pause);
       setTimeout(() => dispatch('keyup', targets.pause), 55);
@@ -461,7 +454,7 @@ const bindInput = ({targets, keys: initialKeys, buttons: initialButtons}, option
     if (gamepadFrame === null) gamepadFrame = requestAnimationFrame(poll);
   });
   addEventListener('gamepaddisconnected', event => {
-    input.flush(source => source.startsWith('pad:' + event.gamepad.index + ':'));
+    if (event.gamepad) input.flush(source => source.startsWith('pad:' + event.gamepad.index + ':'));
     if (gamepadFrame === null) gamepadFrame = requestAnimationFrame(poll);
   });
   poll();
