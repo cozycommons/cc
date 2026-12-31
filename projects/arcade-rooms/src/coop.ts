@@ -19,6 +19,7 @@ export interface Signal { from: Role; kind: SignalKind; payload: Record<string, 
 export interface Refusal { status: number; detail: string }
 export type Reply<T> = { ok: T } | { refused: Refusal };
 export interface Entry { code: string; game: string; host: string; name: string; guest: string | null; createdAt: number; touchedAt: number; signals: number }
+interface RoomRecord extends Entry { pendingOffer?: number | null }
 
 const refuse = (status: number, detail: string) => ({ refused: { status, detail } });
 const UNKNOWN = refuse(404, "Unknown co-op room");
@@ -123,8 +124,8 @@ export class CoopRoomDO extends DurableObject<Env> {
   private get index() { return this.env.COOP_INDEX.getByName("index"); }
 
   /** The room, unless there is none or it has been idle too long. */
-  private room() {
-    const room = this.ctx.storage.kv.get<Entry>(ROOM);
+  private room(): RoomRecord | null {
+    const room = this.ctx.storage.kv.get<RoomRecord>(ROOM);
     return room && this.activeAt(room) + this.limits.idleMs > Date.now() ? room : null;
   }
 
@@ -134,7 +135,7 @@ export class CoopRoomDO extends DurableObject<Env> {
     return Math.max(room.touchedAt, this.touchedAt, ...pings);
   }
 
-  private touch(room: Entry) {
+  private touch(room: RoomRecord) {
     this.touchedAt = Date.now();
     if (this.touchedAt - room.touchedAt >= this.limits.touchMs) this.ctx.storage.kv.put(ROOM, { ...room, touchedAt: this.touchedAt });
   }
@@ -152,12 +153,22 @@ export class CoopRoomDO extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) this.shut(ws, 4408, "idle");
     for (const key of Array.from(kv.list({ prefix: "signal:" }), ([name]) => name)) kv.delete(key);
     this.touchedAt = entry.touchedAt;
-    kv.put(ROOM, entry);
+    kv.put(ROOM, { ...entry, pendingOffer: null });
     await this.ctx.storage.setAlarm(Date.now() + this.limits.idleMs / 3);
     return { ok: true };
   }
 
-  private async seat(role: Role, user: string): Promise<Reply<Entry>> {
+  async close(user: string): Promise<Reply<true>> {
+    const room = this.room();
+    if (!room) return { ok: true };
+    if (room.host !== user) return refuse(403, "Only the room host can close it");
+    for (const ws of this.ctx.getWebSockets()) this.shut(ws, 4410, "closed");
+    await this.ctx.storage.deleteAll();
+    await this.index.release(room.code, room.createdAt).catch(() => {});
+    return { ok: true };
+  }
+
+  private async seat(role: Role, user: string): Promise<Reply<RoomRecord>> {
     const room = this.room();
     if (!room) return UNKNOWN;
     if (role === "host") return room.host === user ? { ok: room } : refuse(403, "Only the room host can signal as host");
@@ -172,7 +183,7 @@ export class CoopRoomDO extends DurableObject<Env> {
       return UNKNOWN;
     }
     // The index can forget a room and then give its seat away twice. The first one stored here has it.
-    const seated = { ...now, guest: now.guest ?? user };
+    const seated: RoomRecord = { ...now, guest: now.guest ?? user };
     if (now.guest === null) this.ctx.storage.kv.put(ROOM, seated);
     this.ctx.waitUntil(this.index.report(seated).catch(() => {}));
     return seated.guest === user ? { ok: seated } : TAKEN;
@@ -189,8 +200,17 @@ export class CoopRoomDO extends DurableObject<Env> {
     if (room.signals >= this.limits.signals) return refuse(429, "Room signaling buffer full");
     const { kv } = this.ctx.storage;
     const seq = room.signals + 1;
+    let pendingOffer = room.pendingOffer ?? null;
+    if (signal.from === "host" && signal.kind === "offer") {
+      pendingOffer = seq;
+    } else if (signal.from === "guest" && signal.kind === "answer" && pendingOffer !== null) {
+      const offer = kv.get<Signal>(signalKey(pendingOffer));
+      const offerAttempt = offer?.payload?.attempt ?? null;
+      const answerAttempt = signal.payload?.attempt ?? null;
+      if (offerAttempt === answerAttempt) pendingOffer = null;
+    }
     this.touchedAt = Date.now();
-    const saved = { ...room, signals: seq, touchedAt: this.touchedAt };
+    const saved: RoomRecord = { ...room, signals: seq, touchedAt: this.touchedAt, pendingOffer };
     kv.put(signalKey(seq), signal);
     kv.put(ROOM, saved);
     for (const ws of this.ctx.getWebSockets(signal.from === "host" ? "guest" : "host")) this.push(ws, { t: "signal", seq, ...signal });
@@ -203,12 +223,15 @@ export class CoopRoomDO extends DurableObject<Env> {
     const seat = await this.seat(role, user);
     if ("refused" in seat) return seat;
     this.touch(seat.ok);
-    return { ok: { messages: this.signalsFor(role, since).map(([, signal]) => signal), next: seat.ok.signals } };
+    const messages = this.signalsFor(role, since, seat.ok.pendingOffer ?? null).map(([, signal]) => signal);
+    return { ok: { messages, next: seat.ok.signals } };
   }
 
-  private signalsFor(role: Role, since: number): [number, Signal][] {
+  private signalsFor(role: Role, since: number, pendingOffer: number | null): [number, Signal][] {
     const found = this.ctx.storage.kv.list<Signal>({ prefix: "signal:", start: signalKey(Math.min(since, this.limits.signals) + 1) });
-    return Array.from(found).filter(([, { from }]) => from !== role).map(([key, signal]) => [Number(key.slice("signal:".length)), signal]);
+    return Array.from(found)
+      .map(([key, signal]): [number, Signal] => [Number(key.slice("signal:".length)), signal])
+      .filter(([seq, { from, kind }]) => from !== role && (role !== "guest" || kind !== "offer" || seq === pendingOffer));
   }
 
   // Sockets: the same signals, sent at once instead of polled.
@@ -223,7 +246,7 @@ export class CoopRoomDO extends DurableObject<Env> {
     this.ctx.acceptWebSocket(ws, [role]);
     ws.serializeAttachment({ user, role });
     this.push(ws, { t: "hello", role, next: seat.ok.signals });
-    for (const [seq, signal] of this.signalsFor(role, since)) this.push(ws, { t: "signal", seq, ...signal });
+    for (const [seq, signal] of this.signalsFor(role, since, seat.ok.pendingOffer ?? null)) this.push(ws, { t: "signal", seq, ...signal });
     return new Response(null, { status: 101, webSocket: client });
   }
 

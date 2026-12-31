@@ -18,11 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from commons_account.routes import current_user
 from .controls import GAME_ID
+from .ice import DEFAULT_ICE_SERVERS, get_ice_servers
 from .store import Store
 
 ROOM_CODE = re.compile(r"^[A-Za-z0-9_-]{3,40}$")
-# Lets two players in different homes find a direct route. There is no relay for networks that block one.
-ICE_SERVERS = [{"urls": ["stun:stun.cloudflare.com:3478"]}]
+# Default STUN server when optional Cloudflare TURN credentials are not configured.
+ICE_SERVERS = DEFAULT_ICE_SERVERS
 MAX_ROOMS = 200
 MAX_ROOMS_PER_USER = 5
 MAX_SIGNAL_BYTES = 32 * 1024
@@ -265,5 +266,5 @@ def poll_coop_signal(
     response.headers["Cache-Control"] = "private, no-store"
     body: dict = {"messages": msgs, "next": nxt}
     if ice:
-        body["ice_servers"] = ICE_SERVERS
+        body["ice_servers"] = get_ice_servers()
     return body

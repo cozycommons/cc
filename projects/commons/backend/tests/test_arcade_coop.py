@@ -209,3 +209,69 @@ def test_refresh_waits_for_a_fresh_offer_without_rewinding_the_signal_cursor() -
     offers, cursor = hub.poll_signals("room", "guest", since=4, user_id="bob")
     assert [m["payload"]["attempt"] for m in offers] == ["fresh"]
     assert cursor == 5
+
+
+def test_turn_ice_servers_minted_when_configured_and_cached(monkeypatch) -> None:
+    from functools import partial
+    import httpx
+    from arcade import ice
+
+    ice.clear_ice_cache()
+    monkeypatch.setenv("CLOUDFLARE_TURN_TOKEN_ID", "turn-key-id-123456")
+    monkeypatch.setenv("CLOUDFLARE_TURN_API_TOKEN", "super-secret-turn-token")
+
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, str(request.url), request.headers.get("authorization"), request.read()))
+        return httpx.Response(201, json={
+            "iceServers": [{
+                "urls": [
+                    "stun:stun.cloudflare.com:3478",
+                    "turn:turn.cloudflare.com:3478?transport=udp",
+                    "turns:turn.cloudflare.com:5349?transport=tcp",
+                ],
+                "username": "u-short-lived",
+                "credential": "c-short-lived",
+            }]
+        })
+
+    monkeypatch.setattr(ice.httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(handler)))
+
+    client = _client()
+    first = client.get(SIGNAL, params={"room": "zombies1", "for": "host", "ice": "1"})
+    second = client.get(SIGNAL, params={"room": "zombies1", "for": "host", "ice": "1"})
+    assert first.status_code == 200 and second.status_code == 200
+    assert len(calls) == 1
+    assert calls[0][0] == "POST"
+    assert calls[0][1] == "https://rtc.live.cloudflare.com/v1/turn/keys/turn-key-id-123456/credentials/generate-ice-servers"
+    assert calls[0][2] == "Bearer super-secret-turn-token"
+    assert b'"ttl":3600' in calls[0][3] or b'"ttl": 3600' in calls[0][3]
+    assert first.json()["ice_servers"][0]["username"] == "u-short-lived"
+    assert any(u.startswith("turn:") for u in first.json()["ice_servers"][0]["urls"])
+    assert second.json()["ice_servers"] == first.json()["ice_servers"]
+    ice.clear_ice_cache()
+
+
+def test_turn_ice_servers_fall_back_to_stun_on_upstream_error_without_leaking_secrets(monkeypatch, caplog) -> None:
+    from functools import partial
+    import httpx
+    from arcade import ice
+
+    ice.clear_ice_cache()
+    secret = "turn-secret-never-log-me"
+    monkeypatch.setenv("CLOUDFLARE_TURN_TOKEN_ID", "turn-key-id-123456")
+    monkeypatch.setenv("CLOUDFLARE_TURN_API_TOKEN", secret)
+
+    def failing(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text=f"upstream boom {secret}")
+
+    monkeypatch.setattr(ice.httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(failing)))
+
+    client = _client()
+    resp = client.get(SIGNAL, params={"room": "zombies1", "for": "host", "ice": "1"})
+    assert resp.status_code == 200
+    assert resp.json()["ice_servers"] == [{"urls": ["stun:stun.cloudflare.com:3478"]}]
+    assert secret not in caplog.text
+    assert "turn-key-id-123456" not in caplog.text
+    ice.clear_ice_cache()

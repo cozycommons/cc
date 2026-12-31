@@ -207,7 +207,7 @@ const REPLIES = {
   'GET profile': {nickname: 'Ann', avatar: '', frame_rate: 0, das_ms: 133, arr_ms: 10, music: 50, effects: 50, controls: {}},
   'GET external': {services: [{id: 'world-one', title: 'World One', group: 'Hosted', description: 'A made-up world', sso_enabled: true}]},
   'POST external/world-one/launch': {url: 'about:blank'},
-  'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'GET head-to-head': {rivals: []},
+  'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'POST rooms/ticket': {mode: 'local'}, 'GET head-to-head': {rivals: []},
   'GET player': PLAYER, 'GET players': PLAYERS_ROSTER,
   'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
   'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},

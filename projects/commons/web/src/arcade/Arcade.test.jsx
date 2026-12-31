@@ -814,6 +814,63 @@ it('closes the hosted room on leaving the game, but keeps it when the drawer clo
  await waitFor(() => expect(closed()).toBe(true));
 });
 
+it('hosts, replaces, and closes Boxhead co-op rooms on CoopRoomDO when rooms/ticket returns worker mode', async () => {
+ const game = {id: 'boxhead-2play', title: 'Boxhead', kind: 'flash', coop: true};
+ shared.bundle = {installed: true, games: [game]};
+ const COOP_URL = 'https://arcade-rooms.cozycommons.dev/v1/coop/rooms';
+ let rooms = 0;
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => {
+  if (url.endsWith('/sessions')) {
+   return {ok: true, json: async () => ({...game, id: 'run-w1', game: game.id})};
+  }
+  if (url.endsWith('/rooms/ticket') && options.method === 'POST') {
+   return {
+    ok: true,
+    json: async () => ({
+     mode: 'worker',
+     coop_url: COOP_URL,
+     ticket: 'rt1.worker.sig',
+     expires_at: Math.floor(Date.now() / 1000) + 1800,
+     ice_servers: [{urls: ['stun:stun.cloudflare.com:3478']}],
+    }),
+   };
+  }
+  if (url === COOP_URL && options.method === 'POST') {
+   const room = 'woroom' + ++rooms;
+   return {ok: true, status: 200, json: async () => ({room, game_id: game.id, host_name: 'Alice', signals: 0})};
+  }
+  if (url.startsWith(COOP_URL + '/') && options.method === 'DELETE') {
+   return {ok: true, status: 204, json: async () => ({})};
+  }
+  return base(url, options);
+ });
+ renderArcade('/arcade?game=boxhead-2play');
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ await screen.findByTitle('Boxhead game');
+ fireEvent.click(screen.getByRole('button', {name: 'Host Co-op'}));
+ fireEvent.click(screen.getByRole('button', {name: 'Open Co-op Room'}));
+ expect(await screen.findByDisplayValue(/coop=woroom1&role=guest/)).toBeInTheDocument();
+
+ // Never hit FastAPI /arcade/coop/rooms when worker mode is active.
+ expect(fetch.mock.calls.some(([url]) => url.endsWith('/arcade/coop/rooms'))).toBe(false);
+ const createCall = fetch.mock.calls.find(([url, opts]) => url === COOP_URL && opts?.method === 'POST');
+ expect(createCall[1].headers.Authorization).toBe('Bearer rt1.worker.sig');
+
+ // New invite link creates room 2 on Worker and deletes room 1 on Worker.
+ fireEvent.click(screen.getByRole('button', {name: 'New invite link'}));
+ expect(await screen.findByDisplayValue(/coop=woroom2&role=guest/)).toBeInTheDocument();
+ await waitFor(() => expect(fetch.mock.calls.some(([url, opts]) =>
+  url === `${COOP_URL}/woroom1` && opts?.method === 'DELETE' && opts?.headers?.Authorization === 'Bearer rt1.worker.sig'
+ )).toBe(true));
+
+ // Leaving game deletes room 2 on Worker.
+ fireEvent.click(screen.getByRole('button', {name: /All Games/}));
+ await waitFor(() => expect(fetch.mock.calls.some(([url, opts]) =>
+  url === `${COOP_URL}/woroom2` && opts?.method === 'DELETE' && opts?.headers?.Authorization === 'Bearer rt1.worker.sig'
+ )).toBe(true));
+});
+
 it('displays Mods & Previews recipes with TTL states and launches ready builds by pinned digest', async () => {
  const digest = 'a'.repeat(64);
  shared.bundle = {
