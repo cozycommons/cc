@@ -161,11 +161,12 @@ it('supports live Boxhead preset switching, Mouse Assist, and 2-player local gam
   canvas.dispatchEvent(new KeyboardEvent('keydown', {code: 'KeyW', key: 'w', keyCode: 87, detail: 1, bubbles: true, cancelable: true, composed: true}));
   expect(seen).toEqual([['keydown', 'KeyW', 87]]);
 
-  // Opt-in auto-pause pulses P when the tab becomes hidden
+  // Hiding the tab releases native P2 keys before the opt-in pause pulse.
   vi.useFakeTimers();
   seen.length = 0;
   const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   document.dispatchEvent(new Event('visibilitychange'));
+  expect(seen.shift()).toEqual(['keyup', 'KeyW', 87]);
   expect(seen).toEqual([['keydown', 'KeyP', 80]]);
   vi.advanceTimersByTime(60);
   expect(seen).toEqual([['keydown', 'KeyP', 80], ['keyup', 'KeyP', 80]]);
