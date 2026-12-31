@@ -129,16 +129,8 @@ async function createRoom(request: Request, env: Env, ticket: Ticket, cors: Head
   if (body.game_id !== ticket.game) return refuse(403, "This ticket is for another game", cors);
   const now = Date.now();
   const entry: Entry = { code, game: ticket.game, host: ticket.sub, name: ticket.name || "Player", guest: null, createdAt: now, touchedAt: now, signals: 0 };
-  const index = env.COOP_INDEX.getByName("index");
-  const reserved = await index.reserve(entry);
-  if ("refused" in reserved) return answer(reserved, cors);
-  try {
-    const opened = await env.COOP.getByName(`coop:${code}`).open(entry);
-    return "refused" in opened ? answer(opened, cors) : json(summary(entry), 200, cors);
-  } catch (error) {
-    await index.release(code, entry.createdAt);
-    throw error;
-  }
+  const opened = await env.COOP_INDEX.getByName("index").create(entry);
+  return "refused" in opened ? answer(opened, cors) : json(summary(entry), 200, cors);
 }
 
 const isRole = (value: string | null): value is Role => value === "host" || value === "guest";

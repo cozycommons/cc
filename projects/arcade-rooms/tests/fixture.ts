@@ -79,6 +79,17 @@ export class CoopRoomDO extends RealRoom {
 
   size() { return Array.from(this.ctx.storage.kv.list()).length; }
 
+  getAlarm() { return this.ctx.storage.getAlarm(); }
+
+  private closeBroken = false;
+
+  breakClose() { this.closeBroken = true; }
+
+  override async close(user: string, createdAt?: number) {
+    if (this.closeBroken) throw new Error("Room unavailable");
+    return super.close(user, createdAt);
+  }
+
   ring() { return this.alarm(); }
 
   /** Everybody asks for the guest seat before the index has answered anybody. */
