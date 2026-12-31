@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { colorfulBridge } from '../bridge.ts';
 import type { RecipeRevision, StoredRecipe } from '../bridgeTypes.ts';
+import { sanitizeRecipeRevisions, validateRecipeRevision } from '../revisionValidation.ts';
 import { AlertTriangle, ArrowRightLeft, Check, Copy, Link2, Save, X } from 'lucide-react';
 import {
   CAMERAS,
@@ -31,6 +32,7 @@ interface RecipeEditorProps {
   readonly onDuplicate: () => void;
   readonly onShare: () => Promise<void>;
   readonly onNotify: (message: string) => void;
+  readonly listRevisions?: (id: string) => Promise<readonly RecipeRevision[]>;
 }
 
 interface SliderControlProps {
@@ -97,10 +99,12 @@ export function RecipeEditor({
   onDuplicate,
   onShare,
   onNotify,
+  listRevisions = colorfulBridge.listRevisions,
 }: RecipeEditorProps) {
   const [compatTarget, setCompatTarget] = useState<CameraId>(recipe.camera);
   const [copiedFp, setCopiedFp] = useState(false);
   const [translateTarget, setTranslateTarget] = useState<CameraId | null>(null);
+  const [revisionError, setRevisionError] = useState<string | null>(null);
 
   const revokeMessage = `Revoke the share link for “${saved?.recipe.name ?? recipe.name}”? Anyone using it will lose access.`;
   const cameraDef = CAMERAS[recipe.camera];
@@ -661,20 +665,41 @@ export function RecipeEditor({
           </>
         )}
       </div>
+      {revisionError && (
+        <p className="cf-compat-box is-error" role="alert">
+          {revisionError}
+        </p>
+      )}
       {saved && (
-        <RevisionHistory key={`${saved.id}-${saved.revisionCount}`} saved={saved} saving={saving}
+        <RevisionHistory
+          key={`${saved.id}-${saved.revisionCount}`}
+          saved={saved}
+          saving={saving}
+          listRevisions={listRevisions}
           onLoad={revision => {
-            onChange({ ...revision.recipe, id: saved.id });
-            onNotify(`Loaded revision ${revision.revisionNumber}. Save to make it the current version.`);
-          }} />
+            const checked = validateRecipeRevision(revision, saved.id);
+            if (!checked.ok) {
+              const message = `Could not load revision: ${checked.reason}`;
+              setRevisionError(message);
+              onNotify(message);
+              return;
+            }
+            setRevisionError(null);
+            onChange(checked.revision.recipe);
+            setCompatTarget(checked.revision.recipe.camera);
+            setTranslateTarget(null);
+            onNotify(`Loaded revision ${checked.revision.revisionNumber}. Save to make it the current version.`);
+          }}
+        />
       )}
     </aside>
   );
 }
 
-function RevisionHistory({ saved, saving, onLoad }: {
+function RevisionHistory({ saved, saving, listRevisions, onLoad }: {
   saved: StoredRecipe;
   saving: boolean;
+  listRevisions: (id: string) => Promise<readonly RecipeRevision[]>;
   onLoad: (revision: RecipeRevision) => void;
 }) {
   const [revisions, setRevisions] = useState<readonly RecipeRevision[] | null>(null);
@@ -686,7 +711,14 @@ function RevisionHistory({ saved, saving, onLoad }: {
     }
     setError('');
     try {
-      setRevisions(await colorfulBridge.listRevisions(saved.id));
+      const raw = await listRevisions(saved.id);
+      const { revisions: valid, skippedCount } = sanitizeRecipeRevisions(raw, saved.id);
+      setRevisions(valid);
+      if (skippedCount > 0) {
+        setError(
+          `Skipped ${skippedCount} invalid saved revision${skippedCount === 1 ? '' : 's'} that could not be validated.`,
+        );
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not load revisions.');
     }

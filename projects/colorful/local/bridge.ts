@@ -9,6 +9,11 @@ import type {
   ShareLinkInfo,
   StoredRecipe,
 } from '../frontend/src/bridgeTypes.ts';
+import {
+  sanitizeRecipeRevisions,
+  sanitizeStoredRecipe,
+  sanitizeStoredRecipes,
+} from '../frontend/src/revisionValidation.ts';
 
 const LOCAL_STORAGE_KEY = 'colorful.local.recipes.v1';
 
@@ -84,9 +89,11 @@ export const colorfulBridge: ColorfulBridge = {
   async listRecipes(onWarning): Promise<readonly StoredRecipe[]> {
     const response = await localApi('');
     if (response) {
-      const data = (await response.json()) as { recipes?: StoredRecipe[] };
+      const data = (await response.json()) as { recipes?: unknown };
       if (!Array.isArray(data.recipes)) throw new Error('Invalid local library response.');
-      return data.recipes;
+      const validRecipes = sanitizeStoredRecipes(data.recipes);
+      const localIds = new Set(validRecipes.map((item) => item.id));
+      return [...validRecipes, ...starterRecords().filter((item) => !localIds.has(item.id))];
     }
     onWarning?.('Local server unavailable. Showing recipes stored in this browser.');
     const localSaved = readLocalCache();
@@ -101,8 +108,10 @@ export const colorfulBridge: ColorfulBridge = {
       body: JSON.stringify({ recipe, note }),
     });
     if (response) {
-      const data = (await response.json()) as { recipe: StoredRecipe };
-      return data.recipe;
+      const data = (await response.json()) as { recipe?: unknown };
+      const sanitized = sanitizeStoredRecipe(data.recipe);
+      if (!sanitized) throw new Error('Local server returned an invalid recipe payload.');
+      return sanitized;
     }
     const now = new Date().toISOString();
     const existing = readLocalCache();
@@ -143,17 +152,24 @@ export const colorfulBridge: ColorfulBridge = {
   async listRevisions(id): Promise<readonly RecipeRevision[]> {
     const response = await localApi(`/${encodeURIComponent(id)}/revisions`);
     if (response) {
-      const data = (await response.json()) as { revisions: RecipeRevision[] };
-      return data.revisions;
+      const data = (await response.json()) as { revisions?: unknown };
+      if (!Array.isArray(data.revisions)) throw new Error('Invalid local revisions response.');
+      return sanitizeRecipeRevisions(data.revisions, id).revisions;
     }
     const saved = readLocalCache().find(item => item.id === id);
     if (!saved) throw new Error('Revision history unavailable on the local server.');
     const history = saved.history.length ? saved.history : [
       { recipe: saved.recipe, revisionNumber: saved.revisionCount, note: '', createdAt: saved.updatedAt },
     ];
-    return history.map(item => ({
-      ...item, id: `${id}-${item.revisionNumber}`, recipeId: id, fingerprint: fingerprintRecipe(item.recipe),
-    }));
+    return sanitizeRecipeRevisions(
+      history.map(item => ({
+        ...item,
+        id: `${id}-${item.revisionNumber}`,
+        recipeId: id,
+        fingerprint: fingerprintRecipe(item.recipe),
+      })),
+      id,
+    ).revisions;
   },
 
   async loadSharedRecipe() {

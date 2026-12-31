@@ -27,6 +27,8 @@ export interface Gr4Device {
     disconnect(): void;
     getPrimaryService(uuid: string): Promise<Service>;
   };
+  addEventListener?(type: 'gattserverdisconnected', listener: () => void): void;
+  removeEventListener?(type: 'gattserverdisconnected', listener: () => void): void;
 }
 
 export const gr4DeviceOptions = {
@@ -248,12 +250,53 @@ export function confirmation(slot: Gr4BleSlotNumber, action: SlotAction) {
 
 export class Gr4Session {
   private locked = true;
-  private constructor(readonly device: Gr4Device, private readonly shooting: Service) {}
+  private invalidated = false;
+  private hasDisconnectListener = false;
+  private readonly onGattDisconnected: () => void;
 
-  static async connect(device: Gr4Device) {
+  private constructor(
+    readonly device: Gr4Device,
+    private readonly shooting: Service,
+    private readonly onDisconnected?: () => void,
+  ) {
+    this.onGattDisconnected = () => {
+      this.invalidate();
+      this.onDisconnected?.();
+    };
+    if (device.addEventListener) {
+      device.addEventListener('gattserverdisconnected', this.onGattDisconnected);
+      this.hasDisconnectListener = true;
+    }
+  }
+
+  static async connect(device: Gr4Device, onDisconnected?: () => void) {
     if (!device.gatt) throw new Error('Camera GATT server unavailable.');
     if (!device.gatt.connected) await device.gatt.connect();
-    return new Gr4Session(device, await device.gatt.getPrimaryService(GR4_BLE_SHOOTING_SERVICE));
+    return new Gr4Session(
+      device,
+      await device.gatt.getPrimaryService(GR4_BLE_SHOOTING_SERVICE),
+      onDisconnected,
+    );
+  }
+
+  invalidate() {
+    if (this.invalidated) return;
+    this.invalidated = true;
+    this.locked = true;
+    if (this.hasDisconnectListener) {
+      this.hasDisconnectListener = false;
+      this.device.removeEventListener?.('gattserverdisconnected', this.onGattDisconnected);
+    }
+  }
+
+  isInvalidated(): boolean {
+    return this.invalidated;
+  }
+
+  private assertActive() {
+    if (this.invalidated || !this.device.gatt?.connected) {
+      throw new Error('Reconnect the camera first.');
+    }
   }
 
   lock() {
@@ -261,25 +304,36 @@ export class Gr4Session {
   }
 
   async unlock(warn: (message: string) => void) {
+    this.assertActive();
     const gatt = this.device.gatt;
-    if (!gatt?.connected) throw new Error('Reconnect the camera first.');
+    if (!gatt) throw new Error('Reconnect the camera first.');
     try {
       const control = await gatt.getPrimaryService(GR4_BLE_CONTROL_SERVICE);
-      await write(await control.getCharacteristic(GR4_BLE_DEVICE_NAME), new TextEncoder().encode(GR4_BLE_CLIENT_NAME));
-    } catch {
+      this.assertActive();
+      const deviceNameChar = await control.getCharacteristic(GR4_BLE_DEVICE_NAME);
+      this.assertActive();
+      await write(deviceNameChar, new TextEncoder().encode(GR4_BLE_CLIENT_NAME));
+    } catch (error) {
+      if (this.invalidated || !gatt.connected) throw error;
       warn('Warning: Control Command registration unavailable. The camera may reject writes.');
     }
+    this.assertActive();
     this.locked = false;
   }
 
   async snapshot() {
+    this.assertActive();
     const slots = [];
     for (const slot of [1, 2, 3] as const) {
+      this.assertActive();
       const name = await read(await this.shooting.getCharacteristic(GR4_BLE_SLOT_NAMES[slot]));
+      this.assertActive();
       const data = await read(await this.shooting.getCharacteristic(GR4_BLE_SLOT_DATA[slot]));
       slots.push(decodeGr4BleSlot(slot, name, data));
     }
+    this.assertActive();
     const wb = await read(await this.shooting.getCharacteristic(GR4_BLE_WHITE_BALANCE));
+    this.assertActive();
     return { slots, wb: describeGr4BleWbByte(wb[0]) };
   }
 
@@ -291,7 +345,7 @@ export class Gr4Session {
   ) {
     if (this.locked) throw new Error('Read-Only Lock is on.');
     this.lock();
-    if (!this.device.gatt?.connected) throw new Error('Reconnect the camera first.');
+    this.assertActive();
     if (!this.device.id) throw new Error('Cannot identify the camera for backup.');
 
     const target = action.kind === 'write' ? encodeGr4BleSlot(action.recipe) : action.backup;
@@ -304,10 +358,13 @@ export class Gr4Session {
       if (!exists) throw new Error('Backup not found in browser storage. Reload before restoring.');
     }
 
+    this.assertActive();
     const data = await this.shooting.getCharacteristic(GR4_BLE_SLOT_DATA[slot]);
     const name = await this.shooting.getCharacteristic(GR4_BLE_SLOT_NAMES[slot]);
     const wb = await this.shooting.getCharacteristic(GR4_BLE_WHITE_BALANCE);
     const before = { data: await read(data), name: await read(name), wb: await read(wb) };
+    // Re-check session validity after async pre-write reads before mutating backups or writing GATT.
+    this.assertActive();
     if (before.data.length !== GR4_BLE_DATA_SIZE || before.name.length !== GR4_BLE_NAME_SIZE || before.wb.length !== 1) {
       throw new Error('Incomplete camera backup. No slot changes made.');
     }
@@ -360,9 +417,14 @@ export class Gr4Session {
       }
     }
 
+    this.assertActive();
     await write(data, target.data);
+    this.assertActive();
     await write(name, target.name);
-    if (wbByte !== null) await write(wb, Uint8Array.of(wbByte));
+    if (wbByte !== null) {
+      this.assertActive();
+      await write(wb, Uint8Array.of(wbByte));
+    }
 
     const check = async (characteristic: Characteristic, expected: Uint8Array) => {
       try {
@@ -378,7 +440,7 @@ export class Gr4Session {
     };
     const verified = Object.values(fields).every(status => status === 'pass');
 
-    if (verified) {
+    if (verified && !this.invalidated) {
       try {
         const latest = readHistory(store);
         const cleared = latest.records.map(item => (
