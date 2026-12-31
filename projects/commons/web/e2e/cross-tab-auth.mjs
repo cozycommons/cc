@@ -174,14 +174,19 @@ const checks = {
     const tabs = [first, kids];
     await kids.shows(ANN.shelf);
     await Promise.all(tabs.map(tab => tab.setHidden(true)));
-    const stored = () => first.run(key => JSON.parse(localStorage.getItem(key)), SESSION_KEY);
-    const old = await stored();
-    await first.run((key, session) => localStorage.setItem(key, JSON.stringify(session)), SESSION_KEY, {...old, expires_at: 1});
     const since = await Promise.all(tabs.map(tab => tab.mark()));
-    server.refreshes.length = 0;
 
-    // The refresh waits until both tabs want it, so one cannot simply finish before the other starts.
+    // A queued Supabase tick can still run after the window is hidden.
+    server.refreshes.length = 0;
     const refresh = server.hold(path => path === '/auth/v1/token');
+    const old = await first.run((key, lock) => navigator.locks.request(lock, () => {
+      const session = JSON.parse(localStorage.getItem(key));
+      if (!session?.refresh_token || !session.access_token) throw new Error('Missing signed-in session before expiry');
+      localStorage.setItem(key, JSON.stringify({...session, expires_at: 1}));
+      return session;
+    }), SESSION_KEY, LOCK);
+    const stored = tab => tab.run(key => JSON.parse(localStorage.getItem(key)), SESSION_KEY);
+    await until('the other tab sees the expired session', async () => (await stored(kids))?.expires_at === 1);
     await Promise.all(tabs.map(tab => tab.setHidden(false)));
     const lockUsers = async () => {
       const {held, pending} = await first.run(async () => JSON.parse(JSON.stringify(await navigator.locks.query())));
@@ -190,7 +195,11 @@ const checks = {
     await until('both tabs want to refresh', async () => refresh.arrived > 1 || (refresh.arrived === 1 && await lockUsers() === 2));
     assert.equal(refresh.arrived, 1, 'both tabs sent the same refresh token');
     refresh.release();
-    await until('both tabs are done refreshing', async () => (await stored()).access_token !== old.access_token && await lockUsers() === 0);
+    await until('both tabs are done refreshing', async () => {
+      const [one, two] = await Promise.all(tabs.map(stored));
+      if (!one?.access_token || one.access_token === old.access_token || one.access_token !== two?.access_token) return false;
+      return await lockUsers() === 0;
+    });
     assert.deepEqual(server.refreshes, [old.refresh_token]);
 
     // The next account load in each tab uses the new token.
