@@ -5,10 +5,12 @@ import {
   validateRecipeV1,
   type RecipeFingerprint,
   type RecipeV1,
-  RecipeV1Schema,
 } from './core/recipeV1.ts';
 
 export const MAX_RECIPES_PER_USER = 500;
+export const MAX_REVISIONS_PER_RECIPE = 50;
+export const MAX_REVISION_NUMBER = 1_000_000_000;
+export const MAX_COLLECTIONS_PER_USER = 100;
 
 export type SqlValue = string | number | null;
 
@@ -142,6 +144,7 @@ type RevisionRow = {
 
 type ShareLookupRow = {
   token: string;
+  recipe_id: string;
   recipe_json: string;
   created_at: string;
 };
@@ -154,6 +157,26 @@ type CollectionRow = {
   created_at: string;
   updated_at: string;
 };
+
+function parseStoredRecipe(rawJson: string, expectedId?: string): RecipeV1 | null {
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    const checked = validateRecipeV1(parsed);
+    if (!checked.ok) return null;
+    if (expectedId !== undefined && checked.recipe.id !== expectedId) return null;
+    return checked.recipe;
+  } catch {
+    return null;
+  }
+}
+
+function safeRevisionNumber(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 1 && raw <= MAX_REVISION_NUMBER ? raw : null;
+}
+
+function safeRevisionCount(raw: unknown): number {
+  return safeRevisionNumber(raw) ?? 1;
+}
 
 function randomShareToken(): string {
   const bytes = new Uint8Array(24);
@@ -191,7 +214,7 @@ export class ColorfulService {
     const rows = this.db.query<RecipeRow>(
       `SELECT
          r.user_id, r.id, r.name, r.camera, r.fingerprint, r.recipe_json, r.created_at, r.updated_at,
-         (SELECT COUNT(*) FROM recipe_revisions rv WHERE rv.user_id = r.user_id AND rv.recipe_id = r.id) AS revision_count,
+         COALESCE((SELECT MAX(revision_number) FROM recipe_revisions rv WHERE rv.user_id = r.user_id AND rv.recipe_id = r.id), 1) AS revision_count,
          (SELECT s.token FROM recipe_shares s WHERE s.user_id = r.user_id AND s.recipe_id = r.id AND s.revoked_at IS NULL LIMIT 1) AS share_token
        FROM recipes r
        WHERE r.user_id = ?
@@ -199,26 +222,29 @@ export class ColorfulService {
       userId,
     );
 
-    return rows.map((row) => {
-      const recipe = RecipeV1Schema.parse(JSON.parse(row.recipe_json));
-      return {
+    const records: StoredRecipeRecord[] = [];
+    for (const row of rows) {
+      const recipe = parseStoredRecipe(row.recipe_json, row.id);
+      if (!recipe) continue;
+      records.push({
         id: row.id,
         recipe,
         fingerprint: fingerprintRecipe(recipe),
         source: 'user',
-        revisionCount: Number(row.revision_count) || 1,
+        revisionCount: safeRevisionCount(row.revision_count),
         shareToken: row.share_token,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
-      };
-    });
+      });
+    }
+    return records;
   }
 
   getRecipe(userId: string, recipeId: string): StoredRecipeRecord | null {
     const rows = this.db.query<RecipeRow>(
       `SELECT
          r.user_id, r.id, r.name, r.camera, r.fingerprint, r.recipe_json, r.created_at, r.updated_at,
-         (SELECT COUNT(*) FROM recipe_revisions rv WHERE rv.user_id = r.user_id AND rv.recipe_id = r.id) AS revision_count,
+         COALESCE((SELECT MAX(revision_number) FROM recipe_revisions rv WHERE rv.user_id = r.user_id AND rv.recipe_id = r.id), 1) AS revision_count,
          (SELECT s.token FROM recipe_shares s WHERE s.user_id = r.user_id AND s.recipe_id = r.id AND s.revoked_at IS NULL LIMIT 1) AS share_token
        FROM recipes r
        WHERE r.user_id = ? AND r.id = ?
@@ -228,13 +254,14 @@ export class ColorfulService {
     );
     const row = rows[0];
     if (!row) return null;
-    const recipe = RecipeV1Schema.parse(JSON.parse(row.recipe_json));
+    const recipe = parseStoredRecipe(row.recipe_json, row.id);
+    if (!recipe) return null;
     return {
       id: row.id,
       recipe,
       fingerprint: fingerprintRecipe(recipe),
       source: 'user',
-      revisionCount: Number(row.revision_count) || 1,
+      revisionCount: safeRevisionCount(row.revision_count),
       shareToken: row.share_token,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -257,12 +284,32 @@ export class ColorfulService {
     const timestamp = this.nowIso();
     const serialized = JSON.stringify(recipe);
 
-    const record = this.db.transaction(() => {
+    type SaveTxResult =
+      | { readonly kind: 'ok'; readonly record: StoredRecipeRecord }
+      | { readonly kind: 'recipe_limit' }
+      | { readonly kind: 'revision_limit' };
+
+    const result = this.db.transaction<SaveTxResult>(() => {
       const existing = this.db.query<{ created_at: string }>(
         'SELECT created_at FROM recipes WHERE user_id = ? AND id = ? LIMIT 1',
         userId,
         recipe.id,
       )[0];
+
+      const maxRow = this.db.query<{ max_rev: number | null }>(
+        'SELECT MAX(revision_number) AS max_rev FROM recipe_revisions WHERE user_id = ? AND recipe_id = ?',
+        userId,
+        recipe.id,
+      )[0];
+      const currentMaxRev = maxRow?.max_rev ?? 0;
+      if (
+        typeof currentMaxRev !== 'number'
+        || !Number.isInteger(currentMaxRev)
+        || currentMaxRev < 0
+        || currentMaxRev >= MAX_REVISION_NUMBER
+      ) {
+        return { kind: 'revision_limit' };
+      }
 
       const createdAt = existing?.created_at ?? timestamp;
 
@@ -284,7 +331,7 @@ export class ColorfulService {
           'SELECT COUNT(*) AS count FROM recipes WHERE user_id = ?',
           userId,
         );
-        if (count >= MAX_RECIPES_PER_USER) return null;
+        if (count >= MAX_RECIPES_PER_USER) return { kind: 'recipe_limit' };
         this.db.query(
           `INSERT INTO recipes (user_id, id, name, camera, fingerprint, recipe_json, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -299,12 +346,7 @@ export class ColorfulService {
         );
       }
 
-      const maxRow = this.db.query<{ max_rev: number | null }>(
-        'SELECT MAX(revision_number) AS max_rev FROM recipe_revisions WHERE user_id = ? AND recipe_id = ?',
-        userId,
-        recipe.id,
-      )[0];
-      const nextRev = (maxRow?.max_rev ?? 0) + 1;
+      const nextRev = currentMaxRev + 1;
 
       this.db.query(
         `INSERT INTO recipe_revisions (id, user_id, recipe_id, revision_number, fingerprint, note, recipe_json, created_at)
@@ -319,17 +361,36 @@ export class ColorfulService {
         timestamp,
       );
 
+      this.db.query(
+        `DELETE FROM recipe_revisions
+         WHERE user_id = ? AND recipe_id = ?
+           AND id NOT IN (
+             SELECT id FROM recipe_revisions
+             WHERE user_id = ? AND recipe_id = ?
+             ORDER BY revision_number DESC, id DESC
+             LIMIT ?
+           )`,
+        userId,
+        recipe.id,
+        userId,
+        recipe.id,
+        MAX_REVISIONS_PER_RECIPE,
+      );
+
       const saved = this.getRecipe(userId, recipe.id);
       if (!saved) {
         throw new Error('Saved recipe missing after insert');
       }
-      return saved;
+      return { kind: 'ok', record: saved };
     });
 
-    if (!record) {
+    if (result.kind === 'recipe_limit') {
       return { ok: false, status: 409, errors: [`Library limit of ${MAX_RECIPES_PER_USER} recipes reached. Delete a recipe to add another.`] };
     }
-    return { ok: true, record };
+    if (result.kind === 'revision_limit') {
+      return { ok: false, status: 409, errors: ['Recipe revision counter has reached its maximum limit.'] };
+    }
+    return { ok: true, record: result.record };
   }
 
   deleteRecipe(userId: string, recipeId: string): boolean {
@@ -355,23 +416,30 @@ export class ColorfulService {
       `SELECT id, recipe_id, revision_number, fingerprint, note, recipe_json, created_at
        FROM recipe_revisions
        WHERE user_id = ? AND recipe_id = ?
-       ORDER BY revision_number DESC`,
+       ORDER BY revision_number DESC, id DESC
+       LIMIT ?`,
       userId,
       recipeId,
+      MAX_REVISIONS_PER_RECIPE,
     );
 
-    return rows.map((row) => {
-      const recipe = RecipeV1Schema.parse(JSON.parse(row.recipe_json));
-      return {
+    const revisions: RecipeRevisionRecord[] = [];
+    for (const row of rows) {
+      const revNum = safeRevisionNumber(row.revision_number);
+      if (revNum === null) continue;
+      const recipe = parseStoredRecipe(row.recipe_json, recipeId);
+      if (!recipe) continue;
+      revisions.push({
         id: row.id,
         recipeId: row.recipe_id,
-        revisionNumber: row.revision_number,
+        revisionNumber: revNum,
         fingerprint: fingerprintRecipe(recipe),
         note: row.note,
         recipe,
         createdAt: row.created_at,
-      };
-    });
+      });
+    }
+    return revisions;
   }
 
   shareRecipe(userId: string, recipeId: string): { readonly token: string; readonly createdAt: string } | null {
@@ -426,7 +494,7 @@ export class ColorfulService {
   getSharedRecipe(token: string): SharedRecipePayload | null {
     if (!/^[0-9a-f]{48}$/.test(token)) return null;
     const row = this.db.query<ShareLookupRow>(
-      `SELECT s.token, r.recipe_json, s.created_at
+      `SELECT s.token, r.id AS recipe_id, r.recipe_json, s.created_at
        FROM recipe_shares s
        JOIN recipes r ON r.user_id = s.user_id AND r.id = s.recipe_id
        WHERE s.token = ? AND s.revoked_at IS NULL
@@ -434,7 +502,8 @@ export class ColorfulService {
       token,
     )[0];
     if (!row) return null;
-    const recipe = RecipeV1Schema.parse(JSON.parse(row.recipe_json));
+    const recipe = parseStoredRecipe(row.recipe_json, row.recipe_id);
+    if (!recipe) return null;
     return {
       token: row.token,
       recipe,
@@ -452,12 +521,18 @@ export class ColorfulService {
       userId,
     );
     return rows.map((row) => {
-      const parsedIds = z.array(z.string()).safeParse(JSON.parse(row.recipe_ids_json));
+      let recipeIds: string[] = [];
+      try {
+        const parsedIds = z.array(z.string()).safeParse(JSON.parse(row.recipe_ids_json));
+        if (parsedIds.success) recipeIds = parsedIds.data;
+      } catch {
+        recipeIds = [];
+      }
       return {
         id: row.id,
         name: row.name,
         description: row.description,
-        recipeIds: parsedIds.success ? parsedIds.data : [],
+        recipeIds,
         createdAt: row.created_at,
         updatedAt: row.updated_at,
       };
@@ -502,6 +577,11 @@ export class ColorfulService {
           id,
         );
       } else {
+        const [{ count }] = this.db.query<{ count: number }>(
+          'SELECT COUNT(*) AS count FROM collections WHERE user_id = ?',
+          userId,
+        );
+        if (count >= MAX_COLLECTIONS_PER_USER) return null;
         this.db.query(
           `INSERT INTO collections (user_id, id, name, description, recipe_ids_json, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -525,6 +605,13 @@ export class ColorfulService {
       };
     });
 
+    if (!collection) {
+      return {
+        ok: false,
+        status: 409,
+        errors: [`Collection limit of ${MAX_COLLECTIONS_PER_USER} reached. Delete a collection to add another.`],
+      };
+    }
     return { ok: true, collection };
   }
 }

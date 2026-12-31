@@ -4,7 +4,10 @@ import { STARTER_RECIPES, fingerprintRecipe, type RecipeV1 } from '../src/core/r
 import { createColorfulRouter, routeWorkerRequest } from '../src/router.ts';
 import {
   ColorfulService,
+  MAX_COLLECTIONS_PER_USER,
   MAX_RECIPES_PER_USER,
+  MAX_REVISION_NUMBER,
+  MAX_REVISIONS_PER_RECIPE,
   colorfulIndexes,
   colorfulSchema,
   type SqlStorageAdapter,
@@ -285,5 +288,166 @@ describe('Colorful Worker & SQLite DO CRUD, revisions, sharing, and auth isolati
 
     const admin = await routeWorkerRequest(new Request('https://colorful.cozycommons.dev/_admin/export'), deps);
     expect(admin.status).toBe(404);
+  });
+
+  it('prunes recipe revisions to MAX_REVISIONS_PER_RECIPE while preserving monotonic revisionCount', async () => {
+    const h = createTestHarness();
+    cleanups.push(h.close);
+
+    const totalSaves = MAX_REVISIONS_PER_RECIPE + 5;
+    for (let i = 1; i <= totalSaves; i++) {
+      const res = await h.req('/api/colorful/recipes', {
+        method: 'POST',
+        userId: USER_A,
+        role: 'member',
+        body: {
+          recipe: { ...STARTER_RECIPES[0], id: 'bounded-rev', name: `Rev ${i}` },
+          note: `save-${i}`,
+        },
+      });
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { recipe: { revisionCount: number } };
+      expect(body.recipe.revisionCount).toBe(i);
+    }
+
+    const rowCount = h.db
+      .prepare('SELECT COUNT(*) AS count FROM recipe_revisions WHERE user_id = ? AND recipe_id = ?')
+      .get(USER_A, 'bounded-rev') as { count: number };
+    expect(rowCount.count).toBe(MAX_REVISIONS_PER_RECIPE);
+
+    const revRes = await h.req('/api/colorful/recipes/bounded-rev/revisions', {
+      userId: USER_A,
+      role: 'member',
+    });
+    expect(revRes.status).toBe(200);
+    const revBody = (await revRes.json()) as { revisions: { revisionNumber: number; note: string }[] };
+    expect(revBody.revisions).toHaveLength(MAX_REVISIONS_PER_RECIPE);
+    expect(revBody.revisions[0].revisionNumber).toBe(totalSaves);
+    expect(revBody.revisions[0].note).toBe(`save-${totalSaves}`);
+    expect(revBody.revisions[MAX_REVISIONS_PER_RECIPE - 1].revisionNumber).toBe(totalSaves - MAX_REVISIONS_PER_RECIPE + 1);
+  });
+
+  it('rejects revision counter overflow before mutating recipe or history', async () => {
+    const h = createTestHarness();
+    cleanups.push(h.close);
+
+    const baseRecipe: RecipeV1 = { ...STARTER_RECIPES[0], id: 'overflow-rev', name: 'Original' };
+    expect(
+      (await h.req('/api/colorful/recipes', {
+        method: 'POST',
+        userId: USER_A,
+        role: 'member',
+        body: { recipe: baseRecipe, note: 'v1' },
+      })).status,
+    ).toBe(200);
+
+    h.db
+      .prepare('UPDATE recipe_revisions SET revision_number = ? WHERE user_id = ? AND recipe_id = ?')
+      .run(MAX_REVISION_NUMBER, USER_A, 'overflow-rev');
+
+    const rejected = await h.req('/api/colorful/recipes', {
+      method: 'POST',
+      userId: USER_A,
+      role: 'member',
+      body: { recipe: { ...baseRecipe, name: 'Should Not Save' }, note: 'overflow' },
+    });
+    expect(rejected.status).toBe(409);
+
+    const getRes = await h.req('/api/colorful/recipes/overflow-rev', { userId: USER_A, role: 'member' });
+    expect(getRes.status).toBe(200);
+    const getBody = (await getRes.json()) as { recipe: { recipe: { name: string }; revisionCount: number } };
+    expect(getBody.recipe.recipe.name).toBe('Original');
+    expect(getBody.recipe.revisionCount).toBe(MAX_REVISION_NUMBER);
+  });
+
+  it('caps new collections per user while allowing updates at the limit and isolates per user', async () => {
+    const h = createTestHarness();
+    cleanups.push(h.close);
+
+    const saveCol = (userId: string, id: string, name = id) =>
+      h.req('/api/colorful/collections', {
+        method: 'POST',
+        userId,
+        role: 'member',
+        body: { id, name, recipeIds: [] },
+      });
+
+    for (let i = 0; i < MAX_COLLECTIONS_PER_USER; i++) {
+      expect((await saveCol(USER_A, `col-${i}`)).status).toBe(200);
+    }
+
+    const rejected = await saveCol(USER_A, 'col-extra');
+    expect(rejected.status).toBe(409);
+    expect(await rejected.text()).toContain('Collection limit');
+
+    // Updating an existing collection at the cap succeeds, and another user is unaffected
+    expect((await saveCol(USER_A, 'col-0', 'Updated Col 0')).status).toBe(200);
+    expect((await saveCol(USER_B, 'col-extra')).status).toBe(200);
+  });
+
+  it('skips corrupt DB rows in recipes, revisions, shares, and collections instead of throwing 500', async () => {
+    const h = createTestHarness();
+    cleanups.push(h.close);
+
+    const goodRecipe: RecipeV1 = { ...STARTER_RECIPES[0], id: 'good-row', name: 'Healthy Look' };
+    expect(
+      (await h.req('/api/colorful/recipes', {
+        method: 'POST',
+        userId: USER_A,
+        role: 'member',
+        body: { recipe: goodRecipe, note: 'good-v1' },
+      })).status,
+    ).toBe(200);
+
+    // Inject corrupt recipe rows (invalid JSON + mismatched ID + bad camera)
+    h.db.prepare(
+      `INSERT INTO recipes (user_id, id, name, camera, fingerprint, recipe_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(USER_A, 'corrupt-json', 'Broken', 'ricoh-gr4', 'rv1:0000000000000000', '{not-json', '2026-12-28T12:00:00Z', '2026-12-28T12:00:00Z');
+    h.db.prepare(
+      `INSERT INTO recipes (user_id, id, name, camera, fingerprint, recipe_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(USER_A, 'corrupt-schema', 'BadCam', 'unknown-cam', 'rv1:0000000000000000', JSON.stringify({ ...goodRecipe, id: 'corrupt-schema', camera: 'unknown-cam' }), '2026-12-28T12:00:00Z', '2026-12-28T12:00:00Z');
+
+    // Inject share token pointing at corrupt recipe row
+    const badToken = 'a'.repeat(48);
+    h.db.prepare(
+      'INSERT INTO recipe_shares (token, user_id, recipe_id, created_at, revoked_at) VALUES (?, ?, ?, ?, NULL)',
+    ).run(badToken, USER_A, 'corrupt-json', '2026-12-28T12:00:00Z');
+
+    // Inject corrupt revision under good-row
+    h.db.prepare(
+      `INSERT INTO recipe_revisions (id, user_id, recipe_id, revision_number, fingerprint, note, recipe_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run('bad-rev-1', USER_A, 'good-row', 2, 'rv1:0000000000000000', 'corrupt', '{bad', '2026-12-28T12:05:00Z');
+
+    // Inject corrupt collection JSON
+    h.db.prepare(
+      `INSERT INTO collections (user_id, id, name, description, recipe_ids_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(USER_A, 'corrupt-col', 'Corrupt Col', '', '{not-json', '2026-12-28T12:00:00Z', '2026-12-28T12:00:00Z');
+
+    const listRes = await h.req('/api/colorful/recipes', { userId: USER_A, role: 'member' });
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as { recipes: { id: string }[] };
+    expect(listBody.recipes.some((r) => r.id === 'good-row')).toBe(true);
+    expect(listBody.recipes.some((r) => r.id === 'corrupt-json' || r.id === 'corrupt-schema')).toBe(false);
+
+    expect((await h.req('/api/colorful/recipes/corrupt-json', { userId: USER_A, role: 'member' })).status).toBe(404);
+    expect((await h.req('/api/colorful/recipes/corrupt-schema', { userId: USER_A, role: 'member' })).status).toBe(404);
+    expect((await h.req(`/api/colorful/shared/${badToken}`, { role: 'public' })).status).toBe(404);
+
+    const revRes = await h.req('/api/colorful/recipes/good-row/revisions', { userId: USER_A, role: 'member' });
+    expect(revRes.status).toBe(200);
+    const revBody = (await revRes.json()) as { revisions: { revisionNumber: number; note: string }[] };
+    expect(revBody.revisions).toHaveLength(1);
+    expect(revBody.revisions[0].note).toBe('good-v1');
+
+    const colRes = await h.req('/api/colorful/collections', { userId: USER_A, role: 'member' });
+    expect(colRes.status).toBe(200);
+    const colBody = (await colRes.json()) as { collections: { id: string; recipeIds: string[] }[] };
+    expect(colBody.collections).toEqual([
+      expect.objectContaining({ id: 'corrupt-col', recipeIds: [] }),
+    ]);
   });
 });
