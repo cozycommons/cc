@@ -383,6 +383,12 @@
 @container (max-height: 460px) and (min-width: 700px) { .ct-sun, .ct-moon { left: calc(50% + 210px + var(--pal) * 0.45); } }
 @container (max-height: 300px) { .has-room .cozy-load-head :is(.cozy-load-art, .cozy-load-step) { display: none; } }
 @container (max-height: 420px) { .cozy-load-art { width: min(50cqw, 72cqh); border-radius: 18px; } }
+@container (max-width: 440px) {
+  .has-room > .cozy-load-head { width: min(420px, calc(100cqw - 126px)); gap: 2px 8px; padding: 6px 10px 6px 6px; border-radius: 17px; }
+  .has-room .cozy-load-art { width: 44px; border-radius: 10px; }
+  .has-room .cozy-load-head .cozy-load-title { padding-right: 30px; font-size: 14px; }
+  .has-room .cozy-load-step b { top: 7px; right: 10px; min-width: 0; font-size: 12px; }
+}
 @container (max-width: 700px) { .cozy-load-code { position: relative; right: auto; bottom: auto; flex: none; } }
 /* On a phone held sideways, what went wrong needs the room more than the picture. */
 @container (max-height: 420px) { .is-failed .cozy-load-art { display: none; } }

@@ -594,6 +594,9 @@
     return name === 'RuntimeError' || name === 'CompileError' || name === 'LinkError'
       || (typeof WebAssembly !== 'undefined' && (err instanceof WebAssembly.RuntimeError || err instanceof WebAssembly.CompileError || err instanceof WebAssembly.LinkError));
   };
+  const isBenignError = (event) => [event?.message, event?.error?.message].some(
+    (text) => typeof text === 'string' && /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/i.test(text),
+  );
 
   const witness = quietly((event) => {
     const { target } = event;
@@ -618,6 +621,7 @@
   };
 
   addEventListener('error', (event) => {
+    if (event instanceof ErrorEvent && isBenignError(event)) return;
     witness(event);
     const { target } = event;
     if (!done) {

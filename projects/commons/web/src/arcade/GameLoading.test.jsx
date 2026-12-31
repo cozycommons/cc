@@ -145,6 +145,20 @@ describe('the loading screen of a game', () => {
     expect(screen.getByRole('region', {name: 'Play while you wait'})).toBeInTheDocument();
   });
 
+  it('gives the waiting-room header pill room for 12–15 char titles like Giant Garden at 390px', () => {
+    const css = readFileSync(join(process.cwd(), '../backend/arcade/game_web/cozy-load.css'), 'utf8');
+    const narrow = css.match(/@container\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n\}/)?.[0] || '';
+    expect(narrow).toContain('calc(100cqw - 126px)');
+    expect(narrow).toContain('.has-room .cozy-load-art { width: 44px;');
+    expect(narrow).toContain('.has-room .cozy-load-head .cozy-load-title { padding-right: 30px; font-size: 14px; }');
+
+    const giantGarden = {id: 'giant-garden', title: 'Giant Garden', group: 'Kids', thumb_url: '/garden.png'};
+    const {container} = render(<GameLoading game={giantGarden} loading={{stage: 'loading', at: 0.45}} waitingRoom />);
+    act(() => { vi.advanceTimersByTime(3600); });
+    expect(container.querySelector('.cozy-load')).toHaveClass('has-room');
+    expect(container.querySelector('.cozy-load-head .cozy-load-title')).toHaveTextContent('Giant Garden');
+  });
+
   it('starts over for the next launch', () => {
     const {rerender} = render(<Stage />);
     tell({type: 'cozy-game-ready'});

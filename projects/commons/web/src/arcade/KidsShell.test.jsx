@@ -163,7 +163,7 @@ describe('a launch that hangs or fails', () => {
     fireEvent.click(play('pizza-oven'));
     await wait(1300);
     fireEvent.click(homeButton());
-    await wait();
+    await wait(400);
     serve = (launch) => launch.answer();
     fireEvent.click(play('pizza-oven'));
     await wait();
@@ -243,7 +243,7 @@ describe('a launch that hangs or fails', () => {
     fireEvent.click(play('pizza-oven'));
     await wait(1300);
     fireEvent.click(homeButton());
-    await wait();
+    await wait(400);
     serve = (launch) => launch.answer(ticket('pizza-oven', 'new'));
     fireEvent.pointerDown(play('pizza-oven'));
     await wait();
@@ -320,7 +320,8 @@ describe('Back', () => {
       fireEvent.click(play(id));
       await wait();
       fireEvent.pointerDown(homeButton());
-      await wait(5);
+      fireEvent.pointerUp(window);
+      await wait(400);
       await settle();
     }
     await goBack();
@@ -427,6 +428,8 @@ it.each([1, 2, 3, 4, 5, 6])('survives a child tapping everything on a bad connec
     if (waitingCover() && !frames().length) fireEvent.click(homeButton());
     else if (homeButton()) fireEvent.pointerDown(homeButton());
     await wait(1300);
+    fireEvent.pointerUp(window);
+    await wait(400);
     await settle();
     expect(homeButton()).toBeNull();
     fireEvent.click(play('game-3'));
