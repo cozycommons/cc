@@ -17,6 +17,13 @@ describe("tickets and signatures, as rooms_worker.py makes them", () => {
     }
   });
 
+  test("a signed co-op ticket is valid only for co-op and before expiry", async () => {
+    const { ticket, claims } = vectors.coop;
+    expect(await readTicket(ticket, "coop", secret, now)).toEqual(claims);
+    expect(await readTicket(ticket, "room", secret, now)).toBeNull();
+    expect(await readTicket(ticket, "coop", secret, claims.exp * 1000)).toBeNull();
+  });
+
   test("a ticket is refused when it is old, of another kind, changed or malformed", async () => {
     const read = (value: string, kind: "room" | "coop" = "room", at = Date.now()) => readTicket(value, kind, secret, at);
     expect(await read(ticket())).not.toBeNull();

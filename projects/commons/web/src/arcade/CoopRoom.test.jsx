@@ -311,6 +311,12 @@ describe('CoopGuest leaving early', () => {
 });
 
 describe('CoopHost', () => {
+  function hostRequest(path, method) {
+    if (path.includes('&ice=1')) return {messages: [], next: 0};
+    if (method === 'POST') return {seq: 1};
+    return {messages: [{kind: 'answer', payload: {sdp: 'answer'}}], next: 2};
+  }
+
   it('keeps a connected room alive through the idle limit and stops on unmount', async () => {
     vi.useFakeTimers();
     let send;
@@ -321,8 +327,7 @@ describe('CoopHost', () => {
       }
     });
     const player = {current: {contentWindow: {postMessage: (_data, _origin, [port]) => { send = port; }}}};
-    const request = vi.fn(async (_path, method) => method === 'POST' ? {seq: 1} :
-      {messages: [{kind: 'answer', payload: {sdp: 'answer'}}], next: 2});
+    const request = vi.fn(hostRequest);
     const {unmount} = render(<CoopHost room="room" player={player} origin="https://play.example.test" request={request} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     await act(async () => { await send({type: 'offer', sdp: 'offer'}); await send({type: 'connected'}); });
@@ -349,9 +354,9 @@ describe('CoopHost', () => {
     });
     const player = {current: {contentWindow: {postMessage: vi.fn()}}};
     let restarted = false;
-    const request = vi.fn(async (_path, method) => {
+    const request = vi.fn(async (path, method) => {
       if (restarted) throw new Error('Unknown co-op room');
-      return method === 'POST' ? {seq: 1} : {messages: [{kind: 'answer', payload: {sdp: 'answer'}}], next: 2};
+      return hostRequest(path, method);
     });
     const onRoomGone = vi.fn();
     render(<CoopHost room="room" player={player} origin="https://play.example.test" request={request} onRoomGone={onRoomGone} />);
@@ -386,7 +391,7 @@ describe('CoopHost', () => {
     });
     let answered = false;
     const request = vi.fn(async (path, method) => method === 'POST' ? {ok: true, seq: 1} :
-      {messages: answered ? [{from: 'guest', kind: 'answer', payload: {sdp: 'late-answer'}}] : [], next: 1, ice_servers: STUN});
+      {messages: answered ? [{from: 'guest', kind: 'answer', payload: {sdp: 'late-answer'}}] : [], next: answered ? 2 : 1, ice_servers: STUN});
     render(<CoopHost room="zombies1" player={player} origin="https://play.example.test" request={request} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     await act(async () => { port.offer(); await vi.advanceTimersByTimeAsync(10 * 60000); });
@@ -509,9 +514,9 @@ describe('CoopHost', () => {
     });
     const player = {current: {contentWindow: {postMessage: vi.fn()}}};
     let restarted = false;
-    const request = vi.fn(async (_path, method) => {
+    const request = vi.fn(async (path, method) => {
       if (restarted) throw new Error('Unknown co-op room');
-      return method === 'POST' ? {seq: 1} : {messages: [{kind: 'answer', payload: {sdp: 'answer'}}], next: 2};
+      return hostRequest(path, method);
     });
     const onRoomGone = vi.fn();
     render(<CoopHost room="room" player={player} origin="https://play.example.test" request={request} onRoomGone={onRoomGone} />);
@@ -732,7 +737,41 @@ describe('Worker WebSocket signaling and TURN ICE provisioning', () => {
     });
     await vi.waitFor(() => expect(channels[0].port1.postMessage).toHaveBeenCalledWith({type: 'answer', sdp: 'guest-ws-answer'}));
     expect(channels[0].port1.postMessage).toHaveBeenCalledWith({type: 'ice', candidate: {candidate: 'guest-ws-ice'}});
+    await act(async () => {
+      postedToFrame[0].port.postMessage({type: 'connected'});
+      sockets[0].close(4408, 'idle');
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Player 2 connected');
+    expect(screen.getByText(/Server restarted/i)).toBeInTheDocument();
+    expect(channels[0].port1.close).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('keeps playing when the Worker room expires after the data channel opens but before answer ack', async () => {
+    const sockets = stubWebSockets();
+    const peers = stubGuestPeer();
+    const request = vi.fn();
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const worker = {coopUrl: 'https://rooms.example.test', ticket: 'fixture'};
+    render(<CoopGuest room="abc" worker={worker} request={request} />);
+    fireEvent.click(screen.getByRole('button', {name: 'Join as Player 2'}));
+    await act(async () => {
+      sockets[0].open();
+      sockets[0].receive({t: 'hello', next: 1});
+      sockets[0].receive({t: 'signal', kind: 'offer', seq: 1, payload: {sdp: 'host'}});
+    });
+    expect(sockets[0].sent.at(-1)).toMatchObject({kind: 'answer'});
+    const channel = {readyState: 'open'};
+    await act(async () => {
+      peers[0].ondatachannel({channel});
+      channel.onopen();
+      sockets[0].close(4408, 'idle');
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Connected as Player 2');
+    expect(peers[0].close).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
   });
 
   it('uses ticket + WebSocket signaling for CoopGuest and falls back to Worker HTTP polling when WS drops', async () => {

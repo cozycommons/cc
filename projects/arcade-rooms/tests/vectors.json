@@ -11,6 +11,18 @@
     "guest": false,
     "exp": 1798401800
   },
+  "coop": {
+    "ticket": "rt1.eyJ2IjoxLCJraW5kIjoiY29vcCIsInN1YiI6IjdmMGMxYTUyLTNiMWUtNGM1Ni05ZDVlLTBhMWIyYzNkNGU1ZiIsInNpZCI6IjExMTExMTExLTIyMjItNDMzMy04NDQ0LTU1NTU1NTU1YWJjZCIsImdhbWUiOiJib3hoZWFkLTJwbGF5IiwibmFtZSI6Ilpvw6sg8J-OriIsImd1ZXN0IjpmYWxzZSwiZXhwIjoxNzk4NDAxODAwfQ.ztaWZAtkz_OM-MR8MWls4ul995I9k-IXeBuzGD_kv8M",
+    "claims": {
+      "kind": "coop",
+      "sub": "7f0c1a52-3b1e-4c56-9d5e-0a1b2c3d4e5f",
+      "sid": "11111111-2222-4333-8444-55555555abcd",
+      "game": "boxhead-2play",
+      "name": "Zoë 🎮",
+      "guest": false,
+      "exp": 1798401800
+    }
+  },
   "signed": [
     {
       "method": "GET",

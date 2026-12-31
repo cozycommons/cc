@@ -147,12 +147,16 @@ def test_an_address_without_a_secret_is_reported_once(monkeypatch, caplog):
 
 # What both sides sign
 
-def test_tickets_and_signatures_match_what_the_worker_checks():
-    claims = VECTORS["claims"]
+@pytest.mark.parametrize("vector", [VECTORS, VECTORS["coop"]], ids=["room", "coop"])
+def test_tickets_match_what_the_worker_checks(vector):
+    claims = vector["claims"]
     ticket, expires_at = rooms_worker.mint_ticket(SECRET, kind=claims["kind"], user_id=claims["sub"], session_id=claims["sid"],
                                                   game=claims["game"], name=claims["name"], is_guest=claims["guest"], now=VECTORS["now"])
-    assert (ticket, expires_at) == (VECTORS["ticket"], claims["exp"])
+    assert (ticket, expires_at) == (vector["ticket"], claims["exp"])
     assert claims_of(ticket) == {"v": 1, **claims}
+
+
+def test_signatures_match_what_the_worker_checks():
     for call in VECTORS["signed"]:
         body = call["body"].encode()
         assert rooms_worker.sign_request(SECRET, call["method"], call["target"], body, VECTORS["now"]) == call["header"]

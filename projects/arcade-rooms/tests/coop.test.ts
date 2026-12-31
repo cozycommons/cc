@@ -224,6 +224,26 @@ describe("signals over a socket", () => {
     }
   });
 
+  test("an interrupted replay resumes after the last signal, even when hello advertised more", async () => {
+    const [host, guest, code] = [randomUUID(), randomUUID(), fresh()];
+    await create(host, code);
+    await post(host, code, "host", "offer", { sdp: "pending" });
+    await post(host, code, "host", "ice");
+    const first = await socket(guest, code, "guest");
+    expect(await first.next()).toEqual({ t: "hello", role: "guest", next: 2 });
+    first.discard();
+
+    const retry = await socket(guest, code, "guest", 0);
+    expect(await retry.next()).toEqual({ t: "hello", role: "guest", next: 2 });
+    expect(await retry.next()).toMatchObject({ t: "signal", kind: "offer", seq: 1, payload: { sdp: "pending" } });
+    retry.discard();
+
+    const rest = await socket(guest, code, "guest", 1);
+    expect(await rest.next()).toEqual({ t: "hello", role: "guest", next: 2 });
+    expect(await rest.next()).toMatchObject({ t: "signal", kind: "ice", seq: 2 });
+    rest.discard();
+  });
+
   test("the same checks guard it", async () => {
     const [host, eve, code] = [randomUUID(), randomUUID(), fresh()];
     await create(host, code);
