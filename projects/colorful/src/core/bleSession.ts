@@ -310,6 +310,9 @@ export class Gr4Session {
     const name = await this.shooting.getCharacteristic(GR4_BLE_SLOT_NAMES[slot]);
     const wb = await this.shooting.getCharacteristic(GR4_BLE_WHITE_BALANCE);
     const before = { data: await read(data), name: await read(name), wb: await read(wb) };
+    if (!this.device.gatt?.connected) {
+      throw new Error('Camera disconnected before writing.');
+    }
     if (before.data.length !== GR4_BLE_DATA_SIZE || before.name.length !== GR4_BLE_NAME_SIZE || before.wb.length !== 1) {
       throw new Error('Incomplete camera backup. No slot changes made.');
     }

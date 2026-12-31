@@ -1,6 +1,8 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  GR4_BLE_CONTROL_SERVICE,
+  GR4_BLE_DEVICE_NAME,
   GR4_BLE_SHOOTING_SERVICE,
   GR4_BLE_SLOT_DATA,
   GR4_BLE_SLOT_NAMES,
@@ -41,7 +43,9 @@ function makeSimulatedBleDevice(wbByte = 0x01) {
 
   let connected = false;
   let nextConnectGate: Deferred<void> | null = null;
+  let nextServiceGate: Deferred<void> | null = null;
   let nextWbReadGate: Deferred<Uint8Array> | null = null;
+  let failNextWrite = false;
   const listeners = new Set<() => void>();
 
   const fireDisconnected = () => {
@@ -79,7 +83,25 @@ function makeSimulatedBleDevice(wbByte = 0x01) {
         }
       },
       async getPrimaryService(service) {
+        if (service === GR4_BLE_CONTROL_SERVICE) {
+          return {
+            async getCharacteristic(uuid) {
+              if (uuid !== GR4_BLE_DEVICE_NAME) throw new Error(`Unknown control char ${uuid}`);
+              return {
+                async readValue() {
+                  return new DataView(new ArrayBuffer(0));
+                },
+                async writeValueWithResponse() {},
+              };
+            },
+          };
+        }
         if (service !== GR4_BLE_SHOOTING_SERVICE) throw new Error('Absent service');
+        if (nextServiceGate) {
+          const gate = nextServiceGate;
+          nextServiceGate = null;
+          await gate.promise;
+        }
         return {
           async getCharacteristic(uuid) {
             if (!values.has(uuid)) throw new Error(`Unknown characteristic ${uuid}`);
@@ -94,6 +116,13 @@ function makeSimulatedBleDevice(wbByte = 0x01) {
                 const bytes = values.get(uuid)!.slice();
                 return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
               },
+              async writeValueWithResponse(bytes) {
+                if (failNextWrite || !connected) {
+                  failNextWrite = false;
+                  throw new Error('Late GATT write failed after disconnect');
+                }
+                values.set(uuid, bytes.slice());
+              },
             };
           },
         };
@@ -103,17 +132,27 @@ function makeSimulatedBleDevice(wbByte = 0x01) {
 
   return {
     device,
+    isConnected: () => connected,
     listenerCount: () => listeners.size,
     gateNextConnect() {
       nextConnectGate = deferred<void>();
       return nextConnectGate;
     },
+    gateNextServiceDiscovery() {
+      nextServiceGate = deferred<void>();
+      return nextServiceGate;
+    },
     gateNextWbRead() {
       nextWbReadGate = deferred<Uint8Array>();
       return nextWbReadGate;
     },
-    emitUnexpectedDisconnect() {
-      connected = false;
+    setFailNextWrite() {
+      failNextWrite = true;
+    },
+    emitUnexpectedDisconnect(keepConnectedFlag = false) {
+      if (!keepConnectedFlag) {
+        connected = false;
+      }
       fireDisconnected();
     },
   };
@@ -338,5 +377,274 @@ describe('P2 regression: WebBlePanel reconnect failure, unexpected GATT disconne
     await harness.unmount();
     harness = null;
     expect(sim.listenerCount()).toBe(0);
+  });
+
+  it('B2.1: handles gattserverdisconnected during initial WB snapshot read before useEffect attaches', async () => {
+    const sim = makeSimulatedBleDevice(0x01);
+    const bluetooth = { requestDevice: vi.fn().mockResolvedValue(sim.device) };
+    const notices: string[] = [];
+
+    harness = createDomHarness({ bluetooth });
+    await harness.render(
+      React.createElement(WebBlePanel, {
+        recipe: STARTER_RECIPES[0],
+        onNotify: (msg) => notices.push(msg),
+      }),
+    );
+
+    const initialWbGate = sim.gateNextWbRead();
+    await harness.clickButton('Connect GR IV');
+    await flushMicrotasks();
+
+    // Listener MUST already be attached imperatively before initial WB snapshot completes
+    expect(sim.listenerCount()).toBe(1);
+
+    // Emit unexpected disconnect while initial WB read is still pending
+    await React.act(async () => {
+      sim.emitUnexpectedDisconnect();
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    // Now resolve the stale initial WB read
+    await React.act(async () => {
+      initialWbGate.resolve(Uint8Array.of(0x01));
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(sim.isConnected()).toBe(false);
+    expect(sim.listenerCount()).toBe(0);
+    expect(readCameraWbReadbackCell(harness)).toBe('Not connected');
+    expect(harness.container.textContent).toContain('Connect GR IV');
+    expect(harness.container.textContent).not.toContain('Disconnect (GR_IV_TEST)');
+    expect(harness.findButtons('Read-Only Diagnostic')[0]?.disabled).toBe(true);
+    expect(notices).toHaveLength(0);
+  });
+
+  it('B2.2: handles genuine gattserverdisconnected during deferred reconnect service discovery without getting stuck Refreshing', async () => {
+    vi.useFakeTimers();
+    const sim = makeSimulatedBleDevice(0x01);
+    const bluetooth = { requestDevice: vi.fn().mockResolvedValue(sim.device) };
+
+    harness = createDomHarness({ bluetooth });
+    await harness.render(
+      React.createElement(WebBlePanel, {
+        recipe: STARTER_RECIPES[0],
+        onNotify: () => {},
+      }),
+    );
+
+    await harness.clickButton('Connect GR IV');
+    await flushMicrotasks();
+    expect(readCameraWbReadbackCell(harness)).toBe('Daylight');
+
+    // Start 2x Reconnect Check and defer shooting-service discovery after GATT reconnects
+    const serviceGate = sim.gateNextServiceDiscovery();
+    await harness.clickButton('2x Reconnect Check');
+    await React.act(async () => {
+      await vi.advanceTimersByTimeAsync(450);
+    });
+    await flushMicrotasks();
+
+    // GATT has reconnected and listener is attached during service discovery
+    expect(sim.isConnected()).toBe(true);
+    expect(sim.listenerCount()).toBe(1);
+    expect(readCameraWbReadbackCell(harness)).toBe('Refreshing…');
+
+    // Genuine disconnect during shooting-service discovery MUST NOT be suppressed
+    await React.act(async () => {
+      sim.emitUnexpectedDisconnect();
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(readCameraWbReadbackCell(harness)).toBe('Not connected');
+    expect(harness.container.textContent).toContain('Camera disconnected unexpectedly');
+    expect(harness.container.textContent).toContain('Connect GR IV');
+    expect(sim.listenerCount()).toBe(0);
+
+    // Late resolution of deferred service discovery must not revive session
+    await React.act(async () => {
+      serviceGate.resolve();
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(readCameraWbReadbackCell(harness)).toBe('Not connected');
+    expect(harness.container.textContent).toContain('Connect GR IV');
+    expect(harness.container.textContent).not.toContain('Disconnect (GR_IV_TEST)');
+  });
+
+  it('B3.1: disconnects camera and suppresses onNotify if panel unmounts while initial connect is pending', async () => {
+    const sim = makeSimulatedBleDevice(0x01);
+    const bluetooth = { requestDevice: vi.fn().mockResolvedValue(sim.device) };
+    const notices: string[] = [];
+
+    harness = createDomHarness({ bluetooth });
+    await harness.render(
+      React.createElement(WebBlePanel, {
+        recipe: STARTER_RECIPES[0],
+        onNotify: (msg) => notices.push(msg),
+      }),
+    );
+
+    const connectGate = sim.gateNextConnect();
+    await harness.clickButton('Connect GR IV');
+    await flushMicrotasks();
+
+    // Unmount before initial connect resolves
+    await harness.unmount();
+    harness = null;
+
+    // Now resolve the initial connect promise
+    await React.act(async () => {
+      connectGate.resolve();
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(sim.isConnected()).toBe(false);
+    expect(sim.listenerCount()).toBe(0);
+    expect(notices).toHaveLength(0);
+  });
+
+  it('B3.2: stale diagnostic read from unmounted panel never disconnects a remounted session on the same device', async () => {
+    const sim = makeSimulatedBleDevice(0x01);
+    const bluetooth = { requestDevice: vi.fn().mockResolvedValue(sim.device) };
+
+    // Mount #1: connect and start a gated Read-Only Diagnostic
+    harness = createDomHarness({ bluetooth });
+    await harness.render(
+      React.createElement(WebBlePanel, {
+        recipe: STARTER_RECIPES[0],
+        onNotify: () => {},
+      }),
+    );
+
+    await harness.clickButton('Connect GR IV');
+    await flushMicrotasks();
+    expect(readCameraWbReadbackCell(harness)).toBe('Daylight');
+
+    const staleDiagGate = sim.gateNextWbRead();
+    await harness.clickButton('Read-Only Diagnostic');
+    await flushMicrotasks();
+
+    // Unmount Mount #1 while its diagnostic read is still pending
+    await harness.unmount();
+    harness = null;
+    expect(sim.isConnected()).toBe(false);
+    expect(sim.listenerCount()).toBe(0);
+
+    // Mount #2: remount and reconnect to the SAME device
+    harness = createDomHarness({ bluetooth });
+    await harness.render(
+      React.createElement(WebBlePanel, {
+        recipe: STARTER_RECIPES[0],
+        onNotify: () => {},
+      }),
+    );
+    await harness.clickButton('Connect GR IV');
+    await flushMicrotasks();
+    expect(sim.isConnected()).toBe(true);
+    expect(sim.listenerCount()).toBe(1);
+    expect(readCameraWbReadbackCell(harness)).toBe('Daylight');
+
+    // Resolve Mount #1's stale diagnostic read -> MUST NOT disconnect Mount #2!
+    await React.act(async () => {
+      staleDiagGate.resolve(Uint8Array.of(0x01));
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(sim.isConnected()).toBe(true);
+    expect(sim.listenerCount()).toBe(1);
+    expect(readCameraWbReadbackCell(harness)).toBe('Daylight');
+    expect(harness.container.textContent).toContain('Disconnect (GR_IV_TEST)');
+  });
+
+  it('B3.3: disconnects GATT and cleans listeners when initial shooting-service discovery rejects after GATT connects', async () => {
+    const sim = makeSimulatedBleDevice(0x01);
+    const bluetooth = { requestDevice: vi.fn().mockResolvedValue(sim.device) };
+
+    harness = createDomHarness({ bluetooth });
+    await harness.render(
+      React.createElement(WebBlePanel, {
+        recipe: STARTER_RECIPES[0],
+        onNotify: () => {},
+      }),
+    );
+
+    const serviceGate = sim.gateNextServiceDiscovery();
+    await harness.clickButton('Connect GR IV');
+    await flushMicrotasks();
+    expect(sim.isConnected()).toBe(true);
+
+    // Reject shooting-service discovery
+    await React.act(async () => {
+      serviceGate.reject(new Error('Shooting service unavailable'));
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(sim.isConnected()).toBe(false);
+    expect(sim.listenerCount()).toBe(0);
+    expect(readCameraWbReadbackCell(harness)).toBe('Not connected');
+    expect(harness.container.textContent).toContain('Shooting service unavailable');
+    expect(harness.container.textContent).toContain('Connect GR IV');
+  });
+
+  it('B4: guards late backup callback and late write error after unexpected disconnect during pre-write WB read', async () => {
+    const sim = makeSimulatedBleDevice(0x01);
+    const bluetooth = { requestDevice: vi.fn().mockResolvedValue(sim.device) };
+
+    harness = createDomHarness({ bluetooth, confirmResult: true });
+    await harness.render(
+      React.createElement(WebBlePanel, {
+        recipe: STARTER_RECIPES[0],
+        onNotify: () => {},
+      }),
+    );
+
+    await harness.clickButton('Connect GR IV');
+    await flushMicrotasks();
+    expect(readCameraWbReadbackCell(harness)).toBe('Daylight');
+
+    // Unlock Read-Only Lock
+    await harness.clickButton(/Read-Only Lock On/);
+    await flushMicrotasks();
+    expect(harness.container.textContent).toContain('Read-Only Lock Off');
+
+    // Start Write Custom 3 with gated pre-write WB read and a failing write afterwards
+    const preWriteWbGate = sim.gateNextWbRead();
+    sim.setFailNextWrite();
+    await harness.clickButton('Write Custom 3');
+    await flushMicrotasks();
+
+    // Emit unexpected disconnect while pre-write WB read is pending
+    // (keepConnectedFlag=true simulates the worst-case race where onBackup fires before GATT write fails!)
+    await React.act(async () => {
+      sim.emitUnexpectedDisconnect(true);
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    expect(readCameraWbReadbackCell(harness)).toBe('Not connected');
+    expect(harness.container.textContent).toContain('Camera disconnected unexpectedly');
+    expect(harness.container.textContent).not.toContain('Restore Selected Custom 3');
+
+    // Resolve pre-write WB read -> triggers onBackup + failing write inside Gr4Session.apply
+    await React.act(async () => {
+      preWriteWbGate.resolve(Uint8Array.of(0x01));
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+
+    // Neither Restore Selected button nor late write error may overwrite disconnected state!
+    expect(readCameraWbReadbackCell(harness)).toBe('Not connected');
+    expect(harness.container.textContent).not.toContain('Restore Selected Custom 3');
+    expect(harness.container.textContent).toContain('Camera disconnected unexpectedly');
+    expect(harness.container.textContent).not.toContain('Late GATT write failed after disconnect');
+    expect(harness.container.textContent).toContain('Connect GR IV');
   });
 });
