@@ -22,7 +22,7 @@ import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
 import {sender} from '../perf/perfClient.js';
 import {IncidentQR} from '../perf/IncidentStamp.jsx';
-import {createTrail, faultOf, forensicsOf} from '../perf/forensics.js';
+import {createTrail, faultOf, forensicsOf, scrub} from '../perf/forensics.js';
 import {deviceLine, errorClassOf, isIncident, stampFor, traceIds} from '../perf/incident.js';
 import {makeLaunchId, navigationType, packageDigest, postLoadReport} from '../perf/loadFacts.js';
 import {reporter} from '../perf/perfReports.js';
@@ -701,14 +701,16 @@ function KidsArcade({session}) {
         const failedAsset = typeof data.failed_asset === 'string'
           ? data.failed_asset
           : (typeof data.failedAsset === 'string' ? data.failedAsset : '');
-        const key = `${errorClass}:${failedAsset || detail.slice(0, 60)}`;
+        const cleanDetail = detail ? scrub(detail.replace(/\r?\n/g, ' '), 240) : '';
+        const cleanAsset = failedAsset ? scrub(failedAsset.replace(/\r?\n/g, ' '), 160) : '';
+        const key = `${errorClass}:${cleanAsset}:${cleanDetail.slice(0, 60)}`;
         if (record.incidentsSent.has(key)) return;
         record.incidentsSent.add(key);
         const stack = typeof data.stack === 'string' ? data.stack : undefined;
         const playMs = Number.isFinite(data.play_ms)
           ? data.play_ms
           : (Number.isFinite(data.playMs) ? data.playMs : Math.max(0, performance.now() - (record.tapAt + (record.readyMs ?? 0))));
-        record.trail.add('play', `${errorClass} ${failedAsset || detail.slice(0, 60)}`.trim());
+        record.trail.add('play', `${errorClass} ${cleanAsset || cleanDetail.slice(0, 60)}`.trim());
         reporter.playIncident({
           api,
           token: session?.access_token,

@@ -365,4 +365,49 @@ describe('in-game play incidents', () => {
     expect(events().map((event) => event.error_class)).toEqual(['js_error', 'game_error', 'gpu', 'network', 'bad_data', 'game_error', 'game_error']);
     expect(events().every((event) => event.play_ms === 1201 && !('outcome' in event))).toBe(true);
   });
+
+  it('scrubs relative share codes and 221-char launch tickets before truncation while preserving filenames', async () => {
+    const reporter = make();
+    const shareCode = 'AbCdEf1234567890';
+    const launchTicket = `wl.${'x'.repeat(218)}`;
+    const sharePath = `arcade/s/${shareCode}/audio/cat.mp3`;
+    const ticketPath = `arcade/w/${launchTicket}/audio/cat.mp3`;
+    reporter.playIncident({
+      api: API,
+      token: null,
+      report: {
+        trace: TRACE,
+        game: 'bath-time',
+        error_class: 'network',
+        failed_asset: sharePath,
+        error_detail: `404 loading ${sharePath}`,
+        stack: `at play (${sharePath}:1:2)`,
+      },
+    });
+    reporter.playIncident({
+      api: API,
+      token: null,
+      report: {
+        trace: TRACE,
+        game: 'bath-time',
+        error_class: 'network',
+        failed_asset: ticketPath,
+        error_detail: `404 loading ${ticketPath}`,
+        stack: `at play (${ticketPath}:1:2)`,
+      },
+    });
+    await settle();
+    const [shareEvent, ticketEvent] = events();
+    expect(shareEvent).toMatchObject({
+      failed_asset: 'arcade/s/<ticket>/audio/cat.mp3',
+      error_detail: '404 loading arcade/s/<ticket>/audio/cat.mp3',
+      stack: 'at play (arcade/s/<ticket>/audio/cat.mp3:1:2)',
+    });
+    expect(ticketEvent).toMatchObject({
+      failed_asset: 'arcade/w/<ticket>/audio/cat.mp3',
+      error_detail: '404 loading arcade/w/<ticket>/audio/cat.mp3',
+      stack: 'at play (arcade/w/<ticket>/audio/cat.mp3:1:2)',
+    });
+    expect(JSON.stringify([shareEvent, ticketEvent])).not.toMatch(/AbCdEf1234567890|wl\.|xxxxx/);
+  });
 });

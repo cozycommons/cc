@@ -167,8 +167,8 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
         continue;
       }
       const weight = thin ? SAMPLE_ONE_IN : 1;
-      const earlier = row.trace ? this.db.query<{ outcome: string; duration: number | null; seq: number }>(
-        "SELECT outcome, duration, seq FROM events WHERE key >= ? AND key < ? AND verified = ?", `${row.trace}:`, `${row.trace};`, Number(row.verified),
+      const earlier = row.trace && row.outcome !== "play_incident" ? this.db.query<{ outcome: string; duration: number | null; seq: number }>(
+        "SELECT outcome, duration, seq FROM events WHERE key >= ? AND key < ? AND verified = ? AND outcome != 'play_incident'", `${row.trace}:`, `${row.trace};`, Number(row.verified),
       ).toArray() : [];
       seq = Math.max(seq + 1, seqAt(now));
       const written = this.write(`
@@ -183,7 +183,7 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
       if (row.incident && row.trace) {
         this.write("INSERT INTO incidents (seq, trace_prefix, body) VALUES (?, ?, ?)", seq, row.trace.slice(0, 7), JSON.stringify(row.shown));
       }
-      this.tally(this.rollup(rollups, row, now), row, weight, earlier, now);
+      if (row.outcome !== "play_incident") this.tally(this.rollup(rollups, row, now), row, weight, earlier, now);
       accepted.push(row);
     }
     today.accepted += accepted.length;
@@ -617,7 +617,7 @@ export default class PerfDO extends sqliteObject<PagerEnv>({ schema: SCHEMA, mig
     // People shorten a build to 7 characters. "g" sorts after every hex digit.
     const loads = this.db.query<{ key: string; at: number; player: string | null; outcome: string; duration: number | null }>(`
       SELECT key, at, player, outcome, duration FROM events
-      WHERE verified = 1 AND app = ? AND surface = ? AND name = ? AND build >= ? AND build < ? ORDER BY seq
+      WHERE verified = 1 AND app = ? AND surface = ? AND name = ? AND build >= ? AND build < ? AND outcome != 'play_incident' ORDER BY seq
     `, issue.app, issue.surface, issue.name, build, `${build}g`).toArray();
     // The last word on a launch counts: one that was slow to answer and then painted is not stuck.
     const launches = [...new Map(loads.map((load) => [issue.surface === "api" ? load.key : load.key.split(":")[0], load])).values()];

@@ -81,6 +81,16 @@ test("a game that the device closed pages nobody, and how a load failed never go
   expect(JSON.stringify(posts)).not.toMatch(/private words|390x844/);
 });
 
+test("a good load followed by network or bad_data play incidents does not page", async () => {
+  const playTrace = trace();
+  await send([
+    stuck({ id: "0000000000000001", trace: playTrace, stage: "ready", status: "ready", outcome: "painted", error_class: null, photo_code: null, first_frame_ms: 900 }),
+    stuck({ id: "0000000000000002", trace: playTrace, stage: "play", status: "error", outcome: undefined, error_class: "network", photo_code: null, play_ms: 12_000 }),
+    stuck({ id: "0000000000000003", trace: playTrace, stage: "play", status: "error", outcome: undefined, error_class: "bad_data", photo_code: null, play_ms: 15_000 }),
+  ]);
+  expect(await ring()).toEqual({ posts: [], wake: null });
+});
+
 test("automatic chunk retries stay quiet until the error screen appears", async () => {
   const retry = stuck({ surface: "commons", stage: "chunk", error_class: "chunk_load", status: "retry", outcome: undefined, photo_code: null });
   await send([retry], null);

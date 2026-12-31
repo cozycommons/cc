@@ -103,7 +103,7 @@ function loadIssue(event: LoadEvent, outcome: string, slow: boolean): Row["issue
   const errorClass = event.error_class ?? "unknown";
   const { stage } = event;
   // A device without a network says nothing about the app.
-  if (errorClass === "offline") return null;
+  if (errorClass === "offline" || outcome === "play_incident") return null;
   if (outcome === "killed") return { kind: "killed", stage, errorClass };
   if (stage === "chunk" && outcome === "retry" && !event.photo_code) return null;
   if (stage === "chunk" || errorClass === "chunk_load") return { kind: "chunk", stage, errorClass };
@@ -114,7 +114,8 @@ function loadIssue(event: LoadEvent, outcome: string, slow: boolean): Row["issue
 }
 
 function loadRow(event: LoadEvent, player: string | null, verified: boolean): Row {
-  const outcome = event.outcome ?? event.status;
+  const isPlayIncident = event.stage === "play" && event.status === "error" && !event.outcome;
+  const outcome = isPlayIncident ? "play_incident" : event.outcome ?? event.status;
   const duration = COMPLETED.has(outcome) ? event.first_frame_ms ?? event.ready_ms ?? null : null;
   const rounded = duration === null ? null : Math.round(duration);
   const [stuck, failed] = [STUCK.has(outcome), FAILED.has(outcome)];
@@ -122,11 +123,12 @@ function loadRow(event: LoadEvent, player: string | null, verified: boolean): Ro
   const stages = timesOf(event, TIMED_STAGES);
   const evidence = pick(event, EVIDENCE);
   const success = COMPLETED.has(outcome) || outcome === "loading";
-  const incident = stuck || failed || outcome === "killed" || Boolean(event.photo_code);
+  const incident = stuck || failed || outcome === "killed" || isPlayIncident || Boolean(event.photo_code);
   const forensics = incident && !success ? pick(event, FORENSICS) : null;
   return {
     // One launch has at most one of each outcome in each stage, so a beacon sent twice counts once.
-    key: `${event.trace}:${outcome}:${event.stage}`,
+    // Play incidents keep their event id so distinct in-game faults on one trace are stored while retries still dedupe.
+    key: isPlayIncident ? `${event.trace}:${outcome}:${event.stage}:${event.id}` : `${event.trace}:${outcome}:${event.stage}`,
     at: event.at, verified, player, app, surface, name, build, outcome, stuck, failed,
     trace: event.trace, duration: rounded,
     priority: success ? "success" : !verified ? "anonymous" : stuck || failed ? "fatal" : "notable",
