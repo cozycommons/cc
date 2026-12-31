@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
-import { Camera, Download, FolderOpen, Layers, LogIn, Moon, Sliders, Sun, User } from 'lucide-react';
+import { Camera, Download, FolderOpen, Layers, LogIn, Moon, Scale, Sliders, Sun, User } from 'lucide-react';
 import { STARTER_RECIPES, fingerprintRecipe, type RecipeV1 } from '../../src/core/recipeV1.ts';
 import { colorfulBridge } from './bridge.ts';
 import type { SessionInfo, StoredRecipe } from './bridgeTypes.ts';
@@ -10,18 +10,49 @@ import { ExportView } from './components/ExportView.tsx';
 import { LocalCameraPanel, LocalCullPanel } from './components/LocalPanels.tsx';
 
 const LibraryView = lazy(() => import('./components/LibraryView.tsx').then(module => ({ default: module.LibraryView })));
+const BlindAbPanel = lazy(() => import('./components/BlindAbPanel.tsx').then(module => ({ default: module.BlindAbPanel })));
 
-type StudioView = 'library' | 'studio' | 'export' | 'cull' | 'camera';
+type StudioView = 'library' | 'studio' | 'blind' | 'export' | 'cull' | 'camera';
 
 function readInitialView(isLocal: boolean): StudioView {
   const param = new URLSearchParams(window.location.search).get('view');
-  if (param === 'library' || param === 'studio' || param === 'export') return param;
+  if (param === 'library' || param === 'studio' || param === 'blind' || param === 'export') return param;
   if (isLocal && (param === 'cull' || param === 'camera')) return param;
   return 'studio';
 }
 
-function buildCommonsLoginUrl(): string {
-  const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+function buildStudioUrl(
+  baseHref: string,
+  view: StudioView,
+  isBlindVoting: boolean,
+  draftId: string,
+  pendingShared: { token: string; draftId: string | null } | null,
+): URL {
+  const url = new URL(baseHref);
+  if (view === 'blind' || isBlindVoting) {
+    url.search = '?view=blind';
+    url.hash = '';
+    return url;
+  }
+  url.searchParams.set('view', view);
+  if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draftId)) {
+    url.searchParams.set('shared', pendingShared.token);
+    url.searchParams.delete('recipe');
+  } else {
+    url.searchParams.delete('shared');
+    url.searchParams.set('recipe', draftId);
+  }
+  return url;
+}
+
+function buildCommonsLoginUrl(
+  view: StudioView,
+  isBlindVoting: boolean,
+  draftId: string,
+  pendingShared: { token: string; draftId: string | null } | null,
+): string {
+  const url = buildStudioUrl(window.location.href, view, isBlindVoting, draftId, pendingShared);
+  const returnTo = `${url.pathname}${url.search}${url.hash}`;
   return `/_commons/login?return_to=${encodeURIComponent(returnTo)}`;
 }
 
@@ -55,6 +86,13 @@ export function App() {
   draftRef.current = draft;
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ text: string; isError?: boolean } | null>(null);
+  const [isBlindVoting, setIsBlindVoting] = useState(false);
+
+  useEffect(() => {
+    if (view !== 'blind' && isBlindVoting) {
+      setIsBlindVoting(false);
+    }
+  }, [view, isBlindVoting]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -72,17 +110,9 @@ export function App() {
 
   useEffect(() => {
     if (!loaded) return;
-    const url = new URL(window.location.href);
-    url.searchParams.set('view', view);
-    if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draft.id)) {
-      url.searchParams.set('shared', pendingShared.token);
-      url.searchParams.delete('recipe');
-    } else {
-      url.searchParams.delete('shared');
-      url.searchParams.set('recipe', draft.id);
-    }
+    const url = buildStudioUrl(window.location.href, view, view === 'blind' && isBlindVoting, draft.id, pendingShared);
     window.history.replaceState(window.history.state, '', url);
-  }, [loaded, view, draft.id, pendingShared]);
+  }, [loaded, view, isBlindVoting, draft.id, pendingShared]);
 
   useEffect(() => {
     let active = true;
@@ -246,6 +276,7 @@ export function App() {
   const navItems: { id: StudioView; label: string; icon: React.ReactNode }[] = [
     { id: 'library', label: 'Library', icon: <Layers size={14} aria-hidden="true" /> },
     { id: 'studio', label: 'Studio', icon: <Sliders size={14} aria-hidden="true" /> },
+    { id: 'blind', label: 'Blind A/B', icon: <Scale size={14} aria-hidden="true" /> },
     { id: 'export', label: 'Export', icon: <Download size={14} aria-hidden="true" /> },
   ];
 
@@ -310,7 +341,7 @@ export function App() {
                 Commons
               </span>
             ) : (
-              <a className="cf-btn cf-btn-sm" href={buildCommonsLoginUrl()}>
+              <a className="cf-btn cf-btn-sm" href={buildCommonsLoginUrl(view, view === 'blind' && isBlindVoting, draft.id, pendingShared)}>
                 <LogIn size={14} aria-hidden="true" />
                 Sign in
               </a>
@@ -320,7 +351,7 @@ export function App() {
       </header>
 
       <main className="cf-main">
-        {libraryError && (
+        {!isBlindVoting && libraryError && (
           <div className="cf-status-banner is-error" role="alert">
             <span>Could not load the full library. {libraryError}</span>
             <Button className="cf-btn cf-btn-sm" disabled={loading} onClick={() => {
@@ -331,7 +362,7 @@ export function App() {
             </Button>
           </div>
         )}
-        {notice && (
+        {!isBlindVoting && notice && (
           <div className={`cf-status-banner ${notice.isError ? 'is-error' : ''}`} role="status">
             <span>{notice.text}</span>
             <button
@@ -347,9 +378,14 @@ export function App() {
 
         {view === 'studio' && (
           <div className="cf-studio-grid">
-            <StudioPreview recipe={draft} onNotify={(msg) => notify(msg)} />
+            <StudioPreview
+              recipe={draft}
+              onApplyExifRecipe={(next) => setDraft(next)}
+              onNotify={(msg) => notify(msg)}
+            />
             <RecipeEditor
               recipe={draft}
+              libraryRecipes={recipes.map((item) => item.recipe)}
               signedIn={session.signedIn}
               canShare={!isLocal}
               saved={activeSavedRecord}
@@ -363,6 +399,26 @@ export function App() {
               onNotify={(msg) => notify(msg)}
             />
           </div>
+        )}
+
+        {view === 'blind' && (
+          <Suspense fallback={<p role="status">Loading Blind A/B…</p>}>
+            <BlindAbPanel
+              recipes={recipes}
+              onVotingActiveChange={(active) => {
+                setIsBlindVoting(active);
+                if (active) setNotice(null);
+              }}
+              onLoadRecipe={(winner) => {
+                setPendingShared(null);
+                setIsBlindVoting(false);
+                setDraft(winner);
+                setView('studio');
+                notify(`Loaded Blind A/B winner "${winner.name}" into Studio.`);
+              }}
+              onNotify={(msg) => notify(msg)}
+            />
+          </Suspense>
         )}
 
         {view === 'library' && (

@@ -18,12 +18,19 @@ import {
   type SyntheticImageBuffer,
 } from '../../../src/core/lut.ts';
 import { exportGrkitRecipesTxt, exportRecipeJson } from '../../../src/core/exporters.ts';
+import {
+  exifToRecipePatch,
+  formatExifSummaryBar,
+  parseJpegExif,
+  type ParsedJpegExif,
+} from '../../../src/core/exifReader.ts';
 import { scoreRecipe } from '../../../src/core/score.ts';
-import type { RecipeV1 } from '../../../src/core/recipeV1.ts';
+import { validateRecipeV1, type RecipeV1 } from '../../../src/core/recipeV1.ts';
 
 interface StudioPreviewProps {
   readonly recipe: RecipeV1;
   readonly onNotify: (message: string) => void;
+  readonly onApplyExifRecipe?: (next: RecipeV1) => void;
 }
 
 function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8'): void {
@@ -48,14 +55,37 @@ function scoreToneClass(score: number): string {
   return 'cf-badge-danger';
 }
 
-export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
+export function StudioPreview({ recipe, onNotify, onApplyExifRecipe }: StudioPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const loadSeqRef = useRef<number>(0);
+  const pendingUrlRef = useRef<string | null>(null);
+  const committedUrlRef = useRef<string | null>(null);
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+      if (pendingUrlRef.current) {
+        URL.revokeObjectURL(pendingUrlRef.current);
+        pendingUrlRef.current = null;
+      }
+      if (committedUrlRef.current) {
+        URL.revokeObjectURL(committedUrlRef.current);
+        committedUrlRef.current = null;
+      }
+    };
+  }, []);
 
   const syntheticChart = useMemo(() => generateSyntheticReferenceChart(720, 480), []);
   const [sourceBuffer, setSourceBuffer] = useState<SyntheticImageBuffer>(syntheticChart);
   const [sourceLabel, setSourceLabel] = useState<string>('Synthetic ColorChecker');
+  const [photoExif, setPhotoExif] = useState<ParsedJpegExif | null>(null);
   const [splitPercent, setSplitPercent] = useState<number>(50);
   const [dragging, setDragging] = useState<boolean>(false);
   const [showScoreDetails, setShowScoreDetails] = useState<boolean>(false);
@@ -65,6 +95,14 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
     [sourceBuffer, recipe],
   );
   const score = useMemo(() => scoreRecipe(recipe), [recipe]);
+  const exifPatch = useMemo(
+    () => (photoExif?.hasExif ? exifToRecipePatch(photoExif, recipe) : null),
+    [photoExif, recipe],
+  );
+  const exifSummaryText = useMemo(
+    () => (photoExif?.hasExif ? formatExifSummaryBar(photoExif) : ''),
+    [photoExif],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -119,34 +157,79 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+    event.target.value = '';
+
+    const seq = ++loadSeqRef.current;
+    if (pendingUrlRef.current) {
+      URL.revokeObjectURL(pendingUrlRef.current);
+      pendingUrlRef.current = null;
+    }
+
+    // Parse EXIF in memory alongside image decode; commit BOTH atomically only on decode success
+    const exifPromise = file
+      .arrayBuffer()
+      .then((buf) => parseJpegExif(new Uint8Array(buf)))
+      .catch(() => null);
+
     const objectUrl = URL.createObjectURL(file);
+    pendingUrlRef.current = objectUrl;
     const img = new Image();
+
     img.onload = () => {
+      if (pendingUrlRef.current === objectUrl) {
+        pendingUrlRef.current = null;
+      }
+      if (!mountedRef.current || loadSeqRef.current !== seq) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+
+      let decodedBuffer: SyntheticImageBuffer | null = null;
       try {
         const maxDim = 960;
-        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-        const width = Math.max(1, Math.round(img.naturalWidth * scale));
-        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+        const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+        const height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
         const offscreen = document.createElement('canvas');
         offscreen.width = width;
         offscreen.height = height;
         const ctx = offscreen.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, width, height);
-        const imageData = ctx.getImageData(0, 0, width, height);
-        setSourceBuffer({ width, height, data: imageData.data });
-        setSourceLabel(file.name);
-        onNotify(`Loaded "${file.name}" locally in browser memory.`);
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const imageData = ctx.getImageData(0, 0, width, height);
+          decodedBuffer = { width, height, data: imageData.data };
+        }
       } finally {
         URL.revokeObjectURL(objectUrl);
       }
+
+      void exifPromise.then((parsedExif) => {
+        if (!mountedRef.current || loadSeqRef.current !== seq) return;
+        if (!decodedBuffer) {
+          onNotifyRef.current('Could not decode selected image file.');
+          return;
+        }
+        if (committedUrlRef.current) {
+          URL.revokeObjectURL(committedUrlRef.current);
+          committedUrlRef.current = null;
+        }
+        setSourceBuffer(decodedBuffer);
+        setSourceLabel(file.name);
+        setPhotoExif(parsedExif?.hasExif ? parsedExif : null);
+        onNotifyRef.current(`Loaded "${file.name}" locally in browser memory.`);
+      });
     };
+
     img.onerror = () => {
+      if (pendingUrlRef.current === objectUrl) {
+        pendingUrlRef.current = null;
+      }
       URL.revokeObjectURL(objectUrl);
-      onNotify('Could not decode selected image file.');
+      if (!mountedRef.current || loadSeqRef.current !== seq) return;
+      onNotifyRef.current('Could not decode selected image file.');
     };
+
     img.src = objectUrl;
-    event.target.value = '';
   };
 
   const handleDownloadCube = () => {
@@ -195,8 +278,14 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
               type="button"
               className="cf-btn cf-btn-sm cf-btn-quiet"
               onClick={() => {
+                loadSeqRef.current += 1;
+                if (pendingUrlRef.current) {
+                  URL.revokeObjectURL(pendingUrlRef.current);
+                  pendingUrlRef.current = null;
+                }
                 setSourceBuffer(syntheticChart);
                 setSourceLabel('Synthetic ColorChecker');
+                setPhotoExif(null);
               }}
             >
               <RotateCcw size={14} aria-hidden="true" />
@@ -248,6 +337,36 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
         />
         <span className="cf-mono cf-slider-val">{splitPercent}%</span>
       </div>
+
+      {photoExif?.hasExif && exifSummaryText && (
+        <div className="cf-exif-bar" role="region" aria-label="Detected photo EXIF metadata">
+          <div className="cf-toolbar-group">
+            <span className="cf-mono cf-exif-summary" data-testid="photo-exif-summary">
+              {exifSummaryText}
+            </span>
+            {photoExif.lightingRegime !== 'unknown' && (
+              <span className="cf-badge">{photoExif.lightingRegime.replace('_', ' ')}</span>
+            )}
+          </div>
+          {onApplyExifRecipe && exifPatch?.changed && (
+            <button
+              type="button"
+              className="cf-btn cf-btn-sm cf-btn-primary"
+              onClick={() => {
+                const validated = validateRecipeV1(exifPatch.recipe);
+                if (!validated.ok) {
+                  onNotify(`Could not apply EXIF: ${validated.errors[0] ?? 'invalid recipe'}`);
+                  return;
+                }
+                onApplyExifRecipe(validated.recipe);
+                onNotify(exifPatch.summary);
+              }}
+            >
+              Apply Photo EXIF to Draft
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="cf-score-strip" aria-label="Color physics score summary">
         <div className="cf-score-pills">
