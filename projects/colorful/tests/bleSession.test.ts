@@ -430,4 +430,138 @@ describe('simulated GR IV GATT', () => {
     expect(loadBackup(store, device, 1)).not.toBeNull();
     expect(store.getItem('colorful.gr4.backups.v2.corrupt')).toBe(JSON.stringify([{ bad: true }]));
   });
+
+  it.each(['write', 'restore'] as const)(
+    'self-invalidates on gattserverdisconnected so stale %s never mutates backups or writes to a reconnected Read-Only camera',
+    async (kind) => {
+      const values = new Map<string, Uint8Array>([[GR4_BLE_WHITE_BALANCE, Uint8Array.of(0x01)]]);
+      for (const s of [1, 2, 3] as const) {
+        const data = new Uint8Array(56);
+        data.set([1, 0, s, 0]);
+        data[55] = 255;
+        const name = new Uint8Array(32);
+        name.set([65, 0, 128, s]);
+        values.set(GR4_BLE_SLOT_DATA[s], data);
+        values.set(GR4_BLE_SLOT_NAMES[s], name);
+      }
+
+      let connected = false;
+      const listeners = new Set<() => void>();
+      const shootingWrites: string[] = [];
+      let releaseWbRead: (() => void) | null = null;
+      let notifyWbReadStarted: (() => void) | null = null;
+      const wbReadStarted = new Promise<void>(resolve => { notifyWbReadStarted = resolve; });
+      let gateNextWb = false;
+
+      const device: Gr4Device = {
+        id: 'sim-b4',
+        name: 'GR_IV',
+        addEventListener(type, fn) {
+          if (type === 'gattserverdisconnected') listeners.add(fn);
+        },
+        removeEventListener(type, fn) {
+          if (type === 'gattserverdisconnected') listeners.delete(fn);
+        },
+        gatt: {
+          get connected() { return connected; },
+          async connect() { connected = true; },
+          disconnect() {
+            connected = false;
+            for (const fn of Array.from(listeners)) fn();
+          },
+          async getPrimaryService(service) {
+            if (service === control) {
+              return {
+                async getCharacteristic(uuid) {
+                  if (uuid !== GR4_BLE_DEVICE_NAME) throw Error('Wrong control char');
+                  return {
+                    async readValue() { return new DataView(new ArrayBuffer(0)); },
+                    async writeValueWithResponse() {},
+                  };
+                },
+              };
+            }
+            if (service !== GR4_BLE_SHOOTING_SERVICE) throw Error('Absent');
+            return {
+              async getCharacteristic(uuid) {
+                if (!values.has(uuid)) throw Error('Wrong char');
+                return {
+                  async readValue() {
+                    if (uuid === GR4_BLE_WHITE_BALANCE && gateNextWb) {
+                      gateNextWb = false;
+                      await new Promise<void>(resolve => {
+                        releaseWbRead = resolve;
+                        notifyWbReadStarted?.();
+                      });
+                    }
+                    const bytes = values.get(uuid)!.slice();
+                    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                  },
+                  async writeValueWithResponse(bytes) {
+                    shootingWrites.push(uuid);
+                    values.set(uuid, bytes.slice());
+                  },
+                };
+              },
+            };
+          },
+        },
+      };
+
+      const saved = new Map<string, string>();
+      const store = {
+        getItem: (key: string) => saved.get(key) ?? null,
+        setItem: (key: string, value: string) => { saved.set(key, value); },
+      };
+
+      // Seed a prior backup when testing the restore path
+      const seedSession = await Gr4Session.connect(device);
+      if (kind === 'restore') {
+        await seedSession.unlock(vi.fn());
+        await seedSession.apply(3, action, store, vi.fn());
+        shootingWrites.length = 0;
+      }
+      seedSession.invalidate();
+
+      const session1 = await Gr4Session.connect(device);
+      expect(listeners.size).toBe(1);
+      await session1.unlock(vi.fn());
+
+      const slotAction =
+        kind === 'write'
+          ? action
+          : ({ kind: 'restore', backup: loadBackup(store, device, 3)! } as const);
+
+      const snapshotBefore = saved.get('colorful.gr4.backups.v2');
+      const onBackup = vi.fn();
+      gateNextWb = true;
+      const pendingApply = session1.apply(3, slotAction, store, onBackup);
+      // Wait deterministically for pre-write WB read to park on releaseWbRead
+      await wbReadStarted;
+      expect(releaseWbRead).not.toBeNull();
+
+      // Emit unexpected disconnect -> session1 self-invalidates and detaches its listener
+      device.gatt!.disconnect();
+      expect(session1.isInvalidated()).toBe(true);
+      expect(listeners.size).toBe(0);
+
+      // Reconnect SAME device into a fresh Read-Only-Locked session2
+      const session2 = await Gr4Session.connect(device);
+      expect(device.gatt!.connected).toBe(true);
+      expect(listeners.size).toBe(1);
+
+      // Now resolve stale pre-write WB read from session1
+      releaseWbRead!();
+      await expect(pendingApply).rejects.toThrow('Reconnect the camera first.');
+
+      // Hardware safety assertions: zero characteristic writes, zero backup mutations, session2 intact!
+      expect(shootingWrites).toEqual([]);
+      expect(onBackup).not.toHaveBeenCalled();
+      expect(saved.get('colorful.gr4.backups.v2')).toBe(snapshotBefore);
+      expect(session2.isInvalidated()).toBe(false);
+      expect(listeners.size).toBe(1);
+      session2.invalidate();
+      expect(listeners.size).toBe(0);
+    },
+  );
 });
