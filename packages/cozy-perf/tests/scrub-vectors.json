@@ -9,6 +9,8 @@
     { "in": "at boot (https://example.test/arcade/w/wl.abc.def/index.html:3:1)", "out": "at boot (/arcade/w/<ticket>/index.html:3:1)" },
     { "in": "boot@https://example.test/arcade/w/wl.abc.def/index.html:3:1", "out": "boot@/arcade/w/<ticket>/index.html:3:1" },
     { "in": "/arcade/s/AbC123/play", "out": "/arcade/s/<ticket>/play" },
+    { "in": "arcade/s/AbCdEf1234567890/audio/cat.mp3", "out": "arcade/s/<ticket>/audio/cat.mp3" },
+    { "in": "arcade/w/wl.abc123.def456/audio/cat.mp3", "out": "arcade/w/<ticket>/audio/cat.mp3" },
     { "in": "/arcade/w/%77l.abc.def/x.js", "out": "/arcade/w/<ticket>/x.js" },
     { "in": "next=%2Farcade%2Fw%2Fwl.abcdef.ghijkl", "out": "next=%2Farcade%2Fw%2F<secret>" },
     { "in": "ticket wl.abcdef.ghijkl refused", "out": "ticket <secret> refused" },

@@ -1,11 +1,18 @@
 import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
 import {newTraceId} from '@cozy/perf/trace.mjs';
+import {scrub} from './forensics.js';
 import {sender} from './perfClient.js';
 
 const TICKET = 'cozy.perf.ticket.v1';
 const LOADED = 'cozy.perf.loaded.v1';
 const TICKET_WAIT_MS = 5_000;
 const TRY_AGAIN_MS = 60_000;
+const PLAY_ERROR_CLASSES = new Set(['js_error', 'game_error', 'gpu', 'network', 'bad_data']);
+const SURFACES = new Set(['kids', 'arcade', 'commons', 'game']);
+const TRACE_RE = /^[0-9a-f]{16}$/;
+const GAME_RE = /^(?:_shelf|[a-z0-9][a-z0-9_-]{0,39})$/;
+const BUILD_RE = /^[0-9a-f]{7,40}$/;
+const MAX_PLAY_MS = 86_400_000;
 
 const OUTCOMES = {
   ready: ['ready', 'ready'], painted: ['ready', 'ready'], loaded: ['ready', 'ready'], stuck: ['stuck', 'download'], unsure: ['slow', 'warm'],
@@ -14,6 +21,38 @@ const OUTCOMES = {
 };
 
 const stageFacts = (stages) => Object.fromEntries(Object.entries(stages ?? {}).map(([name, ms]) => [name, Math.round(Math.min(300_000, Math.max(0, ms)))]));
+
+function sanitizeLine(value, max) {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const cleaned = scrub(value.replace(/\r?\n/g, ' '), max);
+  return cleaned || undefined;
+}
+
+function sanitizeStack(value) {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const cleaned = scrub(value, 700);
+  return cleaned || undefined;
+}
+
+function sanitizeAsset(value) {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  let text = value.replace(/\r?\n/g, ' ').trim();
+  if (/^(?:blob|data):/i.test(text)) return scrub(text, 160) || undefined;
+  text = text.replace(/^(?:[a-z][a-z0-9+.-]{0,20}:)?\/\/[^/?#\s]*/i, '');
+  text = text.replace(/[?#].*$/, '');
+  const cleaned = scrub(text, 160);
+  return cleaned || undefined;
+}
+
+function sanitizeBreadcrumbs(values) {
+  if (!Array.isArray(values)) return undefined;
+  const crumbs = values
+    .filter((item) => typeof item === 'string')
+    .slice(-12)
+    .map((item) => sanitizeLine(item, 120))
+    .filter(Boolean);
+  return crumbs.length ? crumbs : undefined;
+}
 
 function recall(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
@@ -93,6 +132,26 @@ export function createReporter(to) {
         nav_type: report.nav_type, retries: report.retries, page_age_s: report.page_age_s, play_ms: report.play_ms,
         build: report.build, ...(status !== 'ready' && forensics),
         ...stageFacts(stages), ...cacheOf({...report, trace}), transfer_bytes: report.transfer_bytes, request_count: report.request_count, cached_count: report.cached_count,
+      };
+      to.emit(Object.fromEntries(Object.entries(event).filter(([, value]) => value !== null && value !== undefined)));
+    },
+    playIncident({api, token, report, forensics} = {}) {
+      if (!to.on || !report) return;
+      auth = {api, token};
+      const event = {
+        trace: typeof report.trace === 'string' && TRACE_RE.test(report.trace) ? report.trace : newTraceId(),
+        stage: 'play',
+        status: 'error',
+        error_class: PLAY_ERROR_CLASSES.has(report.error_class) ? report.error_class : 'game_error',
+        surface: SURFACES.has(report.surface) ? report.surface : 'kids',
+        game: typeof report.game === 'string' && GAME_RE.test(report.game) ? report.game : undefined,
+        play_ms: Number.isFinite(report.play_ms) ? Math.round(Math.min(MAX_PLAY_MS, Math.max(0, report.play_ms))) : undefined,
+        error_detail: sanitizeLine(report.error_detail ?? forensics?.error_detail, 240),
+        stack: sanitizeStack(report.stack ?? forensics?.stack),
+        failed_asset: sanitizeAsset(report.failed_asset ?? forensics?.failed_asset),
+        build: typeof report.build === 'string' && BUILD_RE.test(report.build) ? report.build : undefined,
+        device: sanitizeLine(forensics?.device, 120),
+        breadcrumbs: sanitizeBreadcrumbs(forensics?.breadcrumbs),
       };
       to.emit(Object.fromEntries(Object.entries(event).filter(([, value]) => value !== null && value !== undefined)));
     },
