@@ -47,7 +47,7 @@ const TIERS: [Tier; 5] = [
     Tier { name: "Casual", elo: 1250, about: "Basic heuristics with regular slips" },
     Tier { name: "Intermediate", elo: 1450, about: "1-turn planner with frequent slips" },
     Tier { name: "Planner", elo: 1600, about: "Tuned 1-turn planner, no neural network" },
-    Tier { name: "Neural AI", elo: 1750, about: "Neural network + 16-future opponent lookahead" },
+    Tier { name: "Neural AI", elo: 1675, about: "Neural network + 16-future opponent lookahead" },
 ];
 const TOP_TIER: u64 = TIERS.len() as u64 - 1;
 

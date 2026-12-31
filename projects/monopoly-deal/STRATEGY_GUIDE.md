@@ -25,11 +25,11 @@ This guide covers six formats: Classic and No Mercy (G3071), each with 2, 3 or 4
 | Format | Opening posture | Bank target | #1 opening card | Comeback rate | Biggest trap |
 | --- | --- | --- | --- | ---: | --- |
 | **Classic 2P** | Bank, then lay properties. It is a race. | `$10M+` (winners average `$14.7M`) | Deal Breaker (`+21.7`) | `21.6%` | Hoarding properties in hand (`-10.00`) |
-| **Classic 3P** | Bank, then hold properties until they make a set | `$10M+` (winners average `$13.6M`) | Deal Breaker (`+11.6`) | `18.9%` | Laying properties before you bank (`-11.03`) |
-| **Classic 4P** | Bank, then hold properties until they make a set | `$10M+` (winners average `$15.8M`) | Deal Breaker (`+7.2`) | `17.0%` | Laying properties before you bank (`-6.50`) |
-| **No Mercy 2P** | Bank, then either style. Too close to call. | `$10M+` (winners average `$18.4M`) | Just Say No (`+8.0`) | `30.8%` | Naming Money with Tough Luck (`-11.10`) |
-| **No Mercy 3P** | Either style, with a slight lean to holding | `$10M+` (winners average `$18.0M`) | Tough Luck (`+3.4`) | `22.8%` | Naming Money with Tough Luck (`-10.10`) |
-| **No Mercy 4P** | Bank, lay loose properties, keep your second set hidden | `$10M+` (winners average `$17.1M`) | Tough Luck (`+6.4`) | `21.2%` | Naming Money with Tough Luck (`-5.73`) |
+| **Classic 3P** | Bank, lay loose properties, hide the card that finishes a set | `$10M+` (winners average `$13.6M`) | Deal Breaker (`+11.6`) | `18.9%` | Laying properties before you bank (`-11.17`) |
+| **Classic 4P** | Bank, lay loose properties, hide the card that finishes a set | `$10M+` (winners average `$15.8M`) | Deal Breaker (`+7.2`) | `17.0%` | Laying properties before you bank (`-8.02`) |
+| **No Mercy 2P** | Lay loose properties down. Never hoard. | `$10M+` (winners average `$18.4M`) | Just Say No (`+8.0`) | `30.8%` | Naming Money with Tough Luck (`-11.10`) |
+| **No Mercy 3P** | Lay loose properties, hide the card that finishes a set | `$10M+` (winners average `$18.0M`) | Tough Luck (`+3.4`) | `22.8%` | Naming Money with Tough Luck (`-10.10`) |
+| **No Mercy 4P** | Bank, lay loose properties, hide the card that finishes a set | `$10M+` (winners average `$17.1M`) | Tough Luck (`+6.4`) | `21.2%` | Naming Money with Tough Luck (`-5.73`) |
 
 **How to read it**
 
@@ -45,9 +45,12 @@ This guide covers six formats: Classic and No Mercy (G3071), each with 2, 3 or 4
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | First player wins | `57.1%` | `38.0%` | `29.2%` | `52.5%` | `34.6%` | `26.8%` |
 | Edge over an even share | `+7.1` | `+4.7` | `+4.2` | `+2.5` | `+1.3` | `+1.8` |
-| First to two sets wins | `79.5%` | `60.5%` | `48.9%` | `70.0%` | `52.4%` | `38.3%` |
+| First to reach two sets wins | `82.3%` | `76.7%` | `72.2%` | `77.0%` | `78.9%` | `72.0%` |
+| ...if it does not win that same turn | `80.1%` | `61.7%` | `49.1%` | `71.3%` | `53.2%` | `38.9%` |
 | Average hand | `3.67` cards | `5.91` cards | `5.86` cards | `3.44` cards | `3.67` cards | `3.69` cards |
 | Average game | `15.5` turns | `24.2` turns | `30.2` turns | `16.3` turns | `22.0` turns | `20.2` turns |
+
+**Two sets on the table are worth far less if you have to wait a turn.** At three and four players, most of the players who reach two sets first and win do it in one burst: they lay the third set in the same turn. The ones who stop at two and pass the turn win much less often.
 
 **Going first matters much less in No Mercy.** Our reading is that early sets there run straight into Super Sly Deal, Market Crash, Repossession and Tough Luck.
 
@@ -228,9 +231,83 @@ There is no `$4M` cap figure here for No Mercy 4P.
 
 ## 5. Lay it down or hold it
 
-**Lay properties down in Classic 2P. Hold them in Classic 3P and 4P. In No Mercy the choice matters less, and at four players holding costs you.**
+**It depends on the card. Lay loose properties. With three or four players, hold the card that would finish a set until it is safe or you can win in a burst.**
 
-We tuned a "lay it down" player and a "hold it" player to equal strength in each format. Then we put one of each into a table full of the other. Each cell shows how the lone **holder** did, then how the lone **layer** did.
+"Hold" and "lay" as whole styles both lose. The strongest rule-based player does some of each, and which card it holds is what matters.
+
+### Which card to hold
+
+We stopped real games between 1-Turn Planners at a random turn and played the future twice from the same deck: once making the play this turn, once putting it off for a turn. Above zero means play it now.
+
+| Card you could lay | Classic 2P | Classic 3P | Classic 4P | No Mercy 2P | No Mercy 3P | No Mercy 4P |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Finishes a set | `+1.1 ± 1.0` | `-5.2 ± 0.7` | `-6.0 ± 0.9` | `-1.7 ± 0.8` | `-4.4 ± 1.0` | `-3.9 ± 0.9` |
+| Leaves a set one short | `-0.1 ± 0.6` | `-0.2 ± 0.5` | `-0.5 ± 0.6` | `+0.6 ± 0.6` | `-0.1 ± 0.8` | `+0.1 ± 0.8` |
+| Loose, set still far off | `+0.5 ± 0.4` | `+0.3 ± 0.4` | `+0.3 ± 0.5` | `+0.9 ± 0.5` | `+1.1 ± 0.7` | `+0.3 ± 0.5` |
+| Wild on a two-card color | `-1.4 ± 1.3` | `-4.4 ± 1.0` | `-3.8 ± 1.2` | `+0.2 ± 1.1` | `-1.3 ± 1.4` | `-2.5 ± 1.3` |
+
+A wild counts in the last row unless it finishes the set.
+
+### When to finish a set
+
+| Situation | Classic 2P | Classic 3P | Classic 4P | No Mercy 2P | No Mercy 3P | No Mercy 4P |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| First set, big steal still out, no Just Say No | `+0.7 ± 1.8` | `-12.2 ± 1.3` | `-12.9 ± 1.6` | `-2.4 ± 1.2` | `-4.9 ± 1.3` | `-5.1 ± 1.3` |
+| The same, holding Just Say No | `+3.7 ± 3.6` | `-1.9 ± 2.2` | `-4.2 ± 2.6` | `-0.1 ± 2.0` | `-4.4 ± 2.4` | `-1.0 ± 1.7` |
+| First set, both Deal Breakers seen, no Just Say No | | `+2.8 ± 3.1` | `+2.8 ± 3.2` | | | |
+| Second set | `+1.4 ± 1.5` | `+1.8 ± 1.7` | `-0.6 ± 2.7` | `+0.8 ± 1.3` | `-2.2 ± 2.7` | `-1.6 ± 1.8` |
+| A rival already has two sets | `+1.2 ± 1.8` | `+1.1 ± 1.4` | `+0.2 ± 1.7` | `-2.3 ± 1.7` | `-2.7 ± 2.8` | `-3.3 ± 2.6` |
+
+The first four rows are spots where no rival has two sets. "Big steal still out" means two or more copies of Deal Breaker, Super Sly Deal, Market Crash or Repossession that you have not seen.
+
+1. **Count the Deal Breakers in Classic.** There are two. While both are unseen, your first full set is the best target at the table. Once both are gone, the cost disappears.
+2. **A Just Say No removes most of the danger in Classic 3P**, and some of it in 4P.
+3. **Your second set is different.** By then the cost is too small for us to measure, and in Classic 2P and 3P the lean is to lay it.
+4. **In Classic 2P, just finish it.** It is a race, and one rival is less likely to hold the steal.
+
+### How much to hold
+
+We changed only how much one Planner values properties in its hand, and sat it with normal Planners.
+
+| | Classic 2P | Classic 3P | Classic 4P | No Mercy 2P | No Mercy 3P | No Mercy 4P |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Properties the best version keeps at turn end | `1.5` | `3.3` | `3.4` | `1.0` | `1.5` | `1.0` |
+| Lays almost everything | `-6.6 ± 1.1` | `-16.1 ± 0.9` | `-8.0 ± 0.8` | `-0.4 ± 1.1` | `-2.3 ± 1.1` | `-1.4 ± 0.8` |
+| Never lays until it wins or must discard | `-13.0 ± 1.0` | `-3.2 ± 0.9` | `-3.2 ± 0.8` | `-14.8 ± 1.2` | `-7.2 ± 1.1` | `-4.2 ± 0.8` |
+
+### Why hoarding loses
+
+We played the same deals with a hoarder and a normal Planner in the same seat, and counted what changed.
+
+- **It wastes plays.** In Classic 2P a hoarder leaves `5.7` plays unused each game against `0.6`. In No Mercy 2P it is `8.9` against `1.7`.
+- **It collects less and pays more.** In Classic 2P it takes in about `$2M` less and pays out about `$2.4M` more. Cards in hand earn no rent.
+- **It is ready but too slow.** Three plays a turn is not enough to lay three sets at once. A hoarder loses with three sets' worth of cards already in hand in `4%` to `5%` of Classic games. A normal player does in `0.2%` (2P) to `2.5%` (3P).
+- **It saves less than you would think.** In Classic it avoids about `0.1` to `0.2` stolen properties a game. In No Mercy it saves about `1` or more, but still finishes later and loses more games.
+
+Steals are what make holding worth anything. With every steal removed from a No Mercy deck, the hoarder loses `13` to `26` points instead of `5` to `15`.
+
+### Does it work as a habit?
+
+Only if you plan the finish. We gave plain habits to players of different strength over fresh full games.
+
+| Habit | Player | Classic 2P | Classic 3P | Classic 4P | No Mercy 2P | No Mercy 3P | No Mercy 4P |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Always finish a set at once | Planner | `-0.1 ± 0.5` | `-4.6 ± 0.8` | `-5.4 ± 0.7` | `-1.7 ± 0.8` | `-4.5 ± 0.9` | `-3.2 ± 0.6` |
+| Always finish a set at once | Neural AI | `+0.8 ± 1.1` | `-7.7 ± 2.9` | `-7.5 ± 3.4` | `-3.9 ± 2.0` | `-4.7 ± 2.7` | `-5.2 ± 2.7` |
+| Always finish a set at once | Casual | `+1.0 ± 1.0` | `+1.3 ± 0.9` | `+1.3 ± 0.8` | `+1.2 ± 1.0` | `+1.2 ± 0.9` | `+0.7 ± 0.7` |
+| Hide the finisher, change nothing else | Casual | `-0.6 ± 0.9` | `+0.3 ± 0.7` | `-0.4 ± 0.6` | `-1.3 ± 0.9` | `0.0 ± 0.7` | `-0.4 ± 0.6` |
+| Hide the finisher, and never end a turn while a loose property can be laid | Casual | `+1.9 ± 1.0` | `+1.7 ± 0.9` | `+1.2 ± 0.8` | `+1.9 ± 1.1` | `+1.8 ± 0.9` | `+1.6 ± 0.8` |
+
+The Planner and Neural AI rows are against Planners. The Casual rows are against other Casual players.
+
+- **New players: use all your plays first.** Hiding a card gains nothing if you do not use it for a big turn later. Laying every loose property gains at every table.
+- **Stronger players: hide the finisher.** The better you plan, the more it costs you to show a full set early.
+
+These are bots. No human games have been recorded yet, so we cannot say where most people fall between those rows.
+
+### What holding depends on
+
+An earlier test tuned a player who leans toward holding and one who leans toward laying to equal strength, then put one of each into a table full of the other. The "holder" is selective, not a hoarder. Each cell shows how the lone **holder** did, then how the lone **layer** did.
 
 | Deck | Classic 2P | Classic 3P | Classic 4P | No Mercy 2P | No Mercy 3P | No Mercy 4P |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -243,25 +320,21 @@ We tuned a "lay it down" player and a "hold it" player to equal strength in each
 
 Draw cards are Pass Go, Pass Go, Go Go! and Go Again.
 
-**What this tells you**
-
 1. **Steals are the reason to hold.** Take out every steal, or every draw card, and Classic 3P and 4P both flip to laying down.
-2. **Rent is not the reason to hold.** Take out rent and laying down does worse in Classic 3P and in No Mercy 3P and 4P. Classic 4P barely moves (`-2.35` to `-2.45`).
-3. **Tough Luck punishes full hands in No Mercy.** Take it out and holding wins at both 3P and 4P.
-4. **Classic 2P is a race.** Hoarding properties there loses `-10.00 ± 1.36`.
-5. **In No Mercy 4P, lay loose properties and hide your second set.** Holding everything loses `-1.50 ± 1.22` against players who lay cards down. A lone layer among holders did not gain either (`-0.90`), so this is a lean.
-
-**A deeper search agreed on Classic.** With 48 simulated games per decision, laying down won in Classic 2P (`+4.75`), and holding won in 3P (`+2.83`) and 4P (`+1.88`). No Mercy 2P stayed too close to call. Laying down lost in No Mercy 3P (`-3.33`), and holding lost in No Mercy 4P (`-1.75`).
+2. **Rent is not the reason to hold.** Take out rent and laying down does worse in Classic 3P and in No Mercy 3P and 4P.
+3. **Tough Luck punishes full hands in No Mercy.** Take it out and leaning toward holding wins at both 3P and 4P.
 
 ### Bank before you lay
 
 Choosing to lay properties early is not the same as laying them before you have any cash.
 
-| Habit | Classic 2P | Classic 3P | Classic 4P | No Mercy 2P | No Mercy 4P |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Always bank first | `+0.93` | `+0.57` | `+0.50` | `+0.70` | `+1.00` |
+| Habit | Classic 2P | Classic 3P | Classic 4P | No Mercy 2P | No Mercy 3P | No Mercy 4P |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Always bank first | `+0.7` | `+0.4` | `-0.1` | `-0.2` | `0.0` | `-0.1` |
 
-Always laying properties first loses in all six formats, by as much as `-11.03 ± 1.27` in Classic 3P and `-6.50 ± 1.22` in Classic 4P.
+**Banking before every property is not a proven gain.** An earlier run showed `+0.5` to `+1.0`. A recheck on fresh deals put it at about zero, and at Classic tables where everyone is the Neural AI it lost `3.1 ± 2.1` (3P) and `5.0 ± 2.8` (4P). Bank early because cash keeps you out of trouble, not because the order itself wins games.
+
+Always laying properties before you bank is worse. It loses `6.0 ± 0.9`, `11.2 ± 0.9` and `8.0 ± 0.8` in Classic 2P, 3P and 4P, and `2.6 ± 1.0` in No Mercy 3P. In No Mercy 2P and 4P the recheck could not tell it from zero.
 
 ---
 
@@ -370,14 +443,14 @@ A big steal is Deal Breaker, Super Sly Deal, Repossession or Market Crash.
 | **5** | Sly Deal (`+5.8`) | Just Say No (`+2.9`) | Red/Yellow Rent (`+2.8`) | Repossession (`+3.7`) | Pass Go, Go Go! (`+2.2`) | Go Again (`+3.1`) |
 | **6** | It's My Birthday (`+2.3`) | Rainbow Wild (`+2.9`) | Rainbow Wild (`+2.6`) | Yoink! (`+2.5`) | Any-color Double Rent (`+2.0`) | Just Say No (`+2.7`) |
 | **7** | Light Blue/Brown Wild (`+2.2`) | Sly Deal (`+2.4`) | Pink/Orange Rent (`+2.5`) | Market Crash (`+2.3`) | Yoink! (`+1.6`) | Any-color Rent (`+2.3`) |
-| **Also** | `$1M` is worst (`-4.1`) | House is worst (`-3.9`) | Just Say No `-0.9`, any-color Rent `-3.1` | Deal Breaker is 8th (`+2.0`), Rainbow Wild `-1.6` | Utility `-2.9` | |
+| **Also** | `$1M` is worst (`-4.1`) | House is worst (`-3.9`) | Just Say No `+1.1`, any-color Rent `-3.1` | Deal Breaker is 8th (`+2.0`), Rainbow Wild `-1.6` | Utility `-2.9` | |
 
 **Why the values flip**
 
 - **Deal Breaker** is the only card that takes a full set in Classic. No Mercy has several set-breakers and more Just Say Nos to stop yours.
 - **Rainbow Wild** is a liability in No Mercy because Super Sly Deal sweeps up every Rainbow Wild, whichever color is called.
 - **Any-color Rent** charges one player in Classic and every opponent in No Mercy. In 4P it goes from `-3.1` to `+2.3`.
-- **Just Say No** drops from `+11.3` in Classic 2P to `-0.9` in Classic 4P. One shield stops one of three rivals.
+- **Just Say No** drops from `+11.3` in Classic 2P to `+1.1 ± 0.7` in Classic 4P. One shield stops one of three rivals.
 
 ---
 
