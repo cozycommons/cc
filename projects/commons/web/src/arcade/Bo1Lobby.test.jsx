@@ -24,6 +24,12 @@ import Bo1Lobby, { buildBo1LaunchUrl } from './Bo1Lobby.jsx';
 import { readProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { savedGame, stat } from './bo1SavedGame.fixture.js';
 
+// The lobby shows before its map list has loaded, and its Play buttons stay off until then.
+async function onceEnabled(name) {
+  await waitFor(() => expect(screen.getByRole('button', { name })).toBeEnabled());
+  return screen.getByRole('button', { name });
+}
+
 /** Runs the page's own timers ahead in small steps until `check` holds, instead of waiting for them. */
 async function skipUntil(check) {
   for (let step = 0; step < 60 && !check(); step += 1) await act(() => vi.advanceTimersByTimeAsync(100));
@@ -216,7 +222,7 @@ describe('Bo1Lobby', () => {
     fireEvent.change(screen.getByRole('combobox', { name: 'Bots' }), { target: { value: '6' } });
     fireEvent.change(screen.getByRole('combobox', { name: 'Bot difficulty' }), { target: { value: 'hard' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play Multiplayer' }));
+    fireEvent.click(await onceEnabled('Play Multiplayer'));
     await waitFor(() => {
       const post = fetchMock.mock.calls.find(([url, opts]) => url.endsWith('/arcade/bo1/rooms') && opts?.method === 'POST');
       expect(JSON.parse(post[1].body)).toEqual({
@@ -245,7 +251,7 @@ describe('Bo1Lobby', () => {
     expect([bots.options[0].textContent, bots.options.length]).toEqual(['1 bot', 17]);
     expect(screen.getByText('+ 9 bots')).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Bot difficulty' }).value).toBe('hard');
-    fireEvent.click(screen.getByRole('button', { name: 'Play Multiplayer' }));
+    fireEvent.click(await onceEnabled('Play Multiplayer'));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('bots')).toBe('9');
 
@@ -272,7 +278,7 @@ describe('Bo1Lobby', () => {
     expect(screen.getByText('10.36.0.2')).toBeTruthy();
     expect(screen.getByText(/starts when all 2 of you are in/)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    fireEvent.click(await onceEnabled('Play Zombies'));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(fetch.mock.calls.some(([url, options]) => url.endsWith('/rooms/zm-a1b2c3/launch') && options.method === 'POST')).toBe(true);
     const launched = new URL(navigateTo.mock.calls[0][0]);
@@ -307,7 +313,7 @@ describe('Bo1Lobby', () => {
       json: async () => (url.endsWith('/arcade/bo1/meta') ? META : url.endsWith('/arcade/bo1/rooms') ? { rooms: [] } : room),
     })));
     const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
-    fireEvent.click(await screen.findByRole('button', { name: 'Play Zombies' }));
+    fireEvent.click(await onceEnabled('Play Zombies'));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(new URL(navigateTo.mock.calls[0][0]).origin).toBe('https://bo1.cozycommons.dev');
   });
@@ -330,7 +336,7 @@ describe('Bo1Lobby', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Zombies' }));
     expect(await screen.findByRole('radio', { name: /Kino der Toten\s*Best round 24/ })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Dead Ops Arcade' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    fireEvent.click(await onceEnabled('Play Zombies'));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
     const launched = new URL(navigateTo.mock.calls[0][0]);
     expect(new URLSearchParams(launched.hash.slice(1)).get('profile_token')).toBe('wp.zombies');
@@ -375,7 +381,7 @@ describe('Bo1Lobby', () => {
     await screen.findByText('Mason');
     await waitFor(() => expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull());
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    fireEvent.click(await onceEnabled('Play Zombies'));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(warmed).toEqual([{ mode: room.settings.mode, map: room.settings.map }]);
   });
@@ -414,8 +420,9 @@ describe('Bo1Lobby', () => {
     await screen.findByText('Mason');
     await waitFor(() => expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull());
 
+    const play = await onceEnabled('Play Zombies');
     const timers = vi.spyOn(globalThis, 'setTimeout');
-    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    fireEvent.click(play);
     expect((await screen.findByRole('button', { name: 'Opening Black Ops…' })).disabled).toBe(true);
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1), { timeout: 3000 });
     expect(timers.mock.calls.some(([, ms]) => ms === 1500)).toBe(false);
@@ -460,8 +467,9 @@ describe('Bo1Lobby', () => {
     await screen.findByText('Mason');
     await waitFor(() => expect(screen.queryByText(/not in your Cozy Fridge yet/i)).toBeNull());
     // The pageshow listener is installed by an effect after navigateTo returns.
+    const play = await onceEnabled('Play Zombies');
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+      fireEvent.click(play);
     });
     expect(navigateTo).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Opening Black Ops…' }).disabled).toBe(true);
@@ -507,9 +515,10 @@ describe('Bo1Lobby', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Zombies' }));
     await skipUntil(() => warmCount);
     expect(warmCount).toBe(1);
+    const play = await onceEnabled('Play Zombies');
     try {
       playing = true;
-      fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+      fireEvent.click(play);
       await waitFor(() => expect(pending).toEqual(new Set(['token', 'rooms'])));
       opening.resolve();
       await waitFor(() => expect(pending).toEqual(new Set(['launch', 'start'])));
@@ -548,7 +557,7 @@ describe('Bo1Lobby', () => {
     const navigateTo = renderAt('/arcade/bo1/mp-a1b2c3');
     await screen.findByText('Mason');
     fireEvent.click(screen.getByRole('tab', { name: 'Loadouts' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open the game’s editor' }));
+    fireEvent.click(await onceEnabled('Open the game’s editor'));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('match')).toBe('classes');
     expect(fetch.mock.calls.some(([url]) => url.endsWith('/start'))).toBe(false);
@@ -730,8 +739,9 @@ describe('Bo1Lobby', () => {
     stubRooms(() => ({ ok: true, json: async () => makeRoom({ relay: { url: `wss://play.example.test/relay?ticket=${ticket}` } }) }));
     const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
     await screen.findByText('Mason');
+    const play = await onceEnabled('Play Zombies');
     ticket = 'fresh';
-    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    fireEvent.click(play);
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('ws')).toContain('ticket=fresh');
   });
@@ -741,9 +751,10 @@ describe('Bo1Lobby', () => {
     stubRooms(() => ({ ok: true, json: async () => makeRoom() }));
     const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
     await screen.findByText('Mason');
+    const play = await onceEnabled('Play Zombies');
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+      fireEvent.click(play);
       await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
       cleanup();
       expect(vi.getTimerCount()).toBe(0);
@@ -760,8 +771,9 @@ describe('Bo1Lobby', () => {
     const posts = stubRooms(() => (open ? { ok: true, json: async () => room } : gone));
     const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
     await screen.findByText('Mason');
+    const play = await onceEnabled('Play Zombies');
     open = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    fireEvent.click(play);
     expect(await screen.findByText('This room closed')).toBeTruthy();
     expect(navigateTo).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Open a new room' }));
@@ -859,8 +871,9 @@ describe('Bo1Lobby', () => {
       : { ok: false, status: 502, json: async () => ({}) }));
     const navigateTo = renderAt('/arcade/bo1/zm-a1b2c3');
     await screen.findByText('Mason');
+    const play = await onceEnabled('Play Zombies');
     healthy = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+    fireEvent.click(play);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toMatch(/^Request failed\. CZ-[0-9A-Z]{4}-[0-9A-Z]{4} · \d\d:\d\d UTC · build /);
     expect(screen.getByRole('button', { name: 'Copy photo code' })).toBeTruthy();
@@ -1261,7 +1274,7 @@ describe('Black Ops files in a room', () => {
     renderAt('/arcade/bo1/mp-1a2b3c');
     expect(await screen.findByText('Getting map 64%')).toBeTruthy();
     expect(screen.getByText('Woods is still getting the map (64%). You can start now, and they join when it has loaded.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Play Multiplayer' }).disabled).toBe(false);
+    await onceEnabled('Play Multiplayer');
   });
 
   it('shows the host when a friend has the map', async () => {
@@ -1323,6 +1336,7 @@ describe('Black Ops files in a room', () => {
     renderAt('/arcade/bo1/mp-1a2b3c');
     expect(await screen.findByText('Woods')).toBeTruthy();
     await screen.findByText(/ready in your Cozy Fridge/i);
+    await onceEnabled('Play Multiplayer');
     expect(screen.queryByTitle('Black Ops files')).toBeNull();
     expect(screen.queryByRole('button', { name: /maps ready/ })).toBeNull();
   });
@@ -1379,7 +1393,7 @@ describe('Black Ops files in a room', () => {
       const picker = await screen.findByLabelText(/Local players/i);
       expect(screen.getByText(/2 controllers/i)).toBeTruthy();
       fireEvent.change(picker, { target: { value: '2' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Play Zombies' }));
+      fireEvent.click(await onceEnabled('Play Zombies'));
       await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
       const roomCreate = posted.find(({ url }) => url.endsWith('/arcade/bo1/rooms'));
       expect(roomCreate.body.local_players).toBe(2);
