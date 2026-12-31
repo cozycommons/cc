@@ -86,7 +86,8 @@ export const colorfulBridge: ColorfulBridge = {
     if (response) {
       const data = (await response.json()) as { recipes?: StoredRecipe[] };
       if (!Array.isArray(data.recipes)) throw new Error('Invalid local library response.');
-      return data.recipes;
+      const localIds = new Set(data.recipes.map((item) => item.id));
+      return [...data.recipes, ...starterRecords().filter((item) => !localIds.has(item.id))];
     }
     onWarning?.('Local server unavailable. Showing recipes stored in this browser.');
     const localSaved = readLocalCache();

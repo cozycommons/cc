@@ -50,4 +50,38 @@ describe('library bridges', () => {
     await expect(local.saveRecipe(recipe)).rejects.toThrow('Quota exceeded');
     expect(await local.listRevisions(recipe.id)).toEqual(revisions);
   });
+
+  it('merges starter recipes alongside server-saved recipes when local loopback is connected', async () => {
+    const saved = {
+      id: 'local-custom-1',
+      recipe: { ...STARTER_RECIPES[0], id: 'local-custom-1', name: 'Local Custom' },
+      fingerprint: 'rv1:0000000000000000',
+      source: 'local',
+      revisionCount: 1,
+      shareToken: null,
+      createdAt: '2026-12-31T00:00:00.000Z',
+      updatedAt: '2026-12-31T00:00:00.000Z',
+    };
+    const starterOverride = {
+      ...saved,
+      id: STARTER_RECIPES[0].id,
+      recipe: { ...STARTER_RECIPES[0], name: 'Overridden Starter' },
+    };
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(Response.json({ recipes: [] }))
+      .mockResolvedValueOnce(Response.json({ recipes: [saved, starterOverride] })));
+
+    const warn = vi.fn();
+    const emptyServer = await local.listRecipes(warn);
+    expect(warn).not.toHaveBeenCalled();
+    expect(emptyServer.map(item => item.id)).toEqual(STARTER_RECIPES.map(r => r.id));
+
+    const merged = await local.listRecipes(warn);
+    expect(merged.map(item => item.id)).toEqual([
+      'local-custom-1',
+      STARTER_RECIPES[0].id,
+      ...STARTER_RECIPES.slice(1).map(r => r.id),
+    ]);
+    expect(merged[1].recipe.name).toBe('Overridden Starter');
+  });
 });
