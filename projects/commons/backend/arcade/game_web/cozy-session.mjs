@@ -18,16 +18,18 @@ export function parseProfileHash(hash = '') {
   return { token, remainingHash: rest ? '#' + rest : '', clean };
 }
 
-export function captureProfileToken({ storage, location, history, storageKey }) {
-  const { token, remainingHash, clean } = parseProfileHash(location.hash);
+export function captureProfileToken({ storage, location, history, hash = location.hash, storageKey }) {
+  const { token } = parseProfileHash(hash);
+  const { remainingHash, clean } = parseProfileHash(location.hash);
   if (clean) {
     try {
       history.replaceState(history.state ?? null, '', location.pathname + location.search + remainingHash);
     } catch { /* A sandbox may deny history changes. */ }
   }
   try {
-    if (token) storage.setItem(storageKey, token);
-    return token || storage.getItem(storageKey) || '';
+    const store = typeof storage === 'function' ? storage() : storage;
+    if (token) store.setItem(storageKey, token);
+    return token || store.getItem(storageKey) || '';
   } catch {
     return token;
   }
@@ -47,7 +49,8 @@ export function decodeProfileTokenClaims(token) {
 }
 
 export function profileTokenName(token) {
-  return decodeProfileTokenClaims(token)?.name || '';
+  const claims = decodeProfileTokenClaims(token);
+  return typeof claims?.name === 'string' ? claims.name : '';
 }
 
 export function formatBytes(n) {

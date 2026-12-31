@@ -29,12 +29,10 @@ export async function fetchWithRetry(url, init = {}, {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     signal?.throwIfAborted();
     let wait = delay;
+    let response;
     try {
-      const response = await fetchFn(url, init);
-      if (signal?.aborted) {
-        discard(response.body);
-        signal.throwIfAborted();
-      }
+      response = await fetchFn(url, init);
+      signal?.throwIfAborted();
       if (!retry.has(response.status)) {
         const result = await read(response);
         signal?.throwIfAborted();
@@ -42,14 +40,15 @@ export async function fetchWithRetry(url, init = {}, {
       }
       discard(response.body);
       cause = Object.assign(new Error(`HTTP ${response.status}`), { status: response.status });
-      const after = response.headers.get('Retry-After');
+      const after = response.headers.get('Retry-After')?.trim();
       if (after) {
         const ms = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
-        if (ms >= 0) wait = Math.min(ms, maxDelayMs ?? 10000);
+        if (ms >= 0) wait = Math.min(Math.max(delay, ms), maxDelayMs ?? 10000);
       }
     } catch (error) {
+      if (response && !response.bodyUsed && !response.body?.locked) discard(response.body);
       signal?.throwIfAborted();
-      if (error.final) throw error;
+      if (error?.final) throw error;
       cause = error;
     }
     if (attempt === maxAttempts) break;
@@ -69,12 +68,14 @@ function rangeStart(header, size) {
 }
 
 // With an initial response the caller owns whole-file restarts and shares the
-// budget across them. Otherwise connect receives { received, headers } from byte 0.
+// budget across them. Verify a checksum unless etag is 'strong'.
 export function openResumableStream({
   connect, initialResponse, size, name = 'File', signal, retryMs = 500, maxTries = 6, maxBreaks = 30,
-  requireStrongEtag = false, checkEtag = true, wanted = () => true, onBytes, onPart, pause = pauseFor,
+  etag = 'match', wanted = () => true, onBytes, onPart, pause = pauseFor,
   used = { breaks: 0, thrownAway: 0 },
 }) {
+  if (!Number.isSafeInteger(size) || size < 0) throw new RangeError('Invalid file size');
+  if (!['strong', 'match', 'ignore'].includes(etag)) throw new RangeError('Invalid ETag policy');
   const preopened = Boolean(initialResponse);
   const changed = preopened ? { restart: true } : { final: true };
   let first = initialResponse;
@@ -99,7 +100,7 @@ export function openResumableStream({
 
   async function open() {
     const headers = received ? { Range: `bytes=${received}-` } : {};
-    const response = first ?? await connect(preopened ? headers : { received, headers });
+    const response = first ?? await connect({ received, headers, signal: stop.signal });
     first = null;
     if (closed) {
       discard(response.body);
@@ -109,17 +110,22 @@ export function openResumableStream({
     if (!response.ok) {
       discard(body);
       throw Object.assign(new Error(`Failed to fetch ${name} (HTTP ${status})`), {
-        status, final: !failures || (status < 500 && status !== 429),
+        status, final: status < 500 && status !== 429,
       });
     }
-    const etag = response.headers.get('ETag');
+    if (!body) {
+      if (received < size) throw new Error(`${name} arrived incomplete.`);
+      cancel();
+      return;
+    }
+    const nextTag = response.headers.get('ETag');
     const from = status === 206 ? rangeStart(response.headers.get('Content-Range'), size) : 0;
-    const mismatch = received && tag !== etag && (requireStrongEtag || (checkEtag && tag && etag));
+    const mismatch = received && tag !== nextTag && (etag === 'strong' || (etag === 'match' && tag && nextTag));
     if (mismatch || (from !== received && from !== 0)) {
       discard(body);
       throw Object.assign(new Error(`${name} changed during the download.`), changed);
     }
-    if (!received) tag = etag;
+    if (!received) tag = nextTag;
     skip = received - from;
     used.thrownAway += skip;
     if (used.thrownAway > size) {
@@ -141,21 +147,26 @@ export function openResumableStream({
         if (closed) continue;
         if (part.done && received < size) throw new Error(`${name} arrived incomplete.`);
       } catch (error) {
-        discard(reader);
-        reader = null;
         signal?.throwIfAborted();
         if (closed) return { done: true };
+        if (reader && received === size) {
+          cancel();
+          return { done: true };
+        }
+        discard(reader);
+        reader = null;
         if (error.status === 416) Object.assign(error, { final: false, restart: true });
-        if (received && requireStrongEtag && (!tag || tag.startsWith('W/'))) error.final = true;
+        if (received && etag === 'strong' && (!tag || tag.startsWith('W/'))) error.final = true;
         used.breaks++;
         failures++;
         if (used.breaks > maxBreaks || failures >= maxTries) error.spent = true;
-        if (error.final || error.restart || error.spent || (preopened && !received) || !wanted()) {
+        if (error.final || error.restart || error.spent || !connect || !wanted()) {
           cancel();
           throw error;
         }
         await pause(retryMs * 2 ** (failures - 1), stop.signal);
         signal?.throwIfAborted();
+        if (closed) return { done: true };
         if (!wanted()) {
           cancel();
           throw error;
@@ -174,7 +185,8 @@ export function openResumableStream({
       const value = known ? part.value.subarray(known) : part.value;
       if (received + value.byteLength > size) {
         cancel();
-        throw Object.assign(new Error(`${name} exceeded its expected size.`), changed);
+        used.breaks += 1;
+        throw Object.assign(new Error(`${name} exceeded its expected size.`), changed, { spent: used.breaks > maxBreaks });
       }
       received += value.byteLength;
       failures = 0;

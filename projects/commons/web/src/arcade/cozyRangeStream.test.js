@@ -42,7 +42,7 @@ it('opens lazily and finishes without reconnecting', async () => {
   const stream = openResumableStream({ connect, size: 4 });
   expect(connect).not.toHaveBeenCalled();
   expect(await collect(stream)).toEqual([1, 2, 3, 4]);
-  expect(connect).toHaveBeenCalledExactlyOnceWith({ received: 0, headers: {} });
+  expect(connect).toHaveBeenCalledExactlyOnceWith({ received: 0, headers: {}, signal: expect.any(AbortSignal) });
   expect((await stream.read()).done).toBe(true);
 });
 
@@ -50,9 +50,9 @@ it('resumes a dropped reader from its first missing byte with the same strong ET
   const connect = vi.fn()
     .mockReturnValueOnce(reply([[1, 2], new Error('drop')]))
     .mockReturnValueOnce(reply([[3, 4]], { from: 2 }));
-  const stream = openResumableStream({ connect, size: 4, pause, requireStrongEtag: true });
+  const stream = openResumableStream({ connect, size: 4, pause, etag: 'strong' });
   expect(await collect(stream)).toEqual([1, 2, 3, 4]);
-  expect(connect).toHaveBeenLastCalledWith({ received: 2, headers: { Range: 'bytes=2-' } });
+  expect(connect).toHaveBeenLastCalledWith({ received: 2, headers: { Range: 'bytes=2-' }, signal: expect.any(AbortSignal) });
 });
 
 it('recovers short EOF and counts only new bytes when a server starts over', async () => {
@@ -61,7 +61,7 @@ it('recovers short EOF and counts only new bytes when a server starts over', asy
   const connect = vi.fn(() => reply([[1], [2, 3, 4]]));
   const stream = openResumableStream({ initialResponse: reply([[1, 2]]), connect, size: 4, used, pause, onPart, onBytes });
   expect(await collect(stream.getReader())).toEqual([1, 2, 3, 4]);
-  expect(connect).toHaveBeenCalledExactlyOnceWith({ Range: 'bytes=2-' });
+  expect(connect).toHaveBeenCalledExactlyOnceWith({ received: 2, headers: { Range: 'bytes=2-' }, signal: expect.any(AbortSignal) });
   expect(used).toEqual({ breaks: 1, thrownAway: 2 });
   expect(onPart).toHaveBeenCalledTimes(3);
   expect(onBytes.mock.calls).toEqual([[2], [2]]);
@@ -83,7 +83,7 @@ it.each(['weak', 'changed', 'offset', 'malformed'])('refuses an unsafe resume (%
   const next = reply([[3, 4]], { from: kind === 'offset' ? 3 : 2, etag: kind === 'changed' ? '"v2"' : tag });
   if (kind === 'malformed') next.headers.delete('Content-Range');
   const connect = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(next);
-  await expect(collect(openResumableStream({ connect, size: 4, pause, requireStrongEtag: true })))
+  await expect(collect(openResumableStream({ connect, size: 4, pause, etag: 'strong' })))
     .rejects.toMatchObject({ final: true });
   if (kind === 'weak') expect(connect).toHaveBeenCalledOnce();
 });
@@ -135,7 +135,7 @@ it('caps Retry-After, backs off on dropped reads, and stops on success', async (
   const fetchFn = vi.fn()
     .mockResolvedValueOnce(new Response(null, { status: 503, headers: { 'Retry-After': '90' } }))
     .mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValue(new Response('ok'));
+    .mockImplementation(() => new Response('ok'));
   const read = vi.fn().mockRejectedValueOnce(new Error('short')).mockImplementation(response => response.text());
   const waits = [];
   const onWaiting = vi.fn();
@@ -167,14 +167,16 @@ it('aborts a retry in backoff without another fetch', async () => {
   expect(fetchFn).toHaveBeenCalledOnce();
 });
 
-it('cancels a pending retry and makes no more connections', async () => {
+it('finishes a cancelled retry even when the download is no longer wanted', async () => {
   vi.useFakeTimers();
   const connect = vi.fn(() => reply([[1, 2]]));
-  const stream = openResumableStream({ connect, size: 4 });
+  let wanted = true;
+  const stream = openResumableStream({ connect, size: 4, wanted: () => wanted });
   await stream.read();
   const pending = stream.read();
   await vi.advanceTimersByTimeAsync(0);
   expect(vi.getTimerCount()).toBe(1);
+  wanted = false;
   await stream.cancel();
   expect(await pending).toEqual({ done: true });
   expect(connect).toHaveBeenCalledOnce();
@@ -182,7 +184,7 @@ it('cancels a pending retry and makes no more connections', async () => {
 
 it('allows a checksum-verified caller to opt out of tag comparison', async () => {
   const stream = openResumableStream({
-    initialResponse: reply([[1, 2]]), size: 4, pause, checkEtag: false,
+    initialResponse: reply([[1, 2]]), size: 4, pause, etag: 'ignore',
     connect: () => reply([[3, 4]], { from: 2, etag: '"new"' }),
   });
   expect(await collect(stream)).toEqual([1, 2, 3, 4]);
@@ -207,4 +209,89 @@ it('backs off until the consecutive retry budget runs out or the download is unw
   const unwanted = openResumableStream({ connect, size: 4, wanted: () => false, pause: ms => waits.push(ms) });
   await expect(unwanted.read()).rejects.toThrow('offline');
   expect(waits).toHaveLength(2);
+});
+
+it.each([undefined, -1, 0.5, Number.MAX_SAFE_INTEGER + 1])('rejects invalid size %s before opening', size => {
+  expect(() => openResumableStream({ size })).toThrow(RangeError);
+});
+
+it('accepts a null body only for an empty file', async () => {
+  const connect = () => new Response(null, { status: 204 });
+  expect(await collect(openResumableStream({ connect, size: 0 }))).toEqual([]);
+  await expect(openResumableStream({ connect, size: 1, maxTries: 1 }).read()).rejects.toThrow(/incomplete/);
+});
+
+it.each([429, 502, 503, 504])('retries an initial HTTP %i from byte zero', async status => {
+  const connect = vi.fn().mockReturnValueOnce(new Response(null, { status })).mockReturnValueOnce(reply([[1]]));
+  expect(await collect(openResumableStream({ connect, size: 1, pause }))).toEqual([1]);
+  expect(connect.mock.lastCall[0].headers).toEqual({});
+});
+
+it('retries a transient preopened response without treating an empty file as already successful', async () => {
+  const initialResponse = new Response(null, { status: 503 });
+  const connect = vi.fn(() => new Response(null, { status: 204 }));
+  expect(await collect(openResumableStream({ initialResponse, connect, size: 0, pause }))).toEqual([]);
+  expect(connect).toHaveBeenCalledExactlyOnceWith({ received: 0, headers: {}, signal: expect.any(AbortSignal) });
+});
+
+it('accepts a dropped connection after the last byte without requesting a range past EOF', async () => {
+  const connect = vi.fn(() => reply([[1], new Error('drop')]));
+  expect(await collect(openResumableStream({ connect, size: 1, pause }))).toEqual([1]);
+  expect(connect).toHaveBeenCalledOnce();
+});
+
+it('charges oversized responses to the shared whole-file restart budget', async () => {
+  const used = { breaks: 0, thrownAway: 0 };
+  const attempt = () => openResumableStream({ initialResponse: reply([[1, 2]]), size: 1, used, maxBreaks: 1 }).read();
+  await expect(attempt()).rejects.toMatchObject({ restart: true, spent: false });
+  await expect(attempt()).rejects.toMatchObject({ restart: true, spent: true });
+  expect(used.breaks).toBe(2);
+});
+
+it('aborts an in-flight connection when the reader cancels', async () => {
+  const connect = vi.fn(({ signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason));
+  }));
+  const stream = openResumableStream({ connect, size: 1 });
+  const pending = stream.read();
+  await stream.cancel();
+  await expect(pending).resolves.toEqual({ done: true });
+  expect(connect.mock.calls[0][0].signal.aborted).toBe(true);
+});
+
+it.each(['match', 'strong'])('handles a missing resume tag in %s mode', async etag => {
+  const next = reply([[3, 4]], { from: 2 });
+  next.headers.delete('ETag');
+  const stream = openResumableStream({ initialResponse: reply([[1, 2]]), connect: () => next, size: 4, pause, etag });
+  if (etag === 'strong') await expect(collect(stream)).rejects.toMatchObject({ restart: true });
+  else expect(await collect(stream)).toEqual([1, 2, 3, 4]);
+});
+
+it('retries a null rejection from a custom fetch function', async () => {
+  const fetchFn = vi.fn().mockRejectedValueOnce(null).mockResolvedValueOnce(new Response('ok'));
+  const response = await fetchWithRetry('/', {}, { fetchFn, pause });
+  expect(await response.text()).toBe('ok');
+});
+
+it('keeps exponential backoff when Retry-After is zero', async () => {
+  const waits = [];
+  const fetchFn = vi.fn()
+    .mockReturnValueOnce(new Response(null, { status: 503, headers: { 'Retry-After': ' 0 ' } }))
+    .mockReturnValueOnce(new Response(null, { status: 503, headers: { 'Retry-After': '0' } }))
+    .mockReturnValueOnce(new Response('ok'));
+  await fetchWithRetry('/', {}, { fetchFn, pause: ms => waits.push(ms) });
+  expect(waits).toEqual([750, 1500]);
+});
+
+it.each(['throw', 'abort'])('discards an untouched body on read failure (%s)', async kind => {
+  const cancel = vi.fn();
+  const controller = new AbortController();
+  const fetchFn = () => new Response(new ReadableStream({ cancel }));
+  const read = () => {
+    if (kind === 'abort') controller.abort();
+    else throw Object.assign(new Error('bad response'), { final: true });
+  };
+  await expect(fetchWithRetry('/', { signal: controller.signal }, { fetchFn, read }))
+    .rejects.toThrow(kind === 'abort' ? /aborted/ : /bad response/);
+  expect(cancel).toHaveBeenCalledOnce();
 });

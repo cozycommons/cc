@@ -1,8 +1,8 @@
 // @vitest-environment node
 import { Buffer } from 'node:buffer';
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, webcrypto } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
-import { createSha256, hashBytes, hashFile } from '../../../backend/arcade/game_web/cozy-sha256.mjs';
+import { createSha256, hashBytes, hashFile, sha256Hex } from '../../../backend/arcade/game_web/cozy-sha256.mjs';
 import {
   base64ToBytes, bytesToBase64, captureProfileToken, decodeProfileTokenClaims,
   formatBytes, parseProfileHash, profileTokenName,
@@ -17,6 +17,20 @@ it.each([0, 1, 55, 56, 63, 64, 65, 119, 120, 128])('hashes %i bytes including pa
   expect(hashBytes(bytes)).toBe(expected);
   expect(hashBytes(bytes.slice().buffer)).toBe(expected);
   expect(hashBytes(new DataView(data.buffer, 3, length))).toBe(expected);
+});
+
+it.each([true, false])('hashes exact buffers and slices with Web Crypto available = %s', async available => {
+  const data = Uint8Array.of(1, 2, 3, 4, 5);
+  const slice = data.subarray(1, 4);
+  const digest = vi.fn(webcrypto.subtle.digest.bind(webcrypto.subtle));
+  vi.stubGlobal('crypto', available ? { subtle: { digest } } : {});
+  try {
+    expect(await sha256Hex(data.buffer)).toBe(reference(data));
+    expect(await sha256Hex(slice)).toBe(reference(slice));
+    if (available) expect(digest).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it('handles reproducible unaligned splits and finalizes once', () => {
@@ -81,15 +95,35 @@ it('takes only a web profile, preserving unrelated fragment encoding and the que
   expect(history.replaceState).toHaveBeenCalledTimes(1);
 });
 
-it('cleans the address even when storage is blocked', () => {
-  const denied = () => { throw new Error('blocked'); };
-  const storage = { getItem: denied, setItem: denied };
+it('ignores a non-string profile name', () => {
+  const payload = Buffer.from(JSON.stringify({ name: 42 })).toString('base64url');
+  expect(profileTokenName('wp.h.' + payload + '.s')).toBe('');
+});
+
+it('reads an earlier fragment without restoring removed launch secrets', () => {
+  const hash = '#relay_ticket=demo&profile=wp.saved&fridge_token=demo';
+  const history = { replaceState: vi.fn() };
+  const location = { pathname: '/', search: '?play=1', hash: '#profile=wp.live&role=guest' };
+  const setItem = vi.fn();
+  const capture = () => captureProfileToken({ hash, location, history, storage: () => ({ setItem }), storageKey: 'game' });
+  expect(capture()).toBe('wp.saved');
+  expect(setItem).toHaveBeenCalledWith('game', 'wp.saved');
+  expect(history.replaceState).toHaveBeenCalledWith(null, '', '/?play=1#role=guest');
+  location.hash = '#role=guest';
+  expect(capture()).toBe('wp.saved');
+  expect(history.replaceState).toHaveBeenCalledOnce();
+});
+
+it.each(['getter', 'methods'])('cleans the address even when storage is blocked (%s)', kind => {
+  const denied = vi.fn(() => { throw new Error('blocked'); });
+  const storage = kind === 'getter' ? denied : { getItem: denied, setItem: denied };
   const history = { replaceState: vi.fn() };
   const location = { pathname: '/', search: '', hash: '#profile=wp.test' };
   expect(captureProfileToken({ storage, location, history })).toBe('wp.test');
   expect(history.replaceState).toHaveBeenCalledWith(null, '', '/');
   location.hash = '';
   expect(captureProfileToken({ storage, location, history })).toBe('');
+  expect(denied).toHaveBeenCalledTimes(2);
 });
 
 it('converts large subarrays without exceeding the call stack', () => {

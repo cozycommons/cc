@@ -37,6 +37,12 @@ function compress(state, words, bytes, offset) {
   state[4] += e; state[5] += f; state[6] += g; state[7] += h;
 }
 
+function byteView(input) {
+  return ArrayBuffer.isView(input)
+    ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+    : new Uint8Array(input);
+}
+
 export function createSha256() {
   const state = new Uint32Array([
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
@@ -48,9 +54,7 @@ export function createSha256() {
 
   function update(input) {
     if (hex) throw new Error('SHA-256 already finalized');
-    const bytes = ArrayBuffer.isView(input)
-      ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
-      : new Uint8Array(input);
+    const bytes = byteView(input);
     const pending = length % 64;
     length += bytes.length;
     let offset = 0;
@@ -89,6 +93,13 @@ export function hashBytes(bytes) {
   const hash = createSha256();
   hash.update(bytes);
   return hash.digestHex();
+}
+
+export async function sha256Hex(bytes) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle?.digest) return hashBytes(bytes);
+  const digest = await subtle.digest('SHA-256', byteView(bytes));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export async function hashFile(file, { chunkBytes = 1024 * 1024, signal } = {}) {

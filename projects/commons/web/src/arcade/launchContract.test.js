@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { saveControls, withControls } from '../../../backend/arcade/bo1_web/controls.mjs';
 import contract from '../../../backend/arcade/launch_contract.json';
 import { buildBo1LaunchUrl } from './Bo1Lobby.jsx';
 import { buildMw3LaunchUrl } from './Mw3Lobby.jsx';
@@ -70,4 +71,21 @@ it.each([
   expect(external.query).not.toHaveProperty('local_players');
   expect(external.query).not.toHaveProperty('splitscreen');
   expect(external.hash).not.toHaveProperty('profile_token');
+});
+
+it.each([
+  [{ isHost: false }, { match: 'join' }],
+  [{ classes: true }, { match: 'classes' }],
+  [{ prestige: { from: 2, rev: 7 } }, { match: 'prestige', from: '2', rev: '7' }],
+])('keeps saved controls on BO1 multiplayer launches with %j', (options, expected) => {
+  const address = buildBo1LaunchUrl('https://api.example.test/arcade/bo1/web/', {
+    mode: 'mp', roomCode: 'mp-abc123', wsUrl: 'wss://play.example.test/arcade/bo1/relay/mp-abc123?ticket=demo',
+    settings: { map: 'mp_nuked', gametype: 'tdm', bots: 6 }, ...options,
+  });
+  const saved = new Map();
+  const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  const controls = saveControls({ view: 95, invert: true }, storage);
+  const { query } = launch(withControls(address, storage), contract.bo1Multiplayer);
+  expect(query).toMatchObject(expected);
+  expect(JSON.parse(query.controls)).toEqual(controls);
 });

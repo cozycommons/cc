@@ -206,6 +206,11 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["chat"])
 
+    def test_arcade_launch_contract_selects_both_consumers(self):
+        selection = ci.select(["projects/commons/backend/arcade/launch_contract.json"], TEST_FILES)
+        self.assertEqual(selection["frontend_projects"], ["arcade"])
+        self.assertEqual(selection["backend_projects"], ["arcade"])
+
     def test_arcade_page_clicks_run_only_when_arcade_pages_can_change(self):
         for path, selected in [
             ("projects/commons/web/src/arcade/Arcade.jsx", True), ("projects/commons/web/e2e/arcade-pages.mjs", True),
