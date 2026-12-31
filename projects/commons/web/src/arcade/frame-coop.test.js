@@ -1,5 +1,8 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
+import {createElement} from 'react';
+import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
+import {CoopGuest} from './CoopRoom';
 import {afterEach, expect, it, vi} from 'vitest';
 
 const origin = 'https://commons.example.test';
@@ -14,6 +17,8 @@ window.addEventListener = (type, listener, options) => {
 };
 
 afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
   while (registered.length) {
     const [type, listener, options] = registered.pop();
     window.removeEventListener(type, listener, options);
@@ -309,5 +314,108 @@ it('trickles ICE immediately, uses an unordered input channel with seq/tap-latch
     vi.useRealTimers();
     send.mockRestore();
     vi.unstubAllGlobals();
+  }
+});
+
+it('delivers real guest input to the served frame through loss, reordering and disconnect', async () => {
+  vi.useFakeTimers();
+  document.body.innerHTML = '<div id="game"></div><p id="status"></p>';
+  const player = document.createElement('div');
+  player.ruffle = () => ({load: async () => {}});
+  const canvas = document.createElement('canvas');
+  player.attachShadow({mode: 'open'}).append(canvas);
+  canvas.captureStream = () => ({getTracks: () => [], getVideoTracks: () => []});
+  vi.stubGlobal('RufflePlayer', {newest: () => ({createPlayer: () => player})});
+  vi.stubGlobal('fetch', vi.fn());
+  const events = [];
+  for (const type of ['keydown', 'keyup']) canvas.addEventListener(type, e => events.push([type, e.code]));
+
+  const hostChannel = {};
+  const packets = [];
+  const guestChannel = {readyState: 'open', send: data => packets.push(data)};
+  const deliver = (data = packets.shift()) => hostChannel.onmessage({data});
+  let guest;
+  vi.stubGlobal('RTCPeerConnection', class {
+    createDataChannel() { return hostChannel; }
+    async createOffer() { return {type: 'offer', sdp: 'host-sdp'}; }
+    async createAnswer() { return {type: 'answer', sdp: 'guest-sdp'}; }
+    async setLocalDescription(desc) { this.localDescription = desc; }
+    async setRemoteDescription(desc) {
+      if (desc.type === 'offer' && desc.sdp === 'host-sdp') guest = this;
+      if (desc.type === 'answer' && desc.sdp === 'guest-sdp') {
+        guest.ondatachannel({channel: guestChannel});
+        guestChannel.onopen();
+        hostChannel.onopen();
+      }
+    }
+    close() { if (this === guest) hostChannel.onclose(); }
+  });
+
+  let offer;
+  const port = {
+    postMessage(data) { if (data.type === 'offer') offer = data; },
+    close: vi.fn(),
+  };
+  const request = async (_path, method, body) => {
+    if (method !== 'POST') return {messages: [{kind: 'offer', payload: offer}], next: 1};
+    port.onmessage({data: {type: body.kind, ...body.payload}});
+    return {seq: 2};
+  };
+  const send = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
+  try {
+    new Function(source)();
+    window.dispatchEvent(new MessageEvent('message', {origin, source: window, data: {
+      type: 'arcade-launch', settings: {}, launch: {
+        game: 'boxhead-2play', coop: true, origins: {}, input: {targets: {}, keys: {}, buttons: {}},
+      },
+    }}));
+    await vi.advanceTimersByTimeAsync(0);
+    window.dispatchEvent(new MessageEvent('message', {
+      origin, source: window, data: {type: 'arcade-coop-host'}, ports: [port],
+    }));
+    await vi.advanceTimersByTimeAsync(0);
+    render(createElement(CoopGuest, {room: 'loopback', request}));
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name: 'Join as Player 2'})); });
+    expect(screen.getByRole('status')).toHaveTextContent('Connected as Player 2');
+    const video = screen.getByLabelText('Player 2 game');
+
+    fireEvent.keyDown(video, {code: 'ArrowUp'});
+    deliver();
+    expect(events).toEqual([['keydown', 'KeyW']]);
+    vi.advanceTimersByTime(10);
+    fireEvent.keyUp(video, {code: 'ArrowUp'});
+    deliver();
+    vi.advanceTimersByTime(37);
+    expect(events).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(events.splice(0)).toEqual([['keydown', 'KeyW'], ['keyup', 'KeyW']]);
+
+    fireEvent.keyDown(video, {code: 'Space'});
+    const lateDown = packets.shift();
+    fireEvent.keyUp(video, {code: 'Space'});
+    deliver();
+    expect(events).toEqual([['keydown', 'Space']]);
+    vi.advanceTimersByTime(48);
+    deliver(lateDown);
+    expect(events.splice(0)).toEqual([['keydown', 'Space'], ['keyup', 'Space']]);
+
+    fireEvent.keyDown(video, {code: 'KeyD'});
+    packets.shift();
+    vi.advanceTimersByTime(60);
+    deliver();
+    expect(events.splice(0)).toEqual([['keydown', 'KeyD']]);
+    fireEvent.keyUp(video, {code: 'KeyD'});
+    packets.shift();
+    vi.advanceTimersByTime(60);
+    deliver();
+    expect(events.splice(0)).toEqual([['keyup', 'KeyD']]);
+
+    fireEvent.keyDown(video, {code: 'KeyA'});
+    deliver();
+    fireEvent.click(screen.getByRole('button', {name: 'Leave room'}));
+    expect(events).toEqual([['keydown', 'KeyA'], ['keyup', 'KeyA']]);
+    expect(port.close).toHaveBeenCalledOnce();
+  } finally {
+    send.mockRestore();
   }
 });
