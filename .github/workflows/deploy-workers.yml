@@ -15,6 +15,7 @@ on:
       - projects/commons/web/src/auth/googleSignIn.js
       - projects/commons/web/src/auth/sessionSync.js
       - projects/commons/web/src/base.css
+      - projects/commons/web/src/chefs/**
       - projects/commons/web/src/chunkRecovery.js
       - projects/commons/web/src/coach/TapeMark.jsx
       - projects/commons/web/src/components/**
@@ -25,9 +26,13 @@ on:
       - projects/commons/web/src/dice/playerIdentity.js
       - projects/commons/web/src/lazyWithRecovery.js
       - projects/commons/web/src/lib/**
+      - projects/commons/web/src/optionalImport.js
+      - projects/commons/web/src/perf/incident.js
+      - projects/commons/web/src/perf/perfClient.js
       - projects/commons/web/src/projects/**
       - projects/commons/web/src/runtimeConfig.js
       - projects/commons/web/src/smart-home/**
+      - projects/commons/web/src/sousvide/**
       - '!projects/commons/web/**/*.md'
       - '!projects/commons/web/**/*.test.*'
       - '!packages/apartment-3d/**/*.md'
@@ -154,7 +159,14 @@ jobs:
                   "projects/commons/web/src/lazyWithRecovery.js",
                   "projects/commons/web/src/projects/",
               )
-              bundled_sources = {"chefs": commons_shell, "smart-home": (
+              bundled_sources = {"chefs": (
+                  *commons_shell,
+                  "projects/commons/web/src/chefs/",
+                  "projects/commons/web/src/optionalImport.js",
+                  "projects/commons/web/src/perf/incident.js",
+                  "projects/commons/web/src/perf/perfClient.js",
+                  "projects/commons/web/src/sousvide/",
+              ), "smart-home": (
                   *commons_shell,
                   "packages/apartment-3d/",
                   "projects/commons/web/sandboxConstants.js",
