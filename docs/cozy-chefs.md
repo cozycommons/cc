@@ -63,6 +63,11 @@ the food goes in (`CookClock.jsx`). It keeps the start and the moments in the br
 these cooks are short. A roast rings at the planned pull and 10 minutes before. Alarms are set
 once: a live pull estimate or a changed plan does not move them.
 
+## Visits and problems
+
+Chefs counts visits, load time and page problems with [our own counter](admin-analytics/README.md#measure-a-cozy-app).
+They show in `/admin` → **Usage**. Problems are recorded there and do not alert anyone.
+
 ## Oven roast
 
 `/chefs/roast` plans two methods:

@@ -10,6 +10,8 @@ on:
       - packages/apartment-3d/**
       - projects/commons/web/csp.js
       - projects/commons/web/sandboxConstants.js
+      - projects/commons/web/src/analytics/measureApp.js
+      - projects/commons/web/src/analytics/visit.js
       - projects/commons/web/src/auth/accountsHere.js
       - projects/commons/web/src/auth/authHint.js
       - projects/commons/web/src/auth/googleSignIn.js
@@ -27,6 +29,7 @@ on:
       - projects/commons/web/src/lazyWithRecovery.js
       - projects/commons/web/src/lib/**
       - projects/commons/web/src/optionalImport.js
+      - projects/commons/web/src/perf/forensics.js
       - projects/commons/web/src/perf/incident.js
       - projects/commons/web/src/perf/perfClient.js
       - projects/commons/web/src/projects/**
@@ -161,8 +164,11 @@ jobs:
               )
               bundled_sources = {"chefs": (
                   *commons_shell,
+                  "projects/commons/web/src/analytics/measureApp.js",
+                  "projects/commons/web/src/analytics/visit.js",
                   "projects/commons/web/src/chefs/",
                   "projects/commons/web/src/optionalImport.js",
+                  "projects/commons/web/src/perf/forensics.js",
                   "projects/commons/web/src/perf/incident.js",
                   "projects/commons/web/src/perf/perfClient.js",
                   "projects/commons/web/src/sousvide/",
