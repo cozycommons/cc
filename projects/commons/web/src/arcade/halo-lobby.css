@@ -299,3 +299,39 @@
     min-height: 44px;
   }
 }
+
+/* 10-foot couch mode: scoped to connected/active gamepad sessions; leaves desktop untouched when unset. */
+[data-couch="true"] .halo-lobby-page :is(
+  .halo-btn,
+  .halo-select,
+  .cod-tile,
+  .cod-slot,
+  .cod-play,
+  .cod-binds button,
+  [role="tab"],
+  [role="radio"],
+  [data-slot="segmented-control-item"],
+  [data-slot="button"],
+  summary
+) {
+  min-height: 44px;
+}
+
+[data-couch="true"] .halo-lobby-page :is(
+  a,
+  button,
+  input,
+  select,
+  summary,
+  [role="tab"],
+  [role="radio"],
+  [data-slot="segmented-control-item"]
+):focus-visible {
+  outline: 3px solid #7af0ff;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px rgba(3, 16, 30, 0.82);
+}
+
+[data-couch="true"] .halo-lobby-page .cod-tabs [role="tab"]:focus-visible {
+  outline-offset: -3px;
+}

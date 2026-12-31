@@ -2,6 +2,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useSearchParams} from 'react-router-dom';
 import {ArcadeLink as Link} from './PackagePreview.jsx';
 import {Search, X} from 'lucide-react';
+import {Button} from '@/components/ui/button';
 import {Input} from '@/components/ui/input';
 import {SegmentedControl, SegmentedControlItem} from '@/components/ui/segmented-control';
 import ArcadeSubNav from './ArcadeSubNav';
@@ -48,23 +49,31 @@ function gridColumnCount(list, items) {
   return Math.max(1, count);
 }
 
-function useLiveRooms(request, signedIn) {
+function useLiveRooms(request, signedIn, initialCoopRooms) {
   const [rooms, setRooms] = useState([]);
+  const [liveCoopRooms, setLiveCoopRooms] = useState(null);
   useEffect(() => {
-    if (!signedIn) {setRooms([]); return undefined;}
+    if (!signedIn) {setRooms([]); setLiveCoopRooms(null); return undefined;}
     let live = true;
     const refresh = async () => {
       if (document.visibilityState !== 'visible') return;
-      const lists = await Promise.all(ROOM_GAMES.map(game => request(`${game.path}/rooms`)
-        .then(reply => (reply?.rooms || []).filter(room => !MW3_MAPS.has(room.settings?.map)).map(room => ({...room, game}))).catch(() => [])));
-      if (live) setRooms(lists.flat());
+      const [lists, coopReply] = await Promise.all([
+        Promise.all(ROOM_GAMES.map(game => request(`${game.path}/rooms`)
+          .then(reply => (reply?.rooms || []).filter(room => !MW3_MAPS.has(room.settings?.map)).map(room => ({...room, game}))).catch(() => []))),
+        request('coop/rooms')
+          .then(reply => (Array.isArray(reply?.rooms) ? reply.rooms : null))
+          .catch(() => null),
+      ]);
+      if (!live) return;
+      setRooms(lists.flat());
+      if (coopReply !== null) setLiveCoopRooms(coopReply);
     };
     refresh();
     const timer = setInterval(refresh, ROOM_REFRESH_MS);
     document.addEventListener('visibilitychange', refresh);
     return () => {live = false; clearInterval(timer); document.removeEventListener('visibilitychange', refresh);};
   }, [request, signedIn]);
-  return rooms;
+  return {rooms, coopRooms: liveCoopRooms ?? initialCoopRooms};
 }
 
 // Battlefront's rooms for its story and conquest keep a map they do not play.
@@ -84,7 +93,8 @@ function roomLine(room) {
 }
 
 function LiveRooms({rooms, coopRooms, games}) {
-  const lines = [
+  const [expanded, setExpanded] = useState(false);
+  const allLines = [
     ...rooms.filter(room => room.is_host || !room.max_players || room.member_count < room.max_players).map(roomLine),
     ...coopRooms.map(room => ({
       key: room.room,
@@ -93,14 +103,32 @@ function LiveRooms({rooms, coopRooms, games}) {
       to: `${gameLink(room.game_id)}&coop=${encodeURIComponent(room.room)}&role=guest`,
       action: 'Join',
     })),
-  ].slice(0, MAX_ROOMS);
-  if (!lines.length) return null;
-  return <ul className="home-rooms" aria-label="Open rooms">
-    {lines.map(line => <li key={line.key}>
-      <span><strong>{line.title}</strong> <small>{line.note}</small></span>
-      <Link to={line.to}>{line.action}</Link>
-    </li>)}
-  </ul>;
+  ];
+  if (!allLines.length) return null;
+  const hasMore = allLines.length > MAX_ROOMS;
+  const lines = expanded || !hasMore ? allLines : allLines.slice(0, MAX_ROOMS);
+  return <div className="home-rooms-wrap">
+    <ul className="home-rooms" aria-label="Open rooms">
+      {lines.map(line => <li key={line.key}>
+        <span><strong>{line.title}</strong> <small>{line.note}</small></span>
+        <Link to={line.to}>{line.action}</Link>
+      </li>)}
+    </ul>
+    {hasMore && (
+      <div className="home-rooms-more">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="home-rooms-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(prev => !prev)}
+        >
+          {expanded ? 'Show fewer' : `Show all ${allLines.length} rooms`}
+        </Button>
+      </div>
+    )}
+  </div>;
 }
 
 function CardLink({card, className, children, label, opening, onLaunchExternal}) {
@@ -147,7 +175,7 @@ export default function ArcadeHome({
   const rootRef = useRef(null);
   const searchInputRef = useRef(null);
   const signedIn = ready && !guest;
-  const rooms = useLiveRooms(request, signedIn);
+  const {rooms, coopRooms: liveCoopRooms} = useLiveRooms(request, signedIn, coopRooms);
 
   useEffect(() => {
     const onKeyDown = event => {
@@ -243,7 +271,7 @@ export default function ArcadeHome({
           {resume.map(entry => <ContinueCard key={entry.id} card={entry.card} at={entry.at} rank={signedIn ? ranks[entry.card.bundle || entry.id] : null} {...launch} />)}
         </ul>
       </section>}
-      <LiveRooms rooms={rooms} coopRooms={coopRooms} games={games} />
+      <LiveRooms rooms={rooms} coopRooms={liveCoopRooms} games={games} />
       <div className="home-find">
         <div className="home-search-wrap">
           <Search size={15} className="home-search-icon" aria-hidden="true" />

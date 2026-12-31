@@ -45,6 +45,12 @@ export function readConnectedPads() {
   }
 }
 
+function setCouchMode(enabled) {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  if (enabled) document.documentElement.dataset.couch = 'true';
+  else delete document.documentElement.dataset.couch;
+}
+
 function isButtonPressed(pad, idx) {
   const btn = pad?.buttons?.[idx];
   return Boolean(btn && (btn.pressed || btn.value > 0.5));
@@ -264,6 +270,7 @@ export function useCouchGamepads({
 
   useEffect(() => () => {
     if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    if (readConnectedPads().length === 0) setCouchMode(false);
   }, []);
 
   const testRumble = useCallback(() => {
@@ -332,6 +339,7 @@ export function useCouchGamepads({
     const syncPads = (pulseIndex = -1, snapshot = false) => {
       const current = readConnectedPads();
       hasConnected = current.length > 0;
+      if (hasConnected) setCouchMode(true);
       const mapped = current.map((p, idx) => ({ index: p.index, slot: idx + 1, name: shortGamepadName(p.id) }));
       setPads((prev) => (samePadList(prev, mapped) ? prev : mapped));
       const activeIndices = new Set(current.map((p) => p.index));
@@ -379,6 +387,7 @@ export function useCouchGamepads({
         prevDirByPad.set(pad.index, dir);
 
         if (dir) {
+          setCouchMode(true);
           const isFresh = dir !== prevDir;
           const nextAt = nextRepeatAtByPad.get(pad.index) || 0;
           if (isFresh || now >= nextAt) {
@@ -399,6 +408,10 @@ export function useCouchGamepads({
         const lbPressed = edge(pad, 4);
         const rbPressed = edge(pad, 5);
         const startPressed = edge(pad, 9);
+
+        if (aPressed || bPressed || lbPressed || rbPressed || startPressed) {
+          setCouchMode(true);
+        }
 
         if (aPressed) {
           clearConfirm();

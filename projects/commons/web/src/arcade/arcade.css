@@ -501,6 +501,10 @@
 .portal-rivals time{color:#536c81;font-size:12px}
 .portal-coop-list li{display:flex;justify-content:space-between;align-items:center;gap:6px}
 .portal-coop-list a{white-space:nowrap}
+.portal-coop-join{display:flex;align-items:center;gap:6px;margin-top:10px}
+.portal-coop-join input{flex:1 1 auto;min-width:0;border:1px solid #9db9d0;background:#fff;color:#14314b}
+.arcade .portal-coop-join-btn{flex:none;border:1px solid #9db9d0;background:#f7fbff;color:#075496;font:bold 13px/1.2 Arial,sans-serif;box-shadow:none;text-shadow:none}
+.arcade .portal-coop-join-btn:hover:not(:disabled){border-color:#126cb4;background:#e1f6ff}
 .arcade .portal-host{margin-top:10px}
 .portal-recipe-card{display:grid;gap:5px}
 .portal-recipe-card+li{border-top:1px solid #b5c8d7;padding-top:10px}
@@ -511,6 +515,11 @@
 .arcade .portal-recipe-actions button{padding:5px 8px;font-size:12px}
 .portal-main .arcade-lobby-history{max-width:none;margin:0;padding:0}
 .arcade-lobby-history .arcade-runs>:is(ul,ol,p){margin:12px}
+.arcade-coop-code{display:grid;gap:6px;margin:10px 0 12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--raised)}
+.arcade-coop-code-label{font-size:.72rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.arcade-coop-code-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.arcade-coop-code-value{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:1.5rem;font-weight:800;letter-spacing:.14em;line-height:1.1;color:var(--text);user-select:all}
+.arcade-coop-code-hint{font-size:.78rem;color:var(--muted)}
 .arcade-coop-drawer input{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--raised);color:var(--text);font:inherit;font-size:.82rem}
 .arcade-coop-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .arcade-coop-actions+.arcade-note{margin-top:10px}
@@ -1102,6 +1111,7 @@
 .home-continue-card progress::-moz-progress-bar{background:#ffc53a}
 .arcade .home-play{display:inline-flex;align-items:center;min-height:40px;box-sizing:border-box;margin:0;padding:8px 16px;border:0;border-radius:6px;background:#6dbd22;color:#06210a;font:bold 14px/1.2 Arial,sans-serif;box-shadow:none;text-shadow:none}
 .arcade .home-play:hover{background:#82d334;color:#06210a;text-decoration:none}
+.home-rooms-wrap{display:grid;gap:8px}
 .home-rooms{border:1px solid #b9cee0;border-radius:8px;background:#fff}
 .home-rooms li{display:flex;align-items:center;gap:10px;padding:4px 12px;color:#14314b}
 .home-rooms li+li{border-top:1px solid #dbe6ef}
@@ -1109,6 +1119,9 @@
 .home-rooms span{flex:1;min-width:0}
 .home-rooms small{margin-left:4px;color:#456179;font-size:13px}
 .home-rooms a{display:inline-flex;align-items:center;min-height:40px;padding:0 4px;font-weight:bold}
+.home-rooms-more{display:flex;justify-content:flex-start}
+.arcade .home-rooms-toggle{border:1px solid #9db9d0;background:#f7fbff;color:#075496;font:bold 13px/1.2 Arial,sans-serif;box-shadow:none;text-shadow:none}
+.arcade .home-rooms-toggle:hover:not(:disabled){border-color:#126cb4;background:#e1f6ff}
 .home-find{display:flex;flex-wrap:wrap;gap:8px}
 .home-search-wrap{position:relative;display:flex;align-items:center;flex:1 1 200px;min-width:0}
 .home-search-icon{position:absolute;left:12px;color:#526574;pointer-events:none}
@@ -1191,4 +1204,46 @@
 @media(max-width:350px){
   .portal-subnav-link svg{display:none}
   .arcade:is([data-portal],[data-shell-cabinet]) .arcade-bar h1{font-size:14px}
+}
+/* 10-foot couch mode: scoped to connected/active gamepad sessions; leaves desktop untouched when unset. */
+[data-couch="true"] .arcade :is(
+  .arcade-bar .arcade-home,
+  .arcade-bar .arcade-panel-toggle,
+  .arcade-bar .arcade-theme-toggle,
+  .arcade-drawer button,
+  .arcade-drawer a,
+  .arcade-drawer select,
+  .arcade-drawer input,
+  .arcade-controls button,
+  .arcade-coop-controls button,
+  .home-play,
+  .home-rooms a,
+  .home-rooms-toggle,
+  .home-search,
+  .home-search-clear,
+  .home-filters [data-slot="segmented-control-item"],
+  .portal-subnav-link,
+  .portal-host,
+  .portal-play button,
+  .portal-series-actions :is(button, a),
+  .portal-coop-list a,
+  .portal-coop-join :is(input, button),
+  .portal-recipe-actions button
+){min-height:44px}
+[data-couch="true"] .arcade .home .home-search-clear{width:44px;height:44px;right:0}
+[data-couch="true"] .arcade :is(a,button,input,select,summary,[role="tab"],[role="radio"],[data-slot="segmented-control-item"]):focus-visible{
+  outline:3px solid #ffd84d;
+  outline-offset:3px;
+  box-shadow:0 0 0 6px rgb(10 24 44 / .72);
+}
+[data-couch="true"] .arcade[data-portal] :is(a,button,input,select,summary,[role="tab"],[role="radio"],[data-slot="segmented-control-item"]):focus-visible{
+  outline:3px solid #0b5cab;
+  outline-offset:3px;
+  box-shadow:0 0 0 6px rgb(255 216 77 / .85);
+}
+[data-couch="true"] .arcade[data-portal] :is(.home-profile-link,.home-card-link):focus-visible{outline:0;box-shadow:none}
+[data-couch="true"] .arcade[data-portal] :is(.home-profile-link,.home-card-link):focus-visible::after{
+  outline:3px solid #ffd84d;
+  outline-offset:3px;
+  box-shadow:0 0 0 6px rgb(11 92 171 / .75);
 }
