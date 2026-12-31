@@ -47,6 +47,10 @@ The manager receives the browser metadata needed for its existing Origin and
 cross-app checks. Only platform login and session cookies travel to the manager,
 and app cookies stay on the app Worker path.
 
+Every HTML page leaves with `no-transform` in its `Cache-Control`. Without it Cloudflare
+[adds its Web Analytics script](https://developers.cloudflare.com/web-analytics/faq/) to the page.
+Scripts, styles and data keep their headers, so Cloudflare still compresses them.
+
 When the manager is briefly unreachable, the edge repeats only the read-only
 authorization check, up to twice and only within the first 2 seconds. The whole
 check ends within 8 seconds. It never repeats an app or sign-in request. If that fails, a page visit gets a 503 page that reloads itself

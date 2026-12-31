@@ -148,7 +148,7 @@ describe("edge ingress", () => {
     const page = await response.text();
     expect(response.status).toBe(503);
     expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(response.headers.get("cache-control")).toBe("private, no-store, no-transform");
     expect(response.headers.get("retry-after")).toBe("5");
     expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
     expect(page).toContain('<meta http-equiv="refresh" content="5">');
@@ -717,7 +717,7 @@ describe("build files of a public app", () => {
       headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "public, max-age=0, must-revalidate" },
     }));
     const response = await sprout(file, signedIn);
-    expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+    expect(response.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate, no-transform");
   });
 
   it.each([
@@ -738,5 +738,43 @@ describe("build files of a public app", () => {
     const response = await request(file, signedIn);
     expect(askedCookies()).toEqual(["__Host-commons-session=live"]);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+});
+
+describe("pages Cloudflare may not add scripts to", () => {
+  const html = (cache?: string) => new Response("<!doctype html>", {
+    headers: { "Content-Type": "text/html; charset=utf-8", ...(cache && { "Cache-Control": cache }) },
+  });
+
+  it.each([
+    ["public, max-age=0, must-revalidate", "public, max-age=0, must-revalidate, no-transform"],
+    [undefined, "no-transform"],
+  ])("marks a public page that sends %s", async (cache, expected) => {
+    managerFetch.mockResolvedValue(Response.json({ action: "allow", role: "public", user_id: null, public_route: true }));
+    binding.mockResolvedValue(html(cache));
+    const response = await request();
+    expect(response.headers.get("cache-control")).toBe(expected);
+    expect(await response.text()).toBe("<!doctype html>");
+  });
+
+  it("marks a signed-in page and still keeps it private", async () => {
+    managerFetch.mockResolvedValue(Response.json(allow));
+    binding.mockResolvedValue(html("public, max-age=60"));
+    expect((await request()).headers.get("cache-control")).toBe("private, no-store, no-transform");
+  });
+
+  it("marks the shared sign-in page and keeps its cookies", async () => {
+    const page = html("private, no-store");
+    page.headers.append("Set-Cookie", "__Host-commons-login=one; Path=/; Secure");
+    managerFetch.mockResolvedValue(page);
+    const response = await request("/_commons/login");
+    expect(response.headers.get("cache-control")).toBe("private, no-store, no-transform");
+    expect(response.headers.getSetCookie()).toEqual(["__Host-commons-login=one; Path=/; Secure"]);
+  });
+
+  it("leaves scripts and data alone, so Cloudflare can still compress them", async () => {
+    managerFetch.mockResolvedValue(Response.json({ action: "allow", role: "public", user_id: null, public_route: true }));
+    binding.mockResolvedValue(new Response("code", { headers: { "Content-Type": "text/javascript", "Cache-Control": "public, max-age=60" } }));
+    expect((await request("/app.js")).headers.get("cache-control")).toBe("public, max-age=60");
   });
 });
