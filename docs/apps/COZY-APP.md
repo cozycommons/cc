@@ -168,12 +168,12 @@ Cozy sites use only analytics we build and host. Do not add an outside tracker, 
 
 | To learn | Use |
 | --- | --- |
-| Whether pages load, how fast, and what broke | [`@cozy/perf`](../../packages/cozy-perf/README.md) and the [Perf app](../../projects/perf/README.md), as Kids Arcade does |
-| Visits and what people do | [`trackEvent`](../admin-analytics/README.md#add-a-product-event), shown in `/admin` |
+| Visits, how fast pages open, and what broke | [`measureApp`](../admin-analytics/README.md#measure-a-cozy-app), shown in `/admin` → **Usage**. Cozy Chefs uses it |
+| Failures that must alert a phone, and each step of a slow launch | [`@cozy/perf`](../../packages/cozy-perf/README.md) and the [Perf app](../../projects/perf/README.md), as Kids Arcade does |
 | Requests against the free plan | `/admin` → **Usage**, counted on Cloudflare's servers |
 
-No Cozy App is connected to the first two yet. Perf takes events only from the origins in
-[`cc-perf-ingest`](../../infra/apps/perf-ingest/wrangler.jsonc), and `trackEvent` only for the projects it lists.
+Start with `measureApp`. Add Perf only if someone should be alerted: every failure screen it receives sends one. It takes
+events only from the origins in [`cc-perf-ingest`](../../infra/apps/perf-ingest/wrangler.jsonc).
 
 ### 7. Move an existing Commons feature
 

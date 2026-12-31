@@ -2,6 +2,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from analytics import _buckets, router as tracking
 from sousvide.cors import ChefsComputeCors
 from sousvide.routes import router
 
@@ -13,11 +14,13 @@ COMMONS = 'https://cozycommons.dev'
 def client():
     app = FastAPI()
     app.include_router(router, prefix='/sousvide')
+    app.include_router(tracking, prefix='/track')
+    _buckets.clear()
     app.add_middleware(ChefsComputeCors, commons_origins=[COMMONS, CHEFS])
     return TestClient(app)
 
 
-@pytest.mark.parametrize('path', ['/sousvide/calibrate', '/sousvide/tune', '/sousvide/forecast'])
+@pytest.mark.parametrize('path', ['/sousvide/calibrate', '/sousvide/tune', '/sousvide/forecast', '/track/events'])
 def test_chefs_can_preflight_json_and_read_validation_errors(client, path):
     headers = {'Origin': CHEFS}
     preflight = client.options(path, headers={**headers, 'Access-Control-Request-Method': 'POST',
@@ -48,6 +51,8 @@ def test_chefs_can_read_plan_and_calendar(client):
     ('/sousvide/probe/stream', 'GET', ''),
     ('/sousvide/plan', 'POST', 'content-type'),
     ('/sousvide/tune', 'POST', 'authorization'),
+    ('/track/events', 'POST', 'authorization'),
+    ('/track/pageview', 'POST', 'content-type'),
 ])
 def test_chefs_cannot_preflight_unrelated_routes_methods_or_credentials(client, path, method, requested_headers):
     headers = {'Origin': CHEFS, 'Access-Control-Request-Method': method}

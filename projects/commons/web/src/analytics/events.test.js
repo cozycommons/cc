@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { projectForPath, sessionForActivity, trackEvent } from './events.js';
+import { projectForPath, trackEvent } from './events.js';
+import { sessionForActivity } from './visit.js';
 vi.mock('../supabase.js', () => ({ getClient: () => ({ auth: { getSession: async () => ({ data: { session: null } }) } }) }));
 vi.mock('../api.js', () => ({ getUrl: () => 'http://127.0.0.1:8000' }));
 beforeEach(() => { localStorage.clear(); vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true })); });
