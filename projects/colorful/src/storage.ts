@@ -296,12 +296,36 @@ export class ColorfulService {
         recipe.id,
       )[0];
 
-      const maxRow = this.db.query<{ max_rev: number | null }>(
-        'SELECT MAX(revision_number) AS max_rev FROM recipe_revisions WHERE user_id = ? AND recipe_id = ?',
+      const revStats = this.db.query<{
+        total_rows: number;
+        bad_rows: number;
+        safe_max_rev: number | null;
+      }>(
+        `SELECT
+           COUNT(*) AS total_rows,
+           COALESCE(SUM(CASE
+             WHEN typeof(revision_number) != 'integer'
+               OR revision_number < 1
+               OR revision_number >= ?
+             THEN 1 ELSE 0
+           END), 0) AS bad_rows,
+           MAX(CASE
+             WHEN typeof(revision_number) = 'integer'
+               AND revision_number >= 1
+               AND revision_number < ?
+             THEN revision_number
+           END) AS safe_max_rev
+         FROM recipe_revisions
+         WHERE user_id = ? AND recipe_id = ?`,
+        MAX_REVISION_NUMBER,
+        MAX_REVISION_NUMBER,
         userId,
         recipe.id,
       )[0];
-      const currentMaxRev = maxRow?.max_rev ?? 0;
+      if ((revStats?.bad_rows ?? 0) > 0) {
+        return { kind: 'revision_limit' };
+      }
+      const currentMaxRev = revStats?.safe_max_rev ?? 0;
       if (
         typeof currentMaxRev !== 'number'
         || !Number.isInteger(currentMaxRev)
@@ -364,10 +388,10 @@ export class ColorfulService {
       this.db.query(
         `DELETE FROM recipe_revisions
          WHERE user_id = ? AND recipe_id = ?
-           AND id NOT IN (
-             SELECT id FROM recipe_revisions
+           AND rowid NOT IN (
+             SELECT rowid FROM recipe_revisions
              WHERE user_id = ? AND recipe_id = ?
-             ORDER BY revision_number DESC, id DESC
+             ORDER BY revision_number DESC, id DESC, rowid DESC
              LIMIT ?
            )`,
         userId,
@@ -416,7 +440,7 @@ export class ColorfulService {
       `SELECT id, recipe_id, revision_number, fingerprint, note, recipe_json, created_at
        FROM recipe_revisions
        WHERE user_id = ? AND recipe_id = ?
-       ORDER BY revision_number DESC, id DESC
+       ORDER BY revision_number DESC, id DESC, rowid DESC
        LIMIT ?`,
       userId,
       recipeId,
@@ -609,7 +633,7 @@ export class ColorfulService {
       return {
         ok: false,
         status: 409,
-        errors: [`Collection limit of ${MAX_COLLECTIONS_PER_USER} reached. Delete a collection to add another.`],
+        errors: [`Collection limit of ${MAX_COLLECTIONS_PER_USER} reached. Update an existing collection instead.`],
       };
     }
     return { ok: true, collection };

@@ -450,4 +450,94 @@ describe('Colorful Worker & SQLite DO CRUD, revisions, sharing, and auth isolati
       expect.objectContaining({ id: 'corrupt-col', recipeIds: [] }),
     ]);
   });
+
+  it('prunes strictly to MAX_REVISIONS_PER_RECIPE even when a legacy revision row has NULL id', async () => {
+    const h = createTestHarness();
+    cleanups.push(h.close);
+
+    const baseRecipe: RecipeV1 = { ...STARTER_RECIPES[0], id: 'null-id-rev', name: 'Base' };
+    for (let i = 1; i <= MAX_REVISIONS_PER_RECIPE; i++) {
+      expect(
+        (await h.req('/api/colorful/recipes', {
+          method: 'POST',
+          userId: USER_A,
+          role: 'member',
+          body: { recipe: { ...baseRecipe, name: `Rev ${i}` }, note: `n-${i}` },
+        })).status,
+      ).toBe(200);
+    }
+
+    // Corrupt revision 50's TEXT PRIMARY KEY to NULL (permitted by SQLite)
+    h.db
+      .prepare('UPDATE recipe_revisions SET id = NULL WHERE user_id = ? AND recipe_id = ? AND revision_number = ?')
+      .run(USER_A, 'null-id-rev', MAX_REVISIONS_PER_RECIPE);
+
+    for (let i = 1; i <= 5; i++) {
+      expect(
+        (await h.req('/api/colorful/recipes', {
+          method: 'POST',
+          userId: USER_A,
+          role: 'member',
+          body: { recipe: { ...baseRecipe, name: `Extra ${i}` }, note: `extra-${i}` },
+        })).status,
+      ).toBe(200);
+    }
+
+    const rowCount = h.db
+      .prepare('SELECT COUNT(*) AS count FROM recipe_revisions WHERE user_id = ? AND recipe_id = ?')
+      .get(USER_A, 'null-id-rev') as { count: number };
+    expect(rowCount.count).toBe(MAX_REVISIONS_PER_RECIPE);
+  });
+
+  it.each([
+    { label: 'zero revision', values: [0] },
+    { label: 'negative alongside valid', values: [-1, 3] },
+    { label: 'float alongside valid', values: [1.5, 3] },
+    { label: 'text alongside valid', values: ['bad', 3] },
+    { label: 'at MAX_REVISION_NUMBER', values: [MAX_REVISION_NUMBER] },
+    { label: 'extreme 64-bit integer', values: ['9007199254740993'] },
+  ])('fails closed (409) without mutating recipe when stored revision_number has $label', async ({ values }) => {
+    const h = createTestHarness();
+    cleanups.push(h.close);
+
+    const baseRecipe: RecipeV1 = { ...STARTER_RECIPES[0], id: 'corrupt-counter', name: 'Untouched' };
+    expect(
+      (await h.req('/api/colorful/recipes', {
+        method: 'POST',
+        userId: USER_A,
+        role: 'member',
+        body: { recipe: baseRecipe, note: 'seed' },
+      })).status,
+    ).toBe(200);
+
+    h.db.prepare('DELETE FROM recipe_revisions WHERE user_id = ? AND recipe_id = ?').run(USER_A, 'corrupt-counter');
+    const serialized = JSON.stringify(baseRecipe);
+    for (let idx = 0; idx < values.length; idx++) {
+      const val = values[idx];
+      if (val === '9007199254740993') {
+        h.db.exec(
+          `INSERT INTO recipe_revisions (id, user_id, recipe_id, revision_number, fingerprint, note, recipe_json, created_at)
+           VALUES ('bad-${idx}', '${USER_A}', 'corrupt-counter', 9007199254740993, '${fingerprintRecipe(baseRecipe)}', 'corrupt', '${serialized.replaceAll("'", "''")}', '2026-12-28T12:00:00Z')`,
+        );
+      } else {
+        h.db.prepare(
+          `INSERT INTO recipe_revisions (id, user_id, recipe_id, revision_number, fingerprint, note, recipe_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(`bad-${idx}`, USER_A, 'corrupt-counter', val, fingerprintRecipe(baseRecipe), 'corrupt', serialized, '2026-12-28T12:00:00Z');
+      }
+    }
+
+    const rejected = await h.req('/api/colorful/recipes', {
+      method: 'POST',
+      userId: USER_A,
+      role: 'member',
+      body: { recipe: { ...baseRecipe, name: 'Should Not Overwrite' }, note: 'blocked' },
+    });
+    expect(rejected.status).toBe(409);
+
+    const storedRow = h.db
+      .prepare('SELECT name FROM recipes WHERE user_id = ? AND id = ?')
+      .get(USER_A, 'corrupt-counter') as { name: string };
+    expect(storedRow.name).toBe('Untouched');
+  });
 });
