@@ -27,6 +27,8 @@ export interface Gr4Device {
     disconnect(): void;
     getPrimaryService(uuid: string): Promise<Service>;
   };
+  addEventListener?(type: 'gattserverdisconnected', listener: () => void): void;
+  removeEventListener?(type: 'gattserverdisconnected', listener: () => void): void;
 }
 
 export const gr4DeviceOptions = {

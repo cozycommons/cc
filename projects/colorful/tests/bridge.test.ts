@@ -84,4 +84,33 @@ describe('library bridges', () => {
     ]);
     expect(merged[1].recipe.name).toBe('Overridden Starter');
   });
+
+  it.each([hosted, local])('normalizes sparse revisions and drops malformed revisions at the $mode bridge boundary', async bridge => {
+    const base = { ...STARTER_RECIPES[0], id: 'rev-guard' };
+    const missingShift = structuredClone(base) as unknown as Record<string, unknown>;
+    delete (missingShift.wb as Record<string, unknown>).shift;
+    const emptyShift = structuredClone(base) as unknown as Record<string, unknown>;
+    (emptyShift.wb as Record<string, unknown>).shift = {};
+    const missingExposure = structuredClone(base) as unknown as Record<string, unknown>;
+    delete (missingExposure.look as Record<string, unknown>).exposureBias;
+    const badCamera = { ...base, camera: 'unknown' };
+    const badExposure = { ...base, look: { ...base.look, exposureBias: '0' } };
+    const badGrain = { ...base, look: { ...base.look, grain: 123 } };
+
+    const rawRevisions = [
+      { id: 'rev-guard-6', recipeId: 'rev-guard', revisionNumber: 6, fingerprint: 'rv1:0000000000000000', note: 'bad grain', recipe: badGrain, createdAt: '2026-01-06T00:00:00.000Z' },
+      { id: 'rev-guard-5', recipeId: 'rev-guard', revisionNumber: 5, fingerprint: 'rv1:0000000000000000', note: 'bad exp', recipe: badExposure, createdAt: '2026-01-05T00:00:00.000Z' },
+      { id: 'rev-guard-4', recipeId: 'rev-guard', revisionNumber: 4, fingerprint: 'rv1:0000000000000000', note: 'bad cam', recipe: badCamera, createdAt: '2026-01-04T00:00:00.000Z' },
+      { id: 'rev-guard-3', recipeId: 'rev-guard', revisionNumber: 3, fingerprint: 'rv1:0000000000000000', note: 'missing exp', recipe: missingExposure, createdAt: '2026-01-03T00:00:00.000Z' },
+      { id: 'rev-guard-2', recipeId: 'rev-guard', revisionNumber: 2, fingerprint: 'rv1:0000000000000000', note: 'empty shift', recipe: emptyShift, createdAt: '2026-01-02T00:00:00.000Z' },
+      { id: 'rev-guard-1', recipeId: 'rev-guard', revisionNumber: 1, fingerprint: 'rv1:0000000000000000', note: 'missing shift', recipe: missingShift, createdAt: '2026-01-01T00:00:00.000Z' },
+    ];
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ revisions: rawRevisions })));
+
+    const revisions = await bridge.listRevisions('rev-guard');
+    expect(revisions.map(r => r.revisionNumber)).toEqual([3, 2, 1]);
+    expect(revisions[0].recipe.look.exposureBias).toBe(0);
+    expect(revisions[1].recipe.wb.shift).toEqual({ a: 0, g: 0 });
+    expect(revisions[2].recipe.wb.shift).toEqual({ a: 0, g: 0 });
+  });
 });

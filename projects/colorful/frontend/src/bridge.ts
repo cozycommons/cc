@@ -1,4 +1,4 @@
-import { fingerprintRecipe, type RecipeV1 } from '../../src/core/recipeV1.ts';
+import { validateRecipeV1, type RecipeV1 } from '../../src/core/recipeV1.ts';
 import type {
   ColorfulBridge,
   RecipeRevision,
@@ -6,6 +6,11 @@ import type {
   ShareLinkInfo,
   StoredRecipe,
 } from './bridgeTypes.ts';
+import {
+  sanitizeRecipeRevisions,
+  sanitizeStoredRecipe,
+  sanitizeStoredRecipes,
+} from './revisionValidation.ts';
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -59,17 +64,19 @@ export const colorfulBridge: ColorfulBridge = {
   },
 
   async listRecipes(): Promise<readonly StoredRecipe[]> {
-    const data = await fetchJson<{ recipes: StoredRecipe[] }>('/api/colorful/recipes');
+    const data = await fetchJson<{ recipes?: unknown }>('/api/colorful/recipes');
     if (!Array.isArray(data.recipes)) throw new Error('Invalid library response.');
-    return data.recipes;
+    return sanitizeStoredRecipes(data.recipes);
   },
 
   async saveRecipe(recipe: RecipeV1, note = ''): Promise<StoredRecipe> {
-    const data = await fetchJson<{ recipe: StoredRecipe }>('/api/colorful/recipes', {
+    const data = await fetchJson<{ recipe?: unknown }>('/api/colorful/recipes', {
       method: 'POST',
       body: JSON.stringify({ recipe, note }),
     });
-    return data.recipe;
+    const sanitized = sanitizeStoredRecipe(data.recipe);
+    if (!sanitized) throw new Error('Server returned an invalid recipe payload.');
+    return sanitized;
   },
 
   async deleteRecipe(id: string): Promise<void> {
@@ -92,11 +99,12 @@ export const colorfulBridge: ColorfulBridge = {
   },
 
   async listRevisions(id: string): Promise<readonly RecipeRevision[]> {
-    const data = await fetchJson<{ revisions: RecipeRevision[] }>(
+    const data = await fetchJson<{ revisions?: unknown }>(
       `/api/colorful/recipes/${encodeURIComponent(id)}/revisions`,
       { method: 'GET' },
     );
-    return data.revisions;
+    if (!Array.isArray(data.revisions)) throw new Error('Invalid revisions response.');
+    return sanitizeRecipeRevisions(data.revisions, id).revisions;
   },
 
   async loadSharedRecipe(token: string) {
@@ -111,10 +119,14 @@ export const colorfulBridge: ColorfulBridge = {
     if (!response.ok) {
       throw new Error(`Could not load shared recipe (${response.status}).`);
     }
-    const data = (await response.json()) as { shared: { recipe: RecipeV1; fingerprint: string } };
+    const data = (await response.json()) as { shared?: { recipe?: unknown } };
+    const checked = validateRecipeV1(data.shared?.recipe);
+    if (!checked.ok) {
+      throw new Error('Shared recipe payload failed validation.');
+    }
     return {
-      recipe: data.shared.recipe,
-      fingerprint: fingerprintRecipe(data.shared.recipe),
+      recipe: checked.recipe,
+      fingerprint: checked.fingerprint,
     };
   },
 };

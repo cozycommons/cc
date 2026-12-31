@@ -64,10 +64,49 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const pendingDisconnectRef = useRef<Gr4Device | null>(null);
+  const sessionRef = useRef<Gr4Session | null>(null);
+  sessionRef.current = session;
+  const sessionEpochRef = useRef(0);
+  const snapshotSeqRef = useRef(0);
+  const reconnectingDeviceRef = useRef<Gr4Device | null>(null);
+
+  const [slots, setSlots] = useState<readonly DecodedGr4BleSlot[]>([]);
+  const [wbState, setWbState] = useState<CameraWbReadbackState>({ kind: 'disconnected' });
+  const [logs, setLogs] = useState<readonly string[]>([
+    'Read-Only Lock is on. Unlocking registers Colorful with the camera.',
+  ]);
+
+  const appendLog = (entry: string) => {
+    const stamp = new Date().toTimeString().slice(0, 8);
+    setLogs((prev) => [`[${stamp}] ${entry}`, ...prev].slice(0, 14));
+  };
+
+  const clearSessionState = () => {
+    setSession(null);
+    setLocked(true);
+    setBackupLists({});
+    setSelectedBackupIds({});
+    setSlots([]);
+    setWbState({ kind: 'disconnected' });
+  };
 
   useEffect(() => {
+    if (!device) return;
+    const onGattDisconnected = () => {
+      if (reconnectingDeviceRef.current === device) return;
+      sessionEpochRef.current += 1;
+      snapshotSeqRef.current += 1;
+      sessionRef.current?.lock();
+      clearSessionState();
+      const message = 'Camera disconnected unexpectedly. Reconnect to inspect or write slots.';
+      setResult({ message, error: true });
+      appendLog(message);
+    };
+    device.addEventListener?.('gattserverdisconnected', onGattDisconnected);
     return () => {
-      if (!device) return;
+      device.removeEventListener?.('gattserverdisconnected', onGattDisconnected);
+      sessionEpochRef.current += 1;
+      snapshotSeqRef.current += 1;
       if (busyRef.current) {
         pendingDisconnectRef.current = device;
       } else {
@@ -85,17 +124,6 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [busy]);
-
-  const [slots, setSlots] = useState<readonly DecodedGr4BleSlot[]>([]);
-  const [wbState, setWbState] = useState<CameraWbReadbackState>({ kind: 'disconnected' });
-  const [logs, setLogs] = useState<readonly string[]>([
-    'Read-Only Lock is on. Unlocking registers Colorful with the camera.',
-  ]);
-
-  const appendLog = (entry: string) => {
-    const stamp = new Date().toTimeString().slice(0, 8);
-    setLogs((prev) => [`[${stamp}] ${entry}`, ...prev].slice(0, 14));
-  };
 
   const refreshBackups = (targetDevice: Gr4Device) => {
     const lists: Partial<Record<Gr4BleSlotNumber, SlotBackupListing>> = {};
@@ -160,14 +188,19 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     }
   };
 
-  const readSnapshot = async (current: Gr4Session) => {
+  const readSnapshot = async (current: Gr4Session, epoch: number) => {
+    if (epoch !== sessionEpochRef.current) return;
+    const seq = snapshotSeqRef.current + 1;
+    snapshotSeqRef.current = seq;
     setWbState({ kind: 'refreshing' });
     try {
       const snapshot = await current.snapshot();
+      if (epoch !== sessionEpochRef.current || seq !== snapshotSeqRef.current) return;
       setSlots(snapshot.slots);
       setWbState({ kind: 'ready', value: snapshot.wb });
       appendLog(`Read Custom 1–3 and white balance (${snapshot.wb}).`);
     } catch (error) {
+      if (epoch !== sessionEpochRef.current || seq !== snapshotSeqRef.current) return;
       setWbState({ kind: 'unavailable' });
       throw error;
     }
@@ -175,54 +208,114 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
 
   const handleConnect = async () => {
     if (!bluetooth) return;
+    const epoch = sessionEpochRef.current + 1;
+    sessionEpochRef.current = epoch;
+    snapshotSeqRef.current += 1;
     const selected = await bluetooth.requestDevice(gr4DeviceOptions);
+    if (sessionEpochRef.current !== epoch) return;
     const current = await Gr4Session.connect(selected);
+    if (sessionEpochRef.current !== epoch) {
+      current.lock();
+      selected.gatt?.disconnect();
+      return;
+    }
     setSession(current);
     setLocked(true);
+    setSlots([]);
     setWbState({ kind: 'refreshing' });
     refreshBackups(selected);
-    await readSnapshot(current);
+    try {
+      await readSnapshot(current, epoch);
+    } catch (error) {
+      if (sessionEpochRef.current === epoch && !selected.gatt?.connected) {
+        sessionEpochRef.current += 1;
+        snapshotSeqRef.current += 1;
+        current.lock();
+        clearSessionState();
+      }
+      throw error;
+    }
+    if (sessionEpochRef.current !== epoch) return;
     onNotify('Connected to the GR IV with Read-Only Lock on.');
   };
 
   const handleDisconnect = () => {
+    sessionEpochRef.current += 1;
+    snapshotSeqRef.current += 1;
+    reconnectingDeviceRef.current = null;
     session?.lock();
-    setSession(null);
-    setLocked(true);
-    setBackupLists({});
-    setSelectedBackupIds({});
-    setSlots([]);
-    setWbState({ kind: 'disconnected' });
+    clearSessionState();
     setResult(null);
     appendLog('Disconnected from camera.');
   };
 
   const handleReconnectCheck = async () => {
-    if (!device?.gatt) return;
+    const targetDevice = device;
+    if (!targetDevice?.gatt) return;
+    const activeEpoch = sessionEpochRef.current + 1;
+    sessionEpochRef.current = activeEpoch;
+    snapshotSeqRef.current += 1;
     session?.lock();
     setLocked(true);
-    for (let round = 1; round <= 2; round += 1) {
-      device.gatt.disconnect();
-      await new Promise((resolve) => window.setTimeout(resolve, 450));
-      const current = await Gr4Session.connect(device);
-      setSession(current);
-      await readSnapshot(current);
-      appendLog(`Reconnect pass ${round}/2 succeeded (read-only).`);
+    setSlots([]);
+    setWbState({ kind: 'refreshing' });
+    try {
+      for (let round = 1; round <= 2; round += 1) {
+        if (sessionEpochRef.current !== activeEpoch) return;
+        setSlots([]);
+        setWbState({ kind: 'refreshing' });
+        reconnectingDeviceRef.current = targetDevice;
+        targetDevice.gatt.disconnect();
+        await new Promise((resolve) => window.setTimeout(resolve, 450));
+        if (sessionEpochRef.current !== activeEpoch) return;
+        const current = await Gr4Session.connect(targetDevice);
+        if (reconnectingDeviceRef.current === targetDevice) {
+          reconnectingDeviceRef.current = null;
+        }
+        if (sessionEpochRef.current !== activeEpoch) {
+          current.lock();
+          targetDevice.gatt?.disconnect();
+          return;
+        }
+        setSession(current);
+        await readSnapshot(current, activeEpoch);
+        if (sessionEpochRef.current !== activeEpoch) return;
+        appendLog(`Reconnect pass ${round}/2 succeeded (read-only).`);
+      }
+      onNotify('2x read-only reconnect check passed.');
+    } catch (error) {
+      if (sessionEpochRef.current === activeEpoch) {
+        sessionEpochRef.current += 1;
+        snapshotSeqRef.current += 1;
+        clearSessionState();
+      }
+      throw error;
+    } finally {
+      if (reconnectingDeviceRef.current === targetDevice) {
+        reconnectingDeviceRef.current = null;
+      }
     }
-    onNotify('2x read-only reconnect check passed.');
   };
 
   const toggleLock = async () => {
     if (!session) return;
-    if (locked) await session.unlock(appendLog);
-    else session.lock();
-    setLocked(!locked);
+    const epoch = sessionEpochRef.current;
+    if (locked) {
+      await session.unlock(appendLog);
+      if (sessionEpochRef.current !== epoch) return;
+      setLocked(false);
+    } else {
+      session.lock();
+      setLocked(true);
+    }
   };
 
   const apply = async (action: SlotAction) => {
     if (!session || locked || !window.confirm(confirmation(slot, action))) return;
+    const epoch = sessionEpochRef.current;
     setLocked(true);
     await run(async () => {
+      if (sessionEpochRef.current !== epoch) return;
       setSlots([]);
       setWbState({ kind: 'refreshing' });
       let report: Awaited<ReturnType<Gr4Session['apply']>>;
@@ -233,9 +326,12 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
           appendLog(`Backed up Custom ${slot} and global white balance.`);
         });
       } catch (error) {
-        setWbState({ kind: 'unavailable' });
+        if (sessionEpochRef.current === epoch) {
+          setWbState({ kind: 'unavailable' });
+        }
         throw error;
       }
+      if (sessionEpochRef.current !== epoch) return;
       refreshBackups(session.device);
       const { data, name, wb } = report.fields;
       const mode = report.wbWritten ? 'white balance' : 'white balance (unchanged expected)';
@@ -243,7 +339,11 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
       const message = `Custom ${slot} ${action.kind} ${report.verified ? 'verified' : 'failed verification'}. Data: ${data}. Name: ${name}. Global ${mode}: ${wb}.${warningText}`;
       setResult({ message, error: !report.verified });
       appendLog(message);
-      await readSnapshot(session).catch(() => appendLog('Could not refresh the camera snapshot.'));
+      await readSnapshot(session, epoch).catch(() => {
+        if (sessionEpochRef.current === epoch) {
+          appendLog('Could not refresh the camera snapshot.');
+        }
+      });
     });
   };
 
@@ -338,7 +438,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
             type="button"
             className="cf-btn cf-btn-sm"
             disabled={!connectedName || busy}
-            onClick={() => session && void run(() => readSnapshot(session))}
+            onClick={() => session && void run(() => readSnapshot(session, sessionEpochRef.current))}
           >
             <Activity size={14} aria-hidden="true" />
             Read-Only Diagnostic
