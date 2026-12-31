@@ -30,9 +30,9 @@ function buildStudioUrl(
 ): URL {
   const url = new URL(baseHref);
   if (view === 'blind' || isBlindVoting) {
-    const clean = new URL(url.pathname, url.origin);
-    clean.searchParams.set('view', 'blind');
-    return clean;
+    url.search = '?view=blind';
+    url.hash = '';
+    return url;
   }
   url.searchParams.set('view', view);
   if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draftId)) {
