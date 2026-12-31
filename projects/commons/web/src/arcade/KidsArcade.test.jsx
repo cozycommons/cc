@@ -1095,7 +1095,7 @@ describe('KidsArcade', () => {
     }
   });
 
-  it('ignores immediate post-exit shelf click-through after holding Home and allows normal taps afterward', async () => {
+  it('blocks shelf click-through when finger stays down past hold completion until 350ms after pointerup', async () => {
     shared.profile.kids.hold_to_exit = true;
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
@@ -1109,20 +1109,57 @@ describe('KidsArcade', () => {
       act(() => { vi.advanceTimersByTime(1250); });
       expect(screen.queryByTitle('Big Kitchen game')).toBeNull();
 
-      // Releasing the finger onto a shelf tile underneath within 350ms must not launch it.
+      // Finger remains down 400ms past hold completion (e.g., parent held Home for 1.6s).
+      act(() => { vi.advanceTimersByTime(400); });
       const tile = screen.getByRole('button', {name: 'Play Marble Run'});
+
+      // An unrelated pointer lifting does not clear the exiting pointer's guard.
+      dispatchPointer(window, 'pointerup', {pointerId: 2, isPrimary: false});
+      fireEvent.click(tile);
+      expect(screen.queryByTitle('Marble Run game')).toBeNull();
+
+      // Lifting the exiting finger + trailing synthetic click onto the shelf tile underneath must be blocked.
+      dispatchPointer(tile, 'pointerup', {pointerId: 1, isPrimary: true});
       fireEvent.click(tile);
       act(() => { vi.advanceTimersByTime(250); });
       fireEvent.click(tile);
       expect(screen.queryByTitle('Marble Run game')).toBeNull();
       expect(fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/sessions'))).toHaveLength(sessionsBeforeExit);
 
-      // Once the 350ms guard passes, a normal tap launches the game.
+      // Once 350ms passes after release, a normal tap launches the game.
       act(() => { vi.advanceTimersByTime(150); });
       fireEvent.click(tile);
       await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(screen.getByTitle('Marble Run game')).toBeInTheDocument();
       expect(fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/sessions'))).toHaveLength(sessionsBeforeExit + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears the exiting-pointer guard via the fallback timeout if pointerup never arrives', async () => {
+    shared.profile.kids.hold_to_exit = true;
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    await screen.findByTitle('Big Kitchen game');
+
+    const homeBtn = screen.getByRole('button', {name: 'Hold to go back to Cozy Kids'});
+    vi.useFakeTimers();
+    try {
+      dispatchPointer(homeBtn, 'pointerdown', {pointerId: 7, isPrimary: true});
+      act(() => { vi.advanceTimersByTime(1250); });
+      expect(screen.queryByTitle('Big Kitchen game')).toBeNull();
+
+      const tile = screen.getByRole('button', {name: 'Play Marble Run'});
+      act(() => { vi.advanceTimersByTime(1000); });
+      fireEvent.click(tile);
+      expect(screen.queryByTitle('Marble Run game')).toBeNull();
+
+      // After the 2500ms fallback timeout, shelf taps work again even without pointerup/pointercancel.
+      act(() => { vi.advanceTimersByTime(1600); });
+      fireEvent.click(tile);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByTitle('Marble Run game')).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -1219,6 +1256,7 @@ describe('KidsArcade', () => {
     expect(sessionCalls).toBe(1);
 
     fireEvent.pointerDown(screen.getByRole('button', {name: /Back to Cozy Kids/i}));
+    fireEvent.pointerUp(window);
     await waitFor(() => expect(screen.queryByTitle('Big Kitchen game')).toBeNull());
     const firstTrace = reports().find((sent) => sent.outcome === 'aborted').trace;
 

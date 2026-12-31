@@ -320,6 +320,7 @@ describe('Back', () => {
       fireEvent.click(play(id));
       await wait();
       fireEvent.pointerDown(homeButton());
+      fireEvent.pointerUp(window);
       await wait(400);
       await settle();
     }
@@ -426,7 +427,9 @@ it.each([1, 2, 3, 4, 5, 6])('survives a child tapping everything on a bad connec
     await wait(1300);
     if (waitingCover() && !frames().length) fireEvent.click(homeButton());
     else if (homeButton()) fireEvent.pointerDown(homeButton());
-    await wait(1600);
+    await wait(1300);
+    fireEvent.pointerUp(window);
+    await wait(400);
     await settle();
     expect(homeButton()).toBeNull();
     fireEvent.click(play('game-3'));
