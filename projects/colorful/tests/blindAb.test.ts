@@ -418,7 +418,8 @@ describe('Client-side Blind A/B engine (blindAb.ts)', () => {
     );
 
     harness = createDomHarness();
-    let currentHref = 'https://colorful.example/?view=studio&recipe=starter-clean-daylight-positive';
+    let currentHref =
+      'https://colorful.example/?view=studio&shared=demo&extra=starter-clean-daylight-positive#recipe=starter-clean-daylight-positive';
     const fakeLocation = {
       get href() {
         return currentHref;
@@ -442,7 +443,7 @@ describe('Client-side Blind A/B engine (blindAb.ts)', () => {
     };
 
     await harness.render(React.createElement(App));
-    // Flush bootstrap microtasks
+    // Flush bootstrap microtasks (shared=demo fails to resolve, leaving pendingShared active)
     await React.act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -454,17 +455,23 @@ describe('Client-side Blind A/B engine (blindAb.ts)', () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
 
+    // Sign-in return_to in Blind view must be strictly /?view=blind (no extra params or #recipe= fragment)
+    const signInInBlind = harness.findByTag('A').find((a) => (a.getAttribute('href') ?? '').includes('/_commons/login'));
+    expect(signInInBlind?.getAttribute('href')).toBe(`/_commons/login?return_to=${encodeURIComponent('/?view=blind')}`);
+
     // Start round, cast 1 decisive vote, reveal early, and click Load Winner into Editor
     await harness.clickButton('Start Blind Round');
     await harness.clickButton('Pick A');
     await harness.clickButton('Reveal early');
     await harness.clickButton('Load Winner into Editor');
 
-    // Back in Studio: global notice mentions the winner name, URL tracks recipe=, AND sign-in href matches immediately!
+    // Back in Studio: global notice mentions winner, failed shared=demo cleared, URL & sign-in href track recipe=
     expect(harness.container.textContent).toContain('Loaded Blind A/B winner');
     expect(currentHref).toContain('recipe=');
+    expect(currentHref).not.toContain('shared=');
     const signInAfterWinner = harness.findByTag('A').find((a) => (a.getAttribute('href') ?? '').includes('/_commons/login'));
     expect(signInAfterWinner?.getAttribute('href')).toContain(encodeURIComponent('?view=studio&recipe='));
+    expect(signInAfterWinner?.getAttribute('href')).not.toContain('shared');
 
     // Return to Blind A/B and start a brand-new round
     await harness.clickButton('Blind A/B');

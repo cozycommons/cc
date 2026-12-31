@@ -29,11 +29,13 @@ function buildStudioUrl(
   pendingShared: { token: string; draftId: string | null } | null,
 ): URL {
   const url = new URL(baseHref);
-  url.searchParams.set('view', view);
   if (view === 'blind' || isBlindVoting) {
-    url.searchParams.delete('shared');
-    url.searchParams.delete('recipe');
-  } else if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draftId)) {
+    const clean = new URL(url.pathname, url.origin);
+    clean.searchParams.set('view', 'blind');
+    return clean;
+  }
+  url.searchParams.set('view', view);
+  if (pendingShared && (pendingShared.draftId === null || pendingShared.draftId === draftId)) {
     url.searchParams.set('shared', pendingShared.token);
     url.searchParams.delete('recipe');
   } else {
@@ -408,6 +410,8 @@ export function App() {
                 if (active) setNotice(null);
               }}
               onLoadRecipe={(winner) => {
+                setPendingShared(null);
+                setIsBlindVoting(false);
                 setDraft(winner);
                 setView('studio');
                 notify(`Loaded Blind A/B winner "${winner.name}" into Studio.`);
