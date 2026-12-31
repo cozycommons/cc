@@ -47,6 +47,7 @@ fixed-target TCP 5432 relay because libpq/psql do not use HTTP proxies.
 | `pics-v3.venmo.com` | `projects/commons/backend/venmo/profiles.py:20` accepts only this image origin; `projects/commons/backend/venmo/photos.py:34` retrieves thumbnails through the same HTTPX client. |
 | `api.github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | `projects/commons/backend/arcade/github_releases.py` fetches verified SHA-256 Arcade release packages on demand from repositories allowlisted in `ARCADE_GITHUB_REPOS` (default: `cozycommons/arcade-games`), stripping `Authorization` on the CDN redirect. |
 | `api.cloudflare.com` | `projects/commons/backend/admin/cloudflare.py` queries Cloudflare's read-only GraphQL Analytics API (`POST /client/v4/graphql`) for Workers and Durable Objects free-tier usage displayed in `/admin` Usage. |
+| `rtc.live.cloudflare.com` | `projects/commons/backend/arcade/ice.py` optionally mints short-lived Cloudflare Calls TURN credentials (`POST /v1/turn/keys/<id>/credentials/generate-ice-servers`, 2.5 s timeout, no redirects) only when `CLOUDFLARE_TURN_TOKEN_ID` and `CLOUDFLARE_TURN_API_TOKEN` are set; falls back to STUN-only otherwise. |
 
 ## Investigated destinations outside this boundary
 

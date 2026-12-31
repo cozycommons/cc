@@ -54,12 +54,14 @@ export function contentSecurityPolicies(apiValue, supabaseValue, uploadValue = '
   // reach nothing but this origin, where the engine's .wasm is.
   const coachWorker = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'";
   const canvasFrames = "'self' https://vital.cozycommons.dev https://ping.cozycommons.dev https://chefs.cozycommons.dev";
+  const arcadeCoop = 'https://arcade-rooms.cozycommons.dev/v1/coop/ wss://arcade-rooms.cozycommons.dev/v1/coop/';
   return {
     general,
     coachWorker,
     arcade: general
       .replace("frame-src " + generalFrames.join(' '), "frame-src " + arcadeFrames.join(' '))
-      .replace("worker-src 'none'", "worker-src 'self'"),
+      .replace("worker-src 'none'", "worker-src 'self'")
+      .replace(/connect-src ([^;]+)/, `connect-src $1 ${arcadeCoop}`),
     chefsCompat: `${common.replace("frame-ancestors 'none'", 'frame-ancestors https://chefs.cozycommons.dev')}; connect-src ${api}/chefs/cooks ${api}/chefs/cooks/ ${api}/account ${supabase}/auth/v1/`,
     canvas: general.replace("frame-src " + generalFrames.join(' '), "frame-src " + canvasFrames),
     workoutCanvas: `${common.replace("frame-ancestors 'none'", "frame-ancestors 'self'")}; connect-src 'none'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com/css2; font-src 'self' https://fonts.gstatic.com/s/; img-src 'self' data:`,

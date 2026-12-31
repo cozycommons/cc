@@ -3,6 +3,7 @@ import {Button} from '@/components/ui/button';
 import {Toggle} from '@/components/ui/toggle';
 
 export const CONNECT_TIMEOUT_MS = 15000;
+export const DEFAULT_ICE_SERVERS = [{urls: ['stun:stun.cloudflare.com:3478']}];
 // The host's page keeps its room alive by polling, so a friend has time to find and open the link.
 const GUEST_WAIT_TIMEOUT_MS = 14 * 60000;
 const POLL_INTERVAL_MS = 1200;
@@ -10,6 +11,14 @@ const SLOW_POLL_AFTER_MS = 60000;
 const SLOW_POLL_INTERVAL_MS = 3000;
 const ICE_POLL_INTERVAL_MS = 400;
 const HEARTBEAT_MS = 60000;
+const WS_PING_INTERVAL_MS = 30000;
+const WS_READY_TIMEOUT_MS = 2500;
+const WS_ACK_TIMEOUT_MS = 5000;
+const WS_RECONNECT_DELAYS_MS = [300, 900];
+const MAX_WS_RECONNECTS = WS_RECONNECT_DELAYS_MS.length;
+const WS_CLOSE_ROOM_IDLE = 4408;
+const WS_CLOSE_REPLACED = 4409;
+const WS_CLOSE_ROOM_CLOSED = 4410;
 // A home connection can drop out for a moment and come back by itself.
 const RECOVER_MS = 5000;
 const MAX_TRICKLE_CANDIDATES = 32;
@@ -30,10 +39,472 @@ function sleep(ms, signal) {
   });
 }
 
+export function normalizeIceServers(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const servers = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const urls = typeof item.urls === 'string' && item.urls
+      ? [item.urls]
+      : Array.isArray(item.urls) ? item.urls.filter(u => typeof u === 'string' && u) : [];
+    if (!urls.length) continue;
+    const entry = {urls};
+    if (typeof item.username === 'string' && item.username) entry.username = item.username;
+    if (typeof item.credential === 'string' && item.credential) entry.credential = item.credential;
+    servers.push(entry);
+  }
+  if (servers.length) return servers;
+  return DEFAULT_ICE_SERVERS.map(server => ({urls: server.urls.slice()}));
+}
+
+export function hasTurnServer(iceServers) {
+  if (!Array.isArray(iceServers)) return false;
+  for (const server of iceServers) {
+    const urls = typeof server?.urls === 'string' ? [server.urls] : Array.isArray(server?.urls) ? server.urls : [];
+    if (urls.some(url => typeof url === 'string' && /^turns?:/i.test(url))) return true;
+  }
+  return false;
+}
+
+function iceFailureMessage(role, turnConfigured) {
+  if (role === 'host') {
+    return turnConfigured
+      ? 'WebRTC (ICE) connection failed even with TURN relay configured — a firewall or VPN may be blocking relay traffic between you and Player 2.'
+      : 'Direct peer-to-peer (ICE) connection failed (STUN-only, no TURN relay configured) — a strict NAT, firewall, or VPN may be blocking direct traffic between you and Player 2.';
+  }
+  return turnConfigured
+    ? 'WebRTC (ICE) connection failed even with TURN relay configured — a firewall or VPN may be blocking relay traffic.'
+    : 'Direct peer-to-peer (ICE) connection failed (STUN-only, no TURN relay configured) — a strict NAT, firewall, or VPN may be blocking direct traffic.';
+}
+
+function guestTimeoutMessage(turnConfigured) {
+  return turnConfigured
+    ? 'Could not connect to the host within 15 seconds (ICE negotiation timed out even with TURN relay configured). A firewall or VPN may be blocking WebRTC traffic.'
+    : 'Could not connect to the host within 15 seconds (ICE negotiation timed out; STUN-only, no TURN relay configured). A strict NAT, firewall, or VPN may be blocking a direct connection.';
+}
+
 function iceCandidateFrom(message) {
   const payload = message?.payload;
   if (!payload || typeof payload !== 'object') return null;
   return payload.candidate && typeof payload.candidate === 'object' ? payload.candidate : payload;
+}
+
+async function workerCoopRequest(coopUrl, ticket, path, method = 'GET', body) {
+  const headers = {Authorization: 'Bearer ' + ticket};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const init = {method, headers};
+  if (body !== undefined) init.body = JSON.stringify(body);
+  const response = await fetch(coopUrl.replace(/\/+$/, '') + path, init);
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw Object.assign(
+      new Error(typeof data.detail === 'string' ? data.detail : 'Co-op room request failed.'),
+      {status: response.status},
+    );
+  }
+  if (response.status === 204) return undefined;
+  return response.json();
+}
+
+export async function requestCoopTicket(request, game) {
+  if (!game || typeof request !== 'function') return null;
+  try {
+    const result = await request('rooms/ticket', 'POST', {game});
+    if (result?.mode === 'worker' && typeof result.coop_url === 'string' && typeof result.ticket === 'string') {
+      return {
+        coopUrl: result.coop_url.replace(/\/+$/, ''),
+        ticket: result.ticket,
+        expiresAt: typeof result.expires_at === 'number' ? result.expires_at : null,
+        iceServers: Array.isArray(result.ice_servers) ? result.ice_servers : null,
+      };
+    }
+  } catch {
+    // Fall back cleanly to the FastAPI /arcade/coop endpoints.
+  }
+  return null;
+}
+
+export async function createWorkerCoopRoom(worker, gameId) {
+  return workerCoopRequest(worker.coopUrl, worker.ticket, '', 'POST', {game_id: gameId});
+}
+
+export async function deleteWorkerCoopRoom(worker, roomCode) {
+  return workerCoopRequest(worker.coopUrl, worker.ticket, '/' + encodeURIComponent(roomCode), 'DELETE');
+}
+
+function createWorkerTransport({worker, room, role, since = 0, signal, onRoomGone}) {
+  let cursor = since;
+  let ws = null;
+  let httpFallback = typeof WebSocket !== 'function';
+  let fatalError = null;
+  let reconnects = 0;
+  let reconnectTimer = null;
+  let pingTimer = null;
+  let readyTimer = null;
+  let msgCounter = 0;
+  let readyDone = false;
+  let iceServers = normalizeIceServers(worker.iceServers);
+  const buffered = [];
+  const waiters = new Set();
+  const signalListeners = new Set();
+  const pendingAcks = new Map();
+
+  let resolveReady = null;
+  const readyPromise = new Promise(resolve => { resolveReady = resolve; });
+  const finishReady = () => {
+    if (readyDone) return;
+    readyDone = true;
+    clearTimeout(readyTimer);
+    readyTimer = null;
+    resolveReady?.();
+  };
+
+  const notifyWaiters = () => {
+    for (const wake of Array.from(waiters)) wake();
+  };
+
+  const rejectPendingAcks = reason => {
+    for (const [id, entry] of Array.from(pendingAcks.entries())) {
+      clearTimeout(entry.timer);
+      pendingAcks.delete(id);
+      entry.reject(reason);
+    }
+  };
+
+  const clearTimers = () => {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    clearInterval(pingTimer);
+    pingTimer = null;
+    clearTimeout(readyTimer);
+    readyTimer = null;
+  };
+
+  const pushIncoming = message => {
+    buffered.push(message);
+    for (const listener of Array.from(signalListeners)) listener(message);
+    notifyWaiters();
+  };
+
+  const enterHttpFallback = () => {
+    if (httpFallback) return;
+    httpFallback = true;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+    clearInterval(pingTimer);
+    pingTimer = null;
+    finishReady();
+    notifyWaiters();
+  };
+
+  const openSocket = () => {
+    if (signal.aborted || httpFallback || fatalError) return;
+    const wsBase = worker.coopUrl.replace(/^http/, 'ws');
+    const url = wsBase + '/' + encodeURIComponent(room) + '/ws?ticket='
+      + encodeURIComponent(worker.ticket) + '&role=' + role + '&since=' + cursor;
+    let socket;
+    try {
+      socket = new WebSocket(url);
+    } catch {
+      enterHttpFallback();
+      return;
+    }
+    ws = socket;
+    let opened = false;
+    socket.onopen = () => {
+      if (ws !== socket || signal.aborted) return;
+      opened = true;
+      clearInterval(pingTimer);
+      pingTimer = setInterval(() => {
+        if (ws === socket && socket.readyState === WebSocket.OPEN) {
+          try { socket.send(JSON.stringify({t: 'ping'})); } catch { /* ignore */ }
+        }
+      }, WS_PING_INTERVAL_MS);
+    };
+    socket.onmessage = event => {
+      if (ws !== socket || signal.aborted || typeof event?.data !== 'string') return;
+      let frame;
+      try { frame = JSON.parse(event.data); } catch { return; }
+      if (!frame || typeof frame !== 'object') return;
+      if (frame.t === 'hello') {
+        if (typeof frame.next === 'number' && frame.next > cursor) cursor = frame.next;
+        finishReady();
+        notifyWaiters();
+        return;
+      }
+      if (frame.t === 'signal') {
+        if (typeof frame.seq === 'number' && frame.seq > cursor) cursor = frame.seq;
+        pushIncoming({from: frame.from, kind: frame.kind, payload: frame.payload ?? null, seq: frame.seq});
+        return;
+      }
+      if (frame.t === 'ack' && frame.id) {
+        if (typeof frame.seq === 'number' && frame.seq > cursor) cursor = frame.seq;
+        const entry = pendingAcks.get(frame.id);
+        if (entry) {
+          clearTimeout(entry.timer);
+          pendingAcks.delete(frame.id);
+          entry.resolve({ok: true, seq: frame.seq});
+        }
+        return;
+      }
+      if (frame.t === 'error' && frame.id) {
+        const entry = pendingAcks.get(frame.id);
+        if (entry) {
+          clearTimeout(entry.timer);
+          pendingAcks.delete(frame.id);
+          entry.reject(Object.assign(
+            new Error(typeof frame.detail === 'string' ? frame.detail : 'Co-op signal failed.'),
+            {status: frame.status},
+          ));
+        }
+      }
+    };
+    socket.onerror = () => {
+      // Handled uniformly in onclose.
+    };
+    socket.onclose = event => {
+      if (ws !== socket) return;
+      ws = null;
+      clearInterval(pingTimer);
+      pingTimer = null;
+      rejectPendingAcks(new Error('WebSocket closed before acknowledgment'));
+      if (signal.aborted) {
+        finishReady();
+        notifyWaiters();
+        return;
+      }
+      const code = event?.code ?? 1006;
+      if (code === WS_CLOSE_ROOM_IDLE || code === WS_CLOSE_ROOM_CLOSED) {
+        fatalError = new Error('Unknown co-op room');
+        finishReady();
+        onRoomGone?.();
+        notifyWaiters();
+        return;
+      }
+      if (code === WS_CLOSE_REPLACED) {
+        finishReady();
+        notifyWaiters();
+        return;
+      }
+      if (opened) reconnects = 0;
+      if (reconnects < MAX_WS_RECONNECTS) {
+        const delay = WS_RECONNECT_DELAYS_MS[reconnects];
+        reconnects += 1;
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          openSocket();
+        }, delay);
+      } else {
+        enterHttpFallback();
+      }
+    };
+  };
+
+  const close = () => {
+    clearTimers();
+    rejectPendingAcks(new Error('Signaling closed'));
+    if (ws) {
+      const current = ws;
+      ws = null;
+      try { current.close(1000, ''); } catch { /* ignore */ }
+    }
+    finishReady();
+    notifyWaiters();
+  };
+
+  signal.addEventListener('abort', close, {once: true});
+
+  if (!httpFallback) {
+    readyTimer = setTimeout(finishReady, WS_READY_TIMEOUT_MS);
+    openSocket();
+  } else {
+    finishReady();
+  }
+
+  async function pollHttp({includeIce = false} = {}) {
+    const query = '?for=' + role + '&since=' + cursor + (includeIce ? '&ice=1' : '');
+    const response = await workerCoopRequest(
+      worker.coopUrl,
+      worker.ticket,
+      '/' + encodeURIComponent(room) + '/signal' + query,
+    );
+    signal.throwIfAborted();
+    if (Array.isArray(response?.ice_servers) && response.ice_servers.length) {
+      iceServers = normalizeIceServers(response.ice_servers);
+    }
+    if (typeof response?.next === 'number' && response.next > cursor) cursor = response.next;
+    const messages = Array.isArray(response?.messages) ? response.messages : [];
+    for (const msg of messages) pushIncoming(msg);
+    return response;
+  }
+
+  async function post(kind, payload) {
+    if (fatalError) throw fatalError;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      const id = 'm' + (++msgCounter);
+      try {
+        const result = await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            pendingAcks.delete(id);
+            reject(new Error('WebSocket ack timed out'));
+          }, WS_ACK_TIMEOUT_MS);
+          pendingAcks.set(id, {resolve, reject, timer});
+          ws.send(JSON.stringify({t: 'signal', id, kind, payload}));
+        });
+        return result;
+      } catch (err) {
+        if (err && typeof err.status === 'number') throw err;
+        if (signal.aborted) throw err;
+      }
+    }
+    const response = await workerCoopRequest(
+      worker.coopUrl,
+      worker.ticket,
+      '/' + encodeURIComponent(room) + '/signal',
+      'POST',
+      {room, from: role, kind, payload},
+    );
+    if (typeof response?.seq === 'number' && response.seq > cursor) cursor = response.seq;
+    return response;
+  }
+
+  function consumeMatching(kind, attempt) {
+    const matching = buffered.filter(message => message.kind === kind
+      && (!attempt || !message.payload?.attempt || message.payload.attempt === attempt));
+    if (!matching.length) return null;
+    const match = matching[matching.length - 1];
+    const matchAttempt = attempt || match.payload?.attempt || null;
+    const ice = [];
+    const remaining = [];
+    for (const message of buffered) {
+      if (message === match) continue;
+      if (message.kind === 'ice' && (!matchAttempt || !message.payload?.attempt || message.payload.attempt === matchAttempt)) {
+        const candidate = iceCandidateFrom(message);
+        if (candidate) ice.push(candidate);
+        continue;
+      }
+      if (message.kind === kind && (!attempt || !message.payload?.attempt || message.payload.attempt === attempt)) {
+        continue;
+      }
+      remaining.push(message);
+    }
+    buffered.length = 0;
+    for (const item of remaining) buffered.push(item);
+    return {message: match, ice, next: cursor, iceServers};
+  }
+
+  async function waitFor(kind, {attempt = null, timeoutMs, timeoutMessage = 'Room timed out. Try again.'}) {
+    const started = Date.now();
+    const deadline = started + timeoutMs;
+    let askedIce = Boolean(worker.iceServers?.length);
+    while (!signal.aborted && Date.now() < deadline) {
+      const found = consumeMatching(kind, attempt);
+      if (found) return found;
+      if (fatalError) throw fatalError;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      if (!httpFallback) {
+        await new Promise((resolve, reject) => {
+          if (signal.aborted) { reject(signal.reason); return; }
+          let timer = null;
+          const cleanup = () => {
+            clearTimeout(timer);
+            waiters.delete(onWake);
+            signal.removeEventListener('abort', onAbort);
+          };
+          const onWake = () => { cleanup(); resolve(); };
+          const onAbort = () => { cleanup(); reject(signal.reason); };
+          timer = setTimeout(onWake, remaining);
+          waiters.add(onWake);
+          signal.addEventListener('abort', onAbort, {once: true});
+        });
+        continue;
+      }
+      await pollHttp({includeIce: !askedIce});
+      askedIce = true;
+      const polled = consumeMatching(kind, attempt);
+      if (polled) return polled;
+      const left = deadline - Date.now();
+      if (left <= 0) break;
+      const interval = Date.now() - started < SLOW_POLL_AFTER_MS ? POLL_INTERVAL_MS : SLOW_POLL_INTERVAL_MS;
+      await sleep(Math.min(interval, left), signal);
+    }
+    signal.throwIfAborted();
+    throw new Error(timeoutMessage);
+  }
+
+  function followIce(attempt, onCandidate, isDone) {
+    const deliver = message => {
+      if (message.kind !== 'ice') return false;
+      if (attempt && message.payload?.attempt && message.payload.attempt !== attempt) return false;
+      const candidate = iceCandidateFrom(message);
+      if (candidate) onCandidate(candidate);
+      return true;
+    };
+    const remaining = [];
+    for (const message of buffered) {
+      if (!deliver(message)) remaining.push(message);
+    }
+    buffered.length = 0;
+    for (const item of remaining) buffered.push(item);
+
+    const listener = message => {
+      if (signal.aborted || isDone()) {
+        signalListeners.delete(listener);
+        return;
+      }
+      deliver(message);
+    };
+    signalListeners.add(listener);
+    signal.addEventListener('abort', () => signalListeners.delete(listener), {once: true});
+
+    (async () => {
+      while (!signal.aborted && !isDone()) {
+        if (!httpFallback) {
+          try {
+            await new Promise((resolve, reject) => {
+              if (signal.aborted) { reject(signal.reason); return; }
+              const cleanup = () => {
+                waiters.delete(onWake);
+                signal.removeEventListener('abort', onAbort);
+              };
+              const onWake = () => { cleanup(); resolve(); };
+              const onAbort = () => { cleanup(); reject(signal.reason); };
+              waiters.add(onWake);
+              signal.addEventListener('abort', onAbort, {once: true});
+            });
+          } catch {
+            return;
+          }
+          continue;
+        }
+        try {
+          await sleep(ICE_POLL_INTERVAL_MS, signal);
+        } catch {
+          return;
+        }
+        if (signal.aborted || isDone()) return;
+        try {
+          await pollHttp();
+        } catch {
+          // Transient poll errors during ICE trickle are retried until connected or connectTimer fires.
+        }
+      }
+      signalListeners.delete(listener);
+    })();
+  }
+
+  return {
+    waitReady: () => readyPromise,
+    getIceServers: () => iceServers,
+    getCursor: () => cursor,
+    isHttpFallback: () => httpFallback,
+    post,
+    pollHttp,
+    waitFor,
+    followIce,
+    close,
+  };
 }
 
 // The API requires a Commons session. Keep it here, outside the game frame.
@@ -71,7 +542,7 @@ async function waitForSignal(request, room, role, kind, {
           (!matchAttempt || !message.payload?.attempt || message.payload.attempt === matchAttempt))
         .map(iceCandidateFrom)
         .filter(Boolean);
-      return {message: match, ice, next: cursor, iceServers: iceServers || []};
+      return {message: match, ice, next: cursor, iceServers: normalizeIceServers(iceServers)};
     }
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
@@ -82,11 +553,12 @@ async function waitForSignal(request, room, role, kind, {
   throw new Error(timeoutMessage);
 }
 
-export function CoopHost({room, player, origin, request, onRoomGone}) {
+export function CoopHost({room, worker = null, player, origin, request, onRoomGone}) {
   const [status, setStatus] = useState('Preparing co-op…');
   const [roomExpired, setRoomExpired] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
+  const [turnConfigured, setTurnConfigured] = useState(() => hasTurnServer(worker?.iceServers));
   const sinceRef = useRef(0);
   const noteRef = useRef('');
 
@@ -107,6 +579,8 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
     let currentAttempt = null;
     let offerReady = null;
     let resolveOfferReady = null;
+    let transport = null;
+    let activeTurn = hasTurnServer(worker?.iceServers);
     const resetOfferReady = () => {
       offerReady = new Promise(resolve => { resolveOfferReady = resolve; });
     };
@@ -126,6 +600,7 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
       clearTimeout(connectTimer);
       clearTimeout(heartbeatTimer);
       controller.abort();
+      transport?.close();
       cleanupPort();
       setRoomExpired(false);
       if (message === 'Unknown co-op room' && onRoomGone) {
@@ -144,8 +619,18 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
     };
 
     async function heartbeat() {
+      if (transport && !transport.isHttpFallback()) {
+        // WebSocket auto-response pings keep CoopRoomDO alive without polling.
+        if (!signal.aborted) heartbeatTimer = setTimeout(heartbeat, HEARTBEAT_MS);
+        return;
+      }
       try {
-        await request('coop/signal?room=' + encodeURIComponent(room) + '&for=host&since=' + sinceRef.current);
+        if (transport) {
+          await transport.pollHttp();
+          sinceRef.current = transport.getCursor();
+        } else {
+          await request('coop/signal?room=' + encodeURIComponent(room) + '&for=host&since=' + sinceRef.current);
+        }
       } catch (error) {
         // The peer connection works without the server. A lost room, such as after an API restart, ends only
         // the polling: if Player 2 drops later, the reconnect finds the room gone and gives it up.
@@ -188,12 +673,36 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
       setCanRetry(false);
       setRoomExpired(false);
       setStatus(noteRef.current + 'Preparing co-op…');
-      const init = await request(
-        'coop/signal?room=' + encodeURIComponent(room) + '&for=host&since=' + sinceRef.current + '&ice=1'
-      );
-      if (signal.aborted) return;
-      if (typeof init?.next === 'number') sinceRef.current = init.next;
-      const iceServers = Array.isArray(init?.ice_servers) ? init.ice_servers : [];
+      let iceServers;
+      if (worker) {
+        transport = createWorkerTransport({
+          worker,
+          room,
+          role: 'host',
+          since: sinceRef.current,
+          signal,
+          onRoomGone: () => {
+            if (connected) {
+              if (!signal.aborted) setRoomExpired(true);
+            } else {
+              fail('Unknown co-op room');
+            }
+          },
+        });
+        await transport.waitReady();
+        if (signal.aborted) return;
+        sinceRef.current = transport.getCursor();
+        iceServers = transport.getIceServers();
+      } else {
+        const init = await request(
+          'coop/signal?room=' + encodeURIComponent(room) + '&for=host&since=' + sinceRef.current + '&ice=1'
+        );
+        if (signal.aborted) return;
+        if (typeof init?.next === 'number') sinceRef.current = init.next;
+        iceServers = normalizeIceServers(init?.ice_servers);
+      }
+      activeTurn = hasTurnServer(iceServers);
+      setTurnConfigured(prev => (prev === activeTurn ? prev : activeTurn));
       const channel = new MessageChannel();
       port1 = channel.port1;
       prepareTimer = setTimeout(() => {
@@ -218,16 +727,21 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
           fail(connected
             ? 'Connection to Player 2 was lost.'
             : iceFailed
-              ? 'Direct peer-to-peer (ICE) connection failed — a strict NAT, firewall, or VPN may be blocking direct traffic between you and Player 2.'
+              ? iceFailureMessage('host', activeTurn)
               : 'Could not connect to Player 2. Your networks may be blocking a direct connection.');
           return;
         }
         if (data.type === 'ice' && data.candidate) {
           offerReady.then(() => {
             if (signal.aborted || connected || !currentAttempt) return;
-            request('coop/signal', 'POST', {
-              room, from: 'host', kind: 'ice', payload: {candidate: data.candidate, attempt: currentAttempt},
-            }).catch(() => {});
+            const icePayload = {candidate: data.candidate, attempt: currentAttempt};
+            if (transport) {
+              transport.post('ice', icePayload).catch(() => {});
+            } else {
+              request('coop/signal', 'POST', {
+                room, from: 'host', kind: 'ice', payload: icePayload,
+              }).catch(() => {});
+            }
           });
           return;
         }
@@ -237,21 +751,30 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
         try {
           const attempt = globalThis.crypto?.randomUUID?.() || (Date.now() + '-' + Math.random().toString(36).slice(2, 8));
           currentAttempt = attempt;
-          const posted = await request('coop/signal', 'POST', {
-            room, from: 'host', kind: 'offer', payload: {sdp: data.sdp, attempt},
-          });
+          const offerPayload = {sdp: data.sdp, attempt};
+          const posted = transport
+            ? await transport.post('offer', offerPayload)
+            : await request('coop/signal', 'POST', {
+              room, from: 'host', kind: 'offer', payload: offerPayload,
+            });
           if (signal.aborted) return;
           const afterOffer = typeof posted?.seq === 'number' ? posted.seq : sinceRef.current;
           sinceRef.current = afterOffer;
           resolveOfferReady?.();
           setStatus(noteRef.current + 'Waiting for Player 2…');
-          const {message: answer, ice: initialIce, next} = await waitForSignal(request, room, 'host', 'answer', {
-            since: afterOffer,
-            attempt,
-            timeoutMs: GUEST_WAIT_TIMEOUT_MS,
-            timeoutMessage: 'Player 2 did not join in time. Try again.',
-            signal,
-          });
+          const {message: answer, ice: initialIce, next} = transport
+            ? await transport.waitFor('answer', {
+              attempt,
+              timeoutMs: GUEST_WAIT_TIMEOUT_MS,
+              timeoutMessage: 'Player 2 did not join in time. Try again.',
+            })
+            : await waitForSignal(request, room, 'host', 'answer', {
+              since: afterOffer,
+              attempt,
+              timeoutMs: GUEST_WAIT_TIMEOUT_MS,
+              timeoutMessage: 'Player 2 did not join in time. Try again.',
+              signal,
+            });
           sinceRef.current = next;
           if (signal.aborted) return;
           answered = true;
@@ -261,7 +784,11 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
           }, CONNECT_TIMEOUT_MS);
           port1?.postMessage({type: 'answer', sdp: answer.payload.sdp});
           for (const candidate of initialIce) port1?.postMessage({type: 'ice', candidate});
-          void pollTrickleIce(attempt);
+          if (transport) {
+            transport.followIce(attempt, candidate => port1?.postMessage({type: 'ice', candidate}), () => connected);
+          } else {
+            void pollTrickleIce(attempt);
+          }
         } catch (error) {
           fail(error?.message || 'Could not connect to Player 2. Try again.');
         }
@@ -282,11 +809,12 @@ export function CoopHost({room, player, origin, request, onRoomGone}) {
       clearTimeout(connectTimer);
       clearTimeout(heartbeatTimer);
       controller.abort();
+      transport?.close();
       cleanupPort();
     };
-  }, [room, player, origin, request, retryCount, onRoomGone]);
+  }, [room, worker, player, origin, request, retryCount, onRoomGone]);
 
-  return <div className="arcade-coop-host">
+  return <div className="arcade-coop-host" data-signaling={worker ? 'worker' : 'local'} data-ice-relay={turnConfigured ? 'true' : 'false'}>
     <p role="status">{status}</p>
     {roomExpired && (
       <p className="arcade-note">
@@ -310,7 +838,7 @@ const GUEST_PAD_MAP = [
   [0, 'Space'], [2, 'Space'], [7, 'Space'], [4, 'KeyQ'], [5, 'KeyE'],
 ];
 
-export function CoopGuest({room, request}) {
+export function CoopGuest({room, game = null, worker = null, request}) {
   const video = useRef(null);
   const [joining, setJoining] = useState(false);
   const [attemptId, setAttemptId] = useState(0);
@@ -318,6 +846,7 @@ export function CoopGuest({room, request}) {
   const [failed, setFailed] = useState(false);
   const [muted, setMuted] = useState(false);
   const [soundBlocked, setSoundBlocked] = useState(false);
+  const [turnConfigured, setTurnConfigured] = useState(() => hasTurnServer(worker?.iceServers));
   const mutedRef = useRef(false);
   const sinceRef = useRef(0);
 
@@ -340,6 +869,8 @@ export function CoopGuest({room, request}) {
     let connected = false;
     let gotOffer = false;
     let fallbackStream = null;
+    let transport = null;
+    let activeTurn = hasTurnServer(worker?.iceServers);
 
     const fail = message => {
       if (signal.aborted) return;
@@ -347,6 +878,7 @@ export function CoopGuest({room, request}) {
       clearTimeout(recoverTimer);
       clearTimeout(syncTimer);
       controller.abort();
+      transport?.close();
       if (padRaf !== null) {
         cancelAnimationFrame(padRaf);
         padRaf = null;
@@ -365,7 +897,7 @@ export function CoopGuest({room, request}) {
       clearTimeout(connectTimer);
       connectTimer = setTimeout(() => {
         fail(gotOffer
-          ? 'Could not connect to the host within 15 seconds (ICE negotiation timed out). A strict NAT, firewall, or VPN may be blocking a direct connection.'
+          ? guestTimeoutMessage(activeTurn)
           : 'Could not reach the host within 15 seconds. Check that the host is ready and try again.');
       }, CONNECT_TIMEOUT_MS);
     };
@@ -389,20 +921,50 @@ export function CoopGuest({room, request}) {
     };
 
     async function connect() {
-      const {message: offer, ice: initialIce, next, iceServers} = await waitForSignal(request, room, 'guest', 'offer', {
-        since: sinceRef.current,
-        includeIce: true,
-        timeoutMs: CONNECT_TIMEOUT_MS,
-        timeoutMessage: 'Could not reach the host within 15 seconds. Check that the host is ready and try again.',
-        signal,
-      });
-      gotOffer = true;
+      const resolvedWorker = worker || (game ? await requestCoopTicket(request, game) : null);
       if (signal.aborted) return;
-      peer = new RTCPeerConnection(iceServers.length ? {iceServers} : undefined);
+      let offer;
+      let initialIce;
+      let next;
+      let iceServers;
+      if (resolvedWorker) {
+        transport = createWorkerTransport({
+          worker: resolvedWorker,
+          room,
+          role: 'guest',
+          since: sinceRef.current,
+          signal,
+        });
+        const waited = await transport.waitFor('offer', {
+          timeoutMs: CONNECT_TIMEOUT_MS,
+          timeoutMessage: 'Could not reach the host within 15 seconds. Check that the host is ready and try again.',
+        });
+        offer = waited.message;
+        initialIce = waited.ice;
+        next = waited.next;
+        iceServers = normalizeIceServers(waited.iceServers);
+      } else {
+        const waited = await waitForSignal(request, room, 'guest', 'offer', {
+          since: sinceRef.current,
+          includeIce: true,
+          timeoutMs: CONNECT_TIMEOUT_MS,
+          timeoutMessage: 'Could not reach the host within 15 seconds. Check that the host is ready and try again.',
+          signal,
+        });
+        offer = waited.message;
+        initialIce = waited.ice;
+        next = waited.next;
+        iceServers = normalizeIceServers(waited.iceServers);
+      }
+      gotOffer = true;
+      activeTurn = hasTurnServer(iceServers);
+      setTurnConfigured(prev => (prev === activeTurn ? prev : activeTurn));
+      if (signal.aborted) return;
+      peer = new RTCPeerConnection({iceServers});
       const lost = (iceFailed = false) => fail(connected
         ? 'Connection to the host was lost. Try again to reconnect.'
         : iceFailed
-          ? 'Direct peer-to-peer (ICE) connection failed — a strict NAT, firewall, or VPN may be blocking direct traffic.'
+          ? iceFailureMessage('guest', activeTurn)
           : 'Could not connect to the host. Your networks may be blocking a direct connection.');
       const checkConnection = () => {
         clearTimeout(recoverTimer);
@@ -434,7 +996,7 @@ export function CoopGuest({room, request}) {
         const sendState = (extra = null) => {
           if (channel.readyState !== 'open') return;
           seq += 1;
-          channel.send(JSON.stringify({...extra, held: [...held.keys()], seq}));
+          channel.send(JSON.stringify({...extra, held: Array.from(held.keys()), seq}));
         };
         const scheduleResync = () => {
           clearTimeout(syncTimer);
@@ -444,7 +1006,9 @@ export function CoopGuest({room, request}) {
           }, INPUT_RESYNC_MS);
         };
         const send = (code, down, tap = false) => {
-          sendState({code, down, ...(tap ? {tap: true} : {})});
+          const patch = {code, down};
+          if (tap) patch.tap = true;
+          sendState(patch);
           scheduleResync();
         };
         const setSource = (code, source, down) => {
@@ -494,7 +1058,7 @@ export function CoopGuest({room, request}) {
             (btn === 14 && stick(pad, 0, -1)) || (btn === 15 && stick(pad, 0, 1));
           const poll = () => {
             if (signal.aborted) return;
-            const pads = [...navigator.getGamepads()].filter(p => p?.connected);
+            const pads = Array.from(navigator.getGamepads()).filter(p => p?.connected);
             const now = new Set();
             if (pads[0]) {
               const isDown = pressed(pads[0]);
@@ -517,21 +1081,23 @@ export function CoopGuest({room, request}) {
       const answerPosted = new Promise(resolve => { resolveAnswerPosted = resolve; });
       let localIceCount = 0;
 
+      const isIceDone = () => connected || !peer
+        || peer.iceConnectionState === 'connected' || peer.iceConnectionState === 'completed';
+
       const pollHostIce = async () => {
         let cursor = next;
-        while (!signal.aborted && !connected) {
+        while (!signal.aborted && !isIceDone()) {
           try {
             await sleep(ICE_POLL_INTERVAL_MS, signal);
           } catch {
             return;
           }
-          if (signal.aborted || connected || !peer) return;
-          if (peer.iceConnectionState === 'connected' || peer.iceConnectionState === 'completed') return;
+          if (signal.aborted || isIceDone()) return;
           try {
             const response = await request(
               'coop/signal?room=' + encodeURIComponent(room) + '&for=guest&since=' + cursor
             );
-            if (signal.aborted || connected || !peer) return;
+            if (signal.aborted || isIceDone()) return;
             if (typeof response?.next === 'number') cursor = response.next;
             const messages = Array.isArray(response?.messages) ? response.messages : [];
             for (const message of messages) {
@@ -550,20 +1116,30 @@ export function CoopGuest({room, request}) {
         if (answerSent || signal.aborted || !peer?.localDescription?.sdp) return;
         answerSent = true;
         try {
-          await request('coop/signal', 'POST', {
-            room, from: 'guest', kind: 'answer',
-            payload: {
-              sdp: peer.localDescription.sdp,
-              ...(attempt ? {attempt} : {}),
-            },
-          });
+          const answerPayload = {sdp: peer.localDescription.sdp};
+          if (attempt) answerPayload.attempt = attempt;
+          if (transport) {
+            await transport.post('answer', answerPayload);
+          } else {
+            await request('coop/signal', 'POST', {
+              room, from: 'guest', kind: 'answer', payload: answerPayload,
+            });
+          }
           // Only an answered offer is used up. Leaving earlier must find the same offer on the next Join.
           sinceRef.current = next;
           resolveAnswerPosted?.();
           // Finding the route took part of the 15 seconds. The host's side starts counting only now.
           if (!signal.aborted && !connected) {
             startTimer();
-            void pollHostIce();
+            if (transport) {
+              transport.followIce(
+                attempt,
+                candidate => peer?.addIceCandidate?.(candidate).catch(() => {}),
+                isIceDone,
+              );
+            } else {
+              void pollHostIce();
+            }
           }
         } catch (error) { fail(error?.message || 'Could not send reply to the host. Try again.'); }
       };
@@ -578,10 +1154,15 @@ export function CoopGuest({room, request}) {
         const serialized = typeof candidate.toJSON === 'function' ? candidate.toJSON() : candidate;
         answerPosted.then(() => {
           if (signal.aborted || connected) return;
-          request('coop/signal', 'POST', {
-            room, from: 'guest', kind: 'ice',
-            payload: {candidate: serialized, ...(attempt ? {attempt} : {})},
-          }).catch(() => {});
+          const icePayload = {candidate: serialized};
+          if (attempt) icePayload.attempt = attempt;
+          if (transport) {
+            transport.post('ice', icePayload).catch(() => {});
+          } else {
+            request('coop/signal', 'POST', {
+              room, from: 'guest', kind: 'ice', payload: icePayload,
+            }).catch(() => {});
+          }
         });
       };
       await peer.setRemoteDescription({type: 'offer', sdp: offer.payload.sdp});
@@ -597,11 +1178,12 @@ export function CoopGuest({room, request}) {
       clearTimeout(recoverTimer);
       clearTimeout(syncTimer);
       controller.abort();
+      transport?.close();
       if (padRaf !== null) cancelAnimationFrame(padRaf);
       peer?.close();
       if (stage) stage.srcObject = null;
     };
-  }, [joining, attemptId, request, room]);
+  }, [joining, attemptId, game, worker, request, room]);
 
   function enableSound() {
     setMuted(false);
@@ -639,7 +1221,7 @@ export function CoopGuest({room, request}) {
     stage.focus();
   }
 
-  return <section className="portal-panel portal-panel-body">
+  return <section className="portal-panel portal-panel-body" data-ice-relay={turnConfigured ? 'true' : 'false'}>
     <strong>Player 2 · Room {room}</strong>
     {!joining && <p className="arcade-note">You connect directly to the host, so your networks can see each other&apos;s internet address.</p>}
     {!window.RTCPeerConnection && <p>This browser does not support WebRTC.</p>}

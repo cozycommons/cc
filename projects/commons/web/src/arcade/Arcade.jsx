@@ -11,7 +11,7 @@ import {followSession} from '../auth/sessionSync.js';
 import {openWaitingTab} from '../newTab';
 import {playerBase, webBundleHash, webBundleQuery} from './playerOrigin';
 import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} from './Controls';
-import {CoopGuest, CoopHost} from './CoopRoom';
+import {CoopGuest, CoopHost, createWorkerCoopRoom, deleteWorkerCoopRoom, requestCoopTicket} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
 import ArcadeHome from './ArcadeHome';
@@ -398,7 +398,11 @@ export default function Arcade() {
   useEffect(() => {
     if (!coopRoom) return;
     return () => {
-      request('coop/rooms/' + encodeURIComponent(coopRoom.room), 'DELETE').catch(() => {});
+      if (coopRoom.worker) {
+        deleteWorkerCoopRoom(coopRoom.worker, coopRoom.room).catch(() => {});
+      } else {
+        request('coop/rooms/' + encodeURIComponent(coopRoom.room), 'DELETE').catch(() => {});
+      }
     };
   }, [coopRoom, request]);
 
@@ -726,8 +730,14 @@ export default function Arcade() {
     setCreatingCoop(true); setError('');
     try {
       const activeFrame = frame.current;
-      const created = await request('coop/rooms', 'POST', {game_id: launch?.game || game});
-      if (activeFrame === frame.current) setCoopRoom(created);
+      const targetGame = launch?.game || game;
+      const worker = await requestCoopTicket(request, targetGame);
+      const created = worker
+        ? await createWorkerCoopRoom(worker, targetGame)
+        : await request('coop/rooms', 'POST', {game_id: targetGame});
+      if (activeFrame === frame.current) {
+        setCoopRoom(worker ? {...created, worker} : created);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -1012,7 +1022,7 @@ export default function Arcade() {
         {!launch ? <Portal series={series} identity={session ? {...identity, user_id: session.user.id} : null} games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready} request={request}
           couchNavDisabled={Boolean(panel)}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
-          guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
+          guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} game={detail?.id || game} request={request} /> :
             <SignInGate title={`Sign in to join ${detail.title}`}>Your friend saved you the Player 2 seat in room {invite}.</SignInGate>)
             : guest && xboxRequest ? (
               <SignInGate title={`Sign in to play ${xboxRequest.title}`}>{joinRoom ? 'Your friend’s room opens as soon as you’re signed in.' : null}</SignInGate>
@@ -1112,7 +1122,7 @@ export default function Arcade() {
           </div>
           {coopRoom && inputReady && coopSupported && session && (
             <div className="arcade-classic-coop-status">
-              <CoopHost room={coopRoom.room} player={frame} origin={frameOrigin} request={request} onRoomGone={forgetCoopRoom} />
+              <CoopHost room={coopRoom.room} worker={coopRoom.worker || null} player={frame} origin={frameOrigin} request={request} onRoomGone={forgetCoopRoom} />
             </div>
           )}
         </section> : <aside className="arcade-side">
@@ -1126,7 +1136,7 @@ export default function Arcade() {
               onClick={event => togglePanel('coop', event)}>Host Co-op</button>}
             <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
           </div>
-          {coopRoom && inputReady && coopSupported && session && <CoopHost room={coopRoom.room} player={frame} origin={frameOrigin} request={request} onRoomGone={forgetCoopRoom} />}
+          {coopRoom && inputReady && coopSupported && session && <CoopHost room={coopRoom.room} worker={coopRoom.worker || null} player={frame} origin={frameOrigin} request={request} onRoomGone={forgetCoopRoom} />}
           {!classicLaunch && touchAvailable && <div className="arcade-actions">
             <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>
             {touch && navigator.vibrate && <button aria-pressed={haptics} onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}

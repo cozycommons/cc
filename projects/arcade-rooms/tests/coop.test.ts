@@ -54,11 +54,13 @@ describe("setup", () => {
   });
 
   test("other paths and methods are not there", async () => {
-    for (const path of ["/", "/v1", "/v2/health", "/v1/rooms", "/v1/rooms/hub", "/v1/coop", "/v1/coop/rooms/abc", "/v1/coop/rooms/abc/signal/x"]) {
+    for (const path of ["/", "/v1", "/v2/health", "/v1/rooms", "/v1/rooms/hub", "/v1/coop", "/v1/coop/rooms/abc/signal/x"]) {
       expect([path, (await world.send(path, { headers: { Origin: COMMONS } })).status]).toEqual([path, 404]);
     }
     expect((await world.send("/v1/health", { method: "POST" })).status).toBe(405);
     expect((await world.send("/v1/coop/rooms", { method: "DELETE", headers: { Origin: COMMONS } })).status).toBe(405);
+    const getRoom = await world.send("/v1/coop/rooms/abc", { headers: { Origin: COMMONS } });
+    expect([getRoom.status, getRoom.headers.get("Allow")]).toEqual([405, "DELETE"]);
   });
 
   test("only our pages may call, and a preflight tells them how", async () => {
@@ -71,7 +73,7 @@ describe("setup", () => {
       const preflight = await world.send("/v1/coop/rooms/abc/signal", { method: "OPTIONS", headers: { Origin, "Access-Control-Request-Method": "POST" } });
       expect(preflight.status).toBe(204);
       expect(Object.fromEntries(preflight.headers)).toMatchObject({
-        "access-control-allow-origin": Origin, "access-control-allow-methods": "GET, POST", "access-control-allow-headers": "Authorization, Content-Type", vary: "Origin",
+        "access-control-allow-origin": Origin, "access-control-allow-methods": "GET, POST, DELETE", "access-control-allow-headers": "Authorization, Content-Type", vary: "Origin",
       });
       expect(preflight.headers.get("Access-Control-Allow-Credentials")).toBeNull();
     }
@@ -285,5 +287,79 @@ describe("rooms that nobody uses", () => {
     expect((await create(randomUUID(), code)).status).toBe(409);
     expect(await listed()).toContain(code);
     expect((await poll(host, code, "host")).status).toBe(200);
+  });
+
+  test("only the host can close a room with DELETE, shutting active sockets and releasing the lobby", async () => {
+    const [host, guest, eve, code] = [randomUUID(), randomUUID(), randomUUID(), fresh()];
+    await create(host, code);
+    const del = (user: string, room: string) => world.send(`/v1/coop/rooms/${room}`, {
+      method: "DELETE",
+      headers: { Origin: COMMONS, Authorization: `Bearer ${pass(user)}` },
+    });
+    const hostWs = await socket(host, code, "host");
+    await hostWs.next();
+    await hostWs.quiet();
+    const guestWs = await socket(guest, code, "guest");
+    await guestWs.next();
+    await guestWs.quiet();
+
+    expect((await del(guest, code)).status).toBe(403);
+    expect((await del(eve, code)).status).toBe(403);
+    expect((await poll(host, code, "host")).status).toBe(200);
+
+    const closed = await del(host, code);
+    expect([closed.status, closed.headers.get("Access-Control-Allow-Origin")]).toEqual([204, COMMONS]);
+    await hostWs.closes(4410);
+    await guestWs.closes(4410);
+    expect(await world.coopRoom(code).size()).toBe(0);
+    expect((await poll(host, code, "host")).status).toBe(404);
+    expect(await listed()).not.toContain(code);
+
+    // Deleting an unknown room is idempotent and allocates no storage.
+    expect((await del(host, "never-existed-del")).status).toBe(204);
+    expect(await world.coopRoom("never-existed-del").size()).toBe(0);
+  });
+
+  test("superseded and answered offers are not replayed on guest reconnect over WebSocket or HTTP", async () => {
+    const [host, guest, code] = [randomUUID(), randomUUID(), fresh()];
+    await create(host, code);
+    await post(host, code, "host", "offer", { sdp: "old-offer", attempt: "a1" });
+    await post(host, code, "host", "offer", { sdp: "new-offer", attempt: "a2" });
+    await post(host, code, "host", "ice", { candidate: { candidate: "c-a2" }, attempt: "a2" });
+
+    const guestWs = await socket(guest, code, "guest", 0);
+    expect(await guestWs.next()).toEqual({ t: "hello", role: "guest", next: 3 });
+    expect(await guestWs.next()).toEqual({ t: "signal", seq: 2, from: "host", kind: "offer", payload: { sdp: "new-offer", attempt: "a2" } });
+    expect(await guestWs.next()).toEqual({ t: "signal", seq: 3, from: "host", kind: "ice", payload: { candidate: { candidate: "c-a2" }, attempt: "a2" } });
+
+    // Answering the stale attempt does not clear the pending offer; answering a2 does.
+    guestWs.send({ t: "signal", id: "stale", kind: "answer", payload: { sdp: "ans1", attempt: "a1" } });
+    expect(await guestWs.next()).toEqual({ t: "ack", id: "stale", seq: 4 });
+    expect((await poll(guest, code, "guest", 0)).body.messages.filter((m: Json) => m.kind === "offer")).toHaveLength(1);
+
+    guestWs.send({ t: "signal", id: "ok", kind: "answer", payload: { sdp: "ans2", attempt: "a2" } });
+    expect(await guestWs.next()).toEqual({ t: "ack", id: "ok", seq: 5 });
+
+    // Guest reconnects from since=0: no answered or superseded offer is replayed (only non-offer signals remain).
+    const reconnected = await socket(guest, code, "guest", 0);
+    expect(await reconnected.next()).toEqual({ t: "hello", role: "guest", next: 5 });
+    expect(await reconnected.next()).toEqual({ t: "signal", seq: 3, from: "host", kind: "ice", payload: { candidate: { candidate: "c-a2" }, attempt: "a2" } });
+    expect((await poll(guest, code, "guest", 0)).body.messages.filter((m: Json) => m.kind === "offer")).toEqual([]);
+    await guestWs.closes(4409);
+
+    // Host sends a fresh offer -> arrives immediately on the reconnected socket.
+    await post(host, code, "host", "offer", { sdp: "fresh-offer", attempt: "a3" });
+    expect(await reconnected.next()).toEqual({ t: "signal", seq: 6, from: "host", kind: "offer", payload: { sdp: "fresh-offer", attempt: "a3" } });
+    reconnected.discard();
+  });
+
+  test("poll with ice=1 returns default STUN ice_servers without leaking credentials", async () => {
+    const [host, code] = [randomUUID(), fresh()];
+    await create(host, code);
+    const withIce = await call(host, `/v1/coop/rooms/${code}/signal?for=host&since=0&ice=1`);
+    expect(withIce.status).toBe(200);
+    expect(withIce.body.ice_servers).toEqual([{ urls: ["stun:stun.cloudflare.com:3478"] }]);
+    const withoutIce = await poll(host, code, "host", 0);
+    expect(withoutIce.body.ice_servers).toBeUndefined();
   });
 });

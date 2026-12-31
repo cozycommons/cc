@@ -242,10 +242,32 @@ def test_a_signed_in_player_gets_a_co_op_ticket_for_one_game(on, store):
     body = client.post("/arcade/rooms/ticket", json={"game": "boxhead-2play"}).json()
     claims = claims_of(body["ticket"])
     assert (claims["kind"], claims["sub"], claims["game"], claims["guest"]) == ("coop", ANN, "boxhead-2play", False)
+    assert body["ice_servers"] == [{"urls": ["stun:stun.cloudflare.com:3478"]}]
     assert client.post("/arcade/rooms/ticket", json={}).status_code == 422
     assert client.post("/arcade/rooms/ticket", json={"game": "NOT A GAME"}).status_code == 422
     # ARCADE_ROOMS=off turns live rooms off wherever they run.
     assert client.post("/arcade/rooms/ticket", json={"session": "cap-ann"}).json() == {"mode": "local"}
+
+
+def test_coop_ticket_includes_minted_turn_ice_servers_when_configured(on, store, monkeypatch):
+    from arcade import ice
+
+    ice.clear_ice_cache()
+    monkeypatch.setenv("CLOUDFLARE_TURN_TOKEN_ID", "turn-key-id-123456")
+    monkeypatch.setenv("CLOUDFLARE_TURN_API_TOKEN", "turn-api-secret")
+    minted = [{
+        "urls": ["stun:stun.cloudflare.com:3478", "turns:turn.cloudflare.com:5349?transport=tcp"],
+        "username": "u1",
+        "credential": "p1",
+    }]
+    monkeypatch.setattr(ice.httpx, "Client", partial(
+        httpx.Client,
+        transport=httpx.MockTransport(lambda _req: httpx.Response(201, json={"iceServers": minted})),
+    ))
+    body = client_for(user=ANN, hub=False).post("/arcade/rooms/ticket", json={"game": "boxhead-2play"}).json()
+    assert body["mode"] == "worker"
+    assert body["ice_servers"] == minted
+    ice.clear_ice_cache()
 
 
 def test_without_the_worker_tickets_say_local(store):

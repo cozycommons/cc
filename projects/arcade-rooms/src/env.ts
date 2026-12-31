@@ -12,6 +12,8 @@ export interface Env {
   ROOM_ORIGINS: string;
   COMMONS_CALLBACK_URL: string;
   ARCADE_ROOMS_SECRET?: string;
+  CLOUDFLARE_TURN_TOKEN_ID?: string;
+  CLOUDFLARE_TURN_API_TOKEN?: string;
 }
 
 /** The Worker checks who is asking and writes this header itself. An object is reachable only through it. */
