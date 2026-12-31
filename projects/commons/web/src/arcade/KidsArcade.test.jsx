@@ -726,6 +726,76 @@ describe('KidsArcade', () => {
     spy.mockRestore();
   });
 
+  it('forwards deduplicated and capped cozy-game-incident messages from the active game iframe only', async () => {
+    const spy = vi.spyOn(reporter, 'playIncident').mockImplementation(() => {});
+    try {
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole('button', {name: 'Play Marble Run'}));
+      const frame = await screen.findByTitle('Marble Run game');
+      const send = (data, {origin = 'http://localhost:8000', source = frame.contentWindow} = {}) => act(() => {
+        window.dispatchEvent(new MessageEvent('message', {origin, source, data}));
+      });
+      send({type: 'cozy-game-painted'});
+
+      // Foreign origin and wrong source must be ignored.
+      send({type: 'cozy-game-incident', error_class: 'js_error', error_detail: 'foreign'}, {origin: 'https://evil.example'});
+      send({type: 'cozy-game-incident', error_class: 'js_error', error_detail: 'wrong source'}, {source: window});
+      expect(spy).not.toHaveBeenCalled();
+
+      // Active iframe incident is forwarded with sanitized forensics and a play breadcrumb.
+      send({
+        type: 'cozy-game-incident',
+        error_class: 'network',
+        error_detail: 'Failed to fetch sprite',
+        failed_asset: 'https://cdn.example.test/assets/ball.png?token=secret',
+        stack: 'Error: 404\n at loadAsset (game.js:12:3)',
+        play_ms: 4200,
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const [first] = spy.mock.calls[0];
+      expect(first).toMatchObject({
+        api: 'http://localhost:8000',
+        token: 'test-token',
+        report: {
+          trace: expect.stringMatching(/^[0-9a-f]{16}$/),
+          game: 'marble-run',
+          surface: 'kids',
+          play_ms: 4200,
+          error_class: 'network',
+          error_detail: 'Failed to fetch sprite',
+          stack: 'Error: 404\n at loadAsset (game.js:12:3)',
+          failed_asset: 'https://cdn.example.test/assets/ball.png?token=secret',
+        },
+        forensics: {
+          device: expect.stringMatching(/^\d+x\d+ dpr=/),
+          breadcrumbs: expect.arrayContaining([expect.stringMatching(/play:network \/assets\/ball\.png$/)]),
+        },
+      });
+      expect(first.report).not.toHaveProperty('outcome');
+
+      // Duplicate incidents (same class + asset or detail prefix) are deduplicated.
+      send({
+        type: 'cozy-game-incident',
+        error_class: 'network',
+        error_detail: 'Failed to fetch sprite again',
+        failed_asset: 'https://cdn.example.test/assets/ball.png?token=secret',
+      });
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      // Unique incidents are capped at 4 per launch.
+      send({type: 'cozy-game-incident', error_class: 'js_error', error_detail: 'TypeError: loop 2'});
+      send({type: 'cozy-game-incident', error_class: 'js_error', error_detail: 'TypeError: loop 2'});
+      send({type: 'cozy-game-incident', error_class: 'gpu', error_detail: 'WebGL context lost'});
+      send({type: 'cozy-game-incident', error_class: 'bad_data', failed_asset: 'levels/stage2.json'});
+      send({type: 'cozy-game-incident', error_class: 'game_error', error_detail: 'Fifth incident should be dropped'});
+      send({type: 'cozy-game-incident', error_class: 'js_error', error_detail: 'Sixth incident should be dropped'});
+      expect(spy).toHaveBeenCalledTimes(4);
+      expect(spy.mock.calls.map(([call]) => call.report.error_class)).toEqual(['network', 'js_error', 'gpu', 'bad_data']);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('says that a second try began by itself', async () => {
     const spy = told();
     render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);

@@ -62,6 +62,7 @@ const ATTEMPT_LIMIT_MS = 12000;
 const SESSION_CHECK_LIMIT_MS = 6000;
 const RETRY_DELAY_MS = 400;
 const TICKET_BUFFER_MS = 60 * 60 * 1000;
+const MAX_PLAY_INCIDENTS = 4;
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 
 function isOffline() {
@@ -672,7 +673,8 @@ function KidsArcade({session}) {
     if (!launch) return undefined;
     const receive = (event) => {
       if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
-      const {type, at, points} = event.data || {};
+      const data = event.data && typeof event.data === 'object' ? event.data : {};
+      const {type, at, points} = data;
       if (type === 'cozy-kids-world') keepStars(points);
       if (type === 'cozy-game-progress' && Number.isFinite(at)) {
         trackerRef.current?.progress({bytes: Math.round(at * PROGRESS_UNITS), bytesTotal: PROGRESS_UNITS});
@@ -683,14 +685,55 @@ function KidsArcade({session}) {
           record.trail.add('progress', `${quarter * 25}%`);
         }
       }
+      if (type === 'cozy-game-incident') {
+        const record = telemetryRef.current;
+        if (!record) return;
+        record.incidentsSent ??= new Set();
+        if (record.incidentsSent.size >= MAX_PLAY_INCIDENTS) return;
+        const errorClass = (typeof data.error_class === 'string' && data.error_class)
+          || (typeof data.errorClass === 'string' && data.errorClass)
+          || 'game_error';
+        const detail = typeof data.error_detail === 'string'
+          ? data.error_detail
+          : (typeof data.errorDetail === 'string'
+            ? data.errorDetail
+            : (typeof data.detail === 'string' ? data.detail : ''));
+        const failedAsset = typeof data.failed_asset === 'string'
+          ? data.failed_asset
+          : (typeof data.failedAsset === 'string' ? data.failedAsset : '');
+        const key = `${errorClass}:${failedAsset || detail.slice(0, 60)}`;
+        if (record.incidentsSent.has(key)) return;
+        record.incidentsSent.add(key);
+        const stack = typeof data.stack === 'string' ? data.stack : undefined;
+        const playMs = Number.isFinite(data.play_ms)
+          ? data.play_ms
+          : (Number.isFinite(data.playMs) ? data.playMs : Math.max(0, performance.now() - (record.tapAt + (record.readyMs ?? 0))));
+        record.trail.add('play', `${errorClass} ${failedAsset || detail.slice(0, 60)}`.trim());
+        reporter.playIncident({
+          api,
+          token: session?.access_token,
+          report: {
+            trace: record.trace,
+            game: record.game,
+            surface: 'kids',
+            play_ms: playMs,
+            error_class: errorClass,
+            error_detail: detail || undefined,
+            stack,
+            failed_asset: failedAsset || undefined,
+          },
+          forensics: forensicsOf(record),
+        });
+        return;
+      }
       const outcome = {'cozy-game-ready': 'ready', 'arcade-ready': 'ready', 'cozy-game-painted': 'painted'}[type];
       if (!outcome) return;
       trackerRef.current?.ready();
-      handleStageTelemetry(outcome, event.data);
+      handleStageTelemetry(outcome, data);
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [launch, frameOrigin, handleStageTelemetry]);
+  }, [api, launch, frameOrigin, handleStageTelemetry, session?.access_token]);
   // An automatic retry has already begun its own record when these run, and must not inherit this launch's failure.
   // A page that spoke but never said it is ready may still be playing, so that only offers a retry below it.
   // Before that, the screen's own limits decide, because a try that the page repeats by itself is not a failure yet.
@@ -1134,6 +1177,7 @@ function KidsArcade({session}) {
       failedAs: null,
       attempt: null,
       trail: createTrail(tapAt),
+      incidentsSent: new Set(),
       quarter: 0,
       hidden: false,
       retries,

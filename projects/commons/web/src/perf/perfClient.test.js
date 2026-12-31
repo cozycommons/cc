@@ -263,3 +263,106 @@ it('makes a launch id without randomUUID', () => {
   vi.stubGlobal('crypto', {getRandomValues: (bytes) => bytes.fill(255)});
   expect(makeLaunchId()).toBe('ffffffff-ffff-4fff-bfff-ffffffffffff');
 });
+
+describe('in-game play incidents', () => {
+  it('emits only schema-valid LoadEvent keys, strips URLs and tokens, enforces length limits, and omits outcome', async () => {
+    const reporter = make();
+    const longPath = `${'dir/'.repeat(55)}sprite.png`;
+    reporter.playIncident({
+      api: API,
+      token: token('a'),
+      report: {
+        trace: TRACE,
+        game: 'marble-run',
+        surface: 'kids',
+        outcome: 'stuck',
+        error_class: 'network',
+        play_ms: 999_999_999,
+        error_detail: `Fetch failed at https://cdn.example.test/game/level.json?token=secret123&sig=abc ${'x '.repeat(200)}`,
+        stack: `Error: boom\n  at load (https://cdn.example.test/arcade/w/wl.abc123.def456/main.js?sig=1:10:2)\n${'a '.repeat(500)}`,
+        failed_asset: 'https://signed-cdn.example.test/arcade/w/wl.abc123.def456/assets/hero.png?X-Amz-Signature=deadbeef#top',
+        build: 'abc1234',
+        disallowed_extra: 'must not appear',
+      },
+      forensics: {
+        device: `390x844 dpr=3 pwa=1 ${'d '.repeat(80)}`,
+        breadcrumbs: Array.from({length: 16}, (_, n) => `+${n}.0s play:step-${n} ${'b '.repeat(80)}`),
+        outcome: 'stuck',
+        secret_field: 'must not appear',
+      },
+    });
+    reporter.playIncident({
+      api: API,
+      token: token('a'),
+      report: {
+        trace: 'not-a-trace',
+        game: 'INVALID GAME!',
+        surface: 'invalid',
+        error_class: 'not_allowed',
+        play_ms: -42,
+        failed_asset: `//cdn.example.test/${longPath}?token=secret`,
+        build: 'not-a-sha',
+      },
+    });
+    await settle();
+
+    const emitted = events();
+    expect(emitted).toHaveLength(2);
+    const {required, properties} = schema.LoadEvent;
+    for (const event of emitted) {
+      expect(Object.keys(properties)).toEqual(expect.arrayContaining(Object.keys(event)));
+      expect(Object.keys(event)).toEqual(expect.arrayContaining(required));
+      expect(schema.stages).toContain(event.stage);
+      expect(schema.statuses).toContain(event.status);
+      expect(schema.errorClasses).toContain(event.error_class);
+      expect(schema.surfaces).toContain(event.surface);
+      expect(event).not.toHaveProperty('outcome');
+      expect(event).not.toHaveProperty('disallowed_extra');
+      expect(event).not.toHaveProperty('secret_field');
+    }
+
+    const [first, second] = emitted;
+    expect(first).toMatchObject({
+      trace: TRACE,
+      stage: 'play',
+      status: 'error',
+      error_class: 'network',
+      surface: 'kids',
+      game: 'marble-run',
+      play_ms: 86_400_000,
+      build: 'abc1234',
+      failed_asset: '/arcade/w/<ticket>/assets/hero.png',
+    });
+    expect(first.error_detail.length).toBeLessThanOrEqual(240);
+    expect(first.stack.length).toBeLessThanOrEqual(700);
+    expect(first.failed_asset.length).toBeLessThanOrEqual(160);
+    expect(first.device.length).toBeLessThanOrEqual(120);
+    expect(first.breadcrumbs).toHaveLength(12);
+    expect(first.breadcrumbs.every((line) => line.length <= 120)).toBe(true);
+    expect(JSON.stringify(first)).not.toMatch(/signed-cdn|cdn\.example|secret123|X-Amz-Signature|wl\.abc123|deadbeef|must not appear/);
+
+    expect(second).toMatchObject({
+      stage: 'play',
+      status: 'error',
+      error_class: 'game_error',
+      surface: 'kids',
+      play_ms: 0,
+    });
+    expect(second.trace).toMatch(/^[0-9a-f]{16}$/);
+    expect(second).not.toHaveProperty('game');
+    expect(second).not.toHaveProperty('build');
+    expect(second.failed_asset.length).toBeLessThanOrEqual(160);
+    expect(second.failed_asset).toMatch(/^\/dir\//);
+    expect(second.failed_asset).not.toMatch(/cdn\.example|token=secret|\?/);
+  });
+
+  it('accepts each allowed play error_class and falls back to game_error for others', async () => {
+    const reporter = make();
+    for (const errorClass of ['js_error', 'game_error', 'gpu', 'network', 'bad_data', 'timeout', 'unknown']) {
+      reporter.playIncident({api: API, token: null, report: {trace: TRACE, game: 'bath-time', error_class: errorClass, play_ms: 1200.6}});
+    }
+    await settle();
+    expect(events().map((event) => event.error_class)).toEqual(['js_error', 'game_error', 'gpu', 'network', 'bad_data', 'game_error', 'game_error']);
+    expect(events().every((event) => event.play_ms === 1201 && !('outcome' in event))).toBe(true);
+  });
+});
