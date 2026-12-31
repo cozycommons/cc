@@ -53,6 +53,16 @@ bath change. Probe estimates never
 rewrite temperature alarms, calendar times or saved calibration. The bands
 are estimates. Coverage on the five measured bath logs fell below nominal.
 
+## Alarms
+
+Every cooking page can set alarms in the phone's own calendar, which rings with the page
+closed and needs no account. They come from
+[`GET /sousvide/alarm.ics`](cozy-sous-vide.md). Fish and frozen steak have a button for when
+the food goes in (`CookClock.jsx`). It keeps the start and the moments in the browser for up to
+6 hours, and rings when to start checking and at the likely time, with no early warning because
+these cooks are short. A roast rings at the planned pull and 10 minutes before. Alarms are set
+once: a live pull estimate or a changed plan does not move them.
+
 ## Oven roast
 
 `/chefs/roast` plans two methods:

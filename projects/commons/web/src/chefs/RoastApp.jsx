@@ -1,3 +1,4 @@
+import { AlarmLink } from './CookClock.jsx';
 import Doneness from './Doneness.jsx';
 import { Evidence } from './Evidence.jsx';
 import React, { Suspense, use, useDeferredValue, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
@@ -194,6 +195,8 @@ function Cooking({ cook, pullF, onEnd }) {
       <p className="ch-pull"><span className="cc-label">Pull it out at</span><b>{pullF}°F</b>
         <small>{last ? `Last reading ${Math.round(toF(last[1]))}°F at ${fmtMinutes(last[0])}` : 'No readings yet'}</small></p>
       <LiveForecast key={cook.startedAt} cook={cook} readings={cook.readings} calculate={calculateForecast} />
+      {cook.forecast?.reached && <AlarmLink startedAt={cook.startedAt}
+        moments={[{ at: cook.forecast.minutes, label: `The meat is probably at ${pullF}°F. Check it, then pull it` }]} />}
       {live ? (
         <div className="sv-probe is-live">
           <span><span className="cc-label">Thermometer</span><b key={probe.f}>{probe.f.toFixed(1)}°F</b>

@@ -52,6 +52,9 @@ describe('Oven roast', () => {
     vi.setSystemTime(new Date(2026, 10, 27, 18, 0));
     await act(async () => { render(<RoastApp />); });
     await tap('Start cook');
+    const alarm = new URL(screen.getByRole('link', { name: 'Set alarms in my calendar' }).href).searchParams;
+    expect(Number(alarm.get('at'))).toBeCloseTo(PLAN.minutes, 1);
+    expect(alarm.get('what')).toMatch(/^The meat is probably at \d+°F/);
     const log = async (minute) => {
       vi.setSystemTime(new Date(2026, 10, 27, 18, minute));
       await tap('Log this reading');

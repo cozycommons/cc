@@ -563,10 +563,11 @@ time an infinite slab would give). Inputs are rounded to 1 mm of thickness,
 A cook below 54.4 °C (130 °F) longer than 4 hours returns a warning: C.
 perfringens can still grow there.
 
-`GET /sousvide/alarm.ics?start=<unix s>&at=<min>&what=<label>` repeats `at`
+`GET /sousvide/alarm.ics?start=<unix s>&at=<min>&what=<label>&early=<min>` repeats `at`
 and `what` in pairs (1 to 4, labels up to 120 characters, within a day of the
 start) and returns an iCalendar file: one event per pair, each with a display
-alarm 10 minutes before and at it.
+alarm `early` minutes before (10 unless given, 0 for none) and at it. The other
+[Cozy Chefs](cozy-chefs.md#alarms) pages use it too.
 
 `POST /sousvide/tune` takes `cooks` (1 to 20), each the same steak fields plus
 `bath_c`, an optional `drop` (minute, bath °C after) and `readings` (1 to 600
