@@ -1062,29 +1062,91 @@ describe('KidsArcade', () => {
   });
 
   it('exits via synthetic click when requireHold is false without double-firing on a pointer tap', async () => {
-    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', {name: 'Play Marble Run'}));
-    await screen.findByTitle('Marble Run game');
-
-    // Pure synthetic click (no pointerdown) exits when unlocked.
-    fireEvent.click(screen.getByRole('button', {name: 'Back to Cozy Kids'}));
-    await waitFor(() => expect(screen.queryByTitle('Marble Run game')).toBeNull());
-
-    // A full pointer tap (pointerdown + pointerup + click) fires exitGame only once.
-    fireEvent.click(screen.getByRole('button', {name: 'Play Marble Run'}));
-    await screen.findByTitle('Marble Run game');
-    const homeBtn = screen.getByRole('button', {name: 'Back to Cozy Kids'});
-    const removeSpy = vi.spyOn(Storage.prototype, 'removeItem');
+    let now = 1000;
+    const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => now);
     try {
-      act(() => {
-        homeBtn.dispatchEvent(Object.assign(new MouseEvent('pointerdown', {bubbles: true, cancelable: true}), {pointerId: 1, isPrimary: true}));
-        homeBtn.dispatchEvent(Object.assign(new MouseEvent('pointerup', {bubbles: true, cancelable: true}), {pointerId: 1, isPrimary: true}));
-        homeBtn.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
-      });
+      render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole('button', {name: 'Play Marble Run'}));
+      await screen.findByTitle('Marble Run game');
+
+      // Pure synthetic click (no pointerdown) exits when unlocked.
+      fireEvent.click(screen.getByRole('button', {name: 'Back to Cozy Kids'}));
       await waitFor(() => expect(screen.queryByTitle('Marble Run game')).toBeNull());
-      expect(removeSpy.mock.calls.filter(([key]) => key === 'arcade.kids.pendingLoad.v1')).toHaveLength(1);
+
+      // A full pointer tap (pointerdown + pointerup + click) fires exitGame only once.
+      now += 400;
+      fireEvent.click(screen.getByRole('button', {name: 'Play Marble Run'}));
+      await screen.findByTitle('Marble Run game');
+      const homeBtn = screen.getByRole('button', {name: 'Back to Cozy Kids'});
+      const removeSpy = vi.spyOn(Storage.prototype, 'removeItem');
+      try {
+        act(() => {
+          homeBtn.dispatchEvent(Object.assign(new MouseEvent('pointerdown', {bubbles: true, cancelable: true}), {pointerId: 1, isPrimary: true}));
+          homeBtn.dispatchEvent(Object.assign(new MouseEvent('pointerup', {bubbles: true, cancelable: true}), {pointerId: 1, isPrimary: true}));
+          homeBtn.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true}));
+        });
+        await waitFor(() => expect(screen.queryByTitle('Marble Run game')).toBeNull());
+        expect(removeSpy.mock.calls.filter(([key]) => key === 'arcade.kids.pendingLoad.v1')).toHaveLength(1);
+      } finally {
+        removeSpy.mockRestore();
+      }
     } finally {
-      removeSpy.mockRestore();
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('ignores immediate post-exit shelf click-through after holding Home and allows normal taps afterward', async () => {
+    shared.profile.kids.hold_to_exit = true;
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', {name: 'Play Big Kitchen'}));
+    await screen.findByTitle('Big Kitchen game');
+
+    const homeBtn = screen.getByRole('button', {name: 'Hold to go back to Cozy Kids'});
+    const sessionsBeforeExit = fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/sessions')).length;
+    vi.useFakeTimers();
+    try {
+      dispatchPointer(homeBtn, 'pointerdown', {pointerId: 1, isPrimary: true});
+      act(() => { vi.advanceTimersByTime(1250); });
+      expect(screen.queryByTitle('Big Kitchen game')).toBeNull();
+
+      // Releasing the finger onto a shelf tile underneath within 350ms must not launch it.
+      const tile = screen.getByRole('button', {name: 'Play Marble Run'});
+      fireEvent.click(tile);
+      act(() => { vi.advanceTimersByTime(250); });
+      fireEvent.click(tile);
+      expect(screen.queryByTitle('Marble Run game')).toBeNull();
+      expect(fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/sessions'))).toHaveLength(sessionsBeforeExit);
+
+      // Once the 350ms guard passes, a normal tap launches the game.
+      act(() => { vi.advanceTimersByTime(150); });
+      fireEvent.click(tile);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByTitle('Marble Run game')).toBeInTheDocument();
+      expect(fetch.mock.calls.filter(([url]) => url.endsWith('/arcade/sessions'))).toHaveLength(sessionsBeforeExit + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('suppresses trailing synthetic click on HoldButton after hold completion', async () => {
+    render(<MemoryRouter initialEntries={['/arcade/kids']}><KidsArcade /></MemoryRouter>);
+    await screen.findByRole('button', {name: 'Play Big Kitchen'});
+    const parentsBtn = screen.getByRole('button', {name: 'Hold for Parents'});
+    const bubbleClicks = vi.fn();
+    document.body.addEventListener('click', bubbleClicks);
+    vi.useFakeTimers();
+    try {
+      dispatchPointer(parentsBtn, 'pointerdown', {pointerId: 1, isPrimary: true});
+      act(() => { vi.advanceTimersByTime(1250); });
+      expect(screen.getByRole('dialog', {name: 'Parent Corner'})).toBeInTheDocument();
+
+      const trailingClick = new MouseEvent('click', {bubbles: true, cancelable: true});
+      parentsBtn.dispatchEvent(trailingClick);
+      expect(trailingClick.defaultPrevented).toBe(true);
+      expect(bubbleClicks).not.toHaveBeenCalled();
+    } finally {
+      document.body.removeEventListener('click', bubbleClicks);
+      vi.useRealTimers();
     }
   });
 
@@ -1162,6 +1224,7 @@ describe('KidsArcade', () => {
 
     vi.useFakeTimers({shouldAdvanceTime: true});
     try {
+      act(() => { vi.advanceTimersByTime(400); });
       fireEvent.click(screen.getByRole('button', {name: 'Play Big Kitchen'}));
       const second = await screen.findByTitle('Big Kitchen game');
       expect(new URL(second.src).pathname).toBe('/arcade/w/wl.ticket1.sig/');

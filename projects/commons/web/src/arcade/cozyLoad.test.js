@@ -153,6 +153,36 @@ it('waits until the tab is visible again before failing on a lost WebGL context'
   }
 });
 
+it('ignores benign ResizeObserver loop errors while still forwarding real game errors', () => {
+  const {window, told} = open();
+  for (const message of [
+    'ResizeObserver loop completed with undelivered notifications.',
+    'ResizeObserver loop limit exceeded',
+  ]) {
+    window.dispatchEvent(new window.ErrorEvent('error', {message, filename: `${ROOT}engine/love.js`, lineno: 1, colno: 1}));
+  }
+  window.cozyLoad.ready();
+  for (const message of [
+    'ResizeObserver loop completed with undelivered notifications.',
+    'ResizeObserver loop limit exceeded',
+  ]) {
+    window.dispatchEvent(new window.ErrorEvent('error', {message, filename: `${ROOT}engine/love.js`, lineno: 1, colno: 1}));
+  }
+  expect(told.filter(({type}) => type === 'cozy-game-failed')).toHaveLength(0);
+
+  window.dispatchEvent(new window.ErrorEvent('error', {
+    error: errorOf(window, 'boom', `TypeError: boom\n    at step (${ROOT}engine/love.js:12:5)`),
+    message: 'TypeError: boom',
+    filename: `${ROOT}engine/love.js`,
+    lineno: 12,
+    colno: 5,
+  }));
+  const failures = told.filter(({type}) => type === 'cozy-game-failed');
+  expect(failures).toHaveLength(1);
+  expect(failures[0]).toMatchObject({midPlay: true, errorDetail: 'TypeError: boom engine/love.js:12:5'});
+  expect(said(failures[0]).join('\n')).not.toContain('ResizeObserver');
+});
+
 describe('a game page that no launcher frames', () => {
   const INGEST = 'https://ingest.test/v1/events';
   const OUTBOX = 'cozy-load-outbox';

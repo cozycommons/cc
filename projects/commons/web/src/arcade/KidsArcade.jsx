@@ -43,6 +43,7 @@ const DEFAULT_KIDS_SETTINGS = {
 };
 const HOLD_MS = 1200;
 const HOLD_HINT_MS = 1100;
+const EXIT_CLICK_GUARD_MS = 350;
 const SHELF_SOUND_TAIL_MS = 900;
 const WARM_AFTER_MS = 300;
 const PROGRESS_UNITS = 10000;
@@ -256,6 +257,7 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
       }
       rafRef.current = null;
       activePointerRef.current = null;
+      suppressClickRef.current = true;
       setHold('');
       onComplete();
     };
@@ -272,6 +274,7 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
       return;
     }
     if (rafRef.current) return;
+    suppressClickRef.current = false;
     activePointerRef.current = event.pointerId ?? null;
     try {
       event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -300,10 +303,15 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
     if (activePointerRef.current === null || event.pointerId === activePointerRef.current) stop();
   }, [stop]);
 
-  const handleClick = useCallback(() => {
+  const handleClick = useCallback((event) => {
     const suppressed = suppressClickRef.current;
     suppressClickRef.current = false;
-    if (!requireHold && !suppressed) onComplete();
+    if (suppressed) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (!requireHold) onComplete();
   }, [requireHold, onComplete]);
 
   return (
@@ -386,6 +394,7 @@ function KidsArcade({session}) {
     visitMetaRef.current = {navType, reloads, interrupted, reportedInterrupted: false, shelfReported: false};
   }
   const attemptRef = useRef(0);
+  const exitedAtRef = useRef(-Infinity);
   const parentButtonRef = useRef(null);
   const parentCloseRef = useRef(null);
 
@@ -1334,6 +1343,7 @@ function KidsArcade({session}) {
   }, [request]);
 
   const exitGame = useCallback(() => {
+    exitedAtRef.current = performance.now();
     openingRef.current?.abort();
     openingRef.current = null;
     cancelWarming();
@@ -1348,6 +1358,29 @@ function KidsArcade({session}) {
     setLaunch(null);
     setNotice(null);
   }, [cancelWarming, endLaunch, sendLoadTelemetry]);
+
+  const isPostExitClickThrough = useCallback(() => {
+    const elapsed = performance.now() - exitedAtRef.current;
+    return elapsed >= 0 && elapsed < EXIT_CLICK_GUARD_MS;
+  }, []);
+
+  const playFromShelf = useCallback((game, options) => {
+    if (isPostExitClickThrough()) return;
+    return playGame(game, options);
+  }, [isPostExitClickThrough, playGame]);
+
+  const warmFromShelf = useCallback((game) => {
+    if (isPostExitClickThrough()) return;
+    warmGame(game);
+  }, [isPostExitClickThrough, warmGame]);
+
+  const blockPostExitTileClick = useCallback((event) => {
+    if (!isPostExitClickThrough()) return;
+    if (event.target?.closest?.('button[aria-label^="Play "]')) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, [isPostExitClickThrough]);
 
   useEffect(() => {
     playInSilentMode(!kidsSettings.muted);
@@ -1491,7 +1524,7 @@ function KidsArcade({session}) {
 
       {/* KID-SAFE SHELF */}
       {!launch && (
-        <main className="kids-launcher">
+        <main className="kids-launcher" onClickCapture={blockPostExitTileClick}>
           <PackagePreview bundle={bundle} unavailable={Boolean(preview && (guest || (!bundle && trouble)))} />
           <KidsMeadow
             games={visibleGames}
@@ -1503,8 +1536,8 @@ function KidsArcade({session}) {
             scroller={scrollerRef}
             spot={spotRef}
             onAway={setAway}
-            onPlay={playGame}
-            onWarm={warmGame}
+            onPlay={playFromShelf}
+            onWarm={warmFromShelf}
             onOpenFridge={openFridgeItem}
           />
           <header className="kids-topbar">
