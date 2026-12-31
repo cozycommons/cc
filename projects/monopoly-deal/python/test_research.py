@@ -21,11 +21,21 @@ class ResearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             research.confirmation(records, 'two', '0')
 
+    def test_inputs_are_frozen_across_passes(self):
+        records = [dict(binary='one', model=str(i)) for i in range(6)]
+        research.check_series(records, 'one', '0')
+        for engine, model in [('two', '0'), ('one', '1')]:
+            with self.assertRaises(ValueError):
+                research.check_series(records, engine, model)
+
     def test_seats_are_not_independent_samples(self):
         spec = dict(seed=41, deals=2, players=4, search='live')
         rows = [dict(seed=41, engine='live', edge=-.25, changed=1),
                 dict(seed=42, engine='live', edge=.25, changed=2)]
+        for i, row in enumerate(rows):
+            row.update(ms=6, looks=i + 1, base_ms=2, base_looks=1)
         result = research.paired(rows, spec)
+        self.assertEqual((result['ms'], result['base_ms']), (4, 2))
         self.assertEqual(result['games'], 8)
         self.assertEqual(result['edge'], 0)
         self.assertAlmostEqual(result['standard_error'], 25)

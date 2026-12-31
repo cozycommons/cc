@@ -31,6 +31,13 @@ def digest(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
+def check_series(records, binary, model):
+    if records and records[0]['binary'] != binary:
+        raise ValueError('Engine changed. Start a new series.')
+    if len(records) >= len(TABLES) and records[-len(TABLES)]['model'] != model:
+        raise ValueError('Table network changed. Start a new series.')
+
+
 def confirmation(previous, binary, model):
     block = previous[-len(SEARCH) * len(TABLES)::len(TABLES)]
     if (len(block) != len(SEARCH)
@@ -50,7 +57,14 @@ def paired(rows, spec):
         raise ValueError('Invalid paired edge')
     # Seats within one deal share a deck. Estimate dispersion between deals only.
     error = statistics.stdev(values) / math.sqrt(len(values)) if len(values) > 1 else None
+    def per_move(prefix):
+        count = sum(int(row[prefix + 'looks']) for row in rows)
+        if count == 0:
+            return None
+        return sum(float(row[prefix + 'ms']) for row in rows) / count
+
     return dict(edge=statistics.mean(values), deals=len(values), standard_error=error,
+                ms=per_move(''), base_ms=per_move('base_'),
                 changed=sum(int(row['changed']) for row in rows),
                 games=len(values) * spec['players'])
 
@@ -68,6 +82,8 @@ def page(records, smoke=False):
         error = match.get('standard_error')
         cells.extend([spec['search'], spec.get('phase', 'screen'), match['deals'],
                       f"{match['edge']:+.2f} pp", '—' if error is None else f"{error:.2f} pp"])
+        for field in ('base_ms', 'ms'):
+            cells.append('—' if match.get(field) is None else f'{match[field]:.1f}')
         rows.append('<tr>' + ''.join(f'<td>{html.escape(str(c))}</td>' for c in cells) + '</tr>')
     banner = '<strong>Smoke test only. These samples cannot rank bots.</strong>' if smoke else ''
     return """<!doctype html><html lang="en"><meta charset="utf-8">
@@ -83,8 +99,8 @@ Scores average each validation winner’s win rate on fresh deals against the sa
 <p>The search columns test a separate change using the supplied live network.
 Each deal rotates the challenger through every seat. The edge is in percentage points.
 Every fifth pass repeats the strongest search setting on fresh deals. SE measures
-sampling error across deals. No setting is promoted automatically.</p>
-<section><table><thead><tr><th>Format<th>Seed<th>Episodes per width<th>128<th>256<th>384<th>Search<th>Phase<th>Deals<th>Edge<th>SE
+sampling error across deals. Times are local milliseconds per decision. No setting is promoted automatically.</p>
+<section><table><thead><tr><th>Format<th>Seed<th>Episodes per width<th>128<th>256<th>384<th>Search<th>Phase<th>Deals<th>Edge<th>SE<th>Base ms<th>Search ms
 </tr></thead><tbody>""" + ''.join(rows) + '</tbody></table></section></html>'
 
 
@@ -100,6 +116,7 @@ def run(root, binary, models, smoke):
     work = root / f'{len(records):08d}'
     work.mkdir(exist_ok=True)
     identity = dict(spec=spec, binary=digest(binary), model=digest(model))
+    check_series(records, identity['binary'], identity['model'])
     spec['phase'] = 'screen'
     if spec['search'] is None:
         spec['search'] = confirmation(records, identity['binary'], identity['model'])
@@ -137,10 +154,14 @@ def run(root, binary, models, smoke):
                        *(['--init', inputs[width]] if inputs else []),
                        *(['--critic-warmup', 0] if smoke else []))
             data = json.loads(history.read_text())
-            if data['iteration'] != spec['iterations'] or data['hidden'] != width:
-                raise ValueError('Incomplete training run')
+            if ((data['ruleset'], data['num_players'], data['seed'], data['iteration'], data['hidden'])
+                    != (rules, players, spec['seed'], spec['iterations'], width)):
+                raise ValueError('Incomplete or mismatched training run')
+            scores = data['heldout_win_rates']['best']
+            if not scores or not all(0 <= value <= 1 for value in scores.values()):
+                raise ValueError('Invalid evaluation result')
             weights[str(width)] = digest(work / f'{tag}_best.mdn1')
-            actors[str(width)] = data['heldout_win_rates']['best']
+            actors[str(width)] = scores
         out = work / 'paired.csv'
         invoke('h2h', rules, players, spec['deals'], 1, '--model', model,
                '--seed', spec['seed'], '--base', 'live', '--champ', spec['search'], '--out', out)
