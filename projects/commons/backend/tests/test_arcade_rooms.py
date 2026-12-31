@@ -4,8 +4,10 @@ The text socket and the framed byte stream for Flash Sockets share one hub.
 """
 import base64
 import json
+import re
 import time
 from contextlib import suppress
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,12 +15,42 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
-from arcade import wire
+from arcade import coop, wire
 from commons_account.routes import current_user
 from arcade.rooms import Limits, RoomHub, judge, rooms_enabled, launch_keys, room_socket, router, sessions
 from tests.routed_app import routed_app
 
 KEY = b"test-package-key"
+VECTORS = json.loads((Path(__file__).parents[3] / "arcade-rooms/tests/vectors.json").read_text(encoding="utf-8"))
+
+
+def test_coop_http_exchanges_match_the_worker(monkeypatch):
+    monkeypatch.delenv("CLOUDFLARE_TURN_TOKEN_ID", raising=False)
+    app = routed_app((coop.router, "/arcade"))
+    with TestClient(app) as client:
+        for step in VECTORS["exchanges"]:
+            user, method, path = step["user"], step["method"], step["path"]
+            if user is None:
+                app.dependency_overrides.pop(current_user, None)
+            else:
+                app.dependency_overrides[current_user] = lambda uid=user: SimpleNamespace(id=uid)
+            body = step.get("body")
+            if match := re.fullmatch(r"/coop/rooms/([^/]+)/signal(.*)", path):
+                code, query = match.groups()
+                path = "/coop/signal" + query
+                if method == "GET":
+                    path += f"&room={code}"
+                else:
+                    body = {**body, "room": code}
+            response = client.request(method, "/arcade" + path, json=body)
+            assert response.status_code == step["status"], step
+            if response.status_code == 204:
+                assert not response.content
+            if "expect" in step:
+                actual = response.json()
+                if "room" in step["expect"]:
+                    assert isinstance(actual.pop("created_at"), int)
+                assert actual == step["expect"], step
 
 
 class Sessions:
@@ -290,9 +322,12 @@ def test_a_reloaded_page_learns_the_seat_held_for_it_until_grace_ends(make_clien
 
     b.close()
     expect(a, "room.state")
-    assert client.get("/arcade/rooms/held").json() == {"room": f"{created['room']}.{created['invite']}"}
-    as_user("a")
-    assert client.get("/arcade/rooms/held").json() == {"room": None}
+    for step in VECTORS["heldAfterDisconnect"]:
+        as_user({"host": "a", "guest": "b"}[step["user"]])
+        room = f"{created['room']}.{created['invite']}" if step["held"] else None
+        response = client.get("/arcade/rooms/held")
+        assert response.status_code == 200
+        assert response.json() == {"room": room}
 
     as_user("b")
     time.sleep(0.8)

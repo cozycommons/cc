@@ -4,6 +4,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { API, COMMONS, PLAY, sleep, start, ticket, type Json, type Socket } from "./runtime";
+import { exchanges } from "./vectors.json";
 
 let world: Awaited<ReturnType<typeof start>>;
 beforeAll(async () => { world = await start(); }, 60_000);
@@ -21,7 +22,8 @@ async function call(user: string | null, path: string, body?: unknown, extra: Js
   });
   return { status: response.status, body: await response.json() as Json, headers: response.headers };
 }
-const create = (user: string, code?: string) => call(user, "/v1/coop/rooms", { game_id: GAME, ...(code ? { room: code } : {}) });
+const create = (user: string, code?: string, game = GAME) => call(null, "/v1/coop/rooms",
+  { game_id: game, ...(code ? { room: code } : {}) }, { Authorization: `Bearer ${pass(user, game)}` });
 const post = (user: string, code: string, from: string, kind = "ice", payload: unknown = { candidate: "c" }) => call(user, `/v1/coop/rooms/${code}/signal`, { from, kind, payload });
 const poll = (user: string, code: string, role = "guest", since = 0) => call(user, `/v1/coop/rooms/${code}/signal?for=${role}&since=${since}`);
 const listed = async (query = "") => (await call(null, `/v1/coop/rooms${query}`)).body.rooms.map(({ room }: Json) => room);
@@ -78,6 +80,20 @@ describe("setup", () => {
       expect(preflight.headers.get("Access-Control-Allow-Credentials")).toBeNull();
     }
   });
+});
+
+test("co-op HTTP exchanges match the Commons API", async () => {
+  for (const { user, method, path, body, status, expect: expected } of exchanges) {
+    const headers: Record<string, string> = { Origin: COMMONS };
+    if (user) headers.Authorization = `Bearer ${ticket({ kind: "coop", sub: user, game: "contract-game", name: "Player" })}`;
+    const response = await world.send(`/v1${path}`, { method, headers, body: JSON.stringify(body) });
+    expect(response.status, `${user} ${method} ${path}`).toBe(status);
+    if (status === 204) expect(await response.text()).toBe("");
+    if (expected) {
+      const actual = await response.json();
+      expect(actual).toEqual(expected.room ? { ...expected, created_at: expect.any(Number) } : expected);
+    }
+  }
 });
 
 describe("signals", () => {
@@ -179,8 +195,9 @@ describe("signals", () => {
   test("each player has five rooms, and a room 256 signals", async () => {
     const [host, guest, code] = [randomUUID(), randomUUID(), fresh()];
     await create(host, code);
-    for (let count = 1; count < 5; count += 1) expect((await create(host)).status).toBe(200);
-    expect((await create(host)).status).toBe(429);
+    for (let count = 1; count < 5; count += 1) expect((await create(host, fresh(), `game-${count}`)).status).toBe(200);
+    expect((await create(host, fresh(), "sixth")).status).toBe(429);
+    expect((await create(host, fresh(), "game-1")).status).toBe(200);
     const other = (await create(guest)).body.room;
     expect(other).toMatch(/^[a-z0-9]{8}$/);
     expect((await poll(host, other)).status).toBe(429);

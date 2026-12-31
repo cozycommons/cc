@@ -38,6 +38,7 @@ const fromRow = ({ created_at: createdAt, touched_at: touchedAt, ...row }: Row):
 /** Which rooms there are, for the lobby and the limits. Each room is the truth about itself, and repairs its row here. */
 export class CoopIndexDO extends DurableObject<Env> {
   protected limits: CoopLimits = COOP;
+  private readonly opening = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -58,13 +59,31 @@ export class CoopIndexDO extends DurableObject<Env> {
     return rows.filter(({ host, guest }) => host === user || guest === user).length >= this.limits.roomsPerUser;
   }
 
-  reserve(entry: Entry): Reply<true> {
+  async create(entry: Entry): Promise<Reply<true>> {
     const rows = this.rows();
     if (rows.some(({ code }) => code === entry.code)) return EXISTS;
-    if (this.full(rows, entry.host)) return LIMIT;
-    if (rows.length >= this.limits.rooms) return refuse(503, "Co-op room limit reached");
+    const key = JSON.stringify([entry.host, entry.game]);
+    if (this.opening.has(key)) return EXISTS;
+    const previous = rows.filter(({ host, game }) => host === entry.host && game === entry.game);
+    if (!previous.length) {
+      if (this.full(rows, entry.host)) return LIMIT;
+      if (rows.length >= this.limits.rooms) return refuse(503, "Co-op room limit reached");
+    }
     this.report(entry);
-    return { ok: true };
+    this.opening.add(key);
+    try {
+      const opened = await this.env.COOP.getByName(`coop:${entry.code}`).open(entry).catch((error) => {
+        this.release(entry.code, entry.createdAt);
+        throw error;
+      });
+      if ("refused" in opened) return opened;
+      for (const { code, createdAt } of previous) {
+        await this.env.COOP.getByName(`coop:${code}`).close(entry.host, createdAt);
+      }
+      return { ok: true };
+    } finally {
+      this.opening.delete(key);
+    }
   }
 
   /** Gives the one guest seat to whoever asks first. */
@@ -158,9 +177,9 @@ export class CoopRoomDO extends DurableObject<Env> {
     return { ok: true };
   }
 
-  async close(user: string): Promise<Reply<true>> {
+  async close(user: string, createdAt?: number): Promise<Reply<true>> {
     const room = this.room();
-    if (!room) return { ok: true };
+    if (!room || (createdAt !== undefined && createdAt !== room.createdAt)) return { ok: true };
     if (room.host !== user) return refuse(403, "Only the room host can close it");
     for (const ws of this.ctx.getWebSockets()) this.shut(ws, 4410, "closed");
     await this.ctx.storage.deleteAll();

@@ -36,5 +36,44 @@
       "body": "{\"v\":1}",
       "header": "t=1798400000,v1=8b2ac0b5fd1203049cffa927ee79fd426e995cb49236edbe2435ba74f458f9d6"
     }
+  ],
+  "heldAfterDisconnect": [
+    {"user": "guest", "held": true},
+    {"user": "host", "held": false}
+  ],
+  "exchanges": [
+    {"user": null, "method": "POST", "path": "/coop/rooms", "body": {"game_id": "contract-game", "room": "table"}, "status": 401},
+    {"user": "host", "method": "POST", "path": "/coop/rooms", "body": {"game_id": "contract-game", "room": "table"}, "status": 200, "expect": {"game_id": "contract-game", "room": "table", "host_name": "Player", "signals": 0}},
+    {"user": "host", "method": "POST", "path": "/coop/rooms", "body": {"game_id": "contract-game", "room": "table"}, "status": 409},
+    {"user": "guest", "method": "GET", "path": "/coop/rooms/missing/signal?for=guest&since=0", "status": 404},
+    {"user": null, "method": "GET", "path": "/coop/rooms/table/signal?for=guest&since=0", "status": 401},
+    {"user": "host", "method": "GET", "path": "/coop/rooms/table/signal?for=guest&since=0", "status": 403},
+    {"user": "host", "method": "POST", "path": "/coop/rooms/table/signal", "body": {"from": "host", "kind": "offer", "payload": {"sdp": "v=0", "attempt": "first"}}, "status": 200, "expect": {"ok": true, "seq": 1}},
+    {"user": "guest", "method": "GET", "path": "/coop/rooms/table/signal?for=guest&since=0&ice=1", "status": 200, "expect": {"messages": [{"from": "host", "kind": "offer", "payload": {"sdp": "v=0", "attempt": "first"}}], "next": 1, "ice_servers": [{"urls": ["stun:stun.cloudflare.com:3478"]}]}},
+    {"user": "other", "method": "GET", "path": "/coop/rooms/table/signal?for=guest&since=0", "status": 403},
+    {"user": null, "method": "GET", "path": "/coop/rooms?game_id=contract-game", "status": 200, "expect": {"rooms": []}},
+    {"user": "guest", "method": "DELETE", "path": "/coop/rooms/table", "status": 403},
+    {"user": "guest", "method": "POST", "path": "/coop/rooms/table/signal", "body": {"from": "guest", "kind": "answer", "payload": {"sdp": "v=ans", "attempt": "first"}}, "status": 200, "expect": {"ok": true, "seq": 2}},
+    {"user": "host", "method": "GET", "path": "/coop/rooms/table/signal?for=host&since=0", "status": 200, "expect": {"messages": [{"from": "guest", "kind": "answer", "payload": {"sdp": "v=ans", "attempt": "first"}}], "next": 2}},
+    {"user": "host", "method": "POST", "path": "/coop/rooms/table/signal", "body": {"from": "host", "kind": "ice", "payload": {"candidate": "c"}}, "status": 200, "expect": {"ok": true, "seq": 3}},
+    {"user": "guest", "method": "GET", "path": "/coop/rooms/table/signal?for=guest&since=0", "status": 200, "expect": {"messages": [{"from": "host", "kind": "ice", "payload": {"candidate": "c"}}], "next": 3}},
+    {"user": "host", "method": "GET", "path": "/coop/rooms/table/signal?for=host&since=2", "status": 200, "expect": {"messages": [], "next": 3}},
+    {"user": "host", "method": "POST", "path": "/coop/rooms/table/signal", "body": {"from": "host", "kind": "offer", "payload": {"attempt": "old"}}, "status": 200, "expect": {"ok": true, "seq": 4}},
+    {"user": "host", "method": "POST", "path": "/coop/rooms/table/signal", "body": {"from": "host", "kind": "offer", "payload": {"attempt": "new"}}, "status": 200, "expect": {"ok": true, "seq": 5}},
+    {"user": "guest", "method": "POST", "path": "/coop/rooms/table/signal", "body": {"from": "guest", "kind": "answer", "payload": {"attempt": "old"}}, "status": 200, "expect": {"ok": true, "seq": 6}},
+    {"user": "guest", "method": "GET", "path": "/coop/rooms/table/signal?for=guest&since=3", "status": 200, "expect": {"messages": [{"from": "host", "kind": "offer", "payload": {"attempt": "new"}}], "next": 6}},
+    {"user": "guest", "method": "GET", "path": "/coop/rooms/table/signal?for=guest&since=5", "status": 200, "expect": {"messages": [], "next": 6}},
+    {"user": "host", "method": "GET", "path": "/coop/rooms/table/signal?for=host&since=2", "status": 200, "expect": {"messages": [{"from": "guest", "kind": "answer", "payload": {"attempt": "old"}}], "next": 6}},
+    {"user": "guest", "method": "POST", "path": "/coop/rooms/table/signal", "body": {"from": "guest", "kind": "answer", "payload": {"attempt": "new"}}, "status": 200, "expect": {"ok": true, "seq": 7}},
+    {"user": "guest", "method": "GET", "path": "/coop/rooms/table/signal?for=guest&since=3", "status": 200, "expect": {"messages": [], "next": 7}},
+    {"user": "host", "method": "DELETE", "path": "/coop/rooms/table", "status": 204},
+    {"user": "guest", "method": "GET", "path": "/coop/rooms/table/signal?for=guest&since=0", "status": 404},
+    {"user": "host", "method": "POST", "path": "/coop/rooms/table/signal", "body": {"from": "host", "kind": "ice", "payload": {"candidate": "late"}}, "status": 404},
+    {"user": "host", "method": "POST", "path": "/coop/rooms", "body": {"game_id": "contract-game", "room": "previous"}, "status": 200, "expect": {"game_id": "contract-game", "room": "previous", "host_name": "Player", "signals": 0}},
+    {"user": "guest", "method": "GET", "path": "/coop/rooms/previous/signal?for=guest&since=0", "status": 200, "expect": {"messages": [], "next": 0}},
+    {"user": "host", "method": "POST", "path": "/coop/rooms", "body": {"game_id": "contract-game", "room": "replacement"}, "status": 200, "expect": {"game_id": "contract-game", "room": "replacement", "host_name": "Player", "signals": 0}},
+    {"user": "guest", "method": "GET", "path": "/coop/rooms/previous/signal?for=guest&since=0", "status": 404},
+    {"user": "other", "method": "GET", "path": "/coop/rooms/replacement/signal?for=guest&since=0", "status": 200, "expect": {"messages": [], "next": 0}},
+    {"user": "host", "method": "DELETE", "path": "/coop/rooms/replacement", "status": 204}
   ]
 }
