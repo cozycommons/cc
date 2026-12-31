@@ -275,3 +275,37 @@ Every committed model checkpoint is deterministic, versioned, and directly loada
 - `checkpoints/`: 18 trained RL/ES/distilled/profile checkpoints + training histories & feature importance reports.
 - `results/`: Reproducible JSON tournament matrices, strategy ablations, CFR+ equilibria, and HTML dashboards.
 - `STRATEGY_GUIDE.md`: Full empirical Monopoly Deal playbook and benchmark analysis.
+
+## Offline research series
+
+Build the release CLI first. Keep model inputs and output directories outside Git.
+Supply the six existing network files named like `classic_2p.mdsw` and
+`no_mercy_4p.mdsw`. Run one job at a time against the same output directory.
+
+```sh
+python3 python/research.py --models "$MD_MODELS" --out "$MD_OUT" --smoke
+python3 python/research.py --models "$MD_MODELS" --out "$MD_OUT"
+python3 -m unittest discover -s python -p test_research.py
+```
+
+Each invocation advances one format. The reports are `smoke/index.html` and
+`experiments/index.html` under the output directory. Smoke runs use one deal
+and skip critic warmup. Use them only to check wiring. Real runs start at 1,024
+episodes per width and double every 30 jobs up to 16,384. Three PPO actors
+per format carry their own validation winners into the next pass. The critic,
+optimizer and league restart between passes. Within a pass the Rust trainer
+resumes from its latest checkpoint. Held-out scores use fresh deals against
+the same opponent pool. MDN1 actors are research artifacts and cannot replace
+the game's MDSW networks directly.
+
+Separately, four search settings each play 32 deals against the supplied
+network with its default search. Every seat plays the challenger once per deal.
+The highest mean edge advances to 128 new deals, with ties broken by list order.
+Screening uses different deals per setting, so the repeat can reverse the ranking.
+The report estimates standard error across deals. For a release decision,
+replicate across independent seeds and measure latency on the target device.
+
+Keep the binary and networks fixed for a series. Use a new output root when
+changing inputs. Each job records hashes, seeds, logs and raw paired outcomes.
+The runner stops starting jobs above 4 GiB per series. Archive completed series
+before starting a new one. No job writes to the game or deploys weights.
