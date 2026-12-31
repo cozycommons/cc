@@ -69,6 +69,88 @@ it('binds the first gamepad button pressed after listening starts', async () => 
   expect(screen.getByRole('button', {name: 'Gamepad button for Move left'})).toHaveTextContent('D-pad →');
 });
 
+it('cancels gamepad rebind when holding B or Back for 800 ms, while still allowing short tap bind', () => {
+  let nowMs = 1000;
+  vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
+  const buttons = Array.from({length: 17}, () => ({pressed: false, value: 0}));
+  const pad = {index: 0, connected: true, buttons, axes: [0, 0]};
+  vi.stubGlobal('navigator', {...navigator, getGamepads: () => [pad]});
+  let tick = null;
+  vi.stubGlobal('requestAnimationFrame', callback => { tick = callback; return 1; });
+  vi.stubGlobal('cancelAnimationFrame', () => {});
+
+  render(<Harness initial={{keys: {}, pad: {left: 14}}}/>);
+  const padBtn = screen.getByRole('button', {name: 'Gamepad button for Move left'});
+
+  // Hold B (button 1) for 800 ms -> cancels without changing existing binding.
+  fireEvent.click(padBtn);
+  expect(padBtn).toHaveTextContent('Press a button…');
+  buttons[1].pressed = true;
+  buttons[1].value = 1;
+  act(() => tick());
+  nowMs += 400;
+  act(() => tick());
+  expect(padBtn).toHaveTextContent('Press a button…');
+  nowMs += 450;
+  act(() => tick());
+  expect(padBtn).toHaveTextContent('D-pad ←');
+  expect(latest.pad).toEqual({left: 14});
+
+  // Release B, start listening again, hold Back (button 8) for 800 ms -> cancels too.
+  buttons[1].pressed = false;
+  buttons[1].value = 0;
+  fireEvent.click(padBtn);
+  expect(padBtn).toHaveTextContent('Press a button…');
+  buttons[8].pressed = true;
+  buttons[8].value = 1;
+  act(() => tick());
+  nowMs += 850;
+  act(() => tick());
+  expect(padBtn).toHaveTextContent('D-pad ←');
+  expect(latest.pad).toEqual({left: 14});
+
+  // Release Back, start listening again, tap B briefly (< 800 ms) -> binds B.
+  buttons[8].pressed = false;
+  buttons[8].value = 0;
+  fireEvent.click(padBtn);
+  buttons[1].pressed = true;
+  buttons[1].value = 1;
+  act(() => tick());
+  nowMs += 150;
+  buttons[1].pressed = false;
+  buttons[1].value = 0;
+  act(() => tick());
+  expect(latest.pad).toEqual({left: 1});
+  expect(padBtn).toHaveTextContent('B');
+});
+
+it('cancels gamepad rebind automatically after 6 seconds of inactivity', () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal('navigator', {...navigator, getGamepads: () => []});
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+
+    render(<Harness initial={{keys: {}, pad: {left: 14}}}/>);
+    const padBtn = screen.getByRole('button', {name: 'Gamepad button for Move left'});
+    fireEvent.click(padBtn);
+    expect(padBtn).toHaveTextContent('Press a button…');
+
+    act(() => {
+      vi.advanceTimersByTime(5900);
+    });
+    expect(padBtn).toHaveTextContent('Press a button…');
+
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(padBtn).toHaveTextContent('D-pad ←');
+    expect(latest.pad).toEqual({left: 14});
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('offers Boxhead solo WASD and classic 2P presets when editing Boxhead controls', () => {
   const bhActions = [
     {id: 'up', name: 'Move up', game_key: 'ArrowUp'},

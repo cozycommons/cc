@@ -1,6 +1,8 @@
-import React from 'react';
+import React, {useRef, useState} from 'react';
 import {Gamepad2, Users, Trophy, Keyboard, UserRound, ChevronRight, LayoutGrid, Play} from 'lucide-react';
-import {ArcadeLink as Link} from './PackagePreview.jsx';
+import {Button} from '@/components/ui/button';
+import {Input} from '@/components/ui/input';
+import {ArcadeLink as Link, useArcadeNavigate} from './PackagePreview.jsx';
 import { SignInLink } from './ArcadeSignIn.jsx';
 import ArcadeSubNav from './ArcadeSubNav';
 import GameCover from './GameCover';
@@ -60,9 +62,25 @@ function KeyGuide({game}) {
 }
 
 function Rooms({rooms, games, guest, canSignIn, detail, onHost, launching, invite}) {
+  const navigate = useArcadeNavigate();
+  const [roomCode, setRoomCode] = useState('');
+  const codeInputRef = useRef(null);
   const coop = games.find(game => game.coop && !isXbox(game));
   const detailCoop = Boolean(detail?.coop && !isXbox(detail));
+  const joinGameId = detailCoop ? detail.id : coop?.id || rooms[0]?.game_id || '';
   if (!rooms.length && !invite && !detailCoop) return null;
+
+  function joinByCode(event) {
+    event.preventDefault();
+    if (launching || !joinGameId) return;
+    const code = roomCode.trim().toLowerCase();
+    if (!code) {
+      codeInputRef.current?.focus();
+      return;
+    }
+    navigate(`${gameLink(joinGameId)}&coop=${encodeURIComponent(code)}&role=guest`);
+  }
+
   return <section className="portal-panel" aria-labelledby="portal-coop-rooms">
     <h2 id="portal-coop-rooms"><Users />Live Co-op Rooms</h2>
     <div className="portal-panel-body">
@@ -75,6 +93,26 @@ function Rooms({rooms, games, guest, canSignIn, detail, onHost, launching, invit
       {detailCoop ? guest ? <p>{canSignIn ? <><SignInLink /> to</> : 'A Commons account is required to'} host or join a WebRTC room.</p> :
         <button type="button" className="portal-host" disabled={launching} onClick={onHost}>Host Co-op</button>
         : coop && <p><Link to={gameLink(coop.id)}>Play {coop.title} ›</Link></p>}
+      {joinGameId && (
+        <form className="portal-coop-join" onSubmit={joinByCode}>
+          <Input
+            ref={codeInputRef}
+            type="text"
+            name="code"
+            aria-label="Join by room code"
+            placeholder="Room code"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={roomCode}
+            disabled={launching}
+            onChange={event => setRoomCode(event.target.value)}
+          />
+          <Button type="submit" variant="outline" size="sm" className="portal-coop-join-btn" disabled={launching}>
+            Join
+          </Button>
+        </form>
+      )}
     </div>
   </section>;
 }

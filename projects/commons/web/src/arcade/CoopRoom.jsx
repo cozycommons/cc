@@ -1201,6 +1201,66 @@ export function CoopGuest({room, game = null, worker = null, request}) {
     stage.focus();
   }
 
+  function startJoin() {
+    setFailed(false);
+    setSoundBlocked(false);
+    setStatus('Connecting to the host…');
+    setJoining(true);
+    setAttemptId(id => id + 1);
+  }
+
+  const padActionRef = useRef(null);
+  padActionRef.current = !joining ? startJoin : soundBlocked ? enableSound : null;
+
+  useEffect(() => {
+    if (!window.RTCPeerConnection || (joining && !soundBlocked)) return undefined;
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return undefined;
+    if (typeof window.requestAnimationFrame !== 'function') return undefined;
+
+    let live = true;
+    let raf = null;
+    const isAPressed = pad => Boolean(pad?.buttons?.[0] && (pad.buttons[0].pressed || pad.buttons[0].value > 0.5));
+    const connectedPads = () => {
+      try {
+        return Array.from(navigator.getGamepads()).filter(p => p?.connected);
+      } catch {
+        return [];
+      }
+    };
+    const prevA = new Map(connectedPads().map(pad => [pad.index, isAPressed(pad)]));
+
+    const poll = () => {
+      raf = null;
+      if (!live) return;
+      const pads = connectedPads();
+      const activeIndices = new Set(pads.map(p => p.index));
+      for (const idx of prevA.keys()) {
+        if (!activeIndices.has(idx)) prevA.delete(idx);
+      }
+      for (const pad of pads) {
+        const cur = isAPressed(pad);
+        const was = prevA.get(pad.index) || false;
+        prevA.set(pad.index, cur);
+        if (cur && !was) {
+          padActionRef.current?.();
+          return;
+        }
+      }
+      if (pads.length) raf = requestAnimationFrame(poll);
+    };
+
+    const onConnected = () => {
+      if (live && raf === null) raf = requestAnimationFrame(poll);
+    };
+    window.addEventListener('gamepadconnected', onConnected);
+    if (connectedPads().length) raf = requestAnimationFrame(poll);
+    return () => {
+      live = false;
+      if (raf !== null && typeof window.cancelAnimationFrame === 'function') cancelAnimationFrame(raf);
+      window.removeEventListener('gamepadconnected', onConnected);
+    };
+  }, [joining, soundBlocked]);
+
   function handleMuteChange(nextMuted) {
     setMuted(nextMuted);
     mutedRef.current = nextMuted;
@@ -1235,11 +1295,7 @@ export function CoopGuest({room, game = null, worker = null, request}) {
           setSoundBlocked(false);
           setStatus('');
         } else {
-          setFailed(false);
-          setSoundBlocked(false);
-          setStatus('Connecting to the host…');
-          setJoining(true);
-          setAttemptId(id => id + 1);
+          startJoin();
         }
       }}>{joining ? 'Leave room' : failed ? 'Try again' : 'Join as Player 2'}</Button>
       {joining && soundBlocked && (

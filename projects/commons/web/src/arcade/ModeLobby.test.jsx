@@ -1,10 +1,16 @@
 import React from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import CoopDrawer from './CoopDrawer.jsx';
 import ModeLobby from './ModeLobby.jsx';
 import { rstrisHubFor } from './games.js';
+
+function Where() {
+  const { pathname, search } = useLocation();
+  return <output data-testid="where">{pathname + search}</output>;
+}
 
 const GAMES = [
   { id: 'sprint', title: 'Sprint', shell: true },
@@ -97,5 +103,65 @@ describe('ModeLobby', () => {
     const fromBoxhead = more('boxhead-2play').links;
     expect(fromBoxhead).toContainEqual(bejeweled);
     expect(fromBoxhead.filter(([title]) => title.startsWith('Boxhead'))).toEqual([]);
+  });
+
+  it('offers Join by room code in the classic co-op Rooms panel and navigates straight to the guest join URL', () => {
+    const boxhead = GAMES.find((g) => g.id === 'boxhead-2play');
+    render(
+      <MemoryRouter initialEntries={['/arcade?game=boxhead-2play']}>
+        <ModeLobby
+          games={GAMES}
+          hub={rstrisHubFor(GAMES)}
+          detail={boxhead}
+          guest={false}
+          canSignIn
+          recipes={[]}
+          coopRooms={[]}
+        />
+        <Where />
+      </MemoryRouter>,
+    );
+
+    const roomsSection = screen.getByRole('region', { name: 'Live Co-op Rooms' });
+    const input = within(roomsSection).getByRole('textbox', { name: /Join by room code/i });
+    const joinBtn = within(roomsSection).getByRole('button', { name: 'Join' });
+    expect(input).toHaveAttribute('data-slot', 'input');
+    expect(joinBtn).toHaveAttribute('data-slot', 'button');
+
+    // Empty submit focuses the input instead of navigating.
+    fireEvent.click(joinBtn);
+    expect(document.activeElement).toBe(input);
+    expect(screen.getByTestId('where').textContent).toBe('/arcade?game=boxhead-2play');
+
+    // Submitting a room code navigates straight to the guest co-op join URL.
+    fireEvent.change(input, { target: { value: '  ZOMB99  ' } });
+    fireEvent.click(joinBtn);
+    expect(screen.getByTestId('where').textContent).toBe('/arcade?game=boxhead-2play&coop=zomb99&role=guest');
+  });
+
+  it('displays the short room code prominently alongside the shareable invite link in CoopDrawer', () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    render(
+      <CoopDrawer
+        gameId="boxhead-2play"
+        room={{ room: 'zomb42', game_id: 'boxhead-2play' }}
+        creating={false}
+        onCreateRoom={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const codeEl = screen.getByTestId('coop-room-code');
+    expect(codeEl).toHaveTextContent('zomb42');
+    expect(screen.getByDisplayValue(/coop=zomb42&role=guest/)).toBeInTheDocument();
+
+    const copyCodeBtn = screen.getByRole('button', { name: 'Copy code' });
+    fireEvent.click(copyCodeBtn);
+    expect(writeText).toHaveBeenCalledWith('zomb42');
+    expect(screen.getByRole('button', { name: 'Code copied' })).toBeInTheDocument();
   });
 });

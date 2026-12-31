@@ -202,6 +202,82 @@ describe('CoopGuest', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/lost/i);
     expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
   });
+
+  it('activates Join as Player 2 and Turn sound on when pressing gamepad A without a mouse', async () => {
+    const peers = stubGuestPeer();
+    const request = vi.fn(async (_path, method) => {
+      if (method === 'POST') return {ok: true, seq: 2};
+      return {
+        messages: [{from: 'host', kind: 'offer', payload: {sdp: 'host-offer', attempt: 'a1'}}],
+        next: 1,
+        ice_servers: STUN,
+      };
+    });
+
+    const buttons = Array.from({length: 16}, () => ({pressed: false, value: 0}));
+    const pad = {index: 0, connected: true, buttons, axes: [0, 0, 0, 0]};
+    vi.stubGlobal('navigator', {...navigator, getGamepads: () => [pad]});
+    const rafQueue = [];
+    vi.stubGlobal('requestAnimationFrame', cb => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const flushFrame = () => {
+      const queued = rafQueue.splice(0, rafQueue.length);
+      for (const cb of queued) cb();
+    };
+
+    let blockedOnce = true;
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(function play() {
+      if (blockedOnce && !this.muted) {
+        blockedOnce = false;
+        const err = new Error('Autoplay with sound blocked');
+        err.name = 'NotAllowedError';
+        return Promise.reject(err);
+      }
+      return Promise.resolve();
+    });
+
+    try {
+      render(<CoopGuest room="zombies1" request={request} />);
+      expect(screen.getByRole('button', {name: 'Join as Player 2'})).toBeInTheDocument();
+
+      // Press gamepad A (button 0) while waiting to join.
+      buttons[0].pressed = true;
+      buttons[0].value = 1;
+      await act(async () => {
+        flushFrame();
+      });
+
+      await vi.waitFor(() => expect(peers).toHaveLength(1));
+      expect(screen.getByRole('button', {name: 'Leave room'})).toBeInTheDocument();
+
+      // Release A before sound becomes blocked.
+      buttons[0].pressed = false;
+      buttons[0].value = 0;
+
+      const video = screen.getByLabelText('Player 2 game');
+      await act(async () => {
+        peers[0].ontrack({streams: [{id: 'remote-1'}]});
+      });
+
+      await screen.findByRole('button', {name: 'Turn sound on'});
+      expect(video.muted).toBe(true);
+
+      // Press gamepad A again to turn sound on.
+      buttons[0].pressed = true;
+      buttons[0].value = 1;
+      await act(async () => {
+        flushFrame();
+      });
+
+      await vi.waitFor(() => expect(screen.queryByRole('button', {name: 'Turn sound on'})).toBeNull());
+      expect(video.muted).toBe(false);
+    } finally {
+      playSpy.mockRestore();
+    }
+  });
 });
 
 describe('CoopGuest leaving early', () => {

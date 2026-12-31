@@ -1,6 +1,6 @@
 import React from 'react';
 import {MemoryRouter, useLocation} from 'react-router-dom';
-import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {act, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const registerPageAgentSpy = vi.fn(() => () => {});
@@ -215,6 +215,68 @@ describe('Arcade home', () => {
     open({request: async path => ({rooms: path === 'openbf/rooms' ? [room('a', 'battle'), room('b', 'story'), room('c', 'galactic')] : []})});
     const rooms = within(await screen.findByRole('list', {name: 'Open rooms'}));
     expect(rooms.getAllByRole('listitem').map(item => item.textContent.match(/Battlefront (.*), 2 of/)[1])).toEqual(['Mos Eisley', 'Story', 'Galactic Conquest']);
+  });
+
+  it('polls /arcade/coop/rooms every 20s and ignores coop room fetch errors gracefully', async () => {
+    vi.useFakeTimers();
+    try {
+      let coopCalls = 0;
+      const request = vi.fn(async path => {
+        if (path === 'coop/rooms') {
+          coopCalls += 1;
+          if (coopCalls === 1) return {rooms: [{room: 'bh-live1', game_id: 'boxhead-2play', host_name: 'Sam'}]};
+          if (coopCalls === 2) throw new Error('coop down');
+          return {rooms: [{room: 'bh-live2', game_id: 'boxhead-2play', host_name: 'Alex'}]};
+        }
+        return {rooms: []};
+      });
+      open({request});
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(request).toHaveBeenCalledWith('coop/rooms');
+      expect(screen.getByText(/Sam wants a second player/)).toBeTruthy();
+
+      // Second poll fails: keeps previous room without crashing.
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(coopCalls).toBe(2);
+      expect(screen.getByText(/Sam wants a second player/)).toBeTruthy();
+
+      // Third poll succeeds with a new room: updates live without reload.
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(coopCalls).toBe(3);
+      expect(screen.getByText(/Alex wants a second player/)).toBeTruthy();
+      expect(screen.queryByText(/Sam wants a second player/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows 3 rooms by default and lets players expand and collapse all active rooms', async () => {
+    const room = (code, name) => ({code, member_count: 1, max_players: 4, settings: {map_label: 'Nuketown'}, members: [{name, is_host: true}]});
+    const request = async path => {
+      if (path === 'bo1/rooms') {
+        return {rooms: [room('r1', 'Ann'), room('r2', 'Bo'), room('r3', 'Cy')]};
+      }
+      if (path === 'coop/rooms') {
+        return {rooms: [
+          {room: 'bh1', game_id: 'boxhead-2play', host_name: 'Dee'},
+          {room: 'bh2', game_id: 'boxhead-2play', host_name: 'Eli'},
+        ]};
+      }
+      return {rooms: []};
+    };
+    open({request});
+    const list = await screen.findByRole('list', {name: 'Open rooms'});
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
+
+    const expandBtn = screen.getByRole('button', {name: 'Show all 5 rooms'});
+    expect(expandBtn).toHaveAttribute('data-slot', 'button');
+    fireEvent.click(expandBtn);
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5);
+    expect(screen.getByText(/Eli wants a second player/)).toBeTruthy();
+
+    const collapseBtn = screen.getByRole('button', {name: 'Show fewer'});
+    fireEvent.click(collapseBtn);
+    expect(within(list).getAllByRole('listitem')).toHaveLength(3);
   });
 
   it('asks for no rooms or levels until the account is ready', async () => {

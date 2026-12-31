@@ -51,6 +51,9 @@ const PUNCTUATION = {Semicolon: ';', Equal: '=', Comma: ',', Minus: '-', Period:
 // Standard gamepad layout names.
 const BUTTONS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'L3', 'R3',
   'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →', 'Home'];
+const PAD_CANCEL_BUTTONS = new Set([1, 8]); // B, Back
+const PAD_CANCEL_HOLD_MS = 800;
+const PAD_REBIND_TIMEOUT_MS = 6000;
 
 export function keyLabel(code) {
   if (!code) return '—';
@@ -147,29 +150,85 @@ export default function Controls({game, actions, binding, onChange}) {
   }, [listening]);
   useEffect(() => {
     if (listening?.kind !== 'pad') return;
+    let active = true;
+    const finishBind = button => {
+      if (!active) return;
+      active = false;
+      const previous = actions.find(action => action.id !== listening.action && latest.current.pad[action.id] === button);
+      if (previous) setNote(buttonLabel(button) + ' moved from ' + previous.name + '.');
+      setListening(null);
+      bind('pad', listening.action, button);
+    };
+    const cancelListening = message => {
+      if (!active) return;
+      active = false;
+      setListening(null);
+      if (message) setNote(message);
+    };
     const cancel = event => {
       if (event.code !== 'Escape') return;
-      event.preventDefault(); setListening(null); bind('pad', listening.action, null);
+      event.preventDefault();
+      if (!active) return;
+      active = false;
+      setListening(null);
+      bind('pad', listening.action, null);
     };
+    const timeoutId = setTimeout(() => {
+      cancelListening('Timed out waiting for a gamepad button.');
+    }, PAD_REBIND_TIMEOUT_MS);
     // Bind the first button that goes down after listening starts.
+    // B (1) and Back (8) cancel if held for 800 ms, or bind on a quick release.
     const pads = () => [...(navigator.getGamepads?.() ?? [])].filter(Boolean);
-    const before = new Set(pads().flatMap(pad => pad.buttons.flatMap((b, i) => b.pressed ? [pad.index + ':' + i] : [])));
+    const isPressed = b => Boolean(b && (b.pressed || b.value > 0.5));
+    const before = new Set(pads().flatMap(pad => pad.buttons.flatMap((b, i) => isPressed(b) ? [pad.index + ':' + i] : [])));
+    let heldCancel = null;
     let frame;
     const poll = () => {
-      for (const pad of pads()) {
-        const button = pad.buttons.findIndex((b, i) => b.pressed && !before.has(pad.index + ':' + i));
-        if (button >= 0) {
-          const previous = actions.find(action => action.id !== listening.action && latest.current.pad[action.id] === button);
-          if (previous) setNote(buttonLabel(button) + ' moved from ' + previous.name + '.');
-          setListening(null); bind('pad', listening.action, button); return;
+      if (!active) return;
+      const currentPads = pads();
+      const now = performance.now();
+      if (heldCancel) {
+        const pad = currentPads.find(p => p.index === heldCancel.padIndex);
+        const stillHeld = pad ? isPressed(pad.buttons[heldCancel.button]) : false;
+        if (stillHeld) {
+          if (now - heldCancel.since >= PAD_CANCEL_HOLD_MS) {
+            cancelListening('Cancelled.');
+            return;
+          }
+        } else {
+          const btn = heldCancel.button;
+          heldCancel = null;
+          finishBind(btn);
+          return;
         }
-        pad.buttons.forEach((b, i) => { if (!b.pressed) before.delete(pad.index + ':' + i); });
+      }
+      for (const pad of currentPads) {
+        for (let i = 0; i < pad.buttons.length; i += 1) {
+          const key = pad.index + ':' + i;
+          const down = isPressed(pad.buttons[i]);
+          if (!down) {
+            before.delete(key);
+            continue;
+          }
+          if (before.has(key)) continue;
+          if (PAD_CANCEL_BUTTONS.has(i)) {
+            if (!heldCancel) heldCancel = {padIndex: pad.index, button: i, since: now};
+            continue;
+          }
+          finishBind(i);
+          return;
+        }
       }
       frame = requestAnimationFrame(poll);
     };
     frame = requestAnimationFrame(poll);
     addEventListener('keydown', cancel, true);
-    return () => { cancelAnimationFrame(frame); removeEventListener('keydown', cancel, true); };
+    return () => {
+      active = false;
+      clearTimeout(timeoutId);
+      cancelAnimationFrame(frame);
+      removeEventListener('keydown', cancel, true);
+    };
   }, [listening]);
 
   const start = (action, kind) => {
@@ -222,7 +281,7 @@ export default function Controls({game, actions, binding, onChange}) {
       </div>)}
     </div>
     <div className="controls-foot">
-      <p ref={statusRef} tabIndex={-1} role="status">{note || (listening ? 'Escape clears it.' : '')}</p>
+      <p ref={statusRef} tabIndex={-1} role="status">{note || (listening?.kind === 'pad' ? 'Press a button, hold B or Back to cancel, or press Escape to clear.' : listening ? 'Escape clears it.' : '')}</p>
       {hasCustom && (showClearConfirm ? (
         <div className="controls-confirm">
           <span>Clear all your keys and buttons for this game?</span>

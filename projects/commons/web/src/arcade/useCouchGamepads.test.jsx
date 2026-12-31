@@ -49,11 +49,53 @@ describe('useCouchGamepads', () => {
 
   afterEach(() => {
     cleanup();
+    delete document.documentElement.dataset.couch;
     vi.restoreAllMocks();
     Object.defineProperty(navigator, 'getGamepads', {
       configurable: true,
       value: origGetGamepads,
     });
+  });
+
+  it('toggles documentElement.dataset.couch when gamepads connect/navigate and clears only on unmount with zero pads', () => {
+    delete document.documentElement.dataset.couch;
+    function Harness({ active = true }) {
+      const rootRef = useRef(null);
+      useCouchGamepads({ active, rootRef });
+      return (
+        <div ref={rootRef}>
+          <button type="button">Play</button>
+        </div>
+      );
+    }
+
+    // No gamepads: desktop data-couch stays unset.
+    const { rerender, unmount } = render(<Harness />);
+    expect(document.documentElement.dataset.couch).toBeUndefined();
+
+    // Connecting a gamepad sets data-couch="true".
+    setPads([makePad(0)]);
+    act(() => {
+      window.dispatchEvent(new Event('gamepadconnected'));
+    });
+    expect(document.documentElement.dataset.couch).toBe('true');
+
+    // Pausing couch nav (e.g. opening a drawer) while pad is connected keeps data-couch="true".
+    rerender(<Harness active={false} />);
+    expect(document.documentElement.dataset.couch).toBe('true');
+
+    // Unmounting while pad is still connected preserves data-couch="true" across route transitions.
+    unmount();
+    expect(document.documentElement.dataset.couch).toBe('true');
+
+    // Re-mounting then disconnecting all pads and unmounting clears data-couch.
+    const second = render(<Harness />);
+    setPads([]);
+    act(() => {
+      window.dispatchEvent(new Event('gamepaddisconnected'));
+    });
+    second.unmount();
+    expect(document.documentElement.dataset.couch).toBeUndefined();
   });
 
   it('re-exports useCouchGamepads from haloGamepads.js for compatibility', () => {
