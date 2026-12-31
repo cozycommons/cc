@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCouchGamepads } from './useCouchGamepads.js';
 import { useCouchGamepads as haloReexport } from './haloGamepads.js';
@@ -50,6 +50,7 @@ describe('useCouchGamepads', () => {
   afterEach(() => {
     cleanup();
     delete document.documentElement.dataset.couch;
+    delete document.documentElement.dataset.couchFocus;
     vi.restoreAllMocks();
     Object.defineProperty(navigator, 'getGamepads', {
       configurable: true,
@@ -387,5 +388,144 @@ describe('useCouchGamepads', () => {
     setPads([makePad(0, { buttons: { 12: true } })]);
     stepFrame(200);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'TopRight' }));
+  });
+
+  it('sets data-couch-focus on gamepad focus navigation, clears on pointerdown, re-enables on next gamepad input, and cleans up on unmount with zero pads', () => {
+    delete document.documentElement.dataset.couch;
+    delete document.documentElement.dataset.couchFocus;
+
+    function Harness() {
+      const rootRef = useRef(null);
+      const triggerRef = useRef(null);
+      const [tab, setTab] = useState('play');
+      const [drawerOpen, setDrawerOpen] = useState(false);
+      useCouchGamepads({ active: true, rootRef });
+      return (
+        <div ref={rootRef}>
+          <div role="tablist">
+            <button type="button" role="tab" aria-selected={tab === 'play'} onClick={() => setTab('play')}>Play</button>
+            <button type="button" role="tab" aria-selected={tab === 'controls'} onClick={() => setTab('controls')}>Controls</button>
+          </div>
+          <button ref={triggerRef} type="button" onClick={() => setDrawerOpen(true)}>First</button>
+          <button type="button">Second</button>
+          {drawerOpen && (
+            <aside className="arcade-drawer" aria-label="Settings">
+              <div className="arcade-drawer-head">
+                <button type="button" onClick={() => { setDrawerOpen(false); triggerRef.current?.focus(); }}>Close</button>
+              </div>
+            </aside>
+          )}
+        </div>
+      );
+    }
+
+    const { unmount } = render(<Harness />);
+    expect(document.documentElement.dataset.couchFocus).toBeUndefined();
+
+    // Connecting a controller enables data-couch without showing sticky focus rings yet.
+    setPads([makePad(0)]);
+    act(() => {
+      window.dispatchEvent(new Event('gamepadconnected'));
+    });
+    expect(document.documentElement.dataset.couch).toBe('true');
+    expect(document.documentElement.dataset.couchFocus).toBeUndefined();
+
+    // D-pad navigation sets data-couch-focus="true".
+    setPads([makePad(0, { buttons: { 13: true } })]);
+    stepFrame(200);
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Play' }));
+    expect(document.documentElement.dataset.couchFocus).toBe('true');
+
+    // Mouse/touch pointerdown clears data-couch-focus while keeping data-couch="true".
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Second' }));
+    expect(document.documentElement.dataset.couchFocus).toBeUndefined();
+    expect(document.documentElement.dataset.couch).toBe('true');
+
+    // Next gamepad move re-enables data-couch-focus="true".
+    setPads([makePad(0)]);
+    stepFrame(50);
+    setPads([makePad(0, { buttons: { 13: true } })]);
+    stepFrame(200);
+    expect(document.documentElement.dataset.couchFocus).toBe('true');
+
+    // Clear on pointerdown, then RB tab switch re-enables data-couch-focus.
+    fireEvent.pointerDown(document.body);
+    expect(document.documentElement.dataset.couchFocus).toBeUndefined();
+    setPads([makePad(0)]);
+    stepFrame(50);
+    setPads([makePad(0, { buttons: { 5: true } })]);
+    stepFrame(50);
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Controls' }));
+    expect(document.documentElement.dataset.couchFocus).toBe('true');
+
+    // Clear on pointerdown, blur focus, then A focuses first control and sets data-couch-focus.
+    fireEvent.pointerDown(document.body);
+    document.activeElement?.blur?.();
+    expect(document.documentElement.dataset.couchFocus).toBeUndefined();
+    setPads([makePad(0)]);
+    stepFrame(50);
+    setPads([makePad(0, { buttons: { 0: true } })]);
+    stepFrame(50);
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Play' }));
+    expect(document.documentElement.dataset.couchFocus).toBe('true');
+
+    // Open drawer, clear on pointerdown, then B closes drawer and restores focus with data-couch-focus.
+    const firstBtn = screen.getByRole('button', { name: 'First' });
+    firstBtn.focus();
+    fireEvent.click(firstBtn);
+    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
+    fireEvent.pointerDown(document.body);
+    expect(document.documentElement.dataset.couchFocus).toBeUndefined();
+    setPads([makePad(0)]);
+    stepFrame(50);
+    setPads([makePad(0, { buttons: { 1: true } })]);
+    stepFrame(50);
+    expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    expect(document.activeElement).toBe(firstBtn);
+    expect(document.documentElement.dataset.couchFocus).toBe('true');
+
+    // Unmounting with zero connected pads cleans up data-couch-focus as well as data-couch.
+    setPads([]);
+    act(() => {
+      window.dispatchEvent(new Event('gamepaddisconnected'));
+    });
+    unmount();
+    expect(document.documentElement.dataset.couch).toBeUndefined();
+    expect(document.documentElement.dataset.couchFocus).toBeUndefined();
+  });
+
+  it('yields fallback hooks when a primary couch gamepad hook is active so inputs do not double-fire', () => {
+    const clicked = vi.fn();
+    setPads([makePad(0)]);
+
+    function FallbackChild({ rootRef }) {
+      useCouchGamepads({ active: true, fallback: true, rootRef });
+      return null;
+    }
+
+    function Harness() {
+      const rootRef = useRef(null);
+      useCouchGamepads({ active: true, rootRef });
+      return (
+        <div ref={rootRef}>
+          <button type="button" onClick={() => clicked('first')}>First</button>
+          <button type="button" onClick={() => clicked('second')}>Second</button>
+          <FallbackChild rootRef={rootRef} />
+        </div>
+      );
+    }
+
+    render(<Harness />);
+
+    setPads([makePad(0, { buttons: { 13: true } })]);
+    stepFrame(200);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'First' }));
+
+    setPads([makePad(0)]);
+    stepFrame(50);
+    setPads([makePad(0, { buttons: { 0: true } })]);
+    stepFrame(50);
+    expect(clicked).toHaveBeenCalledTimes(1);
+    expect(clicked).toHaveBeenCalledWith('first');
   });
 });

@@ -1,7 +1,8 @@
-import React from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import React, { useCallback, useRef } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import AccountMenu from '../components/AccountMenu.jsx';
 import { signInToCommons, useCommonsIdentity } from '../components/commonsIdentity.js';
+import { useCouchGamepads } from './useCouchGamepads.js';
 import './arcade-sign-in.css';
 
 const PROFILE_LINK = [{ label: 'Your arcade profile', to: '/arcade/profile' }];
@@ -24,8 +25,22 @@ export function SignInLink({ className, children = 'Sign in' }) {
 }
 
 export function SignInGate({ title, children }) {
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const rootRef = useRef(null);
+  const attachRoot = useCallback((node) => {
+    rootRef.current = node?.closest?.('.halo-lobby-page, .arcade, .mc-lobby') || node || null;
+  }, []);
+
+  useCouchGamepads({
+    active: true,
+    fallback: true,
+    rootRef,
+    onBack: pathname !== '/arcade' || Boolean(search) ? () => navigate('/arcade') : undefined,
+  });
+
   return (
-    <section className="arcade-sign-in" aria-labelledby="arcade-sign-in-title">
+    <section ref={attachRoot} className="arcade-sign-in" aria-labelledby="arcade-sign-in-title">
       <h2 id="arcade-sign-in-title">{title}</h2>
       <p>{children || 'Rooms, saves and your Cozy Fridge belong to your Cozy Commons account.'}</p>
       <SignInLink className="arcade-sign-in-button">Continue with Google</SignInLink>

@@ -15,6 +15,7 @@ const STICK_DEADZONE = 0.55;
 const INITIAL_REPEAT_MS = 280;
 const REPEAT_INTERVAL_MS = 140;
 const CONFIRM_BACK_WINDOW_MS = 3000;
+const activePollers = new Set();
 
 export function shortGamepadName(id) {
   const cleaned = String(id || 'Controller')
@@ -45,10 +46,19 @@ export function readConnectedPads() {
   }
 }
 
+function setCouchFocus(enabled) {
+  if (typeof document === 'undefined' || !document.documentElement) return;
+  if (enabled) document.documentElement.dataset.couchFocus = 'true';
+  else delete document.documentElement.dataset.couchFocus;
+}
+
 function setCouchMode(enabled) {
   if (typeof document === 'undefined' || !document.documentElement) return;
   if (enabled) document.documentElement.dataset.couch = 'true';
-  else delete document.documentElement.dataset.couch;
+  else {
+    delete document.documentElement.dataset.couch;
+    delete document.documentElement.dataset.couchFocus;
+  }
 }
 
 function isButtonPressed(pad, idx) {
@@ -176,6 +186,7 @@ function stepTabsOrRadios(scope, delta) {
     if (cur < 0) cur = tabs.indexOf(document.activeElement);
     if (cur < 0) cur = 0;
     const next = tabs[(cur + delta + tabs.length) % tabs.length];
+    setCouchFocus(true);
     next.focus();
     next.click();
     return true;
@@ -188,6 +199,7 @@ function stepTabsOrRadios(scope, delta) {
       if (radios.length >= 2) {
         const cur = Math.max(0, radios.indexOf(active));
         const next = radios[(cur + delta + radios.length) % radios.length];
+        setCouchFocus(true);
         next.focus();
         next.click();
         return true;
@@ -213,6 +225,7 @@ function closeOverlay(overlay, onCloseDrawer, restoreTarget) {
   }
   if (restoreTarget && restoreTarget.isConnected && (!overlay.isConnected || !overlay.contains(document.activeElement))) {
     if (!document.activeElement || document.activeElement === document.body) {
+      setCouchFocus(true);
       restoreTarget.focus();
     }
   }
@@ -225,6 +238,7 @@ function samePadList(a, b) {
 
 export function useCouchGamepads({
   active = true,
+  fallback = false,
   rootRef,
   onBack,
   onStart,
@@ -236,6 +250,7 @@ export function useCouchGamepads({
   const [confirmingBack, setConfirmingBack] = useState(false);
 
   const activeRef = useRef(active);
+  const fallbackRef = useRef(fallback);
   const rootRefRef = useRef(rootRef);
   const onBackRef = useRef(onBack);
   const onStartRef = useRef(onStart);
@@ -244,6 +259,7 @@ export function useCouchGamepads({
   const confirmBackRef = useRef(confirmBack);
 
   activeRef.current = active;
+  fallbackRef.current = fallback;
   rootRefRef.current = rootRef;
   onBackRef.current = onBack;
   onStartRef.current = onStart;
@@ -290,8 +306,15 @@ export function useCouchGamepads({
         lastOutsideFocusRef.current = target;
       }
     };
+    const onPointerDown = () => {
+      setCouchFocus(false);
+    };
     document.addEventListener('focusin', onFocusIn);
-    return () => document.removeEventListener('focusin', onFocusIn);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+    };
   }, []);
 
   useEffect(() => {
@@ -307,9 +330,19 @@ export function useCouchGamepads({
     let mounted = true;
     let rafId = 0;
     let hasConnected = false;
+    const pollerToken = { fallback: Boolean(fallback) };
+    if (active) activePollers.add(pollerToken);
     const prevButtonsByPad = new Map();
     const prevDirByPad = new Map();
     const nextRepeatAtByPad = new Map();
+
+    const yieldedToPrimary = () => {
+      if (!fallbackRef.current) return false;
+      for (const entry of activePollers) {
+        if (!entry.fallback) return true;
+      }
+      return false;
+    };
 
     const snapshotButtons = (current) => {
       prevButtonsByPad.clear();
@@ -376,6 +409,11 @@ export function useCouchGamepads({
       const current = readConnectedPads();
       hasConnected = current.length > 0;
       if (!hasConnected) return;
+      if (yieldedToPrimary()) {
+        snapshotButtons(current);
+        schedule();
+        return;
+      }
 
       const now = performance.now();
       const overlay = findTopOpenOverlay();
@@ -395,6 +433,7 @@ export function useCouchGamepads({
             clearConfirm();
             const target = findNextFocusable(scope, dir);
             if (target) {
+              setCouchFocus(true);
               target.focus();
               target.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
             }
@@ -421,15 +460,21 @@ export function useCouchGamepads({
             const focused = document.activeElement;
             if (focused && scope?.contains?.(focused)) {
               if (focused.tagName === 'SELECT') {
+                setCouchFocus(true);
                 stepSelect(focused, 1);
               } else if (focused.tagName === 'INPUT' && ['text', 'search', 'email', 'url'].includes(focused.type)) {
+                setCouchFocus(true);
                 focused.focus();
               } else {
+                setCouchFocus(true);
                 focused.click();
               }
             } else {
               const first = findNextFocusable(scope, 'down');
-              first?.focus();
+              if (first) {
+                setCouchFocus(true);
+                first.focus();
+              }
             }
           }
         }
@@ -439,6 +484,7 @@ export function useCouchGamepads({
           const delta = rbPressed ? 1 : -1;
           const focused = document.activeElement;
           if (focused?.tagName === 'SELECT' && scope?.contains?.(focused)) {
+            setCouchFocus(true);
             stepSelect(focused, delta);
           } else {
             stepTabsOrRadios(scope, delta);
@@ -455,6 +501,7 @@ export function useCouchGamepads({
         if (bPressed) {
           if (overlay) {
             clearConfirm();
+            setCouchFocus(true);
             closeOverlay(overlay, onCloseDrawerRef.current, lastOutsideFocusRef.current);
           } else if (typeof onBackRef.current === 'function') {
             if (!confirmBackRef.current) {
@@ -488,11 +535,12 @@ export function useCouchGamepads({
 
     return () => {
       mounted = false;
+      activePollers.delete(pollerToken);
       if (rafId && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(rafId);
       window.removeEventListener('gamepadconnected', onConnected);
       window.removeEventListener('gamepaddisconnected', onDisconnected);
     };
-  }, [active, clearConfirm]);
+  }, [active, fallback, clearConfirm]);
 
   return {
     pads,
