@@ -854,11 +854,248 @@ textarea {
   overflow: auto;
 }
 
+/* EXIF metadata bar */
+.cf-exif-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+
+.cf-exif-summary {
+  font-size: var(--text-xs);
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+/* Blind A/B Taste Panel */
+.cf-blind-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cf-blind-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.cf-blind-setup-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+.cf-blind-recipe-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.cf-blind-recipe-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 10px;
+  border-radius: var(--radius-button);
+  border: 1px solid var(--border);
+  background: var(--background);
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color var(--ease), background-color var(--ease);
+}
+
+.cf-blind-recipe-option:hover {
+  background: var(--accent);
+}
+
+.cf-blind-recipe-option.is-selected {
+  border-color: var(--link);
+  background: var(--link-soft);
+}
+
+.cf-blind-check {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cf-blind-recipe-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--text-xs);
+}
+
+.cf-blind-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.cf-blind-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cf-blind-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+}
+
+.cf-blind-canvas-frame {
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: #16171a;
+}
+
+.cf-blind-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  cursor: zoom-in;
+  transition: transform 0.16s ease;
+}
+
+.cf-blind-canvas.is-zoomed {
+  cursor: zoom-out;
+}
+
+.cf-blind-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.cf-blind-vote-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cf-blind-tags {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cf-tag-chip {
+  padding: 0 10px;
+  min-height: 28px;
+}
+
+.cf-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.cf-blind-table th,
+.cf-diff-table th {
+  text-align: left;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+  font-weight: 600;
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.cf-blind-table td {
+  padding: 8px 8px 8px 0;
+  vertical-align: top;
+}
+
+.cf-blind-table td:last-child {
+  text-align: left;
+  font-family: var(--sans);
+}
+
+/* Taste Compare & Find Similar */
+.cf-taste-compare {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.cf-similar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cf-similar-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-button);
+  background: var(--background);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.cf-similar-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cf-diff-wrap {
+  max-height: 240px;
+  overflow: auto;
+}
+
+.cf-diff-table td {
+  padding: 6px 8px 6px 0;
+  vertical-align: top;
+}
+
 @media (max-width: 960px) {
   .cf-studio-grid,
   .cf-export-grid,
   .cf-ble-grid,
-  .cf-score-detail-grid {
+  .cf-score-detail-grid,
+  .cf-blind-setup-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .cf-blind-compare-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

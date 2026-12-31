@@ -17,10 +17,16 @@ import {
   type RecipeV1,
 } from '../../../src/core/recipeV1.ts';
 import { formatWbShiftText } from '../../../src/core/exporters.ts';
+import {
+  describeTaste,
+  diffRecipes,
+  findNearestRecipes,
+} from '../../../src/core/taste.ts';
 import { translateRecipe, type TranslationResult } from '../../../src/core/translate.ts';
 
 interface RecipeEditorProps {
   readonly recipe: RecipeV1;
+  readonly libraryRecipes?: readonly RecipeV1[];
   readonly signedIn: boolean;
   readonly canShare: boolean;
   readonly saved: StoredRecipe | null;
@@ -88,6 +94,7 @@ const MONOCHROME_EFFECTS = new Set([
 
 export function RecipeEditor({
   recipe,
+  libraryRecipes = [],
   signedIn,
   canShare,
   saved,
@@ -105,10 +112,33 @@ export function RecipeEditor({
   const [copiedFp, setCopiedFp] = useState(false);
   const [translateTarget, setTranslateTarget] = useState<CameraId | null>(null);
   const [revisionError, setRevisionError] = useState<string | null>(null);
+  const [similarMode, setSimilarMode] = useState<'similar' | 'opposite'>('similar');
+  const [compareRecipeId, setCompareRecipeId] = useState<string>('');
 
   const revokeMessage = `Revoke the share link for “${saved?.recipe.name ?? recipe.name}”? Anyone using it will lose access.`;
   const cameraDef = CAMERAS[recipe.camera];
   const fingerprint = useMemo(() => fingerprintRecipe(recipe), [recipe]);
+  const tasteSummary = useMemo(() => describeTaste(recipe), [recipe]);
+  const similarMatches = useMemo(
+    () =>
+      findNearestRecipes(recipe, libraryRecipes, {
+        opposite: similarMode === 'opposite',
+        limit: 3,
+      }),
+    [recipe, libraryRecipes, similarMode],
+  );
+  const comparableRecipes = useMemo(
+    () => libraryRecipes.filter((item) => item.id !== recipe.id),
+    [libraryRecipes, recipe.id],
+  );
+  const selectedCompareRecipe = useMemo(
+    () => comparableRecipes.find((item) => item.id === compareRecipeId) ?? null,
+    [comparableRecipes, compareRecipeId],
+  );
+  const recipeDiffs = useMemo(
+    () => (selectedCompareRecipe ? diffRecipes(selectedCompareRecipe, recipe) : []),
+    [selectedCompareRecipe, recipe],
+  );
   const compatibility = useMemo(
     () => checkCameraCompatibility(recipe, compatTarget),
     [recipe, compatTarget],
@@ -265,9 +295,14 @@ export function RecipeEditor({
 
       <div className="cf-fp-row">
         <div>
-          <span className="cf-label">Fingerprint</span>
+          <span className="cf-label">Fingerprint &amp; Taste</span>
           <div className="cf-mono" data-testid="recipe-fingerprint">
             {fingerprint}
+          </div>
+          <div style={{ marginTop: 4 }}>
+            <span className="cf-badge cf-badge-info" data-testid="recipe-taste-badge">
+              {tasteSummary}
+            </span>
           </div>
         </div>
         <button
@@ -669,6 +704,121 @@ export function RecipeEditor({
         <p className="cf-compat-box is-error" role="alert">
           {revisionError}
         </p>
+      )}
+      {comparableRecipes.length > 0 && (
+        <section className="cf-taste-compare" aria-label="Compare and find similar recipes">
+          <div className="cf-card-head">
+            <h2 className="cf-section-title" style={{ margin: 0 }}>
+              Compare &amp; Find Similar
+            </h2>
+            <div className="cf-filter-row" role="group" aria-label="Similarity search mode">
+              <button
+                type="button"
+                className="cf-camera-btn cf-tag-chip"
+                aria-pressed={similarMode === 'similar'}
+                onClick={() => setSimilarMode('similar')}
+              >
+                Most Similar
+              </button>
+              <button
+                type="button"
+                className="cf-camera-btn cf-tag-chip"
+                aria-pressed={similarMode === 'opposite'}
+                onClick={() => setSimilarMode('opposite')}
+              >
+                Most Opposite
+              </button>
+            </div>
+          </div>
+
+          <div className="cf-similar-list">
+            {similarMatches.map((match) => (
+              <div key={match.recipe.id} className="cf-similar-item">
+                <div className="cf-similar-meta">
+                  <strong>{match.recipe.name}</strong>
+                  <span className="cf-muted-copy">
+                    {CAMERAS[match.recipe.camera].shortLabel} · {match.description} ·{' '}
+                    <span className="cf-mono">d={match.distance.toFixed(2)}</span>
+                  </span>
+                </div>
+                <div className="cf-toolbar-group">
+                  <button
+                    type="button"
+                    className="cf-btn cf-btn-sm cf-btn-quiet"
+                    onClick={() => setCompareRecipeId(match.recipe.id)}
+                  >
+                    Diff
+                  </button>
+                  <button
+                    type="button"
+                    className="cf-btn cf-btn-sm"
+                    onClick={() => {
+                      onChange(match.recipe);
+                      setCompatTarget(match.recipe.camera);
+                      setTranslateTarget(null);
+                      onNotify(`Loaded "${match.recipe.name}" in Studio.`);
+                    }}
+                  >
+                    Load
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="cf-field" style={{ marginTop: 8 }}>
+            <label className="cf-label" htmlFor="cf-diff-select">
+              Diff active draft against
+            </label>
+            <select
+              id="cf-diff-select"
+              className="cf-select"
+              value={compareRecipeId}
+              onChange={(event) => setCompareRecipeId(event.target.value)}
+            >
+              <option value="">Select a recipe to compare…</option>
+              {comparableRecipes.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name} ({CAMERAS[item.camera].shortLabel})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {selectedCompareRecipe && (
+            <div className="cf-diff-wrap">
+              {recipeDiffs.length === 0 ? (
+                <p className="cf-muted-copy" style={{ margin: '6px 0 0 0' }}>
+                  No parameter differences vs “{selectedCompareRecipe.name}”.
+                </p>
+              ) : (
+                <table className="cf-menu-table cf-diff-table">
+                  <thead>
+                    <tr>
+                      <th>Setting</th>
+                      <th>Change</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recipeDiffs.map((diff) => (
+                      <tr key={diff.field}>
+                        <td>
+                          <strong>{diff.label}</strong>
+                          {diff.explanation && (
+                            <div className="cf-muted-copy">{diff.explanation}</div>
+                          )}
+                        </td>
+                        <td className="cf-mono">
+                          {diff.beforeDisplay} → {diff.afterDisplay}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+        </section>
       )}
       {saved && (
         <RevisionHistory

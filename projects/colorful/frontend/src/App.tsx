@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@ui-sdk/react/button';
-import { Camera, Download, FolderOpen, Layers, LogIn, Moon, Sliders, Sun, User } from 'lucide-react';
+import { Camera, Download, FolderOpen, Layers, LogIn, Moon, Scale, Sliders, Sun, User } from 'lucide-react';
 import { STARTER_RECIPES, fingerprintRecipe, type RecipeV1 } from '../../src/core/recipeV1.ts';
 import { colorfulBridge } from './bridge.ts';
 import type { SessionInfo, StoredRecipe } from './bridgeTypes.ts';
@@ -10,12 +10,13 @@ import { ExportView } from './components/ExportView.tsx';
 import { LocalCameraPanel, LocalCullPanel } from './components/LocalPanels.tsx';
 
 const LibraryView = lazy(() => import('./components/LibraryView.tsx').then(module => ({ default: module.LibraryView })));
+const BlindAbPanel = lazy(() => import('./components/BlindAbPanel.tsx').then(module => ({ default: module.BlindAbPanel })));
 
-type StudioView = 'library' | 'studio' | 'export' | 'cull' | 'camera';
+type StudioView = 'library' | 'studio' | 'blind' | 'export' | 'cull' | 'camera';
 
 function readInitialView(isLocal: boolean): StudioView {
   const param = new URLSearchParams(window.location.search).get('view');
-  if (param === 'library' || param === 'studio' || param === 'export') return param;
+  if (param === 'library' || param === 'studio' || param === 'blind' || param === 'export') return param;
   if (isLocal && (param === 'cull' || param === 'camera')) return param;
   return 'studio';
 }
@@ -246,6 +247,7 @@ export function App() {
   const navItems: { id: StudioView; label: string; icon: React.ReactNode }[] = [
     { id: 'library', label: 'Library', icon: <Layers size={14} aria-hidden="true" /> },
     { id: 'studio', label: 'Studio', icon: <Sliders size={14} aria-hidden="true" /> },
+    { id: 'blind', label: 'Blind A/B', icon: <Scale size={14} aria-hidden="true" /> },
     { id: 'export', label: 'Export', icon: <Download size={14} aria-hidden="true" /> },
   ];
 
@@ -347,9 +349,14 @@ export function App() {
 
         {view === 'studio' && (
           <div className="cf-studio-grid">
-            <StudioPreview recipe={draft} onNotify={(msg) => notify(msg)} />
+            <StudioPreview
+              recipe={draft}
+              onApplyExifRecipe={(next) => setDraft(next)}
+              onNotify={(msg) => notify(msg)}
+            />
             <RecipeEditor
               recipe={draft}
+              libraryRecipes={recipes.map((item) => item.recipe)}
               signedIn={session.signedIn}
               canShare={!isLocal}
               saved={activeSavedRecord}
@@ -363,6 +370,20 @@ export function App() {
               onNotify={(msg) => notify(msg)}
             />
           </div>
+        )}
+
+        {view === 'blind' && (
+          <Suspense fallback={<p role="status">Loading Blind A/B…</p>}>
+            <BlindAbPanel
+              recipes={recipes}
+              onLoadRecipe={(winner) => {
+                setDraft(winner);
+                setView('studio');
+                notify(`Loaded Blind A/B winner "${winner.name}" into Studio.`);
+              }}
+              onNotify={(msg) => notify(msg)}
+            />
+          </Suspense>
         )}
 
         {view === 'library' && (

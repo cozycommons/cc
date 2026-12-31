@@ -18,12 +18,19 @@ import {
   type SyntheticImageBuffer,
 } from '../../../src/core/lut.ts';
 import { exportGrkitRecipesTxt, exportRecipeJson } from '../../../src/core/exporters.ts';
+import {
+  exifToRecipePatch,
+  formatExifSummaryBar,
+  parseJpegExif,
+  type ParsedJpegExif,
+} from '../../../src/core/exifReader.ts';
 import { scoreRecipe } from '../../../src/core/score.ts';
-import type { RecipeV1 } from '../../../src/core/recipeV1.ts';
+import { validateRecipeV1, type RecipeV1 } from '../../../src/core/recipeV1.ts';
 
 interface StudioPreviewProps {
   readonly recipe: RecipeV1;
   readonly onNotify: (message: string) => void;
+  readonly onApplyExifRecipe?: (next: RecipeV1) => void;
 }
 
 function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8'): void {
@@ -48,7 +55,7 @@ function scoreToneClass(score: number): string {
   return 'cf-badge-danger';
 }
 
-export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
+export function StudioPreview({ recipe, onNotify, onApplyExifRecipe }: StudioPreviewProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -56,6 +63,7 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
   const syntheticChart = useMemo(() => generateSyntheticReferenceChart(720, 480), []);
   const [sourceBuffer, setSourceBuffer] = useState<SyntheticImageBuffer>(syntheticChart);
   const [sourceLabel, setSourceLabel] = useState<string>('Synthetic ColorChecker');
+  const [photoExif, setPhotoExif] = useState<ParsedJpegExif | null>(null);
   const [splitPercent, setSplitPercent] = useState<number>(50);
   const [dragging, setDragging] = useState<boolean>(false);
   const [showScoreDetails, setShowScoreDetails] = useState<boolean>(false);
@@ -65,6 +73,14 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
     [sourceBuffer, recipe],
   );
   const score = useMemo(() => scoreRecipe(recipe), [recipe]);
+  const exifPatch = useMemo(
+    () => (photoExif?.hasExif ? exifToRecipePatch(photoExif, recipe) : null),
+    [photoExif, recipe],
+  );
+  const exifSummaryText = useMemo(
+    () => (photoExif?.hasExif ? formatExifSummaryBar(photoExif) : ''),
+    [photoExif],
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -119,6 +135,17 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
   const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
+
+    void file
+      .arrayBuffer()
+      .then((buf) => {
+        const parsed = parseJpegExif(new Uint8Array(buf));
+        setPhotoExif(parsed.hasExif ? parsed : null);
+      })
+      .catch(() => {
+        setPhotoExif(null);
+      });
+
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -197,6 +224,7 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
               onClick={() => {
                 setSourceBuffer(syntheticChart);
                 setSourceLabel('Synthetic ColorChecker');
+                setPhotoExif(null);
               }}
             >
               <RotateCcw size={14} aria-hidden="true" />
@@ -248,6 +276,36 @@ export function StudioPreview({ recipe, onNotify }: StudioPreviewProps) {
         />
         <span className="cf-mono cf-slider-val">{splitPercent}%</span>
       </div>
+
+      {photoExif?.hasExif && exifSummaryText && (
+        <div className="cf-exif-bar" role="region" aria-label="Detected photo EXIF metadata">
+          <div className="cf-toolbar-group">
+            <span className="cf-mono cf-exif-summary" data-testid="photo-exif-summary">
+              {exifSummaryText}
+            </span>
+            {photoExif.lightingRegime !== 'unknown' && (
+              <span className="cf-badge">{photoExif.lightingRegime.replace('_', ' ')}</span>
+            )}
+          </div>
+          {onApplyExifRecipe && exifPatch?.changed && (
+            <button
+              type="button"
+              className="cf-btn cf-btn-sm cf-btn-primary"
+              onClick={() => {
+                const validated = validateRecipeV1(exifPatch.recipe);
+                if (!validated.ok) {
+                  onNotify(`Could not apply EXIF: ${validated.errors[0] ?? 'invalid recipe'}`);
+                  return;
+                }
+                onApplyExifRecipe(validated.recipe);
+                onNotify(exifPatch.summary);
+              }}
+            >
+              Apply Photo EXIF to Draft
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="cf-score-strip" aria-label="Color physics score summary">
         <div className="cf-score-pills">

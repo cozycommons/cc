@@ -5,6 +5,7 @@ import { CopyPlus, FileUp, Trash2, Upload, X } from 'lucide-react';
 import { CAMERAS, CAMERA_LIST, fingerprintRecipe, type CameraId, type RecipeV1 } from '../../../src/core/recipeV1.ts';
 import { sampleRecipeSwatchStrip } from '../../../src/core/lut.ts';
 import { formatWbShiftText } from '../../../src/core/exporters.ts';
+import { describeTaste } from '../../../src/core/taste.ts';
 import { importRecipesFromText, type ImportedRecipeEntry } from '../../../src/core/importer.ts';
 import type { StoredRecipe } from '../bridgeTypes.ts';
 
@@ -197,6 +198,10 @@ export function LibraryView({
                   <span>
                     {item.recipe.wb.mode} {formatWbShiftText(item.recipe)}
                   </span>
+                </div>
+
+                <div>
+                  <span className="cf-badge cf-badge-info">{describeTaste(item.recipe)}</span>
                 </div>
 
                 <div className="cf-card-footer">
