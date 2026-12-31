@@ -2,31 +2,48 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {createElement} from 'react';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
-import {CoopGuest} from './CoopRoom';
-import {afterEach, expect, it, vi} from 'vitest';
+import {CoopGuest, CoopHost} from './CoopRoom';
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 
 const origin = 'https://commons.example.test';
 const source = readFileSync(resolve(process.cwd(), '../backend/arcade/frame.js'), 'utf8')
   .replace('__PARENT_ORIGINS__', JSON.stringify([origin]));
 
-const registered = [];
-const origAdd = window.addEventListener.bind(window);
-window.addEventListener = (type, listener, options) => {
-  registered.push([type, listener, options]);
-  return origAdd(type, listener, options);
-};
+const listeners = [];
+beforeEach(() => {
+  for (const target of [window, document]) {
+    const add = target.addEventListener;
+    vi.spyOn(target, 'addEventListener').mockImplementation((...args) => {
+      listeners.push(() => target.removeEventListener(...args));
+      add.apply(target, args);
+    });
+  }
+});
 
 afterEach(() => {
   cleanup();
+  for (const remove of listeners.splice(0)) remove();
+  vi.restoreAllMocks();
   vi.useRealTimers();
-  while (registered.length) {
-    const [type, listener, options] = registered.pop();
-    window.removeEventListener(type, listener, options);
-  }
   vi.unstubAllGlobals();
 });
 
-it('shares only the game canvas with its parent and releases Player 2 keys on disconnect', async () => {
+it('matches every co-op frame message to the real parent sender', async () => {
+  vi.stubGlobal('MessageChannel', class {
+    port1 = {postMessage: vi.fn(), close: vi.fn()};
+    port2 = {};
+  });
+  const postMessage = vi.fn();
+  const player = {current: {contentWindow: {postMessage}}};
+  const request = async () => ({messages: [], next: 0});
+  await act(async () => { render(createElement(CoopHost, {room: 'contract', player, origin, request})); });
+  const handled = new Set(source.match(/arcade-coop-[a-z-]+/g));
+  expect(handled.size).toBeGreaterThan(0);
+  expect(new Set(postMessage.mock.calls.map(([data]) => data.type))).toEqual(handled);
+});
+
+async function startHost(script = source) {
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance']});
   document.body.innerHTML = '<div id="game"></div><p id="status"></p>';
   const player = document.createElement('div');
   player.ruffle = () => ({load: async () => {}});
@@ -53,40 +70,117 @@ it('shares only the game canvas with its parent and releases Player 2 keys on di
   const host = from => window.dispatchEvent(new MessageEvent('message', {
     origin: from, source: window, data: {type: 'arcade-coop-host'}, ports: [port],
   }));
-  try {
-    new Function(source)();
-    window.dispatchEvent(new MessageEvent('message', {origin, source: window, data: {
-      type: 'arcade-launch', settings: {}, launch: {
-        game: 'boxhead-2play', coop: true, origins: {}, input: {targets: {}, keys: {}, buttons: {}},
-      },
-    }}));
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({type: 'arcade-input-ready'}, origin));
-    host('https://other.example.test');
-    expect(canvas.captureStream).not.toHaveBeenCalled();
-    host(origin);
-    await vi.waitFor(() => expect(port.postMessage).toHaveBeenCalledWith({type: 'offer', sdp: 'test'}));
-    for (const code of ['KeyW', 'KeyW', 'Escape', 'ArrowLeft']) {
-      channel.onmessage({data: JSON.stringify({code, down: true})});
-    }
-    // A short drop lets go of the keys, then the room carries on.
-    vi.useFakeTimers();
-    peer.connectionState = 'disconnected';
-    peer.onconnectionstatechange();
-    expect(keys).toEqual([['keydown', 'KeyW'], ['keyup', 'KeyW']]);
-    vi.advanceTimersByTime(4000);
-    peer.connectionState = 'connected';
-    peer.onconnectionstatechange();
-    vi.advanceTimersByTime(10000);
-    expect(track.stop).not.toHaveBeenCalled();
-    channel.onmessage({data: JSON.stringify({code: 'KeyA', down: true})});
-    channel.onclose();
-    expect(keys.slice(2)).toEqual([['keydown', 'KeyA'], ['keyup', 'KeyA']]);
-    expect(track.stop).toHaveBeenCalledOnce();
-  } finally {
-    vi.useRealTimers();
-    send.mockRestore();
-    vi.unstubAllGlobals();
-  }
+  new Function(script)();
+  window.dispatchEvent(new MessageEvent('message', {origin, source: window, data: {
+    type: 'arcade-launch', settings: {}, launch: {
+      game: 'boxhead-2play', coop: true, origins: {}, input: {targets: {}, keys: {}, buttons: {}},
+    },
+  }}));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send).toHaveBeenCalledWith({type: 'arcade-input-ready'}, origin);
+  host('https://other.example.test');
+  expect(canvas.captureStream).not.toHaveBeenCalled();
+  host(origin);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(port.postMessage).toHaveBeenCalledWith({type: 'offer', sdp: 'test'});
+  const receive = packet => channel.onmessage({data: JSON.stringify(packet)});
+  return {receive, peer, keys, channel, track, canvas};
+}
+
+it('shares only the game canvas with its parent and releases Player 2 keys on disconnect', async () => {
+  const {receive, peer, keys, channel, track} = await startHost();
+  for (const code of ['KeyW', 'KeyW', 'Escape', 'ArrowLeft']) receive({code, down: true});
+  // A short drop lets go of the keys, then the room carries on.
+  peer.connectionState = 'disconnected';
+  peer.onconnectionstatechange();
+  expect(keys).toEqual([['keydown', 'KeyW'], ['keyup', 'KeyW']]);
+  receive({code: 'Space', down: true, seq: 1, held: ['Space']});
+  vi.advanceTimersByTime(4000);
+  peer.connectionState = 'connected';
+  peer.onconnectionstatechange();
+  vi.advanceTimersByTime(10000);
+  expect(track.stop).not.toHaveBeenCalled();
+  receive({code: 'KeyA', down: false, tap: true, held: [], seq: 2});
+  channel.onclose();
+  receive({held: ['KeyE'], seq: 3});
+  vi.advanceTimersByTime(48);
+  expect(keys.slice(2)).toEqual([['keydown', 'KeyA'], ['keyup', 'KeyA']]);
+  expect(track.stop).toHaveBeenCalledOnce();
+});
+
+it('keeps a shared key down until the last local pad or remote source releases it', async () => {
+  const pads = [0, 1].map(index => ({index, connected: true, axes: [], buttons: [{pressed: false}]}));
+  let tick;
+  vi.stubGlobal('navigator', {...navigator, getGamepads: () => pads});
+  vi.stubGlobal('requestAnimationFrame', callback => { tick = callback; return 1; });
+  const {receive, keys, channel} = await startHost();
+  const pad = down => { pads[1].buttons[0].pressed = down; tick(); };
+  const down = ['keydown', 'Space'];
+  const up = ['keyup', 'Space'];
+  pad(true);
+  receive({code: 'Space', down: true, held: ['Space'], seq: 1});
+  pad(false);
+  vi.advanceTimersByTime(48);
+  expect(keys).toEqual([down]);
+  pad(true);
+  channel.onclose();
+  expect(keys).toEqual([down]);
+  pad(false);
+  expect(keys.splice(0)).toEqual([down, up]);
+
+  pad(true);
+  pad(false);
+  vi.advanceTimersByTime(47);
+  expect(keys).toEqual([down]);
+  vi.advanceTimersByTime(1);
+  expect(keys.splice(0)).toEqual([down, up]);
+
+  pad(true);
+  pads[1].connected = false;
+  window.dispatchEvent(Object.assign(new Event('gamepaddisconnected'), {gamepad: pads[1]}));
+  expect(keys).toEqual([down, up]);
+  tick();
+  vi.advanceTimersByTime(48);
+  expect(keys).toEqual([down, up]);
+});
+
+it.each(['blur', 'arcade-controls'])('releases only the local P2 hold on host %s', async change => {
+  // As in frame-keyboard, only detail 1 simulates a trusted key in jsdom.
+  const {keys, receive, canvas} = await startHost(source.replace(
+    'if (!event.isTrusted) return;', 'if (!event.isTrusted && event.detail !== 1) return;',
+  ));
+  const key = type => canvas.dispatchEvent(new KeyboardEvent(type, {
+    code: 'KeyW', key: 'w', keyCode: 87, detail: 1, bubbles: true, composed: true, cancelable: true,
+  }));
+  key('keydown');
+  receive({held: ['KeyW'], seq: 2});
+  vi.advanceTimersByTime(48);
+  receive({held: [], seq: 3});
+  expect(keys).toEqual([['keydown', 'KeyW']]);
+  receive({held: ['KeyW'], seq: 4});
+  receive({held: [], seq: 3});
+  if (change === 'blur') window.dispatchEvent(new Event('blur'));
+  else window.dispatchEvent(new MessageEvent('message', {
+    origin, source: window, data: {type: 'arcade-controls', keys: {}, buttons: {}},
+  }));
+  vi.advanceTimersByTime(1000);
+  expect(keys).toEqual([['keydown', 'KeyW']]);
+  // No local keyup arrives after focus leaves. Only the guest can still hold W.
+  receive({held: [], seq: 5});
+  expect(keys).toEqual([['keydown', 'KeyW'], ['keyup', 'KeyW']]);
+});
+
+it('flushes pending taps and held keys on host hide without accepting hidden input', async () => {
+  const {receive, keys} = await startHost();
+  receive({code: 'KeyQ', down: false, tap: true, held: [], seq: 2});
+  receive({held: ['KeyE', 'Escape'], seq: 3});
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  document.dispatchEvent(new Event('visibilitychange'));
+  expect(keys.splice(0)).toEqual([['keydown', 'KeyQ'], ['keydown', 'KeyE'], ['keyup', 'KeyQ'], ['keyup', 'KeyE']]);
+  receive({held: ['Space'], seq: 4});
+  hidden.mockRestore();
+  vi.advanceTimersByTime(48);
+  expect(keys).toEqual([]);
 });
 
 it('passes ICE servers, taps Ruffle audio once without doubling host output, and closes old tracks on retry', async () => {
