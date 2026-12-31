@@ -104,17 +104,20 @@ OPS_SCRIPTS = {
     "test-perf-platform.sh", "test_bo1_boot_budget.mjs", "test_verify_live.mjs", "verify-backups.py",
     "verify-live.mjs", "vps_disk.py",
 }
-# The page header and styles that Cozy Apps bundle from Commons. deploy-workers.yml repeats both lists.
+# The page header and styles that Cozy Apps bundle from Commons. deploy-workers.yml repeats these lists.
 COMMONS_SHELL = tuple(WEB + name for name in (
     "csp.js", "src/auth/accountsHere.js", "src/auth/googleSignIn.js", "src/base.css", "src/chunkRecovery.js",
     "src/coach/TapeMark.jsx", "src/components/", "src/credentialImages.js", "src/design/shadcn-theme.css",
     "src/dice/anonymous.js", "src/dice/components/PlayerAvatar.jsx", "src/dice/playerIdentity.js",
     "src/lazyWithRecovery.js", "src/projects/",
 ))
+CHEFS_SOURCES = (*COMMONS_SHELL, *(WEB + name for name in (
+    "src/chefs/", "src/optionalImport.js", "src/perf/incident.js", "src/perf/perfClient.js", "src/sousvide/",
+)))
 SMART_HOME_SOURCES = (*COMMONS_SHELL, "packages/apartment-3d/", *(WEB + name for name in (
     "sandboxConstants.js", "src/auth/authHint.js", "src/auth/sessionSync.js", "src/lib/", "src/runtimeConfig.js", "src/smart-home/",
 )))
-BUNDLED_SOURCES = {"projects/chefs": COMMONS_SHELL, "projects/smart-home": SMART_HOME_SOURCES}
+BUNDLED_SOURCES = {"projects/chefs": CHEFS_SOURCES, "projects/smart-home": SMART_HOME_SOURCES}
 TEST_FILE = re.compile(r"\.(test|spec)\.[cm]?[jt]sx?$")
 SHARED_WEB_DIRS = ("src/json-render/", "src/components/ui/", "src/lib/")
 SHARED_WEB_FILES = {
@@ -219,7 +222,7 @@ def select(paths, test_files, *, event_name="pull_request", previous_apps=None):
         elif path.startswith("projects/arcade-rooms/"):
             arcade_rooms = True
             if path == "projects/arcade-rooms/tests/vectors.json":
-                backend.add("arcade")  # the API's tests check the same signatures
+                backend.add("arcade")  # shared signatures, held seats and co-op HTTP exchanges
         elif path.startswith("projects/commons/backend/compute/") or path in {"projects/commons/backend/requirements-compute.in", "projects/commons/backend/requirements-compute.txt"}:
             compute = True
             if not path.startswith("projects/commons/backend/compute/tests/"):

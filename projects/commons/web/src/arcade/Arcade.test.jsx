@@ -1346,8 +1346,11 @@ it('traps gamepad focus inside cabinet drawers and dismisses the refocus overlay
   fireEvent(window, new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'}}));
   await waitFor(() => expect(focusGame).toHaveBeenCalled());
   const modesBtn = screen.getByRole('button', {name: '← Modes'});
+  // The overlay shows just before its controller polling starts, which marks the page.
+  delete document.documentElement.dataset.couch;
   modesBtn.focus();
   await screen.findByRole('button', {name: /Click to keep playing/});
+  await waitFor(() => expect(document.documentElement.dataset.couch).toBe('true'));
   focusGame.mockClear();
 
   // Pad 2 (slot 3, not Pad 0) presses A -> dismisses refocus overlay & focuses game without clicking ← Modes!
