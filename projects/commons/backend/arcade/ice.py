@@ -6,7 +6,7 @@ upstream failure falls back cleanly to STUN-only without logging credentials.
 """
 from __future__ import annotations
 
-import hashlib
+import hmac
 import logging
 import os
 import re
@@ -26,7 +26,7 @@ TURN_CACHE_MARGIN_RATIO = 0.5
 TURN_TIMEOUT_S = 2.5
 
 _cache_lock = threading.Lock()
-_cache_entry: tuple[str, float, list[dict]] | None = None
+_cache_entry: tuple[str, str, float, list[dict]] | None = None
 
 
 def _clone_servers(servers: list[dict]) -> list[dict]:
@@ -85,10 +85,14 @@ def get_ice_servers(*, ttl: int = TURN_TTL_S, now: float | None = None) -> list[
         return _clone_servers(DEFAULT_ICE_SERVERS)
 
     current = time.monotonic() if now is None else now
-    digest = hashlib.sha256(f"{token_id}\0{api_token}".encode()).hexdigest()
     with _cache_lock:
-        if _cache_entry is not None and _cache_entry[0] == digest and _cache_entry[1] > current:
-            return _clone_servers(_cache_entry[2])
+        if (
+            _cache_entry is not None
+            and hmac.compare_digest(_cache_entry[0], token_id)
+            and hmac.compare_digest(_cache_entry[1], api_token)
+            and _cache_entry[2] > current
+        ):
+            return _clone_servers(_cache_entry[3])
 
     safe_ttl = max(60, min(int(ttl), 86400))
     url = f"{CLOUDFLARE_TURN_BASE}/{token_id}/credentials/generate-ice-servers"
@@ -113,5 +117,5 @@ def get_ice_servers(*, ttl: int = TURN_TTL_S, now: float | None = None) -> list[
 
     expires_at = current + max(30.0, safe_ttl * TURN_CACHE_MARGIN_RATIO)
     with _cache_lock:
-        _cache_entry = (digest, expires_at, _clone_servers(servers))
+        _cache_entry = (token_id, api_token, expires_at, _clone_servers(servers))
     return _clone_servers(servers)
