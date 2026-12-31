@@ -20,7 +20,7 @@ export function createCoopSignaling({
   let following;
   let keepingAlive = false;
   let pollTimer;
-  let polling = false;
+  let polling;
   let askIce = !iceServers?.length;
   let closed;
   let socket;
@@ -39,6 +39,7 @@ export function createCoopSignaling({
 
   function finishWait(error, message) {
     cancel(waiting.timer);
+    cancel(pollTimer);
     if (error) waiting.reject(error);
     else waiting.resolve({message, next: consumedInboundCursor, iceServers});
     waiting = null;
@@ -92,17 +93,20 @@ export function createCoopSignaling({
     pollTimer = schedule(pollOnce, delay);
   }
 
-  async function pollOnce() {
+  async function pollOnce({preparing = false} = {}) {
     if (closed || following?.isDone()) return;
-    polling = true;
+    if (polling) return polling;
+    cancel(pollTimer);
+    polling = read();
     try {
-      await read();
+      await polling;
     } catch (error) {
+      if (preparing) throw error;
       if (waiting) finishWait(error);
       else if (!closed && error.message === 'Unknown co-op room') roomGone();
       // Retry transient failures while trickling ICE or keeping a live room open.
     } finally {
-      polling = false;
+      polling = null;
       schedulePoll();
     }
   }
@@ -163,6 +167,7 @@ export function createCoopSignaling({
       if (socketReady) return;
       cancel(readyTimer);
       socketReady = true;
+      reconnects = 0;
       ready();
       pingTimer = schedule(ping, PING_MS);
     } else if (frame.t === 'signal') {
@@ -198,7 +203,7 @@ export function createCoopSignaling({
   function sendSocket(kind, payload) {
     const id = 'm' + (++counter);
     return new Promise((resolve, reject) => {
-      const timer = schedule(() => settleAck(id, new Error('Socket ack timed out')), ACK_TIMEOUT_MS);
+      const timer = schedule(switchToHttp, ACK_TIMEOUT_MS);
       acks.set(id, {resolve, reject, timer});
       try { socket.send({t: 'signal', id, kind, payload}); }
       catch (error) { settleAck(id, error); }
@@ -228,7 +233,7 @@ export function createCoopSignaling({
   async function prepareHost() {
     if (!usingHttp) await started;
     if (closed) throw closed;
-    if (usingHttp) await read();
+    if (usingHttp) await pollOnce({preparing: true});
     inbox = [];
     return iceServers;
   }
@@ -236,10 +241,11 @@ export function createCoopSignaling({
   function waitFor(kind, {attempt, timeoutMs, timeoutMessage = 'Room timed out. Try again.'}) {
     return new Promise((resolve, reject) => {
       if (closed) return reject(closed);
+      if (waiting) return reject(new Error('Already waiting for a co-op signal.'));
       const timer = schedule(() => finishWait(new Error(timeoutMessage)), timeoutMs);
       waiting = {kind, attempt, start: now(), timer, resolve, reject};
       drain();
-      if (waiting && usingHttp) void pollOnce();
+      if (waiting && usingHttp && !polling) void pollOnce();
     });
   }
 

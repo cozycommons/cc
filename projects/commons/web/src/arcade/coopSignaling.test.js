@@ -188,3 +188,102 @@ it('stops waiting at the invite deadline even if an HTTP poll is outstanding', a
   await vi.advanceTimersByTimeAsync(14 * 60000);
   await expired;
 });
+
+it('keeps using WebSocket across spaced drops when each reconnect receives hello', async () => {
+  const peers = sockets();
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const room = connect('host');
+  peers[0].receive({t: 'hello', next: 0});
+  for (let i = 1; i <= 3; i++) {
+    await vi.advanceTimersByTimeAsync(60000);
+    peers.at(-1).close();
+    await vi.advanceTimersByTimeAsync(900);
+    expect(peers).toHaveLength(i + 1);
+    peers.at(-1).receive({t: 'hello', next: 0});
+  }
+  const waiting = room.waitFor('answer', {timeoutMs: 15000});
+  peers.at(-1).receive({t: 'signal', kind: 'answer', seq: 1, payload: {sdp: 'late'}});
+  expect((await waiting).message.payload.sdp).toBe('late');
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it('switches both directions to Worker HTTP when an open socket stops acknowledging ICE', async () => {
+  const peers = sockets();
+  const posts = [];
+  const polls = [];
+  vi.stubGlobal('fetch', async (url, init) => {
+    if (init.method === 'POST') {
+      posts.push(JSON.parse(init.body).payload.candidate);
+      return Response.json({seq: 2 + posts.length});
+    }
+    polls.push(since(url));
+    const messages = polls.length === 1
+      ? [{kind: 'answer', payload: {sdp: 'recovered'}}]
+      : [{kind: 'ice', payload: {candidate: 'remote'}}];
+    return Response.json({messages, next: polls.length === 1 ? 3 : 5});
+  });
+  const room = connect('host');
+  peers[0].receive({t: 'hello', next: 0});
+  const offer = room.post('offer', {sdp: 'offer'});
+  peers[0].receive({t: 'ack', id: peers[0].sent[0].id, seq: 1});
+  await offer;
+  const waiting = room.waitFor('answer', {timeoutMs: 15000});
+  const first = room.post('ice', {candidate: 'first'});
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(posts).toEqual([]);
+  await vi.advanceTimersByTimeAsync(2);
+  await first;
+  const answer = await Promise.race([waiting, Promise.resolve(null)]);
+  expect(polls).toEqual([0]);
+  expect(answer.message.payload.sdp).toBe('recovered');
+  const seen = [];
+  room.followIce(null, candidate => seen.push(candidate.candidate), () => false);
+  const second = room.post('ice', {candidate: 'second'});
+  await vi.advanceTimersByTimeAsync(400);
+  expect(posts).toEqual(['first', 'second']);
+  await second;
+  expect(polls).toEqual([0, 3]);
+  expect(seen).toEqual(['remote']);
+});
+
+it('reuses the outstanding poll when a wait expires and starts again', async () => {
+  const batch = Promise.withResolvers();
+  const poll = vi.fn(() => batch.promise);
+  const room = httpRoom(poll);
+  const expired = expect(room.waitFor('offer', {timeoutMs: 15000})).rejects.toThrow('Room timed out');
+  await vi.advanceTimersByTimeAsync(15000);
+  await expired;
+  const retry = room.waitFor('offer', {timeoutMs: 15000});
+  batch.resolve({messages: [{kind: 'offer', payload: {sdp: 'received'}}], next: 1});
+  expect((await retry).message.payload.sdp).toBe('received');
+  expect(poll).toHaveBeenCalledOnce();
+});
+
+it('protects the active wait from a competing caller during host preparation', async () => {
+  const batch = Promise.withResolvers();
+  const poll = vi.fn(() => batch.promise);
+  const room = httpRoom(poll);
+  const preparing = room.prepareHost();
+  const answer = room.waitFor('answer', {timeoutMs: 15000});
+  await expect(room.waitFor('answer', {timeoutMs: 15000})).rejects.toThrow('Already waiting');
+  batch.resolve({messages: [{kind: 'answer', payload: {sdp: 'original'}}], next: 1});
+  await preparing;
+  expect((await answer).message.payload.sdp).toBe('original');
+  expect(poll).toHaveBeenCalledOnce();
+});
+
+it('cancels a scheduled poll when the next wait starts an immediate one', async () => {
+  const batch = Promise.withResolvers();
+  const poll = vi.fn(() => batch.promise).mockResolvedValueOnce({messages: [], next: 1});
+  const room = httpRoom(poll);
+  const expired = expect(room.waitFor('offer', {timeoutMs: 100})).rejects.toThrow('Room timed out');
+  await vi.advanceTimersByTimeAsync(100);
+  await expired;
+  const retry = room.waitFor('offer', {timeoutMs: 15000});
+  expect(poll).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1200);
+  batch.resolve({messages: [{kind: 'offer', payload: {sdp: 'fresh'}}], next: 2});
+  expect((await retry).message.payload.sdp).toBe('fresh');
+  expect(poll).toHaveBeenCalledTimes(2);
+});
