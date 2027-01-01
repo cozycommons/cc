@@ -435,4 +435,324 @@ final class CozyCommonsTests: XCTestCase {
         XCTAssertEqual(result?["disconnectEvents"] as? Int, 1)
         XCTAssertEqual(bridge.simulatedGr4.registeredClientName, "colorful-web")
     }
+
+    // MARK: - Regression Tests (Astra Review Fixes)
+
+    @MainActor
+    func testOnceCompletionInvokesExactlyOnceAndFallsBackOnDeinit() {
+        // 1. Explicit invoke runs once; second invoke and deinit do not re-invoke.
+        var explicitValues: [Bool] = []
+        do {
+            let once = OnceCompletion<Bool>(fallback: false) { explicitValues.append($0) }
+            once.invoke(true)
+            once.invoke(false)
+            once.invokeFallback()
+        }
+        XCTAssertEqual(explicitValues, [true])
+
+        // 2. Deallocation without invoke triggers fallback exactly once.
+        var fallbackValues: [Bool] = []
+        do {
+            _ = OnceCompletion<Bool>(fallback: false) { fallbackValues.append($0) }
+        }
+        XCTAssertEqual(fallbackValues, [false])
+
+        // 3. Optional prompt fallback & Void alert completion.
+        var promptValues: [String?] = []
+        do {
+            _ = OnceCompletion<String?>(fallback: nil) { promptValues.append($0) }
+        }
+        XCTAssertEqual(promptValues.count, 1)
+        XCTAssertNil(promptValues[0])
+
+        var alertCalls = 0
+        do {
+            let once = OnceCompletion { alertCalls += 1 }
+            once.invoke()
+            once.invoke()
+        }
+        XCTAssertEqual(alertCalls, 1)
+    }
+
+    @MainActor
+    func testBluetoothBridgeAdapterResetRejectsRealPendingClearsCachesAndPreservesSimulator() {
+        let bridge = BluetoothBridge(enableSimulatedGr4: false)
+        var responses: [[String: Any]] = []
+        var events: [[String: Any]] = []
+        bridge.onBridgeResponseForTesting = { responses.append($0) }
+        bridge.onBridgeEventForTesting = { events.append($0) }
+
+        let realId = "11111111-2222-3333-4444-555555555555"
+        bridge.registerRealPeripheralStateForTesting(
+            deviceId: realId,
+            name: "GR_IV_REAL",
+            pendingConnectId: 10,
+            pendingReadCharUuid: Gr4GattUUIDs.slotData[1]!,
+            pendingReadId: 11,
+            pendingWriteCharUuid: Gr4GattUUIDs.whiteBalance,
+            pendingWriteId: 12,
+            pendingScanId: 13
+        )
+        bridge.enqueueServiceDiscovery(
+            deviceId: realId,
+            serviceUuid: Gr4GattUUIDs.shootingService,
+            pending: .init(id: 14, frame: nil)
+        )
+        bridge.enqueueCharacteristicDiscovery(
+            deviceId: realId,
+            serviceUuid: Gr4GattUUIDs.shootingService,
+            characteristicUuid: Gr4GattUUIDs.slotData[3]!,
+            pending: .init(id: 15, frame: nil)
+        )
+
+        bridge.handleCentralStateTransition(.poweredOff)
+
+        XCTAssertEqual(bridge.centralState, .poweredOff)
+        XCTAssertNil(bridge.connectedDevice)
+        XCTAssertFalse(bridge.isPickerPresented)
+        XCTAssertFalse(bridge.isScanning)
+        XCTAssertTrue(bridge.discoveredDevices.isEmpty)
+
+        // All 6 pending real-peripheral requests must be rejected with NetworkError.
+        let rejectedIds = Set(responses.compactMap { payload -> Int? in
+            guard (payload["ok"] as? Bool) == false,
+                  let err = payload["error"] as? [String: Any],
+                  (err["name"] as? String) == "NetworkError" else {
+                return nil
+            }
+            return payload["id"] as? Int
+        })
+        XCTAssertEqual(rejectedIds, Set([10, 11, 12, 13, 14, 15]))
+
+        // gattserverdisconnected must be emitted for the dropped real peripheral.
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events[0]["type"] as? String, "gattserverdisconnected")
+        XCTAssertEqual(events[0]["deviceId"] as? String, realId)
+
+        // Now verify .resetting drops real peripherals while leaving Simulated GR IV intact.
+        responses.removeAll()
+        events.removeAll()
+        bridge.isSimulatedGr4Enabled = true
+        bridge.simulatedGr4.connect()
+        bridge.registerRealPeripheralStateForTesting(
+            deviceId: realId,
+            name: "GR_IV_REAL",
+            pendingReadCharUuid: Gr4GattUUIDs.whiteBalance,
+            pendingReadId: 20
+        )
+
+        bridge.handleCentralStateTransition(.resetting)
+
+        XCTAssertEqual(bridge.centralState, .resetting)
+        XCTAssertTrue(bridge.simulatedGr4.isConnected, "Simulated GR IV must remain untouched on real adapter reset")
+        XCTAssertEqual(responses.count, 1)
+        XCTAssertEqual(responses[0]["id"] as? Int, 20)
+        XCTAssertEqual(responses[0]["ok"] as? Bool, false)
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events[0]["deviceId"] as? String, realId)
+    }
+
+    @MainActor
+    func testBluetoothBridgeSerializesConcurrentDiscoveryRequests() {
+        let bridge = BluetoothBridge(enableSimulatedGr4: false)
+        var responses: [Int: [String: Any]] = [:]
+        bridge.onBridgeResponseForTesting = { payload in
+            if let id = payload["id"] as? Int {
+                responses[id] = payload
+            }
+        }
+
+        let deviceId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        let serviceUuid = Gr4GattUUIDs.shootingService
+        let char1 = Gr4GattUUIDs.slotData[1]!
+        let char2 = Gr4GattUUIDs.slotData[2]!
+
+        // Enqueue two concurrent characteristic discoveries on the same peripheral/service.
+        let startFirst = bridge.enqueueCharacteristicDiscovery(
+            deviceId: deviceId,
+            serviceUuid: serviceUuid,
+            characteristicUuid: char1,
+            pending: .init(id: 101, frame: nil)
+        )
+        let startSecond = bridge.enqueueCharacteristicDiscovery(
+            deviceId: deviceId,
+            serviceUuid: serviceUuid,
+            characteristicUuid: char2,
+            pending: .init(id: 102, frame: nil)
+        )
+        XCTAssertTrue(startFirst, "First discovery should start immediately")
+        XCTAssertFalse(startSecond, "Second concurrent discovery must wait in FIFO queue")
+
+        // First CoreBluetooth callback only returns char1.
+        var kickedOff: [String] = []
+        bridge.completeCharacteristicDiscoveryHead(
+            deviceId: deviceId,
+            serviceUuid: serviceUuid,
+            discoveredUUIDs: [char1],
+            errorMessage: nil
+        ) { nextUuid in
+            kickedOff.append(nextUuid)
+        }
+
+        XCTAssertEqual(responses[101]?["ok"] as? Bool, true)
+        XCTAssertEqual((responses[101]?["result"] as? [String: Any])?["uuid"] as? String, char1)
+        XCTAssertNil(responses[102], "Second discovery must NOT prematurely reject with NotFoundError")
+        XCTAssertEqual(kickedOff, [char2], "Queue must immediately kick off the next characteristic UUID")
+
+        // Second CoreBluetooth callback returns char1 + char2.
+        bridge.completeCharacteristicDiscoveryHead(
+            deviceId: deviceId,
+            serviceUuid: serviceUuid,
+            discoveredUUIDs: [char1, char2],
+            errorMessage: nil
+        ) { nextUuid in
+            kickedOff.append(nextUuid)
+        }
+
+        XCTAssertEqual(responses[102]?["ok"] as? Bool, true)
+        XCTAssertEqual((responses[102]?["result"] as? [String: Any])?["uuid"] as? String, char2)
+        XCTAssertEqual(kickedOff, [char2])
+
+        // Also verify service discovery queue serializes two concurrent distinct services.
+        let startSvc1 = bridge.enqueueServiceDiscovery(
+            deviceId: deviceId,
+            serviceUuid: Gr4GattUUIDs.shootingService,
+            pending: .init(id: 201, frame: nil)
+        )
+        let startSvc2 = bridge.enqueueServiceDiscovery(
+            deviceId: deviceId,
+            serviceUuid: Gr4GattUUIDs.controlService,
+            pending: .init(id: 202, frame: nil)
+        )
+        XCTAssertTrue(startSvc1)
+        XCTAssertFalse(startSvc2)
+
+        var kickedServices: [String] = []
+        bridge.completeServiceDiscoveryHead(
+            deviceId: deviceId,
+            discoveredUUIDs: [Gr4GattUUIDs.shootingService],
+            errorMessage: nil
+        ) { nextUuid in
+            kickedServices.append(nextUuid)
+        }
+        XCTAssertEqual(responses[201]?["ok"] as? Bool, true)
+        XCTAssertNil(responses[202])
+        XCTAssertEqual(kickedServices, [Gr4GattUUIDs.controlService])
+
+        bridge.completeServiceDiscoveryHead(
+            deviceId: deviceId,
+            discoveredUUIDs: [Gr4GattUUIDs.shootingService, Gr4GattUUIDs.controlService],
+            errorMessage: nil
+        ) { nextUuid in
+            kickedServices.append(nextUuid)
+        }
+        XCTAssertEqual(responses[202]?["ok"] as? Bool, true)
+    }
+
+    @MainActor
+    func testWebViewLateConnectReplyAfterDisconnectRejectsAndStaysDisconnected() async throws {
+        let config = WKWebViewConfiguration()
+        config.userContentController.addUserScript(BlePolyfillScript.makeUserScript())
+
+        var webViewRef: WKWebView?
+        var heldConnectRequestId: Int?
+        var disconnectCount = 0
+
+        func replyToJS(_ payload: [String: Any]) {
+            guard let webView = webViewRef,
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else {
+                return
+            }
+            webView.evaluateJavaScript("window.__cozyBleBridge.onResponse(\(json));", completionHandler: nil)
+        }
+
+        let handler = TestScriptHandler { message in
+            guard let body = message.body as? [String: Any],
+                  let action = body["action"] as? String else {
+                return
+            }
+            let id = body["id"] as? Int ?? 0
+            switch action {
+            case "requestDevice":
+                replyToJS([
+                    "id": id,
+                    "ok": true,
+                    "result": ["id": SimulatedGr4Peripheral.defaultDeviceId, "name": "GR_IV_SIM"],
+                ])
+            case "connect":
+                // Hold the connect reply until JS calls disconnect() while connect() is still in-flight.
+                heldConnectRequestId = id
+            case "disconnect":
+                disconnectCount += 1
+                if disconnectCount == 1, let staleConnectId = heldConnectRequestId {
+                    heldConnectRequestId = nil
+                    // Deliver a late successful native connect reply AFTER JS already disconnected!
+                    DispatchQueue.main.async {
+                        replyToJS([
+                            "id": staleConnectId,
+                            "ok": true,
+                            "result": ["connected": true],
+                        ])
+                    }
+                }
+            default:
+                break
+            }
+        }
+        config.userContentController.add(handler, name: BlePolyfillScript.bleHandlerName)
+        defer {
+            config.userContentController.removeScriptMessageHandler(forName: BlePolyfillScript.bleHandlerName)
+        }
+
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), configuration: config)
+        webViewRef = webView
+        let navWaiter = TestNavigationWaiter()
+        webView.navigationDelegate = navWaiter
+
+        await withCheckedContinuation { continuation in
+            navWaiter.continuation = continuation
+            webView.loadHTMLString(
+                "<!doctype html><html><body>Late Connect Test</body></html>",
+                baseURL: URL(string: "https://colorful.cozycommons.dev/")!
+            )
+        }
+
+        let jsFlow = """
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: 'GR_' }],
+        });
+        const connectPromise = device.gatt.connect();
+        // Yield one microtask so the native 'connect' request is in-flight, then disconnect!
+        await Promise.resolve();
+        device.gatt.disconnect();
+
+        let connectOutcome = 'resolved';
+        let errorName = null;
+        try {
+          await connectPromise;
+        } catch (err) {
+          connectOutcome = 'rejected';
+          errorName = err && err.name ? err.name : String(err);
+        }
+
+        return {
+          connectOutcome,
+          errorName,
+          connectedAfter: device.gatt.connected,
+        };
+        """
+
+        let rawResult: Any = try await withCheckedThrowingContinuation { continuation in
+            webView.callAsyncJavaScript(jsFlow, arguments: [:], in: nil, in: .page) { result in
+                continuation.resume(with: result)
+            }
+        }
+        let result = rawResult as? [String: Any]
+        XCTAssertEqual(result?["connectOutcome"] as? String, "rejected")
+        XCTAssertEqual(result?["errorName"] as? String, "AbortError")
+        XCTAssertEqual(result?["connectedAfter"] as? Bool, false)
+        // 1st disconnect from user calling gatt.disconnect(), 2nd cleanup disconnect on late connect reply.
+        XCTAssertEqual(disconnectCount, 2)
+    }
 }

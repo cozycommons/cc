@@ -2,6 +2,53 @@ import SwiftUI
 import UIKit
 import WebKit
 
+/// Guarantees an async callback (such as WebKit's JavaScript alert/confirm/prompt completion handler)
+/// is invoked **exactly once** — either via `invoke(_:)` or with a safe fallback value if the
+/// presentation fails or the alert is torn down without a button tap.
+@MainActor
+final class OnceCompletion<T> {
+    private var handler: ((T) -> Void)?
+    private let fallback: T
+
+    init(fallback: T, handler: @escaping (T) -> Void) {
+        self.fallback = fallback
+        self.handler = handler
+    }
+
+    func invoke(_ value: T) {
+        guard let callback = handler else { return }
+        handler = nil
+        callback(value)
+    }
+
+    func invokeFallback() {
+        invoke(fallback)
+    }
+
+    deinit {
+        guard let callback = handler else { return }
+        let value = fallback
+        handler = nil
+        if Thread.isMainThread {
+            callback(value)
+        } else {
+            DispatchQueue.main.async {
+                callback(value)
+            }
+        }
+    }
+}
+
+extension OnceCompletion where T == Void {
+    convenience init(handler: @escaping () -> Void) {
+        self.init(fallback: (), handler: { _ in handler() })
+    }
+
+    func invoke() {
+        invoke(())
+    }
+}
+
 /// Breaks the strong reference cycle between `WKUserContentController` and `WKScriptMessageHandler`.
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     weak var target: WKScriptMessageHandler?
@@ -307,13 +354,10 @@ struct WebViewHost: UIViewRepresentable {
             initiatedByFrame frame: WKFrameInfo,
             completionHandler: @escaping () -> Void
         ) {
-            guard let presenter = topViewController(from: webView) else {
-                completionHandler()
-                return
-            }
+            let once = OnceCompletion(handler: completionHandler)
             let alert = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler() })
-            presenter.present(alert, animated: true)
+            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in once.invoke() })
+            presentAlert(alert, from: webView, completion: once)
         }
 
         func webView(
@@ -322,14 +366,11 @@ struct WebViewHost: UIViewRepresentable {
             initiatedByFrame frame: WKFrameInfo,
             completionHandler: @escaping (Bool) -> Void
         ) {
-            guard let presenter = topViewController(from: webView) else {
-                completionHandler(false)
-                return
-            }
+            let once = OnceCompletion(fallback: false, handler: completionHandler)
             let alert = UIAlertController(title: frame.securityOrigin.host, message: message, preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
-            alert.addAction(UIAlertAction(title: "Confirm", style: .default) { _ in completionHandler(true) })
-            presenter.present(alert, animated: true)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in once.invoke(false) })
+            alert.addAction(UIAlertAction(title: "Confirm", style: .default) { _ in once.invoke(true) })
+            presentAlert(alert, from: webView, completion: once)
         }
 
         func webView(
@@ -339,27 +380,48 @@ struct WebViewHost: UIViewRepresentable {
             initiatedByFrame frame: WKFrameInfo,
             completionHandler: @escaping (String?) -> Void
         ) {
-            guard let presenter = topViewController(from: webView) else {
-                completionHandler(nil)
-                return
-            }
+            let once = OnceCompletion<String?>(fallback: nil, handler: completionHandler)
             let alert = UIAlertController(title: frame.securityOrigin.host, message: prompt, preferredStyle: .alert)
             alert.addTextField { field in
                 field.text = defaultText
             }
-            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
-            alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
-                completionHandler(alert.textFields?.first?.text)
+            alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in once.invoke(nil) })
+            alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak alert] _ in
+                once.invoke(alert?.textFields?.first?.text)
             })
-            presenter.present(alert, animated: true)
+            presentAlert(alert, from: webView, completion: once)
+        }
+
+        private func presentAlert<T>(
+            _ alert: UIAlertController,
+            from webView: WKWebView,
+            completion: OnceCompletion<T>
+        ) {
+            guard let presenter = topViewController(from: webView),
+                  presenter.presentedViewController == nil,
+                  !presenter.isBeingDismissed,
+                  !presenter.isBeingPresented else {
+                completion.invokeFallback()
+                return
+            }
+            presenter.present(alert, animated: true) {
+                // If UIKit refused/dropped the presentation (e.g. concurrent sheet transition),
+                // guarantee WebKit's completion handler is still invoked once.
+                if alert.presentingViewController == nil {
+                    completion.invokeFallback()
+                }
+            }
         }
 
         private func topViewController(from view: UIView) -> UIViewController? {
-            var root = view.window?.rootViewController
-            while let presented = root?.presentedViewController {
-                root = presented
+            guard var current = view.window?.rootViewController else { return nil }
+            while let presented = current.presentedViewController {
+                if presented.isBeingDismissed {
+                    break
+                }
+                current = presented
             }
-            return root
+            return current
         }
     }
 }

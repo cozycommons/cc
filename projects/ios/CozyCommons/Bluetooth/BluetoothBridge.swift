@@ -59,6 +59,54 @@ struct BleLogEntry: Identifiable, Equatable {
     let message: String
 }
 
+/// FIFO serialization queue for CoreBluetooth service / characteristic discovery requests.
+/// Ensures only one `discoverServices` or `discoverCharacteristics` call is in-flight per key at a time.
+struct BleDiscoveryQueue<Key: Hashable, Request> {
+    private var queues: [Key: [Request]] = [:]
+
+    /// Enqueues `request` for `key`. Returns `true` if it is now the active head and should start immediately.
+    @discardableResult
+    mutating func enqueue(_ request: Request, for key: Key) -> Bool {
+        queues[key, default: []].append(request)
+        return queues[key]?.count == 1
+    }
+
+    /// Returns the active head without removing it.
+    func head(for key: Key) -> Request? {
+        queues[key]?.first
+    }
+
+    /// Pops and returns the active head for `key`, along with the next waiting head (if any).
+    mutating func completeHead(for key: Key) -> (completed: Request, next: Request?)? {
+        guard var list = queues[key], !list.isEmpty else { return nil }
+        let completed = list.removeFirst()
+        if list.isEmpty {
+            queues.removeValue(forKey: key)
+            return (completed, nil)
+        } else {
+            queues[key] = list
+            return (completed, list.first)
+        }
+    }
+
+    /// Drains and returns all queued requests (active head + waiting tail) whose key matches `predicate`.
+    mutating func drainAll(where predicate: (Key) -> Bool) -> [Request] {
+        var drained: [Request] = []
+        for key in Array(queues.keys) where predicate(key) {
+            if let list = queues.removeValue(forKey: key) {
+                drained.append(contentsOf: list)
+            }
+        }
+        return drained
+    }
+
+    var isEmpty: Bool { queues.isEmpty }
+
+    func count(for key: Key) -> Int {
+        queues[key]?.count ?? 0
+    }
+}
+
 /// Native `CoreBluetooth` <-> `navigator.bluetooth` bridge for `WKWebView`.
 @MainActor
 final class BluetoothBridge: NSObject, ObservableObject {
@@ -86,12 +134,22 @@ final class BluetoothBridge: NSObject, ObservableObject {
 
     weak var webView: WKWebView?
 
+    /// Optional hooks used by unit tests to observe bridge responses/events without a live WebView.
+    var onBridgeResponseForTesting: (([String: Any]) -> Void)?
+    var onBridgeEventForTesting: (([String: Any]) -> Void)?
+
     private var centralManager: CBCentralManager?
     private var knownPeripherals: [String: CBPeripheral] = [:]
+    private var activeRealConnectedIds: Set<String> = []
 
-    private struct PendingRequest {
+    struct PendingRequest {
         let id: Int
         let frame: WKFrameInfo?
+    }
+
+    struct PendingDiscovery {
+        let uuid: String
+        let pending: PendingRequest
     }
 
     private struct ActiveScanRequest {
@@ -103,8 +161,8 @@ final class BluetoothBridge: NSObject, ObservableObject {
     private var activeScan: ActiveScanRequest?
     private var stateWaiters: [CheckedContinuation<CBManagerState, Never>] = []
     private var pendingConnects: [String: [PendingRequest]] = [:]
-    private var pendingServiceDiscoveries: [String: [(uuid: String, pending: PendingRequest)]] = [:]
-    private var pendingCharDiscoveries: [String: [(uuid: String, pending: PendingRequest)]] = [:]
+    private var serviceDiscoveryQueue = BleDiscoveryQueue<String, PendingDiscovery>()
+    private var characteristicDiscoveryQueue = BleDiscoveryQueue<String, PendingDiscovery>()
     private var pendingReads: [String: [PendingRequest]] = [:]
     private var pendingWrites: [String: [PendingRequest]] = [:]
     private var jsInitiatedDisconnects: Set<String> = []
@@ -389,10 +447,34 @@ final class BluetoothBridge: NSObject, ObservableObject {
                         message: "Bluetooth permission is denied. Enable Bluetooth for Cozy Commons in iOS Settings."
                     )
                     return
-                case .poweredOn, .unsupported, .unknown, .resetting:
+                case .unknown, .resetting:
+                    activeScan = nil
+                    appendLog("Bluetooth adapter did not become ready in time.")
+                    rejectRequest(
+                        pending,
+                        name: "NetworkError",
+                        message: "Bluetooth adapter is resetting or unavailable. Please try again."
+                    )
+                    return
+                case .unsupported:
+                    #if !targetEnvironment(simulator)
+                    activeScan = nil
+                    appendLog("Bluetooth LE is unsupported on this device.")
+                    rejectRequest(
+                        pending,
+                        name: "NotSupportedError",
+                        message: "Bluetooth LE is unsupported on this device."
+                    )
+                    return
+                    #else
+                    break
+                    #endif
+                case .poweredOn:
                     break
                 @unknown default:
-                    break
+                    activeScan = nil
+                    rejectRequest(pending, name: "NetworkError", message: "Bluetooth adapter state is unknown.")
+                    return
                 }
             }
 
@@ -447,6 +529,7 @@ final class BluetoothBridge: NSObject, ObservableObject {
         }
 
         if peripheral.state == .connected {
+            activeRealConnectedIds.insert(deviceId)
             connectedDevice = BleDiscoveredDevice(
                 id: deviceId,
                 name: peripheral.name ?? "Bluetooth Device",
@@ -525,8 +608,10 @@ final class BluetoothBridge: NSObject, ObservableObject {
         }
 
         peripheral.delegate = self
-        pendingServiceDiscoveries[deviceId, default: []].append((uuid: serviceUuid, pending: pending))
-        peripheral.discoverServices([CBUUID(string: serviceUuid)])
+        let shouldStart = enqueueServiceDiscovery(deviceId: deviceId, serviceUuid: serviceUuid, pending: pending)
+        if shouldStart {
+            peripheral.discoverServices([CBUUID(string: serviceUuid)])
+        }
     }
 
     private func handleGetCharacteristic(
@@ -567,9 +652,15 @@ final class BluetoothBridge: NSObject, ObservableObject {
             return
         }
 
-        let key = serviceKey(deviceId: deviceId, serviceUuid: serviceUuid)
-        pendingCharDiscoveries[key, default: []].append((uuid: characteristicUuid, pending: pending))
-        peripheral.discoverCharacteristics([CBUUID(string: characteristicUuid)], for: service)
+        let shouldStart = enqueueCharacteristicDiscovery(
+            deviceId: deviceId,
+            serviceUuid: serviceUuid,
+            characteristicUuid: characteristicUuid,
+            pending: pending
+        )
+        if shouldStart {
+            peripheral.discoverCharacteristics([CBUUID(string: characteristicUuid)], for: service)
+        }
     }
 
     private func handleReadValue(
@@ -749,22 +840,276 @@ final class BluetoothBridge: NSObject, ObservableObject {
         "\(deviceId)|\(charUuid)"
     }
 
+    // MARK: - Serialized Discovery Queue Helpers (Internal for Unit Testing)
+
+    @discardableResult
+    func enqueueServiceDiscovery(deviceId: String, serviceUuid: String, pending: PendingRequest) -> Bool {
+        serviceDiscoveryQueue.enqueue(PendingDiscovery(uuid: serviceUuid, pending: pending), for: deviceId)
+    }
+
+    func completeServiceDiscoveryHead(
+        deviceId: String,
+        discoveredUUIDs: Set<String>,
+        errorMessage: String?,
+        kickoffNext: (String) -> Void
+    ) {
+        guard var step = serviceDiscoveryQueue.completeHead(for: deviceId) else { return }
+
+        if let errorMessage {
+            rejectRequest(step.completed.pending, name: "NetworkError", message: errorMessage)
+        } else if discoveredUUIDs.contains(step.completed.uuid) {
+            resolveRequest(step.completed.pending, result: ["uuid": step.completed.uuid])
+        } else {
+            rejectRequest(
+                step.completed.pending,
+                name: "NotFoundError",
+                message: "No Services matching UUID \(step.completed.uuid) found in Device."
+            )
+        }
+
+        while let next = step.next {
+            if discoveredUUIDs.contains(next.uuid) {
+                guard let popped = serviceDiscoveryQueue.completeHead(for: deviceId) else { return }
+                resolveRequest(popped.completed.pending, result: ["uuid": popped.completed.uuid])
+                step = popped
+            } else {
+                kickoffNext(next.uuid)
+                return
+            }
+        }
+    }
+
+    @discardableResult
+    func enqueueCharacteristicDiscovery(
+        deviceId: String,
+        serviceUuid: String,
+        characteristicUuid: String,
+        pending: PendingRequest
+    ) -> Bool {
+        let key = serviceKey(deviceId: deviceId, serviceUuid: serviceUuid)
+        return characteristicDiscoveryQueue.enqueue(
+            PendingDiscovery(uuid: characteristicUuid, pending: pending),
+            for: key
+        )
+    }
+
+    func completeCharacteristicDiscoveryHead(
+        deviceId: String,
+        serviceUuid: String,
+        discoveredUUIDs: Set<String>,
+        errorMessage: String?,
+        kickoffNext: (String) -> Void
+    ) {
+        let key = serviceKey(deviceId: deviceId, serviceUuid: serviceUuid)
+        guard var step = characteristicDiscoveryQueue.completeHead(for: key) else { return }
+
+        if let errorMessage {
+            rejectRequest(step.completed.pending, name: "NetworkError", message: errorMessage)
+        } else if discoveredUUIDs.contains(step.completed.uuid) {
+            resolveRequest(step.completed.pending, result: ["uuid": step.completed.uuid])
+        } else {
+            rejectRequest(
+                step.completed.pending,
+                name: "NotFoundError",
+                message: "No Characteristics matching UUID \(step.completed.uuid) found in Service."
+            )
+        }
+
+        while let next = step.next {
+            if discoveredUUIDs.contains(next.uuid) {
+                guard let popped = characteristicDiscoveryQueue.completeHead(for: key) else { return }
+                resolveRequest(popped.completed.pending, result: ["uuid": popped.completed.uuid])
+                step = popped
+            } else {
+                kickoffNext(next.uuid)
+                return
+            }
+        }
+    }
+
+    /// Registers a synthetic real-peripheral state for deterministic adapter-reset unit tests.
+    func registerRealPeripheralStateForTesting(
+        deviceId: String,
+        name: String,
+        pendingConnectId: Int? = nil,
+        pendingReadCharUuid: String? = nil,
+        pendingReadId: Int? = nil,
+        pendingWriteCharUuid: String? = nil,
+        pendingWriteId: Int? = nil,
+        pendingScanId: Int? = nil
+    ) {
+        activeRealConnectedIds.insert(deviceId)
+        connectedDevice = BleDiscoveredDevice(
+            id: deviceId,
+            name: name,
+            rssi: -55,
+            isSimulated: false,
+            advertisedServiceUUIDs: []
+        )
+        discoveredDevices.append(connectedDevice!)
+        if let pendingConnectId {
+            pendingConnects[deviceId, default: []].append(PendingRequest(id: pendingConnectId, frame: nil))
+        }
+        if let charUuid = pendingReadCharUuid, let pendingReadId {
+            pendingReads[charKey(deviceId: deviceId, charUuid: charUuid), default: []]
+                .append(PendingRequest(id: pendingReadId, frame: nil))
+        }
+        if let charUuid = pendingWriteCharUuid, let pendingWriteId {
+            pendingWrites[charKey(deviceId: deviceId, charUuid: charUuid), default: []]
+                .append(PendingRequest(id: pendingWriteId, frame: nil))
+        }
+        if let pendingScanId {
+            activeScan = ActiveScanRequest(
+                pending: PendingRequest(id: pendingScanId, frame: nil),
+                filters: [],
+                acceptAllDevices: true
+            )
+            isPickerPresented = true
+            isScanning = true
+        }
+    }
+
+    /// Handles CoreBluetooth central state transitions per Apple's `CBCentralManagerDelegate` contract.
+    /// When transitioning to `.resetting`, `.poweredOff`, `.unauthorized`, or `.unsupported`, all cached
+    /// real `CBPeripheral` / `CBService` / `CBCharacteristic` references are invalidated, pending real
+    /// operations are rejected, and `gattserverdisconnected` is emitted for connected real peripherals.
+    /// Simulated GR IV state is left untouched when simulator mode is enabled.
+    func handleCentralStateTransition(_ state: CBManagerState) {
+        centralState = state
+
+        if state == .poweredOn {
+            let waiters = stateWaiters
+            stateWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume(returning: state)
+            }
+            if activeScan != nil && isPickerPresented && !isScanning, let central = centralManager {
+                isScanning = true
+                appendLog("Bluetooth powered on — starting scan…")
+                central.scanForPeripherals(
+                    withServices: nil,
+                    options: [CBCentralManagerScanOptionAllowDuplicatesKey: false]
+                )
+            }
+            return
+        }
+
+        guard state == .resetting || state == .poweredOff || state == .unauthorized || state == .unsupported else {
+            return
+        }
+
+        stopScanning()
+
+        let (errorName, errorMessage): (String, String) = {
+            switch state {
+            case .poweredOff:
+                return ("NetworkError", "Bluetooth adapter was turned off.")
+            case .resetting:
+                return ("NetworkError", "Bluetooth adapter is resetting; all peripheral connections were dropped.")
+            case .unauthorized:
+                return ("NotAllowedError", "Bluetooth permission is denied. Enable Bluetooth for Cozy Commons in iOS Settings.")
+            case .unsupported:
+                return ("NotSupportedError", "Bluetooth LE is unsupported on this device.")
+            default:
+                return ("NetworkError", "Bluetooth adapter became unavailable.")
+            }
+        }()
+
+        // Collect every previously connected real peripheral before clearing caches.
+        var disconnectedRealIds = activeRealConnectedIds
+        for (id, peripheral) in knownPeripherals where peripheral.state == .connected {
+            disconnectedRealIds.insert(id)
+        }
+        if let active = connectedDevice, !active.isSimulated {
+            disconnectedRealIds.insert(active.id)
+            connectedDevice = nil
+        }
+
+        activeRealConnectedIds.removeAll()
+        knownPeripherals.removeAll()
+        jsInitiatedDisconnects.removeAll()
+        discoveredDevices.removeAll { !$0.isSimulated }
+
+        // Reject all pending operations for real peripherals (never touching Simulated GR IV).
+        let simId = simulatedGr4.id
+        for deviceId in Array(pendingConnects.keys) where deviceId != simId {
+            for pending in pendingConnects.removeValue(forKey: deviceId) ?? [] {
+                rejectRequest(pending, name: errorName, message: errorMessage)
+            }
+        }
+        for item in serviceDiscoveryQueue.drainAll(where: { $0 != simId }) {
+            rejectRequest(item.pending, name: errorName, message: errorMessage)
+        }
+        let simPrefix = "\(simId)|"
+        for item in characteristicDiscoveryQueue.drainAll(where: { !$0.hasPrefix(simPrefix) }) {
+            rejectRequest(item.pending, name: errorName, message: errorMessage)
+        }
+        for key in Array(pendingReads.keys) where !key.hasPrefix(simPrefix) {
+            for pending in pendingReads.removeValue(forKey: key) ?? [] {
+                rejectRequest(pending, name: errorName, message: errorMessage)
+            }
+        }
+        for key in Array(pendingWrites.keys) where !key.hasPrefix(simPrefix) {
+            for pending in pendingWrites.removeValue(forKey: key) ?? [] {
+                rejectRequest(pending, name: errorName, message: errorMessage)
+            }
+        }
+
+        // Notify JS of every dropped real peripheral connection.
+        for deviceId in disconnectedRealIds.sorted() {
+            appendLog("Peripheral \(deviceId) invalidated due to Bluetooth state: \(centralStateDescription).")
+            sendDisconnectedEvent(deviceId: deviceId)
+        }
+
+        // Resume any state waiters on terminal non-resetting states.
+        if state != .resetting {
+            let waiters = stateWaiters
+            stateWaiters.removeAll()
+            for waiter in waiters {
+                waiter.resume(returning: state)
+            }
+        }
+
+        // Reject active real-hardware picker/scan when simulated mode is not active.
+        if let scan = activeScan, !isSimulatedGr4Enabled {
+            let shouldRejectActiveScan: Bool
+            switch state {
+            case .poweredOff, .unauthorized:
+                shouldRejectActiveScan = true
+            case .resetting:
+                // If the picker was already open scanning real hardware, fail closed immediately.
+                // If still awaiting initial state readiness before picker opens, let stateWaiters settle.
+                shouldRejectActiveScan = isPickerPresented
+            case .unsupported:
+                #if targetEnvironment(simulator)
+                shouldRejectActiveScan = false
+                #else
+                shouldRejectActiveScan = true
+                #endif
+            default:
+                shouldRejectActiveScan = false
+            }
+
+            if shouldRejectActiveScan {
+                activeScan = nil
+                isPickerPresented = false
+                rejectRequest(scan.pending, name: errorName, message: errorMessage)
+            }
+        }
+    }
+
     private func failAllPending(for deviceId: String, message: String) {
         if let connects = pendingConnects.removeValue(forKey: deviceId) {
             for pending in connects {
                 rejectRequest(pending, name: "NetworkError", message: message)
             }
         }
-        if let services = pendingServiceDiscoveries.removeValue(forKey: deviceId) {
-            for item in services {
-                rejectRequest(item.pending, name: "NetworkError", message: message)
-            }
+        for item in serviceDiscoveryQueue.drainAll(where: { $0 == deviceId }) {
+            rejectRequest(item.pending, name: "NetworkError", message: message)
         }
         let prefix = "\(deviceId)|"
-        for key in Array(pendingCharDiscoveries.keys) where key.hasPrefix(prefix) {
-            for item in pendingCharDiscoveries.removeValue(forKey: key) ?? [] {
-                rejectRequest(item.pending, name: "NetworkError", message: message)
-            }
+        for item in characteristicDiscoveryQueue.drainAll(where: { $0.hasPrefix(prefix) }) {
+            rejectRequest(item.pending, name: "NetworkError", message: message)
         }
         for key in Array(pendingReads.keys) where key.hasPrefix(prefix) {
             for pending in pendingReads.removeValue(forKey: key) ?? [] {
@@ -795,6 +1140,7 @@ final class BluetoothBridge: NSObject, ObservableObject {
     }
 
     private func sendBridgeResponse(payload: [String: Any], frame: WKFrameInfo?) {
+        onBridgeResponseForTesting?(payload)
         guard let webView, let json = serializeJSON(payload) else { return }
         let js = "window.__cozyBleBridge && window.__cozyBleBridge.onResponse(\(json));"
         if let frame {
@@ -805,8 +1151,10 @@ final class BluetoothBridge: NSObject, ObservableObject {
     }
 
     private func sendDisconnectedEvent(deviceId: String) {
+        let payload: [String: Any] = ["type": "gattserverdisconnected", "deviceId": deviceId]
+        onBridgeEventForTesting?(payload)
         guard let webView,
-              let json = serializeJSON(["type": "gattserverdisconnected", "deviceId": deviceId]) else {
+              let json = serializeJSON(payload) else {
             return
         }
         let js = "window.__cozyBleBridge && window.__cozyBleBridge.onEvent(\(json));"
@@ -834,15 +1182,7 @@ extension BluetoothBridge: CBCentralManagerDelegate {
     nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
         let state = central.state
         Task { @MainActor in
-            self.centralState = state
-            let waiters = self.stateWaiters
-            self.stateWaiters.removeAll()
-            for waiter in waiters {
-                waiter.resume(returning: state)
-            }
-            if state != .poweredOn {
-                self.stopScanning()
-            }
+            self.handleCentralStateTransition(state)
         }
     }
 
@@ -890,6 +1230,7 @@ extension BluetoothBridge: CBCentralManagerDelegate {
 
         Task { @MainActor in
             self.knownPeripherals[deviceId] = peripheral
+            self.activeRealConnectedIds.insert(deviceId)
             self.jsInitiatedDisconnects.remove(deviceId)
             self.connectedDevice = BleDiscoveredDevice(
                 id: deviceId,
@@ -933,6 +1274,7 @@ extension BluetoothBridge: CBCentralManagerDelegate {
         let reason = error?.localizedDescription
 
         Task { @MainActor in
+            self.activeRealConnectedIds.remove(deviceId)
             let wasJsInitiated = self.jsInitiatedDisconnects.remove(deviceId) != nil
             if self.connectedDevice?.id == deviceId {
                 self.connectedDevice = nil
@@ -959,18 +1301,15 @@ extension BluetoothBridge: CBPeripheralDelegate {
         let errorMessage = error?.localizedDescription
 
         Task { @MainActor in
-            let waiting = self.pendingServiceDiscoveries.removeValue(forKey: deviceId) ?? []
-            for item in waiting {
-                if let errorMessage {
-                    self.rejectRequest(item.pending, name: "NetworkError", message: errorMessage)
-                } else if discoveredUUIDs.contains(item.uuid) {
-                    self.resolveRequest(item.pending, result: ["uuid": item.uuid])
+            self.completeServiceDiscoveryHead(
+                deviceId: deviceId,
+                discoveredUUIDs: discoveredUUIDs,
+                errorMessage: errorMessage
+            ) { nextUuid in
+                if let livePeripheral = self.knownPeripherals[deviceId], livePeripheral.state == .connected {
+                    livePeripheral.discoverServices([CBUUID(string: nextUuid)])
                 } else {
-                    self.rejectRequest(
-                        item.pending,
-                        name: "NotFoundError",
-                        message: "No Services matching UUID \(item.uuid) found in Device."
-                    )
+                    self.failAllPending(for: deviceId, message: "GATT Server is disconnected.")
                 }
             }
         }
@@ -987,19 +1326,18 @@ extension BluetoothBridge: CBPeripheralDelegate {
         let errorMessage = error?.localizedDescription
 
         Task { @MainActor in
-            let key = self.serviceKey(deviceId: deviceId, serviceUuid: serviceUuid)
-            let waiting = self.pendingCharDiscoveries.removeValue(forKey: key) ?? []
-            for item in waiting {
-                if let errorMessage {
-                    self.rejectRequest(item.pending, name: "NetworkError", message: errorMessage)
-                } else if discoveredUUIDs.contains(item.uuid) {
-                    self.resolveRequest(item.pending, result: ["uuid": item.uuid])
+            self.completeCharacteristicDiscoveryHead(
+                deviceId: deviceId,
+                serviceUuid: serviceUuid,
+                discoveredUUIDs: discoveredUUIDs,
+                errorMessage: errorMessage
+            ) { nextUuid in
+                if let livePeripheral = self.knownPeripherals[deviceId],
+                   livePeripheral.state == .connected,
+                   let liveService = livePeripheral.services?.first(where: { BleUUID.normalize($0.uuid.uuidString) == serviceUuid }) {
+                    livePeripheral.discoverCharacteristics([CBUUID(string: nextUuid)], for: liveService)
                 } else {
-                    self.rejectRequest(
-                        item.pending,
-                        name: "NotFoundError",
-                        message: "No Characteristics matching UUID \(item.uuid) found in Service."
-                    )
+                    self.failAllPending(for: deviceId, message: "GATT Server is disconnected.")
                 }
             }
         }

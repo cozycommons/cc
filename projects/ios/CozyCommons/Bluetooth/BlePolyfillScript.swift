@@ -267,6 +267,8 @@ enum BlePolyfillScript {
           id: id,
           _name: info.name || undefined,
           _connected: false,
+          _connectEpoch: 0,
+          _activeConnectEpoch: 0,
           get name() {
             return device._name;
           },
@@ -284,6 +286,8 @@ enum BlePolyfillScript {
             if (set) set.delete(listener);
           },
           _notifyDisconnected: function () {
+            device._connectEpoch += 1;
+            device._activeConnectEpoch = 0;
             if (!device._connected) return;
             device._connected = false;
             dispatchDeviceEvent('gattserverdisconnected');
@@ -299,16 +303,37 @@ enum BlePolyfillScript {
             if (device._connected) {
               return Promise.resolve(gatt);
             }
+            const epoch = ++device._connectEpoch;
+            device._activeConnectEpoch = epoch;
             return sendBleRequest('connect', { deviceId: id }).then(function () {
+              if (device._connectEpoch !== epoch) {
+                if (device._activeConnectEpoch === 0) {
+                  device._connected = false;
+                  try {
+                    postNative('cozyBle', {
+                      id: 0,
+                      action: 'disconnect',
+                      deviceId: id,
+                    });
+                  } catch (_) {}
+                }
+                throw makeBleError('AbortError', 'Connection was cancelled by disconnect.');
+              }
+              device._activeConnectEpoch = 0;
               device._connected = true;
               return gatt;
             }, function (err) {
-              device._connected = false;
+              if (device._connectEpoch === epoch) {
+                device._activeConnectEpoch = 0;
+                device._connected = false;
+              }
               throw err;
             });
           },
           disconnect: function () {
             const wasConnected = device._connected;
+            device._connectEpoch += 1;
+            device._activeConnectEpoch = 0;
             device._connected = false;
             try {
               postNative('cozyBle', {
