@@ -24,10 +24,31 @@ const two = (n) => String(n).padStart(2, '0');
 const countdown = (minutes) => { const s = Math.max(0, Math.ceil(minutes * 60)); return `${Math.floor(s / 60)}:${two(s % 60)}`; };
 // The pixel font has no fraction glyphs, so ⅝ is written 5/8.
 const digits = (text) => text.replace(/[¼½¾⅛⅜⅝⅞]/g, (glyph) => glyph.normalize('NFKD').replace('⁄', '/'));
-const pick = (lines, minute) => lines[Math.floor(Math.max(0, minute) / 2) % lines.length];
+const pick = (lines, minute) => lines[Math.floor(Math.max(0, minute) * 2) % lines.length];
 const signed = (n) => `${n < 0 ? '−' : '+'}${Math.abs(n).toLocaleString('en-US')}`;
 // Full marks within 2°F over, then a hundred off for each degree. It can go negative.
 export const auraFor = (endF, doneF) => 1000 - 100 * Math.max(0, endF - doneF - 2);
+
+// What the food says about the number on the dial, before you commit to it. `checking` is the last
+// look, after the rest, where the only question is whether it's done.
+export function vibe(f, { pullF, okF, doneF }, checking) {
+  if (checking) {
+    if (f < okF) return 'not him yet. back in';
+    const aura = auraFor(f, doneF);
+    return aura >= 800 ? 'HE’S HIM' : aura >= 0 ? 'bit crispy. still a W' : 'bro got COOKED cooked';
+  }
+  const over = f - pullF;
+  if (over > 10) return 'TOO HIM. GET ME OUT';
+  if (over >= 0) return 'I’M HIM. get me out';
+  if (over >= -12) return 'lowkey almost him';
+  return over >= -45 ? 'mid. let me cook' : 'NPC temp. still raw';
+}
+const size = (mm, { min, max }) => { // how the food feels about its thickness
+  const share = (mm - min) / (max - min);
+  return share < 0.2 ? 'paper thin. it’s over' : share < 0.4 ? 'slim but deadly' : share < 0.75 ? 'squish me' : share < 1 ? 'kinda thicc ngl' : 'ABSOLUTE UNIT';
+};
+const BOOPS = ['ow', 'bro??', 'stop that', 'that’s crazy', 'i’m telling the cat', 'personal space??', 'ok it kinda tickles', 'touch grass', 'aura thief'];
+const boopLine = (n) => (n % 10 === 7 && Math.floor(n / 10) === 6 ? 'SIX SEVENNN' : n % 25 === 0 ? `${n} boops. seek help` : BOOPS[n % BOOPS.length]);
 
 // Noises need an AudioContext made on a tap, so each tap that matters wakes it.
 let audio = null;
@@ -35,15 +56,30 @@ function wakeAudio() {
   const Audio = window.AudioContext || window.webkitAudioContext;
   try { audio ??= Audio ? new Audio() : null; audio?.resume?.(); } catch { /* quiet, then */ }
 }
-function squeak(times = 1) {
-  navigator.vibrate?.(Array.from({ length: times * 2 - 1 }, (_, i) => (i % 2 ? 120 : 200)));
+function boom() { // the dramatic one
+  navigator.vibrate?.(400);
+  if (audio?.state !== 'running') return;
+  const at = audio.currentTime;
+  const tone = audio.createOscillator();
+  const volume = audio.createGain();
+  tone.type = 'triangle';
+  tone.frequency.setValueAtTime(150, at);
+  tone.frequency.exponentialRampToValueAtTime(38, at + 0.5);
+  volume.gain.setValueAtTime(0.7, at);
+  volume.gain.exponentialRampToValueAtTime(0.001, at + 1.1);
+  tone.connect(volume).connect(audio.destination);
+  tone.start(at);
+  tone.stop(at + 1.15);
+}
+function squeak(times = 1, pitch = 520, buzz = 200) {
+  navigator.vibrate?.(Array.from({ length: times * 2 - 1 }, (_, i) => (i % 2 ? 120 : buzz)));
   if (audio?.state !== 'running') return;
   for (let i = 0; i < times; i++) {
     const at = audio.currentTime + i * 0.28;
     const tone = audio.createOscillator();
     const volume = audio.createGain();
-    tone.frequency.setValueAtTime(520, at);
-    tone.frequency.exponentialRampToValueAtTime(1250, at + 0.12);
+    tone.frequency.setValueAtTime(pitch, at);
+    tone.frequency.exponentialRampToValueAtTime(pitch * 2.4, at + 0.12);
     volume.gain.setValueAtTime(0.25, at);
     volume.gain.exponentialRampToValueAtTime(0.001, at + 0.22);
     tone.connect(volume).connect(audio.destination);
@@ -75,32 +111,44 @@ function useKitchenClock(on) {
   return now;
 }
 
-function Stage({ food, scene, bubble, drag, mood = 'idle', mm, layers, children }) {
+function Stage({ food, scene, bubble, drag, mood = 'idle', mm, layers, reading, shake, children }) {
   const [boops, setBoops] = useState(0);
+  const [hurt, setHurt] = useState(false);
+  useEffect(() => {
+    if (!hurt) return undefined;
+    const timer = setTimeout(() => setHurt(false), 1500);
+    return () => clearTimeout(timer);
+  }, [hurt, boops]);
   const from = useRef(null);
   const down = (event) => {
     setBoops(boops + 1);
+    setHurt(!drag);
     if (!drag) return;
     from.current = { y: event.clientY, mm };
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
   const move = (event) => { if (drag && from.current) drag(from.current.mm + (from.current.y - event.clientY) / 4); };
-  const up = () => { from.current = null; };
+  const up = () => {
+    from.current = null;
+    wakeAudio();
+    squeak(1, 420 + (boops % 12) * 60, 30); // higher with every boop
+  };
   return (
-    <div className="pk-stage" data-drag={drag ? '' : undefined}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-      <PixelStage food={food} scene={scene} mood={mood} mm={mm} layers={layers} bump={boops} />
-      <p className="pk-bubble" aria-hidden="true">{bubble}</p>
+    <div className={`pk-stage${shake ? ' is-shaking' : ''}`} data-drag={drag ? '' : undefined}
+      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { from.current = null; }}>
+      <PixelStage food={food} scene={scene} mood={mood} mm={mm} layers={layers} reading={reading} bump={boops} />
+      <p className="pk-bubble" aria-hidden="true">{hurt ? boopLine(boops) : bubble}</p>
+      {hurt && <b className="pk-boops" key={boops} aria-hidden="true">boop ×{boops}</b>}
       {children}
     </div>
   );
 }
 
-function Dial({ startF, still, onPoke, onBack }) {
-  const [f, setF] = useState(startF);
+function Dial({ f, setF, where, still, onPoke, onBack }) {
   const step = (d) => setF(Math.min(180, Math.max(30, f + d)));
   return (
     <div className="pk-dial">
+      <p className="pk-sub">{where}</p>
       <div className="pk-dial__row">
         <button type="button" className="sv-key pk-round" aria-label="1 degree less" onClick={() => step(-1)}>−</button>
         <b className="pk-dial__value">{f}°</b>
@@ -124,8 +172,8 @@ function Setup({ game, form, setForm, onStart }) {
   const halves = Math.max(1, Math.round(mm / FINGER_MM * 2));
   return (
     <>
-      <p className="pk-say">How thick?</p>
-      <Stage food={game.food} scene="set" bubble="squish me" mm={mm} layers={game.raw} drag={set} />
+      <p className="pk-say">How thicc?</p>
+      <Stage food={game.food} scene="set" bubble={size(mm, game.size)} mm={mm} layers={game.raw} drag={set} />
       <div className="pk-size">
         <button type="button" className="sv-key pk-round" aria-label="Thinner" onClick={() => set(mm - EIGHTH_MM)}>−</button>
         <output><b>{digits(fmtDepth(mm))}</b><small>about {[Math.floor(halves / 2) || '', halves % 2 ? '1/2' : ''].filter(Boolean).join(' ')} finger{halves > 2 ? 's' : ''}</small></output>
@@ -158,8 +206,9 @@ export default function PokeGame({ game }) {
     return saved?.form && Date.now() - saved.startedAt < FORGET_MS ? saved : null;
   });
   const [asking, setAsking] = useState(false);
+  const [dialed, setDialed] = useState(null); // what the thermometer dial was moved to, if it was
   const setForm = (next) => { setFormState(next); save(formKey, next); };
-  const setCook = (next) => { setCookState(next); save(cookKey, next); setAsking(false); };
+  const setCook = (next) => { setCookState(next); save(cookKey, next); setAsking(false); setDialed(null); };
   const now = useKitchenClock(Boolean(cook) && !cook.end);
   const minute = cook ? Math.max(0, (now - cook.startedAt) / 60e3) : 0;
 
@@ -200,9 +249,10 @@ export default function PokeGame({ game }) {
       if (f < okF) return setCook({ ...base, restAt: null, again: true, lastF: f, next: at + game.againMin });
       const aura = auraFor(f, doneF);
       save(AURA_KEY, load(AURA_KEY, 0) + aura);
+      boom();
       return setCook({ ...base, end: { f, aura } });
     }
-    if (f >= pullF) return setCook({ ...base, lastF: f, restAt: at });
+    if (f >= pullF) { boom(); return setCook({ ...base, lastF: f, restAt: at }); }
     const readings = [...cook.pokes, [at, toC(f)]];
     const fresh = curves && estimate(curves, readings, toC(pullF));
     const wait = fresh && !fresh.odd ? fresh.low - at : blindWait(readings, toC(pullF));
@@ -219,6 +269,10 @@ export default function PokeGame({ game }) {
   const nowF = Math.round(toF(layers[0]));
   const mmOf = cooking?.mm;
   const warning = game.warn(cooking ?? form);
+  const checking = Boolean(cook && (cook.restAt != null || cook.again));
+  const dialF = dialed ?? (!cook ? null : cook.restAt != null ? plan.doneF
+    : guess && !cook.again ? Math.min(plan.pullF, Math.max(30, nowF)) : cook.lastF ?? plan.pullF - 30);
+  const says = dialed == null ? 'temp me. NOW' : vibe(dialed, plan, checking);
 
   let screen;
   if (!cook) {
@@ -227,7 +281,7 @@ export default function PokeGame({ game }) {
     const { f, aura } = cook.end;
     screen = (
       <>
-        <p className="pk-say" role="status">{aura >= 800 ? 'Cooked. Perfectly.' : aura >= 0 ? 'A little extra cooked' : 'Bro got cooked'}</p>
+        <p className="pk-say" role="status">{aura >= 800 ? 'Perfect. W cook' : aura >= 0 ? 'Kinda overcooked' : 'L. Bro got cooked'}</p>
         <Stage food={game.food} scene="end" mood="cool" mm={mmOf} layers={layers}
           bubble={aura >= 800 ? 'absolute cinema' : aura >= 0 ? 'still ate tho' : 'negative aura moment'}>{aura >= 0 && <Burst />}</Stage>
         <p className="pk-aura"><Sprite name="trophy" scale={4} /><b>{signed(aura)} aura</b><small>{f}°F · {signed(load(AURA_KEY, 0))} all time</small></p>
@@ -237,34 +291,35 @@ export default function PokeGame({ game }) {
   } else if (cook.restAt != null) {
     screen = (
       <>
-        <p className="pk-say" role="status">{due ? 'One last poke!' : 'Take it out!'}</p>
-        <Stage food={game.food} scene="rest" mood={due ? 'shock' : 'idle'} mm={mmOf} layers={layers}
-          bubble={due ? 'do it. for the plot' : 'shhh. aura farming'} />
-        {due ? <Dial key="rest" startF={plan.doneF} onPoke={poke} />
+        <p className="pk-say" role="status">{due ? 'Last temp check!' : 'Take it out!'}</p>
+        <Stage food={game.food} scene="rest" mood={due ? 'shock' : 'idle'} mm={mmOf} layers={layers} reading={due ? dialF : null}
+          bubble={!due ? 'shhh. aura farming' : dialed == null ? 'do it. for the plot' : says} />
+        {due ? <Dial f={dialF} setF={setDialed} where={game.where(cooking)} onPoke={poke} />
           : <><p className="pk-sub">Let it rest</p><p className="pk-count">{countdown(restLeft)}</p></>}
       </>
     );
   } else {
     const wait = Math.max(0, cook.next - minute);
-    const title = shout ?? (due ? 'Poke me!' : asking ? 'What does it say?' : cook.again ? 'Back in!'
+    const title = shout ?? (poking ? 'Temp check!' : cook.again ? 'Back in!'
       : left == null ? 'Let him cook' : left ? `About ${left} min` : 'Any second now');
     const near = known && left <= 3;
-    const bubble = poking ? 'poke me fr' : cook.again ? 'bro is NOT cooked' : guess?.odd ? 'sus number. tip in the middle?'
+    const bubble = poking ? says : shout ? game.lines.flip : cook.again ? 'bro is NOT cooked' : guess?.odd ? 'sus number. tip in the middle?'
       : left === 6 || left === 7 ? 'six sevennn' : pick(near ? game.lines.near : game.lines.raw, minute);
-    const moments = [{ at: cook.next, label: `Poke the ${game.food}. Out at ${plan.pullF}°F` },
-      ...(known && guess.likely > cook.next + 1 ? [{ at: guess.likely, label: `The ${game.food} is probably at ${plan.pullF}°F. Poke it` }] : [])];
+    const moments = [{ at: cook.next, label: `Temp check the ${game.food}. Out at ${plan.pullF}°F` },
+      ...(known && guess.likely > cook.next + 1 ? [{ at: guess.likely, label: `The ${game.food} is probably at ${plan.pullF}°F. Temp check` }] : [])];
     screen = (
       <>
         <p className={`pk-say${shout ? ' is-shout' : ''}`} role="status">{title}</p>
-        <Stage food={game.food} scene={game.scene(cooking, minute * 60)} mood={poking ? 'shock' : 'idle'} mm={mmOf} layers={layers} bubble={bubble} />
+        <Stage food={game.food} scene={game.scene(cooking, minute * 60)} mood={poking ? 'shock' : 'idle'} mm={mmOf} layers={layers} bubble={bubble}
+          reading={poking ? dialF : null} shake={Boolean(shout)} />
         {cue?.next && <p className="pk-cue">{cue.next.text} in <b>{countdown(cue.next.at / 60 - minute)}</b></p>}
-        {poking ? <Dial key={cook.pokes.length} startF={guess && !cook.again ? Math.min(plan.pullF, Math.max(30, nowF)) : cook.lastF ?? plan.pullF - 30}
-          still={game.frozen && !cook.again} onPoke={poke} onBack={due ? () => setCook({ ...cook, next: minute + 1 }) : () => setAsking(false)} />
+        {poking ? <Dial f={dialF} setF={setDialed} where={game.where(cooking)}
+          still={game.frozen && !cook.again} onPoke={poke} onBack={due ? () => setCook({ ...cook, next: minute + 1 }) : () => { setAsking(false); setDialed(null); }} />
           : (
             <>
               {known && <Window minute={minute} guess={guess} />}
-              <p className="pk-sub">Poke in {countdown(wait)}. Out at {cook.again ? plan.okF : plan.pullF}°F.</p>
-              <button type="button" className="sv-key sv-key--go pk-go" onClick={() => { wakeAudio(); setAsking(true); }}>Poke it now</button>
+              <p className="pk-sub">Temp check in {countdown(wait)}. Out at {cook.again ? plan.okF : plan.pullF}°F.</p>
+              <button type="button" className="sv-key sv-key--go pk-go" onClick={() => { wakeAudio(); setAsking(true); }}><Sprite name="gauge" scale={2} />Temp check</button>
               <AlarmLink startedAt={cook.startedAt} moments={moments} early={0}>Ping my phone</AlarmLink>
             </>
           )}
@@ -278,7 +333,7 @@ export default function PokeGame({ game }) {
         <h1 className="pk-name">{game.name}</h1>
         {screen}
         {cook && <div className="pk-links">
-          {cook.undo && <button type="button" onClick={undo}>Undo poke</button>}
+          {cook.undo && <button type="button" onClick={undo}>Undo</button>}
           {!cook.end && <button type="button" onClick={() => setCook(null)}>Stop cooking</button>}
         </div>}
         {!cook?.end && <details className="pk-more">

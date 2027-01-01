@@ -49,9 +49,11 @@ const game = {
   firstPoke: 0.6, // of the earliest it could be ready; later adds little
   againMin: 3,
   warn: ({ doneF }) => (doneF < 145 ? 'Below the FDA’s 145°F. Prep and safety' : null),
+  where: ({ cut }) => (cut === 'whole' ? 'Thermometer in the thickest part' : 'Thermometer in from the side'),
   lines: {
-    raw: ['i’m literally sushi rn', 'let me cook', 'no thoughts just 425°', 'it’s giving sauna'],
-    near: ['lowkey almost him', 'chat, am i cooked?'],
+    raw: ['i’m literally sushi rn', 'let me cook', 'no thoughts just 425°', 'it’s giving sauna', 'caught in 4k. and a net',
+      'glub glub skibidi', 'erm. what the sizzle', 'my ohio is preheated', 'fin-ished? not yet', 'rizz loading'],
+    near: ['lowkey almost him', 'chat, am i cooked?', 'golden brown arc', 'aura rising', 'sigma scales'],
   },
 };
 

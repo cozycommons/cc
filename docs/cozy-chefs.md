@@ -65,7 +65,8 @@ or live estimate does not move it.
 ## The poke game
 
 Fish and frozen steak are one game (`PokeGame.jsx`). You set the thickness by dragging the
-character, put it in, and it asks to be poked with a thermometer. It ends with a last poke
+character, put it in, and it asks for a **Temp check**: a thermometer reading, called a poke in
+the code. The food reacts to the number before you send it (`vibe`). It ends with a last check
 after a 5 minute rest: under the doneness, the food goes back in. Each page passes its own
 settings (`FishApp.jsx`, `FrozenApp.jsx`). The cook stays in the browser for up to 6 hours.
 
