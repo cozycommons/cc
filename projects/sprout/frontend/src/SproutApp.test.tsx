@@ -146,6 +146,9 @@ describe("Sprout frontend", () => {
       root.render(<SproutApp />);
     });
 
+    const brand = container.querySelector(".sf-brand");
+    expect(brand?.textContent).toBe("Sprout");
+    expect(brand?.querySelector("img[alt='']")?.getAttribute("src")).toBe("/sprout.svg");
     await openTab("Practice");
     expect(container.textContent).toContain("Checking In & Questions");
     expect(container.textContent).toContain("你講乜嘢呀？");

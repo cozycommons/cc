@@ -343,6 +343,7 @@ describe("boot", () => {
 
     answers["/api/sprout/phrase-packs"] = () => Response.json({ detail: "Authentication required" }, { status: 401 });
     await act(async () => void (await sproutApi.phrasePacks().catch(() => undefined)));
+    expect(container.querySelector(".sp-auth-card h1 img[alt='']")?.getAttribute("src")).toBe("/sprout.svg");
     expect(container.textContent).toContain("Sign in with Cozy Commons");
     const setLearner = vi.spyOn(learnerStorage, "setLearner");
     arrive(Response.json(state));
