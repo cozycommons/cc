@@ -1457,14 +1457,15 @@ describe('Black Ops match start', () => {
 
   describe('in-place MP map switching and Ranked slot sync', () => {
     it('switches map, gametype, and bots in-place during the post-match break and prefetches the next map', async () => {
-      const game = fakeGame({ size: 1, states: [10, 0, 0, 0] });
+      const game = fakeGame({ size: 1, states: [10, 0, 0, 0, 10] });
       const after = Object.assign(fakePanel(), { nextMatches: [], nextMatch(next) { this.nextMatches.push(next); } });
       const prefetched = [];
+      const marks = [];
       let check = 0;
       const running = () => {
         check += 1;
         if (check === 4) after.skip = true;
-        return check <= 4;
+        return check <= 5;
       };
       const roomState = vi.fn(async () => ({
         mode: 'mp',
@@ -1476,9 +1477,11 @@ describe('Black Ops match start', () => {
         after,
         sleep: async () => {},
         running,
+        bootMark: (stage, detail) => marks.push([stage, detail]),
         roomState,
         prefetchMap: (map) => prefetched.push(map),
       });
+      expect(marks).toEqual([['in-game', 'mp_nuked'], ['in-game', 'mp_firingrange']]);
       expect(prefetched).toEqual(['mp_firingrange']);
       expect(after.nextMatches).toEqual([expect.objectContaining({ map: 'mp_firingrange', gametype: 'dom', bots: 0 })]);
       expect(game.ran.filter((line) => line.startsWith('map '))).toEqual(['map mp_nuked', 'map mp_firingrange']);

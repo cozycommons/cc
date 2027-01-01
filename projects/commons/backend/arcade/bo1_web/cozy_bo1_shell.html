@@ -359,6 +359,7 @@
       var label = $('splash-status');
       if (!el || !fill) return;
       stopBootSplash();
+      splashProgress = { known: false, doneBytes: 0, totalBytes: 0, doneParts: 0, totalParts: 0 };
       splashStartedAt = performance.now();
       splashLastDraw = 0;
       if (label) label.textContent = splashText('');
@@ -989,6 +990,7 @@
     var zmModulesPromise = null;
     var partsModulePromise = null;
     var soloPrefetchStop = null;
+    var nextPrefetchStop = null;
     function isSoloZombiesLaunch() {
       return params.get('mode') === 'zm' && params.get('match') === 'host'
         && params.get('players') === '1' && params.get('friends') !== '1';
@@ -1004,13 +1006,13 @@
         ]);
         zmModulesPromise.then(function(modules) { zombiesModule = modules[0]; }, function() {});
       }
-      if ((isSoloZombiesLaunch() || (params.get('mode') === 'mp' && params.get('match') !== 'prestige')) && !partsModulePromise) {
+      if ((isSoloZombiesLaunch() || (params.get('mode') === 'mp' && params.get('match') !== 'prestige' && params.get('match') !== 'classes')) && !partsModulePromise) {
         partsModulePromise = import('./parts.mjs').catch(function() { return null; });
       }
     }
     function startSoloFilePrefetch() {
       var isSoloZm = isSoloZombiesLaunch();
-      var isMp = !isSoloZm && params.get('mode') === 'mp' && Boolean(params.get('match')) && params.get('match') !== 'prestige';
+      var isMp = !isSoloZm && params.get('mode') === 'mp' && Boolean(params.get('match')) && params.get('match') !== 'prestige' && params.get('match') !== 'classes';
       if (crashed || soloPrefetchStop || !fridgeToken || (!isSoloZm && !isMp)) return;
       var urls = fridgeFileUrls();
       if (!urls) return;
@@ -1065,6 +1067,10 @@
       if (soloPrefetchStop) {
         soloPrefetchStop.abort();
         soloPrefetchStop = null;
+      }
+      if (nextPrefetchStop) {
+        nextPrefetchStop.abort();
+        nextPrefetchStop = null;
       }
     }
 
@@ -1132,6 +1138,7 @@
     window.addEventListener('unhandledrejection', function(e) { crashFrom(e.reason); });
 
     function resetStartState() {
+      stopSoloFilePrefetch();
       stopBootSplash();
       started = false;
       modeSelect.disabled = false;
@@ -1352,35 +1359,38 @@
           signal: AbortSignal.timeout(5000),
         }).then(function(res) { return res.ok ? res.json() : null; }).catch(function() { return null; });
       } : null;
-      var nextPrefetchStop = null;
       var prefetchMap = fridgeToken ? function(nextMap) {
         if (!/^mp_[a-z0-9_]{1,29}$/.test(nextMap || '')) return;
         var urls = fridgeFileUrls();
         if (!urls) return;
-        if (nextPrefetchStop) nextPrefetchStop.abort();
-        nextPrefetchStop = new AbortController();
+        stopSoloFilePrefetch();
+        var stop = new AbortController();
+        nextPrefetchStop = stop;
+        var signal = stop.signal;
         nativeFetch('/arcade/bo1/fridge/warm', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Cozy-Fridge-Token': fridgeToken },
           body: JSON.stringify({ mode: 'mp', map: nextMap }),
           credentials: 'omit',
+          signal: signal,
         }).catch(function() {});
         (partsModulePromise || import('./parts.mjs').catch(function() { return null; }))
           .then(function(parts) {
-            if (!parts || !parts.prefetchMapParts || nextPrefetchStop.signal.aborted) return null;
+            if (!parts || !parts.prefetchMapParts || signal.aborted) return null;
             return parts.prefetchMapParts({
               token: fridgeToken,
               mode: 'mp',
               map: nextMap,
               gameUrl: urls.gameUrl,
               updateUrl: urls.updateUrl,
-            }, nextPrefetchStop.signal);
+            }, signal);
           })
           .catch(function() {});
       } : null;
       var onModeChange = function() {
-        if (nextPrefetchStop) nextPrefetchStop.abort();
-        toLobby();
+        stopSoloFilePrefetch();
+        if (lobbyUrl()) window.location.assign(lobbyUrl());
+        else window.location.reload();
       };
       await matches.runMatch(Module, match, {
         progress: progress,
@@ -1388,6 +1398,7 @@
         results: results,
         say: say,
         running: running,
+        bootMark: bootMark,
         roomState: roomState,
         prefetchMap: prefetchMap,
         onModeChange: onModeChange,

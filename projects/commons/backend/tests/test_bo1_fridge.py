@@ -617,6 +617,44 @@ def test_warming_mp_uses_shared_file_plan_for_all_map_chunks():
     assert len(radiation) == len(set(radiation))
 
 
+def test_bo1_fridge_warm_honors_top_level_chunk_bytes_when_file_chunk_bytes_omitted(monkeypatch, tmp_path):
+    index = {
+        "version": 1,
+        "game": "bo1",
+        "chunk_bytes": 16 << 20,
+        "areas": {
+            "game": {
+                "files": [
+                    {
+                        "path": "images_low.pak",
+                        "size": 8 * (16 << 20),
+                        "sha256": "a" * 64,
+                        "chunks": [{"path": f"game/low.c{i}"} for i in range(8)],
+                    },
+                ],
+            },
+        },
+    }
+    libs = [
+        {"id": "lib-16m", "owner_user_id": "alice", "app": "arcade", "label": "bo1-game", "published_at": "2026-12-21T01:00:00Z"},
+    ]
+    files = {
+        "lib-16m": {
+            INDEX_MEMBER_PATH: json.dumps(index).encode(),
+            **{f"game/low.c{i}": b"x" for i in range(8)},
+        },
+    }
+    client = _make_client(_setup_fake_fridge(monkeypatch, tmp_path, libs, files), user_id="alice")
+    headers = {"X-Cozy-Fridge-Token": client.post("/arcade/bo1/fridge/token").json()["token"]}
+
+    warm = client.post("/arcade/bo1/fridge/warm", headers=headers, json={"mode": "mp", "map": "mp_custom"})
+    assert warm.status_code == 200
+    warmed = set(warm.json()["states"])
+    # default_parts[0] max part index is 55 (55 MiB): with 16 MiB chunks -> chunk 3, NOT chunk 6 (8 MiB fallback).
+    assert {"game/low.c0", "game/low.c1", "game/low.c2", "game/low.c3"} <= warmed
+    assert "game/low.c6" not in warmed
+
+
 def _program_library(monkeypatch, tmp_path):
     builds = {
         f"lib-{name}": {

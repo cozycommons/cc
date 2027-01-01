@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Check,
@@ -137,17 +137,24 @@ export default function LauncherPage() {
   const [bo1TokenBusy, setBo1TokenBusy] = useState(false);
   const [bo1TokenError, setBo1TokenError] = useState('');
   const [showBo1Token, setShowBo1Token] = useState(false);
+  const bo1TokenReqRef = useRef(0);
 
   useEffect(() => registerPageAgent(), []);
   useEffect(() => {
     if (identity.status !== 'signed-in') {
+      bo1TokenReqRef.current += 1;
       setBo1Token(null);
+      setBo1TokenBusy(false);
       setBo1TokenError('');
       setShowBo1Token(false);
     }
   }, [identity.status]);
+  useEffect(() => () => {
+    bo1TokenReqRef.current += 1;
+  }, []);
 
   const mintBo1Token = async () => {
+    const reqId = ++bo1TokenReqRef.current;
     setBo1TokenBusy(true);
     setBo1TokenError('');
     try {
@@ -155,13 +162,15 @@ export default function LauncherPage() {
         method: 'POST',
         body: { ttl_seconds: 3600 },
       });
+      if (bo1TokenReqRef.current !== reqId) return;
       if (!issued?.token) throw new Error('Could not mint a BO1 Fridge token.');
       setBo1Token({ token: issued.token, expiresAt: issued.expires_at });
       setShowBo1Token(false);
     } catch (err) {
+      if (bo1TokenReqRef.current !== reqId) return;
       setBo1TokenError(err?.message || 'Could not mint a BO1 Fridge token.');
     } finally {
-      setBo1TokenBusy(false);
+      if (bo1TokenReqRef.current === reqId) setBo1TokenBusy(false);
     }
   };
 

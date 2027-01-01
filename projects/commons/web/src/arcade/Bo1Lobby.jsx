@@ -554,16 +554,23 @@ function Bo1Lobby({
   });
   useShareFiles({ request, room, userId: session?.user.id, percent: wantsFiles ? files.percent : null });
 
-  const loadBackups = useCallback(async () => {
-    if (!session || settings.mode !== 'mp' || !liveMeta?.prestige) return;
+  const loadBackups = useCallback(async (isCancelled = () => false) => {
+    if (!session || settings.mode !== 'mp' || !liveMeta?.prestige) {
+      if (!isCancelled()) setBackups([]);
+      return;
+    }
     try {
       const res = await request('web-profiles/bo1/backups');
-      setBackups(Array.isArray(res?.backups) ? res.backups : []);
+      if (!isCancelled()) setBackups(Array.isArray(res?.backups) ? res.backups : []);
     } catch {
-      setBackups([]);
+      if (!isCancelled()) setBackups([]);
     }
   }, [session, settings.mode, liveMeta?.prestige, request]);
-  useEffect(() => { loadBackups(); }, [loadBackups]);
+  useEffect(() => {
+    let cancelled = false;
+    loadBackups(() => cancelled);
+    return () => { cancelled = true; };
+  }, [loadBackups]);
 
   const [, setSoloRunTick] = useState(0);
   useEffect(() => {

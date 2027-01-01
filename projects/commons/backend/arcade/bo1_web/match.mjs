@@ -974,6 +974,7 @@ export async function runMatch(game, match, {
         playing = true;
         before = latest;
         played = playedNow();
+        bootMark('in-game', played.map);
         result = results.start(played);
         heard = 0;
         quiet = 0;

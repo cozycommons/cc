@@ -608,7 +608,7 @@ def bo1_fridge_warm(
         if not filtered_areas:
             continue
         seen_areas.update(filtered_areas.keys())
-        members = _warm_members_for_map({"areas": filtered_areas}, req.mode, req.map)
+        members = _warm_members_for_map({**(index or {}), "areas": filtered_areas}, req.mode, req.map)
         try:
             opened = fridge_routes.open_members(
                 fridge,
