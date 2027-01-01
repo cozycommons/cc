@@ -43,6 +43,7 @@ import {
   Mw2CallsignCard,
   Mw2Emblem,
   Mw2PrestigeBadge,
+  getCallsignCardImage,
 } from './Mw2Customization.jsx';
 import {
   isMw2SfxEnabled,
@@ -1217,6 +1218,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     const isSelected = inspectedEntry?.key === entry.key;
     const cardTitle = getCallsignTitle(entry.callsign?.titleId);
     const hasCardBg = entry.isMe || isBot;
+    const cardArt = hasCardBg ? getCallsignCardImage(cardTitle.id) : null;
     const cardClasses = hasCardBg ? `mw2-roster-card mw2-card-theme-${cardTitle.id}` : '';
     const factionClass = faction ? `is-${faction}` : '';
     return (
@@ -1225,6 +1227,15 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
         className={`mw2-roster-row ${entry.isMe ? 'is-me' : ''} ${isBot ? 'is-bot' : ''} ${isSelected ? 'is-inspected' : ''} ${factionClass} ${cardClasses}`.trim()}
         data-theme={hasCardBg ? cardTitle.theme : undefined}
       >
+        {cardArt && (
+          <img
+            className="mw2-roster-card-art"
+            src={cardArt}
+            alt=""
+            aria-hidden="true"
+            loading="lazy"
+          />
+        )}
         <div className="mw2-roster-row-inner">
           <button
             type="button"
@@ -1241,7 +1252,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
             </span>
             {(entry.isMe || isBot) && (
               <span className="mw2-roster-emblem" aria-hidden="true">
-                <Mw2Emblem id={entry.callsign?.emblemId} className="mw2-roster-emblem-svg" />
+                <Mw2Emblem id={entry.callsign?.emblemId} className="mw2-roster-emblem-slot" />
               </span>
             )}
             <span className="mw2-roster-name">{entry.displayName}</span>
