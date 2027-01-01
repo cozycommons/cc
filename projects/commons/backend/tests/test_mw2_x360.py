@@ -347,6 +347,36 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "xsignin" in shell.text
     assert "window.location.replace(lobbyUrl())" in shell.text
 
+    # Drawer closed by default on autostart=1 (only behind F9 / corner pill).
+    assert '<aside id="hud" class="collapsed"' in shell.text
+    assert "if (fromLobby) setDrawer(false);" in shell.text
+    assert "else if (fromLobby) { setDrawer(false); start(); }" in shell.text
+
+    # Real TU6 frontend dvar readiness gating (no premature errText===null / frame-1 fallback).
+    assert "readDvar('ui_mapname')" in shell.text
+    assert "readDvar('sv_running')" in shell.text
+    assert "readDvar('cl_ingame')" in shell.text
+    assert "uiMap !== null && clIngame === '0'" in shell.text
+    assert "presented > lastPresented" not in shell.text
+
+    # Safe menu-driven System Link host/guest launch (avoids uncaught Com_Frame longjmp from direct `map` command)
+    # and never passes empty `--mw2mp_mod=` before `--mw2x360_bots=`.
+    assert "driveHostIntoMatch" in shell.text
+    assert "driveGuestToJoinBrowser" in shell.text
+    assert "tapMenuKey" in shell.text
+    assert "sv === '1' || ingame === '1'" in shell.text
+    assert "queueConsoleCommand('map '" not in shell.text
+    assert "args.push('--mw2mp_mod=');" not in shell.text
+    assert "translateMenuEnter" in shell.text
+
+    # Live Cozy Fridge streaming progress parsing & phased splash + manual dismiss link.
+    assert r"\[io\]\s+ranges:.*?\bof\s+(\d+(?:\.\d+)?)\s*MB\b" in shell.text
+    assert "Downloading engine (mw2mp.wasm)" in shell.text
+    assert "Streaming Modern Warfare 2 files (" in shell.text
+    assert "Show game screen" in shell.text
+    assert "shouldHideBootSplash" in shell.text
+    assert "Arrows + Space / Enter" in shell.text
+
     plan_resp = env.client.get("/arcade/mw2/web/file_plan.json")
     assert plan_resp.status_code == 200
     plan = plan_resp.json()
