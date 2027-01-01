@@ -67,8 +67,13 @@ or live estimate does not move it.
 Fish and frozen steak are one game (`PokeGame.jsx`). You set the thickness by dragging the
 character, put it in, and it asks to be poked with a thermometer. It ends with a last poke
 after a 5 minute rest: under the doneness, the food goes back in. Each page passes its own
-settings (`FishApp.jsx`, `FrozenApp.jsx`), and `Blobs.jsx` draws the characters, colored by the
-temperature of each layer. The cook stays in the browser for up to 6 hours.
+settings (`FishApp.jsx`, `FrozenApp.jsx`). The cook stays in the browser for up to 6 hours.
+
+The game and the Chefs home page are pixel art, like the sous vide replay. `pixelFood.js` draws
+the scene and the food on a 120 × 92 canvas 8 times a second (`PixelStage.jsx`), coloring each
+pixel of the food by the temperature at its depth. With reduced motion it draws only when
+something changes. Lettering is Jersey 10 (SIL Open Font License, in `chefs/fonts/`), picked
+because 5, 8 and S stay easy to tell apart. Instructions and safety notes keep the plain font.
 
 The plan alone is a weak guess, so `poke.js` simulates 90 fish or 60 steaks across the ranges
 below, plus 8 % either way on the thickness. A reading weights them by how well they match
