@@ -6,11 +6,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from bikes import conditions, gbfs, maplink, places, routes
+from bikes import conditions, features, gbfs, maplink, places, routes
 from bikes.wait import Dock, decide, minutes, nearby
 
 REAL_FETCH = places._fetch
 REAL_FORECAST, REAL_CACHED = conditions.forecast, conditions.cached_forecast
+REAL_HOLIDAY = features.holiday
 
 
 @pytest.fixture(autouse=True)
@@ -73,6 +74,7 @@ def client(monkeypatch):
     monkeypatch.setattr(routes, 'load_days', dict)
     # Routes read the real clock; on a holiday every answer would end with its name.
     monkeypatch.setattr(conditions, 'holiday', lambda day: None)
+    monkeypatch.setattr(features, 'holiday', lambda day: None)
     app = FastAPI()
     app.include_router(routes.router, prefix='/bikes')
     yield TestClient(app), feeds
@@ -825,8 +827,8 @@ def test_station_hours_give_new_yorks_day_hour_month_and_holiday(client, monkeyp
         def now(cls, tz=None):
             return datetime(2026, 9, 8, 3, 30, tzinfo=timezone.utc).astimezone(tz)
     monkeypatch.setattr(routes, 'datetime', Clock)
-    from bikes.features import holiday
-    monkeypatch.setattr(conditions, 'holiday', holiday)
+    monkeypatch.setattr(conditions, 'holiday', REAL_HOLIDAY)
+    monkeypatch.setattr(features, 'holiday', REAL_HOLIDAY)
     body = http.get('/bikes/stations/6230.04/hours').json()
     assert body['now'] == {'day': 0, 'hour': 23, 'holiday': 'Labor Day'}
     assert body['season'] == {'month': 'September', 'factor': 1.167}
