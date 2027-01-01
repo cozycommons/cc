@@ -1,7 +1,9 @@
 name: CodeQL
 
+# Not a PR check: each merge to main scans the languages it changed, and the
+# weekly run sweeps every language to pick up new queries.
 on:
-  pull_request:
+  push:
     branches: [main]
     paths-ignore:
       - "**.md"
@@ -15,8 +17,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: codeql-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Each push gets its own group: a shared one drops all but the newest pending
+  # run, and that merge's languages would go unscanned.
+  group: codeql-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   detect:
@@ -34,8 +38,8 @@ jobs:
         name: Select changed CodeQL languages
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
         run: |
           python3 - <<'PYTHON'
           import json
@@ -45,18 +49,22 @@ jobs:
 
           all_languages = ["actions", "csharp", "go", "javascript-typescript", "python"]
 
-          if os.environ["EVENT_NAME"] != "pull_request":
+          before_sha = os.environ["BEFORE_SHA"]
+          head_sha = os.environ["HEAD_SHA"]
+
+          # False for a force-push, and for an all-zero or missing before SHA.
+          def is_fast_forward():
+              return subprocess.run(
+                  ["git", "merge-base", "--is-ancestor", before_sha, head_sha]
+              ).returncode == 0
+
+          if os.environ["EVENT_NAME"] != "push" or not is_fast_forward():
               selected = all_languages
           else:
-              base_sha = os.environ["BASE_SHA"]
-              head_sha = os.environ["HEAD_SHA"]
-              merge_base = subprocess.check_output(
-                  ["git", "merge-base", base_sha, head_sha], text=True
-              ).strip()
               changed = [
                   p
                   for p in subprocess.check_output(
-                      ["git", "diff", "--name-only", "--no-renames", "-z", merge_base, head_sha, "--"]
+                      ["git", "diff", "--name-only", "--no-renames", "-z", f"{before_sha}..{head_sha}", "--"]
                   ).decode().rstrip("\0").split("\0")
                   if p
               ]
