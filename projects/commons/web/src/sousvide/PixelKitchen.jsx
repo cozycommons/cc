@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { STRATEGIES, Segmented, fmtF, fmtMinutes, shade, sliceEarly, toF } from './SousVideApp.jsx';
-import { Burst } from './Sprites.jsx';
+import { Burst, GLYPHS } from './Sprites.jsx';
 
 // A pixel-art replay of one cook from the plan's trace: the bag in the bath, the
 // pan, the board, and a cross-section cut through the steak. The cut is coloured
@@ -20,13 +20,6 @@ const C = {
   clay: '#b76845', moss: '#69755a', mossDark: '#465243', steel: '#9aa3a2', steelDark: '#6e7b7e',
   water: '#8fb3b6', waterDeep: '#6f9599', foam: '#d9ebe8', iron: '#2d2422', ironHi: '#4a3d39',
   board: '#c99b6d', sear: '#8b3a2a', boardDark: '#a77b52', fat: '#f3e4cf', bone: '#efe6d2', marrow: '#c98f7a', cat: '#8a6f5a', catDark: '#5e4a3c',
-};
-
-// 3x5 digits for the circulator and the clock.
-const GLYPHS = {
-  0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '111001111001111',
-  4: '101101111001001', 5: '111100111001111', 6: '111100111101111', 7: '111001001001001',
-  8: '111101111101111', 9: '111101111001111', F: '111100110100100', ':': '0',
 };
 
 // Temperature at fractional radius rho (0 centre, 1 surface): linear between the

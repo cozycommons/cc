@@ -25,6 +25,13 @@ const PAL = {
   g: '#58b72a', // grass
 };
 
+// 3x5 digits, for screens drawn inside a scene.
+export const GLYPHS = {
+  0: '111101101101111', 1: '010110010010111', 2: '111001111100111', 3: '111001111001111',
+  4: '101101111001001', 5: '111100111001111', 6: '111100111101111', 7: '111001001001001',
+  8: '111101111101111', 9: '111101111001111', F: '111100110100100', ':': '0',
+};
+
 const ART = {
   ribeye: [
     '...oooooooooo...',
@@ -207,6 +214,20 @@ const ART = {
     '.oyyykkyyyo.',
     'oyyyyyyyyyyo',
     'oooooooooooo',
+  ],
+  gauge: [
+    '..ooo..',
+    '.owwwo.',
+    '.owwwoo',
+    '.owrwo.',
+    '.owrwoo',
+    '.owrwo.',
+    '.owrwoo',
+    '.owrwo.',
+    'owrrrwo',
+    'orrprro',
+    'owrrrwo',
+    '.ooooo.',
   ],
   trophy: [
     '...oooooo...',

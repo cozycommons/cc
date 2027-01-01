@@ -10,8 +10,8 @@ import './poke.css';
 
 // Cozy Chefs: one kitchen app that works out the heat. Each technique is its own page under /chefs.
 export const TECHNIQUES = [
-  { to: '/chefs/fish', sprite: 'fish', name: 'Whole roast fish', what: 'Squish it, cook it, poke it.' },
-  { to: '/chefs/frozen', sprite: 'steak', name: 'From frozen', what: 'Freezer steak, straight in the pan.' },
+  { to: '/chefs/fish', sprite: 'fish', name: 'Whole roast fish', what: 'Starring Fishini Bakerini.' },
+  { to: '/chefs/frozen', sprite: 'steak', name: 'From frozen', what: 'Starring Steakolo Freezolo.' },
   { to: '/chefs/roast', sprite: 'flame', name: 'Oven roast', what: 'Low and slow, then a hard sear.' },
   { to: '/chefs/sousvide', sprite: 'pot', name: 'Sous vide', what: 'Bath times for any steak.' },
 ];

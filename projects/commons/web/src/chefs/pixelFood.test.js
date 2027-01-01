@@ -17,7 +17,7 @@ const cooked = [64, 66, 70, 75, 80, 85, 90, 95];
 it('fills every pixel of every scene, for both foods, in every mood', () => {
   for (const scene of ['set', 'oven', 'pan', 'rest', 'end']) for (const food of ['fish', 'steak']) for (const mood of ['idle', 'shock', 'cool']) {
     for (const layers of [raw, frozen, cooked]) for (const since of [0, 2, 99]) {
-      const grid = paint(drawStage, { scene, food, mood, layers, mm: 50.8, tick: 30 + since, since });
+      const grid = paint(drawStage, { scene, food, mood, layers, mm: 50.8, tick: 30 + since, since, reading: 145 });
       expect(grid.flat()).not.toContain(null);
     }
   }

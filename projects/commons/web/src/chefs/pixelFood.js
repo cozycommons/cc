@@ -1,6 +1,8 @@
 // The poke game's pixel art, drawn a rectangle at a time on a small canvas that CSS scales up.
 // The food is cut open: each pixel takes its color from the temperature at its depth, and two
 // neighboring colors are dithered together, so you watch the heat move in.
+import { GLYPHS } from '../sousvide/Sprites.jsx';
+
 export const W = 120;
 export const H = 92;
 export const FPS = 8;
@@ -48,7 +50,6 @@ const SPRITES = {
   flipper: ['.ooooo..', 'obbbbboo', 'obBbBbbo', 'obbbbbo.', '.ooooo..'],
   hand: ['.oooo.', 'offffo', 'offffo', '.offfo', '..ooo.'],
   ice: ['...o...', '..owo..', '.owiio.', '.owiio.', 'owiiiio', 'owiiiio'],
-  probe: ['.ooooooooo.', 'oyyyyyyyyyo', 'oyznnnnnzyo', 'oyznnznnzyo', 'oyznnnnnzyo', 'ogggggggggo', '.ooooooooo.'],
   cat: ['.........o...o', '........oco.oco', '........occccco', '........ccoccoc', '..ooooooccccccc', '.occcccccccpcco', 'occcccccccccco.', 'occkccccccccco.', 'occkkccccckkco.', '.oooooooooooo..'],
   plant: ['..n.n...', '.nnnnn.n', 'n.znz.nn', '..znzn..', '.aaaaaa.', '.oaaaao.', '..aaaa..'],
   star: ['..y..', '.yyy.', 'yyyyy', '.yyy.', '..y..'],
@@ -265,16 +266,21 @@ export function drawCrew(px, { tick }) {
 }
 
 // One frame. `since` is the frames since the last tap or change of mood.
-export function drawStage(px, { scene, food, mm, layers, mood, tick, since }) {
+export function drawStage(px, { scene, food, mm, layers, mood, tick, since, reading }) {
   SCENES[scene](px, tick);
   const squash = [5, 3, -2, -1][since] ?? 0;
   const body = drawFood(px, { food, mm, layers, mood, tick, squash });
   if (mood === 'shock') {
     const drop = Math.max(0, 3 - since) * 8;
-    const x = body.x0 - (food === 'steak' ? 24 : 12);
-    const top = Math.max(18, body.cy - body.ry - 11) - drop;
-    px(x + 4, top + 7, 3, body.cy - top - 7, INK); px(x + 5, top + 7, 1, body.cy - top - 8, C.s);
-    stamp(px, 'probe', x, top);
+    const x = body.x0 - (food === 'steak' ? 27 : 15);
+    const top = Math.max(17, body.cy - body.ry - 15) - drop;
+    px(x + 7, top + 11, 3, body.cy - top - 11, INK); px(x + 8, top + 11, 1, body.cy - top - 12, C.s);
+    px(x, top, 17, 11, INK); px(x + 1, top + 1, 15, 9, C.y); px(x + 1, top + 9, 15, 1, C.g);
+    px(x + 2, top + 2, 13, 7, '#1f3b14');
+    const digits = String(reading ?? '');
+    [...digits].forEach((digit, k) => [...GLYPHS[digit]].forEach((on, i) => {
+      if (on === '1') px(x + 15 - (digits.length - k) * 4 + (i % 3), top + 3 + Math.floor(i / 3), 1, 1, '#8cf05a');
+    }));
   }
   if (mood === 'cool') stamp(px, 'shades', body.fx - 10, Math.min(body.fy - 4, body.fy - 44 + since * 5));
   OVER[scene]?.(px, tick);

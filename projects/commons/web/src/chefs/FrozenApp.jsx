@@ -66,9 +66,12 @@ const game = {
   blindPoke: 2 * BROWN_S / 60 + 15, // Cook's Illustrated took 18 to 22 minutes in the oven
   againMin: 1,
   warn: ({ target }) => (target < USDA_C ? 'Below USDA’s 145°F. Prep and safety' : null),
+  where: () => 'Thermometer in from the side',
   lines: {
-    raw: ['brrr. bro is so frozen', 'let him cook', 'sizzle arc unlocked', 'it’s giving ice age'],
-    near: ['lowkey almost him', 'chat, am i cooked?'],
+    raw: ['brrr. bro is so frozen', 'let him cook', 'sizzle arc unlocked', 'it’s giving ice age', 'freezer burn? emotional',
+      'erm. what the sizzle', 'skibidi sear', 'cold but not mid', 'only in ohio', 'thawing my feelings'],
+    near: ['lowkey almost him', 'chat, am i cooked?', 'medium rizz', 'aura rising', 'steak so sigma'],
+    flip: 'FLIP ME FLIP ME',
   },
 };
 
