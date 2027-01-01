@@ -44,6 +44,7 @@ const SmartHomeApp = lazyWithRecovery(loadSmartHomeApp);
 const SmartHomeSimulator = lazyWithRecovery(loadSmartHomeSimulator);
 const Connect = lazyWithRecovery(() => import('./connect/Connect.jsx'));
 const BikesApp = lazyWithRecovery(() => import('./bikes/BikesApp.jsx'));
+const SprintApp = lazyWithRecovery(() => import('./sprint/SprintApp.jsx'));
 const LegacyChefsSignIn = lazyWithRecovery(() => import('./chefs/LegacyChefsSignIn.jsx'));
 const ChefsRoutes = lazyWithRecovery(() => import('./chefs/ChefsRoutes.jsx'));
 const CoachApp = lazyWithRecovery(loadCoachApp);
@@ -160,6 +161,7 @@ export default function App() {
           <Route path="/fridge" element={<React.Suspense fallback={<p>Loading…</p>}><FridgeLibrary /></React.Suspense>} />
           <Route path="/oauth/consent" element={<React.Suspense fallback={<p>Loading connection request…</p>}><SupabaseProvider><OAuthConsent /></SupabaseProvider></React.Suspense>} />
           <Route path="/bikes" element={<React.Suspense fallback={null}><BikesApp /></React.Suspense>} />
+          <Route path="/sprint" element={<React.Suspense fallback={null}><SprintApp /></React.Suspense>} />
           <Route path="/vital" element={<LegacyVitalRedirect />} />
           <Route path="/sousvide" element={<LegacyChefsRedirect sousVide />} />
           <Route path="/chefs-sign-in" element={<React.Suspense fallback={null}><LegacyChefsSignIn /></React.Suspense>} />
