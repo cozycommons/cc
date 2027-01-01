@@ -117,9 +117,10 @@ def current_user_live_arcade(request: Request,
                              credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
     """Verify the JWT locally and confirm the live Supabase session, allowing test accounts.
 
-    Narrowly scoped to Arcade player token-minting endpoints (`web-profiles/{game_id}/token`
-    and `bo1/fridge/token`) so admin-owned test accounts can play with live session checks
-    while `current_user_live` continues rejecting test accounts on every sensitive route.
+    Narrowly scoped to Arcade player token-minting endpoints
+    (`POST /arcade/web-profiles/{game_id}/token`, `POST /arcade/bo1/fridge/token`, and
+    `POST /arcade/mw2/fridge/token`) so admin-owned test accounts can play with live session
+    checks while `current_user_live` continues rejecting test accounts on every sensitive route.
     """
     if credentials and credentials.credentials.startswith("czc_"):
         raise HTTPException(401, SIGN_IN)

@@ -1,0 +1,92 @@
+{
+  "part_bytes": 1048576,
+  "core_files": [
+    ["game", "default_mp.xex"],
+    ["game", "code_post_gfx_mp.ff"],
+    ["game", "common_mp.ff"],
+    ["game", "ui_mp.ff"],
+    ["update", "patch_mp.ff"],
+    ["update", "dlc1_ui_mp.ff"],
+    ["update", "dlc2_ui_mp.ff"]
+  ],
+  "big_files": [
+    "imagefile1.pak",
+    "imagefile2.pak",
+    "imagefile3.pak",
+    "imagefile4.pak",
+    "packfile1.pak"
+  ],
+  "default_warm_chunks": {
+    "imagefile1.pak": [0, 1],
+    "imagefile2.pak": [0, 1],
+    "imagefile3.pak": [0, 1],
+    "imagefile4.pak": [0, 1],
+    "packfile1.pak": [0, 1]
+  },
+  "maps": {
+    "mp_rust": {
+      "label": "Rust",
+      "files": ["mp_rust.ff", "mp_rust_load.ff"]
+    },
+    "mp_terminal": {
+      "label": "Terminal",
+      "files": ["mp_terminal.ff", "mp_terminal_load.ff"]
+    },
+    "mp_highrise": {
+      "label": "Highrise",
+      "files": ["mp_highrise.ff", "mp_highrise_load.ff"]
+    },
+    "mp_boneyard": {
+      "label": "Scrapyard",
+      "files": ["mp_boneyard.ff", "mp_boneyard_load.ff"]
+    },
+    "mp_favela": {
+      "label": "Favela",
+      "files": ["mp_favela.ff", "mp_favela_load.ff"]
+    },
+    "mp_afghan": {
+      "label": "Afghan",
+      "files": ["mp_afghan.ff", "mp_afghan_load.ff"]
+    },
+    "mp_estate": {
+      "label": "Estate",
+      "files": ["mp_estate.ff", "mp_estate_load.ff"]
+    },
+    "mp_nightshift": {
+      "label": "Skidrow",
+      "files": ["mp_nightshift.ff", "mp_nightshift_load.ff"]
+    },
+    "mp_quarry": {
+      "label": "Quarry",
+      "files": ["mp_quarry.ff", "mp_quarry_load.ff"]
+    },
+    "mp_checkpoint": {
+      "label": "Karachi",
+      "files": ["mp_checkpoint.ff", "mp_checkpoint_load.ff"]
+    },
+    "mp_rundown": {
+      "label": "Rundown",
+      "files": ["mp_rundown.ff", "mp_rundown_load.ff"]
+    },
+    "mp_derail": {
+      "label": "Derail",
+      "files": ["mp_derail.ff", "mp_derail_load.ff"]
+    },
+    "mp_subbase": {
+      "label": "Sub Base",
+      "files": ["mp_subbase.ff", "mp_subbase_load.ff"]
+    },
+    "mp_underpass": {
+      "label": "Underpass",
+      "files": ["mp_underpass.ff", "mp_underpass_load.ff"]
+    },
+    "mp_brecourt": {
+      "label": "Wasteland",
+      "files": ["mp_brecourt.ff", "mp_brecourt_load.ff"]
+    },
+    "mp_invasion": {
+      "label": "Invasion",
+      "files": ["mp_invasion.ff", "mp_invasion_load.ff"]
+    }
+  }
+}

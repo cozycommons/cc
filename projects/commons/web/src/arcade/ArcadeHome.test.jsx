@@ -43,12 +43,12 @@ describe('Arcade home', () => {
   it('lists each game once, on the shelf for how you start it', () => {
     open({externalServices: [{id: 'world-one', title: 'World One'}]});
     expect(titles('Play now')).toEqual(['Tetris Friends', 'Armor Mayhem', 'Boxhead', 'Bejeweled Blitz']);
-    expect(titles('With friends')).toEqual(['Black Ops', 'Halo: Combat Evolved']);
+    expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 2', 'Halo: Combat Evolved']);
     expect(titles('Always-on worlds')).toEqual(['World One', 'Minecraft Beta']);
     expect(titles('Needs your PC')).toEqual(['MW Remastered']);
     expect(titles('Kids')).toEqual(['Cozy Kids']);
     expect(screen.queryByText('Bubble Meadow')).toBeNull();
-    const links = {'Black Ops': '/arcade/bo1', 'Halo: Combat Evolved': '/arcade/halo', 'Minecraft Beta': '/arcade/minecraft', 'MW Remastered': '/arcade/h1', 'Cozy Kids': '/arcade/kids'};
+    const links = {'Black Ops': '/arcade/bo1', 'Modern Warfare 2': '/arcade/mw2', 'Halo: Combat Evolved': '/arcade/halo', 'Minecraft Beta': '/arcade/minecraft', 'MW Remastered': '/arcade/h1', 'Cozy Kids': '/arcade/kids'};
     for (const [name, href] of Object.entries(links)) expect(screen.getByRole('link', {name}).getAttribute('href')).toBe(href);
   });
 
@@ -57,7 +57,7 @@ describe('Arcade home', () => {
       {id: 'handheld', title: 'Game Boy & DS', kind: 'web_bundle', group: 'Handheld Games'}]});
     expect(titles('Play now').slice(-2)).toEqual(['Pokémon', 'Game Boy & DS']);
     expect(shelf('Play now').getByText('Touch, keyboard or gamepad')).toBeTruthy();
-    expect(titles('With friends')).toEqual(['Black Ops', 'Halo: Combat Evolved']);
+    expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 2', 'Halo: Combat Evolved']);
     expect(shelf('Play now').getByText('Touch or keyboard')).toBeTruthy();
   });
 
@@ -66,11 +66,11 @@ describe('Arcade home', () => {
     const guest = open({games, guest: true});
     expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 2', 'Halo: Combat Evolved', 'Battlefront']);
     expect(screen.getByRole('link', {name: 'Modern Warfare 2'}).getAttribute('href')).toBe('/arcade/mw2');
-    expect(screen.getByRole('link', {name: 'Modern Warfare 2'}).closest('li').textContent).toContain('Experimental');
+    expect(screen.getByRole('link', {name: 'Modern Warfare 2'}).closest('li').textContent).toContain('Xbox 360 · Multiplayer');
     expect(screen.getByRole('link', {name: /Sign in/})).toBeTruthy();
     guest.unmount();
     open({games});
-    expect(titles('With friends')).toEqual(['Black Ops']);
+    expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 2']);
   });
 
   it('leaves Modern Warfare 3 off the page while Modern Warfare 2 runs on its bundle', () => {
@@ -162,7 +162,7 @@ describe('Arcade home', () => {
     expect(titles('Play now')).toEqual(['Boxhead']);
     expect(screen.queryByRole('region', {name: 'With friends'})).toBeNull();
     fireEvent.change(search, {target: {value: 'call of duty'}});
-    expect(titles('With friends')).toEqual(['Black Ops']);
+    expect(titles('With friends')).toEqual(['Black Ops', 'Modern Warfare 2']);
     fireEvent.change(search, {target: {value: 'chess'}});
     expect(screen.getByText('No games match “chess”.')).toBeTruthy();
   });
@@ -177,15 +177,13 @@ describe('Arcade home', () => {
     expect(screen.getByTestId('where').textContent).toBe('/arcade');
   });
 
-  it('offers the last two games again, with the saved level', async () => {
+  it('offers the last two games again on Continue playing', async () => {
     rememberGame('armor-mayhem');
     rememberGame('marathon');
     rememberGame('mw2-maps');
-    const files = {'save/profile.json': btoa(JSON.stringify({version: 1, xp: 600, primary: null}))};
-    const request = vi.fn(async path => (path === 'web-profiles/mw2' ? {rev: 1, files} : {rooms: []}));
+    const request = vi.fn(async () => ({rooms: []}));
     open({games: [...GAMES, {id: 'mw2', title: 'MW3', kind: 'web_bundle'}], request});
     expect(titles('Continue playing')).toEqual(['Modern Warfare 2', 'Tetris Friends']);
-    expect(await screen.findByText('Level 2 · 900 XP to 3')).toBeTruthy();
     expect(screen.getByRole('link', {name: 'Continue Modern Warfare 2'}).getAttribute('href')).toBe('/arcade/mw2');
   });
 
@@ -193,9 +191,8 @@ describe('Arcade home', () => {
     const room = (code, name, extra) => ({code, member_count: 2, max_players: 4, settings: {map_label: 'Dome'}, members: [{name, is_host: true}], ...extra});
     const request = async path => {
       if (path === 'bo1/rooms') return {rooms: [room('mp-1', 'Ann'), room('mp-2', 'Full', {member_count: 4})]};
-      if (path === 'mw3/rooms') return {rooms: [
-        room('dome-1', 'Me', {is_host: true, settings: {map: 'mp_dome', map_label: 'Dome'}}),
-        room('rust-1', 'Me', {is_host: true, settings: {map: 'mp_rust', map_label: 'Rust'}}),
+      if (path === 'mw2/rooms') return {rooms: [
+        room('mw2-rust-1', 'Me', {is_host: true, settings: {map: 'mp_rust', map_label: 'Rust'}}),
       ]};
       if (path === 'halo/rooms') return {rooms: [room('blood-1', 'Bo', {max_players: undefined})]};
       throw new Error('down');
@@ -207,7 +204,7 @@ describe('Arcade home', () => {
       'Your Modern Warfare 2 room Rust, 2 of 4 playersOpen',
       'Bo is playing Halo Dome, 2 playersJoin',
     ]);
-    expect(rooms.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/arcade/bo1/mp-1', '/arcade/mw2/rust-1', '/arcade/halo/blood-1']);
+    expect(rooms.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['/arcade/bo1/mp-1', '/arcade/mw2/mw2-rust-1', '/arcade/halo/blood-1']);
   });
 
   it('names a Battlefront room by what it plays', async () => {

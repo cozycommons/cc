@@ -89,7 +89,7 @@ ARCADE_SHARED_FILES = {
     "src/api.js", "src/components/AccountMenu.jsx", "src/App.jsx", "src/main.jsx", "src/boot.js",
     "src/supabase.js", "e2e/chrome.mjs", "csp.js", "package.json", "package-lock.json", "vite.config.js", "index.html",
 }
-ARCADE_PLAYER = tuple("projects/commons/backend/arcade/" + path for path in ("bo1_web/", "game_web/", "frame."))
+ARCADE_PLAYER = tuple("projects/commons/backend/arcade/" + path for path in ("bo1_web/", "mw2_web/", "game_web/", "frame."))
 ARCADE_SMOKE = ["smoke"]
 ARCADE_FULL = [
     "desktop-signed-out 1/2", "desktop-signed-out 2/2",

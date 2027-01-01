@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { saveControls, withControls } from '../../../backend/arcade/bo1_web/controls.mjs';
 import contract from '../../../backend/arcade/launch_contract.json';
 import { buildBo1LaunchUrl } from './Bo1Lobby.jsx';
+import { buildMw2LaunchUrl } from './Mw2Lobby.jsx';
 import { buildMw3LaunchUrl } from './Mw3Lobby.jsx';
 import { MOUSE_KEY, withMouse } from './mouse.js';
 
@@ -88,4 +89,40 @@ it.each([
   const { query } = launch(withControls(address, storage), contract.bo1Multiplayer);
   expect(query).toMatchObject(expected);
   expect(JSON.parse(query.controls)).toEqual(controls);
+});
+
+it('launches Xbox 360 TU6 MW2 with ticketed relay, split-screen, and fragment-only Fridge token', () => {
+  const options = {
+    apiOrigin: 'https://api.example.test',
+    roomCode: 'mw2-abc123',
+    wsUrl: 'wss://play.example.test/arcade/mw2/relay/mw2-abc123?ticket=demo',
+    settings: { map: 'mp_rust', gametype: 'war', bots: 6, bot_difficulty: 'regular' },
+    isHost: true,
+    players: 2,
+    localPlayers: 2,
+    name: 'Rex',
+    fridge: {
+      token: 'demo',
+      game_url: 'https://api.example.test/arcade/mw2/fridge/game/',
+      update_url: 'https://api.example.test/arcade/mw2/fridge/update/',
+    },
+  };
+  const built = buildMw2LaunchUrl('/arcade/mw2/web/', options);
+  expect(launch(built, contract.mw2)).toEqual(launch(contract.mw2.example, contract.mw2));
+
+  localStorage.setItem(MOUSE_KEY, JSON.stringify({ sensitivity: 2.5 }));
+  try {
+    const withSens = launch(withMouse(built, 'mw2'), contract.mw2);
+    expect(withSens.query.cs_sens).toBe('2.5');
+  } finally {
+    localStorage.removeItem(MOUSE_KEY);
+  }
+
+  const guest = launch(
+    buildMw2LaunchUrl('/arcade/mw2/web/', { ...options, isHost: false, localPlayers: 1, players: 2 }),
+    contract.mw2,
+  );
+  expect(guest.query.match).toBe('join');
+  expect(guest.query).not.toHaveProperty('local_players');
+  expect(guest.query).not.toHaveProperty('splitscreen');
 });

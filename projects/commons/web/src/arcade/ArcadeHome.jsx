@@ -17,7 +17,7 @@ import {useCouchGamepads} from './useCouchGamepads.js';
 const ROOM_REFRESH_MS = 20_000;
 const ROOM_GAMES = [
   {id: 'bo1', path: 'bo1', name: 'Black Ops'},
-  {id: 'mw2-maps', path: 'mw3', page: 'mw2', name: 'Modern Warfare 2'},
+  {id: 'mw2-maps', path: 'mw2', name: 'Modern Warfare 2'},
   {id: 'halo-ce', path: 'halo', name: 'Halo'},
   {id: 'openbf', path: 'openbf', name: 'Battlefront'},
 ];
@@ -59,7 +59,9 @@ function useLiveRooms(request, signedIn, initialCoopRooms) {
       if (document.visibilityState !== 'visible') return;
       const [lists, coopReply] = await Promise.all([
         Promise.all(ROOM_GAMES.map(game => request(`${game.path}/rooms`)
-          .then(reply => (reply?.rooms || []).filter(room => !MW3_MAPS.has(room.settings?.map)).map(room => ({...room, game}))).catch(() => []))),
+          .then(reply => (reply?.rooms || [])
+            .filter(room => game.path !== 'mw3' || !MW3_MAPS.has(room.settings?.map))
+            .map(room => ({...room, game}))).catch(() => []))),
         request('coop/rooms')
           .then(reply => (Array.isArray(reply?.rooms) ? reply.rooms : null))
           .catch(() => null),

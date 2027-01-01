@@ -458,6 +458,7 @@ def test_the_routes_that_send_fridge_files_count_as_bulk():
     assert bulk == {
         "/fridge/c/{ticket}/{member_path}",
         "/arcade/bo1/fridge/{area}/{rel_path}",
+        "/arcade/mw2/fridge/{area}/{rel_path}",
         "/arcade/w/{ticket}/data/maps/{filename}",
         "/arcade/w/{ticket}/arcade/{game_id}/fridge/file/{member_path}",
     }

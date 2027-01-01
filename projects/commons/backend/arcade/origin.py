@@ -19,6 +19,7 @@ PLAYER_PATH = re.compile(
     r"^/arcade/(frame|frame\.js|frame\.css|rooms/stream"
     r"|relay/[a-z0-9][a-z0-9-]{3,31}"
     r"|bo1/relay/[a-z0-9][a-z0-9-]{3,31}"
+    r"|mw2/relay/[a-z0-9][a-z0-9-]{3,31}"
     r"|s/[A-Za-z0-9_-]{8,32}(/.*)?"
     r"|w/wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}(/.*)?"
     r"|w/kids-warm"

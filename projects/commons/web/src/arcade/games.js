@@ -166,7 +166,7 @@ export const FILTERS = [
 
 const FRIENDS_CARDS = {
   bo1: {title: 'Black Ops', tag: 'Zombies · Multiplayer', line: 'Zombies for 4, Multiplayer for 18', words: 'Call of Duty'},
-  'mw2-maps': {title: 'Modern Warfare 2', tag: 'Experimental', line: 'Rust, Terminal, Highrise and more', words: 'Call of Duty MW2', bundle: 'mw2'},
+  'mw2-maps': {title: 'Modern Warfare 2', tag: 'Xbox 360 · Multiplayer', line: 'Rust, Terminal, Highrise and more', words: 'Call of Duty MW2'},
   'halo-ce': {title: 'Halo: Combat Evolved', tag: 'Co-op · Versus', line: 'Full campaign and online matches'},
   openbf: {title: 'Battlefront', tag: 'Story · Friends', line: 'Full story and 8-player Conquest', words: 'Star Wars openbf'},
 };
@@ -222,8 +222,8 @@ export function homeShelves({games, covers = {}, hub, showAll, services = []}) {
     }];
   });
   const xbox = games.filter(isXbox);
-  const claimed = new Set(Object.entries(FRIENDS_CARDS).map(([id, card]) => card.bundle || id));
-  const known = Object.keys(FRIENDS_CARDS).filter(id => id === 'bo1' || showAll || xbox.some(game => game.id === (FRIENDS_CARDS[id].bundle || id)));
+  const claimed = new Set(['mw2', ...Object.entries(FRIENDS_CARDS).map(([id, card]) => card.bundle || id)]);
+  const known = Object.keys(FRIENDS_CARDS).filter(id => id === 'bo1' || id === 'mw2-maps' || showAll || xbox.some(game => game.id === (FRIENDS_CARDS[id].bundle || id)));
   return [
     {id: 'play', title: 'Play now', cards: [
       ...(hub ? [{...playCard(hub, `Puzzle · ${hubModes} ${hubModes === 1 ? 'mode' : 'modes'}`), autoplay: Boolean(hub.shell)}] : []),

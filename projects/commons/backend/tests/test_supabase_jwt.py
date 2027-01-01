@@ -874,7 +874,7 @@ def test_require_live_user_fails_closed_on_session_user_in_shared_helpers():
     """Shared credential, device, grant, and admin helpers reject SessionUser at runtime."""
     import asyncio
     from fastapi import Response
-    from arcade import bo1_fridge, routes as arcade_routes
+    from arcade import bo1_fridge, mw2_fridge, routes as arcade_routes
     from coach import devices as coach_devices
     from commons_account import routes as account_routes
     from fridge import routes as fridge_routes
@@ -905,6 +905,7 @@ def test_require_live_user_fails_closed_on_session_user_in_shared_helpers():
         lambda: fridge_routes.delete_library_grant(uuid4(), uuid4(), fake_req, user=local_user, fridge=SimpleNamespace()),
         lambda: arcade_routes.create_web_profile_token("halo-ce", user=local_user, state=SimpleNamespace()),
         lambda: asyncio.run(bo1_fridge.bo1_fridge_mint_token(Response(), user=local_user)),
+        lambda: asyncio.run(mw2_fridge.mw2_fridge_mint_token(Response(), user=local_user)),
     ):
         with pytest.raises(Exception) as exc:
             fn()
@@ -962,6 +963,7 @@ def test_revoked_session_rejected_across_sensitive_routes():
         ("POST", "/fridge/grants/search", {"username": "friend"}),
         ("PUT", "/fridge/grants", {"grantee_user_id": gid, "shared": True, "library_ids": [rid]}),
         ("POST", "/arcade/bo1/fridge/token", None),
+        ("POST", "/arcade/mw2/fridge/token", None),
         ("POST", "/arcade/web-profiles/halo-ce/token", None),
         ("POST", "/arcade/package/prune", None),
     ]
@@ -1065,9 +1067,10 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/arcade/web-shares/{code}/profile-token"),
     }
     assert live_routes == expected_live_routes
-    # Narrow allowlist: only these two Arcade token-minting routes accept live-verified test accounts.
+    # Narrow allowlist: only these three Arcade token-minting routes accept live-verified test accounts.
     assert arcade_live_routes == {
         ("POST", "/arcade/bo1/fridge/token"),
+        ("POST", "/arcade/mw2/fridge/token"),
         ("POST", "/arcade/web-profiles/{game_id}/token"),
     }
 
@@ -1080,6 +1083,7 @@ def test_arcade_test_account_bypass_stays_confined_to_expected_modules():
     """Whole-app guardrail: no other backend module may reference the Arcade test-account bypass."""
     expected = {
         "arcade/bo1_fridge.py",
+        "arcade/mw2_fridge.py",
         "arcade/routes.py",
         "commons_account/routes.py",
     }
