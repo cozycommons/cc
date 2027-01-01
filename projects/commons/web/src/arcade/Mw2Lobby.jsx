@@ -19,8 +19,10 @@ import { useCouchGamepads } from './useCouchGamepads.js';
 import { withMouse } from './mouse.js';
 import {
   DEFAULT_CLASSES,
+  defaultMw2Loadout,
   formatTaggedName,
   loadMw2Loadout,
+  normalizeMw2Loadout,
   saveMw2Loadout,
   sortedKillstreaks,
   summarizeClass,
@@ -485,18 +487,32 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const [mapFilter, setMapFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('lobby');
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
-  const [loadout, setLoadout] = useState(() => loadMw2Loadout(account));
+  const [loadout, setLoadout] = useState(() => (account ? loadMw2Loadout(account) : defaultMw2Loadout()));
   const [listError, setListError] = useState('');
   const [toast, setToast] = useState('');
   const [desktopCopied, setDesktopCopied] = useState(false);
+  const hydratedAccountRef = useRef(account || null);
   const warmedRef = useRef('');
   const sentPlayersRef = useRef(null);
   const copyTimerRef = useRef(null);
+  const focusFrameRef = useRef(null);
   const rootRef = useRef(null);
 
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    if (focusFrameRef.current != null) cancelAnimationFrame(focusFrameRef.current);
   }, []);
+
+  useEffect(() => {
+    if (!account) {
+      hydratedAccountRef.current = null;
+      setLoadout(defaultMw2Loadout());
+      return;
+    }
+    if (hydratedAccountRef.current === account) return;
+    hydratedAccountRef.current = account;
+    setLoadout(loadMw2Loadout(account));
+  }, [account]);
 
   const roomPath = account && code ? `mw2/rooms/${encodeURIComponent(code)}` : '';
   const { room, setRoom, roomProblem, error, busy, run, retry, leave } = useMatchRoom(roomPath, request, 2000);
@@ -512,9 +528,23 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const updateLoadout = useCallback((updater) => {
     setLoadout((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
+      if (!account || hydratedAccountRef.current !== account) {
+        return normalizeMw2Loadout(next);
+      }
       return saveMw2Loadout(account, next);
     });
   }, [account]);
+
+  const switchTabFromShortcut = useCallback((nextTab) => {
+    setActiveTab(nextTab);
+    if (focusFrameRef.current != null) cancelAnimationFrame(focusFrameRef.current);
+    focusFrameRef.current = requestAnimationFrame(() => {
+      focusFrameRef.current = null;
+      const tab = rootRef.current?.querySelector('.mw2-menu-list [role="tab"][data-selected]')
+        || rootRef.current?.querySelector('.mw2-menu-list [role="tab"][aria-selected="true"]');
+      tab?.focus();
+    });
+  }, []);
 
   const enrichedMaps = useMemo(() => rules.maps.map(enrichMap), [rules.maps]);
 
@@ -706,10 +736,8 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
         send('mw2/fridge/warm', 'POST', { map: current.settings.map }).catch(() => {});
       }
       const totalPlayers = Math.max(current.total_human_players || current.members?.length || 1, localPlayers);
-      const memberName = current.members?.find((m) => m.user_id === account)?.name || '';
-      const launchName = memberName
-        ? formatTaggedName(memberName, loadout.callsign.clanTag)
-        : (loadout.callsign.clanTag ? formatTaggedName(sessionDisplayName, loadout.callsign.clanTag) : '');
+      const baseName = current.members?.find((m) => m.user_id === account)?.name || '';
+      const launchName = baseName ? formatTaggedName(baseName, loadout.callsign.clanTag) : '';
       const target = buildMw2LaunchUrl(rules.client_url || DEFAULT_CLIENT_URL, {
         roomCode: current.code,
         wsUrl: current.relay?.url,
@@ -842,7 +870,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
             <p className="mw2-eyebrow">Call of Duty</p>
             <h1>Modern Warfare 2</h1>
             <p className="mw2-header-sub">
-              16 classic maps with AI bots, up to 4-player split-screen, custom classes, callsigns, and instant private rooms.
+              All 16 classic maps with Bot Warfare AI, up to 4-player couch split-screen, and instant private rooms.
             </p>
           </header>
         )}
@@ -933,10 +961,10 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                       </p>
                     </div>
                     <div className="mw2-loadout-links">
-                      <button type="button" className="halo-btn mw2-quiet-btn" onClick={() => setActiveTab('callsign')}>
+                      <button type="button" className="halo-btn mw2-quiet-btn" onClick={() => switchTabFromShortcut('callsign')}>
                         Edit Callsign
                       </button>
-                      <button type="button" className="halo-btn mw2-quiet-btn" onClick={() => setActiveTab('classes')}>
+                      <button type="button" className="halo-btn mw2-quiet-btn" onClick={() => switchTabFromShortcut('classes')}>
                         Edit Class
                       </button>
                     </div>
@@ -969,7 +997,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                               <div className="mw2-roster-right">
                                 <span className="mw2-roster-state">
                                   <SignalBars active />
-                                  {m.connected ? 'In game' : 'Ready'}
+                                  {m.connected ? 'In Game' : m.ready ? 'Ready' : 'Lobby'}
                                 </span>
                                 {room.is_host && !m.is_host && (
                                   <div className="mw2-roster-mod">
@@ -1087,10 +1115,10 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                       {room && !room.is_host && <p className="mw2-guest-note">{guestNote(room)}</p>}
 
                       <div className="mw2-preview-actions">
-                        <button type="button" className="halo-btn" onClick={() => setActiveTab('map-mode')}>
+                        <button type="button" className="halo-btn" onClick={() => switchTabFromShortcut('map-mode')}>
                           Change Map
                         </button>
-                        <button type="button" className="halo-btn" onClick={() => setActiveTab('rules')}>
+                        <button type="button" className="halo-btn" onClick={() => switchTabFromShortcut('rules')}>
                           Match Rules · {rulesButtonSummary}
                         </button>
                         <button

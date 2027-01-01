@@ -164,6 +164,8 @@ function pickValid(value, allowed, fallback) {
   return allowed.includes(value) ? value : fallback;
 }
 
+export const MAX_GAMERTAG_LENGTH = 15;
+
 export function sanitizeClanTag(raw) {
   return String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
 }
@@ -171,13 +173,13 @@ export function sanitizeClanTag(raw) {
 export function formatTaggedName(name, clanTag) {
   const tag = sanitizeClanTag(clanTag);
   const cleanName = String(name || '').trim();
-  if (!tag) return cleanName;
-  if (!cleanName) return `[${tag}]`;
+  if (!tag) return cleanName.slice(0, MAX_GAMERTAG_LENGTH).trimEnd();
   const prefix = `[${tag}]`;
+  if (!cleanName) return prefix;
   if (cleanName.toUpperCase().startsWith(`${prefix} `) || cleanName.toUpperCase() === prefix) {
-    return cleanName;
+    return cleanName.slice(0, MAX_GAMERTAG_LENGTH).trimEnd();
   }
-  return `${prefix} ${cleanName}`;
+  return `${prefix} ${cleanName}`.slice(0, MAX_GAMERTAG_LENGTH).trimEnd();
 }
 
 export function defaultMw2Loadout() {

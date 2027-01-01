@@ -245,7 +245,7 @@ export function CreateAClassPanel({
       </div>
 
       <p className="mw2-honest-note">
-        Saved to your lobby profile for reference; in-game Xbox 360 Create a Class sync is coming next.
+        Saved in this browser only. Does not change your in-game class or killstreaks.
       </p>
     </section>
   );
@@ -311,7 +311,7 @@ export function KillstreaksPanel({ selectedIds, onToggle }) {
       </div>
 
       <p className="mw2-honest-note">
-        Saved to your lobby profile as your killstreak preset; in-game Xbox 360 killstreak sync is coming next.
+        Saved in this browser only. Does not change your in-game class or killstreaks.
       </p>
     </section>
   );
@@ -356,7 +356,7 @@ export function CallsignPanel({ callsign, playerName, onChange }) {
             </div>
           </label>
           <p className="mw2-control-help">
-            Carried live into your in-game player name as{' '}
+            In-game name preview (max 15 chars in-game):{' '}
             <strong>{formatTaggedName(playerName || 'Operator', callsign.clanTag)}</strong>.
           </p>
         </div>
@@ -397,6 +397,10 @@ export function CallsignPanel({ callsign, playerName, onChange }) {
           ))}
         </div>
       </div>
+
+      <p className="mw2-honest-note">
+        Clan tag is sent to the game when you launch (up to 15 characters total). Title and emblem are saved in this browser for your lobby card.
+      </p>
     </section>
   );
 }

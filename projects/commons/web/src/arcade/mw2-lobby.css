@@ -1690,7 +1690,7 @@
     flex-wrap: nowrap;
     overflow-x: auto;
     gap: 6px;
-    padding-bottom: 2px;
+    padding: 4px 2px;
   }
 
   .mw2-lobby-page .mw2-menu-list [role="tab"] {
