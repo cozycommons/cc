@@ -664,9 +664,10 @@
 
 .mw2-map-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 6px;
+  gap: 4px 6px;
 }
 
 .mw2-map-name {
@@ -710,10 +711,6 @@
 .mw2-control-row {
   display: grid;
   gap: 6px;
-}
-
-.mw2-control-row[data-disabled="true"] {
-  opacity: 0.56;
 }
 
 .mw2-control-label-row {
@@ -914,7 +911,7 @@
 }
 
 @media (pointer: coarse), (max-width: 560px) {
-  .mw2-lobby-page :is(.halo-btn, .mw2-filter-pill, .mw2-seg [data-slot="segmented-control-item"], input) {
+  .mw2-lobby-page :is(.halo-btn, .mw2-filter-pill, .mw2-tabs [role="tab"], .mw2-seg [data-slot="segmented-control-item"], input) {
     min-height: 44px;
   }
   .mw2-lobby-page input {

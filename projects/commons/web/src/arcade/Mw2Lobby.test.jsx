@@ -227,6 +227,11 @@ describe('Mw2Lobby', () => {
     fireEvent.click(within(modeGroup).getByRole('radio', { name: /Search & Destroy/i }));
 
     const botsGroup = screen.getByRole('radiogroup', { name: 'AI Bots' });
+    expect(within(botsGroup).getAllByRole('radio').map((el) => el.textContent)).toEqual(['None', '1', '2', '4', '6', '8', '10']);
+    fireEvent.click(within(botsGroup).getByRole('radio', { name: '1' }));
+    expect(within(spotlight).getByText('Search & Destroy · 1 Regular bot · 1 player')).toBeInTheDocument();
+    fireEvent.click(within(botsGroup).getByRole('radio', { name: '2' }));
+    expect(within(spotlight).getByText('Search & Destroy · 2 Regular bots · 1 player')).toBeInTheDocument();
     fireEvent.click(within(botsGroup).getByRole('radio', { name: 'None' }));
 
     expect(within(spotlight).getByText('Search & Destroy · No bots · Friends only')).toBeInTheDocument();
@@ -320,5 +325,38 @@ describe('Mw2Lobby', () => {
 
     expect(await screen.findByText(/not in your Cozy Fridge yet/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Play Now' })).toBeDisabled();
+  });
+
+  it('keeps keyboard focus on radio options while a host setting PATCH is in flight', async () => {
+    const room = makeRoom(true);
+    let resolvePatch;
+    vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
+      const path = url.replace('https://api.example.test/arcade/', '');
+      if (path === 'mw2/meta') return Response.json(META);
+      if (path === 'mw2/fridge/status') return Response.json({ ready: true });
+      if (path === 'mw2/rooms/mw2-a1b2c3' && method === 'GET') return Response.json(room);
+      if (path === 'mw2/rooms/mw2-a1b2c3' && method === 'PATCH') {
+        const patch = JSON.parse(body);
+        return new Promise((resolve) => {
+          resolvePatch = () => resolve(Response.json({ ...room, settings: { ...room.settings, ...patch } }));
+        });
+      }
+      return Response.json({});
+    }));
+
+    open('/arcade/mw2/mw2-a1b2c3');
+    const modeGroup = await screen.findByRole('radiogroup', { name: 'Game mode' });
+    const domRadio = within(modeGroup).getByRole('radio', { name: /Domination/i });
+
+    domRadio.focus();
+    fireEvent.click(domRadio);
+
+    await waitFor(() => expect(modeGroup).toHaveAttribute('data-disabled'));
+    expect(domRadio).not.toHaveAttribute('disabled');
+    expect(domRadio).toHaveFocus();
+
+    resolvePatch();
+    await waitFor(() => expect(modeGroup).not.toHaveAttribute('data-disabled'));
+    expect(domRadio).toHaveFocus();
   });
 });

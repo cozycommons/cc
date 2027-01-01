@@ -182,7 +182,7 @@ const MAP_FILTERS = [
   { id: 'large', label: 'Large' },
 ];
 
-const BOT_PRESETS = [0, 4, 6, 8, 10];
+const BOT_PRESETS = [0, 1, 2, 4, 6, 8, 10];
 
 const DEFAULT_META = {
   maps: MW2_MAPS,
@@ -387,7 +387,7 @@ function SplitScreenPicker({
           <SegmentedControlItem
             key={opt.id}
             value={String(opt.id)}
-            disabled={busy || (opt.id > maxLocalPlayers && opt.id !== localPlayers)}
+            disabled={opt.id > maxLocalPlayers && opt.id !== localPlayers}
           >
             {opt.label}
           </SegmentedControlItem>
@@ -823,7 +823,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                         onValueChange={(gametype) => change({ gametype })}
                       >
                         {rules.gametypes.map((mode) => (
-                          <Radio key={mode.id} value={mode.id} disabled={busy} className="mw2-mode-card">
+                          <Radio key={mode.id} value={mode.id} className="mw2-mode-card">
                             <span className="mw2-mode-body">
                               <strong className="mw2-mode-name">{mode.label}</strong>
                               <span className="mw2-mode-desc">
@@ -866,7 +866,6 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                           <Radio
                             key={m.id}
                             value={m.id}
-                            disabled={busy}
                             className="mw2-map-card"
                             data-biome={m.biome}
                           >
@@ -900,7 +899,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                             onValueChange={(next) => { if (next !== '') change({ bots: Number(next) }); }}
                           >
                             {botOptions.map((count) => (
-                              <SegmentedControlItem key={count} value={String(count)} disabled={busy}>
+                              <SegmentedControlItem key={count} value={String(count)}>
                                 {count === 0 ? 'None' : String(count)}
                               </SegmentedControlItem>
                             ))}
@@ -920,11 +919,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                             onValueChange={(next) => { if (next) change({ bot_difficulty: next }); }}
                           >
                             {rules.bot_difficulties.map((diff) => (
-                              <SegmentedControlItem
-                                key={diff.id}
-                                value={diff.id}
-                                disabled={busy || settings.bots === 0}
-                              >
+                              <SegmentedControlItem key={diff.id} value={diff.id}>
                                 {diff.label}
                               </SegmentedControlItem>
                             ))}
