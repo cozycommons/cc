@@ -347,6 +347,32 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "xsignin" in shell.text
     assert "window.location.replace(lobbyUrl())" in shell.text
 
+    # Drawer closed by default on autostart=1 (only behind F9 / corner pill).
+    assert '<aside id="hud" class="collapsed"' in shell.text
+    assert "if (fromLobby) setDrawer(false);" in shell.text
+    assert "else if (fromLobby) { setDrawer(false); start(); }" in shell.text
+
+    # Real TU6 frontend dvar readiness gating (no premature errText===null / frame-1 fallback).
+    assert "readDvar('ui_mapname')" in shell.text
+    assert "readDvar('sv_running')" in shell.text
+    assert "readDvar('cl_ingame')" in shell.text
+    assert "uiMap !== null && clIngame === '0'" in shell.text
+    assert "presented > lastPresented" not in shell.text
+
+    # Retry host map command until sv_running === '1' or cl_ingame === '1'.
+    assert "confirmHostMatch" in shell.text
+    assert "sv === '1' || ingame === '1'" in shell.text
+    assert "now - lastMapCommandAt >= 3000" in shell.text
+    assert "setTimeout(confirmHostMatch, 2000)" in shell.text
+
+    # Live Cozy Fridge streaming progress parsing & phased splash + manual dismiss link.
+    assert r"\[io\]\s+ranges:.*?\bof\s+(\d+(?:\.\d+)?)\s*MB\b" in shell.text
+    assert "Downloading engine (mw2mp.wasm)" in shell.text
+    assert "Streaming Modern Warfare 2 files (" in shell.text
+    assert "Show game screen" in shell.text
+    assert "shouldHideBootSplash" in shell.text
+    assert "Use Arrow keys + Enter (or controller)" in shell.text
+
     plan_resp = env.client.get("/arcade/mw2/web/file_plan.json")
     assert plan_resp.status_code == 200
     plan = plan_resp.json()
