@@ -26,6 +26,7 @@ from coach.routes import _require_verified_admin
 from commons_account.routes import (
     current_user,
     current_user_live,
+    current_user_live_arcade,
     require_live_user,
 )
 from session_auth import AUTH_UNAVAILABLE, SESSION_EXPIRED
@@ -861,7 +862,9 @@ def test_no_sensitive_mutating_route_uses_local_current_user():
             continue
         if not (route.methods & mutating_methods):
             continue
-        if _has_dep(route.dependant, current_user) and not _has_dep(route.dependant, current_user_live):
+        if _has_dep(route.dependant, current_user) and not (
+            _has_dep(route.dependant, current_user_live) or _has_dep(route.dependant, current_user_live_arcade)
+        ):
             for method in sorted(route.methods & mutating_methods):
                 violations.append((method, path))
 
@@ -871,7 +874,8 @@ def test_no_sensitive_mutating_route_uses_local_current_user():
 def test_require_live_user_fails_closed_on_session_user_in_shared_helpers():
     """Shared credential, device, grant, and admin helpers reject SessionUser at runtime."""
     import asyncio
-    from arcade import routes as arcade_routes
+    from fastapi import Response
+    from arcade import bo1_fridge, routes as arcade_routes
     from coach import devices as coach_devices
     from commons_account import routes as account_routes
     from fridge import routes as fridge_routes
@@ -889,7 +893,9 @@ def test_require_live_user_fails_closed_on_session_user_in_shared_helpers():
 
     for fn in (
         lambda: require_live_user(local_user),
+        lambda: require_live_user(local_user, allow_test_accounts=True),
         lambda: require_live_user(None),
+        lambda: require_live_user(None, allow_test_accounts=True),
         lambda: account_routes.espn_connect(fake_req, local_user, swid_proven=True),
         lambda: coach_devices.decide(fake_req, uuid4(), local_user, "approved"),
         lambda: coach_devices.revoke(uuid4(), fake_req, user=local_user),
@@ -899,6 +905,7 @@ def test_require_live_user_fails_closed_on_session_user_in_shared_helpers():
         lambda: asyncio.run(fridge_routes.create_library_grant(uuid4(), fake_req, user=local_user, fridge=SimpleNamespace())),
         lambda: fridge_routes.delete_library_grant(uuid4(), uuid4(), fake_req, user=local_user, fridge=SimpleNamespace()),
         lambda: arcade_routes.create_web_profile_token("halo-ce", user=local_user, state=SimpleNamespace()),
+        lambda: asyncio.run(bo1_fridge.bo1_fridge_mint_token(Response(), user=local_user)),
     ):
         with pytest.raises(Exception) as exc:
             fn()
@@ -955,6 +962,7 @@ def test_revoked_session_rejected_across_sensitive_routes():
         ("POST", "/fridge/grants/person", {"grantee": "friend@example.test"}),
         ("POST", "/fridge/grants/search", {"username": "friend"}),
         ("PUT", "/fridge/grants", {"grantee_user_id": gid, "shared": True, "library_ids": [rid]}),
+        ("POST", "/arcade/bo1/fridge/token", None),
         ("POST", "/arcade/web-profiles/halo-ce/token", None),
         ("POST", "/arcade/package/prune", None),
     ]
@@ -999,10 +1007,14 @@ def test_sensitive_routes_are_wired_to_current_user_live():
                 yield from _iter_api_routes(route.original_router.routes, prefix + sub_prefix)
 
     live_routes: set[tuple[str, str]] = set()
+    arcade_live_routes: set[tuple[str, str]] = set()
     for path, route in _iter_api_routes(app.routes):
         if _has_dep(route.dependant, current_user_live):
             for method in route.methods:
                 live_routes.add((method, path))
+        if _has_dep(route.dependant, current_user_live_arcade):
+            for method in route.methods:
+                arcade_live_routes.add((method, path))
 
     expected_live_routes = {
         ("GET", "/cli/auth/challenge"),
@@ -1036,8 +1048,7 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/fridge/grants/person"),
         ("POST", "/fridge/grants/search"),
         ("PUT", "/fridge/grants"),
-        # Arcade verified-admin package/share/cache routes & 7-day web profile token minting
-        ("POST", "/arcade/bo1/fridge/token"),
+        # Arcade verified-admin package/share/cache routes & vault mutations
         ("POST", "/arcade/package"),
         ("GET", "/arcade/package/versions"),
         ("POST", "/arcade/package/activate"),
@@ -1052,10 +1063,14 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("DELETE", "/arcade/vault/games/{game_id}/rom"),
         ("GET", "/arcade/ephemeral-cache"),
         ("POST", "/arcade/ephemeral-cache/sweep"),
-        ("POST", "/arcade/web-profiles/{game_id}/token"),
         ("POST", "/arcade/web-shares/{code}/profile-token"),
     }
     assert live_routes == expected_live_routes
+    # Narrow allowlist: only these two Arcade token-minting routes accept live-verified test accounts.
+    assert arcade_live_routes == {
+        ("POST", "/arcade/bo1/fridge/token"),
+        ("POST", "/arcade/web-profiles/{game_id}/token"),
+    }
 
     signed_in_routes = {(method, path) for path, route in _iter_api_routes(app.routes)
                         if _has_dep(route.dependant, current_user) for method in route.methods}

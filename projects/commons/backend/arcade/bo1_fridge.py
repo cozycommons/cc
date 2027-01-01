@@ -37,7 +37,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
 
-from commons_account.routes import bearer, current_user, current_user_live
+from commons_account.routes import bearer, current_user, current_user_live_arcade, require_live_user
 from cozy_perf.limiter import in_fridge_thread
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
@@ -542,8 +542,9 @@ def bo1_web_asset(asset: str) -> Response:
 async def bo1_fridge_mint_token(
     response: Response,
     body: Bo1FridgeTokenRequest | None = None,
-    user: Any = Depends(current_user_live),
+    user: Any = Depends(current_user_live_arcade),
 ) -> dict[str, Any]:
+    require_live_user(user, allow_test_accounts=True)
     response.headers["Cache-Control"] = "private, no-store"
     ttl = body.ttl_seconds if body is not None else BO1_FRIDGE_TOKEN_TTL_SECONDS
     return issue_bo1_fridge_token(str(user.id), ttl_seconds=ttl)

@@ -8,11 +8,15 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from gotrue.errors import AuthApiError
 import pytest
 
 from admin.routes import router as admin_router
 from arcade.fridge_maps import _matching_libraries
+from arcade.routes import router as arcade_router, store as arcade_store
+from cli_auth.auth import CliIdentity
 from commons_account.routes import require_live_user, router as commons_account_router
+from supabase_jwt import SessionUser
 from test_accounts import routes as ta_routes
 from fridge.store import Store as FridgeStore
 from test_accounts.store import (
@@ -794,6 +798,8 @@ def test_delete_fails_closed_if_auth_delete_fails_and_revokes_all_owners_grants(
 
 def test_current_user_live_rejects_test_accounts_directly(monkeypatch):
     client, db, auth_for = _make_app(monkeypatch)
+    client.app.include_router(arcade_router, prefix='/arcade')
+    client.app.dependency_overrides[arcade_store] = lambda: SimpleNamespace(display_name=lambda _uid: 'Live Guard Bot')
     admin_a = auth_for(ADMIN_A)
     acc, key = _connected(client, admin_a, 'Live Guard Bot')
     test_uid = acc['test_user_id']
@@ -803,9 +809,66 @@ def test_current_user_live_rejects_test_accounts_directly(monkeypatch):
         app_metadata={'commons_test_account': True},
     )
     db.token_to_user[tester_headers['Authorization'][7:]] = test_uid
-    # DELETE /account/connections/{id} uses current_user_live.
-    res = client.delete(f'/account/connections/{uuid4()}', headers=tester_headers)
-    assert res.status_code == 403
+
+    # Sensitive live routes STILL reject test accounts with 403.
+    for method, path, body in (
+        ('DELETE', f'/account/connections/{uuid4()}', None),
+        ('POST', '/account/linked-accounts/beli', {'login': 'bot@example.test', 'password': 'secret'}),
+        ('GET', '/admin/test-accounts', None),
+        ('DELETE', f'/arcade/vault/devices/{uuid4()}', None),
+    ):
+        res = client.request(method, path, headers=tester_headers, json=body)
+        assert res.status_code == 403, (method, path, res.status_code, res.text)
+        assert 'Test accounts cannot perform this action.' in res.text or path.startswith('/admin')
+
+    # Narrow Arcade token-minting endpoints allow live-verified test accounts.
+    wp = client.post('/arcade/web-profiles/bo1-ranked/token', headers=tester_headers)
+    assert wp.status_code == 200 and wp.json()['token'].startswith('wp.')
+    bo1f = client.post('/arcade/bo1/fridge/token', headers=tester_headers)
+    assert bo1f.status_code == 200 and bo1f.json()['token'].startswith('bo1f.')
+
+    # require_live_user(allow_test_accounts=True) accepts live test users, but still rejects
+    # SessionUser, CliIdentity, None, and anonymous users, while default require_live_user rejects testers.
+    assert require_live_user(db.users[test_uid], allow_test_accounts=True) is db.users[test_uid]
+    with pytest.raises(Exception) as default_exc:
+        require_live_user(db.users[test_uid])
+    assert default_exc.value.status_code == 403
+
+    local_tester = SessionUser(
+        id=test_uid,
+        email=db.users[test_uid].email,
+        user_metadata={},
+        app_metadata={'commons_test_account': True},
+        is_anonymous=False,
+        session_id='sess-1',
+        expires_at=9999999999,
+    )
+    cli_user = CliIdentity(
+        id=test_uid,
+        token_id=str(uuid4()),
+        scopes=frozenset(),
+        label='CLI',
+        token_prefix='czc_test',
+        expires_at=None,
+    )
+    anon_user = SimpleNamespace(id=test_uid, email=None, is_anonymous=True, app_metadata={})
+    for bad in (None, local_tester, cli_user, anon_user):
+        with pytest.raises(Exception) as exc:
+            require_live_user(bad, allow_test_accounts=True)
+        assert exc.value.status_code == 403
+
+    # Revoking the test account's live session immediately blocks both Arcade token routes (401).
+    db.token_to_user.pop(tester_headers['Authorization'][7:], None)
+    orig_get_user = db.auth.get_user
+
+    def revoked_aware_get_user(token):
+        if token not in db.token_to_user:
+            raise AuthApiError('session not found', 401, None)
+        return orig_get_user(token)
+
+    monkeypatch.setattr(db.auth, 'get_user', revoked_aware_get_user)
+    assert client.post('/arcade/web-profiles/bo1-ranked/token', headers=tester_headers).status_code == 401
+    assert client.post('/arcade/bo1/fridge/token', headers=tester_headers).status_code == 401
 
 
 def test_admin_demotion_revokes_and_deletes_owners_test_accounts(monkeypatch):

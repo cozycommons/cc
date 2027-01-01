@@ -62,17 +62,31 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
     return user
 
 
-def require_live_user(user):
+def _is_test_account(user) -> bool:
+    app_metadata = getattr(user, 'app_metadata', None)
+    email = getattr(user, 'email', None)
+    return (
+        (isinstance(app_metadata, dict) and app_metadata.get('commons_test_account') is True)
+        or (isinstance(email, str) and email.strip().lower().endswith('@testers.cozycommons.invalid'))
+    )
+
+
+def _verify_live_session(request: Request, credentials: HTTPAuthorizationCredentials | None):
+    local = _verify_bearer(request, credentials)
+    user = confirm_live(client(request), credentials.credentials, local.id)
+    if getattr(user, 'is_anonymous', False):
+        raise HTTPException(403, ANONYMOUS_SIGN_IN)
+    return user
+
+
+def require_live_user(user, *, allow_test_accounts: bool = False):
     """Runtime invariant: fail closed if a sensitive operation receives a locally
     verified `SessionUser` instead of a live-checked user from `current_user_live`."""
     if user is None or isinstance(user, (SessionUser, CliIdentity)):
         raise HTTPException(403, 'Live session verification is required for this action.')
-    app_metadata = getattr(user, 'app_metadata', None)
-    email = getattr(user, 'email', None)
-    if (
-        (isinstance(app_metadata, dict) and app_metadata.get('commons_test_account') is True)
-        or (isinstance(email, str) and email.strip().lower().endswith('@testers.cozycommons.invalid'))
-    ):
+    if getattr(user, 'is_anonymous', False):
+        raise HTTPException(403, ANONYMOUS_SIGN_IN)
+    if not allow_test_accounts and _is_test_account(user):
         raise HTTPException(403, 'Test accounts cannot perform this action.')
     return user
 
@@ -92,17 +106,24 @@ def current_user_live(request: Request, security_scopes: SecurityScopes,
         user = authenticate_cli_token(client(request), credentials.credentials, required)
         mark_verified_user(request, user)
         return user
-    local = _verify_bearer(request, credentials)
-    user = confirm_live(client(request), credentials.credentials, local.id)
-    if getattr(user, 'is_anonymous', False):
-        raise HTTPException(403, ANONYMOUS_SIGN_IN)
-    app_metadata = getattr(user, 'app_metadata', None)
-    email = getattr(user, 'email', None)
-    if (
-        (isinstance(app_metadata, dict) and app_metadata.get('commons_test_account') is True)
-        or (isinstance(email, str) and email.strip().lower().endswith('@testers.cozycommons.invalid'))
-    ):
+    user = _verify_live_session(request, credentials)
+    if _is_test_account(user):
         raise HTTPException(403, 'Test accounts cannot perform this action.')
+    mark_verified_user(request, user)
+    return user
+
+
+def current_user_live_arcade(request: Request,
+                             credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    """Verify the JWT locally and confirm the live Supabase session, allowing test accounts.
+
+    Narrowly scoped to Arcade player token-minting endpoints (`web-profiles/{game_id}/token`
+    and `bo1/fridge/token`) so admin-owned test accounts can play with live session checks
+    while `current_user_live` continues rejecting test accounts on every sensitive route.
+    """
+    if credentials and credentials.credentials.startswith("czc_"):
+        raise HTTPException(401, SIGN_IN)
+    user = _verify_live_session(request, credentials)
     mark_verified_user(request, user)
     return user
 
