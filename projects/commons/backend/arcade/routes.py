@@ -78,6 +78,8 @@ from .pokemon_saves import router as pokemon_saves_router
 from .performance import router as performance_router
 from .matches import router as matches_router
 from .mc_beta import router as mc_beta_router
+from .mw2_fridge import router as mw2_fridge_router
+from .mw2_rooms import relay_router as mw2_relay_router, router as mw2_rooms_router
 from .mw3_rooms import router as mw3_rooms_router
 from .recipes import router as recipes_router
 from .rooms import router as rooms_router
@@ -99,6 +101,9 @@ router.include_router(openbf_relay_router)
 router.include_router(bo1_rooms_router)
 router.include_router(bo1_relay_router)
 router.include_router(bo1_fridge_router)
+router.include_router(mw2_rooms_router)
+router.include_router(mw2_relay_router)
+router.include_router(mw2_fridge_router)
 router.include_router(mc_beta_router)
 router.include_router(vault_router)
 router.include_router(handheld_router)

@@ -23,6 +23,7 @@ vi.mock('../api', () => ({ getUrl: () => 'https://api.example.test' }));
 import ArcadeProfile from './ArcadeProfile.jsx';
 import ArcadeSaves from './ArcadeSaves.jsx';
 import Bo1Lobby from './Bo1Lobby.jsx';
+import Mw2Lobby from './Mw2Lobby.jsx';
 import Mw3Lobby from './Mw3Lobby.jsx';
 import H1Lobby from './H1Lobby.jsx';
 import HaloLobby from './HaloLobby.jsx';
@@ -31,7 +32,7 @@ import MinecraftLobby from './MinecraftLobby.jsx';
 import OpenbfLobby from './OpenbfLobby.jsx';
 
 const PAGES = [
-  ['/arcade/bo1', Bo1Lobby], ['/arcade/mw3', Mw3Lobby], ['/arcade/h1', H1Lobby], ['/arcade/halo', HaloLobby], ['/arcade/openbf', OpenbfLobby],
+  ['/arcade/bo1', Bo1Lobby], ['/arcade/mw2', Mw2Lobby], ['/arcade/mw3', Mw3Lobby], ['/arcade/h1', H1Lobby], ['/arcade/halo', HaloLobby], ['/arcade/openbf', OpenbfLobby],
   ['/arcade/minecraft', MinecraftLobby], ['/arcade/launcher', LauncherPage],
   ['/arcade/profile', ArcadeProfile], ['/arcade/saves', ArcadeSaves],
 ];
@@ -79,7 +80,7 @@ describe('Arcade sign-in', () => {
     expect(screen.getByRole('link', { name: 'Your arcade profile' }).getAttribute('href')).toBe('/arcade/profile');
   });
 
-  it.each(PAGES.slice(0, 5))('treats an anonymous Dice guest as signed out on %s', async (path, Page) => {
+  it.each(PAGES.slice(0, 6))('treats an anonymous Dice guest as signed out on %s', async (path, Page) => {
     mocked.session = { access_token: 'anonymous', user: { id: 'guest', is_anonymous: true } };
     open(path, Page);
     expect(await screen.findByRole('link', { name: 'Continue with Google' })).toBeTruthy();

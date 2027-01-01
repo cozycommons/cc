@@ -7,7 +7,7 @@ import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
-from arcade import bo1_rooms, halo_rooms, mw3_rooms, openbf_rooms
+from arcade import bo1_rooms, halo_rooms, mw2_rooms, mw3_rooms, openbf_rooms
 from arcade.room_base import room_store
 from arcade.routes import current_user
 from arcade.web_profiles import verify_launch_ticket, verify_profile_token
@@ -51,13 +51,20 @@ def test_halo_member_launch(monkeypatch, case, options):
     ("mw3", "mw3", {"map": "mp_dome"}),
     ("bo1Zombies", "bo1", {"mode": "zm", "local_players": 2}),
     ("bo1Multiplayer", "bo1", {"mode": "mp", "local_players": 4, "bots": 6}),
+    ("mw2", "mw2", {"map": "mp_rust", "gametype": "war", "bots": 6, "bot_difficulty": "regular", "local_players": 2}),
 ])
 def test_room_launch_inputs(monkeypatch, case, game, settings):
     monkeypatch.setenv("ARCADE_PLAYER_ORIGIN", PLAYER)
-    app = routed_app((openbf_rooms.router, "/arcade"), (mw3_rooms.router, "/arcade"), (bo1_rooms.router, "/arcade"))
+    app = routed_app(
+        (openbf_rooms.router, "/arcade"),
+        (mw3_rooms.router, "/arcade"),
+        (bo1_rooms.router, "/arcade"),
+        (mw2_rooms.router, "/arcade"),
+    )
     app.state.arcade_openbf_rooms = openbf_rooms.OpenbfRoomHub()
     app.state.arcade_mw3_rooms = mw3_rooms.Mw3RoomHub()
     app.state.arcade_bo1_rooms = bo1_rooms.Bo1RoomHub()
+    app.state.arcade_mw2_rooms = mw2_rooms.Mw2RoomHub()
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id="tester")
     app.dependency_overrides[room_store] = lambda: SimpleNamespace(display_name=lambda user_id: "Rex")
     path = f"/arcade/{game}/rooms"
@@ -78,8 +85,9 @@ def test_room_launch_inputs(monkeypatch, case, game, settings):
     relay = room["relay"]["url"].replace(code, query["room"])
     actual = room["settings"]
     assert actual["map"] == query["map"]
-    assert actual["mode"] == query["gametype" if game == "mw3" else "mode"]
-    if game == "bo1":
+    if game != "mw2":
+        assert actual["mode"] == query["gametype" if game == "mw3" else "mode"]
+    if game in ("bo1", "mw2"):
         assert relay.replace(room["relay"]["ticket"], "demo") == query["ws"] == query["net_cozy_relay_url"]
         assert room["members"][0]["local_players"] == int(query["local_players"])
         assert room["total_human_players"] == int(query["players"])

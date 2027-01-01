@@ -112,10 +112,16 @@ def _fridge_store(request: Request | None) -> FridgeStore | None:
     return FridgeStore(supabase)
 
 
+_MW2_X360_EXACT_LABELS = frozenset({"mw2-web", "mw2-game", "mw2-tu6", "mw2-360", "mw2mp"})
+_MW2_X360_PREFIX_LABELS = tuple(f"{prefix}-" for prefix in _MW2_X360_EXACT_LABELS)
+
+
 def _matches_game_label(label: str, game_id: str) -> bool:
     normalized = (label or "").strip().lower()
     target = (game_id or "").strip().lower()
     if not normalized or not target:
+        return False
+    if target == "mw2" and (normalized in _MW2_X360_EXACT_LABELS or normalized.startswith(_MW2_X360_PREFIX_LABELS)):
         return False
     return normalized == target or normalized.startswith(f"{target}-")
 

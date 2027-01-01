@@ -203,7 +203,12 @@ describe('Mw2Lobby', () => {
     expect(calls).toContainEqual([
       'POST',
       'mw2/rooms',
-      { map: 'mp_highrise', gametype: 'sd', bots: 0, bot_difficulty: 'regular', local_players: 2 },
+      { map: 'mp_highrise', gametype: 'sd', bots: 0, bot_difficulty: 'regular' },
+    ]);
+    expect(calls).toContainEqual([
+      'POST',
+      'mw2/rooms/mw2-a1b2c3/ready',
+      { local_players: 2 },
     ]);
     const launched = new URL(navigateTo.mock.calls[0][0]);
     expect(launched.pathname).toBe('/arcade/mw2/web/');
@@ -211,6 +216,31 @@ describe('Mw2Lobby', () => {
     expect(launched.searchParams.get('bots')).toBe('0');
     expect(launched.searchParams.get('local_players')).toBe('2');
     expect(launched.searchParams.get('splitscreen')).toBe('1');
+  });
+
+  it('replays in an existing hosted room without sending local_players in PATCH', async () => {
+    const existing = makeRoom(true);
+    serve(existing);
+    rooms = [existing];
+    const navigateTo = open('/arcade/mw2');
+
+    fireEvent.change(await screen.findByLabelText('Couch split-screen'), { target: { value: '2' } });
+    const playBtn = screen.getByRole('button', { name: 'Play in Browser' });
+    await waitFor(() => expect(playBtn).toBeEnabled());
+    fireEvent.click(playBtn);
+
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(calls).toContainEqual([
+      'PATCH',
+      'mw2/rooms/mw2-a1b2c3',
+      { map: 'mp_rust', gametype: 'war', bots: 6, bot_difficulty: 'regular' },
+    ]);
+    expect(calls).toContainEqual([
+      'POST',
+      'mw2/rooms/mw2-a1b2c3/ready',
+      { local_players: 2 },
+    ]);
+    expect(calls.some(([method, path]) => method === 'POST' && path === 'mw2/rooms')).toBe(false);
   });
 
   it('joins an existing room as a guest and shows native mw2mp.exe desktop instructions', async () => {

@@ -220,7 +220,12 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const [desktopCopied, setDesktopCopied] = useState(false);
   const warmedRef = useRef('');
   const sentPlayersRef = useRef(null);
+  const copyTimerRef = useRef(null);
   const rootRef = useRef(null);
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+  }, []);
 
   const roomPath = account && code ? `mw2/rooms/${encodeURIComponent(code)}` : '';
   const { room, setRoom, roomProblem, error, busy, run, retry, leave } = useMatchRoom(roomPath, request, 2000);
@@ -363,12 +368,21 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     });
   }
 
+  const roomSettingsPayload = () => ({
+    map: settings.map,
+    gametype: settings.gametype,
+    bots: settings.bots,
+    bot_difficulty: settings.bot_difficulty,
+  });
+
   const play = () => run(async (send, signal) => {
     const load = beginLoad('mw2');
     try {
-      const hostPayload = localPlayers > 1 ? { ...settings, local_players: localPlayers } : settings;
-      const id = room ? room.code : (await hostRoom(send, 'mw2', hostPayload)).code;
+      const id = room ? room.code : (await hostRoom(send, 'mw2', roomSettingsPayload())).code;
       const path = `mw2/rooms/${encodeURIComponent(id)}`;
+      if (localPlayers > 1 || !room) {
+        await send(`${path}/ready`, 'POST', { local_players: localPlayers });
+      }
       const current = await send(path);
       if (fridgeReady) {
         send('mw2/fridge/warm', 'POST', { map: current.settings.map }).catch(() => {});
@@ -402,8 +416,10 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   });
 
   const invite = () => run(async (send, signal) => {
-    const hostPayload = localPlayers > 1 ? { ...settings, local_players: localPlayers } : settings;
-    const id = room ? room.code : (await hostRoom(send, 'mw2', hostPayload)).code;
+    const id = room ? room.code : (await hostRoom(send, 'mw2', roomSettingsPayload())).code;
+    if (!room && localPlayers > 1) {
+      await send(`mw2/rooms/${encodeURIComponent(id)}/ready`, 'POST', { local_players: localPlayers });
+    }
     const link = `${window.location.origin}/arcade/mw2/${id}`;
     const copied = await copyText(link);
     if (signal.aborted) return;
@@ -431,7 +447,13 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     const copied = await copyText(desktopCommand);
     setDesktopCopied(copied);
     setToast(copied ? 'Desktop launch command copied.' : desktopCommand);
-    if (copied) setTimeout(() => setDesktopCopied(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    if (copied) {
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setDesktopCopied(false);
+      }, 2000);
+    }
   };
 
   const noLibrary = fridgeStatus?.reason === 'no_mw2_library';

@@ -22,7 +22,7 @@ LAG_CHECK_SECONDS = 0.25
 RETRY_AFTER_SECONDS = {"bulk": 5, "lag": 2}
 PROTECTED = re.compile(r"^/(?:(?:health|ready|account)(?:/|$)|auth/)")
 # Reads of library files. A computer's uploads are not here: the readers are waiting for them.
-BULK = re.compile(r"^/(?:fridge/c/|arcade/bo1/fridge/[^/]+/(?!manifest\.json$)|arcade/w/[^/]+/(?:data/maps/|arcade/[^/]+/fridge/file/))")
+BULK = re.compile(r"^/(?:fridge/c/|arcade/(?:bo1|mw2)/fridge/[^/]+/(?!manifest\.json$)|arcade/w/[^/]+/(?:data/maps/|arcade/[^/]+/fridge/file/))")
 SAFE_REQUEST_ID = re.compile(rb"^[A-Za-z0-9._-]{4,64}$")
 
 

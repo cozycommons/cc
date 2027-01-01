@@ -32,7 +32,7 @@ through that game's own lobby (OpenBF maps, MWR saves).
 | `/arcade/openbf/:code?` | Star Wars: Battlefront (OpenBF) | Sign-in prompt | One-click Play, Galactic Conquest, story missions, party, Fridge maps; `?play=1` goes on with the last kind of battle | Web bundle |
 | `/arcade?game=mw2` | Modern Warfare 3 (iw4L); Modern Warfare 2 maps with the player's own files | Sign-in prompt | Quick match against bots | Web bundle; the player's own game folder or Cozy Fridge |
 | `/arcade/mw3/:code?` | Modern Warfare 3 (not on the home page; old links still open) | Sign-in prompt | One-click Play, party, level and weapon choice | The same web bundle, with a room seat |
-| `/arcade/mw2/:code?` | Modern Warfare 2 | Sign-in prompt | The same lobby with the Modern Warfare 2 maps in the player's Fridge | The same web bundle, rooms, level and weapons |
+| `/arcade/mw2/:code?` | Modern Warfare 2 (Xbox 360 TU6) | Sign-in prompt | One-click Play, 16 classic maps, Bot Warfare AI, up to 4-player couch split-screen, and System Link rooms | WebGPU shell (`/arcade/mw2/web/`); the player's own Xbox 360 TU6 Cozy Fridge libraries |
 | `/arcade/bo1/:code?` | Black Ops (2010) | Sign-in prompt | One-click Play, party, rank, class editing; launches the Xbox 360 recompilation | WebGPU shell on the player origin; the player's own Cozy Fridge libraries |
 | `/arcade/h1/:code?` | MWR rooms | Sign-in prompt | Rooms, Fridge `h1-saves` status | Cozy Launcher with the Steam game |
 | `/arcade/minecraft` | Beta 1.7.3 Friends Server | Sign-in prompt | Link account, wake server | Minecraft client |
@@ -1560,11 +1560,13 @@ The game page joins the relay only after its map has loaded. The Modern Warfare 
 one of the player's own `mw2-*` Fridge libraries (checked at most every 30 seconds). A converted Modern Warfare 2 map
 keeps its textures in `iw_mw2_<map>.iwd`, which only that map opens.
 
-`/arcade/mw2` is the same `Mw3Lobby.jsx` with `game="mw2"`: it lists only the Modern Warfare 2 maps, and `/arcade/mw3` only
-its own three. Rooms, the save and the bundle are shared, so a room code opens on either page. Its home card is
-`mw2-maps`, because the catalog's `mw2` id is Modern Warfare 3. Modern Warfare 3 has no home card, and the home page
-lists only rooms on Modern Warfare 2 maps. The card and the page say Experimental until the original game replaces the
-stand-in engine. Keep the `mw2` bundle and saves: Modern Warfare 2 runs on them.
+`/arcade/mw2/:code?` is `Mw2Lobby.jsx`, backed by the Xbox 360 TU6 `mw2mp` WebGPU port (`/arcade/mw2/web/`),
+`backend/arcade/mw2_rooms.py` (`/arcade/mw2/rooms`, `mw2-` room codes, `mw2t.` System Link WebSocket relay at
+`/arcade/mw2/relay/{code}`), and `backend/arcade/mw2_fridge.py` (`mw2f.`-scoped Cozy Fridge streaming for
+`mw2-web`, `mw2-game`, `mw2-tu6`, and `mw2-360` libraries). Legacy IW4L Fridge map discovery (`arcade/fridge_maps.py`)
+excludes those Xbox 360 labels so `/arcade/mw3` stays isolated on PC maps (`mw2-maps`, `mw2-iw5-*`, `mw2-2009-*`).
+The Modern Warfare 2 home card (`mw2-maps`) links directly to `/arcade/mw2` and polls `/arcade/mw2/rooms`. Modern
+Warfare 3 (`/arcade/mw3/:code?`) stays on `Mw3Lobby.jsx` and the legacy `mw2` web bundle and saves.
 
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.

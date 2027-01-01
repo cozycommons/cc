@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field
 
-from commons_account.routes import bearer, current_user
+from commons_account.routes import bearer, current_user, current_user_live_arcade, require_live_user
 from cozy_perf.limiter import in_fridge_thread
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
@@ -59,7 +59,7 @@ _EXACT_MW2_LABELS = frozenset({*EXPECTED_MW2_LABELS, "mw2mp"})
 _PREFIX_MW2_LABELS = tuple(f"{label}-" for label in (*EXPECTED_MW2_LABELS, "mw2mp"))
 
 ALLOWED_AREAS = frozenset({"game", "update", "content", "bin"})
-INDEX_MEMBER_PATHS = ("mw2-fridge-index.json", "bo1-fridge-index.json")
+INDEX_MEMBER_PATHS = ("bo1-fridge-index.json", "mw2-fridge-index.json")
 MAX_WARM_CHUNKS = fridge_routes.MAX_WARM
 DEFAULT_FRIDGE_CHUNK_BYTES = 16 << 20
 AREA_SOURCE_TTL_SECONDS = 30.0
@@ -404,6 +404,12 @@ def _warm_members_for_map(index: dict[str, Any], map_name: str | None, *, index_
     for entry in ((index.get("areas") or {}).get("update") or {}).get("files") or []:
         add_entry(entry)
 
+    # Always warm web WASM64 binary + JS loader when present in bin/
+    for entry in ((index.get("areas") or {}).get("bin") or {}).get("files") or []:
+        rel = str(entry.get("path") or "").lstrip("/").replace("\\", "/").lower()
+        if rel in ("web/mw2mp.js", "web/mw2mp.wasm", "bin/web/mw2mp.js", "bin/web/mw2mp.wasm"):
+            add_entry(entry)
+
     game_files = {
         str(entry.get("path") or "").rsplit("/", 1)[-1].lower(): entry
         for entry in ((index.get("areas") or {}).get("game") or {}).get("files") or []
@@ -488,8 +494,9 @@ def mw2_web_asset(asset: str) -> Response:
 async def mw2_fridge_mint_token(
     response: Response,
     body: Mw2FridgeTokenRequest | None = None,
-    user: Any = Depends(current_user),
+    user: Any = Depends(current_user_live_arcade),
 ) -> dict[str, Any]:
+    require_live_user(user, allow_test_accounts=True)
     response.headers["Cache-Control"] = "private, no-store"
     ttl = body.ttl_seconds if body is not None else MW2_FRIDGE_TOKEN_TTL_SECONDS
     return issue_mw2_fridge_token(str(user.id), ttl_seconds=ttl)

@@ -39,8 +39,6 @@ from test_accounts.routes import (
 )
 from cli_auth.routes import router as cli_router
 from arcade.routes import router as arcade_router
-from arcade.mw2_fridge import router as mw2_fridge_router
-from arcade.mw2_rooms import relay_router as mw2_relay_router, router as mw2_rooms_router
 from arcade.vault_routes import manic_covers as manic_covers_router
 from arcade.package_store import shared_store
 from arcade.shares import shared_web_shares
@@ -200,9 +198,6 @@ app.include_router(health_router)
 app.include_router(cli_router, prefix="/cli")
 app.include_router(pager_router)
 app.include_router(arcade_router, prefix="/arcade")
-app.include_router(mw2_rooms_router, prefix="/arcade")
-app.include_router(mw2_relay_router, prefix="/arcade")
-app.include_router(mw2_fridge_router, prefix="/arcade")
 app.include_router(manic_covers_router)
 from venmo.routes import router as venmo_router
 app.state.venmo_supabase = _service_supabase

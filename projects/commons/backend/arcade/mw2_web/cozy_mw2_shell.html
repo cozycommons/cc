@@ -204,6 +204,12 @@
     return window.location.origin + '/arcade/mw2' + safeRoom;
   }
 
+  // The Fridge token leaves the address on load, so a refresh has none. Redirect back to the lobby to mint a fresh one.
+  if (!fridgeToken && params.get('autostart') === '1' && lobbyUrl()) {
+    window.location.replace(lobbyUrl());
+    return;
+  }
+
   function isSameOriginFridgeUrl(rawUrl) {
     try {
       var resolved = new URL(rawUrl, window.location.origin);
@@ -518,6 +524,23 @@
     if (!$('kbm').checked && document.pointerLockElement) document.exitPointerLock();
   });
 
+  // The engine's 1.0 turns 0.11 degrees a mouse count, five times Counter-Strike's 1.0 (matches cozy_bo1_shell.html).
+  var CS_PER_ENGINE = 5;
+  var initialCsSens = (function() {
+    var raw = Number(paramOf('cs_sens'));
+    return Number.isFinite(raw) && raw >= 0.05 && raw <= 10 ? raw : 1;
+  })();
+  var mouse = { get: function() { return initialCsSens; }, set: function() {} };
+  function applyMouseSensitivity() {
+    if (window.Module && Module._rex_input_set_mouse_sensitivity) {
+      Module._rex_input_set_mouse_sensitivity(mouse.get() / CS_PER_ENGINE);
+    }
+  }
+  import('/arcade/cozy-cs-sens.mjs').then(function(shared) {
+    mouse = shared.createCsSens({ game: 'mw2', sent: paramOf('cs_sens'), before: { value: saved.sensitivity, usual: 1, scale: CS_PER_ENGINE } });
+    applyMouseSensitivity();
+  }).catch(function(err) { appendLog('[cozy] mouse sensitivity stays at ' + mouse.get().toFixed(2) + ': ' + err); });
+
   setInterval(function() {
     if (window.Module && Module._rex_webgpu_perf_stat && Module._rex_webgpu_perf_stat(5) > 0) {
       var fps = Module._rex_webgpu_perf_stat(0);
@@ -528,7 +551,32 @@
     }
   }, 1000);
 
-  function buildArguments() {
+  var hasBotWarfare = false;
+
+  async function detectBotWarfare(gameUrl) {
+    if (!gameUrl) return false;
+    try {
+      var manifestUrl = new URL('manifest.json', gameUrl.replace(/\/+$/, '') + '/').toString();
+      if (fridgeToken && !isSameOriginFridgeUrl(manifestUrl)) return false;
+      var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
+      var resp = await nativeFetch(manifestUrl, { headers: headers, credentials: 'omit' });
+      if (!resp.ok) return false;
+      var data = await resp.json();
+      var files = Array.isArray(data && data.files) ? data.files : [];
+      return files.some(function(entry) {
+        var p = String((entry && entry.path) || '').replace(/\\/g, '/').toLowerCase();
+        return p === 'mods/bot_warfare' || p.indexOf('mods/bot_warfare/') === 0 || p.indexOf('/mods/bot_warfare/') !== -1;
+      });
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function parsedBotCount() {
+    return Math.max(0, Math.min(10, Math.trunc(Number(paramOf('bots'))) || 0));
+  }
+
+  function buildArguments(botWarfarePresent) {
     var args = [];
     var gameUrl = form.elements.web_game_url.value.trim();
     var updateUrl = form.elements.web_update_url.value.trim();
@@ -549,6 +597,13 @@
     if (playerName) args.push('--offline_user_name=' + playerName);
     var localPlayers = Math.max(1, Math.min(4, Math.trunc(Number(paramOf('local_players'))) || (paramOf('splitscreen') === '1' ? 2 : 1)));
     args.push('--offline_user_count=' + String(localPlayers));
+    var role = paramOf('match') || 'host';
+    var bots = parsedBotCount();
+    if (botWarfarePresent) {
+      args.push('--mw2mp_mod=bot_warfare');
+    } else if (bots > 0 && role === 'host') {
+      args.push('--mw2x360_bots=' + String(bots));
+    }
     args.push('--web_opfs_root=mw2mp');
     args.push('--webgpu_shader_cache_dir=mw2mp-shader-cache/v1');
     args.push('--gpu_plugin=webgpu', '--input_backend=web');
@@ -561,43 +616,89 @@
     Module._rex_bo1_cmd_char(0);
   }
 
+  function readDvar(name) {
+    if (!window.Module || !Module._rex_bo1_dvar_query || !Module._rex_bo1_dvar_char || !Module._rex_bo1_cmd_char) return null;
+    for (var i = 0; i < name.length; i += 1) Module._rex_bo1_cmd_char(name.charCodeAt(i));
+    var len = Module._rex_bo1_dvar_query();
+    var out = '';
+    for (var j = 0; j < len; j += 1) out += String.fromCharCode(Module._rex_bo1_dvar_char(j));
+    return out;
+  }
+
+  function showGuestMatchNote() {
+    var note = $('match-note');
+    if (!note) return;
+    note.textContent = 'System Link room ' + (room || '') + ' connected. Open System Link \u2192 Join Game to enter the host\u2019s match.';
+    note.hidden = false;
+  }
+
   function startMatchAutomation() {
     if (params.get('autostart') !== '1') return;
     var map = paramOf('map') || 'mp_rust';
     var gametype = paramOf('gametype') || 'war';
-    var bots = Math.max(0, Math.min(10, Math.trunc(Number(paramOf('bots'))) || 0));
+    var bots = parsedBotCount();
     var difficulty = paramOf('bot_difficulty') || 'regular';
     var localPlayers = Math.max(1, Math.min(4, Math.trunc(Number(paramOf('local_players'))) || (paramOf('splitscreen') === '1' ? 2 : 1)));
     var role = paramOf('match') || 'host';
     if (!/^mp_[a-z0-9_]{1,29}$/.test(map)) map = 'mp_rust';
     if (!/^(war|dm|dom|sd)$/.test(gametype)) gametype = 'war';
-    var skillMap = { recruit: 1, regular: 2, hardened: 3, veteran: 4 };
-    var skillNum = skillMap[difficulty] || 2;
-    var waitFrames = function() {
+    var skillMap = { recruit: 1, regular: 3, hardened: 5, veteran: 7 };
+    var skillNum = skillMap[difficulty] || 3;
+    if (role === 'join') showGuestMatchNote();
+
+    var settled = 0;
+    var lastPresented = 0;
+    var pollReady = function() {
       if (crashed) return;
       var presented = window.Module && Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
-      if (presented < 30) {
-        setTimeout(waitFrames, 100);
+      if (presented < 30 || !window.Module || !Module._rex_bo1_cmd_char) {
+        lastPresented = presented;
+        setTimeout(pollReady, 250);
         return;
       }
-      if (!window.Module || !Module._rex_bo1_cmd_char) return;
+      var errText = readDvar('com_errorMessage');
+      if (errText) {
+        appendLog('[cozy] clearing frontend notice: ' + errText);
+        queueConsoleCommand('set com_errorMessage ""');
+        settled = 0;
+        lastPresented = presented;
+        setTimeout(pollReady, 250);
+        return;
+      }
+      var frontendReady = Module._rex_bo1_in_menus
+        ? Module._rex_bo1_in_menus() === 1
+        : (errText !== null ? errText === '' : presented > lastPresented);
+      lastPresented = presented;
+      settled = frontendReady ? settled + 1 : 0;
+      if (settled < 3) {
+        setTimeout(pollReady, 250);
+        return;
+      }
       queueConsoleCommand('systemlink 1');
       if (localPlayers > 1) {
+        queueConsoleCommand('setclientbeingusedandprimary');
+        queueConsoleCommand('xsignin');
         queueConsoleCommand('splitscreen 1');
         queueConsoleCommand('party_maxlocalplayers ' + localPlayers);
+        queueConsoleCommand('splitscreen_playerCount ' + localPlayers);
       }
       if (role === 'host') {
         queueConsoleCommand('g_gametype ' + gametype);
         queueConsoleCommand('ui_gametype ' + gametype);
-        queueConsoleCommand('set bots_manage_fill ' + bots);
-        queueConsoleCommand('set bots_skill ' + skillNum);
+        if (hasBotWarfare) {
+          queueConsoleCommand('set bots_manage_fill ' + bots);
+          queueConsoleCommand('set bots_skill ' + skillNum);
+        } else if (bots > 0 && Module._rex_mw2_set_bots) {
+          Module._rex_mw2_set_bots(bots);
+        }
         queueConsoleCommand('map ' + map);
-        appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', local_players=' + localPlayers + ')');
+        appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', mod=' + (hasBotWarfare ? 'bot_warfare' : 'builtin') + ', local_players=' + localPlayers + ')');
       } else {
+        showGuestMatchNote();
         appendLog('[cozy] System Link guest ready for room ' + (room || '(none)'));
       }
     };
-    waitFrames();
+    pollReady();
   }
 
   async function fetchFridgeAsset(url, label) {
@@ -660,13 +761,17 @@
         });
       });
 
-      var jsText = await fetchFridgeAsset(jsUrl, 'mw2mp.js').then(function(r) { return r.text(); });
+      var botWarfarePromise = detectBotWarfare(form.elements.web_game_url.value.trim());
+      var jsTextPromise = fetchFridgeAsset(jsUrl, 'mw2mp.js').then(function(r) { return r.text(); });
+      var results = await Promise.all([jsTextPromise, botWarfarePromise]);
+      var jsText = results[0];
+      hasBotWarfare = Boolean(results[1]);
       var jsBlob = new Blob([jsText], { type: 'text/javascript' });
       var jsBlobUrl = URL.createObjectURL(jsBlob);
 
       window.Module = {
         canvas: canvas,
-        arguments: buildArguments(),
+        arguments: buildArguments(hasBotWarfare),
         mainScriptUrlOrBlob: jsBlob,
         locateFile: function(path) { return binBase + path; },
         instantiateWasm: function(imports, receiveInstance) {
@@ -684,7 +789,15 @@
         print: function(text) { appendLog(text); console.log(text); },
         printErr: function(text) { recordError(text); appendLog(text); console.error(text); },
         setStatus: function(text) { if (text) setStatus(text, 'loading'); },
-        onRuntimeInitialized: function() { setStatus('running', 'running'); startMatchAutomation(); },
+        onRuntimeInitialized: function() {
+          setStatus('running', 'running');
+          applyMouseSensitivity();
+          var bots = parsedBotCount();
+          if (!hasBotWarfare && bots > 0 && (paramOf('match') || 'host') === 'host' && Module._rex_mw2_set_bots) {
+            Module._rex_mw2_set_bots(bots);
+          }
+          startMatchAutomation();
+        },
         onExit: function(code) {
           setStatus('exited (' + code + ')', code ? 'error' : 'idle');
           if (!crashed) { crashed = true; showStopped(code ? 'MW2 exited with an error.' : 'MW2 closed.', true); }

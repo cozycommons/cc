@@ -127,6 +127,7 @@ class SelectionTests(unittest.TestCase):
             ci.WEB + "src/arcade/Arcade.jsx", ci.WEB + "public/arcade.webmanifest",
             ci.WEB + "e2e/arcade-pages.mjs", ci.WEB + "e2e/arcade-pages-api.mjs",
             "projects/commons/backend/arcade/frame.js", "projects/commons/backend/arcade/bo1_web/controls.mjs",
+            "projects/commons/backend/arcade/mw2_web/cozy_mw2_shell.html",
             "projects/commons/backend/arcade/game_web/cozy-load.js",
             ".github/workflows/ci.yml", "scripts/ci-selection.py", "scripts/test_ci_selection.py",
             *(ci.WEB + name for name in (

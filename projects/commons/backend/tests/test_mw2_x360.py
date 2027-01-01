@@ -15,8 +15,10 @@ from starlette.websockets import WebSocketDisconnect
 from arcade.bo1_fridge import issue_bo1_fridge_token
 from arcade.bo1_relay import decode_frame, encode_frame
 from arcade.bo1_rooms import BROADCAST_IP, issue_bo1_relay_ticket
+from arcade.fridge_maps import list_fridge_maps
 from arcade.mw2_fridge import (
     EXPECTED_MW2_LABELS,
+    INDEX_MEMBER_PATHS,
     MW2_FILE_PLAN,
     _INDEX_CACHE,
     _is_safe_rel_path,
@@ -37,7 +39,7 @@ from arcade.mw2_rooms import (
     verify_mw2_relay_ticket,
 )
 from arcade.origin import PLAYER_PATH
-from commons_account.routes import current_user
+from commons_account.routes import current_user, current_user_live_arcade
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
 
@@ -137,6 +139,7 @@ def _make_env(store: FakeFridgeStore | None = None, *, max_rooms: int = 8):
         app.state.fridge_store = store
     active = {"user": SimpleNamespace(id="alice")}
     app.dependency_overrides[current_user] = lambda: active["user"]
+    app.dependency_overrides[current_user_live_arcade] = lambda: active["user"]
     app.dependency_overrides[_store] = Names
     client = TestClient(app)
 
@@ -296,7 +299,8 @@ def test_mw2_fridge_index_fallback_range_headers_and_path_traversal(monkeypatch,
         r = env.client.get(bad_path, headers=hdrs)
         assert r.status_code == 404, bad_path
 
-    # Warm endpoint warms update/ + core + map + default pak chunks using fallback index filename.
+    # Warm endpoint warms update/ + bin/web + core + map + default pak chunks using bo1-fridge-index.json first.
+    assert INDEX_MEMBER_PATHS == ("bo1-fridge-index.json", "mw2-fridge-index.json")
     warm = env.client.post("/arcade/mw2/fridge/warm", json={"map": "mp_rust"}, headers=hdrs)
     assert warm.status_code == 200
     warm_body = warm.json()
@@ -304,6 +308,7 @@ def test_mw2_fridge_index_fallback_range_headers_and_path_traversal(monkeypatch,
     assert "game/default_mp.xex" in warm_body["states"]
     assert "game/mp_rust.ff" in warm_body["states"]
     assert "update/patch_mp.ff" in warm_body["states"]
+    assert "bin/web/mw2mp.wasm" in warm_body["states"]
 
     # Web binary ETag 304 revalidation works.
     w1 = env.client.get("/arcade/mw2/fridge/bin/web/mw2mp.wasm", headers=hdrs)
@@ -332,6 +337,15 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "mw2mp.wasm" in shell.text
     assert "/arcade/mw2/fridge/" in shell.text
     assert "web_opfs_root=mw2mp" in shell.text
+    assert "--mw2mp_mod=bot_warfare" in shell.text
+    assert "--mw2x360_bots=" in shell.text
+    assert "_rex_mw2_set_bots" in shell.text
+    assert "_rex_input_set_mouse_sensitivity" in shell.text
+    assert "cozy-cs-sens.mjs" in shell.text
+    assert "com_errorMessage" in shell.text
+    assert "splitscreen_playerCount" in shell.text
+    assert "xsignin" in shell.text
+    assert "window.location.replace(lobbyUrl())" in shell.text
 
     plan_resp = env.client.get("/arcade/mw2/web/file_plan.json")
     assert plan_resp.status_code == 200
@@ -480,3 +494,93 @@ def test_mw2_websocket_relay_auth_and_frame_routing():
 
         with suppress(Exception):
             ws_a.close()
+
+
+def test_mw2_cross_room_relay_ticket_rejected_on_state_endpoints():
+    env = _make_env()
+    code_a = env.as_user("alice").post("/arcade/mw2/rooms", json={"map": "mp_rust"}).json()["code"]
+    code_b = env.as_user("bob").post("/arcade/mw2/rooms", json={"map": "mp_terminal"}).json()["code"]
+    ticket_a = env.as_user("alice").get(f"/arcade/mw2/rooms/{code_a}").json()["relay"]["ticket"]
+    # Alice joins room B too so membership alone wouldn't reject her.
+    env.as_user("alice").get(f"/arcade/mw2/rooms/{code_b}")
+
+    assert env.client.get(
+        f"/arcade/mw2/rooms/{code_b}/state",
+        headers={"X-Mw2-Relay-Ticket": ticket_a},
+    ).status_code == 401
+    assert env.client.patch(
+        f"/arcade/mw2/rooms/{code_b}/state",
+        json={"map": "mp_highrise"},
+        headers={"X-Mw2-Relay-Ticket": ticket_a},
+    ).status_code == 401
+
+
+def test_mw2_warm_prethaws_mw2_web_wasm_and_js(monkeypatch, tmp_path):
+    js_bytes = b"var Module = {};"
+    wasm_bytes = b"\x00asm\x01\x00\x00\x00mw2web"
+    web_index = {
+        "version": 1,
+        "game": "mw2",
+        "areas": {
+            "bin": {
+                "files": [
+                    {"path": "web/mw2mp.js", "size": len(js_bytes), "sha256": hashlib.sha256(js_bytes).hexdigest(), "member": "bin/web/mw2mp.js"},
+                    {"path": "web/mw2mp.wasm", "size": len(wasm_bytes), "sha256": hashlib.sha256(wasm_bytes).hexdigest(), "member": "bin/web/mw2mp.wasm"},
+                ],
+            },
+        },
+    }
+    libs = [
+        {"id": "lib-web", "app": "arcade", "label": "mw2-web-v1-4250f8b", "owner_user_id": "alice", "published_at": "2026-12-31T00:00:00Z"},
+    ]
+    files_by_lib = {
+        "lib-web": {
+            "bo1-fridge-index.json": json.dumps(web_index).encode("utf-8"),
+            "bin/web/mw2mp.js": js_bytes,
+            "bin/web/mw2mp.wasm": wasm_bytes,
+        },
+    }
+    store = _setup_fake_fridge(monkeypatch, tmp_path, libs, files_by_lib)
+    env = _make_env(store)
+    hdrs = {"X-Cozy-Fridge-Token": issue_mw2_fridge_token("alice")["token"]}
+
+    warm = env.client.post("/arcade/mw2/fridge/warm", json={"map": "mp_rust"}, headers=hdrs)
+    assert warm.status_code == 200
+    states = warm.json()["states"]
+    assert "bo1-fridge-index.json" in states
+    assert "bin/web/mw2mp.js" in states
+    assert "bin/web/mw2mp.wasm" in states
+
+
+def test_legacy_fridge_maps_ignores_x360_mw2_labels_and_keeps_legacy_pc_labels():
+    class LegacyAndX360Fridge:
+        def library(self, owner_user_id, app=None):
+            return [
+                {"id": "lib-x360-game", "label": "mw2-game-tu6-16maps", "owner_user_id": owner_user_id, "published_at": "2026-12-31T00:00:00Z"},
+                {"id": "lib-x360-web", "label": "mw2-web-v1-4250f8b", "owner_user_id": owner_user_id, "published_at": "2026-12-31T00:00:00Z"},
+                {"id": "lib-x360-tu6", "label": "mw2-tu6", "owner_user_id": owner_user_id, "published_at": "2026-12-31T00:00:00Z"},
+                {"id": "lib-x360-360", "label": "mw2-360", "owner_user_id": owner_user_id, "published_at": "2026-12-31T00:00:00Z"},
+                {"id": "lib-x360-mp", "label": "mw2mp-bin", "owner_user_id": owner_user_id, "published_at": "2026-12-31T00:00:00Z"},
+                {"id": "lib-legacy-iw5", "label": "mw2-iw5-mp-3maps", "owner_user_id": owner_user_id, "published_at": "2026-12-01T00:00:00Z"},
+                {"id": "lib-legacy-2009", "label": "mw2-2009-maps-16", "owner_user_id": owner_user_id, "published_at": "2026-12-02T00:00:00Z"},
+            ]
+
+        def members(self, library_id, cursor, limit):
+            by_lib = {
+                "lib-x360-game": ["game/mp_rust.ff"],
+                "lib-x360-web": ["game/mp_highrise.ff"],
+                "lib-x360-tu6": ["update/patch_mp.ff"],
+                "lib-x360-360": ["game/mp_afghan.ff"],
+                "lib-x360-mp": ["game/mp_estate.ff"],
+                "lib-legacy-iw5": ["zone/english/mp_dome.ff"],
+                "lib-legacy-2009": ["zone/english/mp_terminal.ff"],
+            }
+            return [{"path": p, "size": 100, "sha256": "0" * 64} for p in by_lib.get(library_id, [])]
+
+        def items_between(self, library_id, first, last):
+            return []
+
+    req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(fridge_store=LegacyAndX360Fridge())))
+    found = list_fridge_maps(req, "alice", "mw2")
+    assert sorted(found.keys()) == ["mp_dome.ff", "mp_terminal.ff"]
+    assert {asset.library_label for asset in found.values()} == {"mw2-iw5-mp-3maps", "mw2-2009-maps-16"}
