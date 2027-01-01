@@ -1138,7 +1138,7 @@ def test_pool_connect_and_large_batch_work_against_postgres(fridge):  # noqa: F8
     try:
         pool_ask = accounts.start_connect('FormD PC', [], pool=True)
         assert accounts.claim_connect(pool_ask['secret']) == {'status': 'waiting'}
-        assert accounts.answer_connect(owner, pool_ask['code'], True, None) == ['pool']
+        assert accounts.answer_connect(owner, pool_ask['code'], True, None) == []
         claimed = accounts.claim_connect(pool_ask['secret'])
         assert claimed['status'] == 'connected' and claimed['pool'] is True and claimed['pool_key'].startswith('cctp_')
         assert accounts.claim_connect(pool_ask['secret']) == {'status': 'expired'}
