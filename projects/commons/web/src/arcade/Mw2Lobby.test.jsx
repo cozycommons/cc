@@ -1,6 +1,6 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const session = { user: { id: 'u-host' }, access_token: 'jwt' };
@@ -156,24 +156,51 @@ describe('Mw2Lobby', () => {
     expect(buildMw2LaunchUrl('javascript:alert(1)', { roomCode: 'mw2-1', wsUrl: 'wss://x' })).toBeNull();
   });
 
-  it('renders all 16 MW2 maps, shows Fridge readiness, and has no stand-in engine warning', async () => {
+  it('shows the map spotlight, clean readiness status, mode cards, and all 16 map cards with quick filters', async () => {
     serve(makeRoom(true));
     open('/arcade/mw2');
 
-    expect(await screen.findByRole('radio', { name: 'Rust' })).toBeChecked();
-    const radios = screen.getAllByRole('radio');
-    expect(radios).toHaveLength(16);
-    expect(radios.map((el) => el.textContent)).toEqual(MW2_MAPS.map((m) => m.label));
-    expect(await screen.findByText(/Xbox 360 TU6\) is ready in your Cozy Fridge/)).toBeInTheDocument();
+    const spotlight = await screen.findByRole('region', { name: 'Selected match' });
+    expect(within(spotlight).getByRole('heading', { name: 'Rust' })).toBeInTheDocument();
+    expect(within(spotlight).getByText('Tiny desert oil yard built for nonstop 1v1s and quickscopes.')).toBeInTheDocument();
+    expect(within(spotlight).getByText('Team Deathmatch · 6 Regular bots · 1 player')).toBeInTheDocument();
+    expect(await within(spotlight).findByText('Ready to play')).toBeInTheDocument();
+    expect(screen.queryByText(/Xbox 360 TU6 WebGPU port/i)).toBeNull();
+    expect(screen.queryByText(/mw2-360/)).toBeNull();
     expect(screen.queryByText(/stand-in engine/i)).toBeNull();
-    expect(screen.queryByText(/Experimental/i)).toBeNull();
 
-    // Warm map files button triggers POST /arcade/mw2/fridge/warm.
-    fireEvent.click(screen.getByRole('button', { name: 'Warm map files' }));
+    // All 4 visual mode cards with plain-English descriptions.
+    const modeGroup = screen.getByRole('radiogroup', { name: 'Game mode' });
+    expect(within(modeGroup).getAllByRole('radio')).toHaveLength(4);
+    expect(within(modeGroup).getByRole('radio', { name: /Team Deathmatch/i })).toBeChecked();
+    expect(within(modeGroup).getByText('Capture and hold A, B, and C flags.')).toBeInTheDocument();
+
+    // All 16 map cards render under All (16) and filter cleanly.
+    const mapGroup = screen.getByRole('radiogroup', { name: 'Map' });
+    const allCards = within(mapGroup).getAllByRole('radio');
+    expect(allCards).toHaveLength(16);
+    expect(within(mapGroup).getByRole('radio', { name: /Rust/i })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fan Favorites' }));
+    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(6);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Small' }));
+    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(2);
+    expect(within(mapGroup).getByRole('radio', { name: /Rust/i })).toBeInTheDocument();
+    expect(within(mapGroup).getByRole('radio', { name: /Scrapyard/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Large' }));
+    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(5);
+
+    fireEvent.click(screen.getByRole('button', { name: 'All (16)' }));
+    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(16);
+
+    // Preload map button triggers POST /arcade/mw2/fridge/warm.
+    fireEvent.click(screen.getByRole('button', { name: 'Preload map' }));
     await waitFor(() => expect(calls).toContainEqual(['POST', 'mw2/fridge/warm', { map: 'mp_rust' }]));
   });
 
-  it('configures Bot Warfare, split-screen, and launches to /arcade/mw2/web/', async () => {
+  it('configures mode, map, bots, skill, and split-screen via visual controls and launches via Play Now', async () => {
     const created = makeRoom(true, {
       settings: {
         map: 'mp_highrise',
@@ -189,13 +216,37 @@ describe('Mw2Lobby', () => {
     serve(created);
     const navigateTo = open('/arcade/mw2');
 
-    fireEvent.click(await screen.findByRole('radio', { name: 'Highrise' }));
-    fireEvent.change(screen.getByLabelText('Gametype'), { target: { value: 'sd' } });
-    fireEvent.change(screen.getByLabelText('Bot Warfare bots'), { target: { value: '0' } });
-    expect(screen.getByLabelText('Bot difficulty')).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Couch split-screen'), { target: { value: '2' } });
+    const mapGroup = await screen.findByRole('radiogroup', { name: 'Map' });
+    fireEvent.click(within(mapGroup).getByRole('radio', { name: /Highrise/i }));
 
-    const playBtn = screen.getByRole('button', { name: 'Play in Browser' });
+    const spotlight = screen.getByRole('region', { name: 'Selected match' });
+    expect(within(spotlight).getByRole('heading', { name: 'Highrise' })).toBeInTheDocument();
+    expect(within(spotlight).getByText('Twin office towers, rooftop helipad, and cross-map sniper sightlines.')).toBeInTheDocument();
+
+    const modeGroup = screen.getByRole('radiogroup', { name: 'Game mode' });
+    fireEvent.click(within(modeGroup).getByRole('radio', { name: /Search & Destroy/i }));
+
+    const botsGroup = screen.getByRole('radiogroup', { name: 'AI Bots' });
+    expect(within(botsGroup).getAllByRole('radio').map((el) => el.textContent)).toEqual(['None', '1', '2', '4', '6', '8', '10']);
+    fireEvent.click(within(botsGroup).getByRole('radio', { name: '1' }));
+    expect(within(spotlight).getByText('Search & Destroy · 1 Regular bot · 1 player')).toBeInTheDocument();
+    fireEvent.click(within(botsGroup).getByRole('radio', { name: '2' }));
+    expect(within(spotlight).getByText('Search & Destroy · 2 Regular bots · 1 player')).toBeInTheDocument();
+    fireEvent.click(within(botsGroup).getByRole('radio', { name: 'None' }));
+
+    expect(within(spotlight).getByText('Search & Destroy · No bots · Friends only')).toBeInTheDocument();
+
+    // Bot Skill items disable cleanly when None is selected.
+    const skillGroup = screen.getByRole('radiogroup', { name: 'Bot Skill' });
+    for (const item of within(skillGroup).getAllByRole('radio')) {
+      expect(item).toHaveAttribute('data-disabled');
+    }
+
+    const splitGroup = screen.getByRole('radiogroup', { name: 'Players on this screen' });
+    fireEvent.click(within(splitGroup).getByRole('radio', { name: '2P Split' }));
+    expect(within(spotlight).getByText('Search & Destroy · No bots · 2 players')).toBeInTheDocument();
+
+    const playBtn = screen.getByRole('button', { name: 'Play Now' });
     await waitFor(() => expect(playBtn).toBeEnabled());
     fireEvent.click(playBtn);
 
@@ -213,6 +264,7 @@ describe('Mw2Lobby', () => {
     const launched = new URL(navigateTo.mock.calls[0][0]);
     expect(launched.pathname).toBe('/arcade/mw2/web/');
     expect(launched.searchParams.get('map')).toBe('mp_highrise');
+    expect(launched.searchParams.get('gametype')).toBe('sd');
     expect(launched.searchParams.get('bots')).toBe('0');
     expect(launched.searchParams.get('local_players')).toBe('2');
     expect(launched.searchParams.get('splitscreen')).toBe('1');
@@ -224,8 +276,10 @@ describe('Mw2Lobby', () => {
     rooms = [existing];
     const navigateTo = open('/arcade/mw2');
 
-    fireEvent.change(await screen.findByLabelText('Couch split-screen'), { target: { value: '2' } });
-    const playBtn = screen.getByRole('button', { name: 'Play in Browser' });
+    const splitGroup = await screen.findByRole('radiogroup', { name: 'Players on this screen' });
+    fireEvent.click(within(splitGroup).getByRole('radio', { name: '2P Split' }));
+
+    const playBtn = screen.getByRole('button', { name: 'Play Now' });
     await waitFor(() => expect(playBtn).toBeEnabled());
     fireEvent.click(playBtn);
 
@@ -243,30 +297,66 @@ describe('Mw2Lobby', () => {
     expect(calls.some(([method, path]) => method === 'POST' && path === 'mw2/rooms')).toBe(false);
   });
 
-  it('joins an existing room as a guest and shows native mw2mp.exe desktop instructions', async () => {
+  it('joins an existing room as a guest and shows the Windows PC App tab', async () => {
     serve(makeRoom(false));
     const navigateTo = open('/arcade/mw2/mw2-a1b2c3');
 
-    expect(await screen.findByRole('heading', { name: 'Rust · Team Deathmatch' })).toBeInTheDocument();
+    const spotlight = await screen.findByRole('region', { name: 'Selected match' });
+    expect(within(spotlight).getByRole('heading', { name: 'Rust' })).toBeInTheDocument();
+    expect(within(spotlight).getByText('Host’s Match')).toBeInTheDocument();
+    expect(within(spotlight).getByText(/Team Deathmatch · 6 Regular bots · 2 players/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Leave room' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Desktop (mw2mp.exe)' }));
-    expect(await screen.findByRole('heading', { name: 'Native Windows (mw2mp.exe)' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Windows PC App' }));
+    expect(await screen.findByRole('heading', { name: 'Windows PC App (mw2mp.exe)' })).toBeInTheDocument();
     expect(screen.getByText(/--net_cozy_relay_url=/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('tab', { name: 'Play' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Play in Browser' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Play Now' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     const launched = new URL(navigateTo.mock.calls[0][0]);
     expect(launched.searchParams.get('match')).toBe('join');
   });
 
-  it('disables browser play when no Xbox 360 MW2 Fridge library is present', async () => {
+  it('disables Play Now and shows Fridge setup help when no MW2 Fridge library is present', async () => {
     serve(null);
     fridgeStatus = { ready: false, reason: 'no_mw2_library', expected_labels: ['mw2-web', 'mw2-game', 'mw2-tu6', 'mw2-360'] };
     open('/arcade/mw2');
 
     expect(await screen.findByText(/not in your Cozy Fridge yet/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Play in Browser' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Play Now' })).toBeDisabled();
+  });
+
+  it('keeps keyboard focus on radio options while a host setting PATCH is in flight', async () => {
+    const room = makeRoom(true);
+    let resolvePatch;
+    vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
+      const path = url.replace('https://api.example.test/arcade/', '');
+      if (path === 'mw2/meta') return Response.json(META);
+      if (path === 'mw2/fridge/status') return Response.json({ ready: true });
+      if (path === 'mw2/rooms/mw2-a1b2c3' && method === 'GET') return Response.json(room);
+      if (path === 'mw2/rooms/mw2-a1b2c3' && method === 'PATCH') {
+        const patch = JSON.parse(body);
+        return new Promise((resolve) => {
+          resolvePatch = () => resolve(Response.json({ ...room, settings: { ...room.settings, ...patch } }));
+        });
+      }
+      return Response.json({});
+    }));
+
+    open('/arcade/mw2/mw2-a1b2c3');
+    const modeGroup = await screen.findByRole('radiogroup', { name: 'Game mode' });
+    const domRadio = within(modeGroup).getByRole('radio', { name: /Domination/i });
+
+    domRadio.focus();
+    fireEvent.click(domRadio);
+
+    await waitFor(() => expect(modeGroup).toHaveAttribute('data-disabled'));
+    expect(domRadio).not.toHaveAttribute('disabled');
+    expect(domRadio).toHaveFocus();
+
+    resolvePatch();
+    await waitFor(() => expect(modeGroup).not.toHaveAttribute('data-disabled'));
+    expect(domRadio).toHaveFocus();
   });
 });
