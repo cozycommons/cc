@@ -57,11 +57,32 @@ are estimates. Coverage on the five measured bath logs fell below nominal.
 
 Every cooking page can set alarms in the phone's own calendar, which rings with the page
 closed and needs no account. They come from
-[`GET /sousvide/alarm.ics`](cozy-sous-vide.md). Fish and frozen steak have a button for when
-the food goes in (`CookClock.jsx`). It keeps the start and the moments in the browser for up to
-6 hours, and rings when to start checking and at the likely time, with no early warning because
-these cooks are short. A roast rings at the planned pull and 10 minutes before. Alarms are set
-once: a live pull estimate or a changed plan does not move them.
+[`GET /sousvide/alarm.ics`](cozy-sous-vide.md). Fish and frozen steak ring at the next poke and
+at the likely time, with no early warning because these cooks are short. A roast under 300 °F
+rings at the planned pull and 10 minutes before. An alarm stays where it was set: a later poke
+or live estimate does not move it.
+
+## The poke game
+
+Fish and frozen steak are one game (`PokeGame.jsx`). You set the thickness by dragging the
+character, put it in, and it asks to be poked with a thermometer. It ends with a last poke
+after a 5 minute rest: under the doneness, the food goes back in. Each page passes its own
+settings (`FishApp.jsx`, `FrozenApp.jsx`), and `Blobs.jsx` draws the characters, colored by the
+temperature of each layer. The cook stays in the browser for up to 6 hours.
+
+The plan alone is a weak guess, so `poke.js` simulates 90 fish or 60 steaks across the ranges
+below, plus 8 % either way on the thickness. A reading weights them by how well they match
+(2 °C of error allowed), and the next poke is asked for when the earliest tenth would be
+ready. If none fits within 6 °C, the page asks about the tip and gives no time.
+
+In simulated cooks the estimate didn't hold, one reading cut the typical miss from 2.5 to
+0.8 minutes for a 1½″ fish and from 1.4 to 0.3 for a 1″ frozen steak (`poke.test.js` checks that
+it at least halves). That assumes the model's shape is right. No real cook has tested it. The
+first poke comes at 60 % of the earliest likely finish for fish and 90 % for steak, whose middle
+is often still frozen before that.
+
+A single rule, 12 minutes × inches^1.5, is within about 10 % of the plan for a whole fish or a
+frozen steak. The simulation earns its keep only with a reading.
 
 ## Visits and problems
 
@@ -98,11 +119,12 @@ water. Two constants carry everything the bath never needed:
   250 °F comes out about 15 % longer than recipes say. Recipes disagree with
   each other by about 2× on steaks.
 
-Known limit: a hot oven (300 °F and up) comes out too slow and too pink at the
-edge. A real surface dries there and climbs toward boiling. A plateau that rises
+Known limit: a hot oven (300 °F and up) comes out far too slow and too pink at the
+edge: 186 minutes for a 7 lb rib roast at 325 °F, where published charts give about 105.
+The page shows no time, chart or alarm from 300 °F, only the pull temperature. A real surface dries there and climbs toward boiling. A plateau that rises
 with the oven fixes the times, but brings carryover back to 25 to 35 °F (tried
 in November 2026). The likely missing piece is evaporative cooling during the
-rest. Until that's modelled, the page calls hot-oven times and gray bands rough.
+rest. Below that, the page warns when the center stays under 130 °F for more than 4 hours.
 
 Targets stop at 145 °F (`MAX_TARGET_C`). Past that, the surface plateau would cap
 the center.
@@ -149,10 +171,9 @@ is refused. The table is server-only: RLS on, no grants to `anon` or
 
 `/chefs/frozen` takes a boneless steak's thickness and a doneness. Below 1½″ it
 gives the pan schedule: two minutes a side, then a flip every minute on high heat.
-It leads with the temperature to pull at, because the time varies too much from
-one pan and steak to the next. From 1½″ it switches to 90 seconds a side and a
+The time varies too much from one pan and steak to the next to trust without a poke. From 1½″ it switches to 90 seconds a side and a
 275 °F oven, pulling 5 °F short, and doesn't predict the oven time. The method
-and the gochujang butter come from
+comes from
 [@ash.atethat's video](https://www.tiktok.com/@ash.atethat/video/7724859792476392718).
 The video gives no thickness, total time or temperature.
 
@@ -183,10 +204,9 @@ No published log of a frozen steak cooked only in a pan was found. Known limits:
 ## Whole roast fish
 
 `/chefs/fish` takes a whole or butterflied fish's thickest part and a doneness, and
-gives the temperature to pull at, a time range at 425 °F and where to put the
-thermometer. The method and the two toppings come from
+gives the temperature to pull at and a time at 425 °F. The method comes from
 [@brickitybrick.cooks' video](https://www.tiktok.com/@brickitybrick.cooks/video/7720382056894663950),
-which gives no amounts, roasting times or temperature for the fish.
+which gives no roasting times or temperature for the fish.
 
 `projects/commons/web/src/chefs/fish.js` conducts heat from the surface to the center.
 A plan takes about a millisecond, so it runs in the page. The constants:
@@ -264,8 +284,8 @@ include a dry-rest control and the probe protocol needed before switching defaul
 
 - Sous vide cooks (`sousvide.cooks`) can join `chefs_cooks` with
   `technique='sousvide'` and the bath as `equipment`, with no migration.
-- From frozen: predict the oven finish, log a thermometer to tune the pan, add a flip timer,
-  and cover bone-in steaks and other cuts.
-- Fish: other oven temperatures, fillets, foil or salt crusts, and a thermometer log.
+- Cook a real fish and a real frozen steak with the poke game and compare its times.
+- From frozen: predict the oven finish, remember the pan between cooks, and cover bone-in steaks.
+- Fish: other oven temperatures, fillets, and foil or salt crusts.
 - Microwave: the same solver with a heat source inside the outer 1 to 2 cm, a
   water-test wattage calibration, and standing time.

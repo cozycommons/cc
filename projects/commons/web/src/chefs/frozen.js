@@ -4,6 +4,7 @@
 // Heat flows through the thickness only. Each layer is tracked by its heat content, so the
 // layers that are still thawing soak up heat without warming. docs/cozy-chefs.md lists where
 // each constant comes from and frozenEvidence.js how far the model is from measured cooks.
+import { SAMPLE_MIN, misread, spread } from './poke.js';
 
 const FREEZING_C = -1.7;
 const DENSITY = 1050;
@@ -19,7 +20,11 @@ const FREEZER_C = -18;
 // under a very hot pan is driven toward. Both vary from cook to cook, so a plan runs every
 // corner of the ranges and shows the spread.
 export const TYPICAL = { alpha: 1.8, panC: 130 };
-const VARIANTS = [1.2, 2.4].flatMap((alpha) => [115, 150].map((panC) => ({ alpha, panC })));
+const ALPHA = [1.2, 2.4];
+const PAN_C = [115, 150];
+const VARIANTS = ALPHA.flatMap((alpha) => PAN_C.map((panC) => ({ alpha, panC })));
+const LAYERS = 8; // kept in a curve, averaged over the two sides
+const HOTTEST_C = 75; // well past done: where a curve stops
 const PAN_H = 400;
 
 export const FIRST_SIDE_S = 120;
@@ -132,6 +137,24 @@ function cookTo(mm, coreC, meat, each) {
     each?.(slab);
   }
   return slab;
+}
+
+const between = ([lo, hi], u) => lo + u * (hi - lo);
+
+// Steaks that could be the one in the pan, as poke.js curves.
+export function frozenCurves({ mm }, count = 60) {
+  const middle = (NODES - 1) / 2;
+  const layers = ({ temperature: t }) => Array.from({ length: LAYERS }, (_, i) => {
+    const out = Math.round(i * middle / (LAYERS - 1));
+    return (t[middle - out] + t[middle + out]) / 2;
+  });
+  return spread(count).map(([spreads, pan, thickness]) => {
+    const curve = [Array.from({ length: LAYERS }, () => FREEZER_C)];
+    cookTo(misread(mm, thickness), HOTTEST_C, { alpha: between(ALPHA, spreads), panC: between(PAN_C, pan) }, (slab) => {
+      if (slab.seconds % (SAMPLE_MIN * 60) === 0) curve.push(layers(slab));
+    });
+    return curve;
+  });
 }
 
 export function frozenPlan({ mm, targetC }) {

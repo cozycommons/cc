@@ -4,6 +4,7 @@
 // sides help: 0 for a wide flat piece heated from top and bottom only, 1 for a round one. A side
 // at right angles adds (thickness / width)², Pham's shape factor for freezing and thawing foods.
 // docs/cozy-chefs.md lists where each constant comes from and fishEvidence.js the measured cooks.
+import { SAMPLE_MIN, misread, spread } from './poke.js';
 
 // Cod, as measured by Skipnes et al. (2007).
 export const COD = { k: 0.515, heat: 3650 * 1060 }; // W/(m·K), J/(m³·K)
@@ -12,6 +13,8 @@ const NODES = 16; // center to surface
 const BOILING_C = 100;
 const FRIDGE_C = 4;
 const LIMIT_S = 3 * 3600;
+const LAYERS = NODES / 2; // kept in a curve
+const HOTTEST_C = 80; // well past done: where a curve stops
 
 export const OVEN_C = (425 - 32) / 1.8;
 // Oven to fish, W/(m²·K). A still oven, and the ends of the range: a weak one and a strong fan.
@@ -19,7 +22,8 @@ const H = { typical: 30, slow: 18, fast: 55 };
 // A whole fish is anything from a flounder to a round, slim one. A butterflied one is flat.
 const NARROW = { whole: { typical: 0.25, slow: 0, fast: 0.5 }, butterflied: { typical: 0, slow: 0, fast: 0 } };
 
-export function minutesTo(goalC, { mm, narrow, startC = FRIDGE_C, ovenC, h, meat = COD }) {
+// `each` sees every step: the seconds so far and the temperatures, center first.
+export function minutesTo(goalC, { mm, narrow, startC = FRIDGE_C, ovenC, h, meat = COD }, each) {
   const radius = mm / 2000;
   const dr = radius / (NODES - 1);
   const last = NODES - 1;
@@ -44,8 +48,22 @@ export function minutesTo(goalC, { mm, narrow, startC = FRIDGE_C, ovenC, h, meat
     const oven = surface < BOILING_C ? h * (ovenC - surface) : 0;
     temperature[last] += dt * (area(radius) * oven - into) / mass[last];
     seconds += dt;
+    each?.(seconds, temperature);
   }
   return seconds / 60;
+}
+
+// Fish that could be the one in the oven, as poke.js curves: weak to strong ovens, flat to round.
+export function fishCurves({ mm, cut }, count = 90) {
+  const { slow, fast } = NARROW[cut];
+  return spread(count).map(([heat, shape, thickness]) => {
+    const curve = [Array.from({ length: LAYERS }, () => FRIDGE_C)];
+    minutesTo(HOTTEST_C, { mm: misread(mm, thickness), narrow: slow + shape * (fast - slow), ovenC: OVEN_C,
+      h: H.slow * (H.fast / H.slow) ** heat }, (seconds, temperature) => {
+      if (seconds >= curve.length * SAMPLE_MIN * 60) curve.push(Array.from({ length: LAYERS }, (_, i) => temperature[2 * i + 1 - (i === 0)]));
+    });
+    return curve;
+  });
 }
 
 export function fishPlan({ mm, cut, pullC }) {
