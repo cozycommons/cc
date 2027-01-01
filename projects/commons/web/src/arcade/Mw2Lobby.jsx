@@ -18,27 +18,37 @@ import {
 import { useCouchGamepads } from './useCouchGamepads.js';
 import { withMouse } from './mouse.js';
 import {
+  DEFAULT_BARRACKS,
   DEFAULT_CLASSES,
   defaultMw2Loadout,
   formatTaggedName,
   getCallsignTitle,
+  getPrestigeInfo,
+  getRankTitle,
+  getRankXpProgress,
+  getWeaponCamo,
   loadMw2Loadout,
   normalizeMw2Loadout,
+  recordLaunchedMatch,
   saveMw2Loadout,
   sortedKillstreaks,
   summarizeClass,
   toggleKillstreak,
 } from './mw2Loadout.js';
 import {
+  BarracksPanel,
   CallsignPanel,
   CreateAClassPanel,
   KillstreaksPanel,
   Mw2CallsignCard,
   Mw2Emblem,
+  Mw2PrestigeBadge,
 } from './Mw2Customization.jsx';
 import {
   isMw2SfxEnabled,
   playConfirm,
+  playEquip,
+  playMapCycle,
   playTick,
   setMw2SfxEnabled,
 } from './mw2Sfx.js';
@@ -68,22 +78,22 @@ const EXPECTED_FRIDGE_LABELS = ['mw2-web', 'mw2-game', 'mw2-tu6', 'mw2-360'];
 const MAX_VISIBLE_BOT_ROWS = 6;
 
 export const MW2_MAPS = [
-  { id: 'mp_rust', label: 'Rust' },
-  { id: 'mp_terminal', label: 'Terminal' },
-  { id: 'mp_highrise', label: 'Highrise' },
-  { id: 'mp_boneyard', label: 'Scrapyard' },
-  { id: 'mp_favela', label: 'Favela' },
-  { id: 'mp_afghan', label: 'Afghan' },
-  { id: 'mp_estate', label: 'Estate' },
-  { id: 'mp_nightshift', label: 'Skidrow' },
-  { id: 'mp_quarry', label: 'Quarry' },
-  { id: 'mp_checkpoint', label: 'Karachi' },
-  { id: 'mp_rundown', label: 'Rundown' },
-  { id: 'mp_derail', label: 'Derail' },
-  { id: 'mp_subbase', label: 'Sub Base' },
-  { id: 'mp_underpass', label: 'Underpass' },
-  { id: 'mp_brecourt', label: 'Wasteland' },
-  { id: 'mp_invasion', label: 'Invasion' },
+  { id: 'mp_rust', label: 'Rust', callouts: ['Oil Tower', 'Pipe', 'Container', 'Fuel Tank'] },
+  { id: 'mp_terminal', label: 'Terminal', callouts: ['Plane Cabin', 'Security', 'Burger Town', 'Cockpit'] },
+  { id: 'mp_highrise', label: 'Highrise', callouts: ['Helipad', 'Crane', 'Sub-Basement', 'Offices'] },
+  { id: 'mp_boneyard', label: 'Scrapyard', callouts: ['Fuselage', 'Warehouse', 'Loading Dock', 'Tail Section'] },
+  { id: 'mp_favela', label: 'Favela', callouts: ['Barber Shop', 'Soccer Field', 'Rooftops', 'Butcher Alley'] },
+  { id: 'mp_afghan', label: 'Afghan', callouts: ['C-130 Crash', 'Bunker', 'Poppy Field', 'Cliffside'] },
+  { id: 'mp_estate', label: 'Estate', callouts: ['Main Lodge', 'Boathouse', 'Greenhouse', 'Power Station'] },
+  { id: 'mp_nightshift', label: 'Skidrow', callouts: ['Tunnel', 'Laundry Room', 'Playground', 'Center Hall'] },
+  { id: 'mp_quarry', label: 'Quarry', callouts: ['Catwalk', 'Stone Blocks', 'Loading Bay', 'Office Ridge'] },
+  { id: 'mp_checkpoint', label: 'Karachi', callouts: ['Market Square', 'Bus Yard', 'Bridge', 'Hotel Roof'] },
+  { id: 'mp_rundown', label: 'Rundown', callouts: ['Center Bridge', 'Gas Station', 'Courtyard', 'Church'] },
+  { id: 'mp_derail', label: 'Derail', callouts: ['Wrecked Train', 'Warehouse', 'Gas Station', 'Snow Ridge'] },
+  { id: 'mp_subbase', label: 'Sub Base', callouts: ['Drydock', 'Submarine', 'Control Room', 'Snow Roofs'] },
+  { id: 'mp_underpass', label: 'Underpass', callouts: ['Overpass', 'Warehouse', 'Muddy Creek', 'Guard Tower'] },
+  { id: 'mp_brecourt', label: 'Wasteland', callouts: ['Center Bunker', 'Trench', 'Cemetery', 'Hedge Row'] },
+  { id: 'mp_invasion', label: 'Invasion', callouts: ['Palace', 'Embassy', 'Gas Station', 'Bridge'] },
 ];
 
 const MW2_MAP_IMAGES = {
@@ -111,6 +121,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Oil Yard',
     biome: 'desert',
     favorite: true,
+    callouts: ['Oil Tower', 'Pipe', 'Container', 'Fuel Tank'],
     description: 'Tiny desert oil yard built for nonstop 1v1s and quickscopes.',
   },
   mp_terminal: {
@@ -118,6 +129,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Airport',
     biome: 'airport',
     favorite: true,
+    callouts: ['Plane Cabin', 'Security', 'Burger Town', 'Cockpit'],
     description: 'Iconic airport concourse, cockpit choke points, and tarmac lanes.',
   },
   mp_highrise: {
@@ -125,6 +137,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Rooftops',
     biome: 'rooftop',
     favorite: true,
+    callouts: ['Helipad', 'Crane', 'Sub-Basement', 'Offices'],
     description: 'Twin office towers, rooftop helipad, and cross-map sniper sightlines.',
   },
   mp_boneyard: {
@@ -132,6 +145,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Airplane Graveyard',
     biome: 'desert',
     favorite: true,
+    callouts: ['Fuselage', 'Warehouse', 'Loading Dock', 'Tail Section'],
     description: 'Fast-paced fuselage lanes and tight warehouse flanks.',
   },
   mp_favela: {
@@ -139,6 +153,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Tight Alleys',
     biome: 'favela',
     favorite: true,
+    callouts: ['Barber Shop', 'Soccer Field', 'Rooftops', 'Butcher Alley'],
     description: 'Vertical hillside alleys, rooftops, and close-quarters ambushes.',
   },
   mp_afghan: {
@@ -146,6 +161,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Crash Site',
     biome: 'desert',
     favorite: true,
+    callouts: ['C-130 Crash', 'Bunker', 'Poppy Field', 'Cliffside'],
     description: 'C-130 desert crater ringed by bunker cliffs and poppy fields.',
   },
   mp_estate: {
@@ -153,6 +169,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Woods & Cabin',
     biome: 'forest',
     favorite: false,
+    callouts: ['Main Lodge', 'Boathouse', 'Greenhouse', 'Power Station'],
     description: 'Hillside lodge overlooking forested approaches and a boathouse.',
   },
   mp_nightshift: {
@@ -160,6 +177,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Urban Flats',
     biome: 'urban',
     favorite: false,
+    callouts: ['Tunnel', 'Laundry Room', 'Playground', 'Center Hall'],
     description: 'Run-down apartments, central corridor fights, and alley flanks.',
   },
   mp_quarry: {
@@ -167,6 +185,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Stone Pit',
     biome: 'urban',
     favorite: false,
+    callouts: ['Catwalk', 'Stone Blocks', 'Loading Bay', 'Office Ridge'],
     description: 'Multi-level limestone blocks, industrial catwalks, and loading bays.',
   },
   mp_checkpoint: {
@@ -174,6 +193,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Market Rooftops',
     biome: 'favela',
     favorite: false,
+    callouts: ['Market Square', 'Bus Yard', 'Bridge', 'Hotel Roof'],
     description: 'Layered brick courtyards, rooftops, and tight street corners.',
   },
   mp_rundown: {
@@ -181,6 +201,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'River Bridges',
     biome: 'forest',
     favorite: false,
+    callouts: ['Center Bridge', 'Gas Station', 'Courtyard', 'Church'],
     description: 'Village split by a canal with three contested bridge crossings.',
   },
   mp_derail: {
@@ -188,6 +209,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Snow Train',
     biome: 'snow',
     favorite: false,
+    callouts: ['Wrecked Train', 'Warehouse', 'Gas Station', 'Snow Ridge'],
     description: 'Wrecked freight train across a wide snowy valley for long-range fights.',
   },
   mp_subbase: {
@@ -195,6 +217,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Snowy Docks',
     biome: 'snow',
     favorite: false,
+    callouts: ['Drydock', 'Submarine', 'Control Room', 'Snow Roofs'],
     description: 'Russian naval yard with submarine drydocks and snowy roofs.',
   },
   mp_underpass: {
@@ -202,6 +225,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Rainy Highway',
     biome: 'rain',
     favorite: false,
+    callouts: ['Overpass', 'Warehouse', 'Muddy Creek', 'Guard Tower'],
     description: 'Overcast viaducts, muddy embankments, and elevated sightlines.',
   },
   mp_brecourt: {
@@ -209,6 +233,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Open Snipers',
     biome: 'forest',
     favorite: false,
+    callouts: ['Center Bunker', 'Trench', 'Cemetery', 'Hedge Row'],
     description: 'Wide grassy fields, sniper hedges, and a frantic center bunker.',
   },
   mp_invasion: {
@@ -216,6 +241,7 @@ const MW2_MAP_DETAILS = {
     subtitle: 'Desert Town',
     biome: 'desert',
     favorite: false,
+    callouts: ['Palace', 'Embassy', 'Gas Station', 'Bridge'],
     description: 'Bombed-out city streets, palace courtyard, and clear lane control.',
   },
 };
@@ -225,6 +251,7 @@ const DEFAULT_MAP_DETAIL = {
   subtitle: 'Classic Map',
   biome: 'urban',
   favorite: false,
+  callouts: ['Alpha', 'Bravo', 'Charlie', 'Overlook'],
   description: 'Classic Modern Warfare 2 multiplayer battleground.',
 };
 
@@ -245,6 +272,146 @@ const MAP_FILTERS = [
 
 const BOT_PRESETS = [0, 1, 2, 4, 6, 8, 10];
 
+const CLASSIC_PRESETS = [
+  {
+    id: '1v1-rust-quickscopes',
+    label: '1v1 Rust Quickscopes',
+    detail: 'Rust · FFA · 1 Veteran Bot',
+    patch: { map: 'mp_rust', gametype: 'dm', bots: 1, bot_difficulty: 'veteran' },
+    localPlayers: 1,
+  },
+  {
+    id: '6v6-terminal-tdm',
+    label: '6v6 Terminal TDM',
+    detail: 'Terminal · TDM · 10 Regular',
+    patch: { map: 'mp_terminal', gametype: 'war', bots: 10, bot_difficulty: 'regular' },
+    localPlayers: 1,
+  },
+  {
+    id: 'highrise-snipers',
+    label: 'Highrise Snipers',
+    detail: 'Highrise · TDM · 6 Hardened',
+    patch: { map: 'mp_highrise', gametype: 'war', bots: 6, bot_difficulty: 'hardened' },
+    localPlayers: 1,
+  },
+  {
+    id: 'favela-domination',
+    label: 'Favela Domination',
+    detail: 'Favela · Dom · 8 Hardened',
+    patch: { map: 'mp_favela', gametype: 'dom', bots: 8, bot_difficulty: 'hardened' },
+    localPlayers: 1,
+  },
+  {
+    id: '4p-split-screen',
+    label: '4P Split-Screen',
+    detail: 'Rust · 4P Couch · 4 Bots',
+    patch: { map: 'mp_rust', gametype: 'dm', bots: 4, bot_difficulty: 'regular' },
+    localPlayers: 4,
+  },
+];
+
+const TF141_BOTS = [
+  {
+    id: 'ghost-141',
+    name: 'Ghost_141',
+    prestige: 10,
+    rank: 70,
+    callsign: { clanTag: '141', titleId: 'ghost-141', emblemId: 'prestige-skull' },
+    favoriteClass: 'ACR (Red Tiger) · Cold-Blooded Pro · Ninja Pro',
+  },
+  {
+    id: 'soap-mactavish',
+    name: 'Soap_MacTavish',
+    prestige: 7,
+    rank: 70,
+    callsign: { clanTag: '141', titleId: 'task-force', emblemId: 'crossed-knives' },
+    favoriteClass: 'M4A1 (Woodland) · Sleight of Hand Pro · Commando Pro',
+  },
+  {
+    id: 'capt-price',
+    name: 'Capt_Price',
+    prestige: 9,
+    rank: 70,
+    callsign: { clanTag: 'SAS', titleId: 'veteran', emblemId: 'star' },
+    favoriteClass: 'SCAR-H (Fall) · Stopping Power Pro · SitRep Pro',
+  },
+  {
+    id: 'roach-tf141',
+    name: 'Roach_TF141',
+    prestige: 4,
+    rank: 58,
+    callsign: { clanTag: '141', titleId: 'snow-patrol', emblemId: 'shield' },
+    favoriteClass: 'FAMAS (Arctic) · Marathon Pro · Steady Aim Pro',
+  },
+  {
+    id: 'sandman-141',
+    name: 'Sandman_141',
+    prestige: 5,
+    rank: 64,
+    callsign: { clanTag: 'DLTA', titleId: 'airborne', emblemId: 'wings' },
+    favoriteClass: 'TAR-21 (Desert) · Scavenger Pro · Stopping Power Pro',
+  },
+  {
+    id: 'frost-delta',
+    name: 'Frost_Delta',
+    prestige: 3,
+    rank: 51,
+    callsign: { clanTag: 'DLTA', titleId: 'terminal-velocity', emblemId: 'crosshair' },
+    favoriteClass: 'UMP45 (Urban) · Marathon Pro · Ninja Pro',
+  },
+];
+
+const SPETSNAZ_BOTS = [
+  {
+    id: 'makarov-ru',
+    name: 'Makarov_RU',
+    prestige: 10,
+    rank: 70,
+    callsign: { clanTag: 'USSR', titleId: 'ac130-above', emblemId: 'ac130-gunship' },
+    favoriteClass: 'FAMAS (Fall) · Stopping Power Pro · Hardline Pro',
+  },
+  {
+    id: 'yuri-spetsnaz',
+    name: 'Yuri_Spetsnaz',
+    prestige: 6,
+    rank: 66,
+    callsign: { clanTag: 'SPZ', titleId: 'headshots', emblemId: 'skull' },
+    favoriteClass: 'UMP45 (Red Tiger) · Lightweight Pro · Ninja Pro',
+  },
+  {
+    id: 'viktor-z',
+    name: 'Viktor_Z',
+    prestige: 8,
+    rank: 70,
+    callsign: { clanTag: 'RU', titleId: 'intervention', emblemId: 'radiation' },
+    favoriteClass: 'Intervention (Blue Tiger) · Sleight of Hand Pro · Steady Aim Pro',
+  },
+  {
+    id: 'volk-ru',
+    name: 'Volk_RU',
+    prestige: 4,
+    rank: 54,
+    callsign: { clanTag: 'SPZ', titleId: 'favela-runner', emblemId: 'harrier-jet' },
+    favoriteClass: 'SCAR-H (Digital) · Cold-Blooded Pro · SitRep Pro',
+  },
+  {
+    id: 'kamarov-77',
+    name: 'Kamarov_77',
+    prestige: 2,
+    rank: 47,
+    callsign: { clanTag: 'RU77', titleId: 'clutch', emblemId: 'helicopter' },
+    favoriteClass: 'MP5K (Urban) · Marathon Pro · Commando Pro',
+  },
+  {
+    id: 'nikolai-air',
+    name: 'Nikolai_Air',
+    prestige: 5,
+    rank: 62,
+    callsign: { clanTag: 'AIR', titleId: 'prestige-master', emblemId: 'wings' },
+    favoriteClass: 'M4A1 (Digital) · Bling Pro · Hardline Pro',
+  },
+];
+
 const MENU_ITEMS = [
   { id: 'lobby', label: 'Lobby' },
   { id: 'map-mode', label: 'Map & Mode' },
@@ -252,6 +419,7 @@ const MENU_ITEMS = [
   { id: 'classes', label: 'Create a Class' },
   { id: 'killstreaks', label: 'Killstreaks' },
   { id: 'callsign', label: 'Callsign' },
+  { id: 'barracks', label: 'Barracks' },
   { id: 'controls', label: 'Controls' },
   { id: 'desktop', label: 'PC App' },
 ];
@@ -387,6 +555,7 @@ function enrichMap(map) {
     ...MW2_MAP_DETAILS[map.id],
     image: MW2_MAP_IMAGES[map.id] || mapUrban,
     ...map,
+    callouts: map.callouts || MW2_MAP_DETAILS[map.id]?.callouts || DEFAULT_MAP_DETAIL.callouts,
   };
 }
 
@@ -501,6 +670,29 @@ function SplitScreenPicker({
   );
 }
 
+function PresetStrip({ disabled, onApply, activePresetId = '' }) {
+  return (
+    <div className="mw2-preset-wrap">
+      <span className="mw2-preset-kicker">Classic MW2 Presets</span>
+      <div className="mw2-preset-bar" role="group" aria-label="Classic MW2 presets">
+        {CLASSIC_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            className="mw2-preset-btn"
+            aria-pressed={activePresetId === preset.id}
+            disabled={disabled}
+            onClick={() => onApply(preset)}
+          >
+            <strong>{preset.label}</strong>
+            <span>{preset.detail}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }) {
   const { code = '' } = useParams();
   const navigate = useNavigate();
@@ -517,6 +709,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const [localPlayers, setLocalPlayers] = useState(1);
   const [mapFilter, setMapFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('lobby');
+  const [selectedRosterKey, setSelectedRosterKey] = useState(null);
   const [sfxEnabled, setSfxEnabled] = useState(() => isMw2SfxEnabled());
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [loadout, setLoadout] = useState(() => (account ? loadMw2Loadout(account) : defaultMw2Loadout()));
@@ -588,6 +781,11 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   }, []);
 
   const enrichedMaps = useMemo(() => rules.maps.map(enrichMap), [rules.maps]);
+
+  const mapLabelById = useMemo(
+    () => Object.fromEntries(enrichedMaps.map((m) => [m.id, m.label])),
+    [enrichedMaps],
+  );
 
   const filteredMaps = useMemo(() => {
     if (mapFilter === 'favorites') return enrichedMaps.filter((m) => m.favorite);
@@ -739,8 +937,10 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     }
   }, [fridgeReady, warming, request, settings.map, selectedMap.label]);
 
-  function change(patch) {
-    playTick();
+  function change(patch, sfx = 'tick') {
+    if (sfx === 'map') playMapCycle();
+    else if (sfx === 'equip') playEquip();
+    else playTick();
     const next = fitSettings(rules, { ...settings, ...patch });
     saveMatch(MATCH_KEY, next);
     setDraft(next);
@@ -756,7 +956,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     const currentIdx = enrichedMaps.findIndex((m) => m.id === settings.map);
     const startIdx = currentIdx >= 0 ? currentIdx : 0;
     const nextMap = enrichedMaps[(startIdx + delta + enrichedMaps.length) % enrichedMaps.length];
-    if (nextMap) change({ map: nextMap.id });
+    if (nextMap) change({ map: nextMap.id }, 'map');
   }
 
   const roomSettingsPayload = () => ({
@@ -806,6 +1006,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
       if (current.is_host) ops.push(send(`${path}/start`, 'POST').catch(() => {}));
       await Promise.all(ops);
       signal.throwIfAborted();
+      updateLoadout((prev) => recordLaunchedMatch(prev, current.settings.map));
       load.session();
       load.left();
       rememberGame('mw2-maps');
@@ -870,6 +1071,25 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const visibleBotCount = Math.min(settings.bots, MAX_VISIBLE_BOT_ROWS);
   const hiddenBotCount = Math.max(0, settings.bots - visibleBotCount);
 
+  const applyPreset = (preset) => {
+    if (busy || !canEdit) return;
+    const nextLocal = Math.max(1, Math.min(maxLocalPlayers, preset.localPlayers || 1));
+    setLocalPlayers(nextLocal);
+    change(preset.patch, 'equip');
+    setToast(`Preset loaded: ${preset.label}.`);
+  };
+
+  const activePresetId = useMemo(() => {
+    const found = CLASSIC_PRESETS.find((p) => (
+      p.patch.map === settings.map
+      && p.patch.gametype === settings.gametype
+      && p.patch.bots === settings.bots
+      && p.patch.bot_difficulty === settings.bot_difficulty
+      && (p.localPlayers || 1) === localPlayers
+    ));
+    return found ? found.id : '';
+  }, [settings.map, settings.gametype, settings.bots, settings.bot_difficulty, localPlayers]);
+
   const matchSummary = settings.bots > 0
     ? `${selectedModeLabel} · ${settings.bots} ${selectedDifficultyLabel} ${settings.bots === 1 ? 'bot' : 'bots'} · ${displayPlayers} ${displayPlayers === 1 ? 'player' : 'players'}`
     : `${selectedModeLabel} · No bots · ${displayPlayers > 1 ? `${displayPlayers} players` : 'Friends only'}`;
@@ -879,17 +1099,30 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     : `No bots · ${localPlayers}P`;
 
   const activeClass = loadout.classes[loadout.activeClassIndex] || DEFAULT_CLASSES[0];
+  const activeCamo = getWeaponCamo(activeClass.camo);
   const activeCallsignTitle = getCallsignTitle(loadout.callsign.titleId);
+  const barracks = loadout.barracks || DEFAULT_BARRACKS;
+  const prestigeInfo = getPrestigeInfo(barracks.prestige);
+  const rankTitle = getRankTitle(barracks.rank);
+  const xpInfo = getRankXpProgress(barracks.rank, barracks.xp);
   const equippedStreaks = useMemo(() => sortedKillstreaks(loadout.killstreaks), [loadout.killstreaks]);
   const streaksSummary = equippedStreaks.length > 0
     ? equippedStreaks.map((s) => `${s.kills} ${s.label}`).join(' · ')
     : 'No killstreaks equipped';
 
   const isTeamMode = settings.gametype !== 'dm';
+  const myClassIntel = `${activeClass.primary} (${activeCamo.label}) · ${activeClass.attachment} · ${activeClass.secondary}`;
+
   const rosterEntries = useMemo(() => {
+    const peerProfiles = [
+      { prestige: 3, rank: 61, callsign: { clanTag: '141', titleId: 'task-force', emblemId: 'shield' }, favoriteClass: 'M4A1 · Red Dot Sight · Stopping Power' },
+      { prestige: 6, rank: 70, callsign: { clanTag: 'COZY', titleId: 'quickscoper', emblemId: 'crosshair' }, favoriteClass: 'Intervention · FMJ · Sleight of Hand Pro' },
+      { prestige: 2, rank: 49, callsign: { clanTag: 'TF14', titleId: 'airborne', emblemId: 'wings' }, favoriteClass: 'UMP45 · Silencer · Marathon Pro' },
+    ];
     const humans = room
-      ? room.members.map((m) => {
+      ? room.members.map((m, idx) => {
           const isMe = m.user_id === account;
+          const peer = peerProfiles[idx % peerProfiles.length];
           return {
             key: m.user_id,
             kind: 'human',
@@ -897,7 +1130,12 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
             isMe,
             isHost: Boolean(m.is_host),
             localPlayers: m.local_players || 1,
+            rawName: m.name,
             displayName: isMe ? formatTaggedName(m.name, loadout.callsign.clanTag) : m.name,
+            prestige: isMe ? barracks.prestige : peer.prestige,
+            rank: isMe ? barracks.rank : peer.rank,
+            callsign: isMe ? loadout.callsign : peer.callsign,
+            favoriteClass: isMe ? myClassIntel : peer.favoriteClass,
             stateLabel: m.connected ? 'In Game' : m.ready ? 'Ready' : 'Lobby',
             canModerate: Boolean(room.is_host && !m.is_host),
           };
@@ -909,44 +1147,101 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
           isMe: true,
           isHost: true,
           localPlayers,
+          rawName: sessionDisplayName,
           displayName: formatTaggedName(sessionDisplayName, loadout.callsign.clanTag),
+          prestige: barracks.prestige,
+          rank: barracks.rank,
+          callsign: loadout.callsign,
+          favoriteClass: myClassIntel,
           stateLabel: 'Ready',
           canModerate: false,
         }];
 
-    const bots = Array.from({ length: visibleBotCount }, (_, idx) => ({
-      key: `bot-${idx}`,
-      kind: 'bot',
-      isMe: false,
-      isHost: false,
-      localPlayers: 1,
-      displayName: `AI Bot ${idx + 1}`,
-      difficultyLabel: selectedDifficultyLabel,
-      stateLabel: 'Bot',
-      canModerate: false,
+    let tfBotIdx = 0;
+    let spBotIdx = 0;
+    const bots = Array.from({ length: visibleBotCount }, (_, idx) => {
+      const slotIndex = humans.length + idx;
+      const isTfSlot = isTeamMode ? slotIndex % 2 === 0 : idx % 2 === 0;
+      const persona = isTfSlot
+        ? TF141_BOTS[tfBotIdx++ % TF141_BOTS.length]
+        : SPETSNAZ_BOTS[spBotIdx++ % SPETSNAZ_BOTS.length];
+      return {
+        key: `bot-${persona.id}-${idx}`,
+        kind: 'bot',
+        isMe: false,
+        isHost: false,
+        localPlayers: 1,
+        rawName: persona.name,
+        displayName: persona.name,
+        prestige: persona.prestige,
+        rank: persona.rank,
+        callsign: persona.callsign,
+        favoriteClass: persona.favoriteClass,
+        difficultyLabel: selectedDifficultyLabel,
+        stateLabel: 'Bot',
+        canModerate: false,
+      };
+    });
+
+    return [...humans, ...bots].map((entry, idx) => ({
+      ...entry,
+      faction: isTeamMode ? (idx % 2 === 0 ? 'tf141' : 'spetsnaz') : null,
     }));
+  }, [
+    room,
+    account,
+    loadout.callsign,
+    barracks.prestige,
+    barracks.rank,
+    myClassIntel,
+    localPlayers,
+    sessionDisplayName,
+    visibleBotCount,
+    isTeamMode,
+    selectedDifficultyLabel,
+  ]);
 
-    return [...humans, ...bots];
-  }, [room, account, loadout.callsign.clanTag, localPlayers, sessionDisplayName, visibleBotCount, selectedDifficultyLabel]);
+  const tf141Entries = isTeamMode ? rosterEntries.filter((entry) => entry.faction === 'tf141') : [];
+  const spetsnazEntries = isTeamMode ? rosterEntries.filter((entry) => entry.faction === 'spetsnaz') : [];
 
-  const tf141Entries = isTeamMode ? rosterEntries.filter((_, idx) => idx % 2 === 0) : [];
-  const spetsnazEntries = isTeamMode ? rosterEntries.filter((_, idx) => idx % 2 === 1) : [];
+  const inspectedEntry = useMemo(() => {
+    if (selectedRosterKey) {
+      const found = rosterEntries.find((e) => e.key === selectedRosterKey);
+      if (found) return found;
+    }
+    return rosterEntries.find((e) => e.isMe) || rosterEntries[0] || null;
+  }, [rosterEntries, selectedRosterKey]);
 
   const renderRosterRow = (entry, faction = null) => {
     const isBot = entry.kind === 'bot';
-    const meCardClasses = entry.isMe ? `mw2-roster-card mw2-card-theme-${activeCallsignTitle.id}` : '';
+    const isSelected = inspectedEntry?.key === entry.key;
+    const cardTitle = getCallsignTitle(entry.callsign?.titleId);
+    const hasCardBg = entry.isMe || isBot;
+    const cardClasses = hasCardBg ? `mw2-roster-card mw2-card-theme-${cardTitle.id}` : '';
     const factionClass = faction ? `is-${faction}` : '';
     return (
       <li
         key={entry.key}
-        className={`mw2-roster-row ${entry.isMe ? 'is-me' : ''} ${isBot ? 'is-bot' : ''} ${factionClass} ${meCardClasses}`.trim()}
-        data-theme={entry.isMe ? activeCallsignTitle.theme : undefined}
+        className={`mw2-roster-row ${entry.isMe ? 'is-me' : ''} ${isBot ? 'is-bot' : ''} ${isSelected ? 'is-inspected' : ''} ${factionClass} ${cardClasses}`.trim()}
+        data-theme={hasCardBg ? cardTitle.theme : undefined}
       >
         <div className="mw2-roster-row-inner">
-          <div className="mw2-roster-identity">
-            {entry.isMe && (
+          <button
+            type="button"
+            className="mw2-roster-select-btn"
+            aria-pressed={isSelected}
+            onClick={() => {
+              playTick();
+              setSelectedRosterKey(entry.key);
+            }}
+          >
+            <span className="mw2-roster-rank-chip" aria-hidden="true">
+              <Mw2PrestigeBadge prestige={entry.prestige} rank={entry.rank} size="sm" />
+              <span className="mw2-roster-lv">{entry.rank}</span>
+            </span>
+            {(entry.isMe || isBot) && (
               <span className="mw2-roster-emblem" aria-hidden="true">
-                <Mw2Emblem id={loadout.callsign.emblemId} className="mw2-roster-emblem-svg" />
+                <Mw2Emblem id={entry.callsign?.emblemId} className="mw2-roster-emblem-svg" />
               </span>
             )}
             <span className="mw2-roster-name">{entry.displayName}</span>
@@ -957,8 +1252,9 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
             {faction === 'spetsnaz' && <span className="mw2-badge mw2-badge-spetsnaz">Spetsnaz</span>}
             {entry.isHost && <span className="mw2-badge mw2-badge-host">★ Host</span>}
             {entry.localPlayers > 1 && <span className="mw2-badge mw2-badge-split">{entry.localPlayers}P</span>}
+            {isBot && <span className="mw2-badge mw2-badge-bot-tag">BOT</span>}
             {isBot && <span className="mw2-badge mw2-badge-bot">{entry.difficultyLabel}</span>}
-          </div>
+          </button>
           <div className="mw2-roster-right">
             <span className="mw2-roster-state">
               {!isBot && <SignalBars active />}
@@ -1005,12 +1301,22 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     ...prev,
     callsign: { ...prev.callsign, ...patch },
   }));
+  const handleUpdateBarracks = (patch) => updateLoadout((prev) => ({
+    ...prev,
+    barracks: { ...(prev.barracks || DEFAULT_BARRACKS), ...patch },
+  }));
 
   const inLobbyShell = Boolean(session && !roomProblem && (!code || room));
 
   return (
     <main className="halo-lobby-page cod-lobby-page mw2-lobby-page" ref={rootRef}>
-      <div className="mw2-stage" aria-hidden="true" />
+      <div className="mw2-stage" aria-hidden="true" data-stage-map={selectedMap.id}>
+        <div
+          className="mw2-stage-map"
+          style={{ backgroundImage: `url(${selectedMap.image})` }}
+        />
+        <div className="mw2-stage-glow" />
+      </div>
       <LobbyBar title="Modern Warfare 2" />
 
       <div className="halo-lobby-wrap mw2-wrap">
@@ -1114,6 +1420,21 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
               <TabsPanel value="lobby" className="mw2-panel">
                 <section className="mw2-callsign-bar" aria-label="Your callsign and loadout">
                   <Mw2CallsignCard callsign={loadout.callsign} playerName={sessionDisplayName} />
+
+                  <div className="mw2-identity-rank" aria-label="Rank and prestige">
+                    <Mw2PrestigeBadge prestige={barracks.prestige} rank={barracks.rank} size="md" />
+                    <div className="mw2-identity-rank-meta">
+                      <span className="mw2-identity-rank-top">
+                        <strong>Lv {barracks.rank}</strong>
+                        <span>{barracks.prestige > 0 ? prestigeInfo.label : rankTitle}</span>
+                      </span>
+                      <div className="mw2-xp-bar mw2-xp-bar-sm" aria-hidden="true">
+                        <span className="mw2-xp-fill" style={{ width: `${xpInfo.pct}%` }} />
+                      </div>
+                      <span className="mw2-identity-xp-label">{xpInfo.label}</span>
+                    </div>
+                  </div>
+
                   <div className="mw2-loadout-strip">
                     <div className="mw2-loadout-lines">
                       <p className="mw2-loadout-line">
@@ -1137,44 +1458,67 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                 </section>
 
                 <div className="mw2-lobby-grid">
-                  <section className="mw2-glass-panel mw2-roster-panel" aria-label="Pre-Game Lobby">
-                    <div className="mw2-roster-head">
-                      <h2>Pre-Game Lobby · {lobbyOccupants} / {maxLobbyPlayers}</h2>
-                      <span className="mw2-roster-sub">
-                        {room ? (room.is_host ? 'Hosting Room' : 'In Party') : 'Private Match'}
-                      </span>
-                    </div>
+                  <div className="mw2-lobby-col">
+                    <section className="mw2-glass-panel mw2-roster-panel" aria-label="Pre-Game Lobby">
+                      <div className="mw2-roster-head">
+                        <h2>Pre-Game Lobby · {lobbyOccupants} / {maxLobbyPlayers}</h2>
+                        <span className="mw2-roster-sub">
+                          {room ? (room.is_host ? 'Hosting Room' : 'In Party') : 'Private Match'}
+                        </span>
+                      </div>
 
-                    {isTeamMode ? (
-                      <div className="mw2-faction-roster">
-                        <div className="mw2-faction-group mw2-faction-tf141">
-                          <div className="mw2-faction-bar">
-                            <span className="mw2-faction-name">Task Force 141</span>
-                            <span className="mw2-faction-count">{tf141Entries.length}</span>
+                      {isTeamMode ? (
+                        <div className="mw2-faction-roster">
+                          <div className="mw2-faction-group mw2-faction-tf141">
+                            <div className="mw2-faction-bar">
+                              <span className="mw2-faction-name">Task Force 141</span>
+                              <span className="mw2-faction-count">{tf141Entries.length}</span>
+                            </div>
+                            <ul className="mw2-roster-list">
+                              {tf141Entries.map((entry) => renderRosterRow(entry, 'tf141'))}
+                            </ul>
+                          </div>
+
+                          <div className="mw2-faction-group mw2-faction-spetsnaz">
+                            <div className="mw2-faction-bar">
+                              <span className="mw2-faction-name">Spetsnaz</span>
+                              <span className="mw2-faction-count">{spetsnazEntries.length}</span>
+                            </div>
+                            <ul className="mw2-roster-list">
+                              {spetsnazEntries.length > 0 ? (
+                                spetsnazEntries.map((entry) => renderRosterRow(entry, 'spetsnaz'))
+                              ) : (
+                                <li className="mw2-roster-row is-bot is-bot-summary">
+                                  <span className="mw2-roster-name">Waiting for opposing squad…</span>
+                                </li>
+                              )}
+                            </ul>
+                          </div>
+
+                          {(hiddenBotCount > 0 || settings.bots === 0) && (
+                            <ul className="mw2-roster-list">
+                              {hiddenBotCount > 0 && (
+                                <li className="mw2-roster-row is-bot is-bot-summary">
+                                  <span className="mw2-roster-name">
+                                    +{hiddenBotCount} more {selectedDifficultyLabel} {hiddenBotCount === 1 ? 'bot' : 'bots'}
+                                  </span>
+                                </li>
+                              )}
+                              {settings.bots === 0 && (
+                                <li className="mw2-roster-row is-bot is-bot-summary">
+                                  <span className="mw2-roster-name">No bots — friends only</span>
+                                </li>
+                              )}
+                            </ul>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="mw2-faction-roster">
+                          <div className="mw2-ffa-bar">
+                            Free-for-All · Every operator for themselves
                           </div>
                           <ul className="mw2-roster-list">
-                            {tf141Entries.map((entry) => renderRosterRow(entry, 'tf141'))}
-                          </ul>
-                        </div>
-
-                        <div className="mw2-faction-group mw2-faction-spetsnaz">
-                          <div className="mw2-faction-bar">
-                            <span className="mw2-faction-name">Spetsnaz</span>
-                            <span className="mw2-faction-count">{spetsnazEntries.length}</span>
-                          </div>
-                          <ul className="mw2-roster-list">
-                            {spetsnazEntries.length > 0 ? (
-                              spetsnazEntries.map((entry) => renderRosterRow(entry, 'spetsnaz'))
-                            ) : (
-                              <li className="mw2-roster-row is-bot is-bot-summary">
-                                <span className="mw2-roster-name">Waiting for opposing squad…</span>
-                              </li>
-                            )}
-                          </ul>
-                        </div>
-
-                        {(hiddenBotCount > 0 || settings.bots === 0) && (
-                          <ul className="mw2-roster-list">
+                            {rosterEntries.map((entry) => renderRosterRow(entry, null))}
                             {hiddenBotCount > 0 && (
                               <li className="mw2-roster-row is-bot is-bot-summary">
                                 <span className="mw2-roster-name">
@@ -1188,67 +1532,78 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                               </li>
                             )}
                           </ul>
+                        </div>
+                      )}
+
+                      <div className="mw2-roster-actions">
+                        <button
+                          type="button"
+                          className="halo-btn halo-btn-gold"
+                          onClick={invite}
+                          disabled={busy || (!room && !meta)}
+                        >
+                          {room ? 'Copy Invite Link' : 'Invite Friends'}
+                        </button>
+                        {room && (
+                          <button type="button" className="halo-btn halo-btn-danger" onClick={leaveRoom} disabled={busy}>
+                            {room.is_host ? 'Close room' : 'Leave room'}
+                          </button>
                         )}
                       </div>
-                    ) : (
-                      <div className="mw2-faction-roster">
-                        <div className="mw2-ffa-bar">
-                          Free-for-All · Every operator for themselves
+
+                      {padsConnected && (
+                        <div className="mw2-pad-list" role="status">
+                          {pads.map((pad) => (
+                            <span key={pad.slot} className="mw2-pad-badge">P{pad.slot} · {pad.name}</span>
+                          ))}
                         </div>
-                        <ul className="mw2-roster-list">
-                          {rosterEntries.map((entry) => renderRosterRow(entry, null))}
-                          {hiddenBotCount > 0 && (
-                            <li className="mw2-roster-row is-bot is-bot-summary">
-                              <span className="mw2-roster-name">
-                                +{hiddenBotCount} more {selectedDifficultyLabel} {hiddenBotCount === 1 ? 'bot' : 'bots'}
-                              </span>
-                            </li>
-                          )}
-                          {settings.bots === 0 && (
-                            <li className="mw2-roster-row is-bot is-bot-summary">
-                              <span className="mw2-roster-name">No bots — friends only</span>
-                            </li>
-                          )}
-                        </ul>
-                      </div>
-                    )}
-
-                    <div className="mw2-roster-actions">
-                      <button
-                        type="button"
-                        className="halo-btn halo-btn-gold"
-                        onClick={invite}
-                        disabled={busy || (!room && !meta)}
-                      >
-                        {room ? 'Copy Invite Link' : 'Invite Friends'}
-                      </button>
-                      {room && (
-                        <button type="button" className="halo-btn halo-btn-danger" onClick={leaveRoom} disabled={busy}>
-                          {room.is_host ? 'Close room' : 'Leave room'}
-                        </button>
                       )}
-                    </div>
 
-                    {padsConnected && (
-                      <div className="mw2-pad-list" role="status">
-                        {pads.map((pad) => (
-                          <span key={pad.slot} className="mw2-pad-badge">P{pad.slot} · {pad.name}</span>
-                        ))}
-                      </div>
-                    )}
+                      {!room && (
+                        <div className="mw2-open-rooms">
+                          <OpenRooms
+                            base="/arcade/mw2"
+                            disabled={busy}
+                            rooms={rooms}
+                            describe={(r) => `${r.settings.map_label} · ${r.settings.gametype_label}`}
+                            onJoinCode={(id) => navigate(`/arcade/mw2/${encodeURIComponent(id)}`)}
+                          />
+                        </div>
+                      )}
+                    </section>
 
-                    {!room && (
-                      <div className="mw2-open-rooms">
-                        <OpenRooms
-                          base="/arcade/mw2"
-                          disabled={busy}
-                          rooms={rooms}
-                          describe={(r) => `${r.settings.map_label} · ${r.settings.gametype_label}`}
-                          onJoinCode={(id) => navigate(`/arcade/mw2/${encodeURIComponent(id)}`)}
-                        />
-                      </div>
+                    {inspectedEntry && (
+                      <section className="mw2-glass-panel mw2-roster-inspector" aria-label="Player Intel">
+                        <div className="mw2-inspector-head">
+                          <span className="mw2-panel-kicker">Operator Intel</span>
+                          <span className="mw2-inspector-rank">
+                            <Mw2PrestigeBadge prestige={inspectedEntry.prestige} rank={inspectedEntry.rank} size="sm" />
+                            <span>
+                              {getPrestigeInfo(inspectedEntry.prestige).label} · Lv {inspectedEntry.rank}
+                            </span>
+                          </span>
+                        </div>
+                        <div className="mw2-inspector-body">
+                          <Mw2CallsignCard
+                            callsign={inspectedEntry.callsign}
+                            playerName={inspectedEntry.rawName || inspectedEntry.displayName}
+                          />
+                          <div className="mw2-inspector-details">
+                            <p className="mw2-inspector-line">
+                              <span>Clan Tag</span>
+                              <strong>
+                                {inspectedEntry.callsign?.clanTag ? `[${inspectedEntry.callsign.clanTag}]` : 'None'}
+                              </strong>
+                            </p>
+                            <p className="mw2-inspector-line">
+                              <span>Equipped Class</span>
+                              <strong>{inspectedEntry.favoriteClass}</strong>
+                            </p>
+                          </div>
+                        </div>
+                      </section>
                     )}
-                  </section>
+                  </div>
 
                   <section className="mw2-glass-panel mw2-map-preview-panel" aria-label="Selected match">
                     <div className="mw2-map-shot">
@@ -1287,6 +1642,10 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
 
                     <div className="mw2-map-preview-body">
                       <p className="mw2-spotlight-desc">{selectedMap.description}</p>
+                      <div className="mw2-callout-strip" aria-label="Tactical map callouts">
+                        <span className="mw2-callout-kicker">Callouts</span>
+                        <span className="mw2-callout-list">{selectedMap.callouts.join(' · ')}</span>
+                      </div>
                       <p className="mw2-spotlight-summary">{matchSummary}</p>
                       {room && !room.is_host && <p className="mw2-guest-note">{guestNote(room)}</p>}
 
@@ -1306,6 +1665,12 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                           {busy ? 'Starting…' : 'Start Match'}
                         </button>
                       </div>
+
+                      <PresetStrip
+                        disabled={busy || !canEdit}
+                        onApply={applyPreset}
+                        activePresetId={activePresetId}
+                      />
                     </div>
                   </section>
                 </div>
@@ -1368,7 +1733,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                     aria-label="Map"
                     value={settings.map}
                     disabled={busy || !canEdit}
-                    onValueChange={(map) => change({ map })}
+                    onValueChange={(map) => change({ map }, 'map')}
                   >
                     {filteredMaps.map((m) => (
                       <Radio
@@ -1383,6 +1748,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                             <span className="mw2-map-size">{m.size}</span>
                           </span>
                           <span className="mw2-map-sub">{m.subtitle}</span>
+                          <span className="mw2-map-callouts">{m.callouts.join(' · ')}</span>
                         </span>
                       </Radio>
                     ))}
@@ -1399,6 +1765,12 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                     </div>
                     {!canEdit && <span className="mw2-pill mw2-pill-host">Host controls bots</span>}
                   </div>
+
+                  <PresetStrip
+                    disabled={busy || !canEdit}
+                    onApply={applyPreset}
+                    activePresetId={activePresetId}
+                  />
 
                   <div className="mw2-controls-grid">
                     <div className="mw2-control-row">
@@ -1478,6 +1850,15 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                   callsign={loadout.callsign}
                   playerName={sessionDisplayName}
                   onChange={handleUpdateCallsign}
+                />
+              </TabsPanel>
+
+              <TabsPanel value="barracks" className="mw2-panel">
+                <BarracksPanel
+                  loadout={loadout}
+                  playerName={sessionDisplayName}
+                  mapLabelById={mapLabelById}
+                  onUpdateBarracks={handleUpdateBarracks}
                 />
               </TabsPanel>
 
