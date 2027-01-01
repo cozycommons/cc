@@ -88,7 +88,21 @@ label.cc-segmented__item{position:relative;display:inline-flex;align-items:cente
 .sv-table tr.is-chosen td{font-weight:700;color:var(--clay,#b76845)}
 .sv-pixel__canvas{display:block;width:100%;max-width:800px;height:auto;aspect-ratio:200/112;image-rendering:pixelated;image-rendering:crisp-edges;border-radius:var(--radius-small,8px);box-shadow:var(--paper-shadow,none);background:var(--muted)}
 .sv-pixel>.sv-field{max-width:800px}
-.sv-kitchen{max-width:600px}
+/* The kitchen at the top of a screen: the picture, what someone in it is saying, and who the steak is now. */
+/* Jersey 10, SIL Open Font License (chefs/fonts/jersey-10-OFL.txt). Chosen because a 5, an S and an 8 stay apart. */
+@font-face{font-family:"Jersey 10";font-display:swap;src:url("../chefs/fonts/jersey-10.woff2") format("woff2")}
+.sv-scene{position:relative;max-width:600px;container-type:inline-size;cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;
+  font:400 16px/1 "Jersey 10",var(--sans,system-ui);font-synthesis:none}
+.sv-scene p{margin:0}
+.sv-scene__says{position:absolute;left:4%;top:5%;padding:.1em .45em .2em;background:#fff;color:#2b1d1a;font-size:clamp(18px,6.2cqw,34px);line-height:1;pointer-events:none;
+  box-shadow:0 -2px 0 #2b1d1a,0 2px 0 #2b1d1a,-2px 0 0 #2b1d1a,2px 0 0 #2b1d1a}
+.sv-scene__says::after{content:"";position:absolute;left:28%;top:100%;width:6px;height:4px;background:#fff;box-shadow:-2px 0 0 #2b1d1a,2px 0 0 #2b1d1a,0 2px 0 #2b1d1a}
+.sv-scene__says.is-cat{left:auto;right:5%;top:58%}
+.sv-scene__says.is-cat::after{left:auto;right:60%}
+.sv-scene__who{position:absolute;left:3.5%;bottom:5%;display:grid;gap:.25em;color:#fffaf0;font-size:clamp(17px,6.2cqw,36px);line-height:.9;pointer-events:none;animation:sv-pop 360ms steps(4,end) both;transform-origin:left bottom}
+.sv-scene__who i{display:flex;gap:3px}
+.sv-scene__who i b{width:.45em;height:.3em;background:rgb(0 0 0/.35)}
+.sv-scene__who i b.is-on{background:var(--sv-gold)}
 .sv-pixel__bar{display:flex;align-items:center;gap:12px;max-width:800px}
 .sv-pixel__bar .cc-range{flex:1;min-width:0}
 .sv-pixel__play{min-width:96px}

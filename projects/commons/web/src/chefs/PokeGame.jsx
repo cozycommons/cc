@@ -6,6 +6,7 @@ import { load, save } from './cooks.js';
 import { estimate, layersAt } from './poke.js';
 import { fmtDepth, stepValue, toC, toF } from '../sousvide/SousVideApp.jsx';
 import { Burst, Sprite } from '../sousvide/Sprites.jsx';
+import { boom, squeak, wakeAudio } from '../sousvide/noise.js';
 import '@cozy/design-system/commons/components.css';
 import '../sousvide/sousvide.css';
 import './chefs.css';
@@ -49,44 +50,6 @@ const size = (mm, { min, max }) => { // how the food feels about its thickness
 };
 const BOOPS = ['ow', 'bro??', 'stop that', 'that’s crazy', 'i’m telling the cat', 'personal space??', 'ok it kinda tickles', 'touch grass', 'aura thief'];
 const boopLine = (n) => (n % 10 === 7 && Math.floor(n / 10) === 6 ? 'SIX SEVENNN' : n % 25 === 0 ? `${n} boops. seek help` : BOOPS[n % BOOPS.length]);
-
-// Noises need an AudioContext made on a tap, so each tap that matters wakes it.
-let audio = null;
-function wakeAudio() {
-  const Audio = window.AudioContext || window.webkitAudioContext;
-  try { audio ??= Audio ? new Audio() : null; audio?.resume?.(); } catch { /* quiet, then */ }
-}
-function boom() { // the dramatic one
-  navigator.vibrate?.(400);
-  if (audio?.state !== 'running') return;
-  const at = audio.currentTime;
-  const tone = audio.createOscillator();
-  const volume = audio.createGain();
-  tone.type = 'triangle';
-  tone.frequency.setValueAtTime(150, at);
-  tone.frequency.exponentialRampToValueAtTime(38, at + 0.5);
-  volume.gain.setValueAtTime(0.7, at);
-  volume.gain.exponentialRampToValueAtTime(0.001, at + 1.1);
-  tone.connect(volume).connect(audio.destination);
-  tone.start(at);
-  tone.stop(at + 1.15);
-}
-function squeak(times = 1, pitch = 520, buzz = 200) {
-  navigator.vibrate?.(Array.from({ length: times * 2 - 1 }, (_, i) => (i % 2 ? 120 : buzz)));
-  if (audio?.state !== 'running') return;
-  for (let i = 0; i < times; i++) {
-    const at = audio.currentTime + i * 0.28;
-    const tone = audio.createOscillator();
-    const volume = audio.createGain();
-    tone.frequency.setValueAtTime(pitch, at);
-    tone.frequency.exponentialRampToValueAtTime(pitch * 2.4, at + 0.12);
-    volume.gain.setValueAtTime(0.25, at);
-    volume.gain.exponentialRampToValueAtTime(0.001, at + 0.22);
-    tone.connect(volume).connect(audio.destination);
-    tone.start(at);
-    tone.stop(at + 0.24);
-  }
-}
 
 // The time, once a second, and the screen kept on, while something is cooking.
 function useKitchenClock(on) {
