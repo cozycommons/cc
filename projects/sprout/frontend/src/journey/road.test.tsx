@@ -417,6 +417,20 @@ describe("Road, ProgressPanel, StopDetails and Rails UI", () => {
     expect(container.querySelector(".jr-rail-skel")).toBeNull();
     expect(container.querySelector("#rl-shows")?.textContent).toBe("Shows and movies");
 
+    const openDrive = vi.fn();
+    await render(<ShowRail library={{ ...lib, library_id: "drive-only" }} onOpenShow={openDrive} onOpenShows={vi.fn()} />);
+    await act(async () => {
+      resolveFetch(Response.json([
+        { id: "sample_show_20000", title: "First visit", group: "Tea House", kind: "TV" },
+        { id: "sample_show_20001", title: "Next visit", group: "Tea House", kind: "TV" },
+      ]));
+    });
+    expect(container.querySelectorAll(".rl-card")).toHaveLength(1);
+    expect(container.querySelector(".rl-tag")?.textContent).toBe("In Drive");
+    expect(container.textContent).toContain("See all 2");
+    await act(async () => container.querySelector<HTMLButtonElement>(".rl-card")!.click());
+    expect(openDrive).toHaveBeenCalledWith("sample_show_20000");
+
     const onOpenClip = vi.fn();
     await render(
       <ClipRail

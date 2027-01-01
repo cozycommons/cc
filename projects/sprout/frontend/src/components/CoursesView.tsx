@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from "react";
+import { Button } from "@ui-sdk/react/button";
 import type { FridgeLibraryItem, Lane } from "../api";
 import type { CourseModel } from "../original/courses";
 import { findCatalogLibrary } from "../roadmapModel";
@@ -16,6 +17,7 @@ export interface CoursesViewProps {
   completedLessons: string[];
   target?: CourseTarget | null;
   screeningLibraryId?: string | null;
+  onBrowseShows?: () => void;
   onOpenShow?: (showId: string) => void;
   onCatalogModels?: (models: CourseModel[]) => void;
   onToggleLessonDone?: (lessonId: string, courseId: string, completed: boolean) => Promise<void> | void;
@@ -26,6 +28,7 @@ export interface CoursesViewProps {
 
 export function CoursesView({
   libraries,
+  onBrowseShows,
   onCatalogModels,
   ...studio
 }: CoursesViewProps) {
@@ -63,6 +66,13 @@ export function CoursesView({
   );
 
   if (libraries.length === 0) {
+    if (studio.screeningLibraryId && onBrowseShows) {
+      return (
+        <EmptyShelf title="Watch a show" action={<Button className="sf-btn" onClick={onBrowseShows}>Browse shows and movies</Button>}>
+          Your video library is ready. Courses you add will appear here.
+        </EmptyShelf>
+      );
+    }
     return (
       <EmptyShelf title="No courses here yet">
         Courses you add to Cozy Fridge for Sprout show up here, with your progress.

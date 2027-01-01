@@ -118,6 +118,7 @@ export function LibraryHub({
             completedLessons={state.completed_lessons ?? []}
             target={effectiveCourseTarget}
             screeningLibraryId={screening?.library_id ?? null}
+            onBrowseShows={() => { setLocalShowId(null); onSectionChange("movies"); }}
             onOpenShow={openShow}
             onCatalogModels={setCatalogModels}
             onToggleLessonDone={onToggleLessonDone}

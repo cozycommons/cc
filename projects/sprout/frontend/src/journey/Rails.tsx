@@ -8,13 +8,14 @@ import {
   type ReactNode,
 } from "react";
 import { Button } from "@ui-sdk/react/button";
-import { ChevronLeft, ChevronRight, Play } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Play } from "lucide-react";
 import type { FridgeLibraryItem } from "../api";
 import type { FeedManifest } from "../../../src/contracts/watch.ts";
 import { labelOf, type StarterLanguage } from "../languages";
 import { courseLane, currentCourse, loadSelectedCourse } from "../courseProgress";
 import { getFridgeTicket, prefetchFridgeFiles, safeFridgeMemberUrl } from "../fridgeData";
 import { minutes, shortCourse, type CourseModel } from "../original/courses";
+import { cleanDisplayTitle } from "../library/displayText";
 import { loadScreening, type ScreeningEntry } from "../screening";
 import type { ClipFocus, CourseTarget } from "../shell";
 import { feedCards } from "../watch/feed";
@@ -235,6 +236,7 @@ function RailSkeleton({
 }
 
 interface CardProps extends PosterProps {
+  driveOnly?: boolean;
   name: string;
   detail?: string;
   tag?: string;
@@ -244,14 +246,16 @@ interface CardProps extends PosterProps {
   onOpen: () => void;
 }
 
-function Card({ name, detail, tag, shape = "wide", first = false, progress, onOpen, children, ...poster }: CardProps) {
+function Card({ name, detail, tag, driveOnly, shape = "wide", first = false, progress, onOpen, children, ...poster }: CardProps) {
   return (
     <li data-shape={shape} data-first={first}>
       <Button className="rl-card" onClick={onOpen}>
         <Poster {...poster}>
           {children}
           {tag && <span className="rl-tag">{tag}</span>}
-          <span className="rl-play" aria-hidden="true"><Play size={18} fill="currentColor" /></span>
+          <span className="rl-play" aria-hidden="true">
+            {driveOnly ? <ArrowUpRight size={18} /> : <Play size={18} fill="currentColor" />}
+          </span>
           {progress !== undefined && <span className="rl-progress"><i style={{ width: `${progress}%` }} /></span>}
         </Poster>
         <strong>{name}</strong>
@@ -443,7 +447,7 @@ export function ShowRail({ library, onOpenShow, onOpenShows }: ShowRailProps) {
     let active = true;
     loadScreening(library.library_id).then(
       (entries) => {
-        if (active) setState({ libraryId: library.library_id, shows: entries.filter((entry) => entry.file) });
+        if (active) setState({ libraryId: library.library_id, shows: entries });
       },
       () => {
         if (active) setState({ libraryId: library.library_id, shows: [] });
@@ -459,22 +463,31 @@ export function ShowRail({ library, onOpenShow, onOpenShows }: ShowRailProps) {
     return <RailSkeleton title="Shows and movies" status="Opening your shows" shape="tall" count={6} />;
   }
   if (loaded.length === 0) return null;
-  const shown = loaded.slice(0, 12);
+  const ready = loaded.filter((show) => show.file);
+  const seen = new Set<string>();
+  const shown = (ready.length ? ready : loaded).filter((show) => {
+    if (ready.length || show.kind !== "TV") return true;
+    if (seen.has(show.group)) return false;
+    seen.add(show.group);
+    return true;
+  }).slice(0, 12);
   return (
     <Rail
       id="rl-shows"
       title="Shows and movies"
       itemCount={shown.length}
       shape="tall"
-      action={{ name: "See all", onClick: onOpenShows }}
+      action={{ name: loaded.length > shown.length ? "See all " + loaded.length.toLocaleString() : "See all", onClick: onOpenShows }}
     >
       {shown.map((show) => (
         <Card
           key={show.id}
           shape="tall"
-          title={show.title}
-          name={show.title}
-          detail={show.group}
+          title={cleanDisplayTitle(show.title, "Show")}
+          name={cleanDisplayTitle(show.title, "Show")}
+          detail={cleanDisplayTitle(show.group, "Collection")}
+          driveOnly={!show.file}
+          tag={show.file ? undefined : "In Drive"}
           onOpen={() => onOpenShow(show.id)}
         />
       ))}
