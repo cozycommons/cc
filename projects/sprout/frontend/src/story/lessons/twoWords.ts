@@ -30,7 +30,7 @@ const firstSound = (id: string, picture: SceneId, asked: Line, starts: "want" | 
     { id: "want", word: want, name: "Starts with yào", right: starts === "want" },
     { id: "have", word: have, name: "Starts with yǒu", right: starts === "have" },
   ],
-  then: { picture, line: asked },
+  after: { picture, line: asked },
 });
 
 const story: Story = {
@@ -47,7 +47,7 @@ const story: Story = {
         { id: "nothing", picture: "t-silent", name: "Nothing", right: true },
         { id: "wave", picture: "t-wave", name: "Hello" },
       ],
-      then: { picture: "s-welcome", line: welcome, note: "Nobody replies." },
+      after: { picture: "s-welcome", line: welcome, note: "Nobody replies." },
     },
     {
       id: "tune",
@@ -69,8 +69,8 @@ const story: Story = {
       picture: "s-heat",
       cue: heat,
       choices: [
-        { id: "yes", picture: "t-hot-lunch", name: "Hot lunch", line: yesPlease, then: { picture: "s-got-hot" }, keeps: "hot-lunch" },
-        { id: "no", picture: "t-cold-lunch", name: "Cold lunch", line: noThanks, then: { picture: "s-got-cold" }, keeps: "cold-lunch" },
+        { id: "yes", picture: "t-hot-lunch", name: "Hot lunch", line: yesPlease, after: { picture: "s-got-hot" }, keeps: "hot-lunch" },
+        { id: "no", picture: "t-cold-lunch", name: "Cold lunch", line: noThanks, after: { picture: "s-got-cold" }, keeps: "cold-lunch" },
       ],
     },
     {
@@ -79,8 +79,8 @@ const story: Story = {
       picture: "s-bag",
       cue: bag,
       choices: [
-        { id: "yes", picture: "t-bag", name: "A bag", line: yesPlease, then: { picture: "s-got-bag" }, keeps: "bag" },
-        { id: "no", picture: "t-no-bag", name: "Carry it", line: noThanks, then: { picture: "s-no-bag" } },
+        { id: "yes", picture: "t-bag", name: "A bag", line: yesPlease, after: { picture: "s-got-bag" }, keeps: "bag" },
+        { id: "no", picture: "t-no-bag", name: "Carry it", line: noThanks, after: { picture: "s-no-bag" } },
       ],
     },
     {
@@ -89,8 +89,8 @@ const story: Story = {
       picture: "s-member",
       cue: member,
       choices: [
-        { id: "yes", picture: "t-card", name: "A member card", line: iHave, then: { picture: "s-member-wait", note: "He waits for a card you do not have." }, again: true },
-        { id: "no", picture: "t-empty-hands", name: "No card", line: none, then: { picture: "s-fine" } },
+        { id: "yes", picture: "t-card", name: "A member card", line: iHave, after: { picture: "s-member-wait", note: "He waits for a card you do not have." }, again: true },
+        { id: "no", picture: "t-empty-hands", name: "No card", line: none, after: { picture: "s-fine" } },
       ],
     },
     {
@@ -99,8 +99,8 @@ const story: Story = {
       picture: "s-code",
       cue: code,
       choices: [
-        { id: "yes", picture: "t-phone-code", name: "A phone code", line: iHave, then: { picture: "s-member-wait", note: "He waits for a code you do not have." }, again: true },
-        { id: "no", picture: "t-empty-hands", name: "No code", line: none, then: { picture: "s-fine" } },
+        { id: "yes", picture: "t-phone-code", name: "A phone code", line: iHave, after: { picture: "s-member-wait", note: "He waits for a code you do not have." }, again: true },
+        { id: "no", picture: "t-empty-hands", name: "No code", line: none, after: { picture: "s-fine" } },
       ],
     },
     { id: "pay", kind: "show", meaning: true, picture: "s-pay", lines: [total] },
@@ -111,8 +111,8 @@ const story: Story = {
       cue: trap,
       ask: "Quick. What do you say?",
       choices: [
-        { id: "yes", name: "Hot ice cream", line: yesPlease, then: { picture: "s-melted" }, keeps: "melted" },
-        { id: "no", name: "Ice cream", line: noNeed, then: { picture: "s-icecream-ok" }, keeps: "icecream" },
+        { id: "yes", name: "Hot ice cream", line: yesPlease, after: { picture: "s-melted" }, keeps: "melted" },
+        { id: "no", name: "Ice cream", line: noNeed, after: { picture: "s-icecream-ok" }, keeps: "icecream" },
       ],
     },
   ],

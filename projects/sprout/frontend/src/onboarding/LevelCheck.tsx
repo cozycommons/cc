@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { DialogTitle } from "@ui-sdk/react/dialog";
-import { Volume2 } from "lucide-react";
 import { lineIds, type Background, type CheckInput, type LaneLevels, type Line, type LineNote, type LineResult, type Player } from "../../../src/contracts/levels.ts";
 import type { UserPrefsPatch, VoiceRef } from "../../../src/contracts/words.ts";
 import { earResult, eyesResult, mouthResult, notChecked, startEar, tuneResult, type Cut } from "../../../src/levels/check.ts";

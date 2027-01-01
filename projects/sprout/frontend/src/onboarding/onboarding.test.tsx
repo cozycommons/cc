@@ -8,7 +8,7 @@ import { lineState } from "../../../src/levels/start.ts";
 import type { StarterLanguage } from "../languages";
 import { trackF0 } from "../pitch";
 import { earQuestions, items, messageQuestions, signQuestions } from "./items";
-import type { Heard, HearOptions } from "./listener";
+import type { Heard } from "./listener";
 import { OnboardingModal } from "./OnboardingModal";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -38,8 +38,8 @@ class Utterance {
 let container: HTMLDivElement;
 let root: Root;
 const spies = () => ({
-  onPrefsChange: vi.fn(async (_: UserPrefsPatch) => {}),
-  onLaneChange: vi.fn(async (_: StarterLanguage) => {}),
+  onPrefsChange: vi.fn<(patch: UserPrefsPatch) => Promise<void>>(async () => {}),
+  onLaneChange: vi.fn<(lane: StarterLanguage) => Promise<void>>(async () => {}),
   onSaveCheck: vi.fn(async (input: CheckInput) => saved(input)),
   onClose: vi.fn(() => {}),
   onStart: vi.fn(() => {}),
@@ -59,7 +59,7 @@ beforeEach(async () => {
   mic.syllables = 0;
   mic.copied = "yes";
   mic.close.mockReset();
-  mic.hear.mockReset().mockImplementation(async (_: HearOptions) => heard(false));
+  mic.hear.mockReset().mockImplementation(async () => heard(false));
   mic.open.mockReset().mockResolvedValue({ hear: mic.hear, close: mic.close });
   if (!Element.prototype.getAnimations) Element.prototype.getAnimations = () => [];
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });

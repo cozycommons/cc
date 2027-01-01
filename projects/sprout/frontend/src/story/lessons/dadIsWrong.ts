@@ -38,17 +38,17 @@ const round = (truth: Part, scene: SceneId, claim: Line, answer: Line, others: P
     ask: "What is it really?",
     line: claim,
     choices: [truth, ...others].map((id) => ({ ...parts[id], right: id === truth })).sort((a, b) => a.id.localeCompare(b.id)),
-    then: { picture: scene, line: claim },
+    after: { picture: scene, line: claim },
   },
-  { id: `say-${truth}`, kind: "say", picture: scene, ask: "Tell him!", cue: claim, line: answer, then: { picture: "d-caught" } },
+  { id: `say-${truth}`, kind: "say", picture: scene, ask: "Tell him!", cue: claim, line: answer, after: { picture: "d-caught" } },
 ];
 
 const story: Story = {
   beats: [
     { id: "whisper", kind: "show", picture: "d-whisper", note: "The phone tells Dad what to get wrong." },
     ...round("ear", "d-ear", nose, ear, ["nose", "foot", "mouth"]).slice(0, 1),
-    { id: "no", kind: "say", picture: "d-ear", ask: "Shout it!", cue: nose, line: notSo, then: { picture: "d-caught" } },
-    { id: "say-ear", kind: "say", picture: "d-caught", ask: "Now tell him.", line: ear, then: { picture: "d-gives-in", line: soItIs } },
+    { id: "no", kind: "say", picture: "d-ear", ask: "Shout it!", cue: nose, line: notSo, after: { picture: "d-caught" } },
+    { id: "say-ear", kind: "say", picture: "d-caught", ask: "Now tell him.", line: ear, after: { picture: "d-gives-in", line: soItIs } },
     ...round("foot", "d-foot", hand, foot, ["hand", "ear", "eye"]),
     ...round("mouth", "d-mouth", eye, mouth, ["eye", "nose", "hand"]),
     ...round("shoe", "d-shoe", hat, shoe, ["cap", "foot", "ear"]),
@@ -63,11 +63,11 @@ const story: Story = {
         { id: "wrong", picture: "t-wrong", name: "Wrong again" },
         { id: "right", picture: "t-right", name: "He is right", right: true },
       ],
-      then: { picture: "d-right", line: nose },
+      after: { picture: "d-right", line: nose },
     },
-    { id: "say-right", kind: "say", picture: "d-right", cue: nose, line: right, then: { picture: "d-right" } },
+    { id: "say-right", kind: "say", picture: "d-right", cue: nose, line: right, after: { picture: "d-right" } },
     { id: "swap", kind: "show", picture: "d-kid-wrong", note: "Swap. Now you are wrong." },
-    { id: "say-hat", kind: "say", picture: "d-kid-wrong", ask: "Point at the shoe.", line: hat, then: { picture: "d-kid-wrong", line: notSo } },
+    { id: "say-hat", kind: "say", picture: "d-kid-wrong", ask: "Point at the shoe.", line: hat, after: { picture: "d-kid-wrong", line: notSo } },
   ],
   tonight: { picture: "d-spoon", lines: [tonight], ask: "Hold up a spoon at dinner. Wait." },
   reply: [

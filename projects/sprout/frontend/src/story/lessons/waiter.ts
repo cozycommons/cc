@@ -17,12 +17,12 @@ const feelLike = line("feel-like", "我想吃水餃。", "wǒ xiǎng chī shuǐj
 const wantSleep = line("want-sleep", "我想睡覺。", "wǒ xiǎng shuìjiào", "I want to sleep.");
 
 const dish = {
-  dumplings: { id: "dumplings", picture: "t-dumplings", name: "Dumplings", line: dumplings, then: { picture: "w-dumplings" }, said: [2, 3] },
-  pillow: { id: "pillow", picture: "t-pillow", name: "A pillow", line: sleep, then: { picture: "w-pillow", line: yourPillow } },
-  soup: { id: "soup", picture: "t-soup", name: "Soup", line: soup, then: { picture: "w-soup" } },
-  sugar: { id: "sugar", picture: "t-sugar", name: "Sugar", line: sugar, then: { picture: "w-sugar", line: yourSugar } },
-  question: { id: "question", picture: "t-ask", name: "A question", line: ask, then: { picture: "w-listen" } },
-  pause: { id: "pause", picture: "t-pause", name: "A very long pause", line: kiss, then: { picture: "w-pause", line: huh }, said: [2] },
+  dumplings: { id: "dumplings", picture: "t-dumplings", name: "Dumplings", line: dumplings, after: { picture: "w-dumplings" }, said: [2, 3] },
+  pillow: { id: "pillow", picture: "t-pillow", name: "A pillow", line: sleep, after: { picture: "w-pillow", line: yourPillow } },
+  soup: { id: "soup", picture: "t-soup", name: "Soup", line: soup, after: { picture: "w-soup" } },
+  sugar: { id: "sugar", picture: "t-sugar", name: "Sugar", line: sugar, after: { picture: "w-sugar", line: yourSugar } },
+  question: { id: "question", picture: "t-ask", name: "A question", line: ask, after: { picture: "w-listen" } },
+  pause: { id: "pause", picture: "t-pause", name: "A very long pause", line: kiss, after: { picture: "w-pause", line: huh }, said: [2] },
 } satisfies Record<string, Dish>;
 
 const pairs = [
@@ -56,7 +56,7 @@ const story: Story = {
         { id: "sugar", picture: "t-sugar", name: "Sugar" },
         { id: "soup", picture: "t-soup", name: "Soup", right: true },
       ],
-      then: { picture: "w-soup", line: soup, note: "High and flat is soup. Rising is sugar." },
+      after: { picture: "w-soup", line: soup, note: "High and flat is soup. Rising is sugar." },
     },
     { id: "soup", kind: "order", picture: "w-wait", ask: "Order soup.", want: "soup", dishes: pairs[1], help: true },
     { id: "question", kind: "order", picture: "w-wait", ask: "Ask him something. Do not kiss him.", want: "question", dishes: pairs[2], help: true },

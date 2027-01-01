@@ -60,7 +60,7 @@ function Guess({ beat, onNext }: BeatProps<GuessBeat>) {
   const [aside, setAside] = useState<Shown | null>(null);
   useOpening(beat.id, beat.line ? [beat.line] : []);
   const right = beat.choices.find((choice) => choice.right);
-  const shown = picked ? (beat.then ?? picked.then ?? null) : aside;
+  const shown = picked ? (beat.after ?? picked.after ?? null) : aside;
 
   function pick(choice: Choice) {
     if (choice.right || beat.vote) {
@@ -71,7 +71,7 @@ function Guess({ beat, onNext }: BeatProps<GuessBeat>) {
     }
     nativeBridge.haptic("warning");
     setWrong(new Set(wrong).add(choice.id));
-    setAside(choice.then ?? null);
+    setAside(choice.after ?? null);
   }
 
   return (
@@ -125,7 +125,7 @@ function Tune({ beat, onNext }: BeatProps<TuneBeat>) {
   );
 }
 
-type Told = { shown: Shown; kind: "then" | "quiet" | "unclear" | "rising"; off?: number[] };
+type Told = { shown: Shown; kind: "after" | "quiet" | "unclear" | "rising"; off?: number[] };
 
 function useTake() {
   const { lane, prefs, ear } = usePlay();
@@ -158,7 +158,7 @@ function Say({ beat, onNext }: BeatProps<SayBeat>) {
 
   async function said(result: Said) {
     if (result.kind === "skipped") return onNext();
-    if (result.kind === "told") return setTold({ kind: "then", shown: beat.then });
+    if (result.kind === "told") return setTold({ kind: "after", shown: beat.after });
     if (result.kind === "silent") return miss();
     if (beat.loud && tooQuiet(result, misses)) return miss();
     setChecking(true);
@@ -170,7 +170,7 @@ function Say({ beat, onNext }: BeatProps<SayBeat>) {
     }
     if (outcome && beat.rising && rises(result.pcm)) return setTold({ kind: "rising", shown: beat.rising });
     nativeBridge.haptic("success");
-    setTold({ kind: "then", shown: beat.then, off: outcome ? worthHearing(outcome) : [] });
+    setTold({ kind: "after", shown: beat.after, off: outcome ? worthHearing(outcome) : [] });
   }
 
   return (
@@ -180,7 +180,7 @@ function Say({ beat, onNext }: BeatProps<SayBeat>) {
         {told ? (
           <>
             <Outcome shown={told.shown} />
-            {told.kind === "then" && told.off && told.off.length > 0 && (
+            {told.kind === "after" && told.off && told.off.length > 0 && (
               <div className="st-heard">
                 <p className="st-note">Listen to the marked part again.</p>
                 <LineCard line={beat.line} off={told.off} small />
@@ -198,7 +198,7 @@ function Say({ beat, onNext }: BeatProps<SayBeat>) {
       <div className="st-actions">
         {checking ? (
           <p className="st-note" role="status">Listening back</p>
-        ) : told?.kind === "then" ? (
+        ) : told?.kind === "after" ? (
           <Next onNext={onNext} />
         ) : told ? (
           <>
@@ -232,10 +232,10 @@ function Reply({ beat, onNext }: BeatProps<ReplyBeat>) {
   if (choice && done) {
     return (
       <>
-        <Scene id={choice.then.picture} />
+        <Scene id={choice.after.picture} />
         <div className="st-talk">
-          <Outcome shown={choice.then} />
-          {!choice.then.note && <p className="st-note">{choice.name}</p>}
+          <Outcome shown={choice.after} />
+          {!choice.after.note && <p className="st-note">{choice.name}</p>}
         </div>
         <div className="st-actions">
           {choice.again ? (
@@ -338,7 +338,7 @@ function Ordering({ want, pair, help, ask, picture, onBrought, onwards }: Orderi
     keep(dish.id);
     setLost(null);
     setBrought(dish);
-    if (dish.then.line) void voice.say([dish.then.line]);
+    if (dish.after.line) void voice.say([dish.after.line]);
   }
 
   async function said(result: Said) {
@@ -356,9 +356,9 @@ function Ordering({ want, pair, help, ask, picture, onBrought, onwards }: Orderi
     const after = onwards?.(brought) ?? { label: "Next", again: brought.id !== want.id };
     return (
       <>
-        <Scene id={brought.then.picture} />
+        <Scene id={brought.after.picture} />
         <div className="st-talk">
-          <Outcome shown={brought.then} />
+          <Outcome shown={brought.after} />
           <p className="st-note">{brought.name}</p>
         </div>
         <div className="st-actions">

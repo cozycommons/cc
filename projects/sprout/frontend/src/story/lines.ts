@@ -16,7 +16,7 @@ export function spacedPinyin(reading: string): string {
   return reading
     .normalize("NFD")
     .toLowerCase()
-    .split(/[^a-z\u0300-\u036f]+/u)
+    .split(/[^\u0300-\u036fa-z]+/u)
     .flatMap((word) => word.match(PINYIN) ?? [])
     .join(" ")
     .normalize("NFC");

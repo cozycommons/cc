@@ -38,11 +38,11 @@ const handed = (id: string, picture: GuessBeat["picture"], isGift: boolean): Gue
 
 const story: Story = {
   beats: [
-    { id: "lift", kind: "guess", picture: "m-lift-closing", ask: "What does he want?", line: hold, choices: pick("hold", "call", "stop"), then: { picture: "m-lift-open" } },
-    { id: "cafe", kind: "guess", picture: "m-cafe-call", ask: "What does he want?", line: waiter, choices: pick("call", "hold", "through"), then: { picture: "m-cafe-coming" } },
-    { id: "water", kind: "guess", picture: "m-water", ask: "And now?", line: thanks, choices: pick("thanks", "call", "stop"), then: { picture: "m-water" } },
-    { id: "train", kind: "guess", picture: "m-train-stuck", ask: "What does he want?", line: through, choices: pick("through", "thanks", "hold"), then: { picture: "m-train-through" } },
-    { id: "bus", kind: "guess", picture: "m-bus-coming", ask: "What does he want?", line: stop, choices: pick("stop", "through", "call"), then: { picture: "m-bus-stops" } },
+    { id: "lift", kind: "guess", picture: "m-lift-closing", ask: "What does he want?", line: hold, choices: pick("hold", "call", "stop"), after: { picture: "m-lift-open" } },
+    { id: "cafe", kind: "guess", picture: "m-cafe-call", ask: "What does he want?", line: waiter, choices: pick("call", "hold", "through"), after: { picture: "m-cafe-coming" } },
+    { id: "water", kind: "guess", picture: "m-water", ask: "And now?", line: thanks, choices: pick("thanks", "call", "stop"), after: { picture: "m-water" } },
+    { id: "train", kind: "guess", picture: "m-train-stuck", ask: "What does he want?", line: through, choices: pick("through", "thanks", "hold"), after: { picture: "m-train-through" } },
+    { id: "bus", kind: "guess", picture: "m-bus-coming", ask: "What does he want?", line: stop, choices: pick("stop", "through", "call"), after: { picture: "m-bus-stops" } },
     { id: "orange", kind: "show", picture: "m-orange", lines: [forOrange] },
     {
       id: "why",
@@ -55,7 +55,7 @@ const story: Story = {
         { id: "hat", picture: "t-hat", name: "His hat" },
         { id: "loud", picture: "t-loud", name: "Too loud" },
       ],
-      then: { picture: "m-orange", line: gift, note: "A gift gets its own word." },
+      after: { picture: "m-orange", line: gift, note: "A gift gets its own word." },
     },
     {
       id: "tune",
@@ -65,13 +65,13 @@ const story: Story = {
       tunes: [{ line: tonight, picture: "t-doorbell", move: "A hum, then a doorbell held down", marks: [0, 1] }],
     },
     { id: "hat", kind: "show", picture: "m-hat", note: "Now you wear the hat." },
-    { id: "say-lift", kind: "say", picture: "m-lift-closing", line: hold, then: { picture: "m-lift-open" }, quiet: { picture: "m-lift-shut", note: "The doors shut." } },
-    { id: "say-train", kind: "say", picture: "m-train-stuck", line: through, then: { picture: "m-train-through" }, quiet: { picture: "m-train-stuck", note: "Nobody moved." } },
+    { id: "say-lift", kind: "say", picture: "m-lift-closing", line: hold, after: { picture: "m-lift-open" }, quiet: { picture: "m-lift-shut", note: "The doors shut." } },
+    { id: "say-train", kind: "say", picture: "m-train-stuck", line: through, after: { picture: "m-train-through" }, quiet: { picture: "m-train-stuck", note: "Nobody moved." } },
     handed("tea", "t-tea", false),
     handed("birthday", "t-birthday", true),
     handed("door", "t-door", false),
     handed("envelope", "t-red-envelope", true),
-    { id: "say-gift", kind: "say", picture: "t-red-envelope", line: gift, then: { picture: "m-orange" } },
+    { id: "say-gift", kind: "say", picture: "t-red-envelope", line: gift, after: { picture: "m-orange" } },
     {
       id: "say-bus",
       kind: "say",
@@ -79,7 +79,7 @@ const story: Story = {
       ask: "Shout, or it will not stop.",
       line: stop,
       loud: true,
-      then: { picture: "m-bus-stops" },
+      after: { picture: "m-bus-stops" },
       quiet: { picture: "m-bus-past", note: "Too quiet. It drove past." },
     },
   ],

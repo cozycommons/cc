@@ -29,7 +29,7 @@ export interface Choice {
   name: string;
   right?: boolean;
   /** Shown when this answer is picked, right or wrong. */
-  then?: Shown;
+  after?: Shown;
 }
 
 interface BeatBase {
@@ -56,7 +56,7 @@ export interface GuessBeat extends BeatBase {
   choices: Choice[];
   /** Any answer moves on, and the right one is shown afterwards. */
   vote?: boolean;
-  then?: Shown;
+  after?: Shown;
 }
 
 /** Say one line out loud. What was heard decides what happens. */
@@ -69,7 +69,7 @@ export interface SayBeat extends BeatBase {
   /** Has to be shouted. */
   loud?: boolean;
   waitMs?: number;
-  then: Shown;
+  after: Shown;
   /** Nothing was heard, or it was too quiet. */
   quiet?: Shown;
   /** The last syllable went up, as an English question does. */
@@ -82,7 +82,7 @@ export interface ReplyChoice {
   picture?: TileId;
   name: string;
   line: Line;
-  then: Shown;
+  after: Shown;
   /** The thing this answer leaves you holding. */
   keeps?: string;
   /** A funny dead end. The learner picks again. */
@@ -102,7 +102,7 @@ export interface Dish {
   picture: TileId;
   name: string;
   line: Line;
-  then: Shown;
+  after: Shown;
   /** The tones of the syllables that set it apart from its twin, when they are said differently from how they are written. */
   said?: number[];
 }

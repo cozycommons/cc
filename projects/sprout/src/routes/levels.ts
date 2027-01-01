@@ -44,8 +44,8 @@ const EVENTS_READ = 60;
 
 const each = <T>(make: (line: Line) => T) => Object.fromEntries(lineIds.map((line) => [line, make(line)])) as Record<Line, T>;
 
-function stateOf({ lane: _, line: _line, revisit, ...row }: LineRow): LineState {
-  return { ...row, revisit: JSON.parse(revisit) as string[] };
+function stateOf({ level, source, note, changed_day, next_level, next_day, reach_day, floor_day, revisit, mixed_until }: LineRow): LineState {
+  return { level, source, note, changed_day, next_level, next_day, reach_day, floor_day, revisit: JSON.parse(revisit) as string[], mixed_until };
 }
 
 /** Every language the learner has a level in. Old bands are read as lines until something is saved over them. */
@@ -57,7 +57,9 @@ export function readLevels(storage: SproutStorage, userId: string, bands: readon
     [...lanes].map((lane) => {
       const old = bands.find((row) => row.lane === lane);
       const carried = old && fromBands(old);
-      const [check] = checks.filter((row) => row.lane === lane).map(({ lane: _, speaks_other, ...row }) => ({ ...row, speaks_other: Boolean(speaks_other) }));
+      const [check] = checks
+        .filter((row) => row.lane === lane)
+        .map(({ player, background, speaks_other, day }) => ({ player, background, speaks_other: Boolean(speaks_other), day }));
       const lines = each((line) => {
         const saved = rows.find((row) => row.lane === lane && row.line === line);
         return saved ? stateOf(saved) : lineState(carried?.[line] ?? { level: 0, source: "unknown", note: "" });
