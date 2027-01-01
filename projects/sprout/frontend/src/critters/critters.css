@@ -72,8 +72,8 @@
   animation: cr-wave-lines 860ms ease-in-out 4;
 }
 
-.critter:is([data-mood="cheer"], [data-mood="wave"]) .cr-laugh { opacity: 1; }
-.critter:is([data-mood="cheer"], [data-mood="wave"]) .cr-smile { opacity: 0; }
+.critter[data-mood="cheer"] .cr-laugh { opacity: 1; }
+.critter[data-mood="cheer"] .cr-smile { opacity: 0; }
 
 .critter[data-mood="listen"] .cr-head { animation: cr-listen 2.4s ease-in-out infinite; }
 .critter[data-mood="listen"] .cr-smile { opacity: 0; }

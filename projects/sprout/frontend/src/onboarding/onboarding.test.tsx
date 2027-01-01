@@ -132,7 +132,7 @@ async function begin(who: string, lane: string, background: string) {
 
 describe("the four people", () => {
   test("a total beginner is done quickly, is never asked to read, and nothing they told us is called measured", async () => {
-    await begin("A grown-up", "Cantonese", "No");
+    await begin("Just me", "Cantonese", "No");
     await tap("Not sure");
     await tap("Yes");
     await hearTune(false, true);
@@ -151,7 +151,7 @@ describe("the four people", () => {
   });
 
   test("someone who heard it at home starts at the third clip and gets Answer Back", async () => {
-    await begin("A grown-up", "Cantonese", "Yes, a lot");
+    await begin("Just me", "Cantonese", "Yes, a lot");
     expect(screen()).toBe("What happens tomorrow?");
     await tap(rightEar(3));
     await tap(rightEar(4));
@@ -174,7 +174,7 @@ describe("the four people", () => {
   });
 
   test("a Cantonese speaker new to Mandarin reads their way up, and keeps the readings of the new sounds", async () => {
-    await tap("A grown-up");
+    await tap("Just me");
     await tap("Mandarin");
     await act(async () => document.querySelector<HTMLInputElement>(".lc-tick input")?.click());
     await tap("No");
@@ -194,8 +194,8 @@ describe("the four people", () => {
   });
 
   test("a child plays with a grown-up: one replay, no microphone, no reading, and the grown-up's word is not measured", async () => {
-    await tap("A child with a grown-up");
-    await tap("Four or older");
+    await tap("With a kid");
+    await tap("4+");
     await tap("Cantonese");
     await tap("Ready");
     await pass(1_500);
@@ -222,8 +222,8 @@ describe("the four people", () => {
 
 describe("when something is missing", () => {
   test("under four, nothing is asked", async () => {
-    await tap("A child with a grown-up");
-    await tap("Not yet");
+    await tap("With a kid");
+    await tap("Under 4");
     await tap("Cantonese");
     await until("Starting Out");
     for (const line of ["ear", "mouth", "tune", "eyes"] as const) expect(lineOf(line)).toEqual([0, "unknown", "too_young"]);
@@ -231,7 +231,7 @@ describe("when something is missing", () => {
 
   test("a refused microphone skips Mouth and the copying, and says so", async () => {
     mic.open.mockRejectedValue(new Error("denied"));
-    await begin("A grown-up", "Cantonese", "Yes, a lot");
+    await begin("Just me", "Cantonese", "Yes, a lot");
     await tap(rightEar(3));
     await tap("Not sure");
     await tap("Yes");
@@ -246,7 +246,7 @@ describe("when something is missing", () => {
 
   test("a device with no voice for the language skips the listening parts, and says so", async () => {
     voices = [{ lang: "en-US", name: "c" }];
-    await tap("A grown-up");
+    await tap("Just me");
     await tap("Cantonese");
     await pass(2_200);
     await tap("No");
@@ -261,7 +261,7 @@ describe("when something is missing", () => {
   test("failing to copy the pair holds Tune at one", async () => {
     mic.copied = "no";
     mic.hear.mockResolvedValue(heard(true));
-    await begin("A grown-up", "Cantonese", "No");
+    await begin("Just me", "Cantonese", "No");
     await tap("Not sure");
     await tap("Yes");
     await tap("I said nothing");
@@ -274,7 +274,7 @@ describe("when something is missing", () => {
   test("a brave tap does not pass when the phone heard too little", async () => {
     mic.hear.mockResolvedValue(heard(true));
     mic.syllables = 1;
-    await begin("A grown-up", "Cantonese", "No");
+    await begin("Just me", "Cantonese", "No");
     await tap("Not sure");
     await tap("Yes");
     await tap("I said that");
@@ -287,7 +287,7 @@ describe("when something is missing", () => {
 
 describe("leaving and time", () => {
   test("a skip before anything is asked saves no result", async () => {
-    await tap("Skip for now");
+    await tap("Skip");
     expect(calls.onSaveCheck).not.toHaveBeenCalled();
     expect(calls.onPrefsChange).toHaveBeenCalledExactlyOnceWith({ onboarding_completed: true });
     expect(calls.onClose).toHaveBeenCalledOnce();
@@ -295,7 +295,7 @@ describe("leaving and time", () => {
   });
 
   test("stopping part way keeps the answers so far, and stopping with none keeps nothing", async () => {
-    await begin("A grown-up", "Cantonese", "No");
+    await begin("Just me", "Cantonese", "No");
     await tap(rightEar(1));
     await tap("Stop here");
     await until("Start here");
@@ -306,14 +306,14 @@ describe("leaving and time", () => {
     root = createRoot(container);
     calls.onSaveCheck.mockClear();
     await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={{ ...defaultUserPrefs, onboarding_completed: true }} {...calls} />));
-    await begin("A grown-up", "Cantonese", "No");
+    await begin("Just me", "Cantonese", "No");
     await tap("Stop here");
     expect(calls.onSaveCheck).not.toHaveBeenCalled();
     expect(calls.onClose).toHaveBeenCalled();
   });
 
   test("after ten quiet seconds the question is asked again and the first picture pulses", async () => {
-    await begin("A grown-up", "Cantonese", "No");
+    await begin("Just me", "Cantonese", "No");
     await pass(1_500);
     const asked = () => spoken.filter(({ text }) => text === "Which one fits?").length;
     const clips = () => spoken.filter(({ text }) => text === items.cantonese.ear[0][0].text).length;
@@ -324,7 +324,7 @@ describe("leaving and time", () => {
   });
 
   test("at four minutes the check ends where it is", async () => {
-    await begin("A grown-up", "Cantonese", "No");
+    await begin("Just me", "Cantonese", "No");
     await tap(rightEar(1));
     await pass(241_000);
     await until("Start here");
@@ -334,8 +334,8 @@ describe("leaving and time", () => {
 
   test("a result that did not save can be sent again", async () => {
     calls.onSaveCheck.mockRejectedValueOnce(new Error("offline"));
-    await tap("A child with a grown-up");
-    await tap("Not yet");
+    await tap("With a kid");
+    await tap("Under 4");
     await tap("Cantonese");
     await until("This did not save.");
     expect(calls.onPrefsChange).not.toHaveBeenCalled();

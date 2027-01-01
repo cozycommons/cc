@@ -35,21 +35,21 @@ type Step = "who" | "age" | "lane" | "background" | "beside" | "ear" | "mic" | "
 const setupSteps: readonly Step[] = ["who", "age", "lane", "background"];
 
 const players: readonly { id: Player; picture: PictureId; label: string }[] = [
-  { id: "adult", picture: "grown-up", label: "A grown-up" },
-  { id: "child", picture: "with-child", label: "A child with a grown-up" },
-  { id: "several", picture: "several", label: "Several of us" },
+  { id: "adult", picture: "grown-up", label: "Just me" },
+  { id: "child", picture: "with-child", label: "With a kid" },
+  { id: "several", picture: "several", label: "Family" },
 ];
 const backgrounds: readonly { id: Background; picture: PictureId; label: string }[] = [
   { id: "a_lot", picture: "spoken-a-lot", label: "Yes, a lot" },
-  { id: "a_little", picture: "spoken-a-little", label: "A little, or I studied it" },
+  { id: "a_little", picture: "spoken-a-little", label: "A little" },
   { id: "none", picture: "not-spoken", label: "No" },
 ];
 
 const asks = {
-  who: "Who is holding the phone?",
-  age: "Is your child four yet?",
-  lane: "Which one do you want to speak?",
-  background: "Did people speak it around you when you were small?",
+  who: "Who’s playing?",
+  age: "How old?",
+  lane: "Pick a language",
+  background: "Grow up hearing it?",
   beside: "Grown-up, please don't help.",
   mic: "Can I listen to you talk?",
   quiet: "No need to talk now.",
@@ -204,7 +204,7 @@ export function LevelCheck({ lane: current, prefs, onPrefsChange, onLaneChange, 
           {step === "ear" && !noSound && (
             <Button className="lc-text" onClick={() => setNoSound(true)}>No sound?</Button>
           )}
-          <Button className="lc-text" onClick={() => stop("stopped")}>{setupSteps.includes(step) ? "Skip for now" : "Stop here"}</Button>
+          <Button className="lc-text" onClick={() => stop("stopped")}>{setupSteps.includes(step) ? "Skip" : "Stop here"}</Button>
         </div>
       )}
 
@@ -222,8 +222,8 @@ export function LevelCheck({ lane: current, prefs, onPrefsChange, onLaneChange, 
           <>
             <Ask onAgain={askAgain}>{asks.age}</Ask>
             <div className="lc-grid" data-pair>
-              <PictureCard picture="four-up" label="Four or older" shown onClick={() => { setYoung(false); go("lane"); }} />
-              <PictureCard picture="under-four" label="Not yet" shown onClick={() => { setYoung(true); go("lane"); }} />
+              <PictureCard picture="four-up" label="4+" shown onClick={() => { setYoung(false); go("lane"); }} />
+              <PictureCard picture="under-four" label="Under 4" shown onClick={() => { setYoung(true); go("lane"); }} />
             </div>
           </>
         )}
