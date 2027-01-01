@@ -24,7 +24,8 @@ from arcade.bo1_fridge import (
     verify_bo1_fridge_token,
 )
 from arcade.bo1_rooms import _store, Bo1RoomHub, router as bo1_rooms_router
-from commons_account.routes import current_user, current_user_live
+from commons_account.routes import current_user, current_user_live, current_user_live_arcade
+from gotrue.errors import AuthApiError
 from fridge import cache as fridge_cache
 from fridge import routes as fridge_routes
 from fridge.bell import bytes_landed
@@ -117,6 +118,7 @@ def _make_client(store: FakeFridgeStore, user_id: str = "alice") -> TestClient:
     app.state.arcade_bo1_rooms = Bo1RoomHub(max_rooms=8)
     app.dependency_overrides[current_user] = lambda: SimpleNamespace(id=user_id)
     app.dependency_overrides[current_user_live] = lambda: SimpleNamespace(id=user_id)
+    app.dependency_overrides[current_user_live_arcade] = lambda: SimpleNamespace(id=user_id)
     app.dependency_overrides[_store] = lambda: SimpleNamespace(display_name=lambda u: f"Op-{u}")
     return TestClient(app)
 
@@ -929,3 +931,68 @@ def test_bo1_fridge_streams_first_ready_slice_before_later_cold_slice_finishes(m
         return bytes(received)
 
     assert asyncio.run(stream_progressive()) == chunk0 + chunk1
+
+
+def test_bo1_fridge_token_allows_live_test_accounts_and_rejects_revoked_anon_and_cli():
+    tester_id = "22222222-2222-4222-8222-222222222222"
+    anon_id = "33333333-3333-4333-8333-333333333333"
+    tester_email = "crispy-mango@testers.cozycommons.invalid"
+    live_users = {
+        tester_id: SimpleNamespace(
+            id=tester_id,
+            email=tester_email,
+            is_anonymous=False,
+            app_metadata={"commons_test_account": True},
+        ),
+        anon_id: SimpleNamespace(
+            id=anon_id,
+            email=None,
+            is_anonymous=True,
+            app_metadata={},
+        ),
+    }
+    revoked: set[str] = set()
+    token_to_uid: dict[str, str] = {}
+
+    def fake_get_user(token: str):
+        uid = token_to_uid.get(token)
+        if not uid or uid in revoked:
+            raise AuthApiError("session not found", 401, None)
+        return SimpleNamespace(user=live_users[uid])
+
+    app = FastAPI()
+    app.include_router(bo1_fridge_router, prefix="/arcade")
+    app.state.supabase_jwt = JWT.verifier()
+    app.state.mcp_supabase = SimpleNamespace(auth=SimpleNamespace(get_user=fake_get_user))
+    client = TestClient(app)
+
+    tester_headers = JWT.auth_header(
+        tester_id,
+        email=tester_email,
+        app_metadata={"commons_test_account": True},
+    )
+    token_to_uid[tester_headers["Authorization"][7:]] = tester_id
+
+    minted = client.post("/arcade/bo1/fridge/token", headers=tester_headers)
+    assert minted.status_code == 200, minted.text
+    assert minted.headers["cache-control"] == "private, no-store"
+    tok = minted.json()["token"]
+    assert tok.startswith("bo1f.")
+    claims = verify_bo1_fridge_token(tok)
+    assert claims is not None and claims["user_id"] == tester_id
+
+    # Revoked test account session is rejected immediately with 401.
+    revoked.add(tester_id)
+    assert client.post("/arcade/bo1/fridge/token", headers=tester_headers).status_code == 401
+
+    # Anonymous users (both local JWT and live auth user) are rejected with 403.
+    anon_jwt_headers = JWT.auth_header(anon_id, is_anonymous=True)
+    token_to_uid[anon_jwt_headers["Authorization"][7:]] = anon_id
+    assert client.post("/arcade/bo1/fridge/token", headers=anon_jwt_headers).status_code == 403
+
+    anon_live_headers = JWT.auth_header(anon_id, is_anonymous=False)
+    token_to_uid[anon_live_headers["Authorization"][7:]] = anon_id
+    assert client.post("/arcade/bo1/fridge/token", headers=anon_live_headers).status_code == 403
+
+    # CLI tokens are rejected with 401.
+    assert client.post("/arcade/bo1/fridge/token", headers={"Authorization": "Bearer czc_notallowed"}).status_code == 401
