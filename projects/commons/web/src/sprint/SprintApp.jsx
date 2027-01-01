@@ -6,6 +6,7 @@ import { registerPageAgent } from '../components/ui/agent.js';
 import { SprintIcon } from '../projects/ProjectIcons.jsx';
 import { READY_SECONDS, SET_HOLDS, loadSettings, planStart, runStart, saveSettings } from './starter.js';
 import { sound, unlockSound } from './sound.js';
+import '../design/commons-theme.css';
 import './sprint.css';
 
 const CALLS = { ready: 'Get to the line', marks: 'On your marks', set: 'Set', go: 'Go' };
