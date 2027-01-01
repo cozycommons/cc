@@ -1,0 +1,6 @@
+// Shared base build settings for Cozy Commons iOS.
+// Personal signing overrides belong in Config/Local.xcconfig (gitignored).
+DEVELOPMENT_TEAM =
+PRODUCT_BUNDLE_IDENTIFIER = dev.cozycommons.app
+
+#include? "Local.xcconfig"
