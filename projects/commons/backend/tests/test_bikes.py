@@ -6,11 +6,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
-from bikes import conditions, gbfs, maplink, places, routes
+from bikes import conditions, features, gbfs, maplink, places, routes
 from bikes.wait import Dock, decide, minutes, nearby
 
 REAL_FETCH = places._fetch
 REAL_FORECAST, REAL_CACHED = conditions.forecast, conditions.cached_forecast
+REAL_HOLIDAY = features.holiday
 
 
 @pytest.fixture(autouse=True)
@@ -73,6 +74,7 @@ def client(monkeypatch):
     monkeypatch.setattr(routes, 'load_days', dict)
     # Routes read the real clock; on a holiday every answer would end with its name.
     monkeypatch.setattr(conditions, 'holiday', lambda day: None)
+    monkeypatch.setattr(features, 'holiday', lambda day: None)
     app = FastAPI()
     app.include_router(routes.router, prefix='/bikes')
     yield TestClient(app), feeds
@@ -825,8 +827,8 @@ def test_station_hours_give_new_yorks_day_hour_month_and_holiday(client, monkeyp
         def now(cls, tz=None):
             return datetime(2026, 9, 8, 3, 30, tzinfo=timezone.utc).astimezone(tz)
     monkeypatch.setattr(routes, 'datetime', Clock)
-    from bikes.features import holiday
-    monkeypatch.setattr(conditions, 'holiday', holiday)
+    monkeypatch.setattr(conditions, 'holiday', REAL_HOLIDAY)
+    monkeypatch.setattr(features, 'holiday', REAL_HOLIDAY)
     body = http.get('/bikes/stations/6230.04/hours').json()
     assert body['now'] == {'day': 0, 'hour': 23, 'holiday': 'Labor Day'}
     assert body['season'] == {'month': 'September', 'factor': 1.167}
@@ -858,7 +860,9 @@ def test_station_hours_say_what_weather_does(client, monkeypatch):
         'label': 'Rain', 'factor': 0.426, 'sky': 'rain', 'temp_c': 12, 'precip_mm': 1.0, 'snow_cm': 0.0, 'unusual': True,
         'note': 'Rain, 12°C: about 57% fewer trips than usual, so refills are slower.'}
     # This hour's rate, by season and live weather, is the wait the station's own answer gives.
-    today = rain['days'][rain['now']['day']]['arrivals'][rain['now']['hour']]
+    # Holidays ride on the weekend schedule, regardless of weekday.
+    rate_day = 6 if rain['now']['holiday'] else rain['now']['day']
+    today = rain['days'][rate_day]['arrivals'][rain['now']['hour']]
     wait = 60 / (today * rain['season']['factor'] * rain['weather']['live']['factor'])
     assert http.get('/bikes/stations/6230.04').json()['wait_if_empty_min'] == pytest.approx(wait, abs=0.06)
     clear = live(18.0, 0.0, 0.0)['weather']['live']

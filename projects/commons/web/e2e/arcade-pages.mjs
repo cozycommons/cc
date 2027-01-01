@@ -53,8 +53,8 @@ const PAGES = {
   '/arcade?game=bejeweled-twist': [12, 12, 1], '/arcade?game=armor-mayhem': [9, 9, 1], '/arcade?game=plants-vs-zombies': [9, 9, 1],
   '/arcade?game=strike-force-heroes-2': [9, 9, 1], '/arcade?show=worlds': [8, 7, 1], '/arcade?game=bejeweled': [7, 7, 7],
   '/arcade?show=friends': [7, 7, 1], '/arcade?show=kids': [7, 7, 1], '/arcade?show=pc': [7, 7, 1], '/arcade?show=play': [7, 7, 1],
-  '/arcade/h1/h1-ann123': [6, 0, 6], '/arcade/halo/blood-bo1234': [6, 0, 6], '/arcade/mw2': [130, 1, 130],
-  '/arcade/mw2/mw2-bo1234': [95, 1, 95],
+  '/arcade/h1/h1-ann123': [6, 0, 6], '/arcade/halo/blood-bo1234': [6, 0, 6], '/arcade/mw2': [210, 1, 210],
+  '/arcade/mw2/mw2-bo1234': [155, 1, 155],
   '/arcade/openbf/tat2-bo1234': [5, 0, 5], '/arcade?game=boxhead': [5, 11, 5], '/arcade?game=battle-practice': [4, 3, 1],
   '/arcade/h1': [3, 1, 3], '/arcade?game=handheld': [2, 0, 2], '/arcade?game=pokemon-gen1': [2, 0, 2],
 };

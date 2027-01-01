@@ -11,7 +11,9 @@ vi.mock('./useArcadeSession.js', () => ({ useArcadeSession: () => currentSession
 vi.mock('../api', () => ({ getUrl: () => 'https://api.example.test' }));
 
 import Mw2Lobby, { MW2_MAPS, buildMw2LaunchUrl } from './Mw2Lobby.jsx';
+import { PRIMARY_WEAPON_IMAGES, SECONDARY_WEAPON_IMAGES } from './Mw2Customization.jsx';
 import { formatTaggedName } from './mw2Loadout.js';
+import { playEquip, playMapCycle, playPrestige } from './mw2Sfx.js';
 
 const META = {
   game: 'mw2',
@@ -163,7 +165,7 @@ describe('Mw2Lobby', () => {
     serve(makeRoom(true));
     open('/arcade/mw2');
 
-    // Left-rail navigation has all 8 iconic MW2 items + Start Match + readiness status.
+    // Left-rail navigation has all 9 iconic MW2 items + Start Match + readiness status.
     const nav = await screen.findByRole('complementary', { name: 'Modern Warfare 2 navigation' });
     expect(within(nav).getByRole('heading', { level: 1, name: 'Modern Warfare 2' })).toBeInTheDocument();
     const tablist = within(nav).getByRole('tablist', { name: 'Modern Warfare 2 menu' });
@@ -174,31 +176,35 @@ describe('Mw2Lobby', () => {
       'Create a Class',
       'Killstreaks',
       'Callsign',
+      'Barracks',
       'Controls',
       'PC App',
     ]);
     expect(within(tablist).getByRole('tab', { name: 'Lobby' })).toHaveAttribute('aria-selected', 'true');
     expect(await within(nav).findByText('Ready to play')).toBeInTheDocument();
 
-    // Callsign + loadout header card above the fold.
+    // Callsign + loadout + rank/XP header card above the fold.
     const callsignBar = screen.getByRole('region', { name: 'Your callsign and loadout' });
     expect(within(callsignBar).getByText('TASK FORCE')).toBeInTheDocument();
     expect(within(callsignBar).getByText('Crispy Mango')).toBeInTheDocument();
+    expect(within(callsignBar).getByText('Lv 70')).toBeInTheDocument();
     expect(within(callsignBar).getByText(/Class 1 \(Assault\) · ACR \/ Sleight of Hand \/ Stopping Power \/ Commando/)).toBeInTheDocument();
     expect(within(callsignBar).getByText('3 UAV · 7 Harrier Strike · 25 Tactical Nuke')).toBeInTheDocument();
 
-    // Live Pre-Game Lobby roster with human row + 6 dimmed AI Bot fill rows.
+    // Live Pre-Game Lobby roster with human row + 6 faction-matched classic MW2 bot personas.
     const roster = screen.getByRole('region', { name: 'Pre-Game Lobby' });
     expect(within(roster).getByRole('heading', { name: 'Pre-Game Lobby · 7 / 18' })).toBeInTheDocument();
     expect(within(roster).getByText('Crispy Mango')).toBeInTheDocument();
-    expect(within(roster).getByText('AI Bot 1')).toBeInTheDocument();
-    expect(within(roster).getByText('AI Bot 6')).toBeInTheDocument();
+    expect(within(roster).getByText('Ghost_141')).toBeInTheDocument();
+    expect(within(roster).getByText('Makarov_RU')).toBeInTheDocument();
+    expect(within(roster).queryByText('AI Bot 1')).toBeNull();
 
-    // Loading-screen style map preview card with real .webp image.
+    // Loading-screen style map preview card with real .webp image & tactical callouts.
     const preview = screen.getByRole('region', { name: 'Selected match' });
     expect(within(preview).getByRole('heading', { name: 'Rust' })).toBeInTheDocument();
     const img = within(preview).getByRole('img', { name: 'Rust map preview' });
     expect(img.getAttribute('src')).toMatch(/mw2-map-rust\.webp/);
+    expect(within(preview).getByText('Oil Tower · Pipe · Container · Fuel Tank')).toBeInTheDocument();
     expect(within(preview).getByText('Team Deathmatch · 6 Regular bots · 1 player')).toBeInTheDocument();
 
     // Preload map button in rail triggers POST /arcade/mw2/fridge/warm.
@@ -700,7 +706,7 @@ describe('Mw2Lobby', () => {
     expect(within(ffaRoster).queryByText('Task Force 141')).toBeNull();
   });
 
-  it('renders Killstreaks 3-slot progression track with SVG icons and all 12 Calling Card motif themes', async () => {
+  it('renders Killstreaks 3-slot progression track with SVG icons, all 16 Calling Card motifs, and 12 multi-tone Emblems', async () => {
     serve(makeRoom(true));
     open('/arcade/mw2');
 
@@ -712,9 +718,163 @@ describe('Mw2Lobby', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Callsign' }));
     const callsignPanel = await screen.findByRole('region', { name: 'Callsign' });
     const titleButtons = within(within(callsignPanel).getByRole('group', { name: 'Calling card titles' })).getAllByRole('button');
-    expect(titleButtons).toHaveLength(12);
+    expect(titleButtons).toHaveLength(16);
     for (const btn of titleButtons) {
       expect(btn.className).toMatch(/\bmw2-card-theme-[a-z0-9-]+\b/);
+    }
+    expect(within(callsignPanel).getByRole('button', { name: 'AC-130 ABOVE' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'INTERVENTION' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'GHOST 141' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'PRESTIGE MASTER' })).toBeInTheDocument();
+
+    const emblemButtons = within(within(callsignPanel).getByRole('group', { name: 'Tactical emblems' })).getAllByRole('button');
+    expect(emblemButtons).toHaveLength(12);
+    expect(within(callsignPanel).getByRole('button', { name: '10th Prestige Skull' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'AC-130 Gunship' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'Crossed Knives' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'Harrier Jet' })).toBeInTheDocument();
+  });
+
+  it('renders real studio .webp weapon renders for all 13 primaries/secondaries and persists camo, special grenade, deathstreak, and Pro Perks', async () => {
+    // Verify all 13 studio .webp weapon renders are uniquely mapped.
+    const allWeaponAssets = [...Object.values(PRIMARY_WEAPON_IMAGES), ...Object.values(SECONDARY_WEAPON_IMAGES)];
+    expect(Object.keys(PRIMARY_WEAPON_IMAGES)).toHaveLength(8);
+    expect(Object.keys(SECONDARY_WEAPON_IMAGES)).toHaveLength(5);
+    expect(new Set(allWeaponAssets).size).toBe(13);
+
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Create a Class' }));
+    const classPanel = await screen.findByRole('region', { name: 'Create a Class' });
+    expect(classPanel.querySelectorAll('select')).toHaveLength(0);
+    expect(classPanel.querySelector('.mw2-weapon-svg')).toBeNull();
+
+    // Default Class 1: ACR uses real mw2-weapon-acr.webp (never a sniper silhouette) and SPAS-12 secondary preview.
+    const primaryImg = within(classPanel).getByRole('img', { name: 'ACR studio weapon render' });
+    expect(primaryImg.getAttribute('src')).toMatch(/mw2-weapon-acr\.webp/);
+    expect(primaryImg.getAttribute('src')).not.toMatch(/intervention/i);
+    const secondaryImg = within(classPanel).getByRole('img', { name: 'SPAS-12 secondary studio render' });
+    expect(secondaryImg.getAttribute('src')).toMatch(/mw2-weapon-spas12\.webp/);
+
+    // Switch primary to Intervention and secondary to Desert Eagle.
+    fireEvent.click(within(within(classPanel).getByRole('group', { name: 'Primary Weapon' })).getByRole('button', { name: /Intervention/i }));
+    expect(within(classPanel).getByRole('img', { name: 'Intervention studio weapon render' }).getAttribute('src')).toMatch(/mw2-weapon-intervention\.webp/);
+    fireEvent.click(within(within(classPanel).getByRole('group', { name: 'Secondary' })).getByRole('button', { name: /Desert Eagle/i }));
+    expect(within(classPanel).getByRole('img', { name: 'Desert Eagle secondary studio render' }).getAttribute('src')).toMatch(/mw2-weapon-deagle\.webp/);
+
+    // Select Weapon Camo, Special Grenade, Deathstreak, and Pro Perks.
+    fireEvent.click(within(within(classPanel).getByRole('group', { name: 'Weapon Camo' })).getByRole('button', { name: /Red Tiger/i }));
+    expect(classPanel.querySelector('[data-camo="red-tiger"]')).not.toBeNull();
+
+    fireEvent.click(within(within(classPanel).getByRole('group', { name: 'Special Grenade' })).getByRole('button', { name: 'Stun Grenade x2' }));
+    fireEvent.click(within(within(classPanel).getByRole('group', { name: 'Deathstreak' })).getByRole('button', { name: /Martyrdom/i }));
+
+    // Every perk card renders a custom inline SVG emblem + Pro Perk toggles persist.
+    expect(classPanel.querySelectorAll('.mw2-perk-card svg.mw2-perk-svg')).toHaveLength(12);
+    const perk1Pro = within(classPanel).getByRole('button', { name: 'Perk 1 Pro' });
+    fireEvent.click(perk1Pro);
+    expect(perk1Pro).toHaveAttribute('aria-pressed', 'true');
+
+    const stored = JSON.parse(localStorage.getItem('arcade.mw2.loadout.v1:u-host'));
+    expect(stored.classes[0].primary).toBe('Intervention');
+    expect(stored.classes[0].secondary).toBe('Desert Eagle');
+    expect(stored.classes[0].camo).toBe('red-tiger');
+    expect(stored.classes[0].specialGrenade).toBe('Stun Grenade x2');
+    expect(stored.classes[0].deathstreak).toBe('Martyrdom');
+    expect(stored.classes[0].perk1Pro).toBe(true);
+  });
+
+  it('supports Barracks Prestige 0-10 badges, career stats on launch, and classic MW2 Accolades', async () => {
+    serve(makeRoom(true));
+    const navigateTo = open('/arcade/mw2');
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Barracks' }));
+    const barracksPanel = await screen.findByRole('region', { name: 'Barracks' });
+    expect(within(barracksPanel).getByText('Nuke Ready')).toBeInTheDocument();
+    expect(within(barracksPanel).getByText('1v1 Rust Veteran')).toBeInTheDocument();
+    expect(within(barracksPanel).getByText('World Tour')).toBeInTheDocument();
+
+    const prestigeGroup = within(barracksPanel).getByRole('group', { name: 'Prestige insignia' });
+    expect(within(prestigeGroup).getAllByRole('button')).toHaveLength(11);
+    fireEvent.click(within(prestigeGroup).getByRole('button', { name: '10th Prestige' }));
+    expect(within(barracksPanel).getByText('10th Prestige Master')).toBeInTheDocument();
+    expect(barracksPanel.querySelector('.mw2-prestige-10')).not.toBeNull();
+    expect(barracksPanel.querySelector('[data-accolade="prestige-legend"]')).toHaveAttribute('data-unlocked', 'true');
+
+    // Return to Lobby: top identity strip and roster reflect 10th Prestige Gold Skull.
+    fireEvent.click(screen.getByRole('tab', { name: 'Lobby' }));
+    const callsignBar = await screen.findByRole('region', { name: 'Your callsign and loadout' });
+    expect(within(callsignBar).getByText('10th Prestige')).toBeInTheDocument();
+    expect(callsignBar.querySelector('.mw2-prestige-10')).not.toBeNull();
+
+    // Launch a match on Rust -> records local career stats & unlocks 1v1 Rust Veteran + Squad Host.
+    const nav = screen.getByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    const startBtn = within(nav).getByRole('button', { name: 'Start Match' });
+    await waitFor(() => expect(startBtn).toBeEnabled());
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+
+    const stored = JSON.parse(localStorage.getItem('arcade.mw2.loadout.v1:u-host'));
+    expect(stored.barracks.prestige).toBe(10);
+    expect(stored.barracks.matchesLaunched).toBe(1);
+    expect(stored.barracks.mapsPlayed).toContain('mp_rust');
+    expect(stored.barracks.lastMap).toBe('mp_rust');
+  });
+
+  it('inspects clicked roster operators in Player Intel, shifts dynamic stage backdrop, and applies/disables Classic MW2 Presets', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+
+    // Dynamic stage tracks selected map.
+    const stage = document.querySelector('.mw2-stage');
+    expect(stage).toHaveAttribute('data-stage-map', 'mp_rust');
+
+    // Click Spetsnaz bot persona Makarov_RU in Pre-Game Lobby -> Player Intel Card updates.
+    const roster = await screen.findByRole('region', { name: 'Pre-Game Lobby' });
+    const spetsnazGroup = roster.querySelector('.mw2-faction-spetsnaz');
+    expect(within(spetsnazGroup).getByText('Makarov_RU')).toBeInTheDocument();
+    expect(within(roster.querySelector('.mw2-faction-tf141')).getByText('Ghost_141')).toBeInTheDocument();
+
+    fireEvent.click(within(roster).getByRole('button', { name: /Makarov_RU/i }));
+    const intel = screen.getByRole('region', { name: 'Player Intel' });
+    expect(within(intel).getByText('AC-130 ABOVE')).toBeInTheDocument();
+    expect(within(intel).getByText('[USSR]')).toBeInTheDocument();
+    expect(within(intel).getByText(/10th Prestige · Lv 70/)).toBeInTheDocument();
+    expect(within(intel).getByText(/FAMAS \(Fall\)/)).toBeInTheDocument();
+
+    // One-click Classic MW2 Preset updates map, mode, bots, and dynamic stage.
+    const presetGroup = screen.getByRole('group', { name: 'Classic MW2 presets' });
+    fireEvent.click(within(presetGroup).getByRole('button', { name: /Favela Domination/i }));
+    const preview = screen.getByRole('region', { name: 'Selected match' });
+    expect(within(preview).getByRole('heading', { name: 'Favela' })).toBeInTheDocument();
+    expect(within(preview).getByText('Domination · 8 Hardened bots · 1 player')).toBeInTheDocument();
+    expect(within(preview).getByText('Barber Shop · Soccer Field · Rooftops · Butcher Alley')).toBeInTheDocument();
+    expect(document.querySelector('.mw2-stage')).toHaveAttribute('data-stage-map', 'mp_favela');
+
+    // All 16 maps have 4 tactical callouts.
+    expect(MW2_MAPS).toHaveLength(16);
+    for (const m of MW2_MAPS) {
+      expect(m.callouts).toHaveLength(4);
+    }
+
+    // Expanded Web Audio SFX helpers run safely without throwing in jsdom.
+    expect(() => {
+      playEquip();
+      playMapCycle();
+      playPrestige();
+    }).not.toThrow();
+  });
+
+  it('disables Classic MW2 Presets cleanly for non-host guests in a room', async () => {
+    serve(makeRoom(false));
+    open('/arcade/mw2/mw2-a1b2c3');
+
+    const presetGroup = await screen.findByRole('group', { name: 'Classic MW2 presets' });
+    const buttons = within(presetGroup).getAllByRole('button');
+    expect(buttons).toHaveLength(5);
+    for (const btn of buttons) {
+      expect(btn).toBeDisabled();
     }
   });
 });

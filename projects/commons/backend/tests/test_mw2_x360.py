@@ -377,6 +377,18 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "shouldHideBootSplash" in shell.text
     assert "Arrows + Space / Enter" in shell.text
 
+    # 2009 MW2 loading screen match header, 3-stage progress stepper, and rotating INTEL footer.
+    assert 'id="splash-match-meta"' in shell.text
+    assert "formatSplashMatchMeta" in shell.text
+    assert 'id="splash-stepper"' in shell.text
+    assert "1. Engine" in shell.text
+    assert "2. Game Files" in shell.text
+    assert "3. Launching Match" in shell.text
+    assert "updateSplashStepper" in shell.text
+    assert 'id="splash-intel"' in shell.text
+    assert "SPLASH_INTEL_TIPS" in shell.text
+    assert "clearInterval(splashIntelTimer)" in shell.text
+
     plan_resp = env.client.get("/arcade/mw2/web/file_plan.json")
     assert plan_resp.status_code == 200
     plan = plan_resp.json()
