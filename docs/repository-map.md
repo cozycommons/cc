@@ -34,7 +34,10 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 - Games integrate in three ways: (1) versioned private Flash/Ruffle packages registered via
   `scripts/arcade-publish.py`, (2) standalone SSO-authenticated game services launched with signed
   Commons tickets, and (3) lobby-launched web/WebGPU bundles backed by player-owned Cozy Fridge
-  libraries (see [Cozy Arcade](cozy-arcade.md)).
+  libraries (see [Cozy Arcade](cozy-arcade.md)). Black Ops 1 (`/arcade/bo1`, `bo1_fridge.py`,
+  `bo1_rooms.py`, `bo1_relay.py`) and Modern Warfare 2 Xbox 360 TU6 (`/arcade/mw2`, `mw2_fridge.py`,
+  `mw2_rooms.py`, `mw2_web/`) serve WebGPU host shells backed by chunked Cozy Fridge streaming and
+  System Link WebSocket relays, while `/arcade/mw3` remains on `mw3_rooms.py` and `Mw3Lobby.jsx`.
 - `toolchain/` decompiles and rebuilds untrusted SWFs in a disposable sandbox container, run as compute jobs
   ([toolchain](cozy-arcade-toolchain.md)).
 - Tailnet staging (`scripts/arcade-staging/`) uses synthetic accounts and data only: page `https://<host>:8453/arcade`,
