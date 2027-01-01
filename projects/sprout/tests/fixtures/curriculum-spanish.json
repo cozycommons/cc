@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "id": "starter-cafe",
+  "title": "At the café",
+  "license": "CC0-1.0, written for Sprout's tests",
+  "language": {"code": "es-MX", "name": "Mexican Spanish", "reading": "none"},
+  "characters": [{"id": "waiter", "name": "Waiter", "about": "Works in a made-up café."}, {"id": "guest", "name": "You", "about": "A thirsty visitor."}],
+  "arcs": [{"id": "first-order", "title": "Your first order", "goal": "Order a drink in Spanish.", "lessonIds": ["order-coffee"]}],
+  "lessons": [{"id": "order-coffee", "title": "Order a coffee", "minutes": 3, "intro": "Learn two lines, then use them.", "steps": [{"kind": "phrases", "ref": "cafe-lines"}, {"kind": "dialogue", "ref": "cafe-talk"}]}],
+  "phrasePacks": [{"id": "cafe-lines", "title": "Two lines to know", "phrases": [{"id": "coffee-please", "text": "Un café, por favor.", "english": "A coffee, please.", "audio": null}, {"id": "how-much", "text": "¿Cuánto cuesta?", "english": "How much is it?", "audio": null}]}],
+  "dialogues": [{"id": "cafe-talk", "title": "What would you like?", "start": "ask", "nodes": [{"id": "ask", "speaker": "waiter", "line": {"id": "ask-line", "text": "¿Qué le sirvo?", "english": "What can I get you?", "audio": null}, "choices": [{"line": {"id": "say-coffee", "text": "Un café, por favor.", "english": "A coffee, please.", "audio": null}, "next": "bye"}]}, {"id": "bye", "speaker": "waiter", "line": {"id": "bye-line", "text": "Enseguida.", "english": "Right away.", "audio": null}}]}],
+  "roleplays": []
+}

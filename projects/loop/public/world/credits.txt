@@ -1,0 +1,7 @@
+Microsoft Rocketbox male and female avatars, idle, walk and run: Copyright (c) 2020 Microsoft, MIT (rocketbox-license.txt).
+https://github.com/microsoft/Microsoft-Rocketbox
+Converted to glTF, retargeted and compressed.
+Taxi: Free Low Poly Vehicles Pack by rgsdev, CC0
+https://opengameart.org/content/free-low-poly-vehicles-pack
+Asphalt Track, Brick Wall 02, Concrete Wall 008, Wood Floor and Street Lamp 01 by Poly Haven, CC0. Resized and compressed.
+https://polyhaven.com/license

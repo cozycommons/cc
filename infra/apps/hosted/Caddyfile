@@ -1,0 +1,19 @@
+{
+	admin off
+}
+
+https://apps.{$APPS_DOMAIN} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+	reverse_proxy manager:9000 {
+		header_up Host {host}
+	}
+}

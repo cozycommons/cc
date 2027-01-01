@@ -1,0 +1,335 @@
+name: Deploy Cloudflare Workers
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - projects/**
+      - '!projects/commons/**'
+      - projects/commons/web/src/design/commons-theme.css
+      - packages/apartment-3d/**
+      - projects/commons/web/csp.js
+      - projects/commons/web/sandboxConstants.js
+      - projects/commons/web/src/analytics/measureApp.js
+      - projects/commons/web/src/analytics/visit.js
+      - projects/commons/web/src/auth/accountsHere.js
+      - projects/commons/web/src/auth/authHint.js
+      - projects/commons/web/src/auth/googleSignIn.js
+      - projects/commons/web/src/auth/sessionSync.js
+      - projects/commons/web/src/base.css
+      - projects/commons/web/src/chefs/**
+      - projects/commons/web/src/chunkRecovery.js
+      - projects/commons/web/src/coach/TapeMark.jsx
+      - projects/commons/web/src/components/**
+      - projects/commons/web/src/credentialImages.js
+      - projects/commons/web/src/design/shadcn-theme.css
+      - projects/commons/web/src/dice/anonymous.js
+      - projects/commons/web/src/dice/components/PlayerAvatar.jsx
+      - projects/commons/web/src/dice/playerIdentity.js
+      - projects/commons/web/src/lazyWithRecovery.js
+      - projects/commons/web/src/lib/**
+      - projects/commons/web/src/optionalImport.js
+      - projects/commons/web/src/perf/forensics.js
+      - projects/commons/web/src/perf/incident.js
+      - projects/commons/web/src/perf/perfClient.js
+      - projects/commons/web/src/projects/**
+      - projects/commons/web/src/runtimeConfig.js
+      - projects/commons/web/src/smart-home/**
+      - projects/commons/web/src/sousvide/**
+      - '!projects/commons/web/**/*.md'
+      - '!projects/commons/web/**/*.test.*'
+      - '!packages/apartment-3d/**/*.md'
+      - '!packages/apartment-3d/**/*.test.*'
+      - '!projects/chat/**'
+      - '!projects/coach-client/**'
+      - '!projects/courtside/**'
+      - '!projects/espn-connector/**'
+      - '!projects/fridge/**'
+      - '!projects/maple-shipper/**'
+      - infra/apps/edge/**
+      - infra/apps/perf-ingest/**
+      - packages/cozy-perf/src/**
+      - packages/cozy-perf/schema.json
+      - 'packages/design-system/commons/**'
+      - 'packages/cozy-app/src/**'
+      - packages/cozy-app/package.json
+      - .github/workflows/deploy-workers.yml
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target to deploy (all, edge, perf-ingest, arcade-rooms, or a Cozy App slug)
+        type: string
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-cloudflare-workers
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 23
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Determine Workers to deploy
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TARGET: ${{ inputs.target }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          manifest_path = "infra/apps/edge/apps.json"
+          workflow_path = ".github/workflows/deploy-workers.yml"
+          apps = json.loads(Path(manifest_path).read_text())["apps"]
+          projects = {}
+          for app in apps:
+              slug = app["slug"]
+              directory = app["project_dir"]
+              if (not re.fullmatch(r"[a-z](?:[a-z0-9]|-(?=[a-z0-9])){0,29}", slug)
+                      or slug in projects or slug in {"all", "edge", "perf-ingest", "arcade-rooms"}
+                      or directory != f"projects/{slug}"):
+                  raise SystemExit(f"Invalid deployment target: {slug!r}")
+              projects[slug] = directory
+
+          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+              target = os.environ["INPUT_TARGET"] or "all"
+              if target not in {"all", "edge", "perf-ingest", "arcade-rooms"} and target not in projects:
+                  raise SystemExit(f"Unknown deployment target: {target!r}")
+              selected = list(projects.values()) if target == "all" else (
+                  [] if target in {"edge", "perf-ingest", "arcade-rooms"} else [projects[target]]
+              )
+              edge = target in {"all", "edge"}
+              perf_ingest = target in {"all", "perf-ingest"}
+              arcade_rooms = target in {"all", "arcade-rooms"}
+          else:
+              before, head = os.environ["BEFORE_SHA"], os.environ["HEAD_SHA"]
+              diff = subprocess.run(
+                  ["git", "diff", "--name-only", "--no-renames", "-z", before, head, "--"],
+                  capture_output=True,
+              )
+              changed = os.fsdecode(diff.stdout).split("\0")
+              deploy_all = diff.returncode != 0 or workflow_path in changed
+              new_slugs = set()
+              if not deploy_all and manifest_path in changed:
+                  exists = subprocess.run(
+                      ["git", "cat-file", "-e", f"{before}:{manifest_path}"],
+                      capture_output=True,
+                  ).returncode == 0
+                  previous = (
+                      json.loads(subprocess.check_output(["git", "show", f"{before}:{manifest_path}"]))["apps"]
+                      if exists else []
+                  )
+                  new_slugs = {app["slug"] for app in apps} - {app["slug"] for app in previous}
+              commons_design_changed = any(path.startswith("packages/design-system/commons/") for path in changed)
+              sdk_changed = commons_design_changed or any(
+                  path.startswith("packages/cozy-app/src/") or path in {
+                      "packages/cozy-app/package.json", "projects/commons/web/src/design/commons-theme.css"
+                  } for path in changed
+              )
+              # The same lists as scripts/ci-selection.py, which its tests compare.
+              commons_shell = (
+                  "projects/commons/web/csp.js",
+                  "projects/commons/web/src/auth/accountsHere.js",
+                  "projects/commons/web/src/auth/googleSignIn.js",
+                  "projects/commons/web/src/base.css",
+                  "projects/commons/web/src/chunkRecovery.js",
+                  "projects/commons/web/src/coach/TapeMark.jsx",
+                  "projects/commons/web/src/components/",
+                  "projects/commons/web/src/credentialImages.js",
+                  "projects/commons/web/src/design/shadcn-theme.css",
+                  "projects/commons/web/src/dice/anonymous.js",
+                  "projects/commons/web/src/dice/components/PlayerAvatar.jsx",
+                  "projects/commons/web/src/dice/playerIdentity.js",
+                  "projects/commons/web/src/lazyWithRecovery.js",
+                  "projects/commons/web/src/projects/",
+              )
+              bundled_sources = {"chefs": (
+                  *commons_shell,
+                  "projects/commons/web/src/analytics/measureApp.js",
+                  "projects/commons/web/src/analytics/visit.js",
+                  "projects/commons/web/src/chefs/",
+                  "projects/commons/web/src/optionalImport.js",
+                  "projects/commons/web/src/perf/forensics.js",
+                  "projects/commons/web/src/perf/incident.js",
+                  "projects/commons/web/src/perf/perfClient.js",
+                  "projects/commons/web/src/sousvide/",
+              ), "smart-home": (
+                  *commons_shell,
+                  "packages/apartment-3d/",
+                  "projects/commons/web/sandboxConstants.js",
+                  "projects/commons/web/src/auth/authHint.js",
+                  "projects/commons/web/src/auth/sessionSync.js",
+                  "projects/commons/web/src/lib/",
+                  "projects/commons/web/src/runtimeConfig.js",
+                  "projects/commons/web/src/smart-home/",
+              )}
+              bundled = [path for path in changed if not path.endswith(".md") and ".test." not in path]
+              selected = [
+                  directory for slug, directory in projects.items()
+                  if deploy_all or slug in new_slugs or (slug == "vital" and commons_design_changed)
+                  or (sdk_changed and "@cozy/app" in json.loads(Path(directory, "package.json").read_text()).get("dependencies", {}))
+                  or any(path.startswith(directory + "/") for path in changed)
+                  or any(path.startswith(bundled_sources.get(slug, ())) for path in bundled)
+                  or (slug == "perf" and any(path.startswith("packages/cozy-perf/") for path in changed))
+              ]
+              perf_ingest = deploy_all or any(
+                  path.startswith("infra/apps/perf-ingest/") or path in {"projects/perf/src/contract.ts", "packages/cozy-perf/schema.json"}
+                  for path in changed
+              )
+              # Each deploy drops every room socket, so notes and tests do not start one.
+              arcade_rooms = deploy_all or any(
+                  path.startswith("projects/arcade-rooms/src/") or path in {
+                      f"projects/arcade-rooms/{name}" for name in ("wrangler.jsonc", "package.json", "package-lock.json", "tsconfig.json")
+                  } for path in changed
+              )
+              edge = deploy_all or any(path.startswith("infra/apps/edge/") for path in changed)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"projects={json.dumps(selected)}", file=output)
+              print(f"edge={str(edge).lower()}", file=output)
+              print(f"perf_ingest={str(perf_ingest).lower()}", file=output)
+              print(f"arcade_rooms={str(arcade_rooms).lower()}", file=output)
+          PYTHON
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true' || steps.select.outputs.perf_ingest == 'true' || steps.select.outputs.arcade_rooms == 'true'
+        with:
+          node-version: 24
+
+      - name: Build and verify cc-app-edge Worker
+        if: steps.select.outputs.projects != '[]' || steps.select.outputs.edge == 'true'
+        working-directory: infra/apps/edge
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
+
+      - name: Build and verify Cozy App Workers
+        if: steps.select.outputs.projects != '[]'
+        env:
+          PROJECTS: ${{ steps.select.outputs.projects }}
+        run: |
+          set -euo pipefail
+          directories=$(jq -r '.[]' <<< "$PROJECTS")
+          while IFS= read -r project_dir; do
+            (cd "$project_dir" && npm ci --ignore-scripts && npm run deploy:check)
+          done <<< "$directories"
+
+      - name: Build and verify cc-perf-ingest Worker
+        if: steps.select.outputs.perf_ingest == 'true'
+        run: |
+          (cd projects/perf && npm ci --ignore-scripts)
+          cd infra/apps/perf-ingest
+          npm ci --ignore-scripts
+          npm run deploy:check
+
+      - name: Build and verify cc-arcade-rooms Worker
+        if: steps.select.outputs.arcade_rooms == 'true'
+        working-directory: projects/arcade-rooms
+        run: |
+          npm ci --ignore-scripts
+          npm run deploy:check
+
+      - name: Deploy Cozy App Workers
+        if: steps.select.outputs.projects != '[]'
+        env:
+          PROJECTS: ${{ steps.select.outputs.projects }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          directories=$(jq -r '.[]' <<< "$PROJECTS")
+          while IFS= read -r project_dir; do
+            (cd "$project_dir" && npx wrangler deploy --config wrangler.jsonc)
+          done <<< "$directories"
+
+      - name: Set the pager of the perf Worker
+        if: contains(fromJSON(steps.select.outputs.projects), 'projects/perf')
+        working-directory: projects/perf
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PERF_INGEST_SECRET: ${{ secrets.PERF_INGEST_SECRET }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+          PAGER_FIXER_URL: ${{ secrets.PAGER_FIXER_URL }}
+        run: |
+          set -euo pipefail
+          if [ "${#PERF_INGEST_SECRET}" -ge 32 ]; then
+            python3 -c 'import hmac, os, sys; sys.stdout.write(hmac.digest(os.environ["PERF_INGEST_SECRET"].encode(), b"cozy-pager-v1", "sha256").hex())' |
+              npx wrangler secret put PAGER_RELAY_KEY --config wrangler.jsonc
+          fi
+          for name in NTFY_TOPIC NTFY_TOKEN PAGER_FIXER_URL; do
+            value="${!name:-}"
+            if [ -n "$value" ]; then
+              printf '%s' "$value" | npx wrangler secret put "$name" --config wrangler.jsonc
+            fi
+          done
+
+      # After the perf app, because it is bound to an entrypoint of it, and before the edge, whose wait depends on the VPS.
+      - name: Deploy cc-perf-ingest Worker
+        if: steps.select.outputs.perf_ingest == 'true'
+        working-directory: infra/apps/perf-ingest
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PERF_TICKET_SECRET: ${{ secrets.PERF_TICKET_SECRET }}
+          PERF_INGEST_SECRET: ${{ secrets.PERF_INGEST_SECRET }}
+          PERF_CLI_READ_KEY: ${{ secrets.PERF_CLI_READ_KEY }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy
+          for name in PERF_TICKET_SECRET PERF_INGEST_SECRET PERF_CLI_READ_KEY; do
+            value="${!name:-}"
+            if [ -n "$value" ]; then
+              printf '%s' "$value" | npx wrangler secret put "$name"
+            fi
+          done
+
+      # A new version drops every room socket. The rooms are stored, so players take their seats back within the grace period.
+      # Setting a secret makes one more version, so it is set only when it is missing. To change it, see the README.
+      - name: Deploy cc-arcade-rooms Worker
+        if: steps.select.outputs.arcade_rooms == 'true'
+        working-directory: projects/arcade-rooms
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ARCADE_ROOMS_SECRET: ${{ secrets.ARCADE_ROOMS_SECRET }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy
+          secrets=$(npx wrangler secret list --format json)
+          if [ -n "${ARCADE_ROOMS_SECRET:-}" ] && ! jq -e 'any(.[]; .name == "ARCADE_ROOMS_SECRET")' <<< "$secrets" > /dev/null; then
+            printf '%s' "$ARCADE_ROOMS_SECRET" | npx wrangler secret put ARCADE_ROOMS_SECRET
+          fi
+
+      - name: Wait for Apps Pilot manifest reconciliation
+        if: steps.select.outputs.edge == 'true'
+        run: timeout 480s python3 scripts/wait-apps-manifest.py --manifest infra/apps/edge/apps.json --timeout-seconds 480 --interval-seconds 5
+
+      - name: Deploy cc-app-edge Worker
+        if: steps.select.outputs.edge == 'true'
+        working-directory: infra/apps/edge
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy

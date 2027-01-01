@@ -1,0 +1,28 @@
+[Unit]
+Description=Cozy Commons private HTTPS relay
+After=tailscaled.service
+Requires=tailscaled.service
+PartOf=tailscaled.service
+StartLimitIntervalSec=0
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/cc-vpn/relay.env
+ExecStart=/usr/bin/python3 -I -B /etc/cc-vpn/relay.py
+Restart=always
+RestartSec=10
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+LimitCORE=0
+LimitNOFILE=512
+MemoryMax=192M
+TasksMax=24
+
+[Install]
+WantedBy=multi-user.target

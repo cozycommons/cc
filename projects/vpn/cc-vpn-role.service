@@ -1,0 +1,29 @@
+[Unit]
+Description=Cozy VPN verified admin lookup
+After=network-online.target
+
+[Service]
+User=cc-vpn-role
+Group=cc-vpn
+RuntimeDirectory=cc-vpn-role
+RuntimeDirectoryMode=0750
+Environment=ROLE_SOCKET=/run/cc-vpn-role/admin.sock
+EnvironmentFile=/etc/cc-vpn/role.env
+ExecStart=/usr/bin/python3 -B -E -s /opt/cc-vpn/role_check.py
+Restart=always
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
+MemoryMax=128M
+TasksMax=40
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

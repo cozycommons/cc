@@ -1,0 +1,42 @@
+.git
+.gitignore
+.dice-dev
+artifacts
+.local
+projects/commons/backend/.venv
+projects/commons/web/dist
+projects/commons/web/dist-chat
+projects/commons/web/dist-mcp-app
+**/node_modules
+
+# Coolify builds from the repository root; exclude local credentials from images.
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+**/.secrets
+.crowdset
+.crowdset-venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.venv
+**/venv
+**/.coverage
+**/htmlcov
+
+# Local logs, databases, and editor or OS files.
+**/*.log
+**/*.sqlite*
+**/.DS_Store
+**/.idea
+**/.vscode
+
+# Retain exclusions for pre-rename local data and environments.
+.crowd-set/
+.crowd-set-venv/

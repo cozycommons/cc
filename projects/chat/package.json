@@ -1,0 +1,22 @@
+{
+  "name": "cozy-commons-chat",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.78.0",
+    "@vercel/board": "0.52.0"
+  },
+  "overrides": {
+    "cross-spawn": "~7.1.1",
+    "@vercel/cli-config": {
+      "zod": "4.6.7"
+    }
+  }
+}

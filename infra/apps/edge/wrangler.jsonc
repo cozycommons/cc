@@ -1,0 +1,39 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cc-app-edge",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "workout.cozycommons.dev/*", "zone_name": "cozycommons.dev" },
+    { "pattern": "ping.cozycommons.dev", "custom_domain": true },
+    { "pattern": "vital.cozycommons.dev", "custom_domain": true },
+    { "pattern": "sprout.cozycommons.dev", "custom_domain": true },
+    { "pattern": "chefs.cozycommons.dev", "custom_domain": true },
+    { "pattern": "smart-home.cozycommons.dev", "custom_domain": true },
+    { "pattern": "perf.cozycommons.dev", "custom_domain": true },
+    { "pattern": "starfall-brawl.cozycommons.dev", "custom_domain": true },
+    { "pattern": "maple.cozycommons.dev", "custom_domain": true },
+    { "pattern": "rhino-rush.cozycommons.dev", "custom_domain": true },
+    { "pattern": "colorful.cozycommons.dev", "custom_domain": true }
+  ],
+  "services": [
+    { "binding": "WORKOUT", "service": "workout" },
+    { "binding": "PING", "service": "ping" },
+    { "binding": "VITAL", "service": "vital" },
+    { "binding": "SPROUT", "service": "sprout" },
+    { "binding": "CHEFS", "service": "chefs" },
+    { "binding": "SMART_HOME", "service": "smart-home" },
+    { "binding": "PERF", "service": "perf" },
+    { "binding": "STARFALL_BRAWL", "service": "starfall-brawl" },
+    { "binding": "MAPLE", "service": "maple" },
+    { "binding": "RHINO_RUSH", "service": "rhino-rush" },
+    { "binding": "COLORFUL", "service": "colorful" }
+  ],
+  "vars": {
+    "APPS_MANAGER_URL": "https://apps.cozycommons.dev",
+    "APPS_DOMAIN": "cozycommons.dev"
+  }
+  // Set APPS_EDGE_AUTH_SECRET via npx wrangler secret put APPS_EDGE_AUTH_SECRET.
+}

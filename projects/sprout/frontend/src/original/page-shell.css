@@ -1,0 +1,80 @@
+@import "./chrome.css";
+
+.page-shell {
+  font: var(--text-lg)/1.6 var(--font-ui);
+}
+.page-shell.sprout-desktop .sp-main {
+  padding: 28px var(--space-10) var(--space-16);
+}
+.page-shell .sp-main > .desk-view-inner {
+  max-width: 1160px;
+  margin: 0 auto;
+}
+.page-notes {
+  margin-top: var(--space-5);
+  padding: var(--space-6) 0;
+  border-top: 1px solid var(--color-border);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--color-text-muted);
+}
+.page-notes details {
+  margin: var(--space-5) 0;
+  font-size: var(--text-sm);
+}
+.page-notes summary {
+  min-height: var(--tap);
+  padding: var(--space-2) 0;
+  cursor: pointer;
+}
+.page-phone-tabs {
+  display: none;
+}
+.desk-view {
+  font: var(--text-base)/1.5 var(--font-ui);
+  color: var(--desk-ink);
+}
+.desk-view a {
+  text-decoration: none;
+  color: inherit;
+}
+.desk-view :is(h1, h2, h3, p) {
+  margin: 0;
+  font-family: inherit;
+}
+.desk-view :is(h1, h2, h3) {
+  font-weight: var(--weight-bold);
+}
+.desk-view h1:focus {
+  outline: none;
+}
+.desk-view-inner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+@media (max-width: 1023px) {
+  .page-shell.sprout-desktop :is(.desk-side, .desk-top) {
+    display: none;
+  }
+  .page-shell.sprout-desktop .sp-main {
+    margin-left: 0;
+    padding: 0;
+  }
+  .page-shell .sp-main > .desk-view-inner {
+    gap: var(--space-5);
+    padding: calc(var(--space-4) + var(--safe-top))
+      max(var(--gutter), env(safe-area-inset-right, 0px)) var(--space-8)
+      max(var(--gutter), env(safe-area-inset-left, 0px));
+  }
+  .page-phone-tabs {
+    display: block;
+  }
+  .page-shell.sprout-desktop .fb-button {
+    top: calc(10px + var(--safe-top));
+    right: 10px;
+  }
+  .page-shell {
+    font-size: var(--text-base);
+  }
+}

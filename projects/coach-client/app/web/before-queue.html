@@ -1,0 +1,1022 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Before you queue · Tape</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root { color-scheme: dark; --bg: #0e1117; --panel: #161b24; --line: #2b3342; --text: #edf0f5; --muted: #aab3c3;
+    --display: "Space Grotesk", sans-serif; --win: #69dcb1; --loss: #ff929c; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: radial-gradient(ellipse at 50% 0, #19222f, var(--bg) 42rem);
+    color: var(--text); font: 14px/1.5 Inter, system-ui, sans-serif; }
+  button, a { -webkit-tap-highlight-color: transparent; }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  a { color: inherit; }
+  p, h1, h2, h3 { margin: 0; }
+  .shell { max-width: 1200px; margin: auto; padding-inline: clamp(16px, 4vw, 32px); }
+  .topbar { min-height: 57px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .brand { display: inline-flex; align-items: center; gap: 9px; font: 700 20px var(--display); text-decoration: none; }
+  .brand svg { width: 21px; height: 21px; color: #87edee; }
+  .topbar span, .eyebrow { font: 700 11px/1.25 Inter, sans-serif; letter-spacing: .13em; text-transform: uppercase; }
+  .topbar span { color: var(--muted); }
+  .hero { position: relative; isolation: isolate; min-height: clamp(168px, 28vw, 230px); display: flex; align-items: end;
+    overflow: hidden; border: 1px solid #435169; border-radius: 14px; background: #26374c;
+    box-shadow: 0 12px 30px #0004; padding: clamp(19px, 4vw, 34px); }
+  .hero::before, .hero::after { content: ""; position: absolute; inset: 0; z-index: -1; }
+  .hero::before { background: var(--splash) center 48% / cover; }
+  .hero::after { background: linear-gradient(85deg, #0c1526 0%, #10182ad9 24%, #141d2d23 69%),
+    linear-gradient(0deg, #0e1727e8 0%, #10192600 67%); }
+  .hero .eyebrow { color: #8cf0eb; }
+  .hero h1 { font: 700 clamp(48px, 8vw, 92px)/.98 var(--display); letter-spacing: -.065em; margin: 6px 0 10px; }
+  .agent { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-weight: 700; letter-spacing: .07em; }
+  .agent img { width: 31px; height: 31px; object-fit: contain; border: 1px solid #899eb6;
+    border-radius: 6px; background: #263d57; }
+  .hero-drill { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px;
+    border: 1px solid #66c3c680; border-radius: 7px; background: #112433d9; color: #b5fff7;
+    font: 700 12px/1 Inter, sans-serif; letter-spacing: 0; text-decoration: none; }
+  .hero-drill:hover { background: #1d3c4f; border-color: #8cf0eb; }
+  .loop-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin: 16px 0 4px; }
+  .loop-card { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line);
+    border-top: 2px solid var(--accent, #66c3c6); border-radius: 12px;
+    background: linear-gradient(145deg, #1d2636 0%, var(--panel) 36%); padding: 15px 16px; }
+  .loop-card h2 { font: 700 clamp(18px, 2.4vw, 23px)/1.15 var(--display); letter-spacing: -.03em; }
+  .loop-card p { color: #c6cfde; font-size: 13px; }
+  .loop-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; }
+  .cta { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 13px;
+    border: 1px solid #455269; border-radius: 7px; background: #131a26; color: var(--text);
+    font: 700 12px/1 Inter, sans-serif; text-decoration: none; }
+  .cta:hover { border-color: var(--accent, #8cf0eb); color: var(--accent, #8cf0eb); }
+  .cta.primary { background: var(--accent, #8cf0eb); border-color: var(--accent, #8cf0eb); color: #0e141f; }
+  .cta.primary:hover { filter: brightness(1.08); color: #0e141f; }
+  .receipt { --accent: #69dcb1; --wash: #1b3634; }
+  .receipt.loss { --accent: #ff929c; --wash: #3b222a; }
+  .score-pill { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--accent); color: var(--accent); font: 700 11px/1.2 var(--display); letter-spacing: .04em; }
+  .receipt-checks { display: flex; flex-wrap: wrap; gap: 6px; }
+  .check-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 6px;
+    background: #101620; border: 1px solid #2b3547; font-size: 12px; color: #d8dfeb; }
+  .check-pill strong { font-family: var(--display); color: var(--accent); }
+  .pill-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .process-pill { display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px;
+    border: 1px solid #4d5d75; color: #d7e2f2; background: #111824; font: 700 11px/1.2 var(--display); letter-spacing: .04em; }
+  .process-pill.pass { border-color: #69dcb1; color: #69dcb1; background: #122a27; }
+  .process-pill.warn { border-color: #f9ce79; color: #f9ce79; background: #2a2210; }
+  .process-note { font-size: 12px; color: #b8e8d8; background: #102422; border: 1px solid #2c5b53;
+    border-radius: 8px; padding: 7px 10px; }
+  .retention-tag { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+    border: 1px solid #f9ce7999; background: #2c2311; color: #f9ce79; font: 700 10px/1.2 Inter, sans-serif;
+    letter-spacing: .08em; text-transform: uppercase; }
+  .checkin { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px;
+    margin: 14px 0 2px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px;
+    background: linear-gradient(135deg, #161e2c, var(--panel) 55%); }
+  .checkin-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .checkin-label { font: 700 11px/1 Inter, sans-serif; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--muted); margin-right: 4px; }
+  .seg-btn { min-height: 32px; padding: 0 10px; border: 1px solid #354156; border-radius: 6px; background: #101620;
+    color: #c9d2e0; font: 600 12px/1 Inter, sans-serif; cursor: pointer; }
+  .seg-btn:hover { border-color: #83e6f5; color: #fff; }
+  .seg-btn[aria-pressed="true"] { background: #173035; border-color: #69dcb1; color: #b8fce4; }
+  .seg-btn.tired[aria-pressed="true"] { background: #2d2111; border-color: #f9ce79; color: #ffe3a3; }
+  .load-note { font-size: 12px; color: var(--muted); }
+  .load-note.warn { color: #f9ce79; font-weight: 600; }
+  .reels-strip { margin: 12px 0 4px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px;
+    background: linear-gradient(135deg, #131c2b, var(--panel) 60%); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+  .reels-strip .eyebrow { margin-right: 4px; }
+  .reel-link { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 11px; border-radius: 999px;
+    border: 1px solid #354760; background: #101723; color: #e2eaf6; text-decoration: none; font: 600 12px/1 Inter, sans-serif; }
+  .reel-link:hover { border-color: #69dcb1; color: #ffffff; background: #162535; }
+  .reel-link.primary { background: #14332d; border-color: #69dcb1; color: #b8fce4; }
+  .reel-link small { color: #8da2be; font-variant-numeric: tabular-nums; }
+  .playbook-card { margin: 0 0 18px; padding: 13px 15px; border: 1px solid var(--line); border-radius: 12px;
+    background: linear-gradient(145deg, #141d2b, var(--panel) 60%); display: flex; flex-direction: column; gap: 10px; }
+  .pb-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .pb-head-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .pb-meta { font-size: 12px; color: var(--muted); }
+  .pb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  @media (max-width: 720px) { .pb-grid { grid-template-columns: 1fr; } }
+  .pb-box { padding: 10px 12px; border-radius: 9px; background: #101620; border: 1px solid #263347; }
+  .pb-box strong { display: block; font: 700 11px/1.2 Inter, sans-serif; letter-spacing: .09em; text-transform: uppercase; color: #69dcb1; margin-bottom: 4px; }
+  .pb-box.def strong { color: #83e6f5; }
+  .pb-box p { margin: 0; font-size: 13px; line-height: 1.45; color: #dbe4f2; }
+  .pb-throws { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .pb-throw-chip { padding: 3px 8px; border-radius: 999px; background: #132824; border: 1px solid #3c7d68; color: #b9fae0; font-size: 11.5px; }
+  .pb-form { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+  .pb-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .pb-form textarea { width: 100%; min-height: 54px; padding: 7px 9px; border-radius: 7px; border: 1px solid #35455d; background: #0d131d; color: var(--text); font: 500 12.5px/1.4 Inter, sans-serif; resize: vertical; }
+  .pb-form-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .trends-sec { margin: 22px 0 8px; padding: 14px 15px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(150deg, #131b29, var(--panel) 62%); }
+  .trends-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+  .trends-head p { margin: 0; font-size: 12px; color: var(--muted); }
+  .trends-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+  .trend-card { padding: 10px 11px; border-radius: 9px; background: #101620; border: 1px solid #263347; display: flex; flex-direction: column; gap: 6px; }
+  .trend-top { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+  .trend-top h3 { margin: 0; font: 700 12.5px/1.2 Inter, sans-serif; color: #e2ebf8; }
+  .trend-val { font: 700 17px/1 var(--display); color: #8cf0eb; font-variant-numeric: tabular-nums; }
+  .trend-delta { font-size: 11px; font-weight: 700; margin-left: 4px; }
+  .trend-delta.up { color: #69dcb1; }
+  .trend-delta.down { color: #ff8e99; }
+  .trend-svg { width: 100%; height: 64px; display: block; overflow: visible; }
+  .trend-foot { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--muted); }
+  .map-picker { margin: 19px 0 18px; }
+  .map-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; color: var(--muted); }
+  .map-heading h2 { color: var(--text); }
+  .map-note { font-size: 12px; }
+  .map-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .map-row + .map-row { margin-top: 6px; }
+  .map-chip { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 clamp(8px, 2.2vw, 16px);
+    border: 1px solid #3b475c; border-radius: 7px; background: #1c2431; color: var(--text);
+    font: 700 12px Inter, sans-serif; cursor: pointer; }
+  .map-chip:hover { background: #28364a; }
+  .map-chip[aria-pressed="true"] { color: #b5fff7; background: #19333b; border-color: #66c3c6; box-shadow: inset 0 -2px #66c3c6; }
+  .map-chip[aria-pressed="true"]::before { content: ""; background: currentColor; width: 5px; height: 5px; transform: rotate(45deg); }
+  .map-chip.dimmed, .map-chip.more { color: #a1adbe; border-color: #333d4d; background: #141a23; }
+  .map-chip.dimmed:hover, .map-chip.more:hover { background: #232c3b; }
+  .map-chip.more { font-weight: 600; }
+  .map-chip.more::after, .why summary::after { content: ""; width: 6px; height: 6px;
+    border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-2px) rotate(45deg); }
+  .map-chip.more[aria-expanded="true"]::after, .why[open] summary::after { transform: translateY(2px) rotate(225deg); }
+  .angle { --accent: #83e6f5; --wash: #1e3949; }
+  .entry { --accent: #ffa5a3; --wash: #482c39; }
+  .flash { --accent: #f9ce79; --wash: #423427; }
+  .gunfight { --accent: #a7c7ff; --wash: #1f2f4d; }
+  .movement { --accent: #7ce6b7; --wash: #18362c; }
+  .advantage { --accent: #d4b0ff; --wash: #2f2144; }
+  .metric-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 7px; }
+  .metric-chip { display: flex; flex-direction: column; gap: 2px; padding: 7px 9px; border-radius: 7px;
+    background: #101620; border: 1px solid #2b3547; text-decoration: none; }
+  .metric-chip:hover { border-color: var(--accent, #8cf0eb); }
+  .metric-chip span { font-size: 11px; color: var(--muted); }
+  .metric-chip strong { font: 700 15px/1.2 var(--display); color: #eef3fb; }
+  .metric-chip.trail strong { color: #ff929c; }
+  .metric-chip.lead strong { color: #69dcb1; }
+  .metric-chip small { font-size: 11px; color: #8fa1ba; }
+  .focus { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px;
+    border: 1px solid #455061; border-inline-start: 3px solid var(--accent); border-radius: 9px;
+    background: linear-gradient(95deg, var(--wash), #1a202b 80%); padding: 12px clamp(12px, 2vw, 22px);
+    margin-bottom: 19px; text-decoration: none; }
+  .focus:hover { border-color: var(--accent); }
+  .focus .eyebrow { color: var(--accent); margin-bottom: 2px; }
+  .focus-name { font: 700 clamp(16px, 2.3vw, 23px)/1.15 var(--display); }
+  .focus-count { display: flex; align-items: center; gap: 9px; color: var(--accent); white-space: nowrap; }
+  .focus-count strong { font: 700 clamp(22px, 3.3vw, 33px)/1 var(--display); }
+  .focus-count small { display: block; color: var(--muted); text-align: right; font-size: 10px; }
+  .focus-arrow { font-size: 21px; }
+  .status { color: var(--muted); margin-bottom: 12px; }
+  .status:empty { display: none; }
+  .card-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-bottom: 36px; }
+  .card { min-width: 0; display: flex; flex-direction: column; position: relative; scroll-margin-top: 12px;
+    border: 1px solid var(--line); border-top: 2px solid var(--accent); border-radius: 12px;
+    background: linear-gradient(150deg, #202735 0%, var(--panel) 27%); box-shadow: 0 9px 28px #0003; padding: 15px; }
+  .cap { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 5px 7px; }
+  .role { color: var(--accent); }
+  .confidence { display: inline-flex; align-items: center; gap: 6px; color: #cdd5e1; white-space: nowrap; font-size: 11px; }
+  .steps { display: flex; gap: 2px; transform: skewX(-15deg); }
+  .steps i { width: 7px; height: 7px; border: 1px solid #6a778b; }
+  .steps i.on { background: var(--accent); border-color: var(--accent); }
+  .instruction { font: 700 clamp(24px, 3vw, 30px)/1.05 var(--display); letter-spacing: -.045em;
+    margin: 10px 0 12px; text-wrap: balance; overflow-wrap: anywhere; }
+  .visual { position: relative; isolation: isolate; min-height: 132px; display: flex; align-items: end;
+    overflow: hidden; border-radius: 8px; border: 1px solid #ffffff20; background: var(--wash);
+    color: var(--accent); padding: 10px; }
+  .visual svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
+  .visual a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 11px;
+    border: 1px solid #ffffff45; border-radius: 6px; background: #101722f2; color: var(--accent);
+    font-weight: 700; font-size: 12px; text-decoration: none; }
+  .visual a:hover { background: var(--accent); color: #101722; }
+  .compare, .history { margin-top: 15px; padding-top: 12px; border-top: 1px solid var(--line); }
+  .compare-heading, .history-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 3px 7px; }
+  h3 { font-size: 12px; font-weight: 700; }
+  .fine { color: var(--muted); font-size: 11px; }
+  .axis { position: relative; height: 19px; margin: 9px 6px 0; }
+  .axis::before { content: ""; position: absolute; inset: 8px 0 7px; border-radius: 4px; background: #46546a; }
+  .axis::after { content: ""; position: absolute; inset: 6px 0 5px;
+    background: linear-gradient(90deg, #8190a0 1px, transparent 1px) left top / 25% 100% repeat-x;
+    border-right: 1px solid #8190a0; }
+  .pin { position: absolute; z-index: 1; width: 10px; height: 10px; transform: translateX(-50%);
+    border: 2px solid #101722; background: var(--accent); border-radius: 50%; top: 3px; }
+  .pin.peer { background: #f5f6fb; border-radius: 2px; transform: translateX(-50%) rotate(45deg); top: 9px; }
+  .target { position: absolute; height: 19px; border-left: 1px dashed var(--accent); }
+  .axis-text { position: relative; display: flex; justify-content: space-between; margin-inline: 6px;
+    color: var(--muted); font-size: 10px; }
+  .target-label { position: absolute; left: clamp(44px, var(--position), calc(100% - 44px));
+    transform: translateX(-50%); color: var(--accent); }
+  .stat-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+  .stat { padding: 5px 8px 4px; border-radius: 6px; background: #101620; color: var(--accent); min-width: 0; }
+  .stat.peer { color: #f5f6fb; }
+  .stat strong { font: 700 23px/1.15 var(--display); }
+  .stat span { display: block; color: var(--muted); font-size: 11px; }
+  .stat span::before { content: "●"; color: var(--accent); margin-right: 5px; }
+  .stat.peer span::before { content: "◆"; color: #f5f6fb; }
+  .context { margin-top: 11px; color: #c6cfde; font-size: 12px; }
+  .history { flex: 1; }
+  .history-heading strong { font-family: var(--display); color: var(--accent); }
+  .games { list-style: none; display: grid; gap: 4px; padding: 0; margin: 7px 0 5px; }
+  .game { display: grid; grid-template-columns: 37px minmax(0, 1fr) auto; align-items: start; gap: 6px; font-size: 11px; }
+  .game time { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .game strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+  .pips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+  .pip, .legend i { --pip: #a7b1c2; width: 10px; height: 10px; display: inline-block; flex: 0 0 auto;
+    border: 1px solid var(--pip); border-radius: 50%; }
+  .pip.win, .legend .win { --pip: var(--win); }
+  .pip.loss, .legend .loss { --pip: var(--loss); }
+  .pip.done, .legend .done { background: var(--pip); }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 3px; }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; }
+  .why { margin-top: 10px; border-top: 1px solid var(--line); }
+  .why summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+    color: #e1e8f0; font-weight: 700; }
+  .why summary::-webkit-details-marker { display: none; }
+  .why div { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+  .why p { font-size: 12px; }
+  .why p + p { margin-top: 3px; color: var(--muted); }
+  @media (min-width: 840px) {
+    .loop-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .card-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+    .card { padding: 17px; }
+    .instruction { min-height: calc(3 * 1.05em); }
+    .visual { min-height: 147px; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+<link rel="stylesheet" href="/practice.css">
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="brand-icon" viewBox="0 0 24 24">
+    <path fill="currentColor" d="m1 3 8 3 3 6 3-6 8-3-6 11-5 7-5-7z"/>
+    <path fill="#17232f" d="m7 8 5 6 5-6-5 10z"/>
+  </symbol>
+  <symbol id="art-angle" viewBox="0 0 360 142">
+    <path fill="#131c2c" d="M0 0h360v142H0z"/>
+    <path fill="#253a4d" d="M0 0h108l91 39v68L98 142H0z"/>
+    <path fill="#365367" d="m34 0 74 0 91 39v68l-101 35H34z"/>
+    <path fill="#274354" d="m360 0-88 0-39 39v68l52 35h75z"/>
+    <path fill="#30475c" d="M0 142 199 107h34l127 35z"/>
+    <path fill="#152635" d="M199 39h34v68h-34z"/>
+    <path fill="#42697c" d="M199 52h34v4h-34zM199 94h34v3h-34z"/>
+    <path fill="none" stroke="currentColor" stroke-opacity=".28" d="m34 0 165 39m34 0L272 0m-174 142 101-35m34 0 52 35M151 0l55 38m6 70-21 34m32-34 19 34"/>
+    <path fill="none" stroke="currentColor" stroke-opacity=".55" stroke-dasharray="3 5" d="M100 71h164m-49-47v94"/>
+    <circle cx="215" cy="71" r="21" fill="#13273c" fill-opacity=".8" stroke="currentColor"/>
+    <path fill="none" stroke="currentColor" stroke-width="2" d="M211 71h8m-4-4v8M184 49v-9h9m44 0h9v9m0 44v9h-9m-44 0h-9v-9"/>
+    <path fill="currentColor" fill-opacity=".45" d="M22 25h26v2H22zm0 6h13v2H22zm300 81h18v2h-18zm6 6h12v2h-12z"/>
+  </symbol>
+  <symbol id="art-entry" viewBox="0 0 360 142">
+    <path fill="#251d2b" d="M0 0h360v142H0z"/>
+    <path fill="#38293a" d="M0 135 216 103l144 12v27H0z"/>
+    <path fill="#432d3a" d="m30 142 266-50 64 17v33z"/>
+    <path fill="none" stroke="currentColor" stroke-opacity=".27" d="M0 128 296 92l64 17M0 139 296 92m35 7-75 43m-17-29 121 20"/>
+    <path fill="none" stroke="currentColor" stroke-opacity=".64" stroke-dasharray="4 4" d="M142 29h126m-126 6V23m126 12V23"/>
+    <path fill="#b36778" stroke="currentColor" d="m130 65 5-7h14l7 8-6 15 11 27h-8l-11-19-12 19h-8l11-28z"/>
+    <path fill="#ffb6ab" d="m135 49 4-4h9l4 4-3 8h-11z"/>
+    <path fill="#b36778" stroke="currentColor" d="m254 64 6-7h15l8 8-8 15 12 22h-8l-10-15-11 15h-9l11-24z"/>
+    <path fill="#ffb6ab" d="m261 48 4-4h9l4 4-3 8h-11z"/>
+    <path fill="none" stroke="currentColor" stroke-opacity=".65" d="m193 73 10 7-10 7m10-14 10 7-10 7m10-14 10 7-10 7"/>
+    <path fill="currentColor" fill-opacity=".35" d="M22 25h26v2H22zm0 6h13v2H22zm300 87h18v2h-18zm6 6h12v2h-12z"/>
+  </symbol>
+  <symbol id="art-flash" viewBox="0 0 360 142">
+    <path fill="#292429" d="M0 0h360v142H0z"/>
+    <path fill="#3c302e" d="M211 67 360 4v132zm0 0L136 0h68zm0 0L169 142h-70z"/>
+    <path fill="#4c3a2a" d="M211 67 342 19v99z"/>
+    <circle cx="211" cy="67" r="48" fill="none" stroke="currentColor" stroke-opacity=".39" stroke-dasharray="3 5"/>
+    <circle cx="211" cy="67" r="31" fill="#74532e" fill-opacity=".6" stroke="currentColor" stroke-opacity=".55"/>
+    <path fill="none" stroke="currentColor" stroke-opacity=".65" stroke-dasharray="4 4" d="M39 96q78-73 143-38"/>
+    <path fill="#ffd98e" d="m211 38 6 23 21 6-21 6-6 23-6-23-21-6 21-6z"/>
+    <path fill="none" stroke="currentColor" stroke-opacity=".65" d="m231 47 9-9m-9 49 9 9m-49-49-9-9m9 49-9 9m74-41 49-14m-49 37 49 14"/>
+    <path fill="currentColor" fill-opacity=".35" d="M22 25h26v2H22zm0 6h13v2H22zm300 87h18v2h-18zm6 6h12v2h-12z"/>
+  </symbol>
+  <symbol id="art-gunfight" viewBox="0 0 360 142">
+    <path fill="#141d2e" d="M0 0h360v142H0z"/>
+    <path fill="#1e2d48" d="M0 98 180 64l180 34v44H0z"/>
+    <path fill="none" stroke="currentColor" stroke-opacity=".28" d="M0 98h360M180 12v118M64 142 180 64l116 78"/>
+    <circle cx="180" cy="64" r="34" fill="#13223b" fill-opacity=".75" stroke="currentColor" stroke-opacity=".55" stroke-dasharray="4 4"/>
+    <circle cx="180" cy="64" r="14" fill="none" stroke="currentColor" stroke-width="2"/>
+    <circle cx="180" cy="64" r="3" fill="#69dcb1"/>
+    <circle cx="177" cy="59" r="3" fill="#69dcb1"/>
+    <circle cx="183" cy="56" r="3" fill="#69dcb1"/>
+    <circle cx="178" cy="51" r="3" fill="#69dcb1"/>
+    <circle cx="184" cy="48" r="3" fill="#69dcb1"/>
+    <circle cx="172" cy="34" r="3" fill="none" stroke="#ff929c" stroke-width="1.5"/>
+    <circle cx="192" cy="28" r="3" fill="none" stroke="#ff929c" stroke-width="1.5"/>
+    <path fill="currentColor" fill-opacity=".35" d="M22 25h26v2H22zm0 6h13v2H22zm300 87h18v2h-18zm6 6h12v2h-12z"/>
+  </symbol>
+  <symbol id="art-movement" viewBox="0 0 360 142">
+    <path fill="#101f1b" d="M0 0h360v142H0z"/>
+    <path fill="#19332b" d="M0 104h360v38H0z"/>
+    <path fill="none" stroke="currentColor" stroke-opacity=".32" stroke-dasharray="4 4" d="M36 96h132"/>
+    <path fill="none" stroke="currentColor" stroke-width="2" d="M180 42v62m-14-14 14 14 14-14"/>
+    <circle cx="180" cy="40" r="18" fill="#102520" stroke="currentColor" stroke-width="2"/>
+    <circle cx="180" cy="40" r="4" fill="#7ce6b7"/>
+    <path fill="currentColor" fill-opacity=".35" d="M22 25h26v2H22zm0 6h13v2H22zm300 87h18v2h-18zm6 6h12v2h-12z"/>
+  </symbol>
+  <symbol id="art-advantage" viewBox="0 0 360 142">
+    <path fill="#1b1426" d="M0 0h360v142H0z"/>
+    <path fill="#281d38" d="M0 104h360v38H0z"/>
+    <circle cx="145" cy="70" r="46" fill="none" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="4 4"/>
+    <line x1="145" y1="70" x2="215" y2="70" stroke="currentColor" stroke-width="2" stroke-dasharray="3 4"/>
+    <circle cx="145" cy="70" r="12" fill="#2e2144" stroke="currentColor" stroke-width="2"/>
+    <circle cx="215" cy="70" r="12" fill="#2e2144" stroke="#69dcb1" stroke-width="2"/>
+    <path fill="currentColor" fill-opacity=".35" d="M22 25h26v2H22zm0 6h13v2H22zm300 87h18v2h-18zm6 6h12v2h-12z"/>
+  </symbol>
+</svg>
+<header class="topbar shell">
+  <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#brand-icon"/></svg>Tape</a>
+  <span>Valorant coaching</span>
+</header>
+<main class="shell">
+  <section class="hero">
+    <div>
+      <p class="eyebrow" id="queue-label">Before you queue</p>
+      <h1 id="map-title" aria-describedby="queue-label">Choose a map</h1>
+      <div class="agent">
+        <img src="https://media.valorant-api.com/agents/601dbbe7-43ce-be57-2a40-4abd24953621/displayicon.png" alt="" referrerpolicy="no-referrer">
+        KAY/O
+      </div>
+    </div>
+  </section>
+  <section class="checkin" id="checkin" aria-label="Session check-in">
+    <div class="checkin-group" role="group" aria-label="Sleep readiness">
+      <span class="checkin-label">Sleep</span>
+      <button type="button" class="seg-btn" data-sleep="rested" aria-pressed="false">Rested</button>
+      <button type="button" class="seg-btn" data-sleep="okay" aria-pressed="false">Okay</button>
+      <button type="button" class="seg-btn tired" data-sleep="tired" aria-pressed="false">Tired</button>
+    </div>
+    <div class="checkin-group" role="group" aria-label="Session mode">
+      <span class="checkin-label">Session</span>
+      <button type="button" class="seg-btn" data-mode="practice" aria-pressed="true" title="Focus on one habit cue for up to 3 games">Practice</button>
+      <button type="button" class="seg-btn" data-mode="compete" aria-pressed="false" title="Play to win without tracking a new habit">Compete</button>
+    </div>
+    <div class="checkin-group">
+      <span class="load-note" id="load-note"></span>
+      <a class="cta" id="cue-link" href="/cue" target="_blank" rel="noopener">Open sticky note</a>
+    </div>
+  </section>
+  <section class="loop-row" id="loop-row" hidden>
+    <article class="loop-card gunfight" id="general" hidden></article>
+    <article class="loop-card receipt" id="receipt" hidden></article>
+  </section>
+  <section class="reels-strip" id="reels-strip" hidden aria-label="Learning reels"></section>
+  <section class="map-picker" aria-labelledby="map-heading" hidden>
+    <div class="map-heading">
+      <h2 class="eyebrow" id="map-heading">Choose a map</h2>
+      <span class="map-note" id="map-note"></span>
+    </div>
+    <div class="map-row" id="replay-maps"></div>
+    <div class="map-row" id="other-maps" hidden></div>
+  </section>
+  <section class="playbook-card" id="playbook-card" hidden aria-label="Map default playbook"></section>
+  <a class="focus" id="focus" hidden>
+    <div><p class="eyebrow">Your focus this game</p><p class="focus-name"></p></div>
+    <div class="focus-count"><div><strong></strong><small>rounds done</small></div><span class="focus-arrow" aria-hidden="true">↓</span></div>
+  </a>
+  <p id="status" class="status" role="status">Loading cards.</p>
+  <div id="cards" class="card-grid"></div>
+  <section class="trends-sec" id="trends-sec" hidden aria-label="Long-term solo progress">
+    <div class="trends-head">
+      <h2 class="eyebrow">Long-term solo progress</h2>
+      <p id="trends-meta"></p>
+    </div>
+    <div class="trends-grid" id="trends-grid"></div>
+  </section>
+  <section class="practice-panel" id="practice"></section>
+</main>
+<script src="/practice.js"></script>
+<script>
+const $ = selector => document.querySelector(selector);
+const picker = $(".map-picker");
+const banner = $("#status");
+const cards = $("#cards");
+const focus = $("#focus");
+const levels = {"early call": "Early call", leaning: "Leaning", solid: "Solid"};
+const types = {
+  angle: {role: "Angle check"},
+  entry: {role: "Site entry"},
+  flash: {role: "Flash timing", headline: "Flash for a teammate who can swing."},
+  gunfight: {role: "Micro · Gunfights", headline: "Burst 5 bullets or fewer past 20 m."},
+  movement: {role: "Micro · Movement", headline: "Stop moving before firing bullet 1."},
+  advantage: {role: "Solo macro", headline: "Stay within 12 m of a teammate when up a man."},
+};
+const kind = c => c.id === "entry" ? "entry" : c.id === "utility" ? "flash" : c.id === "gunfight" ? "gunfight" : c.id === "movement" ? "movement" : c.id === "advantage" ? "advantage" : "angle";
+
+function el(tag, words, cls) {
+  const node = document.createElement(tag);
+  if (words != null) node.textContent = words;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function svg(id) {
+  const ns = "http://www.w3.org/2000/svg";
+  const graphic = document.createElementNS(ns, "svg");
+  const use = document.createElementNS(ns, "use");
+  graphic.setAttribute("aria-hidden", "true");
+  graphic.setAttribute("viewBox", "0 0 360 142");
+  graphic.setAttribute("preserveAspectRatio", "xMidYMid slice");
+  use.setAttribute("href", "#" + id);
+  graphic.append(use);
+  return graphic;
+}
+
+function confidence(e) {
+  const meter = el("span", null, "confidence");
+  const steps = el("span", null, "steps");
+  const rank = Object.keys(levels).indexOf(e.label) + 1;
+  steps.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 3; i++) steps.append(el("i", null, i < rank ? "on" : ""));
+  meter.setAttribute("aria-label", `Confidence: ${levels[e.label]}, ${rank} of 3`);
+  meter.title = "Early call, Leaning, Solid";
+  meter.append(steps, el("span", levels[e.label]));
+  return meter;
+}
+
+function visual(c, type) {
+  const panel = el("div", null, "visual");
+  panel.append(svg("art-" + type));
+  if (c.watch) {
+    const link = el("a");
+    const play = el("span", "▶");
+    play.setAttribute("aria-hidden", "true");
+    link.href = c.watch;
+    link.append(play, el("span", "Watch it in 3D"));
+    link.setAttribute("aria-label", "Watch it in 3D with Your eyes");
+    panel.append(link);
+  }
+  return panel;
+}
+
+function compare(chart) {
+  const panel = el("section", null, "compare");
+  const heading = el("div", null, "compare-heading");
+  heading.append(el("h3", chart.label));
+  if (chart.note) heading.append(el("span", chart.note, "fine"));
+  panel.append(heading);
+  const {you, peer, target, unit, digits = 0} = chart;
+  const format = value => value.toFixed(digits) + unit;
+  const plot = el("div", null, "axis");
+  const labels = el("div", null, "axis-text");
+  const high = Math.max(you ?? 0, peer ?? 0, target ?? 0, 1);
+  const step = 10 ** Math.floor(Math.log10(high)) / 2;
+  const limit = chart.limit ?? Math.ceil(high * 1.12 / step) * step;
+  plot.setAttribute("aria-hidden", "true");
+  for (const [value, cls] of [[target, "target"], [you, "pin"], [peer, "pin peer"]]) {
+    if (value == null) continue;
+    const marker = el("span", null, cls);
+    marker.style.left = Math.min(value / limit * 100, 100) + "%";
+    plot.append(marker);
+  }
+  labels.append(el("span", "0" + unit), el("span", limit + unit));
+  if (target != null) {
+    const tag = el("span", target + unit + " target", "target-label");
+    tag.style.setProperty("--position", target / limit * 100 + "%");
+    labels.append(tag);
+  }
+  const readout = el("div", null, "stat-row");
+  for (const [value, label, cls] of [[you, "You", "stat"], [peer, chart.peer_label ?? "Immortal+", "stat peer"]]) {
+    const stat = el("div", null, cls);
+    stat.append(el("strong", value == null ? "N/A" : format(value)), el("span", label));
+    readout.append(stat);
+  }
+  panel.append(plot, labels, readout);
+  return panel;
+}
+
+function total(c) {
+  return c.games.reduce((s, g) => ({did: s.did + g.did, n: s.n + g.n}), {did: 0, n: 0});
+}
+
+function renderHistory(c) {
+  const section = el("section", null, "history");
+  const heading = el("div", null, "history-heading");
+  const {did, n} = total(c);
+  heading.append(el("h3", "Recent rounds"));
+  if (n) heading.append(el("strong", did + "/" + n + " done"));
+  section.append(heading);
+  if (!n) {
+    section.append(el("p", "No replay rounds scored for this card yet.", "fine"));
+    return section;
+  }
+  const games = el("ul", null, "games");
+  for (const g of c.games) {
+    const row = el("li", null, "game");
+    const day = el("time", g.date ? g.date.slice(5).replace("-", "/") : "");
+    if (g.date) { day.dateTime = g.date; day.title = g.date; }
+    const pips = el("div", null, "pips");
+    pips.setAttribute("role", "list");
+    pips.setAttribute("aria-label", "Checked rounds");
+    for (const r of g.rounds ?? []) {
+      const outcome = r.won == null ? "outcome unknown" : r.won ? "won" : "lost";
+      const pip = el("span", null, "pip " + (r.won == null ? "" : r.won ? "win" : "loss") + (r.did ? " done" : ""));
+      pip.title = `Round ${r.round}, ${r.did ? "done" : "missed"}, ${outcome}`;
+      pip.setAttribute("role", "listitem");
+      pip.setAttribute("aria-label", pip.title);
+      pips.append(pip);
+    }
+    row.append(day, pips, el("strong", g.did + "/" + g.n));
+    games.append(row);
+  }
+  const legend = el("div", null, "legend fine");
+  for (const [copy, cls] of [["Done", "done"], ["Missed", ""], ["Won", "win done"], ["Lost", "loss done"]]) {
+    const label = el("span");
+    label.append(el("i", null, cls), document.createTextNode(copy));
+    legend.append(label);
+  }
+  section.append(games, legend);
+  return section;
+}
+
+function why(c) {
+  const details = el("details", null, "why");
+  details.append(el("summary", "Why"));
+  const block = (words, e) => {
+    const body = el("div");
+    body.append(el("p", words));
+    if (e) body.append(el("p", levels[e.label] + ". " + e.say));
+    details.append(body);
+  };
+  if (types[kind(c)].headline) block(c.instruction);
+  if (c.context && c.context !== c.own) block(c.own);
+  for (const r of c.reference) block(r.text, r.evidence);
+  const {did, missed} = c.outcomes;
+  if (did.n && missed.n) {
+    block(`You won ${did.wins} of ${did.n} rounds when you did it and ${missed.wins} of ${missed.n} when you didn't.`,
+      c.outcomes.evidence);
+  } else if (did.n || missed.n) {
+    const side = did.n ? did : missed;
+    block(`You won ${side.wins} of ${side.n} rounds when you ${did.n ? "did it" : "didn't do it"}.`);
+  }
+  block(c.measure);
+  for (const g of c.games) {
+    const rounds = g.step_on_rounds;
+    if (rounds?.length) block(`On ${g.date}, we checked at step-on in round${rounds.length === 1 ? "" : "s"} ${rounds.join(", ")}.`);
+  }
+  return details;
+}
+
+function render(c, i) {
+  const type = kind(c);
+  const box = el("article", null, "card " + type);
+  box.id = "card-" + (i + 1);
+  const cap = el("div", null, "cap");
+  const left = el("span", null, "pill-row");
+  left.append(el("span", types[type].role, "eyebrow role"));
+  if (c.retention) left.append(el("span", "14-day check-in", "retention-tag"));
+  cap.append(left, confidence(c.evidence));
+  box.append(cap, el("h2", types[type].headline ?? c.instruction, "instruction"), visual(c, type));
+  const chart = c.reference.find(r => r.chart?.label)?.chart;
+  if (chart) box.append(compare(chart));
+  box.append(el("p", c.context ?? c.own, "context"), renderHistory(c), why(c));
+  return box;
+}
+
+function showFocus(list) {
+  const ranked = list.map((c, i) => ({c, i, ...total(c)})).filter(s => s.n);
+  ranked.sort((a, b) => a.did * b.n - b.did * a.n || b.n - a.n);
+  const next = ranked[0];
+  focus.hidden = !next;
+  if (!next) return;
+  focus.className = "focus " + kind(next.c);
+  focus.href = "#card-" + (next.i + 1);
+  focus.querySelector(".focus-name").textContent = next.c.title;
+  focus.querySelector("strong").textContent = next.did + "/" + next.n;
+}
+
+function showLoop(data) {
+  const row = $("#loop-row");
+  const genBox = $("#general");
+  const recBox = $("#receipt");
+  const gen = data.general;
+  const lg = data.last_game;
+  genBox.hidden = !gen;
+  recBox.hidden = !lg;
+  row.hidden = !gen && !lg;
+  if (gen) {
+    genBox.replaceChildren();
+    const cap = el("div", null, "cap");
+    cap.append(el("span", gen.title || "Before you queue", "eyebrow role"));
+    if (gen.evidence) cap.append(confidence(gen.evidence));
+    const actions = el("div", null, "loop-actions");
+    if (gen.watch) {
+      const clip = el("a", "Watch long spray in 3D", "cta");
+      clip.href = gen.watch;
+      actions.append(clip);
+    }
+    const strip = el("div", null, "metric-strip");
+    for (const [label, m, linkLabel] of [
+      ["Micro · Far bursts ≤5", gen.bursts, "Watch spray"],
+      ["Micro · Stopped shot 1", gen.movement, "Watch moving shot"],
+      ["Macro · Tradeable up a man", gen.advantage, "Watch isolated death"],
+    ]) {
+      if (!m || m.you_pct == null) continue;
+      const tag = m.watch ? "a" : "div";
+      const cls = "metric-chip" + (m.peer_pct != null ? (m.you_pct < m.peer_pct ? " trail" : " lead") : "");
+      const chip = el(tag, null, cls);
+      if (m.watch) chip.href = m.watch;
+      const peerTxt = m.peer_pct != null ? ` vs ${m.peer_pct}% lobby` : "";
+      chip.append(
+        el("span", label),
+        el("strong", `${m.you_pct}%${peerTxt}`),
+        el("small", m.watch ? `${linkLabel} in 3D →` : `${m.rounds_done}/${m.rounds_total} rounds`)
+      );
+      strip.append(chip);
+    }
+    genBox.append(cap, el("h2", gen.headline), el("p", gen.detail));
+    if (strip.childElementCount) genBox.append(strip);
+    genBox.append(actions);
+  }
+  if (lg) {
+    recBox.replaceChildren();
+    recBox.className = "loop-card receipt" + (lg.won === false ? " loss" : "");
+    const cap = el("div", null, "cap");
+    cap.append(el("span", "Last competitive game", "eyebrow role"));
+    const outcome = lg.won === true ? " W" : lg.won === false ? " L" : "";
+    const pillsTop = el("span", null, "pill-row");
+    if (lg.process?.verdict) {
+      const cls = lg.process.passed ? "process-pill pass" : "process-pill warn";
+      pillsTop.append(el("span", `${lg.process.verdict} · ${lg.process.done}/${lg.process.total}`, cls));
+    }
+    pillsTop.append(el("span", lg.score + outcome, "score-pill"));
+    cap.append(pillsTop);
+    const dateLabel = lg.date ? lg.date.slice(5).replace("-", "/") : "";
+    const title = [lg.map, dateLabel, lg.agent].filter(Boolean).join(" · ");
+    let duelLine = "No gunfight totals were recorded for this match.";
+    if (lg.duels?.total) {
+      const base = lg.duels.baseline_pct != null ? ` (overall baseline ${lg.duels.baseline_pct}%)` : "";
+      duelLine = `You won ${lg.duels.won} of ${lg.duels.total} gunfights (${lg.duels.pct}%)${base}.`;
+    }
+    recBox.append(cap, el("h2", title), el("p", duelLine));
+    if (lg.process?.note) {
+      recBox.append(el("p", lg.process.note, "process-note"));
+    }
+    if (lg.checks?.length) {
+      const pills = el("div", null, "receipt-checks");
+      for (const ch of lg.checks) {
+        const pill = el("span", null, "check-pill");
+        pill.append(document.createTextNode(ch.title + " "), el("strong", `${ch.did}/${ch.n}`));
+        pills.append(pill);
+      }
+      recBox.append(pills);
+    }
+    const actions = el("div", null, "loop-actions");
+    if (lg.watch) {
+      const clip = el("a", "Watch key duel in 3D", "cta");
+      clip.href = lg.watch;
+      actions.append(clip);
+    }
+    recBox.append(actions);
+  }
+}
+
+function showMaps(data) {
+  picker.hidden = !data.maps.length;
+  const known = new Set(data.replay_maps);
+  const primary = $("#replay-maps");
+  const secondary = $("#other-maps");
+  const prev = document.activeElement.dataset.map;
+  const othersOpen = !secondary.hidden;
+  primary.replaceChildren();
+  secondary.replaceChildren();
+  $("#map-title").textContent = data.map || "Choose a map";
+  const art = data.map_splashes?.[data.map];
+  const hero = $(".hero");
+  if (art?.startsWith("https://media.valorant-api.com/maps/")) hero.style.setProperty("--splash", `url("${art}")`);
+  else hero.style.removeProperty("--splash");
+  $("#map-note").textContent = known.size ? known.size + " with replays" : "";
+  let restore;
+  for (const map of data.maps) {
+    const hasReplay = known.has(map);
+    const selected = map === data.map;
+    const chip = el("button", map, "map-chip" + (hasReplay ? "" : " dimmed"));
+    chip.type = "button";
+    chip.dataset.map = map;
+    chip.setAttribute("aria-pressed", selected);
+    if (!hasReplay) chip.setAttribute("aria-label", map + ", no replay");
+    chip.onclick = () => {
+      if (selected) return;
+      const url = new URL(location.href);
+      url.searchParams.set("map", map);
+      url.hash = "";
+      history.replaceState(null, "", url);
+      load(map);
+    };
+    (hasReplay || selected ? primary : secondary).append(chip);
+    if (prev === map) restore = chip;
+  }
+  if (secondary.childElementCount) {
+    const more = el("button", "Other maps", "map-chip more");
+    more.type = "button";
+    more.setAttribute("aria-controls", secondary.id);
+    more.setAttribute("aria-expanded", othersOpen);
+    secondary.hidden = !othersOpen;
+    more.onclick = () => {
+      secondary.hidden = !secondary.hidden;
+      more.setAttribute("aria-expanded", !secondary.hidden);
+    };
+    primary.append(more);
+  } else secondary.hidden = true;
+  restore?.focus({preventScroll: true});
+}
+
+let playbookEditing = false;
+function showPlaybook(pb) {
+  const host = $("#playbook-card");
+  if (!host) return;
+  if (!pb || !pb.map) {
+    host.hidden = true;
+    return;
+  }
+  host.hidden = false;
+  const head = el("div", null, "pb-head");
+  const left = el("div", null, "pb-head-left");
+  left.append(el("span", `${pb.map} default playbook`, "eyebrow"));
+  const agWrap = el("div", null, "checkin-group");
+  for (const ag of pb.agents || ["KAY/O", "Phoenix"]) {
+    const b = el("button", ag, "seg-btn");
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(ag === pb.agent));
+    b.onclick = async () => {
+      try {
+        const res = await fetch("/api/playbook?" + new URLSearchParams({map: pb.map, agent: ag}));
+        if (res.ok) {
+          playbookEditing = false;
+          showPlaybook(await res.json());
+        }
+      } catch {}
+    };
+    agWrap.append(b);
+  }
+  left.append(agWrap);
+  const st = pb.stats || {};
+  const bits = [];
+  if (st.att_win_pct != null) bits.push(`Attack ${st.att_win_pct}% (${st.att_rounds} rds)`);
+  if (st.def_win_pct != null) bits.push(`Defense ${st.def_win_pct}% (${st.def_rounds} rds)`);
+  const right = el("div", null, "checkin-group");
+  if (bits.length) right.append(el("span", bits.join(" · "), "pb-meta"));
+  const editBtn = el("button", playbookEditing ? "Close edit" : "Edit plan", "seg-btn");
+  editBtn.type = "button";
+  editBtn.onclick = () => {
+    playbookEditing = !playbookEditing;
+    showPlaybook(pb);
+  };
+  right.append(editBtn);
+  head.append(left, right);
+
+  const grid = el("div", null, "pb-grid");
+  const att = el("div", null, "pb-box att");
+  att.append(el("strong", `${pb.agent} · Attack default`), el("p", pb.attack));
+  const def = el("div", null, "pb-box def");
+  def.append(el("strong", `${pb.agent} · Defense default`), el("p", pb.defense));
+  grid.append(att, def);
+
+  const nodes = [head, grid];
+  if (pb.saved_throws?.length) {
+    const trow = el("div", null, "pb-throws");
+    trow.append(el("span", "Saved Flash Lab throws:"));
+    for (const t of pb.saved_throws) {
+      trow.append(el("span", `${t.name} (${t.kind === "underhand" ? "RMB" : "LMB"})`, "pb-throw-chip"));
+    }
+    nodes.push(trow);
+  }
+  if (playbookEditing) {
+    const form = el("form", null, "pb-form");
+    const attLbl = el("label", "Attack default (shown on Sticky Note)");
+    const attTa = document.createElement("textarea");
+    attTa.maxLength = 260;
+    attTa.value = pb.attack;
+    attLbl.append(attTa);
+    const defLbl = el("label", "Defense default (shown on Sticky Note)");
+    const defTa = document.createElement("textarea");
+    defTa.maxLength = 260;
+    defTa.value = pb.defense;
+    defLbl.append(defTa);
+    const acts = el("div", null, "pb-form-actions");
+    const saveBtn = el("button", "Save playbook", "seg-btn");
+    saveBtn.type = "submit";
+    saveBtn.setAttribute("aria-pressed", "true");
+    const resetBtn = el("button", "Reset to data default", "seg-btn");
+    resetBtn.type = "button";
+    resetBtn.onclick = async () => {
+      const res = await fetch("/api/playbook", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({map: pb.map, agent: pb.agent, reset: true}),
+      });
+      if (res.ok) {
+        playbookEditing = false;
+        showPlaybook(await res.json());
+      }
+    };
+    acts.append(saveBtn, resetBtn);
+    form.append(attLbl, defLbl, acts);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const res = await fetch("/api/playbook", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({map: pb.map, agent: pb.agent, attack: attTa.value, defense: defTa.value}),
+      });
+      if (res.ok) {
+        playbookEditing = false;
+        showPlaybook(await res.json());
+      }
+    };
+    nodes.push(form);
+  }
+  host.replaceChildren(...nodes);
+}
+
+function buildTrendSvg(series) {
+  const ns = "http://www.w3.org/2000/svg";
+  const w = 220, h = 64, padX = 8, padY = 8;
+  const svgEl = document.createElementNS(ns, "svg");
+  svgEl.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  svgEl.setAttribute("class", "trend-svg");
+  svgEl.setAttribute("aria-hidden", "true");
+  const pts = series.points || [];
+  const yFor = v => h - padY - (Math.max(0, Math.min(100, v)) / 100) * (h - padY * 2);
+
+  // Dashed target benchmark line
+  if (series.target != null) {
+    const ty = yFor(series.target);
+    const tl = document.createElementNS(ns, "line");
+    tl.setAttribute("x1", padX); tl.setAttribute("x2", w - padX);
+    tl.setAttribute("y1", ty.toFixed(1)); tl.setAttribute("y2", ty.toFixed(1));
+    tl.setAttribute("stroke", "#69dcb1"); tl.setAttribute("stroke-opacity", "0.45");
+    tl.setAttribute("stroke-dasharray", "3 4"); tl.setAttribute("stroke-width", "1.2");
+    svgEl.append(tl);
+  }
+  if (!pts.length) return svgEl;
+  const coords = pts.map((p, idx) => {
+    const x = pts.length === 1 ? w / 2 : padX + (idx / (pts.length - 1)) * (w - padX * 2);
+    return {x, y: yFor(p.value), p};
+  });
+  if (coords.length >= 2) {
+    const poly = document.createElementNS(ns, "polyline");
+    poly.setAttribute("fill", "none");
+    poly.setAttribute("stroke", "#83e6f5");
+    poly.setAttribute("stroke-width", "2");
+    poly.setAttribute("stroke-linejoin", "round");
+    poly.setAttribute("points", coords.map(c => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" "));
+    svgEl.append(poly);
+  }
+  for (const c of coords) {
+    const dot = document.createElementNS(ns, "circle");
+    dot.setAttribute("cx", c.x.toFixed(1));
+    dot.setAttribute("cy", c.y.toFixed(1));
+    dot.setAttribute("r", coords.length > 18 ? "2.4" : "3.3");
+    dot.setAttribute("fill", c.p.won === true ? "#69dcb1" : c.p.won === false ? "#ff7a84" : "#83e6f5");
+    const ttl = document.createElementNS(ns, "title");
+    ttl.textContent = `${c.p.date} · ${c.p.map} (${c.p.agent}): ${c.p.value}% (${c.p.n} samples)`;
+    dot.append(ttl);
+    svgEl.append(dot);
+  }
+  return svgEl;
+}
+
+async function loadTrends() {
+  const sec = $("#trends-sec");
+  const grid = $("#trends-grid");
+  if (!sec || !grid) return;
+  try {
+    const res = await fetch("/api/trends");
+    if (!res.ok) return;
+    const d = await res.json();
+    const active = (d.series || []).filter(s => s.points?.length);
+    if (!active.length) return;
+    $("#trends-meta").textContent = `${d.matches_total} ranked games · ${d.replays_total} full replays (green dot = win, red = loss, dashed = target)`;
+    const cardsList = active.map(s => {
+      const cardEl = el("article", null, "trend-card");
+      const top = el("div", null, "trend-top");
+      top.append(el("h3", s.label));
+      const valWrap = el("span");
+      valWrap.append(el("span", s.current != null ? `${s.current}%` : "-", "trend-val"));
+      if (s.delta != null && s.delta !== 0) {
+        valWrap.append(el("span", `${s.delta > 0 ? "+" : ""}${s.delta}%`, "trend-delta " + (s.delta > 0 ? "up" : "down")));
+      }
+      top.append(valWrap);
+      const foot = el("div", null, "trend-foot");
+      foot.append(el("span", s.note), el("span", `${s.games}g`));
+      cardEl.append(top, buildTrendSvg(s), foot);
+      return cardEl;
+    });
+    grid.replaceChildren(...cardsList);
+    sec.hidden = false;
+  } catch {}
+}
+
+function showReels(counts) {
+  const host = $("#reels-strip");
+  if (!host) return;
+  const defs = [
+    ["all", "Play mix", true],
+    ["far_sprays", "Far sprays >20 m", false],
+    ["flashes", "Flashes to fix", false],
+    ["untraded", "Untraded up a man", false],
+    ["moving_shots", "Moving shot 1", false],
+  ];
+  const course = el("a", "Practice Phoenix flashes", "reel-link primary");
+  course.href = "/watch3d?lesson=flashes";
+  const links = counts?.flashes ? [course] : [];
+  for (const [k, label, primary] of defs) {
+    const n = Number(counts?.[k] || 0);
+    if (!n) continue;
+    const a = el("a", null, primary ? "reel-link primary" : "reel-link");
+    a.href = `/watch3d?reel=${encodeURIComponent(k)}&autoplay=1`;
+    a.append(el("span", label), el("small", `${n} clips`));
+    links.push(a);
+  }
+  host.hidden = !links.length;
+  if (links.length) host.replaceChildren(el("span", "3D Learning Reels", "eyebrow"), ...links);
+}
+
+function showCheckin(data) {
+  const rd = data.readiness || {};
+  const st = data.session_today || {games_today: 0, cap: 3};
+  for (const btn of document.querySelectorAll("[data-sleep]")) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.sleep === rd.sleep));
+  }
+  const mode = rd.mode === "compete" ? "compete" : "practice";
+  for (const btn of document.querySelectorAll("[data-mode]")) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.mode === mode));
+  }
+  const note = $("#load-note");
+  if (rd.sleep === "tired") {
+    note.textContent = "You logged tired sleep today, so keep practice short or rest before queueing.";
+    note.className = "load-note warn";
+  } else if (mode === "practice" && st.games_today >= st.cap) {
+    note.textContent = `${st.games_today}/${st.cap} ranked games today. Past the 2-hour practice cap, switch to Compete or wrap up.`;
+    note.className = "load-note warn";
+  } else {
+    note.textContent = `${st.games_today}/${st.cap} ranked games today`;
+    note.className = "load-note";
+  }
+  const cueLink = $("#cue-link");
+  if (cueLink) cueLink.href = data.map ? `/cue?map=${encodeURIComponent(data.map)}` : "/cue";
+}
+
+async function saveCheckin(patch) {
+  try {
+    const res = await fetch("/api/readiness", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) return;
+    const saved = await res.json();
+    if (lastPayload) {
+      lastPayload.readiness = saved.today;
+      showCheckin(lastPayload);
+    }
+  } catch {}
+}
+
+for (const btn of document.querySelectorAll("[data-sleep]")) {
+  btn.onclick = () => {
+    const same = btn.getAttribute("aria-pressed") === "true";
+    saveCheckin({sleep: same ? null : btn.dataset.sleep});
+  };
+}
+for (const btn of document.querySelectorAll("[data-mode]")) {
+  btn.onclick = () => saveCheckin({mode: btn.dataset.mode});
+}
+
+let requested = 0;
+let lastPayload = null;
+async function load(map) {
+  const id = ++requested;
+  try {
+    const res = await fetch("/api/before-queue?" + new URLSearchParams({map}));
+    if (!res.ok) throw Error(res.status);
+    const data = await res.json();
+    if (id !== requested) return;
+    lastPayload = data;
+    showCheckin(data);
+    showLoop(data);
+    showReels(data.reels);
+    showMaps(data);
+    playbookEditing = false;
+    showPlaybook(data.playbook);
+    showFocus(data.cards);
+    const status = [];
+    if (!data.maps.length) status.push("Cards will appear after Tape reads the replay and match data.");
+    if (data.retired) status.push(`${data.retired} ${data.retired === 1 ? "card has" : "cards have"} graduated on this map.`);
+    if (data.retention_checks?.some(r => r.status === "slipped")) {
+      status.push("One graduated habit slipped after 14 days and is back for a quick check-in.");
+    }
+    if (data.maps.length && !data.cards.length) status.push("No new practice card is ready for this map.");
+    banner.textContent = status.join(" ");
+    cards.replaceChildren(...data.cards.map(render));
+  } catch {
+    if (id === requested) banner.textContent = "Refresh the page to try loading the cards again.";
+  }
+}
+load(new URLSearchParams(location.search).get("map") || "");
+loadTrends();
+window.fillPractice($("#practice"));
+</script>
+</body>
+</html>

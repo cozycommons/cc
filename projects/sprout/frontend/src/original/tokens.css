@@ -1,0 +1,168 @@
+/* Sprout design tokens and shared components. Loaded first on every page, so each view's own
+   stylesheet only lays things out: type, spacing, colour, radii, shadows and motion come from
+   here, and desktop (sidebar, columns) and phone (tab bar, stack) differ only in layout.
+
+   Fonts: one UI stack plus a Hanzi stack. Both name Simplified-first CJK fonts, because the page
+   is lang="en" and the browser would otherwise pick Japanese glyph shapes for Hanzi. Simplified
+   stays the default script (the Traditional toggle only swaps the text, not the font).
+   Spacing: --space-N is N×4 px. Only Watch follows the system light/dark setting (its
+   variables pair a light token with a --color-media-* token in light-dark()); the Videos
+   feed and Discover are always-dark media surfaces on the --color-media-* tokens. */
+.sp-original {
+  --font-ui:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "PingFang SC",
+    "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --font-han:
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC",
+    "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  /* Type scale (px). 2xs is for badges and eyebrows only; body text is base. */
+  --text-2xs: calc(var(--text-scale, 1) * 11px);
+  --text-xs: calc(var(--text-scale, 1) * 12px);
+  --text-sm: calc(var(--text-scale, 1) * 13px);
+  --text-md: calc(var(--text-scale, 1) * 14px);
+  --text-base: calc(var(--text-scale, 1) * 16px);
+  --text-lg: calc(var(--text-scale, 1) * 18px);
+  --text-xl: calc(var(--text-scale, 1) * 20px);
+  --text-2xl: calc(var(--text-scale, 1) * 24px);
+  --text-3xl: calc(var(--text-scale, 1) * 28px);
+  --text-4xl: calc(var(--text-scale, 1) * 32px);
+  --text-5xl: calc(var(--text-scale, 1) * 36px);
+  --text-6xl: calc(var(--text-scale, 1) * 48px);
+  --text-7xl: calc(var(--text-scale, 1) * 64px);
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --weight-heavy: 800;
+  --leading-tight: 1.2;
+  --leading-snug: 1.35;
+  --leading-normal: 1.5;
+  --tracking-eyebrow: 0.08em;
+
+  /* Spacing: 4/8-based. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-7: 28px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-11: 44px;
+  --space-12: 48px;
+  --space-13: 52px;
+  --space-14: 56px;
+  --space-15: 60px;
+  --space-16: 64px;
+  --gutter: var(--space-4);
+
+  /* Colour: surfaces and text. */
+  --color-bg: #f6f7fb;
+  --color-surface: #fff;
+  --color-surface-2: #f1f3f9;
+  --color-surface-3: #e8ebf4;
+  --color-border: #e2e5ee;
+  --color-border-strong: #c9cfe0;
+  --color-text: #161b2e;
+  --color-text-muted: #5d6479;
+  --color-document-text: #30343c;
+  --color-text-subtle: #8a90a3;
+  --color-text-on-dark: #fff;
+  /* Accent (indigo, from the Sprout icon) and its tints. */
+  --color-accent: #3d4fb8;
+  --color-accent-strong: #28358a;
+  --color-accent-hover: #34449f;
+  --color-accent-bright: #5b6be0;
+  --color-accent-soft: #eceffd;
+  --color-accent-border: #c3caf0;
+  /* Status. Text variants pass 4.5:1 on their soft background. */
+  --color-success: #16865a;
+  --color-success-strong: #0f6644;
+  --color-success-soft: #e4f5ec;
+  --color-success-border: #bfe4cf;
+  --color-warning: #f2b631;
+  --color-warning-strong: #b07a0e;
+  --color-warning-text: #7a5300;
+  --color-warning-soft: #fff4d8;
+  --color-warning-border: #f3d68c;
+  --color-danger: #c2412d;
+  --color-danger-strong: #962f1f;
+  --color-danger-soft: #fdece8;
+  --color-danger-border: #f2c3b8;
+  --color-streak: #ee7b2f;
+  --color-streak-strong: #b9561a;
+  --color-streak-soft: #fff0e4;
+  /* Categorical colours for courses, path units and lesson kinds (art, not status). */
+  --color-cat-indigo: #3d4fb8;
+  --color-cat-green: #1f9a63;
+  --color-cat-violet: #7b4cc9;
+  --color-cat-orange: #c9562a;
+  --color-cat-teal: #13827a;
+  --color-cat-rose: #c22e5a;
+  --color-cat-sky: #1f8fb3;
+  --color-cat-violet-soft: #f0e9fc;
+  --color-cat-orange-soft: #fdebe2;
+  --color-cat-teal-soft: #dff4f1;
+  --color-cat-rose-soft: #fde7ed;
+  --color-cat-sky-soft: #e1f2f8;
+  /* Dark media surfaces (Watch, Videos feed, Discover). */
+  --color-media-bg: #101114;
+  --color-media-surface: #1b1d24;
+  --color-media-surface-2: #262934;
+  --color-media-border: #ffffff24;
+  --color-media-text: #f4f5f8;
+  --color-media-muted: #a9adbb;
+  --color-media-accent: #aab7ff;
+  --color-media-accent-soft: #303750;
+  --color-media-on-accent: #202438;
+  --color-scrim: #161b2e8c;
+  --color-focus: #5b6be0;
+
+  /* Shape, depth, motion. */
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
+  --shadow-sm: 0 1px 2px #161b2e0f;
+  --shadow-md: 0 4px 14px #161b2e14;
+  --shadow-lg: 0 12px 32px #161b2e24;
+  /* The pressable edge used by primary buttons, path nodes and chips on both layouts. */
+  --shadow-press: 0 3px 0 var(--color-accent-strong);
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 320ms;
+  --tap: 44px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .sp-original {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+    --dur-slow: 0ms;
+  }
+}
+
+/* Legacy Home accents, named for their owning treatments. */
+.sp-original {
+  --color-hero-glow: rgba(255, 255, 255, 0.14);
+  --color-white-wash: rgba(255, 255, 255, 0.16);
+  --color-thumbnail-shadow: rgba(0, 0, 0, 0.25);
+  --color-thumbnail-green: #56a77a;
+  --color-thumbnail-violet-deep: #6b2f8f;
+  --color-thumbnail-violet: #b06fd6;
+  --color-thumbnail-orange-deep: #a3461f;
+  --color-thumbnail-orange: #e59a52;
+  --color-phone-peach: #f4ad9e;
+  --color-part-unfinished: #ffffff40;
+  --color-badge-wash: #ffffff2e;
+  --color-sheet-scrim: #1c203666;
+  --color-phone-bar: #faf7f0;
+}

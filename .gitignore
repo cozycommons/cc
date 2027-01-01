@@ -1,0 +1,29 @@
+.DS_Store
+projects/commons/backend/.venv/
+projects/commons/backend/.env.local
+projects/commons/backend/bikes/wait_model.v2.json
+projects/commons/web/.env.local
+projects/commons/web/public/config.json
+projects/commons/web/dist/
+projects/commons/web/dist-chat/
+projects/commons/web/dist-mcp-app/
+node_modules/
+__pycache__/
+*.py[cod]
+.dice-dev/
+artifacts/
+.dice-verification/
+.cozy-verification/
+.crowdset/
+.crowdset-venv/
+.trips-dev/
+
+# Retain exclusions for pre-rename local data and environments.
+.crowd-set/
+.crowd-set-venv/
+
+.cache/dependency-age/
+
+# Private arcade packages and verification artifacts
+/.local/
+/.venv/

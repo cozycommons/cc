@@ -1,0 +1,14 @@
+# Alternative file-provider configuration for the portal's TLS passthrough.
+tcp:
+  routers:
+    commons-apps:
+      entryPoints: [https]
+      rule: 'HostSNI(`apps.cozycommons.dev`)'
+      service: commons-apps
+      tls:
+        passthrough: true
+  services:
+    commons-apps:
+      loadBalancer:
+        servers:
+          - address: cc-apps-hosted-proxy:443

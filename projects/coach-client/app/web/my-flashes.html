@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>My flashes · Fight Study</title>
+<style>
+:root{color-scheme:dark;--ink:#f0f5f7;--muted:#a3afb9;--line:#2a343f;--mint:#68e9b3;--amber:#ffad63}
+*{box-sizing:border-box}
+body{margin:0;background:#0c1015;color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1150px;margin:auto;padding:26px 32px 64px}
+header,nav,.row,.actions,.key{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header,.row{justify-content:space-between}
+header{padding-bottom:22px;border-bottom:1px solid var(--line)}
+a{color:inherit;text-decoration:none}
+a:hover{text-decoration:underline}
+button,select,.cta{font:inherit;color:inherit;background:#19212b;padding:10px 15px;border:1px solid #34404c;border-radius:7px;cursor:pointer;font-weight:600}
+button:hover,.cta:hover{background:#25313d}
+.cta{background:var(--mint);color:#0a211c;border:none}
+.cta:hover{background:#abf6d4;text-decoration:none}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(26px,4vw,40px);letter-spacing:-.045em;line-height:1.2}
+h2{font-size:22px;letter-spacing:-.035em}
+small,.sub,summary{color:var(--muted);font-size:14px}
+small,.label{font:600 11px/1.5 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
+.label{color:var(--mint)}
+#intro{margin:28px 0 22px;display:grid;gap:6px}
+#layout{display:grid;grid-template-columns:255px minmax(0,1fr);gap:32px}
+aside{border-right:1px solid var(--line);padding-right:16px}
+#list{max-height:670px;overflow:auto;margin-top:10px;scrollbar-width:thin}
+#list button{width:100%;border:0;border-radius:6px;background:transparent;text-align:left;display:grid;grid-template-columns:40px 1fr;align-items:center;font-size:14px;padding:11px 8px}
+#list button span{font-weight:400;color:var(--muted);font-size:12px}
+#list button[aria-current=true],#list button:hover{background:#1c2930;color:var(--mint)}
+#list button b{font-size:12px;font-family:monospace}
+article{min-width:0;display:grid;align-content:start;gap:18px}
+.record{display:grid;gap:7px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.record a{color:var(--amber);font-size:14px;font-weight:600}
+.coach{border-left:3px solid var(--mint);padding:10px 15px;background:#111f22;display:grid;gap:6px;margin-top:6px}
+.coach small,.coach a{color:var(--mint)}
+.coach details{padding-top:6px}
+.coach summary{font-size:13px}
+.warning{padding:10px 0;border-top:1px solid var(--line)}
+.record .others{padding:0;border:0}.others .actions{margin-top:6px}
+nav{gap:6px}
+nav button{background:transparent;color:var(--muted);border:0;padding:9px 14px;border-radius:5px}
+nav button[aria-pressed=true]{background:#1b352f;color:var(--mint)}
+nav button:disabled{opacity:.55;cursor:default}
+#choice{display:grid;gap:14px}
+.figure{background:#131b23;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+svg{width:100%;display:block;max-height:215px}
+.key{font-size:12px;padding:12px 16px;justify-content:space-between;color:var(--muted)}
+.key b{color:var(--amber)}.key strong{color:var(--mint)}
+.actions{gap:9px;font-size:14px}
+details{border-top:1px solid var(--line);padding-top:12px}
+summary{cursor:pointer}details p{margin-top:8px}
+#state{color:var(--muted);margin:20px 0}
+#state:empty{display:none}
+#pick{display:none}
+[hidden]{display:none!important}
+@media(max-width:740px){
+ main{padding:14px 16px 48px}header{padding-bottom:14px;gap:8px}select{font-size:14px;padding:10px;max-width:60%}
+ #layout{display:block}aside{padding:0;border:0;margin-bottom:18px}#list,aside small{display:none}#pick{display:block;width:100%;max-width:none}
+ .record .actions a,.record .actions summary{display:inline-flex;align-items:center;min-height:46px;background:#202b37;border-radius:8px;padding:0 13px;font-size:15px}
+ .record .actions small{width:100%}
+ #intro{margin:20px 0 15px}nav button{font-size:14px;padding:10px}article{gap:14px}.key{gap:8px;padding:10px}
+}
+.actions .teach{background:#84f2d1;color:#09211b;padding:13px;border-radius:8px}
+</style>
+</head>
+<body>
+<main>
+<header><a href="/?tab=lineups">← Lineups</a><select id="game" aria-label="Game"></select></header>
+<div id="state" role="status">Reading your releases and testing nearby angles…</div>
+<section id="intro"></section>
+<div id="layout" hidden>
+<aside><small id="count"></small><select id="pick" aria-label="Recorded throw"></select><div id="list"></div></aside>
+<article>
+<div class="record" id="record"></div>
+<nav aria-label="Practice goal" id="modes"></nav>
+<div id="choice" aria-live="polite"></div>
+</article>
+</div>
+</main>
+<script>
+const $ = id=>document.getElementById(id);
+const esc = value=>String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
+let data, selected, seq=0, saved=[];
+const url = new URL(location.href);
+const route = (match,i)=>"/my-flashes?"+new URLSearchParams(i==null?{match}:{match,throw:i});
+const title = f=>"R"+(f.round+1)+" · "+f.zone+" · "+f.time.toFixed(1)+" s";
+function viewer(c,mode="utility") {
+  const q=new URLSearchParams({replay:data.match,round:selected.round,view:"study",lens:mode,book:data.selected,
+    flashIndex:data.index,t:selected.time});
+  if(c) q.set("trial",[c.kind,c.yaw,c.pitch].join(","));
+  if(c?.observer && mode==="watch")q.set("pov",c.observer);
+  return "/watch3d?"+q;
+}
+function whatIf(c,teach=false){
+  const agent=(c.better && c.observer) || selected.hits.find(h=>!h.friendly && data.opponents?.includes(h.who))?.who
+    || c.enemies.find(name=>data.opponents?.includes(name)) || data.opponents?.[0];
+  if(!agent)return "";
+  const url=new URL(viewer(c,"opponent"),location.origin);
+  url.searchParams.set("pov",agent);
+  if(teach){
+    url.searchParams.set("lesson","1");
+    url.searchParams.delete("t");
+    return '<a class="cta teach" href="'+esc(url.pathname+url.search)+'">Teach me this throw →</a>';
+  }
+  url.searchParams.set("whatif","1");
+  return '<a class="cta" href="'+esc(url.pathname+url.search)+'">What if? · '+esc(agent)+' POV ↗</a>';
+}
+function perspectives(d,f){
+  if(!d.opponents?.length)return "";
+  const links=d.opponents.map(agent=>{
+    const hit=f.hits.find(h=>!h.friendly && h.who===agent);
+    const link=new URL(viewer(null,"opponent"),location.origin);
+    link.searchParams.set("pov",agent);
+    if(d.coaching?.shot!=null)link.searchParams.set("fire",d.coaching.shot);
+    const target=d.coaching?.targets.find(x=>x.agent===agent);
+    if(target?.view){
+      link.searchParams.set("subject",agent);
+      link.searchParams.set("peek",target.view.at);
+    }
+    return {hit,html:'<a href="'+esc(link.pathname+link.search)+'">'+esc(agent)+' ↗</a>'};
+  });
+  const group=hit=>links.filter(l=>!!l.hit===hit).map(l=>l.html).join("");
+  const others=group(false);
+  return '<div class="actions"><small>Enemy POV</small>'+group(true)+(others?'<details class="others"><summary>Other angles</summary><div class="actions">'+others+'</div></details>':'')+'</div>';
+}
+function frame(t,label,own){
+  const link=new URL(viewer(null,"watch"),location.origin);
+  link.searchParams.set("t",t.toFixed(3));
+  if(own){
+    link.searchParams.set("subject",own.agent);
+    link.searchParams.set("peek",own.view.at);
+  }
+  if(data.coaching.shot!=null)link.searchParams.set("fire",data.coaching.shot);
+  return '<a href="'+esc(link.pathname+link.search)+'">'+label+' · +'+(t-data.pop[0]).toFixed(2)+' s ↗</a>';
+}
+function coach(d){
+  const review=d.coaching;
+  if(!review)return "";
+  const targets=review.targets;
+  const own=targets.filter(x=>x.view).sort((a,b)=>a.view.at-b.view.at)[0];
+  const ally=targets.filter(x=>x.ally).sort((a,b)=>a.ally.at-b.ally.at)[0];
+  const fired=review.shot!=null;
+  let title,tip;
+  if(!targets.length){
+    title="Check the angle before changing the throw";
+    tip=d.samples?"The recorded pop could catch someone in "+d.baseline+" of "+d.samples+" other same-side rounds with nearby opponents. Compare where they held.":"There are no nearby opponents to compare in other same-side rounds at this time. An empty angle tells us little about the throw.";
+  }else if(d.follow?.target){
+    title="Keep this timing as a reference";
+    tip="Your team connected during the blind. Replay the approach and look for the cue to move.";
+  }else if(own && own.span<.1 && !own.shot){
+    title="Check how long the angle stayed open";
+    tip=esc(own.agent)+" had "+own.view.remaining.toFixed(2)+" s of blind left, but the first possible sightline "+(own.span?"spans just "+Math.round(own.span*1000)+" ms of samples":"appears in just one sample")+". That’s too little evidence to grade your aim. "+(fired?"Compare the wall edge at your shot.":"Check if you could safely see more of the angle.");
+  }else if(own){
+    title=own.shot?"Compare your starting aim with your shot":fired?"Check the sightline before changing the flash":"Check when you could swing";
+    tip=esc(own.agent)+"’s head may have come into view with "+own.view.remaining.toFixed(2)+" s of blind left. Your crosshair was "+own.view.error.toFixed(1)+"° from it. ";
+    tip+=own.shot?"At your first shot the gap was "+own.shot.error.toFixed(1)+"°. Check how the target moved.":fired?"Compare the wall edge in both frames. The model can’t confirm a clear line to that opponent at your shot during the blind.":"No shot from you in the next 2 s. Check whether you could safely follow up.";
+  }else if(ally){
+    title="Review the teammate setup";
+    tip=esc(ally.ally.agent)+" may have had a sightline to "+esc(ally.agent)+" with "+ally.ally.remaining.toFixed(2)+" s left. Check whether the pop lined up with their peek.";
+  }else{
+    title="Review who could follow up";
+    tip="No clear team sightline confirmed during the blind. If this was for an entry, check the approach before changing your aim.";
+  }
+  const links=[own&&frame(own.view.at,"First sightline",own),fired&&targets.length&&frame(review.shot,"Your shot",own)].filter(Boolean);
+  return '<section class="coach"><small>Coach · estimated sightlines</small><h2>'+title+'</h2><p>'+tip+'</p>'+
+    (links.length?'<div class="actions">'+links.join("")+'</div>':'')+
+    (targets.length?'<details><summary>Check each opponent</summary>'+targets.map(x=>'<p><b>'+esc(x.agent)+'</b> · '+(x.warning==null?"Warning unknown":warning(x.warning)+" before pop at first sight")+' · '+(x.view?x.view.remaining.toFixed(2)+" s left at your first sightline · crosshair "+x.view.error.toFixed(1)+"° from head":"Your sightline unconfirmed")+(x.ally?" · "+esc(x.ally.agent)+" may have had "+x.ally.remaining.toFixed(2)+" s":"")+'</p>').join("")+
+    '<p class="sub">Estimates use a standard unzoomed view, sampled head positions, walls and recorded smoke. Sightlines exclude recorded blind intervals. A clear line doesn’t prove anyone noticed the target. Warning starts at the first visible sample, even if the flash later disappears. We check every 10 ms. Hearing and reaction time are unknown.</p></details>':"")+'</section>';
+}
+const warning=ms=>ms===0?"&lt;10 ms":ms+" ms";
+function compareWarning(c){
+  const rows=(data.coaching?.targets||[]).filter(x=>x.warning!=null&&c.warning?.[x.agent]!=null);
+  if(!rows.length)return "";
+  const bounce=c.bounces?.[0];
+  const early=bounce && rows.some(x=>c.warning[x.agent]>(c.pop[0]-bounce[0])*1000);
+  return '<div class="warning"><small>First sight to pop · original → trial</small><p>'+rows.map(x=>esc(x.agent)+" "+warning(x.warning)+" → "+warning(c.warning[x.agent])).join(" · ")+'</p><p class="sub">'+
+    (early?"The flash can be seen before the bounce. Losing sight of it doesn’t reset the warning.":"More time from first sight to pop gives an opponent more time to turn.")+'</p></div>';
+}
+function tradeoff(c){
+  const reasons=[];
+  if(c.earlier?.length)reasons.push("Earlier warning for "+c.earlier.map(esc).join(" and ")+".");
+  if(c.lost?.length)reasons.push("No predicted blind on "+c.lost.map(esc).join(" or ")+".");
+  if(c.late)reasons.push("Your first shot comes before the trial pop.");
+  if(c.coverageLost)reasons.push("Loses coverage in another round.");
+  if(c.soundRisk)reasons.push("An earlier sound cue may give this away.");
+  if(!c.late && !c.shotWindow)reasons.push("No clear blind window at your shot.");
+  if(c.missing)reasons.push("Some player positions are missing.");
+  if(!c.better && !reasons.length)reasons.push("This variation did not show a reliable reduction in warning.");
+  return reasons.join(" ");
+}
+async function load(search) {
+  const id=++seq;
+  $("layout").hidden=true;
+  $("state").textContent="Reading your releases and testing nearby angles…";
+  try {
+    const res=await fetch("/api/my-flashes?"+search);
+    const d=await res.json();
+    if(id!==seq)return;
+    if(!res.ok)throw Error(d.error||"Game unavailable");
+    data=d;
+    $("game").replaceChildren(...d.games.map(g=>new Option(g.map+" · "+g.date,g.id,false,g.id===d.match)));
+    if(!d.items?.length){
+      $("intro").replaceChildren();
+      $("state").textContent="No recorded KAY/O flashes with a pop in this game. Choose another match or import a KAY/O replay.";
+      return;
+    }
+    history.replaceState(null,"",route(d.match,d.selected));
+    $("state").textContent="";
+    selected=d.items[d.selected];
+    const f=selected;
+    $("intro").innerHTML='<span class="label">My flashes / '+esc(d.map)+' · '+esc(d.rank||"Unrated")+'</span><h1>'+esc(f.zone===f.target?f.zone:f.zone+' → '+f.target)+'</h1>'+
+      '<p class="sub">You threw '+d.count+' of '+d.items.length+' flashes '+d.preferred+' in this game. You threw from within 6 m of this spot in '+f.visits+' '+f.side+' round'+(f.visits===1?'':'s')+'.</p>';
+    $("count").textContent=d.items.length+" releases · "+d.map;
+    $("pick").replaceChildren(...d.items.map((item,i)=>new Option(title(item),i,false,i===d.selected)));
+    $("list").innerHTML=d.items.map((item,i)=>'<button data-i="'+i+'" aria-current="'+(i===d.selected)+'"><b>R'+(item.round+1)+'</b><div>'+esc(item.zone)+'<br><span>'+item.time.toFixed(1)+' s · '+item.kind+'</span></div></button>').join("");
+    $("record").innerHTML='<div class="row"><small>Recorded · '+f.side+' · Round '+(f.round+1)+' · '+f.time.toFixed(2)+' s</small><a href="'+esc(viewer())+'">Watch original ↗</a></div><h2>'+ (f.kind==="overhand"?"Overhand":"Underhand")+
+      (f.speed==null?"":f.speed<.1?" from a standstill":" at "+f.speed.toFixed(1)+" m/s")+'</h2><p>'+
+      (f.hits.length?"Blinded "+f.hits.map(h=>esc(h.who)+(h.friendly&&h.who!=="You"?" (ally)":"")+" "+h.seconds.toFixed(2)+" s").join(" · "):"No blind recorded. Check who could have been holding this angle.")+'</p>';
+    if(f.enemies || d.follow){
+      const follow=document.createElement("p");
+      follow.className="sub";
+      const a=d.follow;
+      follow.textContent=a?.target?a.who+" hit "+a.target+" "+a.delay.toFixed(2)+" s after pop during the blind.":
+        (a?a.who+" fired within 18 m of the pop "+a.delay.toFixed(2)+" s later. ":"")+
+        (f.enemies?"No team damage linked during the blind.":"A nearby shot alone doesn’t confirm a peek.");
+      $("record").append(follow);
+    }
+    const coverageURL=new URL(viewer(null,"watch"),location.origin);
+    coverageURL.searchParams.delete("t");
+    coverageURL.searchParams.set("hold","0");
+    $("record").insertAdjacentHTML("beforeend",'<div class="actions"><a class="cta teach" href="'+esc(coverageURL.pathname+coverageURL.search)+'">Would this flash cover the angle? ↗</a></div>'+perspectives(d,f)+coach(d));
+    const choices=d.choices||[];
+    $("modes").innerHTML=[d.preferred,d.preferred==="overhand"?"underhand":"overhand"].map((kind,i)=>
+      '<button data-kind="'+kind+'" '+(choices.some(c=>c.kind===kind)?"":"disabled")+'>'+(d.count*2===d.items.length?kind:i?"Expand my style":"Fit my style")+'</button>').join("");
+    $("layout").hidden=false;
+    const list=$("list"), row=list.children[d.selected];
+    list.scrollTop=row.offsetTop-list.offsetTop-list.clientHeight/2;
+    choose(choices.find(c=>c.better)||choices.find(c=>c.kind===f.kind)||choices[0]);
+  } catch(e) { if(id===seq)$("state").textContent=e.message+" · Choose another game or refresh."; }
+}
+function adjust(c){
+  return [c.yaw?Math.abs(c.yaw)+"° "+(c.yaw>0?"right":"left"):"Same direction",
+    c.pitch?Math.abs(c.pitch)+"° "+(c.pitch>0?"higher":"lower"):"same height"].join(", ");
+}
+function profile(c){
+  const paths=[data.recorded.length?[...data.recorded,data.pop]:[data.pop],c.path].map(path=>path.map(r=>[Math.hypot(r[1]-selected.position[0],r[2]-selected.position[1])/100,r[3]/100]));
+  const points=paths.flat(), xmax=Math.max(1,...points.map(p=>p[0])),lo=Math.min(...points.map(p=>p[1])),hi=Math.max(lo+1,...points.map(p=>p[1]));
+  const k=Math.min(475/xmax,110/(hi-lo)), point=([x,z])=>[36+x*k,84+(hi/2+lo/2-z)*k];
+  const lines=paths.map((path,i)=>{
+    if(!path.length)return "";
+    const pts=path.map(point),[x,y]=pts.at(-1),color=i?"#68e9b3":"#ffad63";
+    return '<polyline fill="none" stroke="'+color+'" stroke-width="3" '+(i?'':'stroke-dasharray="6 5"')+' points="'+pts.join(" ")+'"/><circle cx="'+x+'" cy="'+y+'" r="6" stroke="'+color+'" stroke-width="3" fill="#131b23"/>';
+  });
+  return '<div class="figure"><div class="key"><b>– – Recorded</b><strong>── Simulated</strong><span>Height vs distance from you</span></div><svg role="img" aria-label="Flash height and horizontal distance in meters, circles mark the pops" viewBox="0 0 550 183"><defs><pattern id="grid" width="'+k+'" height="'+k+'" patternUnits="userSpaceOnUse"><path d="M 0 '+k+' V 0 H '+k+'" stroke="#263440" fill="none"/></pattern></defs><rect width="100%" height="100%" fill="url(#grid)"/>'+lines.join("")+'<g fill="#a3afb9" font-size="12"><text x="24" y="172">Release</text><text x="520" text-anchor="end" y="172">1 square = 1 m</text></g></svg></div>';
+}
+function choose(c){
+
+  for(const b of $("modes").children)b.setAttribute("aria-pressed",b.dataset.kind===c?.kind);
+  if(!c){
+    $("choice").innerHTML='<h2>Keep the original for review</h2><p>'+(data.choices?"No nearby variation passed the checks for opponent coverage and friendly exposure. This doesn’t grade the original.":"Collision geometry is unavailable for this map.")+'</p>';
+    return;
+  }
+  const d=data, f=selected;
+  const reach=c.enemies.length?c.enemies.map(esc).join(" and "):"no opponent in this round";
+  const downside=tradeoff(c);
+  const why=esc(c.observer)+" gets an estimated "+c.gain+" ms less visual warning. No recorded target gets more.";
+  const evidence=d.samples?"At the original pop time, the recorded location covered "+d.baseline+" of "+d.samples+" other rounds with nearby opponents. The trial covers "+c.rounds.length+(c.rounds.length?" (R"+c.rounds.join(", R")+")":"")+".":"No other same-side rounds had nearby opponents at this time.";
+  $("choice").innerHTML='<div><div class="label">'+(downside?"Comparison only · ":"Less warning · ")+c.kind+' · '+esc(c.target)+'</div><h2>'+(downside?(d.choices.some(x=>x.better)?"Compare only":"Keep your original"):adjust(c))+'</h2><p class="sub">'+(downside?downside+" Trial adjustment · "+adjust(c):why+" Keep the same approach and release point.")+' </p></div>'+
+    '<div class="actions">'+(c.better?whatIf(c,true):"")+whatIf(c)+'<a class="cta" href="'+esc(viewer(c))+'">Follow both flights ↗</a><a class="cta" href="'+esc(viewer(c,"watch"))+'">See aim point ↗</a><button id="save">Save drill</button><a id="practice" hidden href="/match#practice">Practice ↗</a></div>'+
+    '<p>Estimated pop after <b>'+c.gap.toFixed(2)+' s</b>. Could catch '+reach+'. No friendly exposure predicted'+(c.missing?' among tracked players ('+c.missing+' missing)':'')+'.</p>'+
+    (d.drift>1?'<p class="sub">Check in game. The model missed your original pop by '+d.drift+' m.</p>':'')+
+    (!downside && c.enemies.length<f.enemies?'<p class="sub">This trial may catch fewer opponents than your original. Compare the trade-off before saving.</p>':'')+
+    compareWarning(c)+profile(c)+'<p>'+evidence+'</p><p class="sub">'+c.stable+'/4 small aim changes kept the same coverage without predicted friendly exposure. '+(downside?"Review the trade-off before practicing this variation.":c.stable<3?"This throw is sensitive to aim.":"Try reproducing it three times in a custom game.")+'</p>'+
+    '<details><summary>How reliable is this?</summary><p>Replaying your original settings put the simulated pop '+d.drift+' m from the recorded pop. The model predicted '+(d.modelHits.map(esc).join(", ")||"no exposure")+'. Compare with the measured durations above.</p><p>We test static cover, facing and range at the new pop time. Other rounds use positions within 18 m of the original pop, frozen at that clock time. Each round counts once. We vary aim by 2° in each direction. For a recommendation, every recorded opponent hit must still see the pop through known smoke and cover. At least one must get 50 ms less warning and none more. Three of four small aim changes must preserve coverage and avoid extra warning. We reject longer fuses and bounce cues before first sight. Shot timing uses a typical blind from your other rounds. Hearing and reactions are unknown.</p><p>Trial yaw '+c.aim[0]+'°, pitch '+c.aim[1]+'°. Test it in game before relying on it.</p></details>';
+  const save=$("save");
+  if(downside)save.textContent="Save to practice";
+  const link=viewer(c);
+  const practice=$("practice");
+  function markSaved(){save.disabled=true;save.textContent="Saved";practice.hidden=false}
+  if(saved.some(s=>s.video===link))markSaved();
+  save.onclick=async()=>{
+    save.disabled=true;
+    try{
+      const res=await fetch("/api/lineups",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
+        title:(f.zone===c.target?f.zone:f.zone+" → "+c.target)+" · "+c.kind,map:d.map,side:f.side,ability:"flash",stand:d.stand,target:c.point,
+        video:link,notes:"Simulated from "+title(f)+". "+adjust(c)+". Yaw "+c.aim[0]+"°, pitch "+c.aim[1]+"°. Verify in a custom game."})});
+      const result=await res.json();
+      if(!res.ok)throw Error(result.error);
+      saved.push(result);markSaved();
+    }catch(e){save.disabled=false;save.textContent="Retry save";$("state").textContent=e.message}
+  };
+}
+$("modes").onclick=e=>{if(e.target.dataset.kind)choose(data.choices.find(c=>c.kind===e.target.dataset.kind))};
+$("list").onclick=e=>{const b=e.target.closest("button");if(b)load(new URL(route(data.match,b.dataset.i),location.href).searchParams)};
+$("game").onchange=()=>load(new URLSearchParams({match:$("game").value}));
+$("pick").onchange=()=>load(new URLSearchParams({match:data.match,throw:$("pick").value}));
+fetch("/api/lineups").then(r=>r.json()).then(items=>{saved=items}).catch(()=>{}).finally(()=>load(url.searchParams));
+</script>
+</body>
+</html>

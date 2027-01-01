@@ -1,0 +1,177 @@
+[
+  {
+    "id": "haven-c-site",
+    "map": "Haven",
+    "title": "Simple C Site Execute",
+    "stand": {
+      "u": 0.55,
+      "v": 0.867
+    },
+    "target": {
+      "u": 0.418,
+      "v": 0.821
+    },
+    "steps": {
+      "stand": "At the site end of C Long, stay on the grass between the two pale walls. Hug the right wall just before the grass gives way to the stone on site.",
+      "aim": "Look through the opening at the green crate stack with the gray tarp. Put your crosshair on the tarp just above the exposed green panels.",
+      "throw": "Stand still and left-click ZERO/POINT.",
+      "coverage": "The pulse reaches the back of C Site and the C Platform corner.",
+      "when": "Throw when your team is close enough to enter from C Long as soon as the knife pulses."
+    },
+    "video": "https://blitz-cdn-videos.blitz.gg/valorant/guides/kayo-atk-haven-csite-clong-zeropoint.mp4",
+    "player": "video",
+    "site": "Blitz",
+    "credit": "Blitz",
+    "source": "https://blitz.gg/valorant/lineups/kayo/haven/lineup/1556"
+  },
+  {
+    "id": "bind-hookah",
+    "map": "Bind",
+    "title": "Hookah knife from close B Short",
+    "stand": {
+      "u": 0.364,
+      "v": 0.489
+    },
+    "target": {
+      "u": 0.3227,
+      "v": 0.4468
+    },
+    "steps": {
+      "stand": "Walk up B Short to the orange Hookah arch. Stop just outside it on the dirt, beside the blue wall to the left of the doorway.",
+      "aim": "Look through the arch and put your crosshair just inside its left edge, at the height where the orange upper wall meets the lighter lower wall.",
+      "throw": "Left-click ZERO/POINT from a standstill.",
+      "coverage": "The knife sticks inside Hookah and pulses through the room around B Window.",
+      "when": "Throw before you or a teammate walks into Hookah on a B split."
+    },
+    "video": "https://blitz-cdn-videos.blitz.gg/valorant/guides/kayo-bind-atk-hookah-bshort-zeropoint.mp4",
+    "player": "video",
+    "site": "Blitz",
+    "credit": "Blitz",
+    "source": "https://blitz.gg/valorant/lineups/kayo/bind/lineup/1895"
+  },
+  {
+    "id": "summit-b-main",
+    "map": "Summit",
+    "title": "Knife B Main",
+    "stand": {
+      "u": 0.207,
+      "v": 0.51
+    },
+    "target": {
+      "u": 0.1862,
+      "v": 0.4914
+    },
+    "steps": {
+      "stand": "In B Main, start at the small wooden crate against the fish mural. Move up the mural wall until you can see the corridor around its corner.",
+      "aim": "Peek just enough to see the small dark roof down the lane. Aim at the gray wall just above that roof, immediately left of the long pale wall.",
+      "throw": "Left-click ZERO/POINT at head height without jumping, then tuck back behind the mural wall.",
+      "coverage": "The pulse checks the corridor deeper in B Main ahead of your swing.",
+      "when": "Use it early when your team wants to take B Main and can follow the knife into the lane."
+    },
+    "video": "https://player.vimeo.com/video/1212341048",
+    "player": "iframe",
+    "site": "Mobalytics",
+    "credit": "Mobalytics",
+    "source": "https://mobalytics.gg/valorant/map/summit?advice=kayo-knife-b-main-summit&agent=kayo&misc=callouts&team=attackers"
+  },
+  {
+    "id": "abyss-b-site",
+    "map": "Abyss",
+    "title": "B Site ZERO/POINT + Flash Combo",
+    "stand": {
+      "u": 0.598,
+      "v": 0.863
+    },
+    "target": {
+      "u": 0.4048,
+      "v": 0.8584
+    },
+    "steps": {
+      "stand": "In B Main, use the right-hand concrete wall below the glowing green panel. Look up the path through the gap between that wall and the big pillar.",
+      "aim": "Aim at the left edge of the orange-covered crates at the top of the ramp, just above the end of the low rail.",
+      "throw": "Left-click ZERO/POINT while standing still. For the follow-up flash, raise your aim into the narrow gap just right of the pillar and throw FLASH/DRIVE through it.",
+      "coverage": "The knife pulses across the B Site approach around the ramp and crates. The flash goes above the approach for the entry.",
+      "when": "Throw the knife when your team is staged at B Main. Call the flash before your teammates swing."
+    },
+    "video": "https://blitz-cdn-videos.blitz.gg/valorant/guides/kayo-abyss-atk-bsite-bsite-knife_1(medium).mp4",
+    "player": "video",
+    "site": "Blitz",
+    "credit": "Blitz",
+    "source": "https://blitz.gg/valorant/lineups/kayo/abyss/lineup/386"
+  },
+  {
+    "id": "corrode-b-site",
+    "map": "Corrode",
+    "title": "B Lobby to B Site",
+    "stand": {
+      "u": 0.7204,
+      "v": 0.6167
+    },
+    "target": {
+      "u": 0.4439,
+      "v": 0.6902
+    },
+    "steps": {
+      "stand": "In B Lobby, find the freestanding orange brick corner beside the paved lane. Walk into the outside point of the corner so the brick face is directly in front of you.",
+      "aim": "Turn toward B and look up with the orange brick wall on your right. Put your crosshair in the blue gap, just left and slightly below the lowest tip of the bricks that jut from the wall.",
+      "throw": "Left-click ZERO/POINT without jumping or stepping away from the brick corner.",
+      "coverage": "The knife drops onto the long green-topped box and pulses across the center of B Site.",
+      "when": "Throw from B Lobby as the teammates ahead of you get ready to leave B Main. Give the knife time to travel before they swing."
+    },
+    "video": "https://iframe.videodelivery.net/7dcdd12e615d67336197d745ececafd7?controls=true",
+    "player": "iframe",
+    "site": "Tracker",
+    "credit": "MooreZ da goat on Tracker",
+    "source": "https://tracker.gg/valorant/guides/clips/b-lobby-to-b-site-by-moorez-da-goat-90f73dee"
+  },
+  {
+    "id": "lotus-a-stairs",
+    "map": "Lotus",
+    "title": "A Stairs/Main",
+    "stand": {
+      "u": 0.58,
+      "v": 0.805
+    },
+    "target": {
+      "u": 0.75,
+      "v": 0.414
+    },
+    "steps": {
+      "stand": "On the A side of Attacker Spawn, find the carved figure in the wall and the covered passage to its right. Stand out from the wall on the paving seam where the sunlit stone meets the shade.",
+      "aim": "Look into the sky gap between the large pink flower on the left roof and the curved, vine-covered roof on the right. Aim above the small pink bud near the lower end of the right roof, a little to its left.",
+      "throw": "Keep your feet planted and left-click ZERO/POINT.",
+      "coverage": "The knife drops near A Stairs and pulses toward A Main and the edge of A Site.",
+      "when": "Throw while your team is approaching A Main so it lands before they fight for the lane."
+    },
+    "video": "https://iframe.videodelivery.net/e088bb19a841487d9fbdad05dba50357?controls=true",
+    "player": "iframe",
+    "site": "Tracker",
+    "credit": "NeXyMega on Tracker",
+    "source": "https://tracker.gg/valorant/guides/clips/a-stairsmain-by-nexymega-392be6c8"
+  },
+  {
+    "id": "sunset-a-elbow",
+    "map": "Sunset",
+    "title": "Knife for A Elbow",
+    "stand": {
+      "u": 0.6,
+      "v": 0.76
+    },
+    "target": {
+      "u": 0.8276,
+      "v": 0.5
+    },
+    "steps": {
+      "stand": "On the way from Attacker Spawn toward A Main, stop on the rectangular drain grate just inside the covered passage with the hanging lantern and mural.",
+      "aim": "Look straight up through the opening. Put your crosshair in the open sky just below the slanted wooden beam, between the tiled awning on the left and the string of flags hanging down on the right.",
+      "throw": "From the grate, left-click ZERO/POINT without moving or jumping.",
+      "coverage": "The pulse reaches A Elbow and the nearby side of A Site.",
+      "when": "Throw as your teammates stage for an A hit so they can challenge Elbow while its defenders are suppressed."
+    },
+    "video": "https://player.vimeo.com/video/1089045472",
+    "player": "iframe",
+    "site": "Mobalytics",
+    "credit": "Mobalytics",
+    "source": "https://mobalytics.gg/valorant/map/sunset?advice=kayo-knife-for-a-elbow-sunset&agent=kayo&misc=callouts&team=attackers"
+  }
+]

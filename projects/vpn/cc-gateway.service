@@ -1,0 +1,32 @@
+[Unit]
+Description=Cozy Commons VPN dashboard and HTTPS proxy
+After=docker.service network-online.target tailscaled.service cc-vpn-role.service
+Wants=network-online.target cc-vpn-role.service
+
+[Service]
+User=cc-vpn
+Group=cc-vpn
+StateDirectory=cc-vpn
+StateDirectoryMode=0700
+Environment=VPN_DB=/var/lib/cc-vpn/tokens.db
+Environment=ROLE_SOCKET=/run/cc-vpn-role/admin.sock
+EnvironmentFile=/etc/cc-vpn/gateway.env
+ExecStartPre=+/usr/bin/python3 -I -B /opt/cc-vpn/guard.py
+ExecStart=/usr/bin/python3 -B -E -s /opt/cc-vpn/gateway.py
+Restart=always
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LimitCORE=0
+MemoryMax=256M
+TasksMax=48
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,30 @@
+{
+  "id": "/arcade/kids",
+  "name": "Cozy Arcade Kids",
+  "short_name": "Cozy Kids",
+  "start_url": "/arcade/kids",
+  "scope": "/arcade/kids",
+  "display": "standalone",
+  "background_color": "#F6F1E6",
+  "theme_color": "#F6F1E6",
+  "icons": [
+    {
+      "src": "/arcade-kids-icon-180.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/arcade-kids-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/arcade-kids-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

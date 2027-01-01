@@ -1,0 +1,196 @@
+:root:has(body.commons-home-body) {
+  color-scheme: light;
+}
+
+body.commons-theme.commons-home-body,
+body.commons-theme.commons-home-body[data-theme="dark"] {
+  color-scheme: light;
+  --background: #f9f4ec;
+  --foreground: #3d2f29;
+  --card: #faf6ee;
+  --card-foreground: #3d2f29;
+  --popover: #faf6ee;
+  --popover-foreground: #3d2f29;
+  --primary: #465243;
+  --primary-foreground: #f2eadb;
+  --secondary: #e7dcc5;
+  --secondary-foreground: #2d2422;
+  --muted: #e7dcc5;
+  --muted-foreground: #635346;
+  --accent: #d8dec9;
+  --accent-foreground: #394535;
+  --destructive: #923b30;
+  --destructive-foreground: #f2eadb;
+  --border: rgba(61, 47, 41, 0.24);
+  --input: #8a765e;
+  --ring: #465243;
+  --surface-canvas: #f9f4ec;
+  --surface-raised: #faf6ee;
+  --paper-light: #f2eadb;
+  --paper-bright: #faf6ee;
+  --paper: #e7dcc5;
+  --ink: #3d2f29;
+  --ink-soft: #6f6256;
+  --espresso: #2d2422;
+  --walnut: #694b36;
+  --moss-dark: #465243;
+  --line: rgba(61, 47, 41, 0.24);
+  --hairline: 1px solid rgba(61, 47, 41, 0.24);
+  --commons-heading: #2d2422;
+  --commons-paper-shadow: 0 12px 25px rgba(70, 47, 32, 0.12), 0 2px 3px rgba(70, 47, 32, 0.09);
+  --shadow-overlay: 0 4px 12px rgb(70 47 32 / 10%), 0 16px 40px rgb(70 47 32 / 12%);
+
+  min-width: 320px;
+  margin: 0;
+  background: var(--surface-canvas);
+  color: var(--ink);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.commons-home.cc-page {
+  width: min(1000px, calc(100% - 64px));
+  padding-top: 16px;
+}
+
+.commons-home .cc-sitebar {
+  min-height: 64px;
+}
+
+.commons-home .cc-sitebar-site {
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--espresso);
+}
+
+.commons-home .cc-account-signin {
+  border-radius: 999px;
+}
+
+.cc-home-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cc-home-shelf {
+  margin-top: 24px;
+}
+
+.cc-home-shelf h2 {
+  margin: 0 0 8px;
+  color: var(--espresso);
+  font-family: var(--serif);
+  font-size: var(--text-lg);
+  font-weight: 400;
+  line-height: var(--leading-heading);
+}
+
+.cc-home-shelf__projects {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.cc-home-shelf__slot {
+  display: flex;
+  padding: 0 8px;
+  border-bottom: 10px solid var(--walnut);
+  box-shadow: var(--commons-paper-shadow);
+}
+
+.cc-home-project {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 14px 12px 16px;
+  border: 1px solid var(--input);
+  border-bottom-width: 4px;
+  border-radius: 10px;
+  background: var(--surface-raised);
+  color: var(--ink);
+  text-align: center;
+  text-decoration: none;
+  transform-origin: 50% 100%;
+  transition: transform var(--ease), background-color var(--ease), border-color var(--ease);
+}
+
+.cc-home-project:hover {
+  border-color: var(--moss-dark);
+  background: var(--accent);
+  transform: translateY(-4px);
+}
+
+.cc-home-project:active {
+  transform: translateY(1px);
+}
+
+.cc-home-project__arrow {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--moss-dark);
+  color: var(--primary-foreground);
+}
+
+.cc-home-project__icon svg {
+  display: block;
+  width: 56px;
+  height: 56px;
+}
+
+.cc-home-project__name {
+  margin-top: 8px;
+  color: var(--espresso);
+  font-family: var(--serif);
+  font-size: var(--text-lg);
+  line-height: var(--leading-heading);
+}
+
+.cc-home-project__summary {
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  line-height: var(--leading-ui);
+  text-wrap: balance;
+}
+
+@media (max-width: 760px) {
+  .commons-home.cc-page {
+    width: calc(100% - 32px);
+    padding-top: 8px;
+  }
+
+  .cc-home-shelf__projects {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 18px;
+  }
+
+  .cc-home-shelf__slot {
+    padding: 0 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cc-home-project {
+    transition: none;
+  }
+
+  .cc-home-project:hover,
+  .cc-home-project:active {
+    transform: none;
+  }
+}

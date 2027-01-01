@@ -1,0 +1,19 @@
+{
+    "compilerOptions": {
+        "baseUrl": ".",
+        "paths": {
+            "@/*": [
+                "./src/*"
+            ],
+            "@cozy/design-system/*": [
+                "../../../packages/design-system/*"
+            ],
+            "@cozy/apartment-3d/*": [
+                "../../../packages/apartment-3d/*"
+            ],
+            "@cozy/perf/*": [
+                "../../../packages/cozy-perf/src/*"
+            ]
+        }
+    }
+}

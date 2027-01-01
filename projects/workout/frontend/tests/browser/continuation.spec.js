@@ -1,0 +1,62 @@
+import {test,expect} from '@playwright/test';
+test.beforeEach(async({page})=>{
+  await page.route('**/fonts.googleapis.com/**',route=>route.abort());
+  await page.route('**/workout/**',route=>route.request().method()==='GET'?route.fulfill({json:[]}):route.abort());
+  await page.goto('/tests/browser/harness.html');
+});
+test('finish confirmation traps focus, ignores outside press and returns to workout',async({page})=>{
+  const trigger=page.getByRole('button',{name:'Review workout completion'});
+  await trigger.click();
+  const dialog=page.getByRole('alertdialog',{name:'Finish workout?'});
+  await expect(dialog).toBeVisible();
+  const keepGoing=page.getByRole('button',{name:'Keep going',exact:true});
+  await expect(keepGoing).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button',{name:'Save & finish',exact:true})).toBeFocused();
+  await page.mouse.click(2,2);
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).not.toBeVisible();
+  await expect(trigger).toBeFocused();
+  await expect(page.getByLabel('Finish result')).toBeEmpty();
+});
+test('finish saves once and discard still requires a second deliberate press',async({page})=>{
+  const trigger=page.getByRole('button',{name:'Review workout completion'});
+  await trigger.click();
+  await page.getByRole('button',{name:'Save & finish',exact:true}).click();
+  await expect(page.getByLabel('Finish result')).toHaveText('saved');
+  await trigger.click();
+  await page.getByRole('button',{name:'Discard workout',exact:true}).click();
+  await expect(page.getByLabel('Finish result')).toHaveText('saved');
+  await page.getByRole('button',{name:'Keep going',exact:true}).click();
+  await trigger.click();
+  await expect(page.getByRole('button',{name:'Discard workout',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Discard workout',exact:true}).click();
+  await page.getByRole('button',{name:'Tap again to confirm discard',exact:true}).click();
+  await expect(page.getByLabel('Finish result')).toHaveText('discarded');
+});
+test('library search updates controlled state and clearing returns focus',async({page})=>{
+  const search=page.getByRole('searchbox',{name:'Search exercise library'});
+  await search.fill('squat');
+  await expect(page.getByLabel('Library search value')).toHaveText('squat');
+  await page.getByRole('button',{name:'Clear library search'}).click();
+  await expect(search).toHaveValue('');
+  await expect(search).toBeFocused();
+  await expect(page.getByLabel('Library search value')).toBeEmpty();
+});
+test('SDK agent can use search and finish while discard requires confirmation',async({page})=>{
+  const act=steps=>page.evaluate(steps=>window.pilotAgent.act({steps}),steps);
+  const snapshot=await page.evaluate(()=>window.pilotAgent.snapshot().filter(entry=>!entry.offPage&&entry.component!=='more'));
+  for(const entry of snapshot) expect(entry.label,entry.component).toBeTruthy();
+  expect(snapshot.map(entry=>entry.label)).toContain('Search exercise library');
+  expect((await act([{ref:'Search exercise library',action:'setValue',args:['pull']}])).ok).toBe(true);
+  await expect(page.getByLabel('Library search value')).toHaveText('pull');
+  expect((await act([{ref:'Review workout completion',action:'press'}])).ok).toBe(true);
+  expect((await act([{ref:'Discard workout',action:'press'}])).ok).toBe(true);
+  const refused=await act([{ref:'Tap again to confirm discard',action:'press'}]);
+  expect(refused.ok).toBe(false);
+  await expect(page.getByLabel('Finish result')).toBeEmpty();
+  await page.evaluate(()=>window.pilotAllow=true);
+  expect((await act([{ref:'Tap again to confirm discard',action:'press'}])).ok).toBe(true);
+  await expect(page.getByLabel('Finish result')).toHaveText('discarded');
+});

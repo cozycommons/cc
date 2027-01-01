@@ -1,0 +1,50 @@
+# Arcade staging: its own synthetic database, never the Dice, Trips or production project.
+project_id = "cozy-arcade-staging"
+
+[api]
+port = 56321
+
+[db]
+port = 56322
+shadow_port = 56320
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[db.pooler]
+enabled = false
+
+[studio]
+enabled = false
+
+[auth]
+site_url = "env(ARCADE_STAGING_PAGE_ORIGIN)"
+additional_redirect_urls = ["env(ARCADE_STAGING_PAGE_ORIGIN)"]
+enable_signup = false
+jwt_secret = "env(ARCADE_STAGING_JWT_SECRET)"
+
+[realtime]
+enabled = false
+
+[local_smtp]
+enabled = false
+
+[storage]
+enabled = true
+file_size_limit = "100MiB"
+
+[storage.s3_protocol]
+enabled = false
+
+[storage.analytics]
+enabled = false
+
+[storage.vector]
+enabled = false
+
+[edge_runtime]
+enabled = false
+
+[analytics]
+enabled = false

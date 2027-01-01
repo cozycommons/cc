@@ -1,0 +1,121 @@
+{
+  "algorithm": "CFR+ (alternating updates, regret flooring, linear averaging)",
+  "iterations": 20000,
+  "max_exploitability": 0.00004889,
+  "subgame_1_jsn_stack_baiting": {
+    "classic": {
+      "num_nodes": 173,
+      "num_infosets": 34,
+      "game_value_attacker": 31.471792,
+      "exploitability": 0.00000270,
+      "p_attacker_bait_first_by_ajsn_0_1_2": [1.00000, 1.00000, 1.00000],
+      "p_defender_jsn_bait_by_djsn_1_2": [0.02164, 1.00000],
+      "p_defender_jsn_bomb_immediate_by_djsn_1_2": [1.00000, 1.00000],
+      "p_defender_jsn_bomb_after_accept_by_djsn_1_2": [1.00000, 0.50000],
+      "p_attacker_counter_bomb_immediate_by_ajsn_1_2": [0.96558, 0.97400],
+      "p_attacker_counter_bomb_after_bait_by_ajsn_1_2": [1.00000, 1.00000],
+      "p_attacker_follow_bomb_after_accept_by_ajsn_0_1_2": [1.00000, 1.00000, 1.00000],
+      "p_attacker_follow_bomb_after_jsn_by_ajsn_0_1_2": [0.27667, 1.00000, 0.50000],
+      "p_defender_double_jsn_bomb_djsn2": 1.00000,
+      "convergence": [{"iter": 10, "exploitability": 0.13932083, "value_p0": 31.41913}, {"iter": 50, "exploitability": 0.00628510, "value_p0": 31.46673}, {"iter": 200, "exploitability": 0.00042803, "value_p0": 31.47149}, {"iter": 1000, "exploitability": 0.00004586, "value_p0": 31.47178}, {"iter": 5000, "exploitability": 0.00000967, "value_p0": 31.47179}, {"iter": 20000, "exploitability": 0.00000270, "value_p0": 31.47179}]
+    },
+    "no_mercy": {
+      "num_nodes": 230,
+      "num_infosets": 40,
+      "game_value_attacker": 36.246333,
+      "exploitability": 0.00000005,
+      "p_attacker_bait_first_by_ajsn_0_1_2": [1.00000, 1.00000, 1.00000],
+      "p_defender_jsn_bait_by_djsn_1_2": [0.00000, 0.00000],
+      "p_defender_jsn_bomb_immediate_by_djsn_1_2": [1.00000, 1.00000],
+      "p_defender_jsn_bomb_after_accept_by_djsn_1_2": [1.00000, 1.00000],
+      "p_attacker_counter_bomb_immediate_by_ajsn_1_2": [0.95032, 0.96761],
+      "p_attacker_counter_bomb_after_bait_by_ajsn_1_2": [1.00000, 1.00000],
+      "p_attacker_follow_bomb_after_accept_by_ajsn_0_1_2": [1.00000, 1.00000, 1.00000],
+      "p_attacker_follow_bomb_after_jsn_by_ajsn_0_1_2": [0.96882, 1.00000, 0.50000],
+      "p_defender_double_jsn_bomb_djsn2": 1.00000,
+      "convergence": [{"iter": 10, "exploitability": 0.16390522, "value_p0": 36.24689}, {"iter": 50, "exploitability": 0.00707042, "value_p0": 36.24678}, {"iter": 200, "exploitability": 0.00044850, "value_p0": 36.24636}, {"iter": 1000, "exploitability": 0.00001801, "value_p0": 36.24633}, {"iter": 5000, "exploitability": 0.00000072, "value_p0": 36.24633}, {"iter": 20000, "exploitability": 0.00000005, "value_p0": 36.24633}]
+    }
+  },
+  "subgame_2_tough_luck_nash": {
+    "early": {
+      "num_nodes": 358,
+      "num_infosets": 22,
+      "game_value_attacker": 4.213568,
+      "exploitability": 0.00004889,
+      "attacker_call_probs": {"action": 0.76888, "property": 0.23112, "money": 0.00000},
+      "defender_shaping_avg": {"keep_actions": 0.37924, "keep_props": 0.29749, "diversify": 0.00000, "keep_money": 0.32327},
+      "expected_cards_stolen": 1.15564,
+      "convergence": [{"iter": 10, "exploitability": 0.26854442, "value_p0": 4.40161}, {"iter": 50, "exploitability": 0.01645181, "value_p0": 4.23326}, {"iter": 200, "exploitability": 0.00336960, "value_p0": 4.21483}, {"iter": 1000, "exploitability": 0.00038764, "value_p0": 4.21362}, {"iter": 5000, "exploitability": 0.00016248, "value_p0": 4.21357}, {"iter": 20000, "exploitability": 0.00004889, "value_p0": 4.21357}]
+    },
+    "mid": {
+      "num_nodes": 358,
+      "num_infosets": 22,
+      "game_value_attacker": 7.028063,
+      "exploitability": 0.00000857,
+      "attacker_call_probs": {"action": 0.60910, "property": 0.39090, "money": 0.00000},
+      "defender_shaping_avg": {"keep_actions": 0.12626, "keep_props": 0.41619, "diversify": 0.00000, "keep_money": 0.45755},
+      "expected_cards_stolen": 1.09870,
+      "convergence": [{"iter": 10, "exploitability": 0.14259187, "value_p0": 7.08131}, {"iter": 50, "exploitability": 0.00828458, "value_p0": 7.03217}, {"iter": 200, "exploitability": 0.00045515, "value_p0": 7.02832}, {"iter": 1000, "exploitability": 0.00013622, "value_p0": 7.02807}, {"iter": 5000, "exploitability": 0.00001853, "value_p0": 7.02806}, {"iter": 20000, "exploitability": 0.00000857, "value_p0": 7.02806}]
+    },
+    "late": {
+      "num_nodes": 358,
+      "num_infosets": 22,
+      "game_value_attacker": 9.906916,
+      "exploitability": 0.00000147,
+      "attacker_call_probs": {"action": 0.56774, "property": 0.43226, "money": 0.00000},
+      "defender_shaping_avg": {"keep_actions": 0.06485, "keep_props": 0.41286, "diversify": 0.07182, "keep_money": 0.45047},
+      "expected_cards_stolen": 1.16879,
+      "convergence": [{"iter": 10, "exploitability": 0.15272313, "value_p0": 9.91797}, {"iter": 50, "exploitability": 0.00824249, "value_p0": 9.91106}, {"iter": 200, "exploitability": 0.00235105, "value_p0": 9.90877}, {"iter": 1000, "exploitability": 0.00021318, "value_p0": 9.90707}, {"iter": 5000, "exploitability": 0.00001184, "value_p0": 9.90692}, {"iter": 20000, "exploitability": 0.00000147, "value_p0": 9.90692}]
+    }
+  },
+  "subgame_3_debt_chip_leverage": {
+    "chips_1": {
+      "chips": 1,
+      "num_nodes": 81,
+      "num_infosets": 16,
+      "game_value_creditor": 8.716946,
+      "exploitability": 0.00000002,
+      "ev_cost_debtor_total": 14.62966,
+      "ev_cost_tempo_loss": 7.50000,
+      "ev_cost_gift_swing": 7.12966,
+      "hand_profile_priors": {"poison_rich_jsn": 0.16850, "poison_rich_no_jsn": 0.66343, "borderline_jsn": 0.06755, "live_trapped": 0.10052},
+      "p_creditor_press": {"low_synergy": 1.00000, "high_synergy": 1.00000},
+      "p_debtor_jsn_attack": {"poison_rich": 0.00000, "borderline": 1.00000},
+      "p_borderline_gift_mix": {"shield_as_poison": 1.00000, "property": 0.00000, "live_action": 0.00000},
+      "p_creditor_play_gifted_action": {"low_synergy": 0.00000, "high_synergy": 1.00000},
+      "convergence": [{"iter": 10, "exploitability": 0.08200776, "value_p0": 8.86645}, {"iter": 50, "exploitability": 0.00353759, "value_p0": 8.72346}, {"iter": 200, "exploitability": 0.00022440, "value_p0": 8.71736}, {"iter": 1000, "exploitability": 0.00000901, "value_p0": 8.71696}, {"iter": 5000, "exploitability": 0.00000036, "value_p0": 8.71695}, {"iter": 20000, "exploitability": 0.00000002, "value_p0": 8.71695}]
+    },
+    "chips_2": {
+      "chips": 2,
+      "num_nodes": 81,
+      "num_infosets": 16,
+      "game_value_creditor": 29.043139,
+      "exploitability": 0.00000004,
+      "ev_cost_debtor_total": 38.54724,
+      "ev_cost_tempo_loss": 16.50000,
+      "ev_cost_gift_swing": 22.04724,
+      "hand_profile_priors": {"poison_rich_jsn": 0.09555, "poison_rich_no_jsn": 0.37623, "borderline_jsn": 0.21229, "live_trapped": 0.31593},
+      "p_creditor_press": {"low_synergy": 1.00000, "high_synergy": 1.00000},
+      "p_debtor_jsn_attack": {"poison_rich": 0.00000, "borderline": 1.00000},
+      "p_borderline_gift_mix": {"shield_as_poison": 1.00000, "property": 0.00000, "live_action": 0.00000},
+      "p_creditor_play_gifted_action": {"low_synergy": 0.00000, "high_synergy": 1.00000},
+      "convergence": [{"iter": 10, "exploitability": 0.15549067, "value_p0": 28.97028}, {"iter": 50, "exploitability": 0.00670744, "value_p0": 29.04005}, {"iter": 200, "exploitability": 0.00042547, "value_p0": 29.04294}, {"iter": 1000, "exploitability": 0.00001709, "value_p0": 29.04313}, {"iter": 5000, "exploitability": 0.00000068, "value_p0": 29.04314}, {"iter": 20000, "exploitability": 0.00000004, "value_p0": 29.04314}]
+    },
+    "chips_3": {
+      "chips": 3,
+      "num_nodes": 81,
+      "num_infosets": 16,
+      "game_value_creditor": 56.460715,
+      "exploitability": 0.00000007,
+      "ev_cost_debtor_total": 69.91403,
+      "ev_cost_tempo_loss": 28.00000,
+      "ev_cost_gift_swing": 41.91403,
+      "hand_profile_priors": {"poison_rich_jsn": 0.03303, "poison_rich_no_jsn": 0.13005, "borderline_jsn": 0.33636, "live_trapped": 0.50056},
+      "p_creditor_press": {"low_synergy": 1.00000, "high_synergy": 1.00000},
+      "p_debtor_jsn_attack": {"poison_rich": 1.00000, "borderline": 1.00000},
+      "p_borderline_gift_mix": {"shield_as_poison": 1.00000, "property": 0.00000, "live_action": 0.00000},
+      "p_creditor_play_gifted_action": {"low_synergy": 0.00000, "high_synergy": 1.00000},
+      "convergence": [{"iter": 10, "exploitability": 0.26062257, "value_p0": 56.09988}, {"iter": 50, "exploitability": 0.01124254, "value_p0": 56.44519}, {"iter": 200, "exploitability": 0.00071315, "value_p0": 56.45973}, {"iter": 1000, "exploitability": 0.00002864, "value_p0": 56.46068}, {"iter": 5000, "exploitability": 0.00000115, "value_p0": 56.46071}, {"iter": 20000, "exploitability": 0.00000007, "value_p0": 56.46072}]
+    }
+  }
+}

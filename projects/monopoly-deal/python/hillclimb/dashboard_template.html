@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monopoly Deal strategy lab</title>
+<style>
+  :root { color-scheme: light; --surface: #ffffff; --ink: #191919; --muted: #666666; --line: #e3e3e3;
+    --pos: #257de0; --neg: #ec4647; --neutral: #efefef; --unsure: #b5b5b5; --s1: #257de0; --s2: #f47230; }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) { color-scheme: dark; --surface: #191919; --ink: #efefef; --muted: #9c9c9c;
+      --line: #333333; --pos: #338ced; --neg: #eb6263; --neutral: #383838; --unsure: #6b6b6b; --s1: #338ced; --s2: #e76624; }
+  }
+  :root[data-theme="dark"] { color-scheme: dark; --surface: #191919; --ink: #efefef; --muted: #9c9c9c;
+    --line: #333333; --pos: #338ced; --neg: #eb6263; --neutral: #383838; --unsure: #6b6b6b; --s1: #338ced; --s2: #e76624; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--surface); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 32px 0 2px; }
+  p { margin: 0 0 10px; color: var(--muted); max-width: 76ch; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 24px 0 14px; }
+  .tabs button { font: inherit; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px;
+    background: none; color: inherit; cursor: pointer; }
+  .tabs button[aria-pressed="true"] { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 16px; }
+  .tile b { display: block; font-size: 22px; font-weight: 600; }
+  .tile span { color: var(--muted); font-size: 12px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { padding: 5px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; }
+  th:first-child, td:first-child { text-align: left; }
+  table.heat td { border: 2px solid var(--surface); text-align: center; min-width: 74px; padding: 9px 6px; }
+  table.heat td:first-child { text-align: center; }
+  table.heat th[scope="row"] { text-align: left; }
+  svg { display: block; width: 100%; height: auto; }
+  svg text { fill: var(--ink); font-size: 12px; }
+  svg .soft { fill: var(--muted); }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  .key { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+  .key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; }
+  #tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--surface); padding: 6px 9px;
+    border-radius: 5px; font-size: 12px; max-width: 300px; display: none; z-index: 2; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Monopoly Deal strategy lab</h1>
+  <p>Gains are win-rate points on paired deals. Ranges are 95% confidence intervals.</p>
+  <div id="overview"></div>
+  <div class="tabs" id="tabs" role="group" aria-label="Format"></div>
+  <div id="view"></div>
+</main>
+<div id="tip" role="status"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const DATA = JSON.parse(document.getElementById('data').textContent);
+const tip = document.getElementById('tip');
+const el = (tag, attrs = {}, ...kids) => {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  node.append(...kids.filter(k => k !== null && k !== undefined));
+  return node;
+};
+const svg = (tag, attrs = {}, text) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const signed = (x, d = 1) => (x > 0 ? '+' : x < 0 ? '\u2212' : '') + Math.abs(x).toFixed(d);
+const range = (r, d = 1) => r ? `${signed(r.gain, d)} \u00b1${(1.96 * r.se).toFixed(d)}` : '\u2013';
+const words = s => s.replaceAll('_', ' ');
+const hover = (node, text) => {
+  node.addEventListener('pointermove', e => {
+    tip.textContent = text; tip.style.display = 'block';
+    const box = tip.getBoundingClientRect();
+    tip.style.left = Math.min(e.clientX + 12, innerWidth - box.width - 8) + 'px';
+    tip.style.top = Math.min(e.clientY + 14, innerHeight - box.height - 8) + 'px';
+  });
+  node.addEventListener('pointerleave', () => { tip.style.display = 'none'; });
+};
+const table = (head, rows) => el('div', { class: 'scroll' }, el('table', {},
+  el('thead', {}, el('tr', {}, ...head.map(h => el('th', { scope: 'col' }, h)))),
+  el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, String(c))))))));
+const section = (title, note, ...kids) => el('section', {}, el('h2', {}, title), el('p', {}, note), ...kids);
+const key = items => el('div', { class: 'key' }, ...items.map(([color, text]) =>
+  el('span', {}, el('i', { style: `background:var(${color})` }), text)));
+
+function scaleFor(values, width, left, right) {
+  let lo = Math.min(0, ...values), hi = Math.max(0, ...values);
+  if (lo === hi) hi = 1;
+  const raw = (hi - lo) / 6, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 5, 10].map(m => m * mag).find(s => s >= raw);
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const x = v => left + (v - lo) / (hi - lo) * (width - left - right);
+  const ticks = [];
+  for (let i = 0; lo + i * step <= hi + step / 2; i++) ticks.push(+(lo + i * step).toFixed(6));
+  return { x, ticks };
+}
+function frame(rows, values, rowHeight, right) {
+  const width = 900, left = 210, height = rows.length * rowHeight + 26;
+  const { x, ticks } = scaleFor(values, width, left, right);
+  const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, role: 'img' });
+  for (const t of ticks) {
+    root.append(svg('line', { x1: x(t), x2: x(t), y1: 0, y2: height - 22, stroke: `var(${t === 0 ? '--muted' : '--line'})` }));
+    root.append(svg('text', { x: x(t), y: height - 6, 'text-anchor': 'middle', class: 'soft' }, String(t)));
+  }
+  return { root, x, width, left };
+}
+function bars(rows, rate = false) {
+  const show = r => rate ? `${r.gain.toFixed(1)}% \u00b1${(1.96 * r.se).toFixed(1)}` : range(r);
+  const H = 22, { root, x, width, left } = frame(rows, rows.flatMap(r => [r.gain - 1.96 * r.se, r.gain + 1.96 * r.se]), H, 96);
+  rows.forEach((r, i) => {
+    const y = i * H + 4, h = H - 8, sure = Math.abs(r.gain) > 1.96 * r.se;
+    const from = x(0), to = x(r.gain), dir = Math.sign(to - from) || 1, c = Math.min(4, Math.abs(to - from));
+    const g = svg('g');
+    g.append(svg('rect', { x: 0, y: i * H, width, height: H, fill: 'transparent' }));
+    g.append(svg('text', { x: left - 10, y: y + 11, 'text-anchor': 'end' }, words(r.name)));
+    g.append(svg('path', { fill: `var(${rate ? '--pos' : !sure ? '--unsure' : r.gain > 0 ? '--pos' : '--neg'})`,
+      d: `M${from},${y}H${to - dir * c}Q${to},${y} ${to},${y + c}V${y + h - c}Q${to},${y + h} ${to - dir * c},${y + h}H${from}Z` }));
+    g.append(svg('line', { x1: x(r.gain - 1.96 * r.se), x2: x(r.gain + 1.96 * r.se), y1: y + h / 2, y2: y + h / 2, stroke: 'var(--ink)' }));
+    g.append(svg('text', { x: width, y: y + 11, 'text-anchor': 'end' }, show(r)));
+    hover(g, `${words(r.name)}: ${show(r)}${r.deals ? `, ${r.deals.toLocaleString()} ${rate ? 'players' : 'deals'}` : ''}`);
+    root.append(g);
+  });
+  const values = el('details', {}, el('summary', {}, 'Table'), table(['', rate ? 'Win rate' : 'Gain', rate ? 'Players' : 'Deals'],
+    rows.map(r => [words(r.name), show(r), r.deals?.toLocaleString() ?? '\u2013'])));
+  return el('div', {}, rate ? null : key([['--pos', 'helps'], ['--neg', 'hurts'], ['--unsure', 'too close to call']]), root, values);
+}
+function dots(names, series) {
+  const all = series.flatMap(s => Object.values(s.rows));
+  const H = 38, { root, x, width, left } = frame(names, all.flatMap(r => [r.gain - 1.96 * r.se, r.gain + 1.96 * r.se]), H, 20);
+  names.forEach((name, i) => {
+    root.append(svg('text', { x: left - 10, y: i * H + 23, 'text-anchor': 'end' }, name));
+    series.forEach((s, j) => {
+      const r = s.rows[name];
+      if (!r) return;
+      const y = i * H + 12 + j * 14, g = svg('g');
+      g.append(svg('rect', { x: left, y: y - 7, width: width - left, height: 14, fill: 'transparent' }));
+      g.append(svg('line', { x1: x(r.gain - 1.96 * r.se), x2: x(r.gain + 1.96 * r.se), y1: y, y2: y, stroke: `var(${s.color})`, 'stroke-width': 2 }));
+      g.append(svg('circle', { cx: x(r.gain), cy: y, r: 5, fill: `var(${s.color})`, stroke: 'var(--surface)', 'stroke-width': 2 }));
+      hover(g, `${name}, ${s.name}: ${range(r, 2)} points`);
+      root.append(g);
+    });
+  });
+  return el('div', {}, key(series.map(s => [s.color, s.name])), root);
+}
+function heat(corner, columns, rows, cell) {
+  return el('div', { class: 'scroll' }, el('table', { class: 'heat' },
+    el('thead', {}, el('tr', {}, el('th', {}, corner), ...columns.map(c => el('th', { scope: 'col' }, words(String(c)))))),
+    el('tbody', {}, ...rows.map(r => el('tr', {}, el('th', { scope: 'row' }, words(String(r))), ...columns.map(c => {
+      const v = cell(r, c);
+      if (!v) return el('td', {}, '\u2013');
+      const share = Math.round(100 * Math.min(1, v.strength));
+      const td = el('td', { style: `background:color-mix(in oklab, var(${v.color}) ${share}%, var(--neutral));color:${share > 60 ? '#fff' : 'var(--ink)'}` }, v.text);
+      hover(td, v.tip);
+      return td;
+    }))))));
+}
+
+function overview() {
+  const rows = DATA.formats.map(f => [f.title, range(f.finals.champion?.vs_untuned), range(f.comeback_lift), f.verdict ?? '\u2013',
+    f.telemetry.champion ? f.telemetry.champion.turns.toFixed(1) : '\u2013',
+    f.telemetry.champion ? f.telemetry.champion.seat_wins[0].toFixed(1) + '%' : '\u2013']);
+  document.getElementById('overview').append(section('All formats', 'The final bot in each format, and which climbed style wins when both had the same tuning budget.',
+    table(['Format', 'Gain over untuned bot', 'Comeback lift from salvage tuning', 'Laying down or waiting', 'Turns per game', 'First player wins'], rows)));
+}
+function draw(f) {
+  const view = document.getElementById('view');
+  const out = [], t = f.telemetry;
+  const tile = (value, label) => el('div', { class: 'tile' }, el('b', {}, value), el('span', {}, label));
+  if (t.champion) out.push(el('div', { class: 'tiles' },
+    tile(t.champion.turns.toFixed(1), 'turns per game'), tile(t.champion.seat_wins[0].toFixed(1) + '%', 'games won by the first player'),
+    tile('$' + t.champion.winner_bank.toFixed(1) + 'M', "winner's bank at the end"), tile(t.champion.cards_kept.toFixed(1), 'cards held at end of turn'),
+    tile(t.champion.two_set_leader_wins.toFixed(0) + '%', 'wins for the first player to two sets')));
+  if (f.fair.length) {
+    const decks = [...new Set(f.fair.map(r => r.deck))];
+    const pick = d => Object.fromEntries(f.fair.filter(r => r.direction === d).map(r => [r.deck, r]));
+    out.push(section('Laying down or waiting', `${f.verdict}. Each dot is one player using the other style at a table. Right of zero means the odd one out wins more than the table does.`,
+      dots(decks, [{ name: 'one waiter among players who lay down', color: '--s1', rows: pick('wait_among_players') },
+        { name: 'one who lays down among waiters', color: '--s2', rows: pick('player_among_waiters') }]),
+      el('details', {}, el('summary', {}, 'Table'), table(['Deck', 'Who switches', 'Gain'], f.fair.map(r => [r.deck, words(r.direction), range(r, 2)])))));
+  }
+  if (f.comeback.length) {
+    const cell = (mine, theirs) => {
+      const c = f.comeback.find(x => x.my === mine && x.opp === theirs);
+      return c && { color: '--pos', strength: c.win / 100, text: c.win.toFixed(0) + '%',
+        tip: `${mine} sets against ${theirs}: ${c.win.toFixed(1)}% \u00b1${c.ci.toFixed(1)} of ${c.n.toLocaleString()} players who got here won` };
+    };
+    const sorted = k => [...new Set(f.comeback.map(c => c[k]))].sort((a, b) => a - b);
+    out.push(section('Chance of winning from here', 'How often a player who began a turn in this position went on to win. Rows are your full sets, columns the best opponent\u2019s.',
+      heat('You \\ best opponent', sorted('opp'), sorted('my'), cell)));
+  }
+  if (f.behind_states.length) out.push(section('Who comes back', 'Win rate of players who fell behind (a rival has two sets and they do not), split by their position on the first such turn.', bars(f.behind_states, true)));
+  if (f.salvage_rules.length) out.push(section('What to change when behind', 'Win-rate change over all games from adding a rule that applies only while behind.', bars(f.salvage_rules)));
+  if (f.rules.length) out.push(section('Rules of thumb', 'Win-rate change over all games from adding one rule to the final bot.', bars(f.rules)));
+  if (f.matrix.names.length) {
+    const top = Math.max(5, ...f.matrix.cells.map(c => Math.abs(c.gain)));
+    out.push(section('One against the table', 'Rows are the table everyone else plays. Columns are the style one player switches to. Blue means the switch pays.',
+      heat('Table \\ switches to', f.matrix.names, f.matrix.names, (host, guest) => {
+        const c = f.matrix.cells.find(x => x.host === host && x.guest === guest);
+        return c && { color: c.gain >= 0 ? '--pos' : '--neg', strength: Math.abs(c.gain) / top, text: signed(c.gain),
+          tip: `${words(guest)} at a ${words(host)} table: ${range(c, 2)} points` };
+      })));
+  }
+  if (f.mixed.length) out.push(section('Mixed tables', 'Win rate over tables with random styles in every seat, compared with an even share.', bars(f.mixed)));
+  if (f.power.length) out.push(section('Card strength', 'Win-rate change from starting with this card in place of a random one.', bars(f.power)));
+  const styles = Object.entries(t);
+  if (styles.length) out.push(section('How each style plays', 'Self-play. The styles should differ in cards held and in how often a turn ends with an empty hand.',
+    table(['Style', 'Turns', 'Cards played per turn', 'Cards held', 'Turns ending empty', 'Winner\u2019s bank', 'First to two sets wins'],
+      styles.map(([k, r]) => [words(k), r.turns.toFixed(1), r.cards_per_turn.toFixed(2), r.cards_kept.toFixed(2), r.ended_empty.toFixed(1) + '%', '$' + r.winner_bank.toFixed(1) + 'M', r.two_set_leader_wins.toFixed(1) + '%']))));
+  if (f.jsn.length) out.push(section('When the bot says no', 'Share of attacks answered with Just Say No when it held one, by situation.',
+    table(['Attack', 'Overall', 'Opening', 'Behind', 'Ahead', 'Times faced'], f.jsn)));
+  if (f.usage.length) out.push(section('Bank it or play it', 'Share of each card\u2019s uses that went to the bank, by situation.',
+    el('details', {}, el('summary', {}, 'Table'), table(['Card', 'Overall', 'Opening', 'Behind', 'Ahead', 'Uses'], f.usage))));
+  if (f.first_set.length) out.push(section('First set finished', 'Win rate of players by the color of the first set they completed.', bars(f.first_set, true)));
+  if (f.tough_luck.length) out.push(section('Tough Luck calls', 'What the bot names when it plays Tough Luck.', table(['Situation', 'Action', 'Property', 'Money', 'Calls'], f.tough_luck)));
+  for (const [title, rows] of [['Remove every copy of a card', f.remove_all], ['Remove one copy of a card', f.remove_one]])
+    if (rows.length) out.push(section(title, 'Change in how often the first player wins.', bars(rows)));
+  if (f.ideas.length) out.push(section('Ideas screened first', 'Each idea alone against the shipped bot. Winners were then stacked one at a time on new deals.',
+    bars(f.ideas), el('p', {}, `Kept: ${f.kept_ideas.map(words).join(', ') || 'none'}.`)));
+  const finals = Object.entries(f.finals);
+  if (finals.length) out.push(section('What the climb changed', 'Measured on deals the climb never saw.',
+    table(['Bot', 'Gain over its start', 'Gain over untuned', 'Changes kept', 'Games', 'Weights changed'],
+      finals.map(([k, r]) => [words(k), range(r.vs_start), range(r.vs_untuned), r.accepted ?? '\u2013', r.games?.toLocaleString() ?? '\u2013',
+        Object.entries(r.changes).map(([n, v]) => `${words(n)} ${r.start[n]} \u2192 ${v}`).join(', ') || 'none']))));
+  view.replaceChildren(...(out.length ? out : [el('p', {}, 'No results for this format yet.')]));
+}
+const tabs = document.getElementById('tabs');
+DATA.formats.forEach((f, i) => {
+  const b = el('button', { type: 'button', 'aria-pressed': i === 0 }, f.title);
+  b.onclick = () => { [...tabs.children].forEach(x => x.setAttribute('aria-pressed', x === b)); draw(f); };
+  tabs.append(b);
+});
+overview();
+if (DATA.formats.length) draw(DATA.formats[0]);
+</script>
+</body>
+</html>

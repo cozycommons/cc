@@ -1,0 +1,6 @@
+/* Course roadmap accents (dist/desk.css). Only the course pages load these. */
+.sp-original {
+  --color-roadmap-glow: rgba(255, 255, 255, 0.1);
+  --color-roadmap-ring: rgba(255, 255, 255, 0.22);
+  --color-roadmap-current: rgba(43, 58, 143, 0.35);
+}
