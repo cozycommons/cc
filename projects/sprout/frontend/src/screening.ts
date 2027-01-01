@@ -6,6 +6,7 @@ export interface ScreeningEntry {
   group: string;
   kind: "Movie" | "TV" | "Other";
   file?: string;
+  transcript?: string;
 }
 
 const lists = new Map<string, Promise<ScreeningEntry[]>>();
@@ -24,7 +25,9 @@ export function loadScreening(libraryId: string): Promise<ScreeningEntry[]> {
   if (held) return held;
   const loading = fetchFridgeJson<unknown>(libraryId, "screening.json").then(({ data }) => {
     if (!Array.isArray(data) || !data.every(validEntry)) throw new Error("The show list is not readable");
-    return data;
+    // A missing or malformed optional track must not take down the video library.
+    return data.map(({ transcript, ...item }) =>
+      typeof transcript === "string" && /^[\w-]+\.json$/i.test(transcript) ? { ...item, transcript } : item);
   });
   lists.set(libraryId, loading);
   loading.catch(() => lists.delete(libraryId));

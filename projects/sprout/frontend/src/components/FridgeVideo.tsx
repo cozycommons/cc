@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Maximize2, Minimize2, RotateCcw, RotateCw, Volume2, VolumeX } from "lucide-react";
 import { cleanDisplayTitle, formatTimeClock } from "../library/displayText";
@@ -39,8 +39,13 @@ export interface FridgeVideoProps {
   nextUp?: NextUpAction | null;
   onNearEnd?: () => void;
   onEnded?: () => void;
+  onSeeking?: (seconds: number) => void;
   onTimeChange?: (seconds: number, duration: number) => void;
   children?: ReactNode;
+  mediaRef?: RefObject<HTMLVideoElement | null>;
+  autoPlay?: boolean;
+  poster?: string;
+  nativeControlsOnly?: boolean;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -72,11 +77,17 @@ export function FridgeVideo({
   nextUp = null,
   onNearEnd,
   onEnded,
+  onSeeking,
   onTimeChange,
   children,
+  mediaRef,
+  autoPlay,
+  poster,
+  nativeControlsOnly,
 }: FridgeVideoProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const internalRef = useRef<HTMLVideoElement>(null);
+  const videoRef = mediaRef ?? internalRef;
   useNativePlayback(videoRef, {
     id: mediaKey ?? testId,
     title: cleanDisplayTitle(title, "Sprout lesson"),
@@ -92,7 +103,7 @@ export function FridgeVideo({
   const [countdown, setCountdown] = useState<number | null>(null);
 
   const initialSeek =
-    typeof initialTimeSec === "number" && Number.isFinite(initialTimeSec) && initialTimeSec > 0
+    typeof initialTimeSec === "number" && Number.isFinite(initialTimeSec) && initialTimeSec >= 0
       ? initialTimeSec
       : mediaKey
         ? loadPlaybackPosition(userId, mediaKey)
@@ -278,18 +289,20 @@ export function FridgeVideo({
     setSlow(false);
     const video = videoRef.current;
     if (video) {
-      video.playbackRate = rate;
+      if (!readyRef.current) video.playbackRate = rate;
       if (Number.isFinite(video.duration) && video.duration > 0) {
         durationRef.current = video.duration;
       }
       if (pendingSeekRef.current > 0) {
         const target = pendingSeekRef.current;
-        const maxSeek = Number.isFinite(video.duration) && video.duration > 2 ? video.duration - 2 : target;
+        const margin = initialTimeSec == null ? 2 : 0.01;
+        const maxSeek = Number.isFinite(video.duration) && video.duration > margin ? video.duration - margin : target;
         const safeTarget = Math.min(target, maxSeek);
         pendingSeekRef.current = 0;
-        if (safeTarget >= 1) {
+        if (safeTarget > 0) {
           video.currentTime = safeTarget;
           lastTimeRef.current = safeTarget;
+          onTimeChange?.(safeTarget, durationRef.current);
           if (!initialTimeSec && safeTarget >= 5) {
             setResumedSec(Math.floor(safeTarget));
           }
@@ -319,6 +332,7 @@ export function FridgeVideo({
   const handleTimeUpdate = () => {
     const video = videoRef.current;
     if (!video) return;
+    if (pendingSeekRef.current > 0) return;
     const current = video.currentTime;
     const duration = Number.isFinite(video.duration) ? video.duration : 0;
     lastTimeRef.current = current;
@@ -374,7 +388,10 @@ export function FridgeVideo({
           className="sp-fridge-video"
           src={src}
           controls
-          crossOrigin="anonymous"
+          playsInline
+          autoPlay={autoPlay}
+          poster={poster}
+          crossOrigin={src.startsWith("file:") ? undefined : "anonymous"}
           preload="auto"
           onLoadedMetadata={markReady}
           onLoadedData={markReady}
@@ -384,6 +401,7 @@ export function FridgeVideo({
           onStalled={handleWaiting}
           onTimeUpdate={handleTimeUpdate}
           onPause={() => persistPosition(true)}
+          onSeeking={(event) => onSeeking?.(event.currentTarget.currentTime)}
           onSeeked={() => {
             const video = videoRef.current;
             if (video) {
@@ -460,7 +478,7 @@ export function FridgeVideo({
         </div>
       )}
 
-      <div className="cl-player-bar" role="toolbar" aria-label="Video controls">
+      {!nativeControlsOnly && <div className="cl-player-bar" role="toolbar" aria-label="Video controls">
         <div className="cl-player-group">
           <Button
             className="cl-player-btn"
@@ -511,7 +529,7 @@ export function FridgeVideo({
             </Button>
           ))}
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

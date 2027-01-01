@@ -76,7 +76,38 @@ Include a root-level `screening.json` containing an array of records with
 `id` (Drive file ID), `title`, `group` (show or folder), and `kind` (`Movie`,
 `TV`, or `Other`). Set `file` to a root-level MP4 filename such as
 `episode-01.mp4` to enable playback inside Sprout. Leave it out for an
-Open in Drive link that uses the viewer's existing Drive permissions.
+on-demand preview and a link that uses the viewer's existing Drive permissions.
+Drive controls its own clock. The viewer can read along manually or choose a
+local copy to synchronize the transcript, replay a line or loop it.
+
+An optional `transcript` property names a root-level JSON file such as
+`episode-01.json`. Use seconds on the video clock. Each line requires `start`,
+`end` and `text`. The reading and English translation are optional. Mark
+automatic captions with `"machine": true`.
+
+```json
+{
+  "source": "Practice subtitles",
+  "cues": [
+    { "start": 1.2, "end": 2.5, "text": "早晨", "reading": "zou2 san4", "english": "Good morning" }
+  ]
+}
+```
+
+Sprout fetches each transcript when its title opens. The search box also
+searches imported and previously opened lines during that session. Use
+**Add transcripts** to search many titles at once. A local JSON pack uses
+`{"format":"sprout-transcripts-1","tracks":{"TITLE_ID":TRANSCRIPT}}`, with each
+key matching an existing catalog ID and each value a transcript object as
+above. A pack may also carry a `glossary` of Chinese words mapped to
+`[reading, meaning]`, a plain-text `credit`, and `posters` keyed by title ID.
+Posters must be embedded JPEG data URLs under 500,000 characters each.
+Selecting a marked word pauses playback and opens its meaning.
+The pack limit is 16 MB and 100,000 total lines. For one title,
+**Add subtitles** accepts SRT, WebVTT or a transcript JSON file up to 4 MB.
+Imported files stay in memory until you leave Shows. Saved lines keep title
+IDs and timestamps in the learner's browser. Reattach a local track to
+read its text again after leaving.
 
 Freeze the folder outside the repository, then run
 `fridge publish OBJECT_ID --app sprout --kind media --label sprout-movies-tv`.

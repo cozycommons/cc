@@ -575,7 +575,8 @@ export default function SproutApp() {
 
   return (
     <LevelsProvider value={levelsNow(laneLevels, reportLevel)}>
-    <Surface name={surface} className="sf-app" data-lane={lane}>
+    <Surface name={surface} className="sf-app" data-lane={lane}
+      data-screening={place.tab === "library" && place.section === "movies" ? "" : undefined}>
       <header className="sf-top">
         <a className="sf-icon-btn" href="https://cozycommons.dev" aria-label="Back to Cozy Commons">
           <ArrowLeft size={20} aria-hidden="true" />

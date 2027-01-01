@@ -245,7 +245,7 @@ export function LibrarySearchBar({
                 {showHits.map((show) => {
                   const title = cleanDisplayTitle(show.title, "Show");
                   const group = cleanDisplayTitle(show.group, "Collection");
-                  if (show.file && onSelectShow) {
+                  if (onSelectShow) {
                     return (
                       <li key={show.id}>
                         <Button className="cl-search-hit" onClick={() => onSelectShow(show)}>

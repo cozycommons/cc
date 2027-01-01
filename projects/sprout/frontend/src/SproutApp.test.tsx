@@ -166,7 +166,7 @@ describe("Sprout frontend", () => {
     });
   });
 
-  test("opens the private media index only in Library and warms only the chosen video", async () => {
+  test("shares one show index across Home and Library and warms only the chosen video", async () => {
     const fallback = globalThis.fetch;
     const base = "https://files.example/fridge/c/test/";
     const calls: string[] = [];
@@ -199,12 +199,20 @@ describe("Sprout frontend", () => {
     };
     await openTab("Courses");
     expect(container.textContent).not.toContain("More of your courses");
-    await openTab("Shows");
+    expect(warm).toEqual([]);
+    await click("Browse shows and movies");
+    expect(calls.filter((url) => url.endsWith("/screening.json"))).toHaveLength(1);
+    expect(container.querySelector(".sf-app")?.hasAttribute("data-screening")).toBe(true);
     expect(container.textContent).not.toMatch(/sample\.mp4|drive\.google/);
     expect(warm).toEqual([]);
-    expect(container.textContent).not.toContain("Morning");
-    await click("All");
     expect(container.textContent).toContain("Morning");
+    await click("Morning");
+    expect(container.querySelector("iframe")).toBeNull();
+    expect(container.textContent).toContain("Use local video");
+    await click("Play from Drive");
+    expect(container.querySelector("iframe")?.src).toBe("https://drive.google.com/file/d/sample_show_2/preview");
+    expect(warm).toEqual([]);
+    await click("All shows");
     await click("Ready to play");
     expect(container.textContent).not.toContain("Morning");
     await click("Market");
