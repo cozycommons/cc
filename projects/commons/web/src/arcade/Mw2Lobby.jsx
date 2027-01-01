@@ -17,6 +17,30 @@ import {
 } from './codLobby.jsx';
 import { useCouchGamepads } from './useCouchGamepads.js';
 import { withMouse } from './mouse.js';
+import {
+  DEFAULT_CLASSES,
+  formatTaggedName,
+  loadMw2Loadout,
+  saveMw2Loadout,
+  sortedKillstreaks,
+  summarizeClass,
+  toggleKillstreak,
+} from './mw2Loadout.js';
+import {
+  CallsignPanel,
+  CreateAClassPanel,
+  KillstreaksPanel,
+  Mw2CallsignCard,
+} from './Mw2Customization.jsx';
+import mapRust from './assets/mw2-map-rust.webp';
+import mapTerminal from './assets/mw2-map-terminal.webp';
+import mapHighrise from './assets/mw2-map-highrise.webp';
+import mapScrapyard from './assets/mw2-map-scrapyard.webp';
+import mapFavela from './assets/mw2-map-favela.webp';
+import mapAfghan from './assets/mw2-map-afghan.webp';
+import mapEstate from './assets/mw2-map-estate.webp';
+import mapSnow from './assets/mw2-map-snow.webp';
+import mapUrban from './assets/mw2-map-urban.webp';
 import './halo-lobby.css';
 import './cod-lobby.css';
 import './mw2-lobby.css';
@@ -24,6 +48,7 @@ import './mw2-lobby.css';
 const MATCH_KEY = 'arcade.mw2.x360.match';
 const DEFAULT_CLIENT_URL = '/arcade/mw2/web/';
 const EXPECTED_FRIDGE_LABELS = ['mw2-web', 'mw2-game', 'mw2-tu6', 'mw2-360'];
+const MAX_VISIBLE_BOT_ROWS = 6;
 
 export const MW2_MAPS = [
   { id: 'mp_rust', label: 'Rust' },
@@ -43,6 +68,25 @@ export const MW2_MAPS = [
   { id: 'mp_brecourt', label: 'Wasteland' },
   { id: 'mp_invasion', label: 'Invasion' },
 ];
+
+const MW2_MAP_IMAGES = {
+  mp_rust: mapRust,
+  mp_terminal: mapTerminal,
+  mp_highrise: mapHighrise,
+  mp_boneyard: mapScrapyard,
+  mp_favela: mapFavela,
+  mp_afghan: mapAfghan,
+  mp_estate: mapEstate,
+  mp_brecourt: mapEstate,
+  mp_derail: mapSnow,
+  mp_subbase: mapSnow,
+  mp_nightshift: mapUrban,
+  mp_quarry: mapUrban,
+  mp_checkpoint: mapUrban,
+  mp_rundown: mapUrban,
+  mp_underpass: mapUrban,
+  mp_invasion: mapUrban,
+};
 
 const MW2_MAP_DETAILS = {
   mp_rust: {
@@ -184,6 +228,17 @@ const MAP_FILTERS = [
 
 const BOT_PRESETS = [0, 1, 2, 4, 6, 8, 10];
 
+const MENU_ITEMS = [
+  { id: 'lobby', label: 'Lobby' },
+  { id: 'map-mode', label: 'Map & Mode' },
+  { id: 'rules', label: 'Match Rules' },
+  { id: 'classes', label: 'Create a Class' },
+  { id: 'killstreaks', label: 'Killstreaks' },
+  { id: 'callsign', label: 'Callsign' },
+  { id: 'controls', label: 'Controls' },
+  { id: 'desktop', label: 'PC App' },
+];
+
 const DEFAULT_META = {
   maps: MW2_MAPS,
   gametypes: [
@@ -310,13 +365,26 @@ function buildDesktopCommand(room, localPlayers) {
 }
 
 function enrichMap(map) {
-  return { ...DEFAULT_MAP_DETAIL, ...MW2_MAP_DETAILS[map.id], ...map };
+  return {
+    ...DEFAULT_MAP_DETAIL,
+    ...MW2_MAP_DETAILS[map.id],
+    image: MW2_MAP_IMAGES[map.id] || mapUrban,
+    ...map,
+  };
 }
 
-function ReadinessBar({ status, warming, onWarm, disabled }) {
+function SignalBars({ active = true }) {
+  return (
+    <span className={`mw2-signal ${active ? 'is-ready' : ''}`} aria-hidden="true">
+      <i /><i /><i /><i />
+    </span>
+  );
+}
+
+function RailReadiness({ status, warming, onWarm, disabled }) {
   if (status === null) {
     return (
-      <div className="mw2-ready-bar">
+      <div className="mw2-rail-status">
         <span className="mw2-ready-state">
           <span className="halo-dot" aria-hidden="true" />
           Checking game files…
@@ -326,17 +394,17 @@ function ReadinessBar({ status, warming, onWarm, disabled }) {
   }
   if (status.reason === 'unavailable' || status.reason === 'fridge_unavailable') {
     return (
-      <div className="mw2-ready-bar">
+      <div className="mw2-rail-status">
         <span className="mw2-ready-state">
           <span className="halo-dot" aria-hidden="true" />
-          Could not check your game files right now. Retrying…
+          Could not check game files. Retrying…
         </span>
       </div>
     );
   }
   if (!status.ready) {
     return (
-      <div className="mw2-ready-bar">
+      <div className="mw2-rail-status mw2-rail-status-warn">
         <p>
           <span className="halo-dot cod-dot" aria-hidden="true" />
           Modern Warfare 2 is not in your Cozy Fridge yet. Freeze your own copy under one of{' '}
@@ -346,7 +414,7 @@ function ReadinessBar({ status, warming, onWarm, disabled }) {
     );
   }
   return (
-    <div className="mw2-ready-bar">
+    <div className="mw2-rail-status">
       <span className="mw2-ready-state">
         <span className="halo-dot ok" aria-hidden="true" />
         Ready to play
@@ -369,7 +437,7 @@ function SplitScreenPicker({
   return (
     <div className="mw2-control-row">
       <div className="mw2-control-label-row">
-        <span className="mw2-control-label">Players on this screen</span>
+        <span className="mw2-control-label">Couch Split-Screen (1P–4P)</span>
         {padsConnected && (
           <span className="mw2-pad-badge" role="status">
             {pads.length} {pads.length === 1 ? 'controller' : 'controllers'} connected
@@ -415,7 +483,9 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const [warming, setWarming] = useState(false);
   const [localPlayers, setLocalPlayers] = useState(1);
   const [mapFilter, setMapFilter] = useState('all');
+  const [activeTab, setActiveTab] = useState('lobby');
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
+  const [loadout, setLoadout] = useState(() => loadMw2Loadout(account));
   const [listError, setListError] = useState('');
   const [toast, setToast] = useState('');
   const [desktopCopied, setDesktopCopied] = useState(false);
@@ -438,6 +508,13 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const settings = room ? room.settings : fitSettings(rules, draft);
   const canEdit = !room || room.is_host;
   const fridgeReady = Boolean(fridgeStatus?.ready);
+
+  const updateLoadout = useCallback((updater) => {
+    setLoadout((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      return saveMw2Loadout(account, next);
+    });
+  }, [account]);
 
   const enrichedMaps = useMemo(() => rules.maps.map(enrichMap), [rules.maps]);
 
@@ -609,6 +686,13 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     bot_difficulty: settings.bot_difficulty,
   });
 
+  const sessionDisplayName =
+    me?.name
+    || session?.user?.user_metadata?.full_name
+    || session?.user?.user_metadata?.name
+    || session?.user?.email?.split('@')[0]
+    || 'Task Force';
+
   const play = () => run(async (send, signal) => {
     const load = beginLoad('mw2');
     try {
@@ -622,7 +706,10 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
         send('mw2/fridge/warm', 'POST', { map: current.settings.map }).catch(() => {});
       }
       const totalPlayers = Math.max(current.total_human_players || current.members?.length || 1, localPlayers);
-      const myName = current.members?.find((m) => m.user_id === account)?.name || '';
+      const memberName = current.members?.find((m) => m.user_id === account)?.name || '';
+      const launchName = memberName
+        ? formatTaggedName(memberName, loadout.callsign.clanTag)
+        : (loadout.callsign.clanTag ? formatTaggedName(sessionDisplayName, loadout.callsign.clanTag) : '');
       const target = buildMw2LaunchUrl(rules.client_url || DEFAULT_CLIENT_URL, {
         roomCode: current.code,
         wsUrl: current.relay?.url,
@@ -630,7 +717,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
         isHost: current.is_host,
         players: totalPlayers,
         localPlayers,
-        name: myName,
+        name: launchName,
         fridge: current.fridge || null,
         apiOrigin: api,
       });
@@ -692,14 +779,29 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
 
   const noLibrary = fridgeStatus?.reason === 'no_mw2_library';
   const cannotPlay = busy || !meta || noLibrary;
+  const maxLobbyPlayers = room ? room.max_players : (rules.max_players || 18);
   const otherRoomPlayers = room
     ? room.members.filter((m) => m.user_id !== account).reduce((sum, m) => sum + (m.local_players || 1), 0)
     : 0;
-  const maxLocalPlayers = Math.max(1, Math.min(4, (room ? room.max_players : rules.max_players || 18) - otherRoomPlayers));
+  const maxLocalPlayers = Math.max(1, Math.min(4, maxLobbyPlayers - otherRoomPlayers));
   const displayPlayers = room ? Math.max(room.total_human_players ?? room.member_count ?? 1, localPlayers) : localPlayers;
+  const lobbyOccupants = Math.min(maxLobbyPlayers, displayPlayers + settings.bots);
+  const visibleBotCount = Math.min(settings.bots, MAX_VISIBLE_BOT_ROWS);
+  const hiddenBotCount = Math.max(0, settings.bots - visibleBotCount);
+
   const matchSummary = settings.bots > 0
     ? `${selectedModeLabel} · ${settings.bots} ${selectedDifficultyLabel} ${settings.bots === 1 ? 'bot' : 'bots'} · ${displayPlayers} ${displayPlayers === 1 ? 'player' : 'players'}`
     : `${selectedModeLabel} · No bots · ${displayPlayers > 1 ? `${displayPlayers} players` : 'Friends only'}`;
+
+  const rulesButtonSummary = settings.bots > 0
+    ? `${settings.bots} ${selectedDifficultyLabel} ${settings.bots === 1 ? 'bot' : 'bots'} · ${localPlayers}P`
+    : `No bots · ${localPlayers}P`;
+
+  const activeClass = loadout.classes[loadout.activeClassIndex] || DEFAULT_CLASSES[0];
+  const equippedStreaks = useMemo(() => sortedKillstreaks(loadout.killstreaks), [loadout.killstreaks]);
+  const streaksSummary = equippedStreaks.length > 0
+    ? equippedStreaks.map((s) => `${s.kills} ${s.label}`).join(' · ')
+    : 'No killstreaks equipped';
 
   const { pads, anyConnected: padsConnected, confirmingBack } = useCouchGamepads({
     active: Boolean(session),
@@ -709,28 +811,38 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     onBack: () => { if (room) leaveRoom(); else navigate(code ? '/arcade/mw2' : '/arcade'); },
   });
 
+  const handleSelectClass = (index) => updateLoadout((prev) => ({ ...prev, activeClassIndex: index }));
+  const handleUpdateClass = (index, patch) => updateLoadout((prev) => ({
+    ...prev,
+    classes: prev.classes.map((cls, idx) => (idx === index ? { ...cls, ...patch } : cls)),
+  }));
+  const handleResetClass = (index) => updateLoadout((prev) => ({
+    ...prev,
+    classes: prev.classes.map((cls, idx) => (idx === index ? { ...DEFAULT_CLASSES[idx] } : cls)),
+  }));
+  const handleToggleKillstreak = (streakId) => updateLoadout((prev) => ({
+    ...prev,
+    killstreaks: toggleKillstreak(prev.killstreaks, streakId),
+  }));
+  const handleUpdateCallsign = (patch) => updateLoadout((prev) => ({
+    ...prev,
+    callsign: { ...prev.callsign, ...patch },
+  }));
+
+  const inLobbyShell = Boolean(session && !roomProblem && (!code || room));
+
   return (
     <main className="halo-lobby-page cod-lobby-page mw2-lobby-page" ref={rootRef}>
+      <div className="mw2-stage" aria-hidden="true" />
       <LobbyBar title="Modern Warfare 2" />
 
-      <div className="halo-lobby-wrap">
-        {session ? (
-          <header className="mw2-header">
-            <h1>Modern Warfare 2</h1>
-            <span className="mw2-header-meta">
-              {room ? (
-                <>Room <code>{room.code}</code></>
-              ) : (
-                `${rules.maps.length} Classic Maps`
-              )}
-            </span>
-          </header>
-        ) : (
+      <div className="halo-lobby-wrap mw2-wrap">
+        {!inLobbyShell && (
           <header className="mw2-header-signed-out">
             <p className="mw2-eyebrow">Call of Duty</p>
             <h1>Modern Warfare 2</h1>
             <p className="mw2-header-sub">
-              16 classic maps with AI bots, up to 4-player split-screen, and instant private rooms with friends.
+              16 classic maps with AI bots, up to 4-player split-screen, custom classes, callsigns, and instant private rooms.
             </p>
           </header>
         )}
@@ -740,11 +852,11 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
         {toast && !roomProblem && <p className="halo-toast" role="status">{toast}</p>}
 
         {session === undefined ? (
-          <section className="halo-card"><p>Opening Modern Warfare 2…</p></section>
+          <section className="halo-card mw2-glass-panel"><p>Opening Modern Warfare 2…</p></section>
         ) : !session ? (
           <SignInGate title="Sign in to play Call of Duty: Modern Warfare 2" />
         ) : roomProblem ? (
-          <section className="halo-card">
+          <section className="halo-card mw2-glass-panel">
             <h2>{roomProblem.status === 404 ? 'This room closed' : 'You can’t join this room'}</h2>
             <p>
               {roomProblem.status === 404
@@ -757,197 +869,371 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
             </div>
           </section>
         ) : code && !room ? (
-          <section className="halo-card">
+          <section className="halo-card mw2-glass-panel">
             <p role="status">Joining room <code>{code}</code>…</p>
             <Link className="halo-btn" to="/arcade/mw2">Back to lobby</Link>
           </section>
         ) : (
-          <Tabs defaultValue="play" className="cod-tabs mw2-tabs">
-            <TabsList aria-label="Modern Warfare 2">
-              <TabsTab value="play">Play</TabsTab>
-              <TabsTab value="controls">Controls</TabsTab>
-              <TabsTab value="desktop">Windows PC App</TabsTab>
-            </TabsList>
+          <Tabs
+            value={activeTab}
+            onValueChange={(next) => { if (next) setActiveTab(next); }}
+            orientation="vertical"
+            className="mw2-shell"
+          >
+            <aside className="mw2-rail" aria-label="Modern Warfare 2 navigation">
+              <div className="mw2-rail-brand">
+                <p className="mw2-eyebrow">Call of Duty</p>
+                <h1>Modern Warfare 2</h1>
+                {room && (
+                  <span className="mw2-room-pill">
+                    Room <code>{room.code}</code>
+                  </span>
+                )}
+              </div>
 
-            <TabsPanel value="play" className="mw2-layout">
-              <div className="mw2-main">
-                <section className="mw2-spotlight-wrap" aria-label="Selected match">
-                  <div className="mw2-spotlight" data-biome={selectedMap.biome}>
-                    <div className="mw2-spotlight-info">
-                      <div className="mw2-spotlight-pills">
-                        <span className="mw2-pill">{selectedMap.size}</span>
-                        <span className="mw2-pill mw2-pill-biome">{selectedMap.subtitle}</span>
-                        {room && !room.is_host && <span className="mw2-pill mw2-pill-host">Host’s Match</span>}
-                      </div>
-                      <h2>{selectedMap.label}</h2>
-                      <p className="mw2-spotlight-desc">{selectedMap.description}</p>
-                      <p className="mw2-spotlight-summary">{matchSummary}</p>
-                      {room && !room.is_host && <p className="mw2-guest-note">{guestNote(room)}</p>}
+              <button
+                type="button"
+                className="mw2-start-btn"
+                onClick={play}
+                disabled={cannotPlay}
+              >
+                <span className="mw2-xbox-a" aria-hidden="true">A</span>
+                <span>{busy ? 'Starting…' : 'Start Match'}</span>
+              </button>
+
+              <TabsList aria-label="Modern Warfare 2 menu" className="mw2-menu-list">
+                {MENU_ITEMS.map((item) => (
+                  <TabsTab key={item.id} value={item.id} className="mw2-menu-item">
+                    {item.label}
+                  </TabsTab>
+                ))}
+              </TabsList>
+
+              <RailReadiness
+                status={fridgeStatus}
+                warming={warming}
+                onWarm={warmNow}
+                disabled={busy}
+              />
+            </aside>
+
+            <div className="mw2-workspace">
+              <TabsPanel value="lobby" className="mw2-panel">
+                <section className="mw2-callsign-bar" aria-label="Your callsign and loadout">
+                  <Mw2CallsignCard callsign={loadout.callsign} playerName={sessionDisplayName} />
+                  <div className="mw2-loadout-strip">
+                    <div className="mw2-loadout-lines">
+                      <p className="mw2-loadout-line">
+                        <span className="mw2-loadout-k">Class</span>
+                        <strong>{summarizeClass(activeClass, loadout.activeClassIndex)}</strong>
+                      </p>
+                      <p className="mw2-loadout-line">
+                        <span className="mw2-loadout-k">Streaks</span>
+                        <strong>{streaksSummary}</strong>
+                      </p>
                     </div>
-                    <div className="mw2-spotlight-actions">
-                      <button
-                        type="button"
-                        className="mw2-play-btn"
-                        onClick={play}
-                        disabled={cannotPlay}
-                      >
-                        {busy ? 'Starting…' : 'Play Now'}
+                    <div className="mw2-loadout-links">
+                      <button type="button" className="halo-btn mw2-quiet-btn" onClick={() => setActiveTab('callsign')}>
+                        Edit Callsign
                       </button>
+                      <button type="button" className="halo-btn mw2-quiet-btn" onClick={() => setActiveTab('classes')}>
+                        Edit Class
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <div className="mw2-lobby-grid">
+                  <section className="mw2-glass-panel mw2-roster-panel" aria-label="Pre-Game Lobby">
+                    <div className="mw2-roster-head">
+                      <h2>Pre-Game Lobby · {lobbyOccupants} / {maxLobbyPlayers}</h2>
+                      <span className="mw2-roster-sub">
+                        {room ? (room.is_host ? 'Hosting Room' : 'In Party') : 'Private Match'}
+                      </span>
+                    </div>
+
+                    <ul className="mw2-roster-list">
+                      {room ? (
+                        room.members.map((m) => {
+                          const isMe = m.user_id === account;
+                          const displayRowName = isMe
+                            ? formatTaggedName(m.name, loadout.callsign.clanTag)
+                            : m.name;
+                          return (
+                            <li key={m.user_id} className={`mw2-roster-row ${isMe ? 'is-me' : ''}`}>
+                              <div className="mw2-roster-identity">
+                                <span className="mw2-roster-name">{displayRowName}</span>
+                                {m.is_host && <span className="mw2-badge mw2-badge-host">★ Host</span>}
+                                {m.local_players > 1 && <span className="mw2-badge mw2-badge-split">{m.local_players}P</span>}
+                              </div>
+                              <div className="mw2-roster-right">
+                                <span className="mw2-roster-state">
+                                  <SignalBars active />
+                                  {m.connected ? 'In game' : 'Ready'}
+                                </span>
+                                {room.is_host && !m.is_host && (
+                                  <div className="mw2-roster-mod">
+                                    <button type="button" className="halo-btn mw2-mini-btn" onClick={() => kick(m.user_id, false)} disabled={busy}>
+                                      Kick
+                                    </button>
+                                    <button type="button" className="halo-btn halo-btn-danger mw2-mini-btn" onClick={() => kick(m.user_id, true)} disabled={busy}>
+                                      Ban
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })
+                      ) : (
+                        <li className="mw2-roster-row is-me">
+                          <div className="mw2-roster-identity">
+                            <span className="mw2-roster-name">
+                              {formatTaggedName(sessionDisplayName, loadout.callsign.clanTag)}
+                            </span>
+                            <span className="mw2-badge mw2-badge-host">★ Host</span>
+                            {localPlayers > 1 && <span className="mw2-badge mw2-badge-split">{localPlayers}P</span>}
+                          </div>
+                          <div className="mw2-roster-right">
+                            <span className="mw2-roster-state">
+                              <SignalBars active />
+                              Ready
+                            </span>
+                          </div>
+                        </li>
+                      )}
+
+                      {settings.bots > 0 ? (
+                        <>
+                          {Array.from({ length: visibleBotCount }, (_, idx) => (
+                            <li key={`bot-${idx}`} className="mw2-roster-row is-bot">
+                              <div className="mw2-roster-identity">
+                                <span className="mw2-roster-name">AI Bot {idx + 1}</span>
+                                <span className="mw2-badge mw2-badge-bot">{selectedDifficultyLabel}</span>
+                              </div>
+                              <div className="mw2-roster-right">
+                                <span className="mw2-roster-state">Bot</span>
+                              </div>
+                            </li>
+                          ))}
+                          {hiddenBotCount > 0 && (
+                            <li className="mw2-roster-row is-bot is-bot-summary">
+                              <span className="mw2-roster-name">
+                                +{hiddenBotCount} more {selectedDifficultyLabel} {hiddenBotCount === 1 ? 'bot' : 'bots'}
+                              </span>
+                            </li>
+                          )}
+                        </>
+                      ) : (
+                        <li className="mw2-roster-row is-bot is-bot-summary">
+                          <span className="mw2-roster-name">No bots — friends only</span>
+                        </li>
+                      )}
+                    </ul>
+
+                    <div className="mw2-roster-actions">
                       <button
                         type="button"
-                        className="halo-btn halo-btn-gold mw2-invite-btn"
+                        className="halo-btn halo-btn-gold"
                         onClick={invite}
                         disabled={busy || (!room && !meta)}
                       >
                         {room ? 'Copy Invite Link' : 'Invite Friends'}
                       </button>
+                      {room && (
+                        <button type="button" className="halo-btn halo-btn-danger" onClick={leaveRoom} disabled={busy}>
+                          {room.is_host ? 'Close room' : 'Leave room'}
+                        </button>
+                      )}
                     </div>
-                  </div>
-                  <ReadinessBar status={fridgeStatus} warming={warming} onWarm={warmNow} disabled={busy} />
-                </section>
 
-                {canEdit ? (
-                  <>
-                    <section className="mw2-section" aria-label="Game mode">
-                      <div className="mw2-section-head">
-                        <div className="mw2-section-title">
-                          <span className="mw2-step-num" aria-hidden="true">01</span>
-                          <h3>Game Mode</h3>
-                        </div>
-                      </div>
-                      <RadioGroup
-                        className="mw2-modes"
-                        aria-label="Game mode"
-                        value={settings.gametype}
-                        disabled={busy}
-                        onValueChange={(gametype) => change({ gametype })}
-                      >
-                        {rules.gametypes.map((mode) => (
-                          <Radio key={mode.id} value={mode.id} className="mw2-mode-card">
-                            <span className="mw2-mode-body">
-                              <strong className="mw2-mode-name">{mode.label}</strong>
-                              <span className="mw2-mode-desc">
-                                {GAMETYPE_DESCRIPTIONS[mode.id] || 'Classic multiplayer match rules.'}
-                              </span>
-                            </span>
-                          </Radio>
+                    {padsConnected && (
+                      <div className="mw2-pad-list" role="status">
+                        {pads.map((pad) => (
+                          <span key={pad.slot} className="mw2-pad-badge">P{pad.slot} · {pad.name}</span>
                         ))}
-                      </RadioGroup>
-                    </section>
-
-                    <section className="mw2-section" aria-label="Map">
-                      <div className="mw2-section-head">
-                        <div className="mw2-section-title">
-                          <span className="mw2-step-num" aria-hidden="true">02</span>
-                          <h3>Map</h3>
-                        </div>
-                        <div className="mw2-filter-bar" role="group" aria-label="Filter maps">
-                          {MAP_FILTERS.map((filter) => (
-                            <button
-                              key={filter.id}
-                              type="button"
-                              className="mw2-filter-pill"
-                              aria-pressed={mapFilter === filter.id}
-                              onClick={() => setMapFilter(filter.id)}
-                            >
-                              {filter.id === 'all' ? `All (${enrichedMaps.length})` : filter.label}
-                            </button>
-                          ))}
-                        </div>
                       </div>
-                      <RadioGroup
-                        className="mw2-maps"
-                        aria-label="Map"
-                        value={settings.map}
-                        disabled={busy}
-                        onValueChange={(map) => change({ map })}
-                      >
-                        {filteredMaps.map((m) => (
-                          <Radio
-                            key={m.id}
-                            value={m.id}
-                            className="mw2-map-card"
-                            data-biome={m.biome}
-                          >
-                            <span className="mw2-map-body">
-                              <span className="mw2-map-top">
-                                <strong className="mw2-map-name">{m.label}</strong>
-                                <span className="mw2-map-size">{m.size}</span>
-                              </span>
-                              <span className="mw2-map-sub">{m.subtitle}</span>
-                            </span>
-                          </Radio>
-                        ))}
-                      </RadioGroup>
-                    </section>
+                    )}
 
-                    <section className="mw2-section" aria-label="Bots and split-screen">
-                      <div className="mw2-section-head">
-                        <div className="mw2-section-title">
-                          <span className="mw2-step-num" aria-hidden="true">03</span>
-                          <h3>Bots & Split-Screen</h3>
-                        </div>
-                      </div>
-                      <div className="mw2-controls-grid">
-                        <div className="mw2-control-row">
-                          <span className="mw2-control-label">AI Bots</span>
-                          <SegmentedControl
-                            className="mw2-seg"
-                            aria-label="AI Bots"
-                            value={String(settings.bots)}
-                            disabled={busy}
-                            onValueChange={(next) => { if (next !== '') change({ bots: Number(next) }); }}
-                          >
-                            {botOptions.map((count) => (
-                              <SegmentedControlItem key={count} value={String(count)}>
-                                {count === 0 ? 'None' : String(count)}
-                              </SegmentedControlItem>
-                            ))}
-                          </SegmentedControl>
-                          <p className="mw2-control-help">
-                            Fill the lobby with AI opponents, or pick None for friends-only.
-                          </p>
-                        </div>
-
-                        <div className="mw2-control-row" data-disabled={settings.bots === 0 ? 'true' : undefined}>
-                          <span className="mw2-control-label">Bot Skill</span>
-                          <SegmentedControl
-                            className="mw2-seg"
-                            aria-label="Bot Skill"
-                            value={settings.bot_difficulty}
-                            disabled={busy || settings.bots === 0}
-                            onValueChange={(next) => { if (next) change({ bot_difficulty: next }); }}
-                          >
-                            {rules.bot_difficulties.map((diff) => (
-                              <SegmentedControlItem key={diff.id} value={diff.id}>
-                                {diff.label}
-                              </SegmentedControlItem>
-                            ))}
-                          </SegmentedControl>
-                          {settings.bots === 0 && (
-                            <p className="mw2-control-help">Turn on AI bots above to pick their skill level.</p>
-                          )}
-                        </div>
-
-                        <SplitScreenPicker
-                          localPlayers={localPlayers}
-                          maxLocalPlayers={maxLocalPlayers}
-                          busy={busy}
-                          padsConnected={padsConnected}
-                          pads={pads}
-                          onChange={setLocalPlayers}
+                    {!room && (
+                      <div className="mw2-open-rooms">
+                        <OpenRooms
+                          base="/arcade/mw2"
+                          disabled={busy}
+                          rooms={rooms}
+                          describe={(r) => `${r.settings.map_label} · ${r.settings.gametype_label}`}
+                          onJoinCode={(id) => navigate(`/arcade/mw2/${encodeURIComponent(id)}`)}
                         />
                       </div>
-                    </section>
-                  </>
-                ) : (
-                  <section className="mw2-section" aria-label="Split-screen">
-                    <div className="mw2-section-head">
-                      <div className="mw2-section-title">
-                        <span className="mw2-step-num" aria-hidden="true">01</span>
-                        <h3>Split-Screen</h3>
+                    )}
+                  </section>
+
+                  <section className="mw2-glass-panel mw2-map-preview-panel" aria-label="Selected match">
+                    <div className="mw2-map-shot">
+                      <img src={selectedMap.image} alt={`${selectedMap.label} map preview`} />
+                      <div className="mw2-map-shot-pills">
+                        <span className="mw2-pill">{selectedMap.size} · {selectedMap.subtitle}</span>
+                        {room && !room.is_host && <span className="mw2-pill mw2-pill-host">Host’s Match</span>}
+                      </div>
+                      <div className="mw2-map-shot-scrim">
+                        <h2>{selectedMap.label}</h2>
+                        <p className="mw2-shot-mode">{selectedModeLabel}</p>
                       </div>
                     </div>
+
+                    <div className="mw2-map-preview-body">
+                      <p className="mw2-spotlight-desc">{selectedMap.description}</p>
+                      <p className="mw2-spotlight-summary">{matchSummary}</p>
+                      {room && !room.is_host && <p className="mw2-guest-note">{guestNote(room)}</p>}
+
+                      <div className="mw2-preview-actions">
+                        <button type="button" className="halo-btn" onClick={() => setActiveTab('map-mode')}>
+                          Change Map
+                        </button>
+                        <button type="button" className="halo-btn" onClick={() => setActiveTab('rules')}>
+                          Match Rules · {rulesButtonSummary}
+                        </button>
+                        <button
+                          type="button"
+                          className="mw2-play-inline-btn"
+                          onClick={play}
+                          disabled={cannotPlay}
+                        >
+                          {busy ? 'Starting…' : 'Start Match'}
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </TabsPanel>
+
+              <TabsPanel value="map-mode" className="mw2-panel">
+                <section className="mw2-glass-panel" aria-label="Game mode">
+                  <div className="mw2-panel-head">
+                    <div>
+                      <p className="mw2-panel-kicker">01 · Playlist</p>
+                      <h2>Game Mode</h2>
+                    </div>
+                    {!canEdit && <span className="mw2-pill mw2-pill-host">Host controls map &amp; mode</span>}
+                  </div>
+                  <RadioGroup
+                    className="mw2-modes"
+                    aria-label="Game mode"
+                    value={settings.gametype}
+                    disabled={busy || !canEdit}
+                    onValueChange={(gametype) => change({ gametype })}
+                  >
+                    {rules.gametypes.map((mode) => (
+                      <Radio key={mode.id} value={mode.id} className="mw2-mode-card">
+                        <span className="mw2-mode-body">
+                          <strong className="mw2-mode-name">{mode.label}</strong>
+                          <span className="mw2-mode-desc">
+                            {GAMETYPE_DESCRIPTIONS[mode.id] || 'Classic multiplayer match rules.'}
+                          </span>
+                        </span>
+                      </Radio>
+                    ))}
+                  </RadioGroup>
+                </section>
+
+                <section className="mw2-glass-panel" aria-label="Map">
+                  <div className="mw2-panel-head">
+                    <div>
+                      <p className="mw2-panel-kicker">02 · Deployment</p>
+                      <h2>Select Map</h2>
+                    </div>
+                    <div className="mw2-filter-bar" role="group" aria-label="Filter maps">
+                      {MAP_FILTERS.map((filter) => (
+                        <button
+                          key={filter.id}
+                          type="button"
+                          className="mw2-filter-pill"
+                          aria-pressed={mapFilter === filter.id}
+                          onClick={() => setMapFilter(filter.id)}
+                        >
+                          {filter.id === 'all' ? `All (${enrichedMaps.length})` : filter.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <RadioGroup
+                    className="mw2-maps"
+                    aria-label="Map"
+                    value={settings.map}
+                    disabled={busy || !canEdit}
+                    onValueChange={(map) => change({ map })}
+                  >
+                    {filteredMaps.map((m) => (
+                      <Radio
+                        key={m.id}
+                        value={m.id}
+                        className="mw2-map-card"
+                      >
+                        <img className="mw2-map-thumb" src={m.image} alt="" />
+                        <span className="mw2-map-scrim">
+                          <span className="mw2-map-top">
+                            <strong className="mw2-map-name">{m.label}</strong>
+                            <span className="mw2-map-size">{m.size}</span>
+                          </span>
+                          <span className="mw2-map-sub">{m.subtitle}</span>
+                        </span>
+                      </Radio>
+                    ))}
+                  </RadioGroup>
+                </section>
+              </TabsPanel>
+
+              <TabsPanel value="rules" className="mw2-panel">
+                <section className="mw2-glass-panel" aria-label="Match rules">
+                  <div className="mw2-panel-head">
+                    <div>
+                      <p className="mw2-panel-kicker">Bot Warfare &amp; Split-Screen</p>
+                      <h2>Match Rules</h2>
+                    </div>
+                    {!canEdit && <span className="mw2-pill mw2-pill-host">Host controls bots</span>}
+                  </div>
+
+                  <div className="mw2-controls-grid">
+                    <div className="mw2-control-row">
+                      <span className="mw2-control-label">AI Bots</span>
+                      <SegmentedControl
+                        className="mw2-seg"
+                        aria-label="AI Bots"
+                        value={String(settings.bots)}
+                        disabled={busy || !canEdit}
+                        onValueChange={(next) => { if (next !== '') change({ bots: Number(next) }); }}
+                      >
+                        {botOptions.map((count) => (
+                          <SegmentedControlItem key={count} value={String(count)}>
+                            {count === 0 ? 'None' : String(count)}
+                          </SegmentedControlItem>
+                        ))}
+                      </SegmentedControl>
+                      <p className="mw2-control-help">
+                        Fill the lobby with AI opponents, or pick None for friends-only.
+                      </p>
+                    </div>
+
+                    <div className="mw2-control-row" data-disabled={settings.bots === 0 ? 'true' : undefined}>
+                      <span className="mw2-control-label">Bot Skill</span>
+                      <SegmentedControl
+                        className="mw2-seg"
+                        aria-label="Bot Skill"
+                        value={settings.bot_difficulty}
+                        disabled={busy || !canEdit || settings.bots === 0}
+                        onValueChange={(next) => { if (next) change({ bot_difficulty: next }); }}
+                      >
+                        {rules.bot_difficulties.map((diff) => (
+                          <SegmentedControlItem key={diff.id} value={diff.id}>
+                            {diff.label}
+                          </SegmentedControlItem>
+                        ))}
+                      </SegmentedControl>
+                      {settings.bots === 0 && (
+                        <p className="mw2-control-help">Turn on AI bots above to pick their skill level.</p>
+                      )}
+                    </div>
+
                     <SplitScreenPicker
                       localPlayers={localPlayers}
                       maxLocalPlayers={maxLocalPlayers}
@@ -956,117 +1242,62 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                       pads={pads}
                       onChange={setLocalPlayers}
                     />
-                  </section>
-                )}
-              </div>
-
-              <aside className="mw2-sidebar">
-                <section className="mw2-friends-card" aria-label="Play with Friends">
-                  <h2>
-                    Play with Friends
-                    {room && ` · ${room.total_human_players ?? room.member_count}/${room.max_players}`}
-                  </h2>
-                  {room ? (
-                    <ul className="halo-roster">
-                      {room.members.map((m) => (
-                        <li key={m.user_id}>
-                          <span className="halo-roster-name">{m.name}</span>
-                          <div className="halo-lobby-actions">
-                            {m.is_host && <span className="halo-tag host">Host</span>}
-                            {m.local_players > 1 && <span className="halo-tag">{m.local_players}P Split</span>}
-                            {m.connected != null && (
-                              <span className={`halo-tag ${m.connected ? 'ready' : ''}`}>
-                                {m.connected ? 'In game' : 'Lobby'}
-                              </span>
-                            )}
-                            {room.is_host && !m.is_host && (
-                              <>
-                                <button type="button" className="halo-btn" onClick={() => kick(m.user_id, false)} disabled={busy}>
-                                  Kick
-                                </button>
-                                <button type="button" className="halo-btn halo-btn-danger" onClick={() => kick(m.user_id, true)} disabled={busy}>
-                                  Ban
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </li>
-                      ))}
-                      {settings.bots > 0 && (
-                        <li>
-                          <span className="halo-roster-name">
-                            + {settings.bots} {selectedDifficultyLabel} {settings.bots === 1 ? 'bot' : 'bots'}
-                          </span>
-                        </li>
-                      )}
-                    </ul>
-                  ) : (
-                    <p>Playing solo right now. Share an invite link so friends drop straight into your match.</p>
-                  )}
-
-                  <div className="halo-lobby-actions">
-                    <button
-                      type="button"
-                      className="halo-btn halo-btn-gold"
-                      onClick={invite}
-                      disabled={busy || (!room && !meta)}
-                    >
-                      {room ? 'Copy Invite Link' : 'Invite Friends'}
-                    </button>
-                    {room && (
-                      <button type="button" className="halo-btn halo-btn-danger" onClick={leaveRoom} disabled={busy}>
-                        {room.is_host ? 'Close room' : 'Leave room'}
-                      </button>
-                    )}
                   </div>
-
-                  {padsConnected && (
-                    <div className="mw2-pad-list" role="status">
-                      {pads.map((pad) => (
-                        <span key={pad.slot} className="mw2-pad-badge">P{pad.slot} · {pad.name}</span>
-                      ))}
-                    </div>
-                  )}
-
-                  {!room && (
-                    <OpenRooms
-                      base="/arcade/mw2"
-                      disabled={busy}
-                      rooms={rooms}
-                      describe={(r) => `${r.settings.map_label} · ${r.settings.gametype_label}`}
-                      onJoinCode={(id) => navigate(`/arcade/mw2/${encodeURIComponent(id)}`)}
-                    />
-                  )}
                 </section>
-              </aside>
-            </TabsPanel>
+              </TabsPanel>
 
-            <TabsPanel value="controls" className="mw2-single-panel">
-              <ControlsPanel mouse={mouse} keys={KEYS}>
-                <p>Press <kbd>F9</kbd> inside the game to open the quick overlay for audio, FPS, and room status.</p>
-              </ControlsPanel>
-            </TabsPanel>
+              <TabsPanel value="classes" className="mw2-panel">
+                <CreateAClassPanel
+                  classes={loadout.classes}
+                  activeIndex={loadout.activeClassIndex}
+                  onSelectClass={handleSelectClass}
+                  onUpdateClass={handleUpdateClass}
+                  onResetClass={handleResetClass}
+                />
+              </TabsPanel>
 
-            <TabsPanel value="desktop" className="mw2-single-panel">
-              <section className="halo-card" aria-label="Windows PC App">
-                <h2>Windows PC App (mw2mp.exe)</h2>
-                <p>
-                  Want native Windows performance? Launch <code>mw2mp.exe</code> with this command to join the exact
-                  same rooms as friends playing in the browser.
-                </p>
-                <pre><code>{desktopCommand}</code></pre>
-                <div className="halo-lobby-actions">
-                  <button type="button" className="halo-btn halo-btn-primary" onClick={copyDesktopCommand}>
-                    {desktopCopied ? 'Copied' : 'Copy launch command'}
-                  </button>
-                </div>
-                <ol className="cod-steps">
-                  <li>Extract your Xbox 360 MW2 disc to <strong>game\</strong> and place TU6 <strong>default_mp.xex</strong> inside it.</li>
-                  <li>Place TU6 <strong>patch_mp.ff</strong>, <strong>dlc1_ui_mp.ff</strong>, and <strong>dlc2_ui_mp.ff</strong> in <strong>update\</strong>.</li>
-                  <li>Optional: place Bot Warfare under <strong>mods\bot_warfare\</strong> for AI bots.</li>
-                </ol>
-              </section>
-            </TabsPanel>
+              <TabsPanel value="killstreaks" className="mw2-panel">
+                <KillstreaksPanel
+                  selectedIds={loadout.killstreaks}
+                  onToggle={handleToggleKillstreak}
+                />
+              </TabsPanel>
+
+              <TabsPanel value="callsign" className="mw2-panel">
+                <CallsignPanel
+                  callsign={loadout.callsign}
+                  playerName={sessionDisplayName}
+                  onChange={handleUpdateCallsign}
+                />
+              </TabsPanel>
+
+              <TabsPanel value="controls" className="mw2-panel mw2-single-panel">
+                <ControlsPanel mouse={mouse} keys={KEYS}>
+                  <p>Press <kbd>F9</kbd> inside the game to open the quick overlay for audio, FPS, and room status.</p>
+                </ControlsPanel>
+              </TabsPanel>
+
+              <TabsPanel value="desktop" className="mw2-panel mw2-single-panel">
+                <section className="halo-card mw2-glass-panel" aria-label="Windows PC App">
+                  <h2>Windows PC App (mw2mp.exe)</h2>
+                  <p>
+                    Want native Windows performance? Launch <code>mw2mp.exe</code> with this command to join the exact
+                    same rooms as friends playing in the browser.
+                  </p>
+                  <pre><code>{desktopCommand}</code></pre>
+                  <div className="halo-lobby-actions">
+                    <button type="button" className="halo-btn halo-btn-primary" onClick={copyDesktopCommand}>
+                      {desktopCopied ? 'Copied' : 'Copy launch command'}
+                    </button>
+                  </div>
+                  <ol className="cod-steps">
+                    <li>Extract your Xbox 360 MW2 disc to <strong>game\</strong> and place TU6 <strong>default_mp.xex</strong> inside it.</li>
+                    <li>Place TU6 <strong>patch_mp.ff</strong>, <strong>dlc1_ui_mp.ff</strong>, and <strong>dlc2_ui_mp.ff</strong> in <strong>update\</strong>.</li>
+                    <li>Optional: place Bot Warfare under <strong>mods\bot_warfare\</strong> for AI bots.</li>
+                  </ol>
+                </section>
+              </TabsPanel>
+            </div>
           </Tabs>
         )}
         {session && (
