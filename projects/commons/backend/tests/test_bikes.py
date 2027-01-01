@@ -858,7 +858,9 @@ def test_station_hours_say_what_weather_does(client, monkeypatch):
         'label': 'Rain', 'factor': 0.426, 'sky': 'rain', 'temp_c': 12, 'precip_mm': 1.0, 'snow_cm': 0.0, 'unusual': True,
         'note': 'Rain, 12°C: about 57% fewer trips than usual, so refills are slower.'}
     # This hour's rate, by season and live weather, is the wait the station's own answer gives.
-    today = rain['days'][rain['now']['day']]['arrivals'][rain['now']['hour']]
+    # Holidays ride on the weekend schedule, regardless of weekday.
+    rate_day = 6 if rain['now']['holiday'] else rain['now']['day']
+    today = rain['days'][rate_day]['arrivals'][rain['now']['hour']]
     wait = 60 / (today * rain['season']['factor'] * rain['weather']['live']['factor'])
     assert http.get('/bikes/stations/6230.04').json()['wait_if_empty_min'] == pytest.approx(wait, abs=0.06)
     clear = live(18.0, 0.0, 0.0)['weather']['live']
