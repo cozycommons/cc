@@ -6,16 +6,19 @@ import {
   DEFAULT_CLASSES,
   EQUIPMENT_OPTIONS,
   KILLSTREAKS,
-  PERK_1_OPTIONS,
-  PERK_2_OPTIONS,
-  PERK_3_OPTIONS,
+  PERK_TIERS,
   PRIMARY_WEAPONS,
   SECONDARIES,
+  SECONDARY_CLASSES,
+  computeWeaponStats,
   formatTaggedName,
+  getAttachmentSpec,
   getCallsignTitle,
+  getPrimaryWeaponSpec,
   sanitizeClanTag,
   sortedKillstreaks,
 } from './mw2Loadout.js';
+import { playTick } from './mw2Sfx.js';
 
 export function Mw2Emblem({ id, className = 'mw2-emblem-svg' }) {
   switch (id) {
@@ -82,12 +85,132 @@ export function Mw2Emblem({ id, className = 'mw2-emblem-svg' }) {
   }
 }
 
+export function Mw2WeaponSilhouette({ weaponClass, className = 'mw2-weapon-svg' }) {
+  if (weaponClass === 'Sniper Rifle') {
+    return (
+      <svg viewBox="0 0 220 68" className={className} aria-hidden="true" fill="currentColor">
+        <rect x="64" y="13" width="48" height="7" rx="1.5" />
+        <rect x="74" y="20" width="4" height="5" />
+        <rect x="98" y="20" width="4" height="5" />
+        <path d="M12 30h34l8-5h76l6 3h70v4h-68l-6 4h-22l4 14h-10l-4-14H82l-5 15H66l5-15H54l-8 7H14l-2-13z" />
+        <path d="M148 36l14 18h-5l-12-16zM156 36l-8 18h-5l9-18z" opacity="0.82" />
+        <rect x="206" y="27" width="8" height="6" rx="1" />
+      </svg>
+    );
+  }
+  if (weaponClass === 'SMG') {
+    return (
+      <svg viewBox="0 0 220 68" className={className} aria-hidden="true" fill="currentColor">
+        <rect x="74" y="18" width="22" height="5" rx="1" />
+        <path d="M36 28h26l6-4h82l6 4h28v5h-28l-6 4h-22l2 20h-11l-3-20H92l-6 17H74l6-17H66l-10 8H36v-17z" />
+        <rect x="184" y="27" width="12" height="7" rx="1" opacity="0.88" />
+        <rect x="42" y="32" width="14" height="6" fill="#070c0b" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 220 68" className={className} aria-hidden="true" fill="currentColor">
+      <rect x="66" y="17" width="32" height="6" rx="1" />
+      <path d="M18 27h34l8-4h86l6 4h48v4h-46l-6 4h-24l6 18h-12l-6-18H84l-6 16H66l6-16H56l-10 8H18v-16z" />
+      <rect x="198" y="26" width="10" height="6" rx="1" />
+      <rect x="128" y="28" width="24" height="3" fill="#070c0b" opacity="0.7" />
+    </svg>
+  );
+}
+
+export function Mw2KillstreakIcon({ id, className = 'mw2-streak-svg' }) {
+  switch (id) {
+    case 'uav':
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="none">
+          <circle cx="14" cy="14" r="10" stroke="currentColor" strokeWidth="1.8" opacity="0.65" />
+          <circle cx="14" cy="14" r="5.5" stroke="currentColor" strokeWidth="1.6" opacity="0.85" />
+          <path d="M14 14L21 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="14" cy="14" r="2" fill="currentColor" />
+        </svg>
+      );
+    case 'care_package':
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="none">
+          <path d="M5 11a9 9 0 0 1 18 0z" fill="currentColor" opacity="0.85" />
+          <path d="M7 11l4 6M21 11l-4 6M14 11v6" stroke="currentColor" strokeWidth="1.5" />
+          <rect x="8.5" y="17" width="11" height="8" rx="1" stroke="currentColor" strokeWidth="1.8" fill="currentColor" fillOpacity="0.22" />
+          <path d="M14 17v8M8.5 21h11" stroke="currentColor" strokeWidth="1.4" />
+        </svg>
+      );
+    case 'predator':
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
+          <path d="M22 6l-3 9-7 7-3-3 7-7 6-6z" />
+          <path d="M9 14l-4 1 3 3zM14 19l-1 4-3-3zM5 23l3-3 2 2-5 1z" opacity="0.85" />
+        </svg>
+      );
+    case 'airstrike':
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
+          <path d="M10 4l2.5 7 5.5 3v2l-5.5-1.2-1 5.2 2.2 1.8V23L10 21.8 6.3 23v-1.2l2.2-1.8-1-5.2L2 16v-2l5.5-3L10 4z" />
+          <path d="M20 7l1.8 5 4.2 2v1.6l-4.2-.9-.7 3.8 1.6 1.3v1L20 20l-2.7.8v-1l1.6-1.3-.7-3.8-3.2.7v-1.6l3.2-1.8L20 7z" opacity="0.78" />
+        </svg>
+      );
+    case 'harrier':
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
+          <path d="M14 3l2.6 8.5 8.4 4.2v2.4l-8.4-1.8-1 5.2 3.2 2.2V25L14 23.6 9.2 25v-1.3l3.2-2.2-1-5.2L3 18.1v-2.4l8.4-4.2L14 3z" />
+        </svg>
+      );
+    case 'airdrop':
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="none">
+          <path d="M6 10a8 8 0 0 1 16 0z" fill="currentColor" opacity="0.75" />
+          <rect x="4" y="16" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.6" fill="currentColor" fillOpacity="0.25" />
+          <rect x="10.8" y="18" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.6" fill="currentColor" fillOpacity="0.35" />
+          <rect x="17.5" y="16" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.6" fill="currentColor" fillOpacity="0.25" />
+        </svg>
+      );
+    case 'pavelow':
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
+          <rect x="3" y="6" width="22" height="2.2" />
+          <rect x="12.8" y="8" width="2.4" height="3.2" />
+          <path d="M8 11h11c3.4 0 6 2 6 4.8 0 2-1.4 3.4-4 3.4H11.5L5 16.5H2.5v-2.6h2.8l1.7 1.1L8 11z" />
+          <rect x="9" y="21" width="12" height="2" />
+        </svg>
+      );
+    case 'chopper':
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
+          <rect x="4" y="5.5" width="20" height="2" />
+          <path d="M10 10h9.5l5.5 4.2-2.2 3.3h-9.8L6 15.2H3v-2.4h3.5L10 10z" />
+          <path d="M16 17.5l6 4.5M12 19.5h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+    case 'ac130':
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
+          <path d="M13 3h2v8l10 2.5v2.4L15 14.5v6l4 2.5v1.8L14 23.4 9 24.8V23l4-2.5v-6L3 15.9v-2.4L13 11V3z" />
+          <circle cx="8" cy="11.2" r="1.2" />
+          <circle cx="20" cy="11.2" r="1.2" />
+        </svg>
+      );
+    case 'nuke':
+    default:
+      return (
+        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
+          <circle cx="14" cy="14" r="2.4" />
+          <path d="M11.8 10.2L7.7 3.2A12 12 0 0 0 2 14h7.8a4.2 4.2 0 0 1 2-3.8z" />
+          <path d="M16.2 10.2l4.1-7A12 12 0 0 1 26 14h-7.8a4.2 4.2 0 0 0-2-3.8z" />
+          <path d="M14 18.2a4.2 4.2 0 0 1-2.1-.6l-4.1 7a12 12 0 0 0 12.4 0l-4.1-7a4.2 4.2 0 0 1-2.1.6z" />
+        </svg>
+      );
+  }
+}
+
 export function Mw2CallsignCard({ callsign, playerName, size = 'md' }) {
   const title = getCallsignTitle(callsign?.titleId);
   const displayName = formatTaggedName(playerName || 'Operator', callsign?.clanTag);
   return (
     <div
-      className={`mw2-callsign-card ${size === 'lg' ? 'mw2-callsign-card-lg' : ''}`}
+      className={`mw2-callsign-card mw2-card-theme-${title.id} ${size === 'lg' ? 'mw2-callsign-card-lg' : ''}`}
       data-theme={title.theme}
     >
       <div className="mw2-emblem-box" aria-hidden="true">
@@ -109,19 +232,29 @@ export function CreateAClassPanel({
   onResetClass,
 }) {
   const current = classes[activeIndex] || DEFAULT_CLASSES[0];
-  const update = (patch) => onUpdateClass(activeIndex, patch);
+  const weaponSpec = getPrimaryWeaponSpec(current.primary);
+  const attachmentSpec = getAttachmentSpec(current.attachment);
+  const statRows = computeWeaponStats(current.primary, current.attachment);
+
+  const update = (patch) => {
+    playTick();
+    onUpdateClass(activeIndex, patch);
+  };
 
   return (
     <section className="mw2-glass-panel" aria-label="Create a Class">
       <div className="mw2-panel-head">
         <div>
-          <p className="mw2-panel-kicker">Custom Loadouts</p>
+          <p className="mw2-panel-kicker">Gunsmith Loadout Board</p>
           <h2>Create a Class</h2>
         </div>
         <button
           type="button"
           className="halo-btn"
-          onClick={() => onResetClass(activeIndex)}
+          onClick={() => {
+            playTick();
+            onResetClass(activeIndex);
+          }}
         >
           Reset slot
         </button>
@@ -135,7 +268,10 @@ export function CreateAClassPanel({
               type="button"
               className="mw2-class-slot"
               aria-pressed={idx === activeIndex}
-              onClick={() => onSelectClass(idx)}
+              onClick={() => {
+                playTick();
+                onSelectClass(idx);
+              }}
             >
               <span className="mw2-class-slot-num">Class {idx + 1}</span>
               <strong className="mw2-class-slot-name">{cls.name.trim() || `Class ${idx + 1}`}</strong>
@@ -145,101 +281,184 @@ export function CreateAClassPanel({
         </div>
 
         <div className="mw2-class-editor">
-          <div className="mw2-class-summary-strip">
-            <strong>Class {activeIndex + 1} · {current.name.trim() || `Class ${activeIndex + 1}`}</strong>
-            <span>
-              {current.primary} ({current.attachment}) · {current.secondary} · {current.equipment}
-            </span>
+          <div className="mw2-blueprint-card" aria-label="Primary weapon blueprint and live stats">
+            <div className="mw2-blueprint-visual">
+              <div className="mw2-blueprint-header">
+                <div className="mw2-blueprint-title-group">
+                  <span className="mw2-blueprint-class-badge">{weaponSpec.weaponClass}</span>
+                  <strong className="mw2-blueprint-weapon-name">{current.primary}</strong>
+                </div>
+                <span className="mw2-blueprint-attach-badge">
+                  {current.attachment}
+                  {attachmentSpec.summary ? ` · ${attachmentSpec.summary}` : ''}
+                </span>
+              </div>
+              <div className="mw2-blueprint-stage">
+                <Mw2WeaponSilhouette weaponClass={weaponSpec.weaponClass} />
+              </div>
+              <div className="mw2-blueprint-loadout-foot">
+                <span>Class {activeIndex + 1} · {current.name.trim() || `Class ${activeIndex + 1}`}</span>
+                <span>{current.secondary} · {current.equipment}</span>
+              </div>
+            </div>
+
+            <div className="mw2-stat-board" role="list" aria-label="Primary weapon stats">
+              {statRows.map((row) => {
+                const baseWidth = row.delta < 0 ? row.total : row.base;
+                const deltaWidth = Math.abs(row.delta);
+                return (
+                  <div
+                    key={row.key}
+                    role="listitem"
+                    className="mw2-stat-row"
+                    data-stat={row.key}
+                    data-base={row.base}
+                    data-delta={row.delta}
+                    data-total={row.total}
+                  >
+                    <span className="mw2-stat-label">{row.label}</span>
+                    <span className="mw2-stat-track" aria-hidden="true">
+                      <span className="mw2-stat-base" style={{ width: `${baseWidth}%` }} />
+                      {row.delta > 0 && (
+                        <span
+                          className="mw2-stat-delta mw2-stat-delta-pos"
+                          style={{ left: `${baseWidth}%`, width: `${deltaWidth}%` }}
+                        />
+                      )}
+                      {row.delta < 0 && (
+                        <span
+                          className="mw2-stat-delta mw2-stat-delta-neg"
+                          style={{ left: `${row.total}%`, width: `${deltaWidth}%` }}
+                        />
+                      )}
+                    </span>
+                    <span className="mw2-stat-val">
+                      {row.total}
+                      {row.delta !== 0 && (
+                        <em className={row.delta > 0 ? 'mw2-delta-pos' : 'mw2-delta-neg'}>
+                          {row.delta > 0 ? `+${row.delta}` : row.delta}
+                        </em>
+                      )}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="mw2-class-fields">
-            <label className="mw2-field mw2-field-wide">
-              <span>Class Name</span>
-              <input
-                type="text"
-                className="halo-select"
-                maxLength={18}
-                value={current.name}
-                onChange={(e) => update({ name: e.target.value })}
-              />
-            </label>
+          <label className="mw2-field mw2-field-wide">
+            <span>Class Name</span>
+            <input
+              type="text"
+              className="halo-select"
+              maxLength={18}
+              value={current.name}
+              onChange={(e) => onUpdateClass(activeIndex, { name: e.target.value })}
+            />
+          </label>
 
-            <label className="mw2-field">
-              <span>Primary Weapon</span>
-              <select
-                className="halo-select"
-                value={current.primary}
-                onChange={(e) => update({ primary: e.target.value })}
-              >
-                {PRIMARY_WEAPONS.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-              </select>
-            </label>
+          <div className="mw2-gunsmith-section">
+            <span className="mw2-gunsmith-label">Primary Weapon</span>
+            <div className="mw2-chip-grid mw2-chip-grid-primary" role="group" aria-label="Primary Weapon">
+              {PRIMARY_WEAPONS.map((weapon) => {
+                const spec = getPrimaryWeaponSpec(weapon);
+                return (
+                  <button
+                    key={weapon}
+                    type="button"
+                    className="mw2-chip"
+                    aria-pressed={current.primary === weapon}
+                    onClick={() => update({ primary: weapon })}
+                  >
+                    <strong className="mw2-chip-name">{weapon}</strong>
+                    <span className="mw2-chip-sub">{spec.shortClass}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-            <label className="mw2-field">
-              <span>Attachment</span>
-              <select
-                className="halo-select"
-                value={current.attachment}
-                onChange={(e) => update({ attachment: e.target.value })}
-              >
-                {ATTACHMENTS.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-              </select>
-            </label>
+          <div className="mw2-gunsmith-section">
+            <span className="mw2-gunsmith-label">Attachment</span>
+            <div className="mw2-chip-grid mw2-chip-grid-attach" role="group" aria-label="Attachment">
+              {ATTACHMENTS.map((attach) => {
+                const spec = getAttachmentSpec(attach);
+                return (
+                  <button
+                    key={attach}
+                    type="button"
+                    className="mw2-chip"
+                    aria-pressed={current.attachment === attach}
+                    onClick={() => update({ attachment: attach })}
+                  >
+                    <strong className="mw2-chip-name">{attach}</strong>
+                    <span className="mw2-chip-sub">{spec.summary}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
-            <label className="mw2-field">
-              <span>Secondary</span>
-              <select
-                className="halo-select"
-                value={current.secondary}
-                onChange={(e) => update({ secondary: e.target.value })}
-              >
-                {SECONDARIES.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-              </select>
-            </label>
+          <div className="mw2-gunsmith-split">
+            <div className="mw2-gunsmith-section">
+              <span className="mw2-gunsmith-label">Secondary</span>
+              <div className="mw2-chip-grid" role="group" aria-label="Secondary">
+                {SECONDARIES.map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    className="mw2-chip"
+                    aria-pressed={current.secondary === sec}
+                    onClick={() => update({ secondary: sec })}
+                  >
+                    <strong className="mw2-chip-name">{sec}</strong>
+                    <span className="mw2-chip-sub">{SECONDARY_CLASSES[sec] || 'Sidearm'}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
 
-            <label className="mw2-field">
-              <span>Equipment</span>
-              <select
-                className="halo-select"
-                value={current.equipment}
-                onChange={(e) => update({ equipment: e.target.value })}
-              >
-                {EQUIPMENT_OPTIONS.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-              </select>
-            </label>
+            <div className="mw2-gunsmith-section">
+              <span className="mw2-gunsmith-label">Equipment</span>
+              <div className="mw2-chip-grid mw2-chip-grid-equip" role="group" aria-label="Equipment">
+                {EQUIPMENT_OPTIONS.map((equip) => (
+                  <button
+                    key={equip}
+                    type="button"
+                    className="mw2-chip"
+                    aria-pressed={current.equipment === equip}
+                    onClick={() => update({ equipment: equip })}
+                  >
+                    <strong className="mw2-chip-name">{equip}</strong>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
 
-            <label className="mw2-field">
-              <span>Perk 1</span>
-              <select
-                className="halo-select"
-                value={current.perk1}
-                onChange={(e) => update({ perk1: e.target.value })}
-              >
-                {PERK_1_OPTIONS.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-              </select>
-            </label>
-
-            <label className="mw2-field">
-              <span>Perk 2</span>
-              <select
-                className="halo-select"
-                value={current.perk2}
-                onChange={(e) => update({ perk2: e.target.value })}
-              >
-                {PERK_2_OPTIONS.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-              </select>
-            </label>
-
-            <label className="mw2-field">
-              <span>Perk 3</span>
-              <select
-                className="halo-select"
-                value={current.perk3}
-                onChange={(e) => update({ perk3: e.target.value })}
-              >
-                {PERK_3_OPTIONS.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-              </select>
-            </label>
+          <div className="mw2-perks-board">
+            {PERK_TIERS.map((tier) => (
+              <div key={tier.field} className={`mw2-perk-column mw2-perk-tier-${tier.tier}`}>
+                <span className="mw2-perk-tier-head">
+                  <i className="mw2-perk-dot" aria-hidden="true" />
+                  {tier.slotLabel}
+                </span>
+                <div className="mw2-perk-list" role="group" aria-label={tier.slotLabel}>
+                  {tier.options.map((perk) => (
+                    <button
+                      key={perk.id}
+                      type="button"
+                      className={`mw2-perk-card mw2-perk-tier-${tier.tier}`}
+                      aria-pressed={current[tier.field] === perk.id}
+                      onClick={() => update({ [tier.field]: perk.id })}
+                    >
+                      <strong className="mw2-perk-name">{perk.id}</strong>
+                      <span className="mw2-perk-desc">{perk.desc}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </div>
@@ -265,23 +484,35 @@ export function KillstreaksPanel({ selectedIds, onToggle }) {
         <span className="mw2-count-pill">{equipped.length} / 3 Equipped</span>
       </div>
 
-      <div className="mw2-equipped-bar" aria-label="Equipped killstreaks">
+      <div className="mw2-streak-timeline" aria-label="Equipped killstreaks">
         {[0, 1, 2].map((slot) => {
           const item = equipped[slot];
+          const nextItem = equipped[slot + 1];
           return (
-            <div key={slot} className={`mw2-equipped-slot ${item ? 'is-filled' : ''}`}>
-              {item ? (
-                <>
-                  <span className="mw2-streak-kills">{item.kills}</span>
-                  <div className="mw2-equipped-info">
-                    <strong>{item.label}</strong>
-                    <span>{item.kills} Kill Streak</span>
-                  </div>
-                </>
-              ) : (
-                <span className="mw2-equipped-empty">Open Slot {slot + 1}</span>
+            <React.Fragment key={slot}>
+              <div className={`mw2-equipped-slot ${item ? 'is-filled' : ''}`}>
+                {item ? (
+                  <>
+                    <span className="mw2-streak-kills">{item.kills}</span>
+                    <span className="mw2-streak-slot-icon" aria-hidden="true">
+                      <Mw2KillstreakIcon id={item.id} />
+                    </span>
+                    <div className="mw2-equipped-info">
+                      <strong>{item.label}</strong>
+                      <span>{item.kills} Kill Streak</span>
+                    </div>
+                  </>
+                ) : (
+                  <span className="mw2-equipped-empty">Open Slot {slot + 1}</span>
+                )}
+              </div>
+              {slot < 2 && (
+                <span
+                  className={`mw2-streak-connector ${item && nextItem ? 'is-lit' : ''}`}
+                  aria-hidden="true"
+                />
               )}
-            </div>
+            </React.Fragment>
           );
         })}
       </div>
@@ -295,9 +526,15 @@ export function KillstreaksPanel({ selectedIds, onToggle }) {
               type="button"
               className="mw2-streak-card"
               aria-pressed={active}
-              onClick={() => onToggle(streak.id)}
+              onClick={() => {
+                playTick();
+                onToggle(streak.id);
+              }}
             >
               <span className="mw2-streak-kills">{streak.kills}</span>
+              <span className="mw2-streak-icon-box" aria-hidden="true">
+                <Mw2KillstreakIcon id={streak.id} />
+              </span>
               <span className="mw2-streak-body">
                 <strong className="mw2-streak-name">
                   {streak.label}
@@ -348,7 +585,10 @@ export function CallsignPanel({ callsign, playerName, onChange }) {
                 <button
                   type="button"
                   className="halo-btn"
-                  onClick={() => onChange({ clanTag: '' })}
+                  onClick={() => {
+                    playTick();
+                    onChange({ clanTag: '' });
+                  }}
                 >
                   Clear
                 </button>
@@ -369,12 +609,15 @@ export function CallsignPanel({ callsign, playerName, onChange }) {
             <button
               key={title.id}
               type="button"
-              className="mw2-title-option"
+              className={`mw2-title-option mw2-card-theme-${title.id}`}
               data-theme={title.theme}
               aria-pressed={callsign.titleId === title.id}
-              onClick={() => onChange({ titleId: title.id })}
+              onClick={() => {
+                playTick();
+                onChange({ titleId: title.id });
+              }}
             >
-              <span>{title.label}</span>
+              <span className="mw2-title-scrim">{title.label}</span>
             </button>
           ))}
         </div>
@@ -389,7 +632,10 @@ export function CallsignPanel({ callsign, playerName, onChange }) {
               type="button"
               className="mw2-emblem-option"
               aria-pressed={callsign.emblemId === emblem.id}
-              onClick={() => onChange({ emblemId: emblem.id })}
+              onClick={() => {
+                playTick();
+                onChange({ emblemId: emblem.id });
+              }}
             >
               <Mw2Emblem id={emblem.id} className="mw2-emblem-svg" />
               <span>{emblem.label}</span>

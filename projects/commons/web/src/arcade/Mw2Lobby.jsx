@@ -21,6 +21,7 @@ import {
   DEFAULT_CLASSES,
   defaultMw2Loadout,
   formatTaggedName,
+  getCallsignTitle,
   loadMw2Loadout,
   normalizeMw2Loadout,
   saveMw2Loadout,
@@ -33,7 +34,14 @@ import {
   CreateAClassPanel,
   KillstreaksPanel,
   Mw2CallsignCard,
+  Mw2Emblem,
 } from './Mw2Customization.jsx';
+import {
+  isMw2SfxEnabled,
+  playConfirm,
+  playTick,
+  setMw2SfxEnabled,
+} from './mw2Sfx.js';
 import mapRust from './assets/mw2-map-rust.webp';
 import mapTerminal from './assets/mw2-map-terminal.webp';
 import mapHighrise from './assets/mw2-map-highrise.webp';
@@ -41,8 +49,15 @@ import mapScrapyard from './assets/mw2-map-scrapyard.webp';
 import mapFavela from './assets/mw2-map-favela.webp';
 import mapAfghan from './assets/mw2-map-afghan.webp';
 import mapEstate from './assets/mw2-map-estate.webp';
-import mapSnow from './assets/mw2-map-snow.webp';
 import mapUrban from './assets/mw2-map-urban.webp';
+import mapQuarry from './assets/mw2-map-quarry.webp';
+import mapKarachi from './assets/mw2-map-karachi.webp';
+import mapRundown from './assets/mw2-map-rundown.webp';
+import mapDerail from './assets/mw2-map-derail.webp';
+import mapSnow from './assets/mw2-map-snow.webp';
+import mapUnderpass from './assets/mw2-map-underpass.webp';
+import mapWasteland from './assets/mw2-map-wasteland.webp';
+import mapInvasion from './assets/mw2-map-invasion.webp';
 import './halo-lobby.css';
 import './cod-lobby.css';
 import './mw2-lobby.css';
@@ -79,15 +94,15 @@ const MW2_MAP_IMAGES = {
   mp_favela: mapFavela,
   mp_afghan: mapAfghan,
   mp_estate: mapEstate,
-  mp_brecourt: mapEstate,
-  mp_derail: mapSnow,
-  mp_subbase: mapSnow,
   mp_nightshift: mapUrban,
-  mp_quarry: mapUrban,
-  mp_checkpoint: mapUrban,
-  mp_rundown: mapUrban,
-  mp_underpass: mapUrban,
-  mp_invasion: mapUrban,
+  mp_quarry: mapQuarry,
+  mp_checkpoint: mapKarachi,
+  mp_rundown: mapRundown,
+  mp_derail: mapDerail,
+  mp_subbase: mapSnow,
+  mp_underpass: mapUnderpass,
+  mp_brecourt: mapWasteland,
+  mp_invasion: mapInvasion,
 };
 
 const MW2_MAP_DETAILS = {
@@ -383,6 +398,22 @@ function SignalBars({ active = true }) {
   );
 }
 
+function SfxIcon({ enabled }) {
+  return (
+    <svg viewBox="0 0 20 20" className="mw2-sfx-icon" aria-hidden="true" fill="none">
+      <path d="M3 7.5h3.4L11 4v12l-4.6-3.5H3z" fill="currentColor" />
+      {enabled ? (
+        <>
+          <path d="M13.5 7.2a3.8 3.8 0 0 1 0 5.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M15.8 5a6.6 6.6 0 0 1 0 10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" opacity="0.72" />
+        </>
+      ) : (
+        <path d="M13.5 7.5l4 5m0-5l-4 5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      )}
+    </svg>
+  );
+}
+
 function RailReadiness({ status, warming, onWarm, disabled }) {
   if (status === null) {
     return (
@@ -486,6 +517,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const [localPlayers, setLocalPlayers] = useState(1);
   const [mapFilter, setMapFilter] = useState('all');
   const [activeTab, setActiveTab] = useState('lobby');
+  const [sfxEnabled, setSfxEnabled] = useState(() => isMw2SfxEnabled());
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [loadout, setLoadout] = useState(() => (account ? loadMw2Loadout(account) : defaultMw2Loadout()));
   const [listError, setListError] = useState('');
@@ -536,6 +568,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   }, [account]);
 
   const switchTabFromShortcut = useCallback((nextTab) => {
+    playTick();
     setActiveTab(nextTab);
     if (focusFrameRef.current != null) cancelAnimationFrame(focusFrameRef.current);
     focusFrameRef.current = requestAnimationFrame(() => {
@@ -543,6 +576,14 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
       const tab = rootRef.current?.querySelector('.mw2-menu-list [role="tab"][data-selected]')
         || rootRef.current?.querySelector('.mw2-menu-list [role="tab"][aria-selected="true"]');
       tab?.focus();
+    });
+  }, []);
+
+  const toggleSfx = useCallback(() => {
+    setSfxEnabled((prev) => {
+      const next = setMw2SfxEnabled(!prev);
+      if (next) playTick();
+      return next;
     });
   }, []);
 
@@ -699,6 +740,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   }, [fridgeReady, warming, request, settings.map, selectedMap.label]);
 
   function change(patch) {
+    playTick();
     const next = fitSettings(rules, { ...settings, ...patch });
     saveMatch(MATCH_KEY, next);
     setDraft(next);
@@ -707,6 +749,14 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
       const updated = await send(roomPath, 'PATCH', patch);
       setRoom((prev) => ({ ...prev, ...updated }));
     });
+  }
+
+  function cycleMap(delta) {
+    if (!canEdit || busy || enrichedMaps.length === 0) return;
+    const currentIdx = enrichedMaps.findIndex((m) => m.id === settings.map);
+    const startIdx = currentIdx >= 0 ? currentIdx : 0;
+    const nextMap = enrichedMaps[(startIdx + delta + enrichedMaps.length) % enrichedMaps.length];
+    if (nextMap) change({ map: nextMap.id });
   }
 
   const roomSettingsPayload = () => ({
@@ -723,7 +773,9 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     || session?.user?.email?.split('@')[0]
     || 'Task Force';
 
-  const play = () => run(async (send, signal) => {
+  const play = () => {
+    playConfirm();
+    return run(async (send, signal) => {
     const load = beginLoad('mw2');
     try {
       const id = room ? room.code : (await hostRoom(send, 'mw2', roomSettingsPayload())).code;
@@ -762,7 +814,8 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
       load.fail(err);
       throw err;
     }
-  });
+    });
+  };
 
   const invite = () => run(async (send, signal) => {
     const id = room ? room.code : (await hostRoom(send, 'mw2', roomSettingsPayload())).code;
@@ -826,10 +879,106 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     : `No bots · ${localPlayers}P`;
 
   const activeClass = loadout.classes[loadout.activeClassIndex] || DEFAULT_CLASSES[0];
+  const activeCallsignTitle = getCallsignTitle(loadout.callsign.titleId);
   const equippedStreaks = useMemo(() => sortedKillstreaks(loadout.killstreaks), [loadout.killstreaks]);
   const streaksSummary = equippedStreaks.length > 0
     ? equippedStreaks.map((s) => `${s.kills} ${s.label}`).join(' · ')
     : 'No killstreaks equipped';
+
+  const isTeamMode = settings.gametype !== 'dm';
+  const rosterEntries = useMemo(() => {
+    const humans = room
+      ? room.members.map((m) => {
+          const isMe = m.user_id === account;
+          return {
+            key: m.user_id,
+            kind: 'human',
+            userId: m.user_id,
+            isMe,
+            isHost: Boolean(m.is_host),
+            localPlayers: m.local_players || 1,
+            displayName: isMe ? formatTaggedName(m.name, loadout.callsign.clanTag) : m.name,
+            stateLabel: m.connected ? 'In Game' : m.ready ? 'Ready' : 'Lobby',
+            canModerate: Boolean(room.is_host && !m.is_host),
+          };
+        })
+      : [{
+          key: 'local-host',
+          kind: 'human',
+          userId: account || 'local-host',
+          isMe: true,
+          isHost: true,
+          localPlayers,
+          displayName: formatTaggedName(sessionDisplayName, loadout.callsign.clanTag),
+          stateLabel: 'Ready',
+          canModerate: false,
+        }];
+
+    const bots = Array.from({ length: visibleBotCount }, (_, idx) => ({
+      key: `bot-${idx}`,
+      kind: 'bot',
+      isMe: false,
+      isHost: false,
+      localPlayers: 1,
+      displayName: `AI Bot ${idx + 1}`,
+      difficultyLabel: selectedDifficultyLabel,
+      stateLabel: 'Bot',
+      canModerate: false,
+    }));
+
+    return [...humans, ...bots];
+  }, [room, account, loadout.callsign.clanTag, localPlayers, sessionDisplayName, visibleBotCount, selectedDifficultyLabel]);
+
+  const tf141Entries = isTeamMode ? rosterEntries.filter((_, idx) => idx % 2 === 0) : [];
+  const spetsnazEntries = isTeamMode ? rosterEntries.filter((_, idx) => idx % 2 === 1) : [];
+
+  const renderRosterRow = (entry, faction = null) => {
+    const isBot = entry.kind === 'bot';
+    const meCardClasses = entry.isMe ? `mw2-roster-card mw2-card-theme-${activeCallsignTitle.id}` : '';
+    const factionClass = faction ? `is-${faction}` : '';
+    return (
+      <li
+        key={entry.key}
+        className={`mw2-roster-row ${entry.isMe ? 'is-me' : ''} ${isBot ? 'is-bot' : ''} ${factionClass} ${meCardClasses}`.trim()}
+        data-theme={entry.isMe ? activeCallsignTitle.theme : undefined}
+      >
+        <div className="mw2-roster-row-inner">
+          <div className="mw2-roster-identity">
+            {entry.isMe && (
+              <span className="mw2-roster-emblem" aria-hidden="true">
+                <Mw2Emblem id={loadout.callsign.emblemId} className="mw2-roster-emblem-svg" />
+              </span>
+            )}
+            <span className="mw2-roster-name">{entry.displayName}</span>
+            {entry.isMe && (
+              <span className="mw2-badge mw2-badge-card">{activeCallsignTitle.label}</span>
+            )}
+            {faction === 'tf141' && <span className="mw2-badge mw2-badge-tf141">TF141</span>}
+            {faction === 'spetsnaz' && <span className="mw2-badge mw2-badge-spetsnaz">Spetsnaz</span>}
+            {entry.isHost && <span className="mw2-badge mw2-badge-host">★ Host</span>}
+            {entry.localPlayers > 1 && <span className="mw2-badge mw2-badge-split">{entry.localPlayers}P</span>}
+            {isBot && <span className="mw2-badge mw2-badge-bot">{entry.difficultyLabel}</span>}
+          </div>
+          <div className="mw2-roster-right">
+            <span className="mw2-roster-state">
+              {!isBot && <SignalBars active />}
+              {entry.stateLabel}
+            </span>
+            {entry.canModerate && (
+              <div className="mw2-roster-mod">
+                <button type="button" className="halo-btn mw2-mini-btn" onClick={() => kick(entry.userId, false)} disabled={busy}>
+                  Kick
+                </button>
+                <button type="button" className="halo-btn halo-btn-danger mw2-mini-btn" onClick={() => kick(entry.userId, true)} disabled={busy}>
+                  Ban
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </li>
+    );
+  };
 
   const { pads, anyConnected: padsConnected, confirmingBack } = useCouchGamepads({
     active: Boolean(session),
@@ -904,13 +1053,29 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
         ) : (
           <Tabs
             value={activeTab}
-            onValueChange={(next) => { if (next) setActiveTab(next); }}
+            onValueChange={(next) => {
+              if (next) {
+                playTick();
+                setActiveTab(next);
+              }
+            }}
             orientation="vertical"
             className="mw2-shell"
           >
             <aside className="mw2-rail" aria-label="Modern Warfare 2 navigation">
               <div className="mw2-rail-brand">
-                <p className="mw2-eyebrow">Call of Duty</p>
+                <div className="mw2-rail-top-row">
+                  <p className="mw2-eyebrow">Call of Duty</p>
+                  <button
+                    type="button"
+                    className="mw2-sfx-btn"
+                    aria-pressed={sfxEnabled}
+                    onClick={toggleSfx}
+                  >
+                    <SfxIcon enabled={sfxEnabled} />
+                    <span>{sfxEnabled ? 'SFX On' : 'SFX Muted'}</span>
+                  </button>
+                </div>
                 <h1>Modern Warfare 2</h1>
                 {room && (
                   <span className="mw2-room-pill">
@@ -980,70 +1145,58 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                       </span>
                     </div>
 
-                    <ul className="mw2-roster-list">
-                      {room ? (
-                        room.members.map((m) => {
-                          const isMe = m.user_id === account;
-                          const displayRowName = isMe
-                            ? formatTaggedName(m.name, loadout.callsign.clanTag)
-                            : m.name;
-                          return (
-                            <li key={m.user_id} className={`mw2-roster-row ${isMe ? 'is-me' : ''}`}>
-                              <div className="mw2-roster-identity">
-                                <span className="mw2-roster-name">{displayRowName}</span>
-                                {m.is_host && <span className="mw2-badge mw2-badge-host">★ Host</span>}
-                                {m.local_players > 1 && <span className="mw2-badge mw2-badge-split">{m.local_players}P</span>}
-                              </div>
-                              <div className="mw2-roster-right">
-                                <span className="mw2-roster-state">
-                                  <SignalBars active />
-                                  {m.connected ? 'In Game' : m.ready ? 'Ready' : 'Lobby'}
-                                </span>
-                                {room.is_host && !m.is_host && (
-                                  <div className="mw2-roster-mod">
-                                    <button type="button" className="halo-btn mw2-mini-btn" onClick={() => kick(m.user_id, false)} disabled={busy}>
-                                      Kick
-                                    </button>
-                                    <button type="button" className="halo-btn halo-btn-danger mw2-mini-btn" onClick={() => kick(m.user_id, true)} disabled={busy}>
-                                      Ban
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            </li>
-                          );
-                        })
-                      ) : (
-                        <li className="mw2-roster-row is-me">
-                          <div className="mw2-roster-identity">
-                            <span className="mw2-roster-name">
-                              {formatTaggedName(sessionDisplayName, loadout.callsign.clanTag)}
-                            </span>
-                            <span className="mw2-badge mw2-badge-host">★ Host</span>
-                            {localPlayers > 1 && <span className="mw2-badge mw2-badge-split">{localPlayers}P</span>}
+                    {isTeamMode ? (
+                      <div className="mw2-faction-roster">
+                        <div className="mw2-faction-group mw2-faction-tf141">
+                          <div className="mw2-faction-bar">
+                            <span className="mw2-faction-name">Task Force 141</span>
+                            <span className="mw2-faction-count">{tf141Entries.length}</span>
                           </div>
-                          <div className="mw2-roster-right">
-                            <span className="mw2-roster-state">
-                              <SignalBars active />
-                              Ready
-                            </span>
-                          </div>
-                        </li>
-                      )}
+                          <ul className="mw2-roster-list">
+                            {tf141Entries.map((entry) => renderRosterRow(entry, 'tf141'))}
+                          </ul>
+                        </div>
 
-                      {settings.bots > 0 ? (
-                        <>
-                          {Array.from({ length: visibleBotCount }, (_, idx) => (
-                            <li key={`bot-${idx}`} className="mw2-roster-row is-bot">
-                              <div className="mw2-roster-identity">
-                                <span className="mw2-roster-name">AI Bot {idx + 1}</span>
-                                <span className="mw2-badge mw2-badge-bot">{selectedDifficultyLabel}</span>
-                              </div>
-                              <div className="mw2-roster-right">
-                                <span className="mw2-roster-state">Bot</span>
-                              </div>
-                            </li>
-                          ))}
+                        <div className="mw2-faction-group mw2-faction-spetsnaz">
+                          <div className="mw2-faction-bar">
+                            <span className="mw2-faction-name">Spetsnaz</span>
+                            <span className="mw2-faction-count">{spetsnazEntries.length}</span>
+                          </div>
+                          <ul className="mw2-roster-list">
+                            {spetsnazEntries.length > 0 ? (
+                              spetsnazEntries.map((entry) => renderRosterRow(entry, 'spetsnaz'))
+                            ) : (
+                              <li className="mw2-roster-row is-bot is-bot-summary">
+                                <span className="mw2-roster-name">Waiting for opposing squad…</span>
+                              </li>
+                            )}
+                          </ul>
+                        </div>
+
+                        {(hiddenBotCount > 0 || settings.bots === 0) && (
+                          <ul className="mw2-roster-list">
+                            {hiddenBotCount > 0 && (
+                              <li className="mw2-roster-row is-bot is-bot-summary">
+                                <span className="mw2-roster-name">
+                                  +{hiddenBotCount} more {selectedDifficultyLabel} {hiddenBotCount === 1 ? 'bot' : 'bots'}
+                                </span>
+                              </li>
+                            )}
+                            {settings.bots === 0 && (
+                              <li className="mw2-roster-row is-bot is-bot-summary">
+                                <span className="mw2-roster-name">No bots — friends only</span>
+                              </li>
+                            )}
+                          </ul>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="mw2-faction-roster">
+                        <div className="mw2-ffa-bar">
+                          Free-for-All · Every operator for themselves
+                        </div>
+                        <ul className="mw2-roster-list">
+                          {rosterEntries.map((entry) => renderRosterRow(entry, null))}
                           {hiddenBotCount > 0 && (
                             <li className="mw2-roster-row is-bot is-bot-summary">
                               <span className="mw2-roster-name">
@@ -1051,13 +1204,14 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                               </span>
                             </li>
                           )}
-                        </>
-                      ) : (
-                        <li className="mw2-roster-row is-bot is-bot-summary">
-                          <span className="mw2-roster-name">No bots — friends only</span>
-                        </li>
-                      )}
-                    </ul>
+                          {settings.bots === 0 && (
+                            <li className="mw2-roster-row is-bot is-bot-summary">
+                              <span className="mw2-roster-name">No bots — friends only</span>
+                            </li>
+                          )}
+                        </ul>
+                      </div>
+                    )}
 
                     <div className="mw2-roster-actions">
                       <button
@@ -1103,6 +1257,28 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                         <span className="mw2-pill">{selectedMap.size} · {selectedMap.subtitle}</span>
                         {room && !room.is_host && <span className="mw2-pill mw2-pill-host">Host’s Match</span>}
                       </div>
+                      {canEdit && (
+                        <>
+                          <button
+                            type="button"
+                            className="mw2-map-cycle-btn mw2-map-cycle-prev"
+                            aria-label="Previous map"
+                            disabled={busy}
+                            onClick={() => cycleMap(-1)}
+                          >
+                            ‹
+                          </button>
+                          <button
+                            type="button"
+                            className="mw2-map-cycle-btn mw2-map-cycle-next"
+                            aria-label="Next map"
+                            disabled={busy}
+                            onClick={() => cycleMap(1)}
+                          >
+                            ›
+                          </button>
+                        </>
+                      )}
                       <div className="mw2-map-shot-scrim">
                         <h2>{selectedMap.label}</h2>
                         <p className="mw2-shot-mode">{selectedModeLabel}</p>
@@ -1177,7 +1353,10 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                           type="button"
                           className="mw2-filter-pill"
                           aria-pressed={mapFilter === filter.id}
-                          onClick={() => setMapFilter(filter.id)}
+                          onClick={() => {
+                            playTick();
+                            setMapFilter(filter.id);
+                          }}
                         >
                           {filter.id === 'all' ? `All (${enrichedMaps.length})` : filter.label}
                         </button>
@@ -1268,7 +1447,10 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                       busy={busy}
                       padsConnected={padsConnected}
                       pads={pads}
-                      onChange={setLocalPlayers}
+                      onChange={(next) => {
+                        playTick();
+                        setLocalPlayers(next);
+                      }}
                     />
                   </div>
                 </section>
