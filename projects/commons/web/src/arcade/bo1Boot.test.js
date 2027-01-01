@@ -317,6 +317,18 @@ describe('Black Ops shell boot', () => {
     expect(splashText(status)).toBe(shown);
   });
 
+  it('shows real byte and block progress alongside elapsed time on the loading splash when file plan totals are known', () => {
+    const formatSplashLine = new Function(`${shellSlice('function splashText(text)', 'function stopBootSplash()')}; return formatSplashLine;`)();
+    expect(formatSplashLine('fetching bo1mp.wasm', 7.4, { known: false })).toBe('Loading the game · 7 s');
+    expect(formatSplashLine('fetching bo1mp.wasm', 12.8, {
+      known: true,
+      doneBytes: 120 * 1048576,
+      totalBytes: 360 * 1048576,
+      doneParts: 120,
+      totalParts: 360,
+    })).toBe('Loading the game · 120.0 / 360.0 MB (120/360 blocks) · 12 s');
+  });
+
   it('dispatches a clean Space keydown/keyup pulse only when collapsed and no input or after-panel is active', async () => {
     const code = shellSlice('function pressSkipKey()', 'async function startMatch()');
     const events = [];
@@ -351,5 +363,89 @@ describe('Black Ops shell boot', () => {
     expect(events).toEqual([]);
     make({ keys: { Space: 'KeyJ' } })();
     expect(events).toEqual([['keydown', 'KeyJ']]);
+  });
+
+  it('excludes match=classes and match=prestige from MP boot prefetch, and aborts boot and next-map prefetches on in-game', async () => {
+    const runBootPrefetch = async (query) => {
+      const calls = [];
+      const page = new Function('partsModulePromise', 'params', `
+        var crashed = false, fridgeToken = 't';
+        var boot = { startedAt: 0 };
+        var appendLog = () => {};
+        var form = { elements: { web_game_url: { value: '/arcade/bo1/fridge/game/' }, web_update_url: { value: '' } } };
+        var isSameOriginFridgeUrl = () => true, packMap = () => 'mp_nuked';
+        ${shellSlice('function bootMark(stage, detail)', 'var precompiledWasmUrl = null;')}
+        ${shellSlice('var soloPrefetchStop = null;', '// A crashed game cannot go on.').split('var crashed = false;')[0]}
+        return { start: startSoloFilePrefetch, bootMark };
+      `)(
+        Promise.resolve({ prefetchMapParts: async (opts, signal) => { calls.push({ opts, signal }); } }),
+        new URLSearchParams(query),
+      );
+      page.start();
+      await new Promise((done) => setTimeout(done, 10));
+      return { calls, bootMark: page.bootMark };
+    };
+
+    expect((await runBootPrefetch('mode=mp&match=classes&map=mp_nuked')).calls).toHaveLength(0);
+    expect((await runBootPrefetch('mode=mp&match=prestige&map=mp_nuked')).calls).toHaveLength(0);
+
+    const mpHost = await runBootPrefetch('mode=mp&match=host&map=mp_nuked');
+    expect(mpHost.calls).toHaveLength(1);
+    expect(mpHost.calls[0].opts.mode).toBe('mp');
+    expect(mpHost.calls[0].signal.aborted).toBe(false);
+    mpHost.bootMark('in-game', 'mp_nuked');
+    expect(mpHost.calls[0].signal.aborted).toBe(true);
+
+    expect(shellSlice('function showStopped(', 'stopBootSplash')).toContain('stopSoloFilePrefetch();');
+    expect(shellSlice('function stopSoloFilePrefetch()', 'var crashed = false;')).toContain('nextPrefetchStop.abort()');
+    expect(shellSlice('function resetStartState()', 'function stopLoading(')).toContain('stopSoloFilePrefetch();');
+    expect(shellSlice('function startBootSplash()', 'function showBanner()')).toContain('splashProgress = { known: false');
+    expect(shellSlice('var onModeChange =', 'async function start()')).toContain('bootMark: bootMark');
+  });
+
+  it('prevents overlapping prefetchMap calls from starting stale prefetches and reloads onModeChange without lobbyUrl', async () => {
+    let resolveParts;
+    const partsPromise = new Promise((resolve) => { resolveParts = resolve; });
+    const startedMaps = [];
+    const reloads = [];
+    const assigns = [];
+    let currentLobby = '';
+    const page = new Function('partsModulePromise', 'nativeFetch', 'lobbyUrl', 'window', `
+      var crashed = false, fridgeToken = 't', params = new URLSearchParams('mode=mp&match=host');
+      var boot = { startedAt: 0 };
+      var appendLog = () => {};
+      var form = { elements: { web_game_url: { value: '/arcade/bo1/fridge/game/' }, web_update_url: { value: '' } } };
+      var isSameOriginFridgeUrl = () => true, packMap = () => 'mp_nuked';
+      ${shellSlice('function bootMark(stage, detail)', 'var precompiledWasmUrl = null;')}
+      ${shellSlice('var soloPrefetchStop = null;', '// A crashed game cannot go on.').split('var crashed = false;')[0]}
+      ${shellSlice('var prefetchMap = fridgeToken', 'await matches.runMatch(Module, match, {')}
+      return { startSoloFilePrefetch, prefetchMap, onModeChange, bootMark };
+    `)(
+      partsPromise,
+      () => Promise.resolve({ ok: true }),
+      () => currentLobby,
+      { location: { reload: () => reloads.push(true), assign: (url) => assigns.push(url) } },
+    );
+
+    page.startSoloFilePrefetch();
+    page.prefetchMap('mp_firingrange');
+    page.prefetchMap('mp_villa');
+    resolveParts({
+      prefetchMapParts: async (opts, signal) => {
+        startedMaps.push({ map: opts.map, signal });
+      },
+    });
+    await vi.waitFor(() => expect(startedMaps).toHaveLength(1));
+    expect(startedMaps[0].map).toBe('mp_villa');
+    expect(startedMaps[0].signal.aborted).toBe(false);
+
+    page.bootMark('in-game', 'mp_villa');
+    expect(startedMaps[0].signal.aborted).toBe(true);
+
+    page.onModeChange();
+    expect(reloads).toHaveLength(1);
+    currentLobby = 'https://cozycommons.dev/arcade/bo1/mp-1';
+    page.onModeChange();
+    expect(assigns).toEqual(['https://cozycommons.dev/arcade/bo1/mp-1']);
   });
 });

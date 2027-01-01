@@ -657,7 +657,9 @@ def test_black_ops_rank_syncs_with_its_own_token_only(monkeypatch):
     alice = {"x-profile-token": issue_profile_token("alice-user", "bo1")["token"]}
     bob = {"x-profile-token": issue_profile_token("bob-user", "bo1")["token"]}
     halo = {"x-profile-token": issue_profile_token("alice-user", "halo-ce")["token"]}
-    save = {"base_rev": 0, "files": {"save/progress.bin": base64.b64encode(bytes(39272)).decode("ascii")}}
+    valid_bo1 = bytearray(39272)
+    valid_bo1[7] = 104
+    save = {"base_rev": 0, "files": {"save/progress.bin": base64.b64encode(bytes(valid_bo1)).decode("ascii")}}
 
     assert api.get("/arcade/bo1/profile").status_code == 401
     assert api.put("/arcade/bo1/profile", headers=halo, json=save).status_code == 401

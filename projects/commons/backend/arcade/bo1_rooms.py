@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.requests import HTTPConnection
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from commons_account.routes import current_user
@@ -224,6 +225,7 @@ class Bo1Room:
     status: str = "waiting"
     alone: bool = False
     match_seq: int = 0
+    settings_seq: int = 0
     next_membership_seq: int = 2
     banned: set[str] = field(default_factory=set)
     kicked: dict[str, float] = field(default_factory=dict)
@@ -333,6 +335,7 @@ class Bo1RoomHub(BaseRoomHub):
             "status": room.status,
             "alone": room.closed_to_friends(self.clock()),
             "match_seq": room.match_seq,
+            "settings_seq": room.settings_seq,
             "max_players": s.max_players,
             "member_count": len(members),
             "total_human_players": total_human_players,
@@ -474,11 +477,37 @@ class Bo1RoomHub(BaseRoomHub):
         total = self._total_players(room)
         if total > merged.max_players:
             raise HTTPException(409, f"Cannot reduce room limit to {merged.max_players} with {total} players present.")
+        if merged != room.settings:
+            room.settings_seq += 1
         room.settings = merged
         if not room.members[user_id].relay_connected:
             room.alone = False
         room.touched_at = self.clock()
         return self.serialize(room, viewer_user_id=user_id)
+
+    def room_state_for_member(self, code: str, *, user_id: str) -> dict[str, Any]:
+        room = self._room(code)
+        if user_id in room.banned or user_id not in room.members:
+            raise self._room_not_found()
+        s = room.settings
+        return {
+            "code": room.code,
+            "mode": s.mode,
+            "status": room.status,
+            "match_seq": room.match_seq,
+            "settings_seq": room.settings_seq,
+            "is_host": user_id == room.host_user_id,
+            "total_human_players": self._total_players(room),
+            "settings": {
+                "mode": s.mode,
+                "map": s.map_name,
+                "map_label": MAPS[s.map_name].label,
+                "gametype": s.gametype,
+                "gametype_label": GAMETYPES[s.gametype],
+                "bots": s.bots,
+                "bot_difficulty": s.bot_difficulty,
+            },
+        }
 
     def kick(self, code: str, *, user_id: str, target_user_id: str, ban: bool) -> dict[str, Any]:
         room = self._hosted_room(code, user_id)
@@ -771,6 +800,44 @@ async def rejoin_bo1_room(
     _checked_code(code)
     name = await display_name(state, str(user.id), "Operator")
     return hub.join(code, user_id=str(user.id), name=name, rejoin=True)
+
+
+def _relay_ticket_user(code: str, request: Request) -> str:
+    ticket = (request.headers.get("x-bo1-relay-ticket") or "").strip()
+    claims = verify_bo1_relay_ticket(ticket)
+    if claims is None or claims["room"] != code:
+        raise HTTPException(401, "Valid BO1 relay ticket required.")
+    return str(claims["user_id"])
+
+
+@router.get("/rooms/{code}/state")
+async def get_bo1_room_state(
+    code: str,
+    request: Request,
+    hub: Bo1RoomHub = Depends(bo1_hub),
+):
+    checked = _checked_code(code)
+    uid = _relay_ticket_user(checked, request)
+    return JSONResponse(
+        hub.room_state_for_member(checked, user_id=uid),
+        headers={"Cache-Control": "private, no-store"},
+    )
+
+
+@router.patch("/rooms/{code}/state")
+async def patch_bo1_room_state(
+    code: str,
+    payload: UpdateBo1RoomRequest,
+    request: Request,
+    hub: Bo1RoomHub = Depends(bo1_hub),
+):
+    checked = _checked_code(code)
+    uid = _relay_ticket_user(checked, request)
+    hub.update_settings(checked, user_id=uid, changes=payload.changes())
+    return JSONResponse(
+        hub.room_state_for_member(checked, user_id=uid),
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.get("/rooms/{code}/peers")

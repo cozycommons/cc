@@ -209,7 +209,8 @@ const REPLIES = {
   'POST external/world-one/launch': {url: 'about:blank'},
   'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'POST rooms/ticket': {mode: 'local'}, 'GET head-to-head': {rivals: []},
   'GET player': PLAYER, 'GET players': PLAYERS_ROSTER,
-  'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
+  'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true},
+  'POST bo1/fridge/token': {token: 'bo1f.made-up', expires_at: Math.floor(Date.now() / 1000) + 3600}, 'POST mw3/warm': {ready: true},
   'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},
   'POST minecraft/wake': {ok: true, server: {configured: true, running: true, ready: false, state: 'starting', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
   'GET vault': VAULT, 'POST vault/devices': {...DEVICE, token: 'cozysave_made-up'},
@@ -236,6 +237,8 @@ export function reply(method, path, query, body, origin) {
   if (path.startsWith('players/')) return path.slice(8).toLowerCase() === 'ann' ? PLAYER : PEER_PLAYER;
   if (path === 'profile' || path === 'profile/kids') return {...REPLIES['GET profile'], ...body};
   if (/^web-profiles\/[\w-]+$/.test(path)) return {rev: 1, files: {}};
+  if (/^web-profiles\/[\w-]+\/backups$/.test(path)) return {backups: []};
+  if (/^web-profiles\/[\w-]+\/backups\/\d{1,2}\/restore$/.test(path)) return {rev: 2, files: {}};
   if (/^web-profiles\/[\w-]+\/token$/.test(path)) return {token: 'wp.made-up'};
   if (path === 'sessions' || path === 'guest/sessions') {
     const wanted = [...GAMES, ...ACCOUNT_GAMES].find(entry => entry.id === body.game);

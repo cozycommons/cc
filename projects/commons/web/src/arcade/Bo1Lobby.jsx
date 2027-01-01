@@ -21,8 +21,9 @@ import Bo1Prestige, { keepCopy } from './Bo1Prestige.jsx';
 import { canPrestige, points, rankOf, readProgress, withProgress, xpToPrestige } from '../../../backend/arcade/bo1_web/progress.mjs';
 import Bo1ZombiesOptions from './Bo1ZombiesOptions.jsx';
 import { withControls } from '../../../backend/arcade/bo1_web/controls.mjs';
-import { appendRulesParam, loadZombiesRules, saveZombiesRules } from '../../../backend/arcade/bo1_web/zombies-options.mjs';
-import { readWantsFiles, saveWantsFiles, useBo1Files, useShareFiles } from './bo1Files.js';
+import { appendRulesParam, checkpointRound, loadZombiesRules, saveZombiesRules } from '../../../backend/arcade/bo1_web/zombies-options.mjs';
+import { readSoloRun } from '../../../backend/arcade/bo1_web/match.mjs';
+import { canGetFiles, readWantsFiles, saveWantsFiles, useBo1Files, useShareFiles } from './bo1Files.js';
 import { knowsMap } from '../../../backend/arcade/bo1_web/parts.mjs';
 import './halo-lobby.css';
 import './cod-lobby.css';
@@ -73,8 +74,13 @@ const DEFAULT_META = {
 const DEFAULT_MP_BOTS = 9;
 const DEFAULT_DRAFT = { mode: 'zm', map: 'zombie_theater', gametype: 'zclassic' };
 const DEFAULT_BOT_DIFFICULTY = 'normal';
-// The game cannot play without bots yet. It fills the teams when asked for none, so an older choice of none gets the usual number.
-const botsOf = (settings) => (settings.mode === 'mp' ? settings.bots || DEFAULT_MP_BOTS : 0);
+const SOLO_RUN_KEY = 'cozy-bo1-solo-run';
+// 0 bots is supported for human-only MP rooms; solo/unset MP still defaults to DEFAULT_MP_BOTS.
+const botsOf = (settings) => {
+  if (settings.mode !== 'mp') return 0;
+  const raw = settings.bots;
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.trunc(raw)) : DEFAULT_MP_BOTS;
+};
 
 function modeInfo(meta, modeId) {
   return meta.modes.find((m) => m.id === modeId) || meta.modes[0];
@@ -103,10 +109,10 @@ function snapSettings(meta, settings, patch) {
   const max_players = Math.max(2, Math.min(cap, rawMax));
   const snapped = { mode: info.id, map, gametype, max_players };
   if (info.id !== 'mp') return snapped;
-  const rawBots = modeChanged && patch.bots === undefined ? DEFAULT_MP_BOTS : botsOf({ mode: 'mp', bots: Number(next.bots) });
+  const rawBots = modeChanged && patch.bots === undefined ? DEFAULT_MP_BOTS : botsOf({ mode: 'mp', bots: next.bots });
   return {
     ...snapped,
-    bots: Math.max(1, Math.min(meta.max_bots, rawBots)),
+    bots: Math.max(0, Math.min(meta.max_bots, rawBots)),
     bot_difficulty: next.bot_difficulty || DEFAULT_BOT_DIFFICULTY,
   };
 }
@@ -121,7 +127,7 @@ function playsFrom(gameUrl, api) {
   }
 }
 
-export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, prestige = null, players = 1, localPlayers = 1, friends = false, skipIntro = false, rules = [], name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
+export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = null, isHost = false, classes = false, prestige = null, players = 1, localPlayers = 1, friends = false, skipIntro = false, rules = [], resume = false, name = '', fridge = null, profileToken = '', apiOrigin = '' }) {
   const trimmed = (baseUrl || '').trim();
   if (!trimmed) return null;
   let target;
@@ -149,6 +155,7 @@ export function buildBo1LaunchUrl(baseUrl, { roomCode, wsUrl, mode, settings = n
     if (friends) target.searchParams.set('friends', '1');
     if (skipIntro) target.searchParams.set('skip_intro', '1');
     if (mode === 'zm' && isHost) appendRulesParam(target.searchParams, rules, settings.map);
+    if (mode === 'zm' && isHost && resume && !friends && local === 1 && !rules.length) target.searchParams.set('resume', '1');
   }
   if (mode === 'mp' && settings) {
     target.searchParams.set('gametype', settings.gametype);
@@ -234,7 +241,7 @@ function MatchFields({ meta, settings, bestRounds, disabled, onChange, rules, on
           <Pick
             label="Bots"
             value={botsOf(settings)}
-            options={botOptions(meta.max_bots).filter(({ id }) => id > 0)}
+            options={botOptions(meta.max_bots)}
             disabled={disabled}
             onChange={(bots) => change({ bots: Number(bots) })}
           />
@@ -300,14 +307,15 @@ function ZombiesNote({ room }) {
   return <p>Everyone presses Play. The game starts when all {room.members.length} of you are in.</p>;
 }
 
-function MapFiles({ room, userId, files, onWant }) {
+function MapFiles({ room, settings, mapLabel, userId, files, onWant }) {
   const { percent } = files;
-  const map = room.settings.map_label;
-  const whole = knowsMap(room.settings.map);
-  const behind = room.members.filter((m) => m.user_id !== userId && !m.connected && m.files != null && m.files < 100);
+  const mapId = room ? room.settings.map : settings.map;
+  const map = room ? room.settings.map_label : (mapLabel || settings.map);
+  const whole = knowsMap(mapId);
+  const behind = room ? room.members.filter((m) => m.user_id !== userId && !m.connected && m.files != null && m.files < 100) : [];
   return (
     <>
-      {room.is_host && behind.map((m) => (
+      {room?.is_host && behind.map((m) => (
         <p key={m.user_id}>{m.name} is still getting the map ({m.files}%). You can start now, and they join when it has loaded.</p>
       ))}
       {percent != null && (
@@ -356,7 +364,9 @@ function Bo1Lobby({
   const request = useArcadeRequest(supabase, 'Black Ops 1');
   const mouse = useMouse(request, session, 'bo1');
   const { begin: beginLoad, stamp } = useArcadeLoad(session, 'shooter');
-  const [saved, updateSaved, savedFailed] = useSavedGame(request, 'web-profiles/bo1', session);
+  const [saved, updateSaved, savedFailed, reloadSaved] = useSavedGame(request, 'web-profiles/bo1', session);
+  const [backups, setBackups] = useState([]);
+  const [soloFridgeToken, setSoloFridgeToken] = useState('');
   const bestRounds = useBestRounds(request, session);
   const lastSettings = useRef(null);
   const warmedRef = useRef('');
@@ -517,15 +527,69 @@ function Bo1Lobby({
   const clientUrl = (mode) => meta.client_urls?.[mode] || meta.client_url;
   const noWebGpu = typeof navigator !== 'undefined' && !navigator.gpu;
   const [wantsFiles, setWantsFiles] = useState(readWantsFiles);
+  const soloMpFilesEligible = Boolean(
+    session && !room && settings.mode === 'mp' && fridgeReady && !noWebGpu && !launching
+    && playsFrom(clientUrl('mp'), api) && canGetFiles(),
+  );
+  useEffect(() => {
+    if (!session) setSoloFridgeToken('');
+  }, [session]);
+  useEffect(() => {
+    if (!soloMpFilesEligible || !wantsFiles || soloFridgeToken) return undefined;
+    let cancelled = false;
+    request('bo1/fridge/token', 'POST')
+      .then((res) => { if (!cancelled && res?.token) setSoloFridgeToken(res.token); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [soloMpFilesEligible, wantsFiles, soloFridgeToken, request]);
+
   const files = useBo1Files({
     api,
     wants: wantsFiles,
-    enabled: fridgeReady && !noWebGpu && me && !me.connected && !launching && playsFrom(clientUrl(settings.mode), api),
-    token: room?.fridge?.token,
+    enabled: fridgeReady && !noWebGpu && !launching && playsFrom(clientUrl(settings.mode), api) && (room ? Boolean(me && !me.connected) : settings.mode === 'mp'),
+    token: room?.fridge?.token || (!room && settings.mode === 'mp' ? soloFridgeToken : ''),
+    hasToken: Boolean(room?.fridge?.token || (!room && settings.mode === 'mp')),
     mode: settings.mode,
     map: settings.map,
   });
   useShareFiles({ request, room, userId: session?.user.id, percent: wantsFiles ? files.percent : null });
+
+  const loadBackups = useCallback(async (isCancelled = () => false) => {
+    if (!session || settings.mode !== 'mp' || !liveMeta?.prestige) {
+      if (!isCancelled()) setBackups([]);
+      return;
+    }
+    try {
+      const res = await request('web-profiles/bo1/backups');
+      if (!isCancelled()) setBackups(Array.isArray(res?.backups) ? res.backups : []);
+    } catch {
+      if (!isCancelled()) setBackups([]);
+    }
+  }, [session, settings.mode, liveMeta?.prestige, request]);
+  useEffect(() => {
+    let cancelled = false;
+    loadBackups(() => cancelled);
+    return () => { cancelled = true; };
+  }, [loadBackups]);
+
+  const [, setSoloRunTick] = useState(0);
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === 'visible') setSoloRunTick((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, []);
+
+  const soloResumeRound = (!room && settings.mode === 'zm' && localPlayers === 1 && zombiesRules.length === 0)
+    ? checkpointRound(readSoloRun(typeof localStorage !== 'undefined' ? localStorage : null, settings.map), settings.map)
+    : 0;
+
+  const discardSoloRun = () => {
+    try { localStorage.removeItem(`${SOLO_RUN_KEY}:${settings.map}`); } catch { /* private mode */ }
+    setSoloRunTick((n) => n + 1);
+    setToast('Saved solo run discarded.');
+  };
 
   const roomPath = (id, suffix = '') => `bo1/rooms/${encodeURIComponent(id)}${suffix}`;
 
@@ -616,7 +680,15 @@ function Bo1Lobby({
     await play({ prestige: { from, rev } });
   });
 
-  async function play({ classes = false, prestige = null } = {}) {
+  const restoreBackup = (slot) => run(async () => {
+    await needsClosedGame();
+    await request(`web-profiles/bo1/backups/${encodeURIComponent(slot)}/restore`, 'POST', saved?.rev != null ? { base_rev: saved.rev } : {});
+    await reloadSaved().catch(() => {});
+    await loadBackups();
+    setToast('Restored your rank from backup.');
+  });
+
+  async function play({ classes = false, prestige = null, resume = false } = {}) {
     setError(''); setToast('');
     setLaunching(true);
     const load = beginLoad('bo1');
@@ -653,6 +725,7 @@ function Bo1Lobby({
         friends: Boolean(room) && current.settings.mode === 'zm',
         skipIntro: alone && Boolean(bestRounds[current.settings.map]),
         rules: alone ? zombiesRules : [],
+        resume: alone && localPlayers === 1 && zombiesRules.length === 0 && (resume || soloResumeRound === 0),
         name: current.members?.find((m) => m.user_id === session?.user?.id)?.name || '',
         fridge: current.fridge || null,
         profileToken: profile?.token || '',
@@ -757,7 +830,9 @@ function Bo1Lobby({
               <section className="halo-card" aria-label="Match">
                 <h2>{canEdit ? 'Map select' : 'Lobby'}</h2>
                 {settings.mode === 'mp' && saved && <RankSummary bytes={progress} />}
-                {settings.mode === 'mp' && liveMeta?.prestige && <Bo1Prestige bytes={progress} disabled={busy || cannotPlay} onEnter={enterPrestige} />}
+                {settings.mode === 'mp' && liveMeta?.prestige && (
+                  <Bo1Prestige bytes={progress} backups={backups} disabled={busy || cannotPlay} onEnter={enterPrestige} onRestore={restoreBackup} />
+                )}
                 {canEdit ? (
                   <MatchFields
                     meta={meta}
@@ -789,6 +864,16 @@ function Bo1Lobby({
                     {`: ${pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}`}
                   </p>
                 )}
+                {soloResumeRound > 0 && (
+                  <div className="halo-lobby-actions" role="group" aria-label="Resume solo Zombies">
+                    <button type="button" className="halo-btn halo-btn-primary" onClick={() => play({ resume: true })} disabled={cannotPlay}>
+                      {launching ? 'Opening Black Ops…' : `Resume round ${soloResumeRound}`}
+                    </button>
+                    <button type="button" className="halo-btn" data-agent-confirm onClick={discardSoloRun} disabled={busy || launching}>
+                      Discard saved run
+                    </button>
+                  </div>
+                )}
                 <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={() => play()} disabled={cannotPlay}>
                   {launching ? 'Opening Black Ops…' : `Play ${gameName}`}
                 </button>
@@ -797,7 +882,16 @@ function Bo1Lobby({
                     This browser cannot run Black Ops because WebGPU is unavailable. Try Chrome or Edge on a computer.
                   </p>
                 )}
-                {room && <MapFiles room={room} userId={session.user.id} files={files} onWant={(wants) => setWantsFiles(saveWantsFiles(wants))} />}
+                {(room || settings.mode === 'mp') && (
+                  <MapFiles
+                    room={room}
+                    settings={settings}
+                    mapLabel={modeMaps.find((m) => m.id === settings.map)?.label || settings.map}
+                    userId={session.user.id}
+                    files={files}
+                    onWant={(wants) => setWantsFiles(saveWantsFiles(wants))}
+                  />
+                )}
                 {settings.mode === 'mp'
                   ? <p>Goes straight into the match. The next one starts 30 seconds after it ends.</p>
                   : <ZombiesNote room={room} />}

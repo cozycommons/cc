@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { afterMatch, createAfterPanel } from '../../../backend/arcade/bo1_web/after.mjs';
+import { afterMatch, createAfterPanel, nextMatchNote } from '../../../backend/arcade/bo1_web/after.mjs';
 import { readBoard, scoreboard } from '../../../backend/arcade/bo1_web/board.mjs';
 import { matchReport, matchResult, readProgress } from '../../../backend/arcade/bo1_web/progress.mjs';
 import { createAfterMatch } from '../../../backend/arcade/game_web/cozy-after-match.mjs';
@@ -150,6 +150,11 @@ describe('Black Ops after the match', () => {
     panel.open(null);
     expect(shown.textContent).toContain('Waiting for the host');
     expect(button('Play now').hidden).toBe(true);
+    expect(nextMatchNote({ map: 'mp_firingrange', gametype: 'dom' })).toBe('Next up: Firing Range · Domination');
+    panel.nextMatch({ map: 'mp_firingrange', gametype: 'dom' });
+    expect(shown.textContent).toContain('Next up: Firing Range · Domination');
+    panel.close();
+    expect(shown.querySelector('.bo1-next-match').hidden).toBe(true);
     vi.useRealTimers();
   });
 });

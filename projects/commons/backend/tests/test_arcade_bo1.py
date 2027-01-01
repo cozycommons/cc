@@ -296,16 +296,68 @@ def test_bo1_mp_room_18_player_cap_and_mode_filtering(bo1):
 def test_bo1_bots_are_a_multiplayer_setting(bo1):
     env = bo1()
     host = env.as_user("host")
-    room = host.post("/arcade/bo1/rooms", json={"mode": "mp", "bots": 9, "bot_difficulty": "hard"}).json()
+    room = host.post("/arcade/bo1/rooms", json={"mode": "mp", "bots": 0, "bot_difficulty": "hard"}).json()
     path = f"/arcade/bo1/rooms/{room['code']}"
-    assert (room["settings"]["bots"], room["settings"]["bot_difficulty_label"]) == (9, "Hardened")
+    assert (room["settings"]["bots"], room["settings"]["bot_difficulty_label"]) == (0, "Hardened")
 
+    assert host.patch(path, json={"bots": 9}).json()["settings"]["bots"] == 9
     assert host.patch(path, json={"map": "mp_villa", "gametype": "koth"}).json()["settings"]["bots"] == 9
+    assert host.patch(path, json={"bots": 0}).json()["settings"]["bots"] == 0
     assert host.patch(path, json={"bot_difficulty": "impossible"}).status_code == 400
     assert host.patch(path, json={"bots": 18}).status_code == 422
     assert host.patch(path, json={"mode": "zm"}).json()["settings"]["bots"] == 0
     assert host.patch(path, json={"bots": 3}).status_code == 400
     assert host.post("/arcade/bo1/rooms", json={"mode": "zm", "bots": 2}).status_code == 400
+
+
+def test_bo1_room_state_follows_host_updates_via_relay_ticket(bo1):
+    env = bo1()
+    created = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "mp", "map": "mp_nuked", "gametype": "tdm", "bots": 6}).json()
+    code = created["code"]
+    assert created["settings_seq"] == 0
+
+    alice_ticket = env.as_user("alice").get(f"/arcade/bo1/rooms/{code}").json()["relay"]["ticket"]
+    bob_ticket = env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["relay"]["ticket"]
+    wrong_ticket = issue_bo1_relay_ticket("mp-000000", "alice")["ticket"]
+    outsider_ticket = issue_bo1_relay_ticket(code, "dan")["ticket"]
+
+    # Missing, malformed, or wrong-room tickets fail with 401; non-members get 404.
+    assert env.client.get(f"/arcade/bo1/rooms/{code}/state").status_code == 401
+    assert env.client.get(f"/arcade/bo1/rooms/{code}/state", headers={"X-Bo1-Relay-Ticket": wrong_ticket}).status_code == 401
+    assert env.client.get(f"/arcade/bo1/rooms/{code}/state", headers={"X-Bo1-Relay-Ticket": outsider_ticket}).status_code == 404
+
+    # Both host and guest can read live room state.
+    bob_state = env.client.get(f"/arcade/bo1/rooms/{code}/state", headers={"X-Bo1-Relay-Ticket": bob_ticket})
+    assert bob_state.status_code == 200
+    assert bob_state.headers["cache-control"] == "private, no-store"
+    assert bob_state.json()["settings"]["map"] == "mp_nuked"
+    assert bob_state.json()["is_host"] is False
+    assert bob_state.json()["settings_seq"] == 0
+
+    # Guests cannot patch room state; host can update map/gametype/bots via ticket or lobby PATCH.
+    assert env.client.patch(
+        f"/arcade/bo1/rooms/{code}/state",
+        headers={"X-Bo1-Relay-Ticket": bob_ticket},
+        json={"map": "mp_firingrange"},
+    ).status_code == 403
+
+    patched = env.client.patch(
+        f"/arcade/bo1/rooms/{code}/state",
+        headers={"X-Bo1-Relay-Ticket": alice_ticket},
+        json={"map": "mp_firingrange", "gametype": "dom", "bots": 0},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["settings_seq"] == 1
+    assert patched.json()["settings"]["map"] == "mp_firingrange"
+    assert patched.json()["settings"]["gametype"] == "dom"
+    assert patched.json()["settings"]["bots"] == 0
+
+    # Guest poll immediately sees the host's updated map/mode.
+    bob_next = env.client.get(f"/arcade/bo1/rooms/{code}/state", headers={"X-Bo1-Relay-Ticket": bob_ticket}).json()
+    assert bob_next["settings_seq"] == 1
+    assert bob_next["settings"]["map"] == "mp_firingrange"
+    assert bob_next["settings"]["gametype"] == "dom"
+    assert bob_next["settings"]["bots"] == 0
 
 
 def test_bo1_relay_auth_rejects_missing_invalid_or_foreign_tickets(bo1):

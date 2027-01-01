@@ -31,6 +31,10 @@ COPY projects/commons/backend/arcade/bo1_web/zombies-options.mjs /repo/projects/
 COPY projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2 /repo/projects/commons/backend/arcade/bo1_web/archivo-narrow.woff2
 COPY projects/commons/backend/arcade/bo1_web/quantico.woff2 /repo/projects/commons/backend/arcade/bo1_web/quantico.woff2
 COPY projects/commons/backend/arcade/bo1_web/parts.mjs /repo/projects/commons/backend/arcade/bo1_web/parts.mjs
+COPY projects/commons/backend/arcade/bo1_web/file_plan.json /repo/projects/commons/backend/arcade/bo1_web/file_plan.json
+COPY projects/commons/backend/arcade/bo1_web/guest.mjs /repo/projects/commons/backend/arcade/bo1_web/guest.mjs
+COPY projects/commons/backend/arcade/bo1_web/board.mjs /repo/projects/commons/backend/arcade/bo1_web/board.mjs
+COPY projects/commons/backend/arcade/bo1_web/match.mjs /repo/projects/commons/backend/arcade/bo1_web/match.mjs
 COPY projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs /repo/projects/commons/backend/arcade/game_web/cozy-cs-sens.mjs
 COPY projects/commons/backend/arcade/game_web/cozy-load.css /repo/projects/commons/backend/arcade/game_web/cozy-load.css
 COPY projects/commons/backend/arcade/game_web/cozy-toy.mjs /repo/projects/commons/backend/arcade/game_web/cozy-toy.mjs

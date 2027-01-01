@@ -643,8 +643,7 @@ describe('Black Ops match start', () => {
     expect(line('map=mp_nuked&gametype=tdm&bots=5')).toBe('Nuketown, Team Deathmatch, 5 bots');
     expect(line('map=mp_duga&gametype=dm&bots=3')).toBe('Grid, Free-for-All, 3 bots');
     expect(line('map=mp_villa&gametype=dom&bots=1&players=2')).toBe('Villa, Domination, 1 bot');
-    // The game fills the teams when it gets no number, so the page must not promise a match without bots.
-    expect(line('map=mp_nuked&gametype=tdm&bots=0')).toBe('Nuketown, Team Deathmatch, with bots');
+    expect(line('map=mp_nuked&gametype=tdm&bots=0')).toBe('Nuketown, Team Deathmatch, no bots');
   });
 
   it('loads the map last, after ranked play is on', () => {
@@ -1453,6 +1452,88 @@ describe('Black Ops match start', () => {
       expect(soloSplit.ran).toContain('party_maxlocalplayers 2');
       expect(soloSplit.ran).toContain('splitscreen_playerCount 2');
       expect(soloSplit.ran.at(-1)).toBe('map zombie_theater');
+    });
+  });
+
+  describe('in-place MP map switching and Ranked slot sync', () => {
+    it('switches map, gametype, and bots in-place during the post-match break and prefetches the next map', async () => {
+      const game = fakeGame({ size: 1, states: [10, 0, 0, 0, 10] });
+      const after = Object.assign(fakePanel(), { nextMatches: [], nextMatch(next) { this.nextMatches.push(next); } });
+      const prefetched = [];
+      const marks = [];
+      let check = 0;
+      const running = () => {
+        check += 1;
+        if (check === 4) after.skip = true;
+        return check <= 5;
+      };
+      const roomState = vi.fn(async () => ({
+        mode: 'mp',
+        total_human_players: 2,
+        settings: { mode: 'mp', map: 'mp_firingrange', gametype: 'dom', bots: 0, bot_difficulty: 'hard' },
+      }));
+      await runMatch(game, params('mode=mp&match=host&map=mp_nuked&gametype=tdm&bots=6'), {
+        progress: await openProgress({ storage: memoryStorage() }),
+        after,
+        sleep: async () => {},
+        running,
+        bootMark: (stage, detail) => marks.push([stage, detail]),
+        roomState,
+        prefetchMap: (map) => prefetched.push(map),
+      });
+      expect(marks).toEqual([['in-game', 'mp_nuked'], ['in-game', 'mp_firingrange']]);
+      expect(prefetched).toEqual(['mp_firingrange']);
+      expect(after.nextMatches).toEqual([expect.objectContaining({ map: 'mp_firingrange', gametype: 'dom', bots: 0 })]);
+      expect(game.ran.filter((line) => line.startsWith('map '))).toEqual(['map mp_nuked', 'map mp_firingrange']);
+      expect(game.ran).toContain('g_gametype dom');
+      expect(game.ran).toContain('set bot_friends 0');
+      expect(game.ran).toContain('set bot_enemies 0');
+      expect(game.ran).toContain('set bot_difficulty hard');
+    });
+
+    it('falls back cleanly to full reload via onModeChange when the host switches MP to Zombies', async () => {
+      const game = fakeGame({ size: 1, states: [10, 0, 0, 0] });
+      const uploads = vi.fn(async () => {});
+      const progress = { read: () => new Uint8Array(0), write() {}, upload: uploads, stopped: () => false };
+      const modeChanged = vi.fn();
+      const after = fakePanel();
+      await runMatch(game, params('mode=mp&match=host&map=mp_nuked&gametype=tdm&bots=6'), {
+        progress,
+        after,
+        sleep: async () => {},
+        running: forChecks(10),
+        roomState: async () => ({ mode: 'zm', settings: { mode: 'zm', map: 'zombie_theater' } }),
+        onModeChange: modeChanged,
+      });
+      expect(modeChanged).toHaveBeenCalledTimes(1);
+      expect(uploads).toHaveBeenCalled();
+      expect(game.ran.filter((line) => line.startsWith('map '))).toEqual(['map mp_nuked']);
+    });
+
+    it('isolates Ranked profile storage and endpoint from Combat Training', async () => {
+      const storage = memoryStorage();
+      const seenUrls = [];
+      const rankedBytes = save({ xp: 8000, prestige: 1 });
+      const ctBytes = save({ xp: 1000, prestige: 0 });
+      const ct = await openProgress({
+        storage,
+        token: 'wp.ct',
+        request: async () => Response.json({ user_key: 'u1', rev: 1, files: { 'save/progress.bin': textOf(ctBytes) } }),
+      });
+      const ranked = await openProgress({
+        storage,
+        token: 'wp.ranked',
+        ranked: true,
+        request: async (options) => {
+          seenUrls.push(options.method || 'GET');
+          return Response.json({ user_key: 'u1', rev: 2, files: { 'save/progress.bin': textOf(rankedBytes) } });
+        },
+      });
+      expect(ct.read()).toEqual(ctBytes);
+      expect(ranked.read()).toEqual(rankedBytes);
+      expect(storage.getItem('cozy-bo1-progress:u1')).toBe(textOf(ctBytes));
+      expect(storage.getItem('cozy-bo1-ranked-progress:u1')).toBe(textOf(rankedBytes));
+      expect(seenUrls).toEqual(['GET']);
     });
   });
 });
