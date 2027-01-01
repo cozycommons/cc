@@ -1,5 +1,4 @@
 import PokeGame from './PokeGame.jsx';
-import { FishBlob } from './Blobs.jsx';
 import { FishGuidance } from './Evidence.jsx';
 import { fishCurves, fishPlan } from './fish.js';
 import { Segmented, toC } from '../sousvide/SousVideApp.jsx';
@@ -37,7 +36,7 @@ function Help({ form }) {
 }
 
 const game = {
-  id: 'fish', food: 'fish', name: 'Whole roast fish', Blob: FishBlob, Choices, Help,
+  id: 'fish', food: 'fish', name: 'Whole roast fish', Choices, Help,
   form: { cut: 'whole', mm: CUTS[0].mm, doneF: 145 },
   clean: ({ cut, mm, doneF }) => ({ cut, mm, doneF }),
   size: { min: MM_PER_IN / 2, max: 2 * MM_PER_IN },
@@ -49,7 +48,7 @@ const game = {
   curves: fishCurves,
   firstPoke: 0.6, // of the earliest it could be ready; later adds little
   againMin: 3,
-  warn: ({ doneF }) => (doneF < 145 ? '⚠️ Below the FDA’s 145°F. Prep and safety' : null),
+  warn: ({ doneF }) => (doneF < 145 ? 'Below the FDA’s 145°F. Prep and safety' : null),
   lines: {
     raw: ['i’m literally sushi rn', 'let me cook', 'no thoughts just 425°', 'it’s giving sauna'],
     near: ['lowkey almost him', 'chat, am i cooked?'],

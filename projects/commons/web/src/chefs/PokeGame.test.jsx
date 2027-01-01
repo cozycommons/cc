@@ -88,13 +88,13 @@ it('keeps cooking through a reload, as it was started, and rings the phone at th
 it('remembers the food, one tap an eighth of an inch, and starts an opened fish thinner', () => {
   const first = render(<FishApp />);
   tap('Thicker');
-  expect(screen.getByText('1 ⅝″')).toBeInTheDocument();
+  expect(screen.getByText('1 5/8″')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('radio', { name: 'Opened flat' }));
-  expect(screen.getByText('¾″')).toBeInTheDocument();
+  expect(screen.getByText('3/4″')).toBeInTheDocument();
   expect(screen.getByText(/from the side/)).toBeInTheDocument();
   first.unmount();
   render(<FishApp />);
-  expect(screen.getByText('¾″')).toBeInTheDocument();
+  expect(screen.getByText('3/4″')).toBeInTheDocument();
 });
 
 it('says so up front when the doneness is below the official one', () => {

@@ -1,5 +1,4 @@
 import PokeGame from './PokeGame.jsx';
-import { SteakBlob } from './Blobs.jsx';
 import Doneness from './Doneness.jsx';
 import { BeefGuidance } from './Evidence.jsx';
 import { FIRST_SIDE_S, FLIP_S, frozenCurves, frozenPlan } from './frozen.js';
@@ -46,7 +45,7 @@ function Help({ form }) {
 }
 
 const game = {
-  id: 'frozen', food: 'steak', name: 'Steak from frozen', Blob: SteakBlob, Choices, Help, cue, frozen: true,
+  id: 'frozen', food: 'steak', name: 'Steak from frozen', Choices, Help, cue, frozen: true,
   form: { mm: MM_PER_IN, target: 54.5 },
   clean: ({ mm, target }) => ({ mm, target }),
   size: { min: 5 * EIGHTH, max: 2 * MM_PER_IN },
@@ -66,7 +65,7 @@ const game = {
   firstPoke: 0.9, // of the earliest it could be ready; before that the middle is often still frozen
   blindPoke: 2 * BROWN_S / 60 + 15, // Cook's Illustrated took 18 to 22 minutes in the oven
   againMin: 1,
-  warn: ({ target }) => (target < USDA_C ? '⚠️ Below USDA’s 145°F. Prep and safety' : null),
+  warn: ({ target }) => (target < USDA_C ? 'Below USDA’s 145°F. Prep and safety' : null),
   lines: {
     raw: ['brrr. bro is so frozen', 'let him cook', 'sizzle arc unlocked', 'it’s giving ice age'],
     near: ['lowkey almost him', 'chat, am i cooked?'],
