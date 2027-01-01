@@ -8,6 +8,7 @@ import zlib
 
 from types import SimpleNamespace
 
+from gotrue.errors import AuthApiError
 import pytest
 from fastapi.testclient import TestClient
 
@@ -18,7 +19,9 @@ from arcade.web_profiles import (
     ProfileConflict,
     WebProfileStore,
     issue_profile_token,
+    verify_profile_token,
 )
+from tests.jwt_helpers import JwtTestIssuer
 from tests.test_arcade_web_shares import API, PLAYER, _make_app
 
 
@@ -227,3 +230,74 @@ def test_bo1_daily_backup_list_and_restore_routes(monkeypatch):
     current = api.get("/arcade/web-profiles/bo1").json()
     assert current["rev"] == 4
     assert current["files"] == {"save/progress.bin": _b64(day1_save)}
+
+
+def test_web_profile_token_allows_live_test_accounts_and_rejects_revoked_anon_and_cli(monkeypatch):
+    issuer = JwtTestIssuer()
+    tester_id = "44444444-4444-4444-8444-444444444444"
+    anon_id = "55555555-5555-4555-8555-555555555555"
+    tester_email = "sleepy-otter@testers.cozycommons.invalid"
+    live_users = {
+        tester_id: SimpleNamespace(
+            id=tester_id,
+            email=tester_email,
+            is_anonymous=False,
+            app_metadata={"commons_test_account": True},
+        ),
+        anon_id: SimpleNamespace(
+            id=anon_id,
+            email=None,
+            is_anonymous=True,
+            app_metadata={},
+        ),
+    }
+    revoked: set[str] = set()
+    token_to_uid: dict[str, str] = {}
+
+    def fake_get_user(token: str):
+        uid = token_to_uid.get(token)
+        if not uid or uid in revoked:
+            raise AuthApiError("session not found", 401, None)
+        return SimpleNamespace(user=live_users[uid])
+
+    env = _make_app(monkeypatch, origin=PLAYER)
+    env.app.state.supabase_jwt = issuer.verifier()
+    env.app.state.mcp_supabase = SimpleNamespace(auth=SimpleNamespace(get_user=fake_get_user))
+    env.app.state.arcade_web_profiles = WebProfileStore(env.client)
+    env.app.dependency_overrides[store] = lambda: SimpleNamespace(display_name=lambda _uid: "Sleepy Otter")
+    api = TestClient(env.app, base_url=API)
+
+    tester_headers = issuer.auth_header(
+        tester_id,
+        email=tester_email,
+        app_metadata={"commons_test_account": True},
+    )
+    token_to_uid[tester_headers["Authorization"][7:]] = tester_id
+
+    minted = api.post("/arcade/web-profiles/bo1-ranked/token", headers=tester_headers)
+    assert minted.status_code == 200, minted.text
+    assert minted.headers["cache-control"] == "no-store"
+    tok = minted.json()["token"]
+    assert tok.startswith("wp.")
+    claims = verify_profile_token(tok, expected_game="bo1-ranked")
+    assert claims is not None and claims["user_id"] == tester_id
+    assert api.get("/arcade/bo1/profile/ranked", headers={"x-profile-token": tok}).status_code == 200
+
+    # Revoked test account session is rejected immediately with 401.
+    revoked.add(tester_id)
+    assert api.post("/arcade/web-profiles/bo1-ranked/token", headers=tester_headers).status_code == 401
+
+    # Anonymous users (both local JWT and live auth user) are rejected with 403.
+    anon_jwt_headers = issuer.auth_header(anon_id, is_anonymous=True)
+    token_to_uid[anon_jwt_headers["Authorization"][7:]] = anon_id
+    assert api.post("/arcade/web-profiles/bo1-ranked/token", headers=anon_jwt_headers).status_code == 403
+
+    anon_live_headers = issuer.auth_header(anon_id, is_anonymous=False)
+    token_to_uid[anon_live_headers["Authorization"][7:]] = anon_id
+    assert api.post("/arcade/web-profiles/bo1-ranked/token", headers=anon_live_headers).status_code == 403
+
+    # CLI tokens are rejected with 401.
+    assert api.post(
+        "/arcade/web-profiles/bo1-ranked/token",
+        headers={"Authorization": "Bearer czc_notallowed"},
+    ).status_code == 401

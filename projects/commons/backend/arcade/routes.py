@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from commons_account.routes import current_user, current_user_live, require_live_user
+from commons_account.routes import current_user, current_user_live, current_user_live_arcade, require_live_user
 from commons_roles import user_role
 from cli_auth.auth import CliIdentity
 from test_accounts.routes import commons_origin
@@ -1399,10 +1399,10 @@ async def put_web_profile(
 @router.post("/web-profiles/{game_id}/token")
 def create_web_profile_token(
     game_id: str,
-    user=Depends(current_user_live),
+    user=Depends(current_user_live_arcade),
     state: Store = Depends(store),
 ):
-    require_live_user(user)
+    require_live_user(user, allow_test_accounts=True)
     if not controls.GAME_ID.match(game_id):
         raise HTTPException(400, "Invalid game")
     display_name = state.display_name(str(user.id))
