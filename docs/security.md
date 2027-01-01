@@ -192,8 +192,9 @@ and every `*_CREDENTIALS_KEY`.
   younger release only as a reviewed security exception.
 - Pin actions by commit SHA.
 - Dependabot, secret scanning with push protection, and CodeQL (extended suite)
-  are enabled on the repository. Fix their findings; never dismiss one without a
-  written reason.
+  are enabled on the repository. CodeQL runs after merge, not on PRs: each push to
+  `main` scans the languages it changed, and a weekly run scans them all. Fix
+  their findings; never dismiss one without a written reason.
 - Dependabot alerts stay on, but its automatic security-fix PRs are off: they
   open as soon as a fix is published, and Dependabot's `cooldown` setting does
   not apply to them, so every one failed the seven-day age check. Instead a
