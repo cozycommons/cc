@@ -57,10 +57,19 @@ export default function Science() {
           <h2 className="cc-h3">Reverse sear and carryover</h2>
           <p>The <a href="https://www.omahasteaks.com/blog/how-to-reverse-sear-a-steak/">low oven and hot pan technique</a> comes
             from cooking practice. Our <a href={backend + '/chefs/roast.py'}>oven model</a> estimates the pull temperature.
-            It treats the surface as wet throughout the oven stage. In a hot oven the surface dries, so we can
-            predict too much time and too thin a gray band beneath the crust.</p>
+            It treats the surface as wet throughout the oven stage. In a hot oven the surface dries, and we
+            predict far too much time. From 300°F we show only the temperature to pull at.</p>
           <p>We simulate both faces searing at once. Pan contact varies, and our <a href={experiments + '/data/SOURCES.md#sear-and-rest'}>sear measurements</a> don’t
             track the center through a full rest. The predicted peak and its timing remain uncertain.</p>
+        </section>
+        <section>
+          <span className="cc-label">Model estimate</span>
+          <h2 className="cc-h3">Why does the fish want to be poked?</h2>
+          <p>Before the first reading we only know the thickness, and ovens, pans and fish vary a lot. So we simulate
+            60 to 90 possible cooks. Your reading rules out the ones that don’t match.</p>
+          <p>In simulated cooks, one reading cut the typical miss from about 2½ minutes to under 1 for a 1½″ fish. We
+            haven’t tested that in a real kitchen yet.</p>
+          <p><a href={pages + '/poke.js'}>How a reading changes the time</a></p>
         </section>
         <section>
           <span className="cc-label">Measured cooks</span>

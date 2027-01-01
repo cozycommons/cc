@@ -71,7 +71,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `chefs/store.py` | A signed-in cook's logged cooks (`chefs_cooks`, migration 0099) |
 | `chefs/routes.py` | `/chefs/roast/plan`, `/chefs/roast/forecast`, `/chefs/roast/tune`, `/chefs/cooks` |
 
-`projects/commons/web/src/chefs/frozen.js` plans a steak from frozen in the browser at `/chefs/frozen`, and `fish.js` a whole roast fish at `/chefs/fish`. Neither has an API.
+`projects/commons/web/src/chefs/frozen.js` plans a steak from frozen in the browser at `/chefs/frozen`, and `fish.js` a whole roast fish at `/chefs/fish`. Both are the poke game in `PokeGame.jsx`, which `poke.js` re-times from each thermometer reading. Neither has an API.
 
 `/chefs/science` shows the sources and model limits.
 
