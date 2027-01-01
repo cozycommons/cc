@@ -2,7 +2,7 @@ import { Evidence } from '../chefs/Evidence.jsx';
 import React, { Suspense, use, useDeferredValue, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { getUrl } from '../api.js';
-import PixelKitchen, { pointAt } from './PixelKitchen.jsx';
+import PixelKitchen, { KitchenScene, pointAt } from './PixelKitchen.jsx';
 import { Burst, Sprite } from './Sprites.jsx';
 import {
   bridgeHere, canBluetooth, connectBluetooth, connectBridge, disconnect, offProbe, readProbe, reconnectBluetooth, subscribeProbe,
@@ -734,7 +734,10 @@ function Answer({ form, stale, cook, readings, party, picked, onPick, eatAt, onE
   );
   const schedule = <Schedule id={id} row={row} form={form} plan={p} cook={cook} readings={readings} party={party}
     eatAt={eatAt} onEatAt={onEatAt} onEnd={onEnd} onReading={onReading} />;
-  return (
+  return (<>
+    <KitchenScene plan={p} strategy={id} startedAt={cook?.startedAt} target={form.target} sear={form.sear}
+      cut={{ id: form.cut.id, mm: form.mm, bone: form.cut.shape === 'slab' ? p.steak.bone : 'none' }}
+      label={cook ? 'Your steak in the bath now, in a pixel kitchen with a sleeping cat' : 'The whole cook in a pixel kitchen: bath, pan, then rest'} />
     <section className={`sv-answer${cook ? ' is-cooking' : ''}${stale ? ' is-stale' : ''}`} aria-label="What to do" aria-busy={stale}>
       {!cook && <Segmented label="Method" showLabel={false} className="sv-methods" value={id} onChange={onPick}
         items={STRATEGIES.map((s) => ({
@@ -763,7 +766,7 @@ function Answer({ form, stale, cook, readings, party, picked, onPick, eatAt, onE
         ? <p className="cc-help sv-answer__safe">{safe.text}</p>
         : <p className="cc-notice cc-notice--error" role="alert">{safe.text}</p>)}
     </section>
-  );
+  </>);
 }
 
 function CoreChart({ trace, target }) {
@@ -1338,7 +1341,9 @@ export default function SousVideApp() {
   const toPlan = cook ? 'cooking' : 'plan';
 
   const body = {
-    steak: (
+    steak: (<>
+      <KitchenScene start={form.start} target={target} sear={form.sear} cut={{ id: cut.id, mm: form.mm, bone: slab ? form.bone : 'none' }}
+        label={`${cut.name} in the pot, in a pixel kitchen with a sleeping cat`} />
       <section className="sv-form sv-form--steak" aria-label="Steak">
         <div className="sv-form__col">
           <Segmented label="Cut" className="sv-cuts" value={cut.id} onChange={pickCut}
@@ -1369,7 +1374,7 @@ export default function SousVideApp() {
           </details>
         </div>
       </section>
-    ),
+    </>),
     cook: (
       <section className="sv-form sv-form--cook" aria-label="Cook">
         <Segmented label="Doneness" className="sv-tiles" value={target} onChange={set('target')}

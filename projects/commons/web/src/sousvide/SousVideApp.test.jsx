@@ -111,6 +111,17 @@ describe('Sous vide', () => {
     expect(screen.queryByText(/Original plan for pull/)).toBeNull();
   });
 
+  it('shows the pixel kitchen on the steak, plan and cooking screens', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => PLAN })));
+    await act(async () => { render(<SousVideApp />); });
+    const kitchen = () => screen.getByRole('img', { name: /pixel kitchen/ }).getAttribute('aria-label');
+    expect(kitchen()).toContain('in the pot');
+    await toPlan();
+    expect(kitchen()).toContain('The whole cook');
+    await tap('Start cook');
+    expect(kitchen()).toContain('in the bath now');
+  });
+
   it('formats temperatures, thickness and durations for a US kitchen', () => {
     expect([fmtF(54.5), fmtInches(38), fmtMinutes(18.8), fmtMinutes(152)]).toEqual(['130°F', '1.5″', '19 min', '2 h 32']);
     expect([0.4, 1.6, 9.5, 14.7, 30].map(fmtDepth)).toEqual(['none', '1/16″', '⅜″', '9/16″', '1 3/16″']);
