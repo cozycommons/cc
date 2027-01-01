@@ -3,13 +3,15 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const session = { user: { id: 'u-host' }, access_token: 'jwt' };
-const supabase = { auth: { getSession: async () => ({ data: { session } }) } };
+const DEFAULT_SESSION = { user: { id: 'u-host', email: 'mango@example.test', user_metadata: { full_name: 'Crispy Mango' } }, access_token: 'jwt' };
+let currentSession = DEFAULT_SESSION;
+const supabase = { auth: { getSession: async () => ({ data: { session: currentSession } }) } };
 vi.mock('../contexts/SupabaseContext', () => ({ useSupabase: () => ({ supabase }) }));
-vi.mock('./useArcadeSession.js', () => ({ useArcadeSession: () => session }));
+vi.mock('./useArcadeSession.js', () => ({ useArcadeSession: () => currentSession }));
 vi.mock('../api', () => ({ getUrl: () => 'https://api.example.test' }));
 
 import Mw2Lobby, { MW2_MAPS, buildMw2LaunchUrl } from './Mw2Lobby.jsx';
+import { formatTaggedName } from './mw2Loadout.js';
 
 const META = {
   game: 'mw2',
@@ -117,6 +119,7 @@ describe('Mw2Lobby', () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
+    currentSession = DEFAULT_SESSION;
   });
 
   it('builds a safe /arcade/mw2/web/ launch URL with query params and fragment-only Fridge token', () => {
@@ -127,7 +130,7 @@ describe('Mw2Lobby', () => {
       isHost: true,
       players: 2,
       localPlayers: 2,
-      name: 'Ghost',
+      name: '[COZY] Ghost',
       fridge: {
         token: 'mw2f.secret.sig',
         game_url: 'https://api.example.test/arcade/mw2/fridge/game/',
@@ -152,55 +155,58 @@ describe('Mw2Lobby', () => {
     expect(hash.get('fridge_token')).toBe('mw2f.secret.sig');
     expect(hash.get('web_game_url')).toBe('https://api.example.test/arcade/mw2/fridge/game/');
     expect(hash.get('web_update_url')).toBe('https://api.example.test/arcade/mw2/fridge/update/');
-    expect(hash.get('name')).toBe('Ghost');
+    expect(hash.get('name')).toBe('[COZY] Ghost');
     expect(buildMw2LaunchUrl('javascript:alert(1)', { roomCode: 'mw2-1', wsUrl: 'wss://x' })).toBeNull();
   });
 
-  it('shows the map spotlight, clean readiness status, mode cards, and all 16 map cards with quick filters', async () => {
+  it('renders the 2009 left-rail menu, live pre-game lobby roster, callsign header, and real .webp map preview', async () => {
     serve(makeRoom(true));
     open('/arcade/mw2');
 
-    const spotlight = await screen.findByRole('region', { name: 'Selected match' });
-    expect(within(spotlight).getByRole('heading', { name: 'Rust' })).toBeInTheDocument();
-    expect(within(spotlight).getByText('Tiny desert oil yard built for nonstop 1v1s and quickscopes.')).toBeInTheDocument();
-    expect(within(spotlight).getByText('Team Deathmatch · 6 Regular bots · 1 player')).toBeInTheDocument();
-    expect(await within(spotlight).findByText('Ready to play')).toBeInTheDocument();
-    expect(screen.queryByText(/Xbox 360 TU6 WebGPU port/i)).toBeNull();
-    expect(screen.queryByText(/mw2-360/)).toBeNull();
-    expect(screen.queryByText(/stand-in engine/i)).toBeNull();
+    // Left-rail navigation has all 8 iconic MW2 items + Start Match + readiness status.
+    const nav = await screen.findByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    expect(within(nav).getByRole('heading', { level: 1, name: 'Modern Warfare 2' })).toBeInTheDocument();
+    const tablist = within(nav).getByRole('tablist', { name: 'Modern Warfare 2 menu' });
+    expect(within(tablist).getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      'Lobby',
+      'Map & Mode',
+      'Match Rules',
+      'Create a Class',
+      'Killstreaks',
+      'Callsign',
+      'Controls',
+      'PC App',
+    ]);
+    expect(within(tablist).getByRole('tab', { name: 'Lobby' })).toHaveAttribute('aria-selected', 'true');
+    expect(await within(nav).findByText('Ready to play')).toBeInTheDocument();
 
-    // All 4 visual mode cards with plain-English descriptions.
-    const modeGroup = screen.getByRole('radiogroup', { name: 'Game mode' });
-    expect(within(modeGroup).getAllByRole('radio')).toHaveLength(4);
-    expect(within(modeGroup).getByRole('radio', { name: /Team Deathmatch/i })).toBeChecked();
-    expect(within(modeGroup).getByText('Capture and hold A, B, and C flags.')).toBeInTheDocument();
+    // Callsign + loadout header card above the fold.
+    const callsignBar = screen.getByRole('region', { name: 'Your callsign and loadout' });
+    expect(within(callsignBar).getByText('TASK FORCE')).toBeInTheDocument();
+    expect(within(callsignBar).getByText('Crispy Mango')).toBeInTheDocument();
+    expect(within(callsignBar).getByText(/Class 1 \(Assault\) · ACR \/ Sleight of Hand \/ Stopping Power \/ Commando/)).toBeInTheDocument();
+    expect(within(callsignBar).getByText('3 UAV · 7 Harrier Strike · 25 Tactical Nuke')).toBeInTheDocument();
 
-    // All 16 map cards render under All (16) and filter cleanly.
-    const mapGroup = screen.getByRole('radiogroup', { name: 'Map' });
-    const allCards = within(mapGroup).getAllByRole('radio');
-    expect(allCards).toHaveLength(16);
-    expect(within(mapGroup).getByRole('radio', { name: /Rust/i })).toBeChecked();
+    // Live Pre-Game Lobby roster with human row + 6 dimmed AI Bot fill rows.
+    const roster = screen.getByRole('region', { name: 'Pre-Game Lobby' });
+    expect(within(roster).getByRole('heading', { name: 'Pre-Game Lobby · 7 / 18' })).toBeInTheDocument();
+    expect(within(roster).getByText('Crispy Mango')).toBeInTheDocument();
+    expect(within(roster).getByText('AI Bot 1')).toBeInTheDocument();
+    expect(within(roster).getByText('AI Bot 6')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Fan Favorites' }));
-    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(6);
+    // Loading-screen style map preview card with real .webp image.
+    const preview = screen.getByRole('region', { name: 'Selected match' });
+    expect(within(preview).getByRole('heading', { name: 'Rust' })).toBeInTheDocument();
+    const img = within(preview).getByRole('img', { name: 'Rust map preview' });
+    expect(img.getAttribute('src')).toMatch(/mw2-map-rust\.webp/);
+    expect(within(preview).getByText('Team Deathmatch · 6 Regular bots · 1 player')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Small' }));
-    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(2);
-    expect(within(mapGroup).getByRole('radio', { name: /Rust/i })).toBeInTheDocument();
-    expect(within(mapGroup).getByRole('radio', { name: /Scrapyard/i })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Large' }));
-    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(5);
-
-    fireEvent.click(screen.getByRole('button', { name: 'All (16)' }));
-    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(16);
-
-    // Preload map button triggers POST /arcade/mw2/fridge/warm.
-    fireEvent.click(screen.getByRole('button', { name: 'Preload map' }));
+    // Preload map button in rail triggers POST /arcade/mw2/fridge/warm.
+    fireEvent.click(within(nav).getByRole('button', { name: 'Preload map' }));
     await waitFor(() => expect(calls).toContainEqual(['POST', 'mw2/fridge/warm', { map: 'mp_rust' }]));
   });
 
-  it('configures mode, map, bots, skill, and split-screen via visual controls and launches via Play Now', async () => {
+  it('navigates Map & Mode (16 .webp thumbnails + filters) and Match Rules, then launches via Start Match', async () => {
     const created = makeRoom(true, {
       settings: {
         map: 'mp_highrise',
@@ -216,27 +222,40 @@ describe('Mw2Lobby', () => {
     serve(created);
     const navigateTo = open('/arcade/mw2');
 
-    const mapGroup = await screen.findByRole('radiogroup', { name: 'Map' });
-    fireEvent.click(within(mapGroup).getByRole('radio', { name: /Highrise/i }));
+    // Jump to Map & Mode via the Lobby preview quick button.
+    fireEvent.click(await screen.findByRole('button', { name: 'Change Map' }));
 
-    const spotlight = screen.getByRole('region', { name: 'Selected match' });
-    expect(within(spotlight).getByRole('heading', { name: 'Highrise' })).toBeInTheDocument();
-    expect(within(spotlight).getByText('Twin office towers, rooftop helipad, and cross-map sniper sightlines.')).toBeInTheDocument();
-
-    const modeGroup = screen.getByRole('radiogroup', { name: 'Game mode' });
+    const modeGroup = await screen.findByRole('radiogroup', { name: 'Game mode' });
+    expect(within(modeGroup).getAllByRole('radio')).toHaveLength(4);
+    expect(within(modeGroup).getByRole('radio', { name: /Team Deathmatch/i })).toBeChecked();
     fireEvent.click(within(modeGroup).getByRole('radio', { name: /Search & Destroy/i }));
 
-    const botsGroup = screen.getByRole('radiogroup', { name: 'AI Bots' });
+    const mapGroup = screen.getByRole('radiogroup', { name: 'Map' });
+    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(16);
+    expect(within(mapGroup).getAllByRole('presentation').length).toBeGreaterThanOrEqual(16);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fan Favorites' }));
+    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(6);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Small' }));
+    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(2);
+    expect(within(mapGroup).getByRole('radio', { name: /Rust/i })).toBeInTheDocument();
+    expect(within(mapGroup).getByRole('radio', { name: /Scrapyard/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Large' }));
+    expect(within(mapGroup).getAllByRole('radio')).toHaveLength(5);
+
+    fireEvent.click(screen.getByRole('button', { name: 'All (16)' }));
+    fireEvent.click(within(mapGroup).getByRole('radio', { name: /Highrise/i }));
+
+    // Switch to Match Rules via left rail.
+    fireEvent.click(screen.getByRole('tab', { name: 'Match Rules' }));
+
+    const botsGroup = await screen.findByRole('radiogroup', { name: 'AI Bots' });
     expect(within(botsGroup).getAllByRole('radio').map((el) => el.textContent)).toEqual(['None', '1', '2', '4', '6', '8', '10']);
-    fireEvent.click(within(botsGroup).getByRole('radio', { name: '1' }));
-    expect(within(spotlight).getByText('Search & Destroy · 1 Regular bot · 1 player')).toBeInTheDocument();
-    fireEvent.click(within(botsGroup).getByRole('radio', { name: '2' }));
-    expect(within(spotlight).getByText('Search & Destroy · 2 Regular bots · 1 player')).toBeInTheDocument();
     fireEvent.click(within(botsGroup).getByRole('radio', { name: 'None' }));
 
-    expect(within(spotlight).getByText('Search & Destroy · No bots · Friends only')).toBeInTheDocument();
-
-    // Bot Skill items disable cleanly when None is selected.
+    // Bot Skill disables cleanly when None is selected.
     const skillGroup = screen.getByRole('radiogroup', { name: 'Bot Skill' });
     for (const item of within(skillGroup).getAllByRole('radio')) {
       expect(item).toHaveAttribute('data-disabled');
@@ -244,11 +263,19 @@ describe('Mw2Lobby', () => {
 
     const splitGroup = screen.getByRole('radiogroup', { name: 'Players on this screen' });
     fireEvent.click(within(splitGroup).getByRole('radio', { name: '2P Split' }));
-    expect(within(spotlight).getByText('Search & Destroy · No bots · 2 players')).toBeInTheDocument();
 
-    const playBtn = screen.getByRole('button', { name: 'Play Now' });
-    await waitFor(() => expect(playBtn).toBeEnabled());
-    fireEvent.click(playBtn);
+    // Return to Lobby to verify live preview & bot-free roster.
+    fireEvent.click(screen.getByRole('tab', { name: 'Lobby' }));
+    const preview = await screen.findByRole('region', { name: 'Selected match' });
+    expect(within(preview).getByRole('heading', { name: 'Highrise' })).toBeInTheDocument();
+    expect(within(preview).getByRole('img', { name: 'Highrise map preview' }).getAttribute('src')).toMatch(/mw2-map-highrise\.webp/);
+    expect(within(preview).getByText('Search & Destroy · No bots · 2 players')).toBeInTheDocument();
+    expect(screen.getByText('No bots — friends only')).toBeInTheDocument();
+
+    const nav = screen.getByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    const startBtn = within(nav).getByRole('button', { name: 'Start Match' });
+    await waitFor(() => expect(startBtn).toBeEnabled());
+    fireEvent.click(startBtn);
 
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(calls).toContainEqual([
@@ -270,18 +297,79 @@ describe('Mw2Lobby', () => {
     expect(launched.searchParams.get('splitscreen')).toBe('1');
   });
 
+  it('customizes Create a Class, Pick-3 Killstreaks, and Callsign with live [CLAN] tag carried into #name=', async () => {
+    serve(makeRoom(true));
+    const navigateTo = open('/arcade/mw2');
+
+    // 1. Create a Class
+    fireEvent.click(await screen.findByRole('tab', { name: 'Create a Class' }));
+    const classPanel = await screen.findByRole('region', { name: 'Create a Class' });
+    expect(within(classPanel).getByText('Saved in this browser only. Does not change your in-game class or killstreaks.')).toBeInTheDocument();
+
+    // Switch to Class 2 (Sniper) and tweak primary + perk
+    fireEvent.click(within(classPanel).getByRole('button', { name: /Class 2/i }));
+    fireEvent.change(within(classPanel).getByLabelText('Primary Weapon'), { target: { value: 'UMP45' } });
+    fireEvent.change(within(classPanel).getByLabelText('Perk 3'), { target: { value: 'Ninja' } });
+
+    // 2. Killstreaks (Pick 3)
+    fireEvent.click(screen.getByRole('tab', { name: 'Killstreaks' }));
+    const streaksPanel = await screen.findByRole('region', { name: 'Killstreaks' });
+    expect(within(streaksPanel).getByText('Saved in this browser only. Does not change your in-game class or killstreaks.')).toBeInTheDocument();
+    expect(within(streaksPanel).getByText('3 / 3 Equipped')).toBeInTheDocument();
+    // Clicking Predator Missile (5) replaces oldest (UAV) -> Harrier (7), Predator (5), Nuke (25) sorted as 5, 7, 25
+    fireEvent.click(within(streaksPanel).getByRole('button', { name: /Predator Missile/i }));
+    const equippedBar = within(streaksPanel).getByLabelText('Equipped killstreaks');
+    expect(within(equippedBar).getByText('Predator Missile')).toBeInTheDocument();
+    expect(within(equippedBar).getByText('Harrier Strike')).toBeInTheDocument();
+    expect(within(equippedBar).getByText('Tactical Nuke')).toBeInTheDocument();
+    // Clicking Predator Missile again toggles it off (2 / 3 Equipped)
+    fireEvent.click(within(streaksPanel).getByRole('button', { name: /Predator Missile/i }));
+    expect(within(streaksPanel).getByText('2 / 3 Equipped')).toBeInTheDocument();
+    // Pick Chopper Gunner (11) to fill slot 3
+    fireEvent.click(within(streaksPanel).getByRole('button', { name: /Chopper Gunner/i }));
+    expect(within(streaksPanel).getByText('3 / 3 Equipped')).toBeInTheDocument();
+
+    // 3. Callsign: set [CLAN] tag, Title, and Emblem
+    fireEvent.click(screen.getByRole('tab', { name: 'Callsign' }));
+    const callsignPanel = await screen.findByRole('region', { name: 'Callsign' });
+    expect(within(callsignPanel).getByText(/max 15 chars in-game/i)).toBeInTheDocument();
+    expect(within(callsignPanel).getByText('Clan tag is sent to the game when you launch (up to 15 characters total). Title and emblem are saved in this browser for your lobby card.')).toBeInTheDocument();
+    fireEvent.change(within(callsignPanel).getByLabelText('Clan tag'), { target: { value: 'cozy!' } });
+    expect(within(callsignPanel).getByLabelText('Clan tag')).toHaveValue('COZY');
+    fireEvent.click(within(callsignPanel).getByRole('button', { name: '1v1 RUST' }));
+    fireEvent.click(within(callsignPanel).getByRole('button', { name: 'Crosshair' }));
+
+    // 4. Back to Lobby: verify header card + roster reflect all customizations (capped at 15 chars)
+    fireEvent.click(screen.getByRole('tab', { name: 'Lobby' }));
+    const callsignBar = await screen.findByRole('region', { name: 'Your callsign and loadout' });
+    expect(within(callsignBar).getByText('1v1 RUST')).toBeInTheDocument();
+    expect(within(callsignBar).getByText('[COZY] Crispy M')).toBeInTheDocument();
+    expect(within(callsignBar).getByText(/Class 2 \(Sniper\) · UMP45 \/ Sleight of Hand \/ Stopping Power \/ Ninja/)).toBeInTheDocument();
+    expect(within(callsignBar).getByText('7 Harrier Strike · 11 Chopper Gunner · 25 Tactical Nuke')).toBeInTheDocument();
+
+    // 5. Launch and verify [COZY] tag is carried into #name=
+    const nav = screen.getByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'Start Match' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    const launched = new URL(navigateTo.mock.calls[0][0]);
+    const hash = new URLSearchParams(launched.hash.slice(1));
+    expect(hash.get('name')).toBe('[COZY] Ghost');
+  });
+
   it('replays in an existing hosted room without sending local_players in PATCH', async () => {
     const existing = makeRoom(true);
     serve(existing);
     rooms = [existing];
     const navigateTo = open('/arcade/mw2');
 
+    fireEvent.click(await screen.findByRole('tab', { name: 'Match Rules' }));
     const splitGroup = await screen.findByRole('radiogroup', { name: 'Players on this screen' });
     fireEvent.click(within(splitGroup).getByRole('radio', { name: '2P Split' }));
 
-    const playBtn = screen.getByRole('button', { name: 'Play Now' });
-    await waitFor(() => expect(playBtn).toBeEnabled());
-    fireEvent.click(playBtn);
+    const nav = screen.getByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    const startBtn = within(nav).getByRole('button', { name: 'Start Match' });
+    await waitFor(() => expect(startBtn).toBeEnabled());
+    fireEvent.click(startBtn);
 
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(calls).toContainEqual([
@@ -297,34 +385,36 @@ describe('Mw2Lobby', () => {
     expect(calls.some(([method, path]) => method === 'POST' && path === 'mw2/rooms')).toBe(false);
   });
 
-  it('joins an existing room as a guest and shows the Windows PC App tab', async () => {
+  it('joins an existing room as a guest and shows the PC App tab', async () => {
     serve(makeRoom(false));
     const navigateTo = open('/arcade/mw2/mw2-a1b2c3');
 
-    const spotlight = await screen.findByRole('region', { name: 'Selected match' });
-    expect(within(spotlight).getByRole('heading', { name: 'Rust' })).toBeInTheDocument();
-    expect(within(spotlight).getByText('Host’s Match')).toBeInTheDocument();
-    expect(within(spotlight).getByText(/Team Deathmatch · 6 Regular bots · 2 players/)).toBeInTheDocument();
+    const preview = await screen.findByRole('region', { name: 'Selected match' });
+    expect(within(preview).getByRole('heading', { name: 'Rust' })).toBeInTheDocument();
+    expect(within(preview).getByText('Host’s Match')).toBeInTheDocument();
+    expect(within(preview).getByText(/Team Deathmatch · 6 Regular bots · 2 players/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Leave room' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Windows PC App' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'PC App' }));
     expect(await screen.findByRole('heading', { name: 'Windows PC App (mw2mp.exe)' })).toBeInTheDocument();
     expect(screen.getByText(/--net_cozy_relay_url=/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Play' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Play Now' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Lobby' }));
+    const nav = screen.getByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'Start Match' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     const launched = new URL(navigateTo.mock.calls[0][0]);
     expect(launched.searchParams.get('match')).toBe('join');
   });
 
-  it('disables Play Now and shows Fridge setup help when no MW2 Fridge library is present', async () => {
+  it('disables Start Match and shows Fridge setup help when no MW2 Fridge library is present', async () => {
     serve(null);
     fridgeStatus = { ready: false, reason: 'no_mw2_library', expected_labels: ['mw2-web', 'mw2-game', 'mw2-tu6', 'mw2-360'] };
     open('/arcade/mw2');
 
     expect(await screen.findByText(/not in your Cozy Fridge yet/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Play Now' })).toBeDisabled();
+    const nav = screen.getByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    expect(within(nav).getByRole('button', { name: 'Start Match' })).toBeDisabled();
   });
 
   it('keeps keyboard focus on radio options while a host setting PATCH is in flight', async () => {
@@ -345,6 +435,7 @@ describe('Mw2Lobby', () => {
     }));
 
     open('/arcade/mw2/mw2-a1b2c3');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Map & Mode' }));
     const modeGroup = await screen.findByRole('radiogroup', { name: 'Game mode' });
     const domRadio = within(modeGroup).getByRole('radio', { name: /Domination/i });
 
@@ -358,5 +449,129 @@ describe('Mw2Lobby', () => {
     resolvePatch();
     await waitFor(() => expect(modeGroup).not.toHaveAttribute('data-disabled'));
     expect(domRadio).toHaveFocus();
+  });
+
+  it('hydrates account-scoped saved loadout when session arrives after initial undefined render without overwriting it', async () => {
+    const saved = {
+      activeClassIndex: 2,
+      classes: [
+        { name: 'Assault', primary: 'ACR', attachment: 'Red Dot Sight', secondary: 'SPAS-12', equipment: 'Semtex', perk1: 'Sleight of Hand', perk2: 'Stopping Power', perk3: 'Commando' },
+        { name: 'Sniper', primary: 'Intervention', attachment: 'FMJ', secondary: 'Desert Eagle', equipment: 'Throwing Knife', perk1: 'Sleight of Hand', perk2: 'Stopping Power', perk3: 'Steady Aim' },
+        { name: 'Rust Rush', primary: 'MP5K', attachment: 'Silencer', secondary: 'G18', equipment: 'Semtex', perk1: 'Marathon', perk2: 'Lightweight', perk3: 'Ninja' },
+        { name: 'Heavy', primary: 'SCAR-H', attachment: 'Extended Mags', secondary: 'AA-12', equipment: 'Claymore', perk1: 'Scavenger', perk2: 'Stopping Power', perk3: 'SitRep' },
+        { name: 'Stealth', primary: 'FAMAS', attachment: 'Silencer', secondary: 'M93 Raffica', equipment: 'Frag', perk1: 'Bling', perk2: 'Cold-Blooded', perk3: 'Ninja' },
+      ],
+      killstreaks: ['predator', 'pavelow', 'ac130'],
+      callsign: { clanTag: 'TF14', titleId: '1v1-rust', emblemId: 'crosshair' },
+    };
+    localStorage.setItem('arcade.mw2.loadout.v1:u-host', JSON.stringify(saved));
+    serve(makeRoom(true));
+    currentSession = undefined;
+
+    const navigateTo = vi.fn();
+    const renderUi = () => (
+      <MemoryRouter initialEntries={['/arcade/mw2']}>
+        <Routes>
+          <Route path="/arcade/mw2/:code?" element={<Mw2Lobby navigateTo={navigateTo} />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    const { rerender } = render(renderUi());
+    expect(screen.getByText('Opening Modern Warfare 2…')).toBeInTheDocument();
+    expect(localStorage.getItem('arcade.mw2.loadout.v1')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('arcade.mw2.loadout.v1:u-host'))).toEqual(saved);
+
+    currentSession = { user: { id: 'u-host' }, access_token: 'jwt' };
+    rerender(renderUi());
+
+    const callsignBar = await screen.findByRole('region', { name: 'Your callsign and loadout' });
+    expect(within(callsignBar).getByText('1v1 RUST')).toBeInTheDocument();
+    expect(within(callsignBar).getByText('[TF14] Task For')).toBeInTheDocument();
+    expect(within(callsignBar).getByText(/Class 3 \(Rust Rush\) · MP5K \/ Marathon \/ Lightweight \/ Ninja/)).toBeInTheDocument();
+    expect(within(callsignBar).getByText('5 Predator Missile · 9 Pave Low · 11 AC-130')).toBeInTheDocument();
+
+    // Editing one field afterwards persists cleanly without resetting hydrated fields.
+    fireEvent.click(screen.getByRole('tab', { name: 'Callsign' }));
+    const callsignPanel = await screen.findByRole('region', { name: 'Callsign' });
+    fireEvent.click(within(callsignPanel).getByRole('button', { name: 'CLUTCH' }));
+
+    const stored = JSON.parse(localStorage.getItem('arcade.mw2.loadout.v1:u-host'));
+    expect(stored.callsign).toEqual({ clanTag: 'TF14', titleId: 'clutch', emblemId: 'crosshair' });
+    expect(stored.activeClassIndex).toBe(2);
+    expect(stored.classes[2].name).toBe('Rust Rush');
+    expect(stored.killstreaks).toEqual(['predator', 'pavelow', 'ac130']);
+  });
+
+  it('caps formatTaggedName to the Xbox 360 15-character gamertag limit', () => {
+    expect(formatTaggedName('Ghost', 'COZY')).toBe('[COZY] Ghost');
+    expect(formatTaggedName('Crispy Mango', 'COZY')).toBe('[COZY] Crispy M');
+    expect(formatTaggedName('Matthew Smith', 'COZY')).toBe('[COZY] Matthew');
+    expect(formatTaggedName('VeryLongXboxGamertag', '')).toBe('VeryLongXboxGam');
+    expect(formatTaggedName('[COZY] SuperLongPlayer', 'COZY')).toBe('[COZY] SuperLon');
+    expect(formatTaggedName('', 'COZY')).toBe('[COZY]');
+    expect(formatTaggedName('', '')).toBe('');
+  });
+
+  it('never leaks Google full name or email prefix into #name= when room member name is missing', async () => {
+    localStorage.setItem('arcade.mw2.loadout.v1:u-host', JSON.stringify({
+      callsign: { clanTag: 'COZY', titleId: 'task-force', emblemId: 'skull' },
+    }));
+    const roomWithoutMyName = makeRoom(true, {
+      members: [
+        { user_id: 'u-other', name: 'Soap', is_host: false, ready: true, local_players: 1, connected: false },
+      ],
+    });
+    serve(roomWithoutMyName);
+    const navigateTo = open('/arcade/mw2');
+
+    const nav = await screen.findByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    const startBtn = within(nav).getByRole('button', { name: 'Start Match' });
+    await waitFor(() => expect(startBtn).toBeEnabled());
+    fireEvent.click(startBtn);
+
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    const launched = new URL(navigateTo.mock.calls[0][0]);
+    const hash = new URLSearchParams(launched.hash.slice(1));
+    expect(hash.get('name')).toBeNull();
+    expect(launched.href).not.toContain('Crispy');
+    expect(launched.href).not.toContain('mango');
+  });
+
+  it('moves keyboard focus to the newly selected rail tab when shortcut buttons switch tabs', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+
+    const editCallsign = await screen.findByRole('button', { name: 'Edit Callsign' });
+    editCallsign.focus();
+    fireEvent.click(editCallsign);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: 'Callsign' })).toHaveFocus();
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Lobby' }));
+    const changeMap = await screen.findByRole('button', { name: 'Change Map' });
+    changeMap.focus();
+    fireEvent.click(changeMap);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: 'Map & Mode' })).toHaveFocus();
+    });
+  });
+
+  it('shows accurate In Game, Ready, and Lobby status badges for room members', async () => {
+    serve(makeRoom(true, {
+      members: [
+        { user_id: 'u-host', name: 'Ghost', is_host: true, ready: true, local_players: 1, connected: true },
+        { user_id: 'u-ready', name: 'Price', is_host: false, ready: true, local_players: 1, connected: false },
+        { user_id: 'u-idle', name: 'Soap', is_host: false, ready: false, local_players: 1, connected: false },
+      ],
+    }));
+    open('/arcade/mw2/mw2-a1b2c3');
+
+    const roster = await screen.findByRole('region', { name: 'Pre-Game Lobby' });
+    expect(within(roster).getByText('In Game')).toBeInTheDocument();
+    expect(within(roster).getByText('Ready')).toBeInTheDocument();
+    expect(within(roster).getByText('Lobby')).toBeInTheDocument();
   });
 });
