@@ -2,9 +2,13 @@ import { useId } from "react";
 import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
+import { Button } from "@ui-sdk/react/button";
 import { X } from "lucide-react";
 import { readingName, type StarterLanguage } from "../languages";
 import type { DisplayOpts, ReadingMode } from "../../../src/contracts/words.ts";
+import type { AvatarId } from "../../../src/contracts/table.ts";
+import { AvatarPicker } from "../Avatar";
+import { LevelLines } from "../level/LevelLines";
 import { Surface } from "../theme/Surface";
 import type { SurfaceName } from "./palette";
 import { RubyText, RubyWord, type RubyWordData } from "./RubyText";
@@ -19,6 +23,9 @@ export interface DisplaySheetProps {
   onOpenChange: (open: boolean) => void;
   onOptsChange: (patch: Partial<DisplayOpts>) => void;
   onReadingModeChange: (mode: ReadingMode) => void;
+  avatar: AvatarId;
+  onAvatarChange: (id: AvatarId) => void;
+  onCheckLevel: () => void;
 }
 
 const samples: Record<StarterLanguage, readonly RubyWordData[]> = {
@@ -67,6 +74,9 @@ export function DisplaySheet({
   onOpenChange,
   onOptsChange,
   onReadingModeChange,
+  avatar,
+  onAvatarChange,
+  onCheckLevel,
 }: DisplaySheetProps) {
   const romanization = readingName(lane);
   const readingNames: Record<ReadingMode, string> = { both: "Both", reading: romanization, hanzi: "Characters" };
@@ -76,11 +86,13 @@ export function DisplaySheet({
       <DialogContent className="sf-sheet">
         <Surface name={surface} className="sf-sheet-body">
           <div className="sf-sheet-head">
-            <DialogTitle>Display</DialogTitle>
-            <DialogClose className="sf-icon-btn" aria-label="Close display settings">
+            <DialogTitle>Settings</DialogTitle>
+            <DialogClose className="sf-icon-btn" aria-label="Close settings">
               <X size={20} aria-hidden="true" />
             </DialogClose>
           </div>
+          <LevelLines />
+          <Button className="sf-btn" onClick={onCheckLevel}>Check my level</Button>
           <ToneLegend lane={lane} />
           <div className="sf-preview">
             <RubyText opts={opts} readingMode={readingMode}>
@@ -127,6 +139,7 @@ export function DisplaySheet({
               <Toggle key={key} label={label} checked={opts[key]} onChange={(checked) => onOptsChange({ [key]: checked })} />
             ))}
           </div>
+          <AvatarPicker legend="Your buddy" value={avatar} onPick={onAvatarChange} />
         </Surface>
       </DialogContent>
     </Dialog>

@@ -5,7 +5,9 @@ import type { CourseRef } from "../../../src/contracts/watch.ts";
 import type { ReadingMode, SavedWord } from "../../../src/contracts/words.ts";
 import { lexKeyOf } from "../../../src/contracts/watch.ts";
 import type { AvatarId } from "../../../src/contracts/table.ts";
-import { isScored } from "../languages";
+import { hasStarterContent, isScored } from "../languages";
+import { ProbeRun } from "../level/ProbeRun";
+import { useLevels } from "../level/useLevels";
 import type { EarCard } from "../api";
 import { Avatar } from "../Avatar";
 import type { ShellProps } from "../shell";
@@ -51,6 +53,8 @@ export function StudySession({
   const [queue, setQueue] = useState<Turn[]>(() => items.map((item) => ({ item, again: false })));
   const [step, setStep] = useState(0);
   const [matching, setMatching] = useState(false);
+  const { levels } = useLevels();
+  const [probing, setProbing] = useState(false);
   const [spoke, setSpoke] = useState(false);
   const [tricks, setTricks] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -107,7 +111,10 @@ export function StudySession({
       setQueue(rest);
       setStep((current) => current + 1);
       setSpoke(false);
-      if (rest.length === 0 && matches.length >= 2) setMatching(true);
+      if (rest.length === 0) {
+        setProbing(levels !== null);
+        setMatching(matches.length >= 2);
+      }
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "Could not save that answer");
     } finally {
@@ -115,7 +122,10 @@ export function StudySession({
     }
   }
 
-  const done = !turn && !matching;
+  const lane = items[0]?.lane;
+  const probed = lane !== undefined && hasStarterContent(lane) ? lane : null;
+  const extra = !turn && probing && probed !== null;
+  const done = !turn && !matching && !extra;
 
   return (
     <section className="wd-session" aria-label="Study session">
@@ -162,7 +172,8 @@ export function StudySession({
         />
       )}
 
-      {matching && <MatchPairs items={matches} readingMode={readingMode} onDone={() => setMatching(false)} />}
+      {extra && <ProbeRun lane={probed} readingMode={readingMode} onDone={() => setProbing(false)} />}
+      {matching && !extra && <MatchPairs items={matches} readingMode={readingMode} onDone={() => setMatching(false)} />}
 
       {done && (
         <div className="wd-done">

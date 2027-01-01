@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
-import { ALargeSmall, ArrowLeft, House, Library, NotebookText, Play, X, type LucideIcon } from "lucide-react";
+import { ArrowLeft, House, Library, NotebookText, Play, Settings2, X, type LucideIcon } from "lucide-react";
 import { defaultUserPrefs } from "../../src/contracts/defaults.ts";
+import type { CheckInput, LaneLevels } from "../../src/contracts/levels.ts";
 import type { RecentBite } from "../../src/contracts/table.ts";
 import type { UserPrefs, UserPrefsPatch } from "../../src/contracts/words.ts";
+import { dayOf } from "../../src/levels/days.ts";
+import { readingModeFor } from "../../src/levels/start.ts";
 import { DEFAULT_LANGUAGE, labelOf, starterLanguages } from "./languages";
 import {
   fridgeApi,
@@ -18,6 +21,7 @@ import {
   type PhrasePack,
   type SproutState,
 } from "./api";
+import { companionOf } from "./Avatar";
 import { userPrefsApi } from "./clients/userPrefs";
 import { loadFridgePacks, warmFridgeCatalog, warmFridgePackAudio } from "./fridgeData";
 import { forgetKept, keepLibraries, keptLibraries, setKeeper } from "./fridgeKeep";
@@ -26,6 +30,7 @@ import { Critter } from "./critters/Critter";
 import { Scene } from "./critters/Scene";
 import { LazyBoundary } from "./LazyBoundary";
 import { lazyView } from "./lazyView";
+import { LevelsProvider, levelsNow, type LevelReport } from "./level/useLevels";
 import { learnerStorage } from "./learnerStorage";
 import { courseLibraries, CURRICULUM_LABEL, newestPerLabel, SCREENING_LABEL, WATCH_FEED_LABEL } from "./libraries";
 import { sectionNames } from "./library/sections";
@@ -116,6 +121,7 @@ export default function SproutApp() {
   const [joinToken, setJoinToken] = useState(opened.joinToken);
   const [displayOpen, setDisplayOpen] = useState(false);
   const [onboarding, setOnboarding] = useState<"auto" | "open" | "closed">("auto");
+  const [startNow, setStartNow] = useState(false);
   if (shadow) sheetsOpenedRef.current.shadow = true;
   if (displayOpen) sheetsOpenedRef.current.display = true;
   const [loading, setLoading] = useState(true);
@@ -283,6 +289,28 @@ export default function SproutApp() {
     };
   }, [fridge, needsSignIn, retryFridge]);
 
+  /** Moves decided by practice start on the next day. Nobody is told. */
+  const settledDay = useRef("");
+  useEffect(() => {
+    const today = dayOf(new Date());
+    const levels = state?.levels;
+    if (loading || !levels || settledDay.current === today) return;
+    const due = Object.values(levels).some(({ lines }) => Object.values(lines).some(({ next_day }) => next_day !== null && next_day <= today));
+    if (!due) return;
+    settledDay.current = today;
+    void sproutApi.settleLevels(today).then(({ moved, levels: next }) => {
+      setState((prev) => prev && { ...prev, levels: next });
+      const eyes = moved.find((move) => move.line === "eyes" && move.lane === state.prefs.primary_lane);
+      if (!eyes) return;
+      const modeAt = (level: number) => readingModeFor({ level, source: "measured", note: "" }, next[eyes.lane].check?.speaks_other);
+      const [before, after] = [modeAt(eyes.from), modeAt(eyes.to)];
+      // Someone who chose their own reading setting keeps it.
+      if (after && after !== before && prefs.reading_mode === before) void handlePrefsChange({ reading_mode: after });
+    }, () => {
+      settledDay.current = "";
+    });
+  }, [loading, state?.levels]);
+
   const shelfOpen = !loading && place.tab === "library" && (place.section === "practice" || place.section === "corpus");
   useEffect(() => {
     if (shelfOpen && !shelfOpenedRef.current) void loadShelf(true);
@@ -312,6 +340,8 @@ export default function SproutApp() {
     return () => window.removeEventListener(SIGNED_OUT_EVENT, signedOut);
   }, []);
 
+  /** Opens once for a new learner. It then stays until they close it, because saving the result marks it completed. */
+  if (onboarding === "auto" && prefsLoaded) setOnboarding(prefs.onboarding_completed ? "closed" : "open");
   const sheetOpen = shadow !== null || displayOpen || onboarding === "open";
   const canReload = useRef(false);
   canReload.current = place.tab === "journey" && !sheetOpen && !loading;
@@ -372,7 +402,7 @@ export default function SproutApp() {
   }
 
   const bridgeVisible = state?.prefs.bridge_visible ?? true;
-  const level = state?.level_profiles[lane] ?? null;
+  const laneLevels = state?.levels?.[lane] ?? null;
 
   function flash(msg: string) {
     setToast(msg);
@@ -467,10 +497,20 @@ export default function SproutApp() {
     flash("Added custom phrase to Ear Review.");
   }
 
-  async function handleSaveLevelSet(input: Parameters<typeof sproutApi.saveLevelSet>[0]) {
-    await sproutApi.saveLevelSet(input);
-    await refreshState();
-    flash("Your starting level is saved.");
+  function showLevels(changed: CheckInput["lane"], levels: LaneLevels) {
+    setState((prev) => prev && { ...prev, levels: { ...prev.levels, [changed]: levels } });
+  }
+
+  async function handleSaveCheck(input: CheckInput) {
+    const levels = await sproutApi.saveCheck(input);
+    showLevels(input.lane, levels);
+    return levels;
+  }
+
+  async function reportLevel({ line, kind, item, hit }: LevelReport) {
+    if (!laneLevels) return;
+    const from = laneLevels.lines[line].level;
+    await sproutApi.levelEvent({ lane, line, kind, from, item, hit, day: dayOf(new Date()) }).then((levels) => showLevels(lane, levels), () => undefined);
   }
 
   async function handleToggleLessonDone(lessonId: string, courseId: string, completed: boolean) {
@@ -521,8 +561,7 @@ export default function SproutApp() {
   const fridgeSettled = fridgeList !== null || fridge !== "loading";
   const openPractice = () => go({ tab: "library", section: "practice" });
   const openOnboarding = () => setOnboarding("open");
-  const onboardingOpen =
-    onboarding === "open" || (onboarding === "auto" && prefsLoaded && !prefs.onboarding_completed);
+  const onboardingOpen = onboarding === "open";
   const shell: ShellProps = {
     lane,
     userId,
@@ -535,6 +574,7 @@ export default function SproutApp() {
   };
 
   return (
+    <LevelsProvider value={levelsNow(laneLevels, reportLevel)}>
     <Surface name={surface} className="sf-app" data-lane={lane}>
       <header className="sf-top">
         <a className="sf-icon-btn" href="https://cozycommons.dev" aria-label="Back to Cozy Commons">
@@ -554,8 +594,8 @@ export default function SproutApp() {
             >
               {starterLanguages.map((id) => <SegmentedControlItem key={id} value={id}>{labelOf(id)}</SegmentedControlItem>)}
             </SegmentedControl>
-            <Button className="sf-icon-btn" aria-label="Display settings" onClick={() => setDisplayOpen(true)}>
-              <ALargeSmall size={22} aria-hidden="true" />
+            <Button className="sf-icon-btn" aria-label="Settings" onClick={() => setDisplayOpen(true)}>
+              <Settings2 size={22} aria-hidden="true" />
             </Button>
           </>
         )}
@@ -626,7 +666,6 @@ export default function SproutApp() {
                   {...shell}
                   active={place.tab === "watch"}
                   feedLibrary={feedLibrary}
-                  level={level}
                   focus={clipFocus}
                   onOpenDisplay={() => setDisplayOpen(true)}
                   onOpenCourses={() => go({ tab: "library", section: "courses" })}
@@ -635,6 +674,8 @@ export default function SproutApp() {
               <TabsPanel value="journey">
                 <JourneyView
                   {...shell}
+                  startNow={startNow}
+                  onStarted={() => setStartNow(false)}
                   feedLibrary={fridgeList ? feedLibrary : undefined}
                   fridgeFailed={fridgeTroubled || fridge === "absent"}
                   fridgeLive={fridge === "ready"}
@@ -750,6 +791,12 @@ export default function SproutApp() {
             onOpenChange={setDisplayOpen}
             onOptsChange={(display_opts) => void handlePrefsChange({ display_opts })}
             onReadingModeChange={(reading_mode) => void handlePrefsChange({ reading_mode })}
+            avatar={companionOf(prefs)}
+            onAvatarChange={(avatar_id) => void handlePrefsChange({ avatar_id })}
+            onCheckLevel={() => {
+              setDisplayOpen(false);
+              openOnboarding();
+            }}
           />
         </LazyBoundary>
       )}
@@ -776,11 +823,16 @@ export default function SproutApp() {
             prefs={prefs}
             onPrefsChange={handlePrefsChange}
             onLaneChange={handleLaneSwitch}
-            onSaveLevelSet={handleSaveLevelSet}
+            onSaveCheck={handleSaveCheck}
             onClose={() => setOnboarding("closed")}
+            onStart={() => {
+              go({ tab: "journey" });
+              setStartNow(true);
+            }}
           />
         </LazyBoundary>
       )}
     </Surface>
+    </LevelsProvider>
   );
 }

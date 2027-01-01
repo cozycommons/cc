@@ -46,7 +46,8 @@ export function feedCards(scope: FeedScope & { filter: FeedFilter; earBand: numb
       );
     return clips.filter((clip) => clip.patternTags.includes(patternId)).sort((a, b) => score(b) - score(a));
   }
-  const stretch = (clip: FeedCard) => (earBand === null ? 0 : Math.max(0, clip.band - earBand));
+  /** The learner's own level first, then the nearest, and the easier of two that are as near. */
+  const stretch = ({ band }: FeedCard) => (earBand === null ? 0 : Math.abs(band - earBand) * 2 + (band > earBand ? 1 : 0));
   return clips.filter((clip) => filter !== "kids" || clip.kidSafe).sort((a, b) => stretch(a) - stretch(b));
 }
 

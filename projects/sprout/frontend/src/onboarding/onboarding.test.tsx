@@ -2,203 +2,349 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defaultUserPrefs } from "../../../src/contracts/defaults.ts";
+import { CheckInput, type LaneLevels } from "../../../src/contracts/levels.ts";
 import { UserPrefsPatch } from "../../../src/contracts/words.ts";
-import { LevelSetInput } from "../../../src/schemas";
-import { calibrate, earBandOf, readBandOf, voiceRefOf, type Answers } from "./calibrate";
+import { lineState } from "../../../src/levels/start.ts";
+import type { StarterLanguage } from "../languages";
+import { trackF0 } from "../pitch";
+import { earQuestions, items, messageQuestions, signQuestions } from "./items";
+import type { Heard } from "./listener";
 import { OnboardingModal } from "./OnboardingModal";
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
-const base: Answers = {
-  lane: "cantonese", preset: "adult", read: null, readingMode: null, ear: null, comfort: null, voice: null, avatar: "shiba",
-};
+const mic = vi.hoisted(() => ({ open: vi.fn(), hear: vi.fn(), close: vi.fn(), syllables: 0, copied: "yes" }));
+/** With nothing recorded, the device voice says every line, and the tests can read what it said. */
+vi.mock("../spokenLines.json", () => ({ default: {} }));
+vi.mock("./listener", () => ({ openListener: mic.open }));
+vi.mock("./hear", async (original) => ({
+  ...(await original<typeof import("./hear")>()),
+  countSyllables: () => mic.syllables,
+  copiedPair: () => mic.copied,
+}));
 
-describe("calibration", () => {
-  test("maps the answers onto the four axes and the reading mode", () => {
-    const voice = voiceRefOf(Array.from({ length: 21 }, (_, i) => 180 + i));
-    expect(voice).toEqual({ medianHz: 190, p10Hz: 182, p90Hz: 198 });
-    const { levels, prefs } = calibrate(
-      { ...base, read: [true, true, false, false], ear: { slow: true, natural: false }, comfort: 3, voice },
-      {},
-    );
-    expect(levels.map((level) => LevelSetInput.parse(level))).toEqual([
-      { lane: "cantonese", ear_band: 2, tone_score: 60, read_band: 2, speak_band: 3, summary: "Onboarding: Adult" },
-    ]);
-    expect(UserPrefsPatch.parse(prefs)).toEqual({
-      audience_preset: "adult", reading_mode: "both",
-      voice_ref: voice, onboarding_completed: true, avatar_id: "shiba",
-    });
-    expect([
-      readBandOf([false, false, false, false]),
-      readBandOf([true, false, false, false]),
-      readBandOf([true, true, false, false]),
-      readBandOf([true, true, true, false]),
-      readBandOf([true, true, true, true]),
-    ]).toEqual([1, 1, 2, 3, 4]);
-    expect(earBandOf({ slow: true, natural: true })).toBe(4);
-    expect(voiceRefOf([200, 200])).toBeNull();
+const spoken: { text: string; lang: string; pitch: number }[] = [];
+let voices: { lang: string; name: string }[] = [];
+class Utterance {
+  lang = "";
+  rate = 1;
+  pitch = 1;
+  voice = null;
+  onend: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(readonly text: string) {}
+}
+
+let container: HTMLDivElement;
+let root: Root;
+const spies = () => ({
+  onPrefsChange: vi.fn<(patch: UserPrefsPatch) => Promise<void>>(async () => {}),
+  onLaneChange: vi.fn<(lane: StarterLanguage) => Promise<void>>(async () => {}),
+  onSaveCheck: vi.fn(async (input: CheckInput) => saved(input)),
+  onClose: vi.fn(() => {}),
+  onStart: vi.fn(() => {}),
+});
+let calls: ReturnType<typeof spies>;
+
+const heard = (started: boolean): Heard => ({ started, pcm: new Float32Array(16_000), sampleRate: 16_000 });
+const saved = (input: CheckInput): LaneLevels => ({
+  lines: { ear: lineState(input.lines.ear), mouth: lineState(input.lines.mouth), tune: lineState(input.lines.tune), eyes: lineState(input.lines.eyes) },
+  check: { player: input.player, background: input.background, speaks_other: input.speaks_other, day: input.day },
+});
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  spoken.length = 0;
+  voices = [{ lang: "zh-HK", name: "a" }, { lang: "zh-TW", name: "b" }, { lang: "en-US", name: "c" }];
+  mic.syllables = 0;
+  mic.copied = "yes";
+  mic.close.mockReset();
+  mic.hear.mockReset().mockImplementation(async () => heard(false));
+  mic.open.mockReset().mockResolvedValue({ hear: mic.hear, close: mic.close });
+  if (!Element.prototype.getAnimations) Element.prototype.getAnimations = () => [];
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
+  vi.stubGlobal("speechSynthesis", {
+    getVoices: () => voices,
+    cancel: () => {},
+    speak: (utterance: Utterance) => {
+      spoken.push({ text: utterance.text, lang: utterance.lang, pitch: utterance.pitch });
+      setTimeout(() => utterance.onend?.(), 100);
+    },
+  });
+  container = document.body.appendChild(document.createElement("div"));
+  root = createRoot(container);
+  calls = spies();
+  await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...calls} />));
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const buttons = () => [...document.querySelectorAll<HTMLButtonElement>(".lc-sheet button")];
+const nameOf = (button: HTMLElement) => button.getAttribute("aria-label") ?? button.textContent?.trim() ?? "";
+const screen = () => document.querySelector(".lc-ask")?.textContent ?? "";
+
+/** Waits for the voice, then taps. */
+async function tap(name: string) {
+  for (let i = 0; i < 80; i++) {
+    const button = buttons().find((entry) => nameOf(entry).startsWith(name) && !entry.disabled);
+    if (button) {
+      await act(async () => button.click());
+      return pass(350);
+    }
+    await pass(100);
+  }
+  throw new Error(`No "${name}" on: ${screen()} [${buttons().map(nameOf).join(" | ")}]`);
+}
+
+async function until(text: string) {
+  for (let i = 0; i < 80 && !document.querySelector(".lc")?.textContent?.includes(text); i++) await pass(100);
+  expect(document.querySelector(".lc")?.textContent).toContain(text);
+}
+
+/** Taps the picture of the last word heard, or its partner. */
+async function hearTune(...rights: boolean[]) {
+  for (const [i, right] of rights.entries()) {
+    await until(i % 2 === 0 ? "Which one?" : "And this one?");
+    await pass(300);
+    const last = spoken.filter(({ lang }) => lang.startsWith("zh")).at(-1)!.text;
+    const pair = Object.values(items).flatMap(({ tune }) => tune).find(({ first, second }) => [first, second].some((word) => (word.sounds ?? word.line.text) === last))!;
+    const [mine, other] = (pair.first.sounds ?? pair.first.line.text) === last ? [pair.first, pair.second] : [pair.second, pair.first];
+    await tap(right ? mine.name : other.name);
+  }
+}
+
+const result = () => CheckInput.parse(calls.onSaveCheck.mock.calls[0][0]);
+const lineOf = (line: keyof CheckInput["lines"]) => { const { level, source, note } = result().lines[line]; return [level, source, note]; };
+const rightEar = (at: number) => earQuestions[at - 1].choices[0].label;
+
+async function begin(who: string, lane: string, background: string) {
+  await tap(who);
+  await tap(lane);
+  await tap(background);
+}
+
+describe("the four people", () => {
+  test("a total beginner is done quickly, is never asked to read, and nothing they told us is called measured", async () => {
+    await begin("Just me", "Cantonese", "No");
+    await tap("Not sure");
+    await tap("Yes");
+    await hearTune(false, true);
+    await tap("Skip this. I don't read Chinese");
+    await until("Starting Out");
+    expect(lineOf("ear")).toEqual([0, "measured", ""]);
+    expect(lineOf("mouth")).toEqual([0, "measured", ""]);
+    expect(lineOf("tune")[0]).toBe(0);
+    expect(lineOf("eyes")).toEqual([0, "told", "skipped"]);
+    expect(UserPrefsPatch.parse(calls.onPrefsChange.mock.calls[0][0])).toEqual({ audience_preset: "adult", onboarding_completed: true, reading_mode: "reading" });
+    expect(mic.close).toHaveBeenCalled();
+    expect(calls.onStart).not.toHaveBeenCalled();
+    await tap("Start here");
+    expect(calls.onClose).toHaveBeenCalledOnce();
+    expect(calls.onStart).toHaveBeenCalledOnce();
   });
 
-  test("skipped parts keep what was measured before and write no reading mode or voice", () => {
-    const before = { lane: "mandarin" as const, ear_band: 4, tone_score: 80, read_band: 3, speak_band: 3, summary: "", updated_at: "" };
-    const { levels, prefs } = calibrate({ ...base, lane: "both" }, { mandarin: before });
-    expect(levels).toMatchObject([
-      { lane: "cantonese", ear_band: 1, tone_score: 0, read_band: 1, speak_band: 1 },
-      { lane: "mandarin", ear_band: 4, tone_score: 80, read_band: 3, speak_band: 3 },
-    ]);
-    expect(prefs).not.toHaveProperty("reading_mode");
-    expect(prefs).not.toHaveProperty("voice_ref");
+  test("someone who heard it at home starts at the third clip and gets Answer Back", async () => {
+    await begin("Just me", "Cantonese", "Yes, a lot");
+    expect(screen()).toBe("What happens tomorrow?");
+    await tap(rightEar(3));
+    await tap(rightEar(4));
+    await tap("Not sure");
+    mic.hear.mockResolvedValue(heard(true));
+    mic.syllables = 2;
+    await tap("Yes");
+    await until("What did you say?");
+    await tap("I said some of it");
+    await tap("I said that, or something as good");
+    await hearTune(true, true, true, true, false, false);
+    expect(mic.close).not.toHaveBeenCalled();
+    await until("Can you read any Chinese?");
+    expect(mic.close).toHaveBeenCalled();
+    await tap("Skip this. I don't read Chinese");
+    await until("They Answer You");
+    expect([lineOf("ear")[0], lineOf("mouth")[0], lineOf("tune")[0]]).toEqual([4, 1, 2]);
+    expect(result().lines.tune.note).toBe("");
+    expect(document.querySelector(".lc")?.textContent).toContain("Your answers just need waking up.");
+  });
+
+  test("a Cantonese speaker new to Mandarin reads their way up, and keeps the readings of the new sounds", async () => {
+    await tap("Just me");
+    await tap("Mandarin");
+    await act(async () => document.querySelector<HTMLInputElement>(".lc-tick input")?.click());
+    await tap("No");
+    await tap("Not sure");
+    await tap("Not now");
+    await hearTune(false, false);
+    await tap("Yes, a bit");
+    for (const [at] of signQuestions.entries()) await tap(items.mandarin.signs[at][0].text);
+    await tap(messageQuestions[0].choices[0].label);
+    await tap("Not sure");
+    await until("Start here");
+    expect(result()).toMatchObject({ lane: "mandarin", speaks_other: true });
+    expect(lineOf("eyes")).toEqual([4, "measured", ""]);
+    expect(lineOf("mouth")).toEqual([0, "unknown", "no_microphone"]);
+    expect(calls.onLaneChange).toHaveBeenCalledWith("mandarin");
+    expect(calls.onPrefsChange.mock.calls[0][0]).toMatchObject({ reading_mode: "both" });
+  });
+
+  test("a child plays with a grown-up: one replay, no microphone, no reading, and the grown-up's word is not measured", async () => {
+    await tap("With a kid");
+    await tap("4+");
+    await tap("Cantonese");
+    await tap("Ready");
+    await pass(1_500);
+    const clip = items.cantonese.ear[0][0].text;
+    await tap("Hear it once more");
+    expect(spoken.filter(({ text }) => text === clip)).toHaveLength(2);
+    expect(buttons().map(nameOf)).not.toContain("Hear it once more");
+    await tap(rightEar(1));
+    await tap("Not sure");
+    await tap("They have it");
+    await tap("They said thank you");
+    await hearTune(true, true, true, true);
+    await until("They Answer You");
+    expect(mic.open).not.toHaveBeenCalled();
+    expect(lineOf("ear")).toEqual([1, "measured", ""]);
+    expect(lineOf("mouth")).toEqual([1, "told", ""]);
+    expect(lineOf("tune")).toEqual([2, "measured", "heard_only"]);
+    expect(lineOf("eyes")).toEqual([0, "unknown", "skipped"]);
+    const patch = calls.onPrefsChange.mock.calls[0][0];
+    expect(patch).toMatchObject({ audience_preset: "kids", strictness: "gentle" });
+    expect(patch).not.toHaveProperty("reading_mode");
   });
 });
 
-describe("onboarding flow", () => {
-  let container: HTMLDivElement;
-  let root: Root;
-
-  beforeEach(() => {
-    if (!Element.prototype.getAnimations) Element.prototype.getAnimations = () => [];
-    container = document.body.appendChild(document.createElement("div"));
-    root = createRoot(container);
-    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
-      String(input) === "/api/sprout/state" ? Response.json({ level_profiles: {} }) : Response.json({ items: [] }),
-    ));
+describe("when something is missing", () => {
+  test("under four, nothing is asked", async () => {
+    await tap("With a kid");
+    await tap("Under 4");
+    await tap("Cantonese");
+    await until("Starting Out");
+    for (const line of ["ear", "mouth", "tune", "eyes"] as const) expect(lineOf(line)).toEqual([0, "unknown", "too_young"]);
   });
 
-  afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.unstubAllGlobals();
+  test("a refused microphone skips Mouth and the copying, and says so", async () => {
+    mic.open.mockRejectedValue(new Error("denied"));
+    await begin("Just me", "Cantonese", "Yes, a lot");
+    await tap(rightEar(3));
+    await tap("Not sure");
+    await tap("Yes");
+    await until("No need to talk now.");
+    await hearTune(true, true, true, true, true, true);
+    await tap("Skip this");
+    await until("Start here");
+    expect(lineOf("mouth")).toEqual([1, "unknown", "no_microphone"]);
+    expect(lineOf("tune")).toEqual([3, "measured", "heard_only"]);
+    expect(document.querySelector(".lc-level")?.textContent).toBe("Starting Out");
   });
 
-  const click = (name: string) =>
-    act(async () => {
-      const button = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === name);
-      expect(button, name).toBeTruthy();
-      button?.click();
-    });
-
-  const choose = (name: string) =>
-    act(async () => {
-      const row = [...document.querySelectorAll<HTMLElement>(".ob-choice")].find((b) => b.querySelector("strong")?.textContent === name);
-      expect(row, name).toBeTruthy();
-      row?.click();
-    });
-
-  const handlers = () => ({
-    onPrefsChange: vi.fn(async () => {}),
-    onLaneChange: vi.fn(async () => {}),
-    onSaveLevelSet: vi.fn(async () => {}),
-    onClose: vi.fn(),
+  test("a device with no voice for the language skips the listening parts, and says so", async () => {
+    voices = [{ lang: "en-US", name: "c" }];
+    await tap("Just me");
+    await tap("Cantonese");
+    await pass(2_200);
+    await tap("No");
+    expect(document.querySelector(".lc-note")?.textContent).toContain("No Cantonese voice on this device.");
+    await tap("Not now");
+    await tap("Skip this");
+    await until("Start here");
+    expect(lineOf("ear")).toEqual([0, "unknown", "no_sound"]);
+    expect(lineOf("tune")).toEqual([0, "unknown", "no_sound"]);
   });
 
-  test("a full run saves the level profile and reading mode once", async () => {
-    const calls = handlers();
-    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...calls} />));
-    await act(async () => document.querySelector('[aria-label="frog"]')?.closest("label")?.click());
-    await click("Let's go");
-    expect(document.querySelector(".scene")?.getAttribute("data-lane")).toBe("cantonese");
-    await choose("Mandarin");
-    expect(document.querySelector(".scene")?.getAttribute("data-lane")).toBe("mandarin");
-    expect([...document.querySelectorAll(".ob-choice strong")].map((name) => name.textContent)).toEqual(["Adult", "Kid"]);
-    await choose("Kid");
-    await click("None yet");
-    await click("Skip sound check");
-    await click("Skip voice check");
-    await click("Save and start");
-
-    expect(calls.onLaneChange).toHaveBeenCalledWith("mandarin");
-    expect(calls.onSaveLevelSet).toHaveBeenCalledExactlyOnceWith({
-      lane: "mandarin", ear_band: 1, tone_score: 0, read_band: 1, speak_band: 1, summary: "Onboarding: Kid",
-    });
-    expect(calls.onPrefsChange).toHaveBeenCalledExactlyOnceWith({
-      audience_preset: "kids", strictness: "gentle", reading_mode: "reading",
-      onboarding_completed: true, avatar_id: "frog",
-    });
-    expect(calls.onClose).toHaveBeenCalled();
+  test("failing to copy the pair holds Tune at one", async () => {
+    mic.copied = "no";
+    mic.hear.mockResolvedValue(heard(true));
+    await begin("Just me", "Cantonese", "No");
+    await tap("Not sure");
+    await tap("Yes");
+    await tap("I said nothing");
+    await hearTune(true, true, true, true, false, false);
+    await tap("Skip this. I don't");
+    await until("Start here");
+    expect(lineOf("tune")).toEqual([1, "measured", ""]);
   });
 
-  test("every check can be skipped individually", async () => {
-    const calls = handlers();
-    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...calls} />));
-    await click("Let's go");
-    await choose("Cantonese");
-    await choose("Adult");
-    await click("Skip reading check");
-    await click("Skip sound check");
-    await click("Skip voice check");
-    await click("Save and start");
-
-    expect(calls.onPrefsChange).toHaveBeenCalledExactlyOnceWith({
-      audience_preset: "adult",
-      onboarding_completed: true,
-      avatar_id: "red-panda",
-    });
+  test("a brave tap does not pass when the phone heard too little", async () => {
+    mic.hear.mockResolvedValue(heard(true));
+    mic.syllables = 1;
+    await begin("Just me", "Cantonese", "No");
+    await tap("Not sure");
+    await tap("Yes");
+    await tap("I said that");
+    await hearTune(false, false);
+    await tap("Skip this");
+    await until("Start here");
+    expect(lineOf("mouth")).toEqual([0, "measured", ""]);
   });
+});
 
-  test("Back keeps reading, ear and language answers intact", async () => {
-    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...handlers()} />));
-    await click("Let's go");
-    await choose("Mandarin");
-    await choose("Adult");
-    await click("你");
-    await click("吃飯");
-    await click("Next");
-    await click("Have you eaten yet?");
-    await act(async () => document.querySelector<HTMLElement>('[aria-label="Back"]')?.click());
-    expect(document.querySelector('.ob-chip[aria-pressed="true"]')?.textContent?.trim()).toBe("Have you eaten yet?");
-    await act(async () => document.querySelector<HTMLElement>('[aria-label="Back"]')?.click());
-    const readPicked = [...document.querySelectorAll('.ob-read-card[aria-pressed="true"]')].map((el) => el.textContent?.trim());
-    expect(readPicked).toEqual(["你", "吃飯"]);
-    await act(async () => document.querySelector<HTMLElement>('[aria-label="Back"]')?.click());
-    await act(async () => document.querySelector<HTMLElement>('[aria-label="Back"]')?.click());
-    const picked = [...document.querySelectorAll('.ob-choice[aria-pressed="true"] strong')].map((name) => name.textContent);
-    expect(picked).toEqual(["Mandarin"]);
-    await choose("Mandarin");
-    await choose("Adult");
-    const stillPicked = [...document.querySelectorAll('.ob-read-card[aria-pressed="true"]')].map((el) => el.textContent?.trim());
-    expect(stillPicked).toEqual(["你", "吃飯"]);
-  });
-
-  test("advancing steps moves focus to the new step heading", async () => {
-    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...handlers()} />));
-    await click("Let's go");
-    expect(document.activeElement?.textContent).toBe("Pick a language");
-    await choose("Cantonese");
-    expect(document.activeElement?.textContent).toBe("Adult or kid?");
-  });
-
-  test("leaving the voice step stops the microphone", async () => {
-    const stop = vi.fn();
-    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop }] }) } });
-    vi.stubGlobal("AudioContext", class {
-      sampleRate = 48_000;
-      state = "running";
-      resume = async () => {};
-      close = async () => {};
-      createAnalyser = () => ({ fftSize: 0, getFloatTimeDomainData() {} });
-      createMediaStreamSource = () => ({ connect() {} });
-    });
-    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...handlers()} />));
-    await click("Let's go");
-    await choose("Cantonese");
-    await choose("Kid");
-    await click("Skip reading check");
-    await click("Skip sound check");
-    await act(async () => document.querySelector<HTMLElement>(".ob-play")?.click());
-    expect(document.querySelector(".ob-play")?.textContent).toContain("Listening");
-    expect(stop).not.toHaveBeenCalled();
-    await click("Skip voice check");
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)); });
-    expect(stop).toHaveBeenCalledOnce();
-  });
-
-  test("Skip only marks onboarding as seen", async () => {
-    const calls = handlers();
-    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={defaultUserPrefs} {...calls} />));
-    await click("Skip");
+describe("leaving and time", () => {
+  test("a skip before anything is asked saves no result", async () => {
+    await tap("Skip");
+    expect(calls.onSaveCheck).not.toHaveBeenCalled();
     expect(calls.onPrefsChange).toHaveBeenCalledExactlyOnceWith({ onboarding_completed: true });
-    expect(calls.onSaveLevelSet).not.toHaveBeenCalled();
+    expect(calls.onClose).toHaveBeenCalledOnce();
+    expect(calls.onStart).not.toHaveBeenCalled();
+  });
+
+  test("stopping part way keeps the answers so far, and stopping with none keeps nothing", async () => {
+    await begin("Just me", "Cantonese", "No");
+    await tap(rightEar(1));
+    await tap("Stop here");
+    await until("Start here");
+    expect(lineOf("ear")).toEqual([1, "measured", "stopped"]);
+    expect(lineOf("mouth")).toEqual([0, "unknown", "stopped"]);
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    calls.onSaveCheck.mockClear();
+    await act(async () => root.render(<OnboardingModal open lane="cantonese" prefs={{ ...defaultUserPrefs, onboarding_completed: true }} {...calls} />));
+    await begin("Just me", "Cantonese", "No");
+    await tap("Stop here");
+    expect(calls.onSaveCheck).not.toHaveBeenCalled();
     expect(calls.onClose).toHaveBeenCalled();
   });
+
+  test("after ten quiet seconds the question is asked again and the first picture pulses", async () => {
+    await begin("Just me", "Cantonese", "No");
+    await pass(1_500);
+    const asked = () => spoken.filter(({ text }) => text === "Which one fits?").length;
+    const clips = () => spoken.filter(({ text }) => text === items.cantonese.ear[0][0].text).length;
+    expect([asked(), clips()]).toEqual([1, 1]);
+    await pass(10_000);
+    expect([asked(), clips()]).toEqual([2, 1]);
+    expect(document.querySelectorAll("[data-pulse]")).toHaveLength(1);
+  });
+
+  test("at four minutes the check ends where it is", async () => {
+    await begin("Just me", "Cantonese", "No");
+    await tap(rightEar(1));
+    await pass(241_000);
+    await until("Start here");
+    expect(lineOf("ear")).toEqual([1, "measured", "timed_out"]);
+    expect(lineOf("eyes")).toEqual([0, "unknown", "timed_out"]);
+  });
+
+  test("a result that did not save can be sent again", async () => {
+    calls.onSaveCheck.mockRejectedValueOnce(new Error("offline"));
+    await tap("With a kid");
+    await tap("Under 4");
+    await tap("Cantonese");
+    await until("This did not save.");
+    expect(calls.onPrefsChange).not.toHaveBeenCalled();
+    await tap("Try again");
+    await until("Start here");
+    expect(calls.onSaveCheck).toHaveBeenCalledTimes(2);
+  });
+});
+
+test("silence has no pitch to learn from", () => {
+  expect(trackF0(new Float32Array(16_000), 16_000).st10.every((value) => value === null)).toBe(true);
 });

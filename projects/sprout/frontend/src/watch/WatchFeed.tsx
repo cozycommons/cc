@@ -10,6 +10,7 @@ import {
   type WatchWordV3,
 } from "../../../src/contracts/watch.ts";
 import type { ReadingMode } from "../../../src/contracts/words.ts";
+import { clipSpeedFor } from "../../../src/levels/start.ts";
 import { isScored, labelOf } from "../languages";
 import { fetchFridgeJson, fetchOptionalFridgeJson, peekFridgeTicket, prefetchFridgeFiles, safeFridgeMemberUrl } from "../fridgeData";
 import { spokenNodeIds } from "../graph/core";
@@ -107,7 +108,7 @@ export function WatchFeed({
   }, [feed, lane, kidsOnly, filter, earBand, pinnedId]);
   const index = Math.max(0, cards.findIndex((card) => card.clipId === currentId));
   const card: FeedCard | undefined = cards[index];
-  const speed: Speed = chosenSpeed ?? (earBand === 1 ? 0.75 : 1);
+  const speed: Speed = chosenSpeed ?? clipSpeedFor(earBand);
 
   if (focus !== seenFocus) {
     setSeenFocus(focus);

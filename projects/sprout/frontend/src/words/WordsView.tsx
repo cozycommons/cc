@@ -8,6 +8,7 @@ import { Avatar, companionOf } from "../Avatar";
 import { wordsApi } from "../clients/words";
 import { usePublished } from "../graph/feed";
 import { learnerStorage } from "../learnerStorage";
+import { useLevels } from "../level/useLevels";
 import type { ShellProps } from "../shell";
 import { playPhraseAudio } from "../speech";
 import { useClipAudio } from "./audio";
@@ -39,9 +40,9 @@ interface Words {
 
 const frontKey = (userId: string | null) => `sprout:${userId}:card-front`;
 
-function loadFront(userId: string | null): CardFront {
+function loadFront(userId: string | null): CardFront | null {
   const saved = learnerStorage.getItem(frontKey(userId));
-  return saved === "meaning" || saved === "sound" ? saved : "word";
+  return saved === "word" || saved === "meaning" || saved === "sound" ? saved : null;
 }
 
 export function WordsView({
@@ -68,7 +69,9 @@ export function WordsView({
     () => new Map((published.feed?.clips ?? []).map((clip) => [clip.clipId, clip.courseRefs ?? []])),
     [published],
   );
-  const [front, setFront] = useState<CardFront>(() => loadFront(userId));
+  const { plan, newWordsWait } = useLevels();
+  const [chosenFront, setFront] = useState(() => loadFront(userId));
+  const front = chosenFront ?? (plan?.route === "sound_first" ? "sound" : "word");
   const [session, setSession] = useState<{ items: StudyItem[]; matches: StudyItem[] } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [graded, setGraded] = useState<ReadonlyMap<string, EarCard>>(new Map());
@@ -111,7 +114,7 @@ export function WordsView({
     });
   }, [cards, graded, data.words, lane]);
 
-  const due = dueSession(items, data.known, Date.now());
+  const due = dueSession(items, data.known, Date.now(), newWordsWait);
   const fresh = due.filter((item) => item.card.reps === 0).length;
   const caughtUp = due.length === 0 && cardsStatus === "complete";
   const headline =

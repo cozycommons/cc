@@ -7,6 +7,7 @@ import { bundledText, cardTexts, DEFAULT_LANGUAGE, getLanguage, hasStarterConten
 import { parseBody, type OpenTables, type RouteContext } from "./routes/context";
 import { biteRoutes, recentBites } from "./routes/bites";
 import { graphRoutes } from "./routes/graph";
+import { applyBands, describeLevels, levelRoutes, readLevels } from "./routes/levels";
 import { refuseTestReset, resetLearner, testResetPath } from "./testReset";
 import { tableRoutes } from "./routes/table";
 import { readUserPrefs, reviewWord, wordsRoutes } from "./routes/words";
@@ -86,7 +87,7 @@ interface TutorSessionRow extends TutorSessionSummary {
   raw_notes: string;
 }
 
-const featureRoutes = [wordsRoutes, tableRoutes, graphRoutes, biteRoutes];
+const featureRoutes = [wordsRoutes, tableRoutes, graphRoutes, biteRoutes, levelRoutes];
 
 const BOOT_CARDS = 40;
 const MAX_STATE_CARDS = 60;
@@ -341,6 +342,7 @@ export class SproutApp {
     return {
       prefs,
       level_profiles: levelProfiles,
+      levels: readLevels(this.storage, this.userId, levels),
       ear_cards: this.firstCards(cards),
       tutor_sessions: sessions,
       completed_lessons: completedLessons,
@@ -480,6 +482,13 @@ export class SproutApp {
 
   private saveLevelSet(input: z.infer<typeof LevelSetInput>) {
     const nowIso = new Date(this.now()).toISOString();
+    return this.storage.transaction(() => {
+      applyBands(this.storage, this.userId, input, nowIso.slice(0, 10));
+      return this.saveBands(input, nowIso);
+    });
+  }
+
+  private saveBands(input: z.infer<typeof LevelSetInput>, nowIso: string) {
     this.storage.query(
       `INSERT INTO level_profiles (user_id, lane, ear_band, tone_score, read_band, speak_band, summary, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -692,6 +701,7 @@ export class SproutApp {
     const state = this.getState();
     const lane = state.prefs.primary_lane;
     const profile = state.level_profiles[lane] ?? null;
+    const levels = state.levels[lane] ?? null;
     const dueCards = readCards(this.storage, this.userId, `${DUE} ORDER BY due_at ASC, created_at DESC LIMIT 8`, this.now());
     const weakCards = readCards(
       this.storage,
@@ -708,9 +718,7 @@ export class SproutApp {
     const lines: string[] = [
       `# Sprout Pre-Class Brief (${getLanguage(lane).regionalLabel})`,
       "",
-      profile
-        ? `- **Measured 4-Axis Level:** Ear L${profile.ear_band} · Tone ${profile.tone_score}% · Read L${profile.read_band} · Speak L${profile.speak_band}${profile.summary ? ` (${profile.summary})` : ""}`
-        : "- **Measured 4-Axis Level:** Not calibrated yet — run a quick 4-axis Level-Set check before pitching difficulty.",
+      `- **Level:** ${levels ? describeLevels(levels) : "Not checked yet. Ask them to take the four-minute check before you pitch difficulty."}`,
       `- **Review Queue:** ${state.stats.due_cards} due / ${state.stats.total_cards} total cards (${state.stats.mastered_cards} mastered)`,
       `- **Saved Phrases:** ${state.stats.personal_corpus_count} saved real-life sentences`,
       "",
@@ -748,6 +756,7 @@ export class SproutApp {
     return {
       lane,
       profile,
+      levels,
       due_cards: dueCards,
       weak_cards: weakCards,
       recent_corpus: recentCorpus,

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { FeedManifest } from "../../../src/contracts/watch.ts";
-import type { FridgeLibraryItem, LevelProfile } from "../api";
+import type { FridgeLibraryItem } from "../api";
 import { companionOf } from "../Avatar";
 import { Critter } from "../critters/Critter";
 import { fetchFridgeJson } from "../fridgeData";
+import { useLevels } from "../level/useLevels";
 import type { ClipFocus, ShellProps } from "../shell";
 import "./watch.css";
 import { WatchFeed } from "./WatchFeed";
@@ -12,7 +13,6 @@ import { WatchFeed } from "./WatchFeed";
 export interface WatchViewProps extends ShellProps {
   active: boolean;
   feedLibrary: FridgeLibraryItem | null;
-  level: LevelProfile | null;
   focus: ClipFocus | null;
   onOpenDisplay: () => void;
   onOpenCourses: () => void;
@@ -23,10 +23,11 @@ type FeedState =
   | { kind: "failed" }
   | { kind: "ready"; libraryId: string; feed: FeedManifest; baseUrl: string };
 
-export function WatchView({ feedLibrary, level, ...props }: WatchViewProps) {
+export function WatchView({ feedLibrary, ...props }: WatchViewProps) {
   const [state, setState] = useState<FeedState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
   const libraryId = feedLibrary?.library_id;
+  const { plan } = useLevels();
 
   useEffect(() => {
     if (!libraryId) return;
@@ -75,7 +76,7 @@ export function WatchView({ feedLibrary, level, ...props }: WatchViewProps) {
       baseUrl={state.baseUrl}
       libraryId={state.libraryId}
       libraryLabel={feedLibrary.label}
-      earBand={level?.ear_band ?? null}
+      earBand={plan?.clips ?? null}
     />
   );
 }

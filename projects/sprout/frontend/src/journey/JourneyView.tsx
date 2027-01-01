@@ -4,6 +4,7 @@ import { Dialog, DialogBackdrop, DialogClose, DialogContent, DialogDescription, 
 import { SegmentedControl, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
 import { X } from "lucide-react";
 import type { BiteFeedback, RecentBite } from "../../../src/contracts/table.ts";
+import { lexKeyOf } from "../../../src/contracts/watch.ts";
 import { labelOf, langTag } from "../languages";
 import type { EarCard, FridgeLibraryItem } from "../api";
 import { Avatar, companionOf } from "../Avatar";
@@ -11,9 +12,13 @@ import { Critter } from "../critters/Critter";
 import { graphApi } from "../clients/graph";
 import { usePublished } from "../graph/feed";
 import { LazyBoundary } from "../LazyBoundary";
+import { useLevels, useSaidBack } from "../level/useLevels";
 import { learnerStorage } from "../learnerStorage";
 import type { LibrarySection } from "../navigation";
 import type { ShadowRequest, ShellProps } from "../shell";
+import { StoryChapter, StoryDoor, StoryStage } from "../story";
+import { cardOf, storyKey } from "../story/catalog";
+import { doorOf, nextStory, useStoryProgress, wordsMet, type Learner } from "../story/progress";
 import { BitePlayer } from "../table/BitePlayer";
 import { receipt } from "../table/bites";
 import { recordBite } from "../table/client";
@@ -57,11 +62,16 @@ export interface JourneyViewProps extends ShellProps {
   onJoinHandled: () => void;
   onOpenOnboarding: () => void;
   onOpenGraph: (nodeId: string | null) => void;
+  /** The check just ended with "Start here", so the first thing opens by itself. */
+  startNow: boolean;
+  onStarted: () => void;
 }
 
 // Counted from page load. The minimum lets files that are already loaded settle when Home opens again.
 const BITES_WAIT_MS = 1_200;
 const BITES_MIN_WAIT_MS = 300;
+/** Long enough for the bites to be picked again with the new levels. */
+const START_BITE_MS = 60;
 const views = ["simple", "detailed"] as const;
 type RoadView = (typeof views)[number];
 const viewNames: Record<RoadView, string> = { simple: "Simple", detailed: "Detailed" };
@@ -94,6 +104,8 @@ export function JourneyView({
   onJoinHandled,
   onOpenOnboarding,
   onOpenGraph,
+  startNow,
+  onStarted,
 }: JourneyViewProps) {
   const { published, ready, retry } = usePublished(feedLibrary === null ? null : feedLibrary?.library_id);
   const { graph, feed } = published;
@@ -101,28 +113,49 @@ export function JourneyView({
   const progress = useProgress(graph);
   const words = useLearnedWords(lane, cards);
   const { masteryOf } = progress;
-  const journey = journeyOf(lane, prefs.journey_marks, masteryOf);
-  const active = journey.find((entry) => entry.state === "active") ?? null;
-  const travelled = journey.filter(({ state }) => state === "done" || state === "known").length;
+  const { levels, plan, shownMouth, newWordsWait, day: localDay, report } = useLevels();
+  const saidBack = useSaidBack();
+  const road = journeyOf(lane, prefs.journey_marks, masteryOf, shownMouth);
+  const active = road.find((entry) => entry.state === "active") ?? null;
+  const travelled = road.filter(({ state }) => state === "done" || state === "known").length;
   const [companion, kidsOnly] = [companionOf(prefs), prefs.audience_preset === "kids"];
+
+  const [stories, saveStory] = useStoryProgress(userId, prefs, onPrefsChange);
+  const [storyId, setStoryId] = useState<string | null>(null);
+  // Without a check, a learner who is already on the road is not taken back to the first word.
+  const missions = levels?.check ? plan!.missions : Math.max(plan?.missions ?? 1, travelled > 0 ? 2 : 1);
+  const placed = Boolean(levels?.check) || progress.settled;
+  const learner: Learner = { lane, kids: kidsOnly, missions };
+  const door = placed ? doorOf(learner, stories, localDay) : null;
+  const next = placed ? nextStory(learner, stories) : null;
+  // The road begins with its stories, so no stop is "next" while a story is.
+  const journey = next ? road.map((entry) => (entry.state === "active" ? { ...entry, state: "upcoming" as const } : entry)) : road;
+  const nextStop = next ? null : active;
   const [waited, setWaited] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setWaited(true), Math.max(BITES_MIN_WAIT_MS, BITES_WAIT_MS - performance.now()));
     return () => clearTimeout(timer);
   }, []);
   const loaded = ready && !published.failed && progress.settled;
+  const offered = loaded || waited || fridgeFailed || published.failed;
   const table = useTable({
     lane,
     userId,
     prefs,
     companion,
     bites: published.bites,
-    ready: loaded || waited || fridgeFailed || published.failed,
-    settled: loaded && fridgeLive,
+    ready: offered,
+    // The first bites wait for the starting check, which may change them.
+    settled: loaded && fridgeLive && prefs.onboarding_completed,
     prefer: (active?.stop[lane].nodes ?? []).flatMap((id) =>
       id.startsWith("pattern:") && masteryOf(id) === 0 ? [id.slice("pattern:".length)] : [],
     ),
+    known: journey.flatMap(({ stop, state }) =>
+      state === "assumed" ? stop[lane].nodes.flatMap((id) => (id.startsWith("pattern:") ? [id.slice("pattern:".length)] : [])) : [],
+    ),
+    met: wordsMet(lane, stories),
     recent: recentBites,
+    oldFirst: newWordsWait,
   });
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
@@ -162,6 +195,24 @@ export function JourneyView({
     setOpening(false);
   }
 
+  /** The day's first open bite, which may change until the bites have loaded. */
+  const startAt = offered && day
+    ? [1, 2, 3].find((slot) => table.open(slot) && !day.completions.some((entry) => entry.userId === mine && entry.slot === slot))
+    : undefined;
+  const startBite = startAt && table.open(startAt)?.bite.id;
+  const start = useRef(() => {});
+  start.current = () => {
+    onStarted();
+    if (next) setStoryId(next.id);
+    else if (startAt) void play(startAt);
+  };
+  useEffect(() => {
+    if (!startNow || !placed || (!next && !startBite)) return;
+    // The bites are chosen again right after the check, so the last choice is the one that opens.
+    const timer = setTimeout(() => start.current(), next ? 0 : START_BITE_MS);
+    return () => clearTimeout(timer);
+  }, [startNow, placed, next?.id, startBite]);
+
   async function credit(nodes: readonly string[]) {
     await Promise.allSettled(nodes.map((id) => graphApi.event(id, "recognized")));
     await progress.refresh();
@@ -172,6 +223,16 @@ export function JourneyView({
     void credit([
       ...bite.patternTags.map((id) => `pattern:${id}`),
       ...(bite.kind === "tone_pair" ? [`tone_pair:${bite.id}`] : []),
+    ]);
+  }
+
+  /** A finished story has taught its words. Which road stop they lead to is for the road to say. */
+  function finishStory(id: string) {
+    const card = cardOf(id);
+    saveStory(storyKey(card, lane), { done: localDay, reply: undefined, replyOn: undefined, waits: undefined });
+    void credit([
+      ...(card.words[lane] ?? []).map(({ text, reading }) => `word:${lexKeyOf({ lane, word: text, reading })}`),
+      ...(card.tonePairs ?? []).map((pair) => `tone_pair:${pair}`),
     ]);
   }
 
@@ -243,7 +304,12 @@ export function JourneyView({
           onOpenCourseLesson={onOpenCourseLesson}
           onProgress={() => void progress.refresh()}
           onFinish={(score) => finish(playing, score)}
-          onFeedback={(feedback) => record(playing, feedback)}
+          onFeedback={async (feedback) => {
+            if (feedback !== "too_easy") await record(playing, feedback);
+            if (feedback === "too_easy" || feedback === "too_hard") {
+              await report({ line: playing.bite.kind === "speak" ? "mouth" : "ear", kind: feedback, item: playing.bite.id });
+            }
+          }}
           onUnavailable={() => setPlaying(table.open(playing.slot, true))}
           onClose={() => setPlaying(null)}
         />
@@ -255,11 +321,25 @@ export function JourneyView({
     <div className="jn">
       <h1 className="jn-hidden" ref={heading} tabIndex={-1}>Home</h1>
         {alert}
+        {(door || Object.keys(stories).length > 0) && (
+          <StoryDoor
+            lane={lane}
+            door={door}
+            progress={stories}
+            onSave={saveStory}
+            onPlay={setStoryId}
+            onReply={(id, answer) => {
+              if (answer.id === "said") saidBack(`story:${id}`, true);
+            }}
+          />
+        )}
         <Today
           lane={lane}
           day={day}
           mine={mine}
-          stop={active}
+          stop={nextStop}
+          first={!door}
+          roadDone={!active}
           companion={companion}
           peek={table.open}
           onPlay={(slot) => void play(slot)}
@@ -346,15 +426,16 @@ export function JourneyView({
           </p>
         )}
 
+        <StoryChapter lane={lane} kids={kidsOnly} companion={companion} progress={stories} next={next} onPlay={setStoryId} />
         <ProgressPanel lane={lane} lessons={lessonsDoneIn(courses.models, lane)} words={words} reviews={reviews} />
 
-        {view === "simple" && active && (
+        {view === "simple" && nextStop && (
           <NextStop
             lane={lane}
-            progress={active}
+            progress={nextStop}
             total={journey.length}
-            links={linksFor(active.stop)}
-            onOpen={() => setOpened(active.stop.id)}
+            links={linksFor(nextStop.stop)}
+            onOpen={() => setOpened(nextStop.stop.id)}
             onWatch={onOpenClip}
             onCourse={onOpenCourseLesson}
           />
@@ -388,6 +469,18 @@ export function JourneyView({
           ))
         )}
       </section>
+
+      {storyId && (
+        <StoryStage
+          storyId={storyId}
+          lane={lane}
+          prefs={prefs}
+          shelf={stories[storyKey({ id: storyId }, lane)]?.shelf ?? []}
+          onShelf={(shelf) => saveStory(storyKey({ id: storyId }, lane), { shelf })}
+          onFinish={() => finishStory(storyId)}
+          onClose={() => setStoryId(null)}
+        />
+      )}
 
       <Dialog open={shown !== null} onOpenChange={(open) => { if (!open) setOpened(null); }}>
         <DialogBackdrop className="sf-scrim" />

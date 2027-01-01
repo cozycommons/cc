@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { TableBiteSlot, TableDay } from "../../../src/contracts/table.ts";
 import { Lane, type LaneType } from "../../../src/contracts/watch.ts";
+import { dayOf } from "../../../src/levels/days.ts";
 import { api } from "../api";
 import { learnerStorage } from "../learnerStorage";
 import { within } from "../steady";
@@ -17,10 +18,7 @@ export type SoloDay = z.infer<typeof SoloDay>;
 
 const soloKey = (userId: string | null, lane: LaneType) => `sprout:${userId}:bites:${lane}`;
 
-export function soloDay(now = new Date()): string {
-  const part = (value: number) => String(value).padStart(2, "0");
-  return `${now.getFullYear()}-${part(now.getMonth() + 1)}-${part(now.getDate())}`;
-}
+export const soloDay = (now = new Date()): string => dayOf(now);
 
 export function loadSolo(userId: string | null, lane: LaneType, day: string): SoloDay | null {
   try {

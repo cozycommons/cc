@@ -28,6 +28,11 @@ export const learnerColumns = {
   bite_history: ["bite_id", "day", "lane", "feedback", "seen_at"],
   solo_days: ["lane", "day", "bites"],
   card_texts: ["card_id", "lang", "text", "reading", "notes", "audio_ref"],
+  level_lines: [
+    "lane", "line", "level", "source", "note", "changed_day", "next_level", "next_day", "reach_day", "floor_day", "revisit", "mixed_until",
+  ],
+  level_checks: ["lane", "player", "background", "speaks_other", "day"],
+  level_events: ["seq", "lane", "line", "kind", "level", "item", "hit", "day"],
 } as const satisfies Record<string, readonly string[]>;
 
 export type LearnerTable = keyof typeof learnerColumns;

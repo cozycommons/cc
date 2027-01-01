@@ -32,6 +32,9 @@ export function backupOf(owner: string, mastery: number): Record<string, SqlRow[
     graph_progress: [{ node_id: "pattern:kei4-sat6", mastery, updated_at: AT }],
     bite_history: [{ bite_id: "bite-1", day: DAY, lane: "cantonese", seen_at: AT, feedback: mastery === 1 ? "again" : "boring" }],
     solo_days: [{ lane: "cantonese", day: DAY, bites: JSON.stringify([{ slot: 1, biteId: "bite-1", title: owner }]) }],
+    level_lines: [{ lane: "cantonese", line: "ear", level: mastery, source: "measured", note: "", changed_day: DAY, next_level: mastery + 1, next_day: DAY, reach_day: null, floor_day: null, revisit: JSON.stringify([owner]), mixed_until: null }],
+    level_checks: [{ lane: "cantonese", player: mastery === 1 ? "adult" : "child", background: "a_lot", speaks_other: 0, day: DAY }],
+    level_events: [{ seq: 1, lane: "cantonese", line: "ear", kind: "reach", level: mastery, item: owner, hit: 1, day: DAY }],
   };
 }
 
@@ -49,6 +52,12 @@ export const writeRoutes: readonly Call[] = ([
   ["PATCH", "prefs", { primary_lane: "mandarin", local_plugin_url: "" }],
   ["PATCH", "user-prefs", { strictness: "gentle" }],
   ["POST", "level-set", { lane: "cantonese", ear_band: 4, tone_score: 1, read_band: 4, speak_band: 4 }],
+  ["POST", "levels/settle", { day: DAY }],
+  ["POST", "levels/event", { lane: "cantonese", line: "ear", kind: "too_easy", from: 1, day: DAY }],
+  ["POST", "levels/check", {
+    lane: "cantonese", day: DAY, player: "several", background: "none", speaks_other: true,
+    lines: Object.fromEntries(["ear", "mouth", "tune", "eyes"].map((line) => [line, { level: 0, source: "unknown", note: "stopped" }])),
+  }],
   ["POST", "phrase-packs/import", { pack_id: "PACK" }],
   ["POST", "cards", { source_id: "shared", english: "kept", mando_trad: "謝謝" }],
   ["POST", "cards", { source_id: "new", english: "new", texts: { spanish: { text: "hola" }, cantonese: { text: "你好", notes: "n" } } }],

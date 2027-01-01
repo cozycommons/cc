@@ -4,7 +4,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defaultUserPrefs } from "../../../src/contracts/defaults.ts";
 import type { NodeMastery } from "../../../src/contracts/graph.ts";
 import type { RecentBite } from "../../../src/contracts/table.ts";
+import type { LaneLevels } from "../../../src/contracts/levels.ts";
 import type { UserPrefs } from "../../../src/contracts/words.ts";
+import { lineState } from "../../../src/levels/start.ts";
+import { LevelsProvider, levelsNow } from "../level/useLevels";
+import { forgetStory } from "../story/progress";
 import bitesJson from "../../../tests/fixtures/bites.json";
 import feedJson from "../../../tests/fixtures/feed.json";
 import graphJson from "../../../tests/fixtures/graph.json";
@@ -18,6 +22,9 @@ import { soloDay } from "../table/solo";
 import { syllablesOf } from "../words/syllables";
 import { JourneyView } from "./JourneyView";
 import { journeyOf, phrasesOf, stops } from "./stops";
+
+/** jsdom cannot play a recording, so stories use the device voice here. */
+vi.mock("../spokenLines.json", () => ({ default: {} }));
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -50,6 +57,11 @@ describe("stops", () => {
   });
 });
 
+const at = (mouth: number, ear = mouth, player: "adult" | "child" = "adult"): LaneLevels => {
+  const line = (level: number) => lineState({ level, source: "measured", note: "" });
+  return { lines: { ear: line(ear), mouth: line(mouth), tune: line(0), eyes: line(0) }, check: { player, background: "none", speaks_other: false, day: "2026-12-24" } };
+};
+
 describe("JourneyView", () => {
   const TABLE = "20000000-0000-4000-8000-000000000001";
   const now = "2026-12-24T00:00:00.000Z";
@@ -74,6 +86,10 @@ describe("JourneyView", () => {
   let seated: boolean;
   let saveFeedback = false;
   let slowBites: Promise<Response> | null = null;
+  let checked = true;
+  let [levels, startNow, kids]: [LaneLevels | null, boolean, boolean] = [null, false, false];
+  const onStarted = vi.fn();
+  const report = vi.fn(async () => {});
   let [mastered, lockedDay]: [string[], unknown] = [[], null];
   const onOpenClip = vi.fn();
   const onOpenCourseLesson = vi.fn();
@@ -87,8 +103,9 @@ describe("JourneyView", () => {
   const onShadow = vi.fn<(request: ShadowRequest) => void>();
 
   function Harness({ feed, lane }: { feed: boolean; lane: (typeof lanes)[number] }) {
-    const [prefs, setPrefs] = useState<UserPrefs>(defaultUserPrefs);
+    const [prefs, setPrefs] = useState<UserPrefs>({ ...defaultUserPrefs, onboarding_completed: checked, audience_preset: kids ? "kids" : null });
     return (
+      <LevelsProvider value={levelsNow(levels, report)}>
       <JourneyView
         lane={lane}
         userId="u1"
@@ -119,7 +136,10 @@ describe("JourneyView", () => {
         onJoinHandled={() => {}}
         onOpenOnboarding={() => {}}
         onOpenGraph={onOpenGraph}
+        startNow={startNow}
+        onStarted={onStarted}
       />
+      </LevelsProvider>
     );
   }
 
@@ -144,6 +164,9 @@ describe("JourneyView", () => {
     if (!Element.prototype.getAnimations) Element.prototype.getAnimations = () => [];
     window.localStorage.clear();
     learnerStorage.setLearner("u1");
+    forgetStory();
+    // Someone who can already get an answer, so the road and the bites come first.
+    [levels, startNow, kids] = [at(1), false, false];
     clearFridgeDataCache();
     clearPublished();
     vi.clearAllMocks();
@@ -407,6 +430,19 @@ describe("JourneyView", () => {
     expect(locks()).toEqual(["the-last-egg-waffle"]);
   });
 
+  test("the first bites are not made final until the starting check is done or skipped", async () => {
+    const locks = () => requests.filter(({ url }) => url.endsWith("/bites/day"));
+    checked = false;
+    await render(true);
+    checked = true;
+    expect(container.querySelectorAll(".jn-bite")).toHaveLength(3);
+    expect(locks()).toEqual([]);
+    act(() => root.unmount());
+    root = createRoot(container);
+    await render(true);
+    expect(locks()).toHaveLength(1);
+  });
+
   test("a second device shows the same solo bites after the learner's mastery changes", async () => {
     const bites = () => JSON.parse(window.localStorage.getItem("sprout:u1:bites:cantonese")!).bites;
     const openOnNewDevice = async () => {
@@ -421,5 +457,106 @@ describe("JourneyView", () => {
     expect(await openOnNewDevice()).toEqual(first);
     lockedDay = null;
     expect(await openOnNewDevice()).not.toEqual(first);
+  });
+
+  describe("the first thing", () => {
+    const door = () => container.querySelector<HTMLElement>(".st-door");
+    const saysStart = () => (container.textContent?.match(/start here/gi) ?? []).length;
+    const labels = () => [...container.querySelectorAll("[aria-label]")].map((entry) => entry.getAttribute("aria-label"));
+
+    test("for someone at the start it is a story, and nothing else on Home claims to be", async () => {
+      levels = at(0);
+      await render();
+      await vi.waitFor(() => expect(door()).not.toBeNull());
+      expect(door()?.textContent).toContain("Start here");
+      expect(door()?.textContent).toContain("The Man With One Word");
+      expect(saysStart()).toBe(1);
+      expect(labels().filter((label) => /start here/i.test(label ?? ""))).toEqual([]);
+      expect(container.querySelector('li[data-state="active"]')).toBeNull();
+      expect(container.querySelector(".jr-next")).toBeNull();
+      expect(container.querySelector('.st-card[data-next]')?.textContent).toContain("The Man With One Word");
+    });
+
+    test("for someone further along it is today's bites, and the stories stay in the list", async () => {
+      levels = at(1, 3);
+      await render();
+      await vi.waitFor(() => expect(container.querySelectorAll(".st-card")).toHaveLength(3));
+      expect(door()).toBeNull();
+      expect(container.querySelector(".jn-today")?.textContent).toContain("Start here");
+      expect(saysStart()).toBe(1);
+      expect(container.querySelector('li[data-state="active"]')).not.toBeNull();
+      expect(container.querySelector(".st-card[data-next]")).toBeNull();
+    });
+
+    test("for a child it is the child's story", async () => {
+      [levels, kids] = [at(0, 0, "child"), true];
+      await render();
+      await vi.waitFor(() => expect(door()?.textContent).toContain("The Phone Is Hiding"));
+    });
+
+    test("a learner already on the road is not sent back to the first word by an app that never checked them", async () => {
+      [levels, mastered] = [null, stops[0].cantonese.nodes];
+      await render();
+      expect(door()).toBeNull();
+      expect(container.querySelector(".jn-today")?.textContent).toContain("Start here");
+    });
+
+    test("'Start here' on the result opens the story itself", async () => {
+      [levels, startNow] = [at(0), true];
+      await render();
+      await vi.waitFor(() => expect(document.querySelector('.st-stage[data-step="cover"]')?.textContent).toContain("The Man With One Word"));
+      expect(onStarted).toHaveBeenCalled();
+    });
+
+    test("'Start here' on the result opens the first bite for someone further along", async () => {
+      [levels, startNow] = [at(2), true];
+      await render();
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 120)); });
+      await settle();
+      expect(container.querySelector(".tb-step")).not.toBeNull();
+      expect(onStarted).toHaveBeenCalled();
+      expect(document.querySelector(".st-stage")).toBeNull();
+    });
+
+    test("only an answer that was understood counts for listening", async () => {
+      levels = at(0);
+      window.localStorage.setItem("sprout:u1:story", JSON.stringify({ "cantonese-one-word": { done: "2026-01-05" } }));
+      await render();
+      await vi.waitFor(() => expect(door()?.dataset.kind).toBe("reply"));
+      expect(onPrefsChange).toHaveBeenCalledWith({ journey_marks: { "story-cantonese-one-word-20260105": "known" } });
+      expect(saysStart()).toBe(0);
+      await click(button("They looked puzzled", door()!));
+      expect(report).not.toHaveBeenCalled();
+      expect(onPrefsChange).toHaveBeenLastCalledWith({ journey_marks: { [`story-cantonese-one-word-20260105-puzzled-${soloDay().replaceAll("-", "")}-0`]: "known" } });
+
+      act(() => root.unmount());
+      root = createRoot(container);
+      forgetStory();
+      window.localStorage.setItem("sprout:u1:story", JSON.stringify({ "cantonese-one-word": { done: "2026-01-05" } }));
+      await render();
+      await vi.waitFor(() => expect(door()?.dataset.kind).toBe("reply"));
+      await click(button("They answered", door()!));
+      expect(report).toHaveBeenCalledExactlyOnceWith({ line: "ear", kind: "said_back", item: "story:one-word", hit: true });
+    });
+
+    test("a finished story gives its words to the graph", async () => {
+      levels = at(0);
+      await render();
+      await vi.waitFor(() => expect(door()).not.toBeNull());
+      await click(button("Play", door()!));
+      await vi.waitFor(() => expect(document.querySelector(".st-stage")).not.toBeNull());
+      for (let taps = 0; taps < 80 && document.querySelector<HTMLElement>(".st-stage")?.dataset.step !== "tonight"; taps++) {
+        const stage = document.querySelector<HTMLElement>(".st-stage")!;
+        const choice = [...stage.querySelectorAll<HTMLButtonElement>(".st-choice:not([disabled])")];
+        await click(stage.querySelector<HTMLElement>(".st-next") ?? choice[0] ?? [...stage.querySelectorAll<HTMLElement>(".st-text")].at(-1));
+      }
+      const credited = requests.filter(({ url }) => url.endsWith("/node-event")).map(({ body }) => body);
+      expect(credited).toEqual([
+        { node_id: "word:cantonese:唔該:m4 goi1", event: "recognized" },
+        { node_id: "word:cantonese:多謝:do1 ze6", event: "recognized" },
+      ]);
+      await vi.waitFor(() => expect(door()?.dataset.kind).toBe("tonight"));
+      expect(saysStart()).toBe(0);
+    });
   });
 });

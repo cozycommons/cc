@@ -145,6 +145,7 @@ describe("shell", () => {
     container = document.body.appendChild(document.createElement("div"));
     root = createRoot(container);
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal("CSS", { escape: (name: string) => name, supports: () => false });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
@@ -203,7 +204,7 @@ describe("shell", () => {
     libraries = clips ? [library("sprout-watch-feed")] : [];
     await render();
     expect(selected()).toEqual(["Home"]);
-    expect(container.textContent).toContain("Start here");
+    expect(container.textContent).toContain("Today's 3 bites");
     expect(container.querySelector(".sf-app")?.getAttribute("data-surface")).toBe("paper");
   });
 
@@ -288,7 +289,7 @@ describe("shell", () => {
 
   test("display settings save only the changed option and roll back when saving fails", async () => {
     await render();
-    await click('[aria-label="Display settings"]');
+    await click('[aria-label="Settings"]');
     const contours = () => {
       const label = [...document.querySelectorAll("label")].find((item) => item.textContent === "Tone shapes");
       return document.getElementById(label?.htmlFor ?? "");
