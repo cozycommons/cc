@@ -72,7 +72,8 @@ settings (`FishApp.jsx`, `FrozenApp.jsx`). The cook stays in the browser for up 
 
 The game and the Chefs home page are pixel art, like the sous vide replay. `pixelFood.js` draws
 the scene and the food on a 120 × 92 canvas 8 times a second (`PixelStage.jsx`), coloring each
-pixel of the food by the temperature at its depth. With reduced motion it draws only when
+pixel of the food by the temperature at its depth. The sous vide sprites (`Sprites.jsx`) are the
+extras. With reduced motion it draws only when
 something changes. Lettering is Jersey 10 (SIL Open Font License, in `chefs/fonts/`), picked
 because 5, 8 and S stay easy to tell apart. Instructions and safety notes keep the plain font.
 

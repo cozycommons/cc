@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { FPS, H, W, drawStage, painter } from './pixelFood.js';
 
-const LOOKS = { fish: 'A chunky pixel fish in sneakers', steak: 'A chunky pixel steak in sneakers' };
+const LOOKS = { fish: 'A round pixel fish in sneakers', steak: 'A round pixel steak in sneakers' };
 
 // Draws `frame` on a small canvas FPS times a second. The browser stops the clock when the tab is
 // hidden, and with reduced motion it draws only when something changes.

@@ -1,7 +1,7 @@
 // The poke game's pixel art, drawn a rectangle at a time on a small canvas that CSS scales up.
 // The food is cut open: each pixel takes its color from the temperature at its depth, and two
 // neighboring colors are dithered together, so you watch the heat move in.
-import { GLYPHS } from '../sousvide/Sprites.jsx';
+import { ART, GLYPHS, PAL } from '../sousvide/Sprites.jsx';
 
 export const W = 120;
 export const H = 92;
@@ -38,17 +38,21 @@ export function dither(stops, c, x, y) {
 }
 
 const SPRITES = {
-  eye: ['ooo', 'owo', 'owo', 'ooo', 'olo', 'olo', 'ooo'],
-  blink: ['...', '...', '...', '...', 'ooo'],
-  smile: ['o....o', 'oooooo', '.oppo.', '..oo..'],
+  eye: ['.ooo.', 'owwoo', 'owwoo', 'owooo', 'ooooo', 'ooooo', 'oollo', 'oollo', '.ooo.'],
+  blink: ['.....', '.....', '.....', '.....', 'o...o', '.ooo.'],
+  sleep: ['.....', '.....', '.....', '.....', '.....', 'o...o', '.ooo.'],
+  smile: ['oooooo', 'ompppo', '.oppo.', '..oo..'],
+  nap: ['.oo.', 'ommo', '.oo.'],
+  cheer: ['oooooooo', 'ommmmmmo', 'ompppmmo', '.opppmo.', '..oooo..'],
   yell: ['.oooo.', 'ommmmo', 'ommmmo', 'omppmo', '.oooo.'],
   ow: ['oo...', '.oo..', '..oo.', '.oo..', 'oo...'],
-  shades: ['oooooooooooooooooooo', 'oowwooooo..oowwooooo', '.owwooooo..oowwoooo.', '.oowwoooo..ooowwooo.', '..oooooo....oooooo..'],
-  shoe: ['..oooo....', '.olllloo..', '.ollwllloo', '.olllwlllo', 'owwwwwwwwo', 'oooooooooo'],
+  shades: ['oooooooooooooooooooooo', 'oowwoooooo..oowwoooooo', 'ooowwooooo..ooowwooooo', '.ooowwoooo..oooowwooo.', '.ooooooooo..ooooooooo.', '..ooooooo....ooooooo..'],
+  shoe: ['...ooooo....', '..olllllooo.', '.olwwllllllo', '.ollllwwlllo', '.olllllwwllo', 'owwwwwwwwwwo', '.oooooooooo.'],
   tail: ['.ooo.......', 'obbboo.....', 'obbbbboo...', '.obbBbbboo.', '..obbBbbbbo', '...obbbbbbo', '..obbBbbbbo', '.obbBbbboo.', 'obbbbboo...', 'obbboo.....', '.ooo.......'],
   fin: ['....ooo....', '..oobbboo..', '.obbBbBbbo.', 'obbBbBbBbbo'],
   flipper: ['.ooooo..', 'obbbbboo', 'obBbBbbo', 'obbbbbo.', '.ooooo..'],
-  hand: ['.oooo.', 'offffo', 'offffo', '.offfo', '..ooo.'],
+  hand: ['..oooo.', '.offffo', 'offfffo', 'offfffo', 'offfffo', '.offfo.', '..ooo..'],
+  cap: ['..........ooo.', '....oooooollo.', '..oolllllloooo', '.olllllllo.owo', '.olllllllo.ooo', 'owwwwwwwwwo...', '.ooooooooo....'],
   ice: ['...o...', '..owo..', '.owiio.', '.owiio.', 'owiiiio', 'owiiiio'],
   cat: ['.........o...o', '........oco.oco', '........occccco', '........ccoccoc', '..ooooooccccccc', '.occcccccccpcco', 'occcccccccccco.', 'occkccccccccco.', 'occkkccccckkco.', '.oooooooooooo..'],
   plant: ['..n.n...', '.nnnnn.n', 'n.znz.nn', '..znzn..', '.aaaaaa.', '.oaaaao.', '..aaaa..'],
@@ -66,8 +70,29 @@ function stamp(px, name, x, y, { flip = false, colors = C } = {}) {
   });
 }
 
+// The sous vide page's sprites as extras: a face, two sneakers and a bob.
+function extra(px, name, x, y, tick) {
+  const rows = ART[name];
+  const top = y - rows.length - 2 - (tick % 4 < 2 ? 0 : 1);
+  const step = tick % 4 < 2 ? 1 : 0;
+  const middle = x + Math.floor(rows[0].length / 2);
+  px(middle - 5, y - 3 + step, 4, 2, C.l); px(middle - 5, y - 1, 4, 1, INK);
+  px(middle + 2, y - 2 - step, 4, 2, C.l); px(middle + 2, y - 1, 4, 1, INK);
+  rows.forEach((row, j) => [...row].forEach((key, i) => { if (PAL[key]) px(x + i, top + j, 1, 1, PAL[key]); }));
+  const eyes = top + Math.floor(rows.length / 2) - 2;
+  for (const dx of [-3, 2]) { px(middle + dx, eyes, 2, 4, INK); px(middle + dx, eyes, 1, 1, C.w); }
+  px(middle - 1, eyes + 4, 2, 1, INK);
+  px(middle - 6, eyes + 3, 2, 1, C.p); px(middle + 4, eyes + 3, 2, 1, C.p);
+}
+const CAST = ['ribeye', 'ice', 'filet', 'flame', 'ribeye-bone', 'pot', 'strip'];
+// Every 11 seconds somebody runs past on a side quest.
+function parade(px, tick, y) {
+  const run = tick % 88;
+  if (run < 48) extra(px, CAST[Math.floor(tick / 88) % CAST.length], -18 + run * 3, y, tick);
+}
+
 // Half the food's height in art pixels. Exaggerated, so each eighth of an inch is a row or two.
-export const half = (mm) => Math.round(8 + mm * 0.31);
+export const half = (mm) => Math.round(11 + mm * 0.31);
 const at = (layers, rho) => {
   const k = Math.min(layers.length - 1, Math.max(0, rho * layers.length - 0.5));
   const i = Math.floor(k);
@@ -77,33 +102,35 @@ const at = (layers, rho) => {
 const MARBLING = [[-0.55, -0.35, 5], [-0.38, 0.5, 6], [0.3, 0.55, 7], [0.5, -0.45, 4], [-0.05, -0.62, 5], [0.62, 0.12, 3], [-0.72, 0.12, 3]];
 
 // One character, its sneakers on `floor`. `squash` is how many rows a poke has flattened it by.
-export function drawFood(px, { food, mm, layers, mood = 'idle', tick = 0, squash = 0, cx = W / 2, floor = FLOOR, wide = 31 }) {
+export function drawFood(px, { food, mm, layers, mood = 'idle', tick = 0, squash = 0, cx = W / 2, floor = FLOOR, wide = 28, asleep = false, dance = null }) {
   const steak = food === 'steak';
   const icy = layers[0] < -1;
-  const ry = Math.max(7, half(mm) - squash + (tick % 12 < 6 ? 0 : -1));
+  const hop = dance === 1 || dance === 3 ? 5 : 0;
+  const ry = Math.max(9, half(mm) - squash + (tick % 12 < 6 ? 0 : -1));
   const rx = wide + Math.round(squash / 2);
   const shiver = icy && mood !== 'shock' && tick % 4 === 1 ? 1 : 0;
-  const x0 = Math.round(cx) + shiver;
-  const cy = floor - 4 - ry;
+  const x0 = Math.round(cx) + shiver + (dance === null ? 0 : [-7, 0, 7, 0][dance]);
+  const cy = floor - 5 - hop - ry;
   const outer = layers.at(-1);
   const skin = { b: dither(FISH_SKIN, outer, 0, 0), B: outer > 60 ? C.a : C.e };
   const wag = tick % 4 < 2 ? 0 : 1;
 
-  stamp(px, 'shoe', x0 - 14, floor - 5);
-  stamp(px, 'shoe', x0 + 4, floor - 5);
+  stamp(px, 'shoe', x0 - 17, floor - 6 - (dance === 2 ? 4 : hop), { flip: true });
+  stamp(px, 'shoe', x0 + 5, floor - 6 - (dance === 0 ? 4 : hop));
   if (!steak) {
     stamp(px, 'tail', x0 - rx - 7, cy - 5 - wag, { colors: skin });
     stamp(px, 'fin', x0 - 9, cy - ry - 2, { colors: skin });
   } else {
-    stamp(px, 'hand', x0 - rx - 4, cy + 1 + wag);
-    stamp(px, 'hand', x0 + rx - 1, cy + 2 - wag, { flip: true });
+    const up = dance === null ? 0 : 12;
+    stamp(px, 'hand', x0 - rx - 4, cy + 1 + wag - (dance === 0 ? 0 : up));
+    stamp(px, 'hand', x0 + rx - 3, cy + 3 - wag - (dance === 2 ? 0 : up), { flip: true });
   }
 
-  // A squarish oval keeps its corners at this size. A steak's top slopes down to one side; a
+  // Round and puffy. A steak's top slopes down to one side; a
   // fish narrows to its tail.
-  const slope = (x) => (steak ? 1 - 0.3 * Math.max(0, x / rx) : 1 - 0.42 * Math.max(0, -x / rx) ** 1.5);
-  const depth = (x, y, trim) => (Math.abs(x / (rx - trim)) ** 2.5
-    + Math.abs(y / ((ry - trim) * (steak && y > 0 ? 1 : slope(x)))) ** 2.5) ** 0.4;
+  const slope = (x) => (steak ? 1 - 0.16 * Math.max(0, x / rx) : 1 - 0.28 * Math.max(0, -x / rx) ** 1.5);
+  const depth = (x, y, trim) => (Math.abs(x / (rx - trim)) ** 2.2
+    + Math.abs(y / ((ry - trim) * (steak && y > 0 ? 1 : slope(x)))) ** 2.2) ** (1 / 2.2);
   const rho = (x, y) => depth(x, y, 0);
   const rim = steak ? 4 : 3;
   for (let y = -ry; y <= ry; y++) {
@@ -133,19 +160,20 @@ export function drawFood(px, { food, mm, layers, mood = 'idle', tick = 0, squash
     if ((tick + k * 5) % 16 < 2) px(x0 + ix + 3, cy - Math.round(ry * slope(ix + 3)) + iy - 2, 1, 1, C.w);
   });
 
-  const fx = x0 + (steak ? 0 : 12);
+  const fx = x0 + (steak ? 0 : 9);
   const fy = cy - 2 - Math.round(ry * 0.1);
-  px(fx - 15, fy + 4, 4, 2, C.p);
-  px(fx + 11, fy + 4, 4, 2, C.p);
+  for (const dx of [-16, 11]) { px(fx + dx + 1, fy + 3, 4, 1, C.p); px(fx + dx, fy + 4, 6, 2, C.p); px(fx + dx + 1, fy + 6, 4, 1, C.p); }
   if (mood === 'shock') {
-    stamp(px, 'ow', fx - 11, fy - 3);
+    stamp(px, 'ow', fx - 10, fy - 3);
     stamp(px, 'ow', fx + 6, fy - 3, { flip: true });
     stamp(px, 'yell', fx - 3, fy + 3 + (tick % 2));
   } else {
-    const eye = tick % 32 === 30 ? 'blink' : 'eye';
-    stamp(px, eye, fx - 9, fy - 4);
-    stamp(px, eye, fx + 6, fy - 4);
-    stamp(px, 'smile', fx - 3, fy + 3);
+    const eye = asleep ? 'sleep' : tick % 32 === 30 ? 'blink' : 'eye';
+    stamp(px, eye, fx - 9, fy - 6);
+    stamp(px, eye, fx + 4, fy - 6);
+    if (asleep) stamp(px, 'nap', fx - 2, fy + 4);
+    else if (dance !== null) stamp(px, 'cheer', fx - 4, fy + 4);
+    else stamp(px, 'smile', fx - 3, fy + 4);
   }
   return { fx, fy, cy, ry, x0 };
 }
@@ -187,7 +215,7 @@ function flames(px, from, to, base, tick) {
 }
 
 const SCENES = {
-  set(px, tick) { kitchen(px, tick); cat(px, 96, 79, tick, false); },
+  set(px, tick) { kitchen(px, tick); parade(px, tick, 74); cat(px, 96, 79, tick, false); },
   oven(px, tick) {
     px(0, 0, W, H, '#4a1f1c');
     const glow = [[20, '#4a1f1c'], [60, '#7a2a1c'], [100, '#b5421f'], [130, C.a]];
@@ -208,15 +236,21 @@ const SCENES = {
   },
   pan(px, tick) {
     kitchen(px, tick);
+    parade(px, tick, 70);
     px(0, 84, W, 8, INK); px(0, 85, W, 1, C.d);
     flames(px, 24, 96, 86, tick);
     px(100, 72, 20, 4, INK); px(101, 73, 19, 1, SHINE);
     px(13, 70, 90, 11, INK); px(15, 81, 86, 1, INK); px(14, 71, 88, 2, SHINE); px(14, 73, 88, 7, IRON);
   },
-  rest(px, tick) {
-    kitchen(px, tick);
-    cat(px, 101, 57, tick, true);
-    px(12, 76, 96, 7, INK); px(13, 77, 94, 3, '#c99b6d'); px(13, 80, 94, 2, '#a77b52');
+  rest(px, tick) { // nap time
+    const sky = [[0, '#4b3f8f'], [30, '#7a5cc0'], [60, '#c98be0'], [80, '#ffb7d9']];
+    for (let y = 0; y < 72; y += 2) for (let x = 0; x < W; x += 2) px(x, y, 2, 2, dither(sky, y, x / 2, y / 2));
+    for (let i = 0; i < 14; i++) if ((tick + i * 5) % 24 > 3) px((i * 43) % W, (i * 19) % 52, 1, 1, i % 3 ? C.w : C.y);
+    for (let y = -7; y <= 7; y++) for (let x = -7; x <= 7; x++) if (x * x + y * y < 50 && (x - 4) ** 2 + (y + 2) ** 2 > 36) px(16 + x, 25 + y, 1, 1, '#ffe38a');
+    px(0, 70, W, H - 70, '#8e6bd1'); px(0, 70, W, 2, '#b79af0');
+    for (let x = 4; x < W; x += 12) px(x + ((x / 4) % 2) * 3, 84, 5, 2, '#7a5cc0');
+    extra(px, 'ribeye', 2, 74, 0); cat(px, 101, 66, tick, false);
+    px(20, 74, 80, 9, INK); px(21, 75, 78, 7, '#ff9fca'); px(21, 75, 78, 2, '#ffd3e6'); px(21, 80, 78, 2, '#d6518d');
   },
   end(px, tick) {
     for (let y = 0; y < H; y += 2) {
@@ -224,11 +258,18 @@ const SCENES = {
       let last = null;
       for (let x = 0; x <= W; x += 2) { // a turning sunburst, in runs
         const ray = x < W ? Math.floor(((Math.atan2(y - 50, x - 60) / Math.PI + 1) * 8 + tick / 10)) % 2 : null;
-        if (ray !== last) { if (last !== null) px(from, y, x - from, 2, last ? C.l : C.e); from = x; last = ray; }
+        if (ray !== last) { if (last !== null) px(from, y, x - from, 2, last ? '#ffa8d2' : '#c79bf2'); from = x; last = ray; }
       }
     }
-    px(14, 76, 92, 16, INK); px(15, 77, 90, 15, C.y); px(15, 77, 90, 2, '#ffe38a'); px(15, 86, 90, 6, C.g);
-    stamp(px, 'star', 57, 82, { colors: { y: C.w } });
+    const friends = ['ribeye-bone', 'ice', 'pot', 'filet'];
+    friends.forEach((name, i) => {
+      const x = [1, 9, 97, 102][i];
+      const y = [76, 42, 42, 76][i];
+      if (y < 76) { px(x - 2, y, 16, 4, C.w); px(x + 1, y - 2, 9, 2, C.w); px(x, y + 4, 12, 1, '#e6d4ff'); } // a cloud
+      extra(px, name, x, y - (Math.floor(tick / 3) % 2 === i % 2 ? 3 : 0), tick);
+    });
+    px(0, 76, W, 16, INK); px(0, 77, W, 15, C.y); px(0, 77, W, 2, '#ffe38a'); px(0, 86, W, 6, C.g);
+    for (const x of [18, 57, 96]) stamp(px, 'star', x, 81, { colors: { y: C.w } });
   },
 };
 
@@ -242,7 +283,6 @@ const OVER = {
     }
     steam(px, tick, [22, 98]);
   },
-  rest(px, tick) { steam(px, tick, [38, 60, 82]); },
   end(px, tick) {
     for (let i = 0; i < 26; i++) {
       const y = (tick * 2 + i * 23) % (H + 6);
@@ -260,16 +300,25 @@ function steam(px, tick, columns) {
 // The home page: everyone on the counter.
 export function drawCrew(px, { tick }) {
   kitchen(px, tick);
+  parade(px, tick, 72);
+  extra(px, 'ribeye', 2, 90, tick + 1); extra(px, 'ice', 53, 91, tick + 3); extra(px, 'filet', 70, 90, tick);
   cat(px, 96, 79, tick, false);
-  drawFood(px, { food: 'steak', mm: 25, layers: [-18, -10, 20, 50, 70], tick: tick + 5, cx: 82, floor: 76, wide: 25 });
-  drawFood(px, { food: 'fish', mm: 30, layers: [20, 30, 45, 60, 80], tick, cx: 36, floor: 82, wide: 27 });
+  drawFood(px, { food: 'steak', mm: 25, layers: [-18, -10, 20, 50, 70], tick: tick + 5, cx: 86, floor: 74, wide: 22 });
+  drawFood(px, { food: 'fish', mm: 30, layers: [20, 30, 45, 60, 80], tick, cx: 38, floor: 76, wide: 24 });
 }
 
 // One frame. `since` is the frames since the last tap or change of mood.
 export function drawStage(px, { scene, food, mm, layers, mood, tick, since, reading }) {
   SCENES[scene](px, tick);
-  const squash = [5, 3, -2, -1][since] ?? 0;
-  const body = drawFood(px, { food, mm, layers, mood, tick, squash });
+  const squash = [6, 4, -3, -2, 1][since] ?? 0;
+  const asleep = scene === 'rest' && mood === 'idle';
+  const dance = scene === 'end' && since > 9 ? Math.floor(tick / 3) % 4 : null; // once the shades land
+  const body = drawFood(px, { food, mm, layers, mood, tick, squash, asleep, dance });
+  if (asleep) {
+    stamp(px, 'cap', body.fx - 6, body.cy - body.ry - 4);
+    const z = Math.floor(tick / 2) % 12;
+    for (const [dx, dy, n] of [[0, 0, 5], [3, 1, 1], [2, 2, 1], [1, 3, 1], [0, 4, 5]]) px(body.fx + 20 + dx, body.cy - body.ry - z + dy, n, 1, C.w);
+  }
   if (mood === 'shock') {
     const drop = Math.max(0, 3 - since) * 8;
     const x = body.x0 - (food === 'steak' ? 27 : 15);
@@ -282,6 +331,6 @@ export function drawStage(px, { scene, food, mm, layers, mood, tick, since, read
       if (on === '1') px(x + 15 - (digits.length - k) * 4 + (i % 3), top + 3 + Math.floor(i / 3), 1, 1, '#8cf05a');
     }));
   }
-  if (mood === 'cool') stamp(px, 'shades', body.fx - 10, Math.min(body.fy - 4, body.fy - 44 + since * 5));
+  if (mood === 'cool') stamp(px, 'shades', body.fx - 11, Math.min(body.fy - 5, body.fy - 45 + since * 5));
   OVER[scene]?.(px, tick);
 }

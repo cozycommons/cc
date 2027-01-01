@@ -13,7 +13,7 @@ export const TECHNIQUES = [
   { to: '/chefs/fish', sprite: 'fish', name: 'Whole roast fish', what: 'Starring Fishini Bakerini.' },
   { to: '/chefs/frozen', sprite: 'steak', name: 'From frozen', what: 'Starring Steakolo Freezolo.' },
   { to: '/chefs/roast', sprite: 'flame', name: 'Oven roast', what: 'Low and slow, then a hard sear.' },
-  { to: '/chefs/sousvide', sprite: 'pot', name: 'Sous vide', what: 'Bath times for any steak.' },
+  { to: '/chefs/sousvide', sprite: 'ribeye-bone', name: 'Sous vide', what: 'Bath times for any steak.' },
 ];
 
 export default function ChefsHome() {
@@ -22,7 +22,7 @@ export default function ChefsHome() {
       <SiteHeader product="Cozy Chefs" to="/chefs" icon="🍳" />
       <main className="sv-main pk pk-home">
         <h1 className="pk-say">Who’s getting cooked?</h1>
-        <div className="pk-stage"><PixelCanvas draw={drawCrew} label="A pixel fish and a pixel steak in sneakers, in a kitchen with a sleeping cat" /></div>
+        <div className="pk-stage"><PixelCanvas draw={drawCrew} label="A round pixel fish and steak in sneakers with their small friends, and a sleeping cat" /></div>
         <ul className="ch-techniques">
           {TECHNIQUES.map((t) => (
             <li key={t.to}><Link className="sv-key pk-pick" to={t.to}>
