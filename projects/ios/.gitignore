@@ -1,0 +1,18 @@
+# Local signing overrides (never commit personal Apple Team IDs)
+Config/Local.xcconfig
+
+# Xcode build outputs & user-specific metadata
+build/
+DerivedData/
+*.xcarchive
+*.ipa
+*.dSYM.zip
+*.dSYM
+xcuserdata/
+*.xcuserdatad/
+*.moved-aside
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+.DS_Store
