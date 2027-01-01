@@ -317,6 +317,18 @@ describe('Black Ops shell boot', () => {
     expect(splashText(status)).toBe(shown);
   });
 
+  it('shows real byte and block progress alongside elapsed time on the loading splash when file plan totals are known', () => {
+    const formatSplashLine = new Function(`${shellSlice('function splashText(text)', 'function stopBootSplash()')}; return formatSplashLine;`)();
+    expect(formatSplashLine('fetching bo1mp.wasm', 7.4, { known: false })).toBe('Loading the game · 7 s');
+    expect(formatSplashLine('fetching bo1mp.wasm', 12.8, {
+      known: true,
+      doneBytes: 120 * 1048576,
+      totalBytes: 360 * 1048576,
+      doneParts: 120,
+      totalParts: 360,
+    })).toBe('Loading the game · 120.0 / 360.0 MB (120/360 blocks) · 12 s');
+  });
+
   it('dispatches a clean Space keydown/keyup pulse only when collapsed and no input or after-panel is active', async () => {
     const code = shellSlice('function pressSkipKey()', 'async function startMatch()');
     const events = [];

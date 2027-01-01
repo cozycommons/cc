@@ -57,7 +57,7 @@ export function useSavedGame(request, path, session) {
     }
   }, [request, path, saved, load]);
 
-  return [saved, update, failures > 0];
+  return [saved, update, failures > 0, load];
 }
 
 // The browser copy is what the launch uses. The account copy brings it to the player's other PCs.

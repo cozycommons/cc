@@ -1410,6 +1410,62 @@ def create_web_profile_token(
     return JSONResponse(issued, headers={"Cache-Control": "no-store"})
 
 
+@router.get("/web-profiles/{game_id}/backups")
+def list_web_profile_backups(
+    game_id: str,
+    user=Depends(current_user),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    if not controls.GAME_ID.match(game_id):
+        raise HTTPException(400, "Invalid game")
+    backups = profiles.list_earlier(str(user.id), game_id)
+    return JSONResponse({"game": game_id, "backups": backups}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/web-profiles/{game_id}/backups/{slot}/restore")
+async def restore_web_profile_backup(
+    game_id: str,
+    slot: str,
+    request: Request,
+    user=Depends(current_user),
+    state: Store = Depends(store),
+    profiles: WebProfileStore = Depends(web_profile_store),
+):
+    if not controls.GAME_ID.match(game_id):
+        raise HTTPException(400, "Invalid game")
+    raw_body = await request.body()
+    base_rev = None
+    if raw_body.strip():
+        try:
+            body = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise HTTPException(400, "Invalid JSON payload") from None
+        if not isinstance(body, dict):
+            raise HTTPException(400, "Restore payload must be a JSON object")
+        base_rev = body.get("base_rev")
+    display_name = await run_in_threadpool(state.display_name, str(user.id))
+    headers = {"Cache-Control": "no-store"}
+    try:
+        with profiles.saving(str(user.id)):
+            restored = await run_in_threadpool(
+                profiles.restore_earlier,
+                str(user.id),
+                game_id,
+                slot,
+                base_rev=base_rev,
+                display_name=display_name,
+            )
+    except TooManySaves:
+        raise HTTPException(429, "Too many saves at once. Try again in a minute.") from None
+    except ProfileConflict as conflict:
+        return JSONResponse(conflict.body(), status_code=409, headers=headers)
+    except LookupError as missing:
+        raise HTTPException(404, str(missing)) from None
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return JSONResponse(restored, headers=headers)
+
+
 @router.get("", include_in_schema=False)
 def arcade_home():
     return RedirectResponse("https://cozycommons.dev/arcade", status_code=307)
@@ -1926,6 +1982,16 @@ def bo1_get_profile(request: Request, profiles: WebProfileStore = Depends(web_pr
 @router.put("/bo1/profile")
 async def bo1_put_profile(request: Request, profiles: WebProfileStore = Depends(web_profile_store)):
     return await _serve_web_bundle_put_profile("bo1", request, profiles)
+
+
+@router.get("/bo1/profile/ranked")
+def bo1_get_ranked_profile(request: Request, profiles: WebProfileStore = Depends(web_profile_store)):
+    return _serve_web_bundle_get_profile("bo1-ranked", request, profiles)
+
+
+@router.put("/bo1/profile/ranked")
+async def bo1_put_ranked_profile(request: Request, profiles: WebProfileStore = Depends(web_profile_store)):
+    return await _serve_web_bundle_put_profile("bo1-ranked", request, profiles)
 
 
 @router.get("/w/{ticket}/profile")

@@ -26,7 +26,7 @@
     "example": "https://play.example.test/arcade/w/wl.tok/?play=1&lobby=mw3&room=mw3-dome-abc123&map=mp_dome&gametype=war&bots=6&bot_skill=normal&name=Rex#profile=wp.tok&fridge_api=%2Farcade%2Fw%2Fwl.tok%2Farcade%2Fmw2%2Ffridge&relay=wss%3A%2F%2Fplay.example.test%2Farcade%2Frelay%2Fmw3-dome-abc123&relay_ticket=or.ticket.sig&role=host"
   },
   "bo1Zombies": {
-    "query": { "required": ["room", "ws", "net_cozy_relay_url", "mode", "autostart", "match", "map", "players"], "optional": ["local_players", "splitscreen", "friends", "skip_intro", "rules", "cs_sens", "controls"] },
+    "query": { "required": ["room", "ws", "net_cozy_relay_url", "mode", "autostart", "match", "map", "players"], "optional": ["local_players", "splitscreen", "friends", "skip_intro", "rules", "resume", "cs_sens", "controls"] },
     "hash": { "required": [], "optional": ["fridge_token", "web_game_url", "web_update_url", "name", "profile_token"] },
     "notes": "Both BO1 modes use the same ticketed WebSocket URL for ws and net_cozy_relay_url. BO1 does not emit wt_relay. autostart=1. players counts all humans. Send local_players=2 to 4 together with splitscreen=1, omit both for one player.",
     "example": "https://api.example.test/arcade/bo1/web/?room=zm-abc123&ws=wss%3A%2F%2Fplay.example.test%2Farcade%2Fbo1%2Frelay%2Fzm-abc123%3Fticket%3Ddemo&net_cozy_relay_url=wss%3A%2F%2Fplay.example.test%2Farcade%2Fbo1%2Frelay%2Fzm-abc123%3Fticket%3Ddemo&mode=zm&autostart=1&match=host&map=zombie_theater&players=2&local_players=2&splitscreen=1&friends=1#fridge_token=demo&web_game_url=https%3A%2F%2Fapi.example.test%2Farcade%2Fbo1%2Ffridge%2Fgame%2F&name=Rex&profile_token=wp.tok&web_update_url=https%3A%2F%2Fapi.example.test%2Farcade%2Fbo1%2Ffridge%2Fupdate%2F"

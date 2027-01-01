@@ -27,12 +27,14 @@ import re
 import secrets
 import threading
 import time
+import zlib
 from contextlib import contextmanager
 from pathlib import PurePosixPath
 from typing import Any, Iterator
 
 import jwt
 
+from .bo1_profile import BO1_PROFILE_GAMES, summarize_bo1_progress, validate_bo1_progress
 from .budget import Budget
 from .controls import GAME_ID
 from .package_store import BUCKET, _is_missing_blob_error
@@ -268,6 +270,36 @@ def _validate_file_map(files: Any) -> dict[str, str]:
     return cleaned
 
 
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_CRC32_RE = re.compile(r"^crc32:[0-9a-f]{8}$")
+
+
+def _validate_checksums(checksums: Any, files: dict[str, str]) -> None:
+    if checksums is None:
+        return
+    if not isinstance(checksums, dict):
+        raise ValueError("checksums must be an object mapping file paths to digests")
+    if len(checksums) > MAX_FILES_PER_STATE:
+        raise ValueError("Too many checksum entries")
+    for raw_path, raw_digest in checksums.items():
+        if not isinstance(raw_path, str) or not isinstance(raw_digest, str):
+            raise ValueError("Checksum entries must be strings")
+        if raw_path not in files:
+            raise ValueError(f"Checksum references missing file {raw_path}")
+        digest = raw_digest.strip().lower()
+        decoded = base64.b64decode(files[raw_path].encode("ascii"), validate=True)
+        if _SHA256_RE.fullmatch(digest):
+            actual = hashlib.sha256(decoded).hexdigest()
+            if not hmac.compare_digest(actual, digest):
+                raise ValueError(f"Checksum mismatch for {raw_path}")
+        elif _CRC32_RE.fullmatch(digest):
+            actual = f"crc32:{zlib.crc32(decoded) & 0xFFFFFFFF:08x}"
+            if not hmac.compare_digest(actual, digest):
+                raise ValueError(f"Checksum mismatch for {raw_path}")
+        else:
+            raise ValueError(f"Unsupported checksum format for {raw_path}")
+
+
 def _validate_config(config_toml: Any) -> str | None:
     if config_toml is None:
         return None
@@ -393,6 +425,9 @@ class WebProfileStore:
             file_options={"content-type": "application/gzip", "upsert": "true"},
         )
 
+    def _earlier_key(self, key: str, slot: str) -> str:
+        return f"{key.removesuffix('.json.gz')}/earlier/{slot}.json.gz"
+
     def _keep_earlier(self, key: str, raw: bytes, doc: dict[str, Any] | None, now: int) -> None:
         if doc is None:
             slot = "unreadable"
@@ -402,9 +437,129 @@ class WebProfileStore:
                 return
             slot = str(saved_day % EARLIER_DAYS)
         try:
-            self._upload(f"{key.removesuffix('.json.gz')}/earlier/{slot}.json.gz", raw)
+            self._upload(self._earlier_key(key, slot), raw)
         except Exception:
             logger.warning("Could not keep an earlier web profile", exc_info=True)
+
+    @staticmethod
+    def _validate_earlier_slot(slot: str) -> str:
+        if not isinstance(slot, str) or not re.fullmatch(r"\d{1,2}", slot):
+            raise ValueError("Invalid backup slot")
+        num = int(slot)
+        if not 0 <= num < EARLIER_DAYS:
+            raise ValueError("Invalid backup slot")
+        return str(num)
+
+    def _earlier_slots(self, key: str) -> list[str]:
+        prefix = f"{key.removesuffix('.json.gz')}/earlier/"
+        if self.client is None:
+            with self.lock:
+                names = [k.removeprefix(prefix) for k in self._mem if k.startswith(prefix)]
+        else:
+            try:
+                entries = self.client.storage.from_(BUCKET).list(prefix.rstrip("/"), {"limit": EARLIER_DAYS + 8})
+                names = [str(entry.get("name") or "") for entry in entries]
+            except Exception:
+                logger.warning("Could not list earlier web profiles", exc_info=True)
+                return []
+        slots: list[str] = []
+        for name in names:
+            if not name.endswith(".json.gz"):
+                continue
+            candidate = name.removesuffix(".json.gz")
+            if re.fullmatch(r"\d{1,2}", candidate) and 0 <= int(candidate) < EARLIER_DAYS:
+                slots.append(str(int(candidate)))
+        return sorted(set(slots), key=int)
+
+    def list_earlier(self, user_id: str, game: str) -> list[dict[str, Any]]:
+        key = self._key(user_id, game)
+        backups: list[dict[str, Any]] = []
+        for slot in self._earlier_slots(key):
+            doc = self._decode(self._download(self._earlier_key(key, slot)))
+            if doc is None:
+                continue
+            files = doc.get("files") if isinstance(doc.get("files"), dict) else {}
+            entry: dict[str, Any] = {
+                "slot": slot,
+                "updated_at": int(doc.get("updated_at") or 0),
+                "rev": stored_rev(doc),
+                "file_count": len(files),
+            }
+            if game in BO1_PROFILE_GAMES:
+                summary = summarize_bo1_progress(files)
+                if summary is None:
+                    continue
+                entry["summary"] = summary
+            backups.append(entry)
+        backups.sort(key=lambda item: (item["updated_at"], item["rev"]), reverse=True)
+        return backups
+
+    def restore_earlier(
+        self,
+        user_id: str,
+        game: str,
+        slot: str,
+        *,
+        base_rev: int | None = None,
+        display_name: str | None = None,
+    ) -> dict[str, Any]:
+        clean_slot = self._validate_earlier_slot(slot)
+        checked_base_rev = _validate_base_rev(base_rev)
+        key = self._key(user_id, game)
+        with self._key_lock(key):
+            backup_raw = self._download(self._earlier_key(key, clean_slot))
+            backup_doc = self._decode(backup_raw)
+            if backup_doc is None:
+                raise LookupError("Backup slot not found")
+            files = _validate_file_map(backup_doc.get("files"))
+            if game in BO1_PROFILE_GAMES:
+                validate_bo1_progress(files, allow_regression=True)
+            config_toml = _validate_config(backup_doc.get("config_toml"))
+            slots = _validate_slots(backup_doc.get("slots"))
+            preset = backup_doc.get("preset")
+            if preset not in PRESETS:
+                preset = "smooth"
+            replaced = self._download(key)
+            existing = self._decode(replaced)
+            current_rev = stored_rev(existing)
+            if checked_base_rev is not None and checked_base_rev != current_rev:
+                raise ProfileConflict(current_rev, existing.get("updated_at") if existing else None)
+            now = int(time.time())
+            next_rev = current_rev + 1
+            before_rev = {
+                "config_toml": config_toml,
+                "display_name": display_name or (backup_doc.get("display_name") if isinstance(backup_doc.get("display_name"), str) else None),
+                "files": files,
+                "game": game,
+                "preset": preset,
+            }
+            after_rev = {
+                "slots": slots,
+                "updated_at": now,
+                "user_id": str(user_id),
+                "v": 1,
+            }
+            head_json = json.dumps(before_rev, sort_keys=True, separators=(",", ":")).encode("utf-8")[:-1]
+            tail_json = json.dumps(after_rev, sort_keys=True, separators=(",", ":")).encode("utf-8")[1:]
+            raw_json = head_json + f',"rev":{next_rev},'.encode("ascii") + tail_json
+            compressed = gzip.compress(raw_json, compresslevel=6, mtime=0)
+            if len(compressed) > MAX_COMPRESSED_BYTES:
+                raise ValueError("Profile save state exceeds 8 MiB compressed size limit")
+            if replaced:
+                self._keep_earlier(key, replaced, existing, now)
+            self._upload(key, compressed)
+        return {
+            "ok": True,
+            "game": game,
+            "updated_at": now,
+            "rev": next_rev,
+            "user_key": user_key(user_id),
+            "restored_slot": clean_slot,
+            "preset": preset,
+            "file_count": len(files),
+            "slot_count": len(slots),
+            "compressed_bytes": len(compressed),
+        }
 
     @staticmethod
     def _decode(raw: bytes | None) -> dict[str, Any] | None:
@@ -425,11 +580,13 @@ class WebProfileStore:
         preset = payload.get("preset")
         if preset is not None and (not isinstance(preset, str) or preset not in PRESETS):
             raise ValueError(f"preset must be one of {sorted(PRESETS)}")
+        cleaned_files = _validate_file_map(payload.get("files"))
+        _validate_checksums(payload.get("checksums"), cleaned_files)
         now = int(time.time())
         before_rev = {
             "config_toml": _validate_config(payload.get("config_toml")),
             "display_name": display_name or (payload.get("display_name") if isinstance(payload.get("display_name"), str) else None),
-            "files": _validate_file_map(payload.get("files")),
+            "files": cleaned_files,
             "game": game,
             "preset": preset or "smooth",
         }
@@ -451,6 +608,8 @@ class WebProfileStore:
             current_rev = stored_rev(existing)
             if base_rev is not None and base_rev != current_rev:
                 raise ProfileConflict(current_rev, existing.get("updated_at") if existing else None)
+            if game in BO1_PROFILE_GAMES:
+                validate_bo1_progress(cleaned_files, existing.get("files") if existing else None)
             next_rev = current_rev + 1
             raw_json = head_json + f',"rev":{next_rev},'.encode("ascii") + tail_json
             compressed = gzip.compress(raw_json, compresslevel=6, mtime=0)
