@@ -478,12 +478,13 @@ def main(argv: list[str] | None = None) -> int:
 
     assert key is not None
     if use_pool:
+        default_label = None if args.pool else 'Agent'
         result = pool_exchange(
             api_url=args.api_url,
             key=key,
             target=args.target,
             mode=args.mode,
-            label=args.account[0] if args.account else None,
+            label=args.account[0] if args.account else default_label,
             next_path=args.next_path,
         )
     else:

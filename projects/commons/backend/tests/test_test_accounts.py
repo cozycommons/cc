@@ -1121,3 +1121,40 @@ def test_connect_functions_hand_out_one_key_and_honor_caps(fridge):  # noqa: F81
         assert accounts.claim_connect(waiting['secret']) == {'status': 'expired'}
     finally:
         sql('DELETE FROM commons_test_connects;')
+
+
+@needs_database
+def test_pool_connect_and_large_batch_work_against_postgres(fridge):  # noqa: F811
+    client, (owner, tester), sql = fridge
+    accounts = TestAccountStore(client)
+    _tester_row(sql, owner, tester, label='Crispy Mango')
+    extra_users = [str(uuid4()) for _ in range(4)]
+    extra_names = ['Sleepy Otter', 'Turbo Pancake', 'Velvet Gecko', 'Bouncy Pretzel']
+    sql(f"""UPDATE auth.users SET email='{uuid4().hex}@example.test', email_confirmed_at=now() WHERE id='{owner}';
+        INSERT INTO public.commons_user_roles(user_id,role) VALUES ('{owner}','admin');""")
+    for uid, name in zip(extra_users, extra_names):
+        sql(f"INSERT INTO auth.users(id) VALUES ('{uid}');")
+        _tester_row(sql, owner, uid, label=name)
+    try:
+        pool_ask = accounts.start_connect('FormD PC', [], pool=True)
+        assert accounts.claim_connect(pool_ask['secret']) == {'status': 'waiting'}
+        assert accounts.answer_connect(owner, pool_ask['code'], True, None) == ['pool']
+        claimed = accounts.claim_connect(pool_ask['secret'])
+        assert claimed['status'] == 'connected' and claimed['pool'] is True and claimed['pool_key'].startswith('cctp_')
+        assert accounts.claim_connect(pool_ask['secret']) == {'status': 'expired'}
+        authed = accounts.authenticate_pool_key(claimed['pool_key'])
+        assert authed and authed['owner_user_id'] == owner and authed['opens_everything'] is True
+        pools = accounts.list_pools_for_owner(owner)
+        assert [p['name'] for p in pools] == ['FormD PC']
+        accounts.revoke_pool(owner, pools[0]['id'])
+        assert accounts.authenticate_pool_key(claimed['pool_key']) is None
+
+        batch_names = ['Crispy Mango', *extra_names]
+        batch = accounts.start_connect('Studio Mac', batch_names)
+        assert accounts.answer_connect(owner, batch['code'], True, None) == batch_names
+        batch_claimed = accounts.claim_connect(batch['secret'])
+        assert batch_claimed['status'] == 'connected' and len(batch_claimed['accounts']) == 5
+    finally:
+        sql('DELETE FROM commons_test_connects; DELETE FROM commons_test_pool_tokens;')
+        for uid in extra_users:
+            sql(f"DELETE FROM auth.users WHERE id='{uid}';")

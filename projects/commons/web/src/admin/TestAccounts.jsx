@@ -158,7 +158,7 @@ function AgentPoolsCard({ pools, run }) {
     </header>
     <ul aria-label="Connected agent pools">
       {pools.map((pool) => <SwitchRow key={pool.id} title={pool.name} details={used(pool.last_used_at)}>
-        <Button variant="outline" disabled={busyId === pool.id} aria-label={`Disconnect ${pool.name} pool`}
+        <Button variant="outline" disabled={Boolean(busyId)} aria-label={`Disconnect ${pool.name} pool`}
           data-agent-confirm={`Disconnect ${pool.name} agent pool`}
           onClick={() => disconnect(pool)}>
           Disconnect
