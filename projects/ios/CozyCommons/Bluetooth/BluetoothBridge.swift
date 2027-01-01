@@ -994,10 +994,6 @@ final class BluetoothBridge: NSObject, ObservableObject {
             return
         }
 
-        guard state == .resetting || state == .poweredOff || state == .unauthorized || state == .unsupported else {
-            return
-        }
-
         stopScanning()
 
         let (errorName, errorMessage): (String, String) = {
@@ -1006,6 +1002,8 @@ final class BluetoothBridge: NSObject, ObservableObject {
                 return ("NetworkError", "Bluetooth adapter was turned off.")
             case .resetting:
                 return ("NetworkError", "Bluetooth adapter is resetting; all peripheral connections were dropped.")
+            case .unknown:
+                return ("NetworkError", "Bluetooth adapter state became unknown; all peripheral connections were dropped.")
             case .unauthorized:
                 return ("NotAllowedError", "Bluetooth permission is denied. Enable Bluetooth for Cozy Commons in iOS Settings.")
             case .unsupported:
@@ -1061,8 +1059,8 @@ final class BluetoothBridge: NSObject, ObservableObject {
             sendDisconnectedEvent(deviceId: deviceId)
         }
 
-        // Resume any state waiters on terminal non-resetting states.
-        if state != .resetting {
+        // Resume any state waiters on terminal non-transient states (preserve on .resetting / .unknown).
+        if state != .resetting && state != .unknown {
             let waiters = stateWaiters
             stateWaiters.removeAll()
             for waiter in waiters {
@@ -1076,7 +1074,7 @@ final class BluetoothBridge: NSObject, ObservableObject {
             switch state {
             case .poweredOff, .unauthorized:
                 shouldRejectActiveScan = true
-            case .resetting:
+            case .resetting, .unknown:
                 // If the picker was already open scanning real hardware, fail closed immediately.
                 // If still awaiting initial state readiness before picker opens, let stateWaiters settle.
                 shouldRejectActiveScan = isPickerPresented

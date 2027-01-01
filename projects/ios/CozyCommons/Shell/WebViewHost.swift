@@ -25,17 +25,11 @@ final class OnceCompletion<T> {
         invoke(fallback)
     }
 
-    deinit {
+    isolated deinit {
         guard let callback = handler else { return }
         let value = fallback
         handler = nil
-        if Thread.isMainThread {
-            callback(value)
-        } else {
-            DispatchQueue.main.async {
-                callback(value)
-            }
-        }
+        callback(value)
     }
 }
 

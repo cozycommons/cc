@@ -550,6 +550,26 @@ final class CozyCommonsTests: XCTestCase {
         XCTAssertEqual(responses[0]["ok"] as? Bool, false)
         XCTAssertEqual(events.count, 1)
         XCTAssertEqual(events[0]["deviceId"] as? String, realId)
+
+        // Also verify .poweredOn -> .unknown invalidates real state and pending ops while keeping simulator intact.
+        responses.removeAll()
+        events.removeAll()
+        bridge.handleCentralStateTransition(.poweredOn)
+        bridge.registerRealPeripheralStateForTesting(
+            deviceId: realId,
+            name: "GR_IV_REAL",
+            pendingReadCharUuid: Gr4GattUUIDs.whiteBalance,
+            pendingReadId: 21
+        )
+        bridge.handleCentralStateTransition(.unknown)
+        XCTAssertEqual(bridge.centralState, .unknown)
+        XCTAssertFalse(bridge.isScanning)
+        XCTAssertTrue(bridge.simulatedGr4.isConnected)
+        XCTAssertEqual(responses.count, 1)
+        XCTAssertEqual(responses[0]["id"] as? Int, 21)
+        XCTAssertEqual(responses[0]["ok"] as? Bool, false)
+        XCTAssertEqual(events.count, 1)
+        XCTAssertEqual(events[0]["deviceId"] as? String, realId)
     }
 
     @MainActor
@@ -754,5 +774,112 @@ final class CozyCommonsTests: XCTestCase {
         XCTAssertEqual(result?["connectedAfter"] as? Bool, false)
         // 1st disconnect from user calling gatt.disconnect(), 2nd cleanup disconnect on late connect reply.
         XCTAssertEqual(disconnectCount, 2)
+    }
+
+    @MainActor
+    func testWebViewStaleConnectReplyDoesNotDisconnectNewerEstablishedConnection() async throws {
+        let config = WKWebViewConfiguration()
+        config.userContentController.addUserScript(BlePolyfillScript.makeUserScript())
+
+        var webViewRef: WKWebView?
+        var connectIds: [Int] = []
+        var disconnectCount = 0
+
+        func replyToJS(_ payload: [String: Any]) {
+            guard let webView = webViewRef,
+                  let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let json = String(data: data, encoding: .utf8) else {
+                return
+            }
+            webView.evaluateJavaScript("window.__cozyBleBridge.onResponse(\(json));", completionHandler: nil)
+        }
+
+        let handler = TestScriptHandler { message in
+            guard let body = message.body as? [String: Any],
+                  let action = body["action"] as? String else {
+                return
+            }
+            let id = body["id"] as? Int ?? 0
+            switch action {
+            case "requestDevice":
+                replyToJS([
+                    "id": id,
+                    "ok": true,
+                    "result": ["id": SimulatedGr4Peripheral.defaultDeviceId, "name": "GR_IV_SIM"],
+                ])
+            case "connect":
+                connectIds.append(id)
+                if connectIds.count == 2 {
+                    let firstId = connectIds[0]
+                    let secondId = connectIds[1]
+                    // Resolve B first, THEN deliver stale reply for A!
+                    DispatchQueue.main.async {
+                        replyToJS(["id": secondId, "ok": true, "result": ["connected": true]])
+                        DispatchQueue.main.async {
+                            replyToJS(["id": firstId, "ok": true, "result": ["connected": true]])
+                        }
+                    }
+                }
+            case "disconnect":
+                disconnectCount += 1
+            default:
+                break
+            }
+        }
+        config.userContentController.add(handler, name: BlePolyfillScript.bleHandlerName)
+        defer {
+            config.userContentController.removeScriptMessageHandler(forName: BlePolyfillScript.bleHandlerName)
+        }
+
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), configuration: config)
+        webViewRef = webView
+        let navWaiter = TestNavigationWaiter()
+        webView.navigationDelegate = navWaiter
+
+        await withCheckedContinuation { continuation in
+            navWaiter.continuation = continuation
+            webView.loadHTMLString(
+                "<!doctype html><html><body>Stale Connect B Test</body></html>",
+                baseURL: URL(string: "https://colorful.cozycommons.dev/")!
+            )
+        }
+
+        let jsFlow = """
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: 'GR_' }],
+        });
+        const connectA = device.gatt.connect();
+        await Promise.resolve();
+        device.gatt.disconnect();
+        const connectB = device.gatt.connect();
+
+        await connectB;
+        let aOutcome = 'resolved';
+        let aError = null;
+        try {
+          await connectA;
+        } catch (err) {
+          aOutcome = 'rejected';
+          aError = err && err.name ? err.name : String(err);
+        }
+
+        return {
+          aOutcome,
+          aError,
+          connectedAfter: device.gatt.connected,
+        };
+        """
+
+        let rawResult: Any = try await withCheckedThrowingContinuation { continuation in
+            webView.callAsyncJavaScript(jsFlow, arguments: [:], in: nil, in: .page) { result in
+                continuation.resume(with: result)
+            }
+        }
+        let result = rawResult as? [String: Any]
+        XCTAssertEqual(result?["aOutcome"] as? String, "rejected")
+        XCTAssertEqual(result?["aError"] as? String, "AbortError")
+        XCTAssertEqual(result?["connectedAfter"] as? Bool, true)
+        // Only the 1 explicit user disconnect before connectB; stale connectA MUST NOT post another disconnect!
+        XCTAssertEqual(disconnectCount, 1)
     }
 }

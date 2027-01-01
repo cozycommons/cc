@@ -307,8 +307,7 @@ enum BlePolyfillScript {
             device._activeConnectEpoch = epoch;
             return sendBleRequest('connect', { deviceId: id }).then(function () {
               if (device._connectEpoch !== epoch) {
-                if (device._activeConnectEpoch === 0) {
-                  device._connected = false;
+                if (!device._connected && device._activeConnectEpoch === 0) {
                   try {
                     postNative('cozyBle', {
                       id: 0,
