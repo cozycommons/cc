@@ -376,6 +376,64 @@ function useOnScreen(el) {
   return useSyncExternalStore(store.subscribe, store.read, () => false);
 }
 
+// What a cut looks like in the scene: its marbling, fat and bone.
+function useMeat({ id, mm, bone = 'none' }) {
+  return useMemo(() => {
+    const r = rng(id.length * 7919 + mm);
+    const count = id.startsWith('ribeye') ? 26 : id === 'strip' ? 14 : 6;
+    return { bone, fatCap: id.startsWith('ribeye') || id === 'strip',
+      marbling: Array.from({ length: count }, () => [Math.floor(r() * 40), Math.floor(r() * 13)]) };
+  }, [id, mm, bone]);
+}
+
+const bathAt = (row, t, target) => (row.switch_minutes != null && t > row.switch_minutes ? target : row.bath_c);
+const isDone = (trace, t, sear) => sceneAt(trace, t, sear) === 'rest'
+  && pointAt(trace, Math.min(trace.at(-1).min, t + 0.5)).core <= pointAt(trace, t).core + 0.02;
+
+// One frame of the kitchen at minute t of a trace. `clock` is the time its clock shows.
+function drawAt(ctx, { trace, rhos, row, target, sear, meat, t, tick, clock = t }) {
+  const point = pointAt(trace, t);
+  const scene = sceneAt(trace, t, sear);
+  const bathC = bathAt(row, t, target);
+  const bathEnd = trace.filter((p) => p.phase === 'bath').at(-1).min;
+  drawKitchen(painter(ctx), {
+    ...meat, scene, point, t: clock, tick, done: isDone(trace, t, sear), peaks: peaksAt(trace, t, 24, rhos), live: liveAt(point, 24, rhos),
+    bathF: toF(bathC), coreF: toF(point.core), crustF: toF(point.surface), targetF: toF(target), targetC: target,
+    crust: scene === 'bath' ? 0 : Math.min(1, ((t - bathEnd) * 60) / Math.max(sear, 1)),
+    hot: bathC > target,
+  });
+}
+
+const LOOP_MS = PLAY_MS + 3000; // a pause on the finished steak before it starts over
+
+// The kitchen as the picture at the top of a screen, with no controls. With a plan it loops the
+// whole cook; with `startedAt` too it shows the bath as it is now, since only the cook knows when
+// the bag comes out; without a plan the steak waits in the pot at its starting temperature.
+export function KitchenScene({ plan, strategy, startedAt, start, target, sear, cut, label }) {
+  const [canvas, setCanvas] = useState(null);
+  const onScreen = useOnScreen(canvas);
+  const meat = useMeat(cut);
+  useEffect(() => {
+    const ctx = canvas?.getContext?.('2d');
+    if (!ctx) return undefined;
+    const trace = plan?.trace[strategy] ?? [{ min: 0, phase: 'bath', core: start, mid: start, surface: start }];
+    const common = { trace, rhos: plan?.layer_rho, row: plan?.[strategy] ?? { bath_c: target }, target, sear, meat };
+    const knots = plan && timeline(trace, sear);
+    const bathEnd = trace.filter((p) => p.phase === 'bath').at(-1).min;
+    const draw = (since, tick) => {
+      if (startedAt != null) {
+        const clock = Math.max(0, (Date.now() - startedAt) / 60e3);
+        drawAt(ctx, { ...common, t: Math.min(clock, bathEnd), clock, tick });
+      } else drawAt(ctx, { ...common, t: knots ? minuteAt(knots, Math.min(1, since / PLAY_MS)) : 0, tick });
+    };
+    draw(0, 0);
+    if (!onScreen || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
+    const from = performance.now();
+    return subscribeFrames(() => draw(Math.max(0, readFrame() - from) % LOOP_MS, readFrame()));
+  }, [canvas, onScreen, plan, strategy, startedAt, start, target, sear, meat]);
+  return <canvas ref={setCanvas} width={W} height={H} className="sv-pixel__canvas sv-kitchen" role="img" aria-label={label} />;
+}
+
 export default function PixelKitchen({ plan, target, sear, cut }) {
   const [canvas, setCanvas] = useState(null);
   const [strategy, setStrategy] = useState('hot_and_pull');
@@ -399,36 +457,22 @@ export default function PixelKitchen({ plan, target, sear, cut }) {
   if (plan !== shownPlan) { setShownPlan(plan); setRun(null); setPaused(0); setFinished(false); }
   else if (run && (f >= 1 || !onScreen)) { setRun(null); setPaused(f); setFinished(f >= 1); }
 
-  const marbling = useMemo(() => {
-    const r = rng(cut.id.length * 7919 + cut.mm);
-    const count = cut.id.startsWith('ribeye') ? 26 : cut.id === 'strip' ? 14 : 6;
-    return Array.from({ length: count }, () => [Math.floor(r() * 40), Math.floor(r() * 13)]);
-  }, [cut.id, cut.mm]);
+  const meat = useMeat(cut);
 
   const rhos = plan.layer_rho;
   const point = pointAt(trace, t);
   const next = pointAt(trace, Math.min(end, t + 0.5));
   const scene = sceneAt(trace, t, sear);
-  const bathEnd = trace.filter((p) => p.phase === 'bath').at(-1).min;
-  const bathC = row.switch_minutes != null && t > row.switch_minutes ? target : row.bath_c;
+  const bathC = bathAt(row, t, target);
   const tick = run ? now : 0;
-  const fatCap = cut.id.startsWith('ribeye') || cut.id === 'strip';
-  const bone = cut.bone ?? 'none';
   const story = storyAt({ trace, t, scene, row, target, sear, bathC, point, next });
-  const done = scene === 'rest' && next.core <= point.core + 0.02;
 
   // The canvas is outside React, so drawing it is an effect: one frame per
   // render, and renders only happen on a change or a frame tick.
   useEffect(() => {
     const ctx = canvas?.getContext?.('2d');
-    if (!ctx) return;
-    drawKitchen(painter(ctx), {
-      scene, point, t, tick, marbling, fatCap, bone, done, peaks: peaksAt(trace, t, 24, rhos), live: liveAt(point, 24, rhos),
-      bathF: toF(bathC), coreF: toF(point.core), crustF: toF(point.surface), targetF: toF(target), targetC: target,
-      crust: scene === 'bath' ? 0 : Math.min(1, ((t - bathEnd) * 60) / Math.max(sear, 1)),
-      hot: bathC > target,
-    });
-  }, [canvas, scene, point, t, tick, marbling, fatCap, bone, done, trace, rhos, bathC, target, bathEnd, sear]);
+    if (ctx) drawAt(ctx, { trace, rhos, row, target, sear, meat, t, tick });
+  }, [canvas, trace, rhos, row, target, sear, meat, t, tick]);
 
   const pick = useCallback((id) => { setStrategy(id); setRun(null); setPaused(0); setFinished(false); }, []);
   const toggle = () => {

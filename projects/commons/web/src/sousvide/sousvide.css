@@ -11,7 +11,7 @@ label.cc-segmented__item{position:relative;display:inline-flex;align-items:cente
 .sv-radio{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 .cc-segmented__item:has(>.sv-radio:checked){border-color:rgba(61,47,41,.16);background:var(--card);color:var(--espresso,#2d2422);box-shadow:var(--key-shadow,none)}
 .cc-segmented__item:has(>.sv-radio:focus-visible){outline:var(--focus-ring,3px solid #b76845);outline-offset:2px}
-.sv-answer{display:grid;gap:14px;padding:14px 16px 18px;border:1px solid var(--clay,#b76845);border-radius:var(--radius-card,14px);background:var(--card);box-shadow:var(--paper-shadow,none);transition:opacity var(--ease,180ms ease)}
+.sv-answer{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding:14px 16px 18px;border:1px solid var(--clay,#b76845);border-radius:var(--radius-card,14px);background:var(--card);box-shadow:var(--paper-shadow,none);transition:opacity var(--ease,180ms ease)}
 .sv-answer p{margin:0}
 .cc-segmented.sv-methods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-radius:16px}
 .sv-methods .cc-segmented__item{display:grid;align-content:center;gap:2px;justify-items:center;min-width:0;padding:7px 4px;border-radius:12px;white-space:normal;line-height:1.15}
@@ -28,7 +28,7 @@ label.cc-segmented__item{position:relative;display:inline-flex;align-items:cente
 .sv-steps li[data-step="probe"] .sv-steps__note{font-size:14px;color:var(--ink-soft,#6f6256)}
 .sv-answer__trade{font-size:15px;line-height:1.4;color:var(--ink);padding-top:12px;border-top:1px solid var(--line)}
 .sv-answer__safe{margin:0}
-.sv-when{display:grid;gap:10px;padding-top:12px;border-top:1px solid var(--line)}
+.sv-when{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding-top:12px;border-top:1px solid var(--line)}
 .sv-when__head{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:10px}
 .sv-when__list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
 .sv-when__list li{display:grid;grid-template-columns:5.5em minmax(0,1fr);gap:10px;align-items:baseline;font-size:15px;line-height:1.35}
@@ -88,6 +88,7 @@ label.cc-segmented__item{position:relative;display:inline-flex;align-items:cente
 .sv-table tr.is-chosen td{font-weight:700;color:var(--clay,#b76845)}
 .sv-pixel__canvas{display:block;width:100%;max-width:800px;height:auto;aspect-ratio:200/112;image-rendering:pixelated;image-rendering:crisp-edges;border-radius:var(--radius-small,8px);box-shadow:var(--paper-shadow,none);background:var(--muted)}
 .sv-pixel>.sv-field{max-width:800px}
+.sv-kitchen{max-width:600px}
 .sv-pixel__bar{display:flex;align-items:center;gap:12px;max-width:800px}
 .sv-pixel__bar .cc-range{flex:1;min-width:0}
 .sv-pixel__play{min-width:96px}
@@ -131,7 +132,7 @@ label.cc-segmented__item{position:relative;display:inline-flex;align-items:cente
 
 /* Steppers: label, then -- - value + ++ on one row. The value keeps its width so
    tapping never moves the buttons, and each new value bumps in. */
-.sv-stepper{display:grid;gap:6px;min-width:0}
+.sv-stepper{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;min-width:0}
 .sv-stepper__row>*{min-width:0;padding-left:0;padding-right:0}
 .sv-stepper__row{display:grid;grid-template-columns:minmax(40px,48px) minmax(40px,48px) minmax(80px,1fr) minmax(40px,48px) minmax(40px,48px);gap:6px;align-items:center}
 .sv-stepper__value{display:grid;justify-items:center;align-content:center;min-height:54px;padding:2px 4px;border:2px solid var(--sv-ink);
@@ -197,6 +198,8 @@ label.cc-segmented__item{position:relative;display:inline-flex;align-items:cente
 @keyframes sv-burst{0%{opacity:1;transform:translate(0,0) scale(1)}70%{opacity:1}100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.5)}}
 
 @media (max-width:380px){.sv-stepper__row{gap:4px}}
+/* The time stepper sits inside the plan card, so its five columns get 220px on a 320px phone. */
+@media (max-width:340px){.sv-when .sv-stepper__row:not(.sv-stepper__row--fine){grid-template-columns:repeat(2,minmax(32px,48px)) minmax(72px,1fr) repeat(2,minmax(32px,48px))}}
 @media (prefers-reduced-motion:reduce){
   .sv-page *,.sv-page *::before,.sv-page *::after{animation:none!important;transition:none!important}
   .sv-burst{display:none}
@@ -214,13 +217,13 @@ label.cc-segmented__item{position:relative;display:inline-flex;align-items:cente
    replays its entrance: forward slides in from the right, back from the left.
    Only transform and opacity move, and the page clips the slide sideways, so
    nothing reflows while it plays. The first screen of a visit just appears. */
-.sv-screen{display:grid;gap:18px;align-content:start;min-width:0;min-height:calc(100vh - 220px)}
+.sv-screen{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;align-content:start;min-width:0;min-height:calc(100vh - 220px)}
 .sv-screen.is-fwd{animation:sv-in-fwd 320ms var(--sv-glide) both}
 .sv-screen.is-back{animation:sv-in-back 320ms var(--sv-glide) both}
 .sv-page{--sv-glide:cubic-bezier(.22,1.25,.4,1)}
 @keyframes sv-in-fwd{0%{opacity:0;transform:translateX(56px)}100%{opacity:1;transform:none}}
 @keyframes sv-in-back{0%{opacity:0;transform:translateX(-56px)}100%{opacity:1;transform:none}}
-.sv-screen__head{display:grid;gap:10px;justify-items:start}
+.sv-screen__head{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;justify-items:start}
 .sv-title:focus{outline:none}
 .sv-loading{display:flex;align-items:center;gap:10px;min-height:120px;justify-content:center}
 .sv-loading .sv-sprite{animation:sv-bob 900ms steps(2,end) infinite}

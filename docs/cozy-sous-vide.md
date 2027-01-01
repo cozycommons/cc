@@ -424,6 +424,9 @@ not on every tick or keystroke; each distinct plan is fetched once and cached
 in the page, and the previous plan stays on screen, dimmed, while the next one
 loads (`use()`, Suspense and `useDeferredValue`, no fetching effects or timers).
 
+The same kitchen is the picture at the top of three screens (`KitchenScene`): Your steak shows the
+chosen cut in the pot, The plan loops the whole cook, and Cooking shows the bath as it is now.
+
 **Replay** draws the cook as pixel art from the plan's `trace`: the bag in the
 bath, the pan and the board, and a cut through the steak drawn from the
 solver's own temperatures at nine depths (each point's `layers`), linear
