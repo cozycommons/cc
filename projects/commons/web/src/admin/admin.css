@@ -171,7 +171,7 @@
 .admin-connect-code { padding: 1rem; text-align: center; font: 700 clamp(1.8rem, 9vw, 2.4rem)/1.2 var(--mono); letter-spacing: .08em; white-space: nowrap; background: var(--muted); border-radius: var(--radius-card); }
 .admin-connect-rules { display: grid; gap: .7rem; list-style: none; margin: 0; padding: 0; }
 .admin-connect-rules li { display: grid; grid-template-columns: 20px 1fr; gap: .7rem; align-items: start; }
-.admin-connect-rules svg { margin-block-start: .15rem; color: var(--muted-foreground); }
+.admin-connect-rules svg { margin-block-start: .15rem; color: var(--destructive); }
 .admin-connect-rules [data-allowed] svg { color: var(--primary); }
 .admin-connect-account { display: grid; gap: .3rem; }
 .admin-connect-account ul { list-style: none; margin: 0; padding: 0; }

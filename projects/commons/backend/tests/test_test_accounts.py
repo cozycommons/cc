@@ -17,7 +17,10 @@ from test_accounts import routes as ta_routes
 from fridge.store import Store as FridgeStore
 from test_accounts.store import (
     AGENT_KEY_PREFIX,
+    FUN_PERSONA_NAMES,
+    MAX_ACCOUNTS_PER_CONNECT,
     MAX_TEST_ACCOUNTS_PER_OWNER,
+    POOL_KEY_PREFIX,
     TESTER_EMAIL_DOMAIN,
     TestAccountStore,
     hash_secret,
@@ -178,6 +181,7 @@ class FakeDB:
         self.tables: dict[str, list[dict]] = {
             'commons_test_accounts': [],
             'commons_test_account_tokens': [],
+            'commons_test_pool_tokens': [],
             'commons_test_signin_tokens': [],
             'commons_test_connects': [],
             'commons_profiles': [],
@@ -262,11 +266,35 @@ class FakeDB:
                 self.tables['commons_test_connects'].append({
                     'id': str(uuid4()), 'code': params['p_code'], 'secret_hash': params['p_secret_hash'],
                     'name': params['p_name'], 'created_at': _now_iso(), 'expires_at': expires.isoformat(),
-                    'accounts': params['p_accounts'], 'allowed_ids': None, 'answered_at': None, 'claimed_at': None,
+                    'accounts': params['p_accounts'], 'pool': bool(params.get('p_pool', False)),
+                    'allowed_ids': None, 'allowed_owner_id': None, 'answered_at': None, 'claimed_at': None,
                 })
                 return SimpleNamespace(data=True)
             if name == 'commons_claim_test_connect':
                 return SimpleNamespace(data=self._claim(params))
+            if name == 'commons_claim_test_pool_connect':
+                ask = next((row for row in self.tables['commons_test_connects']
+                            if row['secret_hash'] == params['p_secret_hash']), None)
+                if not ask or not ask.get('pool') or ask['claimed_at'] or ask['expires_at'] <= _now_iso():
+                    return SimpleNamespace(data={'status': 'expired'})
+                if not ask['answered_at']:
+                    return SimpleNamespace(data={'status': 'waiting'})
+                owner_id = ask.get('allowed_owner_id')
+                if not owner_id or self.roles.get(owner_id) != 'admin':
+                    return SimpleNamespace(data={'status': 'denied'})
+                active_pools = [row for row in self.tables['commons_test_pool_tokens']
+                                if row['owner_user_id'] == owner_id and row['revoked_at'] is None]
+                if len(active_pools) >= params['p_cap']:
+                    return SimpleNamespace(data={'status': 'full', 'label': 'Agent pool'})
+                self.table('commons_test_pool_tokens').insert({
+                    'owner_user_id': owner_id,
+                    'token_hash': params['p_token_hash'],
+                    'token_prefix': params['p_token_prefix'],
+                    'name': ask['name'],
+                    'opens_everything': True,
+                }).execute()
+                ask['claimed_at'] = _now_iso()
+                return SimpleNamespace(data={'status': 'connected', 'pool': True, 'name': ask['name']})
             raise AssertionError(f'unexpected rpc {name}')
         return SimpleNamespace(execute=_exec)
 
@@ -464,7 +492,7 @@ def test_one_allow_connects_several_people_and_never_makes_a_second_set(monkeypa
     assert refused.status_code == 409 and 'Delete 1 ' in refused.json()['detail']
     assert len(client.get('/admin/test-accounts', headers=admin).json()['test_accounts']) == MAX_TEST_ACCOUNTS_PER_OWNER - 1
 
-    for names in (['Same', 'same'], ['1', '2', '3', '4', '5'], ['']):
+    for names in (['Same', 'same'], [str(i) for i in range(MAX_ACCOUNTS_PER_CONNECT + 1)], ['']):
         assert client.post('/account/test-accounts/connect', json={'name': 'Mac', 'accounts': names}).status_code == 422
 
 
@@ -544,7 +572,7 @@ def test_a_lost_race_to_allow_leaves_no_extra_account(monkeypatch):
     monkeypatch.setattr(TestAccountStore, 'create_account', slow)
     admin = auth_for(ADMIN_A)
     assert client.post(f"/admin/test-connects/{ask['code']}", headers=admin, json={'allow': True}).status_code == 404
-    assert client.get('/admin/test-accounts', headers=admin).json() == {'test_accounts': []}
+    assert client.get('/admin/test-accounts', headers=admin).json() == {'test_accounts': [], 'pools': []}
 
 
 def test_connect_starts_count_per_ipv6_household_and_ignore_headers_the_caller_writes(monkeypatch):
@@ -800,6 +828,163 @@ def test_admin_demotion_revokes_and_deletes_owners_test_accounts(monkeypatch):
         headers={'Authorization': f'Bearer {key}'},
         json={'target': 'sprout'},
     ).status_code == 401
+
+
+def test_pool_connect_exchange_list_delete_and_disconnect(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    admin_a, admin_b, member = auth_for(ADMIN_A), auth_for(ADMIN_B), auth_for(MEMBER_ID)
+
+    # Pool connect rejects non-empty accounts.
+    assert client.post(
+        '/account/test-accounts/connect',
+        json={'name': 'Studio Mac', 'pool': True, 'accounts': ['Player 1']},
+    ).status_code == 422
+
+    started = client.post('/account/test-accounts/connect', json={'name': 'Studio Mac', 'pool': True})
+    assert started.status_code == 201, started.text
+    ask = started.json()
+    code = ask['code']
+    assert ask['pool'] is True
+    assert _poll(client, ask) == {'status': 'waiting'}
+
+    assert client.get(f'/admin/test-connects/{code}', headers=member).status_code == 403
+    shown = client.get(f'/admin/test-connects/{code}', headers=admin_a)
+    assert shown.status_code == 200
+    assert shown.json()['pool'] is True and shown.json()['accounts'] == []
+
+    # Approve idempotently; other admin sees 404; deny after allow returns 409.
+    assert client.post(f'/admin/test-connects/{code}', headers=admin_a, json={'allow': True}).status_code == 200
+    assert client.post(f'/admin/test-connects/{code}', headers=admin_a, json={'allow': True}).status_code == 200
+    assert client.get(f'/admin/test-connects/{code}', headers=admin_a).json()['allowed'] is True
+    assert client.post(f'/admin/test-connects/{code}', headers=admin_a, json={'allow': False}).status_code == 409
+    assert client.get(f'/admin/test-connects/{code}', headers=admin_b).status_code == 404
+
+    claimed = _poll(client, ask)
+    assert claimed['status'] == 'connected' and claimed['pool'] is True and claimed['name'] == 'Studio Mac'
+    pool_key = claimed['pool_key']
+    assert pool_key.startswith(POOL_KEY_PREFIX)
+    assert _poll(client, ask) == {'status': 'expired'}
+
+    # Listed under admin /test-accounts without leaking secrets.
+    listed = client.get('/admin/test-accounts', headers=admin_a)
+    assert pool_key not in listed.text and hash_secret(pool_key) not in listed.text
+    [pool_row] = listed.json()['pools']
+    assert pool_row['name'] == 'Studio Mac'
+    assert client.get('/admin/test-accounts', headers=admin_b).json()['pools'] == []
+
+    pool_headers = {'Authorization': f'Bearer {pool_key}'}
+
+    # Omitted label auto-picks deterministic Cozy persona names.
+    first = client.post('/account/test-accounts/pool/exchange', headers=pool_headers, json={})
+    assert first.status_code == 200, first.text
+    first_data = first.json()
+    assert first_data['label'] == FUN_PERSONA_NAMES[0] and first_data['created'] is True
+    assert first_data['token_type'] == 'bearer' and first_data['access_token'].startswith('sb-access-')
+
+    second = client.post('/account/test-accounts/pool/exchange', headers=pool_headers, json={})
+    assert second.status_code == 200
+    assert second.json()['label'] == FUN_PERSONA_NAMES[1] and second.json()['created'] is True
+
+    # Explicit label reuses existing case-insensitively and supports link mode.
+    reused = client.post(
+        '/account/test-accounts/pool/exchange',
+        headers=pool_headers,
+        json={'label': FUN_PERSONA_NAMES[0].lower(), 'mode': 'link', 'target': 'commons', 'next': '/arcade'},
+    )
+    assert reused.status_code == 200
+    reused_data = reused.json()
+    assert reused_data['created'] is False
+    assert reused_data['test_user_id'] == first_data['test_user_id']
+    assert reused_data['target_host'] == 'cozycommons.dev'
+    assert '/account/tester-login#' in reused_data['sign_in_url']
+
+    # Invalid link target fails 422 before creating any account.
+    bad_target = client.post(
+        '/account/test-accounts/pool/exchange',
+        headers=pool_headers,
+        json={'label': 'Should Not Exist', 'mode': 'link', 'target': 'admin'},
+    )
+    assert bad_target.status_code == 422
+    pool_accounts = client.get('/account/test-accounts/pool/accounts', headers=pool_headers).json()['test_accounts']
+    assert [row['label'] for row in pool_accounts] == [FUN_PERSONA_NAMES[1], FUN_PERSONA_NAMES[0]]
+
+    # Pool delete works for own accounts and cannot touch another admin's accounts.
+    other_acc, _ = _connected(client, admin_b, 'Admin B Bot')
+    assert client.delete(f"/account/test-accounts/pool/accounts/{other_acc['id']}", headers=pool_headers).status_code == 404
+    assert len(client.get('/admin/test-accounts', headers=admin_b).json()['test_accounts']) == 1
+
+    target_id = pool_accounts[0]['id']
+    assert client.delete(f'/account/test-accounts/pool/accounts/{target_id}', headers=pool_headers).status_code == 204
+    remaining = client.get('/account/test-accounts/pool/accounts', headers=pool_headers).json()['test_accounts']
+    assert [row['label'] for row in remaining] == [FUN_PERSONA_NAMES[0]]
+
+    # Revoking pool key immediately stops access; other admin cannot revoke it.
+    assert client.delete(f"/admin/test-pools/{pool_row['id']}", headers=admin_b).status_code == 404
+    assert client.delete(f"/admin/test-pools/{pool_row['id']}", headers=admin_a).status_code == 204
+    assert client.delete(f"/admin/test-pools/{pool_row['id']}", headers=admin_a).status_code == 404
+    assert client.post('/account/test-accounts/pool/exchange', headers=pool_headers, json={}).status_code == 401
+    assert client.get('/account/test-accounts/pool/accounts', headers=pool_headers).status_code == 401
+
+
+def test_pool_enforces_20_account_cap_and_demotion_revokes_pools(monkeypatch):
+    client, db, auth_for = _make_app(monkeypatch)
+    admin_a, admin_b = auth_for(ADMIN_A), auth_for(ADMIN_B)
+
+    ask = client.post('/account/test-accounts/connect', json={'name': 'CI Runner', 'pool': True}).json()
+    assert client.post(f"/admin/test-connects/{ask['code']}", headers=admin_b, json={'allow': True}).status_code == 200
+    pool_key = _poll(client, ask)['pool_key']
+    pool_headers = {'Authorization': f'Bearer {pool_key}'}
+
+    seen_labels = []
+    for _ in range(MAX_TEST_ACCOUNTS_PER_OWNER):
+        res = client.post('/account/test-accounts/pool/exchange', headers=pool_headers, json={})
+        assert res.status_code == 200, res.text
+        seen_labels.append(res.json()['label'])
+    assert seen_labels == list(FUN_PERSONA_NAMES[:MAX_TEST_ACCOUNTS_PER_OWNER])
+
+    over = client.post('/account/test-accounts/pool/exchange', headers=pool_headers, json={})
+    assert over.status_code == 409
+
+    # Demoting Admin B revokes their pool keys and accounts immediately.
+    demote = client.put(
+        f'/admin/users/{ADMIN_B}/role',
+        headers=admin_a,
+        json={'role': 'member', 'expected_role': 'admin'},
+    )
+    assert demote.status_code == 200
+    assert db.tables['commons_test_pool_tokens'][0]['revoked_at'] is not None
+    assert client.post('/account/test-accounts/pool/exchange', headers=pool_headers, json={'label': FUN_PERSONA_NAMES[0]}).status_code == 401
+
+
+def test_multi_account_burst_succeeds_while_invalid_keys_still_hit_429(monkeypatch):
+    client, _, auth_for = _make_app(monkeypatch)
+    admin_a = auth_for(ADMIN_A)
+
+    # Create 4 accounts and burst 60 valid exchanges from one IP (far past the old 30/hr IP cap).
+    keys = [_connected(client, admin_a, f'Burst {i}')[1] for i in range(4)]
+    burst_headers = {'x-forwarded-for': '198.51.100.10'}
+    for step in range(60):
+        res = client.post(
+            '/account/test-accounts/exchange',
+            headers={'Authorization': f'Bearer {keys[step % 4]}', **burst_headers},
+            json={'mode': 'token'},
+        )
+        assert res.status_code == 200, f'step={step} status={res.status_code} body={res.text}'
+
+    # Brute-force invalid keys from another IP still hit 429 after INVALID_EXCHANGE_LIMIT.
+    attacker_headers = {'x-forwarded-for': '198.51.100.99', 'Authorization': f'Bearer {AGENT_KEY_PREFIX}{"x" * 32}'}
+    for attempt in range(ta_routes.INVALID_EXCHANGE_LIMIT):
+        res = client.post('/account/test-accounts/exchange', headers=attacker_headers, json={'mode': 'token'})
+        assert res.status_code == 401, attempt
+    blocked = client.post('/account/test-accounts/exchange', headers=attacker_headers, json={'mode': 'token'})
+    assert blocked.status_code == 429
+
+    # Single-account cap still trips after EXCHANGE_ACCOUNT_LIMIT exchanges.
+    single_ip = {'x-forwarded-for': '198.51.100.20', 'Authorization': f'Bearer {keys[0]}'}
+    remaining = ta_routes.EXCHANGE_ACCOUNT_LIMIT - 15  # 15 already used in the 60-request burst above
+    for _ in range(remaining):
+        assert client.post('/account/test-accounts/exchange', headers=single_ip, json={'mode': 'token'}).status_code == 200
+    assert client.post('/account/test-accounts/exchange', headers=single_ip, json={'mode': 'token'}).status_code == 429
 
 
 def test_mint_supabase_session_verifies_user_id_and_never_leaks_tokens():

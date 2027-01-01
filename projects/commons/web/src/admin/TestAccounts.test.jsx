@@ -12,6 +12,7 @@ vi.mock('../components/commonsIdentity.js', () => ({ commonsRequest: vi.fn() }))
 afterEach(cleanup);
 
 let accounts;
+let pools;
 let sent;
 
 beforeEach(() => {
@@ -19,14 +20,16 @@ beforeEach(() => {
     id: 'acc-1', test_user_id: 'u-1', label: 'Agent', opens_everything: true, created_at: '2026-12-25T00:00:00Z', last_used_at: null,
     computers: [{ id: 'pc-1', name: 'Studio Mac', created_at: '2026-12-25T00:00:00Z', last_used_at: null }],
   }];
+  pools = [];
   sent = [];
   adminRequest.mockReset();
   commonsRequest.mockReset();
   adminRequest.mockImplementation(async (path, options) => {
-    if (path === '/test-accounts' && !options?.method) return { test_accounts: structuredClone(accounts) };
+    if (path === '/test-accounts' && !options?.method) return { test_accounts: structuredClone(accounts), pools: structuredClone(pools) };
     sent.push([options.method, path, options.body]);
     if (options.method === 'PATCH') accounts.find(({ id }) => path.endsWith(id)).opens_everything = options.body.opens_everything;
     if (path === '/test-accounts/acc-1/keys/pc-1') accounts[0].computers = [];
+    if (path === '/test-pools/pool-1') pools = [];
     if (path === '/test-accounts/acc-1/keys') return { agent_key: 'cct_made-by-hand', name: options.body.name };
     if (path.endsWith('/sign-in-link')) return { sign_in_url: 'https://sprout.example/#code=once', expires_in_seconds: 300 };
     return null;
@@ -150,4 +153,15 @@ it('keeps a switch that is still saving when the list reloads', async () => {
   save();
   await waitFor(() => expect(screen.queryByText('Saving…')).not.toBeInTheDocument());
   expect(everything).not.toBeChecked();
+});
+
+it('lists connected agent pools and disconnects one in a single tap', async () => {
+  pools = [{ id: 'pool-1', name: 'Ghost S1', opens_everything: true, created_at: '2026-12-25T00:00:00Z', last_used_at: null }];
+  open();
+  const card = await screen.findByRole('article', { name: 'Agent pools' });
+  const disconnect = within(card).getByRole('button', { name: 'Disconnect Ghost S1 pool' });
+  expect(disconnect).toHaveAttribute('data-agent-confirm', 'Disconnect Ghost S1 agent pool');
+  fireEvent.click(disconnect);
+  await waitFor(() => expect(screen.queryByRole('article', { name: 'Agent pools' })).not.toBeInTheDocument());
+  expect(sent).toContainEqual(['DELETE', '/test-pools/pool-1', undefined]);
 });

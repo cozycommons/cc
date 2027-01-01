@@ -9,8 +9,8 @@ import { adminRequest } from './api.js';
 import { Confirmation, Loading, RequestError, useConfirmation } from './AdminControls.jsx';
 
 const TARGETS = { sprout: 'Sprout', commons: 'Cozy Commons', workout: 'Workout', chefs: 'Cozy Chefs' };
-const ASK_AN_AGENT = 'Connect this computer to my Cozy Commons test account. In the cozy-commons repo, run '
-  + '`python3 scripts/cozy-tester.py connect`, send me the link and code it prints, and keep it running until I tap Allow.';
+const ASK_AN_AGENT = 'Connect this computer to my Cozy Commons test account pool. In the cozy-commons repo, run '
+  + '`python3 scripts/cozy-tester.py connect --pool`, send me the link and code it prints, and keep it running until I tap Allow.';
 const NO_GRANTS = new Map();
 
 const used = (value) => (value ? `Used ${new Date(value).toLocaleString([], {
@@ -143,8 +143,34 @@ function TesterCard({ account, rows, grants, onEverything, onShare, run }) {
   </article>;
 }
 
+function AgentPoolsCard({ pools, run }) {
+  const [busyId, setBusyId] = useState('');
+  if (!pools || pools.length === 0) return null;
+  const disconnect = async (pool) => {
+    setBusyId(pool.id);
+    await run(() => adminRequest(`/test-pools/${encodeURIComponent(pool.id)}`, { method: 'DELETE' }), { reload: true });
+    setBusyId('');
+  };
+  return <article className="admin-panel admin-tester" aria-label="Agent pools" aria-busy={Boolean(busyId)}>
+    <header>
+      <h2>Agent pools</h2>
+      <span className="admin-muted">Can create, reuse and sign into up to 20 test accounts</span>
+    </header>
+    <ul aria-label="Connected agent pools">
+      {pools.map((pool) => <SwitchRow key={pool.id} title={pool.name} details={used(pool.last_used_at)}>
+        <Button variant="outline" disabled={busyId === pool.id} aria-label={`Disconnect ${pool.name} pool`}
+          data-agent-confirm={`Disconnect ${pool.name} agent pool`}
+          onClick={() => disconnect(pool)}>
+          Disconnect
+        </Button>
+      </SwitchRow>)}
+    </ul>
+  </article>;
+}
+
 export default function TestAccounts({ onAccessLost }) {
   const [accounts, setAccounts] = useState(null);
+  const [pools, setPools] = useState([]);
   const [items, setItems] = useState(null);
   const [label, setLabel] = useState('');
   const [copyFailed, setCopyFailed] = useState(false);
@@ -167,7 +193,10 @@ export default function TestAccounts({ onAccessLost }) {
     const controller = new AbortController();
     const { signal } = controller;
     adminRequest('/test-accounts', { signal }).then((data) => {
-      if (!signal.aborted) setAccounts(data.test_accounts);
+      if (!signal.aborted) {
+        setAccounts(data.test_accounts);
+        setPools(data.pools || []);
+      }
     }).catch((err) => { if (!signal.aborted) failed(err); });
     return () => controller.abort();
   }, [failed, refresh]);
@@ -231,15 +260,18 @@ export default function TestAccounts({ onAccessLost }) {
     {error && <RequestError error={error} onRetry={accounts && items ? undefined : retry} />}
     <p className="admin-muted" role="status">{changes.length > 0 || switched.size > 0 ? 'Saving…' : ''}</p>
 
-    {accounts === null ? !error && <Loading label="Loading" /> : accounts.map((account) => <TesterCard
-      key={account.id} rows={rows} grants={grantsOf.get(account.test_user_id) || NO_GRANTS} run={run}
-      account={{ ...account, opens_everything: switched.get(account.id) ?? account.opens_everything }}
-      onEverything={(on) => setEverything(account, on)}
-      onShare={(on, ids) => { setError(''); save(account.test_user_id, ids, on); }} />)}
+    {accounts === null ? !error && <Loading label="Loading" /> : <>
+      <AgentPoolsCard pools={pools} run={run} />
+      {accounts.map((account) => <TesterCard
+        key={account.id} rows={rows} grants={grantsOf.get(account.test_user_id) || NO_GRANTS} run={run}
+        account={{ ...account, opens_everything: switched.get(account.id) ?? account.opens_everything }}
+        onEverything={(on) => setEverything(account, on)}
+        onShare={(on, ids) => { setError(''); save(account.test_user_id, ids, on); }} />)}
+    </>}
 
     <section className="admin-panel admin-tester-ask" aria-labelledby="connect-an-agent">
       <h2 id="connect-an-agent">Connect an agent</h2>
-      <p className="admin-muted">Send this to your agent, then open its link.</p>
+      <p className="admin-muted">Send this to your agent, then open its link. One pool key lets it create and reuse up to 20 fungible test accounts (or omit <code>--pool</code> for a single account).</p>
       {copyFailed && <blockquote>{ASK_AN_AGENT}</blockquote>}
       <CopyButton variant="default" text={ASK_AN_AGENT} onFail={() => setCopyFailed(true)}>Copy message</CopyButton>
     </section>
