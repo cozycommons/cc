@@ -426,10 +426,7 @@ loads (`use()`, Suspense and `useDeferredValue`, no fetching effects or timers).
 
 The same kitchen is the picture at the top of three screens (`KitchenScene`): Your steak shows the
 chosen cut in the pot, The plan loops the whole cook, and Cooking shows the bath as it is now.
-There the steak is a little guy who evolves (`formAt`, `buddy.js`): three forms in the bath by how much
-of its warming the plan's center has done, one in the pan, one on the board. Tapping it, the cat or the
-circulator gets a complaint. Names and lines are jokes, hidden from screen readers; what to do stays in
-the plan. The Replay below keeps the plain steak.
+Petting the sleeping cat wakes it.
 
 **Replay** draws the cook as pixel art from the plan's `trace`: the bag in the
 bath, the pan and the board, and a cut through the steak drawn from the

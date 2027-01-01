@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { STRATEGIES, Segmented, fmtF, fmtMinutes, shade, sliceEarly, toF } from './SousVideApp.jsx';
 import { Burst, GLYPHS } from './Sprites.jsx';
-import { CUT_NAMES, FORMS, bodyAt, boopLine, drawAura, drawBathPals, drawFace, drawLimbs, whatIsAt } from './buddy.js';
 import { squeak, wakeAudio } from './noise.js';
 
 // A pixel-art replay of one cook from the plan's trace: the bag in the bath, the
@@ -100,17 +99,6 @@ export function sceneAt(trace, t, searS) {
   const bathEnd = trace.filter((p) => p.phase === 'bath').at(-1)?.min ?? 0;
   if (t <= bathEnd) return 'bath';
   return t - bathEnd <= searS / 60 ? 'sear' : 'rest';
-}
-
-// Which of buddy.js's FORMS the steak is in at minute t: by how much of the bath's warming the
-// center has done, then the pan, then the board.
-export function formAt(trace, t, searS) {
-  const scene = sceneAt(trace, t, searS);
-  if (scene !== 'bath') return scene === 'sear' ? 3 : 4;
-  const start = trace[0].core;
-  const end = trace.filter((p) => p.phase === 'bath').at(-1).core;
-  const share = end > start ? (pointAt(trace, t).core - start) / (end - start) : 0;
-  return share < 0.3 ? 0 : share < 0.9 ? 1 : 2;
 }
 
 // What is happening at minute t, in a first-time cook's words. `row` is the
@@ -234,20 +222,9 @@ function drawSteak(px, x, y, w, h, peaks, { crust = 0, marbling, fatCap, grain =
   }
 }
 
-// The steak with a face, arms and legs, where the plain one would be.
-function drawBuddy(px, peaks, buddy, tick, look) {
-  const body = bodyAt(buddy, tick);
-  if (buddy.form === 4) drawAura(px, body, tick);
-  if (buddy.form < 3) px(body.x - 2, body.y - 2, body.w + 4, body.h + 4, C.foam); // the bag
-  drawLimbs(px, buddy, body, tick);
-  const face = ([mx]) => Math.abs(mx - body.w / 2) < 14; // no marbling in its eyes
-  drawSteak(px, body.x, body.y, body.w, body.h, peaks, { ...look, marbling: look.marbling.filter((spot) => !face(spot)) });
-  drawFace(px, buddy, body, tick);
-}
-
 export function drawKitchen({ px, text }, frame) {
   const { scene, point, peaks, bathF, t, tick, marbling, fatCap, coreF, targetF, crust, hot, bone = 'none' } = frame;
-  const { live = peaks, crustF = coreF, targetC = ((targetF - 32) * 5) / 9, done = false, buddy } = frame;
+  const { live = peaks, crustF = coreF, targetC = ((targetF - 32) * 5) / 9, done = false, petted = false } = frame;
   // Wall tiles, a shelf with a plant, the counter.
   px(0, 0, W, H, C.wall);
   for (let y = 0; y < 78; y += 8) for (let x = (y / 8) % 2 ? 4 : 0; x < W; x += 8) px(x, y, 4, 4, C.tile);
@@ -269,11 +246,8 @@ export function drawKitchen({ px, text }, frame) {
     px(16, 70, 58, 8, C.waterDeep);
     // The bag: a pale outline around the steak.
     const by = 56 + sway;
-    if (buddy) drawBuddy(px, peaks, buddy, tick, { marbling, fatCap, bone });
-    else {
-      px(23, by - 2, 40, 16, C.foam);
-      drawSteak(px, 25, by, 36, 12, peaks, { marbling, fatCap, bone });
-    }
+    px(23, by - 2, 40, 16, C.foam);
+    drawSteak(px, 25, by, 36, 12, peaks, { marbling, fatCap, bone });
     const r = rng(Math.floor(tick / 120));
     for (let i = 0; i < 7; i += 1) {
       const bx = 18 + Math.floor(r() * 54);
@@ -286,7 +260,6 @@ export function drawKitchen({ px, text }, frame) {
     px(73, 36, 7, 1, hot ? C.clay : C.moss);
     px(66, 34, 3, 6, C.ink); // the clamp over the pot's rim
     px(74, 66, 4, 6, C.steelDark);
-    if (buddy) drawBathPals(px, buddy, tick);
   } else if (scene === 'sear') {
     // Burner, flames, cast iron, steam and spatter.
     px(10, 74, 74, 4, C.ink);
@@ -298,8 +271,7 @@ export function drawKitchen({ px, text }, frame) {
     px(12, 60, 66, 9, C.iron);
     px(12, 60, 66, 1, C.ironHi);
     px(78, 62, 26, 3, C.iron);
-    if (buddy) drawBuddy(px, peaks, buddy, tick, { crust, marbling, fatCap, bone });
-    else drawSteak(px, 22, 50, 44, 10, peaks, { crust, marbling, fatCap, bone });
+    drawSteak(px, 22, 50, 44, 10, peaks, { crust, marbling, fatCap, bone });
     for (let i = 0; i < 5; i += 1) {
       const sy = 46 - ((tick / 30 + i * 8) % 26);
       px(26 + i * 9 + Math.round(Math.sin(sy / 3) * 2), sy, 2, 2, C.paper);
@@ -309,8 +281,7 @@ export function drawKitchen({ px, text }, frame) {
     // Resting on the board, one lazy wisp.
     px(10, 70, 78, 8, C.board);
     px(10, 76, 78, 2, C.boardDark);
-    if (buddy) drawBuddy(px, peaks, buddy, tick, { crust, marbling, fatCap, bone });
-    else drawSteak(px, 22, 58, 50, 12, peaks, { crust, marbling, fatCap, bone });
+    drawSteak(px, 22, 58, 50, 12, peaks, { crust, marbling, fatCap, bone });
     const wy = 54 - ((tick / 60) % 18);
     px(44 + Math.round(Math.sin(wy / 2) * 2), wy, 1, 2, C.paper);
   }
@@ -347,16 +318,15 @@ export function drawKitchen({ px, text }, frame) {
   text(`${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`, 164, 92, C.paper);
 
   // The kitchen cat naps through the bath and wakes for the sear.
-  const awake = scene !== 'bath' || buddy?.cat;
-  const nod = buddy && scene === 'sear' ? Math.floor(tick / 170) % 2 : 0;
-  const cx = 128, cy = 86 + (awake ? nod : Math.round(Math.sin(tick / 500)));
+  const awake = scene !== 'bath' || petted;
+  const cx = 128, cy = 86 + (awake ? 0 : Math.round(Math.sin(tick / 500)));
   px(cx, cy + 4, 16, 8, C.cat);
   px(cx + 12, cy, 8, 8, C.cat);
   px(cx + 12, cy - 2, 2, 2, C.cat); px(cx + 18, cy - 2, 2, 2, C.cat);
   px(cx - 4, cy + 9, 5, 2, C.catDark);
   if (awake) {
     // Eyes on the pan while it sizzles, then on the board; a heart once it's ready.
-    const look = scene === 'sear' ? 0 : -1;
+    const look = scene === 'rest' ? -1 : 0;
     px(cx + 14 + look, cy + 3, 1, 2, C.butter); px(cx + 17 + look, cy + 3, 1, 2, C.butter);
     if (done) {
       const hy = cy - 7 - Math.round(Math.sin(tick / 400));
@@ -422,35 +392,31 @@ const isDone = (trace, t, sear) => sceneAt(trace, t, sear) === 'rest'
   && pointAt(trace, Math.min(trace.at(-1).min, t + 0.5)).core <= pointAt(trace, t).core + 0.02;
 
 // One frame of the kitchen at minute t of a trace. `clock` is the time its clock shows.
-function drawAt(ctx, { trace, rhos, row, target, sear, meat, t, tick, clock = t, buddy }) {
+function drawAt(ctx, { trace, rhos, row, target, sear, meat, t, tick, clock = t, petted }) {
   const point = pointAt(trace, t);
   const scene = sceneAt(trace, t, sear);
   const bathC = bathAt(row, t, target);
   const bathEnd = trace.filter((p) => p.phase === 'bath').at(-1).min;
   drawKitchen(painter(ctx), {
-    ...meat, buddy, scene, point, t: clock, tick, done: isDone(trace, t, sear), peaks: peaksAt(trace, t, 24, rhos), live: liveAt(point, 24, rhos),
+    ...meat, petted, scene, point, t: clock, tick, done: isDone(trace, t, sear), peaks: peaksAt(trace, t, 24, rhos), live: liveAt(point, 24, rhos),
     bathF: toF(bathC), coreF: toF(point.core), crustF: toF(point.surface), targetF: toF(target), targetC: target,
     crust: scene === 'bath' ? 0 : Math.min(1, ((t - bathEnd) * 60) / Math.max(sear, 1)),
     hot: bathC > target,
   });
 }
 
+const GRUMBLES = ['zzz. what', 'i’m off the clock', 'is it steak yet', 'not my job', 'ok one more pat'];
+const GRUMBLE_MS = 1800;
 const LOOP_MS = PLAY_MS + 3000; // a pause on the finished steak before it starts over
-
-const BOOP_MS = 1500; // how long someone complains
-const SQUASH_MS = 220;
-const FLASH_MS = 700;
 
 // The kitchen as the picture at the top of a screen, with no controls. With a plan it loops the
 // whole cook; with `startedAt` too it shows the bath as it is now, since only the cook knows when
-// the bag comes out; without a plan the steak waits in the pot at its starting temperature. The
-// steak evolves along the way, and it, the cat and the circulator answer a tap.
+// the bag comes out; without a plan the steak waits in the pot at its starting temperature. Petting
+// the cat wakes it.
 export function KitchenScene({ plan, strategy, startedAt, start, target, sear, cut, label }) {
   const [canvas, setCanvas] = useState(null);
-  const [form, setForm] = useState(0);
-  const [late, setLate] = useState(false); // the bath has run its time
-  const [boop, setBoop] = useState(null);
-  const poked = useRef(null);
+  const [pets, setPets] = useState({ n: 0, grumbling: false });
+  const awakeUntil = useRef(0);
   const onScreen = useOnScreen(canvas);
   const meat = useMeat(cut);
   useEffect(() => {
@@ -458,25 +424,14 @@ export function KitchenScene({ plan, strategy, startedAt, start, target, sear, c
     if (!ctx) return undefined;
     const trace = plan?.trace[strategy] ?? [{ min: 0, phase: 'bath', core: start, mid: start, surface: start }];
     const common = { trace, rhos: plan?.layer_rho, row: plan?.[strategy] ?? { bath_c: target }, target, sear, meat };
+    const paint = (rest) => drawAt(ctx, { ...common, ...rest, petted: performance.now() < awakeUntil.current });
     const knots = plan && timeline(trace, sear);
     const bathEnd = trace.filter((p) => p.phase === 'bath').at(-1).min;
-    let was = null;
-    let evolvedAt = -Infinity;
     const draw = (since, tick) => {
-      const clock = startedAt != null ? Math.max(0, (Date.now() - startedAt) / 60e3) : undefined;
-      const t = clock != null ? Math.min(clock, bathEnd) : knots ? minuteAt(knots, Math.min(1, since / PLAY_MS)) : 0;
-      const now = formAt(trace, t, sear);
-      if (now !== was) {
-        if (was != null && now > was) evolvedAt = tick;
-        was = now;
-        setForm(now);
-      }
-      setLate(clock >= bathEnd);
-      const ago = poked.current ? performance.now() - poked.current.at : Infinity;
-      const hit = ago < BOOP_MS ? poked.current.what : null;
-      drawAt(ctx, { ...common, t, clock, tick, buddy: {
-        form: now, squash: hit === 'steak' && ago < SQUASH_MS, cat: hit === 'cat', stick: hit === 'stick', flash: Math.max(0, 1 - (tick - evolvedAt) / FLASH_MS),
-      } });
+      if (startedAt != null) {
+        const clock = Math.max(0, (Date.now() - startedAt) / 60e3);
+        paint({ t: Math.min(clock, bathEnd), clock, tick });
+      } else paint({ t: knots ? minuteAt(knots, Math.min(1, since / PLAY_MS)) : 0, tick });
     };
     draw(0, 0);
     if (!onScreen || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined;
@@ -484,28 +439,21 @@ export function KitchenScene({ plan, strategy, startedAt, start, target, sear, c
     return subscribeFrames(() => draw(Math.max(0, readFrame() - from) % LOOP_MS, readFrame()));
   }, [canvas, onScreen, plan, strategy, startedAt, start, target, sear, meat]);
   useEffect(() => {
-    if (!boop) return undefined;
-    const timer = setTimeout(() => setBoop(null), BOOP_MS);
+    if (!pets.grumbling) return undefined;
+    const timer = setTimeout(() => setPets({ ...pets, grumbling: false }), GRUMBLE_MS);
     return () => clearTimeout(timer);
-  }, [boop]);
-  const tap = (event) => {
-    const box = canvas.getBoundingClientRect();
-    const what = whatIsAt((event.clientX - box.left) / box.width * W, (event.clientY - box.top) / box.height * H, form);
-    const n = (poked.current?.what === what ? poked.current.n : 0) + 1;
-    poked.current = { what, n, at: performance.now() };
-    setBoop({ what, n });
+  }, [pets]);
+  const pet = () => {
+    awakeUntil.current = performance.now() + GRUMBLE_MS;
+    setPets({ n: pets.n + 1, grumbling: true });
     wakeAudio();
-    squeak(1, { steak: 420, cat: 700, stick: 200 }[what] + (n % 12) * 40, 30);
+    squeak(1, 180, 30);
   };
-  const line = boop ? boopLine(boop.what, boop.n) : late ? 'the clock says i’m HIM' : FORMS[form].line;
   return (
-    <div className="sv-scene" onPointerUp={tap}>
+    <div className="sv-kitchen">
       <canvas ref={setCanvas} width={W} height={H} className="sv-pixel__canvas" role="img" aria-label={label} />
-      <p className={`sv-scene__says${boop?.what === 'cat' ? ' is-cat' : ''}`} aria-hidden="true">{line}</p>
-      <p className="sv-scene__who" key={`${cut.id}${form}`} aria-hidden="true">
-        {FORMS[form].name ?? CUT_NAMES[cut.id]}
-        <i>{FORMS.map((f, i) => <b key={f.line} className={i <= form ? 'is-on' : undefined} />)}</i>
-      </p>
+      <button type="button" className="sv-kitchen__cat" aria-label="Pet the cat" onClick={pet} />
+      {pets.grumbling && <p className="sv-kitchen__says" role="status">{GRUMBLES[(pets.n - 1) % GRUMBLES.length]}</p>}
     </div>
   );
 }
