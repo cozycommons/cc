@@ -349,6 +349,8 @@ export const CALLSIGN_TITLES = [
   { id: 'intervention', label: 'INTERVENTION', theme: 'intervention' },
   { id: 'ghost-141', label: 'GHOST 141', theme: 'ghost141' },
   { id: 'prestige-master', label: 'PRESTIGE MASTER', theme: 'prestige' },
+  { id: 'all-pro', label: 'ALL PRO', theme: 'allpro' },
+  { id: 'tetris-friends', label: 'TETRIS FRIENDS', theme: 'tetris' },
 ];
 
 export const CALLSIGN_EMBLEMS = [
@@ -364,6 +366,12 @@ export const CALLSIGN_EMBLEMS = [
   { id: 'ac130-gunship', label: 'AC-130 Gunship' },
   { id: 'crossed-knives', label: 'Crossed Knives' },
   { id: 'harrier-jet', label: 'Harrier Jet' },
+  { id: 'hitmarker', label: 'Hitmarker' },
+  { id: 'juggernaut', label: 'Juggernaut' },
+  { id: 'throwing-knife', label: 'Bankshot' },
+  { id: 'tetris-tspin', label: 'T-Spin' },
+  { id: 'tetris-clear', label: '4-Line Clear' },
+  { id: 'tetris-arena', label: 'Tetris Arena' },
 ];
 
 export const DEFAULT_CALLSIGN = {

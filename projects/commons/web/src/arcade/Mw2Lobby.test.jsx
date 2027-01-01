@@ -14,6 +14,7 @@ import Mw2Lobby, { MW2_MAPS, buildMw2LaunchUrl } from './Mw2Lobby.jsx';
 import {
   CALLSIGN_CARD_IMAGES,
   CALLSIGN_EMBLEM_IMAGES,
+  KILLSTREAK_IMAGES,
   PRIMARY_WEAPON_IMAGES,
   SECONDARY_WEAPON_IMAGES,
 } from './Mw2Customization.jsx';
@@ -711,11 +712,13 @@ describe('Mw2Lobby', () => {
     expect(within(ffaRoster).queryByText('Task Force 141')).toBeNull();
   });
 
-  it('renders Killstreaks 3-slot progression track with SVG icons, all 16 real .webp Calling Cards, and 12 forged metallic .webp Emblems', async () => {
-    expect(Object.keys(CALLSIGN_CARD_IMAGES)).toHaveLength(16);
-    expect(new Set(Object.values(CALLSIGN_CARD_IMAGES)).size).toBe(16);
-    expect(Object.keys(CALLSIGN_EMBLEM_IMAGES)).toHaveLength(12);
-    expect(new Set(Object.values(CALLSIGN_EMBLEM_IMAGES)).size).toBe(12);
+  it('renders all 10 forged metallic Killstreak badges, 18 real .webp Calling Cards, and 18 forged metallic .webp Emblems', async () => {
+    expect(Object.keys(CALLSIGN_CARD_IMAGES)).toHaveLength(18);
+    expect(new Set(Object.values(CALLSIGN_CARD_IMAGES)).size).toBe(18);
+    expect(Object.keys(CALLSIGN_EMBLEM_IMAGES)).toHaveLength(18);
+    expect(new Set(Object.values(CALLSIGN_EMBLEM_IMAGES)).size).toBe(18);
+    expect(Object.keys(KILLSTREAK_IMAGES)).toHaveLength(10);
+    expect(new Set(Object.values(KILLSTREAK_IMAGES)).size).toBe(10);
 
     serve(makeRoom(true));
     open('/arcade/mw2');
@@ -744,17 +747,31 @@ describe('Mw2Lobby', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Killstreaks' }));
     const streaksPanel = await screen.findByRole('region', { name: 'Killstreaks' });
     expect(streaksPanel.querySelectorAll('.mw2-streak-connector.is-lit')).toHaveLength(2);
-    expect(streaksPanel.querySelectorAll('.mw2-streak-card svg.mw2-streak-svg')).toHaveLength(10);
+    expect(streaksPanel.querySelector('svg')).toBeNull();
+
+    const timelineBadgeSrcs = [...streaksPanel.querySelectorAll('.mw2-streak-timeline .mw2-ks-badge-slot img.mw2-ks-badge-img')].map((img) => img.getAttribute('src'));
+    expect(timelineBadgeSrcs).toHaveLength(3);
+    expect(timelineBadgeSrcs[0]).toMatch(/mw2-ks-uav\.webp/);
+    expect(timelineBadgeSrcs[1]).toMatch(/mw2-emblem-harrier\.webp/);
+    expect(timelineBadgeSrcs[2]).toMatch(/mw2-emblem-radiation\.webp/);
+
+    const streakCardBadgeSrcs = [...streaksPanel.querySelectorAll('.mw2-streak-card .mw2-ks-badge-slot img.mw2-ks-badge-img')].map((img) => img.getAttribute('src'));
+    expect(streakCardBadgeSrcs).toHaveLength(10);
+    expect(new Set(streakCardBadgeSrcs).size).toBe(10);
+    for (const src of streakCardBadgeSrcs) expect(src).toMatch(/mw2-(ks|emblem)-[a-z0-9-]+\.webp/);
 
     fireEvent.click(screen.getByRole('tab', { name: 'Callsign' }));
     const callsignPanel = await screen.findByRole('region', { name: 'Callsign' });
+    expect(within(callsignPanel).getByRole('heading', { name: 'Calling Card Title (18)' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('heading', { name: 'Tactical Emblem (18)' })).toBeInTheDocument();
+
     const heroCard = callsignPanel.querySelector('.mw2-callsign-card-lg');
     expect(heroCard.querySelector('img.mw2-card-art')?.getAttribute('src')).toMatch(/mw2-card-task-force\.webp/);
     expect(heroCard.querySelector('img.mw2-emblem-img')?.getAttribute('src')).toMatch(/mw2-emblem-skull\.webp/);
 
     const titleGroup = within(callsignPanel).getByRole('group', { name: 'Calling card titles' });
     const titleButtons = within(titleGroup).getAllByRole('button');
-    expect(titleButtons).toHaveLength(16);
+    expect(titleButtons).toHaveLength(18);
     expect(titleGroup.querySelector('.mw2-title-scrim')).toBeNull();
     const cardArtSrcs = titleButtons.map((btn) => {
       expect(btn.className).toMatch(/\bmw2-card-theme-[a-z0-9-]+\b/);
@@ -763,15 +780,17 @@ describe('Mw2Lobby', () => {
       expect(img.getAttribute('src')).toMatch(/mw2-card-[a-z0-9-]+\.webp/);
       return img.getAttribute('src');
     });
-    expect(new Set(cardArtSrcs).size).toBe(16);
+    expect(new Set(cardArtSrcs).size).toBe(18);
     expect(within(callsignPanel).getByRole('button', { name: 'AC-130 ABOVE' })).toBeInTheDocument();
     expect(within(callsignPanel).getByRole('button', { name: 'INTERVENTION' })).toBeInTheDocument();
     expect(within(callsignPanel).getByRole('button', { name: 'GHOST 141' })).toBeInTheDocument();
     expect(within(callsignPanel).getByRole('button', { name: 'PRESTIGE MASTER' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'ALL PRO' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'TETRIS FRIENDS' })).toBeInTheDocument();
 
     const emblemGroup = within(callsignPanel).getByRole('group', { name: 'Tactical emblems' });
     const emblemButtons = within(emblemGroup).getAllByRole('button');
-    expect(emblemButtons).toHaveLength(12);
+    expect(emblemButtons).toHaveLength(18);
     expect(emblemGroup.querySelector('svg')).toBeNull();
     const emblemArtSrcs = emblemButtons.map((btn) => {
       const img = btn.querySelector('img.mw2-emblem-img');
@@ -779,17 +798,28 @@ describe('Mw2Lobby', () => {
       expect(img.getAttribute('src')).toMatch(/mw2-emblem-[a-z0-9-]+\.webp/);
       return img.getAttribute('src');
     });
-    expect(new Set(emblemArtSrcs).size).toBe(12);
+    expect(new Set(emblemArtSrcs).size).toBe(18);
     expect(within(callsignPanel).getByRole('button', { name: '10th Prestige Skull' })).toBeInTheDocument();
     expect(within(callsignPanel).getByRole('button', { name: 'AC-130 Gunship' })).toBeInTheDocument();
     expect(within(callsignPanel).getByRole('button', { name: 'Crossed Knives' })).toBeInTheDocument();
     expect(within(callsignPanel).getByRole('button', { name: 'Harrier Jet' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'Hitmarker' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'Juggernaut' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'Bankshot' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'T-Spin' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: '4-Line Clear' })).toBeInTheDocument();
+    expect(within(callsignPanel).getByRole('button', { name: 'Tetris Arena' })).toBeInTheDocument();
 
-    // Selecting a new Calling Card & Emblem updates the hero preview immediately with the matching .webp assets.
-    fireEvent.click(within(callsignPanel).getByRole('button', { name: 'PRESTIGE MASTER' }));
-    fireEvent.click(within(callsignPanel).getByRole('button', { name: '10th Prestige Skull' }));
-    expect(heroCard.querySelector('img.mw2-card-art')?.getAttribute('src')).toMatch(/mw2-card-prestige-master\.webp/);
-    expect(heroCard.querySelector('img.mw2-emblem-img')?.getAttribute('src')).toMatch(/mw2-emblem-prestige10\.webp/);
+    // Selecting new Calling Cards & Emblems updates the hero preview immediately with the matching .webp assets.
+    fireEvent.click(within(callsignPanel).getByRole('button', { name: 'TETRIS FRIENDS' }));
+    fireEvent.click(within(callsignPanel).getByRole('button', { name: 'T-Spin' }));
+    expect(heroCard.querySelector('img.mw2-card-art')?.getAttribute('src')).toMatch(/mw2-card-tetris-friends\.webp/);
+    expect(heroCard.querySelector('img.mw2-emblem-img')?.getAttribute('src')).toMatch(/mw2-emblem-tetris-tspin\.webp/);
+
+    fireEvent.click(within(callsignPanel).getByRole('button', { name: 'ALL PRO' }));
+    fireEvent.click(within(callsignPanel).getByRole('button', { name: 'Hitmarker' }));
+    expect(heroCard.querySelector('img.mw2-card-art')?.getAttribute('src')).toMatch(/mw2-card-all-pro\.webp/);
+    expect(heroCard.querySelector('img.mw2-emblem-img')?.getAttribute('src')).toMatch(/mw2-emblem-hitmarker\.webp/);
   });
 
   it('renders real studio .webp weapon renders for all 13 primaries/secondaries and persists camo, special grenade, deathstreak, and Pro Perks', async () => {

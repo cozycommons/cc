@@ -837,7 +837,7 @@
   font-size: 16px;
 }
 
-/* 16 Calling Card Accent Palettes (paired with studio-illustrated .webp banners) */
+/* 18 Calling Card Accent Palettes (paired with studio-illustrated .webp banners) */
 :is(.mw2-callsign-card, .mw2-title-option, .mw2-roster-card).mw2-card-theme-nuke-ready {
   --cs-accent: #ffe066;
   background-color: #110f06;
@@ -916,6 +916,16 @@
 :is(.mw2-callsign-card, .mw2-title-option, .mw2-roster-card).mw2-card-theme-prestige-master {
   --cs-accent: #ffe38a;
   background-color: #140f05;
+}
+
+:is(.mw2-callsign-card, .mw2-title-option, .mw2-roster-card).mw2-card-theme-all-pro {
+  --cs-accent: #8bf7c4;
+  background-color: #0b1212;
+}
+
+:is(.mw2-callsign-card, .mw2-title-option, .mw2-roster-card).mw2-card-theme-tetris-friends {
+  --cs-accent: #8be7ff;
+  background-color: #0c0a1d;
 }
 
 .mw2-loadout-strip {
@@ -2721,7 +2731,7 @@
 }
 
 /* ==========================================================================
-   KILLSTREAKS PANEL (GLOWING 3-SLOT PROGRESSION TRACK + SVG ICONS)
+   KILLSTREAKS PANEL (GLOWING 3-SLOT PROGRESSION TRACK + FORGED METALLIC BADGES)
    ========================================================================== */
 .mw2-count-pill {
   display: inline-flex;
@@ -2778,25 +2788,40 @@
   box-shadow: 0 0 18px rgba(126, 232, 135, 0.16);
 }
 
-.mw2-streak-slot-icon,
-.mw2-streak-icon-box {
-  display: grid;
+.mw2-ks-badge-slot {
+  display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  color: var(--mw2-soft);
+  width: 40px;
+  height: 40px;
+  border-radius: 3px;
+  background: #050708;
+  border: 1px solid rgba(214, 228, 220, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    0 2px 6px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
   flex-shrink: 0;
 }
 
-.mw2-equipped-slot.is-filled .mw2-streak-slot-icon,
-.mw2-streak-card[aria-pressed="true"] .mw2-streak-icon-box {
-  color: var(--mw2-green-bright);
+.mw2-ks-badge-slot.mw2-streak-slot-icon {
+  width: 34px;
+  height: 34px;
 }
 
-.mw2-streak-svg {
-  width: 24px;
-  height: 24px;
+.mw2-ks-badge-img {
   display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mw2-equipped-slot.is-filled .mw2-ks-badge-slot,
+.mw2-streak-card[aria-pressed="true"] .mw2-ks-badge-slot {
+  border-color: rgba(126, 232, 135, 0.68);
+  box-shadow:
+    inset 0 1px 0 rgba(214, 255, 220, 0.28),
+    0 0 12px rgba(126, 232, 135, 0.24);
 }
 
 .mw2-equipped-info {
@@ -2829,9 +2854,9 @@
 
 .mw2-streak-card {
   display: grid;
-  grid-template-columns: 40px 28px minmax(0, 1fr);
+  grid-template-columns: 40px 40px minmax(0, 1fr);
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   min-height: 66px;
   padding: 9px 11px;
   border: 1px solid rgba(146, 202, 158, 0.22);
@@ -2906,7 +2931,7 @@
 }
 
 /* ==========================================================================
-   CALLSIGN PANEL (CLAN TAG + 16 ILLUSTRATED CALLING CARDS + 12 FORGED EMBLEMS)
+   CALLSIGN PANEL (CLAN TAG + 18 ILLUSTRATED CALLING CARDS + 18 FORGED EMBLEMS)
    ========================================================================== */
 .mw2-callsign-preview-row {
   display: grid;

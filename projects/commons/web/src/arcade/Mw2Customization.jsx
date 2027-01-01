@@ -59,6 +59,8 @@ import cardAc130Above from './assets/mw2-card-ac130-above.webp';
 import cardIntervention from './assets/mw2-card-intervention.webp';
 import cardGhost141 from './assets/mw2-card-ghost-141.webp';
 import cardPrestigeMaster from './assets/mw2-card-prestige-master.webp';
+import cardAllPro from './assets/mw2-card-all-pro.webp';
+import cardTetrisFriends from './assets/mw2-card-tetris-friends.webp';
 import emblemSkull from './assets/mw2-emblem-skull.webp';
 import emblemCrosshair from './assets/mw2-emblem-crosshair.webp';
 import emblemWings from './assets/mw2-emblem-wings.webp';
@@ -71,6 +73,18 @@ import emblemPrestige10 from './assets/mw2-emblem-prestige10.webp';
 import emblemAc130 from './assets/mw2-emblem-ac130.webp';
 import emblemKnives from './assets/mw2-emblem-knives.webp';
 import emblemHarrier from './assets/mw2-emblem-harrier.webp';
+import emblemHitmarker from './assets/mw2-emblem-hitmarker.webp';
+import emblemJuggernaut from './assets/mw2-emblem-juggernaut.webp';
+import emblemThrowingKnife from './assets/mw2-emblem-throwing-knife.webp';
+import emblemTetrisTspin from './assets/mw2-emblem-tetris-tspin.webp';
+import emblemTetrisClear from './assets/mw2-emblem-tetris-clear.webp';
+import emblemTetrisArena from './assets/mw2-emblem-tetris-arena.webp';
+import ksUav from './assets/mw2-ks-uav.webp';
+import ksCarePackage from './assets/mw2-ks-care-package.webp';
+import ksPredator from './assets/mw2-ks-predator.webp';
+import ksAirstrike from './assets/mw2-ks-airstrike.webp';
+import ksAirdrop from './assets/mw2-ks-airdrop.webp';
+import ksPavelow from './assets/mw2-ks-pavelow.webp';
 
 export const PRIMARY_WEAPON_IMAGES = {
   ACR: weaponAcr,
@@ -108,6 +122,8 @@ export const CALLSIGN_CARD_IMAGES = {
   intervention: cardIntervention,
   'ghost-141': cardGhost141,
   'prestige-master': cardPrestigeMaster,
+  'all-pro': cardAllPro,
+  'tetris-friends': cardTetrisFriends,
 };
 
 export const CALLSIGN_EMBLEM_IMAGES = {
@@ -123,6 +139,25 @@ export const CALLSIGN_EMBLEM_IMAGES = {
   'ac130-gunship': emblemAc130,
   'crossed-knives': emblemKnives,
   'harrier-jet': emblemHarrier,
+  hitmarker: emblemHitmarker,
+  juggernaut: emblemJuggernaut,
+  'throwing-knife': emblemThrowingKnife,
+  'tetris-tspin': emblemTetrisTspin,
+  'tetris-clear': emblemTetrisClear,
+  'tetris-arena': emblemTetrisArena,
+};
+
+export const KILLSTREAK_IMAGES = {
+  uav: ksUav,
+  care_package: ksCarePackage,
+  predator: ksPredator,
+  airstrike: ksAirstrike,
+  harrier: emblemHarrier,
+  airdrop: ksAirdrop,
+  pavelow: ksPavelow,
+  chopper: emblemHelicopter,
+  ac130: emblemAc130,
+  nuke: emblemRadiation,
 };
 
 const CALLSIGN_EMBLEM_ALIASES = {
@@ -138,6 +173,10 @@ export function getCallsignCardImage(titleId) {
 
 export function getCallsignEmblemImage(emblemId) {
   return CALLSIGN_EMBLEM_IMAGES[emblemId] || CALLSIGN_EMBLEM_ALIASES[emblemId] || emblemSkull;
+}
+
+export function getKillstreakImage(streakId) {
+  return KILLSTREAK_IMAGES[streakId] || ksUav;
 }
 
 export function Mw2Emblem({ id, className = '' }) {
@@ -336,91 +375,19 @@ export function Mw2PerkIcon({ id, className = 'mw2-perk-svg' }) {
   }
 }
 
-export function Mw2KillstreakIcon({ id, className = 'mw2-streak-svg' }) {
-  switch (id) {
-    case 'uav':
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="none">
-          <circle cx="14" cy="14" r="10" stroke="currentColor" strokeWidth="1.8" opacity="0.65" />
-          <circle cx="14" cy="14" r="5.5" stroke="currentColor" strokeWidth="1.6" opacity="0.85" />
-          <path d="M14 14L21 7" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-          <circle cx="14" cy="14" r="2" fill="currentColor" />
-        </svg>
-      );
-    case 'care_package':
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="none">
-          <path d="M5 11a9 9 0 0 1 18 0z" fill="currentColor" opacity="0.85" />
-          <path d="M7 11l4 6M21 11l-4 6M14 11v6" stroke="currentColor" strokeWidth="1.5" />
-          <rect x="8.5" y="17" width="11" height="8" rx="1" stroke="currentColor" strokeWidth="1.8" fill="currentColor" fillOpacity="0.22" />
-          <path d="M14 17v8M8.5 21h11" stroke="currentColor" strokeWidth="1.4" />
-        </svg>
-      );
-    case 'predator':
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
-          <path d="M22 6l-3 9-7 7-3-3 7-7 6-6z" />
-          <path d="M9 14l-4 1 3 3zM14 19l-1 4-3-3zM5 23l3-3 2 2-5 1z" opacity="0.85" />
-        </svg>
-      );
-    case 'airstrike':
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
-          <path d="M10 4l2.5 7 5.5 3v2l-5.5-1.2-1 5.2 2.2 1.8V23L10 21.8 6.3 23v-1.2l2.2-1.8-1-5.2L2 16v-2l5.5-3L10 4z" />
-          <path d="M20 7l1.8 5 4.2 2v1.6l-4.2-.9-.7 3.8 1.6 1.3v1L20 20l-2.7.8v-1l1.6-1.3-.7-3.8-3.2.7v-1.6l3.2-1.8L20 7z" opacity="0.78" />
-        </svg>
-      );
-    case 'harrier':
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
-          <path d="M14 3l2.6 8.5 8.4 4.2v2.4l-8.4-1.8-1 5.2 3.2 2.2V25L14 23.6 9.2 25v-1.3l3.2-2.2-1-5.2L3 18.1v-2.4l8.4-4.2L14 3z" />
-        </svg>
-      );
-    case 'airdrop':
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="none">
-          <path d="M6 10a8 8 0 0 1 16 0z" fill="currentColor" opacity="0.75" />
-          <rect x="4" y="16" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.6" fill="currentColor" fillOpacity="0.25" />
-          <rect x="10.8" y="18" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.6" fill="currentColor" fillOpacity="0.35" />
-          <rect x="17.5" y="16" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.6" fill="currentColor" fillOpacity="0.25" />
-        </svg>
-      );
-    case 'pavelow':
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
-          <rect x="3" y="6" width="22" height="2.2" />
-          <rect x="12.8" y="8" width="2.4" height="3.2" />
-          <path d="M8 11h11c3.4 0 6 2 6 4.8 0 2-1.4 3.4-4 3.4H11.5L5 16.5H2.5v-2.6h2.8l1.7 1.1L8 11z" />
-          <rect x="9" y="21" width="12" height="2" />
-        </svg>
-      );
-    case 'chopper':
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
-          <rect x="4" y="5.5" width="20" height="2" />
-          <path d="M10 10h9.5l5.5 4.2-2.2 3.3h-9.8L6 15.2H3v-2.4h3.5L10 10z" />
-          <path d="M16 17.5l6 4.5M12 19.5h8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      );
-    case 'ac130':
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
-          <path d="M13 3h2v8l10 2.5v2.4L15 14.5v6l4 2.5v1.8L14 23.4 9 24.8V23l4-2.5v-6L3 15.9v-2.4L13 11V3z" />
-          <circle cx="8" cy="11.2" r="1.2" />
-          <circle cx="20" cy="11.2" r="1.2" />
-        </svg>
-      );
-    case 'nuke':
-    default:
-      return (
-        <svg viewBox="0 0 28 28" className={className} aria-hidden="true" fill="currentColor">
-          <circle cx="14" cy="14" r="2.4" />
-          <path d="M11.8 10.2L7.7 3.2A12 12 0 0 0 2 14h7.8a4.2 4.2 0 0 1 2-3.8z" />
-          <path d="M16.2 10.2l4.1-7A12 12 0 0 1 26 14h-7.8a4.2 4.2 0 0 0-2-3.8z" />
-          <path d="M14 18.2a4.2 4.2 0 0 1-2.1-.6l-4.1 7a12 12 0 0 0 12.4 0l-4.1-7a4.2 4.2 0 0 1-2.1.6z" />
-        </svg>
-      );
-  }
+export function Mw2KillstreakIcon({ id, className = '' }) {
+  const src = getKillstreakImage(id);
+  return (
+    <span className={`mw2-ks-badge-slot ${className}`.trim()} aria-hidden="true">
+      <img
+        className="mw2-ks-badge-img"
+        src={src}
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+      />
+    </span>
+  );
 }
 
 export function Mw2CallsignCard({ callsign, playerName, size = 'md' }) {
@@ -842,9 +809,7 @@ export function KillstreaksPanel({ selectedIds, onToggle }) {
                 {item ? (
                   <>
                     <span className="mw2-streak-kills">{item.kills}</span>
-                    <span className="mw2-streak-slot-icon" aria-hidden="true">
-                      <Mw2KillstreakIcon id={item.id} />
-                    </span>
+                    <Mw2KillstreakIcon id={item.id} className="mw2-streak-slot-icon" />
                     <div className="mw2-equipped-info">
                       <strong>{item.label}</strong>
                       <span>{item.kills} Kill Streak</span>
@@ -880,9 +845,7 @@ export function KillstreaksPanel({ selectedIds, onToggle }) {
               }}
             >
               <span className="mw2-streak-kills">{streak.kills}</span>
-              <span className="mw2-streak-icon-box" aria-hidden="true">
-                <Mw2KillstreakIcon id={streak.id} />
-              </span>
+              <Mw2KillstreakIcon id={streak.id} className="mw2-streak-icon-box" />
               <span className="mw2-streak-body">
                 <strong className="mw2-streak-name">
                   {streak.label}
