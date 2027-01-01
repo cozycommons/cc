@@ -540,7 +540,10 @@ export default function SproutApp() {
               <Critter id="red-panda" mood="wave" />
             </div>
           </div>
-          <h1>Sprout</h1>
+          <h1>
+            <img src="/sprout.svg" alt="" width={44} height={44} />
+            Sprout
+          </h1>
           <p className="sp-auth-lead">
             Speak Hong Kong Cantonese and Taiwan Mandarin a few minutes a day, with clips, courses and a road that remembers where you stopped.
           </p>
@@ -581,7 +584,10 @@ export default function SproutApp() {
         <a className="sf-icon-btn" href="https://cozycommons.dev" aria-label="Back to Cozy Commons">
           <ArrowLeft size={20} aria-hidden="true" />
         </a>
-        <span className="sf-brand">Sprout</span>
+        <span className="sf-brand">
+          <img src="/sprout.svg" alt="" width={34} height={34} />
+          <span>Sprout</span>
+        </span>
         {state && (
           <>
             <SegmentedControl

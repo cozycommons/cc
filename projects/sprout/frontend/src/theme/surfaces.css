@@ -121,8 +121,31 @@ body:has(.sf-app[data-surface="paper"]) {
 }
 
 .sf-brand {
-  margin-right: auto;
+  display: flex;
+  flex: 1;
+  min-width: 30px;
+  container-type: inline-size;
+  align-items: center;
+  gap: 6px;
   font: 700 20px/1.1 var(--font-display);
+}
+
+.sf-brand img,
+.sp-auth-card h1 img {
+  flex: none;
+  border-radius: 23%;
+}
+
+/* Keep the seed visible and the app name accessible beside the language switch. */
+@container (max-width: 5.6em) {
+  .sf-brand > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 [data-surface] :is(.sf-btn, .sf-icon-btn) {
@@ -1028,21 +1051,28 @@ body:has(.sf-app[data-surface="paper"]) {
   font-size: 0.8em;
 }
 
-@media (max-width: 379px) {
+@media (max-width: 449px) {
   .sf-top {
     gap: 4px;
     padding-inline: max(4px, var(--safe-left)) max(4px, var(--safe-right));
   }
 
   .sf-brand {
-    font-size: 18px;
+    font-size: 17px;
+  }
+
+  .sf-brand img {
+    width: 30px;
+    height: 30px;
   }
 
   .sf-lanes [data-slot="segmented-control-item"] {
     padding: 0 9px;
     font-size: 13px;
   }
+}
 
+@media (max-width: 379px) {
   .tn-legend {
     column-gap: 6px;
   }
@@ -1050,21 +1080,6 @@ body:has(.sf-app[data-surface="paper"]) {
   .tn-legend li {
     column-gap: 6px;
     font-size: 12px;
-  }
-}
-
-@media (max-width: 359px) {
-  .sf-brand {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .sf-lanes {
-    margin-inline: auto;
   }
 }
 
