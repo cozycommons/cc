@@ -73,7 +73,7 @@ class WatchTests(unittest.TestCase):
             '/online': (204, 'text/plain', b''),
             '/ready': self.json({'status': 'ready'}),
             '/v1/health': self.json({'ok': True}),
-            '/ntfy': self.json({'event': 'message'}),
+            '/ntfy': self.json({'event': 'message', 'topic': 'local-only'}),
             '/health': self.json({'git_sha': OLD, 'uptime_seconds': 86400}),
             '/': self.page(OLD),
         }
@@ -198,7 +198,7 @@ class WatchTests(unittest.TestCase):
         page['launches'] = [{'at': '2027-01-15T08:00:00Z'}]
         self.assertEqual(self.sample(45)['status'], 'ok')
         self.assertEqual(self.sample(46)['status'], 'failed')
-        page.update(failed_sends=1, told=2)
+        page.update(failed_sends=1)
         self.assertIn('delivery failed', self.sample(51)['message'])
         self.assertIn(('/v1/pager', 'Bearer private-read', b''), self.server.requests)
         (self.root / 'perf.key').unlink()
@@ -220,6 +220,39 @@ class WatchTests(unittest.TestCase):
         launch['code'] = 'private-data'
         self.assertEqual(self.sample(10)['checks']['pager']['error'], 'delivery failed, 6 unreported')
         self.assertEqual(len(self.notices()), 1)
+
+    def test_delivery_error_alone_triggers_fallback_and_is_scrubbed(self):
+        (self.root / 'perf.key').write_text('private-read')
+        page = dict(id=8, count=5, told=3, failed_sends=0, closed_at=None, delivery_error='http_429_relay_http_502')
+        self.routes['/v1/pager'] = self.json(dict(configured=True, relay_configured=True, pages=[page]))
+        first = self.sample(0)
+        self.assertEqual(first['notification'], 'sent')
+        self.assertTrue(first['checks']['pager']['relay_configured'])
+        self.assertEqual(first['checks']['pager']['delivery_error'], 'http_429_relay_http_502')
+        page['delivery_error'] = 'http_429_relay_private-topic'
+        self.assertEqual(self.sample(5)['checks']['pager']['delivery_error'], 'unknown')
+        self.assertEqual(self.notices(), ['Arcade watchdog: pager delivery failed, 2 unreported'])
+
+    def test_delivered_loads_and_closed_pages_never_trigger_a_fallback(self):
+        (self.root / 'perf.key').write_text('private-read')
+        page = dict(id=1, count=2, told=2, failed_sends=0, closed_at=None, delivery_error=None)
+        self.routes['/v1/pager'] = self.json(dict(configured=True, relay_configured=False, pages=[page]))
+        self.assertFalse(self.sample(0)['checks']['pager']['relay_configured'])
+        page.update(delivery_error='timeout', failed_sends=1)
+        self.assertEqual(self.sample(5)['checks']['pager']['delivery_error'], 'timeout')
+        self.assertEqual(self.sample(10)['status'], 'ok')
+        page.update(told=0, closed_at='closed')
+        self.assertIsNone(self.sample(15)['checks']['pager']['delivery_error'])
+        self.assertFalse(self.notices())
+
+    def test_missing_primary_topic_and_wrong_watchdog_receipt_do_not_lose_a_batch(self):
+        (self.root / 'perf.key').write_text('private-read')
+        page = dict(id=1, count=2, told=0, failed_sends=1, closed_at=None, delivery_error='topic_missing')
+        self.routes['/v1/pager'] = self.json(dict(configured=False, pages=[page]))
+        with patch.dict(self.routes, {'/ntfy': self.json(dict(event='message', topic='wrong'))}):
+            self.assertEqual(self.sample(0)['notification'], 'failed')
+        self.assertEqual(self.sample(5)['notification'], 'sent')
+        self.assertIsNone(self.sample(10)['message'])
 
     def test_new_failed_batch_bypasses_hourly_reminder_only_until_accepted(self):
         (self.root / 'perf.key').write_text('private-read')

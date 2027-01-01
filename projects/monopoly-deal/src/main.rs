@@ -2,6 +2,10 @@
 //! verification, benchmarking, pairwise matrix reports, strategy ablations,
 //! pure-Rust PPO/PFSP/Linear-ES/Genome-ES training, and Grand Championship evaluation.
 
+// The browser calls the library through wasm_api. The CLI needs native files, sockets and threads.
+#![cfg_attr(target_arch = "wasm32", no_main)]
+#![cfg(not(target_arch = "wasm32"))]
+
 use monopoly_deal::analytics::{
     run_full_matrix_report, run_strategy_ablations, AblationConfig, MatrixConfig,
 };
@@ -33,7 +37,7 @@ fn main() {
     let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("help");
 
     match cmd {
-        "dealfish-bench" | "dealfish-explain" | "h2h" | "mine-alpha" => {
+        "dealfish-bench" | "dealfish-explain" | "h2h" | "mine-alpha" | "audit" => {
             if let Err(message) = monopoly_deal::suphx_net::experiments::run(cmd, &args[2..]) {
                 eprintln!("{message}");
                 std::process::exit(2);
@@ -69,6 +73,12 @@ fn main() {
                 std::process::exit(2);
             }
         }
+        "export-gen2" => {
+            if let Err(message) = monopoly_deal::suphx_net::experiments::run_export(&args[2..]) {
+                eprintln!("{message}");
+                std::process::exit(2);
+            }
+        }
         "play" => cmd_play(&args[2..]),
         "serve" => cmd_serve(&args[2..]),
         "cfr-study" => cmd_cfr_study(&args[2..]),
@@ -78,7 +88,7 @@ fn main() {
             eprintln!("  dealfish-bench <classic|no_mercy> <players> <deals> <threads> --model FILE [--seed N] [--opponent apex|previous] [--baseline]");
             eprintln!("  h2h <classic|no_mercy> <players> <deals> <threads> --model FILE --champ ENGINE [--champ ENGINE ...] [--base gen0] [--seed N] [--out DEALS.csv]");
             eprintln!("  mine-alpha <classic|no_mercy> <players> <games> <threads> --model FILE --champ ENGINE [--base gen0] [--seed N] [--worlds 64] [--out FILE.jsonl]");
-            eprintln!("      ENGINE is gen0, gen1, or endgame and payments joined with +, then an optional @FILE network");
+            eprintln!("      ENGINE is gen0, gen1, gen2 or gen3+halving, with +settings and an optional @FILE network");
             eprintln!("  dealfish-explain <classic|no_mercy> <players> <games> --model FILE [--seed N] [--out FILE]");
             eprintln!("  play <classic|no_mercy> [players=2] [bot=apex_rl]            Interactive terminal tabletop & Apex Coach");
             eprintln!("  serve [port=8787] [--checkpoints <dir>]                      Interactive playable web table & Apex Coach");
@@ -98,6 +108,7 @@ fn main() {
             eprintln!("  study <format|rules|challenge|salvage-challenge|situations|matrix|power|remove-one|remove-all> <classic|no_mercy> <2..5> <deals> <threads> <out.jsonl> [--profile p.json] [--budget plays] [--rollouts n] [--seed n] [--without Kind,...] [--only name,... | p.json,... | name=p.json,...]");
             eprintln!("  trace <classic|no_mercy> <2..5> <games> <seed> <out.jsonl>   Record games for an outside rules check");
             eprintln!("  export-suphx <classic|no_mercy> <2..5> <games> <threads> <out.suphx> [--profile p.json] [--budget 40] [--rollouts 0] [--seed 20261226] [--eps 0.05] [--max-actions 64]");
+            eprintln!("  export-gen2 <classic|no_mercy> <2..4> <games> <threads> <out.mdsx2> --model m.mdsw [--engine gen2] [--seed 20261228] [--first-game 0] [--eps 0.05] [--max-actions 128]");
             eprintln!("\nOptional bot flags for tournament/matrix:");
             eprintln!("  --no-base                 Skip default baseline bots");
             eprintln!("  --gm                      Include GrandmasterBot");

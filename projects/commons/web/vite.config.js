@@ -18,7 +18,7 @@ const cozyCanvas = path.resolve(__dirname, '../../../packages/canvas')
 const apartment3d = path.resolve(__dirname, '../../../packages/apartment-3d')
 const cozyPerf = path.resolve(__dirname, '../../../packages/cozy-perf/src')
 const workoutFrontend = path.resolve(__dirname, '../../workout/frontend/src')
-const sharedFiles = ['arcade/bo1_web/progress.mjs', 'arcade/bo1_web/parts.mjs', 'arcade/bo1_web/zombies-options.mjs', 'arcade/bo1_web/controls.mjs', 'arcade/bo1_web/archivo-narrow.woff2', 'arcade/bo1_web/quantico.woff2', 'arcade/game_web/cozy-cs-sens.mjs', 'arcade/game_web/cozy-load.css', 'arcade/game_web/cozy-toy.mjs', 'fridge/share_games.json'].map((name) => path.resolve(__dirname, '../backend', name))
+const sharedFiles = ['arcade/bo1_web/progress.mjs', 'arcade/bo1_web/parts.mjs', 'arcade/bo1_web/file_plan.json', 'arcade/bo1_web/guest.mjs', 'arcade/bo1_web/board.mjs', 'arcade/bo1_web/match.mjs', 'arcade/bo1_web/zombies-options.mjs', 'arcade/bo1_web/controls.mjs', 'arcade/bo1_web/archivo-narrow.woff2', 'arcade/bo1_web/quantico.woff2', 'arcade/game_web/cozy-cs-sens.mjs', 'arcade/game_web/cozy-load.css', 'arcade/game_web/cozy-toy.mjs', 'fridge/share_games.json'].map((name) => path.resolve(__dirname, '../backend', name))
 
 export default defineConfig(({ mode }) => {
   console.log(`🔧 Vite config loading for mode: ${mode}`)
@@ -173,6 +173,8 @@ export default defineConfig(({ mode }) => {
       // and defaults to Safari 16, which would drop those browsers.
       target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
       manifest: true,
+      // Safari before 17 and Firefox before 115 then load the entry's imports one step later. Every page is 400 bytes smaller.
+      modulePreload: { polyfill: false },
       rollupOptions: {
         input: ['index.html', 'fantasy.html', 'workout-canvas.html'].map((name) => path.resolve(__dirname, name)),
         output: {

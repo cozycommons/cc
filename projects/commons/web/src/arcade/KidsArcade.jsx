@@ -15,12 +15,14 @@ import {reopenPage, takeResume} from './reopenPage.js';
 import {GameArt, POKEMON} from './kidsArt.jsx';
 import {playerAssetUrl, playerBase, webBundleHash} from './playerOrigin.js';
 import {useGameEntry} from './kidsHistory.js';
+import {keepStars} from './kidsStars.js';
+import {onShelf} from './kidsTrain.js';
 import {KIDS_SOUNDS, playInSilentMode, quietKidsSound, setKidsMuted} from './kidsSounds.js';
 import {NO_CONTENT_ORIGIN, openEntry} from '../fridge/fridgeContent.js';
 import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
 import {sender} from '../perf/perfClient.js';
 import {IncidentQR} from '../perf/IncidentStamp.jsx';
-import {createTrail, faultOf, forensicsOf} from '../perf/forensics.js';
+import {createTrail, faultOf, forensicsOf, scrub} from '../perf/forensics.js';
 import {deviceLine, errorClassOf, isIncident, stampFor, traceIds} from '../perf/incident.js';
 import {makeLaunchId, navigationType, packageDigest, postLoadReport} from '../perf/loadFacts.js';
 import {reporter} from '../perf/perfReports.js';
@@ -41,6 +43,8 @@ const DEFAULT_KIDS_SETTINGS = {
 };
 const HOLD_MS = 1200;
 const HOLD_HINT_MS = 1100;
+const EXIT_CLICK_GUARD_MS = 350;
+const EXIT_POINTER_FALLBACK_MS = 2500;
 const SHELF_SOUND_TAIL_MS = 900;
 const WARM_AFTER_MS = 300;
 const PROGRESS_UNITS = 10000;
@@ -60,6 +64,7 @@ const ATTEMPT_LIMIT_MS = 12000;
 const SESSION_CHECK_LIMIT_MS = 6000;
 const RETRY_DELAY_MS = 400;
 const TICKET_BUFFER_MS = 60 * 60 * 1000;
+const MAX_PLAY_INCIDENTS = 4;
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 
 function isOffline() {
@@ -139,6 +144,7 @@ export function isKidsGame(game) {
 }
 
 function fitsPreset(game, preset) {
+  if (!onShelf(game, preset)) return false;
   if (preset === 'all' || game.id === POKEMON) return true;
   return (game.age_band === 'toddler') === (preset === 'toddler');
 }
@@ -203,9 +209,12 @@ function saveCachedBundle(games, owner) {
 function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaLabel, buttonRef, icon: Icon, says, children}) {
   const [hold, setHold] = useState('');
   const rafRef = useRef(null);
+  const activePointerRef = useRef(null);
+  const suppressClickRef = useRef(false);
   const nudged = useRef(nudge);
 
   const stop = useCallback(() => {
+    activePointerRef.current = null;
     if (!rafRef.current) return;
     cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
@@ -228,14 +237,15 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
     document.addEventListener('visibilitychange', stop);
     return () => {
       document.removeEventListener('visibilitychange', stop);
+      activePointerRef.current = null;
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     };
   }, [stop]);
 
-  const beginHold = useCallback(() => {
+  const beginHold = useCallback((pointerId = null) => {
     if (!requireHold) {
-      onComplete();
+      onComplete(pointerId);
       return;
     }
     if (rafRef.current) return;
@@ -246,17 +256,66 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
         rafRef.current = requestAnimationFrame(tick);
         return;
       }
+      const completedPointer = activePointerRef.current;
       rafRef.current = null;
+      activePointerRef.current = null;
+      suppressClickRef.current = true;
       setHold('');
-      onComplete();
+      onComplete(completedPointer);
     };
     rafRef.current = requestAnimationFrame(tick);
   }, [requireHold, onComplete]);
 
   const start = useCallback((event) => {
+    const isSecondary = event.isPrimary === false && (Boolean(event.pointerType) || event.pointerId !== 0);
+    if (isSecondary || (event.pointerType === 'mouse' && event.button !== 0)) return;
     event.preventDefault();
-    beginHold();
-  }, [beginHold]);
+    const pointerId = typeof event.pointerId === 'number' ? event.pointerId : null;
+    if (!requireHold) {
+      suppressClickRef.current = true;
+      beginHold(pointerId);
+      return;
+    }
+    if (rafRef.current) return;
+    suppressClickRef.current = false;
+    activePointerRef.current = pointerId;
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without an active browser pointer.
+    }
+    beginHold(pointerId);
+  }, [requireHold, beginHold]);
+
+  const handlePointerMove = useCallback((event) => {
+    if (!rafRef.current) return;
+    if (activePointerRef.current !== null && event.pointerId !== activePointerRef.current) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!(rect.width > 0 || rect.height > 0)) return;
+    if (
+      event.clientX < rect.left - 18
+      || event.clientX > rect.right + 18
+      || event.clientY < rect.top - 18
+      || event.clientY > rect.bottom + 18
+    ) {
+      stop();
+    }
+  }, [stop]);
+
+  const handlePointerEnd = useCallback((event) => {
+    if (activePointerRef.current === null || event.pointerId === activePointerRef.current) stop();
+  }, [stop]);
+
+  const handleClick = useCallback((event) => {
+    const suppressed = suppressClickRef.current;
+    suppressClickRef.current = false;
+    if (suppressed) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (!requireHold) onComplete(null);
+  }, [requireHold, onComplete]);
 
   return (
     <button
@@ -265,9 +324,10 @@ function HoldButton({requireHold = true, nudge = 0, onComplete, className, ariaL
       className={className}
       aria-label={ariaLabel}
       onPointerDown={start}
-      onPointerUp={stop}
-      onPointerLeave={stop}
-      onPointerCancel={stop}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
+      onClick={handleClick}
       onBlur={stop}
       onContextMenu={(e) => e.preventDefault()}
       onKeyDown={(e) => {
@@ -337,6 +397,9 @@ function KidsArcade({session}) {
     visitMetaRef.current = {navType, reloads, interrupted, reportedInterrupted: false, shelfReported: false};
   }
   const attemptRef = useRef(0);
+  const exitedAtRef = useRef(-Infinity);
+  const exitPointerRef = useRef(null);
+  const clearExitPointerRef = useRef(null);
   const parentButtonRef = useRef(null);
   const parentCloseRef = useRef(null);
 
@@ -624,7 +687,9 @@ function KidsArcade({session}) {
     if (!launch) return undefined;
     const receive = (event) => {
       if (event.origin !== frameOrigin || event.source !== frameRef.current?.contentWindow) return;
-      const {type, at} = event.data || {};
+      const data = event.data && typeof event.data === 'object' ? event.data : {};
+      const {type, at, points} = data;
+      if (type === 'cozy-kids-world') keepStars(points);
       if (type === 'cozy-game-progress' && Number.isFinite(at)) {
         trackerRef.current?.progress({bytes: Math.round(at * PROGRESS_UNITS), bytesTotal: PROGRESS_UNITS});
         const quarter = Math.floor(Math.min(1, at) * 4);
@@ -634,14 +699,57 @@ function KidsArcade({session}) {
           record.trail.add('progress', `${quarter * 25}%`);
         }
       }
+      if (type === 'cozy-game-incident') {
+        const record = telemetryRef.current;
+        if (!record) return;
+        record.incidentsSent ??= new Set();
+        if (record.incidentsSent.size >= MAX_PLAY_INCIDENTS) return;
+        const errorClass = (typeof data.error_class === 'string' && data.error_class)
+          || (typeof data.errorClass === 'string' && data.errorClass)
+          || 'game_error';
+        const detail = typeof data.error_detail === 'string'
+          ? data.error_detail
+          : (typeof data.errorDetail === 'string'
+            ? data.errorDetail
+            : (typeof data.detail === 'string' ? data.detail : ''));
+        const failedAsset = typeof data.failed_asset === 'string'
+          ? data.failed_asset
+          : (typeof data.failedAsset === 'string' ? data.failedAsset : '');
+        const cleanDetail = detail ? scrub(detail.replace(/\r?\n/g, ' '), 240) : '';
+        const cleanAsset = failedAsset ? scrub(failedAsset.replace(/\r?\n/g, ' '), 160) : '';
+        const key = `${errorClass}:${cleanAsset}:${cleanDetail.slice(0, 60)}`;
+        if (record.incidentsSent.has(key)) return;
+        record.incidentsSent.add(key);
+        const stack = typeof data.stack === 'string' ? data.stack : undefined;
+        const playMs = Number.isFinite(data.play_ms)
+          ? data.play_ms
+          : (Number.isFinite(data.playMs) ? data.playMs : Math.max(0, performance.now() - (record.tapAt + (record.readyMs ?? 0))));
+        record.trail.add('play', `${errorClass} ${cleanAsset || cleanDetail.slice(0, 60)}`.trim());
+        reporter.playIncident({
+          api,
+          token: session?.access_token,
+          report: {
+            trace: record.trace,
+            game: record.game,
+            surface: 'kids',
+            play_ms: playMs,
+            error_class: errorClass,
+            error_detail: detail || undefined,
+            stack,
+            failed_asset: failedAsset || undefined,
+          },
+          forensics: forensicsOf(record),
+        });
+        return;
+      }
       const outcome = {'cozy-game-ready': 'ready', 'arcade-ready': 'ready', 'cozy-game-painted': 'painted'}[type];
       if (!outcome) return;
       trackerRef.current?.ready();
-      handleStageTelemetry(outcome, event.data);
+      handleStageTelemetry(outcome, data);
     };
     window.addEventListener('message', receive);
     return () => window.removeEventListener('message', receive);
-  }, [launch, frameOrigin, handleStageTelemetry]);
+  }, [api, launch, frameOrigin, handleStageTelemetry, session?.access_token]);
   // An automatic retry has already begun its own record when these run, and must not inherit this launch's failure.
   // A page that spoke but never said it is ready may still be playing, so that only offers a retry below it.
   // Before that, the screen's own limits decide, because a try that the page repeats by itself is not a failure yet.
@@ -1085,6 +1193,7 @@ function KidsArcade({session}) {
       failedAs: null,
       attempt: null,
       trail: createTrail(tapAt),
+      incidentsSent: new Set(),
       quarter: 0,
       hidden: false,
       retries,
@@ -1238,7 +1347,33 @@ function KidsArcade({session}) {
     }
   }, [request]);
 
-  const exitGame = useCallback(() => {
+  const clearExitPointer = useCallback((startCooldown = false) => {
+    clearExitPointerRef.current?.();
+    clearExitPointerRef.current = null;
+    exitPointerRef.current = null;
+    if (startCooldown) exitedAtRef.current = performance.now();
+  }, []);
+
+  useEffect(() => () => clearExitPointer(false), [clearExitPointer]);
+
+  const exitGame = useCallback((pointerId) => {
+    clearExitPointer(false);
+    exitedAtRef.current = performance.now();
+    if (typeof pointerId === 'number') {
+      exitPointerRef.current = pointerId;
+      const release = (event) => {
+        if (event && event.pointerId !== pointerId) return;
+        clearExitPointer(true);
+      };
+      const fallback = setTimeout(() => clearExitPointer(false), EXIT_POINTER_FALLBACK_MS);
+      window.addEventListener('pointerup', release, true);
+      window.addEventListener('pointercancel', release, true);
+      clearExitPointerRef.current = () => {
+        clearTimeout(fallback);
+        window.removeEventListener('pointerup', release, true);
+        window.removeEventListener('pointercancel', release, true);
+      };
+    }
     openingRef.current?.abort();
     openingRef.current = null;
     cancelWarming();
@@ -1252,7 +1387,31 @@ function KidsArcade({session}) {
     endLaunch();
     setLaunch(null);
     setNotice(null);
-  }, [cancelWarming, endLaunch, sendLoadTelemetry]);
+  }, [cancelWarming, clearExitPointer, endLaunch, sendLoadTelemetry]);
+
+  const isPostExitClickThrough = useCallback(() => {
+    if (exitPointerRef.current !== null) return true;
+    const elapsed = performance.now() - exitedAtRef.current;
+    return elapsed >= 0 && elapsed < EXIT_CLICK_GUARD_MS;
+  }, []);
+
+  const playFromShelf = useCallback((game, options) => {
+    if (isPostExitClickThrough()) return;
+    return playGame(game, options);
+  }, [isPostExitClickThrough, playGame]);
+
+  const warmFromShelf = useCallback((game) => {
+    if (isPostExitClickThrough()) return;
+    warmGame(game);
+  }, [isPostExitClickThrough, warmGame]);
+
+  const blockPostExitTileClick = useCallback((event) => {
+    if (!isPostExitClickThrough()) return;
+    if (event.target?.closest?.('button[aria-label^="Play "]')) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, [isPostExitClickThrough]);
 
   useEffect(() => {
     playInSilentMode(!kidsSettings.muted);
@@ -1344,8 +1503,9 @@ function KidsArcade({session}) {
 
   const [nudge, setNudge] = useState(0);
   const gameLoading = reopening ? {stage: 'opening', at: 0, more: 'We are trying again.'}
-    : loading.stage === 'stuck' ? {...loading, more: 'The game did not open this time. You can try again.'} : loading;
+    : loading.stage === 'stuck' ? {...loading, more: loading.midPlay ? 'The game stopped. You can try again.' : 'The game did not open this time. You can try again.'} : loading;
   const locked = Boolean(launch) && kidsSettings.hold_to_exit && ['ready', 'unsure'].includes(loading.stage);
+  const homeLocked = kidsSettings.hold_to_exit && loading.stage !== 'stuck';
   useGameEntry(Boolean(launch || openingId), () => {
     if (locked) setNudge((count) => count + 1);
     else exitGame();
@@ -1379,23 +1539,23 @@ function KidsArcade({session}) {
             </div>
           )}
           <HoldButton
-            requireHold={kidsSettings.hold_to_exit}
+            requireHold={homeLocked}
             nudge={nudge}
             onComplete={exitGame}
             className="kids-exit-btn"
-            ariaLabel={kidsSettings.hold_to_exit ? 'Hold to go back to Cozy Kids' : 'Back to Cozy Kids'}
+            ariaLabel={homeLocked ? 'Hold to go back to Cozy Kids' : 'Back to Cozy Kids'}
             icon={Home}
             says="to go home"
           >
             <Home size={21} className="kids-exit-glyph" aria-hidden="true" />
-            <span className="kids-exit-tip">{kidsSettings.hold_to_exit ? 'Hold' : 'Home'}</span>
+            <span className="kids-exit-tip">{homeLocked ? 'Hold' : 'Home'}</span>
           </HoldButton>
         </div>
       )}
 
       {/* KID-SAFE SHELF */}
       {!launch && (
-        <main className="kids-launcher">
+        <main className="kids-launcher" onClickCapture={blockPostExitTileClick}>
           <PackagePreview bundle={bundle} unavailable={Boolean(preview && (guest || (!bundle && trouble)))} />
           <KidsMeadow
             games={visibleGames}
@@ -1407,8 +1567,8 @@ function KidsArcade({session}) {
             scroller={scrollerRef}
             spot={spotRef}
             onAway={setAway}
-            onPlay={playGame}
-            onWarm={warmGame}
+            onPlay={playFromShelf}
+            onWarm={warmFromShelf}
             onOpenFridge={openFridgeItem}
           />
           <header className="kids-topbar">
@@ -1467,7 +1627,7 @@ function KidsArcade({session}) {
             muted={kidsSettings.muted}
             onRetry={retryLaunch}
           />
-          <button type="button" className="kids-exit-btn" aria-label="Back to Cozy Kids" onClick={exitGame}>
+          <button type="button" className="kids-exit-btn" aria-label="Back to Cozy Kids" onClick={() => exitGame()}>
             <Home size={21} className="kids-exit-glyph" aria-hidden="true" />
             <span className="kids-exit-tip">Home</span>
           </button>

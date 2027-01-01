@@ -9,10 +9,13 @@ import {isKids, showKidsRetry} from './kidsRetry.js';
   const WINDOW_MS = 10 * 60_000;
   const DELAYS_MS = [0, 5_000, 15_000];
   const ASK_LIMIT_MS = 4_000;
+  // A page that is still here this long after its reload began did not go: iPadOS can drop a reload without a network.
+  const STUCK_MS = 20_000;
   const FAILED = 'cozy.boot.failed.v1';
   const FAILED_KEPT = 5;
   // Pages whose connect-src has no Perf address (`documentKind` in csp.js). Their report waits for another page.
   const SILENT = /^\/(account|oauth\/consent|fridge)(\/|$)/i;
+  const CANVAS = /^\/(__)?canvas(\/|$)/i;
   const styles = [...document.querySelectorAll('link[rel="stylesheet"]')].filter(({href}) => href.startsWith(new URL('/assets/', document.baseURI)));
   // React replaces this text, so it is only there while the app has not started.
   const boot = () => document.getElementById('boot');
@@ -35,9 +38,32 @@ import {isKids, showKidsRetry} from './kidsRetry.js';
 
   // Safari answers an import after a reload with the 404 it remembers from a modulepreload link, until a fetch asks again.
   function askAgain() {
-    const files = [...document.querySelectorAll('link[rel="modulepreload"]')]
-      .map(({href}) => fetch(href, {cache: 'no-cache'}).then((answer) => answer.blob()).catch(() => {}));
+    const files = [...document.querySelectorAll('link[href^="/assets/"],script[type="module"][src^="/assets/"]')]
+      .map(({href, src}) => fetch(href || src, {cache: 'no-cache'}).then((answer) => answer.blob()).catch(() => {}));
     return Promise.race([Promise.all(files), new Promise((done) => { setTimeout(done, ASK_LIMIT_MS); })]);
+  }
+
+  let leaving = false;
+  // `stuck`: what to do if the page stays, which would otherwise wait for ever.
+  function leave(stuck) {
+    if (leaving) return;
+    leaving = true;
+    const stay = () => {
+      leaving = false;
+      window.cozyReloading = false;
+      stuck();
+    };
+    void askAgain().then(() => {
+      // A home screen app has no way back from the browser's own offline page.
+      if (navigator.onLine === false) return stay();
+      location.reload();
+      setTimeout(stay, STUCK_MS);
+    });
+  }
+
+  function showLoading(text) {
+    if (isKids(location.pathname)) showKidsRetry(text);
+    else text.textContent = 'Still loading…';
   }
 
   const newId = () => [...crypto.getRandomValues(new Uint8Array(8))].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -51,6 +77,7 @@ import {isKids, showKidsRetry} from './kidsRetry.js';
   // Told at once, and kept for `chunkRecovery.js` to tell again if that did not arrive. Perf counts one trace once.
   // It holds random ids, the time and the build: nothing about the person or the address.
   function tell(event) {
+    if (CANVAS.test(location.pathname) || location.search?.includes('__canvas_fixture=')) return;
     changeFailed((held) => [...held, event].slice(-FAILED_KEPT));
     const endpoint = document.querySelector('meta[name="cozy-perf"]')?.content;
     if (!/^https?:/.test(endpoint || '') || navigator.onLine === false || SILENT.test(location.pathname)) return;
@@ -70,26 +97,42 @@ import {isKids, showKidsRetry} from './kidsRetry.js';
     if (text) event.photo_code = encodePhotoCode({stage: 'chunk', errorClass, trace: event.trace});
     tell(event);
     if (!text) return;
-    if (isKids(location.pathname)) {
-      const compact = `${event.photo_code} ${new Date(event.at).toISOString().slice(11, 16)}Z ${build.slice(0, 7) || 'local'}`;
-      showKidsRetry(text, compact, () => {
-        tell({...event, id: newId(), at: Date.now(), status: 'retry', photo_code: undefined});
-        void askAgain().then(() => location.reload());
-      }, errorClass === 'offline');
-      return;
-    }
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.textContent = 'Try again';
-    button.style.cssText = 'display:block;margin:20px auto;padding:14px 32px;border:0;border-radius:999px;background:#EFA63A;color:#2B211B;font:inherit;cursor:pointer';
-    button.addEventListener('click', () => { void askAgain().then(() => location.reload()); });
-    const stamp = document.createElement('small');
-    stamp.style.cssText = 'font-size:14px;font-weight:600';
-    stamp.textContent = `${event.photo_code} · ${new Date(event.at).toISOString().slice(11, 16)} UTC · build ${build.slice(0, 7) || 'local'}`;
-    // Its own colours and no animation: index.css fades #boot in from nothing, and may itself be the missing file.
-    text.style.cssText = 'animation:none;opacity:1;position:fixed;inset:0;display:block;box-sizing:border-box;overflow:auto;margin:0;padding:30vh 20px 20px;'
-      + 'background:#D9F1F4;color:#3B322B;text-align:center;font:800 22px system-ui,sans-serif';
-    text.replaceChildren(errorClass === 'offline' ? 'No internet right now.' : 'This page did not open this time.', button, stamp);
+    const time = new Date(event.at).toISOString().slice(11, 16);
+    const show = () => {
+      const offline = navigator.onLine === false;
+      if (isKids(location.pathname)) {
+        showKidsRetry(text, `${event.photo_code} ${time}Z ${build.slice(0, 7) || 'local'}`, () => {
+          tell({...event, id: newId(), at: Date.now(), status: 'retry', photo_code: undefined});
+          leave(show);
+        }, offline);
+        return;
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Try again';
+      button.style.cssText = 'display:block;margin:20px auto;padding:14px 32px;border:0;border-radius:999px;background:#EFA63A;color:#2B211B;font:inherit;cursor:pointer';
+      button.addEventListener('click', () => {
+        showLoading(text);
+        leave(show);
+      });
+      const stamp = document.createElement('small');
+      stamp.style.cssText = 'font-size:14px;font-weight:600';
+      stamp.textContent = `${event.photo_code} · ${time} UTC · build ${build.slice(0, 7) || 'local'}`;
+      // Its own colours and no animation: index.css fades #boot in from nothing, and may itself be the missing file.
+      text.style.cssText = 'animation:none;opacity:1;position:fixed;inset:0;display:block;box-sizing:border-box;overflow:auto;margin:0;padding:30vh 20px 20px;'
+        + 'background:#D9F1F4;color:#3B322B;text-align:center;font:800 22px system-ui,sans-serif';
+      text.replaceChildren(offline ? 'No internet right now.' : 'This page did not open this time.', button, stamp);
+    };
+    show();
+    if (errorClass !== 'offline') return;
+    // Only an offline page opens by itself later. Any other failure keeps its code on the screen for a photo.
+    const resume = () => {
+      if (navigator.onLine === false || document.visibilityState === 'hidden' || leaving) return;
+      showLoading(text);
+      leave(show);
+    };
+    // The second is for a home screen app that slept while the network came back.
+    ['online', 'visibilitychange'].forEach((type) => addEventListener(type, resume));
   }
 
   // The app is up without its styles. Cover it, so that nobody starts on a page that is about to reload.
@@ -102,6 +145,10 @@ import {isKids, showKidsRetry} from './kidsRetry.js';
     over.style.cssText = 'position:fixed;inset:0;z-index:2147483647;margin:0;padding:45vh 20px 0;background:#D9F1F4;color:#3B322B;text-align:center;font:800 22px system-ui,sans-serif';
     if (isKids(location.pathname)) showKidsRetry(over);
     document.body.append(over);
+    return () => {
+      over.remove();
+      if (root) root.inert = false;
+    };
   }
 
   // `text`: the loading text, while the app has not started. React may still be about to replace it when only styles are missing.
@@ -115,10 +162,11 @@ import {isKids, showKidsRetry} from './kidsRetry.js';
       return;
     }
     window.cozyReloading = true;
-    if (text && isKids(location.pathname)) showKidsRetry(text);
-    else if (text) text.textContent = 'Still loading…';
-    else cover();
-    setTimeout(() => { void askAgain().then(() => location.reload()); }, wait);
+    const uncover = text ? showLoading(text) : cover();
+    setTimeout(() => leave(() => {
+      uncover?.();
+      giveUp(text);
+    }), wait);
   }
 
   if (boot() && isKids(location.pathname)) showKidsRetry(boot());

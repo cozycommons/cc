@@ -13,7 +13,7 @@ import LobbyBar from './LobbyBar.jsx';
 import ModeArt from './ModeArt.jsx';
 import { useArcadeCovers } from './guestCatalog';
 import { webBundleHash } from './playerOrigin.js';
-import { useCouchGamepads } from './haloGamepads.js';
+import { useCouchGamepads } from './useCouchGamepads.js';
 import { useOrbitalChoirMusic } from './haloMusic.js';
 import {
   ControlsPanel, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, copyText, loadMatch, saveMatch, useArcadeRequest, useMouse, usePageTitle,
@@ -69,6 +69,12 @@ const MISSIONS = [
   { id: 'd20', label: 'Keyes' },
   { id: 'd40', label: 'The Maw' },
 ];
+const COOP_DIFFICULTIES = [
+  { id: 'easy', label: 'Easy' },
+  { id: 'normal', label: 'Normal' },
+  { id: 'heroic', label: 'Heroic' },
+  { id: 'legendary', label: 'Legendary' },
+];
 const AIM_HELP = [{ id: 'on', label: 'On' }, { id: 'off', label: 'Off for everyone' }];
 
 const KEYS = [
@@ -96,7 +102,14 @@ function fitSettings(meta, saved) {
 }
 
 const roomPath = (code, suffix = '') => `halo/rooms/${encodeURIComponent(code)}${suffix}`;
-const matchName = (settings) => `${settings.map_label} · ${settings.gametype_label}`;
+const difficultyLabel = (settings) => settings.difficulty_label
+  || COOP_DIFFICULTIES.find((d) => d.id === settings.difficulty)?.label
+  || 'Normal';
+const matchName = (settings) => (
+  settings.gametype === 'coop'
+    ? `${settings.map_label} · ${settings.gametype_label || 'Campaign Co-op'} · ${difficultyLabel(settings)}`
+    : `${settings.map_label} · ${settings.gametype_label}`
+);
 const people = (count) => `${count} ${count === 1 ? 'player' : 'players'}`;
 
 function HaloLobby({ session, navigateTo = openGame }) {
@@ -115,6 +128,10 @@ function HaloLobby({ session, navigateTo = openGame }) {
   const [draft, setDraft] = useState(() => loadMatch(MATCH_KEY));
   const [game, setGame] = useState('multiplayer');
   const [mission, setMission] = useState(() => MISSIONS.find((m) => m.id === loadMatch(MISSION_KEY)?.id)?.id || 'a10');
+  const [difficulty, setDifficulty] = useState(() => {
+    const saved = loadMatch(MISSION_KEY)?.difficulty;
+    return COOP_DIFFICULTIES.some((d) => d.id === saved) ? saved : 'normal';
+  });
   const [localPlayers, setLocalPlayers] = useState(1);
   const [pendingAction, setPendingAction] = useState(false);
   const [quickPlaying, setQuickPlaying] = useState(false);
@@ -123,6 +140,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
   const [inviteMessage, setInviteMessage] = useState(null);
   const [joining, setJoining] = useState(false);
   const busy = pendingAction || joining;
+  const rootRef = useRef(null);
   const polledCodeRef = useRef(null);
   const sentPlayersRef = useRef(null);
   const launchedSeqRef = useRef(null);
@@ -134,12 +152,18 @@ function HaloLobby({ session, navigateTo = openGame }) {
   usePageTitle('Halo: Combat Evolved');
   useEffect(() => registerPageAgent(), []);
 
+  const missions = meta.missions?.length ? meta.missions : MISSIONS;
+  const coopDifficulties = meta.coop_difficulties?.length ? meta.coop_difficulties : COOP_DIFFICULTIES;
   const settings = room ? { ...DEFAULT_SETTINGS, ...room.settings } : fitSettings(meta, draft);
   const running = room?.status === 'in_progress';
   const host = room?.members.find((m) => m.is_host);
   const waitingForHost = Boolean(room) && !running && !room.is_host;
   const liveRoom = rooms.find((r) => r.status === 'in_progress');
+  const roomIsCoop = room?.settings?.gametype === 'coop';
   const campaign = !room && game === 'campaign';
+  const activeGame = room ? (roomIsCoop ? 'campaign' : 'multiplayer') : game;
+  const roomMission = missions.some((m) => m.id === room?.settings?.map) ? room.settings.map : mission;
+  const roomDifficulty = coopDifficulties.some((d) => d.id === room?.settings?.difficulty) ? room.settings.difficulty : difficulty;
 
   const run = useCallback(async (action) => {
     setPendingAction(true);
@@ -160,7 +184,19 @@ function HaloLobby({ session, navigateTo = openGame }) {
     navigateTo(withMouse(match.launch_url, 'halo-ce'));
   }, [navigateTo]);
 
-  const createRoom = () => request('halo/rooms', 'POST', { ...settings, local_players: localPlayers });
+  const createRoom = () => request(
+    'halo/rooms',
+    'POST',
+    campaign
+      ? {
+        gametype: 'coop',
+        map: mission,
+        difficulty,
+        phone_aim_help: settings.phone_aim_help,
+        local_players: localPlayers,
+      }
+      : { ...settings, local_players: localPlayers },
+  );
 
   const startMatch = () => run(async () => {
     const started = await request(roomPath(room.code, '/start'), 'POST');
@@ -203,8 +239,14 @@ function HaloLobby({ session, navigateTo = openGame }) {
   const canPlay = Boolean(session) && !busy && !waitingForHost && !(room && !running && room.server_busy_room) && (!code || Boolean(room));
   function play() {
     if (!canPlay) return;
-    if (campaign) openHalo({ play: '1', mode: 'campaign', mission });
-    else if (!room) playSolo();
+    if (campaign) {
+      openHalo({
+        play: '1',
+        mode: 'campaign',
+        mission,
+        ...(localPlayers > 1 && { couch: Math.min(localPlayers, 2) }),
+      });
+    } else if (!room) playSolo();
     else if (running) joinMatch();
     else startMatch();
   }
@@ -215,8 +257,11 @@ function HaloLobby({ session, navigateTo = openGame }) {
     navigate('/arcade/halo');
   });
 
-  const { pads, testRumble } = useCouchGamepads({
+  const { pads, confirmingBack, testRumble } = useCouchGamepads({
+    active: Boolean(session),
+    rootRef,
     onStart: play,
+    confirmBack: Boolean(room),
     onBack: () => { if (room) leaveRoom(); else navigate(code ? '/arcade/halo' : '/arcade'); },
   });
 
@@ -351,15 +396,46 @@ function HaloLobby({ session, navigateTo = openGame }) {
     return stop;
   }, [session, code, request, enter]);
 
+  const patchRoom = (patch) => run(async () => {
+    const updated = await request(roomPath(room.code), 'PATCH', patch);
+    setRoom((prev) => ({ ...prev, ...updated }));
+  });
+
   function change(patch) {
     const next = fitSettings(meta, { ...settings, ...patch });
     saveMatch(MATCH_KEY, next);
     setDraft(next);
     if (!room) return;
-    run(async () => {
-      const updated = await request(roomPath(room.code), 'PATCH', patch);
-      setRoom((prev) => ({ ...prev, ...updated }));
-    });
+    patchRoom(patch);
+  }
+
+  function changeGameMode(next) {
+    if (!next) return;
+    if (!room) {
+      setGame(next);
+      return;
+    }
+    if (!room.is_host) return;
+    if (next === 'campaign' && !roomIsCoop) {
+      patchRoom({ gametype: 'coop', map: mission, difficulty });
+    } else if (next === 'multiplayer' && roomIsCoop) {
+      const mp = fitSettings(meta, draft);
+      patchRoom({ gametype: mp.gametype, map: mp.map });
+    }
+  }
+
+  function changeMission(id) {
+    const nextDiff = roomIsCoop ? roomDifficulty : difficulty;
+    saveMatch(MISSION_KEY, { id, difficulty: nextDiff });
+    setMission(id);
+    if (roomIsCoop && room?.is_host) patchRoom({ map: id });
+  }
+
+  function changeDifficulty(nextDifficulty) {
+    const nextMission = roomIsCoop ? roomMission : mission;
+    saveMatch(MISSION_KEY, { id: nextMission, difficulty: nextDifficulty });
+    setDifficulty(nextDifficulty);
+    if (roomIsCoop && room?.is_host) patchRoom({ difficulty: nextDifficulty });
   }
 
   const endMatch = () => run(async () => {
@@ -379,7 +455,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
   );
 
   return (
-    <main className="halo-lobby-page cod-lobby-page halo-ce-page">
+    <main className="halo-lobby-page cod-lobby-page halo-ce-page" ref={rootRef}>
       <LobbyBar title="Halo: Combat Evolved" />
 
       <div className="halo-lobby-wrap">
@@ -395,6 +471,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
         </header>
 
         {(error || pollError) && <div className="halo-error" role="alert">{error || pollError}</div>}
+        {confirmingBack && <p className="halo-toast" role="status">Press B again to leave this room.</p>}
         {joining && <p className="halo-toast" role="status">Dropping you into the match…</p>}
 
         {session === undefined ? (
@@ -429,23 +506,21 @@ function HaloLobby({ session, navigateTo = openGame }) {
 
             <TabsPanel value="play" className="halo-grid">
               <section className="halo-card halo-card-live" aria-label="Match">
-                {!room && (
-                  <SegmentedControl className="cod-modes" aria-label="Game" value={game} disabled={busy} onValueChange={(next) => { if (next) setGame(next); }}>
+                {(!room || room.is_host) && (
+                  <SegmentedControl className="cod-modes" aria-label="Game" value={activeGame} disabled={busy} onValueChange={changeGameMode}>
                     <SegmentedControlItem value="multiplayer">Multiplayer</SegmentedControlItem>
-                    <SegmentedControlItem value="campaign">Campaign</SegmentedControlItem>
+                    <SegmentedControlItem value="campaign">{room ? 'Campaign Co-op' : 'Campaign'}</SegmentedControlItem>
                   </SegmentedControl>
                 )}
                 <Button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={!canPlay}>
                   {busy ? 'Please wait…' : waitingForHost ? 'Waiting for the host' : 'Play'}
                 </Button>
                 {campaign ? (
-                  <Tiles
-                    label="Mission"
-                    value={mission}
-                    options={MISSIONS}
-                    disabled={busy}
-                    onChange={(id) => { saveMatch(MISSION_KEY, { id }); setMission(id); }}
-                  />
+                  <>
+                    <Tiles label="Mission" value={mission} options={missions} disabled={busy} onChange={changeMission} />
+                    <div className="cod-picks">{screens}</div>
+                    {localPlayers > 2 && <p>Local campaign split screen supports up to 2 players on one screen.</p>}
+                  </>
                 ) : room && !room.is_host ? (
                   <>
                     <h2>{matchName(settings)}</h2>
@@ -455,6 +530,21 @@ function HaloLobby({ session, navigateTo = openGame }) {
                         : `Waiting for ${host?.name || 'the host'} to press Play. You go in with everyone else.`}
                     </p>
                     <div className="cod-picks">{screens}</div>
+                  </>
+                ) : roomIsCoop ? (
+                  <>
+                    <Tiles label="Mission" value={roomMission} options={missions} disabled={busy} onChange={changeMission} />
+                    <div className="cod-picks">
+                      <Pick label="Difficulty" value={roomDifficulty} options={coopDifficulties} disabled={busy} onChange={changeDifficulty} />
+                      {screens}
+                      <Pick
+                        label="Phone aim help"
+                        value={settings.phone_aim_help === false ? 'off' : 'on'}
+                        options={AIM_HELP}
+                        disabled={busy}
+                        onChange={(value) => patchRoom({ phone_aim_help: value === 'on' })}
+                      />
+                    </div>
                   </>
                 ) : (
                   <>
@@ -506,7 +596,7 @@ function HaloLobby({ session, navigateTo = openGame }) {
                     <Button type="button" className="halo-btn" data-agent-confirm="End the match for everyone" onClick={endMatch} disabled={busy}>End match</Button>
                   </div>
                 )}
-                {campaign && <p>Each mission is a 70 to 180 MB download the first time you play it.</p>}
+                {(campaign || roomIsCoop) && <p>Each mission is a 70 to 180 MB download the first time you play it.</p>}
                 {!campaign && !waitingForHost && (
                   <p>
                     {room && !running
@@ -520,14 +610,15 @@ function HaloLobby({ session, navigateTo = openGame }) {
                   <h2>Saves and split screen</h2>
                   <p>Halo’s start page has your saves, and its menu continues from your last checkpoint or adds a second player on this screen.</p>
                   <div className="halo-lobby-actions">
-                    <Button type="button" className="halo-btn halo-btn-gold" onClick={() => openHalo()} disabled={busy}>Open the start page</Button>
+                    <Button type="button" className="halo-btn halo-btn-gold" onClick={invite} disabled={busy}>Invite friends</Button>
+                    <Button type="button" className="halo-btn" onClick={() => openHalo()} disabled={busy}>Open the start page</Button>
                   </div>
                 </section>
               ) : (
                 <PartyPanel
                   room={room}
                   count={room && people(room.total_human_players ?? room.member_count)}
-                  bots={room?.settings.bots_count}
+                  bots={roomIsCoop ? 0 : room?.settings.bots_count}
                   leaveLabel="Leave room"
                   busy={busy}
                   onInvite={invite}

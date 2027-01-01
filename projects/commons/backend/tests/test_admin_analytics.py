@@ -79,6 +79,14 @@ def test_anonymous_and_verified_collection(api):
     assert app.state.analytics_supabase.table.return_value.upsert.call_args.kwargs['ignore_duplicates']
 
 
+def test_chefs_events_are_collected(api):
+    client, app, _ = api
+    sent = {**event(), 'project': 'chefs', 'event_type': 'action', 'event_name': 'chefs.page_error', 'path': '/chefs/fish', 'metadata': {'error': 'TypeError: x'}}
+    assert client.post('/track/events', json=sent).status_code == 204
+    saved = app.state.analytics_supabase.table.return_value.upsert.call_args.args[0]
+    assert (saved['app'], saved['event_name'], saved['identity_status']) == ('chefs', 'chefs.page_error', 'anonymous')
+
+
 def test_collector_validation(api):
     client, app, _ = api
     for extra in [{'user_id':str(uuid4())}, {'path':'/dice?token=secret'}, {'metadata':{'x':'a'*5000}}, {'project':'unknown'}, {'event_type':'invented'}]:
@@ -426,6 +434,6 @@ def usage_page_queries():
 
 def test_usage_page_queries_pass_the_validator():
     queries = usage_page_queries()
-    assert set(queries) == {'apps', 'days', 'people', 'agents', 'errors'}
+    assert set(queries) == {'apps', 'days', 'people', 'agents', 'errors', 'pages'}
     for sql in queries.values():
         validate_query(sql)

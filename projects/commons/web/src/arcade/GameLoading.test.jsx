@@ -6,7 +6,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
 
 const ORIGIN = 'https://player.test';
-const GAME = {id: 'bath-time', title: 'Bath Time', thumb_url: '/bath.png', loading: {says: ['Running the bath', 'Finding the mud', 'Blowing bubbles']}};
+const GAME = {id: 'bath-time', title: 'Bath Time', group: 'Kids', thumb_url: '/bath.png', loading: {says: ['Running the bath', 'Finding the mud', 'Blowing bubbles']}};
 const LAUNCH = {id: 'one'};
 
 let seen;
@@ -126,11 +126,37 @@ describe('the loading screen of a game', () => {
     expect(screen.getByRole('button', {name: 'Try again'})).toBeInTheDocument();
   });
 
-  it('opens the meadow for other games only after a short wait', () => {
+  it('never opens the meadow for a game that is not for children, unless its page asks', () => {
+    const halo = {id: 'halo-ce', title: 'Halo', group: 'Xbox Games', thumb_url: '/halo.png'};
+    const {rerender, container} = render(<GameLoading game={halo} loading={{stage: 'loading', at: 0.4}} />);
+    act(() => { vi.advanceTimersByTime(10_000); });
+    expect(screen.queryByRole('region', {name: 'Play while you wait'})).toBeNull();
+    expect(container.querySelector('.cozy-load')).not.toHaveClass('has-room');
+    expect(screen.getByRole('progressbar', {name: 'Loading Halo'})).toHaveAttribute('aria-valuenow', '40');
+    expect(screen.getByRole('status')).toHaveTextContent('Still loading. The first time takes the longest.');
+    rerender(<GameLoading game={halo} loading={{stage: 'loading', at: 0.4}} waitingRoom />);
+    expect(screen.getByRole('region', {name: 'Play while you wait'})).toBeInTheDocument();
+  });
+
+  it('opens the meadow for a Kids game only after a short wait', () => {
     render(<GameLoading game={GAME} loading={{stage: 'loading', at: 0.4}} />);
     expect(screen.queryByRole('region', {name: 'Play while you wait'})).toBeNull();
     act(() => { vi.advanceTimersByTime(3600); });
     expect(screen.getByRole('region', {name: 'Play while you wait'})).toBeInTheDocument();
+  });
+
+  it('gives the waiting-room header pill room for 12–15 char titles like Giant Garden at 390px', () => {
+    const css = readFileSync(join(process.cwd(), '../backend/arcade/game_web/cozy-load.css'), 'utf8');
+    const narrow = css.match(/@container\s*\(max-width:\s*440px\)\s*\{[\s\S]*?\n\}/)?.[0] || '';
+    expect(narrow).toContain('calc(100cqw - 126px)');
+    expect(narrow).toContain('.has-room .cozy-load-art { width: 44px;');
+    expect(narrow).toContain('.has-room .cozy-load-head .cozy-load-title { padding-right: 30px; font-size: 14px; }');
+
+    const giantGarden = {id: 'giant-garden', title: 'Giant Garden', group: 'Kids', thumb_url: '/garden.png'};
+    const {container} = render(<GameLoading game={giantGarden} loading={{stage: 'loading', at: 0.45}} waitingRoom />);
+    act(() => { vi.advanceTimersByTime(3600); });
+    expect(container.querySelector('.cozy-load')).toHaveClass('has-room');
+    expect(container.querySelector('.cozy-load-head .cozy-load-title')).toHaveTextContent('Giant Garden');
   });
 
   it('starts over for the next launch', () => {
@@ -240,6 +266,50 @@ describe('the meadow to play in', () => {
     expect(spoken).toEqual([]);
   });
 
+  it('matches the shared Kids lexicon for Cantonese bear, duck, and moon cards', () => {
+    localStorage.setItem('peekaboo-lang', 'yue');
+    const root = open();
+    const tapPal = (kind) => {
+      const el = root.querySelector(`.ct-pal.is-${kind}.is-up`);
+      expect(el).not.toBeNull();
+      tap(root, parseFloat(el.style.left), parseFloat(el.style.top) - 40);
+    };
+
+    // First friend up is bear.
+    wait(250);
+    tapPal('bear');
+    wait(500);
+    expect(word(root)).toBe('熊仔');
+    expect(root.querySelector('.ct-sounds').textContent).toBe('hung4 zai2');
+
+    // Bring up frog, pig, and duck, then tap duck once the word slot is free.
+    for (const [x, y] of [[300, 650], [200, 720], [340, 720]]) {
+      tap(root, x, y);
+      wait(1600);
+    }
+    tapPal('duck');
+    wait(500);
+    expect(word(root)).toBe('鴨仔');
+    expect(root.querySelector('.ct-sounds').textContent).toBe('aap3 zai2');
+
+    // Tapping the sun turns it to night and shows the moon card.
+    wait(1600);
+    const sun = root.querySelector('.ct-sun');
+    sun.getBoundingClientRect = () => ({x: 260, y: 60, left: 260, top: 60, width: 80, height: 80});
+    tap(root, 300, 100);
+    wait(600);
+    expect(word(root)).toBe('月亮');
+    expect(root.querySelector('.ct-sounds').textContent).toBe('jyut6 loeng6');
+  });
+
+  it('primes speech synthesis immediately on pointerdown for iOS Safari', () => {
+    const speakSpy = vi.fn();
+    vi.stubGlobal('speechSynthesis', {getVoices: () => [{lang: 'zh-CN'}], speak: speakSpy, cancel: vi.fn()});
+    const root = open();
+    touch(root, 'pointerdown', 300, 600);
+    expect(speakSpy).toHaveBeenCalledWith(expect.objectContaining({text: ' ', volume: 0}));
+  });
+
   it('changes the language only when the badge is held, so a small hand cannot', () => {
     const root = open();
     const badge = root.querySelector('.ct-lang');
@@ -255,6 +325,41 @@ describe('the meadow to play in', () => {
       expect(badge).toHaveTextContent(next);
     }
     expect(localStorage.getItem('peekaboo-lang')).toBe('zh');
+  });
+
+  it('cancels a language badge hold on >40px drag, visibilitychange, and blur, and ignores secondary pointers', () => {
+    const root = open();
+    const badge = root.querySelector('.ct-lang');
+
+    // Non-primary pointer cannot start a hold.
+    badge.dispatchEvent(Object.assign(new MouseEvent('pointerdown', {bubbles: true, clientX: 380, clientY: 20}), {pointerId: 2, isPrimary: false}));
+    expect(badge).not.toHaveClass('is-holding');
+
+    // Dragging beyond 40px from the press point cancels the hold.
+    touch(badge, 'pointerdown', 380, 20);
+    expect(badge).toHaveClass('is-holding');
+    touch(root, 'pointermove', 350, 20);
+    expect(badge).toHaveClass('is-holding');
+    touch(root, 'pointermove', 330, 20);
+    expect(badge).not.toHaveClass('is-holding');
+    wait(1500);
+    expect(badge).toHaveTextContent('中');
+
+    // visibilitychange cancels an active hold.
+    touch(badge, 'pointerdown', 380, 20);
+    expect(badge).toHaveClass('is-holding');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(badge).not.toHaveClass('is-holding');
+    wait(1500);
+    expect(badge).toHaveTextContent('中');
+
+    // window blur cancels an active hold.
+    touch(badge, 'pointerdown', 380, 20);
+    expect(badge).toHaveClass('is-holding');
+    window.dispatchEvent(new Event('blur'));
+    expect(badge).not.toHaveClass('is-holding');
+    wait(1500);
+    expect(badge).toHaveTextContent('中');
   });
 
   it('plays by itself when nobody touches it, silently, through a dance and into a new meadow', () => {
@@ -456,11 +561,11 @@ describe('cozy-load.js in a game page', () => {
     const played = {destroy: vi.fn()};
     const mount = vi.fn(() => played);
 
-    function openRoom(room, load = () => Promise.resolve({mountToy: mount})) {
+    function openRoom(room, load = () => Promise.resolve({mountToy: mount}), toy = room ? 'now' : 'meadow') {
       document.body.innerHTML = `<div id="cozy-load"><template><div class="cozy-load${room ? ' has-room' : ''}"><div class="cozy-load-head"><div class="cozy-load-bar"></div>`
         + '<p class="cozy-load-step"><span></span><b></b></p><p class="cozy-load-more"></p><button class="cozy-load-again" hidden></button></div></div></template></div>';
       const tag = document.createElement('script');
-      Object.assign(tag.dataset, {game: 'pokemon-gen1', files: '{}', says: '["Finding tall grass"]', root: '/v/'});
+      Object.assign(tag.dataset, {game: 'pokemon-gen1', files: '{}', says: '["Finding tall grass"]', root: '/v/', ...(toy && {toy})});
       vi.spyOn(document, 'currentScript', 'get').mockReturnValue(tag);
       new Function('load', script.replace('await import(', 'await load('))(load);
       return document.getElementById('cozy-load').shadowRoot.querySelector('.cozy-load');
@@ -483,7 +588,16 @@ describe('cozy-load.js in a game page', () => {
       expect(cover.querySelector('button').hidden).toBe(false);
     });
 
-    it('opens it for other games after a short wait, and leaves with the screen', async () => {
+    it('never asks for it in a game that is not for children', async () => {
+      const load = vi.fn(() => Promise.resolve({mountToy: mount}));
+      const cover = openRoom(false, load, null);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(load).not.toHaveBeenCalled();
+      expect(cover).not.toHaveClass('has-room');
+      expect(cover.querySelector('.cozy-load-more').textContent).toBe('Still loading. The first time takes the longest.');
+    });
+
+    it('opens it for a Kids game after a short wait, and leaves with the screen', async () => {
       const cover = openRoom(false);
       await vi.advanceTimersByTimeAsync(3000);
       expect(mount).not.toHaveBeenCalled();

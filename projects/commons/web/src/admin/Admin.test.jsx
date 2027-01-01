@@ -263,7 +263,7 @@ it('shows one report failing without the others, and retries it', async () => {
   expect(await screen.findByText('Taylor')).toBeInTheDocument();
   const before = adminRequest.mock.calls.length;
   fireEvent.click(screen.getByRole('radio', { name: '7 days' }));
-  await waitFor(() => expect(adminRequest.mock.calls.length).toBe(before + 5));
+  await waitFor(() => expect(adminRequest.mock.calls.length).toBe(before + 6));
   const { start_at: start, end_at: end } = adminRequest.mock.calls.at(-1)[1].body;
   expect(new Date(end) - new Date(start)).toBe(7 * 86400000);
 });
@@ -280,6 +280,22 @@ it('counts agents apart from people', async () => {
   expect(agents.getByText('Taylor’s agent').nextSibling).toHaveTextContent('12 calls');
   expect(agents.getByText('Arcade QA').nextSibling).toHaveTextContent('1 call ·');
   expect(within(screen.getByRole('region', { name: 'Apps' })).queryByText('agents')).not.toBeInTheDocument();
+});
+
+it('shows how fast an app opens and what broke in it', async () => {
+  const last_at = new Date().toISOString();
+  const load = (load_ms, times) => ({ project: 'dice', event_name: 'dice.page_loaded', path: '/dice', metadata: { load_ms }, times, last_at });
+  adminRequest.mockImplementation(async (path, options) => (options?.body?.sql?.includes('page_error') ? { rows: [load(800, 1), load(1200, 3), load(9000, 1), { ...load(900, 1), project: 'chefs' },
+    { project: 'chefs', event_name: 'chefs.page_error', path: '/chefs/fish', metadata: { error: 'TypeError: x is undefined', where: '/assets/FishApp-D4bqJAoE.js:1:204' }, times: 2, last_at }] }
+    : options?.body?.sql?.includes('UNION ALL') ? { rows: [...report(options.body.sql).rows, { project: 'chefs', people: 0, visits: 5 }] } : everything(path, options)));
+  render(<MemoryRouter initialEntries={['/admin?section=analytics']}><Admin /></MemoryRouter>);
+  expect(await screen.findByText('30 visits · 1 person · opens in 1.2 s')).toBeInTheDocument();
+  expect(screen.getByText('90 visits · 4 people')).toBeInTheDocument();
+  expect(screen.getByText('5 visits · opens in 0.9 s')).toBeInTheDocument();
+  const problems = within(screen.getByRole('region', { name: 'Page problems' }));
+  expect(problems.getAllByRole('listitem')).toHaveLength(1);
+  expect(problems.getByText('TypeError: x is undefined').nextSibling).toHaveTextContent('Chefs /chefs/fish · 2 times · just now');
+  expect(problems.getByText('/assets/FishApp-D4bqJAoE.js:1:204')).toBeInTheDocument();
 });
 
 const touch = (target, type, clientX, clientY = 300) => {

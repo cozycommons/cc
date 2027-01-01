@@ -118,6 +118,8 @@ function helpers() {
   const activeScope = () => [...document.querySelectorAll('.arcade-drawer')].findLast(d => seen(d) && d.getBoundingClientRect().width >= innerWidth - 1) || document;
   let aim = null;
   addEventListener('pointerdown', ({target}) => console.debug('arcade-press', Boolean(aim?.contains(target) || target.contains(aim) || target.closest('label')?.contains(aim))), true);
+  // A page that moves between the press and the release gets no click, so a link counts only once it has one.
+  addEventListener('click', ({target}) => {if (aim?.contains(target)) console.debug('arcade-click');}, true);
   // The Kids page turns from night to day at 6, which would swap its sun button halfway through.
   Date.prototype.getHours = () => 12;
   let changed = performance.now();
@@ -193,6 +195,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
   let lastEvent = 0;
   let loaded = false;
   let pressed = null;
+  let clicked = false;
   const pending = new Map();
   const {send} = await chrome.tab(({method, params}) => {
     if (method.startsWith('Network.')) lastEvent = performance.now();
@@ -208,6 +211,7 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
     if (method === 'Inspector.targetCrashed') errors.push('the tab crashed');
     if (method === 'Runtime.exceptionThrown') errors.push(`crashed: ${(params.exceptionDetails.exception?.description || params.exceptionDetails.text).split('\n')[0]}`);
     if (method === 'Runtime.consoleAPICalled' && params.type === 'debug' && params.args[0]?.value === 'arcade-press') pressed = params.args[1].value;
+    if (method === 'Runtime.consoleAPICalled' && params.type === 'debug' && params.args[0]?.value === 'arcade-click') clicked = true;
     if (method === 'Runtime.consoleAPICalled' && params.type === 'error') errors.push(`console error: ${params.args.map(arg => arg.value ?? arg.description ?? '').join(' ').slice(0, 200)}`);
     if (method === 'Network.responseReceived' && params.response.status >= 400) errors.push(`${params.response.status} from ${params.response.url.split('?')[0]}`);
     if (method === 'Page.javascriptDialogOpening') send('Page.handleJavaScriptDialog', {accept: false}).catch(() => {});
@@ -282,12 +286,14 @@ async function openTab(chrome, base, {name, size, signedIn}, {problems, reached}
     if (!Array.isArray(spot)) {if (spot || !brief) problems.push(`${step}: ${spot ? 'something covers it' : 'it is gone'}`); return false;}
     errors = [];
     pressed = null;
+    clicked = false;
     const [x, y] = spot;
     for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', {type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1});
-    for (let tries = 0; pressed === null && tries < 50; tries += 1) await sleep(20);
+    const waiting = () => pressed === null || (pressed && kind === 'link' && !clicked);
+    for (let tries = 0; waiting() && tries < 50; tries += 1) await sleep(20);
     // The quiet wait starts once the press has landed, so an error that follows it is still caught.
     lastEvent = performance.now();
-    return pressed ? 'hit' : 'missed';
+    return pressed && (kind !== 'link' || clicked) ? 'hit' : 'missed';
   }
 
   return {run, where, open, settle, until, check, click};

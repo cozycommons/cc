@@ -105,3 +105,66 @@ def test_adapter_advertises_capacity_and_bounds_execution(tmp_path, monkeypatch)
     source.run({'id': 'a' * 32, 'claim': 'b' * 32, 'set_id': 'c' * 32, 'kind': 'process', 'limits': {'job_seconds': 14400}})
     assert calls[-1] == ('fail', {'error': 'Job exceeded its time limit'})
     assert not list(tmp_path.rglob('published.json'))
+
+
+def test_youtube_execute_closes_log_file_on_success_and_failure(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    from dataclasses import asdict
+    from crowdset.limits import Limits
+
+    monkeypatch.setattr(remote_agent.gpu_worker, 'disk_admission', lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(remote_agent, 'probe', lambda *_args, **_kwargs: 5.0)
+    monkeypatch.setattr(remote_agent.video, 'thumbnail', lambda *_args, **_kwargs: None)
+
+    opened_logs = []
+
+    class FakeControl:
+        def __init__(self):
+            self.uploaded = []
+            self.published = []
+
+        def upload(self, path, name=None, mime='application/octet-stream'):
+            self.uploaded.append((path.name, mime))
+
+        def call(self, operation, **body):
+            self.published.append((operation, body))
+
+    def fake_run_ok(cmd, **kwargs):
+        log = kwargs['stderr']
+        assert not log.closed
+        opened_logs.append(log)
+        log.write(b'ok\n')
+        directory = tmp_path / 'remote' / 'job-ok' / 'claim-1' / 'set-1'
+        (directory / 'source.mp4').write_bytes(b'video')
+        (directory / 'result.json').write_text(json.dumps({'name': 'clip.mp4'}))
+
+    monkeypatch.setattr(remote_agent.subprocess, 'run', fake_run_ok)
+    control = FakeControl()
+    job_ok = {
+        'id': 'job-ok',
+        'claim': 'claim-1',
+        'set_id': 'set-1',
+        'kind': 'youtube',
+        'url': 'https://www.youtube.com/watch?v=9dhFH_G5Bow',
+        'limits': asdict(Limits()),
+    }
+    remote_agent.execute(tmp_path, control, job_ok, '/ffmpeg', '/ffprobe', 'libx264')
+    assert len(opened_logs) == 1
+    assert opened_logs[0].closed
+
+    def fake_run_fail(cmd, **kwargs):
+        log = kwargs['stderr']
+        assert not log.closed
+        opened_logs.append(log)
+        log.write(b'failed\n')
+        directory = tmp_path / 'remote' / 'job-fail' / 'claim-2' / 'set-1'
+        (directory / 'failure.json').write_text(json.dumps({'error': 'download blocked'}))
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(remote_agent.subprocess, 'run', fake_run_fail)
+    job_fail = {**job_ok, 'id': 'job-fail', 'claim': 'claim-2'}
+    with pytest.raises(ValueError, match='download blocked'):
+        remote_agent.execute(tmp_path, control, job_fail, '/ffmpeg', '/ffprobe', 'libx264')
+    assert len(opened_logs) == 2
+    assert opened_logs[1].closed

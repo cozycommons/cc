@@ -33,8 +33,18 @@ describe('immutable asset scope', () => {
     expect(unhashed).toContain('"no-cache" always');
     expect(unhashed).not.toContain('immutable');
     const immutable = config.match(/location ~ "[^"]+" \{([^}]+)\}/)[1];
-    expect(immutable).toContain('try_files $uri =404;');
-    expect(immutable).not.toMatch(/add_header Cache-Control[^;]*always/);
+    expect(immutable).toContain('try_files $uri @other_release;');
+    expect(immutable).toContain('add_header Cache-Control $hashed_cache always;');
+  });
+  it('looks for a hashed file among other releases, and never keeps a 404', () => {
+    const other = config.match(/location @other_release \{([\s\S]+?)\n {4}\}/)[1];
+    expect(other).toContain('root /var/lib/cozy-web-assets;');
+    expect(other).toContain('try_files $uri =404;');
+    expect(other).toContain('open_file_cache_errors off;');
+    expect(other).toContain('add_header Cache-Control $hashed_cache always;');
+    expect(other).toContain('types { model/gltf-binary glb; }');
+    expect(config.match(/try_files \$uri @other_release;/g)).toHaveLength(2);
+    expect(config).toMatch(/map \$status \$hashed_cache \{\s+default "no-store";\s+~\^\(200\|206\|304\)\$ "public, max-age=31536000, immutable";\s+\}/);
   });
 });
 
@@ -56,8 +66,8 @@ describe('3D models', () => {
     expect(new RegExp(pattern).test('/assets/rhinoLyra.glb')).toBe(false);
     expect(config).toMatch(/gzip_types [^;]*model\/gltf-binary/);
     expect(block).toContain('types { model/gltf-binary glb; }');
-    expect(block).toContain('try_files $uri =404;');
-    expect(block).toContain('immutable');
+    expect(block).toContain('try_files $uri @other_release;');
+    expect(block).toContain('add_header Cache-Control $hashed_cache always;');
     for (const header of ['Content-Security-Policy $document_csp', 'X-Content-Type-Options nosniff', 'Referrer-Policy strict-origin-when-cross-origin']) expect(block).toContain(`add_header ${header} always;`);
   });
 });
@@ -190,14 +200,21 @@ describe('security headers survive nginx add_header inheritance', () => {
 });
 
 
-it('lets only the Arcade document start a same-origin coach worker and frame web bundles', () => {
+it('lets only the Arcade document start a same-origin coach worker, reach CoopRoomDO, and frame web bundles', () => {
   const policies = contentSecurityPolicies('https://api.example.test', 'https://auth.example.test');
   expect(documentKind('/Arcade/')).toBe('arcade');
   expect(documentKind('/arcade/kids')).toBe('arcade');
+  const arcadeConnect = policies.arcade.match(/connect-src ([^;]+)/)[1].split(' ');
+  expect(arcadeConnect).toContain('https://arcade-rooms.cozycommons.dev/v1/coop/');
+  expect(arcadeConnect).toContain('wss://arcade-rooms.cozycommons.dev/v1/coop/');
+  expect(policies.general).not.toContain('arcade-rooms.cozycommons.dev');
+  expect(policies.credentials).not.toContain('arcade-rooms.cozycommons.dev');
+  expect(policies.fridge).not.toContain('arcade-rooms.cozycommons.dev');
   expect(policies.arcade).toBe(
     policies.general
       .replace('frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/bo1/web/keep', 'frame-src https://api.example.test/arcade/frame https://api.example.test/arcade/w/')
-      .replace("worker-src 'none'", "worker-src 'self'"),
+      .replace("worker-src 'none'", "worker-src 'self'")
+      .replace(/connect-src ([^;]+)/, 'connect-src $1 https://arcade-rooms.cozycommons.dev/v1/coop/ wss://arcade-rooms.cozycommons.dev/v1/coop/'),
   );
   expect(policies.credentials).toContain("worker-src 'none'");
 });

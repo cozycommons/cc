@@ -89,10 +89,18 @@ export function saveZombiesRules(rules, storage, key = STORAGE_KEY) {
   return clean;
 }
 
-// The line the game writes at the start of a solo round and can start again from. It becomes a console command.
-const CHECKPOINT = /^v1\|(zombie[a-z0-9_]{1,25})\|([1-9]\d{0,2})\|[\w:,|-]{1,860}$/;
+// v2|map|round|points|weapons|active|grenades|melee|perks|revives|power|doors|debris|box|dogs|total
+// This line becomes a console command. The engine checks the loadout and map-specific values.
+const SCORE = /^(0|[1-9]\d{0,8})$/;
 
 export function checkpointRound(text, map) {
-  const [, on, round] = CHECKPOINT.exec(text || '') || [];
-  return on === map ? Number(round) : 0;
+  if (typeof text !== 'string' || text.length > 900) return 0;
+  const fields = text.split('|');
+  if (fields.length !== 16 || !fields.every(field => /^[\w:,-]+$/.test(field))) return 0;
+  const [version, on, round, points] = fields;
+  if (version !== 'v2' || on !== map || !/^zombie[a-z0-9_]{1,25}$/.test(on)) return 0;
+  if (!/^[1-9]\d{0,2}$/.test(round) || !/^[0-3]$/.test(fields[9]) || !/^[01]$/.test(fields[10])) return 0;
+  const total = fields[15];
+  if (!SCORE.test(points) || !SCORE.test(total) || Number(points) > Number(total)) return 0;
+  return Number(round);
 }

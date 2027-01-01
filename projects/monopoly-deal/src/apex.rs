@@ -7,12 +7,14 @@
 
 use crate::bots::{Bot, MlpPolicyBot};
 use crate::cards::{CardCategory, CardDef, CardKind, Color, Ruleset, NUM_COLORS};
+use crate::fast_rollout::FastRolloutNet;
 use crate::features::{encode_action, encode_obs, ACT_DIM, OBS_DIM};
 use crate::linear_policy::{LinearPolicyBot, NUM_GATES};
 use crate::rng::Rng;
 use crate::search_pro::{after_counter, public_memory_sampling_multiplier, Belief, GrandmasterBot};
 use crate::suphx_net::{from_logit, SuphxNet};
 use crate::state::{Action, GameState, PendingDecision, PendingEffect, PlayerState, Telemetry, MAX_PLAYERS};
+use std::cell::{LazyCell, OnceCell};
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,6 +25,8 @@ const WIN_POINTS: f64 = 1000.0;
 const SECOND_SET_BONUS: f64 = 18.0;
 const FRESH_TURN_POINTS: f64 = 16.0;
 const LETHAL_THRESHOLD: f64 = 0.55;
+/// Odds or utility that count as a finished game. Only such a line may start by moving a wild back.
+pub(crate) const CERTAIN_WIN: f64 = 0.9999;
 const MIN_PAIRED_SAMPLES: usize = 6;
 /// Payments compared on the whole position by `hand_aware_payment`.
 const PAY_PLANS: usize = 8;
@@ -993,11 +997,12 @@ impl Read {
     /// Keeps phase weights fixed across states of the current turn so breaking a leader's set
     /// never loses a behind-mode bonus inside the turn planner; future rollout turns recompute.
     fn phase_for(&self, s: &GameState, q: usize) -> Phase {
-        if s.turn_number == self.root_turn {
-            self.root_phase[q]
-        } else {
-            Phase::of(s, q)
-        }
+        self.fixed_phase(s, q).unwrap_or_else(|| Phase::of(s, q))
+    }
+
+    /// The phase kept for the current turn, or `None` once it is over.
+    fn fixed_phase(&self, s: &GameState, q: usize) -> Option<Phase> {
+        (s.turn_number == self.root_turn).then(|| self.root_phase[q])
     }
 
     /// Samples a world from public information, pinning publicly-known opponent cards and
@@ -1229,14 +1234,19 @@ fn add_value(p: &ApexProfile, ps: &PlayerState, cat: &[CardDef], kind: CardKind)
     if !kind.is_property_like() {
         return 0.0;
     }
-    let complete = ps.complete_sets_count(cat);
-    let rainbow = kind.is_rainbow_wild();
-    Color::ALL
-        .iter()
-        .filter(|&&c| kind.can_sit_on_color(c))
-        .map(|&c| marginal(p, ps, cat, c, rainbow, complete))
-        .fold(0.0, f64::max)
-        + wild_premium(kind)
+    add_value_with(p, ps, cat, kind, ps.complete_sets_count(cat))
+}
+
+/// `add_value` for a player known to have `complete` full sets.
+fn add_value_with(p: &ApexProfile, ps: &PlayerState, cat: &[CardDef], kind: CardKind, complete: u8) -> f64 {
+    let on = |c: Color, rainbow: bool| marginal(p, ps, cat, c, rainbow, complete);
+    let best = match kind {
+        CardKind::Property(c) => on(c, false).max(0.0),
+        CardKind::DualWild(a, b) => on(a, false).max(on(b, false)).max(0.0),
+        CardKind::RainbowWild => Color::ALL.iter().map(|&c| on(c, true)).fold(0.0, f64::max),
+        _ => return 0.0,
+    };
+    best + wild_premium(kind)
 }
 
 /// Cost to `ps` of losing `id` from the `color` group.
@@ -1306,7 +1316,7 @@ struct HandView<'a> {
 
 impl<'a> HandView<'a> {
     fn new(profile: &'a ApexProfile, s: &'a GameState, q: usize, unknown_value: f64) -> Self {
-        Self::with_phase(profile, s, q, unknown_value, Phase::of(s, q))
+        Self::build(profile, s, q, unknown_value, None)
     }
 
     fn with_phase(
@@ -1316,6 +1326,11 @@ impl<'a> HandView<'a> {
         unknown_value: f64,
         phase: Phase,
     ) -> Self {
+        Self::build(profile, s, q, unknown_value, Some(phase))
+    }
+
+    /// Works out the phase `q` is in when it is not given, from the sets it counts anyway.
+    fn build(profile: &'a ApexProfile, s: &'a GameState, q: usize, unknown_value: f64, phase: Option<Phase>) -> Self {
         let cat = &s.catalog[..];
         let ps = &s.players[q];
         let rents: [u8; NUM_COLORS] =
@@ -1340,7 +1355,7 @@ impl<'a> HandView<'a> {
             opp_complete: opp_complete > 0,
             opp_bank,
             unknown_value,
-            phase,
+            phase: phase.unwrap_or_else(|| Phase::new(s, complete, opp_complete)),
         }
     }
 
@@ -1359,7 +1374,7 @@ impl<'a> HandView<'a> {
                 Ruleset::NoMercy => 0.6 + 0.3 * v as f64,
             },
             CardKind::Property(_) | CardKind::DualWild(_, _) | CardKind::RainbowWild => {
-                1.0 + 0.5 * add_value(self.profile, self.ps, self.cat, kind).min(30.0)
+                1.0 + 0.5 * add_value_with(self.profile, self.ps, self.cat, kind, self.complete).min(30.0)
             }
             CardKind::JustSayNo => {
                 let extra = if self.phase.ahead { self.profile.ahead_jsn_hold } else { 0.0 };
@@ -1393,15 +1408,23 @@ impl<'a> HandView<'a> {
     /// Total hand value after the end-of-turn discard down to seven.
     fn total(&self) -> f64 {
         let mut jsn = 0usize;
-        let mut values: Vec<f64> = Vec::with_capacity(self.ps.hand.len());
-        for &id in &self.ps.hand {
+        let mut few = [0.0; 24];
+        let mut many = Vec::new();
+        let values = match self.ps.hand.len() {
+            n @ 0..=24 => &mut few[..n],
+            n => {
+                many.resize(n, 0.0);
+                &mut many[..]
+            }
+        };
+        for (slot, &id) in values.iter_mut().zip(&self.ps.hand) {
             let kind = self.cat[id as usize].kind;
             let mut v = self.value(kind);
             if kind == CardKind::JustSayNo {
                 v *= [1.0, 0.8, 0.5, 0.35, 0.2][jsn.min(4)];
                 jsn += 1;
             }
-            values.push(v);
+            *slot = v;
         }
         values.sort_unstable_by(f64::total_cmp);
         values[values.len().saturating_sub(7)..].iter().sum()
@@ -1413,29 +1436,43 @@ impl<'a> HandView<'a> {
         if needed == 0 {
             return true;
         }
-        let kinds = || self.ps.hand.iter().map(|&id| self.cat[id as usize].kind);
-        let wild = |k: &CardKind| matches!(k, CardKind::DualWild(_, _) | CardKind::RainbowWild);
-        let wilds = kinds().filter(wild).count();
-        let mut options: Vec<(usize, usize)> = Vec::with_capacity(NUM_COLORS);
+        let (mut naturals, mut duals) = ([0usize; NUM_COLORS], [0usize; NUM_COLORS]);
+        let (mut wilds, mut rainbows) = (0, 0);
+        for &id in &self.ps.hand {
+            match self.cat[id as usize].kind {
+                CardKind::Property(c) => naturals[c.idx()] += 1,
+                CardKind::DualWild(a, b) => {
+                    wilds += 1;
+                    duals[a.idx()] += 1;
+                    duals[b.idx()] += (a != b) as usize;
+                }
+                CardKind::RainbowWild => {
+                    wilds += 1;
+                    rainbows += 1;
+                }
+                _ => {}
+            }
+        }
+        let mut options = [(0, 0); NUM_COLORS];
+        let mut found = 0;
         for c in Color::ALL {
             let count = self.ps.sets[c.idx()].len();
             if count >= c.set_size() {
                 continue;
             }
             let deficit = c.set_size() - count;
-            let natural = kinds().filter(|&k| k == CardKind::Property(c)).count();
-            let usable = kinds().filter(|k| wild(k) && k.can_sit_on_color(c)).count();
+            let (natural, dual) = (naturals[c.idx()], duals[c.idx()]);
             let from_wilds = deficit.saturating_sub(natural);
-            let solid = natural > 0
-                || self.ps.has_non_rainbow_in(c, self.cat)
-                || kinds().any(|k| matches!(k, CardKind::DualWild(_, _)) && k.can_sit_on_color(c));
-            if deficit <= 3 && from_wilds <= usable && (solid || !self.profile.fix(2)) {
-                options.push((deficit, from_wilds));
+            let solid = || natural > 0 || dual > 0 || self.ps.has_non_rainbow_in(c, self.cat);
+            if deficit <= 3 && from_wilds <= dual + rainbows && (!self.profile.fix(2) || solid()) {
+                options[found] = (deficit, from_wilds);
+                found += 1;
             }
         }
-        if options.len() < needed {
+        if found < needed {
             return false;
         }
+        let options = &mut options[..found];
         options.sort_unstable();
         let chosen = &options[..needed];
         chosen.iter().map(|&(d, _)| d).sum::<usize>() <= 3
@@ -1486,10 +1523,14 @@ pub(crate) fn standing(s: &GameState, o: usize) -> f64 {
 
 /// Strongest player other than `q`.
 fn top_rival(s: &GameState, q: usize) -> usize {
+    if s.num_players == 2 {
+        return 1 - q;
+    }
     (0..s.num_players)
         .filter(|&o| o != q)
-        .max_by(|&a, &b| standing(s, a).total_cmp(&standing(s, b)))
-        .unwrap_or(q)
+        .map(|o| (o, standing(s, o)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map_or(q, |(o, _)| o)
 }
 
 /// Whether one more card finishes a set `ps` has started on the table.
@@ -1511,8 +1552,8 @@ fn points(s: &GameState, q: usize, read: &Read) -> f64 {
     let p = &read.profile;
     let cat = &s.catalog;
     let ps = &s.players[q];
-    let phase = read.phase_for(s, q);
-    let view = HandView::with_phase(p, s, q, read.unknown_value, phase);
+    let view = HandView::build(p, s, q, read.unknown_value, read.fixed_phase(s, q));
+    let phase = view.phase;
     let (mut score, complete) = table_points(p, s, q, &read.outs, p.bank_scale(phase));
     score += p.hand_scale(phase) * view.total();
     score += p.empty_bonus(ps.hand.len(), phase);
@@ -1657,7 +1698,7 @@ fn hand_slot(mut action: Action) -> (Action, Option<u8>) {
     (action, Some(slot))
 }
 
-fn action_card(s: &GameState, action: Action) -> Option<u16> {
+pub(crate) fn action_card(s: &GameState, action: Action) -> Option<u16> {
     let slot = hand_slot(action).1?;
     if let PendingDecision::DebtCardPlay { card_id, .. } = s.decision {
         return Some(card_id);
@@ -1734,6 +1775,9 @@ fn top_bank_card(ps: &PlayerState, cat: &[CardDef]) -> u32 {
 // Cloneless tactics: move ordering, rollout policy, and forced sub-decisions
 // ---------------------------------------------------------------------------
 
+/// Cards of a hand whose worth `Tactics` works out ahead.
+const COSTS_KEPT: usize = 12;
+
 struct Tactics<'a> {
     s: &'a GameState,
     p: usize,
@@ -1742,6 +1786,10 @@ struct Tactics<'a> {
     leader: usize,
     weight: [f64; MAX_PLAYERS],
     use_public_memory: bool,
+    /// `HandView::value` of the first cards in hand. Many moves play the same card.
+    costs: [f64; COSTS_KEPT],
+    /// Total payable value and bank of every player, once a charge asks for them.
+    purses: OnceCell<[(u32, u32); MAX_PLAYERS]>,
 }
 
 impl<'a> Tactics<'a> {
@@ -1751,14 +1799,32 @@ impl<'a> Tactics<'a> {
         let leader = top_rival(s, p);
         let mut weight = [(1.0 - profile.leader_focus) / (s.num_players - 1) as f64; MAX_PLAYERS];
         weight[leader] += profile.leader_focus;
+        let view = HandView::build(profile, s, p, read.unknown_value, read.fixed_phase(s, p));
+        let mut costs = [0.0; COSTS_KEPT];
+        if matches!(s.decision, PendingDecision::MainTurn) {
+            for (cost, &id) in costs.iter_mut().zip(&s.players[p].hand) {
+                *cost = view.value(s.catalog[id as usize].kind);
+            }
+        }
         Self {
             s,
             p,
             profile,
-            view: HandView::with_phase(profile, s, p, read.unknown_value, read.phase_for(s, p)),
+            view,
             leader,
             weight,
             use_public_memory: read.belief.use_public_memory,
+            costs,
+            purses: OnceCell::new(),
+        }
+    }
+
+    /// Worth of keeping the card `a` plays, whose kind is `kind`.
+    fn cost(&self, a: Action, kind: Option<CardKind>) -> f64 {
+        let Some(kind) = kind else { return 0.0 };
+        match (&self.s.decision, hand_slot(a).1) {
+            (PendingDecision::MainTurn, Some(slot)) if (slot as usize) < COSTS_KEPT => self.costs[slot as usize],
+            _ => self.view.value(kind),
         }
     }
 
@@ -1775,12 +1841,18 @@ impl<'a> Tactics<'a> {
     fn charge(&self, amount: u32, target: Option<u8>) -> f64 {
         let mut collected = 0;
         let mut v = 0.0;
+        let purses = self.purses.get_or_init(|| {
+            let mut purses = [(0, 0); MAX_PLAYERS];
+            for (purse, ps) in purses.iter_mut().zip(&self.s.players) {
+                *purse = (ps.total_payable_value(&self.s.catalog), ps.bank_value(&self.s.catalog));
+            }
+            purses
+        });
         for (o, os) in self.s.players.iter().enumerate() {
             if o == self.p || target.is_some_and(|t| t as usize != o) {
                 continue;
             }
-            let payable = os.total_payable_value(&self.s.catalog);
-            let bank = os.bank_value(&self.s.catalog);
+            let (payable, bank) = purses[o];
             let paid = amount.min(payable);
             collected += paid;
             v += self.weight[o] * paid as f64 * 0.9;
@@ -1793,7 +1865,9 @@ impl<'a> Tactics<'a> {
     }
 
     fn theft(&self, victim: usize, color: Color, id: u16) -> f64 {
-        theft_swing(self.profile, self.s, self.p, victim, color, id, self.weight[victim])
+        let cat = &self.s.catalog;
+        add_value_with(self.profile, self.view.ps, cat, cat[id as usize].kind, self.view.complete)
+            + self.weight[victim] * remove_value(self.profile, &self.s.players[victim], cat, color, id)
     }
 
     fn crash_pick(&self, victim: usize) -> f64 {
@@ -1812,7 +1886,7 @@ impl<'a> Tactics<'a> {
         let cat = &s.catalog;
         let ps = &s.players[self.p];
         let kind = action_kind(s, a);
-        let cost = kind.map_or(0.0, |k| self.view.value(k));
+        let cost = self.cost(a, kind);
         let bank_value = action_card(s, a).map_or(0, |id| cat[id as usize].bank_value as u32);
         match a {
             Action::BankCard { .. } => self.bank_gain(bank_value) - cost,
@@ -2183,6 +2257,10 @@ struct PaymentSolver<'a> {
     creditor_weight: f64,
     payer_bank_scale: f64,
     flip_wins: bool,
+    payer_bank: u32,
+    creditor_bank: u32,
+    /// Full sets of the payer and the creditor.
+    sets: (usize, usize),
 }
 
 impl<'a> PaymentSolver<'a> {
@@ -2199,6 +2277,12 @@ impl<'a> PaymentSolver<'a> {
                 && s.active_player == creditor
                 && s.flips_left > 0
                 && s.players[creditor].complete_sets_count(&s.catalog) >= 2,
+            payer_bank: s.players[payer].bank_value(&s.catalog),
+            creditor_bank: s.players[creditor].bank_value(&s.catalog),
+            sets: (
+                s.players[payer].complete_sets_count(&s.catalog) as usize,
+                s.players[creditor].complete_sets_count(&s.catalog) as usize,
+            ),
         }
     }
 
@@ -2226,7 +2310,7 @@ impl<'a> PaymentSolver<'a> {
     }
 
     fn creditor_bank_gain(&self, extra: u32) -> f64 {
-        let bank = self.creditor.bank_value(&self.s.catalog);
+        let bank = self.creditor_bank;
         self.creditor_weight * (self.p.bank.points(bank + extra) - self.p.bank.points(bank))
     }
 
@@ -2320,7 +2404,7 @@ impl<'a> PaymentSolver<'a> {
     }
 
     fn bank_cost(&self, paid: u32, cards: u32) -> f64 {
-        let bank = self.payer.bank_value(&self.s.catalog);
+        let bank = self.payer_bank;
         self.payer_bank_scale * (self.p.bank.points(bank) - self.p.bank.points(bank - paid))
             + self.creditor_bank_gain(paid)
             + 0.01 * cards as f64
@@ -2328,9 +2412,7 @@ impl<'a> PaymentSolver<'a> {
 
     /// Cost of changing how many complete sets each side ends up with.
     fn set_swing(&self, lost: usize, gained: usize) -> f64 {
-        let cat = &self.s.catalog;
-        let mine = self.payer.complete_sets_count(cat) as usize;
-        let theirs = self.creditor.complete_sets_count(cat) as usize;
+        let (mine, theirs) = self.sets;
         let mut cost = 0.0;
         if mine >= 2 && mine - lost < 2 {
             cost += self.p.second_set_bonus;
@@ -2357,20 +2439,19 @@ impl<'a> PaymentSolver<'a> {
         let cat = &self.s.catalog;
         let due = due.max(1);
         let index = |paid: usize, lost: usize, gained: usize| (paid * SETS + lost) * SETS + gained;
-        let mut cells: Vec<[Option<PaymentCell>; K]> = vec![[None; K]; (due + 1) * SETS * SETS];
-        cells[0][0] = Some(PaymentCell {
+        // Few cells are ever in use, so the grid holds places in `found` and starts out empty.
+        const NONE: u32 = u32::MAX;
+        let mut cells: Vec<[u32; K]> = vec![[NONE; K]; (due + 1) * SETS * SETS];
+        let mut found: Vec<PaymentCell> = Vec::with_capacity(64);
+        found.push(PaymentCell {
             cost: 0.0,
             groups: [0; NUM_COLORS],
             bank: 0,
         });
-        let improve = |cell: &mut [Option<PaymentCell>; K], next: PaymentCell| {
-            if let Some(at) = cell.iter().position(|kept| kept.is_none_or(|old| next.cost < old.cost)) {
-                cell[at..].rotate_right(1);
-                cell[at] = Some(next);
-            }
-        };
+        cells[0][0] = 0;
         let items: [Vec<(Action, u16)>; NUM_COLORS] =
             std::array::from_fn(|c| self.group_items(Color::ALL[c]));
+        let mut before: Vec<(usize, u32)> = Vec::new();
         for color in Color::ALL {
             let group = &items[color.idx()];
             if group.is_empty() {
@@ -2393,23 +2474,28 @@ impl<'a> PaymentSolver<'a> {
                 .map(|mask| self.group_payment(color, group, mask))
                 .filter(|option| option.cost.is_finite())
                 .collect();
-            let before = cells.clone();
-            for paid in 0..due {
-                for lost in 0..SETS {
-                    for gained in 0..SETS {
-                        for cell in before[index(paid, lost, gained)].iter().flatten() {
-                            for option in &options {
-                                let mut next = *cell;
-                                next.cost += option.cost;
-                                next.groups[color.idx()] = option.mask;
-                                let at = index(
-                                    (paid + option.paid).min(due),
-                                    (lost + option.lost).min(SETS - 1),
-                                    (gained + option.gained).min(SETS - 1),
-                                );
-                                improve(&mut cells[at], next);
-                            }
-                        }
+            before.clear();
+            for (at, cell) in cells[..due * SETS * SETS].iter().enumerate() {
+                before.extend(cell.iter().filter(|&&i| i != NONE).map(|&i| (at, i)));
+            }
+            for &(at, i) in &before {
+                let (paid, lost, gained) = (at / (SETS * SETS), at / SETS % SETS, at % SETS);
+                let from = found[i as usize];
+                for option in &options {
+                    let cost = from.cost + option.cost;
+                    let at = index(
+                        (paid + option.paid).min(due),
+                        (lost + option.lost).min(SETS - 1),
+                        (gained + option.gained).min(SETS - 1),
+                    );
+                    let cell = &mut cells[at];
+                    let better = |&i: &u32| i == NONE || cost < found[i as usize].cost;
+                    if let Some(rank) = cell.iter().position(better) {
+                        cell[rank..].rotate_right(1);
+                        cell[rank] = found.len() as u32;
+                        let mut next = PaymentCell { cost, ..from };
+                        next.groups[color.idx()] = option.mask;
+                        found.push(next);
                     }
                 }
             }
@@ -2442,17 +2528,17 @@ impl<'a> PaymentSolver<'a> {
 
         let mut paying: Vec<PaymentCell> = Vec::new();
         for paid in 0..=due {
+            // The cheapest way for the bank to cover the rest.
+            let cheapest = LazyCell::new(|| {
+                bank_costs.iter().filter(|&&(sum, _, _)| paid + sum >= due).min_by(|a, b| a.2.total_cmp(&b.2))
+            });
             for lost in 0..SETS {
                 for gained in 0..SETS {
-                    for cell in cells[index(paid, lost, gained)].iter().flatten() {
-                        let mut cell = *cell;
+                    for &i in cells[index(paid, lost, gained)].iter().filter(|&&i| i != NONE) {
+                        let mut cell = found[i as usize];
                         cell.cost += self.set_swing(lost, gained);
                         if paid < due {
-                            let cheapest = bank_costs
-                                .iter()
-                                .filter(|&&(sum, _, _)| paid + sum >= due)
-                                .min_by(|a, b| a.2.total_cmp(&b.2));
-                            let Some(&(_, mask, cost)) = cheapest else {
+                            let Some(&(_, mask, cost)) = *cheapest else {
                                 continue;
                             };
                             cell.bank = mask;
@@ -2643,11 +2729,13 @@ fn reply_policy(s: &GameState, legal: &[Action], read: &Read) -> Action {
         }),
         PendingDecision::Discard { player } => {
             if p.fix(4) {
+                let mut kept = s.clone();
                 return best_by(legal, |a| {
-                    let mut kept = s.clone();
                     let Some(slot) = hand_slot(a).1 else { return f64::NEG_INFINITY };
-                    kept.players[*player].hand.remove(slot as usize);
-                    points(&kept, *player, read)
+                    let id = kept.players[*player].hand.remove(slot as usize);
+                    let value = points(&kept, *player, read);
+                    kept.players[*player].hand.insert(slot as usize, id);
+                    value
                 })
                 .unwrap_or(legal[0]);
             }
@@ -2673,11 +2761,12 @@ fn rollout_policy(s: &GameState, legal: &[Action], read: &Read, rng: &mut Rng) -
 
 /// Resolves reactions, payments and picks until the next card-play decision.
 fn settle_replies(s: &mut GameState, read: &Read) {
+    let mut legal = Vec::new();
     for _ in 0..80 {
         if s.is_terminal() || is_card_play(s) || matches!(s.decision, PendingDecision::Discard { .. }) {
             return;
         }
-        let legal = s.legal_actions();
+        s.legal_actions_into(&mut legal);
         if legal.is_empty() {
             return;
         }
@@ -2706,6 +2795,8 @@ struct Planner<'a> {
     nodes: usize,
     limit: usize,
     memo: HashMap<u64, f64>,
+    /// States done with, whose lists the next copies reuse.
+    spare: Vec<GameState>,
 }
 
 pub(crate) fn mix(mut z: u64) -> u64 {
@@ -2743,6 +2834,17 @@ impl<'a> Planner<'a> {
             nodes: 0,
             limit: usize::MAX,
             memo: HashMap::new(),
+            spare: Vec::new(),
+        }
+    }
+
+    fn copy(&mut self, s: &GameState) -> GameState {
+        match self.spare.pop() {
+            Some(mut next) => {
+                next.clone_from(s);
+                next
+            }
+            None => s.clone(),
         }
     }
 
@@ -2752,7 +2854,7 @@ impl<'a> Planner<'a> {
 
     fn simulate(&mut self, s: &GameState, a: Action) -> GameState {
         self.nodes += 1;
-        let mut next = s.clone();
+        let mut next = self.copy(s);
         next.step(a);
         settle_replies(&mut next, self.read);
         next
@@ -2763,7 +2865,7 @@ impl<'a> Planner<'a> {
         self.nodes += 1;
         let p = s.decision_player();
         let card = action_card(s, a);
-        let mut next = s.clone();
+        let mut next = self.copy(s);
         next.step(Action::BankCard { hand_idx: hand_slot(a).1.unwrap_or(0) });
         if let Some(pos) = next.players[p].bank.iter().rposition(|&id| Some(id) == card) {
             next.players[p].bank.remove(pos);
@@ -3043,6 +3145,9 @@ impl<'a> Planner<'a> {
                 v += out.p_block * self.plan(blocked, blocked_beliefs);
             }
         }
+        self.spare.push(out.landed);
+        self.spare.extend(out.blocked.map(|(state, _)| state));
+        self.spare.extend(out.countered.map(|(state, _)| state));
         v
     }
 
@@ -3642,13 +3747,13 @@ impl ApexBot {
     }
 
     /// Sets up the hidden hands and planned lines on which `picks` are compared.
-    pub(crate) fn playouts(&self, state: &GameState, legal: &[Action], picks: &[usize]) -> Playouts<'_> {
+    pub(crate) fn playouts(&self, state: &GameState, legal: &[Action], picks: &[usize], worlds: usize) -> Playouts<'_> {
         let me = state.decision_player();
         let read = Read::new(state, me, self.table_profile(state), self.use_public_memory);
         let blind = blind_state(state, me);
         let mut planner = Planner::new(&read);
         let main = matches!(state.decision, PendingDecision::MainTurn);
-        let lines = picks
+        let lines: Vec<Vec<Action>> = picks
             .iter()
             .map(|&i| match main {
                 true => self.line(&mut planner, &blind, legal[i]).into_iter().map(|(_, a)| a).collect(),
@@ -3656,13 +3761,10 @@ impl ApexBot {
             })
             .collect();
         let seed = state_key(&blind, &read.belief.jsn) ^ state.turn_number as u64;
-        let worlds = (0..WORLDS)
-            .map(|w| {
-                let mut rng = Rng::from_seed(mix(seed ^ w as u64));
-                (read.sample_world(state, &mut rng), rng.next_u64())
-            })
-            .collect();
-        Playouts { bot: self, me, read, lines, worlds }
+        let runs = picks.iter().map(|_| Vec::new()).collect();
+        let mut games = Playouts { bot: self, me, read, lines, seed, worlds: Vec::new(), runs };
+        games.extend_worlds(state, worlds);
+        games
     }
 
     /// Win-odds logit for a planner utility. The planner is too hopeful, more so at bigger tables, so
@@ -3691,7 +3793,7 @@ impl ApexBot {
     fn main_turn(&self, state: &GameState, blind: &GameState, legal: &[Action], planner: &mut Planner, rng: &mut Rng) -> ApexDecision {
         let read = planner.read;
         // `find_lethal` plans on its own blinded copy of the state.
-        let lethal = self.lethal.find_lethal_with(state, read.profile.fix(64));
+        let lethal = self.lethal.find_lethal_with(state, read.profile.fix(64)).filter(|&(a, p)| p >= CERTAIN_WIN || !state.retraces(a));
         if let Some((action, p)) = lethal {
             if p >= LETHAL_THRESHOLD {
                 return ApexDecision {
@@ -4503,70 +4605,129 @@ pub(crate) struct Playouts<'a> {
     me: usize,
     read: Read,
     lines: Vec<Vec<Action>>,
+    seed: u64,
     worlds: Vec<(GameState, u64)>,
+    /// One game per pick and world, as far as it has been played.
+    runs: Vec<Vec<Run>>,
+}
+
+struct Run {
+    world: GameState,
+    rng: Rng,
+    /// Moves of the planned line already made.
+    made: usize,
+    on_plan: bool,
+    /// Whether the player's turn has ended since the last round.
+    left: bool,
 }
 
 impl Playouts<'_> {
-    /// Plays each pick out in the same worlds until its owner has had `rounds` more turns start, then asks
-    /// the network, or the planner without one, who is winning. Returns one value per world for each pick.
-    pub(crate) fn values(&self, net: Option<&SuphxNet>, picks: &[usize], rounds: usize) -> Vec<Vec<f64>> {
-        let me = self.me;
-        let mut ends = Vec::with_capacity(self.worlds.len() * picks.len());
-        for (root, noise) in &self.worlds {
-            for &k in picks {
-                let mut world = root.clone();
-                self.play_out(&mut world, &self.lines[k], &mut Rng::from_seed(*noise), rounds);
-                ends.push(world);
-            }
-        }
-        let (over, open): (Vec<usize>, Vec<usize>) = (0..ends.len()).partition(|&i| ends[i].winner.is_some());
-        let mut values = vec![0.0; ends.len()];
-        over.iter().for_each(|&i| values[i] = (ends[i].winner == Some(me)) as u8 as f64);
-        let odds = match net {
-            Some(net) => net.win_probs(&open.iter().map(|&i| ends[i].clone()).collect::<Vec<_>>(), me),
-            None => {
-                let guess = |&i: &usize| from_logit(self.bot.win_logit(&ends[i], utility(&ends[i], me, &self.read)));
-                open.iter().map(guess).collect()
-            }
-        };
-        open.iter().zip(odds).for_each(|(&i, p)| values[i] = p);
-        (0..picks.len()).map(|k| values.iter().skip(k).step_by(picks.len()).copied().collect()).collect()
+    /// Sample only the new prefix requested by the next pass, with the same seeds as one full batch.
+    pub(crate) fn extend_worlds(&mut self, state: &GameState, end: usize) {
+        self.worlds.extend((self.worlds.len()..end).map(|w| {
+            let mut rng = Rng::from_seed(mix(self.seed ^ w as u64));
+            (self.read.sample_world(state, &mut rng), rng.next_u64())
+        }));
     }
 
-    /// Follows the planned `line` while it is legal. Every other choice is a quick noisy one.
-    fn play_out(&self, world: &mut GameState, line: &[Action], rng: &mut Rng, mut rounds: usize) {
-        const NOISE: f64 = 2.5;
-        let (me, read) = (self.me, &self.read);
-        let mut line = line.iter();
-        world.step(*line.next().unwrap());
-        let mut left = world.active_player != me;
-        let mut on_plan = true;
-        for _ in 0..240 * rounds {
-            left |= world.active_player != me;
-            let mine = world.active_player == me && matches!(world.decision, PendingDecision::MainTurn);
-            if left && mine {
-                rounds -= 1;
-                left = false;
-            }
-            if world.is_terminal() || rounds == 0 {
-                return;
-            }
-            let legal = world.legal_actions();
-            if legal.is_empty() {
-                return;
-            }
-            let planned = (mine && on_plan).then(|| line.next()).flatten().filter(|a| legal.contains(a));
-            on_plan &= !mine || planned.is_some();
-            let a = planned.copied().unwrap_or_else(|| {
-                if is_card_play(world) {
-                    let tactics = Tactics::new(world, read);
-                    best_by(&legal, |a| tactics.score(a) + NOISE * rng.next_f64()).unwrap_or(legal[0])
-                } else {
-                    reply_policy(world, &legal, read)
+    /// Plays `picks` on for one more round in the worlds of `span`: until their owner's next turn starts. Then asks
+    /// the network, or the planner without one, who is winning. Returns the seat odds, owner first, for each pick
+    /// and world. New worlds must come in order.
+    pub(crate) fn advance(&mut self, net: Option<&SuphxNet>, picks: &[usize], span: std::ops::Range<usize>) -> Vec<Vec<Vec<f32>>> {
+        self.advance_with_rollout(net, None, picks, span)
+    }
+
+    /// Like `advance`, with an optional distilled `MDFR1` fast rollout policy (`Some((net, temp))`).
+    /// If the provided rollout policy does not match `(ruleset, num_players)`, falls back cleanly to
+    /// the heuristic `rollout_policy`.
+    pub(crate) fn advance_with_rollout(
+        &mut self,
+        net: Option<&SuphxNet>,
+        rollout: Option<(&FastRolloutNet, f32)>,
+        picks: &[usize],
+        span: std::ops::Range<usize>,
+    ) -> Vec<Vec<Vec<f32>>> {
+        let me = self.me;
+        let ruleset = self.worlds[0].0.ruleset;
+        let n = self.worlds[0].0.num_players;
+        let rollout = rollout.filter(|(fr, _)| fr.matches_game(ruleset, n));
+        let mut legal = Vec::with_capacity(64);
+        for w in span.clone() {
+            for &k in picks {
+                if self.runs[k].len() == w {
+                    let (world, seed) = &self.worlds[w];
+                    let mut world = world.clone();
+                    world.step(self.lines[k][0]);
+                    let left = world.active_player != me;
+                    self.runs[k].push(Run { world, rng: Rng::from_seed(*seed), made: 1, on_plan: true, left });
                 }
-            });
-            world.step(a);
+                play_round(&mut self.runs[k][w], &self.lines[k], me, &self.read, rollout, &mut legal);
+            }
         }
+        let ends: Vec<&GameState> = span.flat_map(|w| picks.iter().map(move |&k| (k, w))).map(|(k, w)| &self.runs[k][w].world).collect();
+        let mut odds: Vec<Vec<f32>> = ends
+            .iter()
+            .map(|s| s.winner.map_or(Vec::new(), |won| (0..n).map(|i| ((me + i) % n == won) as u8 as f32).collect()))
+            .collect();
+        let open: Vec<usize> = (0..ends.len()).filter(|&i| odds[i].is_empty()).collect();
+        match net {
+            Some(net) => {
+                let states: Vec<&GameState> = open.iter().map(|&i| ends[i]).collect();
+                open.iter().zip(net.seat_odds(&states, me)).for_each(|(&i, p)| odds[i] = p);
+            }
+            None => open.iter().for_each(|&i| {
+                let p = from_logit(self.bot.win_logit(ends[i], utility(ends[i], me, &self.read))) as f32;
+                odds[i] = (0..n).map(|seat| if seat == 0 { p } else { (1.0 - p) / (n - 1) as f32 }).collect();
+            }),
+        }
+        let mut out = vec![Vec::new(); picks.len()];
+        odds.into_iter().enumerate().for_each(|(i, p)| out[i % picks.len()].push(p));
+        out
+    }
+}
+
+/// Follows the planned `line` while it is legal. Every other choice is either a quick noisy heuristic
+/// one (`rollout == None`) or delegated to the distilled `FastRolloutNet` (`rollout == Some`).
+/// `legal` is scratch space.
+fn play_round(
+    run: &mut Run,
+    line: &[Action],
+    me: usize,
+    read: &Read,
+    rollout: Option<(&FastRolloutNet, f32)>,
+    legal: &mut Vec<Action>,
+) {
+    let world = &mut run.world;
+    for _ in 0..240 {
+        run.left |= world.active_player != me;
+        let mine = world.active_player == me && matches!(world.decision, PendingDecision::MainTurn);
+        if run.left && mine {
+            run.left = false;
+            return;
+        }
+        if world.is_terminal() {
+            return;
+        }
+        world.legal_actions_into(legal);
+        if legal.is_empty() {
+            return;
+        }
+        let next = line.get(run.made).filter(|_| mine && run.on_plan);
+        run.made += next.is_some() as usize;
+        let planned = next.filter(|a| legal.contains(a));
+        run.on_plan &= !mine || planned.is_some();
+        let a = planned.copied().unwrap_or_else(|| match rollout {
+            Some((fr, temp)) => {
+                if legal.len() == 1 {
+                    legal[0]
+                } else {
+                    let acting = world.decision_player();
+                    fr.choose_state_action(world, acting, legal, temp, &mut run.rng)
+                }
+            }
+            None => rollout_policy(world, legal, read, &mut run.rng),
+        });
+        world.step(a);
     }
 }
 
@@ -5439,5 +5600,344 @@ mod tests {
                 assert!(legal.contains(&a.action));
             });
         }
+    }
+
+    fn playout_midgame_state(ruleset: Ruleset, players: usize, seed: u64) -> (GameState, Vec<Action>, Vec<usize>) {
+        let mut s = GameState::new(ruleset, players, seed);
+        let mut rng = Rng::from_seed(seed ^ 0x5A5A);
+        for _ in 0..24 {
+            if s.is_terminal() {
+                break;
+            }
+            let legal = s.legal_actions();
+            if legal.is_empty() {
+                break;
+            }
+            let a = legal[rng.gen_range(legal.len())];
+            s.step(a);
+            if matches!(s.decision, PendingDecision::MainTurn) && s.legal_actions().len() >= 3 && s.turn_number >= 3 {
+                break;
+            }
+        }
+        let legal = s.legal_actions();
+        let pick_count = legal.len().min(4);
+        assert!(pick_count >= 2, "expected >= 2 legal actions for {ruleset:?} {players}P");
+        let picks: Vec<usize> = (0..pick_count).collect();
+        (s, legal, picks)
+    }
+
+    fn odds_bits(odds: &[Vec<Vec<f32>>]) -> Vec<Vec<Vec<u32>>> {
+        odds.iter()
+            .map(|p| p.iter().map(|w| w.iter().map(|v| v.to_bits()).collect()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn playouts_advance_and_advance_with_rollout_none_are_bit_identical() {
+        let bot = ApexBot::new("apex", 0);
+        for (idx, (ruleset, players)) in [
+            (Ruleset::Classic, 2),
+            (Ruleset::Classic, 4),
+            (Ruleset::NoMercy, 2),
+            (Ruleset::NoMercy, 4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (s, legal, picks) = playout_midgame_state(ruleset, players, 101 + idx as u64);
+            let active: Vec<usize> = (0..picks.len()).collect();
+            let mut p_base = bot.playouts(&s, &legal, &picks, 6);
+            let mut p_none = bot.playouts(&s, &legal, &picks, 6);
+
+            let r1_base = p_base.advance(None, &active, 0..3);
+            let r1_none = p_none.advance_with_rollout(None, None, &active, 0..3);
+            assert_eq!(odds_bits(&r1_base), odds_bits(&r1_none), "{ruleset:?} {players}P round 1 (0..3)");
+
+            let r2_base = p_base.advance(None, &active, 3..6);
+            let r2_none = p_none.advance_with_rollout(None, None, &active, 3..6);
+            assert_eq!(odds_bits(&r2_base), odds_bits(&r2_none), "{ruleset:?} {players}P round 1 (3..6)");
+
+            let r3_base = p_base.advance(None, &active, 0..6);
+            let r3_none = p_none.advance_with_rollout(None, None, &active, 0..6);
+            assert_eq!(odds_bits(&r3_base), odds_bits(&r3_none), "{ruleset:?} {players}P round 2 (0..6)");
+        }
+    }
+
+    #[test]
+    fn playouts_advance_with_fast_rollout_produces_valid_odds_and_invariants() {
+        use crate::fast_rollout::FastRolloutQuant;
+
+        let bot = ApexBot::new("apex", 0);
+        for (idx, (ruleset, players)) in [
+            (Ruleset::Classic, 2),
+            (Ruleset::Classic, 4),
+            (Ruleset::NoMercy, 2),
+            (Ruleset::NoMercy, 4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (s, legal, picks) = playout_midgame_state(ruleset, players, 201 + idx as u64);
+            let active: Vec<usize> = (0..picks.len()).collect();
+            let fr = FastRolloutNet::test_random(
+                301 + idx as u64,
+                ruleset,
+                players,
+                FastRolloutQuant::Int8,
+                48,
+                32,
+            );
+
+            for temp in [0.0f32, 0.5f32] {
+                let mut playouts = bot.playouts(&s, &legal, &picks, 6);
+                for span in [0..3, 3..6, 0..6] {
+                    let odds = playouts.advance_with_rollout(None, Some((&fr, temp)), &active, span.clone());
+                    assert_eq!(odds.len(), active.len());
+                    for pick_odds in &odds {
+                        assert_eq!(pick_odds.len(), span.len());
+                        for seat_odds in pick_odds {
+                            assert_eq!(seat_odds.len(), players);
+                            let mut sum = 0.0f32;
+                            for &p in seat_odds {
+                                assert!(p.is_finite() && (0.0..=1.0).contains(&p), "bad prob {p}");
+                                sum += p;
+                            }
+                            assert!(
+                                (sum - 1.0).abs() < 1e-4,
+                                "{ruleset:?} {players}P temp={temp} odds sum={sum} ({seat_odds:?})"
+                            );
+                        }
+                    }
+                    for &k in &active {
+                        for w in span.clone() {
+                            playouts.runs[k][w]
+                                .world
+                                .verify_invariants()
+                                .expect("playout world invariants");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn playouts_mismatched_fast_rollout_falls_back_bit_identically_to_heuristic() {
+        use crate::fast_rollout::FastRolloutQuant;
+
+        let bot = ApexBot::new("apex", 0);
+        let (s, legal, picks) = playout_midgame_state(Ruleset::NoMercy, 4, 404);
+        let active: Vec<usize> = (0..picks.len()).collect();
+
+        let wrong_ruleset = FastRolloutNet::test_random(1, Ruleset::Classic, 4, FastRolloutQuant::Int8, 16, 16);
+        let wrong_players = FastRolloutNet::test_random(2, Ruleset::NoMercy, 2, FastRolloutQuant::Int8, 16, 16);
+
+        let mut p_heur = bot.playouts(&s, &legal, &picks, 6);
+        let mut p_wr = bot.playouts(&s, &legal, &picks, 6);
+        let mut p_wp = bot.playouts(&s, &legal, &picks, 6);
+
+        let heur = p_heur.advance_with_rollout(None, None, &active, 0..6);
+        let wr = p_wr.advance_with_rollout(None, Some((&wrong_ruleset, 0.5)), &active, 0..6);
+        let wp = p_wp.advance_with_rollout(None, Some((&wrong_players, 0.0)), &active, 0..6);
+
+        assert_eq!(odds_bits(&heur), odds_bits(&wr));
+        assert_eq!(odds_bits(&heur), odds_bits(&wp));
+    }
+
+    #[test]
+    fn play_round_fast_rollout_uses_true_responding_seat_on_jsn_and_pay_debt() {
+        // Case 1: RespondJsn — active_player is 0 (attacker), decision_player is 1 (defender).
+        // Seat 0 plays DealBreaker on seat 1's complete DarkBlue set (which would be seat 0's 3rd set!).
+        // obs[230] is `defender == seat` (1.0 for seat 1, 0.0 for seat 0).
+        // Gate net picks PlayJsn (slot 26) when obs[230] == 1.0, AcceptEffect (slot 25) when 0.0.
+        let s_jsn = Setup::new(Ruleset::NoMercy, 2)
+            .set(0, Color::Brown, &[natural(Color::Brown); 2])
+            .set(0, Color::Utility, &[natural(Color::Utility); 2])
+            .set(1, Color::DarkBlue, &[natural(Color::DarkBlue); 2])
+            .hand(0, &[CardKind::DealBreaker])
+            .hand(1, &[CardKind::JustSayNo])
+            .done();
+        let db = Action::PlayDealBreaker {
+            hand_idx: 0,
+            target: 1,
+            color: Color::DarkBlue,
+        };
+        let mut after_db = s_jsn.clone();
+        after_db.step(db);
+        assert_eq!(after_db.active_player, 0);
+        assert_eq!(after_db.decision_player(), 1);
+        assert!(matches!(after_db.decision, PendingDecision::RespondJsn { whose_turn: 1, .. }));
+
+        let jsn_net = FastRolloutNet::test_obs_action_gate(Ruleset::NoMercy, 2, 230, 26, 25);
+        let legal_jsn = after_db.legal_actions();
+        assert!(matches!(
+            jsn_net.choose_state_action(&after_db, 1, &legal_jsn, 0.0, &mut Rng::from_seed(1)),
+            Action::PlayJsn { .. }
+        ));
+        assert_eq!(
+            jsn_net.choose_state_action(&after_db, 0, &legal_jsn, 0.0, &mut Rng::from_seed(1)),
+            Action::AcceptEffect
+        );
+
+        let read_jsn = Read::new(&s_jsn, 0, ApexProfile::for_table(Ruleset::NoMercy, 2), true);
+        let mut run_jsn = Run {
+            world: after_db,
+            rng: Rng::from_seed(7),
+            made: 1,
+            on_plan: true,
+            left: false,
+        };
+        let mut scratch = Vec::with_capacity(64);
+        play_round(&mut run_jsn, &[db], 0, &read_jsn, Some((&jsn_net, 0.0)), &mut scratch);
+        run_jsn.world.verify_invariants().unwrap();
+        assert!(
+            run_jsn.world.telemetry.jsn_played >= 1,
+            "defender seat 1 must have played JSN using decision_player() rather than active_player"
+        );
+
+        // Case 2: PayDebt — active_player is 0 (creditor), decision_player is 1 (payer).
+        // Seat 0 has 2 complete sets + 1 DarkBlue; seat 1 has $5 bank AND 1 DarkBlue on table.
+        // Seat 0 plays DebtCollector ($5) on seat 1.
+        // obs[244] is `due / bank` (1.0 when seat == payer == 1; 0.0 when seat == active_player == 0).
+        // Gate net picks PayProp (slot 28) when obs[244] >= 0.5, PayBank (slot 27) when 0.0.
+        // If play_round uses seat 1 (payer), seat 1 pays DarkBlue -> seat 0 IMMEDIATELY wins!
+        let s_pay = Setup::new(Ruleset::Classic, 2)
+            .set(0, Color::Brown, &[natural(Color::Brown); 2])
+            .set(0, Color::Utility, &[natural(Color::Utility); 2])
+            .set(0, Color::DarkBlue, &[natural(Color::DarkBlue)])
+            .set(1, Color::DarkBlue, &[natural(Color::DarkBlue)])
+            .bank(0, &[5])
+            .bank(1, &[5])
+            .hand(0, &[CardKind::DebtCollector])
+            .hand(1, &[CardKind::Money(1)])
+            .done();
+        let dc = Action::PlayDebtCollector { hand_idx: 0, target: 1 };
+        let mut after_dc = s_pay.clone();
+        after_dc.step(dc);
+        assert_eq!(after_dc.active_player, 0);
+        assert_eq!(after_dc.decision_player(), 1);
+        assert!(matches!(after_dc.decision, PendingDecision::PayDebt { payer: 1, creditor: 0, amount: 5, paid: 0 }));
+
+        let pay_net = FastRolloutNet::test_obs_action_gate(Ruleset::Classic, 2, 244, 28, 27);
+        let legal_pay = after_dc.legal_actions();
+        // Verify obs[244] (due/bank) is populated only for the true payer (seat 1), not active_player (seat 0).
+        let (mut obs_payer, mut obs_active) = ([0.0f32; OBS_DIM], [0.0f32; OBS_DIM]);
+        crate::features_v2::encode_obs_v2(&after_dc, 1, &mut obs_payer);
+        crate::features_v2::encode_obs_v2(&after_dc, 0, &mut obs_active);
+        assert!((obs_payer[244] - 1.0).abs() < 1e-6);
+        assert_eq!(obs_active[244], 0.0);
+        assert!(matches!(
+            pay_net.choose_state_action(&after_dc, 1, &legal_pay, 0.0, &mut Rng::from_seed(1)),
+            Action::PayProp { color: Color::DarkBlue, .. }
+        ));
+
+        let read_pay = Read::new(&s_pay, 0, ApexProfile::for_table(Ruleset::Classic, 2), true);
+        let mut run_pay = Run {
+            world: after_dc,
+            rng: Rng::from_seed(9),
+            made: 1,
+            on_plan: true,
+            left: false,
+        };
+        play_round(&mut run_pay, &[dc], 0, &read_pay, Some((&pay_net, 0.0)), &mut scratch);
+        run_pay.world.verify_invariants().unwrap();
+        assert_eq!(
+            run_pay.world.winner,
+            Some(0),
+            "payer seat 1 must have paid DarkBlue via decision_player(), giving seat 0 immediate win"
+        );
+        assert_eq!(
+            run_pay.world.turn_number,
+            s_pay.turn_number,
+            "win must occur immediately during seat 1's PayDebt step"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore]
+    fn bench_playouts_advance_heuristic_vs_fast_rollout_nomercy_4p() {
+        use crate::fast_rollout::FastRolloutQuant;
+
+        let bot = ApexBot::new("apex", 0);
+        let (s, legal, picks) = playout_midgame_state(Ruleset::NoMercy, 4, 777);
+        assert_eq!(picks.len(), 4, "benchmark expects 4 picks");
+        let active: Vec<usize> = (0..picks.len()).collect();
+        let fr = FastRolloutNet::test_random(888, Ruleset::NoMercy, 4, FastRolloutQuant::Int8, 48, 32);
+
+        let rounds_per_trial = 3usize;
+        let trials = 25usize;
+        let worlds = WORLDS; // 16
+
+        // Warmup
+        for _ in 0..3 {
+            let mut p0 = bot.playouts(&s, &legal, &picks, worlds);
+            let mut p1 = bot.playouts(&s, &legal, &picks, worlds);
+            let _ = p0.advance_with_rollout(None, None, &active, 0..worlds);
+            let _ = p1.advance_with_rollout(None, Some((&fr, 0.0)), &active, 0..worlds);
+        }
+
+        let mut checksum = 0.0f64;
+
+        let t_heur = std::time::Instant::now();
+        for _ in 0..trials {
+            let mut p = bot.playouts(&s, &legal, &picks, worlds);
+            for _ in 0..rounds_per_trial {
+                let odds = p.advance_with_rollout(None, None, &active, 0..worlds);
+                checksum += odds[0][0][0] as f64;
+            }
+        }
+        let d_heur = t_heur.elapsed();
+
+        let t_fr0 = std::time::Instant::now();
+        for _ in 0..trials {
+            let mut p = bot.playouts(&s, &legal, &picks, worlds);
+            for _ in 0..rounds_per_trial {
+                let odds = p.advance_with_rollout(None, Some((&fr, 0.0)), &active, 0..worlds);
+                checksum += odds[0][0][0] as f64;
+            }
+        }
+        let d_fr0 = t_fr0.elapsed();
+
+        let t_fr_temp = std::time::Instant::now();
+        for _ in 0..trials {
+            let mut p = bot.playouts(&s, &legal, &picks, worlds);
+            for _ in 0..rounds_per_trial {
+                let odds = p.advance_with_rollout(None, Some((&fr, 0.5)), &active, 0..worlds);
+                checksum += odds[0][0][0] as f64;
+            }
+        }
+        let d_fr_temp = t_fr_temp.elapsed();
+
+        assert!(checksum.is_finite());
+        let total_rounds = (trials * rounds_per_trial) as f64;
+        let total_world_pick_rounds = total_rounds * (worlds * picks.len()) as f64;
+        let heur_us_call = d_heur.as_secs_f64() * 1e6 / total_rounds;
+        let fr0_us_call = d_fr0.as_secs_f64() * 1e6 / total_rounds;
+        let frt_us_call = d_fr_temp.as_secs_f64() * 1e6 / total_rounds;
+        let heur_us_wp = d_heur.as_secs_f64() * 1e6 / total_world_pick_rounds;
+        let fr0_us_wp = d_fr0.as_secs_f64() * 1e6 / total_world_pick_rounds;
+        let frt_us_wp = d_fr_temp.as_secs_f64() * 1e6 / total_world_pick_rounds;
+
+        eprintln!(
+            "Playouts NoMercy 4P ({worlds} worlds x {} picks, {trials} trials x {rounds_per_trial} rounds):",
+            picks.len()
+        );
+        eprintln!(
+            "  heuristic:       {:8.1} us/advance-round ({:6.2} us/world-pick-round)",
+            heur_us_call, heur_us_wp
+        );
+        eprintln!(
+            "  MDFR1 (t=0.0):   {:8.1} us/advance-round ({:6.2} us/world-pick-round) [{:.2}x]",
+            fr0_us_call,
+            fr0_us_wp,
+            fr0_us_call / heur_us_call
+        );
+        eprintln!(
+            "  MDFR1 (t=0.5):   {:8.1} us/advance-round ({:6.2} us/world-pick-round) [{:.2}x]",
+            frt_us_call,
+            frt_us_wp,
+            frt_us_call / heur_us_call
+        );
     }
 }

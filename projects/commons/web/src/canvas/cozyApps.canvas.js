@@ -112,6 +112,8 @@ const chefsScreens = [
   ['home', 'Cozy Chefs', '/'],
   ['roast', 'Oven roast', '/chefs/roast'],
   ['sousvide', 'Sous vide', '/chefs/sousvide'],
+  ['frozen', 'From frozen', '/chefs/frozen'],
+  ['fish', 'Whole roast fish', '/chefs/fish'],
   ['science', 'Science & Sources', '/chefs/science'],
 ].map(([id, title, route]) => ({
   id, screen: defineScreen(`chefs.${id}`, { title, route, states: { default: { fixture: 'chefs.guest' } } }),

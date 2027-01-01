@@ -694,6 +694,20 @@ receipt for each match id, so a repeated report counts once. The Worker takes ro
 sockets from the Commons, player and API origins, so rooms also work while
 `ARCADE_PLAYER_ORIGIN` is unset. Co-op signaling still runs in the API.
 
+### Boxhead 2Play online co-op
+
+The host's browser runs the game and sends its picture and sound to Player 2 over WebRTC; Player 2 sends back only that
+player's seven keys. `GET /arcade/coop/signal?...&ice=1` gives both sides a public STUN server to find a direct route.
+There is no TURN relay, so players behind strict networks (some mobile, office and campus networks) cannot connect and are
+told so after 15 seconds.
+
+An offer stays open for 14 minutes. When Player 2 drops out, the host's page offers the seat again by itself. A direct
+connection shows each player's network the other's internet address, which both co-op panels say.
+
+The first friend to open the link keeps the Player 2 seat, also when the host starts a new game. **New invite link** in the
+host's panel replaces the room, so someone else can join. Rooms live in the API's memory: after an API restart a connected
+pair plays on, but once Player 2 drops the host has to open a new room.
+
 ### Connection and identity
 
 Connect to `wss://<api>/arcade/rooms/socket`. The first text frame must be
@@ -1121,6 +1135,15 @@ Alongside `cozy-match.mjs`, `cozy-after-match.mjs`, and `cozy-cs-sens.mjs`, `bac
 zero-dependency runtime helpers to every shooter (all served on `/arcade/`, `/arcade/w/{ticket}/`, and `/arcade/s/{code}/`
 with `Cross-Origin-Resource-Policy: same-origin`):
 
+- `cozy-sha256.mjs` hashes complete buffers with `sha256Hex` using Web Crypto when available. Use `createSha256`
+  for incremental updates and `hashFile` to read a file in chunks.
+- `cozy-range-stream.mjs` exports `fetchWithRetry`, `pauseFor` and `openResumableStream`. Pass the expected byte
+  count as `size`. The `connect` callback receives `{ received, headers, signal }`. Forward the signal to fetch so
+  cancellation stops pending requests. Verify a checksum with the default `etag: 'match'` or with `etag: 'ignore'`.
+  Use `etag: 'strong'` to require a matching strong ETag for resumption.
+- `cozy-session.mjs` reads web profiles, formats byte counts and converts base64. `captureProfileToken` can read
+  a saved fragment while removing `profile` only from the live URL. Pass `storage: () => window.localStorage` so a
+  blocked storage getter cannot prevent URL cleanup.
 - `cozy-quality.mjs`: shared quality, physical-pixel sizing, and scaling (`auto`, `performance`, `balanced`, `high`).
   `auto` picks `performance` (downscaled up to 720p / 75% with sharpening) on laptops, iGPUs and phones, `balanced` on
   masked Safari `"Apple GPU"` / mid-range GPUs (and never downgrades unknown desktop NVIDIA/AMD/Radeon GPUs to
@@ -1597,6 +1620,7 @@ Restart verification: a local Chromium run played the original Sprint movie to t
 
 A package manifest (version 3) can also carry asset-free standalone WebGL/WASM bundles (`"kind": "web_bundle"`, `"web_root": "web/<game_id>/"`, `"entry": "web/<game_id>/index.html"`), such as the open-source OpenCE WebGL 2 engine for Halo: Combat Evolved. Players supply their own media locally in browser OPFS storage; no copyrighted game files are stored or served.
 
+- **Kids shelf and star tree:** four large games are the landmarks of the meadow (`PLACES` in `kidsArt.jsx`) and the rest ride the train. Games named in `RESTING` in `kidsTrain.js` stay published and keep a child's progress, but leave the shelf. A game reports a child's star total with `postMessage({type: 'cozy-kids-world', points})`; `kidsStars.js` keeps the highest total on the device and the tree in the meadow grows on every fifth star.
 - **Kids shelf:** a game in the `Kids` group may set `"age_band"` to `"toddler"` (made for ages 1½ to 3) or `"older"`. The Parent Corner age setting on `/arcade/kids` filters by it; a game without one counts as older. When a web bundle loads, the shelf posts `{type: "cozy-mute", muted}` to it, and the game must follow that setting. The shelf is a meadow: games listed in `PLACES` (`kidsArt.jsx`) get their own spot, and every other Kids game rides the train, with its cover in the wagon unless `TOYS` has art for it. The last game list is kept in `localStorage` so repeat visits show it before the API answers.
 - **One loading screen for every game:** the game's own picture fills with colour as its files arrive, with its colours, its words, a percentage, a slow message and Try again.
   - `game_loading.py` puts it first in each web game's page, so it shows before anything of the game has arrived. It lists the files the page starts with, and `cozy-load.js` counts them. A game needs no code for this, and the screen leaves once the game has drawn three frames.

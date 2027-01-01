@@ -15,7 +15,8 @@
     { "pattern": "perf.cozycommons.dev", "custom_domain": true },
     { "pattern": "starfall-brawl.cozycommons.dev", "custom_domain": true },
     { "pattern": "maple.cozycommons.dev", "custom_domain": true },
-    { "pattern": "rhino-rush.cozycommons.dev", "custom_domain": true }
+    { "pattern": "rhino-rush.cozycommons.dev", "custom_domain": true },
+    { "pattern": "colorful.cozycommons.dev", "custom_domain": true }
   ],
   "services": [
     { "binding": "WORKOUT", "service": "workout" },
@@ -27,7 +28,8 @@
     { "binding": "PERF", "service": "perf" },
     { "binding": "STARFALL_BRAWL", "service": "starfall-brawl" },
     { "binding": "MAPLE", "service": "maple" },
-    { "binding": "RHINO_RUSH", "service": "rhino-rush" }
+    { "binding": "RHINO_RUSH", "service": "rhino-rush" },
+    { "binding": "COLORFUL", "service": "colorful" }
   ],
   "vars": {
     "APPS_MANAGER_URL": "https://apps.cozycommons.dev",

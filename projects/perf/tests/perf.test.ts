@@ -100,6 +100,23 @@ describe("the contract", () => {
     expect(event?.breadcrumbs).toHaveLength(12);
     expect(event?.breadcrumbs?.at(-1)).toMatch(/^\+39\.0s/);
     expect(Math.max(...event?.breadcrumbs?.map(({ length }) => length) ?? [])).toBe(120);
+
+    const longTicket = `wl.${"x".repeat(218)}`;
+    const { outcome: _outcome, ...base } = sent() as LoadEvent;
+    const shareEvent = readLoadEvent({
+      ...base, stage: "play", status: "error", error_class: "network",
+      failed_asset: "arcade/s/AbCdEf1234567890/audio/cat.mp3",
+      error_detail: `404 arcade/w/${longTicket}/audio/cat.mp3`,
+    });
+    expect(shareEvent).toMatchObject({
+      failed_asset: "arcade/s/<ticket>/audio/cat.mp3",
+      error_detail: "404 arcade/w/<ticket>/audio/cat.mp3",
+    });
+    const ticketEvent = readLoadEvent({
+      ...base, stage: "play", status: "error", error_class: "network",
+      failed_asset: `arcade/w/${longTicket}/audio/cat.mp3`,
+    });
+    expect(ticketEvent?.failed_asset).toBe("arcade/w/<ticket>/audio/cat.mp3");
   });
 
   test("refuses the wrong kind of value for them", () => {
@@ -368,6 +385,53 @@ describe("the inbox", () => {
     expect((await perf.verify("PERF-1", NEW.slice(0, 7)))?.stats).toMatchObject({ launches: 31, sample_count: 31, sample_sufficient: true, stuck_count: 0, p99_ms: 900, slo_met: true });
     expect((await perf.verify("PERF-1", "c".repeat(7)))?.stats).toMatchObject({ launches: 0, p99_ms: null, slo_met: null });
     expect(await perf.verify("PERF-9", NEW)).toBeNull();
+  });
+
+  test("play incidents keep forensics without breaking load rollups, opening integrity issues, or failing verify", async () => {
+    await browser([stuck()]);
+    const goodTrace = trace();
+    const playIncident = (id: string, extra: Partial<LoadEvent> = {}): LoadEvent => ({
+      v: 1, id, at: NOW, trace: goodTrace, stage: "play", status: "error", error_class: "network",
+      app: "commons", surface: "kids", game: "bath-time", build: NEW, play_ms: 15_000,
+      error_detail: "Missing voice clip", failed_asset: "arcade/s/AbCdEf1234567890/audio/cat.mp3", ...extra,
+    });
+    await browser([
+      load({ build: NEW, trace: goodTrace, first_frame_ms: 900 }),
+      readLoadEvent(playIncident("1111111111111111", { error_class: "network" }))!,
+      readLoadEvent(playIncident("2222222222222222", { error_class: "bad_data", failed_asset: "levels/stage2.json" }))!,
+    ]);
+
+    expect((await inbox()).map(({ kind }) => kind)).toEqual(["stuck"]);
+    const [rollup] = await perf.sql("SELECT launches, samples, stuck, errors FROM rollups_hourly WHERE name = 'bath-time'");
+    expect(rollup).toMatchObject({ launches: 2, samples: 1, stuck: 1, errors: 0 });
+    expect((await perf.verify("PERF-1", NEW.slice(0, 7)))?.stats).toMatchObject({
+      launches: 1, sample_count: 1, stuck_count: 0, error_count: 0, p99_ms: 900, slo_met: true,
+    });
+    const stored = (await perf.events(10)).events.filter(({ stage }) => stage === "play");
+    expect(stored).toHaveLength(2);
+    expect(stored.find(({ error_class }) => error_class === "network")?.forensics).toMatchObject({
+      error_detail: "Missing voice clip", failed_asset: "arcade/s/<ticket>/audio/cat.mp3",
+    });
+    expect(await count("incidents")).toBe(3);
+  });
+
+  test("four distinct play incidents on one trace are stored while a duplicate event id is dropped", async () => {
+    const playTrace = trace();
+    const makeIncident = (id: string, error_class: LoadEvent["error_class"], error_detail: string): LoadEvent => ({
+      v: 1, id, at: NOW, trace: playTrace, stage: "play", status: "error", error_class,
+      app: "commons", surface: "kids", game: "bath-time", build: OLD, play_ms: 5_000, error_detail,
+    });
+    const four = [
+      makeIncident("0000000000000001", "network", "Missing clip 1"),
+      makeIncident("0000000000000002", "js_error", "TypeError: a"),
+      makeIncident("0000000000000003", "gpu", "WebGL lost"),
+      makeIncident("0000000000000004", "bad_data", "Corrupt json"),
+    ];
+    expect(await browser(four)).toEqual({ accepted: 4, dropped: 0, retryAfter: null });
+    expect(await browser([four[1]])).toEqual({ accepted: 0, dropped: 1, retryAfter: null });
+    expect(await count("events")).toBe(4);
+    expect(await count("incidents")).toBe(4);
+    expect(await dropped()).toEqual({ duplicate: 1 });
   });
 });
 

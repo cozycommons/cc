@@ -2,8 +2,20 @@ import React from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mockIdentity = { status: 'signed-out', user: null, profile: null };
+const mockCommonsRequest = vi.fn();
+
+vi.mock('../components/commonsIdentity.js', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useCommonsIdentity: () => mockIdentity,
+    commonsRequest: (...args) => mockCommonsRequest(...args),
+  };
+});
 
 import LauncherPage from './LauncherPage.jsx';
 import { FPS_CONTROLS_STORAGE_KEY } from './fpsControls.js';
@@ -11,6 +23,14 @@ import { FPS_CONTROLS_STORAGE_KEY } from './fpsControls.js';
 describe('Cozy Launcher page', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    mockIdentity.status = 'signed-out';
+    mockIdentity.user = null;
+    mockIdentity.profile = null;
+    mockCommonsRequest.mockReset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('switches OS setup commands and persists shared FPS controls on /arcade/launcher', () => {
@@ -44,8 +64,56 @@ describe('Cozy Launcher page', () => {
     expect(saved.fov).toBe(90);
     expect(saved.ads_mode).toBe('hold');
 
-    // Links to H1 waiting room
+    // Links to H1 and BO1 waiting rooms
     expect(screen.getByRole('link', { name: 'Open Lobby' }).getAttribute('href')).toBe('/arcade/h1');
+    expect(screen.getByRole('link', { name: 'Open BO1 Lobby' }).getAttribute('href')).toBe('/arcade/bo1');
+    expect(screen.getByText('Call of Duty: Black Ops (Desktop Native)')).toBeTruthy();
+    expect(screen.getByText(/https:\/\/api\.cozycommons\.dev\/arcade\/bo1\/fridge/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Mint Desktop Sync Token' })).toBeDisabled();
+  });
+
+  it('mints a short-lived bo1f. desktop sync token with data-agent-secret protection when signed in', async () => {
+    mockIdentity.status = 'signed-in';
+    mockIdentity.user = { id: 'u-1' };
+    mockIdentity.profile = { display_name: 'Mason' };
+    mockCommonsRequest.mockResolvedValueOnce({
+      token: 'bo1f.secret_payload_example_123456.sig123456789012345678',
+      expires_at: 1999999999,
+      purpose: 'bo1-fridge-thaw',
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/arcade/launcher']}>
+        <LauncherPage />
+      </MemoryRouter>,
+    );
+
+    const panel = screen.getByTestId('launcher-bo1-desktop');
+    const modeGroup = within(panel).getByRole('group', { name: 'Black Ops desktop mode' });
+    fireEvent.click(within(modeGroup).getByRole('button', { name: 'Multiplayer' }));
+    expect(within(panel).getByText(/--mode mp --map mp_nuked/)).toBeTruthy();
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Mint Desktop Sync Token' }));
+    await waitFor(() => expect(mockCommonsRequest).toHaveBeenCalledWith('/arcade/bo1/fridge/token', {
+      method: 'POST',
+      body: { ttl_seconds: 3600 },
+    }));
+
+    const tokenInput = await within(panel).findByLabelText('BO1 Fridge sync token');
+    expect(tokenInput.getAttribute('data-agent-secret')).toBe('true');
+    expect(tokenInput.type).toBe('password');
+    expect(tokenInput.value).toBe('bo1f.secret_payload_example_123456.sig123456789012345678');
+
+    // Sync command masks live token until revealed and marks the bar data-agent-secret.
+    const cmdBar = panel.querySelector('.launcher-cmd-bar');
+    expect(cmdBar.getAttribute('data-agent-secret')).toBe('true');
+    expect(cmdBar.textContent).toContain('bo1f.••••••••');
+    expect(cmdBar.textContent).not.toContain('secret_payload_example');
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Reveal' }));
+    expect(tokenInput.type).toBe('text');
+    expect(cmdBar.textContent).toContain('https://api.cozycommons.dev/arcade/bo1/fridge');
+    expect(cmdBar.textContent).toContain('bo1f.secret_payload_example_123456.sig123456789012345678');
   });
 
   it('keeps arcade drawers above the account slot and restores list markers under Tailwind preflight', () => {

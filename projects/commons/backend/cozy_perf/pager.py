@@ -1,4 +1,5 @@
-"""Alternate ntfy egress for the perf Worker when its direct connection times out."""
+"""Alternate ntfy egress for the perf Worker after a transient delivery failure."""
+import asyncio
 import hmac
 import json
 import os
@@ -41,12 +42,18 @@ async def relay(request: Request):
         raise HTTPException(400) from None
 
     try:
-        async with httpx.AsyncClient(timeout=6, follow_redirects=False) as client:
+        async with asyncio.timeout(8), httpx.AsyncClient(
+            timeout=6, follow_redirects=False, headers={"User-Agent": "cozy-perf-relay/1"},
+        ) as client:
             result = await client.post(NTFY, json=payload)
+            if result.status_code == 429 or 500 <= result.status_code < 600:
+                raise HTTPException(result.status_code, detail="Notification service unavailable")
             result.raise_for_status()
             receipt = result.json()
             if not isinstance(receipt, dict) or receipt.get("event") != "message" or receipt.get("topic") != payload["topic"]:
                 raise HTTPException(502)
+    except (httpx.TimeoutException, TimeoutError):
+        raise HTTPException(504) from None
     except (httpx.HTTPError, ValueError):
         raise HTTPException(502) from None
     return Response(status_code=204)

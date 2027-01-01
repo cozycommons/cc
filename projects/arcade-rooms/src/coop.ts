@@ -19,6 +19,7 @@ export interface Signal { from: Role; kind: SignalKind; payload: Record<string, 
 export interface Refusal { status: number; detail: string }
 export type Reply<T> = { ok: T } | { refused: Refusal };
 export interface Entry { code: string; game: string; host: string; name: string; guest: string | null; createdAt: number; touchedAt: number; signals: number }
+interface RoomRecord extends Entry { pendingOffer?: number | null }
 
 const refuse = (status: number, detail: string) => ({ refused: { status, detail } });
 const UNKNOWN = refuse(404, "Unknown co-op room");
@@ -37,6 +38,8 @@ const fromRow = ({ created_at: createdAt, touched_at: touchedAt, ...row }: Row):
 /** Which rooms there are, for the lobby and the limits. Each room is the truth about itself, and repairs its row here. */
 export class CoopIndexDO extends DurableObject<Env> {
   protected limits: CoopLimits = COOP;
+  private readonly opening = new Set<string>();
+  private readonly released = new Map<string, { createdAt: number; releasedAt: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -49,7 +52,11 @@ export class CoopIndexDO extends DurableObject<Env> {
   /** At most 200 rows, so every question reads them all. */
   private rows() {
     const { sql } = this.ctx.storage;
-    sql.exec("DELETE FROM rooms WHERE touched_at < ?", Date.now() - this.limits.idleMs);
+    const cutoff = Date.now() - this.limits.idleMs;
+    for (const [code, room] of this.released) {
+      if (room.releasedAt < cutoff) this.released.delete(code);
+    }
+    sql.exec("DELETE FROM rooms WHERE touched_at < ?", cutoff);
     return sql.exec<Row>("SELECT * FROM rooms").toArray().map(fromRow);
   }
 
@@ -57,13 +64,31 @@ export class CoopIndexDO extends DurableObject<Env> {
     return rows.filter(({ host, guest }) => host === user || guest === user).length >= this.limits.roomsPerUser;
   }
 
-  reserve(entry: Entry): Reply<true> {
+  async create(entry: Entry): Promise<Reply<true>> {
     const rows = this.rows();
     if (rows.some(({ code }) => code === entry.code)) return EXISTS;
-    if (this.full(rows, entry.host)) return LIMIT;
-    if (rows.length >= this.limits.rooms) return refuse(503, "Co-op room limit reached");
+    const key = JSON.stringify([entry.host, entry.game]);
+    if (this.opening.has(key)) return EXISTS;
+    const previous = rows.filter(({ host, game }) => host === entry.host && game === entry.game);
+    const remaining = rows.filter(row => !previous.includes(row));
+    if (this.full(remaining, entry.host)) return LIMIT;
+    if (remaining.length >= this.limits.rooms) return refuse(503, "Co-op room limit reached");
     this.report(entry);
-    return { ok: true };
+    this.opening.add(key);
+    try {
+      const opened = await this.env.COOP.getByName(`coop:${entry.code}`).open(entry).catch((error) => {
+        this.cancelOpen(entry.code, entry.createdAt);
+        throw error;
+      });
+      if ("refused" in opened) return opened;
+      for (const { code, createdAt } of previous) {
+        await this.env.COOP.getByName(`coop:${code}`).close(entry.host, createdAt).catch(() => {});
+        this.release(code, createdAt);
+      }
+      return { ok: true };
+    } finally {
+      this.opening.delete(key);
+    }
   }
 
   /** Gives the one guest seat to whoever asks first. */
@@ -84,6 +109,7 @@ export class CoopIndexDO extends DurableObject<Env> {
    * from an older room with this code changes nothing.
    */
   report({ code, game, host, name, guest, createdAt, touchedAt, signals }: Entry): void {
+    if (createdAt <= (this.released.get(code)?.createdAt ?? -1)) return;
     this.ctx.storage.sql.exec(`INSERT INTO rooms (code, game, host, name, guest, created_at, touched_at, signals) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (code) DO UPDATE SET game = excluded.game, host = excluded.host, name = excluded.name,
         guest = CASE WHEN excluded.created_at = rooms.created_at THEN COALESCE(excluded.guest, rooms.guest) ELSE excluded.guest END,
@@ -92,9 +118,17 @@ export class CoopIndexDO extends DurableObject<Env> {
       code, game, host, name, guest, createdAt, touchedAt, signals);
   }
 
-  /** Forgets one room, and not a newer one that has its code by now. */
-  release(code: string, createdAt: number): void {
+  /** A rejected reservation must not suppress reports from the live room that owns this code. */
+  cancelOpen(code: string, createdAt: number): void {
     this.ctx.storage.sql.exec("DELETE FROM rooms WHERE code = ? AND created_at = ?", code, createdAt);
+  }
+
+  /** Forgets one room, including reports still in flight, but not a newer one with its code. */
+  release(code: string, createdAt: number): void {
+    this.cancelOpen(code, createdAt);
+    if (createdAt > (this.released.get(code)?.createdAt ?? -1)) {
+      this.released.set(code, { createdAt, releasedAt: Date.now() });
+    }
   }
 
   list(game: string | null) {
@@ -123,8 +157,8 @@ export class CoopRoomDO extends DurableObject<Env> {
   private get index() { return this.env.COOP_INDEX.getByName("index"); }
 
   /** The room, unless there is none or it has been idle too long. */
-  private room() {
-    const room = this.ctx.storage.kv.get<Entry>(ROOM);
+  private room(): RoomRecord | null {
+    const room = this.ctx.storage.kv.get<RoomRecord>(ROOM);
     return room && this.activeAt(room) + this.limits.idleMs > Date.now() ? room : null;
   }
 
@@ -134,7 +168,7 @@ export class CoopRoomDO extends DurableObject<Env> {
     return Math.max(room.touchedAt, this.touchedAt, ...pings);
   }
 
-  private touch(room: Entry) {
+  private touch(room: RoomRecord) {
     this.touchedAt = Date.now();
     if (this.touchedAt - room.touchedAt >= this.limits.touchMs) this.ctx.storage.kv.put(ROOM, { ...room, touchedAt: this.touchedAt });
   }
@@ -143,7 +177,7 @@ export class CoopRoomDO extends DurableObject<Env> {
     const existing = this.room();
     if (existing) {
       // The index had forgotten this room. Put it back in place of the one that was just refused.
-      await this.index.release(entry.code, entry.createdAt);
+      await this.index.cancelOpen(entry.code, entry.createdAt);
       await this.index.report(existing);
       return EXISTS;
     }
@@ -152,12 +186,23 @@ export class CoopRoomDO extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) this.shut(ws, 4408, "idle");
     for (const key of Array.from(kv.list({ prefix: "signal:" }), ([name]) => name)) kv.delete(key);
     this.touchedAt = entry.touchedAt;
-    kv.put(ROOM, entry);
+    kv.put(ROOM, { ...entry, pendingOffer: null });
     await this.ctx.storage.setAlarm(Date.now() + this.limits.idleMs / 3);
     return { ok: true };
   }
 
-  private async seat(role: Role, user: string): Promise<Reply<Entry>> {
+  async close(user: string, createdAt?: number): Promise<Reply<true>> {
+    const room = this.room();
+    if (!room || (createdAt !== undefined && createdAt !== room.createdAt)) return { ok: true };
+    if (room.host !== user) return refuse(403, "Only the room host can close it");
+    for (const ws of this.ctx.getWebSockets()) this.shut(ws, 4410, "closed");
+    this.touchedAt = 0;
+    await Promise.all([this.ctx.storage.deleteAlarm(), this.ctx.storage.deleteAll()]);
+    await this.index.release(room.code, room.createdAt).catch(() => {});
+    return { ok: true };
+  }
+
+  private async seat(role: Role, user: string): Promise<Reply<RoomRecord>> {
     const room = this.room();
     if (!room) return UNKNOWN;
     if (role === "host") return room.host === user ? { ok: room } : refuse(403, "Only the room host can signal as host");
@@ -172,7 +217,7 @@ export class CoopRoomDO extends DurableObject<Env> {
       return UNKNOWN;
     }
     // The index can forget a room and then give its seat away twice. The first one stored here has it.
-    const seated = { ...now, guest: now.guest ?? user };
+    const seated: RoomRecord = { ...now, guest: now.guest ?? user };
     if (now.guest === null) this.ctx.storage.kv.put(ROOM, seated);
     this.ctx.waitUntil(this.index.report(seated).catch(() => {}));
     return seated.guest === user ? { ok: seated } : TAKEN;
@@ -189,8 +234,17 @@ export class CoopRoomDO extends DurableObject<Env> {
     if (room.signals >= this.limits.signals) return refuse(429, "Room signaling buffer full");
     const { kv } = this.ctx.storage;
     const seq = room.signals + 1;
+    let pendingOffer = room.pendingOffer ?? null;
+    if (signal.from === "host" && signal.kind === "offer") {
+      pendingOffer = seq;
+    } else if (signal.from === "guest" && signal.kind === "answer" && pendingOffer !== null) {
+      const offer = kv.get<Signal>(signalKey(pendingOffer));
+      const offerAttempt = offer?.payload?.attempt ?? null;
+      const answerAttempt = signal.payload?.attempt ?? null;
+      if (offerAttempt === answerAttempt) pendingOffer = null;
+    }
     this.touchedAt = Date.now();
-    const saved = { ...room, signals: seq, touchedAt: this.touchedAt };
+    const saved: RoomRecord = { ...room, signals: seq, touchedAt: this.touchedAt, pendingOffer };
     kv.put(signalKey(seq), signal);
     kv.put(ROOM, saved);
     for (const ws of this.ctx.getWebSockets(signal.from === "host" ? "guest" : "host")) this.push(ws, { t: "signal", seq, ...signal });
@@ -203,12 +257,15 @@ export class CoopRoomDO extends DurableObject<Env> {
     const seat = await this.seat(role, user);
     if ("refused" in seat) return seat;
     this.touch(seat.ok);
-    return { ok: { messages: this.signalsFor(role, since).map(([, signal]) => signal), next: seat.ok.signals } };
+    const messages = this.signalsFor(role, since, seat.ok.pendingOffer ?? null).map(([, signal]) => signal);
+    return { ok: { messages, next: seat.ok.signals } };
   }
 
-  private signalsFor(role: Role, since: number): [number, Signal][] {
+  private signalsFor(role: Role, since: number, pendingOffer: number | null): [number, Signal][] {
     const found = this.ctx.storage.kv.list<Signal>({ prefix: "signal:", start: signalKey(Math.min(since, this.limits.signals) + 1) });
-    return Array.from(found).filter(([, { from }]) => from !== role).map(([key, signal]) => [Number(key.slice("signal:".length)), signal]);
+    return Array.from(found)
+      .map(([key, signal]): [number, Signal] => [Number(key.slice("signal:".length)), signal])
+      .filter(([seq, { from, kind }]) => from !== role && (role !== "guest" || kind !== "offer" || seq === pendingOffer));
   }
 
   // Sockets: the same signals, sent at once instead of polled.
@@ -223,7 +280,7 @@ export class CoopRoomDO extends DurableObject<Env> {
     this.ctx.acceptWebSocket(ws, [role]);
     ws.serializeAttachment({ user, role });
     this.push(ws, { t: "hello", role, next: seat.ok.signals });
-    for (const [seq, signal] of this.signalsFor(role, since)) this.push(ws, { t: "signal", seq, ...signal });
+    for (const [seq, signal] of this.signalsFor(role, since, seat.ok.pendingOffer ?? null)) this.push(ws, { t: "signal", seq, ...signal });
     return new Response(null, { status: 101, webSocket: client });
   }
 

@@ -2,7 +2,10 @@ import React from 'react';
 import {render,screen,fireEvent,waitFor,cleanup,act,within} from '@testing-library/react';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {MemoryRouter,useLocation} from 'react-router-dom';
+import {decodePhotoCode} from '@cozy/perf/photoCode.mjs';
 import Arcade from './Arcade';
+import {reporter} from '../perf/perfReports.js';
+import {readQr} from '../perf/readQr.js';
 const shared=vi.hoisted(()=>({signIn:vi.fn(()=>Promise.resolve()),session:{user:{id:'alice'},access_token:'test-access'},profile:null,settings:{das_ms:200,arr_ms:35,controls:{},sound:true,opponent_level:0,frame_rate:60},
  controls:{game:'sprint',binding:{keys:{left:'KeyJ',right:'KeyL',soft:'KeyK'},pad:{left:14}},actions:[{id:'left',name:'Move left',game_key:'ArrowLeft'},{id:'cw',name:'Rotate right',game_key:'KeyX'}]},bundle:{installed:true,can_install:false}}));
 const mockSupabase=vi.hoisted(()=>({
@@ -225,6 +228,30 @@ it('reports a launch once, on the trace its requests carried',async()=>{
  say('arcade-error');
  expect(reports()).toHaveLength(2);
  expect(reports()[1]).toMatchObject({outcome:'stuck',trace:reports()[0].trace,launch_id:reports()[0].launch_id,photo_code:expect.stringMatching(/^CZ-/)});
+});
+it('says what a game that did not load knew, with one code on its screen',async()=>{
+ const sent=vi.spyOn(reporter,'loadReport');
+ renderArcade();
+ fireEvent.click(await screen.findByRole('button',{name:'Play'}));
+ const frame=await screen.findByTitle('Sprint game');
+ const say=data=>act(()=>{window.dispatchEvent(new MessageEvent('message',{origin:'http://localhost:8000',source:frame.contentWindow,data}));});
+ act(()=>{window.dispatchEvent(new Event('offline'));});
+ say({type:'cozy-game-failed',text:'Part of the game did not arrive.',scriptMissing:true,clock:1,errorDetail:'TypeError: no https://play.test/arcade/w/wl.abc.def/love.js',
+  stack:'boot @ index.html:3:1',failedAsset:'engine/love.wasm',breadcrumbs:['+0.5s res-fail:engine/love.wasm']});
+ say({type:'arcade-error'});
+ const failures=sent.mock.calls.map(([call])=>call).filter(({report})=>report.photo_code);
+ expect(failures).toHaveLength(1);
+ const [{report,forensics}]=failures;
+ expect(report).toMatchObject({outcome:'stuck',surface:'arcade',error:'Part of the game did not arrive.'});
+ expect(decodePhotoCode(report.photo_code)).toMatchObject({ok:true,stage:'warm',errorClass:'network'});
+ expect(forensics).toMatchObject({error_detail:'TypeError: no /arcade/w/<ticket>/love.js',stack:'boot @ index.html:3:1',failed_asset:'engine/love.wasm',device:expect.stringContaining('dpr=')});
+ const said=forensics.breadcrumbs.map(line=>line.replace(/^\+\d+\.\ds /,''));
+ expect(said).toEqual(expect.arrayContaining(['launch:sprint','session','offline','res-fail:engine/love.wasm','failed:warm network']));
+ const cover=screen.getByText('Part of the game did not arrive.').closest('.cozy-load');
+ expect(readQr(cover.querySelector('.cozy-stamp svg'))).toContain(report.photo_code);
+ expect(cover).toHaveTextContent(report.photo_code);
+ expect(screen.getByRole('alert')).not.toHaveTextContent('CZ-');
+ expect(document.querySelectorAll('.cozy-stamp')).toHaveLength(1);
 });
 it('creates only one restart while a session request is pending',async()=>{
  renderArcade();
@@ -664,6 +691,186 @@ it('renders classic Flash/WASM games with authentic controls, aspect ratio, and 
  expect(await screen.findByDisplayValue(/coop=zomb1234&role=guest/)).toBeInTheDocument();
 });
 
+async function hostBoxhead({expired = false} = {}) {
+ const game = {id: 'boxhead-2play', title: 'Boxhead', kind: 'flash', coop: true};
+ shared.bundle = {installed: true, games: [game]};
+ let launches = 0;
+ let rooms = 0;
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => {
+  if (url.endsWith('/sessions')) {
+   const id = 'run-' + ++launches;
+   return {ok: true, json: async () => ({...game, id, game: game.id})};
+  }
+  if (url.endsWith('/coop/rooms')) {
+   const room = 'invite' + ++rooms;
+   return {ok: true, json: async () => ({room, game_id: game.id})};
+  }
+  if (url.includes('/coop/signal?')) {
+   if (expired && rooms === 1) return {ok: false, status: 404, json: async () => ({detail: 'Unknown co-op room'})};
+   return {ok: true, json: async () => ({messages: [], next: 0})};
+  }
+  return base(url, options);
+ });
+ vi.stubGlobal('MessageChannel', class {
+  port1 = {postMessage: vi.fn(), close: vi.fn()};
+  port2 = {};
+ });
+ renderArcade('/arcade?game=boxhead-2play');
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ const frame = await screen.findByTitle('Boxhead game');
+ fireEvent.click(screen.getByRole('button', {name: 'Host Co-op'}));
+ fireEvent.click(screen.getByRole('button', {name: 'Open Co-op Room'}));
+ await screen.findByDisplayValue(/coop=invite1&role=guest/);
+ return frame;
+}
+
+function readyBoxhead(frame) {
+ vi.spyOn(frame.contentWindow, 'focus').mockImplementation(() => {});
+ const post = vi.spyOn(frame.contentWindow, 'postMessage').mockImplementation(() => {});
+ fireEvent(window, new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'}}));
+ return post;
+}
+
+it('lets the host replace an unknown room from the drawer without restarting', async () => {
+ const frame = await hostBoxhead({expired: true});
+ readyBoxhead(frame);
+ fireEvent.click(await screen.findByRole('button', {name: 'Open Co-op Room'}));
+ expect(await screen.findByDisplayValue(/coop=invite2&role=guest/)).toBeInTheDocument();
+ expect(screen.getByTitle('Boxhead game')).toBe(frame);
+});
+
+it('reconnects the host after the same frame reloads', async () => {
+ const frame = await hostBoxhead();
+ const post = readyBoxhead(frame);
+ const handshakes = () => post.mock.calls.filter(([data]) => data.type === 'arcade-coop-host');
+ await waitFor(() => expect(handshakes()).toHaveLength(1));
+ for (const type of ['arcade-ready', 'arcade-input-ready']) {
+  fireEvent(window, new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type}}));
+ }
+ await waitFor(() => expect(handshakes()).toHaveLength(2));
+});
+
+it.each(['New game', 'Play again'])('keeps the invitation and negotiates with the next frame on %s', async action => {
+ const frame = await hostBoxhead();
+ const first = readyBoxhead(frame);
+ const handshake = expect.objectContaining({type: 'arcade-coop-host'});
+ await waitFor(() => expect(first).toHaveBeenCalledWith(handshake, 'http://localhost:8000', expect.any(Array)));
+ if (action === 'Play again') {
+  fireEvent(window, new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-result'}}));
+ }
+ fireEvent.click(screen.getByRole('button', {name: action}));
+ await waitFor(() => expect(frame).not.toBeInTheDocument());
+ expect(screen.getByDisplayValue(/coop=invite1&role=guest/)).toBeInTheDocument();
+ const second = readyBoxhead(screen.getByTitle('Boxhead game'));
+ await waitFor(() => expect(second).toHaveBeenCalledWith(handshake, 'http://localhost:8000', expect.any(Array)));
+ expect(fetch.mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
+});
+
+it('gives the host a new invite link for a different friend without restarting the game', async () => {
+ const frame = await hostBoxhead();
+ const post = readyBoxhead(frame);
+ const handshakes = () => post.mock.calls.filter(([data]) => data.type === 'arcade-coop-host');
+ await waitFor(() => expect(handshakes()).toHaveLength(1));
+ const calls = (method, path) => fetch.mock.calls.filter(([url, options]) => options?.method === method && url.endsWith(path));
+ vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValueOnce();
+ fireEvent.click(screen.getByRole('button', {name: 'Copy invite link'}));
+ expect(screen.getByRole('button', {name: 'Link copied'})).toBeInTheDocument();
+
+ const renew = screen.getByRole('button', {name: 'New invite link'});
+ expect(renew).toHaveAttribute('data-slot', 'button');
+ expect(renew).toHaveAccessibleDescription(/disconnects/i);
+ renew.focus();
+ fireEvent.click(renew);
+ fireEvent.click(renew);
+ expect(await screen.findByDisplayValue(/coop=invite2&role=guest/)).toBeInTheDocument();
+ expect(screen.queryByDisplayValue(/coop=invite1/)).toBeNull();
+ // The new link has not been copied yet, and a keyboard user keeps their place.
+ expect(screen.getByRole('button', {name: 'Copy invite link'})).toBeInTheDocument();
+ expect(screen.getByRole('button', {name: 'New invite link'})).toHaveFocus();
+ expect(calls('POST', '/coop/rooms').map(([, options]) => JSON.parse(options.body))).toEqual(
+  [{game_id: 'boxhead-2play'}, {game_id: 'boxhead-2play'}]);
+ expect(calls('DELETE', '/coop/rooms/invite2')).toHaveLength(0);
+ await waitFor(() => expect(handshakes()).toHaveLength(2));
+ expect(screen.getByTitle('Boxhead game')).toBe(frame);
+});
+
+it('keeps the current invite link when a new one cannot be made', async () => {
+ await hostBoxhead();
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options) => url.endsWith('/coop/rooms')
+  ? {ok: false, status: 503, json: async () => ({detail: 'Co-op room limit reached'})} : base(url, options));
+ fireEvent.click(screen.getByRole('button', {name: 'New invite link'}));
+ expect(await screen.findByText('Co-op room limit reached')).toBeInTheDocument();
+ expect(screen.getByDisplayValue(/coop=invite1&role=guest/)).toBeInTheDocument();
+});
+
+it('closes the hosted room on leaving the game, but keeps it when the drawer closes', async () => {
+ await hostBoxhead();
+ fireEvent.click(screen.getByRole('button', {name: 'Close'}));
+ const closed = () => fetch.mock.calls.some(([url, options]) => url.endsWith('/coop/rooms/invite1') && options.method === 'DELETE');
+ expect(closed()).toBe(false);
+ fireEvent.click(screen.getByRole('button', {name: /All Games/}));
+ await waitFor(() => expect(closed()).toBe(true));
+});
+
+it('hosts, replaces, and closes Boxhead co-op rooms on CoopRoomDO when rooms/ticket returns worker mode', async () => {
+ const game = {id: 'boxhead-2play', title: 'Boxhead', kind: 'flash', coop: true};
+ shared.bundle = {installed: true, games: [game]};
+ const COOP_URL = 'https://arcade-rooms.cozycommons.dev/v1/coop/rooms';
+ let rooms = 0;
+ const base = fetch.getMockImplementation();
+ fetch.mockImplementation(async (url, options = {}) => {
+  if (url.endsWith('/sessions')) {
+   return {ok: true, json: async () => ({...game, id: 'run-w1', game: game.id})};
+  }
+  if (url.endsWith('/rooms/ticket') && options.method === 'POST') {
+   return {
+    ok: true,
+    json: async () => ({
+     mode: 'worker',
+     coop_url: COOP_URL,
+     ticket: 'rt1.worker.sig',
+     expires_at: Math.floor(Date.now() / 1000) + 1800,
+     ice_servers: [{urls: ['stun:stun.cloudflare.com:3478']}],
+    }),
+   };
+  }
+  if (url === COOP_URL && options.method === 'POST') {
+   const room = 'woroom' + ++rooms;
+   return {ok: true, status: 200, json: async () => ({room, game_id: game.id, host_name: 'Alice', signals: 0})};
+  }
+  if (url.startsWith(COOP_URL + '/') && options.method === 'DELETE') {
+   return {ok: true, status: 204, json: async () => ({})};
+  }
+  return base(url, options);
+ });
+ renderArcade('/arcade?game=boxhead-2play');
+ fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+ await screen.findByTitle('Boxhead game');
+ fireEvent.click(screen.getByRole('button', {name: 'Host Co-op'}));
+ fireEvent.click(screen.getByRole('button', {name: 'Open Co-op Room'}));
+ expect(await screen.findByDisplayValue(/coop=woroom1&role=guest/)).toBeInTheDocument();
+
+ // Never hit FastAPI /arcade/coop/rooms when worker mode is active.
+ expect(fetch.mock.calls.some(([url]) => url.endsWith('/arcade/coop/rooms'))).toBe(false);
+ const createCall = fetch.mock.calls.find(([url, opts]) => url === COOP_URL && opts?.method === 'POST');
+ expect(createCall[1].headers.Authorization).toBe('Bearer rt1.worker.sig');
+
+ // New invite link creates room 2 on Worker and deletes room 1 on Worker.
+ fireEvent.click(screen.getByRole('button', {name: 'New invite link'}));
+ expect(await screen.findByDisplayValue(/coop=woroom2&role=guest/)).toBeInTheDocument();
+ await waitFor(() => expect(fetch.mock.calls.some(([url, opts]) =>
+  url === `${COOP_URL}/woroom1` && opts?.method === 'DELETE' && opts?.headers?.Authorization === 'Bearer rt1.worker.sig'
+ )).toBe(true));
+
+ // Leaving game deletes room 2 on Worker.
+ fireEvent.click(screen.getByRole('button', {name: /All Games/}));
+ await waitFor(() => expect(fetch.mock.calls.some(([url, opts]) =>
+  url === `${COOP_URL}/woroom2` && opts?.method === 'DELETE' && opts?.headers?.Authorization === 'Bearer rt1.worker.sig'
+ )).toBe(true));
+});
+
 it('displays Mods & Previews recipes with TTL states and launches ready builds by pinned digest', async () => {
  const digest = 'a'.repeat(64);
  shared.bundle = {
@@ -1094,4 +1301,70 @@ it('offers a way back to live games when preview access is refused', async () =>
  const exit = await screen.findByRole('link', {name: 'Exit preview'});
  expect(exit).toHaveAttribute('href', '/arcade?game=sprint');
  expect(exit.closest('aside')).not.toHaveClass('commons-theme');
+});
+
+it('traps gamepad focus inside cabinet drawers and dismisses the refocus overlay on any gamepad A or Start', async () => {
+ const rafQueue = [];
+ let nowMs = 1000;
+ let pads = [{index: 0, id: 'Pad 1', connected: true, buttons: Array.from({length: 16}, () => ({pressed: false, value: 0})), axes: [0, 0, 0, 0]}];
+ const origGetGamepads = navigator.getGamepads;
+ Object.defineProperty(navigator, 'getGamepads', {configurable: true, value: () => pads});
+ const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { rafQueue.push(cb); return rafQueue.length; });
+ const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+ const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
+ const makePad = (index, pressed = {}) => ({
+  index, id: `Pad ${index + 1}`, connected: true,
+  buttons: Array.from({length: 16}, (_, i) => ({pressed: Boolean(pressed[i]), value: pressed[i] ? 1 : 0})),
+  axes: [0, 0, 0, 0],
+ });
+ const step = (dt = 200) => {
+  nowMs += dt;
+  const queued = rafQueue.splice(0, rafQueue.length);
+  act(() => { for (const cb of queued) cb(nowMs); });
+ };
+ try {
+  renderArcade();
+  const settingsBtn = await screen.findByRole('button', {name: 'Settings'});
+  fireEvent.click(settingsBtn);
+  const drawer = document.querySelector('.arcade-drawer');
+  expect(drawer).toBeTruthy();
+
+  // D-pad Down stays inside the drawer, and B closes it and restores focus to Settings toggle.
+  pads = [makePad(0, {13: true})];
+  step(200);
+  expect(drawer.contains(document.activeElement)).toBe(true);
+  pads = [makePad(0, {1: true})];
+  step(50);
+  expect(document.querySelector('.arcade-drawer')).toBeNull();
+  expect(settingsBtn).toHaveFocus();
+
+  // Start the game and trigger the refocus overlay while a header button holds focus.
+  pads = [makePad(0), null, makePad(2)];
+  fireEvent.click(await screen.findByRole('button', {name: 'Play'}));
+  const frame = await screen.findByTitle('Sprint game');
+  const focusGame = vi.spyOn(frame.contentWindow, 'focus').mockImplementation(() => {});
+  fireEvent(window, new MessageEvent('message', {origin: 'http://localhost:8000', source: frame.contentWindow, data: {type: 'arcade-input-ready'}}));
+  await waitFor(() => expect(focusGame).toHaveBeenCalled());
+  const modesBtn = screen.getByRole('button', {name: '← Modes'});
+  // The overlay shows just before its controller polling starts, which marks the page.
+  delete document.documentElement.dataset.couch;
+  modesBtn.focus();
+  await screen.findByRole('button', {name: /Click to keep playing/});
+  await waitFor(() => expect(document.documentElement.dataset.couch).toBe('true'));
+  focusGame.mockClear();
+
+  // Pad 2 (slot 3, not Pad 0) presses A -> dismisses refocus overlay & focuses game without clicking ← Modes!
+  step(50);
+  pads = [makePad(0), null, makePad(2, {0: true})];
+  step(50);
+  expect(focusGame).toHaveBeenCalled();
+  expect(document.activeElement).toBe(frame);
+  expect(screen.getByTitle('Sprint game')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('button', {name: /Click to keep playing/})).not.toBeInTheDocument());
+ } finally {
+  rafSpy.mockRestore();
+  cafSpy.mockRestore();
+  perfSpy.mockRestore();
+  Object.defineProperty(navigator, 'getGamepads', {configurable: true, value: origGetGamepads});
+ }
 });

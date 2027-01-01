@@ -1,14 +1,17 @@
 // A made-up Supabase Auth and Cozy API for two accounts, which can hold an answer until the test releases it.
 import {USER, reply} from './arcade-pages-api.mjs';
 
-export const ANN = {...USER, shelf: 'Bath Time', cartridge: 'Homebrew Quest'};
-export const BO = {...USER, id: '10000000-0000-4000-8000-000000000002', email: 'bo@example.test', user_metadata: {full_name: 'Bo Example'}, shelf: 'Snack Time', cartridge: 'Pocket Garden'};
+export const ANN = {...USER, shelf: 'Dino Eggs', cartridge: 'Homebrew Quest'};
+export const BO = {...USER, id: '10000000-0000-4000-8000-000000000002', email: 'bo@example.test', user_metadata: {full_name: 'Bo Example'}, shelf: 'Pizza Oven', cartridge: 'Pocket Garden'};
 const KIDS = [ANN.shelf, BO.shelf];
 const HOUR = 3600;
+// Supabase answers a refresh token used again this soon with the session it already gave out.
+const REUSE_MS = 10_000;
 
 export function authServer() {
   const owners = new Map();
   const refreshTokens = new Map();
+  const justUsed = new Map();
   const held = new Set();
   const server = {signingIn: ANN, refreshes: [], handle, hold, releaseAll: () => {for (const gate of held) gate.release();}, ownerOf: header => owners.get(header?.replace(/^Bearer /, ''))};
   let issued = 0;
@@ -47,9 +50,14 @@ export function authServer() {
 
     if (path === '/auth/v1/authorize') return send(302, 'text/plain', '', {Location: `${url.searchParams.get('redirect_to')}#${new URLSearchParams(issue(server.signingIn))}`});
     if (path === '/auth/v1/token') {
-      const owner = refreshTokens.get(body.refresh_token);
-      refreshTokens.delete(body.refresh_token);
-      return owner ? json({...issue(owner), user: owner}) : json({code: 400, error_code: 'refresh_token_already_used', msg: 'Invalid Refresh Token: Already Used'}, 400);
+      const token = body.refresh_token;
+      const owner = refreshTokens.get(token);
+      if (owner) {
+        refreshTokens.delete(token);
+        justUsed.set(token, {at: performance.now(), session: {...issue(owner), user: owner}});
+      }
+      const used = justUsed.get(token);
+      return used && performance.now() - used.at < REUSE_MS ? json(used.session) : json({code: 400, error_code: 'refresh_token_already_used', msg: 'Invalid Refresh Token: Already Used'}, 400);
     }
     if (path === '/auth/v1/logout') return send(204, 'text/plain');
     if (path.startsWith('/art/')) return send(200, 'image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg"/>');

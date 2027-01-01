@@ -51,8 +51,8 @@ export type Page = {
 };
 
 /** Whether someone saw a failure screen. A photo code is only made for one, so leaving with a code counts too. */
-export function sawFailure({ issue, shown, stuck, failed, trace }: Row) {
-  if (!trace || shown.surface === "api" || shown.error_class === "offline") return false;
+export function sawFailure({ issue, outcome, shown, stuck, failed, trace }: Row) {
+  if (!trace || shown.surface === "api" || shown.error_class === "offline" || outcome === "play_incident") return false;
   return stuck || failed || issue?.kind === "chunk" || issue?.kind === "integrity" || shown.photo_code !== null;
 }
 
@@ -120,6 +120,10 @@ export function dueAt({ count, told, tried_at: tried, failed_sends: failed, last
 }
 
 export const RELAY_URL = "https://api.cozycommons.dev/internal/perf/page";
+
+export function canRelay(error: string) {
+  return /^(?:timeout|network|invalid_receipt|http_429|http_5[0-9]{2})$/.test(error);
+}
 
 export async function signPage(key: string, envelope: object) {
   const encoder = new TextEncoder();

@@ -17,7 +17,7 @@ use crate::suphx_net::{from_logit, Concept, Probe, Rating, SuphxEval};
 mod advice;
 mod notes;
 
-pub use notes::{bot_note, BotNote};
+pub use notes::BotNote;
 
 const TOP_MOVES: usize = 4;
 /// A driver that moves the odds by less than this is noise.
@@ -271,16 +271,20 @@ fn cues(state: &GameState, me: usize, read: &OpponentRead, known: &[u16], neural
     out
 }
 
+/// Cards and plays `a` takes. Each Double The Rent is one more, but a No Mercy 2x Rent is a single card.
+pub(crate) fn cards_spent(s: &GameState, a: Action) -> usize {
+    match a {
+        Action::PlayRent { double_count, .. } if s.ruleset == Ruleset::Classic => 1 + double_count as usize,
+        _ => 1,
+    }
+}
+
 pub(crate) fn empties_hand(s: &GameState, a: Action) -> bool {
     if !matches!(s.decision, PendingDecision::MainTurn) || crate::apex::action_kind(s, a).is_none() {
         return false;
     }
-    let spent = match a {
-        Action::PlayPassGo { .. } | Action::PlayToughLuck { .. } => return false,
-        Action::PlayRent { double_count, .. } => 1 + double_count as usize,
-        _ => 1,
-    };
-    s.players[s.decision_player()].hand.len() == spent
+    !matches!(a, Action::PlayPassGo { .. } | Action::PlayToughLuck { .. })
+        && s.players[s.decision_player()].hand.len() == cards_spent(s, a)
 }
 
 /// The most valuable group one card short of a full set.
@@ -356,13 +360,22 @@ pub struct MoveLine {
 }
 
 #[derive(Clone, Debug)]
+pub struct HoldAdvice {
+    pub action_idx: usize,
+    pub win_prob: f64,
+    pub delta_wp: f64,
+    pub why: String,
+}
+
+#[derive(Clone, Debug)]
 pub struct CoachReport {
     pub source: &'static str,
     pub win_prob: f64,
     pub danger: &'static str,
     pub top_moves: Vec<MoveLine>,
-    /// Win odds lost by each legal move, or `None` if it was not looked at closely.
+    /// Win odds lost by each legal move, using the short evaluation outside the shortlist.
     pub move_deltas: Vec<Option<f64>>,
+    pub hold: Option<HoldAdvice>,
     pub opponent_radar: Vec<OpponentRead>,
     pub tip: String,
 }
@@ -383,7 +396,7 @@ impl CoachReport {
                 break;
             }
             if top_moves.iter().all(|m| m.label != label) {
-                let delta_wp = rating.move_wp[i] - rating.win_prob;
+                let delta_wp = coach.delta(i);
                 let (risk_level, risk_tags, if_blocked_wp) = coach.risks(i);
                 top_moves.push(MoveLine {
                     action_idx: i,
@@ -397,19 +410,25 @@ impl CoachReport {
                     risk_tags,
                     if_blocked_wp,
                     drivers: Vec::new(),
-                    tag: coach.tag(i),
+                    tag: coach.sharp_tag(legal[i]).unwrap_or_else(|| coach.tag(i)),
                     plan: Vec::new(),
                     contrast: None,
                 });
             }
         }
         coach.attribute(&mut top_moves);
-        let contrast = coach.contrast(&top_moves);
+        let contrast = coach.why_not(&top_moves);
         if let Some(best) = top_moves.first_mut() {
             (best.plan, best.contrast) = (coach.plan(best.action_idx), contrast);
         }
-        let delta = |&t: &usize| rating.deep[t].then(|| rating.move_wp[t] - rating.win_prob);
-        let move_deltas = rating.twin.iter().map(delta).collect();
+        let move_deltas = (0..legal.len()).map(|i| Some(coach.delta(i))).collect();
+        // End Turn already has the exact table evaluation even when it missed the search shortlist.
+        let hold = legal.iter().position(|&a| a == Action::EndTurn && state.plays_left > 0).map(|i| HoldAdvice {
+            action_idx: i,
+            win_prob: rating.move_wp[rating.twin[i]],
+            delta_wp: coach.delta(i),
+            why: coach.why(i),
+        });
         let danger = coach.danger();
         let tip = coach.tip(danger);
         Self {
@@ -418,6 +437,7 @@ impl CoachReport {
             danger,
             top_moves,
             move_deltas,
+            hold,
             opponent_radar: radar,
             tip,
         }
@@ -425,8 +445,12 @@ impl CoachReport {
 
     pub fn to_json(&self, names: &[String]) -> String {
         let deltas: Vec<String> = self.move_deltas.iter().map(|d| d.map_or("null".into(), json_f64)).collect();
+        let hold = self.hold.as_ref().map_or_else(|| "null".into(), |h| format!(
+            r#"{{"action_idx":{},"win_prob":{},"delta_wp":{},"why":{}}}"#,
+            h.action_idx, json_f64(h.win_prob), json_f64(h.delta_wp), json_str(&h.why)
+        ));
         format!(
-            r#"{{"source":{},"win_prob":{},"danger":{},"top_moves":{},"move_deltas":[{}],"opponent_radar":{},"tip":{}}}"#,
+            r#"{{"source":{},"win_prob":{},"danger":{},"top_moves":{},"move_deltas":[{}],"hold":{hold},"opponent_radar":{},"tip":{}}}"#,
             json_str(self.source),
             json_f64(self.win_prob),
             json_str(self.danger),
@@ -511,12 +535,15 @@ pub fn verdict(state: &GameState, legal: &[Action], rating: &Rating, played: usi
         return coach.why(rating.best);
     }
     let best = action_label(state, legal[rating.best], names);
-    if Grade::of(-lost) == Grade::Best {
-        return format!("As good as {best}. {}", coach.why(played));
+    let mut text = if Grade::of(-lost) == Grade::Best {
+        format!("As good as {best}. {}", coach.why(played))
+    } else {
+        format!("{best} would improve your win chance by {:.1}%. {}", 100.0 * lost, coach.why(rating.best))
+    };
+    if let Some(reason) = coach.sharp_reason(legal[rating.best], legal[played]) {
+        text += &format!(" {}.", sentence(&reason));
     }
-    let points = (100.0 * lost).round();
-    let s = if points == 1.0 { "" } else { "s" };
-    format!("{best} was better by {points:.0} point{s} of win odds. {}", coach.why(rating.best))
+    humanize(&text, names)
 }
 
 // ---------------------------------------------------------------------------
@@ -533,6 +560,10 @@ struct Coach<'a> {
 }
 
 impl Coach<'_> {
+    fn delta(&self, i: usize) -> f64 {
+        (self.rating.move_wp[self.rating.twin[i]] - self.rating.win_prob).min(0.0)
+    }
+
     fn no_mercy(&self) -> bool {
         self.state.ruleset == Ruleset::NoMercy
     }
@@ -639,7 +670,18 @@ impl Coach<'_> {
             out += &format!(" {} cannot pay it all from the Bank, so table cards start moving to you.", join(&boards));
         }
         if out.is_empty() {
-            out = " They can cover it with cash, so this mainly thins their Bank.".into();
+            let payers: Vec<usize> = targets.iter().copied().filter(|&t| self.bank(t) >= amount).collect();
+            if payers.len() < targets.len() {
+                let broke: Vec<&str> = targets.iter().filter(|t| !payers.contains(t)).map(|&t| self.name(t)).collect();
+                out += &format!(" {} {} nothing to pay with.", join(&broke), if broke.len() == 1 { "has" } else { "have" });
+            }
+            if let Some(&t) = payers.iter().min_by_key(|&&t| self.bank(t)) {
+                let bank = self.bank(t);
+                out += &match payers.len() {
+                    1 => format!(" {} has ${bank}M banked to cover it, which leaves about ${}M for the next charge.", self.name(t), bank.saturating_sub(amount)),
+                    _ => format!(" Cash covers it. {} is thinnest, going from ${bank}M to about ${}M.", self.name(t), bank.saturating_sub(amount)),
+                };
+            }
         }
         out
     }
@@ -654,7 +696,7 @@ impl Coach<'_> {
         if held + added >= size {
             let n = self.sets_of(self.me) + 1;
             let mut out = format!("Completes {}, your {} full set.", color_name(color), ordinal(n));
-            let steal = self.any(|r| r.steal_bomb.max(r.deal_breaker));
+            let steal = self.set_theft_odds();
             if n == 2 && steal >= 0.3 {
                 out += &format!(" It also paints a target on you: someone holds a steal {} of the time.", pct(steal));
             }
@@ -687,8 +729,7 @@ impl Coach<'_> {
             if shield >= 0.2 {
                 tags.push("JSN Risk");
                 risk = if shield >= 0.5 { 2 } else { 1 };
-                let cost = match a { Action::PlayRent { double_count, .. } => 1 + double_count, _ => 1 };
-                if s.active_player == self.me && s.plays_left <= cost {
+                if s.active_player == self.me && s.plays_left as usize <= cards_spent(s, a) {
                     tags.push("Last-Play Trap");
                     risk = 2;
                 } else if matches!(a, Action::PlayRent { .. } | Action::PlayBirthday { .. } | Action::PlayDebtCollector { .. })
@@ -706,8 +747,32 @@ impl Coach<'_> {
                 tags.push("Gives Up Action");
                 risk = if f[53] > 0.75 { 2 } else { 1 };
             }
+            Action::DiscardCard { .. } => {
+                let kind = self.card_of(a);
+                let prized = kind.is_some_and(|k| {
+                    matches!(k, CardKind::JustSayNo | CardKind::DealBreaker | CardKind::ToughLuck) || is_steal(k)
+                });
+                let delta = self.delta(i);
+                if prized || delta <= -0.06 {
+                    tags.push("Costly Discard");
+                    risk = 2;
+                } else if delta < -0.01 || kind.is_some_and(is_wild) {
+                    tags.push("Gives Up Options");
+                    risk = 1;
+                } else {
+                    tags.push("Spare Card");
+                }
+            }
+            Action::FlipWild { .. } if self.hides_set(i) => tags.push("Hides Set"),
+            Action::FlipWild { .. } if self.loses_buildings(a) => {
+                tags.push("Loses Buildings");
+                risk = 2;
+            }
             Action::PlayProperty { .. } | Action::FlipWild { .. } => {
-                let theft = if f[35] > 0.0 { self.any(|r| r.deal_breaker) } else { self.any(|r| r.steal_bomb) };
+                // A flip can finish a new set and break the old one, for a net change of zero.
+                let replaces = matches!(a, Action::FlipWild { from_color, card_idx, .. }
+                    if f[35] == 0.0 && self.breaks_set(from_color, card_idx));
+                let theft = if f[35] > 0.0 || replaces { self.set_theft_odds() } else { self.any(|r| r.steal_bomb) };
                 if theft >= 0.25 {
                     tags.push("Steal Risk");
                     risk = if theft > 0.6 { 2 } else { 1 };
@@ -753,8 +818,7 @@ impl Coach<'_> {
                     Concept::Blocks
                 } else { Concept::Theft },
             ];
-            for group in groups {
-                let masked = probe.without(group);
+            for (group, masked) in groups.into_iter().zip(probe.without_each(&groups)) {
                 let odds = r.masked_wp(self.state, &indices, &masked);
                 for (m, wp) in moves.iter_mut().zip(odds) {
                     let impact_wp = m.win_prob - wp;
@@ -781,7 +845,25 @@ impl Coach<'_> {
     }
 
     fn why(&self, index: usize) -> String {
-        humanize(&self.reason(index), &[])
+        let action = self.legal[index];
+        let mut out = self.reason(index);
+        if let Some(leader) = self.skips_leader(action).filter(|_| self.features(action)[36] <= 0.5) {
+            let leader = self.name(leader);
+            out += &match self.gains(action) {
+                Some(_) => format!(" It builds toward {} instead of policing {leader}.", self.goal()),
+                None => format!(" {leader} leads, but policing the leader with every attack costs 2 to 4 points of win rate at bigger tables."),
+            };
+        }
+        humanize(&out, &[])
+    }
+
+    /// Cards a Pass Go draws now. One that settles a debt never was in the hand.
+    fn pass_go_draw(&self) -> usize {
+        let played = !matches!(self.state.decision, PendingDecision::DebtCardPlay { .. }) as usize;
+        match self.no_mercy() {
+            true => (7 + played).saturating_sub(self.mine().hand.len()),
+            false => 2,
+        }
     }
 
     fn reason(&self, index: usize) -> String {
@@ -807,23 +889,60 @@ impl Coach<'_> {
             return format!("Lethal: if it lands you have three full sets.{}", self.shield_note(&attacked, None));
         }
         let body = match action {
-            Action::EndTurn => self.end_turn_note(),
+            Action::EndTurn => self.end_turn_note(self.delta(index)),
             Action::BankCard { hand_idx } => self.bank_note(kind(hand_idx)),
             Action::PlayProperty { hand_idx, color } => {
                 let mut out = self.set_note(color, 1);
+                if matches!(kind(hand_idx), Some(CardKind::DualWild(_, _))) && f[35] < 0.5 {
+                    out += " Flipping a wild is free on your turn, so the side you pick mainly sets which color sits exposed between turns.";
+                }
                 if self.no_mercy() && kind(hand_idx) == Some(CardKind::RainbowWild) && f[35] < 0.5 {
                     out += " Careful: Super Sly Deal sweeps every Rainbow Wild, whatever color is called.";
                 }
+                if f[35] < 0.5 {
+                    let steal = self.any(|r| r.steal_bomb);
+                    if steal >= 0.25 {
+                        let hold_wp = self.legal.iter().position(|&a| a == Action::EndTurn)
+                            .map(|end| self.rating.move_wp[self.rating.twin[end]]);
+                        match hold_wp {
+                            Some(hw) if self.rating.move_wp[index] > hw + 0.01 => {
+                                let edge = (self.rating.move_wp[index] - hw) * 100.0;
+                                out += &format!(
+                                    " Rivals have a {} steal threat, but laying it still beats holding by +{edge:.1}%.",
+                                    pct(steal)
+                                );
+                            }
+                            Some(hw) if hw >= self.rating.move_wp[index] - 0.01 => {
+                                out += &format!(
+                                    " Rivals have a {} steal threat here, so holding it in hand is safer.",
+                                    pct(steal)
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 out
+            }
+            Action::FlipWild { from_color, .. } if self.hides_set(index) => {
+                format!("Splitting your {} set keeps Deal Breaker from taking it between turns. You can flip the wild back for free next turn.", color_name(from_color))
+            }
+            Action::FlipWild { from_color, .. } if self.loses_buildings(action) => {
+                let buildings = if self.mine().buildings[from_color.idx()].len() > 1 { "House and Hotel" } else { "House" };
+                format!("Splitting {} discards your {buildings}. Flipping the wild back later cannot restore the buildings.", color_name(from_color))
             }
             Action::FlipWild { from_color, to_color, .. } => {
                 format!("Moving a wild is free. {} It leaves {}.", self.set_note(to_color, 1), color_name(from_color))
             }
             Action::PlayPassGo { .. } => {
-                let drawn = if self.no_mercy() { 7usize.saturating_sub(self.mine().hand.len() - 1) } else { 2 };
+                let drawn = self.pass_go_draw();
+                if matches!(self.state.decision, PendingDecision::DebtCardPlay { .. }) {
+                    return format!("Draws {} without using a play.", count(drawn, "card"));
+                }
                 let mut out = format!("Draws {drawn} card{} for one play.", if drawn == 1 { "" } else { "s" });
                 if self.state.plays_left > 1 {
-                    out += " Draw first, then choose your other plays with more to pick from.";
+                    let left = if self.state.plays_left == 2 { "last play" } else { "other 2 plays" };
+                    out += &format!(" Drawing first opens better combos before you commit your {left}.");
                 }
                 out
             }
@@ -831,7 +950,7 @@ impl Coach<'_> {
                 if self.state.plays_left <= 1 {
                     "Your last play becomes a whole new turn: 2 more cards and 3 more plays.".into()
                 } else {
-                    format!("Starts a new turn now, but throws away the {} plays you have left.", self.state.plays_left - 1)
+                    format!("Starts a new turn now, but throws away the {} you have left.", count(self.state.plays_left as usize - 1, "play"))
                 }
             }
             Action::PlayHouse { color, .. } => format!("Adds $3M rent to {}, and pays a bill for you later.", color_name(color)),
@@ -924,45 +1043,21 @@ impl Coach<'_> {
             Action::SettleDebt { hand_idx, debt_idx } => self.gift_note(index, kind(hand_idx), self.mine().debt_owed_to[debt_idx as usize] as usize),
             Action::AcceptEffect => self.accept_note(),
             Action::PlayJsn { .. } => self.refuse_note(),
-            Action::PayBank { bank_idx } => {
-                let card = self.state.catalog[self.mine().bank[bank_idx as usize] as usize].kind;
-                match card {
-                    CardKind::Money(_) => "Cash is the cheapest way to pay. Your properties stay on the table.".into(),
-                    _ => format!("Pays with the {} you banked. There is no change, so match the bill closely.", card_display_name(card)),
-                }
-            }
-            Action::PayProp { color, prop_idx } => {
-                if self.breaks_set(color, prop_idx) {
-                    format!("Breaks your full {} set. Only worth it if nothing else covers the bill.", color_name(color))
-                } else if self.mine().is_complete_set(color, &self.state.catalog) {
-                    format!("A spare: your {} set stays full without it.", color_name(color))
-                } else {
-                    format!("Gives up {} progress, but keeps your fuller sets together.", color_name(color))
-                }
-            }
-            Action::PayBuilding { color, .. } => format!("The building on {} pays the bill and the set survives.", color_name(color)),
+            Action::PayBank { .. } | Action::PayProp { .. } | Action::PayBuilding { .. } => self.payment_note(action),
             Action::PickMarketCrashProp { color, .. } => match self.state.decision {
                 PendingDecision::ChooseMarketCrashPick { victim, .. } => self.theft_note(victim, color),
                 _ => String::new(),
             },
-            Action::PickHeistCard { .. } => "Take the biggest bill: it also makes the next charge harder for them to cover.".into(),
-            Action::KeepTaxBank { .. } => "Keep the largest card, since everything else is gone either way.".into(),
-            Action::KeepRepossessionProp { color, .. } => {
-                format!("Keeping {} leaves the best base to rebuild from, and denies it to the attacker.", color_name(color))
-            }
-            Action::AssignToPlayer { target } | Action::AssignWithoutShack { target } => {
-                let t = target as usize;
-                if t == self.leader().0 && self.leader().1 > 0 {
-                    format!("Feeding {} is dangerous: nobody at the table has more full sets.", self.name(t))
-                } else {
-                    format!("{} gets the least out of this card.", self.name(t))
-                }
-            }
+            Action::PickHeistCard { .. }
+            | Action::KeepTaxBank { .. }
+            | Action::KeepRepossessionProp { .. }
+            | Action::AssignToPlayer { .. }
+            | Action::AssignWithoutShack { .. } => self.pick_facts(action).map_or_else(String::new, |facts| format!("This {facts}.")),
             Action::DiscardCard { hand_idx } => match kind(hand_idx) {
                 Some(k) if index == self.rating.best => {
-                    format!("{} does the least for you from here. Keep shields, steals and set finishers.", card_display_name(k))
+                    format!("The card you miss least: {}. Keep shields, steals and set finishers.", self.use_of(k).replacen("still adds", "only adds", 1))
                 }
-                Some(k) => format!("Gives up {}, which still had more to offer than your weakest card.", card_display_name(k)),
+                Some(k) => format!("Gives up a better card: {}.", self.use_of(k)),
                 None => String::new(),
             },
         };
@@ -972,24 +1067,37 @@ impl Coach<'_> {
         }
     }
 
-    fn end_turn_note(&self) -> String {
+    fn end_turn_note(&self, delta_wp: f64) -> String {
         let hand = self.mine().hand.len();
+        let plays = self.state.plays_left as usize;
+        let mut note = if plays == 0 {
+            let shield = if self.holds(CardKind::JustSayNo) > 0 { ", with a Just Say No ready" } else { "" };
+            format!(
+                "No plays left. You pass with {}, ${}M in the Bank and {}{shield}.",
+                self.full_sets(self.sets_of(self.me)), self.bank(self.me),
+                if hand == 0 { "an empty hand".into() } else { count(hand.min(7), "card") + " in hand" }
+            )
+        } else if delta_wp < -0.02 {
+            let best = self.aim(self.legal[self.rating.best]);
+            format!("Ending now wastes {} and costs you tempo. You can still {best} before your rivals act.", count(plays, "play"))
+        } else if self.holds(CardKind::JustSayNo) > 0 && self.sets_of(self.me) > 0 {
+            "Keeps your Just Say No behind the sets you have down.".into()
+        } else if hand == 0 {
+            "With an empty hand you draw five cards next turn.".into()
+        } else if !self.no_mercy() && self.state.num_players > 2 {
+            "Holding back keeps your properties safe until you can lay several together.".into()
+        } else if self.no_mercy() {
+            "Cards in hand stay out of reach of sweeps and Repossession, which only hit the table.".into()
+        } else {
+            "Saving your cards for next turn costs little here.".into()
+        };
         if hand > 7 {
-            return format!("You would have to discard {} card{} first.", hand - 7, if hand == 8 { "" } else { "s" });
+            note += &format!(" You would have to discard {} first.", count(hand - 7, "card"));
         }
-        if self.state.plays_left == 0 {
-            return "No plays left. Pass the turn.".into();
+        if self.no_mercy() && matches!(self.state.num_players, 3 | 4) && hand >= 4 && self.any(|r| r.tempo_bomb) >= 0.25 {
+            note += " Watch for Tough Luck. A rival could take every card of one type from your hand.";
         }
-        if self.holds(CardKind::JustSayNo) > 0 && self.sets_of(self.me) > 0 {
-            return "Keeps your Just Say No behind the sets you have down.".into();
-        }
-        if !self.no_mercy() && self.state.num_players > 2 {
-            return "Holding back is fine here: at Classic tables of three or more, waiting for one big turn beats laying everything down.".into();
-        }
-        if self.no_mercy() {
-            return "What is left in hand is worth more there than on the table, where sweeps and Repossession reach it.".into();
-        }
-        "Nothing left in hand improves the table. In a two-player Classic race, though, unused plays are usually lost tempo.".into()
+        note
     }
 
     fn bank_note(&self, kind: Option<CardKind>) -> String {
@@ -1077,10 +1185,10 @@ impl Coach<'_> {
     }
 
     fn strip_note(&self, target: usize, category: CardCategory) -> String {
-        let cards = self.state.players[target].hand.len();
+        let cards = count(self.state.players[target].hand.len(), "card");
         match category {
             CardCategory::Action => format!(
-                "Call Action: it takes every Just Say No, steal and rent out of {}'s {cards} cards. Champions call it 97% of the time.",
+                "Call Action: it takes every Just Say No, steal and rent out of {}'s {cards}. Champions call it 97% of the time.",
                 self.name(target)
             ),
             CardCategory::Property => format!(
@@ -1104,6 +1212,23 @@ impl Coach<'_> {
         self.breaks_set(from_color, card_idx) && self.features(a)[35] < 0.0
     }
 
+    fn set_theft_odds(&self) -> f64 {
+        if self.no_mercy() { self.steal_odds() } else { self.any(|r| r.deal_breaker) }
+    }
+
+    fn loses_buildings(&self, a: Action) -> bool {
+        let Action::FlipWild { from_color, card_idx, .. } = a else { return false };
+        !self.no_mercy() && !self.mine().buildings[from_color.idx()].is_empty() && self.breaks_set(from_color, card_idx)
+    }
+
+    fn hides_set(&self, i: usize) -> bool {
+        let a = self.legal[i];
+        self.rating.move_wp[i] >= self.rating.win_prob - 0.01
+            && self.flip_breaks_set(a)
+            && !self.loses_buildings(a)
+            && self.set_theft_odds() >= 0.15
+    }
+
     fn gift(&self, a: Action) -> Option<Gift> {
         Gift::of(self.state, a)
     }
@@ -1114,11 +1239,17 @@ impl Coach<'_> {
         let card = card_display_name(kind);
         let gift = self.gift(self.legal[index]).expect("a settlement");
         if gift.hits_you {
-            return format!("{who} must play {card} at once, and it can hurt you. Settle with something duller.");
+            let end = if index == self.rating.best { "Every other settlement costs you more." } else { "Settle with something duller." };
+            return format!("{who} must play {card} at once, and it can hurt you. {end}");
         }
         match kind {
+            _ if gift.finishes_set && index == self.rating.best => format!("{card} would finish a set for {who}, but every other settlement costs you more."),
             _ if gift.finishes_set => format!("{card} would finish a set for {who}. Settle with something duller."),
-            k if k.is_property_like() => format!("Settles the chip with {card}. Check that it does not finish a set for {who}."),
+            CardKind::Property(c) => format!(
+                "{who} has to play {card} at once. It puts them at {} of {} {}, so it finishes nothing.",
+                self.held_in(creditor, c) + 1, c.set_size(), color_name(c)
+            ),
+            k if k.is_property_like() => format!("Settles the chip with {card}, which finishes no set for {who}."),
             _ if gift.must_bank => {
                 let end = if self.costly_give(index) { "but you lose a card worth keeping" } else { "and you will not miss it" };
                 format!("{who} can only bank it, for ${}M, {end}.", self.bank_value_of(kind))
@@ -1144,15 +1275,30 @@ impl Coach<'_> {
         let Some((attacker, defender, stack, effect)) = self.pending() else { return String::new() };
         let what = self.effect_name(effect);
         if stack % 2 == 1 {
-            return format!("Lets the block on {what} stand and keeps your own Just Say No for defense.");
+            let end = match self.steal_looms() {
+                true => format!(": someone holds a property steal {} of the time", pct(self.steal_odds())),
+                false => " for a later attack".into(),
+            };
+            return format!("Lets the block on {what} stand and keeps your own Just Say No{end}.");
         }
         if defender != self.me {
             return format!("Not your fight: {what} hits {}, so save the shield.", self.name(defender));
         }
         if self.state.is_catastrophic_bomb(defender, effect) {
-            return format!("Letting {what} land costs a set or most of your board.");
+            return format!("Letting {what} land hurts: {}.", self.damage(attacker, effect));
         }
-        format!("You can live with {what} from {}. Save the shield for a steal that takes a set.", self.name(attacker))
+        let damage = sentence(&self.damage(attacker, effect));
+        let steal = pct(self.steal_odds());
+        if self.holds(CardKind::JustSayNo) == 0 {
+            return format!("{damage}.");
+        }
+        if !self.steal_looms() {
+            return format!("{damage}. The hit is small enough to take, and the shield stays in hand.");
+        }
+        if self.sets_of(self.me) >= 2 {
+            return format!("{damage}. Letting a small hit through saves your shield for a set steal, and someone holds one {steal} of the time.");
+        }
+        format!("{damage}. Save the shield for a bigger steal: someone holds one {steal} of the time.")
     }
 
     fn refuse_note(&self) -> String {
@@ -1170,6 +1316,10 @@ impl Coach<'_> {
             let p = self.read(attacker).jsn;
             if p >= 0.15 { format!(" {} can counter about {} of the time.", self.name(attacker), pct(p)) } else { String::new() }
         };
+        let damage = self.damage(attacker, effect);
+        if self.sets_of(self.me) >= 2 {
+            return format!("Stops {what}. With two sets on the board, blocking keeps your winning window open. Unblocked, {damage}.{counter}");
+        }
         let stakes = if self.state.is_catastrophic_bomb(defender, effect) {
             "This is the attack you were saving it for."
         } else if matches!(effect, PendingEffect::ToughLuck { category: CardCategory::Action }) {
@@ -1179,7 +1329,7 @@ impl Coach<'_> {
         } else {
             "Saving shields only for the biggest steals loses in every format, so a costly hit is worth a block."
         };
-        format!("Stops {what}. {stakes}{counter}")
+        format!("Stops {what}. Unblocked, {damage}. {stakes}{counter}")
     }
 
     fn tip(&self, danger: &str) -> String {
@@ -1234,9 +1384,1142 @@ impl Coach<'_> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Board facts behind a choice
+// ---------------------------------------------------------------------------
+
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
+fn sentence(clause: &str) -> String {
+    let mut chars = clause.chars();
+    chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// What one payment does to the payer.
+struct Payment {
+    worth: u32,
+    due: u32,
+    /// Costs a full set or a building, or finishes a set for the creditor.
+    hurts: bool,
+    /// The payer's only card of a color with no set in sight.
+    lone: Option<Color>,
+    /// A clause that follows "that" or a card name.
+    cost: String,
+}
+
+impl Payment {
+    fn covers(&self) -> bool {
+        self.worth >= self.due
+    }
+
+    fn left(&self) -> u32 {
+        self.due.saturating_sub(self.worth)
+    }
+
+    fn over(&self) -> u32 {
+        self.worth.saturating_sub(self.due)
+    }
+}
+
+impl Coach<'_> {
+    fn bank(&self, seat: usize) -> u32 {
+        self.state.players[seat].bank_value(&self.state.catalog)
+    }
+
+    fn held_in(&self, seat: usize, color: Color) -> usize {
+        self.state.players[seat].sets[color.idx()].len()
+    }
+
+    fn card_of(&self, a: Action) -> Option<CardKind> {
+        describe_action(self.state, a).card_id.map(|id| self.state.catalog[id as usize].kind)
+    }
+
+    fn title(&self, a: Action) -> String {
+        self.card_of(a).map_or("that card".into(), card_display_name)
+    }
+
+    /// Odds that some rival holds a card that steals properties.
+    fn steal_odds(&self) -> f64 {
+        self.any(|r| r.steal_bomb.max(r.deal_breaker))
+    }
+
+    /// Whether a property steal is likely enough to keep a shield for.
+    fn steal_looms(&self) -> bool {
+        self.steal_odds() >= 0.15
+    }
+
+    fn full_sets(&self, n: u8) -> String {
+        if n == 0 { "no full set".into() } else { count(n as usize, "full set") }
+    }
+
+    /// What one more card of `color` does for the player, as a clause that follows "this".
+    fn reach(&self, color: Color) -> String {
+        let (have, size) = (self.held_in(self.me, color), color.set_size());
+        match () {
+            _ if self.mine().is_complete_set(color, &self.state.catalog) => format!("only adds a spare {}", color_name(color)),
+            _ if have + 1 >= size && self.mine().has_non_rainbow_in(color, &self.state.catalog) => format!("completes your {}", color_name(color)),
+            _ if have + 1 >= size => format!("fills your {} group", color_name(color)),
+            _ => format!("takes your {} to {} of {size}", color_name(color), have + 1),
+        }
+    }
+
+    fn payment(&self, a: Action) -> Option<Payment> {
+        let PendingDecision::PayDebt { payer, creditor, amount, paid } = &self.state.decision else { return None };
+        let (payer, creditor) = (*payer, *creditor);
+        let cat = &self.state.catalog;
+        let mut after = self.state.clone();
+        let worth = after.hand_over(payer, creditor, a);
+        let (was, now) = (self.mine(), &after.players[payer]);
+        let (mut hurts, mut lone) = (false, None);
+        let mut cost = match a {
+            Action::PayBank { .. } => format!("takes your Bank from ${}M to ${}M", was.bank_value(cat), now.bank_value(cat)),
+            Action::PayProp { color, prop_idx } => {
+                let (name, had, size) = (color_name(color), was.sets[color.idx()].len(), color.set_size());
+                let building = was.buildings[color.idx()].len() > now.buildings[color.idx()].len();
+                let mut out = if self.breaks_set(color, prop_idx) {
+                    hurts = true;
+                    format!("breaks your full {name} set and leaves you with {}", self.full_sets(now.complete_sets_count(cat)))
+                } else if was.is_complete_set(color, cat) {
+                    format!("uses a spare {name} and the set stays full")
+                } else if had == 1 {
+                    lone = Some(color).filter(|_| !building);
+                    format!("gives up your only {name}, {} short of a set", count(size - 1, "card"))
+                } else {
+                    format!("drops {name} from {had} to {} of {size}", had - 1)
+                };
+                if building {
+                    hurts = true;
+                    out += " along with the building on it";
+                }
+                out
+            }
+            Action::PayBuilding { color, .. } => {
+                hurts = true;
+                let rent = |ps: &PlayerState| ps.rent_for_color(color, self.state.ruleset, cat);
+                let (name, card) = (color_name(color), self.title(a));
+                format!("takes the {card} off {name} and cuts its rent from ${}M to ${}M", rent(was), rent(now))
+            }
+            _ => return None,
+        };
+        if after.players[creditor].complete_sets_count(cat) > self.sets_of(creditor) {
+            hurts = true;
+            cost += &format!(", and it finishes a set for {}", self.name(creditor));
+        }
+        Some(Payment { worth, due: amount.saturating_sub(*paid) as u32, hurts, lone, cost })
+    }
+
+    /// Whether `a` settles the whole bill with one Bank card while a smaller one stays behind.
+    fn pays_in_one(&self, a: Action, p: &Payment) -> bool {
+        let Action::PayBank { bank_idx } = a else { return false };
+        let value = |id: u16| self.state.catalog[id as usize].bank_value as u32;
+        let mut others = self.mine().bank.iter().enumerate().filter(|&(i, _)| i != bank_idx as usize);
+        p.covers() && others.any(|(_, &id)| value(id) < p.due)
+    }
+
+    fn payment_note(&self, a: Action) -> String {
+        let Some(p) = self.payment(a) else { return String::new() };
+        let bank = self.bank(self.me);
+        let over = match p.over() {
+            0 => String::new(),
+            extra => format!(" It overpays by ${extra}M, and there is no change."),
+        };
+        match a {
+            Action::PayBank { .. } if self.pays_in_one(a, &p) => {
+                let rest = match self.mine().bank.len() - 1 {
+                    1 => "other bill".to_string(),
+                    n => format!("remaining {n} bills"),
+                };
+                format!("Pays the whole ${}M bill in one card, preserving your {rest} (${}M) for future debts.{over}", p.due, bank - p.worth)
+            }
+            Action::PayBank { .. } if p.covers() => {
+                let rest = if bank == p.worth { " and empties it".into() } else { format!(", which keeps ${}M", bank - p.worth) };
+                format!("Settles the ${}M bill from the Bank{rest}. Your properties stay on the table.{over}", p.due)
+            }
+            Action::PayBank { .. } if bank < p.due && self.mine().total_payable_value(&self.state.catalog) > bank => {
+                format!("Cash goes first: ${}M off the ${}M bill. Your Bank is ${}M short, so table cards follow.", p.worth, p.due, p.due - bank)
+            }
+            Action::PayBank { .. } => {
+                format!("Takes ${}M off the ${}M bill and leaves ${}M to pay. Your properties stay on the table.", p.worth, p.due, p.left())
+            }
+            Action::PayProp { color, prop_idx } if self.breaks_set(color, prop_idx) => {
+                format!("Breaks your full {} set. Only worth it if nothing else covers the bill.", color_name(color))
+            }
+            Action::PayProp { color, .. } if p.lone.is_some() && p.covers() && bank > 0 => {
+                format!(
+                    "Giving up a lone {}, still {} short of a set, settles the ${}M bill and keeps your ${bank}M Bank intact.{over}",
+                    color_name(color), count(color.set_size() - 1, "card"), p.due
+                )
+            }
+            _ if p.covers() => format!("Settles the ${}M bill, and it {}.{over}", p.due, p.cost),
+            _ => format!("Takes ${}M off the ${}M bill, and it {}.", p.worth, p.due, p.cost),
+        }
+    }
+
+    fn payment_reason(&self, a: Action, b: Action) -> Option<String> {
+        let (pa, pb) = (self.payment(a)?, self.payment(b)?);
+        let (card, due) = (self.title(a), pa.due);
+        let bank = self.bank(self.me);
+        let does = match () {
+            _ if pa.covers() => format!("{card} settles the bill without that"),
+            _ => format!("{card} takes ${}M off the bill first", pa.worth),
+        };
+        if pb.hurts && !pa.hurts {
+            return Some(format!("that {}, while {does}", pb.cost));
+        }
+        if let (Action::PayProp { color, .. }, Action::PayBank { .. }) = (a, b) {
+            if pa.lone.is_some() && pa.covers() {
+                return Some(format!("a lone {} settles the ${due}M bill and keeps your ${bank}M Bank intact", color_name(color)));
+            }
+        }
+        if self.pays_in_one(a, &pa) && !pb.covers() {
+            return Some(format!("that leaves ${}M still due, while {card} pays the whole ${due}M at once", pb.left()));
+        }
+        if pb.over() > pa.over() && pa.worth < pb.worth {
+            let end = match () {
+                _ if pa.covers() && pa.over() == 0 => format!("{card} settles it exactly"),
+                _ if pa.covers() => format!("{card} overpays by only ${}M", pa.over()),
+                _ => format!("{card} leaves just ${}M to find", pa.left()),
+            };
+            return Some(format!("that overpays by ${}M and you get no change, while {end}", pb.over()));
+        }
+        match (a, b) {
+            (Action::PayBank { .. }, Action::PayBank { .. }) if pa.worth > pb.worth => {
+                Some(format!("that leaves ${}M still due, against ${}M after {card}", pb.left(), pa.left()))
+            }
+            (Action::PayBank { .. }, Action::PayBank { .. }) if pa.worth < pb.worth => {
+                Some(format!("that takes your Bank down to ${}M, against ${}M after {card}", bank - pb.worth, bank - pa.worth))
+            }
+            (Action::PayBank { .. }, _) => Some(format!("that {}, while cash leaves the table alone", pb.cost)),
+            _ if pa.cost != pb.cost => Some(format!("that {}, while {card} {}", pb.cost, pa.cost)),
+            _ => None,
+        }
+    }
+
+    /// What a card in hand could still do, as a clause that starts with its name.
+    fn use_of(&self, kind: CardKind) -> String {
+        let name = card_display_name(kind);
+        let cat = &self.state.catalog;
+        let mine = self.mine();
+        let rent = |c: Color| mine.rent_for_color(c, self.state.ruleset, cat) as u32;
+        let doubles = matches!(kind, CardKind::DualDoubleRent(..) | CardKind::WildDoubleRent) as u32;
+        let charge = |best: u32| match best {
+            0 => format!("{name} charges nothing until you own a matching color"),
+            r => format!("{name} can still charge ${}M", r << doubles),
+        };
+        if kind.is_property_like() {
+            let open = |&c: &Color| kind.can_sit_on_color(c) && !mine.is_complete_set(c, cat);
+            let gap = |c: &Color| (c.set_size().saturating_sub(mine.sets[c.idx()].len()), c.set_size());
+            return match Color::ALL.into_iter().filter(open).min_by_key(gap) {
+                Some(c) if mine.sets[c.idx()].is_empty() => format!("{name} can still start {}", color_name(c)),
+                Some(c) => format!("{name} {}", self.reach(c).replacen("takes", "can take", 1).replacen("completes", "can complete", 1).replacen("fills", "can fill", 1)),
+                None => format!("{name} is a spare that can pay a bill"),
+            };
+        }
+        match kind {
+            CardKind::Money(v) => format!("{name} still adds ${v}M to your ${}M Bank", self.bank(self.me)),
+            CardKind::DualRent(a, b) | CardKind::DualDoubleRent(a, b) => charge(rent(a).max(rent(b))),
+            CardKind::WildRent | CardKind::WildDoubleRent => charge(Color::ALL.into_iter().map(rent).max().unwrap_or(0)),
+            CardKind::DoubleTheRent => format!("{name} still doubles a rent"),
+            CardKind::PassGo => format!("{name} still draws 2 cards for one play"),
+            CardKind::PassGoGoGo => format!("{name} still refills your hand for one play"),
+            CardKind::GoAgain => format!("{name} is a whole extra turn"),
+            CardKind::JustSayNo => format!("{name} still cancels the next attack on your {}", count(mine.total_properties(), "table card")),
+            CardKind::DealBreaker => match self.opponents().into_iter().find(|&seat| self.sets_of(seat) > 0) {
+                Some(seat) => format!("{name} can take a full set from {}", self.name(seat)),
+                None => format!("{name} takes the next full set a rival lays down"),
+            },
+            CardKind::DebtCollector => format!("{name} still collects $5M"),
+            CardKind::Yoink => format!("{name} still charges $10M"),
+            CardKind::ItsMyBirthday => format!("{name} still collects $2M from each rival"),
+            CardKind::SlyDeal | CardKind::ForcedDeal => format!("{name} can still take a loose property"),
+            CardKind::House | CardKind::Hotel if self.sets_of(self.me) == 0 => format!("{name} needs a full set and you have none"),
+            CardKind::House => format!("{name} adds $3M rent to a full set"),
+            CardKind::Hotel => format!("{name} adds $4M rent on top of a House"),
+            CardKind::Shack => format!("{name} adds $5M rent to any color"),
+            CardKind::ForcedDebt => format!("{name} still costs a rival a card"),
+            CardKind::Heist => format!("{name} takes a card from every rival Bank"),
+            CardKind::UnfairTrade => format!("{name} can still swap your ${}M Bank for a bigger one", self.bank(self.me)),
+            CardKind::TaxCollector => format!("{name} strips a rival Bank down to one card"),
+            CardKind::MarketCrash => format!("{name} takes a property from every rival"),
+            CardKind::SuperSlyDeal => format!("{name} sweeps a whole color off every rival table"),
+            CardKind::Repossession => format!("{name} cuts a rival to one property"),
+            CardKind::ToughLuck => format!("{name} strips a rival's hand of one kind of card"),
+            _ => format!("{name} is worth ${}M as cash", self.bank_value_of(kind)),
+        }
+    }
+
+    fn settle_reason(&self, a: Action, b: Action) -> Option<String> {
+        let creditor = |x: Action| match x {
+            Action::SettleDebt { debt_idx, .. } => Some(self.name(self.mine().debt_owed_to[debt_idx as usize] as usize)),
+            _ => None,
+        };
+        let (wa, wb) = (creditor(a)?, creditor(b)?);
+        let (ga, gb) = (self.gift(a)?, self.gift(b)?);
+        let (ka, kb) = (self.card_of(a)?, self.card_of(b)?);
+        let (na, nb) = (card_display_name(ka), card_display_name(kb));
+        let (va, vb) = (self.bank_value_of(ka), self.bank_value_of(kb));
+        let calm = match () {
+            _ if ga.must_bank => format!("{wa} can only bank {na} for ${va}M"),
+            _ if !ga.hits_you && !ga.finishes_set => format!("{na} neither attacks you nor finishes a set"),
+            _ if !ga.hits_you => format!("{na} cannot attack you"),
+            _ => format!("{na} finishes nothing for {wa}"),
+        };
+        Some(match () {
+            _ if gb.hits_you && !ga.hits_you => format!("{wb} must play {nb} at once and can aim it at you, while {calm}"),
+            _ if gb.finishes_set && !ga.finishes_set => format!("{nb} finishes a set for {wb}, while {calm}"),
+            _ if gb.must_bank && ga.must_bank && vb > va => {
+                format!("{wb} banks ${vb}M from it against ${va}M from {na}, and {}", self.use_of(kb))
+            }
+            _ if ka == kb => return None,
+            _ => format!("{}, while {}", self.use_of(kb), self.use_of(ka)),
+        })
+    }
+
+    /// What an attack on the player costs if it lands, as a clause.
+    fn damage(&self, attacker: usize, effect: &PendingEffect) -> String {
+        let cat = &self.state.catalog;
+        let (ps, bank) = (self.mine(), self.bank(self.me));
+        let all = ps.total_payable_value(cat);
+        let chip = self.no_mercy() && ps.debt_chips_available > 0;
+        let sets = self.sets_of(self.me);
+        match *effect {
+            PendingEffect::ChargeRent { amount }
+            | PendingEffect::DebtCollector { amount }
+            | PendingEffect::Birthday { amount }
+            | PendingEffect::Yoink { amount } => {
+                let bill = amount as u32;
+                match () {
+                    _ if bank >= bill => format!("your ${bank}M Bank covers the ${bill}M bill"),
+                    _ if all == 0 && chip => format!("you have nothing to pay ${bill}M with, so it costs a Debt Chip"),
+                    _ if all == 0 => "you have nothing on the table to lose".into(),
+                    _ if all < bill && chip => format!("a ${bill}M bill takes your whole ${all}M table and a Debt Chip"),
+                    _ if all <= bill => format!("a ${bill}M bill takes your whole ${all}M table"),
+                    _ => format!("your ${bank}M Bank is ${}M short of the ${bill}M bill, so properties have to move", bill - bank),
+                }
+            }
+            PendingEffect::SlyDeal { color, .. } => self.loses_one(color),
+            PendingEffect::ForcedDeal { my_color, target_color, .. } => {
+                format!("{} and leaves you one {} card", self.loses_one(target_color), color_name(my_color))
+            }
+            PendingEffect::DealBreaker { color } => {
+                format!("it takes your {} set and leaves you with {}", color_name(color), self.full_sets(sets.saturating_sub(1)))
+            }
+            PendingEffect::ForcedDebt => "it puts you in debt, and you hand over a card at the start of your next turn".into(),
+            PendingEffect::Heist => {
+                let top = ps.bank.iter().map(|&id| cat[id as usize].bank_value).max().unwrap_or(0);
+                format!("it takes one card, up to ${top}M, from your ${bank}M Bank")
+            }
+            PendingEffect::UnfairTrade => format!("it swaps your ${bank}M Bank for ${}M", self.bank(attacker)),
+            PendingEffect::TaxCollector => format!("it cuts your ${bank}M Bank down to one card"),
+            PendingEffect::MarketCrash if sets > 0 => format!("it takes one of your {} and can reach into a full set", count(ps.total_properties(), "table card")),
+            PendingEffect::MarketCrash => format!("it takes one of your {}", count(ps.total_properties(), "table card")),
+            PendingEffect::SuperSlyDeal { color } => {
+                let hits = |c: &Color| ps.sets[c.idx()].iter().filter(|&&id| cat[id as usize].kind.can_sit_on_color(color)).count();
+                let cards: usize = Color::ALL.iter().map(hits).sum();
+                let full = Color::ALL.iter().any(|c| hits(c) > 0 && ps.is_complete_set(*c, cat));
+                format!("it sweeps {} off your table{}", count(cards, "card"), if full { ", some from a full set" } else { "" })
+            }
+            PendingEffect::Repossession => {
+                format!("it cuts your {} to one", count(ps.total_properties(), "table card"))
+            }
+            PendingEffect::ToughLuck { category } => {
+                let lost = ps.hand.iter().filter(|&&id| cat[id as usize].kind.category() == category).count();
+                format!("it takes {} from your hand", count(lost, "card"))
+            }
+        }
+    }
+
+    fn loses_one(&self, color: Color) -> String {
+        let (had, size) = (self.held_in(self.me, color), color.set_size());
+        match () {
+            _ if had > size => format!("it only takes a spare {}", color_name(color)),
+            _ if had == 1 => format!("it takes your only {}", color_name(color)),
+            _ => format!("it drops your {} from {had} to {} of {size}", color_name(color), had.saturating_sub(1)),
+        }
+    }
+
+    fn shield_reason(&self, b: Action) -> Option<String> {
+        let (attacker, defender, stack, effect) = self.pending()?;
+        let two_sets = self.sets_of(self.me) >= 2;
+        let (steal, looms) = (pct(self.steal_odds()), self.steal_looms());
+        let name = self.effect_name(effect);
+        let what = name.split(" (").next().unwrap_or(&name);
+        let spare = self.holds(CardKind::JustSayNo);
+        match b {
+            Action::PlayJsn { .. } if stack % 2 == 1 => {
+                let left = if spare <= 1 { "no shield".into() } else { count(spare - 1, "shield") };
+                let end = if looms { format!(", and someone holds a property steal {steal} of the time") } else { " for a later attack".into() };
+                Some(format!("winning back {what} leaves you {left}{end}"))
+            }
+            Action::PlayJsn { .. } if defender != self.me => {
+                Some(format!("{what} hits {}, and your own {} need the shield", self.name(defender), count(self.mine().total_properties(), "table card")))
+            }
+            Action::PlayJsn { .. } if !looms => Some(format!("{}, which is not worth a shield", self.damage(attacker, effect))),
+            Action::PlayJsn { .. } if two_sets => {
+                Some(format!("{}, and your two sets need the shield more: someone holds a property steal {steal} of the time", self.damage(attacker, effect)))
+            }
+            Action::PlayJsn { .. } => {
+                Some(format!("{}, and someone holds a property steal {steal} of the time", self.damage(attacker, effect)))
+            }
+            Action::AcceptEffect if stack % 2 == 0 && defender == self.me && two_sets => {
+                Some(format!("{}, and with two sets down a block keeps your winning window open", self.damage(attacker, effect)))
+            }
+            Action::AcceptEffect if stack % 2 == 0 && defender == self.me => Some(self.damage(attacker, effect)),
+            _ => None,
+        }
+    }
+
+    /// Where a wild goes and what it leaves, as a clause that follows "that".
+    fn flip_cost(&self, from: Color, to: Color) -> String {
+        let (had, size) = (self.held_in(self.me, from), from.set_size());
+        let gain = match self.held_in(self.me, to) + 1 {
+            n if n > to.set_size() => format!("to add a spare {}", color_name(to)),
+            n => format!("to put {} at {n} of {}", color_name(to), to.set_size()),
+        };
+        match () {
+            _ if had > size => format!("moves a spare wild off {} {gain}", color_name(from)),
+            _ if had == 1 => format!("takes your only {} {gain}", color_name(from)),
+            _ => format!("takes {} from {had} to {} of {size} {gain}", color_name(from), had.saturating_sub(1)),
+        }
+    }
+
+    fn goal(&self) -> &'static str {
+        if self.sets_of(self.me) == 2 { "your own third set" } else { "your own sets" }
+    }
+
+    /// The color a move adds to for the player who makes it.
+    fn gains(&self, a: Action) -> Option<Color> {
+        match a {
+            Action::PlayProperty { color, .. }
+            | Action::FlipWild { to_color: color, .. }
+            | Action::PlaySlyDeal { color, .. }
+            | Action::PlayDealBreaker { color, .. }
+            | Action::PlaySuperSlyDeal { color, .. }
+            | Action::PlayForcedDeal { target_color: color, .. } => Some(color),
+            _ => None,
+        }
+    }
+
+    fn sole_target(&self, a: Action) -> Option<usize> {
+        let hits = attack_targets(self.state, a);
+        let mut seats = (0..self.state.num_players).filter(|&seat| hits[seat]);
+        seats.next().filter(|_| seats.next().is_none())
+    }
+
+    /// The most a charge can bring in from the players it hits.
+    fn takes_in(&self, a: Action) -> Option<u32> {
+        let bill = self.bill(a)?;
+        let hits = attack_targets(self.state, a);
+        let worth = |s: usize| self.state.players[s].total_payable_value(&self.state.catalog).min(bill);
+        Some((0..self.state.num_players).filter(|&s| hits[s]).map(worth).sum())
+    }
+
+    /// Whether two attacks leave no other reason on the table: the same target, or none singled out.
+    fn steady(&self, a: Action, b: Action) -> bool {
+        self.sole_target(a) == self.sole_target(b) || self.sole_target(a).is_none() || self.sole_target(b).is_none()
+    }
+
+    /// Whether `a` hits one player while someone else at a bigger table has more full sets.
+    fn skips_leader(&self, a: Action) -> Option<usize> {
+        let target = self.sole_target(a).filter(|_| self.state.num_players > 2)?;
+        let (leader, sets) = self.leader();
+        (sets > self.sets_of(target)).then_some(leader)
+    }
+
+    fn main_turn_reason(&self, a: Action, b: Action) -> Option<String> {
+        let cat = &self.state.catalog;
+        let bank = self.bank(self.me);
+        let classic_table = !self.no_mercy() && self.state.num_players > 2;
+        let completes = |x: Action| self.features(x)[35] >= 1.0;
+        if let Action::FlipWild { from_color, to_color, .. } = b {
+            if self.flip_breaks_set(b) && !self.flip_breaks_set(a) {
+                return Some(format!("that breaks your full {} set to put {} at {} of {}", color_name(from_color),
+                    color_name(to_color), self.held_in(self.me, to_color) + 1, to_color.set_size()));
+            }
+        }
+        if let Some(color) = self.gains(a).filter(|_| completes(a) && !completes(b)) {
+            let n = (self.sets_of(self.me) + 1).min(3);
+            let rent = color.base_rent(color.set_size());
+            return Some(format!("a full {} set gives you {n} of the 3 you need and charges ${rent}M", color_name(color)));
+        }
+        if let Action::FlipWild { from_color, to_color, .. } = b {
+            let steal = self.steal_odds();
+            let cost = self.flip_cost(from_color, to_color);
+            return Some(match a {
+                Action::EndTurn if completes(b) && steal >= 0.25 => {
+                    format!("a finished {} set is a target, and someone holds a property steal {} of the time", color_name(to_color), pct(steal))
+                }
+                Action::EndTurn => format!("that {cost}"),
+                Action::FlipWild { to_color: x, .. } => format!("that {cost}, while this {}", self.reach(x)),
+                Action::PlayGoAgain { .. } => format!("that {cost}, while a new turn brings 2 cards and 3 more plays"),
+                _ => format!("that {cost}, and flips stay free after this play"),
+            });
+        }
+        if let Action::FlipWild { to_color, .. } = a {
+            return Some(format!("moving the wild first is free and {}", self.reach(to_color)));
+        }
+        if b == Action::EndTurn {
+            return match a {
+                Action::PlayProperty { color, .. } => Some(format!("that wastes a play, and this one {}", self.reach(color))),
+                Action::BankCard { .. } => {
+                    let after = bank + self.bank_value_of(self.card_of(a)?);
+                    Some(format!("that wastes a play, and this one takes your Bank from ${bank}M to ${after}M"))
+                }
+                _ => None,
+            };
+        }
+        if a == Action::EndTurn {
+            let kind = self.card_of(b)?;
+            return match b {
+                Action::PlayProperty { .. } if self.steal_odds() >= 0.25 => None,
+                Action::PlayProperty { .. } if classic_table => {
+                    Some("at Classic tables of three or more, laying everything down costs about 2 points of win rate".into())
+                }
+                Action::BankCard { .. } if matches!(kind, CardKind::Money(_)) => None,
+                Action::BankCard { .. } => Some(self.use_of(kind)),
+                _ => Some(format!("{} on a later turn", self.use_of(kind))),
+            };
+        }
+        if matches!(a, Action::PlayPassGo { .. }) && self.state.plays_left > 1 {
+            let left = if self.state.plays_left == 2 { "last play" } else { "other 2 plays" };
+            let drawn = self.pass_go_draw();
+            return Some(format!("drawing {} first opens better combos before you commit your {left}", count(drawn, "card")));
+        }
+        if matches!((a, b), (Action::BankCard { .. }, Action::PlayProperty { .. })) && bank < 5 && Phase::of(self.state, self.me).opening {
+            return Some(format!("your Bank is only ${bank}M, and banking early builds a cash buffer against doubled rent"));
+        }
+        let (card, other) = (describe_action(self.state, a).card_id, describe_action(self.state, b).card_id);
+        if let (Some(x), Some(y), true) = (self.takes_in(a), self.takes_in(b), self.steady(a, b)) {
+            if x > y {
+                return Some(format!("this can collect ${x}M against ${y}M"));
+            }
+            if card != other {
+                return Some(format!("this can collect ${x}M now, and {}", self.use_of(self.card_of(b)?)));
+            }
+        }
+        if card != other {
+            return None;
+        }
+        let (ta, tb) = (self.sole_target(a)?, self.sole_target(b)?);
+        let (na, nb) = (self.name(ta), self.name(tb));
+        if ta == tb {
+            let (x, y) = (self.gains(a)?, self.gains(b)?);
+            return (x != y).then(|| format!("that {}, while this {}", self.reach(y), self.reach(x)));
+        }
+        if self.sets_of(ta) >= self.sets_of(tb) {
+            return None;
+        }
+        if let Some(color) = self.gains(a) {
+            return Some(format!("this {}, which builds toward {} faster than policing {nb}", self.reach(color), self.goal()));
+        }
+        let pays = |seat: usize| self.bill(a).map(|bill| self.state.players[seat].total_payable_value(cat).min(bill));
+        match (pays(ta)?, pays(tb)?) {
+            (x, y) if x > y => Some(format!("{na} can pay ${x}M of it and {nb} only ${y}M")),
+            _ => Some(format!("{nb} leading is not enough: aiming every attack at the leader costs 2 to 4 points of win rate")),
+        }
+    }
+
+    /// What a pick or a hand-off gets, as a clause that follows "that".
+    fn pick_facts(&self, a: Action) -> Option<String> {
+        let cat = &self.state.catalog;
+        let value = |id: u16| cat[id as usize].bank_value;
+        match (&self.state.decision, a) {
+            (PendingDecision::ChooseMarketCrashPick { victim, .. }, Action::PickMarketCrashProp { color, prop_idx }) => {
+                let mut after = self.state.clone();
+                after.step(a);
+                let (was, now) = (self.mine(), &after.players[self.me]);
+                let grew = Color::ALL.into_iter().find(|c| now.sets[c.idx()].len() > was.sets[c.idx()].len())?;
+                let mut out = self.reach(grew);
+                if self.state.players[*victim].breaks_set(color, prop_idx as usize, cat) {
+                    out += &format!(" and breaks {}'s full {} set", self.name(*victim), color_name(color));
+                }
+                Some(out)
+            }
+            (PendingDecision::ChooseHeistPick { victim, .. }, Action::PickHeistCard { bank_idx }) => {
+                let worth = value(self.state.players[*victim].bank[bank_idx as usize]) as u32;
+                Some(format!("takes ${worth}M and leaves {} with ${}M", self.name(*victim), self.bank(*victim) - worth))
+            }
+            (PendingDecision::ChooseTaxKeep { .. }, Action::KeepTaxBank { bank_idx }) => {
+                let kept = value(self.mine().bank[bank_idx as usize]);
+                Some(format!("keeps ${kept}M of your ${}M Bank", self.bank(self.me)))
+            }
+            (PendingDecision::ChooseRepossessionKeep { .. }, Action::KeepRepossessionProp { color, .. }) => {
+                let more = count(color.set_size() - 1, "card");
+                Some(format!("leaves you {}, {more} short of a set and worth ${}M", color_name(color), color.prop_value()))
+            }
+            (PendingDecision::AssignTaxCard { card_id, .. }, Action::AssignToPlayer { target }) => {
+                let t = target as usize;
+                Some(format!("lifts {} from ${}M to ${}M with {}", self.name(t), self.bank(t), self.bank(t) + value(*card_id) as u32, self.full_sets(self.sets_of(t))))
+            }
+            (PendingDecision::AssignRepossessionCard { card_id, .. }, Action::AssignToPlayer { target } | Action::AssignWithoutShack { target }) => {
+                let t = target as usize;
+                let best = match cat[*card_id as usize].kind {
+                    CardKind::Property(c) => format!("puts {} at {} of {} {}", self.name(t), self.held_in(t, c) + 1, c.set_size(), color_name(c)),
+                    _ => format!("gives {} a wild on top of {}", self.name(t), count(self.state.players[t].total_properties(), "table card")),
+                };
+                Some(format!("{best} with {} down", self.full_sets(self.sets_of(t))))
+            }
+            _ => None,
+        }
+    }
+
+    /// The runner-up's cost in board terms, or `None` where the plain comparison already names one.
+    fn sharp_reason(&self, a: Action, b: Action) -> Option<String> {
+        if let Some(reason) = self.wild_trade_off(a, b) {
+            return Some(reason);
+        }
+        match &self.state.decision {
+            PendingDecision::PayDebt { .. } => self.payment_reason(a, b),
+            PendingDecision::RespondJsn { .. } => self.shield_reason(b),
+            PendingDecision::Discard { .. } => {
+                let (ka, kb) = (self.card_of(a)?, self.card_of(b)?);
+                (ka != kb).then(|| format!("{}, while {}", self.use_of(kb), self.use_of(ka)))
+            }
+            PendingDecision::MainTurn => match (a, b) {
+                (Action::SettleDebt { .. }, Action::SettleDebt { .. }) => self.settle_reason(a, b),
+                _ => self.main_turn_reason(a, b),
+            },
+            PendingDecision::DebtCardPlay { .. } => None,
+            _ => {
+                let (x, y) = (self.pick_facts(a)?, self.pick_facts(b)?);
+                let (na, nb) = (self.title(a), self.title(b));
+                let cash = matches!(a, Action::PickHeistCard { .. } | Action::KeepTaxBank { .. });
+                match (self.card_of(a), self.card_of(b)) {
+                    (Some(ka), Some(kb)) if cash && self.bank_value_of(ka) != self.bank_value_of(kb) => {
+                        Some(format!("it is worth ${}M against ${}M for {na}", self.bank_value_of(kb), self.bank_value_of(ka)))
+                    }
+                    (Some(CardKind::DualWild(p, q)), Some(CardKind::Property(_))) if x == y => {
+                        Some(format!("{na} can move between {} and {}, and {nb} cannot", color_name(p), color_name(q)))
+                    }
+                    _ => (x != y).then(|| format!("that {y}, while this {x}")),
+                }
+            }
+        }
+    }
+
+    /// The contrast with its reason sharpened, unless the best move is about winning this turn.
+    fn why_not(&self, moves: &[MoveLine]) -> Option<String> {
+        let plain = self.contrast(moves)?;
+        let [best, next, ..] = moves else { return Some(plain) };
+        let i = best.action_idx;
+        let winning = best.tag == "Win Now" || self.rating.lethal.is_some_and(|(j, p)| j == self.rating.twin[i] && p >= 0.2);
+        let sharp = self.sharp_reason(self.legal[i], self.legal[next.action_idx]).filter(|_| !winning);
+        match (sharp, plain.split_once(", but ")) {
+            (Some(reason), Some((opening, _))) => Some(humanize(&format!("{opening}, but {reason}."), &[])),
+            _ => {
+                let hits = attack_targets(self.state, self.legal[i]);
+                let shield = 1.0 - self.radar.iter().filter(|r| hits[r.seat]).map(|r| 1.0 - r.jsn).product::<f64>();
+                let bait = format!("can draw out the Just Say No someone holds {} of the time", pct(shield));
+                Some(plain.replacen("can draw out a Just Say No", &bait, 1))
+            }
+        }
+    }
+
+    fn sharp_tag(&self, a: Action) -> Option<&'static str> {
+        let p = self.payment(a)?;
+        match a {
+            Action::PayBank { .. } if self.pays_in_one(a, &p) => Some("One Card"),
+            Action::PayProp { .. } if p.lone.is_some() && p.covers() && !p.hurts && self.bank(self.me) > 0 => Some("Lone Property"),
+            _ => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Notes on a rival's move
+// ---------------------------------------------------------------------------
+
+/// `None` for routine steps. Reads only the played card and the public table.
+pub fn bot_note(state: &GameState, action: Action, names: &[String]) -> Option<BotNote> {
+    let mut note = notes::bot_note(state, action, names)?;
+    if let Some(why) = note_facts(state, action, names, &note.why) {
+        note.why = humanize(&why, names);
+    }
+    Some(note)
+}
+
+fn note_facts(state: &GameState, action: Action, names: &[String], plain: &str) -> Option<String> {
+    let cat = &state.catalog;
+    let seat = state.decision_player();
+    let ps = &state.players[seat];
+    let sets = |s: usize| state.players[s].complete_sets_count(cat);
+    let who = |s: usize| if s == 0 { "you" } else { names[s].as_str() };
+    let whose = |s: usize| if s == 0 { "your".to_string() } else { format!("{}'s", names[s]) };
+    let rivals = || (0..state.num_players).filter(move |&s| s != seat);
+    if let PendingDecision::DebtCardPlay { debtor, .. } = &state.decision {
+        let start = format!("This card paid off {} Debt Chip and had to be played at once", whose(*debtor));
+        return Some(match action {
+            Action::BankCard { hand_idx } => {
+                let value = cat[card_for_hand_slot(state, seat, hand_idx)? as usize].bank_value;
+                format!("{start}, so it adds ${value}M to the Bank.")
+            }
+            Action::PlayProperty { color, .. } => {
+                format!("{start}. It takes {} to {} of {}.", color_name(color), ps.sets[color.idx()].len() + 1, color.set_size())
+            }
+            _ => match advice::bill(state, action) {
+                Some(bill) => format!("{start}, so it charges ${bill}M."),
+                None => format!("{start}."),
+            },
+        });
+    }
+    Some(match action {
+        Action::PlayProperty { color, .. } if ps.sets[color.idx()].is_empty() => {
+            let (left, rent) = (color.set_size() - 1, color.base_rent(color.set_size()));
+            format!("Starts {}: {left} more to a full set that charges ${rent}M.", color_name(color))
+        }
+        Action::PlayPassGo { .. } => {
+            let held = ps.hand.len().saturating_sub(1);
+            let drawn = if state.ruleset == Ruleset::NoMercy { 7usize.saturating_sub(held) } else { 2 };
+            match state.plays_left {
+                0 | 1 => format!("Uses the last play to go from {} to {} for next turn.", count(held, "card"), held + drawn),
+                n => format!("Draws {} first, with {} left to use them.", count(drawn, "card"), count(n as usize - 1, "play")),
+            }
+        }
+        Action::SettleDebt { hand_idx, debt_idx } => {
+            let creditor = *ps.debt_owed_to.get(debt_idx as usize)? as usize;
+            let card = &cat[card_for_hand_slot(state, seat, hand_idx)? as usize];
+            let gift = Gift::of(state, action)?;
+            let end = match () {
+                _ if gift.must_bank => format!("can only be banked for ${}M", card.bank_value),
+                _ if gift.hits_you => format!("can be aimed straight back at {}", who(seat)),
+                _ if gift.finishes_set => "finishes a set".to_string(),
+                _ => "has to be played at once but attacks nobody".to_string(),
+            };
+            format!("Clears the Debt Chip owed to {}. {} {end}.", who(creditor), card_display_name(card.kind))
+        }
+        Action::PlayMarketCrash { .. } => {
+            let hit = rivals().filter(|&s| state.players[s].total_properties() > 0).count();
+            let full: usize = rivals().map(|s| sets(s) as usize).sum();
+            let reach = if full > 0 { format!(", with {} in reach", count(full, "full set")) } else { String::new() };
+            format!("Takes one property from {}{reach}.", count(hit, "rival table"))
+        }
+        Action::PlayHeist { .. } => {
+            let banks: Vec<u32> = rivals().map(|s| state.players[s].bank_value(cat)).filter(|&v| v > 0).collect();
+            format!("Takes a card from {} holding ${}M, so the next charge is harder to cover.", count(banks.len(), "rival Bank"), banks.iter().sum::<u32>())
+        }
+        Action::PlayJsn { .. } if sets(seat) >= 2 => {
+            format!("{plain} With two sets on the board, blocking keeps the winning window open.")
+        }
+        Action::PlaySlyDeal { target, .. } | Action::PlayForcedDeal { target, .. } | Action::PlayDealBreaker { target, .. } => {
+            let leader = rivals().max_by_key(|&s| sets(s)).filter(|&s| sets(s) > sets(target as usize))?;
+            format!("{plain} Growing its own sets comes before policing {} {}.", whose(leader), count(sets(leader) as usize, "full set"))
+        }
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::puzzles::Board;
+    use crate::rng::Rng;
+    use crate::suphx_net::{tests::synthetic_model, DealFishBot, Quant, SuphxNet};
+    use std::sync::Arc;
+
+    fn table(players: usize) -> Vec<String> {
+        ["You", "Juniper", "Clover", "Poppy"][..players].iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Runs `check` with the coach at `state` and a finder for legal moves by label.
+    fn coached(state: &GameState, check: impl Fn(&Coach, &dyn Fn(&str) -> usize)) {
+        let (legal, names) = (state.legal_actions(), table(state.num_players));
+        let rating = DealFishBot::new("coach", None, ApexBot::new("planner", 0)).rate(state, &legal, &[]);
+        let me = state.decision_player();
+        let radar = opponent_radar(state, me, None);
+        let coach = Coach { state, me, names: &names, radar: &radar, rating: &rating, legal: &legal };
+        let find = |label: &str| {
+            let at = legal.iter().position(|&a| action_label(state, a, &names).contains(label));
+            at.unwrap_or_else(|| panic!("no {label}"))
+        };
+        check(&coach, &find);
+    }
+
+    fn owes(board: Board, amount: u8) -> GameState {
+        let mut state = board.hidden(1, 5).done();
+        state.active_player = 1;
+        state.decision = PendingDecision::PayDebt { payer: 0, creditor: 1, amount, paid: 0 };
+        state
+    }
+
+    fn attacked(board: Board, effect: PendingEffect) -> GameState {
+        let mut state = board.hidden(1, 5).done();
+        state.active_player = 1;
+        state.decision = PendingDecision::RespondJsn { attacker: 1, defender: 0, whose_turn: 0, jsn_count: 0, passed: 0, effect };
+        state
+    }
+
+    fn has(text: &str, parts: &[&str]) {
+        assert!(parts.iter().all(|part| text.contains(part)), "{text:?} lacks one of {parts:?}");
+    }
+
+    #[test]
+    fn ending_early_and_banking_defenses_have_costs_even_outside_the_shortlist() {
+        use CardKind::*;
+        use Color::*;
+        let hand = [JustSayNo, DealBreaker, RainbowWild, Property(DarkBlue), Property(Green), Money(10), PassGo];
+        // Five winning plays leave End Turn outside the top five. A rival can also finish next turn.
+        let state = Board::new(Ruleset::Classic, 3).props(0, Brown, 2).props(0, Utility, 2)
+            .props(0, DarkBlue, 1).props(0, Green, 2).props(0, Red, 2)
+            .props(1, Pink, 3).props(1, Orange, 3).props(1, Yellow, 2).props(1, LightBlue, 2)
+            .hand(0, &hand).hidden(1, 5).hidden(2, 5).turn(10, 1).done();
+        coached(&state, |coach, find| {
+            let r = coach.rating;
+            let end = find("End Turn");
+            assert!(!r.deep[end]);
+            let report = CoachReport::new(&state, coach.legal, r, coach.names);
+            assert!(report.top_moves.iter().all(|m| m.action_idx != end));
+            for (i, delta) in report.move_deltas.iter().enumerate() {
+                assert_eq!(*delta, Some((r.move_wp[i] - r.win_prob).min(0.0)));
+            }
+            for i in [find("Bank Just Say No"), find("Bank Deal Breaker")] {
+                assert!(report.move_deltas[i].unwrap() < 0.0);
+            }
+            let hold = report.hold.unwrap();
+            assert_eq!(hold.action_idx, end);
+            assert_eq!(Some(hold.delta_wp), report.move_deltas[end]);
+            assert_eq!(hold.win_prob, r.move_wp[end]);
+            assert!(hold.delta_wp < -0.02, "hold delta was {}", hold.delta_wp);
+            has(&hold.why, &["1 play", "tempo"]);
+        });
+    }
+
+    #[test]
+    fn holding_in_no_mercy_warns_about_tough_luck_even_when_close() {
+        let state = crate::puzzles::Puzzle::find("nomercy-4p-lay-loose").unwrap().state();
+        coached(&state, |coach, _| {
+            let mut radar = coach.radar.to_vec();
+            for r in &mut radar {
+                r.tempo_bomb = 0.0;
+            }
+            radar[0].tempo_bomb = 0.25;
+            let c = Coach { radar: &radar, ..*coach };
+            has(&c.end_turn_note(-0.03), &["1 play", "tempo", "Tough Luck"]);
+            has(&c.end_turn_note(-0.01), &["Tough Luck"]);
+            assert!(!c.end_turn_note(-0.01).contains("wastes"));
+        });
+    }
+
+    #[test]
+    fn dual_wild_property_explains_free_flip_and_steal_vs_hold_tradeoff() {
+        use CardKind::*;
+        let state = Board::new(Ruleset::NoMercy, 2)
+            .hand(0, &[DualWild(Color::Green, Color::DarkBlue), Money(5)])
+            .hidden(1, 5)
+            .turn(2, 2)
+            .done();
+        coached(&state, |coach, find| {
+            let play = coach.legal.iter().position(|&a| a == Action::PlayProperty { hand_idx: 0, color: Color::DarkBlue }).unwrap();
+            let end = find("End Turn");
+            let mut radar = coach.radar.to_vec();
+            radar[0].steal_bomb = 0.40;
+            let mut r_play = coach.rating.clone();
+            r_play.win_prob = 0.52;
+            r_play.move_wp[play] = 0.52;
+            r_play.move_wp[r_play.twin[end]] = 0.46;
+            let c_play = Coach { radar: &radar, rating: &r_play, ..*coach };
+            has(&c_play.reason(play), &["free on your turn", "40%", "beats holding", "+6.0%"]);
+
+            let mut r_hold = coach.rating.clone();
+            r_hold.win_prob = 0.50;
+            r_hold.move_wp[play] = 0.48;
+            r_hold.move_wp[r_hold.twin[end]] = 0.50;
+            let c_hold = Coach { radar: &radar, rating: &r_hold, ..*coach };
+            has(&c_hold.reason(play), &["free on your turn", "40%", "holding it in hand is safer"]);
+        });
+    }
+
+    #[test]
+    fn discard_risk_accounts_for_both_the_card_and_the_loss() {
+        use CardKind::*;
+        let hand = [JustSayNo, DealBreaker, SuperSlyDeal, Money(1), Money(2), Money(3), Money(4), Money(5)];
+        let mut state = Board::new(Ruleset::NoMercy, 2).hand(0, &hand).hidden(1, 4).done();
+        state.decision = PendingDecision::Discard { player: 0 };
+        coached(&state, |coach, _| {
+            let mut r = coach.rating.clone();
+            r.win_prob = 0.6;
+            r.move_wp.fill(0.6);
+            let i = |hand_idx| coach.legal.iter().position(|&a| a == Action::DiscardCard { hand_idx }).unwrap();
+            r.move_wp[i(4)] = 0.56;
+            r.move_wp[i(5)] = 0.5;
+            let c = Coach { rating: &r, ..*coach };
+            for h in [0, 1, 2, 5] {
+                assert_eq!(c.risks(i(h)).0, "high");
+            }
+            assert_eq!(c.risks(i(3)).0, "low");
+            assert_eq!(c.risks(i(4)).0, "medium");
+        });
+    }
+
+    #[test]
+    fn a_close_defensive_flip_hides_a_set_but_a_costly_split_does_not() {
+        use CardKind::*;
+        use Color::*;
+        for rules in [Ruleset::Classic, Ruleset::NoMercy] {
+            let state = Board::new(rules, 2).group(0, Brown, &[Property(Brown), DualWild(LightBlue, Brown)])
+                .props(0, Utility, 1).hand(0, &[Property(Utility)]).hidden(1, 5).done();
+            coached(&state, |coach, _| {
+                let flip = coach.legal.iter().position(|a| matches!(a, Action::FlipWild { .. })).unwrap();
+                let lay = coach.legal.iter().position(|a| matches!(a, Action::PlayProperty { .. })).unwrap();
+                let mut radar = coach.radar.to_vec();
+                radar[0].deal_breaker = if rules == Ruleset::Classic { 0.30 } else { 0.0 };
+                radar[0].steal_bomb = 0.30;
+                let mut rating = coach.rating.clone();
+                rating.move_wp[flip] = rating.win_prob - 0.005;
+                let c = Coach { radar: &radar, rating: &rating, ..*coach };
+                assert_eq!(c.tag(flip), "Hides Set");
+                assert_eq!(c.risks(flip), ("low", vec!["Hides Set"], None));
+                has(&c.why(flip), &["Brown", "Deal Breaker", "free next turn"]);
+                assert!(c.risks(lay).1.contains(&"Steal Risk"));
+                rating.move_wp[flip] = rating.win_prob - 0.05;
+                assert_eq!(Coach { radar: &radar, rating: &rating, ..*coach }.risks(flip).0, "high");
+            });
+        }
+    }
+
+    #[test]
+    fn a_replacement_set_or_lost_buildings_make_a_flip_unsafe_to_hide() {
+        use CardKind::*;
+        use Color::*;
+        let board = || Board::new(Ruleset::Classic, 2).group(0, Brown, &[Property(Brown), DualWild(LightBlue, Brown)])
+            .hidden(1, 5).turn(10, 3);
+        let check = |state: &GameState, tag: &str| {
+            coached(state, |coach, _| {
+                let flip = coach.legal.iter().position(|a| matches!(a, Action::FlipWild { .. })).unwrap();
+                let mut radar = coach.radar.to_vec();
+                radar[0].deal_breaker = 0.4;
+                radar[0].steal_bomb = 0.0;
+                let mut rating = coach.rating.clone();
+                rating.best = flip;
+                rating.move_wp[flip] = rating.win_prob;
+                let c = Coach { radar: &radar, rating: &rating, ..*coach };
+                assert_ne!(c.tag(flip), "Hides Set");
+                let (level, tags, _) = c.risks(flip);
+                assert_ne!(level, "low");
+                assert!(tags.contains(&tag) && !tags.contains(&"Hides Set"));
+                assert!(!c.why(flip).contains("free next turn"));
+            });
+        };
+        check(&board().props(0, LightBlue, 2).done(), "Steal Risk");
+        let mut state = board().hand(0, &[House, Hotel, Money(1)]).done();
+        state.step(Action::PlayHouse { hand_idx: 0, color: Brown });
+        check(&state, "Loses Buildings");
+        state.step(Action::PlayHotel { hand_idx: 0, color: Brown });
+        check(&state, "Loses Buildings");
+    }
+
+    #[test]
+    fn wild_contrasts_distinguish_parking_from_risking_a_flexible_card() {
+        use CardKind::*;
+        use Color::*;
+        let state = Board::new(Ruleset::Classic, 2).hand(0, &[DualWild(LightBlue, Brown), Property(Red)]).hidden(1, 5).done();
+        coached(&state, |coach, _| {
+            let play = |hand_idx, color| Action::PlayProperty { hand_idx, color };
+            let (a, b) = (play(0, Brown), play(1, Red));
+            let mut radar = coach.radar.to_vec();
+            radar[0].steal_bomb = 0.4;
+            let mut rating = coach.rating.clone();
+            rating.move_wp.fill(rating.win_prob - 0.014);
+            let c = Coach { radar: &radar, rating: &rating, ..*coach };
+            has(&c.sharp_reason(a, b).unwrap(), &["shorter Brown", "plain Red", "safer against a steal"]);
+            has(&c.sharp_reason(a, play(0, LightBlue)).unwrap(), &["free on your turn", "while rivals act"]);
+        });
+    }
+
+    #[test]
+    fn one_big_bill_beats_a_pile_of_small_ones() {
+        let cash = [CardKind::Money(5), CardKind::Money(2), CardKind::Money(1)];
+        coached(&owes(Board::new(Ruleset::Classic, 2).bank(0, &cash), 5), |coach, find| {
+            let (one, small) = (find("Pay $5M"), find("Pay $2M"));
+            assert_eq!(coach.sharp_tag(coach.legal[one]), Some("One Card"));
+            assert_eq!(coach.sharp_tag(coach.legal[small]), None);
+            has(&coach.why(one), &["whole $5M bill in one card", "remaining 2 bills ($3M)", "future debts"]);
+            has(&coach.sharp_reason(coach.legal[one], coach.legal[small]).unwrap(), &["leaves $3M still due", "whole $5M at once"]);
+            let mut rating = coach.rating.clone();
+            rating.best = one;
+            rating.move_wp[small] = rating.win_prob - 0.014;
+            has(&verdict(coach.state, coach.legal, &rating, small, coach.names), &["1.4%", "leaves $3M still due"]);
+        });
+    }
+
+    #[test]
+    fn a_lone_property_can_settle_a_bill_and_spare_the_bank() {
+        let board = Board::new(Ruleset::Classic, 2).bank(0, &[CardKind::Money(3)]).props(0, Color::Railroad, 1);
+        coached(&owes(board, 2), |coach, find| {
+            let (lone, cash) = (find("Pay Railroad"), find("Pay $3M"));
+            assert_eq!(coach.sharp_tag(coach.legal[lone]), Some("Lone Property"));
+            has(&coach.why(lone), &["lone Railroad", "settles the $2M bill", "$3M Bank intact"]);
+            has(&coach.sharp_reason(coach.legal[lone], coach.legal[cash]).unwrap(), &["lone Railroad", "keeps your $3M Bank intact"]);
+        });
+    }
+
+    #[test]
+    fn a_pass_go_that_settles_a_debt_was_never_in_the_hand() {
+        for (held, drawn) in [(0, "7 cards"), (3, "4 cards"), (6, "1 card "), (7, "0 cards")] {
+            let cards = [Color::Red, Color::Yellow, Color::Orange].map(|c| [CardKind::Property(c); 3]).concat();
+            let mut state = Board::new(Ruleset::NoMercy, 2).hand(0, &cards[..held]).hidden(1, 5).done();
+            let at = state.draw_pile.iter().position(|&id| state.catalog[id as usize].kind == CardKind::PassGoGoGo).unwrap();
+            let card_id = state.draw_pile.remove(at);
+            state.active_player = 1;
+            state.decision = PendingDecision::DebtCardPlay { creditor: 0, debtor: 1, card_id };
+            coached(&state, |coach, _| {
+                let i = coach.legal.iter().position(|a| matches!(a, Action::PlayPassGo { .. })).unwrap();
+                has(&coach.reason(i), &["Draws", drawn, "without using a play"]);
+                let mut after = state.clone();
+                after.step(coach.legal[i]);
+                assert_eq!(after.players[0].hand.len(), held + coach.pass_go_draw());
+            });
+        }
+        let hand = [CardKind::PassGoGoGo, CardKind::Money(1)];
+        coached(&Board::new(Ruleset::NoMercy, 2).hand(0, &hand).hidden(1, 5).done(), |coach, _| {
+            let i = coach.legal.iter().position(|a| matches!(a, Action::PlayPassGo { .. })).unwrap();
+            has(&coach.reason(i), &["Draws 6 cards for one play"]);
+        });
+    }
+
+    #[test]
+    fn a_payment_names_the_set_or_the_building_it_would_cost() {
+        let board = Board::new(Ruleset::Classic, 2).bank(0, &[CardKind::Money(1)]).props(0, Color::Brown, 2);
+        coached(&owes(board, 1), |coach, find| {
+            let reason = coach.sharp_reason(coach.legal[find("Pay $1M")], coach.legal[find("Pay Brown")]).unwrap();
+            has(&reason, &["breaks your full Brown set", "no full set", "$1M Cash settles the bill without that"]);
+        });
+        let board = Board::new(Ruleset::NoMercy, 2).bank(0, &[CardKind::Money(2)]).props(0, Color::Green, 2).shack(0, Color::Green);
+        coached(&owes(board, 2), |coach, find| {
+            let reason = coach.sharp_reason(coach.legal[find("Pay $2M")], coach.legal[find("Pay Shack")]).unwrap();
+            has(&reason, &["takes the Shack off Green", "rent from $9M to $4M"]);
+        });
+        let board = Board::new(Ruleset::NoMercy, 2).bank(0, &[CardKind::Money(2)]).props(0, Color::Brown, 1).props(1, Color::Brown, 1);
+        coached(&owes(board, 1), |coach, find| {
+            let reason = coach.sharp_reason(coach.legal[find("Pay $2M")], coach.legal[find("Pay Brown")]).unwrap();
+            has(&reason, &["finishes a set for Juniper"]);
+        });
+    }
+
+    #[test]
+    fn a_charge_never_says_an_empty_table_can_pay() {
+        let board = Board::new(Ruleset::Classic, 3).hand(0, &[CardKind::ItsMyBirthday]).bank(2, &[CardKind::Money(5)]);
+        coached(&board.hidden(1, 5).hidden(2, 5).turn(12, 3).done(), |coach, find| {
+            let why = coach.why(find("$2M vs All"));
+            has(&why, &["Juniper has nothing to pay with", "Clover has $5M banked", "about $3M"]);
+        });
+    }
+
+    #[test]
+    fn a_settlement_weighs_a_dead_card_against_one_that_comes_back() {
+        let hand = [CardKind::Money(1), CardKind::Yoink, CardKind::Property(Color::Brown)];
+        let board = Board::new(Ruleset::NoMercy, 2).hand(0, &hand).bank(0, &[CardKind::Money(3)]).props(1, Color::Brown, 1);
+        coached(&board.hidden(1, 5).turn(12, 3).owing(1).done(), |coach, find| {
+            let (cash, yoink, brown) = (find("Give $1M"), find("Give Yoink"), find("Give Brown"));
+            let reason = |b: usize| coach.sharp_reason(coach.legal[cash], coach.legal[b]).unwrap();
+            has(&reason(yoink), &["Juniper must play Yoink! at once and can aim it at you", "can only bank $1M Cash for $1M"]);
+            has(&reason(brown), &["finishes a set for Juniper", "can only bank $1M Cash"]);
+        });
+    }
+
+    #[test]
+    fn two_sets_change_what_a_shield_is_for() {
+        let board = || {
+            let sets = Board::new(Ruleset::Classic, 2).props(0, Color::Brown, 2).props(0, Color::Utility, 2);
+            sets.hand(0, &[CardKind::JustSayNo]).bank(0, &[CardKind::Money(5)])
+        };
+        coached(&attacked(board(), PendingEffect::DealBreaker { color: Color::Brown }), |coach, find| {
+            let (block, accept) = (find("Just Say No"), find("Accept"));
+            has(&coach.why(block), &["two sets on the board", "winning window open", "leaves you with 1 full set"]);
+            has(&coach.sharp_reason(coach.legal[block], coach.legal[accept]).unwrap(), &["takes your Brown set", "two sets down"]);
+        });
+        coached(&attacked(board(), PendingEffect::Birthday { amount: 2 }), |coach, find| {
+            let (block, accept) = (find("Just Say No"), find("Accept"));
+            has(&coach.why(accept), &["$5M Bank covers the $2M bill", "saves your shield for a set steal", "%"]);
+            has(&coach.sharp_reason(coach.legal[accept], coach.legal[block]).unwrap(), &["covers the $2M bill", "two sets need the shield"]);
+        });
+    }
+
+    #[test]
+    fn robbing_a_trailing_player_is_explained_against_the_leader() {
+        let board = Board::new(Ruleset::Classic, 3)
+            .hand(0, &[CardKind::SlyDeal])
+            .props(0, Color::Red, 1)
+            .props(1, Color::Red, 1)
+            .props(2, Color::Brown, 2)
+            .props(2, Color::Green, 1);
+        coached(&board.hidden(1, 5).hidden(2, 5).turn(12, 3).done(), |coach, _| {
+            let steal = |seat: u8| coach.legal.iter().position(|a| matches!(a, Action::PlaySlyDeal { target, .. } if *target == seat)).unwrap();
+            let (trailing, leader) = (steal(1), steal(2));
+            has(&coach.why(trailing), &["your own sets instead of policing Clover"]);
+            has(&coach.sharp_reason(coach.legal[trailing], coach.legal[leader]).unwrap(), &["Red to 2 of 3", "faster than policing Clover"]);
+        });
+    }
+
+    const TABLES: [(Ruleset, usize); 6] = [
+        (Ruleset::Classic, 2), (Ruleset::Classic, 3), (Ruleset::Classic, 4),
+        (Ruleset::NoMercy, 2), (Ruleset::NoMercy, 3), (Ruleset::NoMercy, 4),
+    ];
+
+    /// Trades every card nobody at the table has seen with the draw pile, except the one being played.
+    fn swap_hidden(state: &GameState, played: Option<u16>, rng: &mut Rng) -> GameState {
+        let mut other = state.clone();
+        for seat in 0..state.num_players {
+            for slot in 0..state.players[seat].hand.len() {
+                let id = state.players[seat].hand[slot];
+                if Some(id) != played && !state.public_memory.known_hand[seat].contains(&id) && !other.draw_pile.is_empty() {
+                    let at = rng.gen_range(other.draw_pile.len());
+                    std::mem::swap(&mut other.draw_pile[at], &mut other.players[seat].hand[slot]);
+                }
+            }
+        }
+        other
+    }
+
+    #[test]
+    fn no_explanation_depends_on_a_hidden_card_or_uses_engine_words() {
+        let jargon = ["dealfish", "apex", "poison", "bomb", "strategist", "mcts", "\u{394}wp", "\u{2014}", "seat ", "darkblue", "lightblue", ".."];
+        for (ruleset, players) in TABLES {
+            let names = table(players);
+            let net = SuphxNet::from_bytes(&synthetic_model(ruleset, players, Quant::F32, 5)).unwrap();
+            let bot = DealFishBot::new("coach", Some(Arc::new(net)), ApexBot::new("planner", 0));
+            let mut rng = Rng::from_seed(17);
+            let (mut reports, mut notes, mut moved) = (0, 0, 0);
+            for seed in 1..=4 {
+                let mut state = GameState::new(ruleset, players, seed);
+                for _ in 0..120 {
+                    if state.is_terminal() {
+                        break;
+                    }
+                    let (me, legal) = (state.decision_player(), state.legal_actions());
+                    let rating = bot.rate(&state, &legal, &[]);
+                    let action = legal[if rng.next_f64() < 0.2 { rng.gen_range(legal.len()) } else { rating.best }];
+                    if legal.len() > 1 {
+                        let blind = state.determinize(me, &mut rng);
+                        moved += (0..players).any(|s| blind.players[s].hand != state.players[s].hand) as usize;
+                        let [seen, unseen] = [&state, &blind].map(|s| CoachReport::new(s, &legal, &bot.rate(s, &legal, &[]), &names));
+                        assert_eq!(format!("{seen:?}"), format!("{unseen:?}"));
+                        let played = legal.iter().position(|&a| a == action).unwrap();
+                        let review = verdict(&state, &legal, &rating, played, &names);
+                        assert_eq!(review, verdict(&blind, &legal, &rating, played, &names));
+                        let text = format!("{} {}", review, seen.hold.as_ref().map_or("", |h| &h.why)).to_lowercase();
+                        assert!(!jargon.iter().any(|word| text.contains(word)), "{text}");
+                        for m in &seen.top_moves {
+                            let text = format!("{} {} {}", m.tag, m.why, m.contrast.as_deref().unwrap_or("")).to_lowercase();
+                            assert!(!jargon.iter().any(|word| text.contains(word)), "{text}");
+                        }
+                        reports += 1;
+                    }
+                    let played = describe_action(&state, action).card_id;
+                    let note = bot_note(&state, action, &names);
+                    assert_eq!(note, bot_note(&swap_hidden(&state, played, &mut rng), action, &names), "{action:?}");
+                    if let Some(note) = note {
+                        let text = format!("{} {}", note.tag, note.why).to_lowercase();
+                        assert!(!jargon.iter().any(|word| text.contains(word)), "{text}");
+                        notes += 1;
+                    }
+                    state.step(action);
+                }
+            }
+            assert!(reports > 100 && notes > 50 && moved > 100, "{ruleset:?} {players}: {reports} {notes} {moved}");
+        }
+    }
 
     #[test]
     fn grades_follow_the_published_cutoffs() {

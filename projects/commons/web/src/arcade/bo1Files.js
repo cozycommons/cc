@@ -31,13 +31,13 @@ export function canGetFiles() {
 }
 
 // percent: how many of this map's files are already on this computer, or undefined while nothing is known.
-export function useBo1Files({ api, enabled, wants, token, mode, map }) {
+export function useBo1Files({ api, enabled, wants, token, hasToken = Boolean(token), mode, map }) {
   const [kept, setKept] = useState({});
   const wanted = useRef(null);
   const send = useRef(() => {});
   const tries = useRef(0);
-  const offered = Boolean(enabled && token && knows(mode, map) && canGetFiles());
-  const on = Boolean(offered && wants);
+  const offered = Boolean(enabled && hasToken && knows(mode, map) && canGetFiles());
+  const on = Boolean(offered && wants && token);
 
   useEffect(() => { wanted.current = { token, mode, map }; }, [token, mode, map]);
 

@@ -1,11 +1,11 @@
 // @vitest-environment node
 import {describe, expect, it, vi} from 'vitest';
-import {engineWorker} from './coach.fixture.js';
+import {engineWorker, loadBytes} from './coach.fixture.js';
 import {costOf, createGhostFade, createHintGate, factRows, friendsStatus, inferLock, isRank, leagueStatus, lockFacts, streakAfter, toPosition} from './coach-rules.js';
 import {DRILLS, rulesOf, startPosition} from './drills.js';
 import {createPracticeCoach} from './practice-coach.js';
 import {firstStop} from './review.js';
-import {createCoachClient} from './wasm-coach.js';
+import {createCoachClient, createWasmCoach} from './wasm-coach.js';
 
 const bags = 'TSZOLJIOITLJSZLOSTZIJJTLSOIZTOZSIL';
 const event = ({board, active, hold, hold_available, queue}, serial) =>
@@ -131,9 +131,9 @@ describe('ghosts', () => {
     expect(seen).toEqual([0.75, 0.45, 0.2, 0, 0, 0.75]);
   });
 
-  it('mark two legal placements in the movie and disappear in test mode', async () => {
+  it('shows two ghosts on an empty opening and hides both in Test mode', async () => {
     const {coach, worker, ghosts, view} = practice('BA');
-    coach.spawn(event(startPosition(DRILLS[0]), 7));
+    coach.spawn(event(startPosition({board: [], queue: 'OISTZJ'}), 7));
     await worker.idle();
     expect(ghosts).toEqual([{serial: 7, items: [expect.objectContaining({kind: 'ghost', n: 1}), expect.objectContaining({n: 2})]}]);
     expect(view().guide).toMatch(/lace [A-Z] on ghost 1\.$/);
@@ -141,6 +141,64 @@ describe('ghosts', () => {
     await worker.idle();
     expect(ghosts.at(-1)).toEqual({serial: 7, items: []});
     expect(view().guide).toBeNull();
+  });
+
+  const square = {piece: 'O', rotation: 'north', x: 8, y: 0, hold: false};
+  const upright = {piece: 'I', rotation: 'east', x: 9, y: 2, hold: false};
+  const single = {board: ['########..'], queue: 'OISTZJ'};
+  const plan = (...line) => ({moves: [{line}]});
+
+  it('previews the move after a single, then draws both ghosts on the new stack', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    const next = {...upright, x: 0};
+    vi.spyOn(client, 'search').mockResolvedValueOnce(plan(square, next))
+      .mockResolvedValueOnce(plan(next, {piece: 'S', rotation: 'north', x: 3, y: 0, hold: false}));
+    coach.spawn(event(startPosition(single), 1));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 1, items: [{kind: 'ghost', n: 1, piece: 'O', cells: [[8, 1], [9, 1], [8, 0], [9, 0]]}]}]);
+    expect(view().guide).toBe('Place O on ghost 1. Next, place I in column 1.');
+    coach.spawn(event(startPosition({board: ['........##'], queue: 'ISTZJL'}), 2));
+    expect(view().guide).toBeNull();
+    await worker.idle();
+    expect(ghosts.at(-1)).toEqual({serial: 2, items: [
+      expect.objectContaining({n: 1, piece: 'I'}), expect.objectContaining({n: 2, piece: 'S'}),
+    ]});
+    expect(view().guide).toBe('Place I on ghost 1.');
+  });
+
+  it('shows both Hold instructions for a Quad and hides the preview in Test mode', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    vi.spyOn(client, 'search').mockResolvedValue(plan({...upright, hold: true}, {...square, x: 0, hold: true}));
+    coach.spawn(event(startPosition({board: Array(4).fill('#########.'), queue: 'OISTZJ'}), 3));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 3, items: [expect.objectContaining({n: 1, piece: 'I'})]}]);
+    expect(view().guide).toBe('Hold, then place I on ghost 1. Next, hold and place O in columns 1 to 2.');
+    coach.setUnaided(true);
+    expect(ghosts.at(-1)).toEqual({serial: 3, items: []});
+    expect(view().guide).toBeNull();
+  });
+
+  it('previews a perfect clear follow-up even when its cells fit the old board', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    vi.spyOn(client, 'search').mockResolvedValue(plan({piece: 'I', rotation: 'north', x: 7, y: 0, hold: false}, square));
+    coach.spawn(event(startPosition({board: ['######....'], queue: 'IOSTZJ'}), 4));
+    await worker.idle();
+    expect(ghosts).toEqual([{serial: 4, items: [expect.objectContaining({n: 1, piece: 'I'})]}]);
+    expect(view().guide).toBe('Place I on ghost 1. Next, place O in columns 9 to 10.');
+  });
+
+  it('ignores a late line-clear plan after a newer spawn', async () => {
+    const {coach, client, worker, ghosts, view} = practice('BA');
+    const late = Promise.withResolvers();
+    vi.spyOn(client, 'search').mockReturnValueOnce(late.promise);
+    coach.spawn(event(startPosition(single), 5));
+    coach.spawn(event(startPosition({board: [], queue: 'OISTZJ'}), 6));
+    await worker.idle();
+    const current = view();
+    late.resolve(plan(square, {...upright, x: 0}));
+    await worker.idle();
+    expect(ghosts.map(({serial}) => serial)).toEqual([6]);
+    expect(view()).toBe(current);
   });
 });
 
@@ -412,6 +470,15 @@ describe('answers that come late', () => {
     }
   });
 
+  it.each(['why', 'review'])('does not count an engine failure during %s as recovery', async ask => {
+    const explainMove = vi.fn().mockRejectedValueOnce(failure('Unavailable')).mockRejectedValue(failure('EngineFailure'));
+    const game = scripted('S', {explainMove});
+    await game.lock();
+    await game.coach[ask]();
+    expect(explainMove).toHaveBeenCalledTimes(2);
+    expect(game.view().unavailable).toBe(true);
+  });
+
   it('is available again once the engine answers', async () => {
     const {moves} = await createCoachClient(engineWorker()).search({state: startPosition({board: [], queue: 'OOOOOO'}), top: 1});
     const search = vi.fn(async () => ({moves})).mockRejectedValueOnce(failure('Unavailable'));
@@ -451,13 +518,13 @@ describe('a worker that crashed', () => {
     coach.spawn(second);
     await workers[0].idle();
     workers[0].onerror();
-    return {coach, workers, view: () => views.at(-1)};
+    return {coach, workers, views, view: () => views.at(-1)};
   }
 
   it.each(['why', 'review'])('is replaced when the player asks for %s', async ask => {
     const {coach, workers, view} = await crashed();
     coach.spawn({...second, serial: 3});
-    await vi.waitFor(() => expect(view().unavailable).toBe(true));
+    expect(view().unavailable).toBe(true);
     // Play goes on, but no piece starts a worker by itself.
     expect(workers).toHaveLength(1);
     await coach[ask]();
@@ -465,8 +532,88 @@ describe('a worker that crashed', () => {
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     expect(view()).toMatchObject({unavailable: false, reviewing: false,
       ...(ask === 'why' ? {why: expect.any(Array)} : {review: [expect.objectContaining({number: 1})]})});
-    // The move was good and already judged, so its review had nothing to ask the new worker.
-    if (ask === 'review') expect(workers[1].replies).toEqual([]);
+    if (ask === 'review') expect(workers[1].replies).toEqual([{id: 1, ok: true}]);
+  });
+
+  it('shows the cached review while waiting for the replacement to load the engine', async () => {
+    const bytes = Promise.withResolvers();
+    const load = vi.fn(() => bytes.promise);
+    const worker = engineWorker(createWasmCoach(load));
+    const {coach, view} = await crashed(() => createCoachClient(worker));
+    const pending = coach.review();
+    await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
+    expect(view()).toMatchObject({unavailable: true, reviewing: false, review: [expect.objectContaining({number: 1})]});
+    bytes.resolve(await loadBytes());
+    await pending;
+    expect(view().unavailable).toBe(false);
+    await coach.review();
+    expect(worker.replies).toHaveLength(1);
+    await coach.why();
+    expect(load).toHaveBeenCalledOnce();
+  });
+
+  it('never reports recovery if the replacement crashes before answering', async () => {
+    const worker = {postMessage: vi.fn(), terminate: vi.fn()};
+    const {coach, view, views} = await crashed(() => createCoachClient(worker));
+    const start = views.length;
+    const pending = coach.review();
+    expect(worker.postMessage).toHaveBeenCalledWith(expect.objectContaining({op: 'ready'}));
+    worker.onerror();
+    await pending;
+    expect(views.slice(start).every(state => state.unavailable)).toBe(true);
+    expect(view()).toMatchObject({reviewing: false, review: [expect.objectContaining({number: 1})]});
+  });
+
+  it('keeps the review after a failed WASM load and retries on the next Review', async () => {
+    const load = vi.fn(loadBytes).mockResolvedValueOnce(new Uint8Array());
+    const worker = engineWorker(createWasmCoach(load));
+    const {coach, view} = await crashed(() => createCoachClient(worker));
+    await coach.review();
+    expect(worker.replies[0].error.code).toBe('Unavailable');
+    expect(view()).toMatchObject({unavailable: true, reviewing: false, review: [expect.objectContaining({number: 1})]});
+    await coach.review();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(view().unavailable).toBe(false);
+  });
+
+  it('reports idle crashes immediately and keeps the finished review visible', async () => {
+    const {coach, workers, view} = await crashed();
+    expect(view()).toMatchObject({unavailable: true, guide: null, hint: null});
+    await coach.review();
+    const {review} = view();
+    workers[1].onerror();
+    expect(view()).toMatchObject({unavailable: true, reviewing: false});
+    expect(view().review).toBe(review);
+    expect(workers).toHaveLength(2);
+  });
+
+  it('ignores a late failure notification from a replaced client', async () => {
+    let notify;
+    const first = createCoachClient(engineWorker());
+    const subscribe = first.onFailure;
+    first.onFailure = listener => {notify = listener; subscribe(listener);};
+    const next = createCoachClient(engineWorker());
+    const {coach, view} = await crashed(vi.fn().mockReturnValueOnce(first).mockReturnValue(next));
+    await coach.review();
+    first.close();
+    await coach.why();
+    expect(view().unavailable).toBe(false);
+    notify({code: 'Unavailable'});
+    expect(view().unavailable).toBe(false);
+  });
+
+  it('closes cleanly with a readiness check pending and ignores subsequent errors', async () => {
+    const worker = {postMessage: vi.fn(), terminate: vi.fn()};
+    const client = createCoachClient(worker);
+    const failed = vi.fn();
+    client.onFailure(failed);
+    const pending = expect(client.ready()).rejects.toMatchObject({code: 'Closed'});
+    client.close();
+    worker.onerror();
+    await pending;
+    await expect(client.ready()).rejects.toMatchObject({code: 'Closed'});
+    expect(worker.terminate).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
   });
 
   it('is still gone after a review that needed no engine if no other one starts', async () => {
@@ -541,7 +688,7 @@ describe('drills', () => {
   it('cover every rank', () => {
     expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank && rulesOf(drill) === 'friends').length)).toEqual([2, 2, 2, 2]);
     expect(['DC', 'BA', 'S', 'SSU'].map(rank => DRILLS.filter(drill => drill.rank === rank && rulesOf(drill) === 'league').map(({topic}) => topic)))
-      .toEqual([['half_turn'], ['garbage_timing'], ['surge', 'all_mini'], ['opener']]);
+      .toEqual([['half_turn'], ['garbage_timing'], ['surge', 'all_mini'], ['opener', 'garbage_timing']]);
   });
 
   it('are well formed', () => {
@@ -641,7 +788,55 @@ describe('drills', () => {
     const {lock: opener} = await best(league('opener'));
     expect(opener.outcome).toMatchObject({attack: 4, sent: 0, opener_cancelled: 4});
     expect(opener.position).toMatchObject({pieces_placed: 5, garbage: []});
+    const pressure = league('pressure');
+    expect(pressure.state.pieces_placed).toBe(14);
+    expect(pressure.state.garbage.reduce((sum, {lines}) => sum + lines, 0)).toBeGreaterThanOrEqual(10);
+    const {lock: held} = await best(pressure);
+    expect(held.outcome).toMatchObject({lines: 1, garbage_risen: 0});
+    expect(held.position.garbage).toEqual([
+      {lines: 6, grace_ms: 0, hole_hint: 9},
+      {lines: 4, grace_ms: 0, hole_hint: 4},
+      {lines: 1, grace_ms: 300, hole_hint: 1},
+    ]);
   });
+
+  it('caps immediate League garbage at 8 rows and agrees live and deep on SS–U pressure', async () => {
+    const {state, rank} = league('pressure');
+    const pose = await client.play({state, inputs: []});
+    expect(pose.rise_if_no_clear).toBe(8);
+    expect(leagueStatus(state, pose, rank)).toEqual(['8 garbage rows can rise at this lock', '3 more on the way']);
+
+    // Clearing defers the 11-row wave; locking without a clear lets 8 rise and leaves 3 queued.
+    const noClear = await client.play({state, inputs: ['left', 'left', 'left', 'hard_drop']});
+    expect(noClear.lock.outcome).toMatchObject({lines: 0, garbage_risen: 8});
+    expect(noClear.lock.position.garbage).toEqual([
+      {lines: 2, grace_ms: 0, hole_hint: 4},
+      {lines: 1, grace_ms: 300, hole_hint: 1},
+    ]);
+    expect(noClear.rise_if_no_clear).toBe(3);
+
+    for (const preset of ['live', 'deep']) {
+      const report = await client.explainMove({state, played: noClear.lock.played, spins: [noClear.lock.played.spin], rank, preset});
+      expect(['mistake', 'blunder']).toContain(report.estimated_advantage.grade);
+      expect(report.headline.topic).toBe('garbage_timing');
+      expect(report.best_line[0].outcome).toMatchObject({lines: 1, garbage_risen: 0});
+      expect(report.verified_continuations).toEqual(expect.arrayContaining([
+        expect.objectContaining({side: 'best', kind: 'quad', placement: 2}),
+        expect.objectContaining({side: 'best', kind: 'garbage_dug'}),
+      ]));
+    }
+
+    // A delayed front batch blocks later batches in queue order.
+    const delayed = {...state, board: [], garbage_rows: 0,
+      garbage: [{lines: 3, grace_ms: 900, hole_hint: 1}, {lines: 5, grace_ms: 0, hole_hint: 2}]};
+    const delayedPose = await client.play({state: delayed, inputs: []});
+    expect(delayedPose.rise_if_no_clear).toBe(0);
+    expect(leagueStatus(delayed, delayedPose, 'DC')).toEqual(['8 more on the way']);
+
+    // Legacy mocks without rise_if_no_clear still cap immediate rise at 8 in queue order.
+    expect(leagueStatus(state, {b2b_level: 0, surge_charge: 0}, 'DC')).toEqual(['8 garbage rows can rise at this lock', '3 more on the way']);
+    expect(leagueStatus(delayed, {b2b_level: 0, surge_charge: 0}, 'DC')).toEqual(['8 more on the way']);
+  }, 20000);
 
   it('word a League lock for the rank', async () => {
     const {lock: {outcome}} = await best(league('surge'));
@@ -654,7 +849,8 @@ describe('drills', () => {
     const {state} = league('surge'), pose = await client.play({state, inputs: []});
     expect(leagueStatus(state, pose, 'DC')).toEqual(['2 more on the way']);
     expect(leagueStatus(state, pose, 'S')).toEqual(['B2B x4', '4 lines stored for a Surge', '2 more on the way']);
-    expect(leagueStatus(league('timing').state, pose, 'DC')).toEqual(['5 garbage rows can rise at this lock', '3 more on the way']);
+    const timing = league('timing').state, timingPose = await client.play({state: timing, inputs: []});
+    expect(leagueStatus(timing, timingPose, 'DC')).toEqual(['5 garbage rows can rise at this lock', '3 more on the way']);
   });
 
   it('say when a Friends chain is alive, once the rank knows about it', async () => {

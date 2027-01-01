@@ -32,6 +32,7 @@ from commons_account.routes import bearer, current_user
 
 from . import guest
 from .controls import GAME_ID
+from .ice import get_ice_servers
 from .package_store import DIGEST
 from .store import Store
 
@@ -217,8 +218,11 @@ def rooms_ticket(payload: TicketRequest, request: Request, response: Response, u
         kind, user_id, session_id, game = "coop", str(user.id), str(uuid4()), payload.game
     ticket, expires_at = mint_ticket(live.secret, kind=kind, user_id=user_id, session_id=session_id, game=game,
                                      name=_display_name(state, user_id), is_guest=user_id.startswith(guest.PREFIX))
-    return {"mode": "worker", "worker_url": live.url, "stream_url": live.stream_url, "socket_url": live.socket_url,
-            "coop_url": live.coop_url, "ticket": ticket, "expires_at": expires_at}
+    body: dict = {"mode": "worker", "worker_url": live.url, "stream_url": live.stream_url, "socket_url": live.socket_url,
+                  "coop_url": live.coop_url, "ticket": ticket, "expires_at": expires_at}
+    if kind == "coop":
+        body["ice_servers"] = get_ice_servers()
+    return body
 
 
 class MatchResult(BaseModel):

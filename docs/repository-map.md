@@ -71,6 +71,8 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `chefs/store.py` | A signed-in cook's logged cooks (`chefs_cooks`, migration 0099) |
 | `chefs/routes.py` | `/chefs/roast/plan`, `/chefs/roast/forecast`, `/chefs/roast/tune`, `/chefs/cooks` |
 
+`projects/commons/web/src/chefs/frozen.js` plans a steak from frozen in the browser at `/chefs/frozen`, and `fish.js` a whole roast fish at `/chefs/fish`. Both are the poke game in `PokeGame.jsx`, which `poke.js` re-times from each thermometer reading. Neither has an API.
+
 `/chefs/science` shows the sources and model limits.
 
 ## Standalone projects: `projects/`
@@ -82,6 +84,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | `chefs/` | [Cozy Chefs](https://chefs.cozycommons.dev), public Cozy App with a browser oven solver, user-scoped cook storage in a singleton SQLite Durable Object, and Canvas ([README](../projects/chefs/README.md)) |
 | `chat/` | [Cozy Chat](../projects/chat/README.md) |
 | `coach-client/` | [Tape's](tape-architecture.md) replay importer, read-only Source node and Tape Client app. Build the shared viewer with `npm --prefix projects/commons/web run build:tape-local`. Keep game packages, personal match data and keys outside Git. |
+| `colorful/` | [Colorful](https://colorful.cozycommons.dev): private Cozy App film recipe & LUT studio for Ricoh GR IV/III and Fujifilm X100V/X with GRKit v1.6.0 `RECIPES.TXT`, GR IV Web Bluetooth, bidirectional Ricoh↔Fuji translation, Skin/Sky physics scoring, and Tape-style local dual-build ([README](../projects/colorful/README.md)) |
 | `espn-connector/` | Browser extension that connects ESPN to Commons ([ESPN](espn.md)) |
 | `fridge/` | The Go `fridge` CLI for Cozy Fridge, encrypted tiered storage: each member's Google Drive is the freezer, the VPS is a capped hot tier and relay, and members share by read or copy grants ([product](cozy-fridge/PRODUCT.md), [technical](cozy-fridge/TECH.md)) |
 | `home-bridge/` | [Smart Home bridge](../projects/home-bridge/README.md): a Python script for a trusted computer at home that sends Home Assistant or simulated readings out and carries out permitted commands |

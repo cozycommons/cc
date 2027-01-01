@@ -1,3 +1,5 @@
+import AlarmLink from './AlarmLink.jsx';
+import Doneness from './Doneness.jsx';
 import { Evidence } from './Evidence.jsx';
 import React, { Suspense, use, useDeferredValue, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from 'react';
 import SiteHeader from '../components/SiteHeader.jsx';
@@ -19,7 +21,11 @@ const OVEN_KEY = 'chefs.roast.oven';
 const DEFAULT_ALPHA = 1.2;
 const fittedAlpha = (entry, alpha) => entry ? entry.alpha ?? DEFAULT_ALPHA : alpha;
 const MM_PER_IN = 25.4;
-const HOT_OVEN_C = 149; // 300°F: past this the planner's times run long (roast.WET_SURFACE_C)
+// From here the planner's times run far too long (roast.WET_SURFACE_C): 186 minutes for a 7 lb rib roast
+// at 325°F that published charts put near 105. So no time, chart or alarm is shown.
+const HOT_OVEN_F = 300;
+const DANGER_C = 54.4; // model.DANGER_C and DANGER_HOURS
+const DANGER_HOURS = 4;
 const G_PER_LB = 453.592;
 
 export const METHODS = [
@@ -27,10 +33,7 @@ export const METHODS = [
   { key: 'roast', name: 'Roast', what: 'Oven, then a rest' },
 ];
 const SHAPES = [{ key: 'slab', name: 'Steak' }, { key: 'cylinder', name: 'Roast' }];
-// The center after the rest. roast.MAX_TARGET_C is 63: past that the model's wet surface would cap it.
-const DONENESS = [{ c: 51.5, name: 'Rare' }, { c: 54.5, name: 'Medium rare' }, { c: 57.5, name: 'Medium' },
-  { c: 63, name: 'Medium well' }];
-const OVENS_F = { reverse_sear: [200, 225, 250, 275], roast: [325, 350, 400, 450] };
+const OVENS_F = { reverse_sear: [200, 225, 250, 275], roast: [250, 325, 350, 400, 450] };
 const STARTS = [{ c: 4, name: 'Fridge' }, { c: 12, name: 'Out an hour' }];
 const DEFAULT = { method: 'reverse_sear', shape: 'slab', mm: 51, lb: 1.3, target: 54.5, ovenF: 250, fan: false, start: 4 };
 const SHAPE_DEFAULT = { slab: { mm: 51, lb: 1.3 }, cylinder: { mm: 127, lb: 6 } };
@@ -91,19 +94,30 @@ export function addReading(f, now = Date.now()) {
   writeCook({ ...cook, readings: [...cook.readings, [min, Math.round(toC(f) * 10) / 10]] });
 }
 
+// Hours the center spends below the danger line, in the oven and after.
+function coldHours(trace) {
+  const warm = trace.find((p) => p.core >= DANGER_C);
+  return (warm ?? trace.at(-1)).min / 60;
+}
+
 function Answer({ query, form, stale }) {
   const plan = use(planFor(query));
+  const hot = form.ovenF >= HOT_OVEN_F;
+  const cold = coldHours(plan.trace);
   const reverse = form.method === 'reverse_sear';
   return (
     <section className={`sv-answer ch-answer${stale ? ' is-stale' : ''}`} aria-label="Plan">
       {!plan.reached && <p className="cc-notice cc-notice--error" role="alert">
         This oven doesn’t get the center there within 12 hours. Turn it up.</p>}
       <p className="ch-pull"><span className="cc-label">Pull it out at</span><b>{fmtF(plan.pull_c)}</b>
-        <small>after about {fmtMinutes(plan.minutes)} at {Math.round(toF(plan.oven_c))}°F</small></p>
+        <small>{hot ? 'We can’t time an oven this hot yet. Watch the thermometer, not the clock.'
+          : `after about ${fmtMinutes(plan.minutes)} at ${form.ovenF}°F`}</small></p>
+      {!hot && cold > DANGER_HOURS && <p className="cc-notice cc-notice--error" role="alert">The center
+        stays below 130°F for about {cold.toFixed(1)} hours. Keep that under {DANGER_HOURS}: use a thinner roast or a hotter oven.</p>}
       <ol className="ch-steps">
         <li>Oven at {Math.round(toF(plan.oven_c))}°F{form.fan ? ', fan on' : ''}. Meat on a rack, thermometer in the
           center of the thickest part.</li>
-        <li>Pull it at {fmtF(plan.pull_c)} on the thermometer, about {fmtMinutes(plan.minutes)} in.</li>
+        <li>Pull it at {fmtF(plan.pull_c)} on the thermometer{!hot && `, about ${fmtMinutes(plan.minutes)} in`}.</li>
         {reverse && <li>Sear hard, about a minute a side, in a smoking pan.</li>}
         <li>Rest {fmtMinutes(Math.max(5, plan.peak_after_min))}: the center climbs {Math.round(plan.carryover_c * 1.8)}°F
           to {fmtF(plan.peak_c)}.</li>
@@ -115,11 +129,11 @@ function Answer({ query, form, stale }) {
         <p>Use a thermometer to check the center. Oven tuning adjusts heating speed. Carryover still depends on
           the surface temperature{reverse && ' and pan contact'}.</p>
       </Evidence>
-      <Chart trace={plan.trace} target={form.target} />
-      <Slice profile={plan.profile} gray={plan.gray_mm} />
-      <Sweep rows={plan.sweep} chosen={plan.oven_c} />
-      {plan.oven_c >= HOT_OVEN_C && <p className="cc-help">Above 300°F the time and gray band are rough: a real oven this
-        hot dries the surface, cooks faster and grays more than the planner shows. Trust the thermometer.</p>}
+      {!hot && <>
+        <Chart trace={plan.trace} target={form.target} />
+        <Slice profile={plan.profile} gray={plan.gray_mm} />
+        <Sweep rows={plan.sweep.filter((row) => toF(row.oven_c) < HOT_OVEN_F - 1)} chosen={plan.oven_c} />
+      </>}
     </section>
   );
 }
@@ -186,7 +200,9 @@ function Sweep({ rows, chosen }) {
 }
 
 // The cook in progress: the thermometer, readings, and the end that saves it.
-function Cooking({ cook, pullF, onEnd }) {
+function Cooking({ cook: saved, pullF, onEnd }) {
+  // A cook started before hot ovens lost their times can still hold one.
+  const cook = saved.form.ovenF >= HOT_OVEN_F ? { ...saved, forecast: null } : saved;
   const probe = useSyncExternalStore(subscribeProbe, readProbe, offProbe);
   const [tapF, setTapF] = useState(Math.round(toF(cook.form.start)));
   const last = cook.readings.at(-1);
@@ -196,6 +212,8 @@ function Cooking({ cook, pullF, onEnd }) {
       <p className="ch-pull"><span className="cc-label">Pull it out at</span><b>{pullF}°F</b>
         <small>{last ? `Last reading ${Math.round(toF(last[1]))}°F at ${fmtMinutes(last[0])}` : 'No readings yet'}</small></p>
       <LiveForecast key={cook.startedAt} cook={cook} readings={cook.readings} calculate={calculateForecast} />
+      {cook.forecast?.reached && <AlarmLink startedAt={cook.startedAt}
+        moments={[{ at: cook.forecast.minutes, label: `The meat is probably at ${pullF}°F. Check it, then pull it` }]} />}
       {live ? (
         <div className="sv-probe is-live">
           <span><span className="cc-label">Thermometer</span><b key={probe.f}>{probe.f.toFixed(1)}°F</b>
@@ -275,7 +293,7 @@ export default function RoastApp() {
   // The plan is on screen by the time Start can be tapped; a failed one is shown there already.
   const start = () => planFor(currentQuery).then(
     (plan) => writeCook({ form, startedAt: Date.now(), pullF: Math.round(toF(plan.pull_c)), readings: [],
-      forecast: {
+      forecast: form.ovenF >= HOT_OVEN_F ? null : {
         thickness_mm: form.mm, shape: form.shape, alpha: planAlpha, model_version: plan.model_version, reached: plan.reached,
         minutes: plan.minutes, peak_c: plan.peak_c, carryover_c: plan.carryover_c,
         curve: plan.trace.filter(p => p.phase === 'oven').map(p => [p.min, p.core]),
@@ -379,9 +397,7 @@ export default function RoastApp() {
                   items={STARTS.map((s) => ({ key: s.c, label: s.name, name: tile(s.name, fmtF(s.c)) }))} />
               </div>
               <div className="sv-form__col">
-                <Segmented label="Doneness, after the rest" className="sv-tiles" value={form.target} onChange={set('target')}
-                  items={DONENESS.map((d) => ({ key: d.c, label: `${d.name}, ${fmtF(d.c)}`,
-                    name: <><i className="sv-meat" style={{ background: shade(d.c + 0.5) }} />{tile(d.name, fmtF(d.c))}</> }))} />
+                <Doneness value={form.target} onChange={set('target')} />
                 <Segmented label="Oven" className="sv-tiles" value={form.ovenF} onChange={set('ovenF')}
                   items={OVENS_F[form.method].map((f) => ({ key: f, label: `${f}°F`, name: <b>{f}°F</b> }))} />
                 <Segmented label="Fan (convection)" items={[{ key: false, name: 'Off' }, { key: true, name: 'On' }]}

@@ -20,6 +20,7 @@ vi.mock('../api', () => ({
   getUrl: () => 'https://api.example.test',
 }));
 
+import contract from '../../../backend/arcade/launch_contract.json';
 import OpenbfDaily from './OpenbfDaily.jsx';
 import OpenbfLobby from './OpenbfLobby.jsx';
 import { STORIES } from './openbfStory.js';
@@ -190,6 +191,10 @@ describe('OpenbfLobby', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     const url = new URL(navigateTo.mock.calls[0][0]);
+    const example = new URL(contract.openbf.example);
+    expect(url.origin + url.pathname).toBe(example.origin + example.pathname);
+    expect([...url.searchParams].sort()).toEqual([...example.searchParams].sort());
+    expect([...new URLSearchParams(url.hash.slice(1))].sort()).toEqual([...new URLSearchParams(example.hash.slice(1))].sort());
     expect(url.searchParams.get('play')).toBe('1');
     expect(url.searchParams.get('room')).toBe('bf2-kas2-abc123');
     expect(url.searchParams.get('map')).toBe('bf2_kas2');
@@ -1149,5 +1154,29 @@ describe('OpenbfLobby rooms', () => {
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('kind')).toBe('instant');
     expect(calls.some((call) => call.includes('tat2-older1'))).toBe(false);
+  });
+
+  it('surfaces On this screen split-screen in online rooms for both host and guest and forwards couch on launch', async () => {
+    signIn('u-host');
+    server.room = makeRoom({ status: 'in_progress', match_seq: 1 });
+    const hostNav = renderAt('/arcade/openbf/bf2-kas2-abc123');
+    const hostCouch = await screen.findByRole('combobox', { name: 'On this screen' });
+    const playBtn = screen.getByRole('button', { name: 'Play' });
+    expect(playBtn.getAttribute('data-slot')).toBe('button');
+    fireEvent.change(hostCouch, { target: { value: '2,pads' } });
+    fireEvent.click(playBtn);
+    await waitFor(() => expect(hostNav).toHaveBeenCalledTimes(1));
+    expect(new URL(hostNav.mock.calls[0][0]).searchParams.get('couch')).toBe('2,pads');
+
+    cleanup();
+    signIn('u-guest');
+    server.room = guestRoom({ hostIn: false });
+    const guestNav = renderAt('/arcade/openbf/bf2-kas2-abc123');
+    const guestCouch = await screen.findByRole('combobox', { name: 'On this screen' });
+    expect(guestCouch.value).toBe('2,pads');
+    fireEvent.change(guestCouch, { target: { value: '4,pads' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(guestNav).toHaveBeenCalledTimes(1));
+    expect(new URL(guestNav.mock.calls[0][0]).searchParams.get('couch')).toBe('4,pads');
   });
 });

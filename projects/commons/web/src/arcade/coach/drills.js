@@ -39,6 +39,10 @@ export const DRILLS = [
   {id: 'opener', rules: 'league', rank: 'SSU', title: 'Opener cancel', goal: 'Eight rows are waiting. Until your 14th piece an attack can cancel double.',
     topic: 'opener', board: ['######....', ...well(4)], queue: 'IOTLJSZ', pieces_placed: 4,
     garbage: [{lines: 8, grace_ms: 0, hole_hint: 4}]},
+  {id: 'pressure', rules: 'league', rank: 'SSU', title: 'Hold under pressure',
+    goal: 'Eleven rows are coming, eight at a lock. Clear to hold them back and open the Quad.',
+    topic: 'garbage_timing', board: ['###....###', '####...###', ...well(4, '###.######')], queue: 'LOISZTJ',
+    garbage_rows: 4, garbage: [{lines: 6, grace_ms: 0, hole_hint: 9}, {lines: 4, grace_ms: 334, hole_hint: 4}, {lines: 1, grace_ms: 900, hole_hint: 1}]},
 ];
 export const rulesOf = drill => drill.rules ?? 'friends';
 

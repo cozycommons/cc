@@ -1,10 +1,14 @@
 // The real Worker and the real object, with a clock and limits that a test can set.
+import { createHmac } from "node:crypto";
 import RealPerfDO, { LIMITS, type Limits } from "../src/perf-do";
-import { NTFY_URL, type PagerEnv } from "../src/pager";
+import { NTFY_URL, RELAY_URL, type PagerEnv } from "../src/pager";
 import worker, { PerfIngest } from "../src/worker";
 
 export { PerfIngest };
 export default worker;
+
+type Failure = number | "timeout" | "network" | "invalid_receipt";
+type Failures = { ntfy?: Failure; relay?: Failure };
 
 export class PerfDO extends RealPerfDO {
   private clock: number | null = null;
@@ -28,7 +32,7 @@ export class PerfDO extends RealPerfDO {
   }
 
   private posts: { url: string; body: Record<string, string | number | string[]> }[] = [];
-  private postsFail: boolean | "timeout" | "both" = false;
+  private postsFail: Failures = {};
   private wakes: number[] = [];
 
   private realAlarm = false;
@@ -48,13 +52,21 @@ export class PerfDO extends RealPerfDO {
 
   sent() { return this.posts.length; }
 
-  protected async post(url: string, body: object) {
-    this.posts.push({ url, body: { ...body } });
-    if (typeof this.postsFail === "string") {
-      if (url === NTFY_URL) return "timeout";
-      return this.postsFail === "both" ? "http_502" : null;
+  protected async sendPost(url: string, init: RequestInit) {
+    const body = JSON.parse(String(init.body));
+    this.posts.push({ url, body });
+    const direct = url === NTFY_URL;
+    const headers = new Headers(init.headers);
+    if (url === RELAY_URL) {
+      const expected = createHmac("sha256", this.env.PAGER_RELAY_KEY?.trim() ?? "").update(String(init.body)).digest("hex");
+      if (headers.get("X-Cozy-Page") !== expected || headers.has("Authorization")) return new Response(null, { status: 403 });
     }
-    return this.postsFail ? "http_429" : null;
+    const failure = direct ? this.postsFail.ntfy : url === RELAY_URL ? this.postsFail.relay : undefined;
+    if (failure === "network") throw new Error("private network details");
+    if (failure === "timeout") throw new DOMException("private timeout", "TimeoutError");
+    if (typeof failure === "number") return new Response("private error", { status: failure });
+    if (!direct) return new Response(null, { status: 204 });
+    return Response.json({ event: "message", topic: failure === "invalid_receipt" ? "wrong" : body.topic });
   }
 
   /** What was sent and when it wants to wake, since the last look. */
@@ -65,7 +77,7 @@ export class PerfDO extends RealPerfDO {
     return seen;
   }
 
-  setPager(env: PagerEnv, postsFail: boolean | "timeout" | "both" = false) {
+  setPager(env: PagerEnv, postsFail: Failures = {}) {
     this.env = env;
     this.postsFail = postsFail;
   }

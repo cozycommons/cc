@@ -1,7 +1,7 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { singleton, userId } from "@cozy/app/http";
 import {
-  BUILD, ISSUE_STATUSES, parseJson, readBody, type Batch, type IssueStatus, type PerfService, type Severity,
+  BUILD, ISSUE_STATUSES, parseJson, readBody, type Batch, type IssueStatus, type PagerVia, type PerfService, type Severity,
 } from "./contract";
 import PerfDO from "./perf-do";
 
@@ -31,6 +31,7 @@ export class PerfIngest extends WorkerEntrypoint<Env> implements PerfService {
   async verify(id: string, build: string) { return this.perf.verify(id, build); }
   async code(code: string) { return this.perf.code(code); }
   async pager() { return this.perf.pager(); }
+  async testPager(via: PagerVia) { return this.perf.testPager(via); }
   async events(limit: number) { return this.perf.events(limit); }
   async archiveCount(day: string) { return this.perf.archiveCount(day); }
   async archivePage(day: string, after: number) { return this.perf.archivePage(day, after); }

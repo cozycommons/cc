@@ -39,7 +39,7 @@ from pydantic import BaseModel, Field
 
 from ... import jobs as scan_jobs
 from ... import runner, sources
-from ...auth import resolve_scan_scope
+from ...auth import authorize_job_completion, resolve_scan_scope
 from . import accounts
 from .accounts import AccountError
 from .beli_client import BeliClient, BeliError
@@ -267,15 +267,16 @@ def eats_scan(request: Request):
 
 
 @router.get("/eats/scan/pending")
-def eats_scan_pending(
-    request: Request,
-    account: dict = Depends(_account),  # noqa: B008
-):
-    """Oldest pending @beli_eats scan job, for the fetch-box poller.
+def eats_scan_pending(request: Request):
+    """Oldest pending @beli_eats scan job visible to the caller.
 
-    Only reveals work-to-do (job id + scope), never user data.
+    Service key sees all pending jobs ('all' and single-account); a personal
+    token sees only pending jobs scoped to its own account.
     """
-    job = scan_jobs.oldest_pending(_supabase(request), SOURCE_HANDLE)
+    caller_scope = resolve_scan_scope(request)
+    job = scan_jobs.oldest_pending(
+        _supabase(request), SOURCE_HANDLE, scope=caller_scope
+    )
     if not job:
         return Response(status_code=204)
     return job
@@ -286,25 +287,23 @@ def eats_scan_complete(
     job_id: str,
     body: EatsScanCompleteBody,
     request: Request,
-    account: dict = Depends(_account),  # noqa: B008
 ):
-    """Complete a scan job with posts fetched by the fetch box.
+    """Complete a scan job with posts fetched by the poller.
 
-    CC runs the shared ingest pipeline under the job's stored scope: 'all'
-    fans out to every subscribed account via CC's internal authority (the
-    poller never holds the service key); otherwise only the scoped account.
-    The resulting digest(s) are stored on the job row.
+    Service key may complete 'all' or any single-account job. A personal
+    token may only complete a job scoped to its own account, runs ingest
+    for that account only, and only receives its own digest.
     """
+    caller_scope = resolve_scan_scope(request)
     supabase = _supabase(request)
     job = scan_jobs.get_job(supabase, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="unknown scan job")
+    only_account_id = authorize_job_completion(caller_scope, job)
     if job.get("status") != "pending":
         raise HTTPException(status_code=409, detail="job is not pending")
     scan_jobs.mark_running(supabase, job_id)
     posts = [p.model_dump() for p in body.posts]
-    scope = job.get("scope")
-    only_account_id = None if scope == "all" else scope
     try:
         digests = runner.run_ingest(
             supabase, posts, job.get("source_handle") or SOURCE_HANDLE, only_account_id
@@ -312,6 +311,8 @@ def eats_scan_complete(
     except Exception as e:  # noqa: BLE001 - recorded on the job, then reported
         scan_jobs.mark_failed(supabase, job_id, str(e))
         raise HTTPException(status_code=502, detail=f"ingest failed: {e}")
+    if caller_scope is not None:
+        digests = [d for d in digests if d.get("account_id") == caller_scope]
     scan_jobs.mark_done(supabase, job_id, digests)
     return {"job_id": job_id, "status": "done", "digests": _legacy_digests(digests)}
 

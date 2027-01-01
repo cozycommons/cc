@@ -22,6 +22,7 @@ spec.loader.exec_module(ci)
 ROOT = Path(__file__).resolve().parents[1]
 APP_DIRS = sorted(app["project_dir"] for app in json.loads((ROOT / ci.COZY_APP_MANIFEST).read_text())["apps"]
                   if app["slug"] != "workout")
+BUNDLED = sorted({source for sources in ci.BUNDLED_SOURCES.values() for source in sources})
 TEST_FILES = [
     *(f"projects/commons/web/src/{p}/App.test.jsx" for p in ci.FRONTEND_PROJECTS),
     "projects/commons/web/src/App.test.jsx",
@@ -205,6 +206,11 @@ class SelectionTests(unittest.TestCase):
                 plan = ci.select([path], TEST_FILES)
                 self.assertEqual([j for j in ci.JOBS if plan[j]], ["chat"])
 
+    def test_arcade_launch_contract_selects_both_consumers(self):
+        selection = ci.select(["projects/commons/backend/arcade/launch_contract.json"], TEST_FILES)
+        self.assertEqual(selection["frontend_projects"], ["arcade"])
+        self.assertEqual(selection["backend_projects"], ["arcade"])
+
     def test_arcade_page_clicks_run_only_when_arcade_pages_can_change(self):
         for path, selected in [
             ("projects/commons/web/src/arcade/Arcade.jsx", True), ("projects/commons/web/e2e/arcade-pages.mjs", True),
@@ -328,16 +334,15 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(plan["frontend_projects"], frontend)
                 self.assertFalse(plan["backend-tests"])
 
-    def test_cozy_apps_are_checked_with_the_commons_shell_they_bundle(self):
-        both = ["projects/chefs", "projects/smart-home"]
-        for source in ci.SMART_HOME_SOURCES:
+    def test_cozy_apps_are_checked_with_the_commons_sources_they_bundle(self):
+        for source in BUNDLED:
             self.assertTrue((ROOT / source).exists(), source)
             with self.subTest(source=source):
                 path = source + "example.js" if source.endswith("/") else source
-                expected = both if source in ci.COMMONS_SHELL else both[1:]
+                expected = [app for app, sources in ci.BUNDLED_SOURCES.items() if source in sources]
                 self.assertEqual(ci.select([path], TEST_FILES)["cozy_app_dirs"], expected)
         for path in ("packages/apartment-3d/README.md", *(ci.WEB + name for name in (
-            "src/smart-home/SmartHomeApp.test.jsx", "src/components/SiteHeader.test.jsx", "src/projects/README.md",
+            "src/smart-home/SmartHomeApp.test.jsx", "src/chefs/FishApp.test.jsx", "src/components/SiteHeader.test.jsx", "src/projects/README.md",
             "src/dice/App.jsx", "src/auth/OAuthConsent.jsx",
         ))):
             with self.subTest(path=path):
@@ -348,7 +353,7 @@ class SelectionTests(unittest.TestCase):
         filters = [line.strip()[2:].strip("'") for line in workflow.split("    paths:\n", 1)[1].split("  workflow_dispatch:", 1)[0].splitlines()]
         commons = filters.index("!projects/commons/**")
         excluded = [filters.index(f"!{root}/**/*.{kind}") for root in ("projects/commons/web", "packages/apartment-3d") for kind in ("md", "test.*")]
-        for source in ci.SMART_HOME_SOURCES:
+        for source in BUNDLED:
             position = filters.index(source + "**" if source.endswith("/") else source)
             self.assertTrue(commons < position < min(excluded), source)
 
@@ -371,7 +376,7 @@ class SelectionTests(unittest.TestCase):
                     exec(compile(script, "deploy-workers.yml", "exec"), {"__name__": "__main__"})
                 return json.loads(dict(line.split("=", 1) for line in output.read_text().splitlines())["projects"])
 
-            for source in ci.SMART_HOME_SOURCES:
+            for source in BUNDLED:
                 path = source + "example.js" if source.endswith("/") else source
                 with self.subTest(path=path):
                     self.assertEqual(sorted(deployed(path)), ci.select([path], TEST_FILES)["cozy_app_dirs"])

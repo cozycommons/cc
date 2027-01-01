@@ -107,6 +107,46 @@ call ever, if any) and **Route users** (who called what, by display name).
 
 Cozy App Workers on Cloudflare are not counted here.
 
+## Measure a Cozy App
+
+A Cozy App runs on its own host, so it sends its events across origins with
+[`measureApp`](../../projects/commons/web/src/analytics/measureApp.js):
+
+```jsx
+const visits = measureApp('chefs');
+// In a component inside the router:
+useEffect(() => visits.viewed(`${key}:${pathname}`), [key, pathname]);
+```
+
+| Event | Sent when | Metadata |
+| --- | --- | --- |
+| `chefs.page_viewed` | A page opens | |
+| `chefs.page_loaded` | The first `h1` shows, unless the tab was hidden before that | `load_ms`, to the nearest 100 |
+| `chefs.page_error` | Our own code fails, for up to 3 different problems a load | `error`, `where` |
+| `chefs.activity` | Every 5 minutes on screen, and when the tab is shown or returned to | |
+
+The Usage tab shows the middle load time next to each app and lists **Page problems**.
+Neither sends an alert.
+
+- It sends no cookie, account or query string. Every visit counts as signed out, so an app
+  has visits but no people.
+- Problem text goes through the `scrub` that Perf uses, which removes emails, tokens and ids.
+- It sends nothing from any host but `<project>.cozycommons.dev`.
+
+To add an app:
+
+1. Call `measureApp` in its frontend. Allow `https://api.cozycommons.dev/track/events` in
+   its `connect-src`.
+2. Add it to `PROJECTS` in `projects/commons/backend/analytics.py` and to `NAMES` in
+   `projects/commons/web/src/admin/Usage.jsx`.
+3. Let its origin call `POST /track/events`, as `projects/commons/backend/sousvide/cors.py`
+   does for Chefs.
+4. List `measureApp.js`, `visit.js` and `perf/forensics.js` for it in `scripts/ci-selection.py`
+   and `.github/workflows/deploy-workers.yml`.
+
+The API must have the change before events are kept. Until then it refuses them, and the
+page carries on.
+
 ## Add a product event
 
 ```js

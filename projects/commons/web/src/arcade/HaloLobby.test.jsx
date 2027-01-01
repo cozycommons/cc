@@ -562,4 +562,194 @@ describe('HaloLobby', () => {
     expect(await screen.findByText('This room closed')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Start your own match' }).getAttribute('href')).toBe('/arcade/halo');
   });
+
+  it('requires a second B press on a controller before leaving an active Halo room', async () => {
+    const rafQueue = [];
+    let nowMs = 1000;
+    const makePad = (pressed = {}) => ({
+      index: 0,
+      id: 'Xbox Wireless Controller',
+      connected: true,
+      buttons: Array.from({ length: 16 }, (_, i) => ({ pressed: Boolean(pressed[i]), value: pressed[i] ? 1 : 0 })),
+      axes: [0, 0, 0, 0],
+    });
+    let pads = [makePad()];
+    const origGetGamepads = navigator.getGamepads;
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => pads });
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { rafQueue.push(cb); return rafQueue.length; });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const perfSpy = vi.spyOn(performance, 'now').mockImplementation(() => nowMs);
+    const step = (dt = 50) => {
+      nowMs += dt;
+      const queued = rafQueue.splice(0, rafQueue.length);
+      act(() => { for (const cb of queued) cb(nowMs); });
+    };
+    try {
+      const { calls } = openAt('/arcade/halo/blood-abc123', {
+        replies: {
+          'GET rooms/blood-abc123': makeRoom({ is_host: false }),
+          'POST rooms/blood-abc123/leave': { left: true },
+        },
+      });
+      await screen.findByRole('button', { name: 'Leave room' });
+      // First B press shows confirmation without leaving the room.
+      pads = [makePad({ 1: true })];
+      step(50);
+      expect(await screen.findByText(/Press B again to leave this room/i)).toBeTruthy();
+      expect(calls).not.toContain('POST rooms/blood-abc123/leave');
+
+      // Release and press B again confirms leaving.
+      pads = [makePad()];
+      step(50);
+      pads = [makePad({ 1: true })];
+      step(50);
+      await waitFor(() => expect(calls).toContain('POST rooms/blood-abc123/leave'));
+    } finally {
+      rafSpy.mockRestore();
+      cafSpy.mockRestore();
+      perfSpy.mockRestore();
+      Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: origGetGamepads });
+    }
+  });
+
+  it('keeps the Multiplayer / Campaign Co-op toggle active for the host inside a room and patches mission and difficulty', async () => {
+    const patches = [];
+    let current = makeRoom();
+    const replies = {
+      'GET rooms/blood-abc123': () => current,
+      'PATCH rooms/blood-abc123': ({ body }) => {
+        const patch = JSON.parse(body);
+        patches.push(patch);
+        const nextGametype = patch.gametype ?? current.settings.gametype;
+        const nextMap = patch.map ?? current.settings.map;
+        const nextDifficulty = patch.difficulty ?? current.settings.difficulty ?? 'normal';
+        current = {
+          ...current,
+          settings: {
+            ...current.settings,
+            ...patch,
+            gametype: nextGametype,
+            gametype_label: nextGametype === 'coop' ? 'Campaign Co-op' : 'Slayer',
+            map: nextMap,
+            map_label: nextMap === 'b30' ? 'The Silent Cartographer' : nextMap === 'a10' ? 'The Pillar of Autumn' : 'Blood Gulch',
+            difficulty: nextDifficulty,
+            difficulty_label: nextDifficulty[0].toUpperCase() + nextDifficulty.slice(1),
+            bots_count: nextGametype === 'coop' ? 0 : 6,
+          },
+        };
+        return current;
+      },
+    };
+    openAt('/arcade/halo/blood-abc123', { replies });
+
+    const coopToggle = await screen.findByRole('radio', { name: 'Campaign Co-op' });
+    expect(screen.getByRole('radio', { name: 'Multiplayer' })).toBeTruthy();
+    fireEvent.click(coopToggle);
+
+    await waitFor(() => expect(patches[0]).toEqual({ gametype: 'coop', map: 'a10', difficulty: 'normal' }));
+    expect(screen.queryByText(/\+ 6 bots/)).toBeNull();
+
+    fireEvent.click(await screen.findByRole('radio', { name: 'The Silent Cartographer' }));
+    await waitFor(() => expect(patches[1]).toEqual({ map: 'b30' }));
+
+    fireEvent.change(screen.getByLabelText('Difficulty'), { target: { value: 'heroic' } });
+    await waitFor(() => expect(patches[2]).toEqual({ difficulty: 'heroic' }));
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Multiplayer' }));
+    await waitFor(() => expect(patches[3]).toEqual({ gametype: 'slayer', map: 'bloodgulch' }));
+  });
+
+  it('shows mission and difficulty in the room summary for guests in a Campaign Co-op room', async () => {
+    const coopGuestRoom = makeRoom({
+      code: 'b30-abc123',
+      is_host: false,
+      settings: {
+        map: 'b30',
+        map_label: 'The Silent Cartographer',
+        gametype: 'coop',
+        gametype_label: 'Campaign Co-op',
+        difficulty: 'heroic',
+        difficulty_label: 'Heroic',
+        bots_count: 0,
+        bots_skill: 'normal',
+        bots_teams: 'even',
+        phone_aim_help: true,
+      },
+    });
+    openAt('/arcade/halo/b30-abc123', { replies: { 'GET rooms/b30-abc123': coopGuestRoom } });
+
+    expect(await screen.findByRole('heading', { name: /The Silent Cartographer · Campaign Co-op · Heroic/ })).toBeTruthy();
+    expect(screen.getByText(/Waiting for MasterChief to press Play/)).toBeTruthy();
+    expect(screen.queryByLabelText('Difficulty')).toBeNull();
+  });
+
+  it('passes couch=2 when launching local 2P split-screen Campaign and caps with a note above 2 players', async () => {
+    const { navigateTo } = openAt('/arcade/halo', { replies: { 'POST sessions': soloSession } });
+
+    fireEvent.click(await screen.findByRole('radio', { name: 'Campaign' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Halo' }));
+    const screens = screen.getByLabelText('On this screen');
+    fireEvent.change(screens, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(Object.fromEntries(new URL(navigateTo.mock.calls[0][0]).searchParams)).toEqual({
+      play: '1',
+      mode: 'campaign',
+      mission: 'a30',
+      couch: '2',
+    });
+
+    fireEvent.change(screens, { target: { value: '4' } });
+    expect(screen.getByText(/up to 2 players/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(2));
+    expect(Object.fromEntries(new URL(navigateTo.mock.calls[1][0]).searchParams)).toEqual({
+      play: '1',
+      mode: 'campaign',
+      mission: 'a30',
+      couch: '2',
+    });
+  });
+
+  it('creates a Campaign Co-op room when inviting friends from local Campaign', async () => {
+    const posted = [];
+    const coopRoom = makeRoom({
+      code: 'd40-abc123',
+      settings: {
+        map: 'd40',
+        map_label: 'The Maw',
+        gametype: 'coop',
+        gametype_label: 'Campaign Co-op',
+        difficulty: 'normal',
+        difficulty_label: 'Normal',
+        bots_count: 0,
+        bots_skill: 'normal',
+        bots_teams: 'even',
+        phone_aim_help: true,
+      },
+    });
+    openAt('/arcade/halo', {
+      replies: {
+        'POST rooms': ({ body }) => {
+          posted.push(JSON.parse(body));
+          return coopRoom;
+        },
+        'GET rooms/d40-abc123': coopRoom,
+      },
+    });
+
+    fireEvent.click(await screen.findByRole('radio', { name: 'Campaign' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'The Maw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Invite friends' }));
+
+    await waitFor(() => expect(posted[0]).toEqual({
+      gametype: 'coop',
+      map: 'd40',
+      difficulty: 'normal',
+      phone_aim_help: true,
+      local_players: 1,
+    }));
+  });
 });

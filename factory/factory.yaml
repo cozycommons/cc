@@ -3,6 +3,8 @@ schemaVersion: v1alpha1
 name: Cozy Commons
 alias: cozycommons
 description: Lean autonomous factory for cozycommons/cc — light high-level design gate only, then autonomous build, merge, deploy, and fast error recovery.
+github:
+  mcpEnabled: true
 repositories:
   - owner: cozycommons
     name: cc

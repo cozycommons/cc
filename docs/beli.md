@@ -130,8 +130,8 @@ another friend's Beli data. If a token is lost, re-onboard to mint a new one.
 | POST | `/beli/watcher-opt-in?enabled=` | Opt in/out of the `@beli_eats` watcher |
 | POST | `/beli/eats-ingest` | Ingest `@beli_eats` posts (harness push): service key → all opted-in accounts; personal token → caller's account only |
 | POST | `/beli/eats/scan` | Enqueue a scan job (202): service key → scope `all`; personal token → caller's account |
-| GET | `/beli/eats/scan/pending` | Oldest pending scan job for the fetch-box poller (204 when empty) |
-| POST | `/beli/eats/scan/{job_id}/complete` `{posts}` | Fetch box returns IG posts; CC runs the ingest pipeline under the job's scope, stores digests |
+| GET | `/beli/eats/scan/pending` | Oldest pending scan job (204 when empty): service key → all scopes; personal token → caller's own jobs only |
+| POST | `/beli/eats/scan/{job_id}/complete` `{posts}` | Complete a scan job and run ingest: service key → `all` or any single-account job; personal token → caller's own jobs only (403 otherwise) |
 | GET | `/beli/eats/scan/{job_id}` | Job status + the caller's digest slice (403 for other scopes) |
 | GET | `/beli/eats/digest` | The caller's most recent completed scan digest (404 if none yet) |
 
@@ -157,14 +157,14 @@ never touches Instagram and needs no inbound connection to the fetch box:
    service key, enqueueing a job scoped to every opted-in account (`all`).
    Any agent can do the same with a personal token for just its own account.
 2. The fetch box — a tiny service on the operator's VM — polls
-   `GET /beli/eats/scan/pending` every few minutes with an ordinary personal
-   token, fetches `@beli_eats` posts through the native Instagram
-   integration locally, and POSTs them to
-   `POST /beli/eats/scan/{job_id}/complete`.
-3. CC runs the shared ingest pipeline under the job's stored scope
-   (`all` fans out via CC's internal authority — the poller never holds the
-   service key), stores the per-account digest(s) on the job row, and marks
-   it done.
+   `GET /beli/eats/scan/pending` every few minutes with the service key
+   (`BELI_EATS_INGEST_KEY`) for platform-wide (`all`) and cross-account jobs,
+   fetches `@beli_eats` posts through the native Instagram integration locally,
+   and POSTs them to `POST /beli/eats/scan/{job_id}/complete`. A personal token
+   can only poll and complete jobs scoped strictly to its own account.
+3. CC runs the shared ingest pipeline under the job's stored scope, stores the
+   per-account digest(s) on the job row, and marks it done (personal-token
+   callers only ever receive their own digest).
 
 Either way it extracts restaurant names from captions, bookmarks confident
 matches into each account's Beli, advances the account's per-source

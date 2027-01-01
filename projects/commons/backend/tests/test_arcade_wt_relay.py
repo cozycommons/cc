@@ -140,6 +140,17 @@ def test_wt_relay_ticket_format_short_ttl_utf8_name_and_csp(monkeypatch):
     assert {"https://relay.cozycommons.dev", "wss://relay.cozycommons.dev"} <= connect_src
 
 
+def test_only_a_page_with_the_loading_screen_may_reach_the_perf_ingest(monkeypatch):
+    ingest = "https://perf-ingest.example.test/v1/events"
+    monkeypatch.delenv("PERF_INGEST_URL", raising=False)
+    before = web_bundle_csp(_fake_request(), reports=True)
+    monkeypatch.setenv("PERF_INGEST_URL", ingest)
+    assert web_bundle_csp(_fake_request()) == before
+    assert web_bundle_csp(_fake_request(), reports=True) == before.replace("; object-src", f" {ingest}; object-src")
+    monkeypatch.setenv("PERF_INGEST_URL", f"{ingest}; script-src *")
+    assert web_bundle_csp(_fake_request(), reports=True) == before
+
+
 def test_wt_relay_rejects_non_https_or_malformed_url(monkeypatch):
     monkeypatch.setenv("ARCADE_RELAY_TICKET_SECRET", "dedicated-wt-relay-secret-0123456789")
     for bad in ("http://relay.cozycommons.dev", "https://bad host/x", "javascript:alert(1)"):

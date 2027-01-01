@@ -1,6 +1,6 @@
 import { matchReport } from './progress.mjs';
 import { matchLook, medalRow } from './after-look.mjs';
-import { modeName, scoreboard } from './board.mjs';
+import { mapName, modeName, scoreboard } from './board.mjs';
 
 const HOST_LEFT = 'The host left or the connection dropped, so this match has no result.';
 const TITLES = { won: 'Victory', lost: 'Defeat', tied: 'Draw' };
@@ -49,12 +49,35 @@ export function afterMatch(report, seen, gametype = '', dropped = false) {
   return view;
 }
 
+export function nextMatchNote(next) {
+  const label = [mapName(next?.map), modeName(next?.gametype)].filter(Boolean).join(' · ');
+  return label ? `Next up: ${label}` : '';
+}
+
 export function createAfterPanel({ createPanel, signedIn, onLobby }) {
   let skip = false;
+  let nextLine = null;
   const look = matchLook();
   const panel = createPanel({ ...look, signedIn, againLabel: 'Play now', lobbyLabel: 'Change map or class', onAgain: () => { skip = true; }, onLobby });
+  const ensureNextLine = () => {
+    if (nextLine && nextLine.isConnected) return nextLine;
+    const box = typeof document !== 'undefined' ? document.querySelector('.cozy-after-next') : null;
+    if (!box) return null;
+    nextLine = document.createElement('p');
+    nextLine.className = 'cozy-after-dim bo1-next-match';
+    nextLine.hidden = true;
+    box.prepend(nextLine);
+    return nextLine;
+  };
   return {
     skipped: () => skip,
+    nextMatch(next) {
+      const node = ensureNextLine();
+      if (!node) return;
+      const text = nextMatchNote(next);
+      node.textContent = text;
+      node.hidden = !text;
+    },
     show(before, after, { seen = null, saved = false, gametype = '', dropped = false } = {}) {
       const report = before && after ? matchReport(before, after, gametype, dropped) : null;
       const { medals, ...view } = afterMatch(report, seen, gametype, dropped);
@@ -67,6 +90,10 @@ export function createAfterPanel({ createPanel, signedIn, onLobby }) {
     },
     close() {
       skip = false;
+      if (nextLine) {
+        nextLine.textContent = '';
+        nextLine.hidden = true;
+      }
       panel.close();
     },
   };

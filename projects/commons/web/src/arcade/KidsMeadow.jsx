@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {BalloonArt, CabooseArt, CarArt, CloudArt, DuckArt, EngineArt, FlowerArt, FrogArt, PLACES, POKEMON, SunMoonArt} from './kidsArt.jsx';
 import {KIDS_SOUNDS, playNote, setKidsMuted, unlockKidsSound} from './kidsSounds.js';
+import KidsTree from './KidsTree.jsx';
 import KidsWorld from './KidsWorld.jsx';
 import {countPlay, keepFavourites, loadTrain, pickTrain, today} from './kidsTrain.js';
 import {playerAssetUrl} from './playerOrigin';
@@ -281,6 +282,7 @@ export default function KidsMeadow({games, fridgeItems, ready, guest, muted, ope
             </Toy>
           ))}
         </div>
+        <KidsTree />
         <div className="km-duck-walk">
           <Toy className="km-duck" label="Duck" onPoke={(element) => { KIDS_SOUNDS.duck(); move(element, JUMP); }}><DuckArt /></Toy>
         </div>

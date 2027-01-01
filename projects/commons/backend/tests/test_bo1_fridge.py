@@ -355,6 +355,10 @@ def test_bo1_hosted_web_shell_headers_assets_and_default_client_url(monkeypatch,
     for asset in ("archivo-narrow.woff2", "quantico.woff2"):
         res = client.get(f"/arcade/bo1/web/{asset}")
         assert (res.status_code, res.headers["content-type"], res.content[:4]) == (200, "font/woff2", b"wOF2")
+    plan_res = client.get("/arcade/bo1/web/file_plan.json")
+    assert plan_res.status_code == 200
+    assert plan_res.headers["content-type"].startswith("application/json")
+    assert "mp_nuked" in plan_res.json()["maps"]
     assert client.get("/arcade/bo1/web/bo1zm.wasm").status_code == 404
     assert client.get("/arcade/bo1/web/secret.txt").status_code == 404
     assert client.get("/arcade/bo1/web/xiso_browser.mjs").status_code == 404
@@ -579,6 +583,76 @@ def test_warming_keeps_the_last_picture_block_of_the_longest_lists():
 
     assert "images.c273" in _warm_members_for_map(index, "zm", "zombie_pentagon")
     assert "images.c279" in _warm_members_for_map(index, "zm", "zombietron")
+
+
+def test_warming_mp_uses_shared_file_plan_for_all_map_chunks():
+    images = {"path": "images.pak", "chunks": [{"path": f"images.c{i}"} for i in range(240)]}
+    images_low = {"path": "images_low.pak", "chunks": [{"path": f"low.c{i}"} for i in range(10)]}
+    snd_en = {"path": "snd.english.pak", "chunks": [{"path": f"snden.c{i}"} for i in range(25)]}
+    snd_all = {"path": "snd.all.pak", "chunks": [{"path": f"sndall.c{i}"} for i in range(90)]}
+    index = {"areas": {"game": {"files": [
+        images,
+        images_low,
+        snd_en,
+        snd_all,
+        {"path": "default_mp.xex", "member": "game/default_mp.xex"},
+        {"path": "snd_dev.english.pak", "member": "game/snd_dev.english.pak"},
+        {"path": "snd_dev.all.pak", "member": "game/snd_dev.all.pak"},
+        {"path": "mp_nuked.ff", "member": "game/mp_nuked.ff"},
+        {"path": "mp_radiation.ff", "member": "game/mp_radiation.ff"},
+    ]}}}
+
+    nuked = _warm_members_for_map(index, "mp", "mp_nuked")
+    radiation = _warm_members_for_map(index, "mp", "mp_radiation")
+    custom = _warm_members_for_map(index, "mp", "mp_custom")
+
+    assert {"game/default_mp.xex", "game/snd_dev.english.pak", "game/snd_dev.all.pak", "game/mp_nuked.ff"} <= set(nuked)
+    assert {"low.c7", "snden.c7", "sndall.c81", "images.c225"} <= set(nuked)
+    assert {"low.c7", "snden.c17", "sndall.c84", "images.c227"} <= set(radiation)
+    # Real MP warming closes the 56-98 missing chunk gap over the old 2-chunk images_low-only warm.
+    assert len([m for m in nuked if m.startswith(("low.", "snden.", "sndall.", "images."))]) >= 58
+    assert len([m for m in radiation if m.startswith(("low.", "snden.", "sndall.", "images."))]) >= 95
+    assert {"low.c6", "snden.c0", "sndall.c77", "images.c31"} <= set(custom)
+    assert len(nuked) == len(set(nuked))
+    assert len(radiation) == len(set(radiation))
+
+
+def test_bo1_fridge_warm_honors_top_level_chunk_bytes_when_file_chunk_bytes_omitted(monkeypatch, tmp_path):
+    index = {
+        "version": 1,
+        "game": "bo1",
+        "chunk_bytes": 16 << 20,
+        "areas": {
+            "game": {
+                "files": [
+                    {
+                        "path": "images_low.pak",
+                        "size": 8 * (16 << 20),
+                        "sha256": "a" * 64,
+                        "chunks": [{"path": f"game/low.c{i}"} for i in range(8)],
+                    },
+                ],
+            },
+        },
+    }
+    libs = [
+        {"id": "lib-16m", "owner_user_id": "alice", "app": "arcade", "label": "bo1-game", "published_at": "2026-12-21T01:00:00Z"},
+    ]
+    files = {
+        "lib-16m": {
+            INDEX_MEMBER_PATH: json.dumps(index).encode(),
+            **{f"game/low.c{i}": b"x" for i in range(8)},
+        },
+    }
+    client = _make_client(_setup_fake_fridge(monkeypatch, tmp_path, libs, files), user_id="alice")
+    headers = {"X-Cozy-Fridge-Token": client.post("/arcade/bo1/fridge/token").json()["token"]}
+
+    warm = client.post("/arcade/bo1/fridge/warm", headers=headers, json={"mode": "mp", "map": "mp_custom"})
+    assert warm.status_code == 200
+    warmed = set(warm.json()["states"])
+    # default_parts[0] max part index is 55 (55 MiB): with 16 MiB chunks -> chunk 3, NOT chunk 6 (8 MiB fallback).
+    assert {"game/low.c0", "game/low.c1", "game/low.c2", "game/low.c3"} <= warmed
+    assert "game/low.c6" not in warmed
 
 
 def _program_library(monkeypatch, tmp_path):

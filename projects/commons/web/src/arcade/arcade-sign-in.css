@@ -41,7 +41,8 @@
   box-shadow:inset 0 1px #fff9;color:#2a1a00;font:bold 15px/1 Arial,sans-serif;text-decoration:none;
 }
 .arcade-sign-in .arcade-sign-in-button:hover{background:linear-gradient(#ffecb3,#ffd062 55%,#f7b231);text-decoration:none}
-.arcade-sign-in a:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.arcade-sign-in a:focus-visible,
+[data-couch-focus="true"] .arcade-sign-in a:focus{outline:3px solid #fff;outline-offset:2px}
 @media(max-width:580px){
   .halo-lobby-actions:has(.arcade-account-slot){flex:1;justify-content:flex-end}
   .arcade-account-slot .cc-account-name{max-width:9ch}

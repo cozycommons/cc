@@ -424,6 +424,10 @@ not on every tick or keystroke; each distinct plan is fetched once and cached
 in the page, and the previous plan stays on screen, dimmed, while the next one
 loads (`use()`, Suspense and `useDeferredValue`, no fetching effects or timers).
 
+The same kitchen is the picture at the top of three screens (`KitchenScene`): Your steak shows the
+chosen cut in the pot, The plan loops the whole cook, and Cooking shows the bath as it is now.
+Petting the sleeping cat wakes it.
+
 **Replay** draws the cook as pixel art from the plan's `trace`: the bag in the
 bath, the pan and the board, and a cut through the steak drawn from the
 solver's own temperatures at nine depths (each point's `layers`), linear
@@ -563,10 +567,11 @@ time an infinite slab would give). Inputs are rounded to 1 mm of thickness,
 A cook below 54.4 °C (130 °F) longer than 4 hours returns a warning: C.
 perfringens can still grow there.
 
-`GET /sousvide/alarm.ics?start=<unix s>&at=<min>&what=<label>` repeats `at`
+`GET /sousvide/alarm.ics?start=<unix s>&at=<min>&what=<label>&early=<min>` repeats `at`
 and `what` in pairs (1 to 4, labels up to 120 characters, within a day of the
 start) and returns an iCalendar file: one event per pair, each with a display
-alarm 10 minutes before and at it.
+alarm `early` minutes before (10 unless given, 0 for none) and at it. The other
+[Cozy Chefs](cozy-chefs.md#alarms) pages use it too.
 
 `POST /sousvide/tune` takes `cooks` (1 to 20), each the same steak fields plus
 `bath_c`, an optional `drop` (minute, bath °C after) and `readings` (1 to 600
@@ -596,7 +601,7 @@ local storage and sends it with each plan.
   from weight ignores that bone is denser than meat.
 - Bath h is one number. A crowded bath, a floating bag or an air pocket lowers
   it, and h moves the time ±15 % and the free boundary by a degree.
-- Frozen steaks, evaporation during the rest, the crust's own heat, uneven
+- Frozen steaks (`/chefs/frozen` has [its own model](cozy-chefs.md#steak-from-frozen)), evaporation during the rest, the crust's own heat, uneven
   thickness and fat seams as separate material (in the planner) are not
   modelled. One 2-D run with a 6 mm fat seam beside the bone moved the classic
   time 2 %.

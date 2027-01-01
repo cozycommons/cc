@@ -11,7 +11,41 @@ pub const MAX_TURNS: u32 = 200;
 /// arrangement stays reachable and searches stay finite.
 pub const MAX_FLIPS_PER_TURN: u8 = 11;
 
-#[derive(Clone, Debug)]
+/// `Color::set_size` of every color, in order.
+const SET_SIZES: [usize; NUM_COLORS] = {
+    let mut sizes = [0; NUM_COLORS];
+    let mut c = 0;
+    while c < NUM_COLORS {
+        sizes[c] = Color::ALL[c].set_size();
+        c += 1;
+    }
+    sizes
+};
+
+/// Clones a struct field by field. `clone_from` keeps the lists the target already has, so a search that
+/// overwrites one state again and again stops allocating.
+macro_rules! clone_into_place {
+    ($name:ident { $($field:ident),* $(,)? }) => {
+        impl Clone for $name {
+            fn clone(&self) -> Self {
+                Self { $($field: self.$field.clone()),* }
+            }
+
+            fn clone_from(&mut self, source: &Self) {
+                $(self.$field.clone_from(&source.$field);)*
+            }
+        }
+    };
+}
+
+clone_into_place!(PlayerState { hand, bank, sets, buildings, debt_chips_available, debt_owed_to });
+clone_into_place!(PublicMemory { known_hand, draws_since_no_jsn, hard_no_jsn, draws_since_empty_category });
+clone_into_place!(GameState {
+    ruleset, catalog, num_players, players, draw_pile, discard_pile, active_player, plays_left, flips_left, flip_trail,
+    debts_due, turn_number, decision, continuations, winner, is_draw, rng, telemetry, public_memory,
+});
+
+#[derive(Debug)]
 pub struct PlayerState {
     pub hand: Vec<u16>,
     pub bank: Vec<u16>,
@@ -79,16 +113,23 @@ impl PlayerState {
     /// Cards of `color` that Sly Deal and Forced Deal may touch: everything outside a full set.
     pub fn loose_indices(&self, color: Color, catalog: &[CardDef]) -> Vec<usize> {
         let cards = &self.sets[color.idx()];
-        if !self.is_complete_set(color, catalog) {
-            return (0..cards.len()).collect();
+        let count = cards.len();
+        let size = color.set_size();
+        if count <= size {
+            // The usual case, without a look at which cards make the set.
+            return if self.is_complete_set(color, catalog) { Vec::new() } else { (0..count).collect() };
         }
-        let full = self.full_set_indices(color, catalog);
-        let extra: Vec<usize> = (0..cards.len()).filter(|i| !full.contains(i)).collect();
-        if self.full_sets_of(color, catalog) > 1 {
-            Vec::new()
-        } else {
-            extra
+        let mut loose: Vec<_> = (0..count).collect();
+        for _ in 0..self.full_sets_of(color, catalog) {
+            // Keep the earliest cards, skipping ahead for the last slot only if all are rainbows.
+            let solid = loose
+                .iter()
+                .position(|&i| !catalog[cards[i] as usize].kind.is_rainbow_wild())
+                .expect("a full set contains a non-rainbow card");
+            loose.remove(solid.max(size - 1));
+            loose.drain(..size - 1);
         }
+        loose
     }
 
     /// Full sets of one color, counting a second one built from the extra cards.
@@ -123,13 +164,10 @@ impl PlayerState {
     }
 
     pub fn complete_sets_count(&self, catalog: &[CardDef]) -> u8 {
-        let mut n = 0u8;
-        for c in Color::ALL {
-            if self.is_complete_set(c, catalog) {
-                n += 1;
-            }
-        }
-        n
+        let full = |(cards, &size): (&CardList, &usize)| {
+            cards.len() >= size && cards.iter().any(|&id| !catalog[id as usize].kind.is_rainbow_wild())
+        };
+        self.sets.iter().zip(&SET_SIZES).filter(|&group| full(group)).count() as u8
     }
 
     pub fn has_house(&self, color: Color, catalog: &[CardDef]) -> bool {
@@ -157,6 +195,9 @@ impl PlayerState {
             return 0;
         }
         let mut rent = color.base_rent(count);
+        if self.buildings[color.idx()].is_empty() {
+            return rent;
+        }
         match ruleset {
             Ruleset::Classic => {
                 if self.is_complete_set(color, catalog) {
@@ -410,7 +451,7 @@ impl Telemetry {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct PublicMemory {
     /// Exact card IDs publicly known to sit in each player's hand (e.g. stolen via ToughLuck).
     /// Removed as soon as the card leaves that player's hand.
@@ -498,7 +539,7 @@ pub struct Flip {
     pub(crate) placed: u64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct GameState {
     pub ruleset: Ruleset,
     pub catalog: Arc<Vec<CardDef>>,
@@ -765,6 +806,57 @@ mod tests {
         assert_eq!(breaks(Orange, &[orange, orange]), [false; 2]);
         // Rainbow Wilds alone are not a set, so the one real card holds it together.
         assert_eq!(breaks(Brown, &[Property(Brown), RainbowWild, RainbowWild]), [true, false, false]);
+    }
+
+    fn assert_only_theft_target(color: Color, cards: &[CardKind], loose: usize) {
+        let s = Board::new(Ruleset::Classic, 2)
+            .hand(0, &[SlyDeal, ForcedDeal])
+            .props(0, Red, 1)
+            .group(1, color, cards)
+            .done();
+        let defender = &s.players[1];
+        assert!(defender.is_complete_set(color, &s.catalog));
+        assert_eq!(defender.full_sets_of(color, &s.catalog), 2);
+        assert_eq!(defender.complete_sets_count(&s.catalog), 1);
+        assert_eq!(defender.loose_indices(color, &s.catalog), [loose], "{cards:?}");
+
+        let thefts: Vec<_> = s
+            .legal_actions()
+            .into_iter()
+            .filter(|a| matches!(a, Action::PlaySlyDeal { .. } | Action::PlayForcedDeal { .. }))
+            .collect();
+        let card_idx = loose as u8;
+        assert_eq!(thefts.len(), 2, "{cards:?}: {thefts:?}");
+        assert!(thefts.contains(&Action::PlaySlyDeal { hand_idx: 0, target: 1, color, card_idx }));
+        assert!(thefts.contains(&Action::PlayForcedDeal {
+            hand_idx: 1,
+            my_color: Red,
+            my_card_idx: 0,
+            target: 1,
+            target_color: color,
+            target_card_idx: card_idx,
+        }));
+    }
+
+    #[test]
+    fn only_the_extra_card_can_be_stolen_after_two_full_sets() {
+        for (color, other) in [(Brown, LightBlue), (DarkBlue, Green), (Utility, Railroad)] {
+            let p = Property(color);
+            let wild = DualWild(other, color);
+            assert_only_theft_target(color, &[p, p, wild, RainbowWild, RainbowWild], 4);
+            assert_only_theft_target(color, &[RainbowWild, RainbowWild, p, p, wild], 4);
+            assert_only_theft_target(color, &[wild, RainbowWild, p, RainbowWild, p], 4);
+            // The second pair needs the late dual wild, leaving the second rainbow loose.
+            assert_only_theft_target(color, &[p, p, RainbowWild, RainbowWild, wild], 3);
+        }
+    }
+
+    #[test]
+    fn two_trailing_rainbows_are_not_a_second_set() {
+        let cards = [Property(Brown), Property(Brown), RainbowWild, RainbowWild];
+        let s = Board::new(Ruleset::Classic, 2).group(1, Brown, &cards).done();
+        assert_eq!(s.players[1].full_sets_of(Brown, &s.catalog), 1);
+        assert_eq!(s.players[1].loose_indices(Brown, &s.catalog), [2, 3]);
     }
 
     fn flip(from_color: Color, card_idx: u8, to_color: Color) -> Action {

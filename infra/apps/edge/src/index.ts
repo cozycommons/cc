@@ -239,61 +239,74 @@ function appResponse(response: Response, host: string, cacheablePublic: boolean,
   return outgoing;
 }
 
+// Cloudflare adds its Web Analytics script to any page it may rewrite. Cozy sites only use their own analytics.
+function keepOutsideScriptsOut(response: Response) {
+  if (!response.headers.get("Content-Type")?.toLowerCase().startsWith("text/html")) return response;
+  const page = new Response(response.body, response);
+  const cache = page.headers.get("Cache-Control");
+  page.headers.set("Cache-Control", cache ? `${cache}, no-transform` : "no-transform");
+  return page;
+}
+
+async function serve(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname === "/_admin" || url.pathname.startsWith("/_admin/")) {
+    return new Response("Not Found", { status: 404, headers: privateCache });
+  }
+  const host = url.hostname.toLowerCase();
+  const app = apps.get(host);
+  if (!app || !host.endsWith(`.${env.APPS_DOMAIN}`)) {
+    return new Response("Not Found", { status: 404 });
+  }
+  const secret = env.APPS_EDGE_AUTH_SECRET;
+  if (!secret) return unavailable(request);
+  if (hasAmbiguousCookieHeader(request)) return badRequest();
+
+  try {
+    const manager = new URL(env.APPS_MANAGER_URL);
+    if (url.pathname.startsWith("/_commons/")) return await relay(request, url, manager, secret);
+
+    const buildFile = app.visibility === "public" && isBuildFile(request, url.pathname);
+    let decision = await authorize(buildFile ? withoutCookies(request) : request, url, manager, secret);
+    if (buildFile && decision && decision.action !== "allow" && request.headers.has("cookie")) {
+      decision = await authorize(request, url, manager, secret);
+    }
+    if (!decision) return unavailable(request);
+    switch (decision.action) {
+      case "redirect":
+        if (!safeRedirect(decision.location, url, manager)) return unavailable(request);
+        return new Response(null, {
+          status: 302,
+          headers: { ...privateCache, Location: decision.location },
+        });
+      case "deny":
+        return new Response(decision.detail, { status: decision.status, headers: privateCache });
+      case "allow": {
+        const anonymous = decision.role === "public";
+        if (anonymous !== (decision.user_id === null) || (anonymous && !decision.public_route)) return unavailable(request);
+        const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
+        headers.set("host", url.host);
+        headers.set("X-Commons-App-Role", decision.role);
+        if (decision.caller === "mcp") headers.set("X-Commons-App-Caller", "mcp");
+        if (decision.user_id) headers.set("X-Commons-App-User", decision.user_id);
+        if (decision.user_id && decision.test_account && decision.caller !== "mcp") {
+          headers.set("X-Commons-App-Test-Account", "1");
+        }
+        const forwarded = new Request(request, { headers, redirect: "manual" });
+        const service = env[app.binding];
+        if (!service || typeof service === "string") return unavailable(request);
+        const response = await service.fetch(forwarded);
+        const cacheablePublic = decision.public_route && decision.user_id === null;
+        return appResponse(response, host, cacheablePublic, buildFile, url.pathname);
+      }
+    }
+  } catch {
+    return unavailable(request, url.pathname.startsWith("/_commons/") ? relayRetryS : undefined);
+  }
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    if (url.pathname === "/_admin" || url.pathname.startsWith("/_admin/")) {
-      return new Response("Not Found", { status: 404, headers: privateCache });
-    }
-    const host = url.hostname.toLowerCase();
-    const app = apps.get(host);
-    if (!app || !host.endsWith(`.${env.APPS_DOMAIN}`)) {
-      return new Response("Not Found", { status: 404 });
-    }
-    const secret = env.APPS_EDGE_AUTH_SECRET;
-    if (!secret) return unavailable(request);
-    if (hasAmbiguousCookieHeader(request)) return badRequest();
-
-    try {
-      const manager = new URL(env.APPS_MANAGER_URL);
-      if (url.pathname.startsWith("/_commons/")) return await relay(request, url, manager, secret);
-
-      const buildFile = app.visibility === "public" && isBuildFile(request, url.pathname);
-      let decision = await authorize(buildFile ? withoutCookies(request) : request, url, manager, secret);
-      if (buildFile && decision && decision.action !== "allow" && request.headers.has("cookie")) {
-        decision = await authorize(request, url, manager, secret);
-      }
-      if (!decision) return unavailable(request);
-      switch (decision.action) {
-        case "redirect":
-          if (!safeRedirect(decision.location, url, manager)) return unavailable(request);
-          return new Response(null, {
-            status: 302,
-            headers: { ...privateCache, Location: decision.location },
-          });
-        case "deny":
-          return new Response(decision.detail, { status: decision.status, headers: privateCache });
-        case "allow": {
-          const anonymous = decision.role === "public";
-          if (anonymous !== (decision.user_id === null) || (anonymous && !decision.public_route)) return unavailable(request);
-          const headers = outboundHeaders(request, (name) => !isPlatformCookie(name));
-          headers.set("host", url.host);
-          headers.set("X-Commons-App-Role", decision.role);
-          if (decision.caller === "mcp") headers.set("X-Commons-App-Caller", "mcp");
-          if (decision.user_id) headers.set("X-Commons-App-User", decision.user_id);
-          if (decision.user_id && decision.test_account && decision.caller !== "mcp") {
-            headers.set("X-Commons-App-Test-Account", "1");
-          }
-          const forwarded = new Request(request, { headers, redirect: "manual" });
-          const service = env[app.binding];
-          if (!service || typeof service === "string") return unavailable(request);
-          const response = await service.fetch(forwarded);
-          const cacheablePublic = decision.public_route && decision.user_id === null;
-          return appResponse(response, host, cacheablePublic, buildFile, url.pathname);
-        }
-      }
-    } catch {
-      return unavailable(request, url.pathname.startsWith("/_commons/") ? relayRetryS : undefined);
-    }
+    return keepOutsideScriptsOut(await serve(request, env));
   },
 };

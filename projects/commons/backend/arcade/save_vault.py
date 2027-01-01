@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import logging
 import secrets
+import threading
 import zlib
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
@@ -68,6 +69,62 @@ class VaultUnavailable(Exception):
 
 class UnknownDevice(Exception):
     pass
+
+
+class RomStream:
+    """Streams an unpacked ROM and idempotently closes the upstream response and client."""
+
+    def __init__(self, http: httpx.Client, response: httpx.Response):
+        self._http = http
+        self._response = response
+        self._lock = threading.Lock()
+        self._closed = False
+        self._raw: Iterator[bytes] | None = None
+        self._unpack = None
+        self._tail = b""
+
+    def __iter__(self) -> RomStream:
+        return self
+
+    def __next__(self) -> bytes:
+        if self._closed:
+            raise StopIteration
+        try:
+            if self._raw is None:
+                self._raw = iter(self._response.iter_raw(1 << 16))
+                self._unpack = zlib.decompressobj(wbits=31)
+            while not self._tail:
+                try:
+                    self._tail = next(self._raw)
+                except StopIteration:
+                    out = self._unpack.flush()
+                    self.close()
+                    return out
+            out = self._unpack.decompress(self._tail, 1 << 20)
+            self._tail = self._unpack.unconsumed_tail
+            return out
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        try:
+            self._response.close()
+        finally:
+            self._http.close()
+
+    def __enter__(self) -> RomStream:
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        self.close()
 
 
 def describe(data: bytes) -> dict:
@@ -205,32 +262,28 @@ class SaveVault:
     def remove_rom(self, user_id: str, game_id: int) -> None:
         self._drop(self._rom_key(user_id, self._call("arcade_vault_drop_rom", {"p_user_id": user_id, "p_game_id": game_id})))
 
-    def open_rom(self, user_id: str, game: dict) -> Iterator[bytes]:
+    def open_rom(self, user_id: str, game: dict) -> RomStream:
         """Unpacks the file as it arrives, so a download never holds a whole game in memory."""
         try:
             link = self._bucket().create_signed_url(self._rom_key(user_id, game["rom_blob"]), ROM_LINK_SECONDS)["signedURL"]
         except (httpx.HTTPError, StorageException):
             raise VaultUnavailable from None
         http = httpx.Client(timeout=30)
+        response = None
         try:
             response = http.send(http.build_request("GET", link, headers={"Accept-Encoding": "identity"}), stream=True)
             response.raise_for_status()
         except httpx.HTTPError:
+            if response is not None:
+                response.close()
             http.close()
             raise VaultUnavailable from None
-
-        def unpacked():
-            unpack = zlib.decompressobj(wbits=31)
-            try:
-                for chunk in response.iter_raw(1 << 16):
-                    while chunk:
-                        yield unpack.decompress(chunk, 1 << 20)
-                        chunk = unpack.unconsumed_tail
-                yield unpack.flush()
-            finally:
+        except BaseException:
+            if response is not None:
                 response.close()
-                http.close()
-        return unpacked()
+            http.close()
+            raise
+        return RomStream(http, response)
 
     def saves(self, user_id: str, game_id: int, kind: str, before: int | None = None) -> list[dict]:
         query = (self.client.table("arcade_vault_saves").select(SAVE_COLUMNS).eq("user_id", user_id)

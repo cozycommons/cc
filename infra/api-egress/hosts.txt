@@ -42,3 +42,4 @@ api.github.com
 objects.githubusercontent.com
 release-assets.githubusercontent.com
 api.cloudflare.com
+rtc.live.cloudflare.com

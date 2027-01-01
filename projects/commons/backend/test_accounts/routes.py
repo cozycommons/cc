@@ -12,7 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from admin.routes import require_admin
-from sign_in import client_ip as _client_ip, rate_limit as _rate_limit
+from sign_in import client_ip as _client_ip, is_rate_limited as _is_rate_limited, rate_limit as _rate_limit
 from commons_account.routes import current_user
 from project_access import NO_STORE
 
@@ -20,6 +20,7 @@ from .store import (
     AGENT_KEY_PREFIX,
     CONNECT_SECRET_PREFIX,
     MAX_ACCOUNTS_PER_CONNECT,
+    POOL_KEY_PREFIX,
     TestAccountError,
     TestAccountStore,
     build_sign_in_url,
@@ -35,7 +36,10 @@ internal_router = APIRouter()
 account_router = APIRouter()
 bearer = HTTPBearer(auto_error=False)
 
-EXCHANGE_LIMIT = 30
+INVALID_EXCHANGE_LIMIT = 30
+EXCHANGE_IP_LIMIT = 240
+EXCHANGE_ACCOUNT_LIMIT = 60
+EXCHANGE_LIMIT = EXCHANGE_ACCOUNT_LIMIT
 EXCHANGE_WINDOW_S = 3600
 CONNECT_WINDOW_S = 3600
 CONNECT_STARTS = 20
@@ -107,6 +111,7 @@ class ComputerName(BaseModel):
 class ConnectStart(ComputerName):
     accounts: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(
         default_factory=list, max_length=MAX_ACCOUNTS_PER_CONNECT)
+    pool: bool = False
 
 
 class ConnectAnswer(BaseModel):
@@ -134,6 +139,14 @@ class ExchangeRequest(BaseModel):
     next: str | None = Field(default=None, max_length=256)
 
 
+class PoolExchangeRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    label: str | None = Field(default=None, min_length=1, max_length=80)
+    target: str = Field(default='commons', min_length=1, max_length=30)
+    mode: Literal['link', 'token'] = 'token'
+    next: str | None = Field(default=None, max_length=256)
+
+
 class RedeemRequest(BaseModel):
     model_config = ConfigDict(extra='forbid')
     # Length checked in the route so secrets are never validated with constraints.
@@ -150,7 +163,18 @@ class InternalRedeemRequest(BaseModel):
 @admin_router.get('/test-accounts')
 def list_test_accounts(request: Request, response: Response, user=Depends(require_admin)):
     response.headers.update(NO_STORE)
-    return {'test_accounts': _handle(lambda: _store(request).list_for_owner(str(user.id)))}
+    store = _store(request)
+    owner = str(user.id)
+    return _handle(lambda: {
+        'test_accounts': store.list_for_owner(owner),
+        'pools': store.list_pools_for_owner(owner),
+    })
+
+
+@admin_router.delete('/test-pools/{pool_id}', status_code=204)
+def revoke_test_pool(pool_id: UUID, request: Request, user=Depends(require_admin)):
+    _handle(lambda: _store(request).revoke_pool(str(user.id), str(pool_id)))
+    return Response(status_code=204, headers=NO_STORE)
 
 
 @admin_router.post('/test-accounts', status_code=201)
@@ -185,11 +209,14 @@ def show_connect(code: str, request: Request, response: Response, user=Depends(r
     _rate_limit(f'connect-look:{user.id}', limit=CONNECT_LOOKS, window_s=CONNECT_WINDOW_S)
     store = _store(request)
     ask = _handle(lambda: store.find_connect(str(user.id), code))
-    held = store.named_accounts(str(user.id), ask['accounts']) if ask['accounts'] else []
+    is_pool = bool(ask.get('pool'))
+    held = [] if is_pool or not ask['accounts'] else store.named_accounts(str(user.id), ask['accounts'])
     return {'code': f"{ask['code'][:4]}-{ask['code'][4:]}", 'name': ask['name'],
-            'accounts': [{'label': account['label'] if account else name, 'is_new': account is None,
-                          'opens_everything': account['opens_everything'] if account else True}
-                         for name, account in zip(ask['accounts'], held)],
+            'pool': is_pool,
+            'accounts': [] if is_pool else [
+                {'label': account['label'] if account else name, 'is_new': account is None,
+                 'opens_everything': account['opens_everything'] if account else True}
+                for name, account in zip(ask['accounts'], held)],
             'allowed': bool(ask['allowed']), 'created_at': ask['created_at'], 'expires_at': ask['expires_at']}
 
 
@@ -250,8 +277,10 @@ def own_test_accounts_summary(request: Request, response: Response, user=Depends
 @account_router.post('/test-accounts/connect', status_code=201)
 def start_connect(payload: ConnectStart, request: Request, response: Response):
     response.headers.update(NO_STORE)
+    if payload.pool and payload.accounts:
+        raise HTTPException(422, 'Pool connects cannot list specific accounts.', headers=NO_STORE)
     _rate_limit(f'connect-ip:{_client_ip(request)}', limit=CONNECT_STARTS, window_s=CONNECT_WINDOW_S)
-    ask = _handle(lambda: _store(request).start_connect(payload.name, payload.accounts))
+    ask = _handle(lambda: _store(request).start_connect(payload.name, payload.accounts, pool=payload.pool))
     link = f"{commons_origin()}/admin?section=testers&connect={ask['code']}"
     return {**ask, 'approve_url': link}
 
@@ -265,6 +294,39 @@ def poll_connect(payload: ConnectPoll, request: Request, response: Response):
     return _handle(lambda: _store(request).claim_connect(payload.secret))
 
 
+def _check_exchange_ip_limits(request: Request) -> str:
+    ip = _client_ip(request)
+    if _is_rate_limited(f'exchange-invalid-ip:{ip}', limit=INVALID_EXCHANGE_LIMIT, window_s=EXCHANGE_WINDOW_S):
+        raise HTTPException(429, 'Too many sign-in requests. Try again later.', headers=NO_STORE)
+    _rate_limit(f'exchange-ip:{ip}', limit=EXCHANGE_IP_LIMIT, window_s=EXCHANGE_WINDOW_S)
+    return ip
+
+
+def _note_invalid_exchange(ip: str, detail: str) -> None:
+    _rate_limit(f'exchange-invalid-ip:{ip}', limit=INVALID_EXCHANGE_LIMIT, window_s=EXCHANGE_WINDOW_S)
+    raise HTTPException(401, detail, headers=NO_STORE)
+
+
+def _require_pool_token(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None,
+) -> tuple[TestAccountStore, dict]:
+    ip = _check_exchange_ip_limits(request)
+    raw_key = credentials.credentials if credentials and credentials.credentials else ''
+    if (
+        not raw_key
+        or not raw_key.startswith(POOL_KEY_PREFIX)
+        or not (20 <= len(raw_key) <= 128)
+        or not raw_key.isascii()
+    ):
+        _note_invalid_exchange(ip, 'Invalid test pool key.')
+    store = _store(request)
+    pool = _handle(lambda: store.authenticate_pool_key(raw_key))
+    if not pool:
+        _note_invalid_exchange(ip, 'Invalid or revoked test pool key.')
+    return store, pool
+
+
 @account_router.post('/test-accounts/exchange')
 def exchange_agent_key(
     payload: ExchangeRequest,
@@ -273,17 +335,17 @@ def exchange_agent_key(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
 ):
     response.headers.update(NO_STORE)
+    ip = _check_exchange_ip_limits(request)
     raw_key = credentials.credentials if credentials and credentials.credentials else ''
     if not raw_key or not raw_key.startswith(AGENT_KEY_PREFIX) or not (20 <= len(raw_key) <= 128) or not raw_key.isascii():
-        raise HTTPException(401, 'Invalid test account key.', headers=NO_STORE)
-    _rate_limit(f'exchange-ip:{_client_ip(request)}', limit=EXCHANGE_LIMIT, window_s=EXCHANGE_WINDOW_S)
+        _note_invalid_exchange(ip, 'Invalid test account key.')
 
     def _work():
         store = _store(request)
         account = store.exchange_agent_key(raw_key)
         if not account:
-            raise TestAccountError(401, 'Invalid or revoked test account key.')
-        _rate_limit(f"exchange-acc:{account['test_account_id']}", limit=EXCHANGE_LIMIT, window_s=EXCHANGE_WINDOW_S)
+            _note_invalid_exchange(ip, 'Invalid or revoked test account key.')
+        _rate_limit(f"exchange-acc:{account['test_account_id']}", limit=EXCHANGE_ACCOUNT_LIMIT, window_s=EXCHANGE_WINDOW_S)
         if payload.mode == 'link':
             target_host, base_url = resolve_target(
                 payload.target,
@@ -310,6 +372,80 @@ def exchange_agent_key(
         }
 
     return _handle(_work)
+
+
+@account_router.post('/test-accounts/pool/exchange')
+def exchange_pool_key(
+    payload: PoolExchangeRequest,
+    request: Request,
+    response: Response,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+):
+    response.headers.update(NO_STORE)
+    store, pool = _require_pool_token(request, credentials)
+    _rate_limit(f"exchange-pool:{pool['id']}", limit=EXCHANGE_IP_LIMIT, window_s=EXCHANGE_WINDOW_S)
+
+    def _work():
+        target_host = base_url = next_path = None
+        if payload.mode == 'link':
+            target_host, base_url = resolve_target(
+                payload.target,
+                commons_origin=commons_origin(),
+                apps_domain=_apps_domain(),
+            )
+            next_path = safe_next_path(payload.next) if payload.target.strip().lower() == 'commons' else None
+
+        account, created = store.resolve_or_create_pool_account(
+            pool['owner_user_id'],
+            payload.label,
+            opens_everything=pool['opens_everything'],
+        )
+        _rate_limit(f"exchange-acc:{account['id']}", limit=EXCHANGE_ACCOUNT_LIMIT, window_s=EXCHANGE_WINDOW_S)
+        if payload.mode == 'link':
+            assert target_host is not None and base_url is not None
+            code, ttl = store.issue_signin_code(account['id'], target_host, None)
+            return {
+                'sign_in_url': build_sign_in_url(base_url, code, next_path),
+                'expires_in_seconds': ttl,
+                'target_host': target_host,
+                'test_user_id': account['test_user_id'],
+                'label': account['label'],
+                'created': created,
+            }
+        email = verify_synthetic_auth_user(request.app.state.analytics_supabase, account['test_user_id'])
+        session = _mint_session(request, email=email, expected_user_id=account['test_user_id'])
+        return {
+            'access_token': session['access_token'],
+            'expires_in': session['expires_in'],
+            'token_type': 'bearer',
+            'test_user_id': account['test_user_id'],
+            'label': account['label'],
+            'created': created,
+        }
+
+    return _handle(_work)
+
+
+@account_router.get('/test-accounts/pool/accounts')
+def list_pool_accounts(
+    request: Request,
+    response: Response,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+):
+    response.headers.update(NO_STORE)
+    store, pool = _require_pool_token(request, credentials)
+    return {'test_accounts': _handle(lambda: store.list_for_owner(pool['owner_user_id']))}
+
+
+@account_router.delete('/test-accounts/pool/accounts/{account_id}', status_code=204)
+def delete_pool_account(
+    account_id: UUID,
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+):
+    store, pool = _require_pool_token(request, credentials)
+    _handle(lambda: store.delete_account(pool['owner_user_id'], str(account_id)))
+    return Response(status_code=204, headers=NO_STORE)
 
 
 @account_router.post('/tester-login/redeem')

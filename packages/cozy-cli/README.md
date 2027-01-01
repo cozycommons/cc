@@ -95,6 +95,7 @@ node packages/cozy-cli/bin/cozy.mjs perf code CZ-CJF7-A8W5
 | `tail [--limit <n>]` | The newest events |
 | `bench [args…]` | The game bench in an `arcade-games` checkout next to this one, with its own arguments |
 | `verify <id> --sha <sha>` | Whether loads on that build are free of the issue |
+| `pager` | Check configuration and open pages. `--test` sends a real notification. Add `--via relay` to skip direct delivery |
 | `archive --day <YYYY-MM-DD> [--out <file.ndjson.gz>] [--freeze]` | One finished UTC day of events in a file, and with `--freeze` in Cozy Fridge as table `perf_events` |
 | `query "<SQL>"` | `fridge query` over archived events |
 
@@ -131,6 +132,12 @@ Pass a file path or use an environment variable. Raw token flags are unsupported
 
 [`cc-perf-ingest`](../../infra/apps/perf-ingest/README.md) has the perf inbox and answers under `/v1`. Its token is the read key, in
 `COZY_PERF_KEY`. Issues there have ids such as `PERF-12`. They have no owner yet, so `--mine` is refused.
+
+Use `cozy perf pager` with the ingest read key. For `cozy perf pager --test`, pass a separate admin key
+with `--token-file`. The ingest Worker requires the `PERF_PAGER_ADMIN_KEY` secret (at least 32 characters).
+Without it the test route returns HTTP 503. The default test tries ntfy first and immediately uses the signed
+relay on transient errors if configured. Tests leave incident history and SLOs untouched.
+Use `--json` for the delivery channel, error codes and configuration flags.
 
 The Commons API has no inbox, so `cozy perf` reads its load reports at
 `GET /arcade/telemetry/load` instead. Issues there have ids such as `stuck:bath-time`, `slow:bath-time` and

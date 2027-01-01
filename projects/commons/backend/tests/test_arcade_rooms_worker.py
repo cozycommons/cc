@@ -147,12 +147,16 @@ def test_an_address_without_a_secret_is_reported_once(monkeypatch, caplog):
 
 # What both sides sign
 
-def test_tickets_and_signatures_match_what_the_worker_checks():
-    claims = VECTORS["claims"]
+@pytest.mark.parametrize("vector", [VECTORS, VECTORS["coop"]], ids=["room", "coop"])
+def test_tickets_match_what_the_worker_checks(vector):
+    claims = vector["claims"]
     ticket, expires_at = rooms_worker.mint_ticket(SECRET, kind=claims["kind"], user_id=claims["sub"], session_id=claims["sid"],
                                                   game=claims["game"], name=claims["name"], is_guest=claims["guest"], now=VECTORS["now"])
-    assert (ticket, expires_at) == (VECTORS["ticket"], claims["exp"])
+    assert (ticket, expires_at) == (vector["ticket"], claims["exp"])
     assert claims_of(ticket) == {"v": 1, **claims}
+
+
+def test_signatures_match_what_the_worker_checks():
     for call in VECTORS["signed"]:
         body = call["body"].encode()
         assert rooms_worker.sign_request(SECRET, call["method"], call["target"], body, VECTORS["now"]) == call["header"]
@@ -242,10 +246,32 @@ def test_a_signed_in_player_gets_a_co_op_ticket_for_one_game(on, store):
     body = client.post("/arcade/rooms/ticket", json={"game": "boxhead-2play"}).json()
     claims = claims_of(body["ticket"])
     assert (claims["kind"], claims["sub"], claims["game"], claims["guest"]) == ("coop", ANN, "boxhead-2play", False)
+    assert body["ice_servers"] == [{"urls": ["stun:stun.cloudflare.com:3478"]}]
     assert client.post("/arcade/rooms/ticket", json={}).status_code == 422
     assert client.post("/arcade/rooms/ticket", json={"game": "NOT A GAME"}).status_code == 422
     # ARCADE_ROOMS=off turns live rooms off wherever they run.
     assert client.post("/arcade/rooms/ticket", json={"session": "cap-ann"}).json() == {"mode": "local"}
+
+
+def test_coop_ticket_includes_minted_turn_ice_servers_when_configured(on, store, monkeypatch):
+    from arcade import ice
+
+    ice.clear_ice_cache()
+    monkeypatch.setenv("CLOUDFLARE_TURN_TOKEN_ID", "turn-key-id-123456")
+    monkeypatch.setenv("CLOUDFLARE_TURN_API_TOKEN", "turn-api-secret")
+    minted = [{
+        "urls": ["stun:stun.cloudflare.com:3478", "turns:turn.cloudflare.com:5349?transport=tcp"],
+        "username": "u1",
+        "credential": "p1",
+    }]
+    monkeypatch.setattr(ice.httpx, "Client", partial(
+        httpx.Client,
+        transport=httpx.MockTransport(lambda _req: httpx.Response(201, json={"iceServers": minted})),
+    ))
+    body = client_for(user=ANN, hub=False).post("/arcade/rooms/ticket", json={"game": "boxhead-2play"}).json()
+    assert body["mode"] == "worker"
+    assert body["ice_servers"] == minted
+    ice.clear_ice_cache()
 
 
 def test_without_the_worker_tickets_say_local(store):

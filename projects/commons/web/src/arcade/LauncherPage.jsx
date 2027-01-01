@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Check,
@@ -6,7 +6,10 @@ import {
   Copy,
   Crosshair,
   ExternalLink,
+  Eye,
+  EyeOff,
   House,
+  KeyRound,
   Lock,
   Moon,
   Rocket,
@@ -16,6 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { registerPageAgent } from '@/components/ui/agent';
+import { commonsRequest, useCommonsIdentity } from '../components/commonsIdentity.js';
 import PortalLogo from './PortalLogo';
 import ArcadeSubNav from './ArcadeSubNav';
 import { ArcadeAccount, SignedOutGate } from './ArcadeSignIn.jsx';
@@ -63,13 +67,29 @@ const SUPPORTED_GAMES = [
     id: 'h1',
     name: 'MWR',
     lobbyTo: '/arcade/h1',
+    lobbyLabel: 'Open Lobby',
     tags: ['Cozy Launcher', 'Private Bots & Friends'],
     summary: 'Host private friends & bots matches straight from Cozy Commons with your own Steam install.',
     meta: 'PC · FPS · 2016',
     releaseUrl: 'https://github.com/cozycommons/h1-mod/releases/tag/v2.1.1-cozy.1',
     storeUrl: 'https://store.steampowered.com/app/393100/',
   },
+  {
+    id: 'bo1',
+    name: 'Call of Duty: Black Ops (Desktop Native)',
+    lobbyTo: '/arcade/bo1',
+    lobbyLabel: 'Open BO1 Lobby',
+    tags: ['Desktop Native', 'Cozy Fridge Sync'],
+    summary: 'Sync your own Xbox 360 Black Ops files from Cozy Fridge and run native bo1zm / bo1mp with friends & bots.',
+    meta: 'PC · FPS · 2010',
+  },
 ];
+
+const BO1_DESKTOP_FRIDGE_URL = 'https://api.cozycommons.dev/arcade/bo1/fridge';
+const BO1_DESKTOP_MODES = {
+  zm: { label: 'Zombies', map: 'zombie_theater' },
+  mp: { label: 'Multiplayer', map: 'mp_nuked' },
+};
 
 function CozyLauncherEmblem() {
   return (
@@ -108,11 +128,51 @@ function activePresetId(c) {
 export default function LauncherPage() {
   const [theme, setTheme] = useState(savedArcadeTheme);
   const coverOf = useArcadeCovers();
+  const identity = useCommonsIdentity();
   const [osTab, setOsTab] = useState('windows');
   const [copied, setCopied] = useState('');
   const [fpsControls, setFpsControls] = useState(loadSavedFpsControls);
+  const [bo1Mode, setBo1Mode] = useState('zm');
+  const [bo1Token, setBo1Token] = useState(null);
+  const [bo1TokenBusy, setBo1TokenBusy] = useState(false);
+  const [bo1TokenError, setBo1TokenError] = useState('');
+  const [showBo1Token, setShowBo1Token] = useState(false);
+  const bo1TokenReqRef = useRef(0);
 
   useEffect(() => registerPageAgent(), []);
+  useEffect(() => {
+    if (identity.status !== 'signed-in') {
+      bo1TokenReqRef.current += 1;
+      setBo1Token(null);
+      setBo1TokenBusy(false);
+      setBo1TokenError('');
+      setShowBo1Token(false);
+    }
+  }, [identity.status]);
+  useEffect(() => () => {
+    bo1TokenReqRef.current += 1;
+  }, []);
+
+  const mintBo1Token = async () => {
+    const reqId = ++bo1TokenReqRef.current;
+    setBo1TokenBusy(true);
+    setBo1TokenError('');
+    try {
+      const issued = await commonsRequest('/arcade/bo1/fridge/token', {
+        method: 'POST',
+        body: { ttl_seconds: 3600 },
+      });
+      if (bo1TokenReqRef.current !== reqId) return;
+      if (!issued?.token) throw new Error('Could not mint a BO1 Fridge token.');
+      setBo1Token({ token: issued.token, expiresAt: issued.expires_at });
+      setShowBo1Token(false);
+    } catch (err) {
+      if (bo1TokenReqRef.current !== reqId) return;
+      setBo1TokenError(err?.message || 'Could not mint a BO1 Fridge token.');
+    } finally {
+      if (bo1TokenReqRef.current === reqId) setBo1TokenBusy(false);
+    }
+  };
 
   const toggleTheme = () => {
     setTheme((prev) => {
@@ -147,6 +207,12 @@ export default function LauncherPage() {
   const guide = OS_GUIDES[osTab];
   const cm360 = computeCmPer360(fpsControls.dpi, fpsControls.sensitivity);
   const currentPreset = activePresetId(fpsControls);
+  const bo1Python = osTab === 'windows' ? 'python' : 'python3';
+  const bo1DesktopMode = BO1_DESKTOP_MODES[bo1Mode] || BO1_DESKTOP_MODES.zm;
+  const bo1SyncCmd = `${bo1Python} tools/cozy_bo1.py sync --fridge-url ${BO1_DESKTOP_FRIDGE_URL} --token ${bo1Token?.token || '<BO1_FRIDGE_TOKEN>'} --out ./bo1-data --mode ${bo1Mode} --map ${bo1DesktopMode.map}`;
+  const bo1SyncDisplay = bo1Token?.token && !showBo1Token
+    ? `${bo1Python} tools/cozy_bo1.py sync --fridge-url ${BO1_DESKTOP_FRIDGE_URL} --token bo1f.•••••••• --out ./bo1-data --mode ${bo1Mode} --map ${bo1DesktopMode.map}`
+    : bo1SyncCmd;
 
   return (
     <main className="arcade" data-theme={theme} data-portal>
@@ -425,9 +491,9 @@ export default function LauncherPage() {
             <section className="portal-panel portal-catalog" aria-labelledby="launcher-games-title">
               <h2 id="launcher-games-title">
                 <Rocket aria-hidden="true" />
-                Compatible Games <span aria-hidden="true">{SUPPORTED_GAMES.length} game</span>
+                Compatible Games <span aria-hidden="true">{SUPPORTED_GAMES.length} {SUPPORTED_GAMES.length === 1 ? 'game' : 'games'}</span>
               </h2>
-              <ul className="portal-grid portal-grid--single">
+              <ul className="portal-grid">
                 {SUPPORTED_GAMES.map((game) => (
                   <li key={game.id}>
                     <div className="portal-card launcher-game-card">
@@ -448,20 +514,117 @@ export default function LauncherPage() {
                       <div className="portal-card-foot">
                         <div className="portal-link-row launcher-card-links">
                           <Link className="portal-cta-btn" to={game.lobbyTo}>
-                            Open Lobby <ChevronRight size={14} aria-hidden="true" />
+                            {game.lobbyLabel || 'Open Lobby'} <ChevronRight size={14} aria-hidden="true" />
                           </Link>
-                          <a href={game.releaseUrl} target="_blank" rel="noreferrer">
-                            Pinned Build <ExternalLink size={12} aria-hidden="true" />
-                          </a>
-                          <a href={game.storeUrl} target="_blank" rel="noreferrer">
-                            Steam Store <ExternalLink size={12} aria-hidden="true" />
-                          </a>
+                          {game.releaseUrl && (
+                            <a href={game.releaseUrl} target="_blank" rel="noreferrer">
+                              Pinned Build <ExternalLink size={12} aria-hidden="true" />
+                            </a>
+                          )}
+                          {game.storeUrl && (
+                            <a href={game.storeUrl} target="_blank" rel="noreferrer">
+                              Steam Store <ExternalLink size={12} aria-hidden="true" />
+                            </a>
+                          )}
                         </div>
                       </div>
                     </div>
                   </li>
                 ))}
               </ul>
+            </section>
+
+            {/* BO1 Desktop Native Sync & Play Panel */}
+            <section className="portal-panel" aria-labelledby="launcher-bo1-desktop-title">
+              <h2 id="launcher-bo1-desktop-title">
+                <KeyRound aria-hidden="true" />
+                Black Ops — Sync &amp; Play on Desktop
+                <span className="launcher-status-pill" data-active={bo1Token ? 'on' : 'off'}>
+                  {bo1Token ? 'Token ready' : 'Short-lived Fridge token'}
+                </span>
+              </h2>
+              <div className="portal-panel-body" data-testid="launcher-bo1-desktop">
+                <p className="portal-launcher-note">
+                  Mint a 1-hour owner-scoped <code>bo1f.</code> token to sync your own Cozy Fridge library
+                  (<code>bo1-game</code> + <code>bo1-tu11</code>) straight to your desktop thin client.
+                </p>
+                <div className="portal-code-row">
+                  <div className="launcher-os-tabs" role="group" aria-label="Black Ops desktop mode">
+                    {Object.entries(BO1_DESKTOP_MODES).map(([modeId, info]) => (
+                      <button
+                        key={modeId}
+                        type="button"
+                        aria-pressed={bo1Mode === modeId}
+                        onClick={() => setBo1Mode(modeId)}
+                      >
+                        {info.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="launcher-copy-btn"
+                    disabled={identity.status !== 'signed-in' || bo1TokenBusy}
+                    onClick={mintBo1Token}
+                  >
+                    <KeyRound size={14} aria-hidden="true" />
+                    <span>{bo1TokenBusy ? 'Minting…' : bo1Token ? 'Mint fresh token' : 'Mint Desktop Sync Token'}</span>
+                  </button>
+                  {bo1Token && (
+                    <button
+                      type="button"
+                      className="launcher-chip-toggle"
+                      onClick={() => { setBo1Token(null); setShowBo1Token(false); }}
+                    >
+                      Clear token
+                    </button>
+                  )}
+                </div>
+                {identity.status !== 'signed-in' && (
+                  <p className="portal-launcher-note">Sign in with Cozy Commons to mint a short-lived Fridge sync token.</p>
+                )}
+                {bo1TokenError && <p className="halo-error" role="alert">{bo1TokenError}</p>}
+                {bo1Token && (
+                  <div className="portal-code-row">
+                    <input
+                      type={showBo1Token ? 'text' : 'password'}
+                      readOnly
+                      value={bo1Token.token}
+                      data-agent-secret="true"
+                      aria-label="BO1 Fridge sync token"
+                      className="halo-select"
+                    />
+                    <button
+                      type="button"
+                      className="launcher-chip-toggle"
+                      aria-pressed={showBo1Token}
+                      onClick={() => setShowBo1Token((prev) => !prev)}
+                    >
+                      {showBo1Token ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+                      <span>{showBo1Token ? 'Hide' : 'Reveal'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="launcher-copy-btn"
+                      onClick={() => copyText('bo1-token', bo1Token.token)}
+                    >
+                      {copied === 'bo1-token' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                      <span>{copied === 'bo1-token' ? 'Copied' : 'Copy token'}</span>
+                    </button>
+                  </div>
+                )}
+                <div className="launcher-cmd-bar" data-agent-secret={bo1Token ? 'true' : undefined}>
+                  <code>{bo1SyncDisplay}</code>
+                  <button
+                    type="button"
+                    className="launcher-copy-btn"
+                    onClick={() => copyText('bo1-sync', bo1SyncCmd)}
+                  >
+                    {copied === 'bo1-sync' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                    <span>{copied === 'bo1-sync' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              </div>
             </section>
           </div>
 

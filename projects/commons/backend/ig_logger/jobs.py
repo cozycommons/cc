@@ -5,9 +5,9 @@ whose data to update (`scope`: 'all' = every account subscribed to the
 source, or a single account id). Insert row = publish, poll pending =
 consume, mark done = acknowledge.
 
-The fetch box never holds the ingest key: a job's scope is fixed at
-creation time by whoever was authorized to create it, and completing a
-job just delivers posts — it cannot change the scope.
+Polling and completing 'all' or cross-account jobs requires the service
+key; a personal token can only poll and complete jobs scoped to its own
+account.
 """
 
 from __future__ import annotations
@@ -29,8 +29,12 @@ def create_job(supabase, source_handle: str, scope: str) -> dict:
     return {"job_id": row.get("id"), "status": "queued"}
 
 
-def oldest_pending(supabase, source_handle: str | None = None) -> dict | None:
-    """Oldest pending job, optionally filtered to one source.
+def oldest_pending(
+    supabase,
+    source_handle: str | None = None,
+    scope: str | None = None,
+) -> dict | None:
+    """Oldest pending job, optionally filtered to one source and/or scope.
 
     Only reveals work-to-do (job id, source, scope), never user data.
     """
@@ -38,14 +42,14 @@ def oldest_pending(supabase, source_handle: str | None = None) -> dict | None:
         supabase.table(TABLE)
         .select("id,source_handle,scope")
         .eq("status", "pending")
-        .order("created_at")
-        .limit(1)
     )
     if source_handle:
         query = query.eq(
             "source_handle", source_handle.strip().lstrip("@").lower()
         )
-    rows = (query.execute().data) or []
+    if scope is not None:
+        query = query.eq("scope", scope)
+    rows = (query.order("created_at").limit(1).execute().data) or []
     if not rows:
         return None
     return {

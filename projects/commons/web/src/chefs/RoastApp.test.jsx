@@ -52,6 +52,9 @@ describe('Oven roast', () => {
     vi.setSystemTime(new Date(2026, 10, 27, 18, 0));
     await act(async () => { render(<RoastApp />); });
     await tap('Start cook');
+    const alarm = new URL(screen.getByRole('link', { name: 'Set alarms in my calendar' }).href).searchParams;
+    expect(Number(alarm.get('at'))).toBeCloseTo(PLAN.minutes, 1);
+    expect(alarm.get('what')).toMatch(/^The meat is probably at \d+°F/);
     const log = async (minute) => {
       vi.setSystemTime(new Date(2026, 10, 27, 18, minute));
       await tap('Log this reading');
@@ -104,7 +107,30 @@ describe('Oven roast', () => {
     fireEvent.click(screen.getByText('Why this works'));
     expect(screen.getByText(/minute of searing per side/)).toBeVisible();
     expect(screen.getByText(/Sear hard/)).toBeInTheDocument();
-    expect(screen.getAllByRole('row')).toHaveLength(4);
+    expect(screen.getAllByRole('row')).toHaveLength(3); // no time for the 300°F oven
+  });
+
+  it('gives an oven it can’t time a temperature to pull at, but no time and no alarm', async () => {
+    stubApi();
+    localStorage.setItem('chefs.roast', JSON.stringify({ method: 'roast', shape: 'cylinder', mm: 140, lb: 7, ovenF: 325 }));
+    await act(async () => { render(<RoastApp />); });
+    const plan = screen.getByRole('region', { name: 'Plan' });
+    expect(screen.getByText('Pull it out at').nextSibling).toHaveTextContent('106°F');
+    expect(plan).toHaveTextContent('Watch the thermometer, not the clock');
+    expect(plan).not.toHaveTextContent(/\d+ (min|h)\b.* in\b|after about/);
+    expect(screen.queryByRole('table')).toBeNull();
+    await tap('Start cook');
+    expect(screen.queryByRole('link', { name: 'Set alarms in my calendar' })).toBeNull();
+    await tap('Log this reading');
+    expect(screen.queryByText(/Original plan for pull/)).toBeNull();
+    await tap('End without saving');
+  });
+
+  it('warns when the center stays cold for over four hours', async () => {
+    const slow = { ...PLAN, trace: [...trace.slice(0, 2), { min: 270, phase: 'oven', core: 50, surface: 68 }, { min: 300, phase: 'rest', core: 54.5, surface: 50 }] };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => slow })));
+    await act(async () => { render(<RoastApp />); });
+    expect(screen.getByRole('alert')).toHaveTextContent('about 5.0 hours');
   });
 
   it.each([undefined, 1.1])('keeps an oven fitted at %s paired with its original diffusivity without cooks', async (alpha) => {

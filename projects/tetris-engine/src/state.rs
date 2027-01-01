@@ -169,6 +169,21 @@ impl GameState {
         self.b2b.saturating_sub(1)
     }
 
+    /// Garbage rows that would rise if the active piece locked after `ms` without a clear.
+    pub fn rise_if_no_clear(&self, ms: u32) -> u8 {
+        if self.top_out.is_some() || self.active.is_none() {
+            return 0;
+        }
+        let mut garbage = self.garbage.clone();
+        garbage.elapse(ms);
+        garbage.rise(self.rise_limit(), &self.rules).into_iter().map(|(rows, _)| rows).sum()
+    }
+
+    fn rise_limit(&self) -> u8 {
+        let cap = if self.rules.is_league() { u8::MAX } else { Rules::WELL_CAP };
+        cap.saturating_sub(self.garbage_rows).min(Rules::RISE_CAP)
+    }
+
     /// Queued garbage that still fits. In Friends that is up to `Rules::WELL_CAP` garbage rows.
     pub(crate) fn queued_rows(&self) -> i32 {
         let room = if self.rules.is_league() {
@@ -340,9 +355,7 @@ impl GameState {
     }
 
     fn raise_garbage(&mut self, outcome: &mut LockOutcome) {
-        let cap = if self.rules.is_league() { u8::MAX } else { Rules::WELL_CAP };
-        let room = cap.saturating_sub(self.garbage_rows);
-        for (rows, hole) in self.garbage.rise(room.min(Rules::RISE_CAP), &self.rules) {
+        for (rows, hole) in self.garbage.rise(self.rise_limit(), &self.rules) {
             if self.board.raise(rows, 1 << hole) {
                 self.top_out = Some(TopOut::PushedOut);
             }

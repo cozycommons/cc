@@ -206,6 +206,45 @@ async function slo({values, positionals: [url]}, deps) {
   }
 }
 
+const deliveryReason = '(?:http_[1-5][0-9]{2}|timeout|network|invalid_receipt)';
+const deliveryError = new RegExp(`^(?:topic_missing|relay_unconfigured|${deliveryReason}|(?:${deliveryReason}_)?relay_${deliveryReason})$`);
+const safeError = value => !value ? null : typeof value === 'string' && deliveryError.test(value) ? value : 'unknown';
+
+async function pager({values}, deps) {
+  const via = oneOf(values, 'via', ['auto', 'relay']);
+  if (via && !values.test) throw new CliError('INVALID', '--via requires --test.');
+  const request = needApi(values, deps);
+  const result = values.test
+    ? await request('/v1/pager/test', {}, {method: 'POST', json: {via}, waitMs: 25_000})
+    : await request('/v1/pager');
+  if (typeof result?.configured !== 'boolean') throw new CliError('INCONCLUSIVE', 'No pager response. Check the perf ingest API address.');
+  const data = {configured: result.configured, relay_configured: result.relay_configured === true};
+  const text = [`Pager ${data.configured ? 'configured' : 'missing topic'}, relay ${data.relay_configured ? 'configured' : 'unconfigured'}`];
+  if (values.test) {
+    const {ok, channel} = result;
+    if (typeof ok !== 'boolean' || !['ntfy', 'relay'].includes(channel)) throw new CliError('INCONCLUSIVE', 'Invalid pager test response.');
+    Object.assign(data, {ok, channel, delivery_error: safeError(result.delivery_error)});
+    if (result.direct_error) {
+      data.direct_error = safeError(result.direct_error);
+      text.push(`Direct attempt failed (${data.direct_error})`);
+    }
+    text.push(`Test via ${channel} ${ok ? 'delivered' : 'failed (' + (data.delivery_error || 'unknown') + ')'}`);
+    return {verdict: ok ? 'PASS' : 'FAIL', data, text};
+  }
+  if (!Array.isArray(result.pages)) throw new CliError('INCONCLUSIVE', 'Missing pager history.');
+  data.fixer = result.fixer === true;
+  text.push(`Fixer ${data.fixer ? 'configured' : 'unconfigured'}`);
+  data.pages = result.pages.filter(page => page.closed_at === null).map(({id, count, told, failed_sends, delivery_error}) => {
+    if (![id, count, told, failed_sends].every(Number.isSafeInteger)) throw new CliError('INCONCLUSIVE', 'Invalid pager counts.');
+    const error = safeError(delivery_error);
+    text.push(`Page ${id} · ${told}/${count} reported · ${failed_sends} failed sends${error ? ' · ' + error : ''}`);
+    return {id, count, told, failed_sends, delivery_error: error};
+  });
+  if (!data.pages.length) text.push('No open pages.');
+  const failed = !data.configured || data.pages.some(page => page.failed_sends > 0 || page.delivery_error);
+  return {verdict: failed ? 'FAIL' : 'PASS', data, text};
+}
+
 async function tailCommand({values}, deps) {
   const data = await tail(needApi(values, deps), {limit: whole(values, 'limit', 100)});
   return {data, text: data.events.length ? data.events.map(line) : ['No events.']};
@@ -267,6 +306,7 @@ export const COMMANDS = {
     app: {type: 'string', default: 'kids'}, live: {type: 'boolean'}, out: {type: 'string'}, dist: {type: 'string'}, chrome: {type: 'string'},
     'slo-ms': {type: 'string', default: '10000'}, game: {type: 'string'}, viewport: {type: 'string', default: VIEWPORT}, cache: {type: 'string', default: 'cold'},
   }, about: 'The Kids speed run on a local build, or --live on the real site as the test account'},
+  pager: {run: pager, takes: [], options: {...API, test: {type: 'boolean'}, via: {type: 'string'}}, about: 'Check open pages. --test sends a real alert. Add --via relay to test only the relay'},
   tail: {run: tailCommand, takes: [], options: {...API, limit: {type: 'string', default: '20'}}, about: 'The newest events'},
   bench: {run: bench, raw: true, takes: [], optional: '[args...]', about: 'The game bench in ../arcade-games, with its own arguments'},
   verify: {run: verify, takes: ['<id>'], options: {...API, sha: {type: 'string'}}, about: 'Whether loads on the build --sha <sha> are free of the issue'},

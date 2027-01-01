@@ -219,7 +219,8 @@ export function startMonitor({ game, token, url, page = window, readCard = graph
     observers.push(observer);
   }
 
-  const noteError = (text) => { if (errors.length < 5 && text) errors.push(String(text).slice(0, 300)); };
+  const isBenignError = (text) => typeof text === 'string' && /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/i.test(text);
+  const noteError = (text) => { if (errors.length < 5 && text && !isBenignError(text)) errors.push(String(text).slice(0, 300)); };
   const onError = ({ message }) => noteError(message);
   const onRejection = ({ reason }) => noteError(reason?.message ?? reason);
   const onVisible = () => {

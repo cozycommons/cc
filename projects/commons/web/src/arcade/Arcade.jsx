@@ -11,7 +11,7 @@ import {followSession} from '../auth/sessionSync.js';
 import {openWaitingTab} from '../newTab';
 import {playerBase, webBundleHash, webBundleQuery} from './playerOrigin';
 import Controls, {BOXHEAD_PRESETS, BOXHEAD_ZW_PRESETS, BOXHEAD_CLASSIC_PRESETS} from './Controls';
-import {CoopGuest, CoopHost} from './CoopRoom';
+import {CoopGuest, CoopHost, createWorkerCoopRoom, deleteWorkerCoopRoom, requestCoopTicket} from './CoopRoom';
 import CoopDrawer from './CoopDrawer';
 import PortalLogo from './PortalLogo';
 import ArcadeHome from './ArcadeHome';
@@ -32,8 +32,11 @@ import GameCover from './GameCover.jsx';
 import GameLoading, {useGameLoading} from './GameLoading.jsx';
 import {page} from './reopenPage.js';
 import {fetchThroughRestart} from './fetchThroughRestart';
+import {readEvidence} from '../perf/forensics.js';
+import IncidentStamp from '../perf/IncidentStamp.jsx';
 import {useArcadeLoad} from '../perf/useArcadeLoad.jsx';
 import {takeGuestCatalog} from './guestCatalog';
+import {useCouchGamepads} from './useCouchGamepads.js';
 import './arcade.css';
 
 const TetrisDrills = React.lazy(() => import('./coach/TetrisDrills.jsx'));
@@ -164,7 +167,7 @@ export default function Arcade() {
   const [runs, setRuns] = useState([]);
   const [error, setError] = useState('');
   const [launch, setLaunch] = useState(null);
-  const {begin: beginLoad, stamp} = useArcadeLoad(session);
+  const {begin: beginLoad, stamp, incident} = useArcadeLoad(session);
   const activeLoad = useRef(null);
   const [saved, setSaved] = useState(false);
   const [nameDraft, setNameDraft] = useState(null);
@@ -249,6 +252,7 @@ export default function Arcade() {
   const [launchingExternal, setLaunchingExternal] = useState('');
   const panelButton = useRef(null);
   const panelClose = useRef(null);
+  const arcadeRef = useRef(null);
 
   useEffect(() => registerPageAgent(), []);
 
@@ -259,8 +263,11 @@ export default function Arcade() {
   const frameOrigin = new URL(frameSource, location.href).origin;
   const [loading, frameLoaded] = useGameLoading(launch, frame, frameOrigin);
   useEffect(() => {
-    if (launch && loading.stage === 'stuck') activeLoad.current?.fail({errorClass: 'stalled'}, 'The game did not open.');
-  }, [launch, loading.stage]);
+    if (!launch || loading.stage !== 'stuck') return;
+    const {errorClass, evidence, more} = loading;
+    activeLoad.current?.fail({errorClass: errorClass || 'stalled'}, (errorClass && more) || 'The game did not open.', evidence);
+  }, [launch, loading]);
+  const failedLoad = loading.stage === 'stuck' ? incident : null;
   const shell = launch?.game === 'blocks-shell';
   const shellSelection = Boolean(current?.shell);
   const series = SERIES.find(entry => entry.id === requestedGame && gamesIn(entry, modes).length > 0);
@@ -381,8 +388,23 @@ export default function Arcade() {
         {status: response.status},
       );
     }
+    if (response.status === 204) return;
     return response.json();
   }, [api, supabase]);
+
+  const forgetCoopRoom = React.useCallback(code => {
+    setCoopRoom(current => current?.room === code ? null : current);
+  }, []);
+  useEffect(() => {
+    if (!coopRoom) return;
+    return () => {
+      if (coopRoom.worker) {
+        deleteWorkerCoopRoom(coopRoom.worker, coopRoom.room).catch(() => {});
+      } else {
+        request('coop/rooms/' + encodeURIComponent(coopRoom.room), 'DELETE').catch(() => {});
+      }
+    };
+  }, [coopRoom, request]);
 
   const linkWebShare = search.get('link_web_share');
   const linkWebGame = search.get('game') || 'halo-ce';
@@ -418,7 +440,7 @@ export default function Arcade() {
         owner.current = nextOwner;
         setLaunch(null); setInputReady(false); setSettings(null); setControls(null); setHandling(null);
         setRuns([]); setBundle(null); setFinished(false); setExternalServices([]);
-        setError(''); setPanel(null); setSaved(false);
+        setError(''); setPanel(null); setCoopRoom(null); setSaved(false);
       }
       setSession(value);
     };
@@ -525,6 +547,7 @@ export default function Arcade() {
       if (event.origin !== frameOrigin || event.source !== frame.current?.contentWindow) return;
       const {type} = event.data || {};
       if (type === 'arcade-ready') {
+        setInputReady(false);
         const baseSettings = ephemeral ? GUEST_SETTINGS : settings;
         const launchSettings = classicCabinet
           ? {...baseSettings, display: classicDisplayRef.current}
@@ -554,7 +577,7 @@ export default function Arcade() {
       }
       if (type === 'arcade-error') {
         const message = 'The game could not continue. Start a new game to retry.';
-        activeLoad.current?.fail({errorClass: 'game_error'}, message);
+        activeLoad.current?.fail({errorClass: 'game_error'}, message, readEvidence(event.data));
         setError(message);
       }
       if (sparring && type === 'arcade-bot-spawn') {
@@ -579,7 +602,7 @@ export default function Arcade() {
   React.useLayoutEffect(() => {
     routeVersion.current += 1;
     returnToModes();
-    setPanel(null); setCoopRoom(null);
+    setPanel(null);
   }, [requestedGame, invite, preview]);
   useEffect(() => {if (finished) replay.current?.focus();}, [finished]);
   const touchAvailable = Boolean(launch?.input?.targets && Object.keys(launch.input.targets).length);
@@ -628,6 +651,15 @@ export default function Arcade() {
     panelButton.current = event.currentTarget;
     setPanel(open => open === name ? null : name);
   }
+  const refocusVisible = Boolean(launch && away && !finished && !panel);
+  const finishedVisible = Boolean(launch && !shell && finished && !panel);
+  useCouchGamepads({
+    active: Boolean(panel || refocusVisible || finishedVisible),
+    rootRef: arcadeRef,
+    onCloseDrawer: panel ? closePanel : undefined,
+    onAccept: refocusVisible ? refocus : undefined,
+    onStart: refocusVisible ? refocus : (finishedVisible ? () => play() : undefined),
+  });
   useEffect(() => {
     const back = event => {if (event.persisted) setOpening(null);};
     addEventListener('pageshow', back);
@@ -675,7 +707,7 @@ export default function Arcade() {
         return kept;
       }, {replace: true});
       setCoachView(null); setCoachStarted(false); setCoachUnavailable(false); setOpponentActive(false);
-      setCoopRoom(null);
+      setCoopRoom(current => current?.game_id === next.game ? current : null);
       setInputReady(false); setShellView(next.shell_mode || 'hub'); setLaunch(next); setFinished(false);
       if (options.host) setPanel('coop');
     } catch (err) {
@@ -698,8 +730,14 @@ export default function Arcade() {
     setCreatingCoop(true); setError('');
     try {
       const activeFrame = frame.current;
-      const created = await request('coop/rooms', 'POST', {game_id: launch?.game || game});
-      if (activeFrame === frame.current) setCoopRoom(created);
+      const targetGame = launch?.game || game;
+      const worker = await requestCoopTicket(request, targetGame);
+      const created = worker
+        ? await createWorkerCoopRoom(worker, targetGame)
+        : await request('coop/rooms', 'POST', {game_id: targetGame});
+      if (activeFrame === frame.current) {
+        setCoopRoom(worker ? {...created, worker} : created);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -733,6 +771,7 @@ export default function Arcade() {
   }
   function update(name, value) {setSettings(previous => ({...previous, [name]: value})); setSaved(false);}
   function returnToModes() {
+    setCoopRoom(null);
     activeLoad.current?.abandoned();
     activeLoad.current = null;
     setInputReady(false); setLaunch(null); setFinished(false); setError(''); setPadCount(0); setImmersive(false);
@@ -878,7 +917,7 @@ export default function Arcade() {
   const marathonBest = runs.reduce((best, run) => run.game === 'marathon' && run.complete && run.metrics?.score > 0 ? Math.max(best ?? 0, run.metrics.score) : best, null);
   const battleWins = runs.filter(run => run.game === 'battle' && run.complete && run.metrics?.won).length;
   const unifiedCabinet = shell || classicCabinet;
-  return <main className="arcade" data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={unifiedCabinet || undefined} data-standalone={standalone || undefined} data-immersive={immersive || undefined}>
+  return <main className="arcade" ref={arcadeRef} data-game={game} data-theme={theme} data-portal={!launch || undefined} data-shell-cabinet={unifiedCabinet || undefined} data-standalone={standalone || undefined} data-immersive={immersive || undefined}>
     <header className="arcade-bar">
       <a className="arcade-home" href="/"><House size={18} className="arcade-bar-icon" aria-hidden="true" /><span className="arcade-bar-label">Cozy Commons</span></a>
       <h1><Link to="/arcade" onClick={() => {if (launch) returnToModes();}}><PortalLogo /></Link></h1>
@@ -976,13 +1015,14 @@ export default function Arcade() {
       </div>
     </div>}
     {!launch && <PackagePreview bundle={bundle} unavailable={Boolean(preview && (guest || (!bundle && error)))} />}
-    {error && <p className="arcade-error" role="alert">{error}{stamp(error)}</p>}
+    {error && <p className="arcade-error" role="alert">{error}{!failedLoad && stamp(error)}</p>}
     {opening && <div className="arcade-opening"><GameLoading game={opening} art={<GameCover game={opening} />} /></div>}
     {!listing && !error ? <ArcadeSkeleton theme={theme} /> :
       (listing || guest || settings) && <>
         {!launch ? <Portal series={series} identity={session ? {...identity, user_id: session.user.id} : null} games={modes} covers={bundle?.covers} hub={rstrisHub} ready={ready} request={request}
+          couchNavDisabled={Boolean(panel)}
           onMode={id => play({game: id})} onHost={() => play({host: true})} invite={invite}
-          guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} request={request} /> :
+          guestSeat={invite ? (session ? <CoopGuest key={invite} room={invite} game={detail?.id || game} request={request} /> :
             <SignInGate title={`Sign in to join ${detail.title}`}>Your friend saved you the Player 2 seat in room {invite}.</SignInGate>)
             : guest && xboxRequest ? (
               <SignInGate title={`Sign in to play ${xboxRequest.title}`}>{joinRoom ? 'Your friend’s room opens as soon as you’re signed in.' : null}</SignInGate>
@@ -1018,7 +1058,9 @@ export default function Arcade() {
           <div className="arcade-board">
             <iframe key={launch.id} ref={frame} src={frameSource} title={(launch.title || 'Sprint') + ' game'} onLoad={frameLoaded} sandbox="allow-scripts allow-same-origin" allow="autoplay; fullscreen; gamepad" />
             {!['ready', 'unsure'].includes(loading.stage) && <GameLoading key={'loading-' + launch.id} loading={loading} onRetry={() => (loading.blank && navigator.onLine !== false ? page.reload() : play())}
-              game={{...current, title: launch.title || current?.title, loading: launch.loading}} art={current && <GameCover game={current} />} />}
+              game={{...current, title: launch.title || current?.title, loading: launch.loading}} art={current && <GameCover game={current} />}>
+              {failedLoad && <div className="cozy-load-code"><IncidentStamp code={failedLoad.code} at={failedLoad.at} /></div>}
+            </GameLoading>}
             {away && !finished && <button className="arcade-refocus" onClick={refocus}>
               <span>Click to keep playing<small>The game lost keyboard focus.</small></span></button>}
             {practice && inputReady && !coachStarted && !finished &&
@@ -1080,7 +1122,7 @@ export default function Arcade() {
           </div>
           {coopRoom && inputReady && coopSupported && session && (
             <div className="arcade-classic-coop-status">
-              <CoopHost room={coopRoom.room} player={frame} origin={frameOrigin} request={request} />
+              <CoopHost room={coopRoom.room} worker={coopRoom.worker || null} player={frame} origin={frameOrigin} request={request} onRoomGone={forgetCoopRoom} />
             </div>
           )}
         </section> : <aside className="arcade-side">
@@ -1094,7 +1136,7 @@ export default function Arcade() {
               onClick={event => togglePanel('coop', event)}>Host Co-op</button>}
             <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => fullscreen().catch(() => setImmersive(true))}>Fullscreen</button>
           </div>
-          {coopRoom && inputReady && coopSupported && session && <CoopHost room={coopRoom.room} player={frame} origin={frameOrigin} request={request} />}
+          {coopRoom && inputReady && coopSupported && session && <CoopHost room={coopRoom.room} worker={coopRoom.worker || null} player={frame} origin={frameOrigin} request={request} onRoomGone={forgetCoopRoom} />}
           {!classicLaunch && touchAvailable && <div className="arcade-actions">
             <button aria-pressed={touch} onMouseDown={event => event.preventDefault()} onClick={() => setTouch(value => !value)}>Touch controls</button>
             {touch && navigator.vibrate && <button aria-pressed={haptics} onMouseDown={event => event.preventDefault()} onClick={() => setHaptics(value => !value)}>Haptics</button>}

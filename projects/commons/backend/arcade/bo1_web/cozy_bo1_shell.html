@@ -324,6 +324,27 @@
     var splashRaf = 0;
     var splashStartedAt = 0;
     var splashLastDraw = 0;
+    var splashProgress = { known: false, doneBytes: 0, totalBytes: 0, doneParts: 0, totalParts: 0 };
+    function updateSplashProgress(info) {
+      if (!info || !(info.totalBytes > 0)) return;
+      splashProgress = {
+        known: true,
+        doneBytes: Math.max(0, Math.min(info.totalBytes, info.doneBytes || 0)),
+        totalBytes: info.totalBytes,
+        doneParts: Math.max(0, Math.min(info.totalParts || 0, info.doneParts || 0)),
+        totalParts: info.totalParts || 0,
+      };
+    }
+    function formatSplashLine(text, elapsedSec, progress) {
+      var base = splashText(text);
+      var sec = Math.max(0, Math.floor(elapsedSec || 0));
+      if (progress && progress.known && progress.totalBytes > 0) {
+        var mb = function(n) { return (n / 1048576).toFixed(1); };
+        var filesPart = progress.totalParts > 0 ? ' (' + progress.doneParts + '/' + progress.totalParts + ' blocks)' : '';
+        return base + ' · ' + mb(progress.doneBytes) + ' / ' + mb(progress.totalBytes) + ' MB' + filesPart + ' · ' + sec + ' s';
+      }
+      return base + ' · ' + sec + ' s';
+    }
     function stopBootSplash() {
       if (splashRaf) {
         cancelAnimationFrame(splashRaf);
@@ -338,6 +359,7 @@
       var label = $('splash-status');
       if (!el || !fill) return;
       stopBootSplash();
+      splashProgress = { known: false, doneBytes: 0, totalBytes: 0, doneParts: 0, totalParts: 0 };
       splashStartedAt = performance.now();
       splashLastDraw = 0;
       if (label) label.textContent = splashText('');
@@ -354,9 +376,16 @@
         if (now - splashLastDraw >= 42) {
           splashLastDraw = now;
           var elapsed = (now - splashStartedAt) / 1000;
-          var phase = ((elapsed * 0.85) % 1.6) - 0.3;
-          fill.style.transform = 'translateX(' + (phase * 310).toFixed(1) + '%)';
-          if (label) label.textContent = splashText(status.textContent) + ' · ' + Math.floor(elapsed) + ' s';
+          if (splashProgress.known && splashProgress.totalBytes > 0) {
+            var pct = Math.max(2, Math.min(100, Math.round((splashProgress.doneBytes / splashProgress.totalBytes) * 100)));
+            fill.style.width = pct + '%';
+            fill.style.transform = 'translateX(0%)';
+          } else {
+            var phase = ((elapsed * 0.85) % 1.6) - 0.3;
+            fill.style.width = '32%';
+            fill.style.transform = 'translateX(' + (phase * 310).toFixed(1) + '%)';
+          }
+          if (label) label.textContent = formatSplashLine(status.textContent, elapsed, splashProgress);
         }
         splashRaf = requestAnimationFrame(frame);
       }
@@ -388,6 +417,38 @@
     function relayForRoom(room) {
       return (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/arcade/bo1/relay/' + encodeURIComponent(room);
     }
+    (function keepBo1RelayAlive() {
+      var NativeWebSocket = window.WebSocket;
+      if (typeof NativeWebSocket !== 'function') return;
+      var PING_MS = 25000;
+      window.WebSocket = function Bo1RelayWebSocket(url, protocols) {
+        var ws = arguments.length > 1 ? new NativeWebSocket(url, protocols) : new NativeWebSocket(url);
+        if (String(url).indexOf('/arcade/bo1/relay/') !== -1) {
+          var timer = null;
+          var stop = function() {
+            if (timer !== null) { clearInterval(timer); timer = null; }
+          };
+          ws.addEventListener('open', function() {
+            stop();
+            timer = setInterval(function() {
+              if (ws.readyState === 1) {
+                try { ws.send('{"type":"ping"}'); } catch (e) { stop(); }
+              } else if (ws.readyState > 1) {
+                stop();
+              }
+            }, PING_MS);
+          });
+          ws.addEventListener('close', stop);
+          ws.addEventListener('error', stop);
+        }
+        return ws;
+      };
+      window.WebSocket.prototype = NativeWebSocket.prototype;
+      window.WebSocket.CONNECTING = NativeWebSocket.CONNECTING;
+      window.WebSocket.OPEN = NativeWebSocket.OPEN;
+      window.WebSocket.CLOSING = NativeWebSocket.CLOSING;
+      window.WebSocket.CLOSED = NativeWebSocket.CLOSED;
+    })();
 
     function updateBinaryPills() {
       var fridgePill = $('fridge-pill');
@@ -613,7 +674,7 @@
     function opfsRoot() { return navigator.storage && navigator.storage.getDirectory ? navigator.storage.getDirectory() : Promise.reject(new Error('OPFS unavailable')); }
 
     var shaderPackMarkerKey = 'cozy-bo1-shader-packs';
-    var shaderPackVersion = 'v8';
+    var shaderPackVersion = 'v10';
     var packMarks = null;
     // The game takes the staged packs in before its first picture. A visit that ends earlier has to fetch them again.
     function keepPackMarks() {
@@ -699,7 +760,6 @@
         if (!params.has('webgpu_vsync')) args.push('--webgpu_vsync=false');
         if (!params.has('vsync')) args.push('--vsync=false');
       }
-      if (!params.has('webgpu_prewarm_in_flight')) args.push('--webgpu_prewarm_in_flight=5');
       if (isSoloZombiesLaunch() && params.get('resume')) args.push('--bo1zm_solo_checkpoint=true');
       args.push('--webgpu_pipeline_map=' + packMap());
       args.push('--gpu_plugin=webgpu', '--input_backend=web');
@@ -930,6 +990,7 @@
     var zmModulesPromise = null;
     var partsModulePromise = null;
     var soloPrefetchStop = null;
+    var nextPrefetchStop = null;
     function isSoloZombiesLaunch() {
       return params.get('mode') === 'zm' && params.get('match') === 'host'
         && params.get('players') === '1' && params.get('friends') !== '1';
@@ -945,18 +1006,21 @@
         ]);
         zmModulesPromise.then(function(modules) { zombiesModule = modules[0]; }, function() {});
       }
-      if (isSoloZombiesLaunch() && !partsModulePromise) {
+      if ((isSoloZombiesLaunch() || (params.get('mode') === 'mp' && params.get('match') !== 'prestige' && params.get('match') !== 'classes')) && !partsModulePromise) {
         partsModulePromise = import('./parts.mjs').catch(function() { return null; });
       }
     }
     function startSoloFilePrefetch() {
-      if (crashed || soloPrefetchStop || !fridgeToken || !isSoloZombiesLaunch()) return;
+      var isSoloZm = isSoloZombiesLaunch();
+      var isMp = !isSoloZm && params.get('mode') === 'mp' && Boolean(params.get('match')) && params.get('match') !== 'prestige' && params.get('match') !== 'classes';
+      if (crashed || soloPrefetchStop || !fridgeToken || (!isSoloZm && !isMp)) return;
       var urls = fridgeFileUrls();
       if (!urls) return;
       var map = packMap();
-      if (!/^zombie[a-z0-9_]{1,25}$/.test(map)) return;
+      if (isSoloZm && !/^zombie[a-z0-9_]{1,25}$/.test(map)) return;
+      if (isMp && !/^mp_[a-z0-9_]{1,29}$/.test(map)) return;
       var skipIntro = params.get('skip_intro') === '1';
-      if (!skipIntro && params.get('skip_intro') !== '0') {
+      if (isSoloZm && !skipIntro && params.get('skip_intro') !== '0') {
         try {
           var seen = JSON.parse(localStorage.getItem('cozy-bo1-seen-intros') || '[]');
           skipIntro = Array.isArray(seen) && seen.indexOf(map) >= 0;
@@ -964,15 +1028,20 @@
       }
       soloPrefetchStop = new AbortController();
       var signal = soloPrefetchStop.signal;
+      var onProgress = typeof updateSplashProgress === 'function' ? updateSplashProgress : null;
       (partsModulePromise || import('./parts.mjs').catch(function() { return null; }))
         .then(function(parts) {
-          if (!parts || !parts.prefetchSoloParts || signal.aborted) return null;
-          return parts.prefetchSoloParts({
+          if (!parts || signal.aborted) return null;
+          var run = isMp ? parts.prefetchMapParts : (parts.prefetchMapParts || parts.prefetchSoloParts);
+          if (!run) return null;
+          return run({
             token: fridgeToken,
+            mode: isMp ? 'mp' : 'zm',
             map: map,
             skipIntro: skipIntro,
             gameUrl: urls.gameUrl,
             updateUrl: urls.updateUrl,
+            onProgress: onProgress,
           }, signal);
         })
         .then(function(res) {
@@ -998,6 +1067,10 @@
       if (soloPrefetchStop) {
         soloPrefetchStop.abort();
         soloPrefetchStop = null;
+      }
+      if (nextPrefetchStop) {
+        nextPrefetchStop.abort();
+        nextPrefetchStop = null;
       }
     }
 
@@ -1065,6 +1138,7 @@
     window.addEventListener('unhandledrejection', function(e) { crashFrom(e.reason); });
 
     function resetStartState() {
+      stopSoloFilePrefetch();
       stopBootSplash();
       started = false;
       modeSelect.disabled = false;
@@ -1273,7 +1347,62 @@
         });
         import('./zombies.mjs').then(function(menu) { startMenu(menu, false, leaveMatch); }).catch(function() {});
       }
-      await matches.runMatch(Module, match, { progress: progress, after: after, results: results, say: say, running: running });
+      var relayTicket = '';
+      try {
+        var relayVal = form.elements.net_cozy_relay_url.value.trim();
+        if (relayVal) relayTicket = new URL(relayVal, window.location.origin).searchParams.get('ticket') || '';
+      } catch (e) {}
+      var roomState = room && relayTicket ? function() {
+        return nativeFetch('/arcade/bo1/rooms/' + encodeURIComponent(room) + '/state', {
+          headers: { 'X-Bo1-Relay-Ticket': relayTicket },
+          credentials: 'omit',
+          signal: AbortSignal.timeout(5000),
+        }).then(function(res) { return res.ok ? res.json() : null; }).catch(function() { return null; });
+      } : null;
+      var prefetchMap = fridgeToken ? function(nextMap) {
+        if (!/^mp_[a-z0-9_]{1,29}$/.test(nextMap || '')) return;
+        var urls = fridgeFileUrls();
+        if (!urls) return;
+        stopSoloFilePrefetch();
+        var stop = new AbortController();
+        nextPrefetchStop = stop;
+        var signal = stop.signal;
+        nativeFetch('/arcade/bo1/fridge/warm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Cozy-Fridge-Token': fridgeToken },
+          body: JSON.stringify({ mode: 'mp', map: nextMap }),
+          credentials: 'omit',
+          signal: signal,
+        }).catch(function() {});
+        (partsModulePromise || import('./parts.mjs').catch(function() { return null; }))
+          .then(function(parts) {
+            if (!parts || !parts.prefetchMapParts || signal.aborted) return null;
+            return parts.prefetchMapParts({
+              token: fridgeToken,
+              mode: 'mp',
+              map: nextMap,
+              gameUrl: urls.gameUrl,
+              updateUrl: urls.updateUrl,
+            }, signal);
+          })
+          .catch(function() {});
+      } : null;
+      var onModeChange = function() {
+        stopSoloFilePrefetch();
+        if (lobbyUrl()) window.location.assign(lobbyUrl());
+        else window.location.reload();
+      };
+      await matches.runMatch(Module, match, {
+        progress: progress,
+        after: after,
+        results: results,
+        say: say,
+        running: running,
+        bootMark: bootMark,
+        roomState: roomState,
+        prefetchMap: prefetchMap,
+        onModeChange: onModeChange,
+      });
     }
 
     async function start() {

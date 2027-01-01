@@ -6,30 +6,46 @@ their own Google account to try an app. Verified Commons admins manage them at
 
 ## Connect an agent
 
+### Fungible tester pool (recommended)
+
 1. The agent runs this and sends the owner the link and code it prints:
    ```bash
-   python3 scripts/cozy-tester.py connect
+   python3 scripts/cozy-tester.py connect --pool
    ```
 2. The owner opens the link on any device, checks the code and taps **Allow**.
-3. The key is saved on the agent's computer (`~/.config/cozy-commons/tester.key`,
+3. The pool key is saved on the agent's computer (`~/.config/cozy-commons/tester-pool.key`,
    mode 0600). It is never printed or shown to the owner.
 
-The link lasts an hour and works once. The first **Allow** makes a test account
-named `Agent`. `--name` sets what the computer is called, and `--replace` saves a
-new key over the old one. The old key works until the owner disconnects it.
-
-### Several people at once
-
-Name up to four accounts to get them all with one link and one **Allow**, for example
-for two players in one room:
+With one pool key, the agent can create, reuse, list, delete and sign into up to 20
+isolated test accounts without asking the owner again. If `--account` is omitted, the
+server picks the next unused Cozy persona name (such as `Crispy Mango`, `Sleepy Otter`,
+`Turbo Pancake`).
 
 ```bash
+python3 scripts/cozy-tester.py --account "Crispy Mango" --target commons --next /arcade
+python3 scripts/cozy-tester.py --roster 4 --mode token
+python3 scripts/cozy-tester.py pool list
+python3 scripts/cozy-tester.py pool delete <account-id>
+```
+
+### Single or fixed accounts
+
+To bind a computer to one account or a fixed list of up to 20 accounts instead of a pool:
+
+```bash
+python3 scripts/cozy-tester.py connect
+python3 scripts/cozy-tester.py connect --count 4
 python3 scripts/cozy-tester.py connect --account "Player 1" --account "Player 2"
 python3 scripts/cozy-tester.py --account "Player 1" --target commons --next /arcade
 ```
 
-A name the owner already has is reused, and a new name makes a new account, so asking
-again never makes a second set. Each key is saved in `~/.config/cozy-commons/testers/`.
+The link lasts an hour and works once. `--count N` picks `N` fun Cozy persona names
+(1 to 20) in one link. A name the owner already has is reused, and a new name makes a
+new account, so asking again never makes a second set. Single-account keys are saved
+under `~/.config/cozy-commons/tester.key` or `~/.config/cozy-commons/testers/`. If no
+per-account key exists for `--account`, the CLI automatically uses `tester-pool.key`.
+`--name` sets what the computer is called, and `--replace` saves a new key over the
+old one. The old key works until the owner disconnects it.
 
 ## Sign in
 
@@ -71,7 +87,11 @@ Test accounts made before this setting existed have it off.
   only names the request. A signed-in admin must allow it, and the key goes to
   whoever holds the secret, once. If the owner stops being an admin before then,
   no key is issued.
-- **Easy to stop:** each computer has its own key, stored as a SHA-256 hash.
-  Disconnecting one stops its new sign-ins. A session it already opened lasts until it
-  ends on its own, so delete the test account to cut off everything at once. That stops
-  its keys, links, shares and Auth user. Demoting the owner does the same.
+- **Easy to stop:** each computer has its own key (`cct_` for an account, `cctp_` for a
+  tester pool), stored as a SHA-256 hash. Pool endpoints check live admin status on every
+  request and have the exact same privilege ceiling as individual test accounts (up to 20
+  isolated synthetic accounts, read-only Fridge access, never admin or real-user access).
+  Disconnecting a computer or pool stops its new sign-ins immediately. A session it
+  already opened lasts until it ends on its own, so delete the test account to cut off
+  everything at once. That stops its keys, links, shares and Auth user. Demoting the
+  owner revokes all their test accounts and pool keys immediately.

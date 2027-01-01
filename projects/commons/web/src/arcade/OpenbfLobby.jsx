@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
 import { useSupabase } from '../contexts/SupabaseContext';
@@ -15,6 +16,7 @@ import {
   KICKED, OpenRooms, PartyPanel, Pick, ROOM_LOST, Tiles, copyText, guestNote, loadMatch, saveMatch, useArcadeRequest, useMouse,
   useOnReturn, usePageTitle,
 } from './codLobby.jsx';
+import { useCouchGamepads } from './useCouchGamepads.js';
 import OpenbfDaily from './OpenbfDaily.jsx';
 import { MISSIONS, STORIES, TRAINING, missionNumber, nextMission, storyOf, storyProgress } from './openbfStory.js';
 import MouseSetting from './MouseSetting.jsx';
@@ -196,7 +198,6 @@ function CustomRules({ meta, settings, rules, disabled, onChange }) {
     <details className="cod-details">
       <summary>Custom rules{changed ? ` (${changed} on)` : ''}</summary>
       <div className="cod-picks">
-        <Pick label="On this screen" value={rules.couch} options={COUCH} disabled={disabled} onChange={(couch) => onChange({ couch })} />
         {mixes && (
           <Pick
             label="Armies"
@@ -212,7 +213,7 @@ function CustomRules({ meta, settings, rules, disabled, onChange }) {
         <Pick label={`${armies[0]} bots`} value={rules.first} options={skills} disabled={disabled} onChange={(first) => onChange({ first })} />
         <Pick label={`${armies[1]} bots`} value={rules.second} options={skills} disabled={disabled} onChange={(second) => onChange({ second })} />
       </div>
-      {changed > 0 && <button type="button" className="halo-btn" disabled={disabled} onClick={() => onChange(USUAL_RULES)}>Back to the usual rules</button>}
+      {changed > 0 && <Button type="button" className="halo-btn" disabled={disabled} onClick={() => onChange(USUAL_RULES)}>Back to the usual rules</Button>}
     </details>
   );
 }
@@ -347,6 +348,9 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   useOnReturn(story ? session : null, loadProgress);
 
   const userId = session?.user?.id;
+  const rootRef = useRef(null);
+  const couchRef = useRef(custom.couch);
+  couchRef.current = custom.couch;
   const enteredRef = useRef({ code: '', seq: 0 });
   const launchingRef = useRef(false);
   const playOnArrivalRef = useRef(false);
@@ -405,6 +409,7 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
         play: 1, room: target.code, ...plays, difficulty,
         awards: awards == null ? null : Number(awards),
         players: target.is_host ? 1 : null,
+        couch: couchRef.current || null,
         name: engineName(target.members.find((m) => m.user_id === userId)?.name || '') || null,
       }, relaySeat);
       if (stopped()) return;
@@ -637,6 +642,20 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
     setToast(await copyText(ticket) ? 'Room ticket copied.' : ticket);
   });
 
+  const changeRules = (patch) => {
+    const next = { ...custom, ...patch };
+    saveMatch(RULES_KEY, next);
+    setCustom(next);
+  };
+
+  const { pads, anyConnected: padsConnected, confirmingBack } = useCouchGamepads({
+    active: Boolean(session),
+    rootRef,
+    onStart: () => { if (!busy && meta && !waitingForHost && !roomProblem && (!code || room)) play(); },
+    confirmBack: Boolean(room),
+    onBack: () => { if (room) leaveRoom(); else navigate(code ? '/arcade/openbf' : '/arcade'); },
+  });
+
   const openRooms = !room && (
     <OpenRooms
       base="/arcade/openbf"
@@ -648,7 +667,7 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   );
 
   return (
-    <main className="halo-lobby-page cod-lobby-page openbf-lobby-page">
+    <main className="halo-lobby-page cod-lobby-page openbf-lobby-page" ref={rootRef}>
       <LobbyBar title="Star Wars: Battlefront" />
 
       <div className="halo-lobby-wrap">
@@ -665,6 +684,7 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
         </header>
 
         {error && <div className="halo-error" role="alert">{error}{stamp(error)}</div>}
+        {confirmingBack && <p className="halo-toast" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
         {toast && <p className="halo-toast" role="status">{toast}</p>}
 
         {session === undefined ? (
@@ -686,7 +706,7 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
             </p>
             <div className="halo-lobby-actions">
               <Link to="/arcade/openbf" className="halo-btn halo-btn-primary" onClick={() => setKind('battle')}>Start your own battle</Link>
-              {roomProblem.code === KICKED && <button type="button" className="halo-btn" onClick={rejoin} disabled={busy}>Join again</button>}
+              {roomProblem.code === KICKED && <Button type="button" className="halo-btn" onClick={rejoin} disabled={busy}>Join again</Button>}
             </div>
           </section>
         ) : code && !room ? (
@@ -752,18 +772,27 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
                       settings={settings}
                       rules={custom}
                       disabled={busy}
-                      onChange={(patch) => { const next = { ...custom, ...patch }; saveMatch(RULES_KEY, next); setCustom(next); }}
+                      onChange={changeRules}
                     />
                   )}
                 </>
               )}
+              <div className="cod-picks">
+                <Pick
+                  label="On this screen"
+                  value={custom.couch}
+                  options={COUCH}
+                  disabled={busy}
+                  onChange={(couch) => changeRules({ couch })}
+                />
+              </div>
               {room?.is_host && room.compatible === false && <p>The game was updated after you started this battle, so friends can’t join it. Press Play to start it again on the new version.</p>}
-              <button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta || waitingForHost}>
+              <Button type="button" className="halo-btn halo-btn-primary cod-play" onClick={play} disabled={busy || !meta || waitingForHost}>
                 {busy ? 'Starting…' : waitingForHost ? 'Waiting for the host' : playLabel}
-              </button>
+              </Button>
               {running && room.is_host && (
                 <div className="halo-lobby-actions">
-                  <button type="button" className="halo-btn" onClick={play} disabled={busy}>Restart with these settings</button>
+                  <Button type="button" className="halo-btn" onClick={play} disabled={busy}>Restart with these settings</Button>
                 </div>
               )}
               {!waitingForHost && <p>Goes straight in. The first time you play a map, its files download from your Cozy Fridge.</p>}
@@ -773,13 +802,14 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
                 <OpenbfDaily request={request} session={session} busy={busy} onPlay={(battle) => run(() => openGame({ play: 1, kind: 'instant', heroes: 1, dlc_heroes: 1, awards: 1, cheats: 'none', ...battle }))} />
               )}
               <PartyPanel room={room} bots={playing === 'battle' ? room?.settings.bots : 0} busy={busy || !meta} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+                {padsConnected && <p>Controllers: {pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}</p>}
                 {openRooms}
                 {room?.relay && (
                   <details>
                     <summary>Playing in the desktop app?</summary>
                     {room.relay.wt
                       ? <p>This room uses the browser’s faster connection, which the desktop app doesn’t have yet. Play it here.</p>
-                      : <button type="button" className="halo-btn" onClick={copyTicket} disabled={busy}>Copy room ticket</button>}
+                      : <Button type="button" className="halo-btn" onClick={copyTicket} disabled={busy}>Copy room ticket</Button>}
                   </details>
                 )}
               </PartyPanel>
@@ -794,7 +824,7 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
                   <h2>Your saves and maps</h2>
                   <p>The game’s start page has your saves and the maps you have downloaded.</p>
                   <div className="halo-lobby-actions">
-                    <button type="button" className="halo-btn" onClick={() => run(() => openGame({}))} disabled={busy}>Open the start page</button>
+                    <Button type="button" className="halo-btn" onClick={() => run(() => openGame({}))} disabled={busy}>Open the start page</Button>
                   </div>
                 </section>
               )}

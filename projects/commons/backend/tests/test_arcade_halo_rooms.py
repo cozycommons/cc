@@ -20,6 +20,7 @@ class FakeDedicatedServer:
     def __init__(self):
         self.configured = True
         self.calls = []
+        self.detailed_calls = []
         self.prewarms = 0
         self.ended = 0
 
@@ -43,8 +44,17 @@ class FakeDedicatedServer:
     def end_match(self):
         self.ended += 1
 
-    def start_match(self, *, map_name, gametype, bots_count, bots_skill, bots_teams, clear_players):
+    def start_match(self, *, map_name, gametype, bots_count, bots_skill, bots_teams, clear_players, difficulty="normal"):
         self.calls.append((map_name, gametype, bots_count, bots_skill, bots_teams))
+        self.detailed_calls.append({
+            "map_name": map_name,
+            "gametype": gametype,
+            "bots_count": bots_count,
+            "bots_skill": bots_skill,
+            "bots_teams": bots_teams,
+            "difficulty": difficulty,
+            "clear_players": clear_players,
+        })
         return {"invite": FAKE_INVITE, "state": "playing", "tick_ms_avg": 1.2, "players": 1}
 
 
@@ -622,3 +632,146 @@ def test_a_match_that_is_starting_is_started_once_and_can_be_ended(monkeypatch):
             assert (await post("alice", f"/{code}/start")).json()["match_seq"] == 2
 
     asyncio.run(play())
+
+
+def test_halo_online_coop_campaign_room_lifecycle_and_launch_params(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    hub = HaloRoomHub()
+    srv = FakeDedicatedServer()
+    env.app.state.arcade_halo_rooms = hub
+    env.app.state.arcade_halo_servers = [srv]
+
+    alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    bob = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    names = {alice.id: "Chief", bob.id: "Arbiter"}
+    monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, uid: names.get(uid, "Spartan"))
+
+    active_user = {"u": alice}
+    env.app.dependency_overrides[current_user] = lambda: active_user["u"]
+    api = TestClient(env.app, base_url=API)
+
+    meta = api.get("/arcade/halo/meta").json()
+    assert [m["id"] for m in meta["missions"]] == ["a10", "a30", "a50", "b30", "b40", "c10", "c20", "c40", "d20", "d40"]
+    assert [d["id"] for d in meta["coop_difficulties"]] == ["easy", "normal", "heroic", "legendary"]
+
+    created = api.post("/arcade/halo/rooms", json={"map": "a10", "gametype": "coop", "difficulty": "heroic"})
+    assert created.status_code == 200
+    body = created.json()
+    code = body["code"]
+    assert body["settings"]["map"] == "a10"
+    assert body["settings"]["map_label"] == "The Pillar of Autumn"
+    assert body["settings"]["gametype"] == "coop"
+    assert body["settings"]["gametype_label"] == "Campaign Co-op"
+    assert body["settings"]["difficulty"] == "heroic"
+    assert body["settings"]["difficulty_label"] == "Heroic"
+    assert body["settings"]["bots_count"] == 0
+
+    patched = api.patch(f"/arcade/halo/rooms/{code}", json={"map": "b30", "difficulty": "legendary"})
+    assert patched.status_code == 200
+    assert patched.json()["settings"]["map"] == "b30"
+    assert patched.json()["settings"]["map_label"] == "The Silent Cartographer"
+    assert patched.json()["settings"]["difficulty"] == "legendary"
+    assert patched.json()["settings"]["difficulty_label"] == "Legendary"
+
+    started = api.post(f"/arcade/halo/rooms/{code}/start")
+    assert started.status_code == 200
+    sbody = started.json()
+    assert f"?play=1&join={FAKE_INVITE}&lobby={code}&mode=campaign&mission=b30&difficulty=legendary#profile=wp." in sbody["launch_url"]
+    assert srv.detailed_calls[-1]["map_name"] == "b30"
+    assert srv.detailed_calls[-1]["gametype"] == "coop"
+    assert srv.detailed_calls[-1]["difficulty"] == "legendary"
+    assert srv.detailed_calls[-1]["bots_count"] == 0
+
+    active_user["u"] = bob
+    assert api.get(f"/arcade/halo/rooms/{code}").status_code == 200
+    assert api.post(f"/arcade/halo/rooms/{code}/ready", json={"ready": True, "local_players": 2}).status_code == 200
+    bstate = api.get(f"/arcade/halo/rooms/{code}").json()
+    assert f"?play=1&join={FAKE_INVITE}&lobby={code}&mode=campaign&mission=b30&difficulty=legendary&couch=2#profile=wp." in bstate["launch_url"]
+    joined = api.post(f"/arcade/halo/rooms/{code}/join")
+    assert joined.status_code == 200
+    assert f"?play=1&join={FAKE_INVITE}&lobby={code}&mode=campaign&mission=b30&difficulty=legendary&couch=2#profile=wp." in joined.json()["launch_url"]
+
+
+def test_halo_coop_validation_rejects_mismatched_maps_and_invalid_difficulty(monkeypatch):
+    env = _make_app(monkeypatch, origin=PLAYER)
+    env.app.state.arcade_halo_rooms = HaloRoomHub()
+    env.app.state.arcade_halo_servers = [FakeDedicatedServer()]
+
+    alice = SimpleNamespace(id=str(uuid4()), email_confirmed_at="2026-01-01T00:00:00Z")
+    monkeypatch.setattr("arcade.store.Store.display_name", lambda _self, _uid: "Chief")
+    env.app.dependency_overrides[current_user] = lambda: alice
+    api = TestClient(env.app, base_url=API)
+
+    assert api.post("/arcade/halo/rooms", json={"map": "a10", "gametype": "slayer"}).status_code == 400
+    assert api.post("/arcade/halo/rooms", json={"map": "bloodgulch", "gametype": "coop"}).status_code == 400
+    assert api.post("/arcade/halo/rooms", json={"map": "a10", "gametype": "coop", "difficulty": "laso"}).status_code == 400
+
+    default_coop = api.post("/arcade/halo/rooms", json={"gametype": "coop"})
+    assert default_coop.status_code == 200
+    code = default_coop.json()["code"]
+    assert default_coop.json()["settings"]["map"] == "a10"
+    assert default_coop.json()["settings"]["difficulty"] == "normal"
+
+    assert api.patch(f"/arcade/halo/rooms/{code}", json={"map": "bloodgulch"}).status_code == 400
+    assert api.patch(f"/arcade/halo/rooms/{code}", json={"difficulty": "impossible"}).status_code == 400
+
+    to_mp = api.patch(f"/arcade/halo/rooms/{code}", json={"gametype": "slayer"})
+    assert to_mp.status_code == 200
+    assert to_mp.json()["settings"]["map"] == "bloodgulch"
+    assert to_mp.json()["settings"]["gametype"] == "slayer"
+
+    back_to_coop = api.patch(f"/arcade/halo/rooms/{code}", json={"gametype": "coop"})
+    assert back_to_coop.status_code == 200
+    assert back_to_coop.json()["settings"]["map"] == "a10"
+    assert back_to_coop.json()["settings"]["gametype"] == "coop"
+
+
+def test_dedicated_server_client_sends_coop_difficulty_and_coop_map_entry(monkeypatch):
+    import json
+
+    cmd_lines = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/login":
+            return httpx.Response(200, json={"ok": True, "csrf": "csrf-coop"})
+        if request.url.path == "/api/command":
+            cmd_lines.append(json.loads(request.content.decode())["line"])
+            return httpx.Response(200, json={"ok": True, "lines": ["ok"]})
+        if request.url.path == "/api/status":
+            return httpx.Response(
+                200,
+                json={
+                    "ok": True,
+                    "state": "playing",
+                    "players": 2,
+                    "tick_ms_avg": 1.0,
+                    "listing": {"invite": f"halo://join/{FAKE_INVITE}"},
+                },
+            )
+        raise AssertionError(f"Unexpected path {request.url.path}")
+
+    client = DedicatedServerClient(base_url="http://cozy-halo-server:8080", password="pw")
+    monkeypatch.setattr(
+        client,
+        "_client",
+        lambda: httpx.Client(base_url=client.base_url, transport=httpx.MockTransport(handler)),
+    )
+
+    res = client.start_match(
+        map_name="b30",
+        gametype="coop",
+        bots_count=0,
+        bots_skill="normal",
+        bots_teams="even",
+        difficulty="legendary",
+    )
+    assert res["invite"] == FAKE_INVITE
+    assert cmd_lines == [
+        "sv_set server.min_players 1",
+        "sv_set server.lobby_seconds 3",
+        "sv_set server.postgame_seconds 10",
+        "sv_rotation_set b30:coop",
+        "sv_set server.coop_difficulty legendary",
+        "sv_set bots.count 0",
+        "sv_map b30:coop",
+    ]

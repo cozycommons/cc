@@ -29,7 +29,7 @@ function bootDocument({ styles = '', pathname = '/arcade/kids' } = {}) {
   const on = {};
   new Function('location', 'addEventListener', bootScript)({ reload, pathname }, (type, listener) => { on[type] = listener; });
   const entry = Object.assign(document.createElement('script'), { type: 'module' });
-  return { entryMissing: () => on.error({ target: entry }), error: target => on.error({ target }), loaded: () => on.load() };
+  return { entryMissing: () => on.error({ target: entry }), error: target => on.error({ target }), loaded: () => on.load(), on };
 }
 const bootText = () => document.getElementById('boot').textContent.trim().replace(/\s+/g, ' ');
 const bootStamp = () => readQr(document.querySelector('#boot button svg'));
@@ -386,4 +386,111 @@ it('keeps a reload that the whole page waits for when someone taps the loading s
   window.dispatchEvent(new Event('pointerdown'));
   await vi.advanceTimersByTimeAsync(0);
   expect(reload).toHaveBeenCalledOnce();
+});
+
+const offline = () => vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+
+it.each(['/arcade/kids', '/dice'])('opens %s by itself when the network is back, and keeps the report', async pathname => {
+  const network = offline();
+  const { entryMissing, on } = bootDocument({ pathname });
+  entryMissing();
+  const [failure] = kept();
+  on.visibilitychange();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(reload).not.toHaveBeenCalled();
+  network.mockReturnValue(true);
+  on.online();
+  on.visibilitychange();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(kept()).toEqual([failure]);
+  expect(sessionStorage.getItem(RELOADS)).toBeNull();
+});
+
+it('keeps the code of any other failure on the screen when the app is opened again', async () => {
+  spendReloads();
+  const { entryMissing, on } = bootDocument();
+  entryMissing();
+  const stamp = bootStamp();
+  on.visibilitychange?.();
+  on.online?.();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(reload).not.toHaveBeenCalled();
+  expect(bootStamp()).toBe(stamp);
+});
+
+it('shows a way to try again when the network goes before the reload', async () => {
+  sessionStorage.setItem(RELOADS, JSON.stringify([Date.now()]));
+  bootDocument().entryMissing();
+  await vi.advanceTimersByTimeAsync(4_000);
+  offline();
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(reload).not.toHaveBeenCalled();
+  expect(bootText()).toContain('We need internet to play.');
+  expect(kept()).toMatchObject([{ error_class: 'offline', photo_code: expect.stringMatching(/^CZ-/) }]);
+});
+
+it.each(['/arcade/kids', '/dice'])('never waits for ever on %s when a reload does not go', async pathname => {
+  bootDocument({ pathname }).entryMissing();
+  await vi.advanceTimersByTimeAsync(19_999);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(bootText()).not.toContain('Try again');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(bootText()).toContain('Try again');
+  const [{ photo_code: code }] = kept();
+  const shown = () => (pathname === '/dice' ? document.querySelector('#boot small').textContent : bootStamp());
+  expect(shown()).toContain(code);
+  // Trying again by hand may also go nowhere. The same code comes back.
+  document.querySelector('#boot button').click();
+  expect(bootText()).not.toContain('Try again');
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(reload).toHaveBeenCalledTimes(2);
+  expect(shown()).toContain(code);
+});
+
+it('gives the app back when the reload for its styles does not go', async () => {
+  const { loaded } = bootDocument({ styles: STYLES });
+  startApp();
+  loaded();
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(document.querySelector('body > [role="status"]')).toBeNull();
+  expect(document.getElementById('root').inert).toBe(false);
+  expect(window.cozyReloading).toBe(false);
+  expect(kept()).toHaveLength(1);
+});
+
+it('asks again for the entry script and stylesheets of this site too', () => {
+  const asked = vi.fn(() => new Promise(() => {}));
+  vi.stubGlobal('fetch', asked);
+  const { entryMissing } = bootDocument({
+    styles: `${STYLES}<link rel="modulepreload" href="/assets/react-old.js"><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="https://fonts.test/assets/a.css"><script type="module" src="/assets/index-old.js"></script>`,
+  });
+  entryMissing();
+  vi.advanceTimersByTime(0);
+  expect(asked.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/assets/index-old.css', '/assets/react-old.js', '/assets/index-old.js']);
+});
+
+it('stays on a page whose network went before the reload, and can recover later', async () => {
+  sessionStorage.setItem(RELOADS, JSON.stringify([Date.now()]));
+  const { recoverChunkLoad } = await freshDocument();
+  expect(recoverChunkLoad(MISSING, { reload })).toBe(true);
+  const network = offline();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(reload).not.toHaveBeenCalled();
+  network.mockReturnValue(true);
+  expect(recoverChunkLoad(MISSING, { reload })).toBe(true);
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it('can recover again on a page that its reload did not leave', async () => {
+  const { recoverChunkLoad } = await freshDocument();
+  recoverChunkLoad(MISSING, { reload });
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(window.cozyReloading).toBe(true);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(window.cozyReloading).toBe(false);
+  recoverChunkLoad(MISSING, { reload });
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(reload).toHaveBeenCalledTimes(2);
 });

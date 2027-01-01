@@ -5,6 +5,7 @@ import { detectWebGlRenderer } from './cozy-quality.mjs';
 const REPORTS = new URL('performance', import.meta.url).href;
 const REPLY_MS = 15_000;
 const MAX_BYTES = 15_000;
+const MAX_KEEPALIVE_BYTES = 60_000;
 const MOMENTS = 5;
 const FRAMES_BEFORE = 2;
 const FRAMES_AFTER = 1;
@@ -54,13 +55,15 @@ export function createPerfReports({ game, token = '', url = REPORTS, request = (
       } while (body.length > MAX_BYTES && kept >= 0);
       if (body.length > MAX_BYTES || body === last) return false;
       last = body;
+      const closing = ended === 'closed';
+      const byteLength = typeof TextEncoder === 'function' ? new TextEncoder().encode(body).length : body.length;
       try {
         const reply = await request(`${url}/${id}`, {
           method: 'PUT',
-          keepalive: true,
+          ...(byteLength <= MAX_KEEPALIVE_BYTES ? { keepalive: true } : {}),
           headers: { 'content-type': 'application/json', 'x-profile-token': token },
           body,
-          signal: AbortSignal.timeout(REPLY_MS),
+          ...(closing ? {} : { signal: AbortSignal.timeout(REPLY_MS) }),
         });
         return reply.ok;
       } catch {

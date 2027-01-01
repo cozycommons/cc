@@ -161,7 +161,21 @@ Private apps cannot use this pattern: the edge refuses anonymous requests before
 3. Merge to `main`. The [Worker deployment workflow](../../.github/workflows/deploy-workers.yml) discovers apps from the manifest, verifies and deploys selected app Workers, then deploys `cc-app-edge` when its configuration changes. To redeploy manually from Actions, dispatch with `all`, `edge`, or an app slug.
 4. Deploy `Cozy Commons Apps Pilot` in Coolify from the same revision. On startup, `apps.cozycommons.dev` loads the bundled manifest and registers the app with its specified owner and visibility. Subsequent startups preserve invited members and reconcile the default route. See [Apps hosting](HOSTING.md) for the control-plane release checks and default route visibility behavior.
 
-### 6. Move an existing Commons feature
+### 6. Measure it with our own tools
+
+Cozy sites use only analytics we build and host. Do not add an outside tracker, or allow one in an app's
+`Content-Security-Policy`. The edge [keeps Cloudflare's script out](../../infra/apps/edge/README.md) of every page.
+
+| To learn | Use |
+| --- | --- |
+| Visits, how fast pages open, and what broke | [`measureApp`](../admin-analytics/README.md#measure-a-cozy-app), shown in `/admin` → **Usage**. Cozy Chefs uses it |
+| Failures that must alert a phone, and each step of a slow launch | [`@cozy/perf`](../../packages/cozy-perf/README.md) and the [Perf app](../../projects/perf/README.md), as Kids Arcade does |
+| Requests against the free plan | `/admin` → **Usage**, counted on Cloudflare's servers |
+
+Start with `measureApp`. Add Perf only if someone should be alerted: every failure screen it receives sends one. It takes
+events only from the origins in [`cc-perf-ingest`](../../infra/apps/perf-ingest/wrangler.jsonc).
+
+### 7. Move an existing Commons feature
 
 A feature that already lives at `cozycommons.dev/<slug>` keeps its old page until its data has moved. The last step is to
 replace that route in `projects/commons/web/src/App.jsx` with a redirect that keeps the path, query and hash, and to point its

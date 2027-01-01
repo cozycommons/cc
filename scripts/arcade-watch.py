@@ -220,28 +220,41 @@ def delivery_failure(page, reason):
     return Failure(summary)
 
 
+DELIVERY_REASON = r'(?:http_[1-5][0-9]{2}|timeout|network|invalid_receipt)'
+DELIVERY_ERROR = re.compile(rf'(?:topic_missing|relay_unconfigured|{DELIVERY_REASON}|(?:{DELIVERY_REASON}_)?relay_{DELIVERY_REASON})')
+
+
 def check_pager(now, report):
     key = (CONFIG / 'perf.key').read_text().strip()
     if not key:
         raise Failure('missing read key')
     result = fetch(INGEST + '/v1/pager', key=key)
-    if result['configured'] is not True:
-        raise Failure('not configured')
+    report.update(configured=result['configured'] is True, relay_configured=result.get('relay_configured') is True,
+                  delivery_error=None)
     for page in result['pages']:
         if page['closed_at'] is not None:
             continue
-        if page['count'] > page['told'] and type(page.get('id')) is int:
+        error = page.get('delivery_error')
+        if error:
+            report['delivery_error'] = error if isinstance(error, str) and DELIVERY_ERROR.fullmatch(error) else 'unknown'
+        pending = page['count'] - page['told']
+        if pending <= 0:
+            # A failed quiet notification does not leave any loads to relay.
+            continue
+        if type(page.get('id')) is int and type(page['count']) is int:
             report['batch'] = [page['id'], page['count']]
-        if page['failed_sends'] > 0:
+        if not report['configured']:
+            raise delivery_failure(page, 'not configured')
+        if page.get('failed_sends', 0) > 0 or error:
             raise delivery_failure(page, 'delivery failed')
-        if page['count'] > page['told']:
-            pending = page['count'] - page['told']
-            launches = page.get('launches', [])
-            since = page['opened_at']
-            if launches:
-                since = launches[max(0, len(launches) - pending)]['at']
-            if now - datetime.fromisoformat(since.replace('Z', '+00:00')).timestamp() > OVERDUE:
-                raise delivery_failure(page, 'delivery overdue')
+        launches = page.get('launches', [])
+        since = page['opened_at']
+        if launches:
+            since = launches[max(0, len(launches) - pending)]['at']
+        if now - datetime.fromisoformat(since.replace('Z', '+00:00')).timestamp() > OVERDUE:
+            raise delivery_failure(page, 'delivery overdue')
+    if not report['configured']:
+        raise Failure('not configured')
 
 
 def allows_frame(csp, parent_origin, doc_origin):
@@ -379,7 +392,7 @@ def notify(message):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', topic):
         raise Failure('invalid topic')
     response = fetch(NTFY, data={'topic': topic, 'message': message})
-    if response.get('event') != 'message':
+    if response.get('event') != 'message' or response.get('topic') != topic:
         raise Failure('publish rejected')
 
 

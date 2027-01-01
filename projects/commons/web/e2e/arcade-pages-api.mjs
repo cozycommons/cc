@@ -15,9 +15,9 @@ export const GAMES = [
 const ACCOUNT_GAMES = [
   bundle('halo-ce', 'Halo: Combat Evolved', {coop: true}), bundle('openbf', 'Star Wars: Battlefront', {coop: true}), bundle('mw2', 'Modern Warfare 3', {coop: true}),
   bundle('handheld', 'Game Boy & DS', {group: 'Handheld Games'}), bundle('pokemon-gen1', 'Creature Quest', {group: 'Handheld Games'}),
-  bundle('bath-time', 'Bath Time', {group: 'Kids', thumb_url: '/art/bath-time.svg'}), bundle('snack-time', 'Snack Time', {group: 'Kids', thumb_url: '/art/snack-time.svg'}),
+  bundle('dino-eggs', 'Dino Eggs', {group: 'Kids', thumb_url: '/art/dino-eggs.svg'}), bundle('pizza-oven', 'Pizza Oven', {group: 'Kids', thumb_url: '/art/pizza-oven.svg'}),
 ];
-const COVERS = Object.fromEntries(['bath-time', 'snack-time'].map(id => [id, `/art/${id}.svg`]));
+const COVERS = Object.fromEntries(['dino-eggs', 'pizza-oven'].map(id => [id, `/art/${id}.svg`]));
 
 const options = entries => Object.entries(entries).map(([id, label]) => ({id, label}));
 const day = days => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -207,9 +207,10 @@ const REPLIES = {
   'GET profile': {nickname: 'Ann', avatar: '', frame_rate: 0, das_ms: 133, arr_ms: 10, music: 50, effects: 50, controls: {}},
   'GET external': {services: [{id: 'world-one', title: 'World One', group: 'Hosted', description: 'A made-up world', sso_enabled: true}]},
   'POST external/world-one/launch': {url: 'about:blank'},
-  'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'GET head-to-head': {rivals: []},
+  'GET handling': {das_ms: 133, arr_ms: 10}, 'GET runs': [], 'GET rooms/held': {room: null}, 'POST rooms/ticket': {mode: 'local'}, 'GET head-to-head': {rivals: []},
   'GET player': PLAYER, 'GET players': PLAYERS_ROSTER,
-  'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true}, 'POST mw3/warm': {ready: true},
+  'GET bo1/fridge/status': {connected: true, ready: true, libraries: []}, 'POST bo1/fridge/warm': {ready: true},
+  'POST bo1/fridge/token': {token: 'bo1f.made-up', expires_at: Math.floor(Date.now() / 1000) + 3600}, 'POST mw3/warm': {ready: true},
   'GET minecraft/status': {server: {configured: true, running: false, ready: false, state: 'asleep', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}, me: {linked: false, username: null, verified: false}, allowlist: []},
   'POST minecraft/wake': {ok: true, server: {configured: true, running: true, ready: false, state: 'starting', players_online: 0, address: 'mc.example.test:25565', version: 'Beta 1.7.3'}}, 'GET minecraft/sprout/deck': {cards: [], due: 0}, 'GET minecraft/companion/stream': {}, 'POST minecraft/companion/test-event': {ok: true},
   'GET vault': VAULT, 'POST vault/devices': {...DEVICE, token: 'cozysave_made-up'},
@@ -236,6 +237,8 @@ export function reply(method, path, query, body, origin) {
   if (path.startsWith('players/')) return path.slice(8).toLowerCase() === 'ann' ? PLAYER : PEER_PLAYER;
   if (path === 'profile' || path === 'profile/kids') return {...REPLIES['GET profile'], ...body};
   if (/^web-profiles\/[\w-]+$/.test(path)) return {rev: 1, files: {}};
+  if (/^web-profiles\/[\w-]+\/backups$/.test(path)) return {backups: []};
+  if (/^web-profiles\/[\w-]+\/backups\/\d{1,2}\/restore$/.test(path)) return {rev: 2, files: {}};
   if (/^web-profiles\/[\w-]+\/token$/.test(path)) return {token: 'wp.made-up'};
   if (path === 'sessions' || path === 'guest/sessions') {
     const wanted = [...GAMES, ...ACCOUNT_GAMES].find(entry => entry.id === body.game);
@@ -246,6 +249,8 @@ export function reply(method, path, query, body, origin) {
   if (game === 'h1' && area === 'rooms' && code) return H1_ROOM;
   if (/^vault\/games\/\d+\/saves\/\d+\/file$/.test(path)) return SAVE_FILE;
   if (game === 'vault') return {ok: true};
-  if (path === 'coop/rooms') return {room: 'made-up-room'};
+  if (path === 'coop/rooms') return method === 'GET' ? {rooms: []} : {room: 'made-up-room', game_id: body.game_id};
+  if (method === 'DELETE' && path === 'coop/rooms/made-up-room') return {ok: true};
+  if (path === 'coop/signal') return method === 'POST' ? {ok: true, seq: 1} : {messages: [], next: 0, ice_servers: [{urls: ['stun:stun.cloudflare.com:3478']}]};
   return null;
 }

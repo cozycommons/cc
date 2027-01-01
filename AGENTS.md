@@ -164,6 +164,7 @@ follow [connectors](docs/connectors.md).
 Load the one that matches the task from `.agents/skills/<name>/SKILL.md`:
 `cozy-app` (build or review a Cozy App), `verify-cozy-app` (run its flows, audit WebMCP,
 capture screenshots), `verify-dice` (drive Dice in the sandbox), `add-connector`,
+`test-hygiene` (write, review, prune, or speed up tests),
 `blast-radius` (trace a change across consumers, builds, deploys and CI), `correct` (turn a
 recurring mistake into a lint rule or test), `no-comments` (audit comments and
 suppressions in a diff), `typescript-best-practices` (any TypeScript work).

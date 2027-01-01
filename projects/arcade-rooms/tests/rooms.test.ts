@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { LIMITS } from "../src/protocol";
 import { API, COMMONS, PLAY, framed, signature, sleep, start, ticket, type Json, type Socket } from "./runtime";
+import { heldAfterDisconnect } from "./vectors.json";
 
 /** Acks wait for their commit, so most tests commit at once. */
 const QUICK = { ...LIMITS, commitMs: 5 };
@@ -67,7 +68,9 @@ async function results(count: number) {
 }
 const held = async (user: string) => {
   const target = `/v1/rooms/held?user_id=${user}`;
-  return (await (await world.send(target, { headers: { "X-Arcade-Rooms-Signature": signature("GET", target) } })).json() as Json).room;
+  const response = await world.send(target, { headers: { "X-Arcade-Rooms-Signature": signature("GET", target) } });
+  expect(response.status).toBe(200);
+  return (await response.json() as Json).room;
 };
 
 describe("who gets in", () => {
@@ -288,8 +291,10 @@ describe("rooms", () => {
     b.close();
     let state = await a.until("room.state");
     while (state.members[1]?.connected !== false) state = await a.until("room.state");
-    expect(await held(two.user)).toBe(`${created.room}.${created.invite}`);
-    expect(await held(one.user)).toBeNull();
+    for (const step of heldAfterDisconnect) {
+      const user = step.user === "guest" ? two.user : one.user;
+      expect(await held(user)).toBe(step.held ? `${created.room}.${created.invite}` : null);
+    }
 
     const target = `/v1/rooms/held?user_id=${two.user}`;
     const other = signature("GET", `/v1/rooms/held?user_id=${one.user}`);

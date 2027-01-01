@@ -88,6 +88,9 @@ impl Coach<'_> {
         if self.wins(i).is_some_and(|p| p >= WINNING) {
             return "Win Now";
         }
+        if self.hides_set(i) {
+            return "Hides Set";
+        }
         if f[35] >= 1.0 {
             return "Complete Set";
         }
@@ -134,7 +137,8 @@ impl Coach<'_> {
             Action::PickMarketCrashProp { .. } | Action::PickHeistCard { .. } => "Best Loot",
             Action::KeepTaxBank { .. } | Action::KeepRepossessionProp { .. } => "Keep Best",
             Action::AssignToPlayer { .. } | Action::AssignWithoutShack { .. } => "Least Harm",
-            Action::DiscardCard { .. } => "Least Useful",
+            Action::DiscardCard { .. } if i == self.rating.best => "Least Useful",
+            Action::DiscardCard { .. } => "Discard",
             _ => "Build Set",
         }
     }
@@ -204,7 +208,7 @@ impl Coach<'_> {
     }
 
     /// "to ..." for a move.
-    fn aim(&self, a: Action) -> String {
+    pub(super) fn aim(&self, a: Action) -> String {
         let f = self.features(a);
         let cat = &self.state.catalog;
         let card = self.card_name(a);
@@ -275,7 +279,7 @@ impl Coach<'_> {
     }
 
     fn draws(&self) -> String {
-        let n = if self.no_mercy() { 7usize.saturating_sub(self.mine().hand.len() - 1) } else { 2 };
+        let n = self.pass_go_draw();
         format!("{n} card{}", if n == 1 { "" } else { "s" })
     }
 
@@ -372,6 +376,34 @@ impl Coach<'_> {
 
     fn color_of(&self, a: Action) -> &'static str {
         describe_action(self.state, a).color.map_or("new", color_name)
+    }
+
+    pub(super) fn wild_trade_off(&self, a: Action, b: Action) -> Option<String> {
+        let Action::PlayProperty { hand_idx, color: x } = a else { return None };
+        let Action::PlayProperty { hand_idx: other, color: y } = b else { return None };
+        if !super::is_wild(self.kind_in_hand(hand_idx)) {
+            return None;
+        }
+        if hand_idx == other && x != y {
+            return Some(format!(
+                "you can flip this wild for free on your turn. Parking it on {} or {} only matters while rivals act",
+                color_name(x), color_name(y)
+            ));
+        }
+        let i = self.legal.iter().position(|&action| action == b)?;
+        if !matches!(self.kind_in_hand(other), CardKind::Property(_))
+            || self.rating.move_wp[i] < self.rating.win_prob - 0.015
+            || self.steal_odds() < 0.25
+        {
+            return None;
+        }
+        let need = |c: Color| c.set_size().saturating_sub(self.held_in(self.me, c));
+        let progress = if need(x) < need(y) {
+            format!("the wild pushes your shorter {} set closer to completion", color_name(x))
+        } else {
+            format!("the wild {}", self.reach(x))
+        };
+        Some(format!("{progress}. The plain {} property is safer against a steal because you keep the wild in hand", color_name(y)))
     }
 
     fn color_trade_off(&self, x: Color, y: Color, b: Action) -> String {

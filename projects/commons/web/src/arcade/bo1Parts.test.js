@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PART_BYTES, prefetchSoloParts, pruneParts, soloBootParts } from '../../../backend/arcade/bo1_web/parts.mjs';
+import { PART_BYTES, mpBootParts, prefetchMapParts, prefetchSoloParts, pruneParts, soloBootParts } from '../../../backend/arcade/bo1_web/parts.mjs';
 
 const MB = PART_BYTES;
 const file = (path, size, sha256 = `sha-${path}`) => ({ path, size, sha256 });
@@ -157,5 +157,31 @@ describe('Black Ops map parts', () => {
     const got = await prefetchSoloParts({ token: 'bf.x', map: 'zombie_theater', skipIntro: true }, signal());
     expect(got.fetched).toBe(got.total - 1);
     expect(asked.some((line) => line.includes(last.path))).toBe(false);
+  });
+
+  it('prefetches MP map parts from the shared file plan and reports real byte/block progress', async () => {
+    const lists = {
+      game: [
+        'default_mp.xex', 'code_post_gfx_mp.ff', 'snd_dev.english.pak', 'snd_dev.all.pak',
+        'ui_mp.ff', 'common_mp.ff', 'ui_viewer_mp.ff', 'mp_nuked.ff',
+        'images_low.pak', 'snd.english.pak', 'snd.all.pak', 'images.pak',
+      ].map((p) => file(p, MB)),
+      update: ['default_mp.xexp', 'patch_mp.ff', 'img_patch.pak', 'patch_ui_mp.ff'].map((p) => file(p, 500)),
+    };
+    const parts = mpBootParts(lists, 'mp_nuked');
+    expect(parts.some((p) => p.path === 'mp_nuked.ff')).toBe(true);
+    expect(parts.some((p) => p.path === 'snd_dev.english.pak')).toBe(true);
+    browser();
+    server(lists);
+    const updates = [];
+    const res = await prefetchMapParts({
+      token: 'bf.x',
+      mode: 'mp',
+      map: 'mp_nuked',
+      onProgress: (info) => updates.push(info),
+    }, signal());
+    expect(res).toEqual({ total: parts.length, fetched: parts.length });
+    expect(updates[0]).toMatchObject({ doneParts: 0, totalParts: parts.length, doneBytes: 0 });
+    expect(updates.at(-1)).toMatchObject({ doneParts: parts.length, totalParts: parts.length, doneBytes: updates[0].totalBytes });
   });
 });

@@ -11,14 +11,61 @@ const HEADERS = { "Cache-Control": "private, no-store", "X-Content-Type-Options"
 const GAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const CODE = /^[A-Za-z0-9_-]{3,40}$/;
 const USER = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const COOP_ROOM = /^\/v1\/coop\/rooms\/([^/]+)\/(signal|ws)$/;
+const COOP_ROOM = /^\/v1\/coop\/rooms\/([^/]+)(?:\/(signal|ws))?$/;
 const CODE_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789";
+const TURN_TOKEN_ID = /^[A-Za-z0-9_-]{8,128}$/;
+const TURN_TTL_S = 3600;
+const ICE_URL_SCHEME = /^(?:stuns?|turns?):/i;
+
+interface IceServer { urls: string[]; username?: string; credential?: string }
+const DEFAULT_ICE_SERVERS: readonly IceServer[] = [{ urls: ["stun:stun.cloudflare.com:3478"] }];
+
+function sanitizeIceServers(raw: unknown): IceServer[] {
+  const list = Array.isArray(raw) ? raw : isRecord(raw) ? [raw] : [];
+  const servers: IceServer[] = [];
+  for (const item of list) {
+    if (!isRecord(item)) continue;
+    const rawUrls = typeof item.urls === "string" ? [item.urls] : Array.isArray(item.urls) ? item.urls : [];
+    const urls = rawUrls.filter((u): u is string => typeof u === "string" && ICE_URL_SCHEME.test(u));
+    if (!urls.length) continue;
+    const entry: IceServer = { urls };
+    if (typeof item.username === "string" && item.username) entry.username = item.username;
+    if (typeof item.credential === "string" && item.credential) entry.credential = item.credential;
+    servers.push(entry);
+  }
+  return servers;
+}
+
+async function iceServersFor(env: Env): Promise<IceServer[]> {
+  const tokenId = env.CLOUDFLARE_TURN_TOKEN_ID?.trim() ?? "";
+  const apiToken = env.CLOUDFLARE_TURN_API_TOKEN?.trim() ?? "";
+  if (!tokenId || !apiToken || !TURN_TOKEN_ID.test(tokenId)) {
+    return DEFAULT_ICE_SERVERS.map((s) => ({ urls: [...s.urls] }));
+  }
+  try {
+    const response = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${tokenId}/credentials/generate-ice-servers`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ttl: TURN_TTL_S }),
+      redirect: "manual",
+    });
+    if (!response.ok) return DEFAULT_ICE_SERVERS.map((s) => ({ urls: [...s.urls] }));
+    const body: unknown = await response.json();
+    const servers = isRecord(body) ? sanitizeIceServers(body.iceServers) : [];
+    if (servers.length) return servers;
+  } catch {
+    // Graceful STUN-only fallback; never surface or log TURN credentials.
+  }
+  return DEFAULT_ICE_SERVERS.map((s) => ({ urls: [...s.urls] }));
+}
 
 type Headers = Record<string, string>;
 const json = (body: unknown, status = 200, headers: Headers = {}) => Response.json(body, { status, headers: { ...HEADERS, ...headers } });
 const refuse = (status: number, detail: string, headers: Headers = {}) => json({ detail }, status, headers);
 const answer = (reply: { ok: unknown } | { refused: Refusal }, cors: Headers) => (
   "refused" in reply ? refuse(reply.refused.status, reply.refused.detail, cors) : json(reply.ok, 200, cors));
+const answerWith = (reply: { ok: Record<string, unknown> } | { refused: Refusal }, cors: Headers, extra: Record<string, unknown>) => (
+  "refused" in reply ? refuse(reply.refused.status, reply.refused.detail, cors) : json({ ...reply.ok, ...extra }, 200, cors));
 
 const isUpgrade = (request: Request) => request.headers.get("Upgrade")?.toLowerCase() === "websocket";
 const within = async (env: Env, key: string) => !env.REQUESTS || (await env.REQUESTS.limit({ key })).success;
@@ -82,16 +129,8 @@ async function createRoom(request: Request, env: Env, ticket: Ticket, cors: Head
   if (body.game_id !== ticket.game) return refuse(403, "This ticket is for another game", cors);
   const now = Date.now();
   const entry: Entry = { code, game: ticket.game, host: ticket.sub, name: ticket.name || "Player", guest: null, createdAt: now, touchedAt: now, signals: 0 };
-  const index = env.COOP_INDEX.getByName("index");
-  const reserved = await index.reserve(entry);
-  if ("refused" in reserved) return answer(reserved, cors);
-  try {
-    const opened = await env.COOP.getByName(`coop:${code}`).open(entry);
-    return "refused" in opened ? answer(opened, cors) : json(summary(entry), 200, cors);
-  } catch (error) {
-    await index.release(code, entry.createdAt);
-    throw error;
-  }
+  const opened = await env.COOP_INDEX.getByName("index").create(entry);
+  return "refused" in opened ? answer(opened, cors) : json(summary(entry), 200, cors);
 }
 
 const isRole = (value: string | null): value is Role => value === "host" || value === "guest";
@@ -108,7 +147,12 @@ async function signal(request: Request, env: Env, url: URL, code: string, ticket
     const role = url.searchParams.get("for") ?? url.searchParams.get("recipient") ?? "guest";
     const since = readSince(url.searchParams);
     if (!isRole(role) || since === null) return refuse(400, "Invalid recipient", cors);
-    return answer(await room.poll(ticket.sub, role, since), cors);
+    const reply = await room.poll(ticket.sub, role, since);
+    const wantIce = url.searchParams.get("ice");
+    if (wantIce === "1" || wantIce === "true") {
+      return answerWith(reply, cors, { ice_servers: await iceServersFor(env) });
+    }
+    return answer(reply, cors);
   }
   const raw = await readBody(request, COOP.signalBytes);
   if (raw === null) return refuse(413, "Co-op signal exceeds size limit", cors);
@@ -118,6 +162,12 @@ async function signal(request: Request, env: Env, url: URL, code: string, ticket
     || (payload !== null && !isRecord(payload))) return refuse(422, "Invalid co-op signal", cors);
   const reply = await room.post(ticket.sub, { from, kind, payload });
   return "refused" in reply ? answer(reply, cors) : json({ ok: true, seq: reply.ok }, 200, cors);
+}
+
+async function closeRoom(env: Env, code: string, ticket: Ticket, cors: Headers) {
+  const reply = await env.COOP.getByName(`coop:${code}`).close(ticket.sub);
+  if ("refused" in reply) return answer(reply, cors);
+  return new Response(null, { status: 204, headers: { ...HEADERS, ...cors } });
 }
 
 async function coopSocket(request: Request, env: Env, url: URL, code: string, secret: string) {
@@ -136,12 +186,16 @@ async function coop(request: Request, env: Env, url: URL, secret: string, cors: 
   if (!code && url.pathname !== "/v1/coop/rooms") return refuse(404, "Not found", cors);
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: {
-      ...cors, "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400",
+      ...cors, "Access-Control-Allow-Methods": "GET, POST, DELETE", "Access-Control-Allow-Headers": "Authorization, Content-Type", "Access-Control-Max-Age": "86400",
     } });
   }
   if (code && !CODE.test(code)) return refuse(400, "Invalid room code", cors);
   if (action === "ws") return coopSocket(request, env, url, code, secret);
-  if (request.method !== "GET" && request.method !== "POST") return refuse(405, "Method not allowed", { ...cors, Allow: "GET, POST" });
+  if (code && !action) {
+    if (request.method !== "DELETE") return refuse(405, "Method not allowed", { ...cors, Allow: "DELETE" });
+  } else if (request.method !== "GET" && request.method !== "POST") {
+    return refuse(405, "Method not allowed", { ...cors, Allow: "GET, POST" });
+  }
   if (!code && request.method === "GET") {
     // The one call with no ticket, as in the Commons API: the lobby of a signed-out page shows open rooms.
     if (!await within(env, `address:${request.headers.get("CF-Connecting-IP") ?? ""}`)) return refuse(429, SLOW_DOWN, { ...cors, "Retry-After": "60" });
@@ -153,6 +207,7 @@ async function coop(request: Request, env: Env, url: URL, secret: string, cors: 
   const ticket = await readTicket(bearer, "coop", secret, Date.now());
   if (!ticket) return refuse(401, "Ticket required", { ...cors, "WWW-Authenticate": "Bearer" });
   if (!await within(env, ticket.sub)) return refuse(429, SLOW_DOWN, { ...cors, "Retry-After": "60" });
+  if (code && !action) return closeRoom(env, code, ticket, cors);
   return code ? signal(request, env, url, code, ticket, cors) : createRoom(request, env, ticket, cors);
 }
 

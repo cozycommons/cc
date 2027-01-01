@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { registerPageAgent } from '@/components/ui/agent';
@@ -17,6 +17,7 @@ import {
   ControlsPanel, KICKED, MAP_SETTLE_MS, OpenRooms, PartyPanel, Pick, RankBar, Tiles, botOptions, copyText, guestNote,
   hostRoom, loadMatch, saveMatch, useMatchRoom, useMatchRequest, useMouse, usePageTitle, useSavedGame,
 } from './codLobby.jsx';
+import { useCouchGamepads } from './useCouchGamepads.js';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
 import './cod-lobby.css';
@@ -49,8 +50,10 @@ const KEYS = [
   ['Move', 'W A S D'],
   ['Look', 'Mouse'],
   ['Fire', 'Left click'],
+  ['Aim', 'Right click'],
   ['Jump', 'Space'],
   ['Sprint', 'Shift'],
+  ['Hold breath while scoped', 'Shift'],
   ['Reload', 'R'],
   ['Call in a killstreak', '4'],
   ['Choose a weapon', 'B'],
@@ -58,11 +61,11 @@ const KEYS = [
   ['Free the mouse', 'Esc'],
 ];
 
-export function buildMw3LaunchUrl(session, room, name = '') {
+export function buildMw3LaunchUrl(session, room, name = '', game = 'mw3') {
   if (!session?.launch_url) throw new Error('Modern Warfare is not available right now. Try again in a minute.');
   const url = new URL(session.launch_url);
   const { map, mode, bots, bot_skill: skill = '' } = room.settings;
-  Object.entries({ play: '1', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, bot_skill: room.is_host ? skill : '', name })
+  Object.entries({ play: '1', lobby: game === 'mw2' ? 'mw2' : 'mw3', room: room.code, map, gametype: mode, bots: room.is_host ? bots : 0, bot_skill: room.is_host ? skill : '', name })
     .forEach(([key, value]) => { if (value !== '') url.searchParams.set(key, String(value)); });
   const hash = new URLSearchParams(webBundleHash(session));
   hash.set('relay', room.relay.url);
@@ -123,6 +126,7 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
   const [draft, setDraft] = useState(() => loadMatch(matchKey));
   const [listError, setListError] = useState('');
   const [toast, setToast] = useState(null);
+  const rootRef = useRef(null);
   usePageTitle(title);
   useEffect(() => registerPageAgent(), []);
 
@@ -217,7 +221,7 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
     signal.throwIfAborted();
     const me = current.members.find((m) => m.user_id === account);
     rememberGame(gameId);
-    navigateTo(withMouse(buildMw3LaunchUrl(launch, current, me?.name || ''), 'mw2'));
+    navigateTo(withMouse(buildMw3LaunchUrl(launch, current, me?.name || '', game), 'mw2'));
   });
 
   const invite = () => run(async (send, signal) => {
@@ -246,8 +250,16 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
 
   const chooseWeapon = (id) => run(() => updateSaved((files) => withWeapon(files, id)));
 
+  const { pads, anyConnected: padsConnected, confirmingBack } = useCouchGamepads({
+    active: Boolean(session),
+    rootRef,
+    onStart: () => { if (!busy && meta && !noMaps && !roomProblem && (!code || room)) play(); },
+    confirmBack: Boolean(room),
+    onBack: () => { if (room) leaveRoom(); else navigate(code ? base : '/arcade'); },
+  });
+
   return (
-    <main className="halo-lobby-page cod-lobby-page mw3-lobby-page">
+    <main className="halo-lobby-page cod-lobby-page mw3-lobby-page" ref={rootRef}>
       <LobbyBar title={title} />
 
       <div className="halo-lobby-wrap">
@@ -275,6 +287,7 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
         </header>
 
         {(error || listError) && <div className="halo-error" role="alert">{error || listError}</div>}
+        {confirmingBack && <p className="halo-toast" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
         {toast && toast.id === code && !roomProblem && <p className="halo-toast" role="status">{toast.text}</p>}
 
         {session === undefined ? (
@@ -341,6 +354,7 @@ function Mw3Lobby({ session, game = 'mw3', navigateTo = (url) => window.location
                 )}
               </section>
               <PartyPanel room={room} busy={busy || (!room && (!meta || noMaps))} onInvite={invite} onKick={kick} onLeave={leaveRoom}>
+                {padsConnected && <p>Controllers: {pads.map((pad) => `P${pad.slot} · ${pad.name}`).join(', ')}</p>}
                 {!room && (
                   <OpenRooms
                     base={base}

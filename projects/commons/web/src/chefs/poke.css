@@ -1,0 +1,86 @@
+/* The poke game: one thing to do per screen, big enough for greasy thumbs. The sous vide page's
+   vivid pixel palette, with everything squared off: boxes get a 3px ink outline made of shadows,
+   which leaves their corners notched like a sprite's. */
+.pk{--pk-font:"Jersey 10",var(--sans,system-ui);
+  --pk-box:0 -3px 0 var(--sv-ink),0 3px 0 var(--sv-ink),-3px 0 0 var(--sv-ink),3px 0 0 var(--sv-ink);
+  --pk-lit:inset 0 3px 0 rgb(255 255 255/.4);--pk-step:steps(3,end)}
+.pk.sv-main{font-synthesis:none;width:min(392px,100%);gap:12px;text-align:center;padding-bottom:28px;font-family:var(--pk-font)}
+.pk.sv-main p{margin:0}
+.pk.sv-main .pk-name{font:400 21px/1.1 var(--pk-font);color:var(--ink-soft,#6f6256)}
+.pk.sv-main .pk-say{min-height:46px;font:400 50px/46px var(--pk-font);letter-spacing:0;text-wrap:balance}
+.pk-say.is-shout{color:#b8400f;animation:pk-shout 420ms steps(2,end) infinite}
+.pk-sub{font-size:23px;line-height:1.15;text-wrap:balance;font-variant-numeric:tabular-nums}
+.pk-cue{justify-self:center;margin:0 3px;padding:6px 14px;background:var(--sv-gold);color:var(--sv-on-gold);box-shadow:var(--pk-box);font-size:28px;line-height:1.05}
+.pk-cue b{font-weight:400}
+.pk.sv-main .pk-cue{margin:3px}
+.pk-count{font-size:96px;font-weight:400;line-height:1}
+
+.pk-stage{position:relative;margin:3px;box-shadow:var(--pk-box);user-select:none;-webkit-user-select:none;cursor:pointer}
+.pk-stage[data-drag]{touch-action:none;cursor:ns-resize}
+.pk-canvas{display:block;width:100%;height:auto;aspect-ratio:120/92;image-rendering:crisp-edges;image-rendering:pixelated}
+.pk.sv-main .pk-bubble{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 36px);box-sizing:border-box;
+  padding:3px 12px 5px;background:#fff;color:#2b1d1a;box-shadow:0 -3px 0 #2b1d1a,0 3px 0 #2b1d1a,-3px 0 0 #2b1d1a,3px 0 0 #2b1d1a;font-size:25px;font-weight:400;line-height:1.05}
+.pk-bubble::after{content:"";position:absolute;left:50%;top:100%;width:9px;height:6px;background:#fff;box-shadow:-3px 0 0 #2b1d1a,3px 0 0 #2b1d1a,0 3px 0 #2b1d1a}
+
+@media (max-width:359px){.pk.sv-main .pk-bubble{font-size:21px;top:8px}}
+.pk-stage.is-shaking{animation:pk-shake 240ms steps(2,end) infinite}
+.pk-boops{position:absolute;right:14px;bottom:10px;padding:1px 8px 3px;background:var(--sv-gold);color:var(--sv-on-gold);font-size:25px;font-weight:400;line-height:1;pointer-events:none;animation:pk-hop 200ms steps(2,end) 2}
+.pk .sv-key,.pk.sv-main .cc-segmented__item{margin:3px;border:0;border-radius:0;font-family:var(--pk-font);transition:none;
+  box-shadow:var(--pk-box),inset 0 -5px 0 var(--sv-edge),var(--pk-lit)}
+.pk .sv-key:active:not(:disabled),.pk.sv-main .cc-segmented__item:active{transform:translateY(3px);box-shadow:var(--pk-box)}
+.pk .pk-go{width:calc(100% - 6px);min-height:66px;font-size:36px;font-weight:400}
+.pk .pk-round{flex:none;width:58px;height:58px;padding:0 0 5px;font-size:44px;font-weight:400;line-height:1}
+.pk .sv-when__alarm{width:calc(100% - 6px);font-size:25px;font-weight:400}
+.pk.sv-main :is(button,summary,a,.cc-segmented__item:has(>.sv-radio)):focus-visible{outline:3px solid var(--sv-sky-edge);outline-offset:5px}
+.pk.sv-main .cc-segmented__item:has(>.sv-radio:checked){box-shadow:var(--pk-box),inset 0 -5px 0 var(--sv-gold-edge),var(--pk-lit);animation:none}
+.pk.sv-main .cc-segmented__item{min-width:0;padding-bottom:9px;font-size:22px;font-weight:400;line-height:1}
+.pk .sv-tiles .cc-segmented__item b{font:400 21px/.95 var(--pk-font)}
+.pk .sv-tiles .cc-segmented__item small{font:400 18px/1 var(--pk-font)}
+.pk .sv-tiles .cc-segmented__item:has(>.sv-radio:checked) small{color:inherit}
+.pk .sv-meat{border-radius:0}
+.pk-size,.pk-dial__row{display:flex;align-items:center;justify-content:center;gap:clamp(8px,5vw,20px)}
+.pk-size output{display:grid;word-spacing:.18em;min-width:120px}
+.pk-size b{font-size:54px;line-height:.9;font-weight:400}
+.pk-size small{font-size:21px;line-height:1}
+.pk-choices{display:grid;gap:8px}
+.pk-choices .cc-segmented{flex-wrap:nowrap}
+.pk-choices .cc-segmented.sv-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}
+.pk-choices .cc-segmented__item{flex:1 1 0}
+.pk-dial{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.pk-dial__value{min-width:min(140px,40%);font-size:min(100px,25vw);font-weight:400;line-height:.8;font-variant-numeric:tabular-nums}
+.pk-dial .cc-range{width:100%;height:44px;margin:0}
+.pk .cc-range::-webkit-slider-runnable-track{height:14px;border:3px solid var(--sv-ink);border-radius:0}
+.pk .cc-range::-webkit-slider-thumb{width:28px;height:34px;margin-top:-13px;border:3px solid var(--sv-ink);border-radius:0;box-shadow:inset 0 -5px 0 var(--sv-gold-edge)}
+.pk .cc-range::-moz-range-track{height:8px;border:3px solid var(--sv-ink);border-radius:0}
+.pk .cc-range::-moz-range-thumb{width:22px;height:28px;border:3px solid var(--sv-ink);border-radius:0;box-shadow:inset 0 -5px 0 var(--sv-gold-edge)}
+
+/* How far along: a health bar in 9px blocks, with the likely finish in gold. */
+.pk-window{position:relative;height:21px;margin:3px;background:var(--card);box-shadow:var(--pk-box);overflow:clip;overflow-clip-margin:3px}
+.pk-window::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 9px,rgb(43 29 26/.22) 9px 12px)}
+.pk-window i{position:absolute;top:0;bottom:0}
+.pk-window__guess{background:var(--sv-gold);box-shadow:inset 0 -6px 0 var(--sv-gold-edge),var(--pk-lit);transition:left 600ms steps(8,end),width 600ms steps(8,end)}
+.pk-window__now{left:0;background:var(--sv-lava);box-shadow:inset 0 -6px 0 #b8400f,var(--pk-lit)}
+.pk-aura{display:grid;justify-items:center;gap:4px}
+.pk-aura b{font-size:60px;line-height:.9;font-weight:400}
+.pk-aura small{font-size:23px}
+.pk-aura .sv-sprite{animation:pk-hop 600ms steps(2,end) infinite}
+.pk-links{display:flex;flex-wrap:wrap;justify-content:center;gap:0 20px}
+.pk-links button{min-height:44px;padding:0 6px;border:0;background:none;color:inherit;font:400 23px/1 var(--pk-font);text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px;cursor:pointer}
+.pk-more summary{min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:23px;line-height:1.1;text-wrap:balance;cursor:pointer;list-style:none;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}
+.pk-more summary::-webkit-details-marker{display:none}
+/* Instructions and safety stay in the plain font: they are for reading. */
+.pk-more ul{font-size:16px;margin:3px;padding:12px 16px 14px 32px;display:grid;gap:8px;background:var(--card);box-shadow:var(--pk-box);font-family:var(--sans,system-ui);text-align:left;line-height:1.45}
+.pk-more .cc-help{font:inherit;color:inherit}
+.pk-more a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+
+.pk-home .ch-techniques{grid-template-columns:minmax(0,1fr)}
+.pk-home .pk-pick{display:grid;width:calc(100% - 6px);height:calc(100% - 6px);align-content:center;grid-template-columns:72px minmax(0,1fr);gap:0 14px;padding:10px 14px 14px;text-align:left;text-decoration:none}
+.pk-pick .sv-sprite{grid-row:span 2;justify-self:center}
+.pk-pick b{align-self:end;font-size:31px;font-weight:400;line-height:1}
+.pk-pick small{align-self:start;font-size:21px;font-weight:400;line-height:1.05}
+.pk-home .ch-reference{font-size:23px}
+@media (min-width:800px){.pk-home.sv-main{width:min(752px,100%)}.pk-home .pk-stage{justify-self:center;width:360px}.pk-home .ch-techniques{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+@keyframes pk-shout{50%{transform:translateY(-4px)}}
+@keyframes pk-shake{0%{transform:translate(-3px,0)}50%{transform:translate(3px,-3px)}}
+@keyframes pk-hop{50%{transform:translateY(-5px)}}

@@ -53,6 +53,19 @@ ALLOWED_MAPS = {
     "putput": "Chiron TL-34",
 }
 
+CAMPAIGN_MISSIONS = {
+    "a10": "The Pillar of Autumn",
+    "a30": "Halo",
+    "a50": "The Truth and Reconciliation",
+    "b30": "The Silent Cartographer",
+    "b40": "Assault on the Control Room",
+    "c10": "343 Guilty Spark",
+    "c20": "The Library",
+    "c40": "Two Betrayals",
+    "d20": "Keyes",
+    "d40": "The Maw",
+}
+
 ALLOWED_GAMETYPES = {
     "slayer": "Slayer",
     "team_slayer": "Team Slayer",
@@ -61,13 +74,36 @@ ALLOWED_GAMETYPES = {
     "king": "King of the Hill",
 }
 
+COOP_GAMETYPE = "coop"
+COOP_GAMETYPE_LABEL = "Campaign Co-op"
+
+COOP_DIFFICULTIES = {
+    "easy": "Easy",
+    "normal": "Normal",
+    "heroic": "Heroic",
+    "legendary": "Legendary",
+}
+
 GAMETYPE_SERVER_ENTRY = {
     "slayer": "slayer",
     "team_slayer": "slayer+teams=1",
     "ctf": "ctf",
     "oddball": "oddball",
     "king": "king",
+    "coop": "coop",
 }
+
+
+def _map_label(map_name: str) -> str:
+    return ALLOWED_MAPS.get(map_name) or CAMPAIGN_MISSIONS.get(map_name) or map_name
+
+
+def _gametype_label(gametype: str) -> str:
+    return COOP_GAMETYPE_LABEL if gametype == COOP_GAMETYPE else ALLOWED_GAMETYPES.get(gametype, gametype)
+
+
+def _difficulty_label(difficulty: str) -> str:
+    return COOP_DIFFICULTIES.get(difficulty, difficulty)
 
 ALLOWED_BOT_SKILLS = ("recruit", "easy", "normal", "heroic", "veteran", "legendary")
 ALLOWED_BOT_TEAMS = ("even", "against")
@@ -107,6 +143,7 @@ class HaloRoom:
     host_user_id: str
     map_name: str = "bloodgulch"
     gametype: str = "slayer"
+    difficulty: str = "normal"
     bots_count: int = 6
     bots_skill: str = "normal"
     bots_teams: str = "even"
@@ -298,30 +335,42 @@ class DedicatedServerClient:
         bots_count: int,
         bots_skill: str,
         bots_teams: str,
+        difficulty: str = "normal",
         max_players: int = 16,
         clear_players: bool = False,
     ) -> dict[str, Any]:
         if not self.configured:
             raise HTTPException(503, "Halo dedicated server is not configured on this environment yet.")
+        is_coop = gametype == COOP_GAMETYPE
         entry = f"{map_name}:{GAMETYPE_SERVER_ENTRY[gametype]}"
-        effective_bots = max(0, min(MAX_SERVER_BOTS, int(bots_count)))
+        effective_bots = 0 if is_coop else max(0, min(MAX_SERVER_BOTS, int(bots_count)))
         target_max_players = max(16, min(32, int(max_players)))
         try:
             self._ensure_awake()
             with self._lock:
                 if clear_players:
                     self._clear_players_locked()
-                cmds = [
-                    "sv_set server.min_players 1",
-                    f"sv_set server.lobby_seconds {LOBBY_SECONDS}",
-                    f"sv_set server.postgame_seconds {POSTGAME_SECONDS}",
-                    f"sv_rotation_set {entry}",
-                    f"sv_set bots.count {effective_bots}",
-                    f"sv_set bots.skill {bots_skill}",
-                    f"sv_set bots.teams {bots_teams}",
-                ]
-                if target_max_players > 16:
-                    cmds.append(f"sv_set server.max_players {target_max_players}")
+                if is_coop:
+                    cmds = [
+                        "sv_set server.min_players 1",
+                        f"sv_set server.lobby_seconds {LOBBY_SECONDS}",
+                        f"sv_set server.postgame_seconds {POSTGAME_SECONDS}",
+                        f"sv_rotation_set {entry}",
+                        f"sv_set server.coop_difficulty {difficulty}",
+                        "sv_set bots.count 0",
+                    ]
+                else:
+                    cmds = [
+                        "sv_set server.min_players 1",
+                        f"sv_set server.lobby_seconds {LOBBY_SECONDS}",
+                        f"sv_set server.postgame_seconds {POSTGAME_SECONDS}",
+                        f"sv_rotation_set {entry}",
+                        f"sv_set bots.count {effective_bots}",
+                        f"sv_set bots.skill {bots_skill}",
+                        f"sv_set bots.teams {bots_teams}",
+                    ]
+                    if target_max_players > 16:
+                        cmds.append(f"sv_set server.max_players {target_max_players}")
                 cmds.append(f"sv_map {entry}")
                 for cmd in cmds:
                     r = self._request_with_reauth_locked("POST", "/api/command", json={"line": cmd})
@@ -464,10 +513,12 @@ class HaloRoomHub:
             "started_at": room.started_at,
             "settings": {
                 "map": room.map_name,
-                "map_label": ALLOWED_MAPS.get(room.map_name, room.map_name),
+                "map_label": _map_label(room.map_name),
                 "gametype": room.gametype,
-                "gametype_label": ALLOWED_GAMETYPES.get(room.gametype, room.gametype),
-                "bots_count": room.bots_count,
+                "gametype_label": _gametype_label(room.gametype),
+                "difficulty": room.difficulty,
+                "difficulty_label": _difficulty_label(room.difficulty),
+                "bots_count": 0 if room.gametype == COOP_GAMETYPE else room.bots_count,
                 "bots_skill": room.bots_skill,
                 "bots_teams": room.bots_teams,
                 "phone_aim_help": room.phone_aim_help,
@@ -506,6 +557,7 @@ class HaloRoomHub:
         avatar_url: str | None = None,
         map_name: str = "bloodgulch",
         gametype: str = "slayer",
+        difficulty: str = "normal",
         bots_count: int = 6,
         bots_skill: str = "normal",
         bots_teams: str = "even",
@@ -524,6 +576,7 @@ class HaloRoomHub:
                 host_user_id=user_id,
                 map_name=map_name,
                 gametype=gametype,
+                difficulty=difficulty,
                 bots_count=bots_count,
                 bots_skill=bots_skill,
                 bots_teams=bots_teams,
@@ -577,6 +630,7 @@ class HaloRoomHub:
         user_id: str,
         map_name: str | None = None,
         gametype: str | None = None,
+        difficulty: str | None = None,
         bots_count: int | None = None,
         bots_skill: str | None = None,
         bots_teams: str | None = None,
@@ -590,10 +644,21 @@ class HaloRoomHub:
                 raise HTTPException(404, "Halo room not found.")
             if room.host_user_id != user_id:
                 raise HTTPException(403, "Only the room host can change match settings.")
-            if map_name is not None:
-                room.map_name = map_name
-            if gametype is not None:
-                room.gametype = gametype
+            next_gametype = gametype if gametype is not None else room.gametype
+            if map_name is None:
+                if next_gametype == COOP_GAMETYPE and room.map_name not in CAMPAIGN_MISSIONS:
+                    next_map = "a10"
+                elif next_gametype != COOP_GAMETYPE and room.map_name not in ALLOWED_MAPS:
+                    next_map = "bloodgulch"
+                else:
+                    next_map = room.map_name
+            else:
+                next_map = map_name
+            next_difficulty = difficulty if difficulty is not None else room.difficulty
+            _validate_room_settings(next_map, next_gametype, next_difficulty)
+            room.map_name = next_map
+            room.gametype = next_gametype
+            room.difficulty = next_difficulty
             if bots_count is not None:
                 room.bots_count = bots_count
             if bots_skill is not None:
@@ -668,7 +733,7 @@ class HaloRoomHub:
             free = [index for index in range(len(statuses)) if index not in taken]
             if not free:
                 other = next(iter(taken.values()))
-                other_map = ALLOWED_MAPS.get(other.map_name, other.map_name)
+                other_map = _map_label(other.map_name)
                 raise HTTPException(
                     409,
                     f"Every Halo match server is busy. Room {other.code} is playing {other_map}. Join it or wait for a match to finish.",
@@ -676,6 +741,17 @@ class HaloRoomHub:
             if room.status != "in_progress" or room.server not in free:
                 room.server = next((index for index in free if statuses[index].get("online")), free[0])
             room.starting_until = now + START_HOLD_SECONDS
+            if room.gametype == COOP_GAMETYPE:
+                return {
+                    "map_name": room.map_name,
+                    "gametype": room.gametype,
+                    "difficulty": room.difficulty,
+                    "bots_count": 0,
+                    "bots_skill": room.bots_skill,
+                    "bots_teams": room.bots_teams,
+                    "server": room.server,
+                    "clear_players": self._last_room_on.get(room.server) != room.code,
+                }
             total_humans = sum(max(1, min(4, m.local_players)) for m in room.members.values())
             reserved_humans = max(MIN_HUMAN_SLOTS_RESERVED, total_humans + 2)
             base_cap = int(statuses[room.server].get("max_players") or 16)
@@ -827,7 +903,12 @@ async def _start_room(
         async def start() -> dict[str, Any]:
             started = await _start_on_server(request, hub, servers, code, dict(cfg))
             hub.mark_started(code, user_id=user_id, invite=started["invite"], bump_seq=not rejoin)
-            return {**started, "map_name": cfg["map_name"]}
+            return {
+                **started,
+                "map_name": cfg["map_name"],
+                "gametype": cfg["gametype"],
+                "difficulty": cfg.get("difficulty", "normal"),
+            }
 
         task = hub.starts[code] = asyncio.create_task(start())
         task.add_done_callback(lambda _: hub.starts.pop(code, None))
@@ -856,6 +937,8 @@ def _member_launch_url(
     map_name: str | None = None,
     couch_players: int = 1,
     phone_aim_help: bool = True,
+    gametype: str = "slayer",
+    difficulty: str = "normal",
 ) -> str | None:
     if not invite:
         return None
@@ -866,7 +949,12 @@ def _member_launch_url(
     profile_tok = issue_profile_token(user_id, "halo-ce", display_name=display_name)
     base = public_origin(request)
     lobby_qs = f"&lobby={lobby_code}" if lobby_code and ROOM_CODE_RE.fullmatch(lobby_code) else ""
-    map_qs = f"&map={map_name}" if map_name and map_name in ALLOWED_MAPS else ""
+    if gametype == COOP_GAMETYPE:
+        mission_qs = f"&mission={map_name}" if map_name and map_name in CAMPAIGN_MISSIONS else ""
+        diff_qs = f"&difficulty={difficulty}" if difficulty in COOP_DIFFICULTIES else ""
+        map_qs = f"&mode=campaign{mission_qs}{diff_qs}"
+    else:
+        map_qs = f"&map={map_name}" if map_name and map_name in ALLOWED_MAPS else ""
     couch_qs = f"&couch={couch_players}" if couch_players > 1 else ""
     aim_qs = "" if phone_aim_help else "&aimhelp=off"
     return f"{base}/arcade/w/{ticket['ticket']}/?play=1&join={invite}{lobby_qs}{map_qs}{couch_qs}{aim_qs}#profile={profile_tok['token']}"
@@ -874,8 +962,9 @@ def _member_launch_url(
 
 class CreateHaloRoomRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    map: str = Field(default="bloodgulch")
+    map: str | None = Field(default=None)
     gametype: str = Field(default="slayer")
+    difficulty: str = Field(default="normal")
     bots_count: int = Field(default=6, ge=0, le=MAX_SERVER_BOTS)
     bots_skill: Literal["recruit", "easy", "normal", "heroic", "veteran", "legendary"] = "normal"
     bots_teams: Literal["even", "against"] = "even"
@@ -887,6 +976,7 @@ class UpdateHaloRoomRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     map: str | None = None
     gametype: str | None = None
+    difficulty: str | None = None
     bots_count: int | None = Field(default=None, ge=0, le=MAX_SERVER_BOTS)
     bots_skill: Literal["recruit", "easy", "normal", "heroic", "veteran", "legendary"] | None = None
     bots_teams: Literal["even", "against"] | None = None
@@ -899,11 +989,17 @@ class ReadyRequest(BaseModel):
     local_players: int | None = Field(default=None, ge=1, le=4)
 
 
-def _validate_map_and_mode(map_name: str | None, gametype: str | None) -> None:
-    if map_name is not None and map_name not in ALLOWED_MAPS:
-        raise HTTPException(400, "Unknown Halo multiplayer map.")
-    if gametype is not None and gametype not in ALLOWED_GAMETYPES:
+def _validate_room_settings(map_name: str | None, gametype: str | None, difficulty: str | None = None) -> None:
+    if gametype is not None and gametype != COOP_GAMETYPE and gametype not in ALLOWED_GAMETYPES:
         raise HTTPException(400, "Unknown Halo gametype.")
+    if difficulty is not None and difficulty not in COOP_DIFFICULTIES:
+        raise HTTPException(400, "Unknown Halo campaign difficulty.")
+    if map_name is not None:
+        if gametype == COOP_GAMETYPE:
+            if map_name not in CAMPAIGN_MISSIONS:
+                raise HTTPException(400, "Unknown Halo campaign mission.")
+        elif map_name not in ALLOWED_MAPS:
+            raise HTTPException(400, "Unknown Halo multiplayer map.")
 
 
 @router.get("/meta")
@@ -915,7 +1011,9 @@ async def halo_meta(
     srv = await run_in_threadpool(servers[0].status)
     return {
         "maps": [{"id": k, "label": v} for k, v in ALLOWED_MAPS.items()],
+        "missions": [{"id": k, "label": v} for k, v in CAMPAIGN_MISSIONS.items()],
         "gametypes": [{"id": k, "label": v} for k, v in ALLOWED_GAMETYPES.items()],
+        "coop_difficulties": [{"id": k, "label": v} for k, v in COOP_DIFFICULTIES.items()],
         "bot_skills": list(ALLOWED_BOT_SKILLS),
         "bot_teams": list(ALLOWED_BOT_TEAMS),
         "max_bots": MAX_SERVER_BOTS,
@@ -944,13 +1042,15 @@ def create_halo_room(
     servers: list[DedicatedServerClient] = Depends(halo_servers),
 ):
     req = payload or CreateHaloRoomRequest()
-    _validate_map_and_mode(req.map, req.gametype)
+    resolved_map = req.map if req.map is not None else ("a10" if req.gametype == COOP_GAMETYPE else "bloodgulch")
+    _validate_room_settings(resolved_map, req.gametype, req.difficulty)
     display_name = state.display_name(str(user.id)) or "Spartan"
     room = hub.create_room(
         user_id=str(user.id),
         name=display_name,
-        map_name=req.map,
+        map_name=resolved_map,
         gametype=req.gametype,
+        difficulty=req.difficulty,
         bots_count=req.bots_count,
         bots_skill=req.bots_skill,
         bots_teams=req.bots_teams,
@@ -993,6 +1093,8 @@ async def get_halo_room(
             map_name=room["settings"]["map"],
             couch_players=_couch_players(room, str(user.id)),
             phone_aim_help=room["settings"]["phone_aim_help"],
+            gametype=room["settings"]["gametype"],
+            difficulty=room["settings"]["difficulty"],
         )
     return {
         **room,
@@ -1011,12 +1113,12 @@ def update_halo_room(
 ):
     if not ROOM_CODE_RE.fullmatch(code):
         raise HTTPException(404, "Halo room not found.")
-    _validate_map_and_mode(payload.map, payload.gametype)
     return hub.update_settings(
         code,
         user_id=str(user.id),
         map_name=payload.map,
         gametype=payload.gametype,
+        difficulty=payload.difficulty,
         bots_count=payload.bots_count,
         bots_skill=payload.bots_skill,
         bots_teams=payload.bots_teams,
@@ -1060,12 +1162,14 @@ async def start_halo_match(
         map_name=started["map_name"],
         couch_players=_couch_players(room, str(user.id)),
         phone_aim_help=room["settings"]["phone_aim_help"],
+        gametype=started["gametype"],
+        difficulty=started["difficulty"],
     )
     return {
         **room,
         "launch_url": launch_url,
         "needs_relaunch": False,
-        "server": {k: v for k, v in started.items() if k not in ("invite", "map_name")},
+        "server": {k: v for k, v in started.items() if k not in ("invite", "map_name", "gametype", "difficulty")},
     }
 
 
@@ -1098,6 +1202,8 @@ async def join_halo_match(
             map_name=room["settings"]["map"],
             couch_players=_couch_players(room, str(user.id)),
             phone_aim_help=room["settings"]["phone_aim_help"],
+            gametype=room["settings"]["gametype"],
+            difficulty=room["settings"]["difficulty"],
         )
         return {
             **room,
@@ -1117,12 +1223,14 @@ async def join_halo_match(
         map_name=started["map_name"],
         couch_players=_couch_players(updated, str(user.id)),
         phone_aim_help=updated["settings"]["phone_aim_help"],
+        gametype=started["gametype"],
+        difficulty=started["difficulty"],
     )
     return {
         **updated,
         "launch_url": launch_url,
         "needs_relaunch": False,
-        "server": {k: v for k, v in started.items() if k not in ("invite", "map_name")},
+        "server": {k: v for k, v in started.items() if k not in ("invite", "map_name", "gametype", "difficulty")},
     }
 
 

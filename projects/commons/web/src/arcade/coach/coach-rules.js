@@ -67,6 +67,12 @@ export function moveCells({piece, rotation, x, y}) {
   return cellsOf(piece, {x: x - px, y: y - py, r});
 }
 
+/** Which columns a move fills, for players who cannot see the board. */
+export function columnsOf(cells) {
+  const columns = cells.map(([x]) => x + 1), [left, right] = [Math.min(...columns), Math.max(...columns)];
+  return left === right ? `column ${left}` : `columns ${left} to ${right}`;
+}
+
 /** What a T may have scored if turning it was the last input, best first. */
 export const SPUN = ['full', 'mini', 'none'];
 
@@ -191,10 +197,22 @@ export function friendsStatus({garbage, b2b}, rank) {
   ].flatMap(([tier, text]) => text && knows(rank, tier) ? [text] : []);
 }
 
+const RISE_CAP = 8;
+
+function fallbackRise(garbage) {
+  let due = 0;
+  for (const {lines, grace_ms = 0} of garbage) {
+    if (grace_ms > MS_PER_PIECE || due >= RISE_CAP) break;
+    due = Math.min(RISE_CAP, due + lines);
+  }
+  return due;
+}
+
 /** The chain and the garbage on its way in League. `pose` is the engine's answer to the last input. */
-export function leagueStatus({garbage}, {b2b_level: level, surge_charge: charge}, rank) {
-  const total = batches => batches.reduce((sum, {lines}) => sum + lines, 0);
-  const due = total(garbage.filter(({grace_ms}) => grace_ms <= MS_PER_PIECE)), later = total(garbage) - due;
+export function leagueStatus({garbage = []}, {b2b_level: level, surge_charge: charge, rise_if_no_clear: rise} = {}, rank) {
+  const total = garbage.reduce((sum, {lines}) => sum + lines, 0);
+  const due = Math.min(total, Number.isInteger(rise) && rise >= 0 ? rise : fallbackRise(garbage));
+  const later = total - due;
   return [
     ['BA', level > 0 && `B2B x${level}`],
     ['S', charge > 0 && `${count(charge, 'line')} stored for a Surge`],

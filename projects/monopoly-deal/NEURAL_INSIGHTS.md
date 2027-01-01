@@ -1,6 +1,187 @@
 # DealFish model audit
 
-**Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. Gen 1, the first section, adds a small further gain on top. The section after it covers all six shipped networks. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
+**Playing close moves out against sampled opponent hands made DealFish stronger in every format.** Head to head against the previous version it gained about 4 points in No Mercy 2P, No Mercy 4P and Classic 4P, and 2 points in Classic 2P. Single decisions stay under 35 ms in the browser at p95. Full rounds of rival turns are slower than the 60 ms target. Gen 1 adds a small further gain on top. Gen 2A, the second section, passed its held-out test and is the default. The section before it covers eight repairs that did not help and the odds it now shows. The section after Gen 1 covers all six shipped networks. The sections from "What drives a move" onward describe the version before that search, which the benchmark calls `previous`.
+
+## Can a player exploit DealFish?
+
+**We found no habit or playing style that beats the shipped bot, so the bot is unchanged.** One seat kept DealFish's own play and bent it one way. The shipped bot held every other seat. Figures are paired edges over even in pp, a deal is one observation, and bold means the 95% interval excludes zero. A person can still win by other means: this rules out only what is listed here.
+
+### Habits taken from the bot's blind spots
+
+The bot assumes you would have laid a property that fits your table, almost always names Action with Tough Luck, and seldom blocks Heist, Forced Debt or Market Crash. Playing around that costs more than it gains.
+
+| Habit | `h2h` switch | Classic 2P / 3P / 4P | No Mercy 2P / 3P / 4P |
+|---|---|---:|---:|
+| Never lay a property that completes nothing | `hide=0` | **−11.9** / **−5.6** / **−8.8** | **−18.8** / **−10.6** / **−11.3** |
+| The same, once you hold a full set | `hide=1` | **−8.2** / −0.6 / **−2.2** | **−4.3** / −1.7 / +0.2 |
+| Hold every property for one winning turn | `ambush` | **−18.4** / **−6.9** / **−10.0** | **−19.1** / **−10.8** / **−11.0** |
+| Let a set breaker through to look unarmed | `bluff=0.5` | 0.0 / +0.2 / −0.2 | 0.0 / +0.2 / +0.1 |
+| Lean to attacks it seldom blocks | `unblocked=0.3` | n/a | +0.2 / −0.4 / −1.1 |
+| Use up action cards before Tough Luck | `strip=0.3` | n/a | −2.0 / **−5.6** / **−2.9** |
+| Lean to stealing from a rival with two sets | `pounce=0.3` | +0.2 / +0.1 / −0.4 | 0.0 / −0.1 / **−0.6** |
+
+These used 160 to 512 development deals per format from seeds 1500000 and 1510000. `hide=0` is a blanket rule. It does not say that holding a given card is wrong.
+
+### Repairs that did not help
+
+- **Quicker Just Say No with two sets (`shield=0.3`):** **−0.5** in Classic 2P and between −0.1 and +0.1 elsewhere. The stronger `shield=1` lost **−0.8** in Classic 2P and 3P. The Classic rule below holds in contested positions, but a blanket lean overshoots.
+- **Last-play Go Again (`a4`) outside No Mercy 2P:** +0.2 in 3P and **−0.8** in 4P.
+- **Two-set guard (`j7big4`) outside No Mercy 2P:** +0.1 in 3P and 4P.
+
+### Playing styles
+
+Thirteen reweighted planners and three search settings played 192 to 320 deals per format from seed 1520000. Of 92 results, five were clearly positive, where chance alone should give two or three. The leads went to 512 to 1,024 new deals from seed 1530000, alone and combined, and none was clear there. Caring less about rival boards (`style=solo`) had led in all six formats and fell to between −1.1 and +0.3. Valuing one's own hand more (`style=keeper`) stayed near +1 in all three No Mercy formats, so it alone went to a locked test.
+
+### The locked test: failed
+
+The rules were committed before any of its deals were played.
+
+- **Candidate:** `live+style=keeper` in No Mercy only. DealFish values the cards in its own hand 1.25 times as much (`hand_value_scale`, capped at 1.8). Nothing else changes.
+- **Deals:** 4,096 per table size from seed 1700000, one look, against the shipped bot in every other seat.
+- **Pass:** the mean edge over the three tables has a 95% interval above zero. It then ships at each table whose own edge is above zero.
+- **Odds:** refit a table if its Brier score rises by more than .002.
+
+| Format | Deals | Edge over even, pp [95% CI] |
+|---|---:|---:|
+| No Mercy 2P | 4,096 | −0.16 [−0.91, +0.59] |
+| No Mercy 3P | 4,096 | −0.09 [−0.73, +0.55] |
+| No Mercy 4P | 4,096 | −0.24 [−0.73, +0.25] |
+| **Mean** | | **−0.16 [−0.53, +0.20]** |
+
+The style does not ship. Two rounds near +1 were luck, so judge any style by a locked run.
+
+To test another, add it to `h2h`. `live` is the shipped engine, `style=NAME` a preset and `tune=FIELD*TIMES` scales one planner weight:
+
+```sh
+target/release/md-arena h2h no_mercy 2 512 4 --model "$MODEL" --base live --champ live+hide=1 --champ live+tune=opp_table_weight*0.65 --seed 1800000
+```
+
+## Eight planner repairs and a new fit for the odds
+
+**The repairs did not make Gen 2A stronger, so they stay off. The odds it shows are now fitted to equal opponents, and every format forecasts better.**
+
+### The repairs
+
+Eight faults in the planner and its playouts were repaired behind four switches. Each one plays its position correctly in a unit test. We then asked whether any switch wins more games against Gen 2A: 512 development deals per format from seed 430000, paired edge over even in pp with 95% intervals.
+
+| Switch | Classic 2P | Classic 4P | No Mercy 2P | No Mercy 4P | Mean | Brier change, Classic 2P / 4P / No Mercy 2P / 4P | Time per decision |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `last_block` | 0.00 ± 0.00 | 0.00 ± 0.00 | +0.59 ± 0.86 | +0.29 ± 0.61 | **+0.22 ± 0.26** | .0000 / .0000 / −.0031 / +.0009 | 0% to +1% |
+| `plan_cards` | 0.00 ± 0.00 | 0.00 ± 0.14 | 0.00 ± 0.90 | +0.54 ± 1.64 | +0.13 ± 0.47 | .0000 / −.0002 / −.0019 / +.0010 | −1% to 0% |
+| `false_wins` | −0.98 ± 1.46 | −0.20 ± 1.56 | +0.49 ± 1.89 | −0.10 ± 1.58 | −0.20 ± 0.81 | +.0020 / +.0010 / +.0021 / −.0064 | −9% to +2% |
+| `go_again` | | | −0.59 ± 1.21 | −0.24 ± 0.80 | −0.42 ± 0.72 | −.0014 / +.0005 (No Mercy) | +1% |
+| `last_block` + `plan_cards` | 0.00 ± 0.00 | 0.00 ± 0.14 | +0.39 ± 1.15 | +0.44 ± 1.59 | +0.21 ± 0.49 | .0000 / −.0002 / −.0045 / +.0009 | −1% to +1% |
+
+No interval clears zero. `last_block` had the best mean and never lost, and adding `plan_cards` gained nothing, so we locked `last_block` alone before playing any held-out deal: 2,048 deals per format from seed 630000.
+
+| Format | Win rate | Edge over even, pp [95% CI] | Games changed | Brier, Gen 2A → `last_block` | Native ms per decision |
+|---|---:|---:|---:|---:|---:|
+| Classic 2P | 50.00% | +0.00 [+0.00, +0.00] | 0.0% | .1859 → .1859 | 5.49 → 5.51 |
+| Classic 3P | 33.32% | −0.02 [−0.05, +0.02] | 0.3% | .1864 → .1863 | 6.63 → 6.66 |
+| Classic 4P | 24.98% | −0.02 [−0.10, +0.05] | 0.8% | .1614 → .1613 | 4.86 → 4.86 |
+| No Mercy 2P | 49.63% | −0.37 [−0.91, +0.18] | 13.1% | .2108 → .2134 | 4.87 → 4.88 |
+| No Mercy 3P | 33.50% | +0.16 [−0.48, +0.80] | 22.2% | .2074 → .2080 | 3.13 → 3.12 |
+| No Mercy 4P | 24.79% | −0.21 [−0.49, +0.08] | 6.5% | .1741 → .1738 | 3.62 → 3.63 |
+| **Mean** | | **−0.08 [−0.23, +0.06]** | | | |
+
+**It failed the rule we had set, an overall interval above zero, so the switches were not merged onto `main`.** The faults are real but rare: `last_block` changes under 1% of Classic games and 7% to 22% of No Mercy games, and those changes do not add up to wins.
+
+### The odds shown
+
+The old odds were fitted on games against the weaker Apex bot. The new slope and offset come from 512 deals per format from seed 620000 with Gen 2A in every seat. They were picked on a grid with steps of 0.05 to give the lowest Brier. We scored them on the 2,048 held-out deals above, which the fit never saw.
+
+| Format | Slope, offset | Forecast, old → new | Won | Brier, old → new | Change [95% CI] |
+|---|---:|---:|---:|---:|---:|
+| Classic 2P | 0.95, 0.00 | 55.6% → 51.3% | 51.8% | .1859 → .1840 | −.0019 [−.0023, −.0015] |
+| Classic 3P | 1.20, 0.20 | 43.1% → 33.6% | 33.8% | .1863 → .1764 | −.0099 [−.0106, −.0092] |
+| Classic 4P | 1.00, 0.40 | 35.4% → 25.2% | 25.3% | .1613 → .1507 | −.0106 [−.0112, −.0100] |
+| No Mercy 2P | 1.20, −0.05 | 62.1% → 51.5% | 50.7% | .2134 → .2003 | −.0132 [−.0149, −.0115] |
+| No Mercy 3P | 1.20, 0.10 | 47.4% → 35.1% | 35.0% | .2080 → .1914 | −.0166 [−.0185, −.0147] |
+| No Mercy 4P | 0.95, −0.05 | 36.5% → 27.6% | 27.4% | .1738 → .1651 | −.0087 [−.0096, −.0078] |
+| **Mean** | | | | | **−.0102 [−.0107, −.0097]** |
+
+- **Forecasts and win rates are weighted by decision,** so longer games count more.
+- **The held-out forecasts are the `last_block` engine's,** since `h2h` exports only the challenger. It plays exactly like Gen 2A in over 99% of Classic games and 78% to 94% of No Mercy games.
+- **Settled lines keep their own odds.** They skip the fit.
+- **Moves do not change.** Against a weaker player the new odds will read low.
+
+## Gen 2A: a fairer bar for the reply search
+
+**Gen 2A beats Gen 1 by 0.33 points [+0.04, +0.63], averaged over the six formats.** That clears the bar we set, but only just, and no single format is conclusive. The networks are unchanged. It is now the default. Its odds have since been refitted, as the section above shows.
+
+Gen 2A changes one rule: when the reply search may overrule the first choice. Gen 1 asked a rival move to lead by 1 point, plus one standard error, plus 5% of the score gap. Gen 2A asks only that its lead beat 0.38 of the score gap, measured in win chance. It runs as `gen2` in `h2h`, `audit` and `mine-alpha`.
+
+### Held-out result
+
+The engine, sample size and pass rule were written down before any of these deals were played: 4,096 deals per format from seed 600000, one engine, no early look. Gen 2A takes one seat, Gen 1 the rest, and the seat rotates. Each deal counts as one observation.
+
+| Format | Gen 2A win rate | Edge over even, pp [95% CI] | Brier, Gen 1 → Gen 2A | Brier change [95% CI] |
+|---|---:|---:|---:|---:|
+| Classic 2P | 50.45% | +0.45 [−0.29, +1.19] | .1762 → .1772 | +.0011 [−.0030, +.0051] |
+| Classic 3P | 33.46% | +0.13 [−0.59, +0.85] | .1843 → .1906 | +.0063 [+.0033, +.0093] |
+| Classic 4P | 25.27% | +0.27 [−0.32, +0.87] | .1616 → .1645 | +.0029 [+.0003, +.0054] |
+| No Mercy 2P | 49.90% | −0.10 [−0.98, +0.79] | .2115 → .2132 | +.0017 [−.0023, +.0058] |
+| No Mercy 3P | 34.09% | +0.76 [−0.02, +1.53] | .2066 → .2057 | −.0009 [−.0035, +.0018] |
+| No Mercy 4P | 25.48% | +0.48 [−0.13, +1.09] | .1767 → .1779 | +.0013 [−.0013, +.0038] |
+| **Mean** | | **+0.33 [+0.04, +0.63]** | | +.0021 [+.0008, +.0034] |
+
+The development screen had shown +1.22, so most of that was luck of the pick. The two engines part ways in 96% to 100% of games, which is why the intervals are about twice as wide as in Gen 1's test.
+
+**The odds shown are too high at a table of equals.** Gen 2A forecast 36% on average in Classic 4P and won 26% of the time, weighted by decision. No Mercy 2P forecast 62% and won 50%. All six formats lean the same way, because the odds were fitted on games against the weaker Apex bot. Classic 3P and 4P also got worse than Gen 1 by more than the .002 we allow, so they need a new fit. As a check, we fitted new odds on half of these deals and scored them on the other half: Brier fell by .010 in Classic 3P and .011 in Classic 4P. The real fit used seeds from 620000 and is in the section above.
+
+### Why Gen 1 let good Just Say Nos go
+
+We replayed the 53 Classic positions behind the first rule below and played both answers out in 256 shared deals. Saying no was worth +5.26 points [+2.81, +7.71], yet Gen 1 was on the wrong side in 28 of them.
+
+- **The first round of search was right more often than Gen 1.** It favored the better answer in 74% of the positions, with a mean lead of 3.5 points for saying no.
+- **The second round then replaced that verdict with a much noisier one.** All 53 positions are tight races, so Gen 1 used only its second round there. With 16 deals the standard error of the difference is 2.5 points after one round and 6.7 after two.
+- **The bar turned that noise into a veto.** It subtracts a whole standard error, so the noisier estimate had to show a larger lead, and good answers failed. In seed 513395, ply 85, the lead was 10.0 ± 4.5 points after one round and 10.5 ± 11.6 after two. Saying no was really worth 20.7.
+
+| Engine | Better answer | Win chance gained, of 6.51 possible |
+|---|---:|---:|
+| Gen 1 | 47% | +2.08 |
+| **Gen 2A** | 62% | +4.08 |
+| Gen 2A with both rounds averaged in tight races | 72% | +5.20 |
+
+These positions suggested the fix, so they show how it works and do not measure its strength. Averaging the rounds helps here but was worth only +0.07 points over whole games, so it is not in Gen 2A.
+
+The veto is not special to Just Say No. In 5,016 contested decisions of every kind, from seeds 430000 and 432000, dropping the standard error found better moves on average. One round of search shows least about which debt chip to pay off in No Mercy.
+
+### Every idea we screened
+
+Each engine played Gen 1 on 1,024 development deals per format from seed 410000. Figures are the edge over even in pp with 95% intervals.
+
+| Idea | Classic 2P | Classic 3P | Classic 4P | No Mercy 2P | No Mercy 3P | No Mercy 4P | Mean |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **New bar (Gen 2A)** | +2.10 ± 1.51 | +0.46 ± 1.41 | +0.76 ± 1.20 | +2.88 ± 1.79 | −0.16 ± 1.54 | +1.32 ± 1.19 | **+1.22 ± 0.59** |
+| Up to 32 deals, beaten moves drop out | +1.07 ± 1.16 | +0.98 ± 1.29 | +0.81 ± 1.05 | +1.56 ± 1.57 | +1.30 ± 1.36 | +0.68 ± 1.06 | **+1.07 ± 0.52** |
+| Search moves further behind | +0.10 ± 0.30 | +0.16 ± 0.23 | +0.07 ± 0.20 | +0.98 ± 1.12 | +0.10 ± 0.76 | +0.22 ± 0.70 | +0.27 ± 0.26 |
+| Average both rounds in tight races | +0.15 ± 0.37 | −0.10 ± 0.31 | +0.07 ± 0.23 | +0.20 ± 0.33 | −0.10 ± 0.25 | +0.17 ± 0.21 | +0.07 ± 0.12 |
+| Combination, rejected | +0.59 ± 1.60 | −0.49 ± 1.39 | +0.85 ± 1.20 | +2.15 ± 1.88 | −0.23 ± 1.58 | −0.49 ± 1.20 | +0.40 ± 0.61 |
+
+- **The combination lost to its own best part.** It joined the new bar at a gap weight of 0.3, the wider search, averaged rounds and an early stop after 8 of 16 deals, and kept Gen 1's bar for paying off debt chips. On the same deals it scored 0.83 points [0.20, 1.46] less than the new bar alone. After 2,304 deals it had stood at +1.75, and we briefly picked it on that look. The other 3,840 came out at −0.41 ± 0.77.
+- **32 deals is the runner-up.** It is level with the new bar (0.16 ± 0.76 behind) and positive in every format, but each decision takes 30% longer. The two have not been tested together on a full sample.
+- **Three more combinations stopped early** after 2,240 deals because machine time ran out: +0.93 to +1.43, each ± 1.0. That is too few to rank them.
+- **How the playouts err makes no difference.** Four kinds of noise in the guessed replies, from none to Gen 1's, picked equally good moves in 1,906 audited positions. It never reached a full match.
+
+### Browser speed
+
+All three builds ran side by side on one Linux virtual machine, 12 games per format. Each cell is Gen 1 → Gen 1 with the faster network code → Gen 2A, in ms.
+
+| Format | Midgame p95 | Late game p95 | Reaction p95 | Coached step p95 | Full round p95 | Full round mean |
+|---|---:|---:|---:|---:|---:|---:|
+| Classic 2P | 14.7 → 12.9 → 12.4 | 16.6 → 16.3 → 15.7 | 7.2 → 7.3 → 7.1 | 36.7 → 33.4 → 33.8 | 65.1 → 63.9 → 61.0 | 24.5 → 22.8 → 25.1 |
+| Classic 3P | 15.2 → 15.3 → 15.6 | 15.5 → 14.9 → 34.4 | 8.8 → 8.9 → 9.5 | 68.6 → 69.2 → 58.1 | 89.8 → 92.4 → 81.7 | 41.0 → 40.4 → 37.4 |
+| Classic 4P | 16.0 → 14.6 → 16.2 | 9.7 → 10.7 → 19.5 | 7.1 → 7.4 → 6.8 | 88.1 → 80.5 → 76.6 | 141.5 → 133.1 → 107.0 | 58.4 → 54.1 → 50.4 |
+| No Mercy 2P | 24.5 → 25.8 → 26.9 | 23.0 → 21.2 → 26.8 | 6.1 → 7.2 → 5.2 | 30.4 → 28.1 → 30.4 | 55.2 → 53.0 → 56.3 | 18.7 → 17.0 → 18.3 |
+| No Mercy 3P | 13.4 → 12.2 → 10.9 | 12.0 → 11.6 → 9.2 | 6.5 → 6.0 → 6.4 | 43.0 → 41.4 → 40.6 | 60.2 → 55.1 → 60.7 | 26.5 → 25.0 → 25.9 |
+| No Mercy 4P | 12.8 → 10.6 → 12.8 | 5.6 → 5.1 → 10.7 | 8.7 → 8.7 → 6.9 | 60.0 → 58.1 → 64.4 | 91.4 → 95.3 → 98.7 | 36.4 → 35.4 → 37.5 |
+
+Opening p95 stays between 6.6 and 11.5 ms in every build. **The faster network code saves only 1% to 9% of a mean round in the browser**, against several times faster in the native tools, because the browser's 128-bit SIMD was already well used. Compare the first two numbers in each cell, which come from the same games. Gen 2A plays different games, so its last number also reflects longer or shorter rounds. Full 3P and 4P rounds still miss 60 ms in most formats. The rest of the time goes to the playouts themselves, so only fewer or shorter playouts will help.
+
+### Still to do
+
+- Mine new rules for human players. No disagreement between Gen 2A and Gen 1 has been measured yet.
 
 ## Gen 1: searched payments and a second round in tight races
 

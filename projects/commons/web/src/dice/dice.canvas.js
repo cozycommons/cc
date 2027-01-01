@@ -14,13 +14,54 @@ import {
 const NOW = '2026-12-24T19:00:00Z';
 const FIXTURE_CLOCK = '2026-12-24T19:02:38Z';
 
+const RATING_VERSION = '1.1.0';
 const PROFILES = [
-  { user_id: 'u-jason', display_name: 'Jason', elo_rating: 1642, is_provisional: false, games_played: 34, wins: 24, losses: 10, total_sinks: 19, total_self_sinks: 2, is_admin: true },
-  { user_id: 'u-jaycee', display_name: 'Jaycee', elo_rating: 1618, is_provisional: false, games_played: 31, wins: 21, losses: 10, total_sinks: 22, total_self_sinks: 3 },
-  { user_id: 'u-charlie', display_name: 'Charlie', elo_rating: 1564, is_provisional: false, games_played: 28, wins: 16, losses: 12, total_sinks: 14, total_self_sinks: 5 },
-  { user_id: 'u-bea', display_name: 'Bea', elo_rating: 1528, is_provisional: false, games_played: 25, wins: 13, losses: 12, total_sinks: 11, total_self_sinks: 1 },
-  { user_id: 'u-dev', display_name: 'Dev', elo_rating: 1490, is_provisional: true, games_played: 2, wins: 1, losses: 1, total_sinks: 3, total_self_sinks: 0 },
-];
+  { user_id: 'u-jason', display_name: 'Jason', elo_rating: 1642, ranked_wins: 22, ranked_losses: 8, normal_wins: 2, normal_losses: 2, sinks: 19, self_sinks: 2, is_admin: true },
+  { user_id: 'u-jaycee', display_name: 'Jaycee', elo_rating: 1618, ranked_wins: 21, ranked_losses: 10, sinks: 22, self_sinks: 3 },
+  { user_id: 'u-charlie', display_name: 'Charlie', elo_rating: 1564, ranked_wins: 16, ranked_losses: 12, sinks: 11, self_sinks: 3 },
+  { user_id: 'u-bea', display_name: 'Bea', elo_rating: 1528, ranked_wins: 13, ranked_losses: 12, sinks: 11, self_sinks: 1 },
+  { user_id: 'u-dev', display_name: 'Dev', elo_rating: 1490, ranked_wins: 1, ranked_losses: 1, sinks: 3, self_sinks: 0 },
+].map(({ ranked_wins, ranked_losses, normal_wins = 0, normal_losses = 0, ...player }) => {
+  const rankedGames = ranked_wins + ranked_losses;
+  return {
+    ...player,
+    ranked_wins, ranked_losses, normal_wins, normal_losses,
+    ranked_games_played: rankedGames,
+    games_played: rankedGames + normal_wins + normal_losses,
+    wins: ranked_wins + normal_wins,
+    losses: ranked_losses + normal_losses,
+    is_provisional: rankedGames < 3,
+    placement_games_remaining: Math.max(0, 3 - rankedGames),
+    rating_deviation: 60,
+    elo_model_version: RATING_VERSION,
+    sms_notifications_enabled: false,
+  };
+});
+
+const [JASON, , , BEA] = PROFILES;
+const JASON_BEA_DUO = {
+  duo_id: 'duo-1',
+  members: [JASON, BEA].map(({ user_id, display_name }) => ({ user_id, display_name })),
+  elo: 1600,
+  rating_deviation: 60,
+  conservative_score: 1480,
+  wins: 9,
+  losses: 3,
+  games: 12,
+  win_rate: 0.75,
+  placed: true,
+  homepage_eligible: true,
+  rank: 1,
+  synergy: {
+    wins: 9, losses: 3, games: 12,
+    expected_wins: 6, wins_above_expected: 3,
+    win_rate: 0.75, expected_win_rate: 0.5,
+    apart: [
+      { user_id: JASON.user_id, wins: 13, losses: 5, games: 18 },
+      { user_id: BEA.user_id, wins: 4, losses: 9, games: 13 },
+    ],
+  },
+};
 
 const RECENT_GAMES = [
   {
@@ -156,18 +197,40 @@ export const dicePlayerFixture = defineFixture('dice.player', {
       { id: 'c1', author_id: 'u-jaycee', display_name: 'Jaycee', body: 'That last sink off the rim was wild.', created_at: NOW },
     ])),
     http.get('*/dice/leaderboard/elo', () => json(PROFILES)),
-    http.get('*/dice/leaderboard/sinks', () => json([...PROFILES].sort((a, b) => b.total_sinks - a.total_sinks))),
-    http.get('*/dice/leaderboard/self-sinks', () => json([...PROFILES].sort((a, b) => b.total_self_sinks - a.total_self_sinks))),
+http.get('*/dice/leaderboard/sinks', () => json([...PROFILES].sort((a, b) => b.sinks - a.sinks))),
+    http.get('*/dice/leaderboard/self-sinks', () => json([...PROFILES].sort((a, b) => b.self_sinks - a.self_sinks))),
     http.get('*/dice/profiles/search', () => json(PROFILES)),
     http.get('*/dice/profiles/:id', ({ params }) => json(PROFILES.find((p) => p.user_id === params.id) || PROFILES[0])),
     http.get('*/dice/profiles/:id/games', () => json(RECENT_GAMES)),
-    http.get('*/dice/profiles/:id/rating-progress', () => json([
-      { game_id: 'g-1', created_at: '2026-11-01T18:00:00Z', elo_after: 1540 },
-      { game_id: 'g-2', created_at: '2026-11-18T18:00:00Z', elo_after: 1595 },
-      { game_id: 'game-100', created_at: '2026-12-23T22:30:00Z', elo_after: 1628 },
-      { game_id: 'game-101', created_at: '2026-12-24T18:15:00Z', elo_after: 1642 },
-    ])),
-    http.get('*/dice/profiles/:id/best-partner', () => json({ partner: PROFILES[3], wins: 9, losses: 2, games: 11 })),
+    http.get('*/dice/profiles/:id/rating-progress', ({ params }) => {
+      const player = PROFILES.find(({ user_id }) => user_id === params.id);
+      if (!player) return json({ detail: 'Profile not found' }, { status: 404 });
+      const history = RECENT_GAMES.slice().reverse().flatMap((game) => {
+        const entry = game.players.find(({ user_id }) => user_id === player.user_id);
+        return entry ? [{
+          game_id: game.id,
+          played_at: game.played_at,
+          rating_before: entry.elo_before,
+          rating_after: entry.elo_after,
+          delta: entry.elo_after - entry.elo_before,
+        }] : [];
+      });
+      return json({
+        rating_system_version: RATING_VERSION,
+        rank_scope: 'current_visible_established_field',
+        current_rating: player.elo_rating,
+        current_rank: player.is_provisional ? null : PROFILES.indexOf(player) + 1,
+        field_size: PROFILES.filter(({ is_provisional }) => !is_provisional).length,
+        is_provisional: player.is_provisional,
+        placement_games_remaining: player.placement_games_remaining,
+        personal_best: Math.max(player.elo_rating, ...history.map(({ rating_after }) => rating_after)),
+        last_delta: history.at(-1)?.delta ?? null,
+        history,
+      });
+    }),
+    http.get('*/dice/profiles/:id/best-partner', ({ params }) => json(
+      JASON_BEA_DUO.members.some(({ user_id }) => user_id === params.id) ? JASON_BEA_DUO : null,
+    )),
     http.get('*/dice/stats/duos', () => json({
       ranked: [
         { duo_id: 'duo-1', players: [PROFILES[0], PROFILES[3]], wins: 9, losses: 2, win_rate: 0.82, games: 11 },

@@ -727,6 +727,9 @@ it('sends a match one trimmed performance report, and a later one in its place',
   expect(await perf.send({ summary: { frames: 20 } })).toBe(true);
   const [first, second, third] = sent;
   expect(first).toMatchObject({ method: 'PUT', keepalive: true, headers: { 'x-profile-token': 'wp.x' } });
+  expect(first.signal).toBeUndefined();
+  expect(second.keepalive).toBe(true);
+  expect(second.signal).toBeInstanceOf(AbortSignal);
   expect(first.body).toMatchObject({ game: 'mw2', ended: 'closed' });
   expect(first.body.moments.map(({ slowFrame, frames: kept }) => [slowFrame, kept.map(([at]) => at)]))
     .toEqual([[0, [0, 1]], ...Array(4).fill([2, [28, 29, 30, 31]])]);
@@ -889,4 +892,17 @@ it('leaves a game that reports its own frames alone, and a player who is signed 
   expect(sent).toEqual([]);
   expect(frames).toEqual([]);
   expect(startMonitor({ game: 'kids', token: '' })).toBe(null);
+});
+
+it('ignores benign ResizeObserver loop errors in monitored performance reports while keeping real errors', () => {
+  const { page, sent, play, check, stop } = monitored();
+  check();
+  page.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop completed with undelivered notifications.' }));
+  page.dispatchEvent(new ErrorEvent('error', { message: 'ResizeObserver loop limit exceeded' }));
+  page.dispatchEvent(new ErrorEvent('error', { message: 'TypeError: real failure' }));
+  play(20);
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent).toHaveLength(1);
+  expect(sent[0].errors).toEqual(['TypeError: real failure']);
+  stop();
 });

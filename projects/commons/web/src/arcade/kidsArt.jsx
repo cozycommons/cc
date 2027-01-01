@@ -75,77 +75,60 @@ function Head({kind, x, y, size, className}) {
   return <g transform={`translate(${x} ${y}) scale(${size / 100})`}><g className={className}><Shape /></g></g>;
 }
 
-function Barn() {
-  return <>
-    <ellipse cx="150" cy="248" rx="138" ry="12" fill="#2F5B33" opacity="0.18" />
-    <path d="M42 104 150 26l108 78v142H42z" fill="#D9503F" />
-    <path d="M150 26l108 78v142H150z" fill="#C4412F" opacity="0.5" />
-    <path d="M42 128h216M42 160h216M42 192h216M42 224h216" stroke="#A93527" strokeWidth="2" opacity="0.4" />
-    <path d="M24 112 150 18l126 94" fill="none" stroke="#6B4034" strokeWidth="18" strokeLinecap="round" strokeLinejoin="round" />
-    <circle cx="150" cy="80" r="17" fill="#6B4034" stroke="#FFF3DF" strokeWidth="6" />
-    <path d="M150 64v32M134 80h32" stroke="#FFF3DF" strokeWidth="4" />
-    <clipPath id="km-barn-door"><rect x="98" y="122" width="104" height="124" rx="6" /></clipPath>
-    <rect x="98" y="122" width="104" height="124" rx="6" fill="#40231C" />
-    <path d="M98 246v-22q26-14 52-4 28-10 52 4v22z" fill="#E7B858" clipPath="url(#km-barn-door)" />
-    <g clipPath="url(#km-barn-door)">
-      <g className="km-peek">
-        <path d="M112 262q0-38 38-38t38 38z" fill="#FFF8EB" />
-        <Head kind="cow" x={104} y={146} size={92} className="km-head" />
-      </g>
+function Egg({x, y, size, fill, spots, turn = 0}) {
+  return (
+    <g transform={`translate(${x} ${y}) rotate(${turn}) scale(${size / 100})`}>
+      <path d="M0-62c30 0 48 40 48 68a48 48 0 0 1-96 0c0-28 18-68 48-68z" fill={fill} />
+      <g fill={spots}><circle cx="-20" cy="-14" r="11" /><circle cx="18" cy="-26" r="8" /><circle cx="22" cy="14" r="13" /><circle cx="-14" cy="26" r="9" /></g>
+      <ellipse cx="-24" cy="-32" rx="7" ry="13" fill="#fff" opacity="0.55" transform="rotate(24 -24 -32)" />
     </g>
-    {[['km-door-l', 98], ['km-door-r', 150]].map(([name, x]) => (
-      <g key={name} className={name}>
-        <rect x={x} y="124" width="52" height="122" fill="#E4604E" stroke="#FFF3DF" strokeWidth="6" />
-        <path d={`M${x + 3} 127l46 116M${x + 49} 127 ${x + 3} 243`} stroke="#FFF3DF" strokeWidth="5" />
-      </g>
-    ))}
-    <rect x="42" y="114" width="216" height="11" rx="5" fill="#6B4034" />
+  );
+}
+
+function Nest() {
+  return <>
+    <ellipse cx="150" cy="246" rx="132" ry="12" fill="#2F5B33" opacity="0.18" />
+    <Egg x={74} y={138} size={82} fill="#8FD0F2" spots="#5BA9DA" turn={-14} />
+    <Egg x={228} y={140} size={82} fill="#F9C2D4" spots="#EC8DAE" turn={14} />
+    <g className="km-bob">
+      <path d="M94 118q0-68 56-68t56 68v60H94z" fill="#7CC77F" />
+      <path d="M128 56q-4-26 8-32 8 12 6 28zM150 52q-2-30 10-36 8 16 4 36zM172 58q4-22 16-26 4 16-4 32z" fill="#F5A83F" />
+      <ellipse cx="150" cy="122" rx="32" ry="20" fill="#C9ECB9" /><path d="M136 120q14 12 28 0" fill="none" stroke={INK} strokeWidth="3.4" strokeLinecap="round" />
+      <Cheeks x={150} y={112} gap={40} /><Eyes x={150} y={94} gap={21} r={8} />
+    </g>
+    <path d="M88 150l14-22 14 18 17-22 17 20 17-20 17 22 14-18 14 22q6 62-62 62t-62-62z" fill="#FFF3DF" />
+    <g fill="#F5BE41"><circle cx="118" cy="172" r="9" /><circle cx="160" cy="164" r="8" /><circle cx="190" cy="178" r="9" /></g>
+    <path d="M22 176q128 38 256 0-4 66-60 68H82q-56-2-60-68z" fill="#C98F4E" />
+    <g fill="none" strokeWidth="6" strokeLinecap="round"><path d="M34 196q60 30 116 20t116-26M44 220q70 18 120 6t88-20" stroke="#A9713A" /><path d="M20 180 6 168M276 180l16-14M62 204 40 214M240 206l24 8M120 232l-18 8M180 230l20 8" stroke="#E0AE6B" /></g>
   </>;
 }
 
-function Tub() {
+function Powders() {
   return <>
-    <ellipse cx="150" cy="246" rx="126" ry="12" fill="#2F5B33" opacity="0.18" />
-    <path d="M72 226q-6 16-16 18M228 226q6 16 16 18" stroke="#E2A93B" strokeWidth="13" strokeLinecap="round" fill="none" />
-    <g className="km-bob"><Head kind="pig" x={96} y={48} size={108} className="km-head" /></g>
-    <g fill="#fff">
-      <circle cx="146" cy="52" r="15" /><circle cx="162" cy="46" r="12" /><circle cx="132" cy="58" r="10" />
-    </g>
-    <path d="M30 142h240l-14 60q-8 32-42 32H86q-34 0-42-32z" fill="#4FA9B8" />
-    <path d="M44 176h212l-3 14H47z" fill="#fff" opacity="0.25" />
-    <path d="M44 156h30l12 60q-22-4-28-26z" fill="#fff" opacity="0.2" />
-    <rect x="20" y="130" width="260" height="22" rx="11" fill="#FFF8EB" />
-    <g fill="#fff">
-      <circle cx="66" cy="128" r="17" /><circle cx="90" cy="122" r="20" /><circle cx="116" cy="130" r="14" /><circle cx="190" cy="129" r="16" /><circle cx="168" cy="133" r="12" />
-    </g>
-    <g className="km-rubber" transform="translate(208 88)">
-      <path d="M4 34q-2-8 6-7 8 3 14 1-3-20 13-20 15 1 12 16 6 22-14 24H18Q5 48 4 34z" fill="#F7CB45" />
-      <path d="M48 18l12 5-12 5z" fill="#EF8A3C" /><circle cx="41" cy="18" r="2.8" fill={INK} />
-    </g>
-    <g className="km-bubbles" fill="#D5F3F8" fillOpacity="0.75" stroke="#fff" strokeWidth="3">
-      <circle cx="60" cy="104" r="11" /><circle cx="236" cy="78" r="8" /><circle cx="92" cy="86" r="7" /><circle cx="214" cy="60" r="13" />
-    </g>
+    <ellipse cx="150" cy="246" rx="132" ry="12" fill="#2F5B33" opacity="0.18" />
+    <g fill="none" strokeWidth="13">{['#EE6C5E', '#F5BE41', '#73B85C', '#4FA9D8'].map((stroke, i) => <path key={stroke} d={`M${22 + i * 13} 176a${100 - i * 13} ${108 - i * 13} 0 0 1 ${200 - i * 26} 0`} stroke={stroke} />)}</g>
+    <path d="M112 196 168 84h44l58 112z" fill="#7B6A78" />
+    <path d="M164 88h52l-6 22q-8 12-15-2-6 24-16 4-6 10-11-3z" fill="#F26B2E" />
+    <g className="km-lava" fill="#F5BE41"><circle cx="190" cy="62" r="11" /><circle cx="164" cy="48" r="8" fill="#F26B2E" /><circle cx="220" cy="46" r="8" fill="#EE6C5E" /><circle cx="150" cy="76" r="6" /><circle cx="234" cy="74" r="6" /></g>
+    <path d="M36 160q26-16 56 0t60 0 58 0 54 0v62H36z" fill="#58B7E0" />
+    <path d="M36 190q34-34 70-22t66 14 92-12v52H36z" fill="#F2CF7E" />
+    <g className="km-peek"><path d="M54 190q0-26 22-26t22 26z" fill="#73B85C" /><Eyes x={76} y={180} gap={9} r={4} /></g>
+    <path d="M16 186h268l-14 48q-4 12-18 12H48q-14 0-18-12z" fill="#EE8A35" /><rect x="8" y="176" width="284" height="20" rx="10" fill="#F5A85C" />
+    <path d="M124 216q26 20 52 0" fill="none" stroke={INK} strokeWidth="4.5" strokeLinecap="round" /><Eyes x={150} y={208} gap={36} r={7} />
   </>;
 }
 
-function Picnic() {
+function Kitchen() {
   return <>
-    <ellipse cx="150" cy="246" rx="126" ry="12" fill="#2F5B33" opacity="0.18" />
-    <path d="M84 170q0-52 66-52t66 52v20H84z" fill="#A56F45" />
-    <path d="M112 146q38 30 76 0l-6 26h-64z" fill="#5B9BD5" />
-    <g className="km-munch"><Head kind="bear" x={92} y={26} size={116} className="km-head" /></g>
-    <path d="M58 178 46 244M242 178l12 66" stroke="#8C5B3A" strokeWidth="13" strokeLinecap="round" />
-    <path d="M22 158h256l10 50q-14 12-28 0-14 12-28 0-14 12-28 0-14 12-28 0-14 12-28 0-14 12-28 0-14 12-28 0-14 12-28 0-14 12-28 0-12 10-26 0z" fill="#FFF8EB" />
-    <g fill="#E8685A">{[0, 1, 2, 3, 4].map((i) => <path key={i} d={`M${36 + i * 52} 158h24l${(i - 2) * 1.6 + 1} 50q-12 7-24 0z`} opacity="0.85" />)}</g>
-    <path d="M20 154h260v12H20z" fill="#fff" />
-    <ellipse cx="78" cy="154" rx="34" ry="7" fill="#E6EEF2" /><ellipse cx="222" cy="154" rx="34" ry="7" fill="#E6EEF2" />
-    <g className="km-apple">
-      <path d="M78 152q-24 0-24-23 1-17 15-17 5 0 9 3 4-3 9-3 14 0 15 17 0 23-24 23z" fill="#E2473C" />
-      <path d="M78 115q0-9 5-13" stroke="#7A4A2D" strokeWidth="4" strokeLinecap="round" fill="none" /><path d="M82 108q8-9 16-3-6 9-16 3z" fill="#6DAE4F" />
-      <ellipse cx="65" cy="124" rx="4" ry="7" fill="#fff" opacity="0.5" />
-    </g>
-    <circle cx="222" cy="130" r="22" fill="#D9A05B" />
-    <g fill="#5E3A24"><circle cx="213" cy="122" r="4" /><circle cx="228" cy="119" r="3.4" /><circle cx="233" cy="133" r="4" /><circle cx="218" cy="138" r="3.6" /><circle cx="209" cy="133" r="2.6" /></g>
+    <ellipse cx="150" cy="246" rx="132" ry="12" fill="#2F5B33" opacity="0.18" />
+    <rect x="130" y="8" width="40" height="50" rx="6" fill="#C9453C" /><rect x="122" y="2" width="56" height="16" rx="8" fill="#F2B84B" />
+    <path d="M62 202V130a88 88 0 0 1 176 0v72z" fill="#E2574C" /><path d="M84 112q10-34 42-46" fill="none" stroke="#fff" strokeWidth="9" strokeLinecap="round" opacity="0.4" />
+    <Eyes x={150} y={98} gap={34} r={10} /><Cheeks x={150} y={118} gap={58} fill="#FFB3AA" />
+    <path d="M98 202v-26a52 44 0 0 1 104 0v26z" fill="#6B2B22" /><path className="km-fire" d="M112 202q0-30 16-40 4 16 14 10 4-22 18-28 0 20 12 24 14 8 16 34z" fill="#F5A83F" /><path className="km-fire" d="M128 202q2-18 14-24 8 10 16 2 12 8 12 22z" fill="#FFE27A" />
+    <path d="M98 202v-26a52 44 0 0 1 104 0v26" fill="none" stroke="#F2B84B" strokeWidth="13" strokeLinecap="round" />
+    <rect x="20" y="194" width="260" height="20" rx="10" fill="#FFF8EB" /><path d="M32 214h236v24q0 8-8 8H40q-8 0-8-8z" fill="#D9A05B" />
+    <g className="km-apple"><path d="M58 196q-26 0-26-24 2-18 17-18 5 0 9 3 4-3 9-3 15 0 17 18 0 24-26 24z" fill="#E2473C" /><path d="M58 156q0-9 5-13" stroke="#7A4A2D" strokeWidth="4" strokeLinecap="round" fill="none" /><path d="M62 149q8-9 16-3-6 9-16 3z" fill="#6DAE4F" /></g>
+    <g className="km-munch"><path d="M216 196v-26h54v26z" fill="#E8B878" /><path d="M210 172q0-12 14-12h38q14 0 14 12 0 7-9 7t-11 7-13 0-13 0-11-7-9-7z" fill="#FFF3DF" /><circle cx="243" cy="152" r="9" fill="#E2473C" /></g>
   </>;
 }
 
@@ -164,7 +147,7 @@ function House() {
       <rect className="km-window" x="79" y="137" width="142" height="78" />
       <rect x="104" y="150" width="92" height="70" rx="18" fill="#9B6544" />
       <ellipse cx="150" cy="186" rx="42" ry="22" fill="#fff" />
-      <g className="km-breathe"><Head kind="cat" x={118} y={147} size={64} /></g>
+      <g className="km-breathe"><Head kind="bear" x={118} y={147} size={64} /></g>
       <path className="km-breathe" d="M79 215v-10q34-12 71-9 38-3 71 9v10z" fill="#D86A72" />
     </g>
     <path d="M70 128q18 34 4 60V134zM230 128q-18 34-4 60V134z" fill="#F2B84B" />
@@ -178,10 +161,10 @@ function House() {
 export const POKEMON = 'pokemon-gen1';
 
 export const PLACES = {
-  'peekaboo-meadow': {Art: Barn, spot: 'barn', sound: 'cow', toy: 'Barn'},
-  'bath-time': {Art: Tub, spot: 'tub', sound: 'splash', toy: 'Bath'},
-  'snack-time': {Art: Picnic, spot: 'picnic', sound: 'bear', toy: 'Picnic'},
-  bedtime: {Art: House, spot: 'house', sound: 'cat', toy: 'Sleepy house'},
+  'dino-eggs': {Art: Nest, spot: 'nest', sound: 'pop', toy: 'Nest'},
+  'element-sandbox': {Art: Powders, spot: 'sand', sound: 'splash', toy: 'Sandbox'},
+  'pizza-oven': {Art: Kitchen, spot: 'oven', sound: 'bear', toy: 'Oven'},
+  'bear-house': {Art: House, spot: 'house', sound: 'bear', toy: 'Sleepy house'},
 };
 
 function Ball({x, y, r, fill}) {
@@ -454,6 +437,43 @@ export function FlowerArt({fill}) {
     <svg className="km-svg" viewBox="0 0 60 100" aria-hidden="true">
       <path d="M30 98V40" stroke="#4E8B47" strokeWidth="6" strokeLinecap="round" /><path d="M30 80q-20 2-22-14 18-2 22 14zM30 88q18 0 20-14-17-1-20 14z" fill="#5FA352" />
       <g className="km-petals"><circle cx="30" cy="30" r="30" fill="none" />{[0, 72, 144, 216, 288].map((turn) => <ellipse key={turn} cx="30" cy="14" rx="10.5" ry="13" fill={fill} transform={`rotate(${turn} 30 30)`} />)}<circle cx="30" cy="30" r="9" fill="#FCE08A" /></g>
+    </svg>
+  );
+}
+
+const FRUIT_SPOTS = [[62, 92], [138, 92], [100, 56], [76, 128], [126, 128]];
+const LEAF = ['#8FCB62', '#79BD58', '#68AF52'];
+
+function StarFruit({x, y, full}) {
+  return <path className={full ? 'km-star-full' : undefined} d="M0-15l4.6 9.4 10.4 1.5-7.5 7.3 1.8 10.3L0 8.6l-9.3 4.9 1.8-10.3-7.5-7.3 10.4-1.5z" transform={`translate(${x} ${y})`} fill={full ? '#FFD84D' : '#fff'} fillOpacity={full ? 1 : 0.4} stroke={full ? '#F2A93B' : '#fff'} strokeOpacity={full ? 1 : 0.6} strokeWidth="2.5" strokeLinejoin="round" />;
+}
+
+// Each size keeps everything from the one before, so a child sees what is new.
+export function TreeArt({size, stars}) {
+  const grown = Math.min(1, 0.42 + size * 0.145);
+  const has = (at) => size >= at;
+  return (
+    <svg className="km-svg" viewBox="0 0 200 240" aria-hidden="true">
+      <ellipse cx="100" cy="232" rx={36 + size * 4} ry="8" fill="#2F5B33" opacity="0.18" />
+      {has(12) && <g className="km-spin-slow">{Array.from({length: 10}, (_, i) => <path key={i} d="M100 92 90-26h20z" fill="#FFE27A" opacity="0.5" transform={`rotate(${i * 36} 100 92)`} />)}</g>}
+      <g transform={`translate(100 232) scale(${grown}) translate(-100 -232)`}>
+        <path d="M84 234q8-40 4-84h24q-4 44 4 84z" fill="#9B6B43" />
+        {has(3) && <path d="M90 176Q66 168 56 146M110 170q22-6 32-28" fill="none" stroke="#9B6B43" strokeWidth="10" strokeLinecap="round" />}
+        <g className="km-petals">
+          {has(2) ? <><circle cx="58" cy="106" r="42" fill={LEAF[2]} /><circle cx="142" cy="106" r="42" fill={LEAF[2]} /><circle cx="100" cy="118" r="44" fill={LEAF[1]} /><circle cx="100" cy="66" r="48" fill={LEAF[0]} /></> : <><circle cx="100" cy="104" r="54" fill={LEAF[0]} /><circle cx="76" cy="122" r="30" fill={LEAF[1]} /></>}
+          {FRUIT_SPOTS.map(([x, y], i) => <StarFruit key={x + y} x={x} y={y} full={i < stars} />)}
+        </g>
+        {has(1) && <><Eyes x={100} y={186} gap={8} r={3.4} /><path d="M95 194q5 5 10 0" fill="none" stroke={INK} strokeWidth="2.4" strokeLinecap="round" /></>}
+        {has(4) && [[40, '#EE6C5E'], [160, '#6FA8E8'], [60, '#F7D154'], [142, '#F292B4']].map(([x, fill]) => <g key={x}><path d={`M${x} 234v-14`} stroke="#5B9A48" strokeWidth="4" /><circle cx={x} cy="216" r="8" fill={fill} /><circle cx={x} cy="216" r="3.4" fill="#FFF3DF" /></g>)}
+        {has(5) && <g><path d="M22 150q18 8 38 0-2 16-19 16t-19-16z" fill="#C98F4E" /><Ball x={34} y={148} r={6} fill="#9AD6EE" /><Ball x={47} y={148} r={6} fill="#F9C2D4" /></g>}
+        {has(6) && <g className="km-swing"><path d="M140 146v56M164 142v60" stroke="#8C5B3A" strokeWidth="3" /><rect x="134" y="200" width="36" height="7" rx="3" fill="#E2574C" /><g transform="translate(137 168) scale(.3)">{HEADS.pig()}</g></g>}
+        {has(7) && <g><path d="M22 96q38 40 78 38t78-38" fill="none" stroke="#7A5A48" strokeWidth="2.5" />{[[36, 110, '#FFD84D'], [62, 126, '#EE6C5E'], [100, 134, '#6FC3E8'], [138, 126, '#A77BCB'], [164, 110, '#F5A83F']].map(([x, y, fill]) => <g key={x}><rect x={x - 6} y={y} width="12" height="15" rx="5" fill={fill} /><circle cx={x} cy={y + 8} r="3" fill="#FFF6D2" /></g>)}</g>}
+        {has(8) && <g><path d="M72 88v-26l28-22 28 22v26z" fill="#E8B878" /><path d="M64 66l36-30 36 30" fill="none" stroke="#C4412F" strokeWidth="9" strokeLinecap="round" strokeLinejoin="round" /><rect x="90" y="64" width="20" height="24" rx="9" fill="#6B4034" /><rect x="66" y="86" width="68" height="7" rx="3" fill="#A9713A" /></g>}
+        {has(9) && <g stroke="#A9713A" strokeWidth="4" strokeLinecap="round"><path d="M80 92l-10 140M96 92l-10 140" />{[112, 134, 156, 178, 200, 220].map((y) => <path key={y} d={`M${79 - (y - 92) / 14} ${y}h16`} />)}</g>}
+        {has(10) && <g transform="translate(148 38)"><g className="km-bob"><path d="M0 22Q-3-2 16-2t16 24q0 16-16 16T0 22z" fill="#A77BCB" /><circle cx="9" cy="12" r="8" fill="#fff" /><circle cx="23" cy="12" r="8" fill="#fff" /><Eyes x={16} y={12} gap={7} r={4} /><path d="M12 19h8l-4 6z" fill="#F5A83F" /></g></g>}
+        {has(11) && <g><path d="M46 60Q30 20 34-4" fill="none" stroke="#7A5A48" strokeWidth="2" /><path d="M34-44l22 24-22 24-22-24z" fill="#EE6C5E" /><path d="M34-44v48M12-20h44" stroke="#FFF3DF" strokeWidth="3" /></g>}
+        {has(12) && <path d="M74 20l-6-34 18 14 14-22 14 22 18-14-6 34z" fill="#FFD84D" stroke="#F2A93B" strokeWidth="4" strokeLinejoin="round" />}
+      </g>
     </svg>
   );
 }

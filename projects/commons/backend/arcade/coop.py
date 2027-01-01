@@ -18,9 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from commons_account.routes import current_user
 from .controls import GAME_ID
+from .ice import DEFAULT_ICE_SERVERS, get_ice_servers
 from .store import Store
 
 ROOM_CODE = re.compile(r"^[A-Za-z0-9_-]{3,40}$")
+# Default STUN server when optional Cloudflare TURN credentials are not configured.
+ICE_SERVERS = DEFAULT_ICE_SERVERS
 MAX_ROOMS = 200
 MAX_ROOMS_PER_USER = 5
 MAX_SIGNAL_BYTES = 32 * 1024
@@ -40,6 +43,7 @@ class CoopRoom:
     created_at: float = field(default_factory=time.time)
     touched_at: float = field(default_factory=time.time)
     signals: list[dict] = field(default_factory=list)
+    pending_offer: int | None = None
 
 
 class CoopHub:
@@ -85,6 +89,10 @@ class CoopHub:
                 raise ValueError("Invalid room code")
             if room_code in self._rooms:
                 raise HTTPException(409, "Co-op room already exists")
+            previous = next((r for r in self._rooms.values()
+                             if r.host_user_id == host_user_id and r.game_id == game_id), None)
+            if previous:
+                del self._rooms[previous.code]
             self._check_room_limit(host_user_id)
             if len(self._rooms) >= self.max_rooms:
                 raise RuntimeError("Co-op room limit reached")
@@ -92,6 +100,15 @@ class CoopHub:
                             host_name=host_name or "Player", created_at=now, touched_at=now)
             self._rooms[room_code] = room
             return self._summary(room)
+
+    def close_room(self, code: str, user_id: str) -> None:
+        with self._lock:
+            room = self._rooms.get(code)
+            if room is None:
+                return
+            if room.host_user_id != user_id:
+                raise HTTPException(403, "Only the room host can close it")
+            del self._rooms[code]
 
     def list_rooms(self, game_id: str | None = None) -> list[dict]:
         now = time.time()
@@ -114,6 +131,13 @@ class CoopHub:
             if len(room.signals) >= MAX_SIGNALS_PER_ROOM:
                 raise RuntimeError("Room signaling buffer full")
             room.touched_at = now
+            # Keep sequence numbers stable. A new offer supersedes the last one, even before it is answered.
+            if sender == "host" and kind == "offer":
+                room.pending_offer = len(room.signals)
+            elif sender == "guest" and kind == "answer" and room.pending_offer is not None:
+                offer = room.signals[room.pending_offer]["payload"] or {}
+                if offer.get("attempt") == (payload or {}).get("attempt"):
+                    room.pending_offer = None
             room.signals.append({"from": sender, "kind": kind, "payload": payload})
             return len(room.signals)
 
@@ -128,7 +152,9 @@ class CoopHub:
             room = self._participant_room(room_code, recipient, user_id)
             room.touched_at = now
             start = max(0, int(since))
-            msgs = [m for m in room.signals[start:] if m["from"] != recipient]
+            msgs = [m for i, m in enumerate(room.signals[start:], start)
+                    if m["from"] != recipient and
+                    (recipient != "guest" or m["kind"] != "offer" or i == room.pending_offer)]
             return msgs, len(room.signals)
 
     @staticmethod
@@ -189,6 +215,11 @@ def create_coop_room(payload: CreateCoopRoomRequest, request: Request,
         raise HTTPException(503, str(err)) from None
 
 
+@router.delete("/coop/rooms/{code}", status_code=204)
+def close_coop_room(code: str, user=Depends(current_user), hub: CoopHub = Depends(coop_hub)):
+    hub.close_room(code, str(user.id))
+
+
 @router.post("/coop/signal")
 async def post_coop_signal(request: Request, user=Depends(current_user), hub: CoopHub = Depends(coop_hub)):
     body = bytearray()
@@ -218,6 +249,7 @@ def poll_coop_signal(
     response: Response,
     recipient: Literal["host", "guest"] = "guest",
     since: int = 0,
+    ice: bool = False,
     user=Depends(current_user),
     hub: CoopHub = Depends(coop_hub),
 ):
@@ -232,4 +264,7 @@ def poll_coop_signal(
     except KeyError:
         raise HTTPException(404, "Unknown co-op room") from None
     response.headers["Cache-Control"] = "private, no-store"
-    return {"messages": msgs, "next": nxt}
+    body: dict = {"messages": msgs, "next": nxt}
+    if ice:
+        body["ice_servers"] = get_ice_servers()
+    return body

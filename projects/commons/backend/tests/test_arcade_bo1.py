@@ -296,16 +296,68 @@ def test_bo1_mp_room_18_player_cap_and_mode_filtering(bo1):
 def test_bo1_bots_are_a_multiplayer_setting(bo1):
     env = bo1()
     host = env.as_user("host")
-    room = host.post("/arcade/bo1/rooms", json={"mode": "mp", "bots": 9, "bot_difficulty": "hard"}).json()
+    room = host.post("/arcade/bo1/rooms", json={"mode": "mp", "bots": 0, "bot_difficulty": "hard"}).json()
     path = f"/arcade/bo1/rooms/{room['code']}"
-    assert (room["settings"]["bots"], room["settings"]["bot_difficulty_label"]) == (9, "Hardened")
+    assert (room["settings"]["bots"], room["settings"]["bot_difficulty_label"]) == (0, "Hardened")
 
+    assert host.patch(path, json={"bots": 9}).json()["settings"]["bots"] == 9
     assert host.patch(path, json={"map": "mp_villa", "gametype": "koth"}).json()["settings"]["bots"] == 9
+    assert host.patch(path, json={"bots": 0}).json()["settings"]["bots"] == 0
     assert host.patch(path, json={"bot_difficulty": "impossible"}).status_code == 400
     assert host.patch(path, json={"bots": 18}).status_code == 422
     assert host.patch(path, json={"mode": "zm"}).json()["settings"]["bots"] == 0
     assert host.patch(path, json={"bots": 3}).status_code == 400
     assert host.post("/arcade/bo1/rooms", json={"mode": "zm", "bots": 2}).status_code == 400
+
+
+def test_bo1_room_state_follows_host_updates_via_relay_ticket(bo1):
+    env = bo1()
+    created = env.as_user("alice").post("/arcade/bo1/rooms", json={"mode": "mp", "map": "mp_nuked", "gametype": "tdm", "bots": 6}).json()
+    code = created["code"]
+    assert created["settings_seq"] == 0
+
+    alice_ticket = env.as_user("alice").get(f"/arcade/bo1/rooms/{code}").json()["relay"]["ticket"]
+    bob_ticket = env.as_user("bob").get(f"/arcade/bo1/rooms/{code}").json()["relay"]["ticket"]
+    wrong_ticket = issue_bo1_relay_ticket("mp-000000", "alice")["ticket"]
+    outsider_ticket = issue_bo1_relay_ticket(code, "dan")["ticket"]
+
+    # Missing, malformed, or wrong-room tickets fail with 401; non-members get 404.
+    assert env.client.get(f"/arcade/bo1/rooms/{code}/state").status_code == 401
+    assert env.client.get(f"/arcade/bo1/rooms/{code}/state", headers={"X-Bo1-Relay-Ticket": wrong_ticket}).status_code == 401
+    assert env.client.get(f"/arcade/bo1/rooms/{code}/state", headers={"X-Bo1-Relay-Ticket": outsider_ticket}).status_code == 404
+
+    # Both host and guest can read live room state.
+    bob_state = env.client.get(f"/arcade/bo1/rooms/{code}/state", headers={"X-Bo1-Relay-Ticket": bob_ticket})
+    assert bob_state.status_code == 200
+    assert bob_state.headers["cache-control"] == "private, no-store"
+    assert bob_state.json()["settings"]["map"] == "mp_nuked"
+    assert bob_state.json()["is_host"] is False
+    assert bob_state.json()["settings_seq"] == 0
+
+    # Guests cannot patch room state; host can update map/gametype/bots via ticket or lobby PATCH.
+    assert env.client.patch(
+        f"/arcade/bo1/rooms/{code}/state",
+        headers={"X-Bo1-Relay-Ticket": bob_ticket},
+        json={"map": "mp_firingrange"},
+    ).status_code == 403
+
+    patched = env.client.patch(
+        f"/arcade/bo1/rooms/{code}/state",
+        headers={"X-Bo1-Relay-Ticket": alice_ticket},
+        json={"map": "mp_firingrange", "gametype": "dom", "bots": 0},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["settings_seq"] == 1
+    assert patched.json()["settings"]["map"] == "mp_firingrange"
+    assert patched.json()["settings"]["gametype"] == "dom"
+    assert patched.json()["settings"]["bots"] == 0
+
+    # Guest poll immediately sees the host's updated map/mode.
+    bob_next = env.client.get(f"/arcade/bo1/rooms/{code}/state", headers={"X-Bo1-Relay-Ticket": bob_ticket}).json()
+    assert bob_next["settings_seq"] == 1
+    assert bob_next["settings"]["map"] == "mp_firingrange"
+    assert bob_next["settings"]["gametype"] == "dom"
+    assert bob_next["settings"]["bots"] == 0
 
 
 def test_bo1_relay_auth_rejects_missing_invalid_or_foreign_tickets(bo1):
@@ -498,28 +550,42 @@ def test_bo1_room_expiry_and_host_grace_cleanup(bo1):
 
 
 @pytest.mark.asyncio
-async def test_bo1_relay_keeps_a_host_that_plays_only_bots_and_sends_nothing(monkeypatch):
-    class SilentWebSocket:
+async def test_bo1_relay_keeps_a_host_that_plays_only_bots_alive_with_pings():
+    class PingWebSocket:
         def __init__(self):
-            self.gone = asyncio.Event()
+            self.incoming: asyncio.Queue[dict] = asyncio.Queue()
+            self.sent_text: asyncio.Queue[str] = asyncio.Queue()
+            self.closed: tuple[int, str] | None = None
 
         async def receive(self) -> dict:
-            await self.gone.wait()
-            return {"type": "websocket.disconnect", "code": 1000}
+            return await self.incoming.get()
 
-    async def time_out_at_once(awaitable, timeout):
-        awaitable.close()
-        raise asyncio.TimeoutError
+        async def send_text(self, text: str) -> None:
+            await self.sent_text.put(text)
 
-    peer = SimpleNamespace(websocket=SilentWebSocket(), closing=None)
-    peer.close = lambda code, reason: setattr(peer, "closing", (code, reason))
-    with monkeypatch.context() as patched:
-        patched.setattr(asyncio, "wait_for", time_out_at_once)
-        reader = asyncio.create_task(Bo1Relay(Bo1RoomHub(max_rooms=1))._read(peer))
-        await asyncio.sleep(0.05)
-    assert peer.closing is None and not reader.done()
-    peer.websocket.gone.set()
-    await asyncio.wait_for(reader, timeout=2.0)
+        async def send_bytes(self, data: bytes) -> None:
+            pass
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            self.closed = (code, reason)
+
+    hub = Bo1RoomHub(max_rooms=1)
+    code = hub.create(user_id="host", name="Mason", settings=Bo1Settings())["code"]
+    ws = PingWebSocket()
+    ws.query_params = {"ticket": issue_bo1_relay_ticket(code, "host")["ticket"]}
+    relay = Bo1Relay(hub, limits=Bo1RelayLimits(idle_s=0.12))
+    task = asyncio.create_task(relay.serve(ws, code))
+    assert json.loads(await asyncio.wait_for(ws.sent_text.get(), timeout=1.0))["type"] == "hello"
+
+    # Periodic keepalive pings keep a silent bot-match host alive past multiple idle_s windows.
+    for _ in range(3):
+        await asyncio.sleep(0.06)
+        await ws.incoming.put({"type": "websocket.receive", "text": '{"type":"ping"}'})
+        assert json.loads(await asyncio.wait_for(ws.sent_text.get(), timeout=1.0)) == {"type": "pong"}
+    assert ws.closed is None and not task.done()
+
+    await ws.incoming.put({"type": "websocket.disconnect", "code": 1000})
+    await asyncio.wait_for(task, timeout=1.0)
 
 
 @pytest.mark.asyncio
@@ -695,3 +761,80 @@ def test_bo1_room_shows_how_much_of_the_map_each_player_has(bo1):
     assert files()["bob"] is None
     assert report("cara", "mp_villa", 1) == 403
     assert [report("bob", "mp_villa", percent) for percent in (-1, 101, "all")] == [422, 422, 422]
+
+
+@pytest.mark.asyncio
+async def test_bo1_relay_closes_half_open_idle_peer_after_idle_timeout():
+    class HalfOpenWebSocket:
+        def __init__(self, ticket: str):
+            self.query_params = {"ticket": ticket}
+            self.sent_text: asyncio.Queue[str] = asyncio.Queue()
+            self.closed: tuple[int, str] | None = None
+
+        async def receive(self) -> dict:
+            await asyncio.Future()
+
+        async def send_text(self, text: str) -> None:
+            await self.sent_text.put(text)
+
+        async def send_bytes(self, data: bytes) -> None:
+            pass
+
+        async def close(self, code: int = 1000, reason: str = "") -> None:
+            self.closed = (code, reason)
+
+    hub = Bo1RoomHub(max_rooms=4)
+    relay = Bo1Relay(hub, limits=Bo1RelayLimits(idle_s=0.05))
+    code = hub.create(user_id="p1", name="P1", settings=Bo1Settings(mode="zm"))["code"]
+    ws = HalfOpenWebSocket(issue_bo1_relay_ticket(code, "p1")["ticket"])
+    task = asyncio.create_task(relay.serve(ws, code))
+    hello = json.loads(await asyncio.wait_for(ws.sent_text.get(), timeout=1.0))
+    assert hello["ip"] == "10.36.0.1"
+    await asyncio.wait_for(task, timeout=1.0)
+    assert ws.closed == (4408, "idle")
+    assert relay.peer_count(code) == 0
+
+
+def test_bo1_shell_keeps_relay_websocket_alive_with_pings():
+    shell = (Path(__file__).parent.parent / "arcade/bo1_web/cozy_bo1_shell.html").read_text(encoding="utf-8")
+    assert "/arcade/bo1/relay/" in shell
+    assert '{"type":"ping"}' in shell
+
+
+def test_bo1_room_local_players_splitscreen_validation_and_seat_caps(bo1):
+    env = bo1()
+    alice = env.as_user("alice")
+
+    # Rejects local_players outside 1..4 or exceeding room max_players.
+    assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "local_players": 0}).status_code == 422
+    assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "local_players": 5}).status_code == 422
+    assert alice.post("/arcade/bo1/rooms", json={"mode": "zm", "max_players": 2, "local_players": 3}).status_code == 400
+
+    # Host opens 4-player Zombies room with 3 local split-screen players.
+    created = alice.post("/arcade/bo1/rooms", json={"mode": "zm", "local_players": 3})
+    assert created.status_code == 200
+    room = created.json()
+    code = room["code"]
+    assert room["total_human_players"] == 3
+    assert room["members"][0]["local_players"] == 3
+
+    # 1 friend can join (3 + 1 = 4 seats), 2nd friend is rejected with 409.
+    bob_join = env.as_user("bob").get(f"/arcade/bo1/rooms/{code}")
+    assert bob_join.status_code == 200
+    assert bob_join.json()["total_human_players"] == 4
+    assert env.as_user("cara").get(f"/arcade/bo1/rooms/{code}").status_code == 409
+
+    # Bob cannot raise local_players to 2 while Alice holds 3 seats (3 + 2 > 4).
+    assert env.as_user("bob").post(f"/arcade/bo1/rooms/{code}/ready", json={"local_players": 2}).status_code == 409
+
+    # Alice lowers to 2 local players -> Bob can now take 2 local players (2 + 2 = 4).
+    alice_two = env.as_user("alice").post(f"/arcade/bo1/rooms/{code}/ready", json={"local_players": 2})
+    assert alice_two.status_code == 200
+    assert alice_two.json()["total_human_players"] == 3
+    bob_two = env.as_user("bob").post(f"/arcade/bo1/rooms/{code}/ready", json={"local_players": 2})
+    assert bob_two.status_code == 200
+    assert bob_two.json()["total_human_players"] == 4
+    assert {m["user_id"]: m["local_players"] for m in bob_two.json()["members"]} == {"alice": 2, "bob": 2}
+
+    # Host cannot shrink max_players below total_human_players.
+    assert env.as_user("alice").patch(f"/arcade/bo1/rooms/{code}", json={"max_players": 3}).status_code == 409

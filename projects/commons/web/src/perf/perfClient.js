@@ -5,6 +5,8 @@ import {buildSha} from './incident.js';
 const OUTBOX = 'cozy.perf.outbox.v1';
 // The pages with a strict connect-src. Their events wait in storage for the next page that may send.
 const SILENT = ['credentials', 'fridge'];
+// Canvas screen previews freeze the clock and mount synthetic failure states, so they must never emit or queue Perf events.
+const isCanvas = () => documentKind(window.location.pathname) === 'canvas' || Boolean(window.location.search?.includes('__canvas_fixture='));
 
 // The entry chunk holds this file for the chunk error screen, so what only load reports need is in perfReports.js.
 export function createSender(endpoint) {
@@ -22,7 +24,7 @@ export function createSender(endpoint) {
     on: Boolean(endpoint),
     useTickets(source) { ticketSource = source; },
     emit(event) {
-      if (!endpoint) return;
+      if (!endpoint || isCanvas()) return;
       try {
         // The client keeps the newest 20 whatever they are, so without a network a good load makes room for a failure.
         const held = waiting();
@@ -35,14 +37,14 @@ export function createSender(endpoint) {
     },
     flush() {
       try {
-        if (endpoint && waiting().length) void connect().flush();
+        if (endpoint && !isCanvas() && waiting().length) void connect().flush();
       } catch {
         // Telemetry never disrupts the page.
       }
     },
     // A page that closes has no time to wait for a ticket. What is kept still goes again later, and counts once.
     leave() {
-      if (!endpoint || SILENT.includes(documentKind(window.location.pathname))) return;
+      if (!endpoint || isCanvas() || SILENT.includes(documentKind(window.location.pathname))) return;
       try {
         const events = waiting().slice(-4);
         const pack = () => JSON.stringify({v: 1, events});

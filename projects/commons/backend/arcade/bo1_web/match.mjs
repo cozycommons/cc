@@ -5,10 +5,12 @@ import {
 import { checkpointRound, ruleCommands, rulesFromParams } from './zombies-options.mjs';
 
 const PROGRESS_KEY = 'cozy-bo1-progress';
+const RANKED_PROGRESS_KEY = 'cozy-bo1-ranked-progress';
 const SEEN_INTROS_KEY = 'cozy-bo1-seen-intros';
 const SOLO_RUN_KEY = 'cozy-bo1-solo-run';
 const PROGRESS_FILE = 'save/progress.bin';
 const PROFILE_URL = '/arcade/bo1/profile';
+const RANKED_PROFILE_URL = '/arcade/bo1/profile/ranked';
 const NOT_SAVED = 'This session is not being saved. Your last good save is safe, and you can keep playing.';
 const RANK_MOVED = 'Your rank changed in another tab or on another device. Go back to the lobby to see it.';
 const ELSEWHERE = 'You are also playing in another tab or on another device, so rank from here is not being saved.';
@@ -126,20 +128,66 @@ function resumeFromParams(asked, map, storage) {
   return { keepsRun: true, resume: asked === '1' ? readSoloRun(storage, map) : asked };
 }
 
+function systemLinkCommands(match) {
+  const local = match?.localPlayers || 1;
+  if (local <= 1) return SYSTEM_LINK;
+  return [
+    'setclientbeingusedandprimary',
+    'xsignin',
+    'systemlink 1',
+    'splitscreen 1',
+    `party_maxlocalplayers ${local}`,
+    `splitscreen_playerCount ${local}`,
+    'exec default_systemlink.cfg',
+    'ui_mptype 1',
+    'set sv_connectTimeout 600',
+    'set cl_connectTimeout 600',
+    'set sv_timeout 60',
+    'set cl_timeout 600',
+  ];
+}
+
+function zombiesLinkCommands(match) {
+  const local = match?.localPlayers || 1;
+  if (local <= 1) return ZOMBIES_LINK;
+  return [
+    'setclientbeingusedandprimary',
+    'xsignin',
+    'systemlink 1',
+    'splitscreen 1',
+    `party_maxlocalplayers ${local}`,
+    `splitscreen_playerCount ${local}`,
+    'exec default_systemlink.cfg',
+    'set sv_connectTimeout 600',
+    'set cl_connectTimeout 600',
+    ...LOADING_TIMEOUTS,
+  ];
+}
+
+function localPlayersFromParams(params) {
+  const raw = Math.trunc(Number(params.get('local_players'))) || 0;
+  if (raw > 1) return Math.min(MAX_ZOMBIES_PLAYERS, raw);
+  if (params.get('splitscreen') === '1') return 2;
+  return 1;
+}
+
 export function matchFromParams(params, storage = null) {
   const kind = params.get('match');
+  const localPlayers = localPlayersFromParams(params);
+  const withLocal = localPlayers > 1 ? { localPlayers } : {};
   if (params.get('mode') === 'zm') {
-    const players = Math.min(MAX_ZOMBIES_PLAYERS, Math.trunc(Number(params.get('players'))) || 0);
+    const requestedPlayers = Math.trunc(Number(params.get('players'))) || 0;
+    const players = Math.min(MAX_ZOMBIES_PLAYERS, localPlayers > 1 ? Math.max(requestedPlayers, localPlayers) : requestedPlayers);
     if (players < 1 || !(kind === 'host' || (kind === 'join' && players > 1))) return null;
-    const alone = players === 1 && params.get('friends') !== '1';
+    const alone = (players === 1 || (localPlayers > 1 && players <= localPlayers && kind === 'host')) && params.get('friends') !== '1';
     const asked = params.get('map') || '';
     const map = ZOMBIES_MAP.test(asked) ? asked : 'zombie_theater';
-    if (!alone) return { zombies: true, kind, map, players };
+    if (!alone) return { zombies: true, kind, map, players, ...withLocal };
     const rules = rulesFromParams(params, map);
     const withRules = rules.length ? { rules } : resumeFromParams(params.get('resume'), map, storage);
     const skipParam = params.get('skip_intro');
-    if (skipParam === '1' || skipParam === '0') return { solo: true, map, skipIntro: skipParam === '1', ...withRules };
-    return { solo: true, map, ...withRules };
+    if (skipParam === '1' || skipParam === '0') return { solo: true, map, skipIntro: skipParam === '1', ...withRules, ...withLocal };
+    return { solo: true, map, ...withRules, ...withLocal };
   }
   if (params.get('mode') !== 'mp' || !['host', 'join', 'classes', 'prestige'].includes(kind)) return null;
   if (kind === 'prestige') return { kind, map: '', from: wholeNumber(params.get('from')), rev: wholeNumber(params.get('rev')) };
@@ -147,7 +195,7 @@ export function matchFromParams(params, storage = null) {
   const gametype = params.get('gametype') || 'tdm';
   const difficulty = params.get('bot_difficulty') || 'normal';
   const whole = (name, low, high) => Math.max(low, Math.min(high, Math.trunc(Number(params.get(name))) || low));
-  const players = whole('players', 1, MAX_PLAYERS);
+  const players = Math.max(whole('players', 1, MAX_PLAYERS), localPlayers);
   return {
     kind,
     map: NAME.test(map) ? map : 'mp_nuked',
@@ -155,6 +203,7 @@ export function matchFromParams(params, storage = null) {
     difficulty: DIFFICULTIES.has(difficulty) ? difficulty : 'normal',
     bots: whole('bots', 0, MAX_PLAYERS - players),
     players,
+    ...withLocal,
   };
 }
 
@@ -167,15 +216,14 @@ export function botTeams({ bots, players, gametype }) {
   return { friends, enemies: bots + players - friends };
 }
 
-// With no number the game fills the teams by itself.
-const botWords = ({ bots }) => (bots ? `${bots} bot${bots === 1 ? '' : 's'}` : 'with bots');
+const botWords = ({ bots }) => (bots ? `${bots} bot${bots === 1 ? '' : 's'}` : 'no bots');
 
 export const matchLine = (match) => [mapName(match.map), modeName(match.gametype), botWords(match)].filter(Boolean).join(', ');
 
 export function hostCommands(match) {
   const { friends, enemies } = botTeams(match);
   return [
-    ...SYSTEM_LINK,
+    ...systemLinkCommands(match),
     `ui_gametype ${match.gametype}`,
     `g_gametype ${match.gametype}`,
     ...COMBAT_TRAINING,
@@ -221,9 +269,18 @@ const holdsNothing = (text) => isBlank(readProgress({ getItem: () => text }));
 // The browser copy is newer only while it still carries the account's revision, or while the account still holds what this
 // browser last sent. Otherwise another device played since.
 // A save the game cannot have reached from the last good ones by playing is never written.
-export async function openProgress({ storage, token = '', say = () => {}, report = () => {}, request = (options) => fetch(PROFILE_URL, options) }) {
+export async function openProgress({
+  storage,
+  token = '',
+  ranked = false,
+  profileUrl = ranked ? RANKED_PROFILE_URL : PROFILE_URL,
+  storagePrefix = ranked ? RANKED_PROGRESS_KEY : PROGRESS_KEY,
+  say = () => {},
+  report = () => {},
+  request = (options) => fetch(profileUrl, options),
+}) {
   const headers = { 'x-profile-token': token };
-  let key = PROGRESS_KEY;
+  let key = storagePrefix;
   let rev = null;
   let uploaded = '';
   let inAccount = null;
@@ -252,11 +309,11 @@ export async function openProgress({ storage, token = '', say = () => {}, report
     const saved = await reply.json();
     return { ...saved, text: saved.files?.[PROGRESS_FILE] || '' };
   };
-  const keyOf = `${PROGRESS_KEY}:key:${signedInAs(token)}`;
+  const keyOf = `${storagePrefix}:key:${signedInAs(token)}`;
   if (token) {
     try {
       const saved = await account();
-      key = `${PROGRESS_KEY}:${saved.user_key}`;
+      key = `${storagePrefix}:${saved.user_key}`;
       put(keyOf, key);
       rev = saved.rev;
       uploaded = holdsNothing(saved.text) ? '' : saved.text;
@@ -421,7 +478,7 @@ function commandRunner(game) {
 
 export function zombiesHostCommands(match) {
   return [
-    ...ZOMBIES_LINK,
+    ...zombiesLinkCommands(match),
     'xblive_rankedmatch 0',
     'party_timerVisible 0',
     `set ui_mapname ${match.map}`,
@@ -540,7 +597,7 @@ async function runZombiesRoom(game, match, { score, say, sleep, running }) {
       ZOMBIES_START.forEach(run);
     } else if (inMenus()) {
       if (!kept) {
-        ZOMBIES_LINK.forEach(run);
+        zombiesLinkCommands(match).forEach(run);
         say('looking for the host');
       }
       let refused = false;
@@ -630,7 +687,19 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
     else if (line !== written && (!line || checkpointRound(line, match.map))) writeSoloRun(storage, match.map, line);
     written = line;
   };
+  const splitscreenSetup = () => {
+    const local = match.localPlayers || 1;
+    if (local <= 1) return;
+    [
+      'splitscreen 1',
+      'systemlink 0',
+      `party_maxlocalplayers ${local}`,
+      `splitscreen_playerCount ${local}`,
+      'exec default_splitscreen.cfg',
+    ].forEach(run);
+  };
   ruleCommands(match.rules, match.map).forEach(run);
+  splitscreenSetup();
   if (match.resume) run(`set bo1zm_resume ${match.resume}`);
   run(`map ${match.map}`);
   bootMark('map-sent', match.map);
@@ -667,6 +736,7 @@ async function runZombiesAlone(game, match, { score, say, sleep, running, storag
     score.close();
     const fromMenus = settled > 0;
     ruleCommands(match.rules, match.map).forEach(run);
+    if (fromMenus) splitscreenSetup();
     run(fromMenus ? `map ${match.map}` : 'fast_restart');
     say('starting a new game');
     playing = 0;
@@ -713,7 +783,22 @@ async function runPrestige({ game, match, progress, run, read, save, sleep }) {
   return { problem: `You are Prestige ${match.from + 1} in this browser, but your account could not be reached. It is sent the next time you play here.` };
 }
 
-export async function runMatch(game, match, { progress, after = NO_PANEL, results = NO_RESULTS, score = NO_SCORE, say = () => {}, sleep = pause, running = () => true, storage = null, pressSkip = null, bootMark = () => {}, thawing = nothing }) {
+export async function runMatch(game, match, {
+  progress,
+  after = NO_PANEL,
+  results = NO_RESULTS,
+  score = NO_SCORE,
+  say = () => {},
+  sleep = pause,
+  running = () => true,
+  storage = null,
+  pressSkip = null,
+  bootMark = () => {},
+  thawing = nothing,
+  roomState = null,
+  prefetchMap = null,
+  onModeChange = null,
+}) {
   const run = commandRunner(game);
   if (match.solo) return runZombiesAlone(game, match, { score, say, sleep, running, storage, pressSkip, bootMark, thawing });
   if (match.zombies) {
@@ -743,9 +828,11 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
   }
   if (!game._rex_bo1_progress_version()) say('your rank did not load, so this match will not count');
 
+  let current = { ...match };
+  let prefetchedMap = current.map;
   const host = () => {
-    hostCommands(match).forEach(run);
-    say(matchLine(match));
+    hostCommands(current).forEach(run);
+    say(matchLine(current));
   };
   // A friend plays what the host started, which can differ from what the lobby said. The game's setting counts for a friend
   // once it is seen to follow the host.
@@ -756,13 +843,58 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
     const gametype = readDvar(game, 'g_gametype');
     follows ||= Boolean(typeBefore && gametype && gametype !== typeBefore);
     return {
-      map: MULTIPLAYER_MAP.test(map) ? map : match.map,
-      gametype: follows && modeName(gametype) ? gametype : match.gametype,
+      map: MULTIPLAYER_MAP.test(map) ? map : current.map,
+      gametype: follows && modeName(gametype) ? gametype : current.gametype,
     };
+  };
+  const syncRoom = async () => {
+    if (!roomState) return false;
+    let latestRoom;
+    try {
+      latestRoom = await roomState();
+    } catch {
+      return false;
+    }
+    if (!latestRoom || typeof latestRoom !== 'object') return false;
+    const s = latestRoom.settings || latestRoom;
+    const nextMode = latestRoom.mode || s.mode || 'mp';
+    if (nextMode !== 'mp') {
+      say('switching to Zombies');
+      after.close();
+      await progress.upload();
+      onModeChange?.(latestRoom);
+      return true;
+    }
+    const nextMap = MULTIPLAYER_MAP.test(s.map || '') ? s.map : current.map;
+    const nextGametype = NAME.test(s.gametype || '') && modeName(s.gametype) ? s.gametype : current.gametype;
+    const rawDifficulty = s.bot_difficulty || s.difficulty;
+    const nextDifficulty = DIFFICULTIES.has(rawDifficulty) ? rawDifficulty : current.difficulty;
+    const rawPlayers = Number(latestRoom.total_human_players ?? s.players);
+    const nextPlayers = Number.isFinite(rawPlayers) && rawPlayers >= 1
+      ? Math.max(current.localPlayers || 1, Math.min(MAX_PLAYERS, Math.trunc(rawPlayers)))
+      : current.players;
+    const nextBots = typeof s.bots === 'number' && Number.isFinite(s.bots)
+      ? Math.max(0, Math.min(MAX_PLAYERS - nextPlayers, Math.trunc(s.bots)))
+      : current.bots;
+    const changed = nextMap !== current.map
+      || nextGametype !== current.gametype
+      || nextBots !== current.bots
+      || nextDifficulty !== current.difficulty
+      || nextPlayers !== current.players;
+    if (changed) {
+      current = { ...current, map: nextMap, gametype: nextGametype, bots: nextBots, difficulty: nextDifficulty, players: nextPlayers };
+      if (nextMap !== prefetchedMap) {
+        prefetchedMap = nextMap;
+        prefetchMap?.(nextMap);
+      }
+      after.nextMatch?.(current);
+      say(`next match: ${matchLine(current)}`);
+    }
+    return false;
   };
   const join = (text) => {
     typeBefore = null;
-    [...SYSTEM_LINK, ...COMBAT_TRAINING].forEach(run);
+    [...systemLinkCommands(match), ...COMBAT_TRAINING].forEach(run);
     game._rex_bo1_join_begin();
     say(text);
   };
@@ -842,6 +974,7 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
         playing = true;
         before = latest;
         played = playedNow();
+        bootMark('in-game', played.map);
         result = results.start(played);
         heard = 0;
         quiet = 0;
@@ -873,8 +1006,10 @@ export async function runMatch(game, match, { progress, after = NO_PANEL, result
       report();
       progress.upload();
       after.open(match.kind === 'host' ? (NEXT_MATCH_CHECKS * CHECK_MS) / 1000 : null);
-    } else if (resting && saved) {
-      report();
+      if (await syncRoom()) return;
+    } else if (resting) {
+      if (saved) report();
+      if (await syncRoom()) return;
     }
     if (match.kind === 'join') {
       if (game._rex_bo1_join_searching()) continue;

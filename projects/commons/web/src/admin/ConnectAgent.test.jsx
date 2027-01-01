@@ -16,18 +16,20 @@ let accounts;
 let answers;
 let named;
 let allowed;
+let pool;
 
 beforeEach(() => {
   accounts = [];
   answers = [];
   named = [];
   allowed = false;
+  pool = false;
   adminRequest.mockReset();
   adminRequest.mockImplementation(async (path, options) => {
     if (path === '/session') return { id: 'admin' };
-    if (path === '/test-accounts') return { test_accounts: accounts };
-    if (options?.method === 'POST') { answers.push(options.body); return { labels: ['Agent'] }; }
-    if (path === '/test-connects/ABCD-2345') return { code: 'ABCD-2345', name: 'Studio Mac', accounts: named, allowed };
+    if (path === '/test-accounts') return { test_accounts: accounts, pools: [] };
+    if (options?.method === 'POST') { answers.push(options.body); return { labels: pool ? [] : ['Agent'] }; }
+    if (path === '/test-connects/ABCD-2345') return { code: 'ABCD-2345', name: 'Studio Mac', pool, accounts: named, allowed };
     throw Object.assign(new Error('This request has expired. Ask your agent for a new link.'), { status: 404 });
   });
 });
@@ -90,4 +92,20 @@ it('says so when the link was allowed already', async () => {
   allowed = true;
   visit('ABCD-2345');
   expect(await screen.findByRole('heading', { name: 'Allowed' })).toBeInTheDocument();
+});
+
+it('shows the pool approval screen when connecting a fungible pool', async () => {
+  pool = true;
+  accounts = [{ id: 'a', label: 'Agent', opens_everything: true }, { id: 'b', label: 'Kids tester', opens_everything: false }];
+  visit('ABCD-2345');
+  expect(await screen.findByRole('heading', { name: 'Allow “Studio Mac” to manage fungible test accounts?' })).toBeInTheDocument();
+  expect(screen.getByText('Create, reuse and sign into up to 20 isolated test accounts')).toBeInTheDocument();
+  expect(screen.getByText('Read all your Fridge files (read-only)')).toBeInTheDocument();
+  expect(screen.getByText('Change your files, use your real account or become an admin')).toBeInTheDocument();
+  expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+  const allowButton = screen.getByRole('button', { name: 'Allow' });
+  expect(allowButton).toHaveAttribute('data-agent-confirm', 'Let Studio Mac manage fungible test accounts');
+  fireEvent.click(allowButton);
+  expect(await screen.findByRole('heading', { name: 'Allowed' })).toBeInTheDocument();
+  expect(answers).toEqual([{ allow: true }]);
 });
