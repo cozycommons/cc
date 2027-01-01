@@ -122,6 +122,25 @@ describe('Sous vide', () => {
     expect(kitchen()).toContain('in the bath now');
   });
 
+  it('names the steak by its cut and lets you boop it, the cat and the circulator', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => PLAN })));
+    await act(async () => { render(<SousVideApp />); });
+    expect(screen.getByText('Bonelloni Ribeyoni')).toBeInTheDocument();
+    await pick('Filet');
+    expect(screen.getByText('Filetto Smolini')).toBeInTheDocument();
+    const kitchen = screen.getByRole('img', { name: /pixel kitchen/ });
+    kitchen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 224 });
+    const boop = (x, y) => fireEvent(kitchen, new MouseEvent('pointerup', { bubbles: true, clientX: x * 2, clientY: y * 2 }));
+    boop(42, 58);
+    expect(screen.getByText('bro??')).toBeInTheDocument();
+    boop(42, 58);
+    expect(screen.getByText('occupied')).toBeInTheDocument();
+    boop(135, 92);
+    expect(screen.getByText('i’m off the clock')).toBeInTheDocument();
+    boop(76, 45);
+    expect(screen.getByText('blub')).toBeInTheDocument();
+  });
+
   it('formats temperatures, thickness and durations for a US kitchen', () => {
     expect([fmtF(54.5), fmtInches(38), fmtMinutes(18.8), fmtMinutes(152)]).toEqual(['130°F', '1.5″', '19 min', '2 h 32']);
     expect([0.4, 1.6, 9.5, 14.7, 30].map(fmtDepth)).toEqual(['none', '1/16″', '⅜″', '9/16″', '1 3/16″']);

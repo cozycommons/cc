@@ -1,8 +1,6 @@
 /* The poke game: one thing to do per screen, big enough for greasy thumbs. The sous vide page's
    vivid pixel palette, with everything squared off: boxes get a 3px ink outline made of shadows,
    which leaves their corners notched like a sprite's. */
-/* Jersey 10, SIL Open Font License (fonts/jersey-10-OFL.txt). Chosen because a 5, an S and an 8 stay apart. */
-@font-face{font-family:"Jersey 10";font-display:swap;src:url("./fonts/jersey-10.woff2") format("woff2")}
 .pk{--pk-font:"Jersey 10",var(--sans,system-ui);
   --pk-box:0 -3px 0 var(--sv-ink),0 3px 0 var(--sv-ink),-3px 0 0 var(--sv-ink),3px 0 0 var(--sv-ink);
   --pk-lit:inset 0 3px 0 rgb(255 255 255/.4);--pk-step:steps(3,end)}

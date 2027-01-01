@@ -12,6 +12,7 @@ const artwork = new Set([
   'projects/commons/web/src/components/CozyMascot.jsx',
   'projects/commons/web/src/projects/ProjectIcons.jsx',
   'projects/commons/web/src/chefs/pixelFood.js',
+  'projects/commons/web/src/sousvide/buddy.js',
   'projects/commons/web/src/sousvide/PixelKitchen.jsx',
   'projects/commons/web/src/sousvide/Sprites.jsx',
   'projects/commons/web/src/trips/doodles.jsx',

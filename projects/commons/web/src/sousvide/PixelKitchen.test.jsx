@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  barColor, drawKitchen, liveAt, minuteAt, painter, peaksAt, pointAt, sceneAt, storyAt, tempAt, timeline,
+  barColor, drawKitchen, formAt, liveAt, minuteAt, painter, peaksAt, pointAt, sceneAt, storyAt, tempAt, timeline,
 } from './PixelKitchen.jsx';
 
 const trace = [
@@ -94,5 +94,26 @@ describe('PixelKitchen', () => {
         crust: 1, hot: true, done: scene === 'rest' });
     }
     expect(calls.every(([x, y, w, h]) => x >= 0 && y >= 0 && x + w <= 200 && y + h <= 112)).toBe(true);
+  });
+
+  it('evolves the steak as the center warms, then in the pan, then on the board', () => {
+    expect([0, 10, 30, 59, 60.5, 62].map((t) => formAt(layered, t, 45))).toEqual([0, 0, 1, 2, 3, 4]);
+    expect(formAt([{ min: 0, phase: 'bath', core: 5, mid: 5, surface: 5 }], 0, 45)).toBe(0); // no plan yet
+  });
+
+  it('draws every form of the steak inside the picture', () => {
+    for (const form of [0, 1, 2, 3, 4]) {
+      for (let tick = 0; tick < 3000; tick += 83) {
+        for (const extra of [{ flash: 1 }, { squash: true, cat: true, stick: true }]) {
+          const out = [];
+          const px = (x, y, w, h) => { if (!(x >= 0 && y >= 0 && x + w <= 200 && y + h <= 112)) out.push([x, y, w, h]); };
+          drawKitchen({ px, text: () => {} }, {
+            scene: form < 3 ? 'bath' : form === 3 ? 'sear' : 'rest', buddy: { form, flash: 0, ...extra }, peaks: Array(24).fill(50),
+            bathF: 130, t: 60, tick, marbling: [[3, 3]], coreF: 120, targetF: 130, crust: 0.5, hot: false,
+          });
+          expect(out).toEqual([]);
+        }
+      }
+    }
   });
 });
