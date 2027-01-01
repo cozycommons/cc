@@ -40,6 +40,7 @@ from supabase_jwt import (
     VerificationUnavailable,
     _http_fetch_jwks,
 )
+from tests.backend_sources import production_modules
 from tests.jwt_helpers import JwtTestIssuer, TEST_SUPABASE_URL, _public_jwk
 from tests.routed_app import routed_app
 
@@ -862,9 +863,7 @@ def test_no_sensitive_mutating_route_uses_local_current_user():
             continue
         if not (route.methods & mutating_methods):
             continue
-        if _has_dep(route.dependant, current_user) and not (
-            _has_dep(route.dependant, current_user_live) or _has_dep(route.dependant, current_user_live_arcade)
-        ):
+        if _has_dep(route.dependant, current_user) and not _has_dep(route.dependant, current_user_live):
             for method in sorted(route.methods & mutating_methods):
                 violations.append((method, path))
 
@@ -1075,6 +1074,20 @@ def test_sensitive_routes_are_wired_to_current_user_live():
     signed_in_routes = {(method, path) for path, route in _iter_api_routes(app.routes)
                         if _has_dep(route.dependant, current_user) for method in route.methods}
     assert {("POST", "/arcade/perf-ticket"), ("POST", "/arcade/telemetry/load")} <= signed_in_routes
+
+
+def test_arcade_test_account_bypass_stays_confined_to_expected_modules():
+    """Whole-app guardrail: no other backend module may reference the Arcade test-account bypass."""
+    expected = {
+        "arcade/bo1_fridge.py",
+        "arcade/routes.py",
+        "commons_account/routes.py",
+    }
+    for symbol in ("current_user_live_arcade", "allow_test_accounts"):
+        modules = {module for module, _tree in production_modules(symbol)}
+        assert modules == expected, (
+            f"{symbol} must appear only in {sorted(expected)}, found {sorted(modules)}"
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -78,8 +78,13 @@ Test accounts made before this setting existed have it off.
 - **Separate identity:** every test account has its own `auth.users` row and a
   synthetic `@testers.cozycommons.invalid` address. It cannot sign in as a real person.
 - **Hard privilege ceiling:** test accounts are left out of `public.commons_accounts`
-  and refused by `require_admin` and `require_live_user`. They cannot become admins,
-  manage connected accounts, approve devices or share files.
+  and refused by `require_admin`, `current_user_live`, and default `require_live_user`
+  on every credential, OAuth, admin, vault, and share-link route. They cannot become
+  admins, manage connected accounts, approve devices or share files. The only exception
+  is two live-verified Arcade token routes, `POST /arcade/web-profiles/{game_id}/token`
+  and `POST /arcade/bo1/fridge/token` (`current_user_live_arcade` /
+  `require_live_user(..., allow_test_accounts=True)`), which mint short-lived signed
+  tokens scoped to the test account's Arcade gameplay and read-only BO1 Fridge stream.
 - **Read-only:** `commons_test_accounts.opens_everything` and `fridge_library_grants`
   only let an account read and stream. They reach the owner's own libraries, never
   libraries other people shared with the owner.
@@ -92,6 +97,8 @@ Test accounts made before this setting existed have it off.
   request and have the exact same privilege ceiling as individual test accounts (up to 20
   isolated synthetic accounts, read-only Fridge access, never admin or real-user access).
   Disconnecting a computer or pool stops its new sign-ins immediately. A session it
-  already opened lasts until it ends on its own, so delete the test account to cut off
-  everything at once. That stops its keys, links, shares and Auth user. Demoting the
-  owner revokes all their test accounts and pool keys immediately.
+  already opened lasts until it ends on its own, so delete the test account to stop
+  new sign-ins and revoke its Supabase session, keys, links, shares and Auth user.
+  Any already-issued short-lived signed Arcade tokens (`wp.` / `bo1f.`) expire
+  naturally without granting access to non-Arcade data. Demoting the owner revokes
+  all their test accounts and pool keys immediately.
