@@ -11,6 +11,57 @@ export const PRIMARY_WEAPONS = [
   'MP5K',
 ];
 
+export const WEAPON_STAT_ROWS = [
+  { key: 'damage', label: 'Damage' },
+  { key: 'accuracy', label: 'Accuracy' },
+  { key: 'range', label: 'Range' },
+  { key: 'fireRate', label: 'Fire Rate' },
+  { key: 'mobility', label: 'Mobility' },
+];
+
+export const PRIMARY_WEAPON_SPECS = {
+  ACR: {
+    weaponClass: 'Assault Rifle',
+    shortClass: 'AR',
+    stats: { damage: 64, accuracy: 92, range: 78, fireRate: 74, mobility: 66 },
+  },
+  Intervention: {
+    weaponClass: 'Sniper Rifle',
+    shortClass: 'SNIPER',
+    stats: { damage: 96, accuracy: 94, range: 96, fireRate: 24, mobility: 48 },
+  },
+  UMP45: {
+    weaponClass: 'SMG',
+    shortClass: 'SMG',
+    stats: { damage: 72, accuracy: 70, range: 64, fireRate: 68, mobility: 88 },
+  },
+  'SCAR-H': {
+    weaponClass: 'Assault Rifle',
+    shortClass: 'AR',
+    stats: { damage: 82, accuracy: 78, range: 76, fireRate: 62, mobility: 64 },
+  },
+  FAMAS: {
+    weaponClass: 'Assault Rifle',
+    shortClass: 'AR',
+    stats: { damage: 78, accuracy: 86, range: 82, fireRate: 80, mobility: 66 },
+  },
+  M4A1: {
+    weaponClass: 'Assault Rifle',
+    shortClass: 'AR',
+    stats: { damage: 66, accuracy: 82, range: 74, fireRate: 82, mobility: 68 },
+  },
+  'TAR-21': {
+    weaponClass: 'Assault Rifle',
+    shortClass: 'AR',
+    stats: { damage: 80, accuracy: 68, range: 72, fireRate: 78, mobility: 68 },
+  },
+  MP5K: {
+    weaponClass: 'SMG',
+    shortClass: 'SMG',
+    stats: { damage: 66, accuracy: 62, range: 50, fireRate: 86, mobility: 92 },
+  },
+};
+
 export const ATTACHMENTS = [
   'Red Dot Sight',
   'FMJ',
@@ -20,6 +71,15 @@ export const ATTACHMENTS = [
   'Holographic',
 ];
 
+export const ATTACHMENT_SPECS = {
+  'Red Dot Sight': { summary: '+ACC', deltas: { accuracy: 8 } },
+  FMJ: { summary: '+DMG', deltas: { damage: 10 } },
+  Silencer: { summary: '-RNG · Stealth', deltas: { range: -14 } },
+  'Extended Mags': { summary: '-MOB · +Ammo', deltas: { mobility: -6 } },
+  Thermal: { summary: '+RNG / -MOB', deltas: { range: 12, mobility: -8 } },
+  Holographic: { summary: '+ACC / +DMG', deltas: { accuracy: 6, damage: 4 } },
+};
+
 export const SECONDARIES = [
   'SPAS-12',
   'Desert Eagle',
@@ -27,6 +87,14 @@ export const SECONDARIES = [
   'M93 Raffica',
   'AA-12',
 ];
+
+export const SECONDARY_CLASSES = {
+  'SPAS-12': 'Shotgun',
+  'Desert Eagle': 'Handgun',
+  G18: 'Machine Pistol',
+  'M93 Raffica': 'Burst Pistol',
+  'AA-12': 'Auto Shotgun',
+};
 
 export const EQUIPMENT_OPTIONS = [
   'Semtex',
@@ -55,6 +123,62 @@ export const PERK_3_OPTIONS = [
   'Steady Aim',
   'SitRep',
 ];
+
+export const PERK_TIERS = [
+  {
+    field: 'perk1',
+    slotLabel: 'Perk 1',
+    tier: 'blue',
+    options: [
+      { id: 'Sleight of Hand', desc: 'Faster reload' },
+      { id: 'Marathon', desc: 'Unlimited sprint' },
+      { id: 'Scavenger', desc: 'Resupply ammo' },
+      { id: 'Bling', desc: 'Dual attachments' },
+    ],
+  },
+  {
+    field: 'perk2',
+    slotLabel: 'Perk 2',
+    tier: 'red',
+    options: [
+      { id: 'Stopping Power', desc: '+Bullet damage' },
+      { id: 'Cold-Blooded', desc: 'Stealth vs air' },
+      { id: 'Lightweight', desc: 'Faster sprint' },
+      { id: 'Hardline', desc: '-1 killstreak' },
+    ],
+  },
+  {
+    field: 'perk3',
+    slotLabel: 'Perk 3',
+    tier: 'gold',
+    options: [
+      { id: 'Commando', desc: 'Melee lunge' },
+      { id: 'Ninja', desc: 'Silent steps' },
+      { id: 'Steady Aim', desc: 'Tighter hipfire' },
+      { id: 'SitRep', desc: 'Spot explosives' },
+    ],
+  },
+];
+
+export function getPrimaryWeaponSpec(weaponName) {
+  return PRIMARY_WEAPON_SPECS[weaponName] || PRIMARY_WEAPON_SPECS.ACR;
+}
+
+export function getAttachmentSpec(attachmentName) {
+  return ATTACHMENT_SPECS[attachmentName] || { summary: '', deltas: {} };
+}
+
+export function computeWeaponStats(weaponName, attachmentName) {
+  const spec = getPrimaryWeaponSpec(weaponName);
+  const { deltas } = getAttachmentSpec(attachmentName);
+  return WEAPON_STAT_ROWS.map(({ key, label }) => {
+    const base = spec.stats[key] ?? 50;
+    const rawDelta = deltas[key] ?? 0;
+    const total = Math.max(0, Math.min(100, base + rawDelta));
+    const delta = total - base;
+    return { key, label, base, delta, total };
+  });
+}
 
 export const DEFAULT_CLASSES = [
   {

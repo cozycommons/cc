@@ -301,15 +301,18 @@ describe('Mw2Lobby', () => {
     serve(makeRoom(true));
     const navigateTo = open('/arcade/mw2');
 
-    // 1. Create a Class
+    // 1. Create a Class (Zero <select>s — Gunsmith visual board)
     fireEvent.click(await screen.findByRole('tab', { name: 'Create a Class' }));
     const classPanel = await screen.findByRole('region', { name: 'Create a Class' });
+    expect(classPanel.querySelectorAll('select')).toHaveLength(0);
     expect(within(classPanel).getByText('Saved in this browser only. Does not change your in-game class or killstreaks.')).toBeInTheDocument();
 
-    // Switch to Class 2 (Sniper) and tweak primary + perk
+    // Switch to Class 2 (Sniper) and tweak primary + perk via visual selector chips/cards
     fireEvent.click(within(classPanel).getByRole('button', { name: /Class 2/i }));
-    fireEvent.change(within(classPanel).getByLabelText('Primary Weapon'), { target: { value: 'UMP45' } });
-    fireEvent.change(within(classPanel).getByLabelText('Perk 3'), { target: { value: 'Ninja' } });
+    const primaryGroup = within(classPanel).getByRole('group', { name: 'Primary Weapon' });
+    fireEvent.click(within(primaryGroup).getByRole('button', { name: /UMP45/i }));
+    const perk3Group = within(classPanel).getByRole('group', { name: 'Perk 3' });
+    fireEvent.click(within(perk3Group).getByRole('button', { name: /Ninja/i }));
 
     // 2. Killstreaks (Pick 3)
     fireEvent.click(screen.getByRole('tab', { name: 'Killstreaks' }));
@@ -573,5 +576,145 @@ describe('Mw2Lobby', () => {
     expect(within(roster).getByText('In Game')).toBeInTheDocument();
     expect(within(roster).getByText('Ready')).toBeInTheDocument();
     expect(within(roster).getByText('Lobby')).toBeInTheDocument();
+  });
+
+  it('wires all 16/16 unique map preview artworks with zero duplicates', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Map & Mode' }));
+    const mapGroup = await screen.findByRole('radiogroup', { name: 'Map' });
+    const imgs = [...mapGroup.querySelectorAll('img.mw2-map-thumb')].map((el) => el.getAttribute('src'));
+    expect(imgs).toHaveLength(16);
+    expect(new Set(imgs).size).toBe(16);
+  });
+
+  it('renders Gunsmith weapon blueprint stat bars, live attachment deltas, and Blue/Red/Gold perk cards with zero selects', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Create a Class' }));
+    const classPanel = await screen.findByRole('region', { name: 'Create a Class' });
+    expect(classPanel.querySelectorAll('select')).toHaveLength(0);
+
+    const statsList = within(classPanel).getByRole('list', { name: 'Primary weapon stats' });
+    const statItems = within(statsList).getAllByRole('listitem');
+    expect(statItems).toHaveLength(5);
+
+    // Default Class 1: ACR + Red Dot Sight (+8 Accuracy)
+    const accRow = statsList.querySelector('[data-stat="accuracy"]');
+    expect(accRow).toHaveAttribute('data-delta', '8');
+    expect(accRow).toHaveAttribute('data-total', '100');
+
+    // Switch attachment to FMJ (+10 Damage)
+    const attachGroup = within(classPanel).getByRole('group', { name: 'Attachment' });
+    fireEvent.click(within(attachGroup).getByRole('button', { name: /FMJ/i }));
+    const dmgRow = statsList.querySelector('[data-stat="damage"]');
+    expect(dmgRow).toHaveAttribute('data-delta', '10');
+    expect(dmgRow.querySelector('.mw2-stat-delta-pos')).not.toBeNull();
+
+    // Switch attachment to Silencer (-14 Range)
+    fireEvent.click(within(attachGroup).getByRole('button', { name: /Silencer/i }));
+    const rngRow = statsList.querySelector('[data-stat="range"]');
+    expect(rngRow).toHaveAttribute('data-delta', '-14');
+    expect(rngRow.querySelector('.mw2-stat-delta-neg')).not.toBeNull();
+
+    // Verify Blue / Red / Gold perk tiers and selection
+    const perk1Btn = within(within(classPanel).getByRole('group', { name: 'Perk 1' })).getByRole('button', { name: /Marathon/i });
+    const perk2Btn = within(within(classPanel).getByRole('group', { name: 'Perk 2' })).getByRole('button', { name: /Cold-Blooded/i });
+    const perk3Btn = within(within(classPanel).getByRole('group', { name: 'Perk 3' })).getByRole('button', { name: /Steady Aim/i });
+    expect(perk1Btn).toHaveClass('mw2-perk-tier-blue');
+    expect(perk2Btn).toHaveClass('mw2-perk-tier-red');
+    expect(perk3Btn).toHaveClass('mw2-perk-tier-gold');
+
+    fireEvent.click(perk1Btn);
+    fireEvent.click(perk2Btn);
+    fireEvent.click(perk3Btn);
+    expect(perk1Btn).toHaveAttribute('aria-pressed', 'true');
+    expect(perk2Btn).toHaveAttribute('aria-pressed', 'true');
+    expect(perk3Btn).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('cycles maps inline on the Lobby preview card for hosts and hides cycle buttons for guests', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+
+    const preview = await screen.findByRole('region', { name: 'Selected match' });
+    expect(within(preview).getByRole('heading', { name: 'Rust' })).toBeInTheDocument();
+
+    fireEvent.click(within(preview).getByRole('button', { name: 'Next map' }));
+    expect(within(preview).getByRole('heading', { name: 'Terminal' })).toBeInTheDocument();
+    expect(within(preview).getByRole('img', { name: 'Terminal map preview' }).getAttribute('src')).toMatch(/mw2-map-terminal\.webp/);
+
+    fireEvent.click(within(preview).getByRole('button', { name: 'Previous map' }));
+    expect(within(preview).getByRole('heading', { name: 'Rust' })).toBeInTheDocument();
+
+    fireEvent.click(within(preview).getByRole('button', { name: 'Previous map' }));
+    expect(within(preview).getByRole('heading', { name: 'Invasion' })).toBeInTheDocument();
+    expect(within(preview).getByRole('img', { name: 'Invasion map preview' }).getAttribute('src')).toMatch(/mw2-map-invasion\.webp/);
+  });
+
+  it('hides inline map cycle buttons for guests in a room', async () => {
+    serve(makeRoom(false));
+    open('/arcade/mw2/mw2-a1b2c3');
+
+    const preview = await screen.findByRole('region', { name: 'Selected match' });
+    expect(within(preview).queryByRole('button', { name: 'Next map' })).toBeNull();
+    expect(within(preview).queryByRole('button', { name: 'Previous map' })).toBeNull();
+  });
+
+  it('shows Task Force 141 vs Spetsnaz factions in team modes, FFA header in Free-for-All, mini calling card on your row, and SFX toggle', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+
+    const roster = await screen.findByRole('region', { name: 'Pre-Game Lobby' });
+    expect(within(roster).getByText('Task Force 141')).toBeInTheDocument();
+    expect(within(roster).getAllByText('TF141').length).toBeGreaterThan(0);
+    expect(within(roster).getAllByText('Spetsnaz').length).toBeGreaterThan(1);
+    expect(roster.querySelector('.mw2-faction-spetsnaz .mw2-faction-name')).toHaveTextContent('Spetsnaz');
+
+    // Mini calling card applied behind your own row
+    const myRow = roster.querySelector('.mw2-roster-row.is-me');
+    expect(myRow).toHaveClass('mw2-roster-card');
+    expect(myRow).toHaveClass('mw2-card-theme-task-force');
+
+    // SFX toggle in left rail persists in localStorage
+    const nav = screen.getByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    const sfxBtn = within(nav).getByRole('button', { name: 'SFX On' });
+    expect(sfxBtn).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(sfxBtn);
+    expect(within(nav).getByRole('button', { name: 'SFX Muted' })).toHaveAttribute('aria-pressed', 'false');
+    expect(localStorage.getItem('arcade.mw2.sfx.v1')).toBe('0');
+    fireEvent.click(within(nav).getByRole('button', { name: 'SFX Muted' }));
+    expect(within(nav).getByRole('button', { name: 'SFX On' })).toHaveAttribute('aria-pressed', 'true');
+    expect(localStorage.getItem('arcade.mw2.sfx.v1')).toBe('1');
+
+    // Switch to Free-for-All and confirm FFA header replaces team split
+    fireEvent.click(screen.getByRole('tab', { name: 'Map & Mode' }));
+    const modeGroup = await screen.findByRole('radiogroup', { name: 'Game mode' });
+    fireEvent.click(within(modeGroup).getByRole('radio', { name: /Free-for-All/i }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Lobby' }));
+
+    const ffaRoster = await screen.findByRole('region', { name: 'Pre-Game Lobby' });
+    expect(within(ffaRoster).getByText('Free-for-All · Every operator for themselves')).toBeInTheDocument();
+    expect(within(ffaRoster).queryByText('Task Force 141')).toBeNull();
+  });
+
+  it('renders Killstreaks 3-slot progression track with SVG icons and all 12 Calling Card motif themes', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Killstreaks' }));
+    const streaksPanel = await screen.findByRole('region', { name: 'Killstreaks' });
+    expect(streaksPanel.querySelectorAll('.mw2-streak-connector.is-lit')).toHaveLength(2);
+    expect(streaksPanel.querySelectorAll('.mw2-streak-card svg.mw2-streak-svg')).toHaveLength(10);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Callsign' }));
+    const callsignPanel = await screen.findByRole('region', { name: 'Callsign' });
+    const titleButtons = within(within(callsignPanel).getByRole('group', { name: 'Calling card titles' })).getAllByRole('button');
+    expect(titleButtons).toHaveLength(12);
+    for (const btn of titleButtons) {
+      expect(btn.className).toMatch(/\bmw2-card-theme-[a-z0-9-]+\b/);
+    }
   });
 });
