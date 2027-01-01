@@ -1,15 +1,24 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control';
+import { PixelCanvas } from '../chefs/PixelStage.jsx';
 import SiteHeader from '../components/SiteHeader.jsx';
 import { registerPageAgent } from '../components/ui/agent.js';
-import { SprintIcon } from '../projects/ProjectIcons.jsx';
 import { READY_SECONDS, SET_HOLDS, loadSettings, planStart, runStart, saveSettings } from './starter.js';
 import { sound, unlockSound } from './sound.js';
-import '../design/commons-theme.css';
+import { drawRace } from './trackScene.js';
+import '@cozy/design-system/commons/components.css';
+import '../sousvide/sousvide.css';
+import '../chefs/poke.css';
 import './sprint.css';
 
-const CALLS = { ready: 'Get to the line', marks: 'On your marks', set: 'Set', go: 'Go' };
+const CALLS = { idle: 'Who’s fast?', ready: 'Get to the line!', marks: 'On your marks', set: 'Set', go: 'Go!' };
+const WINS = { fish: 'Fishini by a fin!', steak: 'Steakolo by a sneaker!' };
+const LOOKS = {
+  idle: 'A round pixel fish and steak in sneakers on a running track, and a sleeping cat',
+  ready: 'The fish and the steak jog to their starting lines',
+  marks: 'The fish and the steak crouch at their starting lines while the cat wakes up',
+  set: 'The fish and the steak lean over their starting lines',
+  go: 'The fish and the steak race down the track',
+};
 const seconds = (ms) => (Math.max(0, ms) / 1000).toFixed(2);
 
 function Stopwatch({ from }) {
@@ -22,6 +31,23 @@ function Stopwatch({ from }) {
     return () => cancelAnimationFrame(frame);
   }, []);
   return seconds(now - from);
+}
+
+function Tiles({ label, name, items, value, onChange }) {
+  return (
+    <div className="sv-field">
+      <span className="sp-label" aria-hidden="true">{label}</span>
+      <div className="cc-segmented sp-tiles" role="radiogroup" aria-label={label}>
+        {items.map(({ key, title, note }) => (
+          <label key={key} className="cc-segmented__item">
+            <input type="radio" className="sv-radio" name={name} checked={key === value} onChange={() => onChange(key)}
+              aria-label={note ? `${title}, ${note}` : String(title)} />
+            <span>{title}{note && <small>{note}</small>}</span>
+          </label>
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export default function SprintApp() {
@@ -100,45 +126,37 @@ export default function SprintApp() {
     reset();
   };
 
+  const scene = !active && time !== null ? 'done' : phase;
+  const winner = Math.floor((time ?? 0) / 10) % 2 ? 'steak' : 'fish';
+  const call = scene === 'done' ? WINS[winner] : CALLS[phase];
+
   return (
-    <div className="commons-theme sprint">
-      <div className="sprint-page">
-        <SiteHeader product="Sprint Start" to="/sprint" icon={<SprintIcon />} />
-        <main className="sprint-main" data-phase={phase}>
-          <h1 className="sr-only">Sprint Start</h1>
-          <div className="sprint-stage">
-            <p className="sprint-call" role="status">
-              {active ? CALLS[phase] : time === null ? 'On your marks, set, go' : 'Your time'}
-            </p>
-            {phase === 'go' && <p className="sprint-time" role="timer"><Stopwatch from={gunAt} /></p>}
-            {!active && time !== null && <p className="sprint-time">{seconds(time)}</p>}
-          </div>
-          {!active && (
-            <div className="sprint-settings">
-              <div>
-                <h2 id="sprint-ready">Seconds to reach the line</h2>
-                <SegmentedControl aria-labelledby="sprint-ready" value={String(settings.ready)} onValueChange={(value) => value && change({ ready: Number(value) })}>
-                  {READY_SECONDS.map((value) => <SegmentedControlItem key={value} value={String(value)}>{value}</SegmentedControlItem>)}
-                </SegmentedControl>
-              </div>
-              <div>
-                <h2 id="sprint-hold">Wait after “Set”</h2>
-                <SegmentedControl aria-labelledby="sprint-hold" value={settings.hold} onValueChange={(value) => value && change({ hold: value })}>
-                  {Object.entries(SET_HOLDS).map(([id, { label, range: [low, high] }]) => (
-                    <SegmentedControlItem key={id} value={id} className="sprint-hold">
-                      <span>{label}</span><small>{low === high ? `${low}s` : `${low} to ${high}s`}</small>
-                    </SegmentedControlItem>
-                  ))}
-                </SegmentedControl>
-              </div>
-            </div>
+    <div className="sv-page">
+      <SiteHeader product="Sprint Start" to="/sprint" icon="👟" />
+      <main className="sv-main pk sp-main">
+        <h1 className="sr-only">Sprint Start</h1>
+        <p className="pk-say" role="status">{call}</p>
+        <div className="pk-stage">
+          <PixelCanvas draw={drawRace} frame={{ phase: scene, winner }} bump={scene} label={LOOKS[scene] ?? call} />
+        </div>
+        <div className="sp-panel">
+          {phase === 'go' && <p className="pk-count" role="timer"><Stopwatch from={gunAt} /></p>}
+          {scene === 'done' && <p className="pk-count">{seconds(time)}</p>}
+          {scene === 'idle' && (
+            <>
+              <Tiles label="Seconds to reach the line" name="ready" value={settings.ready} onChange={(ready) => change({ ready })}
+                items={READY_SECONDS.map((key) => ({ key, title: key }))} />
+              <Tiles label="Wait after “Set”" name="hold" value={settings.hold} onChange={(hold) => change({ hold })}
+                items={Object.entries(SET_HOLDS).map(([key, { label, range: [low, high] }]) => ({ key, title: label, note: low === high ? `${low}s` : `${low} to ${high}s` }))} />
+            </>
           )}
-          <p className="sprint-problem" role="alert">{problem}</p>
-          {phase === 'idle' && <Button size="lg" className="sprint-action" onClick={begin}>Start</Button>}
-          {phase === 'go' && <Button size="lg" className="sprint-action" onClick={stop}>Stop</Button>}
-          {active && phase !== 'go' && <Button size="lg" variant="outline" className="sprint-action" onClick={reset}>Cancel</Button>}
-        </main>
-      </div>
+        </div>
+        <p className="sp-problem" role="alert">{problem}</p>
+        {phase === 'idle' && <button type="button" className="sv-key sv-key--go pk-go" onClick={begin}>{scene === 'done' ? 'Race again' : 'Start'}</button>}
+        {phase === 'go' && <button type="button" className="sv-key sv-key--gold pk-go" onClick={stop}>Stop</button>}
+        {active && phase !== 'go' && <button type="button" className="sv-key pk-go" onClick={reset}>Cancel</button>}
+        {scene === 'done' && <div className="pk-links"><button type="button" onClick={() => setTime(null)}>Change the start</button></div>}
+      </main>
     </div>
   );
 }

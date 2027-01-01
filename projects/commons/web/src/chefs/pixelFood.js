@@ -61,7 +61,7 @@ const SPRITES = {
 
 export const painter = (ctx) => (x, y, w, h, color) => { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), w, h); };
 
-function stamp(px, name, x, y, { flip = false, colors = C } = {}) {
+export function stamp(px, name, x, y, { flip = false, colors = C } = {}) {
   SPRITES[name].forEach((row, j) => {
     for (let i = 0; i < row.length; i++) {
       const color = colors[row[i]] ?? C[row[i]];
@@ -86,7 +86,7 @@ function extra(px, name, x, y, tick) {
 }
 const CAST = ['ribeye', 'ice', 'filet', 'flame', 'ribeye-bone', 'pot', 'strip'];
 // Every 11 seconds somebody runs past on a side quest.
-function parade(px, tick, y) {
+export function parade(px, tick, y) {
   const run = tick % 88;
   if (run < 48) extra(px, CAST[Math.floor(tick / 88) % CAST.length], -18 + run * 3, y, tick);
 }
@@ -101,11 +101,15 @@ const at = (layers, rho) => {
 
 const MARBLING = [[-0.55, -0.35, 5], [-0.38, 0.5, 6], [0.3, 0.55, 7], [0.5, -0.45, 4], [-0.05, -0.62, 5], [0.62, 0.12, 3], [-0.72, 0.12, 3]];
 
+// Each sneaker's [forward, up] through the four frames of a run.
+const STRIDE = [[7, 2], [0, 5], [-7, 2], [0, 0]];
+
 // One character, its sneakers on `floor`. `squash` is how many rows a poke has flattened it by.
-export function drawFood(px, { food, mm, layers, mood = 'idle', tick = 0, squash = 0, cx = W / 2, floor = FLOOR, wide = 28, asleep = false, dance = null }) {
+// `stride` is the frame of its run, 0 to 3.
+export function drawFood(px, { food, mm, layers, mood = 'idle', tick = 0, squash = 0, cx = W / 2, floor = FLOOR, wide = 28, asleep = false, dance = null, stride = null }) {
   const steak = food === 'steak';
   const icy = layers[0] < -1;
-  const hop = dance === 1 || dance === 3 ? 5 : 0;
+  const hop = dance === 1 || dance === 3 ? 5 : stride === 0 || stride === 2 ? 2 : 0;
   const ry = Math.max(9, half(mm) - squash + (tick % 12 < 6 ? 0 : -1));
   const rx = wide + Math.round(squash / 2);
   const shiver = icy && mood !== 'shock' && tick % 4 === 1 ? 1 : 0;
@@ -115,8 +119,15 @@ export function drawFood(px, { food, mm, layers, mood = 'idle', tick = 0, squash
   const skin = { b: dither(FISH_SKIN, outer, 0, 0), B: outer > 60 ? C.a : C.e };
   const wag = tick % 4 < 2 ? 0 : 1;
 
-  stamp(px, 'shoe', x0 - 17, floor - 6 - (dance === 2 ? 4 : hop), { flip: true });
-  stamp(px, 'shoe', x0 + 5, floor - 6 - (dance === 0 ? 4 : hop));
+  if (stride === null) {
+    stamp(px, 'shoe', x0 - 17, floor - 6 - (dance === 2 ? 4 : hop), { flip: true });
+    stamp(px, 'shoe', x0 + 5, floor - 6 - (dance === 0 ? 4 : hop));
+  } else {
+    const [backX, backUp] = STRIDE[stride];
+    const [frontX, frontUp] = STRIDE[(stride + 2) % 4];
+    stamp(px, 'shoe', x0 - 13 + backX, floor - 6 - backUp);
+    stamp(px, 'shoe', x0 + 3 + frontX, floor - 6 - frontUp);
+  }
   if (!steak) {
     stamp(px, 'tail', x0 - rx - 7, cy - 5 - wag, { colors: skin });
     stamp(px, 'fin', x0 - 9, cy - ry - 2, { colors: skin });
@@ -198,7 +209,7 @@ function kitchen(px, tick, wall = WALL, tile = TILE) {
   for (let y = 74; y < H; y += 8) px(0, y, W, 1, PLANK);
 }
 
-function cat(px, x, y, tick, awake) {
+export function cat(px, x, y, tick, awake) {
   stamp(px, 'cat', x, y);
   if (!awake) {
     px(x + 10, y + 3, 1, 1, C.k); px(x + 13, y + 3, 1, 1, C.k);

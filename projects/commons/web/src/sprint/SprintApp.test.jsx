@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SprintApp from './SprintApp.jsx';
 import { planStart, loadSettings } from './starter.js';
 import { sound, unlockSound } from './sound.js';
+import { drawRace } from './trackScene.js';
 
 vi.mock('../components/SiteHeader.jsx', () => ({ default: () => <header /> }));
 vi.mock('./sound.js', () => ({
@@ -54,6 +55,9 @@ it('calls the start in order and times the run from the gun', async () => {
   await advance(12_000);
   await press('Stop');
   expect(screen.getByText(/^12\.0\d$/)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Race again' })).toBeInTheDocument();
+  await press('Change the start');
+  expect(screen.getByRole('radio', { name: 'Race, 1.5 to 2.5s' })).toBeChecked();
 });
 
 it('silences a queued gun on cancel', async () => {
@@ -78,4 +82,15 @@ it('reports blocked sound', async () => {
   unlockSound.mockResolvedValue(false);
   await press('Start');
   expect(screen.getByRole('alert')).toHaveTextContent('Sound is blocked');
+});
+
+it('draws every phase, in motion and as a still', () => {
+  for (const phase of ['idle', 'ready', 'marks', 'set', 'go', 'done']) {
+    for (const since of [0, 3, 40, 99]) {
+      const calls = [];
+      drawRace((...args) => calls.push(args), { phase, tick: since, since, winner: 'steak' });
+      expect(calls.length).toBeGreaterThan(1000);
+      expect(calls.filter((args) => !args.slice(0, 4).every(Number.isFinite) || !args[4])).toEqual([]);
+    }
+  }
 });
