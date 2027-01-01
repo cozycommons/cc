@@ -245,7 +245,9 @@
     dom: 'Domination',
     sd: 'Search & Destroy',
   };
-  var TITLE_MENU_HINT = 'Use Arrow keys + Enter (or controller) \u2192 System Link \u2192 Join Game';
+  var TITLE_MENU_HINT = 'Arrows + Space / Enter (or controller) \u2192 System Link \u2192 Join Game';
+  var TEAM_SELECT_HINT = 'Arrows + Space / Enter to pick team & class \u00b7 Click game to aim \u00b7 Esc to pause';
+  var JOIN_BROWSER_HINT = 'Press Space / Enter (A) to join host \u00b7 R/F (X) to refresh \u00b7 C (B) back';
   function mapDisplayName(id) { return MAP_LABELS[id] || id; }
   function gametypeDisplayName(id) { return GAMETYPE_LABELS[id] || id; }
   function resolvedMap() {
@@ -428,6 +430,7 @@
   var matchNoteDismissed = false;
   var relayAssignedIp = '';
   var guestMatchPoll = 0;
+  var teamHintShownAt = 0;
 
   function hideMatchNote() {
     if (matchNote) matchNote.hidden = true;
@@ -436,20 +439,26 @@
 
   function updateGuestMatchNote() {
     if (!matchNote || matchNoteDismissed || crashed) return;
-    if (readDvar('cl_ingame') === '1') {
-      hideMatchNote();
-      return;
-    }
-    var role = paramOf('match') || 'host';
-    if (isAutostart && role === 'host') return;
     if (!$('boot-splash').hidden) {
       matchNote.hidden = true;
       return;
     }
+    var role = paramOf('match') || 'host';
+    if (readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') {
+      if (!teamHintShownAt) teamHintShownAt = performance.now();
+      if ((performance.now() - teamHintShownAt) > 10000) {
+        hideMatchNote();
+        return;
+      }
+      matchNote.textContent = TEAM_SELECT_HINT;
+      matchNote.hidden = false;
+      return;
+    }
+    if (isAutostart && role === 'host') return;
     if (role === 'join') {
       matchNote.textContent = relayAssignedIp
-        ? TITLE_MENU_HINT
-        : 'Connecting to room relay\u2026 ' + TITLE_MENU_HINT;
+        ? JOIN_BROWSER_HINT
+        : 'Connecting to room relay\u2026 ' + JOIN_BROWSER_HINT;
       matchNote.hidden = false;
       return;
     }
@@ -467,11 +476,7 @@
         hideMatchNote();
         return;
       }
-      if (readDvar('cl_ingame') === '1') {
-        hideMatchNote();
-      } else {
-        updateGuestMatchNote();
-      }
+      updateGuestMatchNote();
     }, 1000);
   }
 
@@ -548,9 +553,9 @@
         if (boot.playableMs === null) boot.playableMs = Math.round(now - splashStartedAt);
         return true;
       }
-      if (mapIssuedAt > 0 && (now - mapIssuedAt) > 25000 && readDvar('ui_mapname') !== null) {
+      if (mapIssuedAt > 0 && (now - mapIssuedAt) > 40000 && readDvar('ui_mapname') !== null) {
         frontendDvarsSeen = true;
-        appendLog('[cozy] boot splash fallback elapsed (>25s after map); showing game screen');
+        appendLog('[cozy] boot splash fallback elapsed (>40s after start); showing game screen');
         return true;
       }
       return false;
@@ -568,8 +573,7 @@
     $('boot-splash').hidden = true;
     var dismissBtn = $('splash-dismiss');
     if (dismissBtn) dismissBtn.hidden = true;
-    var role = paramOf('match') || 'host';
-    if (revealHint && !crashed && (!isAutostart || role === 'join')) {
+    if (revealHint && !crashed) {
       startGuestMatchWatch();
     }
   }
@@ -707,6 +711,25 @@
     event.stopImmediatePropagation();
     if (!event.repeat) setDrawer(hud.classList.contains('collapsed'));
   }, true);
+  // Translate Enter -> Space (Xbox A) on canvas so players can confirm Xbox 360 menus
+  // (Title, System Link, Choose Team, Choose Class) with either Enter or Space; Esc/P still pause.
+  function translateMenuEnter(event) {
+    if (event.code !== 'Enter' || !event.isTrusted || !started || crashed) return;
+    var activeTag = document.activeElement && document.activeElement.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || activeTag === 'BUTTON') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    window.dispatchEvent(new KeyboardEvent(event.type, {
+      code: 'Space',
+      key: ' ',
+      keyCode: 32,
+      which: 32,
+      bubbles: true,
+      cancelable: true,
+    }));
+  }
+  window.addEventListener('keydown', translateMenuEnter, true);
+  window.addEventListener('keyup', translateMenuEnter, true);
   $('fullscreen').addEventListener('click', function() {
     var stage = $('stage');
     if (document.fullscreenElement) document.exitFullscreen();
@@ -805,7 +828,6 @@
     if (botWarfarePresent) {
       args.push('--mw2mp_mod=bot_warfare');
     } else if (bots > 0 && role === 'host') {
-      args.push('--mw2mp_mod=');
       args.push('--mw2x360_bots=' + String(bots));
     }
     args.push('--web_opfs_root=mw2mp');
@@ -829,6 +851,20 @@
     return out === '?' ? null : out;
   }
 
+  function tapMenuKey(code, holdMs, afterMs) {
+    return new Promise(function(resolve) {
+      if (crashed) { resolve(); return; }
+      if (document.activeElement && document.activeElement !== canvas) canvas.focus();
+      var key = code === 'Space' ? ' ' : code;
+      var vk = code === 'Space' ? 32 : (code === 'ArrowDown' ? 40 : (code === 'ArrowUp' ? 38 : 0));
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: code, key: key, keyCode: vk, which: vk, bubbles: true, cancelable: true }));
+      setTimeout(function() {
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: code, key: key, keyCode: vk, which: vk, bubbles: true, cancelable: true }));
+        setTimeout(resolve, afterMs || 350);
+      }, holdMs || 120);
+    });
+  }
+
   function startMatchAutomation() {
     if (!isAutostart) return;
     var map = resolvedMap();
@@ -841,28 +877,93 @@
     var skillNum = skillMap[difficulty] || 3;
     if (role === 'join') startGuestMatchWatch();
 
-    function issueHostCommands(isRetry) {
+    function applyLobbyDvars(includeSplitscreen) {
       queueConsoleCommand('systemlink 1');
-      if (!isRetry && localPlayers > 1) {
+      if (includeSplitscreen && localPlayers > 1) {
         queueConsoleCommand('setclientbeingusedandprimary');
         queueConsoleCommand('xsignin');
         queueConsoleCommand('splitscreen 1');
         queueConsoleCommand('party_maxlocalplayers ' + localPlayers);
         queueConsoleCommand('splitscreen_playerCount ' + localPlayers);
       }
-      queueConsoleCommand('g_gametype ' + gametype);
-      queueConsoleCommand('ui_gametype ' + gametype);
+      queueConsoleCommand('set ui_mapname ' + map);
+      queueConsoleCommand('set ui_gametype ' + gametype);
+      queueConsoleCommand('set g_gametype ' + gametype);
       if (hasBotWarfare) {
         queueConsoleCommand('set bots_manage_fill ' + bots);
         queueConsoleCommand('set bots_skill ' + skillNum);
-      } else if (!isRetry && bots > 0 && Module._rex_mw2_set_bots) {
+      } else if (bots > 0 && Module._rex_mw2_set_bots) {
         Module._rex_mw2_set_bots(bots);
       }
-      queueConsoleCommand('map ' + map);
+    }
+
+    // Drive MW2's own System Link menu so START GAME runs map load inside Com_Frame's setjmp frame
+    // (direct Cmd_ExecuteSingleCommand("map ...") runs outside Com_Frame_Try_Block_Function and triggers an uncaught longjmp).
+    async function driveHostIntoMatch() {
+      mapIssuedAt = performance.now();
+      splashPhase = 'loading-map';
+      splashThawText = '';
+      applyLobbyDvars(true);
+      appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', mod=' + (hasBotWarfare ? 'bot_warfare' : 'builtin') + ', local_players=' + localPlayers + ')');
+
+      await new Promise(function(r) { setTimeout(r, 400); });
+      if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
+      // Title menu: XBOX LIVE -> SPLIT SCREEN -> SYSTEM LINK -> Enter System Link
+      await tapMenuKey('ArrowDown', 120, 350);
+      await tapMenuKey('ArrowDown', 120, 350);
+      await tapMenuKey('Space', 120, 1200);
+      if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
+      // System Link menu: JOIN GAME -> CREATE GAME -> Enter System Link Setup
+      await tapMenuKey('ArrowDown', 120, 350);
+      await tapMenuKey('Space', 120, 1300);
+      if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
+      // Lock requested map & gametype in System Link Setup, then press START GAME (A)
+      applyLobbyDvars(false);
+      await new Promise(function(r) { setTimeout(r, 450); });
+      await tapMenuKey('Space', 120, 1200);
+
+      for (var attempt = 1; attempt <= 12; attempt += 1) {
+        if (crashed) return;
+        var sv = readDvar('sv_running');
+        var ingame = readDvar('cl_ingame');
+        if (sv === '1' || ingame === '1') {
+          matchConfirmed = true;
+          appendLog('[cozy] match confirmed (sv_running=' + sv + ', cl_ingame=' + ingame + ', map=' + map + ')');
+          return;
+        }
+        var err = readDvar('com_errorMessage');
+        if (err) {
+          appendLog('[cozy] clearing error during map load: ' + err);
+          queueConsoleCommand('set com_errorMessage ""');
+        }
+        if (attempt === 3 || attempt === 6) {
+          appendLog('[cozy] sv_running=' + sv + ', cl_ingame=' + ingame + '; retrying START GAME (' + attempt + '/12)');
+          applyLobbyDvars(false);
+          await new Promise(function(r) { setTimeout(r, 250); });
+          await tapMenuKey('Space', 120, 1000);
+        } else {
+          await new Promise(function(r) { setTimeout(r, 1500); });
+        }
+      }
+      appendLog('[cozy] host map wait reached limit; leaving control to player');
+    }
+
+    async function driveGuestToJoinBrowser() {
+      applyLobbyDvars(true);
+      await new Promise(function(r) { setTimeout(r, 400); });
+      if (crashed || readDvar('cl_ingame') === '1') return;
+      await tapMenuKey('ArrowDown', 120, 350);
+      await tapMenuKey('ArrowDown', 120, 350);
+      await tapMenuKey('Space', 120, 1200);
+      if (crashed || readDvar('cl_ingame') === '1') return;
+      await tapMenuKey('Space', 120, 800);
+      startGuestMatchWatch();
+      appendLog('[cozy] System Link guest browser ready for room ' + (room || '(none)'));
     }
 
     var settled = 0;
-    var svFallbackSettled = 0;
+    var firstUiSeenAt = 0;
+    var prevFrames = 0;
     var pollReady = function() {
       if (crashed) return;
       if (!window.Module || !Module._rex_bo1_cmd_char) {
@@ -883,69 +984,25 @@
         appendLog('[cozy] clearing frontend notice: ' + errText);
         queueConsoleCommand('set com_errorMessage ""');
         settled = 0;
-        svFallbackSettled = 0;
         setTimeout(pollReady, 250);
         return;
       }
-      var uiReady = uiMap !== null && clIngame === '0';
-      var svFallbackReady = uiMap === null && svRunning !== null && clIngame === '0';
-      if (uiMap !== null) frontendDvarsSeen = true;
+      var frames = Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
+      var uiReady = uiMap !== null && clIngame === '0' && frames >= 120 && frames > prevFrames;
+      prevFrames = frames;
+      if (uiMap !== null) {
+        frontendDvarsSeen = true;
+        if (!firstUiSeenAt) firstUiSeenAt = performance.now();
+      }
       settled = uiReady ? settled + 1 : 0;
-      svFallbackSettled = svFallbackReady ? svFallbackSettled + 1 : 0;
-      if (settled < 2 && svFallbackSettled < 16) {
+      if (settled < 3 || !firstUiSeenAt || (performance.now() - firstUiSeenAt) < 2500) {
         setTimeout(pollReady, 250);
         return;
       }
-      frontendDvarsSeen = true;
       if (role === 'host') {
-        mapIssuedAt = performance.now();
-        splashPhase = 'loading-map';
-        splashThawText = '';
-        issueHostCommands(false);
-        appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', mod=' + (hasBotWarfare ? 'bot_warfare' : 'builtin') + ', local_players=' + localPlayers + ')');
-
-        var retries = 0;
-        var maxRetries = 15;
-        var lastMapCommandAt = mapIssuedAt;
-        var confirmHostMatch = function() {
-          if (crashed) return;
-          var sv = readDvar('sv_running');
-          var ingame = readDvar('cl_ingame');
-          if (sv === '1' || ingame === '1') {
-            matchConfirmed = true;
-            appendLog('[cozy] match confirmed (sv_running=' + sv + ', cl_ingame=' + ingame + ', map=' + map + ')');
-            return;
-          }
-          var err = readDvar('com_errorMessage');
-          if (err) {
-            appendLog('[cozy] clearing error during map load: ' + err);
-            queueConsoleCommand('set com_errorMessage ""');
-          }
-          retries += 1;
-          if (retries > maxRetries) {
-            appendLog('[cozy] host map retry limit reached (' + maxRetries + ' checks); leaving control to player');
-            return;
-          }
-          var now = performance.now();
-          if (now - lastMapCommandAt >= 3000) {
-            lastMapCommandAt = now;
-            appendLog('[cozy] sv_running=' + sv + ', cl_ingame=' + ingame + '; re-issuing map ' + map + ' (check ' + retries + '/' + maxRetries + ')');
-            issueHostCommands(true);
-          }
-          setTimeout(confirmHostMatch, 2000);
-        };
-        setTimeout(confirmHostMatch, 2000);
+        driveHostIntoMatch();
       } else {
-        queueConsoleCommand('systemlink 1');
-        if (localPlayers > 1) {
-          queueConsoleCommand('setclientbeingusedandprimary');
-          queueConsoleCommand('xsignin');
-          queueConsoleCommand('splitscreen 1');
-          queueConsoleCommand('party_maxlocalplayers ' + localPlayers);
-          queueConsoleCommand('splitscreen_playerCount ' + localPlayers);
-        }
-        startGuestMatchWatch();
-        appendLog('[cozy] System Link guest ready for room ' + (room || '(none)'));
+        driveGuestToJoinBrowser();
       }
     };
     pollReady();

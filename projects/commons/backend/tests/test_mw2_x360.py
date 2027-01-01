@@ -359,11 +359,15 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "uiMap !== null && clIngame === '0'" in shell.text
     assert "presented > lastPresented" not in shell.text
 
-    # Retry host map command until sv_running === '1' or cl_ingame === '1'.
-    assert "confirmHostMatch" in shell.text
+    # Safe menu-driven System Link host/guest launch (avoids uncaught Com_Frame longjmp from direct `map` command)
+    # and never passes empty `--mw2mp_mod=` before `--mw2x360_bots=`.
+    assert "driveHostIntoMatch" in shell.text
+    assert "driveGuestToJoinBrowser" in shell.text
+    assert "tapMenuKey" in shell.text
     assert "sv === '1' || ingame === '1'" in shell.text
-    assert "now - lastMapCommandAt >= 3000" in shell.text
-    assert "setTimeout(confirmHostMatch, 2000)" in shell.text
+    assert "queueConsoleCommand('map '" not in shell.text
+    assert "args.push('--mw2mp_mod=');" not in shell.text
+    assert "translateMenuEnter" in shell.text
 
     # Live Cozy Fridge streaming progress parsing & phased splash + manual dismiss link.
     assert r"\[io\]\s+ranges:.*?\bof\s+(\d+(?:\.\d+)?)\s*MB\b" in shell.text
@@ -371,7 +375,7 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "Streaming Modern Warfare 2 files (" in shell.text
     assert "Show game screen" in shell.text
     assert "shouldHideBootSplash" in shell.text
-    assert "Use Arrow keys + Enter (or controller)" in shell.text
+    assert "Arrows + Space / Enter" in shell.text
 
     plan_resp = env.client.get("/arcade/mw2/web/file_plan.json")
     assert plan_resp.status_code == 200
