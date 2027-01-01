@@ -11,7 +11,7 @@ import '../chefs/poke.css';
 import './sprint.css';
 
 const CALLS = { idle: 'Who’s fast?', ready: 'Get to the line!', marks: 'On your marks', set: 'Set', go: 'Go!' };
-const WINS = { fish: 'Fishini by a fin!', steak: 'Steakolo by a sneaker!' };
+const WINS = { fish: 'Fishini by a fin!', steak: 'Steakolo by a toe!' };
 const LOOKS = {
   idle: 'A round pixel fish and steak in sneakers on a running track, and a sleeping cat',
   ready: 'The fish and the steak jog to their starting lines',
