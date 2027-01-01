@@ -26,7 +26,7 @@ it('fills every pixel of every scene, for both foods, in every mood', () => {
 
 // Just beside the mouth, near the center.
 it('colors the middle by its own temperature, and not by the outside', () => {
-  const middle = (layers) => paint(drawStage, { scene: 'pan', food: 'steak', mood: 'idle', layers, mm: 38, tick: 0, since: 99 })[56][68];
+  const middle = (layers) => paint(drawStage, { scene: 'pan', food: 'steak', mood: 'idle', layers, mm: 38, tick: 0, since: 99 })[50][66];
   expect(middle(frozen)).toBe(middle([-18, -18, -18, -18, 60, 80, 100, 120]));
   expect(middle(frozen)).not.toBe(middle(cooked));
 });

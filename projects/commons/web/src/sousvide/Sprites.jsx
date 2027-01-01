@@ -3,7 +3,7 @@ import React from 'react';
 // Pixel sprites drawn as SVG: each one is a grid of letters, one per pixel, and a
 // palette. Every sprite is turned into one path per colour once, at load, so a
 // render costs a few <path> elements and no canvas.
-const PAL = {
+export const PAL = {
   o: '#2b1d1a', // outline
   r: '#c4344a', // meat
   p: '#e07a83', // pink cut face
@@ -32,7 +32,7 @@ export const GLYPHS = {
   8: '111101111101111', 9: '111101111001111', F: '111100110100100', ':': '0',
 };
 
-const ART = {
+export const ART = {
   ribeye: [
     '...oooooooooo...',
     '..offffffffffo..',
