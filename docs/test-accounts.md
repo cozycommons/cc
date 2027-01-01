@@ -81,10 +81,11 @@ Test accounts made before this setting existed have it off.
   and refused by `require_admin`, `current_user_live`, and default `require_live_user`
   on every credential, OAuth, admin, vault, and share-link route. They cannot become
   admins, manage connected accounts, approve devices or share files. The only exception
-  is two live-verified Arcade token routes, `POST /arcade/web-profiles/{game_id}/token`
-  and `POST /arcade/bo1/fridge/token` (`current_user_live_arcade` /
-  `require_live_user(..., allow_test_accounts=True)`), which mint short-lived signed
-  tokens scoped to the test account's Arcade gameplay and read-only BO1 Fridge stream.
+  is three live-verified Arcade token routes, `POST /arcade/web-profiles/{game_id}/token`,
+  `POST /arcade/bo1/fridge/token`, and `POST /arcade/mw2/fridge/token`
+  (`current_user_live_arcade` / `require_live_user(..., allow_test_accounts=True)`),
+  which mint short-lived signed tokens scoped to the test account's Arcade gameplay and
+  read-only BO1/MW2 Fridge streams.
 - **Read-only:** `commons_test_accounts.opens_everything` and `fridge_library_grants`
   only let an account read and stream. They reach the owner's own libraries, never
   libraries other people shared with the owner.
@@ -99,6 +100,6 @@ Test accounts made before this setting existed have it off.
   Disconnecting a computer or pool stops its new sign-ins immediately. A session it
   already opened lasts until it ends on its own, so delete the test account to stop
   new sign-ins and revoke its Supabase session, keys, links, shares and Auth user.
-  Any already-issued short-lived signed Arcade tokens (`wp.` / `bo1f.`) expire
+  Any already-issued short-lived signed Arcade tokens (`wp.` / `bo1f.` / `mw2f.`) expire
   naturally without granting access to non-Arcade data. Demoting the owner revokes
   all their test accounts and pool keys immediately.

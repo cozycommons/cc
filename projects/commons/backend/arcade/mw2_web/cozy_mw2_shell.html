@@ -38,7 +38,7 @@
   #match-note {
     position: fixed; z-index: 3; top: 16px; left: 50%; transform: translateX(-50%);
     max-width: min(520px, 88vw); padding: 6px 14px; background: rgba(0, 0, 0, 0.74);
-    border: 1px solid var(--line); color: #fff; font: 600 14px/1.3 system-ui, sans-serif; text-align: center; pointer-events: none;
+    border: 1px solid var(--line); color: #fff; font: 600 14px/1.3 system-ui, sans-serif; text-align: center; cursor: pointer;
   }
   #match-note[hidden] { display: none; }
   #stopped {
@@ -91,7 +91,7 @@
 <body>
 <div id="stage">
   <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
-  <div id="match-note" role="status" hidden></div>
+  <div id="match-note" role="status" title="Click to dismiss" hidden></div>
   <div id="boot-splash" hidden aria-live="polite">
     <div class="splash-card">
       <div class="splash-kicker">Xbox 360 TU6 · WebGPU</div>
@@ -370,6 +370,51 @@
   }
   logDetails.addEventListener('toggle', showLog);
 
+  var matchNote = $('match-note');
+  var matchNoteDismissed = false;
+  var relayAssignedIp = '';
+  var guestMatchPoll = 0;
+
+  function hideMatchNote() {
+    if (matchNote) matchNote.hidden = true;
+    if (guestMatchPoll) { clearInterval(guestMatchPoll); guestMatchPoll = 0; }
+  }
+
+  function updateGuestMatchNote() {
+    if (!matchNote || matchNoteDismissed || crashed) return;
+    if ((paramOf('match') || 'host') !== 'join') return;
+    if (readDvar('cl_ingame') === '1') {
+      hideMatchNote();
+      return;
+    }
+    matchNote.textContent = relayAssignedIp
+      ? 'Connected \u2014 open System Link \u2192 Join Game'
+      : 'Connecting to room relay...';
+    matchNote.hidden = false;
+  }
+
+  function startGuestMatchWatch() {
+    updateGuestMatchNote();
+    if (guestMatchPoll) return;
+    guestMatchPoll = setInterval(function() {
+      if (crashed || matchNoteDismissed) {
+        hideMatchNote();
+        return;
+      }
+      if (readDvar('cl_ingame') === '1') {
+        hideMatchNote();
+      }
+    }, 1000);
+  }
+
+  if (matchNote) {
+    matchNote.addEventListener('click', function() {
+      matchNoteDismissed = true;
+      hideMatchNote();
+      if (started) canvas.focus();
+    });
+  }
+
   var cozyPattern = /\[cozy\] (\S+) assigned (10\.36\.0\.\d+)/;
   function appendLog(text) {
     logLines.push(text);
@@ -377,6 +422,7 @@
     showLog();
     var cozy = cozyPattern.exec(text);
     if (cozy) {
+      relayAssignedIp = cozy[2];
       var octet = Number(cozy[2].split('.')[3]);
       var peer = $('peer');
       peer.replaceChildren();
@@ -385,6 +431,7 @@
       pill.dataset.state = 'ok';
       pill.textContent = cozy[2] + (octet === 1 ? ' (host)' : ' (joined)');
       peer.appendChild(pill);
+      updateGuestMatchNote();
     }
   }
 
@@ -410,6 +457,7 @@
     function frame(now) {
       if (window.Module && Module._rex_webgpu_presented_frames && Module._rex_webgpu_presented_frames() > 0) {
         boot.firstFrameMs = Math.round(now - splashStartedAt);
+        applyMouseSensitivity();
         stopBootSplash();
         return;
       }
@@ -426,7 +474,7 @@
   function showStopped(why, canRetry) {
     stopBootSplash();
     setDrawer(false);
-    $('match-note').hidden = true;
+    hideMatchNote();
     $('stopped-why').textContent = why;
     $('stopped-again').hidden = !canRetry;
     $('stopped').hidden = false;
@@ -558,9 +606,7 @@
     try {
       var manifestUrl = new URL('manifest.json', gameUrl.replace(/\/+$/, '') + '/').toString();
       if (fridgeToken && !isSameOriginFridgeUrl(manifestUrl)) return false;
-      var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
-      var resp = await nativeFetch(manifestUrl, { headers: headers, credentials: 'omit' });
-      if (!resp.ok) return false;
+      var resp = await fetchFridgeAsset(manifestUrl, 'manifest.json');
       var data = await resp.json();
       var files = Array.isArray(data && data.files) ? data.files : [];
       return files.some(function(entry) {
@@ -602,6 +648,7 @@
     if (botWarfarePresent) {
       args.push('--mw2mp_mod=bot_warfare');
     } else if (bots > 0 && role === 'host') {
+      args.push('--mw2mp_mod=');
       args.push('--mw2x360_bots=' + String(bots));
     }
     args.push('--web_opfs_root=mw2mp');
@@ -622,14 +669,7 @@
     var len = Module._rex_bo1_dvar_query();
     var out = '';
     for (var j = 0; j < len; j += 1) out += String.fromCharCode(Module._rex_bo1_dvar_char(j));
-    return out;
-  }
-
-  function showGuestMatchNote() {
-    var note = $('match-note');
-    if (!note) return;
-    note.textContent = 'System Link room ' + (room || '') + ' connected. Open System Link \u2192 Join Game to enter the host\u2019s match.';
-    note.hidden = false;
+    return out === '?' ? null : out;
   }
 
   function startMatchAutomation() {
@@ -644,7 +684,7 @@
     if (!/^(war|dm|dom|sd)$/.test(gametype)) gametype = 'war';
     var skillMap = { recruit: 1, regular: 3, hardened: 5, veteran: 7 };
     var skillNum = skillMap[difficulty] || 3;
-    if (role === 'join') showGuestMatchNote();
+    if (role === 'join') startGuestMatchWatch();
 
     var settled = 0;
     var lastPresented = 0;
@@ -694,7 +734,7 @@
         queueConsoleCommand('map ' + map);
         appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', mod=' + (hasBotWarfare ? 'bot_warfare' : 'builtin') + ', local_players=' + localPlayers + ')');
       } else {
-        showGuestMatchNote();
+        startGuestMatchWatch();
         appendLog('[cozy] System Link guest ready for room ' + (room || '(none)'));
       }
     };
@@ -796,6 +836,7 @@
           if (!hasBotWarfare && bots > 0 && (paramOf('match') || 'host') === 'host' && Module._rex_mw2_set_bots) {
             Module._rex_mw2_set_bots(bots);
           }
+          if ((paramOf('match') || 'host') === 'join') startGuestMatchWatch();
           startMatchAutomation();
         },
         onExit: function(code) {
