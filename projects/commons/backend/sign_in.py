@@ -12,6 +12,18 @@ _RATE_LOCK = threading.Lock()
 _RATE_BUCKETS: OrderedDict[str, list[float]] = OrderedDict()
 
 
+def is_rate_limited(key: str, *, limit: int, window_s: int) -> bool:
+    now = time.monotonic()
+    with _RATE_LOCK:
+        recent = [t for t in _RATE_BUCKETS.get(key, []) if now - t < window_s]
+        if recent:
+            _RATE_BUCKETS[key] = recent
+            _RATE_BUCKETS.move_to_end(key)
+        elif key in _RATE_BUCKETS:
+            del _RATE_BUCKETS[key]
+        return len(recent) >= limit
+
+
 def rate_limit(key: str, *, limit: int, window_s: int) -> None:
     now = time.monotonic()
     with _RATE_LOCK:

@@ -474,3 +474,6 @@ SELECT public.analytics_agents_readiness();
 
 -- 0127: A receipt for each live-room match, so one that is sent again is counted once.
 -- arcade_readiness() above now attests the receipts table, its grants and the function grants.
+
+-- 0129: Fungible test account pools, 20-account connect cardinality, and revocable pool keys.
+SELECT public.commons_test_pool_readiness();

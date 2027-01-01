@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import hmac
 import logging
 import re
 import secrets
@@ -13,17 +14,42 @@ from uuid import UUID
 import httpx
 
 from commons_account import profile as commons_profile
+from commons_roles import user_role
 
 logger = logging.getLogger(__name__)
 
 AGENT_KEY_PREFIX = 'cct_'
+POOL_KEY_PREFIX = 'cctp_'
 TESTER_EMAIL_DOMAIN = 'testers.cozycommons.invalid'
 SIGNIN_CODE_TTL_SECONDS = 300
-MAX_TEST_ACCOUNTS_PER_OWNER = 10
+MAX_TEST_ACCOUNTS_PER_OWNER = 20
 MAX_COMPUTERS_PER_ACCOUNT = 20
-MAX_ACCOUNTS_PER_CONNECT = 4
+MAX_ACCOUNTS_PER_CONNECT = 20
+MAX_POOL_COMPUTERS_PER_OWNER = 20
 COMPUTER_NAME_MAX_LENGTH = 40
 DEFAULT_LABEL = 'Agent'
+FUN_PERSONA_NAMES: tuple[str, ...] = (
+    'Crispy Mango',
+    'Sleepy Otter',
+    'Turbo Pancake',
+    'Velvet Gecko',
+    'Bouncy Pretzel',
+    'Misty Badger',
+    'Sunny Dumpling',
+    'Cozy Lynx',
+    'Fizzing Peach',
+    'Nimble Fox',
+    'Toasty Waffle',
+    'Pebble Finch',
+    'Maple Quokka',
+    'Zesty Noodle',
+    'Copper Panda',
+    'Breezy Kiwi',
+    'Polka Ferret',
+    'Ginger Lemur',
+    'Mossy Puffin',
+    'Sparky Bagel',
+)
 CONNECT_TTL_SECONDS = 3600
 CONNECT_POLL_SECONDS = 5
 CONNECT_CLAIM_SECONDS = 60
@@ -243,6 +269,11 @@ def _new_agent_key() -> tuple[str, str, str]:
     return raw, hash_secret(raw), raw[:12]
 
 
+def _new_pool_key() -> tuple[str, str, str]:
+    raw = POOL_KEY_PREFIX + secrets.token_urlsafe(32)
+    return raw, hash_secret(raw), raw[:12]
+
+
 class TestAccountStore:
     def __init__(self, client: Any):
         self.client = client
@@ -426,26 +457,162 @@ class TestAccountStore:
         if not revoked:
             raise TestAccountError(404, 'That computer is already disconnected.')
 
-    def start_connect(self, raw_name: str, raw_accounts: list[str]) -> dict[str, Any]:
+    def list_pools_for_owner(self, owner_user_id: str) -> list[dict[str, Any]]:
+        rows = (
+            self.client.table('commons_test_pool_tokens')
+            .select('id,name,opens_everything,created_at,last_used_at')
+            .eq('owner_user_id', owner_user_id)
+            .is_('revoked_at', 'null')
+            .order('created_at', desc=True)
+            .execute()
+            .data
+            or []
+        )
+        return [{key: row.get(key) for key in ('id', 'name', 'opens_everything', 'created_at', 'last_used_at')}
+                for row in rows]
+
+    def revoke_pool(self, owner_user_id: str, pool_id: str) -> None:
+        revoked = (
+            self.client.table('commons_test_pool_tokens')
+            .update({'revoked_at': iso_utc(now_utc())})
+            .eq('id', pool_id)
+            .eq('owner_user_id', owner_user_id)
+            .is_('revoked_at', 'null')
+            .execute()
+            .data
+        )
+        if not revoked:
+            raise TestAccountError(404, 'That agent pool is already disconnected.')
+
+    def authenticate_pool_key(self, raw_key: str) -> dict[str, Any] | None:
+        if (
+            not isinstance(raw_key, str)
+            or not raw_key.startswith(POOL_KEY_PREFIX)
+            or not (20 <= len(raw_key) <= 128)
+            or not raw_key.isascii()
+        ):
+            return None
+        token_hash = hash_secret(raw_key)
+        rows = (
+            self.client.table('commons_test_pool_tokens')
+            .select('id,owner_user_id,token_hash,name,opens_everything')
+            .eq('token_hash', token_hash)
+            .is_('revoked_at', 'null')
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if not rows:
+            return None
+        row = rows[0]
+        if not hmac.compare_digest(str(row.get('token_hash', '')), token_hash):
+            return None
+        if user_role(self.client, row['owner_user_id']) != 'admin':
+            return None
+        touched = (
+            self.client.table('commons_test_pool_tokens')
+            .update({'last_used_at': iso_utc(now_utc())})
+            .eq('id', row['id'])
+            .is_('revoked_at', 'null')
+            .execute()
+            .data
+        )
+        if not touched:
+            return None
+        return {
+            'id': row['id'],
+            'owner_user_id': row['owner_user_id'],
+            'name': row['name'],
+            'opens_everything': bool(row.get('opens_everything', True)),
+        }
+
+    def resolve_or_create_pool_account(
+        self,
+        owner_user_id: str,
+        raw_label: str | None,
+        *,
+        opens_everything: bool = True,
+    ) -> tuple[dict[str, Any], bool]:
+        held = self._held(owner_user_id)
+        if raw_label is not None:
+            label = normalize_label(raw_label)
+            by_name = {row['label'].casefold(): row for row in reversed(held)}
+            existing = by_name.get(label.casefold())
+            if existing:
+                self._touch_account(existing['id'])
+                return existing, False
+            created = self.create_account(owner_user_id, label, opens_everything=opens_everything)
+            self._touch_account(created['id'])
+            return created, True
+
+        used_names = {row['label'].casefold() for row in held}
+        chosen = next((name for name in FUN_PERSONA_NAMES if name.casefold() not in used_names), None)
+        if chosen is None:
+            index = 1
+            while f'cozy tester {index}' in used_names:
+                index += 1
+            chosen = f'Cozy Tester {index}'
+        created = self.create_account(owner_user_id, chosen, opens_everything=opens_everything)
+        self._touch_account(created['id'])
+        return created, True
+
+    def _touch_account(self, account_id: str) -> None:
+        (
+            self.client.table('commons_test_accounts')
+            .update({'last_used_at': iso_utc(now_utc())})
+            .eq('id', account_id)
+            .is_('revoked_at', 'null')
+            .execute()
+        )
+
+    def start_connect(self, raw_name: str, raw_accounts: list[str], *, pool: bool = False) -> dict[str, Any]:
         name = normalize_label(raw_name, COMPUTER_NAME_MAX_LENGTH)
-        accounts = [normalize_label(label) for label in raw_accounts]
+        if pool and raw_accounts:
+            raise TestAccountError(422, 'Pool connects cannot list specific accounts.')
+        accounts = [] if pool else [normalize_label(label) for label in raw_accounts]
         if len({label.casefold() for label in accounts}) < len(accounts):
             raise TestAccountError(422, 'Give each test account a different name.')
         code = ''.join(secrets.choice(CONNECT_ALPHABET) for _ in range(8))
         secret = CONNECT_SECRET_PREFIX + secrets.token_urlsafe(32)
-        started = self.client.rpc('commons_start_test_connect', {
+        params: dict[str, Any] = {
             'p_code': code, 'p_secret_hash': hash_secret(secret), 'p_name': name, 'p_accounts': accounts,
             'p_seconds': CONNECT_TTL_SECONDS, 'p_cap': MAX_WAITING_CONNECTS,
-        }).execute().data
+        }
+        if pool:
+            params['p_pool'] = True
+        started = self.client.rpc('commons_start_test_connect', params).execute().data
         if started is not True:
             raise TestAccountError(503, 'Too many computers are waiting. Try again in a few minutes.')
-        return {'code': f'{code[:4]}-{code[4:]}', 'secret': secret, 'name': name,
+        return {'code': f'{code[:4]}-{code[4:]}', 'secret': secret, 'name': name, 'pool': pool,
                 'expires_in_seconds': CONNECT_TTL_SECONDS, 'poll_seconds': CONNECT_POLL_SECONDS}
 
     def claim_connect(self, raw_secret: str) -> dict[str, Any]:
+        secret_hash = hash_secret(raw_secret)
+        rows = (
+            self.client.table('commons_test_connects')
+            .select('pool')
+            .eq('secret_hash', secret_hash)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        if rows and rows[0].get('pool'):
+            raw_key, key_hash, key_prefix = _new_pool_key()
+            answer = self.client.rpc('commons_claim_test_pool_connect', {
+                'p_secret_hash': secret_hash,
+                'p_token_hash': key_hash,
+                'p_token_prefix': key_prefix,
+                'p_cap': MAX_POOL_COMPUTERS_PER_OWNER,
+            }).execute().data
+            if answer['status'] != 'connected':
+                return answer
+            return {'status': 'connected', 'pool': True, 'name': answer['name'], 'pool_key': raw_key}
+
         keys = [_new_agent_key() for _ in range(MAX_ACCOUNTS_PER_CONNECT)]
         answer = self.client.rpc('commons_claim_test_connect', {
-            'p_secret_hash': hash_secret(raw_secret), 'p_token_hashes': [key_hash for _, key_hash, _ in keys],
+            'p_secret_hash': secret_hash, 'p_token_hashes': [key_hash for _, key_hash, _ in keys],
             'p_token_prefixes': [prefix for _, _, prefix in keys], 'p_cap': MAX_COMPUTERS_PER_ACCOUNT,
         }).execute().data
         if answer['status'] != 'connected':
@@ -458,7 +625,7 @@ class TestAccountStore:
         code = normalize_connect_code(raw_code)
         rows = (
             self.client.table('commons_test_connects')
-            .select('id,code,name,accounts,allowed_ids,answered_at,created_at,expires_at')
+            .select('id,code,name,accounts,pool,allowed_ids,allowed_owner_id,answered_at,created_at,expires_at')
             .eq('code', code)
             .gt('expires_at', iso_utc(now_utc()))
             .limit(1)
@@ -466,17 +633,19 @@ class TestAccountStore:
             .data
         )
         if rows and not rows[0]['answered_at']:
-            return {**rows[0], 'allowed': None}
+            return {**rows[0], 'pool': bool(rows[0].get('pool')), 'allowed': None}
+        if rows and rows[0].get('pool') and rows[0].get('allowed_owner_id') == owner_user_id:
+            return {**rows[0], 'pool': True, 'allowed': True}
         if rows and rows[0]['allowed_ids']:
             mine = {row['id']: row['label'] for row in self._held(owner_user_id)}
             if all(account_id in mine for account_id in rows[0]['allowed_ids']):
-                return {**rows[0], 'allowed': [mine[account_id] for account_id in rows[0]['allowed_ids']]}
+                return {**rows[0], 'pool': False, 'allowed': [mine[account_id] for account_id in rows[0]['allowed_ids']]}
         raise TestAccountError(404, 'This request has expired or was already answered. Ask your agent for a new link.')
 
     def _held(self, owner_user_id: str) -> list[dict[str, Any]]:
         return (
             self.client.table('commons_test_accounts')
-            .select('id,label,opens_everything')
+            .select('id,test_user_id,label,opens_everything')
             .eq('owner_user_id', owner_user_id)
             .is_('revoked_at', 'null')
             .order('created_at', desc=True)
@@ -492,6 +661,37 @@ class TestAccountStore:
 
     def answer_connect(self, owner_user_id: str, raw_code: str, allow: bool, account_id: str | None) -> list[str]:
         ask = self.find_connect(owner_user_id, raw_code)
+        if ask.get('pool'):
+            if ask['allowed']:
+                if allow:
+                    return []
+                raise TestAccountError(409, 'You already allowed this. Disconnect it in Test accounts.')
+            if allow and len(self.list_pools_for_owner(owner_user_id)) >= MAX_POOL_COMPUTERS_PER_OWNER:
+                raise TestAccountError(
+                    409,
+                    f'You can connect at most {MAX_POOL_COMPUTERS_PER_OWNER} agent pools. '
+                    'Disconnect one in Test accounts, then try again.',
+                )
+            answer: dict[str, Any] = {
+                'answered_at': iso_utc(now_utc()),
+                'allowed_owner_id': owner_user_id if allow else None,
+            }
+            if allow:
+                time_to_claim = now_utc() + timedelta(seconds=CONNECT_CLAIM_SECONDS)
+                answer['expires_at'] = iso_utc(max(datetime.fromisoformat(ask['expires_at']), time_to_claim))
+            answered = (
+                self.client.table('commons_test_connects')
+                .update(answer)
+                .eq('id', ask['id'])
+                .is_('answered_at', 'null')
+                .gt('expires_at', iso_utc(now_utc()))
+                .execute()
+                .data
+            )
+            if not answered:
+                return self.answer_connect(owner_user_id, raw_code, allow, account_id)
+            return []
+
         if ask['allowed']:
             if allow:
                 return ask['allowed']
@@ -631,7 +831,14 @@ class TestAccountStore:
             ) from None
 
     def revoke_all_for_owner(self, owner_user_id: str) -> None:
-        """Revoke all active test accounts and delete their Auth users when an admin is demoted."""
+        """Revoke all active test accounts, pool tokens, and delete Auth users when an admin is demoted."""
+        (
+            self.client.table('commons_test_pool_tokens')
+            .update({'revoked_at': iso_utc(now_utc())})
+            .eq('owner_user_id', owner_user_id)
+            .is_('revoked_at', 'null')
+            .execute()
+        )
         rows = (
             self.client.table('commons_test_accounts')
             .select('id,test_user_id')
