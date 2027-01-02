@@ -120,3 +120,18 @@ main[data-phase="go"] { user-select: none; -webkit-user-select: none; touch-acti
 
 .observer-box { display: grid; gap: 6px; padding: 10px; background: var(--paper); border: 2px solid var(--rule); }
 .shared-templates { display: grid; gap: 6px; padding-top: 6px; border-top: 2px solid var(--rule); font-size: 19px; }
+
+
+/* Guided next-step & step-by-step workout coach UX */
+.next-title { font-size: 28px; line-height: 1.1; margin: 2px 0; }
+.small-go { min-height: 54px; font-size: 28px; }
+.row-actions { display: flex; gap: 10px; align-items: center; }
+.guide-name { font-size: 32px; line-height: 1.05; margin: 2px 0; }
+.guide-rx { font-size: 24px; color: var(--soft); }
+.link-btn { display: grid; place-items: center; text-decoration: none; color: #23679a; }
+.set-dots { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-dot { flex: 1 1 70px; min-height: 48px; padding: 6px; border: 2px solid var(--ink); background: var(--paper); font-size: 22px; }
+.set-dot.is-filled { background: var(--grass); color: #fff; }
+.timer-box { padding: 8px 10px; background: var(--paper); border: 2px solid var(--rule); }
+.timer-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.timer-num { font-size: 30px; font-variant-numeric: tabular-nums; }

@@ -1,6 +1,7 @@
 import { useState } from "react";
-import type { Activity, ActivityKind, Footwear, MorningLog, ReadinessResult, ExposureLedgers, TissueSite } from "../src/readiness.ts";
+import type { Activity, ActivityKind, ExposureLedgers, Footwear, MorningLog, ReadinessResult, TissueSite } from "../src/readiness.ts";
 import { TISSUE_SITES } from "../src/readiness.ts";
+import type { WorkoutTemplate } from "../src/workouts.ts";
 import { Tiles } from "./Tiles.tsx";
 import { api } from "./store.ts";
 
@@ -10,6 +11,13 @@ export interface DashboardData {
   ledgers: ExposureLedgers;
   mornings: MorningLog[];
   activities: Activity[];
+}
+
+export interface NextAction {
+  title: string;
+  subtitle: string;
+  cta: string;
+  target: { tab: "workout"; templateId: string; guided: boolean } | { tab: "sprints" } | { tab: "today"; action: "morning" | "rest" };
 }
 
 const SITE_LABELS: Record<TissueSite, string> = {
@@ -37,6 +45,85 @@ const BASIS_LABEL: Record<ReadinessResult["basis"], string> = {
   coaching: "Coaching Default",
 };
 
+export function pickNextAction(
+  data: DashboardData,
+  allTemplates: readonly WorkoutTemplate[],
+): NextAction {
+  const { today, readiness, ledgers, mornings, activities } = data;
+  const hasToday = mornings.some((m) => m.date === today);
+  if (!hasToday) {
+    return {
+      title: "1. Morning check-in (15s)",
+      subtitle: "Tell the app how your first steps felt so it picks today's safe mode.",
+      cta: "Check in now",
+      target: { tab: "today", action: "morning" },
+    };
+  }
+  if (readiness.mode === "stop") {
+    return {
+      title: "Rest & get assessed",
+      subtitle: "Bone or sudden-pop flag active. Skip running, jumping, and heavy lifting today.",
+      cta: "Review safety note",
+      target: { tab: "today", action: "rest" },
+    };
+  }
+  const doneToday = activities.some((a) => a.date === today);
+  if (doneToday) {
+    return {
+      title: "Session logged for today",
+      subtitle: "Nice work. Easy walking or rest now; let tomorrow morning tell us how tissues absorbed it.",
+      cta: "Log another session",
+      target: { tab: "today", action: "rest" },
+    };
+  }
+
+  const lastStrength = activities.find((a) => a.kind === "strength");
+  const didDayA = lastStrength && /day a|day 1|squat/i.test(lastStrength.title);
+  const dayA = allTemplates.find((t) => t.id === "minimal-a") ?? allTemplates[0];
+  const dayB = allTemplates.find((t) => t.id === "minimal-b") ?? allTemplates[1] ?? dayA;
+  const nextLift = didDayA && dayB ? dayB : dayA;
+
+  if (readiness.mode === "rehab" || readiness.mode === "deload") {
+    return {
+      title: `Gentle strength: ${nextLift?.name ?? "Tendon armor"}`,
+      subtitle: readiness.insertionalAchilles
+        ? "Auto-swapped to flat-floor calves and zero jumps. Keep sets halved at the same weight."
+        : "Auto-swapped to slow loading (jumps and sprints paused).",
+      cta: "Start guided workout",
+      target: { tab: "workout", templateId: nextLift?.id ?? "minimal-a", guided: true },
+    };
+  }
+
+  if (ledgers.calfMaintenanceDue && nextLift) {
+    return {
+      title: `Tendon maintenance due: ${nextLift.name}`,
+      subtitle: `${ledgers.daysSinceHeavyCalves} days since heavy calves. One ~35 min session keeps Achilles stiffness locked in.`,
+      cta: "Start guided workout",
+      target: { tab: "workout", templateId: nextLift.id, guided: true },
+    };
+  }
+
+  if (readiness.allow.sprints && lastStrength && lastStrength.date >= today.slice(0, 8)) {
+    // Offer next lift if no lift in 3+ days, otherwise sprints or next lift
+    const daysSinceLift = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${lastStrength.date}T00:00:00Z`)) / 86_400_000);
+    if (daysSinceLift <= 2) {
+      return {
+        title: "Track sprints (Build mode)",
+        subtitle: "48h impact window is clear. Warm up with gradual 65% -> 75% -> 85% build-ups in snug laced shoes.",
+        cta: "Open Sprint session",
+        target: { tab: "sprints" },
+      };
+    }
+  }
+
+  return {
+    title: `Next up: ${nextLift?.name ?? "Minimalist Day A"}`,
+    subtitle: `${nextLift?.minutes ?? 38} min guided flow with timers, auto-swaps, and demo cues.`,
+    cta: "Start guided workout",
+    target: { tab: "workout", templateId: nextLift?.id ?? "minimal-a", guided: true },
+  };
+}
+
 function ScoreRow({ label, value, baseline, onChange }: { label: string; value: number; baseline: number; onChange: (n: number) => void }) {
   return (
     <div className="score-row">
@@ -50,9 +137,20 @@ function ScoreRow({ label, value, baseline, onChange }: { label: string; value: 
   );
 }
 
-export function Today({ data, onRefresh }: { data: DashboardData; onRefresh: () => Promise<void> }) {
+export function Today({
+  data,
+  allTemplates,
+  onRefresh,
+  onGoNext,
+}: {
+  data: DashboardData;
+  allTemplates: readonly WorkoutTemplate[];
+  onRefresh: () => Promise<void>;
+  onGoNext: (target: NextAction["target"]) => void;
+}) {
   const { today, readiness, ledgers, mornings, activities } = data;
   const existingToday = mornings.find((m) => m.date === today);
+  const nextUp = pickNextAction(data, allTemplates);
 
   const [openCheck, setOpenCheck] = useState(!existingToday);
   const [scores, setScores] = useState<Record<TissueSite, number>>(() => ({
@@ -87,22 +185,38 @@ export function Today({ data, onRefresh }: { data: DashboardData; onRefresh: () 
   const [notes, setNotes] = useState("");
   const [msg, setMsg] = useState("");
 
-  const submitMorning = async () => {
+  const submitMorning = async (allClear = false) => {
     setSavingMorning(true);
     setMsg("");
     try {
-      await api.saveMorning({
-        date: today,
-        ...scores,
-        sleep_hours: sleep,
-        bone_focal: boneFocal,
-        rest_night_pain: restNight,
-        limp_or_pop: limpPop,
-        finger_pulley_sharp: pulleySharp,
-      });
+      await api.saveMorning(
+        allClear
+          ? {
+              date: today,
+              achilles: 0, heel: 0, foot: 0, shin: 0, knee: 0, fingers: 0, elbows: 0, shoulders: 0,
+              sleep_hours: 7.5, bone_focal: false, rest_night_pain: false, limp_or_pop: false, finger_pulley_sharp: false,
+            }
+          : {
+              date: today,
+              ...scores,
+              sleep_hours: sleep,
+              bone_focal: boneFocal,
+              rest_night_pain: restNight,
+              limp_or_pop: limpPop,
+              finger_pulley_sharp: pulleySharp,
+            },
+      );
+      if (allClear) {
+        setScores({ achilles: 0, heel: 0, foot: 0, shin: 0, knee: 0, fingers: 0, elbows: 0, shoulders: 0 });
+        setSleep(7.5);
+        setBoneFocal(false);
+        setRestNight(false);
+        setLimpPop(false);
+        setPulleySharp(false);
+      }
       await onRefresh();
       setOpenCheck(false);
-      setMsg("Morning check-in saved.");
+      setMsg(allClear ? "Logged all-clear morning." : "Morning check-in saved.");
     } catch {
       setMsg("Could not save morning check-in.");
     } finally {
@@ -153,6 +267,15 @@ export function Today({ data, onRefresh }: { data: DashboardData; onRefresh: () 
     await onRefresh();
   };
 
+  const handleNextClick = () => {
+    if (nextUp.target.tab === "today") {
+      if (nextUp.target.action === "morning") setOpenCheck(true);
+      else setOpenLog(true);
+      return;
+    }
+    onGoNext(nextUp.target);
+  };
+
   return (
     <div className="panel">
       <section className={`mode-card mode-${readiness.mode}`}>
@@ -160,12 +283,28 @@ export function Today({ data, onRefresh }: { data: DashboardData; onRefresh: () 
           <span className="badge">{MODE_LABEL[readiness.mode]}</span>
           <span className="basis">{BASIS_LABEL[readiness.basis]}</span>
         </div>
-        <p className="mode-reason">{readiness.reason}</p>
+        <h2 className="next-title">{nextUp.title}</h2>
+        <p className="mode-reason">{nextUp.subtitle}</p>
+        <p className="sub">{readiness.reason}</p>
         {readiness.insertionalAchilles && (
           <p className="flag-line">Insertional heel-bone branch active: flat-floor calves only, zero calf stretches, pause zero-drop runs.</p>
         )}
         {readiness.pulleyStop && (
           <p className="flag-line">A2 pulley guard active: stop crimping and hangboarding until cleared.</p>
+        )}
+        {!existingToday ? (
+          <div className="two">
+            <button type="button" className="key go small-go" disabled={savingMorning} onClick={() => void submitMorning(true)}>
+              All clear (0s)
+            </button>
+            <button type="button" className="key gold" onClick={() => setOpenCheck(true)}>
+              Log stiffness
+            </button>
+          </div>
+        ) : (
+          <button type="button" className="key go small-go" onClick={handleNextClick}>
+            {nextUp.cta}
+          </button>
         )}
         <div className="allow-strip">
           <span>Sprints: {readiness.allow.sprints ? "OK" : "Hold"}</span>
@@ -176,10 +315,10 @@ export function Today({ data, onRefresh }: { data: DashboardData; onRefresh: () 
 
       <div className="two">
         <button type="button" className="key" onClick={() => setOpenCheck((v) => !v)}>
-          {existingToday ? (openCheck ? "Hide morning" : "Edit morning") : "Morning check-in"}
+          {existingToday ? (openCheck ? "Hide morning" : "Edit morning") : "Detailed check-in"}
         </button>
         <button type="button" className="key gold" onClick={() => setOpenLog((v) => !v)}>
-          {openLog ? "Close log" : "+ Log session"}
+          {openLog ? "Close log" : "+ Log run / climb"}
         </button>
       </div>
 
@@ -215,7 +354,7 @@ export function Today({ data, onRefresh }: { data: DashboardData; onRefresh: () 
             <label className="tick"><input type="checkbox" checked={limpPop} onChange={(e) => setLimpPop(e.target.checked)} />Limp or sudden pop</label>
             <label className="tick"><input type="checkbox" checked={pulleySharp} onChange={(e) => setPulleySharp(e.target.checked)} />Sharp palm-side finger base</label>
           </div>
-          <button type="button" className="key go" disabled={savingMorning} onClick={() => void submitMorning()}>
+          <button type="button" className="key go" disabled={savingMorning} onClick={() => void submitMorning(false)}>
             {savingMorning ? "Saving..." : "Save morning check-in"}
           </button>
         </section>

@@ -10,7 +10,7 @@ import { type Body, type Step, flared, settleFor } from "../src/warmup.ts";
 import type { WorkoutTemplate } from "../src/workouts.ts";
 import { Observe } from "./Observe.tsx";
 import { Tiles } from "./Tiles.tsx";
-import { type DashboardData, Today } from "./Today.tsx";
+import { type DashboardData, type NextAction, Today } from "./Today.tsx";
 import { type View, Warmup } from "./Warmup.tsx";
 import { Workout } from "./Workout.tsx";
 import { api, change, checksWithWaiting, flush, open, waiting, withWaiting } from "./store.ts";
@@ -108,6 +108,7 @@ interface FullDashboard extends DashboardData {
 
 function App() {
   const [tab, setTab] = useState<Tab>("today");
+  const [launchWorkout, setLaunchWorkout] = useState<{ templateId?: string; guided?: boolean }>({});
   const [plan, setPlan] = useState<Plan>({ distance: 100, goal: "faster", ...planFor("faster", 100) });
   const [history, setHistory] = useState<Rep[]>([]);
   const [checkins, setCheckins] = useState<Checkin[]>([]);
@@ -184,7 +185,21 @@ function App() {
         </nav>
       )}
 
-      {!activeSprint && tab === "today" && dash && <Today data={dash} onRefresh={load} />}
+      {!activeSprint && tab === "today" && dash && (
+        <Today
+          data={dash}
+          allTemplates={[...dash.templates, ...dash.starterTemplates]}
+          onRefresh={load}
+          onGoNext={(target: NextAction["target"]) => {
+            if (target.tab === "workout") {
+              setLaunchWorkout({ templateId: target.templateId, guided: target.guided });
+              setTab("workout");
+            } else if (target.tab === "sprints") {
+              setTab("sprints");
+            }
+          }}
+        />
+      )}
 
       {!activeSprint && tab === "workout" && dash && (
         <Workout
@@ -192,6 +207,8 @@ function App() {
           readiness={dash.readiness}
           templates={dash.templates}
           starterTemplates={dash.starterTemplates}
+          initialTemplateId={launchWorkout.templateId}
+          initialGuided={launchWorkout.guided}
           onRefresh={load}
         />
       )}
