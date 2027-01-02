@@ -105,8 +105,9 @@
 .openbf-notes { display: grid; justify-items: start; gap: 10px; color: var(--cod-soft); font-size: 14px; }
 .openbf-notes p { margin: 0; }
 
-/* What is under the sticky buttons would be out of sight */
-.openbf-lobby-page .openbf-battle .halo-card :is(button, select, summary, input) { scroll-margin-block: 156px 24px; }
+/* What is under the sticky buttons would be out of sight (up to two wrapped rows on narrow screens) */
+.openbf-lobby-page .openbf-battle .halo-card :is(button, select, summary, input) { scroll-margin-block: 220px 24px; }
+.openbf-strip-msg { flex: 1 0 100%; margin: 0; }
 
 .openbf-filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .openbf-lobby-page .openbf-filters .halo-btn { height: auto; min-height: 36px; padding: 6px 12px; }

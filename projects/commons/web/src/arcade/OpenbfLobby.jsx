@@ -835,6 +835,7 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   );
 
   const guest = Boolean(room) && !room.is_host;
+  const inLobbyView = Boolean(session) && !quickPlaying && !roomProblem && (!code || Boolean(room));
   const named = (list, id) => list.find((item) => item.id === id)?.label || id;
   // The saved battle shows at once, and its names follow with the list of maps.
   const spot = playing === 'galactic' ? conquestSpot(room ? settings.scenario : side, settings.difficulty)
@@ -862,9 +863,9 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
           {!session && <figure className="cod-hero-art"><ModeArt mode="openbf" thumb={coverOf('openbf')} /></figure>}
         </header>
 
-        {error && <div className="halo-error" role="alert">{error}{stamp(error)}</div>}
-        {confirmingBack && <p className="halo-toast" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
-        {toast && <p className="halo-toast" role="status">{toast}</p>}
+        {!inLobbyView && error && <div className="halo-error" role="alert">{error}{stamp(error)}</div>}
+        {!inLobbyView && confirmingBack && <p className="halo-toast" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
+        {!inLobbyView && toast && <p className="halo-toast" role="status">{toast}</p>}
 
         {session === undefined ? (
           <section className="halo-card"><p>Opening Battlefront…</p></section>
@@ -910,6 +911,9 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
                 </Button>
                 <Button type="button" className="halo-btn halo-btn-gold" onClick={invite} disabled={busy || !meta}>{room ? 'Copy invite link' : 'Invite friends'}</Button>
                 {running && room.is_host && <Button type="button" className="halo-btn" onClick={play} disabled={busy}>Restart with these settings</Button>}
+                {error && <div className="halo-error openbf-strip-msg" role="alert">{error}{stamp(error)}</div>}
+                {confirmingBack && <p className="halo-toast openbf-strip-msg" role="status">Press B again to {room?.is_host ? 'close' : 'leave'} this room.</p>}
+                {toast && <p className="halo-toast openbf-strip-msg" role="status">{toast}</p>}
               </div>
               <div className="openbf-notes">
                 {guest && <p>{roomNote(room)}</p>}
@@ -996,8 +1000,8 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
                 <h2>Controls</h2>
                 <dl className="openbf-keys">
                   <div><dt><kbd>V</kbd></dt><dd>First / third person</dd></div>
-                  <div><dt><kbd>RMB</kbd> / <kbd>Z</kbd></dt><dd>Zoom (vehicles: secondary fire)</dd></div>
-                  <div><dt><kbd>MMB</kbd></dt><dd>Grenade / secondary fire</dd></div>
+                  <div><dt><kbd>RMB</kbd></dt><dd>Zoom (vehicles: secondary fire)</dd></div>
+                  <div><dt><kbd>MMB</kbd> / <kbd>Z</kbd></dt><dd>Grenade (vehicles: zoom)</dd></div>
                   <div><dt><kbd>Q</kbd> / <kbd>Wheel</kbd></dt><dd>Switch weapon (<kbd>G</kbd> secondary)</dd></div>
                   <div><dt><kbd>C</kbd> / <kbd>Ctrl</kbd></dt><dd>Crouch, prone or combat roll</dd></div>
                   <div><dt><kbd>Shift</kbd> / <kbd>R</kbd></dt><dd>Sprint / reload</dd></div>
