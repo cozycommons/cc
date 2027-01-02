@@ -863,7 +863,8 @@ def test_no_sensitive_mutating_route_uses_local_current_user():
             continue
         if not (route.methods & mutating_methods):
             continue
-        if _has_dep(route.dependant, current_user) and not _has_dep(route.dependant, current_user_live):
+        local = _has_dep(route.dependant, current_user) or _has_dep(route.dependant, fridge_routes.library_reader)
+        if local and not _has_dep(route.dependant, current_user_live):
             for method in sorted(route.methods & mutating_methods):
                 violations.append((method, path))
 
@@ -1095,6 +1096,16 @@ def test_arcade_test_account_bypass_stays_confined_to_expected_modules():
         assert modules == expected, (
             f"{symbol} must appear only in {sorted(expected)}, found {sorted(modules)}"
         )
+
+
+def test_apps_portal_sign_ins_stay_confined_to_library_reads():
+    """Whole-app guardrail: accepting an OAuth client's token needs the Apps caller check first."""
+    for symbol, expected in {
+        "any_oauth_client": {"commons_account/routes.py", "session_auth.py", "supabase_jwt.py"},
+        "verified_apps_user": {"commons_account/routes.py", "fridge/routes.py"},
+        "library_reader": {"fridge/routes.py"},
+    }.items():
+        assert {module for module, _tree in production_modules(symbol)} == expected, symbol
 
 
 # ---------------------------------------------------------------------------

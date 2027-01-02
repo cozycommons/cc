@@ -52,7 +52,7 @@ asks. Someone who is signed out there signs in with Google on that page. The pag
 refuse test accounts, which keep using their own [sign-in links](../test-accounts.md#sign-in).
 
 - **Turn on:** in Supabase, under Authentication > OAuth Apps, add a **public** client with exactly that redirect
-  address. Set its ID in the manager's environment and restart the manager. Deploy the frontend first.
+  address. Set its ID in the manager's environment and restart the manager. Deploy the API and the frontend first.
 - **Turn off:** clear the variable and restart. The portal goes back to its own Google sign-in.
 - Turning it on keeps everyone signed in. Turning it off signs out the people who came in this way, because
   the manager then refuses their tokens.

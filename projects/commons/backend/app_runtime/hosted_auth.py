@@ -295,7 +295,7 @@ class HostedAuth:
             if not held or fresh(held):
                 return held and held['token']
             try:
-                # The token says which kind of sign-in it is, so turning the setting on or off ends none.
+                # The token says which kind of sign-in it is, so Google sign-ins outlive turning the setting on.
                 client_id = token_claims(held['token']).get('client_id')
                 if client_id:
                     status, data = self.ask_oauth(grant_type='refresh_token', client_id=client_id,
