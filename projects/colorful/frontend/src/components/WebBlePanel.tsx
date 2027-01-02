@@ -4,6 +4,8 @@ import {
   Activity,
   AlertTriangle,
   Bluetooth,
+  Camera,
+  Download,
   Lock,
   RefreshCw,
 } from 'lucide-react';
@@ -17,7 +19,7 @@ import {
 import { CAMERAS, type RecipeV1 } from '../../../src/core/recipeV1.ts';
 import {
   Gr4Session, confirmation, describeBackup, gr4DeviceOptions, listBackups, loadBackup,
-  type Gr4Device, type SlotAction, type SlotBackupListing, type SlotBackupRecord,
+  type CameraBackupBundleV1, type Gr4Device, type SlotAction, type SlotBackupListing, type SlotBackupRecord,
 } from '../../../src/core/bleSession.ts';
 
 interface WebBluetoothNavigator extends Navigator {
@@ -102,6 +104,8 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
 
   const [slots, setSlots] = useState<readonly DecodedGr4BleSlot[]>([]);
   const [wbState, setWbState] = useState<CameraWbReadbackState>({ kind: 'disconnected' });
+  const [lastBundle, setLastBundle] = useState<CameraBackupBundleV1 | null>(null);
+  const [showUModeGuard, setShowUModeGuard] = useState(false);
   const [logs, setLogs] = useState<readonly string[]>([
     'Read-Only Lock is on. Unlocking registers Colorful with the camera.',
   ]);
@@ -120,6 +124,8 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     setSelectedBackupIds({});
     setSlots([]);
     setWbState({ kind: 'disconnected' });
+    setLastBundle(null);
+    setShowUModeGuard(false);
   };
 
   const detachDiscoveryListener = () => {
@@ -391,6 +397,59 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     onNotify('Connected to the GR IV with Read-Only Lock on.');
   };
 
+  const handleSnapshotAllSlots = async () => {
+    const opSession = sessionRef.current;
+    const ownerToken = ownedRef.current?.token;
+    if (!opSession || !ownerToken) return;
+    const opEpoch = sessionEpochRef.current;
+    if (!mountedRef.current || opSession.isInvalidated()) return;
+    const seq = snapshotSeqRef.current + 1;
+    snapshotSeqRef.current = seq;
+    setWbState({ kind: 'refreshing' });
+    try {
+      const captured = await opSession.captureAllSlotBackups(localStorage);
+      if (!mountedRef.current || opEpoch !== sessionEpochRef.current || seq !== snapshotSeqRef.current) return;
+      if (opSession.isInvalidated() || !opSession.device.gatt?.connected) {
+        handleUnexpectedDisconnect(opSession.device, opEpoch, ownerToken);
+        return;
+      }
+      setSlots(captured.slots);
+      setWbState({ kind: 'ready', value: captured.wb });
+      setLastBundle(captured.bundle);
+      refreshBackups(opSession.device);
+      const summary = captured.addedCount > 0
+        ? `Saved read-only snapshot of Custom 1-3 and global WB (${captured.wb}) (${captured.addedCount} new backup${captured.addedCount === 1 ? '' : 's'}).`
+        : `Read Custom 1-3 and global WB (${captured.wb}); all 3 slots already match your latest saved backup.`;
+      setResult({ message: summary, error: false });
+      appendLog(summary);
+      onNotify(summary);
+    } catch (error) {
+      if (!mountedRef.current || opEpoch !== sessionEpochRef.current || seq !== snapshotSeqRef.current) return;
+      if (opSession.isInvalidated() || !opSession.device.gatt?.connected) {
+        handleUnexpectedDisconnect(opSession.device, opEpoch, ownerToken);
+        return;
+      }
+      setWbState({ kind: 'unavailable' });
+      throw error;
+    }
+  };
+
+  const handleDownloadBundle = () => {
+    if (!lastBundle || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return;
+    const stamp = lastBundle.capturedAt.replace(/[:.]/g, '-');
+    const filename = `gr4-slots-${stamp}.json`;
+    const blob = new Blob([`${JSON.stringify(lastBundle, null, 2)}\n`], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
+      appendLog(`Downloaded 3-slot backup bundle (${filename}).`);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  };
   const handleDisconnect = () => {
     sessionEpochRef.current += 1;
     snapshotSeqRef.current += 1;
@@ -532,6 +591,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
       const warningText = report.warning ? ` Warning: ${report.warning}` : '';
       const message = `Custom ${slot} ${action.kind} ${report.verified ? 'verified' : 'failed verification'}. Data: ${data}. Name: ${name}. Global ${mode}: ${wb}.${warningText}`;
       setResult({ message, error: !report.verified });
+      setShowUModeGuard(true);
       appendLog(message);
       await readSnapshot(opSession, opEpoch, ownerToken).catch(() => {
         if (!mountedRef.current || sessionEpochRef.current !== opEpoch) return;
@@ -646,6 +706,28 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
             type="button"
             className="cf-btn cf-btn-sm"
             disabled={!connectedName || busy}
+            onClick={() => void run(handleSnapshotAllSlots)}
+          >
+            <Camera size={14} aria-hidden="true" />
+            Snapshot All 3 Slots
+          </button>
+
+          {lastBundle && connectedName && (
+            <button
+              type="button"
+              className="cf-btn cf-btn-sm"
+              disabled={busy}
+              onClick={handleDownloadBundle}
+            >
+              <Download size={14} aria-hidden="true" />
+              Download 3-Slot JSON
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="cf-btn cf-btn-sm"
+            disabled={!connectedName || busy}
             onClick={() => void run(handleReconnectCheck)}
           >
             <RefreshCw size={14} aria-hidden="true" />
@@ -716,6 +798,29 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
       {result && (
         <div className={result.error ? 'cf-compat-box is-error' : 'cf-status-banner'} role="status">
           {result.message}
+        </div>
+      )}
+
+      {showUModeGuard && (
+        <div className="cf-compat-box" role="status" data-testid="u-mode-save-guard" style={{ marginTop: 10 }}>
+          <div className="cf-toolbar-group" style={{ justifyContent: 'space-between', width: '100%' }}>
+            <div className="cf-toolbar-group">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <strong>Save U1/U2/U3 on the camera before turning the mode dial</strong>
+            </div>
+            <button
+              type="button"
+              className="cf-btn cf-btn-sm"
+              onClick={() => setShowUModeGuard(false)}
+            >
+              Dismiss
+            </button>
+          </div>
+          <span>
+            Custom 1-3 slots persist globally across modes, but white balance and the active look revert when you switch{' '}
+            <code>U1 &lt;-&gt; U2</code> unless saved. On the GR IV:{' '}
+            <strong>Menu -&gt; Save Settings -&gt; U1 / U2 / U3</strong>.
+          </span>
         </div>
       )}
 

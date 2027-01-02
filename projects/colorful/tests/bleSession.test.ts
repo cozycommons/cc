@@ -649,4 +649,103 @@ describe('simulated GR IV GATT', () => {
     session2.invalidate();
     expect(listeners.size).toBe(0);
   });
+
+  it('captures all 3 Custom slots and global WB read-only (zero writes, locked, deduplicated, atomic fail-closed)', async () => {
+    const { session, store, device, writes, values } = await simulate();
+    // Read-Only Lock stays ON (never calling unlock())
+    const captured = await session.captureAllSlotBackups(store);
+    expect(writes).toEqual([]);
+    expect(captured.addedCount).toBe(3);
+    expect(captured.records).toHaveLength(3);
+    expect(captured.slots).toHaveLength(3);
+    expect(captured.bundle.schemaVersion).toBe(1);
+    expect(captured.bundle.camera).toBe('ricoh-gr4');
+    expect(captured.bundle.slots).toHaveLength(3);
+    expect(captured.bundle.slots[0].dataHex).toHaveLength(112);
+    expect(captured.bundle.slots[0].nameHex).toHaveLength(64);
+    expect(captured.bundle.slots[0].wbHex).toBe('fe');
+
+    for (const slot of [1, 2, 3] as const) {
+      const saved = loadBackup(store, device, slot);
+      expect(saved).not.toBeNull();
+      expect(saved?.data).toEqual(values.get(GR4_BLE_SLOT_DATA[slot]));
+      expect(saved?.name).toEqual(values.get(GR4_BLE_SLOT_NAMES[slot]));
+      expect(saved?.wb).toEqual(values.get(GR4_BLE_WHITE_BALANCE));
+    }
+
+    // Immediate repeat with unchanged camera deduplicates cleanly
+    const repeat = await session.captureAllSlotBackups(store);
+    expect(repeat.addedCount).toBe(0);
+    expect(listBackups(store, device, 1).matched).toHaveLength(1);
+    expect(writes).toEqual([]);
+
+    // Atomic fail-closed on truncated slot 3 name -> no partial writes to storage
+    const freshSim = await simulate();
+    freshSim.values.set(GR4_BLE_SLOT_NAMES[3], new Uint8Array(31));
+    await expect(freshSim.session.captureAllSlotBackups(freshSim.store)).rejects.toThrow(/Incomplete/);
+    expect(freshSim.store.getItem('colorful.gr4.backups.v2')).toBeNull();
+    expect(freshSim.writes).toEqual([]);
+  });
+
+  it('aborts captureAllSlotBackups with zero storage mutations when disconnected mid-read', async () => {
+    const values = new Map<string, Uint8Array>([[GR4_BLE_WHITE_BALANCE, Uint8Array.of(0x01)]]);
+    for (const s of [1, 2, 3] as const) {
+      const data = new Uint8Array(56);
+      data.set([1, 0, s, 0]);
+      const name = new Uint8Array(32);
+      name.set([65, 0, 0, s]);
+      values.set(GR4_BLE_SLOT_DATA[s], data);
+      values.set(GR4_BLE_SLOT_NAMES[s], name);
+    }
+    let connected = false;
+    const listeners = new Set<() => void>();
+    let releaseWb: (() => void) | null = null;
+    let markWbStarted: (() => void) | null = null;
+    const wbStarted = new Promise<void>(resolve => { markWbStarted = resolve; });
+
+    const device: Gr4Device = {
+      id: 'sim-snap-disconnect',
+      name: 'GR_IV',
+      addEventListener(type, fn) { if (type === 'gattserverdisconnected') listeners.add(fn); },
+      removeEventListener(type, fn) { if (type === 'gattserverdisconnected') listeners.delete(fn); },
+      gatt: {
+        get connected() { return connected; },
+        async connect() { connected = true; },
+        disconnect() {
+          connected = false;
+          for (const fn of Array.from(listeners)) fn();
+        },
+        async getPrimaryService(service) {
+          if (service !== GR4_BLE_SHOOTING_SERVICE) throw Error('Absent');
+          return {
+            async getCharacteristic(uuid) {
+              return {
+                async readValue() {
+                  if (uuid === GR4_BLE_WHITE_BALANCE) {
+                    markWbStarted?.();
+                    await new Promise<void>(resolve => { releaseWb = resolve; });
+                  }
+                  const bytes = values.get(uuid)!.slice();
+                  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                },
+              };
+            },
+          };
+        },
+      },
+    };
+    const saved = new Map<string, string>();
+    const store = {
+      getItem: (k: string) => saved.get(k) ?? null,
+      setItem: (k: string, v: string) => { saved.set(k, v); },
+    };
+
+    const session = await Gr4Session.connect(device);
+    const pending = session.captureAllSlotBackups(store);
+    await wbStarted;
+    device.gatt!.disconnect();
+    releaseWb!();
+    await expect(pending).rejects.toThrow('Reconnect the camera first.');
+    expect(saved.size).toBe(0);
+  });
 });
