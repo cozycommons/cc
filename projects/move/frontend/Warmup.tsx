@@ -5,7 +5,7 @@ import { type Body, FOCUSES, type Focus, type Minutes, type Step, planWarmup, to
 import { useAwake } from "./useSession.ts";
 import { Tiles } from "./Tiles.tsx";
 
-const KEY = "cozy-run:habits";
+const KEY = "cozy-move:habits";
 type Habits = Pick<Body, "feet" | "used" | "over40">;
 // Only habits are remembered. How the runner feels is asked fresh every time.
 const habits = (): Partial<Habits> => { try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<Habits>; } catch { return {}; } };

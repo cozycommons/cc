@@ -169,7 +169,7 @@ function App() {
 
   return (
     <main data-phase={phase} onPointerDown={phase === "go" ? session.stop : undefined}>
-      <h1>Cozy Run</h1>
+      <h1>Cozy Move</h1>
       {!activeSprint && (
         <nav className="nav-tabs" aria-label="Views">
           {([

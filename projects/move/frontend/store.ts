@@ -17,15 +17,15 @@ const write = (key: string, value: unknown) => {
 let owner = "";
 let queue: Change[] = [];
 let sending: Promise<boolean> | null = null;
-const key = () => `cozy-run:queue:${owner}`;
+const key = () => `cozy-move:queue:${owner}`;
 
 export async function open() {
   try {
-    const response = await fetch("/api/run/health");
+    const response = await fetch("/api/move/health");
     if (!response.ok) throw new Error(String(response.status));
     owner = ((await response.json()) as { user_id: string }).user_id;
-    write("cozy-run:owner", owner);
-  } catch { owner = read("cozy-run:owner", ""); }
+    write("cozy-move:owner", owner);
+  } catch { owner = read("cozy-move:owner", ""); }
   queue = [...read<Change[]>(key(), []), ...queue];
   write(key(), queue);
 }

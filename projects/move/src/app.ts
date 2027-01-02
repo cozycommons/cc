@@ -196,7 +196,7 @@ function loadSharing(db: Db, userId: string): SharingSettings {
 }
 
 export default defineApp({
-  name: "run",
+  name: "move",
   scope: "singleton",
   schema: `
     CREATE TABLE reps (
