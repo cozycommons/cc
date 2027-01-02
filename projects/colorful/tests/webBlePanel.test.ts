@@ -894,7 +894,22 @@ describe('P2 regression: WebBlePanel reconnect failure, unexpected GATT disconne
     await flushMicrotasks();
     expect(harness.container.textContent).not.toContain('Save U1/U2/U3 on the camera before turning the mode dial');
 
-    // 4. Fresh 3-slot capture re-enables JSON download; Read-Only Diagnostic clears stale JSON bundle
+    // 4. Fresh 3-slot capture re-enables JSON download; failed recapture clears stale JSON bundle!
+    await harness.clickButton('Snapshot All 3 Slots');
+    await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(1);
+    const failedRecaptureGate = sim.gateNextWbRead();
+    await harness.clickButton('Snapshot All 3 Slots');
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
+    await React.act(async () => {
+      failedRecaptureGate.reject(new Error('Incomplete WB read'));
+      await Promise.resolve();
+    });
+    await flushMicrotasks();
+    expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(0);
+    expect(harness.container.textContent).toContain('Incomplete WB read');
+
+    // Read-Only Diagnostic also clears stale JSON bundle after a fresh capture
     await harness.clickButton('Snapshot All 3 Slots');
     await flushMicrotasks();
     expect(harness.findButtons('Download 3-Slot JSON')).toHaveLength(1);

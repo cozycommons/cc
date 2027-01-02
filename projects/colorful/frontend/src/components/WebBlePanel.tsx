@@ -348,6 +348,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     if (!mountedRef.current || epoch !== sessionEpochRef.current || current.isInvalidated()) return;
     const seq = snapshotSeqRef.current + 1;
     snapshotSeqRef.current = seq;
+    setLastBundle(null);
     setWbState({ kind: 'refreshing' });
     try {
       const snapshot = await current.snapshot();
@@ -405,6 +406,7 @@ export function WebBlePanel({ recipe, onNotify }: WebBlePanelProps) {
     if (!mountedRef.current || opSession.isInvalidated()) return;
     const seq = snapshotSeqRef.current + 1;
     snapshotSeqRef.current = seq;
+    setLastBundle(null);
     setWbState({ kind: 'refreshing' });
     try {
       const captured = await opSession.captureAllSlotBackups(localStorage);
