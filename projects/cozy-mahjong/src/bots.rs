@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 pub const TIERS: [&str; 5] = ["Beginner", "Casual", "Intermediate", "Tactical", "Neural AI"];
 
 /// Measured with `mj-arena ladder`, Classic and Casual. Beginner is 1000 by definition.
-pub const RATINGS: [[u16; 5]; 2] = [[1000, 1388, 1518, 1577, 1577], [1000, 1074, 1170, 1218, 1218]];
+pub const RATINGS: [[u16; 5]; 2] = [[1000, 1388, 1518, 1577, 1635], [1000, 1074, 1170, 1218, 1242]];
 
 /// Lets playouts settle it between the planner's favorites.
 pub fn choose_by_search(h: &Hand, worlds: usize, most: usize, rng: &mut Rng) -> Action {

@@ -438,10 +438,10 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
         });
     }
     // Between moves that earn the same and were played to the end, teach the one that does not step back.
-    let finalists = estimates.iter().take_while(|e| e.worlds == estimates[0].worlds).count();
     let back = |m: &Move| m.after.unwrap_or(FAR) > m.before.unwrap_or(FAR);
     if back(&moves[0]) {
-        if let Some(i) = moves[..finalists].iter().position(|m| m.grade == Grade::Best && !back(m)) {
+        let fair = |(m, e): (&Move, &rollout::Estimate)| e.worlds == estimates[0].worlds && m.grade == Grade::Best && !back(m);
+        if let Some(i) = moves.iter().zip(&estimates).position(fair) {
             moves[..=i].rotate_right(1);
         }
     }
