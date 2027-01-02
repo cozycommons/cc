@@ -748,6 +748,68 @@ async function run() {
       uncaughtExceptions: report.pageErrors.length,
       perfErrors,
     };
+
+    // Gate 6: Low-Latency Pacing & Raw Mouse Swipe Responsiveness.
+    const mouseProbe = await evalJs(tab, `(async () => {
+      const m = window.Module;
+      const readDvar = (name) => {
+        if (!m || !m._rex_bo1_cmd_char || !m._rex_bo1_dvar_query || !m._rex_bo1_dvar_char) return null;
+        for (let i = 0; i < name.length; i += 1) m._rex_bo1_cmd_char(name.charCodeAt(i));
+        const len = m._rex_bo1_dvar_query();
+        let out = '';
+        for (let j = 0; j < len; j += 1) out += String.fromCharCode(m._rex_bo1_dvar_char(j));
+        return out === '?' ? null : out;
+      };
+      const stat = (i) => (m && m._rex_bo1_mouse_stat ? m._rex_bo1_mouse_stat(i) : -1);
+      const rVsync = readDvar('r_vsync');
+      const mFilter = readDvar('m_filter');
+      const samples = [];
+      if (m && m._rex_input_on_raw_mouse_move && m._rex_bo1_mouse_stat) {
+        for (let k = 0; k < 3; k += 1) {
+          const y0 = stat(2);
+          const t0 = performance.now();
+          m._rex_input_on_raw_mouse_move(120, 0);
+          let dtMs = -1;
+          let dYaw = 0;
+          while (performance.now() - t0 < 200) {
+            const y1 = stat(2);
+            const delta = ((y1 - y0 + 540) % 360) - 180;
+            if (Math.abs(delta) > 0.5) {
+              dtMs = Number((performance.now() - t0).toFixed(1));
+              dYaw = Number(delta.toFixed(2));
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 2));
+          }
+          samples.push({ dtMs, dYaw });
+          await new Promise((r) => setTimeout(r, 60));
+        }
+      }
+      return {
+        rVsync,
+        mFilter,
+        aimSuppressed: stat(6),
+        samples,
+      };
+    })()`, { awaitPromise: true });
+
+    const validSamples = (mouseProbe.samples || []).filter((s) => s.dtMs >= 0 && Math.abs(s.dYaw) > 0.5);
+    const sortedMs = validSamples.map((s) => s.dtMs).sort((a, b) => a - b);
+    const medianMouseMs = sortedMs.length ? sortedMs[Math.floor(sortedMs.length / 2)] : null;
+    const mousePass = mouseProbe.rVsync === '0'
+      && mouseProbe.mFilter === '0'
+      && validSamples.length === 3
+      && medianMouseMs !== null
+      && medianMouseMs <= 60;
+
+    report.gates.mouseAndLowLatency = {
+      pass: mousePass,
+      rVsync: mouseProbe.rVsync,
+      mFilter: mouseProbe.mFilter,
+      aimSuppressed: mouseProbe.aimSuppressed,
+      medianMouseMs,
+      samples: mouseProbe.samples,
+    };
   } finally {
     if (browser) {
       await browser.close().catch((err) => {

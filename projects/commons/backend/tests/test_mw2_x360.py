@@ -348,6 +348,14 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "set scr_game_playerwaittime 0" in shell.text
     assert "set scr_game_matchstarttime 2" in shell.text
     assert "_rex_input_set_mouse_sensitivity" in shell.text
+    assert "_rex_input_set_ads_sensitivity_scale" in shell.text
+    assert 'id="sensitivity"' in shell.text
+    assert 'id="lowlat-fps"' in shell.text
+    assert "--mw2x360_guest_vsync=false" in shell.text
+    assert "--vsync=false" in shell.text
+    assert "--webgpu_vsync=false" in shell.text
+    assert "--webgpu_max_frames_in_flight=1" in shell.text
+    assert "--webgpu_low_latency=true" in shell.text
     assert "cozy-cs-sens.mjs" in shell.text
     assert "com_errorMessage" in shell.text
     assert "splitscreen_playerCount" in shell.text
