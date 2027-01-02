@@ -233,14 +233,21 @@ impl Aim {
         if let Some(near) = fastest {
             routes.retain(|r| outlook.distance(r, &shape, &hand) <= near + 2);
         }
-        let Reading { mut route, distance, .. } = read_closely(&outlook, &routes, &hand, &shape);
-        let legal = |r: &Route| r.faan + 1 >= h.rules.min_faan;
-        let follows = fastest.is_some_and(|d| d > 1) && distance < FAR && legal(&route);
+        let Reading { route, distance, .. } = read_closely(&outlook, &routes, &hand, &shape);
+        let follows = fastest.is_some_and(|d| d > 1) && distance < FAR && route.faan + 1 >= h.rules.min_faan;
+        let mut aim = Aim { hand, melds, outlook, route, fastest, follows };
         if !follows {
-            let closest = routes.iter().filter(|r| legal(r) && Some(outlook.distance(r, &shape, &hand)) == fastest);
-            route = closest.max_by_key(|r| r.faan).copied().unwrap_or(route);
+            aim.take_closest(h.rules.min_faan);
         }
-        Aim { hand, melds, outlook, route, fastest, follows }
+        aim
+    }
+
+    /// Aims for the best of the closest legal wins instead.
+    fn take_closest(&mut self, min_faan: u8) {
+        self.follows = false;
+        let routes = self.outlook.routes(&self.hand);
+        let closest = routes.iter().filter(|r| r.faan + 1 >= min_faan && self.toward(r) == self.fastest);
+        self.route = closest.max_by_key(|r| r.faan).copied().unwrap_or(self.route);
     }
 
     fn toward(&self, route: &Route) -> Option<u8> {
@@ -365,7 +372,7 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
     let legal = h.legal();
     let unseen = h.unseen(seat);
     let reads: Vec<Read> = (0..4).filter(|&s| s != seat).map(|s| read_opponent(h, s)).collect();
-    let after: Vec<Option<Aim>> = legal.iter().map(|&a| outcome(h, seat, a).map(|(hand, melds)| Aim::new(h, seat, hand, melds))).collect();
+    let mut after: Vec<Option<Aim>> = legal.iter().map(|&a| outcome(h, seat, a).map(|(hand, melds)| Aim::new(h, seat, hand, melds))).collect();
     let now = Aim::new(h, seat, h.hands[seat], h.melds(seat).to_vec());
     let wins = legal.iter().any(|&a| bots::is_win(a));
     // Steps from a win before the move, counted toward what the move aims for.
@@ -378,8 +385,20 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
         _ => now.fastest,
     };
 
+    // A move can step away from the goal the planner likes and still serve the closest win. Then it aims for that one.
+    for (i, &action) in legal.iter().enumerate() {
+        let back = after[i].as_ref().is_some_and(|a| a.follows && a.away() > before(action, Some(a)) && a.fastest <= now.fastest);
+        if let Some(aim) = after[i].as_mut().filter(|_| back) {
+            aim.take_closest(h.rules.min_faan);
+        }
+    }
+
     let mut rng = Rng::from_seed(seed);
-    let estimates = rollout::search(h, &legal, 6 * effort, &mut rng);
+    let estimates = rollout::search(h, &legal, 12 * effort, &mut rng);
+    // Moves that dropped out early have few playouts behind them, so their odds lean on the average of all.
+    let played = |n: fn(&rollout::Estimate) -> u32| estimates.iter().map(n).sum::<u32>() as f64;
+    let (worlds, wins_seen, deal_ins_seen) = (played(|e| e.worlds), played(|e| e.wins), played(|e| e.deal_ins));
+    let odds = |seen: u32, all: f64, n: u32| 100.0 * (seen as f64 + 24.0 * all / worlds) / (n as f64 + 24.0);
     let unit = standard_win(&h.rules);
     let best = estimates[0].value;
 
@@ -391,12 +410,13 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
             action,
             grade: Grade::of((best - e.value) / unit),
             ev: e.value,
-            win_pct: 100.0 * e.win_rate(),
-            deal_in_pct: 100.0 * e.deal_in_rate(),
+            win_pct: odds(e.wins, wins_seen, e.worlds),
+            deal_in_pct: odds(e.deal_ins, deal_ins_seen, e.worlds),
             before: before(action, aim),
             goal: aim.filter(|a| a.follows).map(|a| name_plan(&a.route, h.rules.min_faan)),
             after: aim.map_or(Some(0), Aim::away),
-            improves: aim.map(Aim::improves).unwrap_or_default(),
+            // Drawing the tile back would only undo the discard.
+            improves: aim.map(Aim::improves).unwrap_or_default().into_iter().filter(|&(t, _)| t != action).collect(),
             waits: aim.filter(|a| a.fastest == Some(1)).map(|a| waits(h, seat, &a.hand, &a.melds, &unseen)).unwrap_or_default(),
             danger: (action < CONCEALED_KONG).then(|| judge_danger(&reads, &unseen, action)),
             chips: Vec::new(),
@@ -404,11 +424,19 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
         });
     }
     moves.sort_by(|a, b| b.ev.total_cmp(&a.ev));
+    // Between moves that earn the same, teach the one that does not step back.
+    let back = |m: &Move| m.after.unwrap_or(FAR) > m.before.unwrap_or(FAR);
+    if back(&moves[0]) {
+        if let Some(i) = moves.iter().position(|m| m.grade == Grade::Best && !back(m)) {
+            moves[..=i].rotate_right(1);
+        }
+    }
     moves[0].grade = Grade::Best;
     let plan = plan_after(h, seat, &legal, &after, moves[0].action);
     let distance = moves[0].before;
+    let others_ready = reads.iter().any(|r| r.ready > 0.3);
     for i in 0..moves.len() {
-        let (chips, why) = explain(h, &moves[i], &moves[0], &plan);
+        let (chips, why) = explain(h, &moves[i], &moves[0], &plan, others_ready);
         moves[i].chips = chips;
         moves[i].why = why;
     }
@@ -434,7 +462,7 @@ fn plan_after(h: &Hand, seat: usize, legal: &[Action], after: &[Option<Aim>], ac
     name_plan(&aim.route, h.rules.min_faan)
 }
 
-fn explain(h: &Hand, m: &Move, best: &Move, plan: &Plan) -> (Vec<(&'static str, String)>, String) {
+fn explain(h: &Hand, m: &Move, best: &Move, plan: &Plan, others_ready: bool) -> (Vec<(&'static str, String)>, String) {
     let mut chips: Vec<(&'static str, String)> = Vec::new();
     let mut why: Vec<String> = Vec::new();
     let is_best = m.action == best.action;
@@ -465,8 +493,15 @@ fn explain(h: &Hand, m: &Move, best: &Move, plan: &Plan) -> (Vec<(&'static str, 
                     }
                 }
                 (Some(b), Some(a)) if a > b => {
-                    chips.push(("bad", format!("{} step{} further away", a - b, if a - b == 1 { "" } else { "s" })));
-                    why.push("This breaks up part of the hand you need.".into());
+                    let text = format!("{} step{} {}", a - b, if a - b == 1 { "" } else { "s" }, if is_best { "back" } else { "further away" });
+                    chips.push((if is_best { "warn" } else { "bad" }, text));
+                    why.push(if !is_best {
+                        "This breaks up part of the hand you need.".into()
+                    } else if m.danger.as_ref().is_some_and(|d| d.pct < 3.0) && others_ready {
+                        "It gives up a step for a safer tile.".into()
+                    } else {
+                        "It gives up a step, yet earns the most in playouts.".into()
+                    });
                 }
                 (Some(b), Some(a)) => {
                     if a < b {
@@ -494,10 +529,10 @@ fn explain(h: &Hand, m: &Move, best: &Move, plan: &Plan) -> (Vec<(&'static str, 
         match d.level {
             "high" => chips.push(("bad", "High danger".into())),
             "medium" => chips.push(("warn", "Some danger".into())),
-            "safe" if best.deal_in_pct > 8.0 => chips.push(("good", "Safe tile".into())),
+            "safe" if others_ready => chips.push(("good", "Safe tile".into())),
             _ => {}
         }
-        if matches!(d.level, "high" | "medium") || d.level == "safe" && best.deal_in_pct > 8.0 {
+        if matches!(d.level, "high" | "medium") || d.level == "safe" && others_ready {
             why.push(format!("{}.", d.reasons[0]));
         }
     }

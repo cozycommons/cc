@@ -467,7 +467,7 @@ fn move_json(h: &Hand, m: &coach::Move) -> String {
     });
     format!(
         concat!(
-            r#"{{"action":{},"label":{},"zh":{},"grade":"{:?}","ev":{},"win_pct":{:.1},"deal_in_pct":{:.1},"#,
+            r#"{{"action":{},"label":{},"zh":{},"grade":"{:?}","ev":{},"win_pct":{:.0},"deal_in_pct":{:.0},"#,
             r#""distance_before":{},"distance_after":{},"ukeire":{},"improves":{},"waits":{},"danger":{},"chips":{},"why":{}}}"#
         ),
         m.action,

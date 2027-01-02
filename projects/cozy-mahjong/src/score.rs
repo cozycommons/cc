@@ -107,9 +107,9 @@ items! {
     AllChows, "all_chows", "平糊", "ping4 wu2", "All Chows";
     SelfDraw, "self_draw", "自摸", "zi6 mo1", "Self-draw";
     Concealed, "concealed", "門前清", "mun4 cin4 cing1", "Concealed Hand";
-    RedDragon, "red_dragon", "中", "hung4 zung1", "Red Dragon Pong";
-    GreenDragon, "green_dragon", "發", "faat3 coi4", "Green Dragon Pong";
-    WhiteDragon, "white_dragon", "白", "baak6 baan2", "White Dragon Pong";
+    RedDragon, "red_dragon", "紅中", "hung4 zung1", "Red Dragon Pong";
+    GreenDragon, "green_dragon", "發財", "faat3 coi4", "Green Dragon Pong";
+    WhiteDragon, "white_dragon", "白板", "baak6 baan2", "White Dragon Pong";
     SeatWind, "seat_wind", "門風", "mun4 fung1", "Seat Wind";
     RoundWind, "round_wind", "圈風", "hyun1 fung1", "Prevailing Wind";
     MixedTerminals, "mixed_terminals", "花么九", "faa1 jiu1 gau2", "Terminals and Honors";

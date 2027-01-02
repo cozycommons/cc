@@ -205,7 +205,13 @@ pub fn search(h: &Hand, actions: &[Action], first_round: usize, rng: &mut Rng) -
     for e in &mut all {
         e.value = par + if e.action == lead { 0.0 } else { e.likely_gain(h) };
     }
-    all.sort_by(|a, b| b.value.total_cmp(&a.value));
+    // An action that dropped out after a few worlds cannot beat the ones that played on.
+    let most = all.iter().map(|e| e.worlds).max().unwrap();
+    let best = all.iter().filter(|e| e.worlds == most).map(|e| e.value).fold(f64::MIN, f64::max);
+    for e in all.iter_mut().filter(|e| e.worlds < most) {
+        e.value = e.value.min(best);
+    }
+    all.sort_by(|a, b| b.value.total_cmp(&a.value).then(b.worlds.cmp(&a.worlds)));
     all
 }
 
