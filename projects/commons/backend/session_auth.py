@@ -27,12 +27,12 @@ AUTH_UNAVAILABLE = 'Sign-in verification is temporarily unavailable.'
 _REFUSED_STATUSES = frozenset({400, 401, 403, 404})
 
 
-def verify_local(state: Any, token: str) -> SessionUser:
+def verify_local(state: Any, token: str, *, any_oauth_client: bool = False) -> SessionUser:
     """Raise InvalidToken or VerificationUnavailable; never falls back to a live check."""
     verifier = getattr(state, 'supabase_jwt', None)
     if verifier is None:
         raise VerificationUnavailable('Local sign-in verification is not configured.')
-    return verifier.verify(token)
+    return verifier.verify(token, any_oauth_client=True) if any_oauth_client else verifier.verify(token)
 
 
 def verify_live(client: Any, token: str) -> Any:
@@ -57,9 +57,10 @@ def _as_http(error: Exception, expired: str, headers: dict[str, str] | None = No
     return HTTPException(503, AUTH_UNAVAILABLE, headers=headers)
 
 
-def local_user(request: Request, token: str, *, expired: str = SESSION_EXPIRED) -> SessionUser:
+def local_user(request: Request, token: str, *, expired: str = SESSION_EXPIRED,
+               any_oauth_client: bool = False) -> SessionUser:
     try:
-        return verify_local(request.app.state, token)
+        return verify_local(request.app.state, token, any_oauth_client=any_oauth_client)
     except (InvalidToken, VerificationUnavailable) as error:
         raise _as_http(error, expired) from error
 

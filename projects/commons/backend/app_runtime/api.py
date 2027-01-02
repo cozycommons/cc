@@ -538,7 +538,7 @@ def manage(request: Request):
     session = hosted_auth.session(request)
     who = hosted_auth.browser_user(request, session)
     if not who:
-        return portal.page("Manage Cozy Apps", '<a class="button" href="/_commons/login">Sign in with Google</a>')
+        return portal.page("Manage Cozy Apps", '<a class="button" href="/_commons/login">Sign in</a>')
     records = browser_apps(who)
     ids = {who} | {uid for record in records for uid in record.get("members", {})}
     confirmed = {who} | {uid for record in records for uid in record.get("confirmed_members", ())}

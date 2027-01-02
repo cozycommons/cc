@@ -42,6 +42,26 @@ Do not back this file up. Deleting it while the manager is stopped also signs ev
 The manager answers 401 or `public` only when Supabase refuses a sign-in. When Supabase
 is slow or down it answers 503 within 5 seconds, and the sign-in is kept.
 
+### One sign-in with Cozy Commons
+
+With `APPS_PORTAL_OAUTH_CLIENT_ID` set, someone signed in on cozycommons.dev opens an app without
+signing in again. The portal asks Supabase's OAuth server (PKCE, no client secret), which sends the
+browser to `/oauth/consent` on cozycommons.dev. That page approves the portal by itself, and only when
+the code will go to `https://apps.cozycommons.dev/_commons/callback`. Every other application still
+asks. Someone who is signed out there signs in with Google on that page. The page and the manager both
+refuse test accounts, which keep using their own [sign-in links](../test-accounts.md#sign-in).
+
+- **Turn on:** in Supabase, under Authentication > OAuth Apps, add a **public** client with exactly that redirect
+  address. Set its ID in the manager's environment and restart the manager. Deploy the API and the frontend first.
+- **Turn off:** clear the variable and restart. The portal goes back to its own Google sign-in.
+- Turning it on keeps everyone signed in. Turning it off signs out the people who came in this way, because
+  the manager then refuses their tokens.
+- To switch accounts, sign out on cozycommons.dev. Signing out of the portal alone signs the same person in again.
+- Keep the OAuth client in Supabase while it is in use. Without it, Supabase refuses each renewal and the
+  manager ends those sign-ins.
+- The manager checks these tokens with Supabase's `GET /auth/v1/user`. Supabase's source calls that temporary
+  for OAuth clients. If it starts answering 403, everyone who came in this way is signed out: turn the setting off.
+
 ### Native app sign-in
 
 A native iOS shell signs in through the system's sign-in sheet, because Google refuses

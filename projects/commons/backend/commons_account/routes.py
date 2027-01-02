@@ -42,10 +42,11 @@ def client(request):
     return request.app.state.mcp_supabase
 
 
-def _verify_bearer(request: Request, credentials: HTTPAuthorizationCredentials | None) -> SessionUser:
+def _verify_bearer(request: Request, credentials: HTTPAuthorizationCredentials | None, *,
+                   any_oauth_client: bool = False) -> SessionUser:
     if not credentials or not credentials.credentials:
         raise HTTPException(401, SIGN_IN)
-    user = local_user(request, credentials.credentials)
+    user = local_user(request, credentials.credentials, any_oauth_client=any_oauth_client)
     if user.is_anonymous:
         raise HTTPException(403, ANONYMOUS_SIGN_IN)
     return user
@@ -58,6 +59,14 @@ def current_user(request: Request, credentials: HTTPAuthorizationCredentials | N
     `current_user_live` instead.
     """
     user = _verify_bearer(request, credentials)
+    mark_verified_user(request, user)
+    return user
+
+
+def verified_apps_user(request: Request, credentials: HTTPAuthorizationCredentials | None) -> SessionUser:
+    """`current_user` for a request the Apps manager relays. Its own sign-in tokens carry an OAuth
+    client, which `current_user` refuses, so check the manager's caller secret before calling this."""
+    user = _verify_bearer(request, credentials, any_oauth_client=True)
     mark_verified_user(request, user)
     return user
 
