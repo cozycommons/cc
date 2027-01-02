@@ -649,4 +649,184 @@ describe('simulated GR IV GATT', () => {
     session2.invalidate();
     expect(listeners.size).toBe(0);
   });
+
+  it('captures all 3 Custom slots and global WB read-only (zero writes, locked, deduplicated, atomic fail-closed)', async () => {
+    const { session, store, device, writes, values } = await simulate();
+    // Read-Only Lock stays ON (never calling unlock())
+    const captured = await session.captureAllSlotBackups(store);
+    expect(writes).toEqual([]);
+    expect(captured.addedCount).toBe(3);
+    expect(captured.records).toHaveLength(3);
+    expect(captured.slots).toHaveLength(3);
+    expect(captured.bundle.schemaVersion).toBe(1);
+    expect(captured.bundle.camera).toBe('ricoh-gr4');
+    expect(captured.bundle.slots).toHaveLength(3);
+    expect(captured.bundle.slots[0].dataHex).toHaveLength(112);
+    expect(captured.bundle.slots[0].nameHex).toHaveLength(64);
+    expect(captured.bundle.slots[0].wbHex).toBe('fe');
+
+    for (const slot of [1, 2, 3] as const) {
+      const saved = loadBackup(store, device, slot);
+      expect(saved).not.toBeNull();
+      expect(saved?.data).toEqual(values.get(GR4_BLE_SLOT_DATA[slot]));
+      expect(saved?.name).toEqual(values.get(GR4_BLE_SLOT_NAMES[slot]));
+      expect(saved?.wb).toEqual(values.get(GR4_BLE_WHITE_BALANCE));
+    }
+
+    // Immediate repeat with unchanged camera deduplicates cleanly
+    const repeat = await session.captureAllSlotBackups(store);
+    expect(repeat.addedCount).toBe(0);
+    expect(listBackups(store, device, 1).matched).toHaveLength(1);
+    expect(writes).toEqual([]);
+
+    // Atomic fail-closed on truncated slot 3 name -> no partial writes to storage
+    const freshSim = await simulate();
+    freshSim.values.set(GR4_BLE_SLOT_NAMES[3], new Uint8Array(31));
+    await expect(freshSim.session.captureAllSlotBackups(freshSim.store)).rejects.toThrow(/Incomplete/);
+    expect(freshSim.store.getItem('colorful.gr4.backups.v2')).toBeNull();
+    expect(freshSim.writes).toEqual([]);
+  });
+
+  it('aborts captureAllSlotBackups with zero storage mutations when disconnected mid-read', async () => {
+    const values = new Map<string, Uint8Array>([[GR4_BLE_WHITE_BALANCE, Uint8Array.of(0x01)]]);
+    for (const s of [1, 2, 3] as const) {
+      const data = new Uint8Array(56);
+      data.set([1, 0, s, 0]);
+      const name = new Uint8Array(32);
+      name.set([65, 0, 0, s]);
+      values.set(GR4_BLE_SLOT_DATA[s], data);
+      values.set(GR4_BLE_SLOT_NAMES[s], name);
+    }
+    let connected = false;
+    const listeners = new Set<() => void>();
+    let releaseWb: (() => void) | null = null;
+    let markWbStarted: (() => void) | null = null;
+    const wbStarted = new Promise<void>(resolve => { markWbStarted = resolve; });
+
+    const device: Gr4Device = {
+      id: 'sim-snap-disconnect',
+      name: 'GR_IV',
+      addEventListener(type, fn) { if (type === 'gattserverdisconnected') listeners.add(fn); },
+      removeEventListener(type, fn) { if (type === 'gattserverdisconnected') listeners.delete(fn); },
+      gatt: {
+        get connected() { return connected; },
+        async connect() { connected = true; },
+        disconnect() {
+          connected = false;
+          for (const fn of Array.from(listeners)) fn();
+        },
+        async getPrimaryService(service) {
+          if (service !== GR4_BLE_SHOOTING_SERVICE) throw Error('Absent');
+          return {
+            async getCharacteristic(uuid) {
+              return {
+                async readValue() {
+                  if (uuid === GR4_BLE_WHITE_BALANCE) {
+                    markWbStarted?.();
+                    await new Promise<void>(resolve => { releaseWb = resolve; });
+                  }
+                  const bytes = values.get(uuid)!.slice();
+                  return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+                },
+              };
+            },
+          };
+        },
+      },
+    };
+    const saved = new Map<string, string>();
+    const store = {
+      getItem: (k: string) => saved.get(k) ?? null,
+      setItem: (k: string, v: string) => { saved.set(k, v); },
+    };
+
+    const session = await Gr4Session.connect(device);
+    const pending = session.captureAllSlotBackups(store);
+    await wbStarted;
+    device.gatt!.disconnect();
+    releaseWb!();
+    await expect(pending).rejects.toThrow('Reconnect the camera first.');
+    expect(saved.size).toBe(0);
+  });
+
+  it('marks captured slot as duringRetry while a pending pre-failure backup exists so loadBackup still selects the original after retry', async () => {
+    const { session, store, device, values, failWrites } = await simulate();
+    const original = {
+      data: values.get(GR4_BLE_SLOT_DATA[3])!.slice(),
+      name: values.get(GR4_BLE_SLOT_NAMES[3])!.slice(),
+      wb: values.get(GR4_BLE_WHITE_BALANCE)!.slice(),
+    };
+
+    // 1. Write to Custom 3 fails halfway after writing data -> original V1 is pending
+    failWrites.add(GR4_BLE_SLOT_NAMES[3]);
+    await session.unlock(vi.fn());
+    await expect(session.apply(3, action, store, vi.fn())).rejects.toThrow('Write interrupted');
+
+    // 2. Capture all 3 slots while Custom 3 is in partial/unverified state
+    const captured = await session.captureAllSlotBackups(store);
+    const slot3Capture = captured.records.find(r => r.slot === 3);
+    expect(slot3Capture?.duringRetry).toBe(true);
+
+    // 3. Retry write succeeds -> clears pending on V1; loadBackup MUST still select original V1 (not partial capture)
+    failWrites.clear();
+    await session.unlock(vi.fn());
+    expect((await session.apply(3, action, store, vi.fn())).verified).toBe(true);
+    expect(loadBackup(store, device, 3)).toMatchObject(original);
+  });
+
+  it('preserves a deduplicated slot record across 48-entry pruning during captureAllSlotBackups', async () => {
+    const { session, store, device, values } = await simulate();
+    // Seed an earlier distinct Custom 1 backup first so our target Custom 1 record is NOT the earliest-for-slot-1
+    const earliestData = new Uint8Array(56);
+    earliestData.set([1, 0, 1, 0]);
+    earliestData[55] = 11;
+    values.set(GR4_BLE_SLOT_DATA[1], earliestData.slice());
+    await session.captureAllSlotBackups(store);
+
+    // Now set Custom 1 to target state (marker byte 77) and capture -> this record sits at index ~3
+    const targetData = new Uint8Array(56);
+    targetData.set([1, 0, 6, 0]);
+    targetData[55] = 77;
+    values.set(GR4_BLE_SLOT_DATA[1], targetData.slice());
+    await session.captureAllSlotBackups(store);
+
+    // Fill history to exactly 48 records (4 from original device + 44 from other devices = 48)
+    // so target Custom 1 (marker byte 77) is still present before capture, outside the newest 16,
+    // and NOT the earliest record for slot 1.
+    for (let d = 0; d < 14; d += 1) {
+      const simOther = await simulate();
+      const devOther: Gr4Device = { ...simOther.device, id: `other-dev-${d}`, name: 'GR_OTHER' };
+      const sessOther = await Gr4Session.connect(devOther);
+      await sessOther.captureAllSlotBackups(store);
+    }
+    const simExtra = await simulate();
+    const devExtra: Gr4Device = { ...simExtra.device, id: 'other-dev-extra', name: 'GR_OTHER' };
+    const sessExtra = await Gr4Session.connect(devExtra);
+    await sessExtra.unlock(vi.fn());
+    await sessExtra.apply(2, action, store, vi.fn());
+    await sessExtra.unlock(vi.fn());
+    await sessExtra.apply(3, action, store, vi.fn());
+
+    // Confirm history is at the 48-entry cap and target Custom 1 (marker byte 77) is currently stored
+    expect(JSON.parse(store.getItem('colorful.gr4.backups.v2') ?? '[]')).toHaveLength(48);
+    expect(loadBackup(store, device, 1)?.data[55]).toBe(77);
+
+    // Mutate slots 2 & 3 on our original device while keeping Custom 1 unchanged (so Custom 1 deduplicates!)
+    const newSlot2 = new Uint8Array(56);
+    newSlot2.set([1, 0, 13, 0]);
+    newSlot2[55] = 88;
+    const newSlot3 = new Uint8Array(56);
+    newSlot3.set([1, 0, 14, 0]);
+    newSlot3[55] = 99;
+    values.set(GR4_BLE_SLOT_DATA[2], newSlot2.slice());
+    values.set(GR4_BLE_SLOT_DATA[3], newSlot3.slice());
+
+    const captured = await session.captureAllSlotBackups(store);
+    expect(captured.addedCount).toBe(2); // slots 2 & 3 new; slot 1 deduplicated
+    expect(JSON.parse(store.getItem('colorful.gr4.backups.v2') ?? '[]')).toHaveLength(48);
+    // Deduplicated Custom 1 record (marker byte 77) MUST survive pruning and be returned by loadBackup!
+    const loaded1 = loadBackup(store, device, 1);
+    expect(loaded1).not.toBeNull();
+    expect(loaded1?.data[55]).toBe(77);
+  });
 });

@@ -4,7 +4,7 @@ import {
   GR4_BLE_NAME_SIZE, GR4_BLE_SHOOTING_SERVICE, GR4_BLE_SLOT_DATA, GR4_BLE_SLOT_NAMES,
   GR4_BLE_WHITE_BALANCE, bytesToHex, decodeGr4BleSlot, describeGr4BleWbByte,
   encodeGr4BleSlot, encodeGr4BleWhiteBalance, hexToBytes, verifyGr4BleReadback,
-  type Gr4BleSlotNumber,
+  type DecodedGr4BleSlot, type Gr4BleSlotNumber,
 } from './ble.ts';
 import type { RecipeV1 } from './recipeV1.ts';
 
@@ -61,6 +61,34 @@ export interface SlotBackupListing {
   readonly matched: readonly SlotBackupRecord[];
   readonly otherDevice: readonly SlotBackupRecord[];
 }
+export interface CameraBackupBundleSlot {
+  readonly slot: Gr4BleSlotNumber;
+  readonly name: string;
+  readonly look: string;
+  readonly lookId: number;
+  readonly nameHex: string;
+  readonly dataHex: string;
+  readonly wbHex: string;
+  readonly params: Readonly<Record<number, number>>;
+}
+export interface CameraBackupBundleV1 {
+  readonly schemaVersion: 1;
+  readonly camera: 'ricoh-gr4';
+  readonly deviceId: string;
+  readonly deviceName: string;
+  readonly capturedAt: string;
+  readonly wbByte: number;
+  readonly wbLabel: string;
+  readonly slots: readonly CameraBackupBundleSlot[];
+}
+export interface AllSlotsBackupResult {
+  readonly records: readonly SlotBackupRecord[];
+  readonly slots: readonly DecodedGr4BleSlot[];
+  readonly wb: string;
+  readonly savedAt: string;
+  readonly addedCount: number;
+  readonly bundle: CameraBackupBundleV1;
+}
 type BackupStore = Pick<Storage, 'getItem' | 'setItem'>;
 
 function legacyKey(device: Gr4Device, slot: Gr4BleSlotNumber) {
@@ -106,17 +134,31 @@ function readHistory(store: BackupStore): { readonly records: SlotBackupRecord[]
   }
 }
 
-function writeHistory(store: BackupStore, records: readonly SlotBackupRecord[], rawCorrupt: string | null = null): void {
+function writeHistory(
+  store: BackupStore,
+  records: readonly SlotBackupRecord[],
+  rawCorrupt: string | null = null,
+  protectedIds?: ReadonlySet<string>,
+): void {
   if (rawCorrupt !== null && store.getItem(`${HISTORY_KEY}.corrupt`) === null) {
     store.setItem(`${HISTORY_KEY}.corrupt`, rawCorrupt);
   }
-  const pruned = pruneHistory(records);
+  const pruned = pruneHistory(records, protectedIds);
   store.setItem(HISTORY_KEY, JSON.stringify(pruned.map(serializeRecord)));
 }
 
-function pruneHistory(records: readonly SlotBackupRecord[]): SlotBackupRecord[] {
+function pruneHistory(
+  records: readonly SlotBackupRecord[],
+  protectedIds?: ReadonlySet<string>,
+): SlotBackupRecord[] {
   if (records.length <= MAX_BACKUPS) return [...records];
   const keep = new Set<string>();
+  // 0. Always preserve explicitly protected IDs (e.g. all 3 slots from an active capture).
+  if (protectedIds) {
+    for (const record of records) {
+      if (protectedIds.has(record.id)) keep.add(record.id);
+    }
+  }
   // 1. Always preserve the newest backups unconditionally so a fresh write is never evicted.
   const recentReserve = Math.min(16, records.length);
   for (let i = records.length - recentReserve; i < records.length; i += 1) {
@@ -335,6 +377,122 @@ export class Gr4Session {
     const wb = await read(await this.shooting.getCharacteristic(GR4_BLE_WHITE_BALANCE));
     this.assertActive();
     return { slots, wb: describeGr4BleWbByte(wb[0]) };
+  }
+
+  /**
+   * Read all 3 Custom slots and global WB in a single strictly read-only GATT pass
+   * (zero writes; works while Read-Only Lock is ON) and atomically persist them into
+   * append-only browser backup history plus a portable JSON bundle.
+   */
+  async captureAllSlotBackups(store: BackupStore): Promise<AllSlotsBackupResult> {
+    this.assertActive();
+    if (!this.device.id) throw new Error('Cannot identify the camera for backup.');
+
+    const rawSlots: {
+      readonly slot: Gr4BleSlotNumber;
+      readonly name: Uint8Array;
+      readonly data: Uint8Array;
+    }[] = [];
+    for (const slot of [1, 2, 3] as const) {
+      this.assertActive();
+      const nameChar = await this.shooting.getCharacteristic(GR4_BLE_SLOT_NAMES[slot]);
+      this.assertActive();
+      const name = await read(nameChar);
+      this.assertActive();
+      const dataChar = await this.shooting.getCharacteristic(GR4_BLE_SLOT_DATA[slot]);
+      this.assertActive();
+      const data = await read(dataChar);
+      rawSlots.push({ slot, name, data });
+    }
+    this.assertActive();
+    const wbChar = await this.shooting.getCharacteristic(GR4_BLE_WHITE_BALANCE);
+    this.assertActive();
+    const wb = await read(wbChar);
+    this.assertActive();
+
+    if (
+      wb.length !== 1 ||
+      rawSlots.some(item => item.data.length !== GR4_BLE_DATA_SIZE || item.name.length !== GR4_BLE_NAME_SIZE)
+    ) {
+      throw new Error('Incomplete camera snapshot. No backups were saved.');
+    }
+
+    const decodedSlots: DecodedGr4BleSlot[] = rawSlots.map(item =>
+      decodeGr4BleSlot(item.slot, item.name, item.data),
+    );
+    const savedAt = new Date().toISOString();
+    const deviceName = this.device.name || 'Ricoh GR IV';
+    const wbLabel = describeGr4BleWbByte(wb[0]);
+
+    const { records: history, rawCorrupt } = readHistory(store);
+    const nextHistory = [...history];
+    const records: SlotBackupRecord[] = [];
+    let addedCount = 0;
+
+    for (const item of rawSlots) {
+      const candidate: SlotBackup = { data: item.data, name: item.name, wb };
+      const fp = bytesFingerprint(candidate);
+      let latestForDeviceSlot: SlotBackupRecord | undefined;
+      for (let i = history.length - 1; i >= 0; i -= 1) {
+        const existing = history[i];
+        if (existing.deviceId === this.device.id && existing.slot === item.slot) {
+          latestForDeviceSlot = existing;
+          break;
+        }
+      }
+      if (latestForDeviceSlot && bytesFingerprint(latestForDeviceSlot) === fp) {
+        records.push(latestForDeviceSlot);
+      } else {
+        const hasPendingForSlot = history.some(
+          existing => existing.deviceId === this.device.id && existing.slot === item.slot && existing.pending,
+        );
+        const record: SlotBackupRecord = {
+          id: crypto.randomUUID(),
+          slot: item.slot,
+          deviceId: this.device.id,
+          deviceName,
+          savedAt,
+          pending: false,
+          duringRetry: hasPendingForSlot,
+          data: item.data.slice(),
+          name: item.name.slice(),
+          wb: wb.slice(),
+        };
+        nextHistory.push(record);
+        records.push(record);
+        addedCount += 1;
+      }
+    }
+
+    if (addedCount > 0) {
+      const protectedIds = new Set(records.map(record => record.id));
+      writeHistory(store, nextHistory, rawCorrupt, protectedIds);
+    }
+
+    const bundle: CameraBackupBundleV1 = {
+      schemaVersion: 1,
+      camera: 'ricoh-gr4',
+      deviceId: this.device.id,
+      deviceName,
+      capturedAt: savedAt,
+      wbByte: wb[0],
+      wbLabel,
+      slots: rawSlots.map((item, idx) => {
+        const decoded = decodedSlots[idx];
+        return {
+          slot: item.slot,
+          name: decoded.name,
+          look: decoded.look,
+          lookId: decoded.lookId,
+          nameHex: bytesToHex(item.name),
+          dataHex: bytesToHex(item.data),
+          wbHex: bytesToHex(wb),
+          params: decoded.params,
+        };
+      }),
+    };
+
+    return { records, slots: decodedSlots, wb: wbLabel, savedAt, addedCount, bundle };
   }
 
   async apply(
