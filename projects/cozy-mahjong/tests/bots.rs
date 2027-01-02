@@ -4,7 +4,7 @@ use cozy_mahjong::bots::{self, choose};
 use cozy_mahjong::features::observe;
 use cozy_mahjong::puzzles;
 use cozy_mahjong::rng::Rng;
-use cozy_mahjong::rollout::imagine;
+use cozy_mahjong::rollout::{self, imagine};
 use cozy_mahjong::score::*;
 use cozy_mahjong::state::*;
 
@@ -82,6 +82,22 @@ fn no_bot_reacts_to_hidden_tiles() {
                 }
                 h.apply(choose(&h, &bots::style(3), &mut rng), &mut ());
             }
+        }
+    }
+}
+
+#[test]
+fn search_overrules_the_planner_only_when_playouts_did_better() {
+    for (i, rules) in rules().iter().cycle().take(12).enumerate() {
+        let mut rng = Rng::from_seed(70 + i as u64);
+        let mut h = Hand::deal(*rules, 0, 0, &mut rng, &mut ());
+        while !h.is_over() {
+            let legal = h.legal();
+            if legal.len() > 4 && rng.gen_range(6) == 0 {
+                let best = &rollout::search(&h, &legal, 4, &mut rng)[0];
+                assert!(best.planned == 0.0 || best.mean_gain() > 0.0, "{best:?}");
+            }
+            h.apply(choose(&h, &bots::style(3), &mut rng), &mut ());
         }
     }
 }

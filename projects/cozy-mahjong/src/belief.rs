@@ -98,3 +98,62 @@ pub fn run(rules: &Rules, first_seed: u64, hands: u64, threads: usize) -> String
     }
     s
 }
+
+const KINDS_OF_CHOICE: [&str; 5] = ["discard", "discard, not claim", "claim, not pass", "pass, not claim", "kong either way"];
+
+/// Where playouts overrule the planner: what they promise, and what the real hidden hands give.
+pub fn choices(rules: &Rules, first_seed: u64, hands: u64, worlds: usize, threads: usize) -> String {
+    let next = AtomicU64::new(0);
+    let total = Mutex::new([[0.0f64; 4]; 5]);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                if i >= hands {
+                    break;
+                }
+                let mut rng = Rng::from_seed(first_seed + i);
+                let mut h = Hand::deal(*rules, (i % 4) as u8, (i / 4 % 4) as u8, &mut rng, &mut ());
+                while !h.is_over() {
+                    let planned = bots::choose(&h, &bots::style(3), &mut rng);
+                    if rng.gen_range(4) == 0 {
+                        let found = bots::choose_by_search(&h, worlds, 5, &mut rng);
+                        if found != planned {
+                            let kong = |a| is_kong(a);
+                            let kind = match (planned, found) {
+                                (a, b) if kong(a) || kong(b) => 4,
+                                (PASS, _) => 2,
+                                (_, PASS) => 3,
+                                (a, b) if a < CONCEALED_KONG && b < CONCEALED_KONG => 0,
+                                _ => 1,
+                            };
+                            let gain = |dealer, worlds, rng: &mut Rng| {
+                                let e = rollout::compare(&h, &[planned, found], worlds, dealer, rng);
+                                let of = |a| e.iter().find(|e| e.action == a).unwrap().mean();
+                                of(found) - of(planned)
+                            };
+                            let (promised, real) = (gain(rollout::imagine, 64, &mut rng), gain(rollout::reveal, 64, &mut rng));
+                            let row = &mut total.lock().unwrap()[kind];
+                            row[0] += 1.0;
+                            row[1] += promised;
+                            row[2] += real;
+                            row[3] += real * real;
+                        }
+                    }
+                    h.apply(planned, &mut ());
+                }
+            });
+        }
+    });
+    let mut s = String::from("overruled           times   imagined gain   real gain\n");
+    for (name, [n, promised, real, squares]) in KINDS_OF_CHOICE.iter().zip(total.into_inner().unwrap()) {
+        let n1 = n.max(1.0);
+        let error = ((squares / n1 - (real / n1).powi(2)) / n1).sqrt();
+        s += &format!("{name:20} {n:5}   {:+.2}   {:+.2} +-{error:.2}\n", promised / n1, real / n1);
+    }
+    s
+}
+
+fn is_kong(a: Action) -> bool {
+    (CONCEALED_KONG..SELF_DRAW).contains(&a) || a == KONG
+}

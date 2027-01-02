@@ -200,6 +200,11 @@ pub fn search(h: &Hand, actions: &[Action], first_round: usize, rng: &mut Rng) -
             all.swap(at, live - 1);
         }
     }
+    // Actions that dropped out early were valued against the favorite's average at that time. Use its final one for all.
+    let par = all.iter().find(|e| e.action == lead).unwrap().mean();
+    for e in &mut all {
+        e.value = par + if e.action == lead { 0.0 } else { e.likely_gain(h) };
+    }
     all.sort_by(|a, b| b.value.total_cmp(&a.value));
     all
 }

@@ -1,5 +1,7 @@
 """Reads decisions written by `mj-arena export`. The layout matches src/export.rs."""
 
+import gzip
+
 import numpy as np
 
 PLANES, KINDS, GLOBALS, ACTIONS, MOST_LEGAL = 48, 34, 64, 111, 24
@@ -23,11 +25,19 @@ ROW = np.dtype([
 ])
 
 
+def read(path):
+    """The rows of one file, which may be compressed with gzip."""
+    if path.endswith(".gz"):
+        with gzip.open(path) as f:
+            return np.frombuffer(f.read(), dtype=ROW)
+    return np.fromfile(path, dtype=ROW)
+
+
 def load(paths, device):
     """All files as one dict of tensors on the device."""
     import torch
 
-    rows = np.concatenate([np.fromfile(p, dtype=ROW) for p in paths])
+    rows = np.concatenate([read(p) for p in paths])
     out = {k: torch.from_numpy(rows[k].copy()).to(device) for k in ("planes", "globals", "legal", "gain", "error", "planned", "wall", "casual", "chips", "win", "deal_in")}
     bits = np.unpackbits(rows["ready"][:, None], axis=1, bitorder="little")[:, :3]
     out["ready"] = torch.from_numpy(bits.copy()).to(device)

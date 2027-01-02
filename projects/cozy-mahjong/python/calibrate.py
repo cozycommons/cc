@@ -1,4 +1,4 @@
-"""Fits how the planner's values relate to chips, from deep playouts. The results go into `trust` in src/rollout.rs.
+"""Fits how the planner's values relate to chips, from `export --imagine 1`. The results go into `trust` in src/rollout.rs.
 
 python calibrate.py probe.mjds WORLDS
 
@@ -10,9 +10,9 @@ import sys
 
 import numpy as np
 
-from data import ACTIONS, ROW
+from data import ACTIONS, read
 
-rows = np.fromfile(sys.argv[1], dtype=ROW)
+rows = read(sys.argv[1])
 worlds = float(sys.argv[2])
 rows = rows[~np.isnan(rows["gain"][:, 0])]
 for casual in (0, 1):

@@ -27,8 +27,9 @@ const USAGE: &str = "mj-arena <command> [--key value]...
   stats  --a PLAYER [--rules ...] [--hands 20000] [--seed N] [--threads 8]
          Four copies of one player: winning hands, risky discards and winning chances.
 
-  belief [--rules ...] [--hands 2000] [--seed N] [--threads 8]
-         Compares the hidden hands that playouts imagine with the real ones.
+  belief [--rules ...] [--hands 2000] [--choices WORLDS] [--seed N] [--threads 8]
+         Compares the hidden hands that playouts imagine with the real ones, or with --choices, what search expects
+         from overruling the planner with what the real hands give.
 
   parity --model FILE --cases FILE
          Compares this network code with PyTorch on recorded positions.
@@ -107,7 +108,13 @@ fn main() {
             let player = player(args.text("a", "3"));
             print!("{}", stats::run(&args.rules(), args.get("seed", 3_000_000), args.get("hands", 20000), &*player, threads));
         }
-        "belief" => print!("{}", belief::run(&args.rules(), args.get("seed", 600_000_000), args.get("hands", 2000), threads)),
+        "belief" => {
+            let (rules, seed, hands) = (args.rules(), args.get("seed", 600_000_000), args.get("hands", 2000));
+            match args.get("choices", 0) {
+                0 => print!("{}", belief::run(&rules, seed, hands, threads)),
+                worlds => print!("{}", belief::choices(&rules, seed, hands, worlds, threads)),
+            }
+        }
         "ladder" => {
             let names: Vec<&str> = args.text("players", "0,1,2,3").split(',').collect();
             let (mut rating, mut seed): (f64, u64) = (args.get("start", 1000.0), args.get("seed", 2_000_000));
