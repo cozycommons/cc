@@ -29,17 +29,16 @@ def unpack(out, batch):
     return (planned + correction).masked_fill(~real, -1e9), planned, real, labeled, unit, out[:, ACTIONS:].float()
 
 
-def losses(out, batch, floor):
+def losses(out, batch):
     scores, planned, real, labeled, unit, rest = unpack(out, batch)
     # Every action is measured against the planner's favorite in the same worlds, so compare the scores the same way.
     lead = planned.masked_fill(~real, -1e9).argmax(1, keepdim=True)
     gain = batch["gain"].nan_to_num(0) / unit[:, None]
-    error = batch["error"].nan_to_num(1e3) / unit[:, None]
     others = (real & labeled[:, None]).scatter(1, lead, False)
-    # Noisy labels count less. The floor keeps a few quiet ones from taking over.
-    weight = others / (error**2 + floor**2)
-    miss = scores - scores.gather(1, lead) - gain
-    policy = (weight * miss.masked_fill(~others, 0) ** 2).sum() / weight.sum().clamp(min=1e-9)
+    # Plain squared error, all actions alike. Labels come from the real hidden hands, so a certain disaster has no
+    # playout noise. Weighting by that noise would teach the wrong average.
+    miss = (scores - scores.gather(1, lead) - gain).masked_fill(~others, 0)
+    policy = (miss**2).sum() / others.sum().clamp(min=1)
     odds = F.binary_cross_entropy_with_logits
     win, deal_in = odds(rest[:, 0], batch["win"].float()), odds(rest[:, 1], batch["deal_in"].float())
     value = F.huber_loss(rest[:, 2], batch["chips"] / unit)
@@ -48,13 +47,13 @@ def losses(out, batch, floor):
 
 
 @torch.no_grad()
-def evaluate(net, val, floor, base):
+def evaluate(net, val, base):
     """`gain` is what the network's choices add to the planner's per decision, in chips. Its choices never saw these
     playouts, so the average is fair. `gain_low` is two standard errors below."""
     outs = torch.cat([net(val["planes"][i:i + 4096], val["globals"][i:i + 4096]) for i in range(0, len(val["planes"]), 4096)])
     scores, _, _, labeled, _, rest = unpack(outs, val)
     gain = val["gain"].gather(1, scores.argmax(1, keepdim=True))[:, 0]
-    report = {"fit": losses(outs, val, floor)[1].item()}
+    report = {"fit": losses(outs, val)[1].item()}
     for mode, name in enumerate(("classic", "casual")):
         g = gain[labeled & (val["casual"] == mode)]
         report[f"{name}_gain"] = g.mean().item()
@@ -84,7 +83,6 @@ def main():
     a.add_argument("--steps", type=int, default=30000)
     a.add_argument("--batch", type=int, default=2048)
     a.add_argument("--lr", type=float, default=1.5e-3)
-    a.add_argument("--floor", type=float, default=0.15, help="smallest label error that still earns more weight")
     a.add_argument("--minutes", type=float, default=18)
     a.add_argument("--start", help="checkpoint of an earlier generation")
     a.add_argument("--player", default="", help="stop as soon as this file appears")
@@ -125,7 +123,7 @@ def main():
         batch = {k: v[rows] for k, v in train.items()}
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             out = net(batch["planes"], batch["globals"])
-        loss, _ = losses(out, batch, a.floor)
+        loss, _ = losses(out, batch)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -138,7 +136,7 @@ def main():
                 e.lerp_(p, 0.001 if step > 1000 else 0.02)
         stop = time.time() - clock > 60 * a.minutes or bool(a.player) and step % 50 == 0 and os.path.exists(a.player)
         if step % 1000 == 0 or step == a.steps or stop:
-            r = evaluate(ema, val, a.floor, base)
+            r = evaluate(ema, val, base)
             if r["fit"] < best:
                 best = r["fit"]
                 save(os.path.join(a.run, "best.pt"))

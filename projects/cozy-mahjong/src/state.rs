@@ -892,6 +892,10 @@ impl Hand {
             }
         }
         debug_assert_eq!(at, self.tail as usize);
+        self.shuffle_wall(rng);
+    }
+
+    pub fn shuffle_wall(&mut self, rng: &mut Rng) {
         rng.shuffle(&mut self.wall[self.head as usize..self.tail as usize]);
     }
 

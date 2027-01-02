@@ -3,7 +3,7 @@
 use cozy_mahjong::arena::{self, Player};
 use cozy_mahjong::rng::Rng;
 use cozy_mahjong::score::Rules;
-use cozy_mahjong::{bots, coach, export, net, plan, puzzles, rollout, stats};
+use cozy_mahjong::{belief, bots, coach, export, net, plan, puzzles, rollout, stats};
 use std::collections::HashMap;
 
 const USAGE: &str = "mj-arena <command> [--key value]...
@@ -20,11 +20,15 @@ const USAGE: &str = "mj-arena <command> [--key value]...
   tune   [--base quick|3] [--rules ...] [--deals 1500] [--minutes 8] [--seed N] [--threads 8]
          Fits the planner's knobs by self-play and prints them.
 
-  export --out FILE [--deals 2000] [--seed N] [--worlds 16] [--share 0.5] [--threads 8]
+  export --out FILE [--deals 2000] [--seed N] [--worlds 8] [--share 1] [--imagine 1] [--threads 8]
          Plays hands under random rules and writes labeled decisions. See python/data.py.
+         Labels are playouts from the real hidden hands, or with --imagine 1 from hands sampled as the coach does.
 
   stats  --a PLAYER [--rules ...] [--hands 20000] [--seed N] [--threads 8]
          Four copies of one player: winning hands, risky discards and winning chances.
+
+  belief [--rules ...] [--hands 2000] [--seed N] [--threads 8]
+         Compares the hidden hands that playouts imagine with the real ones.
 
   parity --model FILE --cases FILE
          Compares this network code with PyTorch on recorded positions.
@@ -103,6 +107,7 @@ fn main() {
             let player = player(args.text("a", "3"));
             print!("{}", stats::run(&args.rules(), args.get("seed", 3_000_000), args.get("hands", 20000), &*player, threads));
         }
+        "belief" => print!("{}", belief::run(&args.rules(), args.get("seed", 600_000_000), args.get("hands", 2000), threads)),
         "ladder" => {
             let names: Vec<&str> = args.text("players", "0,1,2,3").split(',').collect();
             let (mut rating, mut seed): (f64, u64) = (args.get("start", 1000.0), args.get("seed", 2_000_000));
@@ -120,8 +125,9 @@ fn main() {
             let job = export::Job {
                 first_seed: args.get("seed", 1),
                 deals: args.get("deals", 2000),
-                worlds: args.get("worlds", 16),
-                share: args.get("share", 0.5),
+                worlds: args.get("worlds", 8),
+                share: args.get("share", 1.0),
+                imagine: args.get("imagine", 0) != 0,
                 threads,
             };
             let out = args.0.get("out").unwrap_or_else(|| fail("export needs --out"));
@@ -149,7 +155,7 @@ fn check_puzzles(worlds: usize, rivals: usize, only: &str) {
         let first = rollout::search(&h, &h.legal(), 60, &mut Rng::from_seed(1));
         let rivals = first.iter().map(|e| e.action).filter(|a| !p.answers.contains(a)).take(rivals);
         let finalists: Vec<_> = p.answers.iter().copied().chain(rivals).collect();
-        let found = rollout::compare(&h, &finalists, worlds, &mut Rng::from_seed(2));
+        let found = rollout::compare(&h, &finalists, worlds, rollout::imagine, &mut Rng::from_seed(2));
         // Defense answers often tie in chips. An answer is wrong only if a rival is clearly better.
         let answer = found.iter().find(|e| p.answers.contains(&e.action)).unwrap();
         let lag = found[0].mean_gain() - answer.mean_gain();

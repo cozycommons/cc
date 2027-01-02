@@ -14,6 +14,15 @@ pub fn imagine(h: &Hand, seat: usize, rng: &mut Rng) -> Hand {
     world
 }
 
+/// The real hidden hands with a fresh wall. Only for training labels, which may know more than the player.
+pub fn reveal(h: &Hand, _: usize, rng: &mut Rng) -> Hand {
+    let mut world = *h;
+    world.shuffle_wall(rng);
+    world
+}
+
+type Dealer = fn(&Hand, usize, &mut Rng) -> Hand;
+
 /// Random hands are too weak. Lets a sampled opponent draw and discard toward a real hand, as often as it has played.
 fn settle_hand(h: &Hand, seat: usize, hand: &mut Counts, loose: &mut Counts, rng: &mut Rng) {
     let turns = h.discards().iter().filter(|d| d.seat as usize == seat).count();
@@ -37,7 +46,10 @@ fn settle_hand(h: &Hand, seat: usize, hand: &mut Counts, loose: &mut Counts, rng
     if n == 0 {
         return;
     }
-    for _ in 0..(turns * 2).div_ceil(3) {
+    // Rounds and the pull of live tiles are fitted with `mj-arena belief`, so that imagined hands are as far along and
+    // as dangerous as real ones.
+    let rounds = (0.8 * turns as f32 + 1.5 * h.melds(seat).len() as f32).round() as usize;
+    for _ in 0..rounds {
         let slot = rng.gen_range(n);
         let drawn = pool[slot];
         hand[drawn as usize] += 1;
@@ -51,6 +63,7 @@ fn settle_hand(h: &Hand, seat: usize, hand: &mut Counts, loose: &mut Counts, rng
             let mut next = shape;
             next.update(hand, t);
             let value = rated.iter().map(|(_, r)| o.worth(r, o.distance(r, &next, hand))).fold(0.0, f32::max);
+            let value = value * (1.0 - 0.005 * company(hand, loose, t));
             hand[t as usize] += 1;
             let value = value * (1.0 + 0.02 * rng.next_f32());
             if value > best.1 {
@@ -63,6 +76,21 @@ fn settle_hand(h: &Hand, seat: usize, hand: &mut Counts, loose: &mut Counts, rng
         loose[best.0 as usize] += 1;
         pool[slot] = best.0;
     }
+}
+
+/// How many live copies and neighbors a tile has. Players drop the lonely ones first.
+fn company(hand: &Counts, loose: &Counts, t: u8) -> f32 {
+    let mut live = 3.0 * (hand[t as usize] as f32) + loose[t as usize] as f32;
+    if !is_honor(t) {
+        let r = rank(t) as i32;
+        for d in [-2i32, -1, 1, 2] {
+            if (0..9).contains(&(r + d)) {
+                let u = (t as i32 + d) as usize;
+                live += (if d.abs() == 1 { 1.0 } else { 0.5 }) * (hand[u] as f32 * 2.0 + loose[u] as f32 * 0.5);
+            }
+        }
+    }
+    live
 }
 
 /// What playouts say about one action.
@@ -160,7 +188,7 @@ pub fn search(h: &Hand, actions: &[Action], first_round: usize, rng: &mut Rng) -
     let (lead, mut all) = prepare(h, actions);
     let (mut live, mut worlds) = (all.len(), first_round);
     loop {
-        play_worlds(h, lead, &mut all[..live], worlds, rng);
+        play_worlds(h, lead, &mut all[..live], worlds, imagine, rng);
         if live <= 2 {
             break;
         }
@@ -176,19 +204,19 @@ pub fn search(h: &Hand, actions: &[Action], first_round: usize, rng: &mut Rng) -
     all
 }
 
-/// Plays every action in the same `worlds`, all of them equally often. Best first.
-pub fn compare(h: &Hand, actions: &[Action], worlds: usize, rng: &mut Rng) -> Vec<Estimate> {
+/// Plays every action in the same `worlds` from `dealer`, all of them equally often. Best first.
+pub fn compare(h: &Hand, actions: &[Action], worlds: usize, dealer: Dealer, rng: &mut Rng) -> Vec<Estimate> {
     let (lead, mut all) = prepare(h, actions);
-    play_worlds(h, lead, &mut all, worlds, rng);
+    play_worlds(h, lead, &mut all, worlds, dealer, rng);
     all
 }
 
-fn play_worlds(h: &Hand, lead: Action, options: &mut [Estimate], worlds: usize, rng: &mut Rng) {
+fn play_worlds(h: &Hand, lead: Action, options: &mut [Estimate], worlds: usize, dealer: Dealer, rng: &mut Rng) {
     let seat = h.to_move();
     let at = options.iter().position(|e| e.action == lead).expect("the favorite plays along");
     options.swap(0, at);
     for _ in 0..worlds {
-        let world = imagine(h, seat, rng);
+        let world = dealer(h, seat, rng);
         let seed = rng.next_u64();
         let mut par = 0.0;
         for (i, e) in options.iter_mut().enumerate() {

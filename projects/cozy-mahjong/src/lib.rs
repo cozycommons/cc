@@ -2,6 +2,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod arena;
+pub mod belief;
 pub mod bots;
 pub mod coach;
 #[cfg(not(target_arch = "wasm32"))]

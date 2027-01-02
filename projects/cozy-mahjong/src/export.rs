@@ -26,6 +26,8 @@ pub struct Job {
     pub worlds: usize,
     /// Share of decisions that get playout labels.
     pub share: f32,
+    /// Play out from imagined hidden hands, as the coach does, instead of the real ones.
+    pub imagine: bool,
     pub threads: usize,
 }
 
@@ -67,6 +69,9 @@ fn play(seed: u64, job: &Job, out: &mut Vec<u8>) -> u64 {
     let styles: [Style; 4] = std::array::from_fn(|_| random_style(&mut rng));
     let mut h = Hand::deal(rules, dealer, wind, &mut Rng::from_seed(seed), &mut ());
     let mut rows: Vec<Row> = Vec::new();
+    // Imagined hands are slightly unlike real ones. The real hands are one fair draw from what the seat cannot know,
+    // so their average over many deals is right.
+    let dealer = if job.imagine { rollout::imagine } else { rollout::reveal };
     while !h.is_over() {
         let seat = h.to_move();
         let legal = h.legal();
@@ -80,7 +85,7 @@ fn play(seed: u64, job: &Job, out: &mut Vec<u8>) -> u64 {
             (0..MOST_LEGAL).for_each(|i| bytes.push(candidates.get(i).copied().unwrap_or(255)));
             // Chips above the planner's favorite: measured, its standard error, and what the planner expects.
             let labeled = rng.next_f32() < job.share;
-            let found = if labeled { rollout::compare(&h, &candidates, job.worlds, &mut rng) } else { Vec::new() };
+            let found = if labeled { rollout::compare(&h, &candidates, job.worlds, dealer, &mut rng) } else { Vec::new() };
             for field in [|e: &Estimate, _: &Hand| e.mean_gain(), |e: &Estimate, h: &Hand| e.gain_error(h), |e: &Estimate, _: &Hand| e.planned] {
                 for i in 0..MOST_LEGAL {
                     let e = candidates.get(i).and_then(|a| found.iter().find(|e| e.action == *a));
