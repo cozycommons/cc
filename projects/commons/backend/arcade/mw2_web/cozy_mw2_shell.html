@@ -1581,6 +1581,7 @@
         passes: perGuestFrame('passes'),
         hitches: added,
         clIngame: readDvar('cl_ingame') === '1',
+        svRunning: readDvar('sv_running') === '1',
       };
       var serverStats = readServerStats();
       if (serverStats) sample.serverStats = serverStats;
@@ -1636,7 +1637,7 @@
         prefetchCachedMb: roundTo(filePrefetch.cachedMb, 1),
         prefetchFetchedMb: roundTo(filePrefetch.fetchedMb, 1),
       },
-      sampleNotes: 'Each sample covers the last second, except low1Fps and maxMs, which cover the newest 4096 frames. draws and passes are per game frame. serverStats covers the newest 128 server ticks; a tickAgeMs over 2000 means the server has stopped.',
+      sampleNotes: 'Each sample covers the last second, except low1Fps and maxMs, which cover the newest 4096 frames. draws and passes are per game frame. serverStats covers the newest 128 server ticks; check svRunning to distinguish a hosted match from a guest match (a tickAgeMs over 2000 while svRunning is true means the server has stopped).',
       serverStats: readServerStats(),
       samples: traceSamples,
       hitchTotal: traceHitchTotal,

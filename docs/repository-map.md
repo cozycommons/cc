@@ -49,7 +49,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 - Hosted browser-game shells expose the dependency-free `window.__cozyPerf`, so external benchmarks can measure them
   over a URL without coupling this repo to a private one. The contract is `{ game, ready, bootMs, opfsMountMs,
   wasmCompileMs, playableMs, frames, avgFps, p50Ms, p99Ms, onePctLowFps, maxMs, hitchesOver16, errors, snapshot(),
-  resetWindow() }`.
+  resetWindow() }`. MW2 also adds `serverStats` (null when unavailable).
 
 ### Bikes
 
