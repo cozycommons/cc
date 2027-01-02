@@ -193,3 +193,14 @@ export function ColorfulIcon() {
     </ProjectIcon>
   );
 }
+
+export function SprintIcon() {
+  return (
+    <ProjectIcon>
+      <path fill="#d9593f" d="M6 56L24 12h16l18 44z" />
+      <path d="M20 56l8-44M44 56l-8-44" stroke="#faf6ee" />
+      <path d="M12 42h40" stroke="#faf6ee" strokeWidth="5" />
+      <path d="M6 56L24 12h16l18 44z" />
+    </ProjectIcon>
+  );
+}
