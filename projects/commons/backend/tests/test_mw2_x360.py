@@ -467,6 +467,11 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "_rex_webgpu_hitch_read(" in shell.text
     assert "'__cozyGoldenTrace'" in shell.text
 
+    # F9 drawer shows the server tick when the engine reports it.
+    for element in ("server-tick", "server-health", "server-rate", "server-frame", "server-bots"):
+        assert f'id="{element}"' in shell.text
+    assert "typeof Module._rex_mw2_server_stat !== 'function'" in shell.text
+
     # 2009 MW2 loading screen match header, 4-stage progress stepper, and rotating INTEL footer.
     assert 'id="splash-match-meta"' in shell.text
     assert "formatSplashMatchMeta" in shell.text

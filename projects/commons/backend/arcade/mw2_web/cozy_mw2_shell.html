@@ -302,6 +302,17 @@
         <span id="hitch-count" class="pill">Hitches –</span>
       </div>
       <p id="hitch-summary">Frame drops show here once the game runs.</p>
+      <div id="server-tick" hidden>
+        <div class="row">
+          <span>Server Tick (20 Hz)</span>
+          <span id="server-health" class="pill">–</span>
+        </div>
+        <dl class="grid">
+          <dt>Tick rate</dt><dd id="server-rate">–</dd>
+          <dt>Server frame</dt><dd id="server-frame">–</dd>
+          <dt>Bot AI</dt><dd id="server-bots">–</dd>
+        </dl>
+      </div>
       <div class="row">
         <button type="button" id="export-trace" disabled>Export Match Trace (.json)</button>
       </div>
@@ -515,6 +526,7 @@
         onePctLowFps: perf(1, 100),
         maxMs: perf(3, 1),
         hitchesOver16: perf(9, 1),
+        serverStats: readServerStats(),
         errors: boot.errors.slice(-20),
       };
     };
@@ -525,7 +537,7 @@
       return true;
     };
     var obj = { game: 'mw2mp', snapshot: snapshot, resetWindow: resetWindow, reset: resetWindow };
-    ['ready', 'bootMs', 'opfsMountMs', 'wasmCompileMs', 'playableMs', 'frames', 'avgFps', 'p50Ms', 'p99Ms', 'onePctLowFps', 'maxMs', 'hitchesOver16', 'errors'].forEach(function(k) {
+    ['ready', 'bootMs', 'opfsMountMs', 'wasmCompileMs', 'playableMs', 'frames', 'avgFps', 'p50Ms', 'p99Ms', 'onePctLowFps', 'maxMs', 'hitchesOver16', 'serverStats', 'errors'].forEach(function(k) {
       Object.defineProperty(obj, k, { enumerable: true, get: function() { return snapshot()[k]; } });
     });
     window.__cozyPerf = obj;
@@ -1408,6 +1420,7 @@
     }
     sampleTrace();
     showTrace();
+    showServerStats();
     if (readDvar('cl_ingame') === '0') setPaused(false);
     updateMenuKeysHint();
     updateAimHint();
@@ -1452,6 +1465,61 @@
 
   function roundTo(value, digits) {
     return typeof value === 'number' && Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
+  }
+
+  // Our name for each rex_mw2_server_stat index, in the order of Stat in the engine's mw2mp_server_tick.h. Times are ms.
+  // svFrame is the server thread's work per tick, tickInterval the time between ticks, and samples the ticks measured
+  // (the newest 128 at most).
+  var SERVER_STATS = [
+    'svFrameLastMs', 'svFrameP50Ms', 'svFrameMaxMs',
+    'tickIntervalLastMs', 'tickIntervalP50Ms', 'tickIntervalMaxMs',
+    'botFrameLastMs', 'botFrameP50Ms', 'botFrameMaxMs',
+    'samples', 'tickAgeMs',
+  ];
+  // The engine leaves longer gaps out of its tick times, so only tickAgeMs shows them.
+  var SERVER_STALL_MS = 2000;
+
+  // Null when this page has not run a server or the engine is too old to report it.
+  function readServerStats() {
+    if (!window.Module || typeof Module._rex_mw2_server_stat !== 'function') return null;
+    try {
+      var stats = {};
+      SERVER_STATS.forEach(function(name, index) {
+        var value = roundTo(Module._rex_mw2_server_stat(index), 2);
+        stats[name] = value !== null && value >= 0 ? value : null;
+      });
+      return stats.samples > 0 ? stats : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function serverHealth(stats) {
+    var frame = stats.svFrameP50Ms;
+    var interval = stats.tickIntervalP50Ms;
+    if (stats.tickAgeMs > SERVER_STALL_MS || frame >= 45 || interval > 65) return { state: 'error', text: 'Server Lag' };
+    if (frame === null || interval === null) return { state: 'idle', text: '–' };
+    return frame < 35 && interval <= 56 ? { state: 'ok', text: 'Smooth' } : { state: 'warn', text: 'Busy' };
+  }
+
+  function showServerStats() {
+    var stats = readDvar('cl_ingame') === '1' ? readServerStats() : null;
+    var stalled = stats !== null && stats.tickAgeMs > SERVER_STALL_MS;
+    // The engine keeps the times of the last match hosted here, which say nothing about a match on someone else's server.
+    if (stalled && readDvar('sv_running') !== '1') stats = null;
+    $('server-tick').hidden = stats === null;
+    if (stats === null) return;
+    var ms = function(value, digits) { return value === null ? '–' : value.toFixed(digits) + ' ms'; };
+    var times = function(p50, max, maxDigits) { return ms(p50, 1) + ' p50 · ' + ms(max, maxDigits) + ' max'; };
+    var interval = stats.tickIntervalP50Ms;
+    var health = serverHealth(stats);
+    $('server-health').textContent = health.text;
+    $('server-health').dataset.state = health.state;
+    $('server-rate').textContent = stalled
+      ? 'No tick for ' + (stats.tickAgeMs / 1000).toFixed(1) + ' s'
+      : (interval > 0 ? (1000 / interval).toFixed(1) : '–') + ' Hz (' + times(interval, stats.tickIntervalMaxMs, 0) + ')';
+    $('server-frame').textContent = times(stats.svFrameP50Ms, stats.svFrameMaxMs, 1);
+    $('server-bots').textContent = times(stats.botFrameP50Ms, stats.botFrameMaxMs, 1);
   }
 
   // Keeps the hitches that the engine added since the last call and returns how many there were.
@@ -1503,7 +1571,7 @@
       var frames = at.frames - before.frames;
       var guestFrames = at.phaseFrames - before.phaseFrames;
       var perGuestFrame = function(name) { return guestFrames > 0 ? roundTo((at[name] - before[name]) / guestFrames, 1) : null; };
-      traceSamples.push({
+      var sample = {
         tSec: tSec,
         fps: roundTo(frames * 1000 / (now - before.now), 1),
         low1Fps: windowFrames >= 100 ? roundTo(Module._rex_webgpu_perf_stat(1), 1) : null,
@@ -1513,7 +1581,11 @@
         passes: perGuestFrame('passes'),
         hitches: added,
         clIngame: readDvar('cl_ingame') === '1',
-      });
+        svRunning: readDvar('sv_running') === '1',
+      };
+      var serverStats = readServerStats();
+      if (serverStats) sample.serverStats = serverStats;
+      traceSamples.push(sample);
       if (traceSamples.length > MAX_TRACE_SAMPLES) traceSamples.shift();
     } catch (e) {
       // The engine can stop between two reads. What was recorded before that can still be exported.
@@ -1565,7 +1637,8 @@
         prefetchCachedMb: roundTo(filePrefetch.cachedMb, 1),
         prefetchFetchedMb: roundTo(filePrefetch.fetchedMb, 1),
       },
-      sampleNotes: 'Each sample covers the last second, except low1Fps and maxMs, which cover the newest 4096 frames. draws and passes are per game frame.',
+      sampleNotes: 'Each sample covers the last second, except low1Fps and maxMs, which cover the newest 4096 frames. draws and passes are per game frame. serverStats covers the newest 128 server ticks; check svRunning to distinguish a hosted match from a guest match (a tickAgeMs over 2000 while svRunning is true means the server has stopped).',
+      serverStats: readServerStats(),
       samples: traceSamples,
       hitchTotal: traceHitchTotal,
       hitchCauses: traceCauses,

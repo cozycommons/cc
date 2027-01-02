@@ -327,7 +327,7 @@ describe('Modern Warfare 2 shell', () => {
 /** The shell's match recorder against a fake engine. `tick()` is one second of play. */
 function traceShell({ hash = '', query = '', engine = {} } = {}) {
   const ring = [];
-  const state = { frames: 0, guestFrames: 0, draws: 0, ingame: '0' };
+  const state = { frames: 0, guestFrames: 0, draws: 0, ingame: '0', svRunning: '1' };
   const Module = {
     _rex_webgpu_presented_frames: () => state.frames,
     _rex_webgpu_perf_stat: (i) => [60, 41.26, 30, 64, 16.6, state.frames][i] ?? 0,
@@ -338,7 +338,7 @@ function traceShell({ hash = '', query = '', engine = {} } = {}) {
     ...engine,
   };
   const elements = {};
-  const $ = (id) => (elements[id] ??= { textContent: '', disabled: true, addEventListener: (_, run) => { elements[id].click = run; } });
+  const $ = (id) => (elements[id] ??= { textContent: '', dataset: {}, disabled: true, addEventListener: (_, run) => { elements[id].click = run; } });
   const clock = { now: 1000 };
   const window = { Module };
   const saved = [];
@@ -350,11 +350,11 @@ function traceShell({ hash = '', query = '', engine = {} } = {}) {
     ${shellSlice('function parsedBotCount()', 'function parsedEngineLoadout()')}
     ${shellSlice('function parsedBotNames()', 'function feedCharStream(')}
     ${shellSlice('// In the order of HitchCause', 'var hasBotWarfare = false;')}
-    return { sampleTrace, showTrace, resetTraceHitches, parsedBotCount, parsedBotDifficulty, parsedBotNames, BOT_SKILLS };
+    return { sampleTrace, showTrace, showServerStats, readServerStats, resetTraceHitches, parsedBotCount, parsedBotDifficulty, parsedBotNames, BOT_SKILLS };
   `)(
     window, Module, $, { now: () => clock.now }, document, { createObjectURL: () => 'blob:trace', revokeObjectURL: () => {} }, Blob, () => {},
     (key) => new URLSearchParams(hash).get(key) || new URLSearchParams(query).get(key) || '',
-    () => state.ingame,
+    (name) => (name === 'sv_running' ? state.svRunning : state.ingame),
     { startedAt: 0, firstFrameMs: 900, playableMs: 1500, wasmFetchMs: 200, wasmCompileMs: 300, thaws: 1, errors: [`GET ?fridge_token=${TOKEN}`] },
     { cached: true },
     { cachedMb: 120.04, fetchedMb: 8 },
@@ -370,6 +370,7 @@ function traceShell({ hash = '', query = '', engine = {} } = {}) {
     state.draws += frames * draws;
     api.sampleTrace();
     api.showTrace();
+    api.showServerStats();
   };
   const hitch = (cause, ms) => ring.push({ 0: ring.length + 1, 1: ms, 2: cause === 1 ? ms - 5 : 0, 9: 800, 14: cause, 15: clock.now });
   return { ...api, tick, hitch, ring, state, saved, $, window, text: (id) => $(id).textContent };
@@ -414,7 +415,7 @@ describe('Modern Warfare 2 match trace', () => {
     page.tick({ frames: 50, draws: 1200 });
     const trace = page.window.__cozyGoldenTrace();
     expect(trace.samples).toEqual([
-      { tSec: 3, fps: 50, low1Fps: 41.3, avgMs: 20, maxMs: 64, draws: 1200, passes: 8, hitches: 1, clIngame: true },
+      { tSec: 3, fps: 50, low1Fps: 41.3, avgMs: 20, maxMs: 64, draws: 1200, passes: 8, hitches: 1, clIngame: true, svRunning: true },
     ]);
     expect(trace.match).toEqual({ map: 'mp_terminal', gametype: 'war', bots: 17, botDifficulty: 'mixed', botWarfare: true });
     expect(trace.boot).toEqual({ wasmFetchMs: 200, wasmCompileMs: 300, firstFrameMs: 900, playableMs: 1500, thaws: 1 });
@@ -450,6 +451,79 @@ describe('Modern Warfare 2 match trace', () => {
     page.window.__cozyGoldenTrace().samples.length = 0;
     expect(page.window.__cozyGoldenTrace().samples).toHaveLength(1);
     expect(() => { page.window.__cozyGoldenTrace = null; }).toThrow(TypeError);
+  });
+
+  it('shows the server tick in a match and says whether the server is the slow part', () => {
+    const stats = [13.2, 14, 22.6, 50.1, 50, 72, 1.4, 1.5, 6.7, 128, 12];
+    const page = traceShell({ engine: { _rex_mw2_server_stat: (i) => stats[i] } });
+    const health = () => [page.text('server-health'), page.$('server-health').dataset.state];
+    page.tick();
+    expect(page.$('server-tick').hidden).toBe(true);
+
+    page.state.ingame = '1';
+    page.tick();
+    expect(page.$('server-tick').hidden).toBe(false);
+    expect(page.text('server-rate')).toBe('20.0 Hz (50.0 ms p50 · 72 ms max)');
+    expect(page.text('server-frame')).toBe('14.0 ms p50 · 22.6 ms max');
+    expect(page.text('server-bots')).toBe('1.5 ms p50 · 6.7 ms max');
+    expect(health()).toEqual(['Smooth', 'ok']);
+
+    for (const [frame, interval, text, state] of [
+      [34.9, 56, 'Smooth', 'ok'], [35, 50, 'Busy', 'warn'], [14, 56.1, 'Busy', 'warn'], [44.9, 65, 'Busy', 'warn'],
+      [45, 50, 'Server Lag', 'error'], [14, 65.1, 'Server Lag', 'error'], [14, 50, 'Smooth', 'ok'],
+    ]) {
+      stats[1] = frame;
+      stats[4] = interval;
+      page.tick();
+      expect(health()).toEqual([text, state]);
+    }
+
+    // A server that stops ticking keeps its last good times.
+    stats[10] = 3200;
+    page.tick();
+    expect(health()).toEqual(['Server Lag', 'error']);
+    expect(page.text('server-rate')).toBe('No tick for 3.2 s');
+    // The same old times in a match on another player's server are not about that match.
+    page.state.svRunning = '0';
+    page.tick();
+    expect(page.$('server-tick').hidden).toBe(true);
+  });
+
+  it('puts only the server numbers in the trace, with unavailable ones as null', () => {
+    const stats = [13.2, 14.126, 22.6, 50.1, 50, 72, -1, NaN, Infinity, 90, 12];
+    const page = traceShell({ hash: `fridge_token=${TOKEN}`, engine: { _rex_mw2_server_stat: (i) => stats[i] } });
+    page.state.ingame = '1';
+    page.tick();
+    page.tick();
+    const expected = {
+      svFrameLastMs: 13.2, svFrameP50Ms: 14.13, svFrameMaxMs: 22.6,
+      tickIntervalLastMs: 50.1, tickIntervalP50Ms: 50, tickIntervalMaxMs: 72,
+      botFrameLastMs: null, botFrameP50Ms: null, botFrameMaxMs: null,
+      samples: 90, tickAgeMs: 12,
+    };
+    const trace = page.window.__cozyGoldenTrace();
+    expect(trace.schema).toBe('cozy-mw2-golden-trace/v1');
+    expect(trace.serverStats).toEqual(expected);
+    expect(trace.samples).toHaveLength(1);
+    expect(trace.samples[0].serverStats).toEqual(expected);
+    expect(JSON.stringify(trace)).not.toMatch(/mw2[a-z]\.|token|ticket|wss?:|https?:/i);
+    expect(page.text('server-bots')).toBe('– p50 · – max');
+  });
+
+  it('hides the server tick when the engine does not report one', () => {
+    const noTicks = (i) => (i === 9 ? 0 : -1);
+    const stopped = () => { throw new Error('unreachable'); };
+    for (const stat of [undefined, noTicks, stopped]) {
+      const page = traceShell({ engine: { _rex_mw2_server_stat: stat } });
+      page.state.ingame = '1';
+      page.tick();
+      page.tick();
+      expect(page.readServerStats()).toBeNull();
+      expect(page.$('server-tick').hidden).toBe(true);
+      const trace = page.window.__cozyGoldenTrace();
+      expect(trace.serverStats).toBeNull();
+      expect(trace.samples[0]).not.toHaveProperty('serverStats');
+    }
   });
 
   it('never re-runs applyLobbyDvars or setPlayerData after START GAME is pressed', () => {
@@ -735,6 +809,17 @@ describe('Modern Warfare 2 pause menu, fullscreen and held inputs', () => {
       drawer: () => !$('hud').classList.contains('collapsed'),
     };
   }
+
+  it('adds the server tick to the drawer and to __cozyPerf on the real page', async () => {
+    const page = await play();
+    expect(page.window.__cozyPerf.snapshot()).toMatchObject({ game: 'mw2mp', ready: true, serverStats: null });
+    expect(page.$('server-tick').hidden).toBe(true);
+    page.window.Module._rex_mw2_server_stat = (i) => [13, 14, 22.6, 50, 50, 72, 1, 1.5, 6.7, 128, 12][i];
+    await vi.waitFor(() => expect(page.$('server-tick').hidden).toBe(false), { timeout: 3000 });
+    expect(page.$('server-health').textContent).toBe('Smooth');
+    expect(page.window.__cozyPerf.snapshot().serverStats).toMatchObject({ svFrameP50Ms: 14, tickIntervalP50Ms: 50, botFrameP50Ms: 1.5, samples: 128 });
+    expect(page.window.__cozyPerf.serverStats).toEqual(page.window.__cozyPerf.snapshot().serverStats);
+  });
 
   it('pauses when the mouse is freed in a match, with the match named, and closes when it is locked again', async () => {
     const page = await play();
