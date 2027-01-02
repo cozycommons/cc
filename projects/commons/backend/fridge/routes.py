@@ -25,9 +25,10 @@ from fastapi import Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
-from commons_account.routes import current_user, current_user_live, require_live_user
+from commons_account.routes import bearer, current_user, current_user_live, require_live_user, verified_apps_user
 from cozy_perf.limiter import in_fridge_thread
 
 from . import cache, metrics, shares
@@ -904,6 +905,12 @@ def app_caller_scope(request: Request) -> tuple[str | None, str | None]:
     return slugs[0], origins[0]
 
 
+def library_reader(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)):
+    """Whoever reads a library: signed in on the site, or in an app the Apps manager relays for."""
+    app_slug, _ = app_caller_scope(request)
+    return verified_apps_user(request, credentials) if app_slug is not None else current_user(request, credentials)
+
+
 def owned_library(fridge: Store, owner_user_id: str, library_id: UUID, required_app: str | None = None) -> dict:
     entry = fridge.library_entry(owner_user_id, str(library_id))
     if not entry or (required_app is not None and entry.get('app') != required_app):
@@ -1081,7 +1088,7 @@ def unpublish(library_id: UUID, request: Request, node=Depends(current_node), fr
 
 @router.get('/library')
 def library(request: Request, app: Annotated[AppSlug | None, Query()] = None,
-            user=Depends(current_user), fridge: Store = Depends(store)):
+            user=Depends(library_reader), fridge: Store = Depends(store)):
     app_slug, _ = app_caller_scope(request)
     scope = app_slug if app_slug is not None else app
     return {'items': [library_view(entry) for entry in fridge.library(str(user.id), scope)]}
@@ -1089,7 +1096,7 @@ def library(request: Request, app: Annotated[AppSlug | None, Query()] = None,
 
 @router.get('/library/{library_id}/members')
 def library_members(library_id: UUID, request: Request, cursor: Annotated[str | None, Query(max_length=1024)] = None,
-                    user=Depends(current_user), fridge: Store = Depends(store)):
+                    user=Depends(library_reader), fridge: Store = Depends(store)):
     app_slug, _ = app_caller_scope(request)
     readable_library(fridge, str(user.id), library_id, app_slug)
     page = fridge.members(str(library_id), cursor, MEMBER_PAGE)
@@ -1323,7 +1330,7 @@ def change_grants(request: Request, user=Depends(current_user_live),
 
 
 @router.post('/library/{library_id}/ticket')
-def ticket(library_id: UUID, request: Request, user=Depends(current_user), fridge: Store = Depends(store)):
+def ticket(library_id: UUID, request: Request, user=Depends(library_reader), fridge: Store = Depends(store)):
     config = cache_config(request)
     if config.ticket_secret is None:
         raise FridgeError(503, 'unavailable')
@@ -1343,7 +1350,7 @@ def library_ticket(request: Request, config: CacheConfig, viewer_user_id: str, l
 
 
 @router.post('/library/{library_id}/warm')
-def warm(library_id: UUID, request: Request, user=Depends(current_user),
+def warm(library_id: UUID, request: Request, user=Depends(library_reader),
          raw: bytes = Depends(raw_body), fridge: Store = Depends(store)):
     form = parsed(raw, Warm)
     config = cache_config(request)

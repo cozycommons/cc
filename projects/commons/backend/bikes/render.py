@@ -42,7 +42,7 @@ def index():
     return json.loads((MAP_DIR / 'index.json').read_text())
 
 
-@lru_cache(maxsize=512)
+@lru_cache(maxsize=64)  # A tile parses in under 1 ms, but 512 of them hold 16 MiB.
 def tile(key):
     path = MAP_DIR / f'{key}.json'
     return json.loads(path.read_text()) if path.exists() else {}

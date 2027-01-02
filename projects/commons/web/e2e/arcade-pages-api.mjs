@@ -274,6 +274,7 @@ export function reply(method, path, query, body, origin) {
     return wanted?.shell || body.game === 'rstris' ? {id: 's-1', game: 'blocks-shell', title: 'Blocks and Friends', shell_mode: wanted?.id || '', input: {targets: {}}}
       : {id: 's-1', game: wanted?.id, kind: wanted?.kind, title: wanted?.title, coop: wanted?.coop, aspect: wanted?.aspect, input: {targets: {}}};
   }
+  if (method === 'POST' && path === 'openbf/preload') return {preload_url: origin + '/arcade/openbf/web/preload#ticket=made-up', expires_at: Math.floor(Date.now() / 1000) + 1800};
   if (game === 'h1' && area === 'rooms' && code) return H1_ROOM;
   if (/^vault\/games\/\d+\/saves\/\d+\/file$/.test(path)) return SAVE_FILE;
   if (game === 'vault') return {ok: true};

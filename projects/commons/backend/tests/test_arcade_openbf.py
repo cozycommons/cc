@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import json
 import threading
 import time
@@ -36,6 +37,9 @@ from arcade.web_profiles import ProfileConflict, TooManySaves, WebProfileStore, 
 from tests.routed_app import routed_app
 from tests.test_arcade_agent_tools import Client
 from tests.test_arcade_web_shares import API, PLAYER, _make_app, web_bundle_package_bytes
+
+
+WASM = b"\x00asm\x01\x00\x00\x00"
 
 
 class Names:
@@ -216,8 +220,9 @@ def test_openbf_bundle_assets_serve_with_isolation_headers_and_relay_csp(monkeyp
     packages = PackageStore(client)
     raw = web_bundle_package_bytes(game_id="openbf", extra_assets={
         "web/openbf/pkg/game.js": (b"export default function init() {}", "application/octet-stream"),
-        "web/openbf/pkg/game_bg.wasm": (b"\x00asm\x01\x00\x00\x00", "application/octet-stream"),
+        "web/openbf/pkg/game_bg.wasm": (WASM, "application/octet-stream"),
         "web/openbf/openbf-audio-worklet.js": (b"registerProcessor('x', class {})", "text/javascript"),
+        "web/openbf/cozy-openbf.js": (b"import('./pkg/game.js')", "application/octet-stream"),
     })
     digest = packages.publish(raw, "admin")["version"]
     app = routed_app((arcade_router, "/arcade"))
@@ -229,7 +234,7 @@ def test_openbf_bundle_assets_serve_with_isolation_headers_and_relay_csp(monkeyp
 
     page = player.get(base)
     assert "wss://play.example.test" in page.headers["content-security-policy"]
-    for path, ctype in (("pkg/game.js", "text/javascript"), ("openbf-audio-worklet.js", "text/javascript")):
+    for path, ctype in (("pkg/game.js", "text/javascript"), ("cozy-openbf.js", "text/javascript"), ("openbf-audio-worklet.js", "text/javascript")):
         asset = player.get(base + path)
         assert asset.status_code == 200
         assert asset.headers["content-type"].startswith(ctype)
@@ -237,7 +242,7 @@ def test_openbf_bundle_assets_serve_with_isolation_headers_and_relay_csp(monkeyp
         assert asset.headers["cross-origin-resource-policy"] == "same-origin"
     moved = player.get(base + "pkg/game_bg.wasm", follow_redirects=False)
     assert moved.status_code == 307
-    assert moved.headers["location"] == f"/arcade/v/{digest}/assets/web/openbf/pkg/game_bg.wasm"
+    assert moved.headers["location"] == f"/arcade/b/{hashlib.sha256(WASM).hexdigest()}.wasm"
     wasm = player.get(moved.headers["location"])
     assert wasm.headers["content-type"] == "application/wasm"
     assert wasm.headers["cross-origin-opener-policy"] == "same-origin"

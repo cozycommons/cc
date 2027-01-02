@@ -27,7 +27,7 @@ from fridge import routes as fridge_routes
 from fridge.cache import etag_matches
 from .game_loading import first_files, page_ingest, theme as loading_theme, with_screen
 from fridge.routes import Reply, replies_after_thaw
-from .package import Package, SHELL_MODES, is_kids, is_kids_embeddable
+from .package import OPENBF_ENGINE, Package, SHELL_MODES, is_kids, is_kids_embeddable
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import frame_parents, player_origin, public_origin, public_websocket_origin
@@ -53,6 +53,8 @@ from .fridge_maps import (
 from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
+    PRELOAD_SCOPE,
+    PRELOAD_TICKET_TTL_SECONDS,
     ProfileConflict,
     TooManySaves,
     WebProfileStore,
@@ -866,20 +868,64 @@ def kids_version_active(digest: str, request: Request):
 
 
 @router.get("/b/{blob_sha}.{ext}", include_in_schema=False)
-async def kids_blob(blob_sha: str, ext: str, request: Request):
-    """A Kids game file named after its content alone, so it stays in the browser when a new release still has it."""
+async def shared_blob(blob_sha: str, ext: str, request: Request):
+    """A Kids or Battlefront engine file named after its content alone, so it stays in the browser when a new release still has it."""
     if blob_sha == kids_files.BOOST_SHA and ext == "js":
         return _boost_response(request)
     found = None
     if DIGEST.fullmatch(blob_sha) and ext in _BLOB_EXT_MEDIA:
         local, packages = local_package(), getattr(request.app.state, "arcade_packages", None)
         ready = [local] if local else list(packages.loaded.values()) if packages is not None else []
-        found = next((bundle.kids_blobs[blob_sha] for bundle in reversed(ready) if blob_sha in bundle.kids_blobs), None)
+        found = next((bundle.shared_blobs[blob_sha] for bundle in reversed(ready) if blob_sha in bundle.shared_blobs), None)
         if not found and not local and packages is not None and (active := await run_in_threadpool(packages.current)):
-            found = active.kids_blobs.get(blob_sha)
+            found = active.shared_blobs.get(blob_sha)
     if not found:
         raise HTTPException(404, headers={"Cache-Control": "no-store"})
     return send_file(found[0], _BLOB_EXT_MEDIA[ext], request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
+
+
+def _openbf_address(bundle: Package, path: str) -> str | None:
+    """Where a Battlefront engine file stays put between releases, so a release that leaves it alone costs no download.
+
+    Never `cozy-openbf.js`: it imports scripts that only its launch address serves (`matches.PAGE_FILES`).
+    """
+    sha = bundle.openbf_engine.get(path)
+    return f"/arcade/b/{sha}{PurePosixPath(path).suffix}" if sha else None
+
+
+OPENBF_PRELOAD_PAGE = Path(__file__).with_name("openbf_web") / "cozy_openbf_preload.html"
+
+
+@lru_cache(maxsize=1)
+def _openbf_preload_page() -> tuple[str, str]:
+    # As text, so that the hash matches whatever line endings the checkout has.
+    page = OPENBF_PRELOAD_PAGE.read_text(encoding="utf-8")
+    return page, _script_hash(page.split("<script>", 1)[1].split("</script>", 1)[0])
+
+
+@router.post("/openbf/preload")
+def openbf_preload_link(response: Response, request: Request, user=Depends(current_user_live_arcade),
+                        bundle=Depends(package)):
+    """A short-lived address for the hidden page that downloads a map from the lobby. Its ticket only reads map files."""
+    require_live_user(user, allow_test_accounts=True)
+    launch_game(bundle, "openbf")
+    ticket = issue_launch_ticket(str(user.id), "openbf", bundle.digest, ttl_seconds=PRELOAD_TICKET_TTL_SECONDS, scope=PRELOAD_SCOPE)
+    files = [address for path in OPENBF_ENGINE if (address := _openbf_address(bundle, path))]
+    fragment = urlencode({"ticket": ticket["ticket"], "user": str(user.id), "engine": ",".join(files)})
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"preload_url": f"{public_origin(request)}/arcade/openbf/web/preload#{fragment}", "expires_at": ticket["expires_at"]}
+
+
+@router.get("/openbf/web/preload", include_in_schema=False)
+def openbf_preload_page(request: Request):
+    """The page the lobby embeds hidden, to put a map's files in the game page's own file store."""
+    page, script = _openbf_preload_page()
+    policy = (f"default-src 'none'; script-src {script}; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; "
+              f"sandbox allow-scripts allow-same-origin; frame-ancestors {' '.join(frame_parents(request))}")
+    return HTMLResponse(page, headers={
+        "Cache-Control": "private, no-store", "Content-Security-Policy": policy, "Cross-Origin-Resource-Policy": "same-site",
+        "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    })
 
 
 @router.get("/v/{digest}/assets/{key:path}")
@@ -1639,10 +1685,18 @@ def _serve_web_bundle_map_file(
     raise HTTPException(404)
 
 
-def _serve_web_bundle_get_profile(game_id: str, request: Request, profiles: WebProfileStore) -> JSONResponse:
+def _serve_web_bundle_get_profile(
+    game_id: str,
+    request: Request,
+    profiles: WebProfileStore,
+    *,
+    expected_user: str | None = None,
+) -> JSONResponse:
     claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
+    if expected_user is not None and claims["user_id"] != expected_user:
+        raise HTTPException(403, "Profile token does not match launch ticket user")
     saved = profiles.get(claims["user_id"], game_id)
     if saved is None:
         return JSONResponse(
@@ -1666,10 +1720,18 @@ def _serve_web_bundle_get_profile(game_id: str, request: Request, profiles: WebP
     )
 
 
-async def _serve_web_bundle_put_profile(game_id: str, request: Request, profiles: WebProfileStore) -> JSONResponse:
+async def _serve_web_bundle_put_profile(
+    game_id: str,
+    request: Request,
+    profiles: WebProfileStore,
+    *,
+    expected_user: str | None = None,
+) -> JSONResponse:
     claims = verify_profile_token(request.headers.get("x-profile-token", ""), expected_game=game_id)
     if claims is None:
         raise HTTPException(401, "Missing or expired profile sync token")
+    if expected_user is not None and claims["user_id"] != expected_user:
+        raise HTTPException(403, "Profile token does not match launch ticket user")
     return await _save_profile(profiles, claims["user_id"], game_id, request, claims.get("display_name"), dict(WEB_BUNDLE_HEADERS))
 
 
@@ -1761,6 +1823,8 @@ def _serve_web_bundle_asset(
     found = bundle.file(web_root + rel)
     if not found:
         raise HTTPException(404)
+    if game_id == "openbf" and (address := _openbf_address(bundle, rel)):
+        return RedirectResponse(address, status_code=307, headers=dict(WEB_BUNDLE_HEADERS))
     safe_rel = CACHEABLE_WEB_ENGINE_FILES.get(rel)
     if safe_rel is not None:
         return RedirectResponse(
@@ -1882,7 +1946,7 @@ def member_web_launch_maps_manifest(
     request: Request,
     cache: EphemeralAssetCache = Depends(ephemeral_cache),
 ):
-    claims = verify_launch_ticket(ticket)
+    claims = verify_launch_ticket(ticket, allow_scope=PRELOAD_SCOPE)
     if claims is None:
         raise HTTPException(404)
     return _serve_web_bundle_maps_manifest(claims["game"], cache, request=request, owner_user_id=claims["user_id"])
@@ -1895,7 +1959,7 @@ def member_web_launch_warm_maps(
     request: Request,
     cache: EphemeralAssetCache = Depends(ephemeral_cache),
 ):
-    claims = verify_launch_ticket(ticket)
+    claims = verify_launch_ticket(ticket, allow_scope=PRELOAD_SCOPE)
     if claims is None:
         raise HTTPException(404)
     game_id = claims["game"]
@@ -1950,7 +2014,7 @@ def member_web_launch_map_file(
     request: Request,
     cache: EphemeralAssetCache = Depends(ephemeral_cache),
 ):
-    claims = verify_launch_ticket(ticket)
+    claims = verify_launch_ticket(ticket, allow_scope=PRELOAD_SCOPE)
     if claims is None:
         raise HTTPException(404)
     return _serve_web_bundle_map_file(claims["game"], filename, cache, request=request, owner_user_id=claims["user_id"])
@@ -2008,7 +2072,7 @@ def member_web_launch_get_profile(
     claims = verify_launch_ticket(ticket)
     if claims is None:
         raise HTTPException(404)
-    return _serve_web_bundle_get_profile(claims["game"], request, profiles)
+    return _serve_web_bundle_get_profile(claims["game"], request, profiles, expected_user=claims.get("user_id"))
 
 
 @router.put("/w/{ticket}/profile")
@@ -2020,7 +2084,7 @@ async def member_web_launch_put_profile(
     claims = verify_launch_ticket(ticket)
     if claims is None:
         raise HTTPException(404)
-    return await _serve_web_bundle_put_profile(claims["game"], request, profiles)
+    return await _serve_web_bundle_put_profile(claims["game"], request, profiles, expected_user=claims.get("user_id"))
 
 
 @router.get("/w/{ticket}/{asset_path:path}")

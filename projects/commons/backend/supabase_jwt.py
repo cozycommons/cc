@@ -315,13 +315,14 @@ def _validate_claims_and_build_user(
     claims: dict[str, Any],
     *,
     allowed_oauth_client_ids: frozenset[str] = frozenset(),
+    any_oauth_client: bool = False,
 ) -> SessionUser:
     if not isinstance(claims, dict):
         raise InvalidToken("Invalid JWT claims")
 
     if "client_id" in claims and claims["client_id"] is not None:
         client_id = claims["client_id"]
-        if not isinstance(client_id, str) or not client_id or client_id not in allowed_oauth_client_ids:
+        if not isinstance(client_id, str) or not client_id or not (any_oauth_client or client_id in allowed_oauth_client_ids):
             raise InvalidToken("OAuth client tokens are not accepted")
 
     aud = claims.get("aud")
@@ -569,8 +570,12 @@ class SupabaseJwtVerifier:
                 raise VerificationUnavailable("Sign-in verification keys are unavailable.")
             raise InvalidToken("Unknown JWT signing key")
 
-    def verify(self, token: str) -> SessionUser:
-        """Verify a Supabase access JWT locally and return a SessionUser."""
+    def verify(self, token: str, *, any_oauth_client: bool = False) -> SessionUser:
+        """Verify a Supabase access JWT locally and return a SessionUser.
+
+        `any_oauth_client` is only for a caller that already proved it is the Apps manager,
+        which accepts tokens from its own OAuth clients and no others.
+        """
         header_alg, kid = _parse_and_validate_header(token)
         key_entry = self._get_key(kid)
         if header_alg != key_entry.algorithm:
@@ -600,4 +605,5 @@ class SupabaseJwtVerifier:
         return _validate_claims_and_build_user(
             claims,
             allowed_oauth_client_ids=self._allowed_oauth_client_ids,
+            any_oauth_client=any_oauth_client,
         )

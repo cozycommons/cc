@@ -8,6 +8,7 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from html.parser import HTMLParser
 from pathlib import Path
 from threading import Event
@@ -1979,3 +1980,107 @@ def test_an_outage_while_signing_in_is_a_503(supabase, exchange, user, status):
     answer = c.get('/_commons/callback?code=code')
     assert answer.status_code == status
     assert (SESSION in answer.cookies) is (status == 303)
+
+
+PORTAL_CLIENT = '20000000-0000-4000-8000-000000000003'
+
+
+@pytest.fixture
+def commons_sign_in(supabase, monkeypatch):
+    """The portal signing people in through Supabase's OAuth server, which answers without a user."""
+    c, api, auth = supabase
+    monkeypatch.setattr(api.hosted_auth, 'settings', replace(api.settings, portal_client_id=PORTAL_CLIENT))
+    monkeypatch.setattr(api.hosted_auth, 'oauth_clients', {api.settings.mcp_client_id, PORTAL_CLIENT})
+    claims = json.loads(base64.urlsafe_b64decode(auth.body + '=' * (-len(auth.body) % 4)))
+    auth.body = base64.urlsafe_b64encode(json.dumps({**claims, 'client_id': PORTAL_CLIENT}).encode()).decode().rstrip('=')
+    sent = []
+    ask = api.hosted_auth.ask_auth
+
+    def record(method, path, **request):
+        sent.append((path, request.get('data')))
+        return ask(method, path, **request)
+
+    monkeypatch.setattr(api.hosted_auth, 'ask_auth', record)
+    answer = auth.renewal
+    monkeypatch.setattr(auth, 'renewal', lambda number, **changes: answer(number, **{'user': ..., **changes}))
+    return c, api, auth, sent
+
+
+def test_the_portal_asks_cozy_commons_who_is_signed_in(commons_sign_in):
+    c, api, _, sent = commons_sign_in
+    started = urlsplit(c.get('/_commons/login').headers['location'])
+    asked = {key: value[0] for key, value in parse_qs(started.query).items()}
+    assert (started.netloc, started.path) == ('project.supabase.co', '/auth/v1/oauth/authorize')
+    assert asked.pop('code_challenge')
+    assert asked == {'response_type': 'code', 'client_id': PORTAL_CLIENT, 'scope': 'email', 'code_challenge_method': 'S256',
+                     'redirect_uri': 'https://apps.example.test/_commons/callback'}
+    finished = c.get('/_commons/callback?code=code')
+    assert (finished.status_code, finished.headers['location']) == (303, '/manage')
+    path, form = sent[0]
+    assert path == '/auth/v1/oauth/token' and len(form.pop('code_verifier')) >= 43
+    assert form == {'grant_type': 'authorization_code', 'client_id': PORTAL_CLIENT, 'code': 'code',
+                    'redirect_uri': 'https://apps.example.test/_commons/callback'}
+    assert api.hosted_auth.sessions.get(finished.cookies[SESSION])['refresh_token'] == 'refresh-1'
+
+
+def test_a_refused_or_cancelled_commons_sign_in_opens_nothing(commons_sign_in):
+    c, _, auth, _ = commons_sign_in
+    c.get('/_commons/login')
+    assert c.get('/_commons/callback?error=access_denied').status_code == 400
+    auth.refresh = 400
+    answer = c.get('/_commons/callback?code=code')
+    assert answer.status_code == 401 and SESSION not in answer.cookies
+
+
+def test_a_test_account_cannot_come_in_through_commons(commons_sign_in, monkeypatch):
+    c, api, _, _ = commons_sign_in
+    who = api.VerifiedUser(OWNER)
+    who.test_account = True
+    monkeypatch.setattr(api.hosted_auth, 'user', lambda token: who)
+    c.get('/_commons/login')
+    answer = c.get('/_commons/callback?code=code')
+    assert answer.status_code == 401 and SESSION not in answer.cookies
+
+
+@pytest.mark.parametrize(('changes', 'refresh_token'), [({}, 'refresh-1'), ({'refresh_token': ...}, 'refresh-0')])
+def test_a_commons_sign_in_renews_through_the_oauth_server(commons_sign_in, changes, refresh_token):
+    c, api, auth, sent = commons_sign_in
+    cookie = auth.sign_in(**LATE)
+    auth.refresh = auth.renewal(1, **changes)
+    assert edge_check(c, cookie=cookie).json() == SIGNED_IN
+    assert sent[0] == ('/auth/v1/oauth/token', {
+        'grant_type': 'refresh_token', 'client_id': PORTAL_CLIENT, 'refresh_token': 'refresh-0'})
+    held = api.hosted_auth.sessions.get(cookie.split('=', 1)[1])
+    assert (held['token'], held['refresh_token']) == (auth.token(1), refresh_token)
+
+
+@pytest.mark.parametrize('changes', [
+    {'access_token': 'not-a-jwt'}, {'refresh_token': ''}, {'refresh_token': None}, {'expires_in': ...}, {'someone_else': True},
+])
+def test_a_bad_commons_renewal_never_replaces_working_tokens(commons_sign_in, changes):
+    c, api, auth, _ = commons_sign_in
+    cookie = auth.sign_in(**SOON)
+    if changes.pop('someone_else', False):
+        claims = base64.urlsafe_b64encode(json.dumps({'sub': VIEWER, 'client_id': PORTAL_CLIENT}).encode()).decode().rstrip('=')
+        changes = {'access_token': f'header.{claims}.1'}
+    auth.refresh = auth.renewal(9, **changes)
+    assert edge_check(c, cookie=cookie).json() == SIGNED_IN
+    held = api.hosted_auth.sessions.get(cookie.split('=', 1)[1])
+    assert (held['token'], held['refresh_token']) == (auth.token(0), 'refresh-0')
+
+
+def test_google_sign_ins_survive_turning_on_commons_sign_in(supabase, monkeypatch):
+    c, api, auth = supabase
+    cookie = auth.sign_in(**LATE)
+    monkeypatch.setattr(api.hosted_auth, 'settings', replace(api.settings, portal_client_id=PORTAL_CLIENT))
+    assert edge_check(c, cookie=cookie).json() == SIGNED_IN
+
+
+def test_the_portal_client_is_optional_and_never_the_agents_client(hosted_api, monkeypatch):
+    assert Settings.load().portal_client_id == ''
+    monkeypatch.setenv('APPS_PORTAL_OAUTH_CLIENT_ID', PORTAL_CLIENT)
+    assert Settings.load().portal_client_id == PORTAL_CLIENT
+    for wrong in ('portal', '20000000-0000-4000-8000-000000000001'):
+        monkeypatch.setenv('APPS_PORTAL_OAUTH_CLIENT_ID', wrong)
+        with pytest.raises(ValueError, match='APPS_PORTAL_OAUTH_CLIENT_ID'):
+            Settings.load()

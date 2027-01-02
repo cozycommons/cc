@@ -22,6 +22,7 @@ import { useCouchGamepads } from './useCouchGamepads.js';
 import OpenbfDaily from './OpenbfDaily.jsx';
 import { CONQUEST_INFO, ERA_INFO, MAP_FILTERS, MODE_INFO, mapInfo } from './openbfMaps.js';
 import { MISSIONS, STORIES, TRAINING, missionNumber, nextMission, storyOf, storyProgress } from './openbfStory.js';
+import { preloadLabel, useOpenbfPreload } from './openbfPreload.jsx';
 import MouseSetting from './MouseSetting.jsx';
 import { withMouse } from './mouse.js';
 import './halo-lobby.css';
@@ -489,6 +490,7 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   const [picked, setPicked] = useState(null);
   const [busy, setBusy] = useState(false);
   const [quickPlaying, setQuickPlaying] = useState(false);
+  const [launching, setLaunching] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   usePageTitle('Star Wars: Battlefront');
@@ -537,12 +539,14 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
 
   const openGame = useCallback(async (query) => {
     const load = beginLoad('openbf');
+    setLaunching(true);
     try {
       const url = await gameUrl(load, query);
       saveMatch(KIND_KEY, { kind });
       load.left();
       navigateTo(url);
     } catch (err) {
+      setLaunching(false);
       load.fail(err);
       throw err;
     }
@@ -552,6 +556,8 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
     if (launchingRef.current) return;
     if (!target.relay?.url || !target.relay?.ticket) throw new Error('This room is not ready for players yet. Try again in a moment.');
     launchingRef.current = true;
+    let leaving = false;
+    setLaunching(true);
     const load = beginLoad('openbf');
     try {
       const { map, mode, era, difficulty, bots, awards, cheats, scenario, mission: index } = target.settings;
@@ -588,12 +594,15 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
       enteredRef.current = { code: target.code, seq: target.match_seq };
       saveMatch(KIND_KEY, { kind: target.settings.kind || 'battle' });
       load.left();
+      leaving = true;
       navigateTo(url);
     } catch (err) {
+      leaving = false;
       if (!stopped()) load.fail(err);
       throw err;
     } finally {
       launchingRef.current = false;
+      if (!leaving) setLaunching(false);
     }
   }, [beginLoad, gameUrl, navigateTo, request, userId]);
 
@@ -633,6 +642,13 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
       setBusy(false); setQuickPlaying(false);
     }
   }, [request, navigate, launchSoloDirect, launchCampaign, kind, draft, userId]);
+
+  // The browser can bring this page back as it was left, with the launch still going on.
+  useEffect(() => {
+    const back = ({ persisted }) => { if (persisted) setLaunching(false); };
+    window.addEventListener('pageshow', back);
+    return () => window.removeEventListener('pageshow', back);
+  }, []);
 
   useEffect(() => {
     if (!session || !new URLSearchParams(route.search).has('play') || handledPlayLinkRef.current === route.key) return;
@@ -837,6 +853,8 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
   const guest = Boolean(room) && !room.is_host;
   const inLobbyView = Boolean(session) && !quickPlaying && !roomProblem && (!code || Boolean(room));
   const named = (list, id) => list.find((item) => item.id === id)?.label || id;
+  const preload = useOpenbfPreload({ request, map: inLobbyView && meta && playing === 'battle' && !launching ? settings.map : null });
+  const preloadNote = preloadLabel(preload.progress, named(rules.maps, settings.map));
   // The saved battle shows at once, and its names follow with the list of maps.
   const spot = playing === 'galactic' ? conquestSpot(room ? settings.scenario : side, settings.difficulty)
     : playing === 'story' ? storySpot(mission, saga, settings.difficulty)
@@ -920,6 +938,8 @@ function OpenbfLobby({ session, navigateTo = DEFAULT_NAVIGATE }) {
                 {guest && room.compatible === false && <Link to="/arcade/openbf" className="halo-btn" onClick={() => setKind('battle')}>Start your own battle</Link>}
                 {room?.is_host && room.compatible === false && <p>The game was updated after you started this battle, so friends can’t join it. Press Play to start it again on the new version.</p>}
                 {!waitingForHost && <p>Goes straight in. The first time you play a map, its files download from your Cozy Fridge.</p>}
+                {preloadNote && <p className="openbf-preload-note">{preloadNote}</p>}
+                {preload.frame}
               </div>
               {guest ? null : playing === 'galactic' ? (
                 <Setup title="Campaign">

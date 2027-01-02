@@ -1278,3 +1278,179 @@ describe('OpenbfLobby battle picker', () => {
     expect(within(spotlight()).getByText('Story · Mustafar · Normal')).toBeTruthy();
   });
 });
+
+describe('OpenbfLobby background cache', () => {
+  const TITLE = 'Battlefront background cache';
+  const PLAYER = 'https://play.example.test';
+  const PAGE = `${PLAYER}/arcade/openbf/web/preload`;
+  const chromium = (value) => Object.defineProperty(navigator, 'userAgentData', { configurable: true, value });
+  const frame = () => screen.queryByTitle(TITLE);
+  const nextFrame = async () => {
+    const found = await screen.findByTitle(TITLE, {}, { timeout: 4000 });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    return found;
+  };
+  const tell = (iframe, data, { origin = PLAYER, source = iframe.contentWindow } = {}) => fireEvent(window, new MessageEvent('message', {
+    origin, source, data: { type: 'cozy-openbf-preload', map: 'bf1_bes2', engineReady: false, cachedMb: 0, totalMb: 0, done: false, ...data },
+  }));
+  let expiresIn;
+  let answers;
+  let fetchMock;
+  const mints = () => fetchMock.mock.calls.filter(([url]) => url.endsWith('/arcade/openbf/preload'));
+
+  beforeEach(() => {
+    mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+    localStorage.clear();
+    localStorage.setItem('cozy.openbf.lobbyDraft', JSON.stringify({ map: 'bf1_bes2', mode: 'con', era: 'gcw', bots: 16, difficulty: 'normal' }));
+    signIn('u-host');
+    chromium({ brands: [] });
+    expiresIn = 1800;
+    answers = {};
+    fetchMock = vi.fn(async (url, opts = {}) => {
+      const path = url.split('/arcade/')[1];
+      const answer = answers[`${opts.method || 'GET'} ${path}`];
+      if (answer) return answer();
+      const reply = path === 'openbf/meta' ? META
+        : path === 'openbf/rooms' ? { rooms: [] }
+          : path === 'openbf/preload' ? { preload_url: `${PAGE}#ticket=wl.scoped`, expires_at: Date.now() / 1000 + expiresIn }
+            : path === 'sessions' ? { launch_url: `${PLAYER}/arcade/w/wl.tok/`, profile_token: 'wp.tok' }
+              : path.startsWith('openbf/rooms/') ? makeRoom() : {};
+      return { ok: true, json: async () => reply };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
+  });
+  afterEach(() => { cleanup(); delete navigator.userAgentData; delete navigator.connection; });
+
+  it('downloads the picked map in a hidden frame and says how far it is', async () => {
+    renderAt('/arcade/openbf');
+    await mapsLoaded();
+    expect(frame()).toBeNull();
+    const iframe = await nextFrame();
+    expect(iframe.getAttribute('src')).toBe(`${PAGE}?map=bf1_bes2#ticket=wl.scoped`);
+    expect(iframe).toHaveAttribute('aria-hidden', 'true');
+    expect(iframe).toHaveAttribute('tabindex', '-1');
+    expect(iframe).toHaveAttribute('referrerpolicy', 'strict-origin');
+
+    tell(iframe, { cachedMb: 42, totalMb: 145 }, { origin: 'https://evil.example.test' });
+    tell(iframe, { cachedMb: 42, totalMb: 145 }, { source: window });
+    tell(iframe, { cachedMb: '42', totalMb: 145 });
+    tell(iframe, { cachedMb: 42, totalMb: 145, map: 'tat2' });
+    tell(iframe, { cachedMb: 42, totalMb: 145, type: 'other' });
+    tell(iframe, {});
+    expect(screen.queryByText(/Caching|cached/)).toBeNull();
+    tell(iframe, { cachedMb: 42.2, totalMb: 144.9 });
+    expect(document.querySelector('.openbf-notes')).toHaveTextContent('Caching Bespin: Cloud City · 42 / 145 MB');
+    tell(iframe, { cachedMb: 100, totalMb: 144.9, engineReady: true, done: true });
+    expect(screen.queryByText(/Caching|cached/)).toBeNull();
+    tell(iframe, { cachedMb: 144.9, totalMb: 144.9, done: true });
+    expect(screen.queryByText(/Caching|cached/)).toBeNull();
+    tell(iframe, { cachedMb: 144.9, totalMb: 144.9, engineReady: true, done: true });
+    expect(screen.getByText('Bespin: Cloud City cached · Fast launch')).toBeInTheDocument();
+  });
+
+  it('waits for the player to settle on a map, and uses one address for all', async () => {
+    renderAt('/arcade/openbf');
+    await mapsLoaded();
+    const first = await nextFrame();
+    tell(first, { cachedMb: 1, totalMb: 2 });
+    choose('Map', /Geonosis: Spire/);
+    expect(frame()).toBeNull();
+    expect(screen.queryByText(/Caching/)).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(900));
+    choose('Map', /Bespin: Cloud City/);
+    await act(() => vi.advanceTimersByTimeAsync(900));
+    expect(frame()).toBeNull();
+    choose('Map', /Geonosis: Spire/);
+    expect((await nextFrame()).getAttribute('src')).toContain('?map=bf1_geo1#');
+    expect(mints()).toHaveLength(1);
+  });
+
+  it('gets a new address when the one it has is about to run out', async () => {
+    renderAt('/arcade/openbf');
+    await mapsLoaded();
+    await nextFrame();
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 21 * 60 * 1000);
+    choose('Map', /Geonosis: Spire/);
+    await nextFrame();
+    expect(mints()).toHaveLength(2);
+  });
+
+  it('removes the frame before the game opens, and brings it back after a failed launch', async () => {
+    let finish;
+    answers['POST sessions'] = () => new Promise((done) => { finish = done; });
+    const navigateTo = renderAt('/arcade/openbf');
+    await mapsLoaded();
+    await nextFrame();
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    expect(frame()).toBeNull();
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => finish({ ok: false, status: 503, json: async () => ({ detail: 'Busy.' }) }));
+    await nextFrame();
+    expect(navigateTo).not.toHaveBeenCalled();
+
+    answers = {};
+    navigateTo.mockImplementation(() => expect(frame()).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Play' }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(frame()).toBeNull();
+    // Back from the game, to the page as it was.
+    fireEvent(window, Object.assign(new Event('pageshow'), { persisted: true }));
+    await nextFrame();
+  });
+
+  it('downloads the map of the room, also for guests, and not while its battle opens', async () => {
+    answers['GET openbf/rooms/bf2-kas2-abc123'] = async () => ({ ok: true, json: async () => guestRoom({ status: 'waiting' }) });
+    const navigateTo = renderAt('/arcade/openbf/bf2-kas2-abc123');
+    const iframe = await nextFrame();
+    expect(iframe.getAttribute('src')).toContain('?map=bf2_kas2#');
+    tell(iframe, { map: 'bf2_kas2', cachedMb: 3, totalMb: 9 });
+    expect(screen.getByText('Caching Kashyyyk: Docks · 3 / 9 MB')).toBeInTheDocument();
+    navigateTo.mockImplementation(() => expect(frame()).toBeNull());
+    answers['GET openbf/rooms/bf2-kas2-abc123'] = async () => ({ ok: true, json: async () => guestRoom({ match_seq: 2 }) });
+    // An answer over the network leaves the page time to draw.
+    let finish;
+    answers['POST sessions'] = () => new Promise((done) => { finish = done; });
+    await skipUntil(() => finish);
+    expect(frame()).toBeNull();
+    await act(async () => finish({ ok: true, json: async () => ({ launch_url: `${PLAYER}/arcade/w/wl.tok/` }) }));
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(frame()).toBeNull();
+  });
+
+  it('downloads nothing on a phone, outside Chromium, with data saver, on mobile data or for another kind of game', async () => {
+    const stays = async () => {
+      renderAt('/arcade/openbf');
+      await screen.findByRole('radiogroup', { name: 'Kind of battle' });
+      await act(() => vi.advanceTimersByTimeAsync(3000));
+      expect(frame()).toBeNull();
+      expect(mints()).toEqual([]);
+      cleanup();
+    };
+    const connection = (value) => Object.defineProperty(navigator, 'connection', { configurable: true, value });
+    chromium({ brands: [], mobile: true });
+    await stays();
+    chromium(undefined);
+    await stays();
+    chromium({ brands: [] });
+    connection({ saveData: true });
+    await stays();
+    connection({ type: 'cellular' });
+    await stays();
+    delete navigator.connection;
+    localStorage.setItem('cozy.openbf.kind', JSON.stringify({ kind: 'galactic' }));
+    await stays();
+  });
+
+  it('says nothing when there is no address to be had', async () => {
+    answers['POST openbf/preload'] = async () => ({ ok: false, status: 503, json: async () => ({ detail: 'No.' }) });
+    renderAt('/arcade/openbf');
+    await mapsLoaded();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(mints()).toHaveLength(1);
+    expect(frame()).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

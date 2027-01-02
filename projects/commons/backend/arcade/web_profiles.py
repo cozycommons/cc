@@ -47,6 +47,9 @@ TOKEN_TTL_SECONDS = 7 * 24 * 3600
 LAUNCH_TICKET_PREFIX = "wl."
 LAUNCH_TICKET_TTL_SECONDS = 24 * 3600
 LAUNCH_RENEWABLE_SECONDS = 7 * 24 * 3600
+# A ticket with this scope reads the member's own map files and does nothing else.
+PRELOAD_SCOPE = "preload"
+PRELOAD_TICKET_TTL_SECONDS = 30 * 60
 LAUNCH_TICKET_RE = re.compile(r"^wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}$")
 _DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_COMPRESSED_BYTES = 8 * 1024 * 1024  # 8 MiB compressed per user/game
@@ -88,15 +91,19 @@ def _launch_signing_key() -> bytes:
 
 
 def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: int = LAUNCH_TICKET_TTL_SECONDS,
-                        started_at: int | None = None) -> dict[str, Any]:
-    """Mint a stateless 24-hour player-origin launch ticket for a signed-in Commons member."""
+                        started_at: int | None = None, scope: str | None = None) -> dict[str, Any]:
+    """Mint a stateless 24-hour player-origin launch ticket for a signed-in Commons member.
+
+    One with a ``scope`` works only where ``verify_launch_ticket`` is asked for that scope.
+    """
     if not isinstance(game, str) or not GAME_ID.match(game):
         raise ValueError("Invalid game id")
     if not isinstance(digest, str) or not _DIGEST_RE.fullmatch(digest):
         raise ValueError("Invalid package digest")
     now = int(time.time())
     exp = now + max(60, int(ttl_seconds))
-    claims = {"g": game, "d": digest, "u": str(user_id)[:64], "e": exp, **({} if started_at is None else {"s": started_at})}
+    claims = {"g": game, "d": digest, "u": str(user_id)[:64], "e": exp,
+              **({} if started_at is None else {"s": started_at}), **({} if scope is None else {"p": scope})}
     raw = json.dumps(claims, separators=(",", ":")).encode("utf-8")
     payload = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     sig = base64.urlsafe_b64encode(
@@ -105,8 +112,11 @@ def issue_launch_ticket(user_id: str, game: str, digest: str, *, ttl_seconds: in
     return {"ticket": f"{LAUNCH_TICKET_PREFIX}{payload}.{sig}", "expires_at": exp}
 
 
-def verify_launch_ticket(ticket: str) -> dict[str, Any] | None:
-    """Verify a member launch ticket and return ``{game, digest, user_id, expires_at, started_at}`` or None."""
+def verify_launch_ticket(ticket: str, *, allow_scope: str | None = None) -> dict[str, Any] | None:
+    """Verify a member launch ticket and return ``{game, digest, user_id, expires_at, started_at}`` or None.
+
+    A scoped ticket is refused unless the caller names its scope.
+    """
     if not isinstance(ticket, str) or not LAUNCH_TICKET_RE.fullmatch(ticket):
         return None
     body = ticket.removeprefix(LAUNCH_TICKET_PREFIX)
@@ -121,7 +131,7 @@ def verify_launch_ticket(ticket: str) -> dict[str, Any] | None:
         claims = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return None
-    if not isinstance(claims, dict):
+    if not isinstance(claims, dict) or ("p" in claims and (allow_scope is None or claims["p"] != allow_scope)):
         return None
     game = claims.get("g")
     digest = claims.get("d")

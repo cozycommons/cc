@@ -18,6 +18,7 @@ from fridge import cache, routes, shares
 from fridge.cache import CacheConfig
 from fridge.origin import ContentOriginGuard
 from fridge.store import Store, StoreRefusal
+from tests.jwt_helpers import JwtTestIssuer
 from tests.routed_app import routed_app
 from tests.test_fridge import age_key, enroll, enrolled_node, fridge, needs_database, sealed
 
@@ -34,7 +35,7 @@ def app(client, settings: CacheConfig, user_id: str | None = None, guarded: bool
     application.state.fridge_supabase = client
     application.state.fridge_cache = settings
     if user_id:
-        application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=user_id)
+        application.dependency_overrides[routes.current_user] = application.dependency_overrides[routes.library_reader] = lambda: SimpleNamespace(id=user_id)
         application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=user_id)
     if guarded:
         application.add_middleware(ContentOriginGuard, origin=settings.content_origin)
@@ -726,6 +727,42 @@ def test_app_scoped_library_isolates_entries_and_mints_origin_bound_tickets(frid
     assert resp.headers['access-control-allow-origin'] == 'https://sprout.cozycommons.dev'
     assert resp.headers['cross-origin-resource-policy'] == 'cross-origin'
     assert 'access-control-allow-credentials' not in resp.headers
+
+
+def test_only_the_apps_manager_may_read_a_library_with_an_apps_portal_sign_in(tmp_path, monkeypatch):
+    monkeypatch.setenv('APPS_MANAGER_CALLER_SECRET', 's' * 48)
+    issuer, person, library_id = JwtTestIssuer(), str(uuid4()), str(uuid4())
+    entry = {'id': library_id, 'label': 'canto-101', 'kind': 'media', 'entry': '', 'app': 'sprout',
+             'member_count': 0, 'bytes': 0, 'published_at': None}
+    shelf = SimpleNamespace(library=lambda owner, app=None: [entry] if owner == person else [],
+                            library_entry=lambda owner, _: entry if owner == person else None,
+                            members=lambda *_: [], library_grants=lambda *_: [])
+    application = app(None, config(tmp_path))
+    application.state.supabase_jwt = issuer.verifier()
+    application.dependency_overrides[routes.store] = lambda: shelf
+    browser = TestClient(application)
+    relayed = {'X-Commons-Apps-Caller': 's' * 48, 'X-Commons-App-Slug': 'sprout',
+               'X-Commons-App-Origin': 'https://sprout.cozycommons.dev'}
+
+    def signed_in(**claims):
+        return {'Authorization': 'Bearer ' + issuer.mint(person, extra_claims=claims)}
+
+    portal = signed_in(client_id=str(uuid4()))
+    shelf_url = f'/fridge/library/{library_id}'
+    for sign_in in (signed_in(), portal):
+        headers = {**relayed, **sign_in}
+        assert [item['library_id'] for item in browser.get('/fridge/library', headers=headers).json()['items']] == [library_id]
+        assert browser.get(f'{shelf_url}/members', headers=headers).status_code == 200
+        assert browser.post(f'{shelf_url}/ticket', headers=headers, json={}).status_code == 200
+        # Past sign-in: an empty list of files is the request's own fault.
+        assert browser.post(f'{shelf_url}/warm', headers=headers, json={'paths': []}).status_code == 422
+    for path, method in (('/fridge/library', 'GET'), (f'{shelf_url}/members', 'GET'),
+                         (f'{shelf_url}/ticket', 'POST'), (f'{shelf_url}/warm', 'POST')):
+        assert browser.request(method, path, headers=portal).status_code == 401
+        assert browser.request(method, path, headers={**relayed, **portal, 'X-Commons-Apps-Caller': 'wrong'}).status_code == 403
+        assert browser.request(method, path, headers=relayed).status_code == 401
+    # Every other route still refuses the portal's sign-in, even from the manager.
+    assert browser.get('/fridge/settings', headers={**relayed, **portal}).status_code == 401
 
 
 def test_library_grants_routes_enforce_owner_scope_app_isolation_and_immediate_ticket_revocation(tmp_path, monkeypatch):

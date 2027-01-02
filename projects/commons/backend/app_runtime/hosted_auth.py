@@ -4,6 +4,9 @@ Cookies and tickets contain only random references. Supabase tokens stay sealed 
 `sessions.py`, survive a restart and are renewed before they expire. Every request still
 asks Supabase Auth, so a revoked sign-in stops at once. A sign-in is refused only when
 Supabase refuses it. When Supabase cannot answer, the request gets a 503.
+
+With a portal OAuth client configured, the portal asks cozycommons.dev who is signed in
+through Supabase's OAuth server. Without one it starts its own Google sign-in.
 """
 import asyncio
 import base64
@@ -188,10 +191,17 @@ def token_claims(token):
     return claims
 
 
-def renewed_tokens(data, held):
-    """A complete renewal for the same user. Anything less must not replace tokens that still work."""
+def renewed_tokens(data, held, *, oauth=False):
+    """A complete renewal for the same user. Anything less must not replace tokens that still work.
+
+    Supabase's OAuth server names the user only in the token, and may keep the refresh token.
+    """
     renewal = signed_in_tokens(data)
     user = data.get('user')
+    if oauth:
+        user = {'id': token_claims(renewal['token']).get('sub')}
+        if 'refresh_token' not in data:
+            renewal['refresh_token'] = held['refresh_token']
     owner = token_claims(held['token']).get('sub')
     if ('expires_in' not in data or not renewal['refresh_token'] or not owner or not isinstance(user, dict) or user.get('id') != owner
             or token_claims(renewal['token']).get('sub') != owner):
@@ -231,6 +241,7 @@ class HostedAuth:
         self.auth_slots = threading.BoundedSemaphore(16)
         self.tester_slots = threading.BoundedSemaphore(4)
         self.checks = {}
+        self.oauth_clients = {settings.mcp_client_id, settings.portal_client_id} - {''}
         # A refresh token works once, so one sign-in is never renewed twice at the same time.
         self.renewals = [threading.Lock() for _ in range(16)]
 
@@ -263,6 +274,11 @@ class HostedAuth:
         finally:
             self.auth_slots.release()
 
+    def ask_oauth(self, **form):
+        """Supabase's OAuth token endpoint. The portal is a public client, so it sends no secret."""
+        return self.ask_auth('post', '/auth/v1/oauth/token',
+                             headers={'apikey': self.settings.publishable_key}, data=form)
+
     def renewed_token(self, session):
         """The sign-in's access token, renewed when it is about to expire. None when it has ended."""
         def fresh(tokens):
@@ -279,16 +295,22 @@ class HostedAuth:
             if not held or fresh(held):
                 return held and held['token']
             try:
-                status, data = self.ask_auth('post', '/auth/v1/token?grant_type=refresh_token',
-                                             headers={'apikey': self.settings.publishable_key},
-                                             json={'refresh_token': held['refresh_token']})
+                # The token says which kind of sign-in it is, so Google sign-ins outlive turning the setting on.
+                client_id = token_claims(held['token']).get('client_id')
+                if client_id:
+                    status, data = self.ask_oauth(grant_type='refresh_token', client_id=client_id,
+                                                  refresh_token=held['refresh_token'])
+                else:
+                    status, data = self.ask_auth('post', '/auth/v1/token?grant_type=refresh_token',
+                                                 headers={'apikey': self.settings.publishable_key},
+                                                 json={'refresh_token': held['refresh_token']})
                 # A 401 here refuses the manager's own API key, which says nothing about the learner.
                 if status in {400, 403}:
                     self.sessions.close_family(family)
                     return None
                 if status != 200:
                     raise HTTPException(503, AUTH_UNAVAILABLE)
-                renewal = renewed_tokens(data, held)
+                renewal = renewed_tokens(data, held, oauth=bool(client_id))
             except (HTTPException, ValueError):
                 if held['token_expires_at'] > time.time():
                     return held['token']
@@ -330,17 +352,24 @@ class HostedAuth:
         if (data.get('is_anonymous') or role != 'authenticated'
                 or claims.get('iss') != self.settings.supabase_url + '/auth/v1'
                 or claims.get('aud') != 'authenticated' or claims.get('role') != 'authenticated'
-                or (client_id is not None and client_id != self.settings.mcp_client_id)):
+                or (client_id is not None and client_id not in self.oauth_clients)):
             return None
         who = VerifiedUser(user_id)
         who.test_account = metadata.get('commons_test_account') is True
         return who
 
-    def exchange_code(self, code, verifier):
-        """Tokens for a finished Google sign-in. A 401 only when Supabase refused the code or its user."""
-        status, data = self.ask_auth('post', '/auth/v1/token?grant_type=pkce',
-                                     headers={'apikey': self.settings.publishable_key},
-                                     json={'auth_code': code, 'code_verifier': verifier})
+    def callback_url(self):
+        return self.settings.url(self.settings.portal) + '/_commons/callback'
+
+    def exchange_code(self, code, verifier, client_id=None):
+        """Tokens for a finished sign-in. A 401 only when Supabase refused the code or its user."""
+        if client_id:
+            status, data = self.ask_oauth(grant_type='authorization_code', client_id=client_id, code=code,
+                                          code_verifier=verifier, redirect_uri=self.callback_url())
+        else:
+            status, data = self.ask_auth('post', '/auth/v1/token?grant_type=pkce',
+                                         headers={'apikey': self.settings.publishable_key},
+                                         json={'auth_code': code, 'code_verifier': verifier})
         if status in {400, 403, 404}:
             raise HTTPException(401, 'Sign-in failed; start again')
         try:
@@ -349,7 +378,9 @@ class HostedAuth:
             tokens = signed_in_tokens(data)
         except ValueError:
             raise HTTPException(503, 'Sign-in could not be finished; start again') from None
-        if not self.user(tokens['token']):
+        who = self.user(tokens['token'])
+        # The consent page refuses test accounts too, but an agent could approve without that page.
+        if not who or (client_id and who.test_account):
             raise HTTPException(401, 'Sign-in failed; start again')
         return tokens
 
@@ -638,11 +669,17 @@ class HostedAuth:
                 if not continuation or not continuation.get('host'):
                     raise HTTPException(400, 'Sign-in expired; reopen the app')
             verifier = secrets.token_urlsafe(48)
-            state = self.pending.put({'verifier': verifier, 'app_state': app_state}, 300)
+            client_id = self.settings.portal_client_id
+            state = self.pending.put({'verifier': verifier, 'app_state': app_state, 'client_id': client_id}, 300)
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip('=')
-            url = self.settings.supabase_url + '/auth/v1/authorize?' + urlencode({
-                'provider': 'google', 'redirect_to': self.settings.url(host) + '/_commons/callback',
-                'code_challenge': challenge, 'code_challenge_method': 's256'})
+            if client_id:
+                url = self.settings.supabase_url + '/auth/v1/oauth/authorize?' + urlencode({
+                    'response_type': 'code', 'client_id': client_id, 'redirect_uri': self.callback_url(),
+                    'scope': 'email', 'code_challenge': challenge, 'code_challenge_method': 'S256'})
+            else:
+                url = self.settings.supabase_url + '/auth/v1/authorize?' + urlencode({
+                    'provider': 'google', 'redirect_to': self.callback_url(),
+                    'code_challenge': challenge, 'code_challenge_method': 's256'})
             return cookie(RedirectResponse(url, headers=BROWSER_HEADERS), LOGIN, state, 300)
 
         @app.get('/_commons/callback')
@@ -652,7 +689,7 @@ class HostedAuth:
             pending = self.pending.get(request.cookies.get(LOGIN, ''), consume=True)
             if not pending or 'verifier' not in pending:
                 raise HTTPException(400, 'Sign-in expired; start again')
-            tokens = await answer_within(ANSWER_S, self.exchange_code, code, pending['verifier'])
+            tokens = await answer_within(ANSWER_S, self.exchange_code, code, pending['verifier'], pending.get('client_id'))
             session = self.new_session(self.settings.portal, **tokens)
             destination = '/'
             app_state = pending.get('app_state')

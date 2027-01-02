@@ -863,7 +863,8 @@ def test_no_sensitive_mutating_route_uses_local_current_user():
             continue
         if not (route.methods & mutating_methods):
             continue
-        if _has_dep(route.dependant, current_user) and not _has_dep(route.dependant, current_user_live):
+        local = _has_dep(route.dependant, current_user) or _has_dep(route.dependant, fridge_routes.library_reader)
+        if local and not _has_dep(route.dependant, current_user_live):
             for method in sorted(route.methods & mutating_methods):
                 violations.append((method, path))
 
@@ -904,6 +905,7 @@ def test_require_live_user_fails_closed_on_session_user_in_shared_helpers():
         lambda: asyncio.run(fridge_routes.create_library_grant(uuid4(), fake_req, user=local_user, fridge=SimpleNamespace())),
         lambda: fridge_routes.delete_library_grant(uuid4(), uuid4(), fake_req, user=local_user, fridge=SimpleNamespace()),
         lambda: arcade_routes.create_web_profile_token("halo-ce", user=local_user, state=SimpleNamespace()),
+        lambda: arcade_routes.openbf_preload_link(Response(), fake_req, user=local_user, bundle=SimpleNamespace()),
         lambda: asyncio.run(bo1_fridge.bo1_fridge_mint_token(Response(), user=local_user)),
         lambda: asyncio.run(mw2_fridge.mw2_fridge_mint_token(Response(), user=local_user)),
     ):
@@ -964,6 +966,7 @@ def test_revoked_session_rejected_across_sensitive_routes():
         ("PUT", "/fridge/grants", {"grantee_user_id": gid, "shared": True, "library_ids": [rid]}),
         ("POST", "/arcade/bo1/fridge/token", None),
         ("POST", "/arcade/mw2/fridge/token", None),
+        ("POST", "/arcade/openbf/preload", None),
         ("POST", "/arcade/web-profiles/halo-ce/token", None),
         ("POST", "/arcade/package/prune", None),
     ]
@@ -1067,10 +1070,11 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/arcade/web-shares/{code}/profile-token"),
     }
     assert live_routes == expected_live_routes
-    # Narrow allowlist: only these three Arcade token-minting routes accept live-verified test accounts.
+    # Narrow allowlist: only these four Arcade token-minting routes accept live-verified test accounts.
     assert arcade_live_routes == {
         ("POST", "/arcade/bo1/fridge/token"),
         ("POST", "/arcade/mw2/fridge/token"),
+        ("POST", "/arcade/openbf/preload"),
         ("POST", "/arcade/web-profiles/{game_id}/token"),
     }
 
@@ -1092,6 +1096,16 @@ def test_arcade_test_account_bypass_stays_confined_to_expected_modules():
         assert modules == expected, (
             f"{symbol} must appear only in {sorted(expected)}, found {sorted(modules)}"
         )
+
+
+def test_apps_portal_sign_ins_stay_confined_to_library_reads():
+    """Whole-app guardrail: accepting an OAuth client's token needs the Apps caller check first."""
+    for symbol, expected in {
+        "any_oauth_client": {"commons_account/routes.py", "session_auth.py", "supabase_jwt.py"},
+        "verified_apps_user": {"commons_account/routes.py", "fridge/routes.py"},
+        "library_reader": {"fridge/routes.py"},
+    }.items():
+        assert {module for module, _tree in production_modules(symbol)} == expected, symbol
 
 
 # ---------------------------------------------------------------------------
