@@ -239,20 +239,21 @@ def _resolve_area_sources(
     user_id: str,
     area: str,
     base_headers: dict[str, str],
-) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], Response | None]:
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], Response | None, int | None]:
     """Every readable ``(library, index)`` that defines ``area``, newest first.
 
-    Sources and an error come back together when a library could not be read for now, so the merged list is incomplete.
+    When a library has a retryable error, returns ``(sources, err, err_pos)`` where ``err_pos`` is the number of
+    newer readable sources before the first failed library so callers never serve an older copy past a failed newer one.
     """
     source = state_ttl_cache(request, "mw2_area_sources", max_entries=MAX_AREA_SOURCES).of((user_id, area))
     with source.lock:
         if time.monotonic() < source.expires_at and source.value is not None:
-            return source.value, None
-        sources, error = _look_up_area_sources(request, fridge, user_id, area, base_headers)
+            return source.value, None, None
+        sources, error, err_pos = _look_up_area_sources(request, fridge, user_id, area, base_headers)
         if error is None:
             source.value = sources
             source.expires_at = time.monotonic() + AREA_SOURCE_TTL_SECONDS
-        return sources, error
+        return sources, error, err_pos
 
 
 def _look_up_area_sources(
@@ -261,24 +262,26 @@ def _look_up_area_sources(
     user_id: str,
     area: str,
     base_headers: dict[str, str],
-) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], Response | None]:
+) -> tuple[list[tuple[dict[str, Any], dict[str, Any]]], Response | None, int | None]:
     sources: list[tuple[dict[str, Any], dict[str, Any]]] = []
     retryable_err: Response | None = None
+    retryable_pos: int | None = None
     last_err: Response | None = None
     for lib in _mw2_libraries(fridge, user_id):
         index, _index_path, err = _load_mw2_index(request, fridge, user_id, lib, base_headers)
         if err is not None:
             last_err = err
-            if err.status_code in RETRYABLE_STATUSES:
+            if err.status_code in RETRYABLE_STATUSES and retryable_err is None:
                 retryable_err = err
+                retryable_pos = len(sources)
             continue
         if index is not None and isinstance((index.get("areas") or {}).get(area), dict):
             sources.append((lib, index))
     if retryable_err is not None:
-        return sources, retryable_err
+        return sources, retryable_err, retryable_pos
     if sources:
-        return sources, None
-    return [], last_err or JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers)
+        return sources, None, None
+    return [], last_err or JSONResponse({"error": {"code": "not_found"}}, status_code=404, headers=base_headers), 0
 
 
 def _path_key(path: Any) -> str:
@@ -597,7 +600,8 @@ def mw2_fridge_warm(
                 library_label=str(lib.get("label") or "mw2-360"),
             )
         except StoreRefusal as refusal:
-            return _refusal_response(refusal, base_headers)
+            last_err = _refusal_response(refusal, base_headers)
+            continue
         queued_total += len(members)
         for item in opened:
             all_states[str(item["path"])] = str(item["state"])
@@ -628,7 +632,7 @@ def mw2_fridge_manifest(
     fridge = _fridge_store(request)
     if fridge is None:
         return JSONResponse({"error": {"code": "unavailable"}}, status_code=503, headers={**base_headers, "Retry-After": "5"})
-    sources, err = _resolve_area_sources(request, fridge, user_id, area, base_headers)
+    sources, err, _err_pos = _resolve_area_sources(request, fridge, user_id, area, base_headers)
     if err is not None:
         return err
     files: dict[str, dict[str, Any]] = {}
@@ -655,8 +659,10 @@ def mw2_fridge_stream_file(
     fridge = _fridge_store(request)
     if fridge is None:
         return JSONResponse({"error": {"code": "unavailable"}}, status_code=503, headers={**base_headers, "Retry-After": "5"})
-    sources, err = _resolve_area_sources(request, fridge, user_id, area, base_headers)
-    for lib, index in sources:
+    sources, err, err_pos = _resolve_area_sources(request, fridge, user_id, area, base_headers)
+    for pos, (lib, index) in enumerate(sources):
+        if err is not None and err_pos is not None and pos >= err_pos:
+            return err
         entry = _find_entry(index, area, rel_path)
         if entry is not None:
             break

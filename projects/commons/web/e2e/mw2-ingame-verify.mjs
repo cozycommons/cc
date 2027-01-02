@@ -44,6 +44,7 @@ function parseArgs(argv) {
     fakePointerLock: '',
     chrome: '',
     headed: false,
+    expectBotWarfare: false,
     bootTimeoutSec: 75,
     spawnTimeoutSec: 15,
     minFps: 20,
@@ -66,6 +67,7 @@ function parseArgs(argv) {
     else if (arg === '--fake-pointer-lock') opts.fakePointerLock = resolve(next());
     else if (arg === '--chrome') opts.chrome = resolve(next());
     else if (arg === '--headed') opts.headed = true;
+    else if (arg === '--expect-bot-warfare') opts.expectBotWarfare = true;
     else if (arg === '--boot-timeout-sec') opts.bootTimeoutSec = Math.max(10, Number(next()));
     else if (arg === '--spawn-timeout-sec') opts.spawnTimeoutSec = Math.max(3, Number(next()));
     else if (arg === '--min-fps') opts.minFps = Math.max(1, Number(next()));
@@ -415,6 +417,8 @@ const READ_ENGINE_STATE_EXPR = `(() => {
     scr_game_matchstarttime: readDvar('scr_game_matchstarttime'),
     bots_main: readDvar('bots_main'),
     bots_skill: readDvar('bots_skill'),
+    bots_manage_add: readDvar('bots_manage_add'),
+    bots_main_kickBotsAtEnd: readDvar('bots_main_kickBotsAtEnd'),
     pmType,
     health,
     activeBots,
@@ -710,16 +714,24 @@ async function run() {
     const rawBotNames = (botState.botNames || []).map((b) => b.name);
     const genericBotNames = rawBotNames.filter((n) => /^bot\d+$/i.test(n));
     const unknownBotNames = rawBotNames.filter((n) => !personaSet.has(n));
+    // Prove Bot Warfare GSC itself executed: `_bot.gsc` creates `bots_main_kickBotsAtEnd` and consumes `bots_manage_add` -> '0'.
+    const botWarfareExecuted = botState.bots_main === '1'
+      && botState.bots_main_kickBotsAtEnd !== null
+      && (opts.bots === 0 || botState.bots_manage_add === '0');
     const botsPass = (botState.activeBots ?? 0) >= opts.bots
       && (botState.aliveBots ?? 0) >= opts.bots
       && genericBotNames.length === 0
       && unknownBotNames.length === 0
-      && (opts.bots === 0 || rawBotNames.length >= opts.bots);
+      && (opts.bots === 0 || rawBotNames.length >= opts.bots)
+      && (!opts.expectBotWarfare || botWarfareExecuted);
 
     report.gates.botPersonaNames = {
       pass: botsPass,
-      botWarfareActive: botState.bots_main === '1',
+      botWarfareActive: botWarfareExecuted,
+      expectBotWarfare: opts.expectBotWarfare,
       botsSkill: botState.bots_skill,
+      botsManageAdd: botState.bots_manage_add,
+      botsKickAtEnd: botState.bots_main_kickBotsAtEnd,
       expectedBots: opts.bots,
       activeBots: botState.activeBots,
       aliveBots: botState.aliveBots,

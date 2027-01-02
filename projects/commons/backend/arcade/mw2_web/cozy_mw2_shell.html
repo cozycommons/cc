@@ -1259,7 +1259,7 @@
       queueConsoleCommand('set party_minlobbytime 1');
       queueConsoleCommand('set party_pregamecountdown 1');
       queueConsoleCommand('set scr_game_playerwaittime 0');
-      queueConsoleCommand('set scr_game_graceperiod 0');
+      if (gametype !== 'sd') queueConsoleCommand('set scr_game_graceperiod 0');
       queueConsoleCommand('set scr_game_matchstarttime 1');
       if (includeSplitscreen && localPlayers > 1) {
         queueConsoleCommand('setclientbeingusedandprimary');
@@ -1315,8 +1315,10 @@
       await tapMenuKey('Space', 120, 650);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // Lock requested map, gametype & classes in System Link Setup, then press START GAME (A).
-      // One Com_Frame runs every queued command, so 250 ms is enough for all five classes.
+      // Give System Link sign-in + unlock pass breathing room before writing all five custom classes.
       setupProgress = 0.8;
+      await new Promise(function(r) { setTimeout(r, 750); });
+      if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       applyLobbyDvars(false);
       await new Promise(function(r) { setTimeout(r, 250); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
