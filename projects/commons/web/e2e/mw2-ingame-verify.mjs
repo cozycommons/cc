@@ -593,11 +593,12 @@ async function run() {
     report.screenshots.teamSelect = teamShot;
 
     // Select Team (Auto-Assign) -> Choose Custom Class 1 ("Assault").
-    // In MW2 TU6 CHOOSE CLASS, items 0..4 are stock Default Classes; Custom Class 1 is at the bottom (1x ArrowUp wraps to it).
+    // In MW2 TU6 CHOOSE CLASS, items 0..4 are stock Default Classes (Grenadier..Riot Control) and 5..9 are the five
+    // Lobby classes, so 5x ArrowDown lands on Custom Class 1. ArrowUp would wrap to Custom Class 5.
     console.log('[verify] Selecting Team & Custom Class 1 (Assault)...');
     await sleep(600);
     await tapKey(tab, 'Space', ' ', 32, 140, 1200);
-    await tapKey(tab, 'ArrowUp', 'ArrowUp', 38, 120, 450);
+    for (let i = 0; i < 5; i += 1) await tapKey(tab, 'ArrowDown', 'ArrowDown', 40, 120, 250);
     const classShot = join(opts.out, '03-class-select.png');
     await capturePng(tab, classShot);
     report.screenshots.classSelect = classShot;

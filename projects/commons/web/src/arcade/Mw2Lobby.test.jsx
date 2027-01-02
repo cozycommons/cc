@@ -27,6 +27,7 @@ import {
   formatTaggedName,
   getSecondaryAttachments,
   normalizeMw2Loadout,
+  serializeMw2EngineAllClasses,
   serializeMw2EngineLoadout,
 } from './mw2Loadout.js';
 import {
@@ -1187,7 +1188,30 @@ describe('Mw2Lobby', () => {
     expect(launched.search).not.toContain('Ghost_141');
     const hash = new URLSearchParams(launched.hash.slice(1));
     expect(hash.get('loadout')).toBe(defaultCsv);
+    expect(launched.search).not.toContain('classes');
+    expect(launched.search).not.toContain('SMG');
+    expect(hash.get('classes')).toBe(serializeMw2EngineAllClasses(null));
     expect(hash.get('bot_names')).toBe(MW2_BOT_PERSONA_NAMES.slice(0, 6).join(','));
+  });
+
+  it('serializes all 5 custom classes in slot order, whichever class is active', () => {
+    const all = serializeMw2EngineAllClasses(null);
+    expect(all.split(';')).toEqual([
+      'Assault,masada,reflex,none,none,spas12,grip,none,none,semtex_mp,flash_grenade,specialty_fastreload,specialty_bulletdamage,specialty_extendedmelee,specialty_combathigh,uav,harrier_airstrike,nuke,0',
+      'Sniper,cheytac,fmj,none,orange_fall,deserteagle,tactical,none,none,throwingknife_mp,concussion_grenade,specialty_fastreload,specialty_bulletdamage,specialty_bulletaccuracy,specialty_copycat,uav,harrier_airstrike,nuke,0',
+      'SMG Rush,ump45,silencer,none,blue_tiger,glock,akimbo,none,none,semtex_mp,concussion_grenade,specialty_marathon,specialty_lightweight,specialty_heartbreaker,specialty_combathigh,uav,harrier_airstrike,nuke,0',
+      'Heavy,scar,xmags,none,woodland,aa12,xmags,none,none,claymore_mp,smoke_grenade,specialty_scavenger,specialty_bulletdamage,specialty_detectexplosive,specialty_grenadepulldeath,uav,harrier_airstrike,nuke,0',
+      'Stealth,famas,silencer,none,urban,beretta393,akimbo,none,none,frag_grenade_mp,flash_grenade,specialty_bling,specialty_coldblooded,specialty_heartbreaker,specialty_finalstand,uav,harrier_airstrike,nuke,0',
+    ]);
+
+    // Class names cannot add a field or a class, and a blank name falls back to its own slot number.
+    const custom = { ...defaultMw2Loadout(), activeClassIndex: 3 };
+    custom.classes[1] = { ...custom.classes[1], name: 'A;B,"C"' };
+    custom.classes[4] = { ...custom.classes[4], name: ' ' };
+    const entries = serializeMw2EngineAllClasses(custom).split(';');
+    expect(entries.map((entry) => entry.split(',').length)).toEqual([19, 19, 19, 19, 19]);
+    expect(entries.map((entry) => entry.split(',')[0])).toEqual(['Assault', 'ABC', 'SMG Rush', 'Heavy', 'Class 5']);
+    expect(serializeMw2EngineLoadout(custom)).toBe(entries[3]);
   });
 
   it('validates secondary attachments per weapon and serializes their exact sattach1 slugs', () => {

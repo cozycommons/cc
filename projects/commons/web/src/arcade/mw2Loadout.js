@@ -907,14 +907,13 @@ function sanitizeEngineClassName(raw, fallbackIndex) {
   return cleaned || `Class ${fallbackIndex + 1}`;
 }
 
-export function serializeMw2EngineLoadout(loadout) {
-  const normalized = normalizeMw2Loadout(loadout);
-  const cls = normalized.classes[normalized.activeClassIndex] || DEFAULT_CLASSES[0];
+function serializeEngineClass(normalized, classIndex) {
+  const cls = normalized.classes[classIndex] || DEFAULT_CLASSES[0];
   const streaks = sortedKillstreaks(normalized.killstreaks)
     .map((s) => ENGINE_KILLSTREAK_SLUGS[s.id] || 'none');
   while (streaks.length < 3) streaks.push('none');
 
-  const name = sanitizeEngineClassName(cls.name, normalized.activeClassIndex);
+  const name = sanitizeEngineClassName(cls.name, classIndex);
   const primary = ENGINE_PRIMARY_SLUGS[cls.primary] || 'masada';
   const attach1 = ENGINE_ATTACHMENT_SLUGS[cls.attachment] || 'none';
   const attach2 = 'none';
@@ -952,6 +951,17 @@ export function serializeMw2EngineLoadout(loadout) {
     streaks[2],
     String(prestige),
   ].join(',');
+}
+
+export function serializeMw2EngineLoadout(loadout) {
+  const normalized = normalizeMw2Loadout(loadout);
+  return serializeEngineClass(normalized, normalized.activeClassIndex);
+}
+
+/** Every Lobby class for MW2's customClasses 0..4, in slot order. */
+export function serializeMw2EngineAllClasses(loadout) {
+  const normalized = normalizeMw2Loadout(loadout);
+  return normalized.classes.map((_, classIndex) => serializeEngineClass(normalized, classIndex)).join(';');
 }
 
 export function summarizeClass(cls, index) {

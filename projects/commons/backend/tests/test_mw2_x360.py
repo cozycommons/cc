@@ -362,7 +362,13 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "_rex_mw2_loadout_char" in shell.text
     assert "set party_minplayers 1" in shell.text
     assert "set scr_game_playerwaittime 0" in shell.text
-    assert "set scr_game_matchstarttime 2" in shell.text
+    assert "set scr_game_matchstarttime 1" in shell.text
+    assert "set scr_game_graceperiod 0" in shell.text
+    assert "set party_minlobbytime 1" in shell.text
+    assert "set party_pregamecountdown 1" in shell.text
+    assert "if (!includeSplitscreen) applyAllCustomClasses();" in shell.text
+    assert "hashParams.get('classes')" in shell.text
+    assert "paramOf('classes')" not in shell.text
     assert "_rex_input_set_mouse_sensitivity" in shell.text
     assert "_rex_input_set_ads_sensitivity_scale" in shell.text
     assert 'id="sensitivity"' in shell.text
@@ -408,13 +414,30 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "shouldHideBootSplash" in shell.text
     assert "Arrows + Space / Enter" in shell.text
 
-    # 2009 MW2 loading screen match header, 3-stage progress stepper, and rotating INTEL footer.
+    # Engine files revalidate by ETag, and game files are prefetched into the cache that mw2mp.wasm reads.
+    assert "cozy-mw2-program-v1" in shell.text
+    assert "If-None-Match" in shell.text
+    assert "resp.status === 304 && cached" in shell.text
+    assert "cozy-bo1-fridge-v1" in shell.text
+    assert "https://bo1-range-cache.local/" in shell.text
+    assert "X-Total-Size" in shell.text
+    assert "startMw2FilePrefetch();" in shell.text
+    assert "stopMw2FilePrefetch();" in shell.text
+
+    # Live log line and both escape links are there from the start; log text never becomes markup.
+    assert 'id="splash-live-log"' in shell.text
+    assert '<button type="button" id="splash-open-log" class="splash-dismiss">' in shell.text
+    assert '<button type="button" id="splash-dismiss" class="splash-dismiss">' in shell.text
+    assert "innerHTML" not in shell.text
+
+    # 2009 MW2 loading screen match header, 4-stage progress stepper, and rotating INTEL footer.
     assert 'id="splash-match-meta"' in shell.text
     assert "formatSplashMatchMeta" in shell.text
     assert 'id="splash-stepper"' in shell.text
     assert "1. Engine" in shell.text
     assert "2. Game Files" in shell.text
-    assert "3. Launching Match" in shell.text
+    assert "3. Match Setup" in shell.text
+    assert "4. Entering Match" in shell.text
     assert "updateSplashStepper" in shell.text
     assert 'id="splash-intel"' in shell.text
     assert "SPLASH_INTEL_TIPS" in shell.text
