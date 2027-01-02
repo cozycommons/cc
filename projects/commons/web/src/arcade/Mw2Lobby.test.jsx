@@ -55,12 +55,13 @@ const META = {
     { id: 'sd', label: 'Search & Destroy' },
   ],
   bot_difficulties: [
+    { id: 'mixed', label: 'Mixed' },
     { id: 'recruit', label: 'Recruit' },
     { id: 'regular', label: 'Regular' },
     { id: 'hardened', label: 'Hardened' },
     { id: 'veteran', label: 'Veteran' },
   ],
-  max_bots: 10,
+  max_bots: 17,
   max_players: 18,
   default_map: 'mp_rust',
   client_url: '/arcade/mw2/web/',
@@ -223,9 +224,9 @@ describe('Mw2Lobby', () => {
     expect(within(callsignBar).getByText(/Class 1 \(Assault\) · ACR \/ Sleight of Hand \/ Stopping Power \/ Commando/)).toBeInTheDocument();
     expect(within(callsignBar).getByText('3 UAV · 7 Harrier Strike · 25 Tactical Nuke')).toBeInTheDocument();
 
-    // Live Pre-Game Lobby roster with human row + 6 faction-matched classic MW2 bot personas.
+    // Live Pre-Game Lobby roster with human row + 11 faction-matched classic MW2 bot personas.
     const roster = screen.getByRole('region', { name: 'Pre-Game Lobby' });
-    expect(within(roster).getByRole('heading', { name: 'Pre-Game Lobby · 7 / 18' })).toBeInTheDocument();
+    expect(within(roster).getByRole('heading', { name: 'Pre-Game Lobby · 12 / 18' })).toBeInTheDocument();
     expect(within(roster).getByText('Crispy Mango')).toBeInTheDocument();
     expect(within(roster).getByText('Ghost_141')).toBeInTheDocument();
     expect(within(roster).getByText('Makarov_RU')).toBeInTheDocument();
@@ -237,7 +238,7 @@ describe('Mw2Lobby', () => {
     const img = within(preview).getByRole('img', { name: 'Rust map preview' });
     expect(img.getAttribute('src')).toMatch(/mw2-map-rust\.webp/);
     expect(within(preview).getByText('Oil Tower · Pipe · Container · Fuel Tank')).toBeInTheDocument();
-    expect(within(preview).getByText('Team Deathmatch · 6 Regular bots · 1 player')).toBeInTheDocument();
+    expect(within(preview).getByText('Team Deathmatch · 11 Mixed bots · 1 player · 6v6')).toBeInTheDocument();
 
     // Preload map button in rail triggers POST /arcade/mw2/fridge/warm.
     fireEvent.click(within(nav).getByRole('button', { name: 'Preload map' }));
@@ -290,7 +291,12 @@ describe('Mw2Lobby', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Match Rules' }));
 
     const botsGroup = await screen.findByRole('radiogroup', { name: 'AI Bots' });
-    expect(within(botsGroup).getAllByRole('radio').map((el) => el.textContent)).toEqual(['None', '1', '2', '4', '6', '8', '10']);
+    expect(within(botsGroup).getAllByRole('radio').map((el) => el.textContent)).toEqual(['None', '1', '2', '4', '6', '8', '11', '14', '17']);
+    expect(within(botsGroup).getByRole('radio', { name: '11' })).toBeChecked();
+    const skills = screen.getByRole('radiogroup', { name: 'Bot Skill' });
+    expect(within(skills).getAllByRole('radio').map((el) => el.textContent)).toEqual(['Mixed', 'Recruit', 'Regular', 'Hardened', 'Veteran']);
+    expect(within(skills).getByRole('radio', { name: 'Mixed' })).toBeChecked();
+    expect(screen.getByText('Mixed: Pub lobby variance')).toBeInTheDocument();
     fireEvent.click(within(botsGroup).getByRole('radio', { name: 'None' }));
 
     // Bot Skill disables cleanly when None is selected.
@@ -319,7 +325,7 @@ describe('Mw2Lobby', () => {
     expect(calls).toContainEqual([
       'POST',
       'mw2/rooms',
-      { map: 'mp_highrise', gametype: 'sd', bots: 0, bot_difficulty: 'regular' },
+      { map: 'mp_highrise', gametype: 'sd', bots: 0, bot_difficulty: 'mixed' },
     ]);
     expect(calls).toContainEqual([
       'POST',
@@ -416,7 +422,7 @@ describe('Mw2Lobby', () => {
     expect(calls).toContainEqual([
       'PATCH',
       'mw2/rooms/mw2-a1b2c3',
-      { map: 'mp_rust', gametype: 'war', bots: 6, bot_difficulty: 'regular' },
+      { map: 'mp_rust', gametype: 'war', bots: 11, bot_difficulty: 'mixed' },
     ]);
     expect(calls).toContainEqual([
       'POST',
@@ -424,6 +430,48 @@ describe('Mw2Lobby', () => {
       { local_players: 2 },
     ]);
     expect(calls.some(([method, path]) => method === 'POST' && path === 'mw2/rooms')).toBe(false);
+  });
+
+  it('fills an 18-slot lobby with 17 different bots, nine a side, and names them all in the launch', async () => {
+    const settings = { ...makeRoom().settings, bots: 17, bot_difficulty: 'mixed', bot_difficulty_label: 'Mixed' };
+    serve(makeRoom(true, { settings, total_human_players: 1, member_count: 1, members: makeRoom().members.slice(0, 1) }));
+    const navigateTo = open('/arcade/mw2');
+
+    fireEvent.click(await screen.findByRole('tab', { name: 'Match Rules' }));
+    fireEvent.click(within(await screen.findByRole('radiogroup', { name: 'AI Bots' })).getByRole('radio', { name: '17' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Lobby' }));
+
+    const roster = await screen.findByRole('region', { name: 'Pre-Game Lobby' });
+    expect(within(roster).getByRole('heading', { name: 'Pre-Game Lobby · 18 / 18' })).toBeInTheDocument();
+    expect(roster.querySelectorAll('.mw2-faction-tf141 .mw2-roster-row')).toHaveLength(9);
+    expect(roster.querySelectorAll('.mw2-faction-spetsnaz .mw2-roster-row')).toHaveLength(9);
+    const names = [...roster.querySelectorAll('.is-bot .mw2-roster-name')].map((el) => el.textContent);
+    expect(names.sort()).toEqual([...MW2_BOT_PERSONA_NAMES].sort());
+    expect(screen.getByText('Team Deathmatch · 17 Mixed bots · 1 player · 9v9')).toBeInTheDocument();
+
+    const nav = screen.getByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    const startBtn = within(nav).getByRole('button', { name: 'Start Match' });
+    await waitFor(() => expect(startBtn).toBeEnabled());
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    const launched = new URL(navigateTo.mock.calls[0][0]);
+    expect(launched.searchParams.get('bots')).toBe('17');
+    expect(launched.searchParams.get('bot_difficulty')).toBe('mixed');
+    expect(new URLSearchParams(launched.hash.slice(1)).get('bot_names')).toBe(MW2_BOT_PERSONA_NAMES.join(','));
+  });
+
+  it('takes bots out of a full lobby to leave a slot for every player', async () => {
+    const settings = { ...makeRoom().settings, bots: 17, bot_difficulty: 'mixed', bot_difficulty_label: 'Mixed' };
+    serve(makeRoom(true, { settings }));
+    const navigateTo = open('/arcade/mw2/mw2-a1b2c3');
+    expect(await screen.findByRole('heading', { name: 'Pre-Game Lobby · 18 / 18' })).toBeInTheDocument();
+    expect(screen.getByText('Team Deathmatch · 16 Mixed bots · 2 players · 9v9')).toBeInTheDocument();
+    const nav = screen.getByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    const startBtn = within(nav).getByRole('button', { name: 'Start Match' });
+    await waitFor(() => expect(startBtn).toBeEnabled());
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+    expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('bots')).toBe('16');
   });
 
   it('joins an existing room as a guest and shows the PC App tab', async () => {
@@ -770,8 +818,8 @@ describe('Mw2Lobby', () => {
     expect(myRow.querySelector('img.mw2-emblem-img')?.getAttribute('src')).toMatch(/mw2-emblem-skull\.webp/);
     const botCardSrcs = [...roster.querySelectorAll('.mw2-roster-row.is-bot img.mw2-roster-card-art')].map((img) => img.getAttribute('src'));
     const botEmblemSrcs = [...roster.querySelectorAll('.mw2-roster-row.is-bot img.mw2-emblem-img')].map((img) => img.getAttribute('src'));
-    expect(botCardSrcs).toHaveLength(6);
-    expect(botEmblemSrcs).toHaveLength(6);
+    expect(botCardSrcs).toHaveLength(11);
+    expect(botEmblemSrcs).toHaveLength(11);
     for (const src of botCardSrcs) expect(src).toMatch(/mw2-card-[a-z0-9-]+\.webp/);
     for (const src of botEmblemSrcs) expect(src).toMatch(/mw2-emblem-[a-z0-9-]+\.webp/);
 
@@ -1114,10 +1162,17 @@ describe('Mw2Lobby', () => {
       'Makarov_RU',
       'Yuri_Spetsnaz',
       'Viktor_Z',
-      'Roach_141',
+      'Roach_TF141',
+      'Gaz_SAS',
+      'Shepherd_6',
       'Nikolai_RU',
-      'Foley_US',
-      'Ramirez_US',
+      'Frost_Delta',
+      'Sandman_01',
+      'Grinch_TF',
+      'Truck_TF',
+      'Ozone_141',
+      'Archer_TF',
+      'Toad_TF',
     ]);
 
     // Default Class 1 (Assault: ACR + Red Dot Sight, SPAS-12, Semtex, Flashbang x2, Sleight of Hand, Stopping Power, Commando, Painkiller, UAV/Harrier/Nuke, Prestige 0)

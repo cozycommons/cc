@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 
-import { serializeMw2EngineAllClasses } from './mw2Loadout.js';
+import { MW2_BOT_PERSONA_NAMES, serializeMw2EngineAllClasses } from './mw2Loadout.js';
 
 const shell = readFileSync(resolve(process.cwd(), '../backend/arcade/mw2_web/cozy_mw2_shell.html'), 'utf8');
 const shellSlice = (from, to) => {
@@ -222,5 +222,144 @@ describe('Modern Warfare 2 shell', () => {
       ['splash-live-log', '[io] GET ok X-Cozy-Fridge-Token=(ticket)'],
       ['splash-live-log', '[cozy] relay ?ticket=(ticket) joined'],
     ]);
+  });
+});
+
+/** The shell's match recorder against a fake engine. `tick()` is one second of play. */
+function traceShell({ hash = '', query = '', engine = {} } = {}) {
+  const ring = [];
+  const state = { frames: 0, guestFrames: 0, draws: 0, ingame: '0' };
+  const Module = {
+    _rex_webgpu_presented_frames: () => state.frames,
+    _rex_webgpu_perf_stat: (i) => [60, 41.26, 30, 64, 16.6, state.frames][i] ?? 0,
+    _rex_webgpu_phase_stat: (i) => ({ 10: 5, 13: 2, 14: 1, 16: state.draws / (state.guestFrames || 1), 22: state.guestFrames })[i] ?? 0,
+    _rex_webgpu_hitch_count: () => ring.length,
+    _rex_webgpu_hitch_read: (i, field) => (i >= ring.length - 128 && i < ring.length ? ring[i][field] ?? 0 : NaN),
+    arguments: [`--web_fridge_token=${TOKEN}`],
+    ...engine,
+  };
+  const elements = {};
+  const $ = (id) => (elements[id] ??= { textContent: '', disabled: true, addEventListener: (_, run) => { elements[id].click = run; } });
+  const clock = { now: 1000 };
+  const window = { Module };
+  const saved = [];
+  const document = { body: { appendChild: () => {} }, createElement: () => ({ click() { saved.push(this.download); }, remove: () => {} }) };
+  const api = new Function(
+    'window', 'Module', '$', 'performance', 'document', 'URL', 'Blob', 'setTimeout', 'paramOf', 'readDvar', 'boot', 'engineLoad',
+    'filePrefetch', 'adapterInfo', 'canvas', 'hasBotWarfare', 'crashed', `
+    ${shellSlice('function resolvedMap()', 'function isSameOriginFridgeUrl(rawUrl)')}
+    ${shellSlice('function parsedBotCount()', 'function parsedEngineLoadout()')}
+    ${shellSlice('function parsedBotNames()', 'function feedCharStream(')}
+    ${shellSlice('// In the order of HitchCause', 'var hasBotWarfare = false;')}
+    return { sampleTrace, showTrace, resetTraceHitches, parsedBotCount, parsedBotDifficulty, parsedBotNames, BOT_SKILLS };
+  `)(
+    window, Module, $, { now: () => clock.now }, document, { createObjectURL: () => 'blob:trace', revokeObjectURL: () => {} }, Blob, () => {},
+    (key) => new URLSearchParams(hash).get(key) || new URLSearchParams(query).get(key) || '',
+    () => state.ingame,
+    { startedAt: 0, firstFrameMs: 900, playableMs: 1500, wasmFetchMs: 200, wasmCompileMs: 300, thaws: 1, errors: [`GET ?fridge_token=${TOKEN}`] },
+    { cached: true },
+    { cachedMb: 120.04, fetchedMb: 8 },
+    { vendor: 'nvidia', architecture: 'lovelace' },
+    { width: 1280, height: 720 },
+    true,
+    false,
+  );
+  const tick = ({ frames = 60, draws = 1000 } = {}) => {
+    clock.now += 1000;
+    state.frames += frames;
+    state.guestFrames += frames;
+    state.draws += frames * draws;
+    api.sampleTrace();
+    api.showTrace();
+  };
+  const hitch = (cause, ms) => ring.push({ 0: ring.length + 1, 1: ms, 2: cause === 1 ? ms - 5 : 0, 9: 800, 14: cause, 15: clock.now });
+  return { ...api, tick, hitch, ring, state, saved, $, window, text: (id) => $(id).textContent };
+}
+
+describe('Modern Warfare 2 match trace', () => {
+  it('explains frame drops by cause', () => {
+    const page = traceShell();
+    page.tick();
+    page.tick();
+    expect(page.text('hitch-summary')).toBe('No frame drops >=25ms');
+    expect(page.text('fps-low')).toBe('1% low 41 fps');
+    for (const ms of [64, 31, 40]) page.hitch(1, ms);
+    page.hitch(5, 90);
+    page.hitch(99, 26);
+    page.tick();
+    expect(page.text('hitch-count')).toBe('Hitches 5');
+    expect(page.text('hitch-summary')).toBe(
+      '5 hitches (>=25ms): 3x Pipeline compile (max 64ms), 1x Fridge network/thaw (max 90ms), 1x Unattributed (max 26ms)',
+    );
+    // Already counted hitches are not counted again, and an engine reset starts over.
+    page.tick();
+    expect(page.text('hitch-count')).toBe('Hitches 5');
+    page.ring.length = 0;
+    page.tick();
+    expect(page.text('hitch-summary')).toBe('No frame drops >=25ms');
+  });
+
+  it('does not claim a smooth match when the engine cannot report frame drops', () => {
+    const page = traceShell({ engine: { _rex_webgpu_hitch_read: undefined } });
+    page.tick();
+    page.tick();
+    expect(page.text('hitch-summary')).toBe('This engine build does not report frame drops.');
+    expect(page.window.__cozyGoldenTrace()).toMatchObject({ hitchTotal: null, hitches: [] });
+  });
+
+  it('records each second, keeps the newest 10 minutes and all hitches that the engine still had', () => {
+    const page = traceShell({ query: 'map=mp_terminal&bots=17' });
+    page.tick();
+    page.state.ingame = '1';
+    page.hitch(1, 64);
+    page.tick({ frames: 50, draws: 1200 });
+    const trace = page.window.__cozyGoldenTrace();
+    expect(trace.samples).toEqual([
+      { tSec: 3, fps: 50, low1Fps: 41.3, avgMs: 20, maxMs: 64, draws: 1200, passes: 8, hitches: 1, clIngame: true },
+    ]);
+    expect(trace.match).toEqual({ map: 'mp_terminal', gametype: 'war', bots: 17, botDifficulty: 'mixed', botWarfare: true });
+    expect(trace.boot).toEqual({ wasmFetchMs: 200, wasmCompileMs: 300, firstFrameMs: 900, playableMs: 1500, thaws: 1 });
+    expect(trace.cache).toEqual({ wasmCached: true, prefetchCachedMb: 120, prefetchFetchedMb: 8 });
+    expect(trace.hitches).toHaveLength(1);
+    expect(trace.hitches[0]).toMatchObject({ tSec: 3, cause: 'Pipeline compile', ms: 64, pipelineMs: 59, draws: 800, swapWaitMs: 0, ioRetries: 0, gpuLagFrames: 0 });
+
+    for (let i = 0; i < 150; i += 1) page.hitch(7, 30);
+    for (let i = 0; i < 700; i += 1) page.tick();
+    const long = page.window.__cozyGoldenTrace();
+    expect(long.samples).toHaveLength(600);
+    expect(long.samples.at(-1).tSec).toBe(703);
+    expect(long.hitchTotal).toBe(151);
+    expect(long.hitches).toHaveLength(129);
+
+    page.$('export-trace').click();
+    expect(page.saved[0]).toMatch(/^mw2-trace-mp_terminal-\d{4}-\d\d-\d\dT[\d-]+Z\.json$/);
+  });
+
+  it('never puts the Fridge token or relay ticket in the trace, and hands out copies', () => {
+    const ticket = 'mw2t.pay-load.sig_1';
+    const page = traceShell({
+      query: `ws=wss://play.example.test/arcade/mw2/relay/mw2-abc123?ticket=${ticket}&map=${TOKEN}&gametype=${ticket}&bot_difficulty=${TOKEN}`,
+      hash: `fridge_token=${TOKEN}&name=Ghost`,
+    });
+    page.tick();
+    page.hitch(6, 33);
+    page.tick();
+    const text = JSON.stringify(page.window.__cozyGoldenTrace());
+    expect(text).not.toMatch(/mw2[a-z]\.|token|ticket|wss?:|https?:|Ghost/i);
+    expect(JSON.parse(text).match).toMatchObject({ map: 'mp_rust', gametype: 'war', botDifficulty: 'mixed' });
+
+    page.window.__cozyGoldenTrace().samples.length = 0;
+    expect(page.window.__cozyGoldenTrace().samples).toHaveLength(1);
+    expect(() => { page.window.__cozyGoldenTrace = null; }).toThrow(TypeError);
+  });
+
+  it('accepts all 17 persona names and maps every difficulty to a bots_skill', () => {
+    const names = MW2_BOT_PERSONA_NAMES.join(',');
+    const page = traceShell({ hash: new URLSearchParams({ bot_names: `${names},Extra` }).toString(), query: 'bots=40&bot_difficulty=veteran' });
+    expect(page.parsedBotNames()).toBe(names);
+    expect(page.parsedBotCount()).toBe(17);
+    expect(page.parsedBotDifficulty()).toBe('veteran');
+    expect(page.BOT_SKILLS).toEqual({ mixed: 0, recruit: 1, regular: 3, hardened: 5, veteran: 7 });
+    for (const query of ['', 'bot_difficulty=constructor']) expect(traceShell({ query }).parsedBotDifficulty()).toBe('mixed');
   });
 });

@@ -149,6 +149,7 @@
   .pill[data-state="running"], .pill[data-state="ok"] { background: rgba(93, 216, 149, 0.18); color: var(--ok); }
   .pill[data-state="error"] { background: rgba(242, 85, 90, 0.18); color: var(--bad); }
   .hint { margin: 0; color: var(--dim); font-size: 12px; }
+  #hitch-summary { margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: #0c1112; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
   details summary { cursor: pointer; color: var(--dim); font-size: 12px; }
   #log { margin: 6px 0 0; max-height: 180px; overflow: auto; font: 11px/1.35 ui-monospace, monospace; color: var(--dim); white-space: pre-wrap; word-break: break-all; }
 </style>
@@ -161,7 +162,7 @@
     <div class="splash-card">
       <div class="splash-kicker">Xbox 360 TU6 · WebGPU</div>
       <div class="splash-title" id="splash-title">Modern Warfare 2</div>
-      <div class="splash-match-meta" id="splash-match-meta">TEAM DEATHMATCH // RUST · 6 BOTS</div>
+      <div class="splash-match-meta" id="splash-match-meta">TEAM DEATHMATCH // RUST · 11 BOTS</div>
       <ol class="splash-stepper" id="splash-stepper" aria-label="Loading stages" aria-live="off">
         <li class="splash-step" data-stage="engine" data-state="active"><span class="splash-step-dot" aria-hidden="true"></span><span class="splash-step-body"><span>1. Engine</span><span class="splash-step-detail" id="splash-engine-detail">Connecting…</span></span></li>
         <li class="splash-step" data-stage="streaming" data-state="pending"><span class="splash-step-dot" aria-hidden="true"></span><span class="splash-step-body"><span>2. Game Files</span><span class="splash-step-detail" id="splash-files-detail">Waiting</span></span></li>
@@ -235,6 +236,12 @@
         <span id="adapter" class="pill" data-state="idle">WebGPU: checking</span>
         <span id="fps" class="pill">– fps</span>
         <span id="frametime" class="pill">– ms</span>
+        <span id="fps-low" class="pill">1% low –</span>
+        <span id="hitch-count" class="pill">Hitches –</span>
+      </div>
+      <p id="hitch-summary">Frame drops show here once the game runs.</p>
+      <div class="row">
+        <button type="button" id="export-trace" disabled>Export Match Trace (.json)</button>
       </div>
       <label class="inline"><input type="checkbox" id="lowlat-fps" checked> Low-latency FPS (disable VSync, max 144 fps)</label>
       <label class="inline"><input type="checkbox" id="kbm" checked> Mouse + keyboard pointer lock</label>
@@ -416,8 +423,14 @@
     boot.errors.push(String(msg || 'unknown error'));
     if (boot.errors.length > 50) boot.errors.shift();
   }
-  window.addEventListener('error', function(e) { recordError(e.message || (e.error && e.error.message)); });
-  window.addEventListener('unhandledrejection', function(e) { recordError(e.reason && (e.reason.message || e.reason)); });
+  window.addEventListener('error', function(e) {
+    var msg = (e && (e.message || (e.error && e.error.message))) || 'unknown error';
+    var loc = e && e.filename ? (' @ ' + String(e.filename).split(/[?#]/)[0] + ':' + (e.lineno || 0)) : '';
+    recordError(msg + loc);
+  });
+  window.addEventListener('unhandledrejection', function(e) {
+    recordError(e && e.reason && (e.reason.message || e.reason));
+  });
 
   // Expose dependency-free window.__cozyPerf contract.
   (function exposePerf() {
@@ -443,7 +456,12 @@
         errors: boot.errors.slice(-20),
       };
     };
-    var resetWindow = function() { return Boolean(window.Module && window.Module._rex_webgpu_perf_reset && (window.Module._rex_webgpu_perf_reset(), true)); };
+    var resetWindow = function() {
+      if (!window.Module || !window.Module._rex_webgpu_perf_reset) return false;
+      window.Module._rex_webgpu_perf_reset();
+      resetTraceHitches();
+      return true;
+    };
     var obj = { game: 'mw2mp', snapshot: snapshot, resetWindow: resetWindow, reset: resetWindow };
     ['ready', 'bootMs', 'opfsMountMs', 'wasmCompileMs', 'playableMs', 'frames', 'avgFps', 'p50Ms', 'p99Ms', 'onePctLowFps', 'maxMs', 'hitchesOver16', 'errors'].forEach(function(k) {
       Object.defineProperty(obj, k, { enumerable: true, get: function() { return snapshot()[k]; } });
@@ -911,6 +929,7 @@
       block('This browser does not support 64-bit shared WebAssembly memory.');
     }
   }
+  var adapterInfo = {};
   var gpuCheck = !navigator.gpu
     ? Promise.resolve(block('WebGPU is unavailable in this browser.'))
     : navigator.gpu.requestAdapter().then(function(adapter) {
@@ -922,6 +941,7 @@
           return;
         }
         var info = adapter.info || {};
+        ['vendor', 'architecture', 'device', 'description'].forEach(function(key) { adapterInfo[key] = String(info[key] || ''); });
         badge.textContent = 'WebGPU: ' + ([info.vendor, info.architecture].filter(Boolean).join(' ') || info.description || 'adapter');
         badge.dataset.state = 'ok';
       }, function(e) { block('WebGPU adapter request failed: ' + e); });
@@ -1038,7 +1058,180 @@
       $('frametime').textContent = ms.toFixed(1) + ' ms';
       $('corner-text').textContent = 'MW2 · ' + fps.toFixed(0) + ' fps';
     }
+    sampleTrace();
+    showTrace();
   }, 1000);
+
+  // In the order of HitchCause in the engine's hitch_ring.h.
+  var HITCH_CAUSES = [
+    'Unattributed',
+    'Pipeline compile',
+    'Shader compile',
+    'Texture unpack',
+    'Vertex upload',
+    'Fridge network/thaw',
+    'GPU / compositor swap wait',
+    'Heavy 3D scene (CPU/GPU)',
+    'Shader prewarm cleanup',
+    'Compute compile',
+    'Guest CPU stall',
+  ];
+  // Our name for each rex_webgpu_hitch_read field that the trace keeps.
+  var HITCH_FIELDS = {
+    ms: 1, pipelineMs: 2, shaderMs: 4, textureMs: 6, draws: 9, swapWaitMs: 10, ioRetries: 11, ioPending: 12,
+    timeMs: 15, workerBusyMs: 16, ringWaitMs: 17, gpuLagFrames: 25,
+  };
+  var HITCH_RING_SIZE = 128;
+  var MAX_TRACE_SAMPLES = 600;
+  var MAX_TRACE_HITCHES = 1000;
+  var traceSamples = [];
+  var traceHitches = [];
+  var traceCauses = {};
+  var traceHitchTotal = null;
+  var traceHitchCursor = 0;
+  var traceBefore = null;
+
+  function resetTraceHitches() {
+    traceHitches = [];
+    traceCauses = {};
+    traceHitchCursor = 0;
+    traceHitchTotal = null;
+    traceBefore = null;
+  }
+
+  function roundTo(value, digits) {
+    return typeof value === 'number' && Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
+  }
+
+  // Keeps the hitches that the engine added since the last call and returns how many there were.
+  function readNewHitches(tSec) {
+    if (!Module._rex_webgpu_hitch_count || !Module._rex_webgpu_hitch_read) return null;
+    var total = Module._rex_webgpu_hitch_count();
+    if (total < traceHitchCursor) resetTraceHitches();
+    var added = total - traceHitchCursor;
+    for (var i = Math.max(traceHitchCursor, total - HITCH_RING_SIZE); i < total; i += 1) {
+      var hitch = { tSec: tSec, cause: HITCH_CAUSES[Module._rex_webgpu_hitch_read(i, 14)] || HITCH_CAUSES[0] };
+      Object.keys(HITCH_FIELDS).forEach(function(name) {
+        hitch[name] = roundTo(Module._rex_webgpu_hitch_read(i, HITCH_FIELDS[name]), 2);
+      });
+      if (hitch.ms === null) continue;
+      traceHitches.push(hitch);
+      var row = traceCauses[hitch.cause] || (traceCauses[hitch.cause] = { count: 0, maxMs: 0, totalMs: 0 });
+      row.count += 1;
+      row.maxMs = Math.max(row.maxMs, hitch.ms);
+      row.totalMs = roundTo(row.totalMs + hitch.ms, 2);
+    }
+    if (traceHitches.length > MAX_TRACE_HITCHES) traceHitches.splice(0, traceHitches.length - MAX_TRACE_HITCHES);
+    traceHitchCursor = total;
+    traceHitchTotal = total;
+    return added;
+  }
+
+  function sampleTrace() {
+    if (crashed || !window.Module || !Module._rex_webgpu_perf_stat || !Module._rex_webgpu_presented_frames) return;
+    try {
+      var windowFrames = Module._rex_webgpu_perf_stat(5);
+      if (!(windowFrames > 0)) return;
+      var now = performance.now();
+      var tSec = roundTo((now - boot.startedAt) / 1000, 1);
+      var added = readNewHitches(tSec);
+      // Phase stats are means since the last reset, so totals are needed to get the last second.
+      var phase = function(index) { return Module._rex_webgpu_phase_stat ? Module._rex_webgpu_phase_stat(index) : 0; };
+      var phaseFrames = phase(22);
+      var at = {
+        now: now,
+        frames: Module._rex_webgpu_presented_frames(),
+        phaseFrames: phaseFrames,
+        draws: phase(16) * phaseFrames,
+        passes: (phase(10) + phase(11) + phase(12) + phase(13) + phase(14)) * phaseFrames,
+      };
+      var before = traceBefore;
+      traceBefore = at;
+      if (!before) return;
+      var frames = at.frames - before.frames;
+      var guestFrames = at.phaseFrames - before.phaseFrames;
+      var perGuestFrame = function(name) { return guestFrames > 0 ? roundTo((at[name] - before[name]) / guestFrames, 1) : null; };
+      traceSamples.push({
+        tSec: tSec,
+        fps: roundTo(frames * 1000 / (now - before.now), 1),
+        low1Fps: windowFrames >= 100 ? roundTo(Module._rex_webgpu_perf_stat(1), 1) : null,
+        avgMs: frames > 0 ? roundTo((now - before.now) / frames, 2) : null,
+        maxMs: roundTo(Module._rex_webgpu_perf_stat(3), 2),
+        draws: perGuestFrame('draws'),
+        passes: perGuestFrame('passes'),
+        hitches: added,
+        clIngame: readDvar('cl_ingame') === '1',
+      });
+      if (traceSamples.length > MAX_TRACE_SAMPLES) traceSamples.shift();
+    } catch (e) {
+      // The engine can stop between two reads. What was recorded before that can still be exported.
+      traceBefore = null;
+    }
+  }
+
+  function hitchSummaryText() {
+    if (traceHitchTotal === null) return 'This engine build does not report frame drops.';
+    if (!traceHitchTotal) return 'No frame drops >=25ms';
+    var causes = Object.keys(traceCauses)
+      .sort(function(a, b) { return traceCauses[b].count - traceCauses[a].count || traceCauses[b].maxMs - traceCauses[a].maxMs; })
+      .map(function(cause) { return traceCauses[cause].count + 'x ' + cause + ' (max ' + traceCauses[cause].maxMs.toFixed(0) + 'ms)'; });
+    return traceHitchTotal + (traceHitchTotal === 1 ? ' hitch' : ' hitches') + ' (>=25ms): ' + causes.join(', ');
+  }
+
+  function showTrace() {
+    var last = traceSamples[traceSamples.length - 1];
+    if (!last) return;
+    $('export-trace').disabled = false;
+    $('fps-low').textContent = '1% low ' + (last.low1Fps === null ? '–' : last.low1Fps.toFixed(0) + ' fps');
+    $('hitch-count').textContent = 'Hitches ' + (traceHitchTotal === null ? '–' : traceHitchTotal);
+    $('hitch-summary').textContent = hitchSummaryText();
+  }
+
+  // Lists each field by name. Addresses, log lines and error texts can hold a Fridge token or relay ticket, so none go in.
+  function goldenTrace() {
+    return JSON.parse(JSON.stringify({
+      schema: 'cozy-mw2-golden-trace/v1',
+      capturedAt: new Date().toISOString(),
+      match: {
+        map: resolvedMap(),
+        gametype: resolvedGametype(),
+        bots: parsedBotCount(),
+        botDifficulty: parsedBotDifficulty(),
+        botWarfare: hasBotWarfare,
+      },
+      canvas: { width: canvas.width, height: canvas.height },
+      adapter: adapterInfo,
+      boot: {
+        wasmFetchMs: boot.wasmFetchMs,
+        wasmCompileMs: boot.wasmCompileMs,
+        firstFrameMs: boot.firstFrameMs,
+        playableMs: boot.playableMs,
+        thaws: boot.thaws,
+      },
+      cache: {
+        wasmCached: engineLoad.cached,
+        prefetchCachedMb: roundTo(filePrefetch.cachedMb, 1),
+        prefetchFetchedMb: roundTo(filePrefetch.fetchedMb, 1),
+      },
+      sampleNotes: 'Each sample covers the last second, except low1Fps and maxMs, which cover the newest 4096 frames. draws and passes are per game frame.',
+      samples: traceSamples,
+      hitchTotal: traceHitchTotal,
+      hitchCauses: traceCauses,
+      hitches: traceHitches,
+    }));
+  }
+  Object.defineProperty(window, '__cozyGoldenTrace', { enumerable: true, value: goldenTrace });
+
+  $('export-trace').addEventListener('click', function() {
+    var url = URL.createObjectURL(new Blob([JSON.stringify(goldenTrace(), null, 2)], { type: 'application/json' }));
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = 'mw2-trace-' + resolvedMap() + '-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function() { URL.revokeObjectURL(url); }, 10000);
+  });
 
   var hasBotWarfare = false;
 
@@ -1067,7 +1260,14 @@
   }
 
   function parsedBotCount() {
-    return Math.max(0, Math.min(10, Math.trunc(Number(paramOf('bots'))) || 0));
+    return Math.max(0, Math.min(17, Math.trunc(Number(paramOf('bots'))) || 0));
+  }
+
+  // Bot Warfare's bots_skill. 0 gives every bot its own skill from 1 to 7 and its own play style.
+  var BOT_SKILLS = { mixed: 0, recruit: 1, regular: 3, hardened: 5, veteran: 7 };
+  function parsedBotDifficulty() {
+    var difficulty = paramOf('bot_difficulty');
+    return Object.prototype.hasOwnProperty.call(BOT_SKILLS, difficulty) ? difficulty : 'mixed';
   }
 
   function parsedEngineLoadout() {
@@ -1150,10 +1350,10 @@
 
   function parsedBotNames() {
     var raw = String(paramOf('bot_names') || '').replace(/[^A-Za-z0-9 _,-]/g, '').trim();
-    if (!raw || raw.length > 256) return '';
+    if (!raw || raw.length > 384) return '';
     var parts = raw.split(',').map(function(entry) {
       return entry.replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, 15);
-    }).filter(Boolean).slice(0, 10);
+    }).filter(Boolean).slice(0, 17);
     return parts.join(',');
   }
 
@@ -1246,11 +1446,9 @@
     var map = resolvedMap();
     var gametype = resolvedGametype();
     var bots = parsedBotCount();
-    var difficulty = paramOf('bot_difficulty') || 'regular';
+    var difficulty = parsedBotDifficulty();
     var localPlayers = Math.max(1, Math.min(4, Math.trunc(Number(paramOf('local_players'))) || (paramOf('splitscreen') === '1' ? 2 : 1)));
     var role = paramOf('match') || 'host';
-    var skillMap = { recruit: 1, regular: 3, hardened: 5, veteran: 7 };
-    var skillNum = skillMap[difficulty] || 3;
     if (role === 'join') startGuestMatchWatch();
 
     function applyLobbyDvars(includeSplitscreen) {
@@ -1282,7 +1480,7 @@
           queueConsoleCommand('set bots_manage_fill_mode 1');
           queueConsoleCommand('set bots_manage_fill_kick 1');
           queueConsoleCommand('set bots_loadout_reasonable 1');
-          queueConsoleCommand('set bots_skill ' + skillNum);
+          queueConsoleCommand('set bots_skill ' + BOT_SKILLS[difficulty]);
           if (includeSplitscreen) queueConsoleCommand('set bots_manage_add ' + bots);
         }
       } else if (bots > 0 && Module._rex_mw2_set_bots) {
@@ -1301,18 +1499,18 @@
       applyLobbyDvars(true);
       appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', mod=' + (hasBotWarfare ? 'bot_warfare' : 'builtin') + ', local_players=' + localPlayers + ')');
 
-      await new Promise(function(r) { setTimeout(r, 200); });
+      await new Promise(function(r) { setTimeout(r, 400); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // Title menu: XBOX LIVE -> SPLIT SCREEN -> SYSTEM LINK -> Enter System Link
-      await tapMenuKey('ArrowDown', 120, 200);
-      await tapMenuKey('ArrowDown', 120, 200);
+      await tapMenuKey('ArrowDown', 120, 350);
+      await tapMenuKey('ArrowDown', 120, 350);
       setupProgress = 0.3;
-      await tapMenuKey('Space', 120, 750);
+      await tapMenuKey('Space', 120, 1300);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // System Link menu: JOIN GAME -> CREATE GAME -> Enter System Link Setup
       setupProgress = 0.5;
-      await tapMenuKey('ArrowDown', 120, 200);
-      await tapMenuKey('Space', 120, 650);
+      await tapMenuKey('ArrowDown', 120, 350);
+      await tapMenuKey('Space', 120, 1400);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // Lock requested map, gametype & classes in System Link Setup, then press START GAME (A).
       // Give System Link sign-in + unlock pass breathing room before writing all five custom classes.
@@ -1320,7 +1518,7 @@
       await new Promise(function(r) { setTimeout(r, 750); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       applyLobbyDvars(false);
-      await new Promise(function(r) { setTimeout(r, 250); });
+      await new Promise(function(r) { setTimeout(r, 300); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       splashPhase = 'loading-map';
       enteringAt = performance.now();
@@ -1401,14 +1599,14 @@
         return;
       }
       var frames = Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
-      var uiReady = uiMap !== null && clIngame === '0' && frames >= 45 && frames > prevFrames;
+      var uiReady = uiMap !== null && clIngame === '0' && frames >= 120 && frames > prevFrames;
       prevFrames = frames;
       if (uiMap !== null) {
         frontendDvarsSeen = true;
         if (!firstUiSeenAt) firstUiSeenAt = performance.now();
       }
       settled = uiReady ? settled + 1 : 0;
-      if (settled < 2 || !firstUiSeenAt || (performance.now() - firstUiSeenAt) < 1000) {
+      if (settled < 3 || !firstUiSeenAt || (performance.now() - firstUiSeenAt) < 2200) {
         setTimeout(pollReady, 250);
         return;
       }
