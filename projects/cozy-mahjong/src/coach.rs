@@ -223,13 +223,26 @@ struct Aim {
     follows: bool,
 }
 
+/// Routes worth teaching. The planner gives Thirteen Orphans a little credit in any hand, players only from nine kinds.
+fn goals(o: &Outlook, hand: &Counts, shape: &Shape) -> Vec<Route> {
+    let mut routes = o.routes(hand);
+    routes.retain(|r| r.kind != Kind::Orphans || o.distance(r, shape, hand) <= 5);
+    routes
+}
+
+/// Like `legal_distance`, over the routes worth teaching.
+fn steps_to_win(o: &Outlook, hand: &Counts, shape: &Shape) -> u8 {
+    let goals = goals(o, hand, shape);
+    goals.iter().filter(|r| r.faan + 1 >= o.rules.min_faan).map(|r| o.distance(r, shape, hand)).min().unwrap_or(FAR)
+}
+
 impl Aim {
     fn new(h: &Hand, seat: usize, hand: Counts, melds: Vec<Meld>) -> Aim {
         let outlook = Outlook::with(h, seat, &melds, h.unseen(seat), brain(&h.rules));
         let shape = Shape::new(&hand);
-        let fastest = Some(legal_distance(&outlook, &hand, &shape)).filter(|&d| d < FAR);
-        let mut routes = outlook.routes(&hand);
-        // The planner gives dreams like Thirteen Orphans a little credit. They are no goal to teach.
+        let fastest = Some(steps_to_win(&outlook, &hand, &shape)).filter(|&d| d < FAR);
+        let mut routes = goals(&outlook, &hand, &shape);
+        // Nor is a goal far beyond the closest one worth teaching.
         if let Some(near) = fastest {
             routes.retain(|r| outlook.distance(r, &shape, &hand) <= near + 2);
         }
@@ -245,7 +258,7 @@ impl Aim {
     /// Aims for the best of the closest legal wins instead.
     fn take_closest(&mut self, min_faan: u8) {
         self.follows = false;
-        let routes = self.outlook.routes(&self.hand);
+        let routes = goals(&self.outlook, &self.hand, &Shape::new(&self.hand));
         let closest = routes.iter().filter(|r| r.faan + 1 >= min_faan && self.toward(r) == self.fastest);
         self.route = closest.max_by_key(|r| r.faan).copied().unwrap_or(self.route);
     }
@@ -274,7 +287,7 @@ impl Aim {
             hand[t as usize] += 1;
             let mut next = shape;
             next.update(&hand, t);
-            if legal_distance(&self.outlook, &hand, &next) < now {
+            if steps_to_win(&self.outlook, &hand, &next) < now {
                 out.push((t, self.outlook.unseen[t as usize]));
             }
             hand[t as usize] -= 1;
