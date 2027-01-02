@@ -157,7 +157,12 @@ struct ShellView: View {
 
     @ViewBuilder
     private var progressBar: some View {
-        if state.isLoading && state.estimatedProgress < 1.0 {
+        if state.isSigningIn {
+            ProgressView()
+                .progressViewStyle(.linear)
+                .tint(.accentColor)
+                .frame(height: 2)
+        } else if state.isLoading && state.estimatedProgress < 1.0 {
             ProgressView(value: max(0.08, state.estimatedProgress))
                 .progressViewStyle(.linear)
                 .tint(.accentColor)

@@ -1,4 +1,7 @@
+import AuthenticationServices
 import Combine
+import Network
+import Synchronization
 import WebKit
 import XCTest
 @testable import CozyCommons
@@ -881,5 +884,310 @@ final class CozyCommonsTests: XCTestCase {
         XCTAssertEqual(result?["connectedAfter"] as? Bool, true)
         // Only the 1 explicit user disconnect before connectB; stale connectA MUST NOT post another disconnect!
         XCTAssertEqual(disconnectCount, 1)
+    }
+
+    // MARK: - NativeAuthPolicy & NativeAuthCoordinator
+
+    func testNativeAuthPolicyHostedAppHostsAndLoginRewriting() {
+        XCTAssertTrue(NativeAuthPolicy.isHostedAppHost("colorful.cozycommons.dev"))
+        XCTAssertTrue(NativeAuthPolicy.isHostedAppHost("WORKOUT.COZYCOMMONS.DEV"))
+        XCTAssertTrue(NativeAuthPolicy.isHostedAppHost("run--preview.cozycommons.dev"))
+
+        // Reject root domain, reserved platform hosts, multi-level subdomains, and lookalikes
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("apps.cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("api.cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("www.cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("a.b.cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("evilcozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("-bad.cozycommons.dev"))
+
+        // Bare /_commons/login rewrites to add client=cozy-ios while preserving return_to
+        let bare = URL(string: "https://colorful.cozycommons.dev/_commons/login?return_to=%2F%3Fview%3Dstudio")!
+        let rewritten = NativeAuthPolicy.rewriteAppLoginURLIfNeeded(bare)
+        XCTAssertNotNil(rewritten)
+        let components = URLComponents(url: rewritten!, resolvingAgainstBaseURL: false)
+        XCTAssertEqual(components?.queryItems?.first(where: { $0.name == "client" })?.value, "cozy-ios")
+        XCTAssertEqual(components?.queryItems?.first(where: { $0.name == "return_to" })?.value, "/?view=studio")
+
+        // Already rewritten login URL returns nil so WKWebView sends the request and stores the cookie
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(rewritten!))
+        XCTAssertEqual(NativeAuthPolicy.hostedAppLoginHost(for: rewritten!), "colorful.cozycommons.dev")
+
+        // Duplicate or wrong client gets normalized
+        let wrongClient = URL(string: "https://colorful.cozycommons.dev/_commons/login?client=evil&client=cozy-ios")!
+        let normalized = NativeAuthPolicy.rewriteAppLoginURLIfNeeded(wrongClient)
+        XCTAssertNotNil(normalized)
+        let normClients = URLComponents(url: normalized!, resolvingAgainstBaseURL: false)?
+            .queryItems?.filter { $0.name == "client" }
+        XCTAssertEqual(normClients?.count, 1)
+        XCTAssertEqual(normClients?.first?.value, "cozy-ios")
+
+        // Portal, non-HTTPS, non-443 port, and credentialed URLs are never rewritten
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(URL(string: "https://apps.cozycommons.dev/_commons/login")!))
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(URL(string: "http://colorful.cozycommons.dev/_commons/login")!))
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(URL(string: "https://colorful.cozycommons.dev:8443/_commons/login")!))
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(URL(string: "https://user@colorful.cozycommons.dev/_commons/login")!))
+    }
+
+    func testNativeAuthPolicyPortalAuthorizeAndCallbackValidation() {
+        let authorize = URL(
+            string: "https://apps.cozycommons.dev/_commons/authorize?target=colorful.cozycommons.dev&state=abc123&client=cozy-ios"
+        )!
+
+        // Matches when expectedAppHost equals target
+        XCTAssertEqual(
+            NativeAuthPolicy.extractPortalAuthorizeTarget(authorize, expectedAppHost: "colorful.cozycommons.dev"),
+            "colorful.cozycommons.dev"
+        )
+        // Rejects unsolicited (nil expectedAppHost) or mismatched host
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(authorize, expectedAppHost: nil))
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(authorize, expectedAppHost: "workout.cozycommons.dev"))
+        // Rejects wrong client, missing state, or non-portal host
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(
+            URL(string: "https://apps.cozycommons.dev/_commons/authorize?target=colorful.cozycommons.dev&state=abc&client=ios")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(
+            URL(string: "https://apps.cozycommons.dev/_commons/authorize?target=colorful.cozycommons.dev&client=cozy-ios")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(
+            URL(string: "https://evil.example/_commons/authorize?target=colorful.cozycommons.dev&state=abc&client=cozy-ios")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+
+        // Valid callback URL builds host-bound /_commons/complete?code=...
+        let validCallback = URL(string: "cozycommons-signin://complete?code=AbCdEf0123456789_-XYZ")!
+        XCTAssertEqual(
+            NativeAuthPolicy.buildCompleteURL(callbackURL: validCallback, expectedAppHost: "colorful.cozycommons.dev")?.absoluteString,
+            "https://colorful.cozycommons.dev/_commons/complete?code=AbCdEf0123456789_-XYZ"
+        )
+
+        // Rejects wrong scheme, host, path, missing/bad/duplicate code, or invalid target host
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "evil://complete?code=abc123")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "cozycommons-signin://other?code=abc123")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "cozycommons-signin://complete/extra?code=abc123")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "cozycommons-signin://complete?code=bad%2Fcode")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "cozycommons-signin://complete?code=a&code=b")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: validCallback,
+            expectedAppHost: "apps.cozycommons.dev"
+        ))
+
+        // Embedded Google OAuth detection
+        XCTAssertTrue(NativeAuthPolicy.isBlockedEmbeddedGoogleOAuthURL(
+            URL(string: "https://accounts.google.com/o/oauth2/v2/auth?client_id=123")!
+        ))
+        XCTAssertTrue(NativeAuthPolicy.isBlockedEmbeddedGoogleOAuthURL(
+            URL(string: "https://accounts.google.com/signin/oauth/identifier")!
+        ))
+        XCTAssertFalse(NativeAuthPolicy.isBlockedEmbeddedGoogleOAuthURL(
+            URL(string: "https://colorful.cozycommons.dev/")!
+        ))
+    }
+
+    @MainActor
+    func testNativeAuthCoordinatorCompletionCancellationAndEpochIsolation() {
+        var callbacks: [@MainActor (URL?, Error?) -> Void] = []
+        var cancelCount = 0
+
+        let coordinator = NativeAuthCoordinator { _, scheme, completion in
+            XCTAssertEqual(scheme, NativeAuthPolicy.callbackScheme)
+            callbacks.append(completion)
+            return { cancelCount += 1 }
+        }
+
+        let authorizeA = URL(
+            string: "https://apps.cozycommons.dev/_commons/authorize?target=colorful.cozycommons.dev&state=s1&client=cozy-ios"
+        )!
+        let authorizeB = URL(
+            string: "https://apps.cozycommons.dev/_commons/authorize?target=workout.cozycommons.dev&state=s2&client=cozy-ios"
+        )!
+
+        var outcomesA: [NativeAuthOutcome] = []
+        var outcomesB: [NativeAuthOutcome] = []
+
+        // Start session A, then supersede it with session B before A completes.
+        coordinator.startSignIn(authorizeURL: authorizeA, expectedAppHost: "colorful.cozycommons.dev", anchorWindow: nil) {
+            outcomesA.append($0)
+        }
+        coordinator.startSignIn(authorizeURL: authorizeB, expectedAppHost: "workout.cozycommons.dev", anchorWindow: nil) {
+            outcomesB.append($0)
+        }
+        XCTAssertEqual(cancelCount, 1, "Starting session B must cancel session A")
+        XCTAssertEqual(callbacks.count, 2)
+
+        // Late callback from stale session A must be ignored completely.
+        callbacks[0](URL(string: "cozycommons-signin://complete?code=staleTicket123")!, nil)
+        XCTAssertTrue(outcomesA.isEmpty)
+        XCTAssertTrue(outcomesB.isEmpty)
+
+        // Valid callback for active session B delivers exact host-bound /_commons/complete URL.
+        callbacks[1](URL(string: "cozycommons-signin://complete?code=freshTicket456")!, nil)
+        XCTAssertEqual(
+            outcomesB,
+            [.completed(URL(string: "https://workout.cozycommons.dev/_commons/complete?code=freshTicket456")!)]
+        )
+
+        // User-cancelled ASWebAuthenticationSession reports .cancelled cleanly.
+        var cancelOutcomes: [NativeAuthOutcome] = []
+        coordinator.startSignIn(authorizeURL: authorizeA, expectedAppHost: "colorful.cozycommons.dev", anchorWindow: nil) {
+            cancelOutcomes.append($0)
+        }
+        let cancelledErr = NSError(
+            domain: ASWebAuthenticationSessionErrorDomain,
+            code: ASWebAuthenticationSessionError.canceledLogin.rawValue
+        )
+        callbacks[2](nil, cancelledErr)
+        XCTAssertEqual(cancelOutcomes, [.cancelled])
+
+        // Invalid callback URL fails cleanly.
+        var badOutcomes: [NativeAuthOutcome] = []
+        coordinator.startSignIn(authorizeURL: authorizeA, expectedAppHost: "colorful.cozycommons.dev", anchorWindow: nil) {
+            badOutcomes.append($0)
+        }
+        callbacks[3](URL(string: "cozycommons-signin://complete?code=bad/slash")!, nil)
+        if case .failed = badOutcomes.first {
+            XCTAssertEqual(badOutcomes.count, 1)
+        } else {
+            XCTFail("Expected .failed outcome for malformed callback")
+        }
+    }
+
+    @MainActor
+    func testWebViewRetains307SetCookieWhenRedirectIsCancelledInDecidePolicy() async throws {
+        // Minimal loopback HTTP/1.1 server proving that WKWebView retains an HttpOnly
+        // cookie set on a 307 redirect response even when decidePolicyFor cancels the
+        // redirected navigation (matching /_commons/login?client=cozy-ios -> cancel authorize
+        // -> load /_commons/complete?code=...).
+        let listener = try NWListener(using: .tcp, on: .any)
+        let serverQueue = DispatchQueue(label: "cozycommons.tests.cookie-redirect")
+        let observedCompleteCookies = Mutex<[String]>([])
+
+        let portReady = XCTestExpectation(description: "Loopback listener ready")
+        listener.stateUpdateHandler = { state in
+            if case .ready = state {
+                portReady.fulfill()
+            }
+        }
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: serverQueue)
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { data, _, _, _ in
+                guard let data, let requestText = String(data: data, encoding: .utf8) else {
+                    connection.cancel()
+                    return
+                }
+                let lines = requestText.components(separatedBy: "\r\n")
+                let firstLine = lines.first ?? ""
+                let path = firstLine.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
+                let cookieHeader = lines
+                    .first { $0.lowercased().hasPrefix("cookie:") }?
+                    .dropFirst("cookie:".count)
+                    .trimmingCharacters(in: .whitespaces) ?? ""
+
+                let response: String
+                if path.hasPrefix("/_commons/login") {
+                    response = [
+                        "HTTP/1.1 307 Temporary Redirect",
+                        "Location: /portal-authorize?client=cozy-ios",
+                        "Set-Cookie: cozy-test-login=state-abc-123; Path=/; HttpOnly; SameSite=Lax",
+                        "Cache-Control: no-store",
+                        "Content-Length: 0",
+                        "Connection: close",
+                        "",
+                        "",
+                    ].joined(separator: "\r\n")
+                } else if path.hasPrefix("/_commons/complete") {
+                    observedCompleteCookies.withLock { cookies in
+                        cookies.append(cookieHeader)
+                    }
+                    let body = "ok"
+                    response = [
+                        "HTTP/1.1 200 OK",
+                        "Content-Type: text/plain",
+                        "Content-Length: \(body.utf8.count)",
+                        "Connection: close",
+                        "",
+                        body,
+                    ].joined(separator: "\r\n")
+                } else {
+                    response = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                }
+
+                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
+                    connection.cancel()
+                })
+            }
+        }
+        listener.start(queue: serverQueue)
+        defer { listener.cancel() }
+        await fulfillment(of: [portReady], timeout: 5.0)
+        let port = try XCTUnwrap(listener.port?.rawValue)
+
+        final class RedirectCancelDelegate: NSObject, WKNavigationDelegate {
+            var onInterceptAuthorize: (() -> Void)?
+            var onCompleteFinished: (() -> Void)?
+
+            func webView(
+                _ webView: WKWebView,
+                decidePolicyFor navigationAction: WKNavigationAction,
+                decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+            ) {
+                if let url = navigationAction.request.url, url.path == "/portal-authorize" {
+                    decisionHandler(.cancel)
+                    onInterceptAuthorize?()
+                    return
+                }
+                decisionHandler(.allow)
+            }
+
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                if webView.url?.path == "/_commons/complete" {
+                    onCompleteFinished?()
+                }
+            }
+        }
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 320, height: 480), configuration: config)
+        let delegate = RedirectCancelDelegate()
+        webView.navigationDelegate = delegate
+
+        let completeExp = XCTestExpectation(description: "Complete navigation finished")
+        delegate.onInterceptAuthorize = { [weak webView] in
+            let completeURL = URL(string: "http://127.0.0.1:\(port)/_commons/complete?code=ticket-xyz")!
+            webView?.load(URLRequest(url: completeURL))
+        }
+        delegate.onCompleteFinished = {
+            completeExp.fulfill()
+        }
+
+        let loginURL = URL(string: "http://127.0.0.1:\(port)/_commons/login?client=cozy-ios")!
+        webView.load(URLRequest(url: loginURL))
+        await fulfillment(of: [completeExp], timeout: 10.0)
+
+        let captured = observedCompleteCookies.withLock { $0 }
+        XCTAssertEqual(captured.count, 1)
+        XCTAssertTrue(
+            captured[0].contains("cozy-test-login=state-abc-123"),
+            "WKWebView must send the HttpOnly 307 Set-Cookie back on /_commons/complete; got: \(captured[0])"
+        )
     }
 }

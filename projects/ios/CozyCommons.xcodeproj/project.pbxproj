@@ -12,6 +12,7 @@
 		CC0100030000000000000001 /* ShellState.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0200030000000000000001 /* ShellState.swift */; };
 		CC0100040000000000000001 /* WebViewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0200040000000000000001 /* WebViewHost.swift */; };
 		CC0100050000000000000001 /* ShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0200050000000000000001 /* ShellView.swift */; };
+		CC0100110000000000000001 /* NativeAuthCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0200110000000000000001 /* NativeAuthCoordinator.swift */; };
 		CC0100060000000000000001 /* BleOriginPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0200060000000000000001 /* BleOriginPolicy.swift */; };
 		CC0100070000000000000001 /* BlePolyfillScript.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0200070000000000000001 /* BlePolyfillScript.swift */; };
 		CC0100080000000000000001 /* SimulatedGr4Peripheral.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0200080000000000000001 /* SimulatedGr4Peripheral.swift */; };
@@ -35,6 +36,7 @@
 		CC0200030000000000000001 /* ShellState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellState.swift; sourceTree = "<group>"; };
 		CC0200040000000000000001 /* WebViewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewHost.swift; sourceTree = "<group>"; };
 		CC0200050000000000000001 /* ShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShellView.swift; sourceTree = "<group>"; };
+		CC0200110000000000000001 /* NativeAuthCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAuthCoordinator.swift; sourceTree = "<group>"; };
 		CC0200060000000000000001 /* BleOriginPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleOriginPolicy.swift; sourceTree = "<group>"; };
 		CC0200070000000000000001 /* BlePolyfillScript.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlePolyfillScript.swift; sourceTree = "<group>"; };
 		CC0200080000000000000001 /* SimulatedGr4Peripheral.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimulatedGr4Peripheral.swift; sourceTree = "<group>"; };
@@ -110,6 +112,7 @@
 				CC0200030000000000000001 /* ShellState.swift */,
 				CC0200040000000000000001 /* WebViewHost.swift */,
 				CC0200050000000000000001 /* ShellView.swift */,
+				CC0200110000000000000001 /* NativeAuthCoordinator.swift */,
 			);
 			path = Shell;
 			sourceTree = "<group>";
@@ -237,6 +240,7 @@
 				CC0100030000000000000001 /* ShellState.swift in Sources */,
 				CC0100040000000000000001 /* WebViewHost.swift in Sources */,
 				CC0100050000000000000001 /* ShellView.swift in Sources */,
+				CC0100110000000000000001 /* NativeAuthCoordinator.swift in Sources */,
 				CC0100060000000000000001 /* BleOriginPolicy.swift in Sources */,
 				CC0100070000000000000001 /* BlePolyfillScript.swift in Sources */,
 				CC0100080000000000000001 /* SimulatedGr4Peripheral.swift in Sources */,

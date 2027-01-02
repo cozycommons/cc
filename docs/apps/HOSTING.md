@@ -47,16 +47,19 @@ is slow or down it answers 503 within 5 seconds, and the sign-in is kept.
 A native iOS shell signs in through the system's sign-in sheet, because Google refuses
 web views. It uses the browser flow with one difference:
 
-1. The app requests `/_commons/login?client=ios` on its app host and keeps the login cookie.
-   The answer redirects to the portal, and the app opens that address in the sheet.
-2. After sign-in the portal redirects to `sprout-signin://complete?code=<ticket>`. The ticket is
-   random, works once and lasts 60 seconds.
+1. The app requests `/_commons/login?client=ios` (or `client=cozy-ios` for the shared iOS shell)
+   on its app host and keeps the login cookie. The answer redirects to the portal, and the app
+   opens that address in the sheet.
+2. After sign-in the portal redirects to `sprout-signin://complete?code=<ticket>` (or
+   `cozycommons-signin://complete?code=<ticket>` for `client=cozy-ios`). The ticket is random,
+   works once and lasts 60 seconds.
 3. The app requests `/_commons/complete?code=<ticket>` on its app host with the login cookie and
    gets the session cookie. Without the cookie that started the sign-in, the ticket is refused.
 
-`NATIVE_CALLBACKS` in `hosted_auth.py` lists the only apps, clients and callback addresses. Any
-other `client` gets a 400. The client is stored with the server's sign-in state, so changing the
-portal address cannot send a ticket anywhere else.
+`NATIVE_CALLBACKS` and `SHELL_NATIVE_CALLBACKS` in `hosted_auth.py` list the only apps, clients
+and callback addresses. Any other `client` (or any `client` on the portal host) gets a 400. The
+client is stored with the server's sign-in state, so changing the portal address cannot send a
+ticket anywhere else.
 
 Preserve the named volumes `cc-apps-hosted-state`,
 `cc-apps-hosted-caddy-data`, and `cc-apps-hosted-caddy-config`. Keep a

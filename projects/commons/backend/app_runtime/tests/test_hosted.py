@@ -946,6 +946,8 @@ def test_native_ticket_expires_after_a_minute(native, monkeypatch):
     (SPROUT_HOST, 'client=https://evil.test'), (SPROUT_HOST, 'client=evil://complete'),
     (SPROUT_HOST, 'client=ios&client=evil'), (SPROUT_HOST, 'client=ios&client=ios'),
     (TRIP_HOST, 'client=ios'), ('apps.example.test', 'client=ios'),
+    ('apps.example.test', 'client=cozy-ios'), (TRIP_HOST, 'client=COZY-IOS'),
+    (TRIP_HOST, 'client=cozy-ios&client=evil'), (TRIP_HOST, 'client=cozy-ios&client=cozy-ios'),
 ])
 def test_sign_in_refuses_unknown_clients(native, host, query):
     c, api = native
@@ -956,10 +958,48 @@ def test_sign_in_refuses_unknown_clients(native, host, query):
     assert not api.hosted_auth.pending.entries
 
 
+@pytest.mark.parametrize('host', [TRIP_HOST, SPROUT_HOST])
+def test_cozy_ios_shell_sign_in_works_on_any_registered_app_host(native, monkeypatch, host):
+    c, api = native
+    started = c.get('/_commons/login?client=cozy-ios', headers=relay_headers(host))
+    page = urlsplit(started.headers['location'])
+    state = started.cookies[LOGIN]
+    assert started.status_code == 307
+    assert (page.scheme, page.netloc, page.path) == ('https', 'apps.example.test', '/_commons/authorize')
+    assert parse_qs(page.query) == {'target': [host], 'state': [state], 'client': ['cozy-ios']}
+
+    c.cookies.clear()
+    to_login = c.get(started.headers['location'])
+    to_google = c.get(to_login.headers['location'])
+    assert urlsplit(to_google.headers['location']).netloc == 'project.supabase.co'
+    monkeypatch.setattr(api.hosted_auth, 'ask_auth', lambda *args, **kwargs: (200, {'access_token': 'owner-token'}))
+    signed_in = c.get('/_commons/callback?code=code')
+    returned = c.get(signed_in.headers['location'])
+    assert returned.status_code == 303
+    assert returned.headers['cache-control'] == 'no-store'
+    assert re.fullmatch(r'cozycommons-signin://complete\?code=[A-Za-z0-9_-]{43}', returned.headers['location'])
+
+    c.cookies.clear()
+    ticket = ticket_in(returned)
+    completed = redeem(c, ticket, state, host=host)
+    assert completed.status_code == 303
+    assert completed.headers['cache-control'] == 'no-store'
+    session = next(value for value in completed.headers.get_list('set-cookie') if value.startswith(SESSION + '='))
+    assert {'HttpOnly', 'Secure', 'Path=/', 'SameSite=lax'} <= set(session.split('; '))
+    assert 'Domain=' not in session and 'Max-Age=' in session
+    cookie = session.split(';')[0]
+    assert edge_check(c, host=host, cookie=cookie).json()['user_id'] == OWNER
+    # Single-use ticket must reject replay and cross-host redemption.
+    assert redeem(c, ticket, state, host=host).status_code == 401
+
+
 @pytest.mark.parametrize('started_as, claimed, destination', [
     ('', '&client=ios', f'https://{SPROUT_HOST}/_commons/complete'),
+    ('', '&client=cozy-ios', f'https://{SPROUT_HOST}/_commons/complete'),
     ('?client=ios', '', 'sprout-signin://complete'),
     ('?client=ios', '&client=evil', 'sprout-signin://complete'),
+    ('?client=cozy-ios', '', 'cozycommons-signin://complete'),
+    ('?client=cozy-ios', '&client=ios', 'cozycommons-signin://complete'),
 ])
 def test_only_the_stored_sign_in_decides_where_a_ticket_goes(native, started_as, claimed, destination):
     c, api = native
