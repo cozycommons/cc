@@ -37,6 +37,8 @@ UPSTREAM_TIMEOUT = httpx.Timeout(4, connect=2)
 RENEW_EARLY_S = 300
 # Where a native client's sign-in sheet returns, by app and client name. Nothing in a request can add to it.
 NATIVE_CALLBACKS = {('sprout', 'ios'): 'sprout-signin://complete'}
+# Shared native shell callbacks allowed on any registered app host (never the portal).
+SHELL_NATIVE_CALLBACKS = {'cozy-ios': 'cozycommons-signin://complete'}
 REFUSED = {400, 401, 403, 404}
 PRIVATE_HEADERS = {
     "Cache-Control": "private, no-store",
@@ -497,9 +499,17 @@ class HostedAuth:
         named = request.query_params.getlist('client')
         if not named:
             return None
-        if len(named) != 1 or (host.removesuffix('.' + self.settings.domain), named[0]) not in NATIVE_CALLBACKS:
+        if len(named) != 1 or host == self.settings.portal:
             raise HTTPException(400, 'Unknown sign-in client')
-        return named[0]
+        client = named[0]
+        app_name = host.removesuffix('.' + self.settings.domain)
+        if (app_name, client) not in NATIVE_CALLBACKS and client not in SHELL_NATIVE_CALLBACKS:
+            raise HTTPException(400, 'Unknown sign-in client')
+        return client
+
+    def native_callback(self, host, client):
+        app_name = host.removesuffix('.' + self.settings.domain)
+        return NATIVE_CALLBACKS.get((app_name, client)) or SHELL_NATIVE_CALLBACKS[client]
 
     def app_of(self, url):
         """The app whose host serves url, or None for any other origin."""
@@ -670,7 +680,7 @@ class HostedAuth:
                 return RedirectResponse('/_commons/login?' + urlencode({'app_state': state}), headers=BROWSER_HEADERS)
             ticket = self.tickets.put({'host': host, 'state': state, 'family': session['family']}, 60)
             client = pending.get('client')
-            complete_url = (NATIVE_CALLBACKS[(host.removesuffix('.' + self.settings.domain), client)] if client
+            complete_url = (self.native_callback(host, client) if client
                             else self.settings.url(host) + '/_commons/complete')
             return RedirectResponse(complete_url + '?' + urlencode({'code': ticket}), status_code=303, headers=BROWSER_HEADERS)
 

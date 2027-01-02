@@ -20,6 +20,7 @@ final class ShellState: ObservableObject {
     @Published var currentURL: URL
     @Published var pageTitle: String
     @Published var isLoading: Bool = false
+    @Published var isSigningIn: Bool = false
     @Published var estimatedProgress: Double = 0
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false

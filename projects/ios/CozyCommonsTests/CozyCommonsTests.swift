@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Combine
 import WebKit
 import XCTest
@@ -881,5 +882,189 @@ final class CozyCommonsTests: XCTestCase {
         XCTAssertEqual(result?["connectedAfter"] as? Bool, true)
         // Only the 1 explicit user disconnect before connectB; stale connectA MUST NOT post another disconnect!
         XCTAssertEqual(disconnectCount, 1)
+    }
+
+    // MARK: - NativeAuthPolicy & NativeAuthCoordinator
+
+    func testNativeAuthPolicyHostedAppHostsAndLoginRewriting() {
+        XCTAssertTrue(NativeAuthPolicy.isHostedAppHost("colorful.cozycommons.dev"))
+        XCTAssertTrue(NativeAuthPolicy.isHostedAppHost("WORKOUT.COZYCOMMONS.DEV"))
+        XCTAssertTrue(NativeAuthPolicy.isHostedAppHost("run--preview.cozycommons.dev"))
+
+        // Reject root domain, reserved platform hosts, multi-level subdomains, and lookalikes
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("apps.cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("api.cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("www.cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("a.b.cozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("evilcozycommons.dev"))
+        XCTAssertFalse(NativeAuthPolicy.isHostedAppHost("-bad.cozycommons.dev"))
+
+        // Bare /_commons/login rewrites to add client=cozy-ios while preserving return_to
+        let bare = URL(string: "https://colorful.cozycommons.dev/_commons/login?return_to=%2F%3Fview%3Dstudio")!
+        let rewritten = NativeAuthPolicy.rewriteAppLoginURLIfNeeded(bare)
+        XCTAssertNotNil(rewritten)
+        let components = URLComponents(url: rewritten!, resolvingAgainstBaseURL: false)
+        XCTAssertEqual(components?.queryItems?.first(where: { $0.name == "client" })?.value, "cozy-ios")
+        XCTAssertEqual(components?.queryItems?.first(where: { $0.name == "return_to" })?.value, "/?view=studio")
+
+        // Already rewritten login URL returns nil so WKWebView sends the request and stores the cookie
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(rewritten!))
+        XCTAssertEqual(NativeAuthPolicy.hostedAppLoginHost(for: rewritten!), "colorful.cozycommons.dev")
+
+        // Duplicate or wrong client gets normalized
+        let wrongClient = URL(string: "https://colorful.cozycommons.dev/_commons/login?client=evil&client=cozy-ios")!
+        let normalized = NativeAuthPolicy.rewriteAppLoginURLIfNeeded(wrongClient)
+        XCTAssertNotNil(normalized)
+        let normClients = URLComponents(url: normalized!, resolvingAgainstBaseURL: false)?
+            .queryItems?.filter { $0.name == "client" }
+        XCTAssertEqual(normClients?.count, 1)
+        XCTAssertEqual(normClients?.first?.value, "cozy-ios")
+
+        // Portal, non-HTTPS, non-443 port, and credentialed URLs are never rewritten
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(URL(string: "https://apps.cozycommons.dev/_commons/login")!))
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(URL(string: "http://colorful.cozycommons.dev/_commons/login")!))
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(URL(string: "https://colorful.cozycommons.dev:8443/_commons/login")!))
+        XCTAssertNil(NativeAuthPolicy.rewriteAppLoginURLIfNeeded(URL(string: "https://user@colorful.cozycommons.dev/_commons/login")!))
+    }
+
+    func testNativeAuthPolicyPortalAuthorizeAndCallbackValidation() {
+        let authorize = URL(
+            string: "https://apps.cozycommons.dev/_commons/authorize?target=colorful.cozycommons.dev&state=abc123&client=cozy-ios"
+        )!
+
+        // Matches when expectedAppHost equals target
+        XCTAssertEqual(
+            NativeAuthPolicy.extractPortalAuthorizeTarget(authorize, expectedAppHost: "colorful.cozycommons.dev"),
+            "colorful.cozycommons.dev"
+        )
+        // Rejects unsolicited (nil expectedAppHost) or mismatched host
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(authorize, expectedAppHost: nil))
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(authorize, expectedAppHost: "workout.cozycommons.dev"))
+        // Rejects wrong client, missing state, or non-portal host
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(
+            URL(string: "https://apps.cozycommons.dev/_commons/authorize?target=colorful.cozycommons.dev&state=abc&client=ios")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(
+            URL(string: "https://apps.cozycommons.dev/_commons/authorize?target=colorful.cozycommons.dev&client=cozy-ios")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.extractPortalAuthorizeTarget(
+            URL(string: "https://evil.example/_commons/authorize?target=colorful.cozycommons.dev&state=abc&client=cozy-ios")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+
+        // Valid callback URL builds host-bound /_commons/complete?code=...
+        let validCallback = URL(string: "cozycommons-signin://complete?code=AbCdEf0123456789_-XYZ")!
+        XCTAssertEqual(
+            NativeAuthPolicy.buildCompleteURL(callbackURL: validCallback, expectedAppHost: "colorful.cozycommons.dev")?.absoluteString,
+            "https://colorful.cozycommons.dev/_commons/complete?code=AbCdEf0123456789_-XYZ"
+        )
+
+        // Rejects wrong scheme, host, path, missing/bad/duplicate code, or invalid target host
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "evil://complete?code=abc123")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "cozycommons-signin://other?code=abc123")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "cozycommons-signin://complete/extra?code=abc123")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "cozycommons-signin://complete?code=bad%2Fcode")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: URL(string: "cozycommons-signin://complete?code=a&code=b")!,
+            expectedAppHost: "colorful.cozycommons.dev"
+        ))
+        XCTAssertNil(NativeAuthPolicy.buildCompleteURL(
+            callbackURL: validCallback,
+            expectedAppHost: "apps.cozycommons.dev"
+        ))
+
+        // Embedded Google OAuth detection
+        XCTAssertTrue(NativeAuthPolicy.isBlockedEmbeddedGoogleOAuthURL(
+            URL(string: "https://accounts.google.com/o/oauth2/v2/auth?client_id=123")!
+        ))
+        XCTAssertTrue(NativeAuthPolicy.isBlockedEmbeddedGoogleOAuthURL(
+            URL(string: "https://accounts.google.com/signin/oauth/identifier")!
+        ))
+        XCTAssertFalse(NativeAuthPolicy.isBlockedEmbeddedGoogleOAuthURL(
+            URL(string: "https://colorful.cozycommons.dev/")!
+        ))
+    }
+
+    @MainActor
+    func testNativeAuthCoordinatorCompletionCancellationAndEpochIsolation() {
+        var callbacks: [@MainActor (URL?, Error?) -> Void] = []
+        var cancelCount = 0
+
+        let coordinator = NativeAuthCoordinator { _, scheme, completion in
+            XCTAssertEqual(scheme, NativeAuthPolicy.callbackScheme)
+            callbacks.append(completion)
+            return { cancelCount += 1 }
+        }
+
+        let authorizeA = URL(
+            string: "https://apps.cozycommons.dev/_commons/authorize?target=colorful.cozycommons.dev&state=s1&client=cozy-ios"
+        )!
+        let authorizeB = URL(
+            string: "https://apps.cozycommons.dev/_commons/authorize?target=workout.cozycommons.dev&state=s2&client=cozy-ios"
+        )!
+
+        var outcomesA: [NativeAuthOutcome] = []
+        var outcomesB: [NativeAuthOutcome] = []
+
+        // Start session A, then supersede it with session B before A completes.
+        coordinator.startSignIn(authorizeURL: authorizeA, expectedAppHost: "colorful.cozycommons.dev", anchorWindow: nil) {
+            outcomesA.append($0)
+        }
+        coordinator.startSignIn(authorizeURL: authorizeB, expectedAppHost: "workout.cozycommons.dev", anchorWindow: nil) {
+            outcomesB.append($0)
+        }
+        XCTAssertEqual(cancelCount, 1, "Starting session B must cancel session A")
+        XCTAssertEqual(callbacks.count, 2)
+
+        // Late callback from stale session A must be ignored completely.
+        callbacks[0](URL(string: "cozycommons-signin://complete?code=staleTicket123")!, nil)
+        XCTAssertTrue(outcomesA.isEmpty)
+        XCTAssertTrue(outcomesB.isEmpty)
+
+        // Valid callback for active session B delivers exact host-bound /_commons/complete URL.
+        callbacks[1](URL(string: "cozycommons-signin://complete?code=freshTicket456")!, nil)
+        XCTAssertEqual(
+            outcomesB,
+            [.completed(URL(string: "https://workout.cozycommons.dev/_commons/complete?code=freshTicket456")!)]
+        )
+
+        // User-cancelled ASWebAuthenticationSession reports .cancelled cleanly.
+        var cancelOutcomes: [NativeAuthOutcome] = []
+        coordinator.startSignIn(authorizeURL: authorizeA, expectedAppHost: "colorful.cozycommons.dev", anchorWindow: nil) {
+            cancelOutcomes.append($0)
+        }
+        let cancelledErr = NSError(
+            domain: ASWebAuthenticationSessionErrorDomain,
+            code: ASWebAuthenticationSessionError.canceledLogin.rawValue
+        )
+        callbacks[2](nil, cancelledErr)
+        XCTAssertEqual(cancelOutcomes, [.cancelled])
+
+        // Invalid callback URL fails cleanly.
+        var badOutcomes: [NativeAuthOutcome] = []
+        coordinator.startSignIn(authorizeURL: authorizeA, expectedAppHost: "colorful.cozycommons.dev", anchorWindow: nil) {
+            badOutcomes.append($0)
+        }
+        callbacks[3](URL(string: "cozycommons-signin://complete?code=bad/slash")!, nil)
+        if case .failed = badOutcomes.first {
+            XCTAssertEqual(badOutcomes.count, 1)
+        } else {
+            XCTFail("Expected .failed outcome for malformed callback")
+        }
     }
 }

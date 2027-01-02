@@ -124,8 +124,10 @@ struct WebViewHost: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         private let state: ShellState
+        private let authCoordinator = NativeAuthCoordinator()
         private weak var webView: WKWebView?
         private var lastExecutedCommand: ShellWebCommand?
+        private var pendingLoginAppHost: String?
         private var observations: [NSKeyValueObservation] = []
 
         init(state: ShellState) {
@@ -180,6 +182,9 @@ struct WebViewHost: UIViewRepresentable {
         }
 
         func detach() {
+            authCoordinator.cancelAll()
+            pendingLoginAppHost = nil
+            state.isSigningIn = false
             observations.removeAll()
             webView = nil
         }
@@ -190,18 +195,30 @@ struct WebViewHost: UIViewRepresentable {
 
             switch command {
             case .load(let url, _):
+                authCoordinator.cancelAll()
+                pendingLoginAppHost = nil
+                state.isSigningIn = false
                 webView.load(URLRequest(url: url))
             case .goBack:
+                authCoordinator.cancelAll()
+                pendingLoginAppHost = nil
+                state.isSigningIn = false
                 if webView.canGoBack {
                     webView.goBack()
                 }
             case .goForward:
+                authCoordinator.cancelAll()
+                pendingLoginAppHost = nil
+                state.isSigningIn = false
                 if webView.canGoForward {
                     webView.goForward()
                 }
             case .reload:
                 webView.reload()
             case .stopLoading:
+                authCoordinator.cancelAll()
+                pendingLoginAppHost = nil
+                state.isSigningIn = false
                 webView.stopLoading()
             }
         }
@@ -309,12 +326,73 @@ struct WebViewHost: UIViewRepresentable {
                     decisionHandler(.cancel)
                     return
                 }
+
+                if navigationAction.targetFrame?.isMainFrame == true {
+                    if let rewritten = NativeAuthPolicy.rewriteAppLoginURLIfNeeded(url) {
+                        pendingLoginAppHost = NativeAuthPolicy.hostedAppLoginHost(for: rewritten)
+                        webView.load(URLRequest(url: rewritten))
+                        decisionHandler(.cancel)
+                        return
+                    }
+
+                    if let loginHost = NativeAuthPolicy.hostedAppLoginHost(for: url) {
+                        pendingLoginAppHost = loginHost
+                        decisionHandler(.allow)
+                        return
+                    }
+
+                    if let targetHost = NativeAuthPolicy.extractPortalAuthorizeTarget(
+                        url,
+                        expectedAppHost: pendingLoginAppHost
+                    ) {
+                        pendingLoginAppHost = nil
+                        decisionHandler(.cancel)
+                        startHostedNativeSignIn(authorizeURL: url, targetHost: targetHost, in: webView)
+                        return
+                    }
+
+                    if NativeAuthPolicy.isBlockedEmbeddedGoogleOAuthURL(url) {
+                        pendingLoginAppHost = nil
+                        decisionHandler(.cancel)
+                        state.lastError = "Google blocks sign-in inside embedded web views for this page. Tap the Safari button to sign in, or use Colorful / Cozy Apps for native sign-in."
+                        return
+                    }
+
+                    pendingLoginAppHost = nil
+                }
+
                 decisionHandler(.allow)
                 return
             }
 
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
             decisionHandler(.cancel)
+        }
+
+        private func startHostedNativeSignIn(
+            authorizeURL: URL,
+            targetHost: String,
+            in webView: WKWebView
+        ) {
+            state.lastError = nil
+            state.isSigningIn = true
+            authCoordinator.startSignIn(
+                authorizeURL: authorizeURL,
+                expectedAppHost: targetHost,
+                anchorWindow: webView.window
+            ) { [weak self, weak webView] outcome in
+                guard let self else { return }
+                self.state.isSigningIn = false
+                switch outcome {
+                case .completed(let completeURL):
+                    self.state.lastError = nil
+                    webView?.load(URLRequest(url: completeURL))
+                case .cancelled:
+                    break
+                case .failed(let message):
+                    self.state.lastError = message
+                }
+            }
         }
 
         private func recordNavigationError(_ error: Error) {
@@ -325,6 +403,7 @@ struct WebViewHost: UIViewRepresentable {
             if nsError.domain == "WebKitErrorDomain" && nsError.code == 102 {
                 return
             }
+            pendingLoginAppHost = nil
             state.lastError = error.localizedDescription
         }
 

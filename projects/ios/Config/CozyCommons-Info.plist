@@ -28,6 +28,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>cozycommons</string>
+				<string>cozycommons-signin</string>
 			</array>
 		</dict>
 	</array>
