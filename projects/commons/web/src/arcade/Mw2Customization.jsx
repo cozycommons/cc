@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ATTACHMENTS,
   CALLSIGN_EMBLEMS,
@@ -26,8 +26,11 @@ import {
   getRankXpProgress,
   getSecondaryWeaponSpec,
   getWeaponCamo,
+  isTetrisAvatarEmblem,
+  makeTetrisAvatarEmblem,
   sanitizeClanTag,
   sortedKillstreaks,
+  tetrisAvatarFilename,
 } from './mw2Loadout.js';
 import { playEquip, playPrestige, playTick } from './mw2Sfx.js';
 import weaponAcr from './assets/mw2-weapon-acr.webp';
@@ -61,6 +64,18 @@ import cardGhost141 from './assets/mw2-card-ghost-141.webp';
 import cardPrestigeMaster from './assets/mw2-card-prestige-master.webp';
 import cardAllPro from './assets/mw2-card-all-pro.webp';
 import cardTetrisFriends from './assets/mw2-card-tetris-friends.webp';
+import cardJointOps from './assets/mw2-card-joint-ops.webp';
+import cardBluntTrauma from './assets/mw2-card-blunt-trauma.webp';
+import cardGoldDeagle from './assets/mw2-card-gold-deagle.webp';
+import cardSpinning10th from './assets/mw2-card-spinning-10th.webp';
+import emblemSpinning10th from './assets/mw2-emblem-spinning-10th.webp';
+import emblemGhostMask from './assets/mw2-emblem-ghost-mask.webp';
+import emblemNukeBadge from './assets/mw2-emblem-nuke-badge.webp';
+import emblemGoldDeagle from './assets/mw2-emblem-gold-deagle.webp';
+import emblemClaymore from './assets/mw2-emblem-claymore.webp';
+import emblemRiotShield from './assets/mw2-emblem-riot-shield.webp';
+import emblemC4 from './assets/mw2-emblem-c4.webp';
+import emblemHeartbeat from './assets/mw2-emblem-heartbeat.webp';
 import emblemSkull from './assets/mw2-emblem-skull.webp';
 import emblemCrosshair from './assets/mw2-emblem-crosshair.webp';
 import emblemWings from './assets/mw2-emblem-wings.webp';
@@ -76,9 +91,18 @@ import emblemHarrier from './assets/mw2-emblem-harrier.webp';
 import emblemHitmarker from './assets/mw2-emblem-hitmarker.webp';
 import emblemJuggernaut from './assets/mw2-emblem-juggernaut.webp';
 import emblemThrowingKnife from './assets/mw2-emblem-throwing-knife.webp';
-import emblemTetrisTspin from './assets/mw2-emblem-tetris-tspin.webp';
-import emblemTetrisClear from './assets/mw2-emblem-tetris-clear.webp';
-import emblemTetrisArena from './assets/mw2-emblem-tetris-arena.webp';
+import perkSleightOfHand from './assets/mw2-perk-sleight-of-hand.webp';
+import perkMarathon from './assets/mw2-perk-marathon.webp';
+import perkScavenger from './assets/mw2-perk-scavenger.webp';
+import perkBling from './assets/mw2-perk-bling.webp';
+import perkStoppingPower from './assets/mw2-perk-stopping-power.webp';
+import perkColdBlooded from './assets/mw2-perk-cold-blooded.webp';
+import perkLightweight from './assets/mw2-perk-lightweight.webp';
+import perkHardline from './assets/mw2-perk-hardline.webp';
+import perkCommando from './assets/mw2-perk-commando.webp';
+import perkNinja from './assets/mw2-perk-ninja.webp';
+import perkSteadyAim from './assets/mw2-perk-steady-aim.webp';
+import perkSitrep from './assets/mw2-perk-sitrep.webp';
 import ksUav from './assets/mw2-ks-uav.webp';
 import ksCarePackage from './assets/mw2-ks-care-package.webp';
 import ksPredator from './assets/mw2-ks-predator.webp';
@@ -124,9 +148,21 @@ export const CALLSIGN_CARD_IMAGES = {
   'prestige-master': cardPrestigeMaster,
   'all-pro': cardAllPro,
   'tetris-friends': cardTetrisFriends,
+  'joint-ops': cardJointOps,
+  'blunt-trauma': cardBluntTrauma,
+  'gold-deagle': cardGoldDeagle,
+  'spinning-10th': cardSpinning10th,
 };
 
 export const CALLSIGN_EMBLEM_IMAGES = {
+  'spinning-10th': emblemSpinning10th,
+  'ghost-mask': emblemGhostMask,
+  'gold-deagle': emblemGoldDeagle,
+  claymore: emblemClaymore,
+  'riot-shield': emblemRiotShield,
+  c4: emblemC4,
+  heartbeat: emblemHeartbeat,
+  'nuke-badge': emblemNukeBadge,
   skull: emblemSkull,
   crosshair: emblemCrosshair,
   wings: emblemWings,
@@ -142,9 +178,21 @@ export const CALLSIGN_EMBLEM_IMAGES = {
   hitmarker: emblemHitmarker,
   juggernaut: emblemJuggernaut,
   'throwing-knife': emblemThrowingKnife,
-  'tetris-tspin': emblemTetrisTspin,
-  'tetris-clear': emblemTetrisClear,
-  'tetris-arena': emblemTetrisArena,
+};
+
+export const PERK_IMAGES = {
+  'Sleight of Hand': perkSleightOfHand,
+  Marathon: perkMarathon,
+  Scavenger: perkScavenger,
+  Bling: perkBling,
+  'Stopping Power': perkStoppingPower,
+  'Cold-Blooded': perkColdBlooded,
+  Lightweight: perkLightweight,
+  Hardline: perkHardline,
+  Commando: perkCommando,
+  Ninja: perkNinja,
+  'Steady Aim': perkSteadyAim,
+  SitRep: perkSitrep,
 };
 
 export const KILLSTREAK_IMAGES = {
@@ -179,12 +227,45 @@ export function getKillstreakImage(streakId) {
   return KILLSTREAK_IMAGES[streakId] || ksUav;
 }
 
-export function Mw2Emblem({ id, className = '' }) {
+export function getPerkImage(perkId) {
+  return PERK_IMAGES[perkId] || perkSleightOfHand;
+}
+
+function joinAvatarUrl(avatarBase, filename) {
+  if (!avatarBase || !filename) return null;
+  return avatarBase.endsWith('/') ? avatarBase + filename : `${avatarBase}/${filename}`;
+}
+
+export function Mw2Emblem({ id, avatarBase = null, className = '' }) {
+  const tfFile = tetrisAvatarFilename(id);
+  const [pixelBroken, setPixelBroken] = useState(false);
+
+  useEffect(() => {
+    setPixelBroken(false);
+  }, [id, avatarBase]);
+
+  const tfSrc = tfFile && avatarBase && !pixelBroken ? joinAvatarUrl(avatarBase, tfFile) : null;
+  if (tfSrc) {
+    return (
+      <span className={`mw2-emblem-slot mw2-emblem-pixel-slot ${className}`.trim()} aria-hidden="true">
+        <img
+          className="mw2-emblem-img mw2-emblem-pixel"
+          src={tfSrc}
+          alt=""
+          aria-hidden="true"
+          loading="lazy"
+          onError={() => setPixelBroken(true)}
+        />
+      </span>
+    );
+  }
+
+  const isSpinning = id === 'spinning-10th';
   const src = getCallsignEmblemImage(id);
   return (
-    <span className={`mw2-emblem-slot ${className}`.trim()} aria-hidden="true">
+    <span className={`mw2-emblem-slot ${isSpinning ? 'mw2-emblem-spinning-slot' : ''} ${className}`.trim()} aria-hidden="true">
       <img
-        className="mw2-emblem-img"
+        className={`mw2-emblem-img ${isSpinning ? 'mw2-emblem-spin' : ''}`.trim()}
         src={src}
         alt=""
         aria-hidden="true"
@@ -282,97 +363,22 @@ export function Mw2PrestigeBadge({ prestige = 0, rank = 70, size = 'md', classNa
   );
 }
 
-export function Mw2PerkIcon({ id, className = 'mw2-perk-svg' }) {
-  switch (id) {
-    case 'Sleight of Hand':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <rect x="6" y="4" width="6" height="14" rx="1" stroke="currentColor" strokeWidth="1.8" fill="currentColor" fillOpacity="0.2" />
-          <path d="M15 7l4 4-4 4M19 11h-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'Marathon':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <circle cx="15.5" cy="5.5" r="2.2" fill="currentColor" />
-          <path d="M7 13l4-3 3.5 2.5 3.5-2M11 10l-2 6 4 1.5 1 3.5M6 19l3-3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case 'Scavenger':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <rect x="4" y="8" width="16" height="11" rx="2" stroke="currentColor" strokeWidth="1.8" fill="currentColor" fillOpacity="0.2" />
-          <path d="M8 8V6a4 4 0 0 1 8 0v2M9 13.5h6M12 11v5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      );
-    case 'Bling':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <polygon points="12,3 20,10 12,21 4,10" stroke="currentColor" strokeWidth="1.8" fill="currentColor" fillOpacity="0.22" />
-          <path d="M4 10h16M9 10l3-7 3 7-3 11-3-11z" stroke="currentColor" strokeWidth="1.3" />
-        </svg>
-      );
-    case 'Stopping Power':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <path d="M5 12h9l5-3v6l-5-3" fill="currentColor" />
-          <path d="M4 8h6M4 16h6M18 6l3 2M18 18l3-2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      );
-    case 'Cold-Blooded':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <path d="M12 3v18M4.5 7.5l15 9M19.5 7.5l-15 9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          <circle cx="12" cy="12" r="3" fill="currentColor" />
-        </svg>
-      );
-    case 'Lightweight':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <path d="M4 15c4-7 10-10 16-10-1 7-5 12-12 13l-4 2v-5z" stroke="currentColor" strokeWidth="1.8" fill="currentColor" fillOpacity="0.22" />
-          <path d="M6 18L16 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-        </svg>
-      );
-    case 'Hardline':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <path d="M12 4l2.2 4.6 5 .7-3.6 3.5.9 5-4.5-2.4-4.5 2.4.9-5-3.6-3.5 5-.7L12 4z" stroke="currentColor" strokeWidth="1.6" fill="currentColor" fillOpacity="0.24" />
-          <path d="M18 4v4M16 6h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      );
-    case 'Commando':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <path d="M5 19l11-12 4-2-2 4-11 12-2-2z" fill="currentColor" />
-          <path d="M7 15l4 4" stroke="#08100d" strokeWidth="1.8" strokeLinecap="round" />
-        </svg>
-      );
-    case 'Ninja':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="1.8" fill="currentColor" fillOpacity="0.2" />
-          <path d="M5.5 11.5h13" stroke="currentColor" strokeWidth="2.2" />
-          <circle cx="9.2" cy="11.5" r="1.1" fill="#08100d" />
-          <circle cx="14.8" cy="11.5" r="1.1" fill="#08100d" />
-        </svg>
-      );
-    case 'Steady Aim':
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <circle cx="12" cy="12" r="7" stroke="currentColor" strokeWidth="1.8" />
-          <circle cx="12" cy="12" r="2" fill="currentColor" />
-          <path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="square" />
-        </svg>
-      );
-    case 'SitRep':
-    default:
-      return (
-        <svg viewBox="0 0 24 24" className={className} aria-hidden="true" fill="none">
-          <path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z" stroke="currentColor" strokeWidth="1.8" fill="currentColor" fillOpacity="0.2" />
-          <circle cx="12" cy="12" r="2.6" fill="currentColor" />
-        </svg>
-      );
-  }
+export function Mw2PerkIcon({ id, pro = false, className = '' }) {
+  const src = getPerkImage(id);
+  return (
+    <span
+      className={`mw2-perk-badge-slot ${pro ? 'is-pro' : ''} ${className}`.trim()}
+      aria-hidden="true"
+    >
+      <img
+        className="mw2-perk-badge-img"
+        src={src}
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+      />
+    </span>
+  );
 }
 
 export function Mw2KillstreakIcon({ id, className = '' }) {
@@ -390,13 +396,13 @@ export function Mw2KillstreakIcon({ id, className = '' }) {
   );
 }
 
-export function Mw2CallsignCard({ callsign, playerName, size = 'md' }) {
+export function Mw2CallsignCard({ callsign, playerName, avatarBase = null, size = 'md' }) {
   const title = getCallsignTitle(callsign?.titleId);
   const cardArt = getCallsignCardImage(title.id);
   const displayName = formatTaggedName(playerName || 'Operator', callsign?.clanTag);
   return (
     <div
-      className={`mw2-callsign-card mw2-card-theme-${title.id} ${size === 'lg' ? 'mw2-callsign-card-lg' : ''}`.trim()}
+      className={`mw2-callsign-card mw2-callsign-banner mw2-card-theme-${title.id} ${size === 'lg' ? 'mw2-callsign-card-lg' : ''}`.trim()}
       data-theme={title.theme}
     >
       <img
@@ -409,7 +415,7 @@ export function Mw2CallsignCard({ callsign, playerName, size = 'md' }) {
       <span className="mw2-card-scrim" aria-hidden="true" />
       <span className="mw2-card-specular" aria-hidden="true" />
       <div className="mw2-emblem-box" aria-hidden="true">
-        <Mw2Emblem id={callsign?.emblemId} />
+        <Mw2Emblem id={callsign?.emblemId} avatarBase={avatarBase} />
       </div>
       <div className="mw2-callsign-meta">
         <span className="mw2-callsign-title">{title.label}</span>
@@ -757,9 +763,7 @@ export function CreateAClassPanel({
                         aria-pressed={current[tier.field] === perk.id}
                         onClick={() => update({ [tier.field]: perk.id })}
                       >
-                        <span className="mw2-perk-icon-box" aria-hidden="true">
-                          <Mw2PerkIcon id={perk.id} />
-                        </span>
+                        <Mw2PerkIcon id={perk.id} pro={isPro} />
                         <span className="mw2-perk-text">
                           <strong className="mw2-perk-name">
                             {perk.id}
@@ -865,7 +869,38 @@ export function KillstreaksPanel({ selectedIds, onToggle }) {
   );
 }
 
-export function CallsignPanel({ callsign, playerName, onChange }) {
+export function CallsignPanel({
+  callsign,
+  playerName,
+  onChange,
+  avatarBase = null,
+  tetrisAvatars = [],
+  arcadeProfileAvatar = '',
+}) {
+  const hasTetrisAvatars = Boolean(avatarBase && Array.isArray(tetrisAvatars) && tetrisAvatars.length > 0);
+  const [emblemTab, setEmblemTab] = useState(() => (
+    hasTetrisAvatars && isTetrisAvatarEmblem(callsign?.emblemId) ? 'tetris' : 'mw2'
+  ));
+  const userPickedTabRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasTetrisAvatars) {
+      setEmblemTab('mw2');
+      return;
+    }
+    if (!userPickedTabRef.current) {
+      setEmblemTab(isTetrisAvatarEmblem(callsign?.emblemId) ? 'tetris' : 'mw2');
+    }
+  }, [hasTetrisAvatars, callsign?.emblemId]);
+
+  const orderedTetrisAvatars = useMemo(() => {
+    if (!hasTetrisAvatars) return [];
+    if (!arcadeProfileAvatar || !tetrisAvatars.includes(arcadeProfileAvatar)) return tetrisAvatars;
+    return [arcadeProfileAvatar, ...tetrisAvatars.filter((f) => f !== arcadeProfileAvatar)];
+  }, [hasTetrisAvatars, tetrisAvatars, arcadeProfileAvatar]);
+
+  const activeEmblemTab = hasTetrisAvatars ? emblemTab : 'mw2';
+
   return (
     <section className="mw2-glass-panel" aria-label="Callsign">
       <div className="mw2-panel-head">
@@ -876,7 +911,7 @@ export function CallsignPanel({ callsign, playerName, onChange }) {
       </div>
 
       <div className="mw2-callsign-preview-row">
-        <Mw2CallsignCard callsign={callsign} playerName={playerName} size="lg" />
+        <Mw2CallsignCard callsign={callsign} playerName={playerName} avatarBase={avatarBase} size="lg" />
         <div className="mw2-clan-box">
           <label className="mw2-field">
             <span>Clan Tag (up to 4 chars)</span>
@@ -944,28 +979,97 @@ export function CallsignPanel({ callsign, playerName, onChange }) {
       </div>
 
       <div className="mw2-callsign-section">
-        <h3>Tactical Emblem ({CALLSIGN_EMBLEMS.length})</h3>
-        <div className="mw2-emblems-grid" role="group" aria-label="Tactical emblems">
-          {CALLSIGN_EMBLEMS.map((emblem) => (
-            <button
-              key={emblem.id}
-              type="button"
-              className="mw2-emblem-option"
-              aria-pressed={callsign.emblemId === emblem.id}
-              onClick={() => {
-                playEquip();
-                onChange({ emblemId: emblem.id });
-              }}
-            >
-              <Mw2Emblem id={emblem.id} className="mw2-emblem-option-slot" />
-              <span>{emblem.label}</span>
-            </button>
-          ))}
+        <div className="mw2-emblem-section-head">
+          <h3>
+            {hasTetrisAvatars
+              ? 'Tactical Emblem'
+              : `Tactical Emblem (${CALLSIGN_EMBLEMS.length})`}
+          </h3>
+          {hasTetrisAvatars && (
+            <div className="mw2-emblem-tabs" role="group" aria-label="Emblem category">
+              <button
+                type="button"
+                className="mw2-emblem-tab"
+                aria-pressed={activeEmblemTab === 'tetris'}
+                onClick={() => {
+                  userPickedTabRef.current = true;
+                  playTick();
+                  setEmblemTab('tetris');
+                }}
+              >
+                Tetris Friends ({tetrisAvatars.length})
+              </button>
+              <button
+                type="button"
+                className="mw2-emblem-tab"
+                aria-pressed={activeEmblemTab === 'mw2'}
+                onClick={() => {
+                  userPickedTabRef.current = true;
+                  playTick();
+                  setEmblemTab('mw2');
+                }}
+              >
+                MW2 Challenge ({CALLSIGN_EMBLEMS.length})
+              </button>
+            </div>
+          )}
         </div>
+
+        {activeEmblemTab === 'tetris' ? (
+          <div className="mw2-emblems-grid mw2-tetris-avatars-grid" role="group" aria-label="Tetris Friends avatars">
+            {orderedTetrisAvatars.map((filename) => {
+              const tfId = makeTetrisAvatarEmblem(filename);
+              if (!tfId) return null;
+              const num = filename.replace(/\.gif$/i, '');
+              const isArcadeProfile = Boolean(arcadeProfileAvatar && filename === arcadeProfileAvatar);
+              return (
+                <button
+                  key={tfId}
+                  type="button"
+                  className={`mw2-emblem-option mw2-tetris-avatar-option ${isArcadeProfile ? 'is-arcade-profile' : ''}`.trim()}
+                  aria-label={isArcadeProfile ? `Tetris Avatar ${num} (Arcade)` : `Tetris Avatar ${num}`}
+                  aria-pressed={callsign.emblemId === tfId}
+                  onClick={() => {
+                    playEquip();
+                    onChange({ emblemId: tfId, emblemCustomized: true });
+                  }}
+                >
+                  <Mw2Emblem
+                    id={tfId}
+                    avatarBase={avatarBase}
+                    className="mw2-emblem-option-slot mw2-tetris-avatar-slot"
+                  />
+                  <span className="mw2-tetris-avatar-label">
+                    #{num}
+                    {isArcadeProfile && <span className="mw2-arcade-avatar-pill">Arcade</span>}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="mw2-emblems-grid" role="group" aria-label="Tactical emblems">
+            {CALLSIGN_EMBLEMS.map((emblem) => (
+              <button
+                key={emblem.id}
+                type="button"
+                className="mw2-emblem-option"
+                aria-pressed={callsign.emblemId === emblem.id}
+                onClick={() => {
+                  playEquip();
+                  onChange({ emblemId: emblem.id, emblemCustomized: true });
+                }}
+              >
+                <Mw2Emblem id={emblem.id} className="mw2-emblem-option-slot" />
+                <span>{emblem.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <p className="mw2-honest-note">
-        Clan tag is sent to the game when you launch (up to 15 characters total). Title and emblem are saved in this browser for your lobby card.
+        Clan tag is sent to the game when you launch (up to 15 characters total). Title, emblem, and prestige sync live with everyone in your lobby room.
       </p>
     </section>
   );

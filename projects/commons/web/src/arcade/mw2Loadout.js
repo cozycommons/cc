@@ -351,9 +351,21 @@ export const CALLSIGN_TITLES = [
   { id: 'prestige-master', label: 'PRESTIGE MASTER', theme: 'prestige' },
   { id: 'all-pro', label: 'ALL PRO', theme: 'allpro' },
   { id: 'tetris-friends', label: 'TETRIS FRIENDS', theme: 'tetris' },
+  { id: 'joint-ops', label: 'JOINT OPS', theme: 'jointops' },
+  { id: 'blunt-trauma', label: 'BLUNT TRAUMA', theme: 'blunt' },
+  { id: 'gold-deagle', label: 'GOLD DEAGLE', theme: 'golddeagle' },
+  { id: 'spinning-10th', label: 'SPINNING 10TH', theme: 'spinning10th' },
 ];
 
 export const CALLSIGN_EMBLEMS = [
+  { id: 'spinning-10th', label: 'Spinning 10th' },
+  { id: 'ghost-mask', label: 'Ghost Mask' },
+  { id: 'gold-deagle', label: 'Gold Deagle' },
+  { id: 'claymore', label: 'Claymore' },
+  { id: 'riot-shield', label: 'Riot Shield' },
+  { id: 'c4', label: 'C4 Pack' },
+  { id: 'heartbeat', label: 'Heartbeat Sensor' },
+  { id: 'nuke-badge', label: 'Tactical Nuke' },
   { id: 'skull', label: 'Skull' },
   { id: 'crosshair', label: 'Crosshair' },
   { id: 'wings', label: 'Wings' },
@@ -369,15 +381,31 @@ export const CALLSIGN_EMBLEMS = [
   { id: 'hitmarker', label: 'Hitmarker' },
   { id: 'juggernaut', label: 'Juggernaut' },
   { id: 'throwing-knife', label: 'Bankshot' },
-  { id: 'tetris-tspin', label: 'T-Spin' },
-  { id: 'tetris-clear', label: '4-Line Clear' },
-  { id: 'tetris-arena', label: 'Tetris Arena' },
 ];
+
+export const TETRIS_AVATAR_RE = /^tf:([1-9][0-9]{0,2}\.gif)$/;
+
+export function isTetrisAvatarEmblem(id) {
+  return typeof id === 'string' && TETRIS_AVATAR_RE.test(id);
+}
+
+export function tetrisAvatarFilename(id) {
+  if (typeof id !== 'string') return null;
+  const match = TETRIS_AVATAR_RE.exec(id);
+  return match ? match[1] : null;
+}
+
+export function makeTetrisAvatarEmblem(filename) {
+  const clean = String(filename || '').trim();
+  const candidate = `tf:${clean}`;
+  return TETRIS_AVATAR_RE.test(candidate) ? candidate : null;
+}
 
 export const DEFAULT_CALLSIGN = {
   clanTag: '',
   titleId: 'task-force',
   emblemId: 'skull',
+  emblemCustomized: false,
 };
 
 export const PRESTIGE_LEVELS = [
@@ -617,10 +645,17 @@ export function normalizeMw2Loadout(raw) {
   }
 
   const rawCallsign = raw.callsign && typeof raw.callsign === 'object' ? raw.callsign : {};
+  const rawEmblem = rawCallsign.emblemId;
+  const isValidEmblem = VALID_EMBLEM_IDS.has(rawEmblem) || isTetrisAvatarEmblem(rawEmblem);
+  const emblemId = isValidEmblem ? rawEmblem : DEFAULT_CALLSIGN.emblemId;
+  const emblemCustomized = typeof rawCallsign.emblemCustomized === 'boolean'
+    ? (isValidEmblem ? rawCallsign.emblemCustomized : false)
+    : (isValidEmblem && emblemId !== DEFAULT_CALLSIGN.emblemId);
   const callsign = {
     clanTag: sanitizeClanTag(rawCallsign.clanTag),
     titleId: VALID_TITLE_IDS.has(rawCallsign.titleId) ? rawCallsign.titleId : DEFAULT_CALLSIGN.titleId,
-    emblemId: VALID_EMBLEM_IDS.has(rawCallsign.emblemId) ? rawCallsign.emblemId : DEFAULT_CALLSIGN.emblemId,
+    emblemId,
+    emblemCustomized,
   };
 
   const rawBarracks = raw.barracks && typeof raw.barracks === 'object' ? raw.barracks : {};
@@ -702,7 +737,11 @@ export function getCallsignTitle(titleId) {
 }
 
 export function getCallsignEmblem(emblemId) {
-  return CALLSIGN_EMBLEMS.find((e) => e.id === emblemId) || CALLSIGN_EMBLEMS[0];
+  if (isTetrisAvatarEmblem(emblemId)) {
+    const file = tetrisAvatarFilename(emblemId);
+    return { id: emblemId, label: `Tetris Avatar ${file.replace(/\.gif$/i, '')}` };
+  }
+  return CALLSIGN_EMBLEMS.find((e) => e.id === emblemId) || CALLSIGN_EMBLEMS.find((e) => e.id === DEFAULT_CALLSIGN.emblemId) || CALLSIGN_EMBLEMS[0];
 }
 
 export function summarizeClass(cls, index) {
