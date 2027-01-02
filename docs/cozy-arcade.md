@@ -1253,8 +1253,8 @@ reports.next();                                                   // the next ma
 - **Never holds:** chat, typed text, player names, room codes or addresses. A field not in the format is refused, and links
   and long tokens are cut out of error texts. The row names the account, so a slow PC can be told from a slow map.
 - **Limits:** 16 KiB, 10 a minute and 200 a day per player. A match's later report replaces its earlier one. A failed one is dropped.
-- **Not from automation:** a browser with `navigator.webdriver` set sends neither these reports nor the load reports below. A check
-  that reads them, such as `cozy perf slo --live`, turns that flag off.
+- **Not from automation:** a browser with `navigator.webdriver` set sends neither these reports nor the load reports below, and
+  keeps what a person's visit saved there to report later. A check that reads them, such as `cozy perf slo --live`, turns that flag off.
 - **Kept:** 30 days, as `arcade.performance` in `analytics_events`. Old ones are deleted when a new one arrives, at most once an hour,
   together with old `arcade.load` rows.
 - **Read by:** admins, on the analytics page or with the agent tool `arcade_performance`.

@@ -1,8 +1,10 @@
+import {isAutomated} from '../perf/automated.js';
 import {buildSha} from '../perf/incident.js';
 import {deviceFacts} from '../perf/forensics.js';
 
 // iOS closes a page that uses too much memory without a word. So a game on the screen leaves a note that it is being
 // played and takes it back when it ends in any normal way. A note that is still there on the next visit is a page that died.
+// An automated browser neither leaves a note nor takes one: its games are not reported, and a person's note is for their next visit.
 const NOTE = 'cozy-kids-playing';
 const TAB = 'cozy-kids-tab';
 const BEAT_MS = 15_000;
@@ -43,6 +45,7 @@ function tabId() {
 
 /** Keeps the note while a game is on the screen. The answer ends it. */
 export function startPlaying(facts) {
+  if (isAutomated()) return () => {};
   const startedAt = Date.now();
   const note = {...facts, tab: tabId(), build: buildSha(), device: deviceFacts(), startedAt};
   let beat = null;
@@ -89,6 +92,7 @@ async function playedElsewhere(note) {
 
 /** The game that the device closed on the last visit, once. Null when there was none, or it is still being played. */
 export async function takeKilledGame() {
+  if (isAutomated()) return null;
   const note = readNote();
   if (!note) return null;
   if (await playedElsewhere(note)) return null;

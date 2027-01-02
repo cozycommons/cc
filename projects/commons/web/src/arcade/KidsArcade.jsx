@@ -102,7 +102,10 @@ const newShelfRecord = ({trace, stageTimes}, retries) => ({
   retries, completed: false, sentFinal: false, trail: createTrail(0),
 });
 
+// An automated browser reports no loads, so it leaves these records alone: one of its own would be told as a person's
+// interrupted load on the next visit, and taking a person's would lose it.
 function readPendingLoad() {
+  if (isAutomated()) return null;
   try {
     const raw = localStorage.getItem(PENDING_LOAD_KEY);
     if (!raw) return null;
@@ -116,6 +119,7 @@ function readPendingLoad() {
 }
 
 function writePendingLoad(entry) {
+  if (isAutomated()) return;
   try {
     if (entry) localStorage.setItem(PENDING_LOAD_KEY, JSON.stringify(entry));
     else localStorage.removeItem(PENDING_LOAD_KEY);
@@ -125,6 +129,7 @@ function writePendingLoad(entry) {
 }
 
 function recordVisitAndCountReloads(navType, hadInterruptedLoad) {
+  if (isAutomated()) return 0;
   const now = Date.now();
   try {
     const raw = localStorage.getItem(RELOAD_WINDOW_KEY);

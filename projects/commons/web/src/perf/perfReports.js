@@ -115,6 +115,7 @@ export function createReporter(to) {
   return {
     /** Sends what an earlier visit could not. */
     flush({api, token}) {
+      if (isAutomated()) return;
       auth = {api, token};
       to.flush();
     },

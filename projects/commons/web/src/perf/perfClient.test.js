@@ -271,6 +271,56 @@ it.each([[true, 0], [false, 1], [undefined, 1]])('with navigator.webdriver %s, a
   expect(outbox()).toEqual([]);
 });
 
+describe('what a person left in the outbox', () => {
+  const LEFT = {v: 1, id: 'a'.repeat(16), app: 'commons', trace: TRACE, status: 'stuck', stage: 'warm', photo_code: 'CZ-CJF7-A8W5'};
+  const seed = () => {
+    const raw = JSON.stringify([{...LEFT, at: Date.now() - 1000}]);
+    localStorage.setItem('cozy.perf.outbox.v1', raw);
+    return raw;
+  };
+
+  it('is neither sent nor changed by an automated visit, and goes with the next person', async () => {
+    const raw = seed();
+    const sendBeacon = vi.fn();
+    vi.stubGlobal('navigator', {userAgent: '', onLine: true, webdriver: true, sendBeacon});
+    const reporter = make();
+    reporter.flush({api: API, token: token('a')});
+    reporter.loadReport({api: API, token: token('a'), report: report()});
+    reporter.emit(CHUNK);
+    senders[0].flush();
+    senders[0].leave();
+    window.dispatchEvent(new Event('online'));
+    await settle();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(sendBeacon).not.toHaveBeenCalled();
+    expect(localStorage.getItem('cozy.perf.outbox.v1')).toBe(raw);
+
+    vi.stubGlobal('navigator', {userAgent: '', onLine: true, webdriver: false, sendBeacon});
+    make().flush({api: API, token: token('a')});
+    await settle();
+    expect(events()).toMatchObject([{id: LEFT.id, photo_code: LEFT.photo_code}]);
+    expect(outbox()).toEqual([]);
+  });
+
+  it.each([[true, 0], [false, 1]])('on pagehide with navigator.webdriver %s, goes in %i beacons', async (webdriver, times) => {
+    const raw = seed();
+    const sendBeacon = vi.fn();
+    vi.stubGlobal('navigator', {userAgent: '', onLine: true, webdriver, sendBeacon});
+    vi.stubEnv('VITE_PERF_INGEST_URL', INGEST);
+    vi.resetModules();
+    const {sender} = await import('./perfClient.js');
+    try {
+      window.dispatchEvent(new Event('pagehide'));
+      expect(sendBeacon).toHaveBeenCalledTimes(times);
+      expect(localStorage.getItem('cozy.perf.outbox.v1')).toBe(raw);
+    } finally {
+      window.removeEventListener('pagehide', sender.leave);
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
+  });
+});
+
 it('makes a launch id without randomUUID', () => {
   vi.stubGlobal('crypto', {getRandomValues: (bytes) => bytes.fill(255)});
   expect(makeLaunchId()).toBe('ffffffff-ffff-4fff-bfff-ffffffffffff');
