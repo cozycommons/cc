@@ -106,14 +106,44 @@
     border: 1px solid var(--line); color: #fff; font: 600 14px/1.3 system-ui, sans-serif; text-align: center; cursor: pointer;
   }
   #match-note[hidden] { display: none; }
-  #menu-keys-hint {
+  #menu-keys-hint, #aim-hint {
     position: fixed; z-index: 3; bottom: 14px; left: 50%; transform: translateX(-50%);
     max-width: calc(100vw - 260px); padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px;
     background: rgba(8, 13, 13, 0.78); color: var(--dim); font: 500 12px/1.4 system-ui, sans-serif;
     text-align: center; pointer-events: none;
   }
-  #menu-keys-hint[hidden] { display: none; }
-  #menu-keys-hint b { color: #fff; font-weight: 600; }
+  #menu-keys-hint[hidden], #aim-hint[hidden] { display: none; }
+  #menu-keys-hint b, #aim-hint b { color: #fff; font-weight: 600; }
+  #paused {
+    position: fixed; inset: 0; z-index: 4; display: grid; place-items: center; padding: 16px;
+    overflow-y: auto; background: rgba(5, 9, 9, 0.72); cursor: pointer;
+  }
+  #paused[hidden], .paused-card button[hidden] { display: none; }
+  .paused-card {
+    display: grid; gap: 14px; width: min(560px, 100%); padding: 22px 24px 18px; cursor: default;
+    border: 1px solid rgba(134, 217, 162, 0.32); border-top: 3px solid var(--accent);
+    background: linear-gradient(180deg, rgba(18, 26, 24, 0.97) 0%, rgba(9, 13, 13, 0.97) 100%); color: var(--text);
+  }
+  .paused-card h1 {
+    margin: 0; color: #fff; font: 700 38px/1 "Bahnschrift Condensed", "Arial Narrow", sans-serif;
+    letter-spacing: 0.05em; text-transform: uppercase;
+  }
+  .paused-card p { margin: 0; color: var(--dim); font-size: 13px; }
+  .paused-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .paused-actions .wide { grid-column: 1 / -1; }
+  .paused-card button {
+    min-height: 40px; padding: 8px 14px; border: 1px solid rgba(157, 176, 168, 0.34); border-radius: 2px;
+    background: rgba(22, 32, 31, 0.94); color: var(--text); text-align: left; text-transform: uppercase;
+    font: 700 15px/1.2 "Bahnschrift Condensed", "Arial Narrow", system-ui, sans-serif; letter-spacing: 0.07em;
+  }
+  .paused-card button:hover:not(:disabled) { border-color: var(--accent); background: #21332c; }
+  .paused-card button.primary { min-height: 48px; border-color: var(--accent); background: var(--accent); color: #09120d; font-size: 19px; }
+  .paused-card button.primary:hover:not(:disabled) { background: #a5e8bb; }
+  .paused-card :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .paused-sliders { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .paused-sliders label { grid-template-columns: 1fr auto; }
+  .paused-sliders label span { color: #fff; font-variant-numeric: tabular-nums; }
+  .paused-sliders input { grid-column: 1 / -1; padding: 0; accent-color: var(--accent); }
   #stopped {
     position: fixed; inset: 0; z-index: 10; display: grid; align-content: center;
     padding: 10vh 8vw; background: rgba(5, 8, 9, 0.94); color: #fff;
@@ -167,6 +197,7 @@
   <canvas id="canvas" tabindex="0" width="1280" height="720"></canvas>
   <div id="match-note" role="status" title="Click to dismiss" hidden></div>
   <div id="menu-keys-hint" hidden><b>↑↓ / WASD</b> Navigate · <b>Enter / Space</b> Select · <b>Esc / Backspace</b> Back · <b>Q / E</b> Tabs · <b>Click</b> to aim</div>
+  <div id="aim-hint" hidden><b>Click</b> the game to lock aim</div>
   <div id="boot-splash" hidden aria-live="polite">
     <div class="splash-card">
       <div class="splash-kicker">Xbox 360 TU6 · WebGPU</div>
@@ -202,6 +233,28 @@
         <button type="button" id="splash-dismiss" class="splash-dismiss">Show game screen</button>
         <button type="button" id="splash-open-log" class="splash-dismiss">Open log (F9)</button>
       </div>
+    </div>
+  </div>
+  <div id="paused" role="dialog" aria-labelledby="paused-title" aria-describedby="paused-sub" hidden>
+    <div class="paused-card">
+      <h1 id="paused-title">Match paused</h1>
+      <div class="splash-match-meta" id="paused-match"></div>
+      <p id="paused-sub">Match continues live in background · Click Resume or press Esc to return</p>
+      <div class="paused-actions">
+        <button type="button" class="primary wide" id="paused-resume">Resume Match</button>
+        <button type="button" class="wide" id="paused-game-menu">Change Class / Game Menu (P)</button>
+        <button type="button" id="paused-fullscreen">Fullscreen</button>
+        <button type="button" id="paused-mute" aria-pressed="false">Mute</button>
+      </div>
+      <div class="paused-sliders">
+        <label>Mouse sensitivity (CS scale) <span id="paused-sens-value">1.00</span><input type="range" id="paused-sensitivity" min="0.05" max="10" step="0.05" value="1"></label>
+        <label>ADS sensitivity <span id="paused-aim-value">100%</span><input type="range" id="paused-aim" min="40" max="150" step="10" value="100"></label>
+      </div>
+      <div class="paused-actions">
+        <button type="button" id="paused-perf">Perf &amp; Match Trace (F9)</button>
+        <button type="button" id="paused-lobby">Back to MW2 Lobby</button>
+      </div>
+      <p id="paused-hint">Esc: Resume · P: Change Class / Team · F9: Perf &amp; Logs · F11: Browser Fullscreen</p>
     </div>
   </div>
 </div>
@@ -336,7 +389,7 @@
     sd: 'Search & Destroy',
   };
   var TITLE_MENU_HINT = 'Arrows + Space / Enter (or controller) \u2192 System Link \u2192 Join Game';
-  var TEAM_SELECT_HINT = 'Arrows + Space / Enter to pick team & class \u00b7 Click game to aim \u00b7 Esc to pause';
+  var TEAM_SELECT_HINT = 'Arrows + Space / Enter to pick team & class \u00b7 Click game to aim \u00b7 Esc to pause \u00b7 P for class menu \u00b7 F9 for perf';
   var JOIN_BROWSER_HINT = 'Press Space / Enter (A) to join host \u00b7 R/F (X) to refresh \u00b7 Esc / Backspace (B) back';
   function mapDisplayName(id) { return MAP_LABELS[id] || id; }
   function gametypeDisplayName(id) { return GAMETYPE_LABELS[id] || id; }
@@ -507,7 +560,7 @@
     'Use 1, 2, or the scroll wheel to switch weapons; tap R to reload and F to pick up weapons.',
     'Hold Shift to sprint or steady your sniper scope while aiming down sights with Right Click.',
     'Playing couch split-screen? Connect up to 4 controllers before starting the match.',
-    'Tap Esc to pause or release mouse capture; press Tab in-game to inspect the scoreboard.',
+    'In a match: Esc to pause \u00b7 P for class menu \u00b7 F9 for perf \u00b7 Tab for the scoreboard.',
   ];
 
   function formatSplashMatchMeta() {
@@ -639,9 +692,76 @@
     hud.classList.toggle('collapsed', !open);
     toggle.textContent = open ? 'Hide' : 'Show';
     toggle.setAttribute('aria-expanded', String(open));
-    if (open && document.pointerLockElement) document.exitPointerLock();
-    if (!open && started) canvas.focus();
+    if (open) {
+      setPaused(false);
+      clearAllHeldInputs();
+      if (document.pointerLockElement) document.exitPointerLock();
+    } else if (started) canvas.focus();
     updateMenuKeysHint();
+    updateAimHint();
+  }
+
+  function drawerOpen() { return !hud.classList.contains('collapsed'); }
+  function panelOpen() { return drawerOpen() || !$('paused').hidden || !$('stopped').hidden; }
+
+  var hasLockedMouse = false;
+  var pausedAt = 0;
+
+  // Only the page's menu: a System Link match goes on behind it.
+  function setPaused(open) {
+    if ($('paused').hidden === !open) return;
+    $('paused').hidden = !open;
+    if (open) {
+      pausedAt = performance.now();
+      $('paused-match').textContent = formatSplashMatchMeta();
+      clearAllHeldInputs();
+      $('paused-resume').focus();
+    } else if (started) canvas.focus();
+    updateAimHint();
+  }
+
+  function inPlayableMatch() {
+    return started && !crashed && $('boot-splash').hidden && !drawerOpen() && $('stopped').hidden
+      && readDvar('cl_ingame') === '1';
+  }
+
+  function updateAimHint() {
+    $('aim-hint').hidden = !(hasLockedMouse && !document.pointerLockElement && $('kbm').checked
+      && $('paused').hidden && inPlayableMatch());
+  }
+
+  document.addEventListener('pointerlockchange', function() {
+    if (document.pointerLockElement === canvas) {
+      hasLockedMouse = true;
+      setPaused(false);
+      // Keys stay in an open drawer, so a player who aims again would have none.
+      if (drawerOpen()) setDrawer(false);
+    } else if (!document.pointerLockElement) {
+      clearAllHeldInputs();
+      if (hasLockedMouse && inPlayableMatch()) setPaused(true);
+    }
+    updateAimHint();
+  });
+
+  // Chrome refuses the mouse for about a second after Esc, and always when Esc itself asks for it. The match is then on
+  // screen with #aim-hint, and the engine takes the mouse on the next click.
+  async function resumeMatch() {
+    setPaused(false);
+    canvas.focus();
+    if (document.pointerLockElement || !$('kbm').checked || !canvas.requestPointerLock) return;
+    try {
+      await canvas.requestPointerLock({ unadjustedMovement: true });
+    } catch (error) {
+      if (!error || (error.name !== 'NotSupportedError' && error.name !== 'TypeError')) return;
+      try { await canvas.requestPointerLock(); } catch (e) {}
+    }
+  }
+
+  function openGameMenu() {
+    setPaused(false);
+    canvas.focus();
+    sendEngineKey('keydown', 'KeyP', false);
+    setTimeout(function() { sendEngineKey('keyup', 'KeyP', false); }, 70);
   }
 
   var lastIoActivityAt = 0;
@@ -898,6 +1018,7 @@
   function showStopped(why, canRetry) {
     stopMw2FilePrefetch();
     stopBootSplash();
+    setPaused(false);
     setDrawer(false);
     hideMatchNote();
     $('stopped-why').textContent = why;
@@ -969,20 +1090,82 @@
         badge.dataset.state = 'ok';
       }, function(e) { block('WebGPU adapter request failed: ' + e); });
 
+  // What the player holds down right now, recorded before any listener below can stop the event.
+  var heldPhysicalKeys = new Set();
+  var heldMouseButtons = new Set();
+  window.addEventListener('keydown', function(event) { if (event.isTrusted) heldPhysicalKeys.add(event.code); }, true);
+  window.addEventListener('keyup', function(event) { if (event.isTrusted) heldPhysicalKeys.delete(event.code); }, true);
+  window.addEventListener('mousedown', function(event) { if (event.isTrusted) heldMouseButtons.add(event.button); }, true);
+  window.addEventListener('mouseup', function(event) { if (event.isTrusted) heldMouseButtons.delete(event.button); }, true);
+
+  // The engine takes every mouse press in the window, so a click on a menu button would also fire the weapon.
+  window.addEventListener('mousedown', function(event) {
+    if (!event.isTrusted || document.pointerLockElement) return;
+    if (event.target !== canvas) event.stopImmediatePropagation();
+    else if (started && drawerOpen()) setDrawer(false);
+  }, true);
+
+  // A button that keeps the focus would be pressed again by the next Space or Enter meant for the game.
+  // Keyboard users (detail 0) keep their place in an open panel.
+  document.addEventListener('click', function(event) {
+    var button = event.target.closest('button');
+    if (!button || (event.detail === 0 && panelOpen())) return;
+    button.blur();
+    if (started && !panelOpen()) canvas.focus();
+  });
+
   toggle.addEventListener('click', function() { setDrawer(hud.classList.contains('collapsed')); });
   $('corner').addEventListener('click', function() { setDrawer(hud.classList.contains('collapsed')); });
+  $('paused').addEventListener('click', function(event) { if (event.target === $('paused')) resumeMatch(); });
+  $('paused-resume').addEventListener('click', resumeMatch);
+  $('paused-game-menu').addEventListener('click', openGameMenu);
+  $('paused-perf').addEventListener('click', function() { setDrawer(true); });
+  $('paused-lobby').hidden = !lobbyUrl();
+  $('paused-lobby').addEventListener('click', function() { window.location.assign(lobbyUrl()); });
   window.addEventListener('keydown', function(event) {
     if (event.code !== 'F9') return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!event.repeat) setDrawer(hud.classList.contains('collapsed'));
   }, true);
+  // The browser's own fullscreen sends no fullscreenchange, and the key must still reach the browser.
+  window.addEventListener('keydown', function(event) { if (event.code === 'F11') clearAllHeldInputs(); }, true);
+
+  // The game listens on window too, so an open panel only gets the keys that are kept from it here. A key that went down
+  // in a panel stays the panel's until it comes up; a key held since the match still releases into the game.
+  var ESC_ECHO_MS = 200;
+  var panelKeys = new Set();
+  window.addEventListener('keydown', function(event) {
+    if (!event.isTrusted || event.code === 'F11') return;
+    if (!panelOpen()) {
+      if (event.repeat && panelKeys.has(event.code)) event.stopImmediatePropagation();
+      else panelKeys.delete(event.code);
+      return;
+    }
+    event.stopImmediatePropagation();
+    if (event.repeat) return;
+    panelKeys.add(event.code);
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      if (drawerOpen()) setDrawer(false);
+      // The Esc that freed the mouse can arrive after the menu that it opened.
+      else if (!$('paused').hidden && performance.now() - pausedAt >= ESC_ECHO_MS) resumeMatch();
+    } else if (event.code === 'KeyP' && !$('paused').hidden && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      openGameMenu();
+    }
+  }, true);
+  window.addEventListener('keyup', function(event) {
+    if (event.isTrusted && panelKeys.delete(event.code)) event.stopImmediatePropagation();
+  }, true);
+
   // PC keys for the Xbox 360 menus. Each one is sent to the engine as the key that it already binds to the pad button.
   var ENGINE_KEYS = {
     Space: { key: ' ', keyCode: 32 }, // A: select
     KeyC: { key: 'c', keyCode: 67 }, // B: back
     KeyQ: { key: 'q', keyCode: 81 }, // LB: previous tab
     KeyG: { key: 'g', keyCode: 71 }, // RB: next tab
+    KeyP: { key: 'p', keyCode: 80 }, // Start: class and team menu
   };
 
   function menuKeyFor(code) {
@@ -1048,17 +1231,63 @@
   }
   window.addEventListener('keydown', translateMenuKeys, true);
   window.addEventListener('keyup', translateMenuKeys, true);
-  // The page gets no keyup for a key that is released in another window.
-  window.addEventListener('blur', function() { Array.from(heldMenuKeys.keys()).forEach(releaseMenuKey); });
-  $('fullscreen').addEventListener('click', function() {
-    var stage = $('stage');
-    if (document.fullscreenElement) document.exitFullscreen();
-    else if (stage.requestFullscreen) stage.requestFullscreen().catch(function() {});
+
+  // A key or button released while a panel, another window or a fullscreen change has the input never comes up in the
+  // engine. This releases all of them, and the blur makes the engine drop what it holds itself (latched taps, ADS, aim).
+  var clearingInputs = false;
+  function clearAllHeldInputs(options) {
+    if (clearingInputs) return;
+    clearingInputs = true;
+    try {
+      Array.from(heldMenuKeys.keys()).forEach(releaseMenuKey);
+      Array.from(heldPhysicalKeys).forEach(function(code) {
+        heldPhysicalKeys.delete(code);
+        window.dispatchEvent(new KeyboardEvent('keyup', { code: code, key: '', bubbles: true, cancelable: true }));
+      });
+      Array.from(heldMouseButtons).forEach(function(button) {
+        heldMouseButtons.delete(button);
+        window.dispatchEvent(new MouseEvent('mouseup', { button: button, bubbles: true, cancelable: true }));
+      });
+      if (options && options.fromBlur) return;
+      window.dispatchEvent(new FocusEvent('blur'));
+      // The engine also turns Ctrl to crouch off on blur, and on again only when fullscreen changes.
+      var lock = window.Module && Module.rexPointerLock;
+      if (document.fullscreenElement && lock && lock.fsChange) lock.fsChange();
+    } finally {
+      clearingInputs = false;
+    }
+  }
+  window.addEventListener('blur', function() { clearAllHeldInputs({ fromBlur: true }); });
+  document.addEventListener('visibilitychange', function() { if (document.hidden) clearAllHeldInputs(); });
+  document.addEventListener('fullscreenchange', function() { clearAllHeldInputs(); });
+  var lastWidth = window.innerWidth;
+  var lastHeight = window.innerHeight;
+  window.addEventListener('resize', function() {
+    if (window.innerWidth === lastWidth && window.innerHeight === lastHeight) return;
+    lastWidth = window.innerWidth;
+    lastHeight = window.innerHeight;
+    if (started && !crashed) clearAllHeldInputs();
   });
-  muteButton.addEventListener('click', function() {
+  $('stage').addEventListener('contextmenu', function() { if (!document.pointerLockElement) clearAllHeldInputs(); });
+
+  // The whole document goes fullscreen, because the drawer and the stopped screen are outside #stage.
+  var fullscreenButtons = [$('fullscreen'), $('paused-fullscreen')];
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(function() {});
+    else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(function() {});
+  }
+  fullscreenButtons.forEach(function(button) { button.addEventListener('click', toggleFullscreen); });
+  document.addEventListener('fullscreenchange', function() {
+    fullscreenButtons.forEach(function(button) { button.textContent = document.fullscreenElement ? 'Leave Fullscreen' : 'Fullscreen'; });
+  });
+
+  var muteButtons = [muteButton, $('paused-mute')];
+  function toggleMute() {
     var muted = muteButton.getAttribute('aria-pressed') !== 'true';
-    muteButton.setAttribute('aria-pressed', String(muted));
-    muteButton.textContent = muted ? 'Unmute' : 'Mute';
+    muteButtons.forEach(function(button) {
+      button.setAttribute('aria-pressed', String(muted));
+      button.textContent = muted ? 'Unmute' : 'Mute';
+    });
     if (window.Module) {
       Module.rexAudioMuted = muted;
       if (Module.rexAudio) {
@@ -1066,7 +1295,8 @@
         (muted ? Module.rexAudio.context.suspend() : Module.rexAudio.context.resume()).catch(function() {});
       }
     }
-  });
+  }
+  muteButtons.forEach(function(button) { button.addEventListener('click', toggleMute); });
   $('kbm').addEventListener('change', function() {
     if (window.Module) Module.rexPointerLockEnabled = $('kbm').checked;
     if (!$('kbm').checked && document.pointerLockElement) document.exitPointerLock();
@@ -1098,8 +1328,12 @@
     var cs = mouse.get();
     if (sensitivityInput) sensitivityInput.value = String(cs);
     if ($('sens-value')) $('sens-value').textContent = cs.toFixed(2);
+    $('paused-sensitivity').value = String(cs);
+    $('paused-sens-value').textContent = cs.toFixed(2);
     var aimPct = aimInput ? Number(aimInput.value) : 100;
     if ($('aim-value')) $('aim-value').textContent = String(aimPct) + '%';
+    $('paused-aim').value = String(aimPct);
+    $('paused-aim-value').textContent = String(aimPct) + '%';
     if (window.Module && Module._rex_input_set_mouse_sensitivity) {
       Module._rex_input_set_mouse_sensitivity(cs / CS_PER_ENGINE);
     }
@@ -1119,6 +1353,15 @@
       applyMouseSensitivity();
     });
   }
+  $('paused-sensitivity').addEventListener('input', function() {
+    mouse.set($('paused-sensitivity').value);
+    applyMouseSensitivity();
+  });
+  $('paused-aim').addEventListener('input', function() {
+    aimInput.value = $('paused-aim').value;
+    saveShellPrefs();
+    applyMouseSensitivity();
+  });
   if (lowlatInput) {
     lowlatInput.addEventListener('change', saveShellPrefs);
   }
@@ -1137,7 +1380,9 @@
     }
     sampleTrace();
     showTrace();
+    if (readDvar('cl_ingame') === '0') setPaused(false);
     updateMenuKeysHint();
+    updateAimHint();
   }, 1000);
 
   // In the order of HitchCause in the engine's hitch_ring.h.

@@ -434,6 +434,33 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert '<button type="button" id="splash-dismiss" class="splash-dismiss">' in shell.text
     assert "innerHTML" not in shell.text
 
+    # Esc in a match opens the page's own pause menu inside #stage, and fullscreen covers every overlay of the page.
+    stage = shell.text[shell.text.index('<div id="stage">') : shell.text.index('<div id="stopped"')]
+    for element in (
+        "paused",
+        "paused-match",
+        "paused-resume",
+        "paused-game-menu",
+        "paused-fullscreen",
+        "paused-mute",
+        "paused-sensitivity",
+        "paused-aim",
+        "paused-perf",
+        "paused-lobby",
+        "paused-hint",
+    ):
+        assert f'id="{element}"' in stage
+    assert "document.documentElement.requestFullscreen()" in shell.text
+    assert "stage.requestFullscreen" not in shell.text
+    assert "if (hasLockedMouse && inPlayableMatch()) setPaused(true);" in shell.text
+
+    # Every change that can swallow a key-up releases what is held, and the blur handler never sends another blur.
+    assert "window.addEventListener('blur', function() { clearAllHeldInputs({ fromBlur: true }); });" in shell.text
+    assert "document.addEventListener('fullscreenchange', function() { clearAllHeldInputs(); });" in shell.text
+    assert "if (event.code === 'F11') clearAllHeldInputs();" in shell.text
+    assert "if (clearingInputs) return;" in shell.text
+    assert "window.dispatchEvent(new FocusEvent('blur'));" in shell.text
+
     # F9 drawer names the cause of each frame drop and exports the match as JSON.
     for element in ("fps-low", "hitch-count", "hitch-summary", "export-trace"):
         assert f'id="{element}"' in shell.text
