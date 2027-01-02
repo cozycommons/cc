@@ -228,8 +228,14 @@ impl Aim {
         let outlook = Outlook::with(h, seat, &melds, h.unseen(seat), brain(&h.rules));
         let shape = Shape::new(&hand);
         let fastest = Some(legal_distance(&outlook, &hand, &shape)).filter(|&d| d < FAR);
-        let Reading { route, distance, .. } = read_closely(&outlook, &outlook.routes(&hand), &hand, &shape);
-        let follows = fastest.is_some_and(|d| d > 1) && distance < FAR && route.faan + 1 >= h.rules.min_faan;
+        let routes = outlook.routes(&hand);
+        let Reading { mut route, distance, .. } = read_closely(&outlook, &routes, &hand, &shape);
+        let legal = |r: &Route| r.faan + 1 >= h.rules.min_faan;
+        let follows = fastest.is_some_and(|d| d > 1) && distance < FAR && legal(&route);
+        if !follows {
+            let closest = routes.iter().filter(|r| legal(r) && Some(outlook.distance(r, &shape, &hand)) == fastest);
+            route = closest.max_by_key(|r| r.faan).copied().unwrap_or(route);
+        }
         Aim { hand, melds, outlook, route, fastest, follows }
     }
 

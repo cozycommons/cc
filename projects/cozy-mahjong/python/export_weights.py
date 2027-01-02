@@ -9,7 +9,7 @@ import struct
 import numpy as np
 import torch
 
-from data import GLOBALS, PLANES, load
+from data import GLOBALS, PLANES, load, planes
 from model import Net
 
 
@@ -29,6 +29,13 @@ def quantize(net):
     return b"".join(out)
 
 
+def checkpoint(path):
+    saved = torch.load(path, map_location="cpu", weights_only=True)
+    net = Net(saved["width"], saved["depth"])
+    net.load_state_dict(saved["ema"])
+    return net.eval()
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("checkpoint")
@@ -36,20 +43,17 @@ def main():
     a.add_argument("--cases")
     a.add_argument("--data")
     a = a.parse_args()
-    saved = torch.load(a.checkpoint, map_location="cpu", weights_only=True)
-    net = Net(saved["width"], saved["depth"])
-    net.load_state_dict(saved["ema"])
-    net.eval()
+    net = checkpoint(a.checkpoint)
     with open(a.out, "wb") as f:
         f.write(quantize(net))
     if a.cases:
         d = load([a.data], "cpu")
-        pick = torch.linspace(0, len(d["planes"]) - 1, 256).long()
-        planes, table = d["planes"][pick], d["globals"][pick]
+        pick = torch.linspace(0, len(d["seed"]) - 1, 256).long()
+        pictures, table = planes({k: v[pick] for k, v in d.items()}), d["globals"][pick]
         with torch.no_grad():
-            want = net(planes, table).numpy().astype("<f4")
+            want = net(pictures, table).numpy().astype("<f4")
         with open(a.cases, "wb") as f:
-            for p, g, w in zip(planes.numpy(), table.numpy(), want):
+            for p, g, w in zip(pictures.numpy(), table.numpy(), want):
                 f.write(p.tobytes() + g.tobytes() + w.tobytes())
     print(f"{a.out}: {np.round(len(open(a.out, 'rb').read()) / 1e6, 2)} MB")
 

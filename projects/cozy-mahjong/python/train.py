@@ -12,9 +12,10 @@ import time
 import torch
 import torch.nn.functional as F
 
-from data import ACTIONS, load
+from data import ACTIONS, load, planes
 from model import Net
 
+PASS = 104
 UNIT = (8.0, 16.0)  # chips of a standard win, Classic and Casual, as `unit` in src/net.rs
 
 
@@ -29,10 +30,17 @@ def unpack(out, batch):
     return (planned + correction).masked_fill(~real, -1e9), planned, real, labeled, unit, out[:, ACTIONS:].float()
 
 
+def favorite(planned, legal, real):
+    """The planner's choice, with ties settled as in `favorite` of src/bots.rs: passing first, then the highest code."""
+    planned = planned.masked_fill(~real, -1e9)
+    order = (legal + 1000 * (legal == PASS)).masked_fill(planned < planned.amax(1, keepdim=True), -1)
+    return order.argmax(1, keepdim=True)
+
+
 def losses(out, batch):
     scores, planned, real, labeled, unit, rest = unpack(out, batch)
     # Every action is measured against the planner's favorite in the same worlds, so compare the scores the same way.
-    lead = planned.masked_fill(~real, -1e9).argmax(1, keepdim=True)
+    lead = favorite(planned, batch["legal"].long(), real)
     gain = batch["gain"].nan_to_num(0) / unit[:, None]
     others = (real & labeled[:, None]).scatter(1, lead, False)
     # Plain squared error, all actions alike. Labels come from the real hidden hands, so a certain disaster has no
@@ -50,7 +58,8 @@ def losses(out, batch):
 def evaluate(net, val, base):
     """`gain` is what the network's choices add to the planner's per decision, in chips. Its choices never saw these
     playouts, so the average is fair. `gain_low` is two standard errors below."""
-    outs = torch.cat([net(val["planes"][i:i + 4096], val["globals"][i:i + 4096]) for i in range(0, len(val["planes"]), 4096)])
+    parts = ({k: v[i:i + 4096] for k, v in val.items()} for i in range(0, len(val["seed"]), 4096))
+    outs = torch.cat([net(planes(p), p["globals"]) for p in parts])
     scores, _, _, labeled, _, rest = unpack(outs, val)
     gain = val["gain"].gather(1, scores.argmax(1, keepdim=True))[:, 0]
     report = {"fit": losses(outs, val)[1].item()}
@@ -62,15 +71,19 @@ def evaluate(net, val, base):
     for i, name in enumerate(("win", "deal_in")):
         truth = val[name].float()
         report[f"{name}_brier"] = (rest[:, i].sigmoid() - truth).square().mean().item()
-        report[f"{name}_base"] = (base[name][val["casual"].long(), val["wall"].long() // 8] - truth).square().mean().item()
+        report[f"{name}_base"] = (base[name][stage(val)] - truth).square().mean().item()
     return report
+
+
+def stage(rows):
+    return rows["casual"].long() * 32 + rows["wall"].long() // 8
 
 
 def base_rates(train):
     """How often each result follows, by mode and stage of the hand. The network must beat this."""
-    cell = train["casual"].long() * 32 + train["wall"].long() // 8
+    cell = stage(train)
     count = torch.bincount(cell, minlength=64).clamp(min=1)
-    return {k: (torch.bincount(cell, weights=train[k].float(), minlength=64) / count).view(2, 32) for k in ("win", "deal_in")}
+    return {k: (torch.bincount(cell, weights=train[k].float(), minlength=64) / count) for k in ("win", "deal_in")}
 
 
 def main():
@@ -109,7 +122,7 @@ def main():
         ema.load_state_dict(saved["ema"])
         opt.load_state_dict(saved["opt"])
         step, best = saved["step"], saved["best"]
-    print(f"{len(train['planes'])} train, {len(val['planes'])} val, {sum(p.numel() for p in net.parameters())} weights, from step {step}", flush=True)
+    print(f"{len(train['seed'])} train, {len(val['seed'])} val, {sum(p.numel() for p in net.parameters())} weights, from step {step}", flush=True)
 
     def save(path):
         torch.save({"net": net.state_dict(), "ema": ema.state_dict(), "opt": opt.state_dict(), "step": step, "best": best, "width": a.width, "depth": a.depth}, path)
@@ -119,10 +132,10 @@ def main():
         for group in opt.param_groups:
             warm = min(1.0, (step + 1) / 500)
             group["lr"] = a.lr * warm * (0.02 + 0.98 * 0.5 * (1 + torch.cos(torch.tensor(step / a.steps * 3.14159265)).item()))
-        rows = torch.randint(len(train["planes"]), (a.batch,), device=device)
+        rows = torch.randint(len(train["seed"]), (a.batch,), device=device)
         batch = {k: v[rows] for k, v in train.items()}
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
-            out = net(batch["planes"], batch["globals"])
+            out = net(planes(batch), batch["globals"])
         loss, _ = losses(out, batch)
         opt.zero_grad(set_to_none=True)
         loss.backward()

@@ -31,7 +31,7 @@ impl Tally {
 
     pub fn standard_error(&self) -> f64 {
         let n = self.deals as f64;
-        ((self.squares / n - self.mean().powi(2)) / (n - 1.0)).sqrt()
+        ((self.squares / n - self.mean().powi(2)).max(0.0) / (n - 1.0).max(1.0)).sqrt()
     }
 
     fn add(&mut self, o: &Tally) {

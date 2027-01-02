@@ -71,7 +71,8 @@ opinion counts as evidence too, with a weight fitted by `python/calibrate.py`. A
 overrule it by chance. Coach grades and puzzle checks come from here. Training labels use the same playouts, but from the
 real hidden hands.
 
-Playouts deal opponents random hands that fit the public information. They do not model what a discard says about a
+Playouts deal opponents random hands that fit the public information, then improve them by swapping tiles with the wall
+for about as long as the opponents have played. They do not model what a discard says about a
 hand, so the coach's danger reads come from `plan` instead. `mj-arena belief` measures how close the imagined hands are
 to real ones: opponents are as often ready, and cost about 70% as much to deal into.
 
@@ -98,9 +99,10 @@ the planner's value plus a learned correction, and it starts out as an exact cop
 
 At play time the network only reranks the planner's top six discards, kongs and claims. A legal win is always taken.
 
-A network ships when, in each mode, both lineups beat tier 3 in chips per hand with 99% intervals above zero after a
-Bonferroni correction for every comparison made in that round, and its win and deal-in odds have a lower Brier score
-than the base rate for the same stage of the hand.
+A network ships when, in each mode, both lineups beat tier 3 in chips per hand with 99% intervals above zero. The four
+tests share the error by a Bonferroni correction (`--z 3.023`), and one network, 10,000 Classic and 20,000 Casual deals
+per lineup are fixed before the final seeds are touched. `python/check_odds.py` then checks the int8 network's win and
+deal-in odds on fresh deals: in neither mode may they be worse than the base rate for the same stage of the hand.
 
 Seeds are split for good: training, validation, tuning, model selection and final evaluation each have their own range.
 
