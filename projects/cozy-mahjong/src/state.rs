@@ -139,6 +139,21 @@ pub struct Hand {
     wins: [Option<Win>; 3],
 }
 
+/// A position to compose. Tiles are in the notation of `tiles::parse`.
+pub struct Setup<'a> {
+    pub rules: Rules,
+    pub dealer: u8,
+    pub round_wind: u8,
+    /// Seat 0's concealed tiles, including the one just drawn.
+    pub hand: &'a str,
+    pub drawn: u8,
+    /// A discard seat 0 may claim: who and what.
+    pub offer: Option<(u8, u8)>,
+    pub melds: [Vec<Meld>; 4],
+    pub rivers: [&'a str; 4],
+    pub flowers: [u8; 4],
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Liability {
     FourthMeld,
@@ -159,8 +174,8 @@ impl Hand {
         Self::from_wall(rules, dealer, round_wind, wall, sink)
     }
 
-    pub fn from_wall(rules: Rules, dealer: u8, round_wind: u8, wall: [u8; 144], sink: &mut impl Sink) -> Hand {
-        let mut h = Hand {
+    fn blank(rules: Rules, dealer: u8, round_wind: u8, wall: [u8; 144]) -> Hand {
+        Hand {
             rules,
             wall,
             head: 0,
@@ -188,7 +203,54 @@ impl Hand {
             kong_feeder: NONE,
             chips: [0; 4],
             wins: [None; 3],
-        };
+        }
+    }
+
+    /// Sets up seat 0's decision in the middle of a hand. Hidden tiles are random.
+    pub fn compose(s: &Setup, rng: &mut Rng) -> Hand {
+        let mut h = Self::blank(s.rules, s.dealer, s.round_wind, [NONE; 144]);
+        h.untouched = false;
+        h.hands[0] = counts(&parse(s.hand));
+        for (seat, melds) in s.melds.iter().enumerate() {
+            melds.iter().for_each(|m| h.add_meld(seat, *m));
+            if seat > 0 {
+                // Only the number matters: the tiles are dealt again below.
+                h.hands[seat][0] = 13 - 3 * melds.len() as u8;
+            }
+        }
+        h.flowers = s.flowers;
+        let rivers = s.rivers.map(parse);
+        for turn in 0..rivers.iter().map(Vec::len).max().unwrap() {
+            for i in 0..4 {
+                let seat = (s.dealer as usize + i) % 4;
+                if let Some(&tile) = rivers[seat].get(turn) {
+                    h.discards[h.discard_count as usize] = Discard { seat: seat as u8, tile, claimed: NONE };
+                    h.discard_count += 1;
+                }
+            }
+        }
+        if let Some((from, tile)) = s.offer {
+            h.discards[h.discard_count as usize] = Discard { seat: from, tile, claimed: NONE };
+            h.discard_count += 1;
+            (h.turn, h.offer, h.phase, h.asking) = (from, tile, Phase::Claim, 0);
+        } else {
+            h.turn = 0;
+            h.drawn = s.drawn;
+        }
+        let mut shown = h.hands[0];
+        h.discards().iter().for_each(|d| shown[d.tile as usize] += 1);
+        s.melds.iter().flatten().flat_map(Meld::tiles).for_each(|t| shown[t as usize] += 1);
+        assert!(shown.iter().all(|&n| n <= 4), "five of a kind in {}", s.hand);
+        assert_eq!(h.hand_len(0) % 3, if s.offer.is_some() { 1 } else { 2 }, "wrong number of tiles in {}", s.hand);
+        let hidden: u8 = h.unseen(0).iter().sum();
+        let bonus = if s.rules.flowers { 8 - h.flowers.iter().map(|f| f.count_ones() as u8).sum::<u8>() } else { 0 };
+        h.head = h.tail - (hidden + bonus - (1..4).map(|o| h.hand_len(o)).sum::<u8>());
+        h.resample(0, rng, |_, _, _, _, _| {});
+        h
+    }
+
+    pub fn from_wall(rules: Rules, dealer: u8, round_wind: u8, wall: [u8; 144], sink: &mut impl Sink) -> Hand {
+        let mut h = Self::blank(rules, dealer, round_wind, wall);
         // Everyone holds their dealt tiles before the first flower is replaced.
         let mut dealt = [[0u8; 14]; 4];
         for i in 0..4 {
@@ -749,6 +811,85 @@ impl Hand {
         self.phase = Phase::Over;
         self.drawn = NONE;
         sink.event(self, Event::Drawn);
+    }
+
+    /// Forgets everything `seat` cannot see and deals it again: the other hands, face-down kongs, private claim
+    /// answers and the wall. `improve` gets each new hand and the tiles still loose, and may trade between them.
+    pub fn resample(&mut self, seat: usize, rng: &mut Rng, mut improve: impl FnMut(&Hand, usize, &mut Counts, &mut Counts, &mut Rng)) {
+        let mut loose = self.unseen(seat);
+        let sizes: [u8; 4] = std::array::from_fn(|s| self.hand_len(s));
+        let robbed = (self.phase == Phase::Rob && self.rob_concealed).then_some(self.offer as usize);
+        for s in (0..4).filter(|&s| s != seat) {
+            self.hands[s] = [0; KINDS];
+            self.passed[s] = false;
+            if s == self.turn as usize {
+                self.drawn = NONE;
+            }
+            if let Some(t) = robbed.filter(|_| s == self.turn as usize) {
+                self.hands[s][t] = 4;
+                loose[t] = 0;
+            }
+        }
+        for s in (0..4).filter(|&s| s != seat) {
+            for i in 0..self.meld_count[s] as usize {
+                if self.melds[s][i].kind == MeldKind::ConcealedKong {
+                    let whole: Vec<u8> = (0..KINDS as u8).filter(|&t| loose[t as usize] == 4).collect();
+                    let t = whole[rng.gen_range(whole.len())];
+                    loose[t as usize] = 0;
+                    self.melds[s][i].tile = t;
+                }
+            }
+        }
+        // Seats asked before this one may have answered, but the player only knows that they were able to.
+        let turn = self.turn as usize;
+        if matches!(self.phase, Phase::Claim | Phase::Rob) {
+            for i in 1..4 {
+                let s = (turn + i) % 4;
+                if s == seat {
+                    break;
+                }
+                self.answers[s] = PASS;
+            }
+        }
+        let mut pool = [0u8; 144];
+        let mut n = 0;
+        for t in 0..KINDS {
+            for _ in 0..loose[t] {
+                pool[n] = t as u8;
+                n += 1;
+            }
+        }
+        rng.shuffle(&mut pool[..n]);
+        for s in (0..4).filter(|&s| s != seat) {
+            for _ in self.hand_len(s)..sizes[s] {
+                n -= 1;
+                self.hands[s][pool[n] as usize] += 1;
+                loose[pool[n] as usize] -= 1;
+            }
+        }
+        if robbed.is_none() {
+            for s in (0..4).filter(|&s| s != seat) {
+                let mut hand = self.hands[s];
+                improve(self, s, &mut hand, &mut loose, rng);
+                self.hands[s] = hand;
+            }
+        }
+        let mut at = self.head as usize;
+        for t in 0..KINDS {
+            for _ in 0..loose[t] {
+                self.wall[at] = t as u8;
+                at += 1;
+            }
+        }
+        if self.rules.flowers {
+            let shown = self.flowers.iter().fold(0, |a, f| a | f);
+            for bit in (0..8).filter(|b| shown >> b & 1 == 0) {
+                self.wall[at] = FIRST_BONUS + bit;
+                at += 1;
+            }
+        }
+        debug_assert_eq!(at, self.tail as usize);
+        rng.shuffle(&mut self.wall[self.head as usize..self.tail as usize]);
     }
 
     /// Every tile in the game, by kind. Used by tests.

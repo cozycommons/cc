@@ -33,6 +33,17 @@ impl Match {
         Hand::deal(*rules, dealer, round_wind, &mut rng, sink)
     }
 
+    /// Scores before the current hand.
+    pub fn base(&self) -> [i32; 4] {
+        self.base
+    }
+
+    /// Wraps a single composed hand, for puzzles.
+    pub fn single(hand: Hand) -> Self {
+        let rules = Rules { length: 1, ..hand.rules };
+        Match { rules, seed: 0, hand_no: 0, passes: hand.round_wind * 4, repeats: 0, first_dealer: hand.dealer, base: [0; 4], hand }
+    }
+
     pub fn scores(&self) -> [i32; 4] {
         std::array::from_fn(|s| self.base[s] + self.hand.chips[s])
     }

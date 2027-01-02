@@ -96,7 +96,7 @@ ARCADE_FULL = [
     "desktop-signed-in 1/5", "desktop-signed-in 2/5", "desktop-signed-in 3/5", "desktop-signed-in 4/5", "desktop-signed-in 5/5",
     "phone-signed-out", "phone-signed-in 1/3", "phone-signed-in 2/3", "phone-signed-in 3/3",
 ]
-STANDALONE_PROJECTS = ("projects/loop/", "projects/monopoly-deal/", "projects/tetris-engine/", "projects/vpn/")
+STANDALONE_PROJECTS = ("projects/cozy-mahjong/", "projects/loop/", "projects/monopoly-deal/", "projects/tetris-engine/", "projects/vpn/")
 OPS_SCRIPTS = {
     "arcade-watch.py", "bo1-boot-budget.mjs", "check-dependency-age.py",
     "cozy-env.py", "cozy-firewall-guard.sh", "cozy-hibernate.py", "cozy-qos-apply.sh", "cozy-rollback.py", "cozy-tester.py",

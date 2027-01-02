@@ -175,7 +175,7 @@ is on the left. Tiles are integer codes from 0 to 41. Winds are 0 to 3 for East,
     "action": 4, "label": "Discard 5 Characters", "zh": "五萬", "grade": "Best",
     "ev": 2.4, "win_pct": 24.1, "deal_in_pct": 6.0,
     "distance_before": 2, "distance_after": 2, "ukeire": 17, "improves": [{ "tile": 18, "left": 3 }],
-    "waits": [{ "tile": 18, "left": 3, "faan": 4 }],      // only when the move leaves you ready
+    "waits": [{ "tile": 18, "left": 3, "faan": 4, "self_draw_only": false }],      // only when the move leaves you ready
     "danger": { "level": "low", "pct": 2.1, "reasons": ["Already in West's river"] },   // null unless a discard
     "chips": [{ "tone": "good", "text": "17 tiles improve you" }],
     "why": "Two or three plain sentences."
@@ -189,7 +189,8 @@ Chip tones are `good`, `warn`, `bad` and `info`. Danger and threat levels are `s
 Inaccuracy, Mistake and Blunder. `ev` is in chips for the hand, estimated by playouts over sampled hidden hands.
 Advice only ever uses what seat 0 can see.
 
-`review` replies `{ "accuracy_pct", "counts": { "Best": 12 }, "decisions": [{ "ply", "hand", "forced", "played", "best",
+`review` grades up to four moves per call, so the page stays responsive. Call it again until `pending` is 0. It replies
+`{ "pending", "accuracy_pct", "counts": { "Best": 12 }, "decisions": [{ "ply", "hand", "forced", "played", "best",
 "grade", "ev_loss", "why" }] }`. Forced moves do not count toward accuracy.
 
 `puzzle` is `{ "id", "title", "category", "level", "prompt", "hint", "solved" }`.

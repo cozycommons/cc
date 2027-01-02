@@ -1,0 +1,501 @@
+//! Advice for one decision: what each move does to the hand, what it risks, and what playouts say it earns.
+
+use crate::bots;
+use crate::plan::*;
+use crate::rng::Rng;
+use crate::rollout;
+use crate::score::*;
+use crate::shape::{Shape, Style, FAR};
+use crate::state::*;
+use crate::tiles::*;
+
+pub const NAMES: [&str; 4] = ["You", "Ah Fai", "Auntie Mei", "Uncle Keung"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Grade {
+    Best,
+    Good,
+    Inaccuracy,
+    Mistake,
+    Blunder,
+}
+
+impl Grade {
+    pub const ALL: [Grade; 5] = [Grade::Best, Grade::Good, Grade::Inaccuracy, Grade::Mistake, Grade::Blunder];
+
+    /// Grades a loss measured in standard wins of the mode.
+    fn of(loss: f64) -> Grade {
+        match loss {
+            l if l < 0.02 => Grade::Best,
+            l if l < 0.06 => Grade::Good,
+            l if l < 0.14 => Grade::Inaccuracy,
+            l if l < 0.30 => Grade::Mistake,
+            _ => Grade::Blunder,
+        }
+    }
+
+    /// Share of full marks, for the accuracy figure.
+    pub fn marks(self) -> f64 {
+        [1.0, 0.85, 0.5, 0.2, 0.0][self as usize]
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Wait {
+    pub tile: u8,
+    pub left: u8,
+    pub faan: u8,
+    /// Worth enough only when you draw it yourself.
+    pub self_draw_only: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Danger {
+    pub level: &'static str,
+    pub pct: f64,
+    pub reasons: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Move {
+    pub action: Action,
+    pub grade: Grade,
+    pub ev: f64,
+    pub win_pct: f64,
+    pub deal_in_pct: f64,
+    /// Tiles to a legal win, or `None` when no legal win is in reach.
+    pub before: Option<u8>,
+    pub after: Option<u8>,
+    pub improves: Vec<(u8, u8)>,
+    pub waits: Vec<Wait>,
+    pub danger: Option<Danger>,
+    pub chips: Vec<(&'static str, String)>,
+    pub why: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Plan {
+    pub en: String,
+    pub zh: String,
+    pub faan: u8,
+    pub legal: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Threat {
+    pub seat: usize,
+    pub ready_pct: f64,
+    pub level: &'static str,
+    pub suit: Option<usize>,
+    pub cues: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Advice {
+    pub distance: Option<u8>,
+    pub summary: String,
+    pub plan: Plan,
+    /// Best first.
+    pub moves: Vec<Move>,
+    pub opponents: Vec<Threat>,
+}
+
+impl Advice {
+    pub fn find(&self, action: Action) -> Option<&Move> {
+        self.moves.iter().find(|m| m.action == action)
+    }
+}
+
+pub fn action_text(h: &Hand, action: Action) -> (String, String) {
+    let both = |en: &str, zh: &str, t: u8| (format!("{en} {}", name_en(t)), format!("{zh}{}", name_zh(t)));
+    match action {
+        0..=33 => both("Discard", "打", action),
+        34..=67 => both("Concealed kong of", "暗槓", action - CONCEALED_KONG),
+        68..=101 => both("Add to the kong of", "加槓", action - ADDED_KONG),
+        SELF_DRAW => ("Win by self-draw".into(), "自摸".into()),
+        WIN => ("Win".into(), "食糊".into()),
+        PASS => ("Pass".into(), "過".into()),
+        PONG => both("Pong", "碰", h.offer),
+        KONG => both("Kong", "槓", h.offer),
+        FLOWER_WIN => ("Win with the flowers".into(), "花糊".into()),
+        _ => {
+            let low = h.offer - (action - CHOW_LOW);
+            let suit_en = SUIT_EN[suit(low)];
+            let r = rank(low) + 1;
+            (format!("Chow {r}-{}-{} {suit_en}", r + 1, r + 2), format!("上{}", name_zh(h.offer)))
+        }
+    }
+}
+
+pub fn name_plan(r: &Route, min_faan: u8) -> Plan {
+    let suit = (r.suits.count_ones() == 1).then(|| r.suits.trailing_zeros() as usize);
+    let (mut en, mut zh) = match r.kind {
+        Kind::SevenPairs => ("Seven Pairs".into(), "七對子".into()),
+        Kind::Orphans => ("Thirteen Orphans".into(), "十三么".into()),
+        Kind::Melds => match (suit, r.honors, r.style) {
+            _ if r.suits == 0 => ("All Honors".into(), "字一色".into()),
+            (Some(s), true, _) => (format!("Mixed One Suit in {}", SUIT_EN[s]), "混一色".to_string()),
+            (Some(s), false, _) => (format!("All One Suit in {}", SUIT_EN[s]), "清一色".into()),
+            (_, _, Style::Pungs) => ("All Pongs".into(), "對對糊".into()),
+            (_, _, Style::Chows) => ("All Chows".into(), "平糊".into()),
+            _ if r.forced != 0 => ("Value pongs".into(), "番牌".into()),
+            _ => ("The fastest hand".into(), "雞糊".into()),
+        },
+    };
+    if suit.is_some() && r.style != Style::Any {
+        let pungs = r.style == Style::Pungs;
+        en += if pungs { ", all pongs" } else { ", all chows" };
+        zh += if pungs { "對對糊" } else { "平糊" };
+    }
+    if r.forced != 0 {
+        let names: Vec<String> = (0..7).filter(|i| r.forced >> i & 1 == 1).map(|i| name_en(EAST + i)).collect();
+        en += &format!(" with {}", names.join(" and "));
+    }
+    Plan { en, zh, faan: r.faan, legal: r.faan >= min_faan }
+}
+
+/// The hand, melds and discard that an action leads to. Claims continue with the planner's best discard.
+fn outcome(h: &Hand, seat: usize, action: Action) -> Option<(Counts, Vec<Meld>)> {
+    let mut hand = h.hands[seat];
+    let mut melds = h.melds(seat).to_vec();
+    match action {
+        0..=33 => hand[action as usize] -= 1,
+        34..=67 => {
+            hand[(action - CONCEALED_KONG) as usize] = 0;
+            melds.push(Meld { kind: MeldKind::ConcealedKong, tile: action - CONCEALED_KONG, claimed: NONE, from: NONE });
+        }
+        68..=101 => hand[(action - ADDED_KONG) as usize] -= 1,
+        PASS => {}
+        PONG..=CHOW_HIGH => {
+            let (after, meld) = bots::after_claim(h, seat, action);
+            hand = after;
+            melds.push(meld);
+            if action != KONG {
+                let best = bots::best_discard(h, seat, &hand, &melds, &bots::style(3));
+                hand[best.action as usize] -= 1;
+            }
+        }
+        _ => return None,
+    }
+    Some((hand, melds))
+}
+
+/// Every unseen tile that wins, with what the win would be worth.
+pub fn waits(h: &Hand, seat: usize, hand: &Counts, melds: &[Meld], unseen: &Counts) -> Vec<Wait> {
+    let mut out = Vec::new();
+    for t in 0..KINDS as u8 {
+        if unseen[t as usize] == 0 || hand[t as usize] == 4 {
+            continue;
+        }
+        let mut full = *hand;
+        full[t as usize] += 1;
+        let worth = |self_draw| {
+            let ctx = WinContext {
+                self_draw,
+                seat_wind: h.seat_wind(seat),
+                round_wind: h.round_wind,
+                flowers: h.flowers[seat],
+                ..Default::default()
+            };
+            score(&full, melds, t, &ctx, &h.rules).filter(|s| s.raw >= h.rules.min_faan).map(|s| s.faan)
+        };
+        let left = unseen[t as usize];
+        if let Some(faan) = worth(false) {
+            out.push(Wait { tile: t, left, faan, self_draw_only: false });
+        } else if let Some(faan) = worth(true) {
+            out.push(Wait { tile: t, left, faan, self_draw_only: true });
+        }
+    }
+    out
+}
+
+/// Unseen tiles that bring a legal win one step closer.
+fn ukeire(o: &Outlook, hand: &Counts, now: u8) -> Vec<(u8, u8)> {
+    let shape = Shape::new(hand);
+    let mut hand = *hand;
+    let mut out = Vec::new();
+    for t in 0..KINDS as u8 {
+        if o.unseen[t as usize] == 0 || hand[t as usize] == 4 {
+            continue;
+        }
+        hand[t as usize] += 1;
+        let mut next = shape;
+        next.update(&hand, t);
+        if legal_distance(o, &hand, &next) < now {
+            out.push((t, o.unseen[t as usize]));
+        }
+        hand[t as usize] -= 1;
+    }
+    out
+}
+
+fn level(pct: f64) -> &'static str {
+    match pct {
+        p if p < 0.5 => "safe",
+        p if p < 3.0 => "low",
+        p if p < 7.0 => "medium",
+        _ => "high",
+    }
+}
+
+fn judge_danger(reads: &[Read], unseen: &Counts, t: u8) -> Danger {
+    let chance: Vec<f32> = reads.iter().map(|r| danger(r, unseen, t)).collect();
+    let pct = 100.0 * (1.0 - chance.iter().map(|c| 1.0 - *c as f64).product::<f64>());
+    let mut reasons = Vec::new();
+    let worst = (0..3).max_by(|&a, &b| chance[a].total_cmp(&chance[b])).unwrap();
+    let r = &reads[worst];
+    if let Some(s) = r.suit.filter(|&s| t < EAST && suit(t) == s && chance[worst] > 0.01) {
+        reasons.push(format!("{} is collecting {}", NAMES[r.seat], SUIT_EN[s]));
+    }
+    if reads.iter().all(|r| r.let_go >> t & 1 == 1) {
+        reasons.push("Everyone has just let this tile go".into());
+    } else {
+        for r in reads {
+            if r.river >> t & 1 == 1 {
+                reasons.push(format!("Already in {}'s river", NAMES[r.seat]));
+            }
+        }
+    }
+    if t >= EAST && unseen[t as usize] == 0 {
+        reasons.push("Every other copy is on the table".into());
+    } else if t >= EAST && unseen[t as usize] == 3 && r.ready > 0.3 {
+        reasons.push("Nobody has shown this honor yet".into());
+    }
+    if reasons.is_empty() {
+        reasons.push(if r.ready < 0.15 { "Nobody looks ready yet".into() } else { format!("{} may be ready", NAMES[r.seat]) });
+    }
+    Danger { level: level(pct), pct, reasons }
+}
+
+fn threat(h: &Hand, r: &Read) -> Threat {
+    const WORDS: [&str; 5] = ["No", "One", "Two", "Three", "Four"];
+    let open: Vec<&Meld> = h.melds(r.seat).iter().filter(|m| m.is_open()).collect();
+    let mut cues = Vec::new();
+    if let Some(s) = r.suit {
+        cues.push(format!("Every suited meld is {}", SUIT_EN[s]));
+    }
+    if !open.is_empty() {
+        cues.push(format!("{} exposed meld{}", WORDS[open.len()], if open.len() == 1 { "" } else { "s" }));
+    }
+    for m in &open {
+        if m.tile >= RED {
+            cues.push(format!("Holds a pong of {}", name_en(m.tile)));
+        }
+    }
+    let turns = h.discards().iter().filter(|d| d.seat as usize == r.seat).count();
+    if turns >= 12 {
+        cues.push("Late in the hand".into());
+    }
+    if h.liability(r.seat) == Some(0) {
+        cues.push("You would pay for this player's self-draw 包".into());
+    }
+    if cues.is_empty() {
+        cues.push("Nothing exposed yet".into());
+    }
+    let ready_pct = 100.0 * r.ready as f64;
+    let level = match ready_pct {
+        p if p < 8.0 => "safe",
+        p if p < 25.0 => "low",
+        p if p < 50.0 => "medium",
+        _ => "high",
+    };
+    Threat { seat: r.seat, ready_pct, level, suit: r.suit, cues }
+}
+
+fn steps(distance: Option<u8>) -> String {
+    match distance {
+        None => "No legal win is in reach.".into(),
+        Some(0) => "The hand is complete.".into(),
+        Some(1) => "You are ready 叫糊.".into(),
+        Some(2) => "1 step from ready.".into(),
+        Some(d) => format!("{} steps from ready.", d - 1),
+    }
+}
+
+/// Playouts per decision grow with `effort`. 1 suits live play.
+pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
+    let seat = h.to_move();
+    let legal = h.legal();
+    let unseen = h.unseen(seat);
+    let reach = |o: &Outlook, hand: &Counts| {
+        let d = legal_distance(o, hand, &Shape::new(hand));
+        (d < FAR).then_some(d)
+    };
+    let reads: Vec<Read> = (0..4).filter(|&s| s != seat).map(|s| read_opponent(h, s)).collect();
+    let after: Vec<Option<(Counts, Vec<Meld>, Outlook, Option<u8>)>> = legal
+        .iter()
+        .map(|&a| {
+            outcome(h, seat, a).map(|(hand, melds)| {
+                let o = Outlook::with(h, seat, &melds, unseen, brain(&h.rules));
+                let d = reach(&o, &hand);
+                (hand, melds, o, d)
+            })
+        })
+        .collect();
+    let before = if h.phase == Phase::Turn {
+        let complete = legal.iter().any(|&a| a == SELF_DRAW);
+        if complete { Some(0) } else { after.iter().flatten().filter_map(|a| a.3).min() }
+    } else if legal.contains(&WIN) {
+        Some(0)
+    } else {
+        reach(&Outlook::new(h, seat), &h.hands[seat])
+    };
+
+    let mut rng = Rng::from_seed(seed);
+    let (estimates, values) = rollout::judge(h, &legal, 6 * effort, &mut rng);
+    let unit = standard_win(&h.rules);
+    let best = values.iter().copied().fold(f64::MIN, f64::max);
+
+    let mut moves: Vec<Move> = Vec::with_capacity(legal.len());
+    for (i, &action) in legal.iter().enumerate() {
+        let e = &estimates[i];
+        let (mut improves, mut ready, mut left) = (Vec::new(), Vec::new(), Some(0));
+        if let Some((hand, melds, o, d)) = &after[i] {
+            left = *d;
+            improves = ukeire(o, hand, d.unwrap_or(FAR));
+            if *d == Some(1) {
+                ready = waits(h, seat, hand, melds, &unseen);
+            }
+        }
+        moves.push(Move {
+            action,
+            grade: Grade::of((best - values[i]) / unit),
+            ev: values[i],
+            win_pct: 100.0 * e.win_rate(),
+            deal_in_pct: 100.0 * e.deal_in_rate(),
+            before,
+            after: left,
+            improves,
+            waits: ready,
+            danger: (action < CONCEALED_KONG).then(|| judge_danger(&reads, &unseen, action)),
+            chips: Vec::new(),
+            why: String::new(),
+        });
+    }
+    moves.sort_by(|a, b| b.ev.total_cmp(&a.ev));
+    moves[0].grade = Grade::Best;
+    let plan = plan_after(h, seat, &legal, &after, moves[0].action);
+    for i in 0..moves.len() {
+        let (chips, why) = explain(h, &moves[i], &moves[0], &plan);
+        moves[i].chips = chips;
+        moves[i].why = why;
+    }
+    Advice { distance: before, summary: steps(before), plan, moves, opponents: reads.iter().map(|r| threat(h, r)).collect() }
+}
+
+/// Chips for a plain win in this mode, the yardstick for grades.
+pub fn standard_win(rules: &Rules) -> f64 {
+    if rules.casual {
+        16.0
+    } else {
+        [2.0, 2.0, 4.0, 8.0, 16.0][rules.min_faan.min(4) as usize]
+    }
+}
+
+fn plan_after(
+    h: &Hand,
+    seat: usize,
+    legal: &[Action],
+    after: &[Option<(Counts, Vec<Meld>, Outlook, Option<u8>)>],
+    action: Action,
+) -> Plan {
+    let i = legal.iter().position(|&a| a == action).unwrap();
+    let Some((hand, _, o, _)) = &after[i] else {
+        let (en, zh) = action_text(h, action);
+        let score = if action == FLOWER_WIN { flower_win(h.flowers[seat], &h.rules) } else { h.score_now(seat, action == SELF_DRAW).unwrap() };
+        return Plan { en, zh, faan: score.faan, legal: true };
+    };
+    let reading = read_closely(o, &o.routes(hand), hand, &Shape::new(hand));
+    name_plan(&reading.route, h.rules.min_faan)
+}
+
+fn explain(h: &Hand, m: &Move, best: &Move, plan: &Plan) -> (Vec<(&'static str, String)>, String) {
+    let mut chips: Vec<(&'static str, String)> = Vec::new();
+    let mut why: Vec<String> = Vec::new();
+    let is_best = m.action == best.action;
+    let tiles = total(&m.improves);
+    let min = h.rules.min_faan;
+    match m.action {
+        SELF_DRAW | WIN | FLOWER_WIN => {
+            chips.push(("good", "Ends the hand with a win".into()));
+            why.push("This wins now.".into());
+            if !is_best {
+                why.push("Playouts like waiting for a bigger hand a little more.".into());
+            }
+        }
+        _ => {
+            match (m.before, m.after) {
+                (_, None) => {
+                    chips.push(("bad", format!("No {min} faan hand in reach")));
+                    why.push(format!("After this, no hand worth {min} faan is in reach."));
+                }
+                (_, Some(1)) => {
+                    let left: u8 = m.waits.iter().map(|w| w.left).sum();
+                    let names: Vec<String> = m.waits.iter().take(4).map(|w| name_en(w.tile)).collect();
+                    chips.push(("good", format!("Ready on {left} tile{}", if left == 1 { "" } else { "s" })));
+                    why.push(format!("You are ready 叫糊, waiting for {}.", or_list(&names)));
+                    if !m.waits.is_empty() && m.waits.iter().all(|w| w.self_draw_only) {
+                        chips.push(("warn", "Self-draw only".into()));
+                        why.push(format!("The hand reaches {min} faan only if you draw the tile yourself."));
+                    }
+                }
+                (Some(b), Some(a)) if a > b => {
+                    chips.push(("bad", format!("{} step{} further away", a - b, if a - b == 1 { "" } else { "s" })));
+                    why.push("This breaks up part of the hand you need.".into());
+                }
+                (Some(b), Some(a)) => {
+                    if a < b {
+                        chips.push(("good", "One step closer".into()));
+                    }
+                    let tone = if tiles as f64 >= 0.9 * total(&best.improves) as f64 { "good" } else { "info" };
+                    chips.push((tone, format!("{tiles} tiles improve you")));
+                    why.push(format!("{} {tiles} unseen tiles move you forward.", steps(m.after)));
+                }
+                _ => {}
+            }
+            if is_best && m.after.is_some_and(|d| d > 1) {
+                let worth = if plan.legal { format!("worth at least {} faan", plan.faan) } else { format!("{} faan unless you draw the last tile", plan.faan) };
+                chips.push(("info", plan.en.clone()));
+                why.push(format!("It aims for {} ({}), {worth}.", lower_first(&plan.en), plan.zh));
+            }
+        }
+    }
+    if let Some(d) = &m.danger {
+        match d.level {
+            "high" => chips.push(("bad", "High danger".into())),
+            "medium" => chips.push(("warn", "Some danger".into())),
+            "safe" if best.deal_in_pct > 8.0 => chips.push(("good", "Safe tile".into())),
+            _ => {}
+        }
+        if matches!(d.level, "high" | "medium") || d.level == "safe" && best.deal_in_pct > 8.0 {
+            why.push(format!("{}.", d.reasons[0]));
+        }
+    }
+    if !is_best && matches!(m.grade, Grade::Inaccuracy | Grade::Mistake | Grade::Blunder) {
+        let (label, _) = action_text(h, best.action);
+        let gap = m.ev - best.ev;
+        let reason = if m.deal_in_pct > best.deal_in_pct + 4.0 {
+            "and deals in less often"
+        } else if m.win_pct + 3.0 < best.win_pct {
+            "and wins more often"
+        } else {
+            "for the same risk"
+        };
+        why.push(format!("{label} earns {:.1} more chips on average {reason}.", -gap));
+    }
+    why.truncate(3);
+    (chips, why.join(" "))
+}
+
+fn or_list(names: &[String]) -> String {
+    match names {
+        [] => "a tile nobody can give you".into(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} or {last}", first.join(", ")),
+    }
+}
+
+/// Keeps proper names of hands but lets "The fastest hand" sit inside a sentence.
+fn lower_first(text: &str) -> String {
+    text.replacen("The fastest", "the fastest", 1).replacen("Value pongs", "value pongs", 1)
+}

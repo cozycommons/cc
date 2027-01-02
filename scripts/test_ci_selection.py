@@ -51,7 +51,7 @@ class SelectionTests(unittest.TestCase):
             "scripts/offsite-backup.py", "scripts/offsite-backup-run.sh", "scripts/test_new_ops.py",
             "scripts/test_ghcr_deploy.py", "scripts/test_vps_watch.py", "scripts/scan-dependencies.sh",
             "projects/tetris-engine/src/lib.rs", "projects/monopoly-deal/Cargo.toml", "projects/loop/main.js",
-            "projects/vpn/gateway.py",
+            "projects/vpn/gateway.py", "projects/cozy-mahjong/src/lib.rs",
         ]:
             with self.subTest(path=path):
                 plan = ci.select([path], TEST_FILES)

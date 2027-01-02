@@ -1,0 +1,112 @@
+//! Bots must be legal, repeatable, and blind to hidden tiles.
+
+use cozy_mahjong::bots::{self, choose};
+use cozy_mahjong::puzzles;
+use cozy_mahjong::rng::Rng;
+use cozy_mahjong::rollout::imagine;
+use cozy_mahjong::score::*;
+use cozy_mahjong::state::*;
+
+fn rules() -> [Rules; 4] {
+    [
+        Rules::CLASSIC,
+        Rules::CASUAL,
+        Rules { flowers: false, seven_pairs: true, min_faan: 1, ..Rules::CLASSIC },
+        Rules { flowers: false, multi_win: false, ..Rules::CASUAL },
+    ]
+}
+
+/// Everything about the table that `seat` is allowed to know.
+fn view(h: &Hand, seat: usize) -> String {
+    let melds: Vec<String> = (0..4)
+        .map(|s| {
+            let hide = |m: &Meld| s != seat && m.kind == MeldKind::ConcealedKong;
+            h.melds(s).iter().map(|m| if hide(m) { "hidden".into() } else { format!("{m:?}") }).collect()
+        })
+        .collect();
+    format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?} {} {:?} {:?} {:?}",
+        h.hands[seat],
+        melds,
+        h.discards(),
+        h.flowers,
+        h.phase,
+        h.offer,
+        h.wall_left(),
+        h.chips,
+        h.to_move(),
+        h.legal().to_vec()
+    )
+}
+
+#[test]
+fn sampled_worlds_agree_with_what_the_player_sees() {
+    for (i, rules) in rules().into_iter().enumerate() {
+        for seed in 0..25 {
+            let mut rng = Rng::from_seed(seed);
+            let mut h = Hand::deal(rules, 0, 1, &mut rng, &mut ());
+            while !h.is_over() {
+                let seat = h.to_move();
+                let world = imagine(&h, seat, &mut rng);
+                assert_eq!(view(&world, seat), view(&h, seat), "rules {i} seed {seed}");
+                assert_eq!(world.census(), h.census());
+                assert_eq!(world.unseen(seat), h.unseen(seat));
+                let style = bots::style((seed % 4) as usize);
+                h.apply(choose(&h, &style, &mut rng), &mut ());
+            }
+        }
+    }
+}
+
+#[test]
+fn no_bot_reacts_to_hidden_tiles() {
+    for rules in rules() {
+        for seed in 100..120 {
+            let mut rng = Rng::from_seed(seed);
+            let mut h = Hand::deal(rules, 0, 0, &mut rng, &mut ());
+            let mut step = 0;
+            while !h.is_over() {
+                let seat = h.to_move();
+                let world = imagine(&h, seat, &mut rng);
+                step += 1;
+                for style in (0..4).map(bots::style).chain([bots::QUICK]) {
+                    let pick = |h: &Hand| choose(h, &style, &mut Rng::from_seed(step));
+                    assert_eq!(pick(&h), pick(&world), "{}", view(&h, seat));
+                }
+                if step % 16 == 0 {
+                    let pick = |h: &Hand| bots::choose_by_search(h, 2, 3, &mut Rng::from_seed(step));
+                    assert_eq!(pick(&h), pick(&world), "search\n{}", view(&h, seat));
+                }
+                h.apply(choose(&h, &bots::style(3), &mut rng), &mut ());
+            }
+        }
+    }
+}
+
+#[test]
+fn bots_only_play_legal_actions() {
+    for rules in rules() {
+        for tier in 0..5 {
+            for seed in 0..40 {
+                let mut rng = Rng::from_seed(seed);
+                let mut h = Hand::deal(rules, 0, 0, &mut rng, &mut ());
+                while !h.is_over() {
+                    let action = choose(&h, &bots::style(tier), &mut rng);
+                    assert!(h.legal().contains(&action), "tier {tier} seed {seed} played {action}");
+                    h.apply(action, &mut ());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn puzzles_are_legal_positions() {
+    for p in puzzles::ALL {
+        let h = p.position();
+        assert_eq!(h.to_move(), 0, "{}", p.id);
+        assert!(h.census().iter().take(34).all(|&n| n == 4), "{}", p.id);
+        let legal = h.legal();
+        assert!(p.answers.iter().all(|a| legal.contains(a)) && legal.len() > p.answers.len(), "{}", p.id);
+    }
+}

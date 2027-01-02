@@ -140,6 +140,26 @@ items! {
     EightFlowers, "eight_flowers", "大花糊", "daai6 faa1 wu2", "Eight Flowers";
 }
 
+impl Item {
+    /// Faan for one of these, as in the table of RULES_SPEC.md.
+    pub fn worth(self) -> u8 {
+        use Item::*;
+        match self {
+            Chicken => 0,
+            FlowerSet => 2,
+            AllPungs | MixedSuit | SevenFlowers => 3,
+            SevenPairs => 4,
+            SmallDragons => 5,
+            SmallWinds => 6,
+            PureSuit => 7,
+            BigDragons | DoubleKong | EightFlowers => 8,
+            AllHonors | AllTerminals | ConcealedPungs | NineGates => 10,
+            BigWinds | ThirteenOrphans | AllKongs | Heavenly | Earthly => 13,
+            _ => 1,
+        }
+    }
+}
+
 /// Everything about the win except the tiles in hand.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct WinContext {
