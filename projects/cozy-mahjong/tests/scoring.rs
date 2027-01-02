@@ -196,3 +196,31 @@ fn the_cap_limits_pay() {
     assert!(s.limit && s.faan == 8 && s.raw > 8);
     assert_eq!(payments(&s, 0, Some(1), None, &rules), [64, -64, 0, 0]);
 }
+
+#[test]
+fn terminals_and_honors_needs_both_kinds() {
+    // All honors adds up to 10 faan here, so the limit hand does not replace it.
+    let east = WinContext { seat_wind: 0, ..plain() };
+    let melds = [pong("RRR"), pong("GGG"), pong("EEE"), pong("NNN")];
+    check("BB", &melds, "B", east, full(), 10, &[SmallDragons, AllPungs, SeatWind, RoundWind]);
+    let melds = [pong("111m"), pong("999p"), pong("RRR"), pong("WWW")];
+    check("99m", &melds, "9m", plain(), full(), 5, &[RedDragon, AllPungs, MixedTerminals]);
+}
+
+#[test]
+fn classic_pays_by_the_table() {
+    let flush = [pong("111m"), pong("222m"), pong("555m")];
+    for (hand, faan, pay) in [("789m 99m", 7, 48), ("888m 99m", 10, 128), ("888m SS", 6, 32), ("RRR 99m", 7, 48), ("RRR BB", 7, 48)] {
+        let s = score(&counts(&parse(hand)), &flush, *parse(hand).last().unwrap(), &plain(), &full()).unwrap();
+        assert_eq!((s.faan, payments(&s, 0, Some(1), None, &full())), (faan, [pay, -pay, 0, 0]), "{hand}");
+    }
+}
+
+#[test]
+fn casual_doubles_a_capped_hand() {
+    let rules = Rules { max_faan: 8, ..Rules::CASUAL };
+    let s = worth(("RR 555p", &[pong("GGG"), pong("BBB"), pong("WWW")]), plain(), rules);
+    assert!(s.limit);
+    assert_eq!(payments(&s, 0, Some(1), None, &rules), [80, -80, 0, 0]);
+    assert_eq!(payments(&s, 0, None, None, &rules), [120, -40, -40, -40]);
+}

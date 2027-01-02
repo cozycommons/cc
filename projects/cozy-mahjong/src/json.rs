@@ -46,13 +46,6 @@ impl JsonVal {
         }
     }
 
-    pub fn as_u64(&self) -> Option<u64> {
-        match self {
-            JsonVal::Num(n) if *n >= 0.0 && n.is_finite() => Some(*n as u64),
-            _ => None,
-        }
-    }
-
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             JsonVal::Num(n) => Some(*n),
@@ -94,10 +87,6 @@ impl JsonVal {
 
     pub fn get_str(&self, key: &str) -> Option<&str> {
         self.get(key).and_then(JsonVal::as_str)
-    }
-
-    pub fn get_u64(&self, key: &str) -> Option<u64> {
-        self.get(key).and_then(JsonVal::as_u64)
     }
 
     pub fn get_array(&self, key: &str) -> Option<&[JsonVal]> {

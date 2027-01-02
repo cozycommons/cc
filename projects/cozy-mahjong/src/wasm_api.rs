@@ -1,6 +1,6 @@
 //! The browser bridge: JSON requests in, JSON replies out. ARCHITECTURE.md holds the contract.
 
-use crate::bots::{self, TIERS};
+use crate::bots::{self, RATINGS, TIERS};
 use crate::coach::{self, action_text, Advice, Grade, NAMES};
 use crate::game::Match;
 use crate::json::{json_f64, json_str, parse_json, JsonVal};
@@ -594,7 +594,10 @@ impl Engine {
         format!(
             r#"{{"ok":true,"version":"{}","tiers":{},"tiles":{},"faan":{},"model_loaded":{}}}"#,
             env!("CARGO_PKG_VERSION"),
-            list(TIERS.map(json_str)),
+            list((0..TIERS.len()).map(|t| {
+                let [classic, casual] = RATINGS.map(|r| r[t]);
+                format!(r#"{{"name":{},"ratings":{{"classic":{classic},"casual":{casual}}}}}"#, json_str(TIERS[t]))
+            })),
             list(tiles),
             list(faan),
             bots::model_loaded()
@@ -630,7 +633,7 @@ impl Engine {
         if rated && mode == Mode::Watch {
             return Err("a watched game cannot be rated".into());
         }
-        let seed = req.get("seed").and_then(JsonVal::as_f64).unwrap_or(1.0);
+        let seed = req.get("seed").map_or(Some(1.0), JsonVal::as_f64).ok_or("seed must be a number")?;
         if !(0.0..9_007_199_254_740_992.0).contains(&seed) || seed.fract() != 0.0 {
             return Err("seed must be a whole number below 2^53".into());
         }
@@ -809,12 +812,13 @@ impl Engine {
     }
 
     fn branch_from(&mut self, req: &JsonVal) -> Reply {
-        let ply = req.get_u64("ply").ok_or("missing ply")? as u32;
+        let ply = req.get("ply").and_then(JsonVal::as_f64).ok_or("missing ply")?;
         let s = self.session.as_ref().filter(|s| s.mode == Mode::Play).or(self.parked.as_ref()).ok_or("no game yet")?;
         if s.secret() {
             return Err("branches open when the rated match ends".into());
         }
-        let r = s.history.iter().find(|r| r.ply == ply).ok_or("no such move")?;
+        let r = s.history.iter().find(|r| r.ply as f64 == ply).ok_or("no such move")?;
+        let ply = r.ply;
         if r.before.hand_no == s.game.hand_no && !s.game.hand.is_over() && !s.resigned {
             return Err("finish the hand before replaying it".into());
         }

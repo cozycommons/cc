@@ -2,9 +2,10 @@
 
 use crate::bots::{self, Style, QUICK};
 use crate::features::{observe, GLOBALS, PLANES};
+use crate::net::CANDIDATES;
 use crate::plan::{brain, legal_distance, Outlook};
 use crate::rng::Rng;
-use crate::rollout;
+use crate::rollout::{self, Estimate};
 use crate::score::Rules;
 use crate::shape::Shape;
 use crate::state::*;
@@ -13,14 +14,15 @@ use std::io::{BufWriter, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
+/// Room for the candidates of one decision.
 pub const MOST_LEGAL: usize = 24;
 /// Bytes per decision.
-pub const ROW: usize = PLANES * KINDS + GLOBALS + MOST_LEGAL * 5 + 20;
+pub const ROW: usize = PLANES * KINDS + GLOBALS + MOST_LEGAL * 13 + 20;
 
 pub struct Job {
     pub first_seed: u64,
     pub deals: u64,
-    /// Playout worlds per action in the first round.
+    /// Playout worlds per action.
     pub worlds: usize,
     /// Share of decisions that get playout labels.
     pub share: f32,
@@ -69,18 +71,22 @@ fn play(seed: u64, job: &Job, out: &mut Vec<u8>) -> u64 {
         let seat = h.to_move();
         let legal = h.legal();
         let action = bots::choose(&h, &styles[seat], &mut rng);
-        if legal.len() > 1 && legal.len() <= MOST_LEGAL {
+        let candidates = bots::shortlist(&h, &legal, CANDIDATES);
+        if bots::obvious(&legal).is_none() && candidates.len() > 1 && candidates.len() <= MOST_LEGAL {
             let o = observe(&h);
             let mut bytes = Vec::with_capacity(ROW);
             o.planes.iter().for_each(|p| bytes.extend_from_slice(p));
             bytes.extend_from_slice(&o.globals);
-            let values = if rng.next_f32() < job.share {
-                rollout::judge(&h, &legal, job.worlds, &mut rng).1
-            } else {
-                vec![f64::NAN; legal.len()]
-            };
-            (0..MOST_LEGAL).for_each(|i| bytes.push(legal.get(i).copied().unwrap_or(255)));
-            (0..MOST_LEGAL).for_each(|i| bytes.extend_from_slice(&(values.get(i).map_or(f32::NAN, |&v| v as f32)).to_le_bytes()));
+            (0..MOST_LEGAL).for_each(|i| bytes.push(candidates.get(i).copied().unwrap_or(255)));
+            // Chips above the planner's favorite: measured, its standard error, and what the planner expects.
+            let labeled = rng.next_f32() < job.share;
+            let found = if labeled { rollout::compare(&h, &candidates, job.worlds, &mut rng) } else { Vec::new() };
+            for field in [|e: &Estimate, _: &Hand| e.mean_gain(), |e: &Estimate, h: &Hand| e.gain_error(h), |e: &Estimate, _: &Hand| e.planned] {
+                for i in 0..MOST_LEGAL {
+                    let e = candidates.get(i).and_then(|a| found.iter().find(|e| e.action == *a));
+                    bytes.extend_from_slice(&(e.map_or(f32::NAN, |e| field(e, &h) as f32)).to_le_bytes());
+                }
+            }
             bytes.extend_from_slice(&seed.to_le_bytes());
             bytes.push(action);
             bytes.push(h.wall_left());

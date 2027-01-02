@@ -3,6 +3,7 @@
 use crate::net::Net;
 use crate::plan::*;
 use crate::rng::Rng;
+use crate::rollout;
 use crate::score::*;
 use crate::shape::Shape;
 use crate::state::*;
@@ -11,35 +12,36 @@ use std::sync::OnceLock;
 
 pub const TIERS: [&str; 5] = ["Beginner", "Casual", "Intermediate", "Tactical", "Neural AI"];
 
-/// Picks between the most promising actions by playouts. `first_round` worlds for each, then more for the best.
-pub fn choose_by_search(h: &Hand, first_round: usize, most: usize, rng: &mut Rng) -> Action {
+/// Measured with `mj-arena ladder`, Classic and Casual. Beginner is 1000 by definition.
+pub const RATINGS: [[u16; 5]; 2] = [[1000, 1200, 1400, 1500, 1500], [1000, 1200, 1400, 1500, 1500]];
+
+/// Lets playouts settle it between the planner's favorites.
+pub fn choose_by_search(h: &Hand, worlds: usize, most: usize, rng: &mut Rng) -> Action {
     let legal = h.legal();
-    if legal.len() == 1 || matches!(legal[0], SELF_DRAW | WIN) {
-        return legal[0];
+    if let Some(only) = obvious(&legal) {
+        return only;
     }
-    let seat = h.to_move();
-    let candidates = shortlist(h, seat, &legal, most);
-    if candidates.len() == 1 {
-        return candidates[0];
-    }
-    pick_by_playouts(h, &candidates, first_round, rng)
+    rollout::search(h, &shortlist(h, &legal, most), worlds, rng)[0].action
 }
 
-pub fn pick_by_playouts(h: &Hand, candidates: &[Action], first_round: usize, rng: &mut Rng) -> Action {
-    let (_, values) = crate::rollout::judge(h, candidates, first_round, rng);
-    let best = (0..candidates.len()).max_by(|&a, &b| values[a].total_cmp(&values[b])).unwrap();
-    candidates[best]
+/// The only legal action, or a win: nobody passes one up.
+pub fn obvious(legal: &[Action]) -> Option<Action> {
+    if legal.len() == 1 { Some(legal[0]) } else { legal.iter().copied().find(|&a| is_win(a)) }
 }
 
-/// The actions worth a closer look, best first by the tier 3 planner.
-pub fn shortlist(h: &Hand, seat: usize, legal: &[Action], most: usize) -> Vec<Action> {
+pub fn is_win(action: Action) -> bool {
+    matches!(action, SELF_DRAW | WIN)
+}
+
+/// The legal actions without the discards that the tier 3 planner ranks below its first `most`.
+pub fn shortlist(h: &Hand, legal: &[Action], most: usize) -> Vec<Action> {
     if h.phase != Phase::Turn {
         return legal.to_vec();
     }
-    let mut out: Vec<Action> =
-        rank_discards(h, seat, &h.hands[seat], h.melds(seat), &style(3)).iter().take(most).map(|c| c.action).collect();
-    out.extend(legal.iter().copied().filter(|&a| a >= CONCEALED_KONG));
-    out
+    let seat = h.to_move();
+    let ranked = rank_discards(h, seat, &h.hands[seat], h.melds(seat), &style(3));
+    let weak: Vec<Action> = ranked.iter().skip(most).map(|c| c.action).collect();
+    legal.iter().copied().filter(|a| !weak.contains(a)).collect()
 }
 
 /// How a bot weighs its options.
@@ -98,19 +100,50 @@ pub const QUICK: Style = Style { plans: true, counts_tiles: false, defends: true
 
 pub fn choose(h: &Hand, style: &Style, rng: &mut Rng) -> Action {
     let legal = h.legal();
-    if legal.len() == 1 {
-        return legal[0];
+    if let Some(only) = obvious(&legal) {
+        return only;
     }
-    if let Some(&win) = legal.iter().find(|&&a| a == SELF_DRAW || a == WIN) {
-        return win;
+    if h.phase == Phase::Turn && style.slips > 0.0 && rng.next_f32() < style.slips {
+        let discards: Vec<Action> = legal.iter().copied().filter(|&a| a < CONCEALED_KONG).collect();
+        return discards[rng.gen_range(discards.len())];
     }
-    let seat = h.to_move();
-    if h.phase == Phase::Turn {
-        turn(h, seat, &legal, style, rng)
-    } else {
-        claim(h, seat, &legal, style)
-    }
+    favorite(&legal, &rate(h, &legal, style))
 }
+
+/// The action with the highest value. Ties go to passing, then to a kong.
+pub fn favorite(legal: &[Action], values: &[f32]) -> Action {
+    let order = |a: Action| (a == PASS, a);
+    let best = (0..legal.len()).max_by(|&i, &j| values[i].total_cmp(&values[j]).then(order(legal[i]).cmp(&order(legal[j]))));
+    legal[best.expect("a legal action")]
+}
+
+/// What a planner thinks each legal action is worth, in its own units. Wins are infinitely good.
+pub fn rate(h: &Hand, legal: &[Action], style: &Style) -> Vec<f32> {
+    let seat = h.to_move();
+    let mut out = vec![f32::INFINITY; legal.len()];
+    if h.phase == Phase::Turn {
+        for c in rank_discards(h, seat, &h.hands[seat], h.melds(seat), style) {
+            if let Some(i) = legal.iter().position(|&a| a == c.action) {
+                out[i] = c.value;
+            }
+        }
+        for (i, &a) in legal.iter().enumerate().filter(|(_, &a)| a >= CONCEALED_KONG && !is_win(a)) {
+            out[i] = if a == FLOWER_WIN { FLOWERS_WORTH } else { worth_after_own_kong(h, seat, a, style) };
+        }
+    } else {
+        let calm = Style { defends: false, ..*style };
+        for (i, &a) in legal.iter().enumerate().filter(|(_, &a)| !is_win(a)) {
+            out[i] = worth_after(h, seat, a, &calm);
+            if a == PASS && style.plans {
+                out[i] *= style.brain(h).claim_at();
+            }
+        }
+    }
+    out
+}
+
+/// Planner value a hand must promise before seven flowers are worth playing on with.
+const FLOWERS_WORTH: f32 = 20.0;
 
 /// Small preference for keeping tiles that connect, used to order equal discards.
 fn links(hand: &Counts, unseen: &Counts, t: u8) -> f32 {
@@ -178,6 +211,11 @@ pub fn rank_discards(h: &Hand, seat: usize, hand: &Counts, melds: &[Meld], style
         shape.update(&left, t);
         let reading = read(&o, &routes, &left, &shape);
         let mut value = if style.plans { reading.value } else { plain_value(&o, &left, &shape) };
+        if style.plans && !style.counts_tiles && reading.distance == 1 {
+            // Even the fast player knows a good wait from a bad one.
+            let helpful = total(&improving(&o, &reading.route, &left, &shape));
+            value += o.worth_with(&reading.route, 1, helpful) - o.worth(&reading.route, 1);
+        }
         let scale = if style.plans { value.max(0.02) * 0.004 } else { 0.01 };
         value -= scale * links(hand, &o.unseen, t);
         // A hand that will not win still pays for what it throws.
@@ -197,37 +235,25 @@ pub fn rank_discards(h: &Hand, seat: usize, hand: &Counts, melds: &[Meld], style
             left[option.action as usize] += 1;
         }
         options[..n].sort_by(|a, b| b.0.value.total_cmp(&a.0.value));
+        // The rest only had a rough look, which flatters. They stay behind.
+        let limit = options[n - 1].0.value;
+        options[n..].iter_mut().for_each(|o| o.0.value = o.0.value.min(limit - 1e-4));
     }
     options.into_iter().map(|(o, _)| o).collect()
 }
 
-fn turn(h: &Hand, seat: usize, legal: &[Action], style: &Style, rng: &mut Rng) -> Action {
-    if style.slips > 0.0 && rng.next_f32() < style.slips {
-        let discards: Vec<Action> = legal.iter().copied().filter(|&a| a < CONCEALED_KONG).collect();
-        return discards[rng.gen_range(discards.len())];
+fn worth_after_own_kong(h: &Hand, seat: usize, action: Action, style: &Style) -> f32 {
+    let mut after = h.hands[seat];
+    let mut melds = h.melds(seat).to_vec();
+    if action < ADDED_KONG {
+        let t = action - CONCEALED_KONG;
+        after[t as usize] = 0;
+        melds.push(Meld { kind: MeldKind::ConcealedKong, tile: t, claimed: NONE, from: NONE });
+    } else {
+        after[(action - ADDED_KONG) as usize] -= 1;
     }
-    let hand = &h.hands[seat];
-    let discard = best_discard(h, seat, hand, h.melds(seat), style);
-    if legal.contains(&FLOWER_WIN) && discard.value < 20.0 {
-        return FLOWER_WIN;
-    }
-    for &a in legal.iter().filter(|a| (CONCEALED_KONG..SELF_DRAW).contains(*a)) {
-        let mut after = *hand;
-        let mut melds = h.melds(seat).to_vec();
-        if a < ADDED_KONG {
-            let t = a - CONCEALED_KONG;
-            after[t as usize] = 0;
-            melds.push(Meld { kind: MeldKind::ConcealedKong, tile: t, claimed: NONE, from: NONE });
-        } else {
-            after[(a - ADDED_KONG) as usize] -= 1;
-        }
-        let value = value_of(h, seat, &after, &melds, style);
-        // The replacement tile is a free draw.
-        if value >= discard.value * 0.98 {
-            return a;
-        }
-    }
-    discard.action
+    // The replacement tile is a free draw.
+    value_of(h, seat, &after, &melds, style) * 1.02
 }
 
 /// The value of a hand waiting for its next tile.
@@ -280,17 +306,4 @@ fn worth_after(h: &Hand, seat: usize, action: Action, calm: &Style) -> f32 {
     } else {
         best_discard(h, seat, &hand, &melds, calm).value
     }
-}
-
-fn claim(h: &Hand, seat: usize, legal: &[Action], style: &Style) -> Action {
-    let calm = Style { defends: false, ..*style };
-    let now = worth_after(h, seat, PASS, &calm);
-    let mut best = Choice { action: PASS, value: if style.plans { now * style.brain(h).claim_at() } else { now } };
-    for &action in legal.iter().filter(|&&a| a != PASS) {
-        let value = worth_after(h, seat, action, &calm);
-        if value > best.value {
-            best = Choice { action, value };
-        }
-    }
-    best.action
 }

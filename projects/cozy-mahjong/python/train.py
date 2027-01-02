@@ -5,7 +5,6 @@ python train.py run --train gen0_*.mjds --val val.mjds --steps 30000 --minutes 1
 
 import argparse
 import glob
-import itertools
 import json
 import os
 import time
@@ -13,52 +12,54 @@ import time
 import torch
 import torch.nn.functional as F
 
-from data import ACTIONS, load, permute_suits
+from data import ACTIONS, load
 from model import Net
 
-UNIT = (8.0, 16.0)  # chips of a standard win, Classic and Casual, as in src/net.rs
+UNIT = (8.0, 16.0)  # chips of a standard win, Classic and Casual, as `unit` in src/net.rs
 
 
 def unpack(out, batch):
+    """Scores in standard wins: what the planner expects plus the network's correction."""
+    unit = torch.tensor(UNIT, device=out.device)[batch["casual"].long()]
     legal = batch["legal"].long()
     real = legal < ACTIONS
-    scores = out[:, :ACTIONS].float().gather(1, legal.clamp(max=ACTIONS - 1)).masked_fill(~real, -1e9)
-    return scores, real, out[:, ACTIONS:].float()
+    labeled = ~batch["gain"][:, 0].isnan()
+    correction = out[:, :ACTIONS].float().gather(1, legal.clamp(max=ACTIONS - 1))
+    planned = batch["planned"].nan_to_num(0) / unit[:, None]
+    return (planned + correction).masked_fill(~real, -1e9), planned, real, labeled, unit, out[:, ACTIONS:].float()
 
 
-def targets(batch, real, sharpness):
-    """Turns playout values into odds: a move `1/sharpness` of a standard win worse is e times less likely."""
-    unit = torch.tensor(UNIT, device=real.device)[batch["casual"].long()]
-    labeled = ~batch["values"][:, 0].isnan()
-    values = batch["values"].nan_to_num(0) / unit[:, None]
-    return labeled, values, F.softmax((values * sharpness).masked_fill(~real, -1e9), 1), batch["chips"] / unit
-
-
-def losses(out, batch, sharpness):
-    scores, real, rest = unpack(out, batch)
-    labeled, _, goal, chips = targets(batch, real, sharpness)
-    policy = -(goal * F.log_softmax(scores, 1)).masked_fill(~real, 0).sum(1)
-    policy = (policy * labeled).sum() / labeled.sum().clamp(min=1)
+def losses(out, batch, floor):
+    scores, planned, real, labeled, unit, rest = unpack(out, batch)
+    # Every action is measured against the planner's favorite in the same worlds, so compare the scores the same way.
+    lead = planned.masked_fill(~real, -1e9).argmax(1, keepdim=True)
+    gain = batch["gain"].nan_to_num(0) / unit[:, None]
+    error = batch["error"].nan_to_num(1e3) / unit[:, None]
+    others = (real & labeled[:, None]).scatter(1, lead, False)
+    # Noisy labels count less. The floor keeps a few quiet ones from taking over.
+    weight = others / (error**2 + floor**2)
+    miss = scores - scores.gather(1, lead) - gain
+    policy = (weight * miss.masked_fill(~others, 0) ** 2).sum() / weight.sum().clamp(min=1e-9)
     odds = F.binary_cross_entropy_with_logits
     win, deal_in = odds(rest[:, 0], batch["win"].float()), odds(rest[:, 1], batch["deal_in"].float())
-    value = F.huber_loss(rest[:, 2], chips)
+    value = F.huber_loss(rest[:, 2], batch["chips"] / unit)
     ready = odds(rest[:, 3:], batch["ready"].float())
-    return policy + 0.3 * win + 0.3 * deal_in + 0.1 * value + 0.2 * ready, policy
+    return policy + 0.1 * (0.3 * win + 0.3 * deal_in + 0.1 * value + 0.2 * ready), policy
 
 
 @torch.no_grad()
-def evaluate(net, val, sharpness, base):
-    """Regret is what the favorite move gives up against the best label, in standard wins."""
-    outs = [net(val["planes"][i:i + 4096], val["globals"][i:i + 4096]) for i in range(0, len(val["planes"]), 4096)]
-    scores, real, rest = unpack(torch.cat(outs), val)
-    labeled, values, goal, _ = targets(val, real, sharpness)
-    best = values.masked_fill(~real, -1e9).amax(1)
-    regret = (best - values.gather(1, scores.argmax(1, keepdim=True))[:, 0])[labeled]
-    report = {
-        "policy": -(goal * F.log_softmax(scores, 1)).masked_fill(~real, 0).sum(1)[labeled].mean().item(),
-        "regret": regret.mean().item(),
-        "agree": (regret <= 1e-6).float().mean().item(),
-    }
+def evaluate(net, val, floor, base):
+    """`gain` is what the network's choices add to the planner's per decision, in chips. Its choices never saw these
+    playouts, so the average is fair. `gain_low` is two standard errors below."""
+    outs = torch.cat([net(val["planes"][i:i + 4096], val["globals"][i:i + 4096]) for i in range(0, len(val["planes"]), 4096)])
+    scores, _, _, labeled, _, rest = unpack(outs, val)
+    gain = val["gain"].gather(1, scores.argmax(1, keepdim=True))[:, 0]
+    report = {"fit": losses(outs, val, floor)[1].item()}
+    for mode, name in enumerate(("classic", "casual")):
+        g = gain[labeled & (val["casual"] == mode)]
+        report[f"{name}_gain"] = g.mean().item()
+        report[f"{name}_gain_low"] = (g.mean() - 2 * g.std() / len(g) ** 0.5).item()
+        report[f"{name}_changed"] = (g != 0).float().mean().item()
     for i, name in enumerate(("win", "deal_in")):
         truth = val[name].float()
         report[f"{name}_brier"] = (rest[:, i].sigmoid() - truth).square().mean().item()
@@ -83,7 +84,7 @@ def main():
     a.add_argument("--steps", type=int, default=30000)
     a.add_argument("--batch", type=int, default=2048)
     a.add_argument("--lr", type=float, default=1.5e-3)
-    a.add_argument("--sharpness", type=float, default=12.0)
+    a.add_argument("--floor", type=float, default=0.15, help="smallest label error that still earns more weight")
     a.add_argument("--minutes", type=float, default=18)
     a.add_argument("--start", help="checkpoint of an earlier generation")
     a.add_argument("--player", default="", help="stop as soon as this file appears")
@@ -110,7 +111,6 @@ def main():
         ema.load_state_dict(saved["ema"])
         opt.load_state_dict(saved["opt"])
         step, best = saved["step"], saved["best"]
-    orders = list(itertools.permutations(range(3)))
     print(f"{len(train['planes'])} train, {len(val['planes'])} val, {sum(p.numel() for p in net.parameters())} weights, from step {step}", flush=True)
 
     def save(path):
@@ -122,10 +122,10 @@ def main():
             warm = min(1.0, (step + 1) / 500)
             group["lr"] = a.lr * warm * (0.02 + 0.98 * 0.5 * (1 + torch.cos(torch.tensor(step / a.steps * 3.14159265)).item()))
         rows = torch.randint(len(train["planes"]), (a.batch,), device=device)
-        batch = permute_suits({k: v[rows] for k, v in train.items()}, orders[step % 6])
+        batch = {k: v[rows] for k, v in train.items()}
         with torch.autocast(device, dtype=torch.bfloat16, enabled=device == "cuda"):
             out = net(batch["planes"], batch["globals"])
-        loss, _ = losses(out, batch, a.sharpness)
+        loss, _ = losses(out, batch, a.floor)
         opt.zero_grad(set_to_none=True)
         loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
@@ -138,9 +138,9 @@ def main():
                 e.lerp_(p, 0.001 if step > 1000 else 0.02)
         stop = time.time() - clock > 60 * a.minutes or bool(a.player) and step % 50 == 0 and os.path.exists(a.player)
         if step % 1000 == 0 or step == a.steps or stop:
-            r = evaluate(ema, val, a.sharpness, base)
-            if r["regret"] < best:
-                best = r["regret"]
+            r = evaluate(ema, val, a.floor, base)
+            if r["fit"] < best:
+                best = r["fit"]
                 save(os.path.join(a.run, "best.pt"))
             save(last)
             line = {"step": step, "loss": round(loss.item(), 4), "norm": round(norm.item(), 3), **{k: round(v, 5) for k, v in r.items()}}

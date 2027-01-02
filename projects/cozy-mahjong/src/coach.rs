@@ -342,13 +342,13 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
     };
 
     let mut rng = Rng::from_seed(seed);
-    let (estimates, values) = rollout::judge(h, &legal, 6 * effort, &mut rng);
+    let estimates = rollout::search(h, &legal, 6 * effort, &mut rng);
     let unit = standard_win(&h.rules);
-    let best = values.iter().copied().fold(f64::MIN, f64::max);
+    let best = estimates[0].value;
 
     let mut moves: Vec<Move> = Vec::with_capacity(legal.len());
     for (i, &action) in legal.iter().enumerate() {
-        let e = &estimates[i];
+        let e = estimates.iter().find(|e| e.action == action).expect("every move is played");
         let (mut improves, mut ready, mut left) = (Vec::new(), Vec::new(), Some(0));
         if let Some((hand, melds, o, d)) = &after[i] {
             left = *d;
@@ -359,8 +359,8 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
         }
         moves.push(Move {
             action,
-            grade: Grade::of((best - values[i]) / unit),
-            ev: values[i],
+            grade: Grade::of((best - e.value) / unit),
+            ev: e.value,
             win_pct: 100.0 * e.win_rate(),
             deal_in_pct: 100.0 * e.deal_in_rate(),
             before,

@@ -301,6 +301,77 @@ fn feeding_the_third_dragon_pong_pays_for_a_self_draw() {
 }
 
 #[test]
+fn naming_a_payer_never_reveals_a_face_down_kong() {
+    let hands = ["G B 11999m 1199p 119s", "RRRR GG BB 14m 5s 47p", JUNK2, "258m 369p 147s SW 66s"];
+    let mut h = stack(Rules::CLASSIC, hands, "8s 8s 9s 8m 8m 7m 6m 6m 5m 5s", "9s");
+    // Everyone throws what they draw until seat 0 is up again.
+    let around = |h: &mut Hand| {
+        while h.to_move() != 0 || h.phase != Phase::Turn {
+            let (seat, a) = (h.to_move(), if h.phase == Phase::Turn { h.drawn } else { PASS });
+            play(h, seat, a);
+        }
+    };
+    play(&mut h, 0, tile("1m"));
+    while h.to_move() != 1 || h.phase != Phase::Turn {
+        let seat = h.to_move();
+        play(&mut h, seat, PASS);
+    }
+    play(&mut h, 1, CONCEALED_KONG + tile("R"));
+    around(&mut h);
+    for (feed, out) in [("G", "4p"), ("B", "7p")] {
+        play(&mut h, 0, tile(feed));
+        while h.to_move() != 1 {
+            let seat = h.to_move();
+            play(&mut h, seat, PASS);
+        }
+        play(&mut h, 1, PONG);
+        play(&mut h, 1, tile(out));
+        around(&mut h);
+    }
+    assert_eq!((h.melds(1).len(), h.liability(1)), (3, None));
+}
+
+#[test]
+fn seven_flowers_win_when_the_wall_runs_out_on_a_kong() {
+    // Seat 0 holds four Red Dragons and six flowers, seat 1 the eighth. The seventh waits at the end of the wall.
+    let hand = parse("RRRR 2m 5m 8m 2p");
+    let mut left = [4u8; KINDS];
+    hand.iter().for_each(|&t| left[t as usize] -= 1);
+    let mut rest: Vec<u8> = (0..KINDS as u8).flat_map(|t| vec![t; left[t as usize] as usize]).collect();
+    let mut rng = Rng::from_seed(3);
+    let end = (0..200).find_map(|_| {
+        (1..rest.len()).for_each(|i| rest.swap(i, rng.gen_range(i + 1)));
+        let (replacements, front) = rest.split_at(7);
+        let mut wall = hand.clone();
+        wall.extend((0..6).map(|i| FIRST_BONUS + i));
+        wall.push(FIRST_BONUS + 7);
+        wall.extend(front);
+        wall.push(FIRST_BONUS + 6);
+        wall.extend(replacements);
+        let mut h = Hand::from_wall(Rules::CLASSIC, 0, 0, wall.try_into().unwrap(), &mut ());
+        // Others claim at random, which shifts the turns. Seat 0 only waits for its moment.
+        while !h.is_over() {
+            let (seat, legal) = (h.to_move(), h.legal());
+            if seat == 0 && h.phase == Phase::Turn && h.wall_left() == 1 {
+                return Some(h);
+            }
+            let kongs = |a: u8| (CONCEALED_KONG..SELF_DRAW).contains(&a) || a == KONG || a == WIN || a == SELF_DRAW;
+            let a = match (seat, h.phase) {
+                (0, Phase::Turn) => if h.drawn != NONE { h.drawn } else { tile("2m") },
+                (0, _) => PASS,
+                _ => *legal.iter().filter(|&&a| !kongs(a)).nth(rng.gen_range(2).min(legal.len() - 1)).unwrap_or(&legal[0]),
+            };
+            play(&mut h, seat, a);
+        }
+        None
+    });
+    let mut h = end.expect("seat 0 gets the last turn once");
+    play(&mut h, 0, CONCEALED_KONG + tile("R"));
+    let w = h.wins().next().expect("the seventh flower wins");
+    assert!(w.score.has(Item::SevenFlowers) && w.seat == 0);
+}
+
+#[test]
 fn feeding_an_exposed_kong_pays_for_a_win_on_its_replacement() {
     let hands = ["R 5588m 1199p 3388s E", "RRR 123456m 78p 99s", JUNK, "147m 369p 147s SW 5s 6s"];
     let mut h = stack(Rules::CLASSIC, hands, "", "9p");
@@ -374,4 +445,34 @@ fn the_deal_passes_and_the_wind_turns() {
         assert_eq!(m.hand.round_wind, m.passes / 4);
     }
     assert_eq!(m.passes, 15);
+}
+
+#[test]
+fn the_fourth_exposed_meld_names_a_payer() {
+    let hands = ["1m 2p 3s R 1199s 9p 55p 88m W", "11m 22p 33s RR 5s 47p 69m", JUNK2, "258m 369p 147s SW 66s"];
+    let mut h = stack(Rules::CLASSIC, hands, "8s 8s 9s 8m 7m 7m 6m 6m 5m 5s 4s 4s", "");
+    for (feed, out) in [("1m", "4p"), ("2p", "7p"), ("3s", "6m"), ("R", "9m")] {
+        while h.to_move() != 0 || h.phase != Phase::Turn {
+            let (seat, a) = (h.to_move(), if h.phase == Phase::Turn { h.drawn } else { PASS });
+            play(&mut h, seat, a);
+        }
+        assert_eq!(h.liability(1), None);
+        play(&mut h, 0, tile(feed));
+        while h.to_move() != 1 {
+            let seat = h.to_move();
+            play(&mut h, seat, PASS);
+        }
+        play(&mut h, 1, PONG);
+        play(&mut h, 1, tile(out));
+    }
+    assert_eq!(h.liability(1), Some(0));
+}
+
+#[test]
+fn casual_kongs_from_a_discard_are_paid_by_the_discarder() {
+    let hands = ["R 5588m 1199p 3388s E", "RRR 123456m 78p 99s", JUNK, "147m 369p 147s SW 5s 6s"];
+    let mut h = stack(Rules::CASUAL, hands, "", "E");
+    play(&mut h, 0, tile("R"));
+    play(&mut h, 1, KONG);
+    assert_eq!(h.chips, [-3, 3, 0, 0]);
 }

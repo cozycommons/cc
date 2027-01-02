@@ -3,7 +3,7 @@
 
 use crate::bots;
 use crate::features::*;
-use crate::rng::Rng;
+use crate::rollout::trust;
 use crate::state::*;
 use crate::tiles::KINDS;
 
@@ -81,10 +81,19 @@ pub struct Net {
     extras: Layer,
 }
 
+/// How many discards the network corrects. It never saw labels for the planner's other ideas.
+pub const CANDIDATES: usize = 6;
+
+/// Chips of a standard win, the scale of the chip outputs.
+fn unit(h: &Hand) -> f32 {
+    if h.rules.casual { 16.0 } else { 8.0 }
+}
+
 /// What the network thinks of a position.
 #[derive(Clone, Debug)]
 pub struct Opinion {
-    /// One score per action code. Only legal ones mean anything.
+    /// By action code: how much better the action is than the planner thinks, in standard wins. Only differences
+    /// between legal actions mean anything.
     pub policy: [f32; ACTIONS],
     pub win: f32,
     pub deal_in: f32,
@@ -202,36 +211,26 @@ impl Net {
             policy: out[..ACTIONS].try_into().unwrap(),
             win: odds(rest[0]),
             deal_in: odds(rest[1]),
-            chips: rest[2] * if h.rules.casual { 16.0 } else { 8.0 },
+            chips: rest[2] * unit(h),
             ready: std::array::from_fn(|i| odds(rest[3 + i])),
         }
     }
 
-    /// Legal actions, the network's favorite first.
-    pub fn ranked(&self, h: &Hand) -> Vec<Action> {
+    /// The network's gain for each action on top of the planner's, in chips above nothing in particular.
+    fn rate(&self, h: &Hand, actions: &[Action]) -> Vec<f32> {
         let policy = self.evaluate(h).policy;
-        let mut legal = h.legal().to_vec();
-        legal.sort_by(|&a, &b| policy[b as usize].total_cmp(&policy[a as usize]));
-        legal
+        let (unit, scale) = (unit(h), trust(h).scale as f32);
+        let planned = bots::rate(h, actions, &bots::style(3));
+        actions.iter().zip(planned).map(|(&a, p)| scale * p + unit * policy[a as usize]).collect()
     }
 
     pub fn choose(&self, h: &Hand) -> Action {
         let legal = h.legal();
-        if legal.len() == 1 {
-            return legal[0];
+        if let Some(only) = bots::obvious(&legal) {
+            return only;
         }
-        self.ranked(h)[0]
-    }
-
-    /// Lets playouts settle it between the network's favorites.
-    pub fn choose_by_search(&self, h: &Hand, worlds: usize, most: usize, rng: &mut Rng) -> Action {
-        let legal = h.legal();
-        if legal.len() == 1 {
-            return legal[0];
-        }
-        let mut best = self.ranked(h);
-        best.truncate(most);
-        bots::pick_by_playouts(h, &best, worlds, rng)
+        let actions = bots::shortlist(h, &legal, CANDIDATES);
+        bots::favorite(&actions, &self.rate(h, &actions))
     }
 }
 

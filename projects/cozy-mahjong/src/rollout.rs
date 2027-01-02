@@ -70,10 +70,17 @@ fn settle_hand(h: &Hand, seat: usize, hand: &mut Counts, loose: &mut Counts, rng
 pub struct Estimate {
     pub action: Action,
     pub worlds: u32,
-    pub chips: f64,
+    chips: f64,
     squares: f64,
+    /// Chips above the planner's favorite in the same worlds.
+    gain: f64,
+    gain_squares: f64,
     pub wins: u32,
     pub deal_ins: u32,
+    /// What the planner expects, in chips above its favorite.
+    pub planned: f64,
+    /// Likely chips over the rest of the hand, given the planner's opinion and the playouts.
+    pub value: f64,
 }
 
 impl Estimate {
@@ -82,8 +89,7 @@ impl Estimate {
     }
 
     pub fn standard_error(&self) -> f64 {
-        let n = self.worlds.max(2) as f64;
-        ((self.squares / n - self.mean().powi(2)).max(0.0) / (n - 1.0)).sqrt()
+        spread(self.chips, self.squares, self.worlds, 0.0, 0.0)
     }
 
     pub fn win_rate(&self) -> f64 {
@@ -93,59 +99,118 @@ impl Estimate {
     pub fn deal_in_rate(&self) -> f64 {
         self.deal_ins as f64 / self.worlds.max(1) as f64
     }
-}
 
-/// Plays every action in the same sampled worlds, then spends more worlds on the better half, and so on.
-/// Returns the estimates, best first. Chips are for the rest of the hand.
-pub fn search(h: &Hand, actions: &[Action], first_round: usize, rng: &mut Rng) -> Vec<Estimate> {
-    let seat = h.to_move();
-    let fresh = |&action| Estimate { action, worlds: 0, chips: 0.0, squares: 0.0, wins: 0, deal_ins: 0 };
-    let mut all: Vec<Estimate> = actions.iter().map(fresh).collect();
-    let (mut live, mut worlds) = (all.len(), first_round);
-    loop {
-        for _ in 0..worlds {
-            let world = imagine(h, seat, rng);
-            let seed = rng.next_u64();
-            for e in &mut all[..live] {
-                let (chips, won, dealt_in) = playout(world, seat, e.action, seed);
-                let chips = (chips - h.chips[seat]) as f64;
-                e.worlds += 1;
-                e.chips += chips;
-                e.squares += chips * chips;
-                e.wins += u32::from(won);
-                e.deal_ins += u32::from(dealt_in);
-            }
+    pub fn mean_gain(&self) -> f64 {
+        self.gain / self.worlds.max(1) as f64
+    }
+
+    /// Standard error of the mean gain. A few playouts say little about the noise, so a typical amount is mixed in.
+    pub fn gain_error(&self, h: &Hand) -> f64 {
+        spread(self.gain, self.gain_squares, self.worlds, 6.0, trust(h).noise)
+    }
+
+    /// The gain after weighing the planner's opinion against the playouts.
+    fn likely_gain(&self, h: &Hand) -> f64 {
+        let (gain, error) = (self.mean_gain(), self.gain_error(h));
+        if !self.planned.is_finite() {
+            return gain;
         }
-        all[..live].sort_by(|a, b| b.mean().total_cmp(&a.mean()));
-        if live <= 2 {
-            return all;
-        }
-        live = live.div_ceil(2);
-        worlds = worlds * 3 / 2;
+        let doubt = trust(h).doubt.powi(2);
+        self.planned + doubt / (doubt + error * error) * (gain - self.planned)
     }
 }
 
-/// Playout estimates and values for `actions`, in their order. Playouts are noisy, so the value of a discard leans on
-/// the planner when few were played and on the playouts when many were.
-pub fn judge(h: &Hand, actions: &[Action], first_round: usize, rng: &mut Rng) -> (Vec<Estimate>, Vec<f64>) {
-    const TRUST: f64 = 24.0;
-    let found = search(h, actions, first_round, rng);
-    let seat = h.to_move();
-    let planned = if h.phase == Phase::Turn {
-        bots::rank_discards(h, seat, &h.hands[seat], h.melds(seat), &bots::style(3))
-    } else {
-        Vec::new()
+/// Standard error of a mean, as if `extra` more samples had shown a spread of `typical`.
+fn spread(sum: f64, squares: f64, n: u32, extra: f64, typical: f64) -> f64 {
+    let n = n.max(1) as f64;
+    let around = (squares - sum * sum / n).max(0.0) + extra * typical * typical;
+    (around / (n - 1.0 + extra).max(1.0) / n).sqrt()
+}
+
+/// How planner values relate to chips, fitted to deep playouts with `python/calibrate.py`.
+pub struct Trust {
+    /// Chips per unit of planner value.
+    pub scale: f64,
+    /// How far the planner is usually off, in chips.
+    pub doubt: f64,
+    /// Typical spread of a gain over single worlds, in chips.
+    pub noise: f64,
+}
+
+pub fn trust(h: &Hand) -> &'static Trust {
+    const CLASSIC: Trust = Trust { scale: 1.0, doubt: 1.3, noise: 26.0 };
+    const CASUAL: Trust = Trust { scale: 2.6, doubt: 1.5, noise: 13.0 };
+    if h.rules.casual { &CASUAL } else { &CLASSIC }
+}
+
+fn prepare(h: &Hand, actions: &[Action]) -> (Action, Vec<Estimate>) {
+    let values = bots::rate(h, actions, &bots::style(3));
+    let lead = bots::favorite(actions, &values);
+    let top = values.iter().copied().fold(f32::MIN, f32::max);
+    let blank = |(&action, &value): (&Action, &f32)| {
+        let planned = trust(h).scale * (value - top) as f64;
+        Estimate { action, worlds: 0, chips: 0.0, squares: 0.0, gain: 0.0, gain_squares: 0.0, wins: 0, deal_ins: 0, planned, value: 0.0 }
     };
-    let prior = |a: Action| planned.iter().find(|c| c.action == a).map(|c| c.value as f64);
-    let top = planned.iter().map(|c| c.value as f64).fold(f64::MIN, f64::max);
-    let leader = found.iter().find(|e| prior(e.action).is_some()).map_or(0.0, Estimate::mean);
-    let ordered: Vec<Estimate> = actions.iter().map(|&a| *found.iter().find(|e| e.action == a).unwrap()).collect();
-    let values = ordered.iter().map(|e| match prior(e.action) {
-        Some(p) => (e.chips + TRUST * (leader - top + p)) / (e.worlds as f64 + TRUST),
-        None => e.mean(),
-    });
-    let values = values.collect();
-    (ordered, values)
+    (lead, actions.iter().zip(&values).map(blank).collect())
+}
+
+/// Plays every action in the same sampled worlds, then spends more worlds on the better half, and so on.
+/// Best first.
+pub fn search(h: &Hand, actions: &[Action], first_round: usize, rng: &mut Rng) -> Vec<Estimate> {
+    let (lead, mut all) = prepare(h, actions);
+    let (mut live, mut worlds) = (all.len(), first_round);
+    loop {
+        play_worlds(h, lead, &mut all[..live], worlds, rng);
+        if live <= 2 {
+            break;
+        }
+        live = live.div_ceil(2);
+        worlds = worlds * 3 / 2;
+        // The others are measured against the favorite, so it always stays.
+        let at = all.iter().position(|e| e.action == lead).unwrap();
+        if at >= live {
+            all.swap(at, live - 1);
+        }
+    }
+    all.sort_by(|a, b| b.value.total_cmp(&a.value));
+    all
+}
+
+/// Plays every action in the same `worlds`, all of them equally often. Best first.
+pub fn compare(h: &Hand, actions: &[Action], worlds: usize, rng: &mut Rng) -> Vec<Estimate> {
+    let (lead, mut all) = prepare(h, actions);
+    play_worlds(h, lead, &mut all, worlds, rng);
+    all
+}
+
+fn play_worlds(h: &Hand, lead: Action, options: &mut [Estimate], worlds: usize, rng: &mut Rng) {
+    let seat = h.to_move();
+    let at = options.iter().position(|e| e.action == lead).expect("the favorite plays along");
+    options.swap(0, at);
+    for _ in 0..worlds {
+        let world = imagine(h, seat, rng);
+        let seed = rng.next_u64();
+        let mut par = 0.0;
+        for (i, e) in options.iter_mut().enumerate() {
+            let (chips, won, dealt_in) = playout(world, seat, e.action, seed);
+            let chips = (chips - h.chips[seat]) as f64;
+            if i == 0 {
+                par = chips;
+            }
+            e.worlds += 1;
+            e.chips += chips;
+            e.squares += chips * chips;
+            e.gain += chips - par;
+            e.gain_squares += (chips - par).powi(2);
+            e.wins += u32::from(won);
+            e.deal_ins += u32::from(dealt_in);
+        }
+    }
+    let par = options[0].mean();
+    for (i, e) in options.iter_mut().enumerate() {
+        e.value = par + if i == 0 { 0.0 } else { e.likely_gain(h) };
+    }
+    options.sort_by(|a, b| b.value.total_cmp(&a.value));
 }
 
 fn playout(mut h: Hand, seat: usize, action: Action, seed: u64) -> (i32, bool, bool) {

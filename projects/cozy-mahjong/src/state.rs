@@ -638,14 +638,15 @@ impl Hand {
             return;
         }
         let pungs = |range: std::ops::Range<u8>| {
-            self.melds(seat).iter().filter(|m| m.kind != MeldKind::Chow && range.contains(&m.tile)).count()
+            self.melds(seat).iter().filter(|m| m.is_open() && m.kind != MeldKind::Chow && range.contains(&m.tile)).count()
         };
-        if (RED..34).contains(&tile) && pungs(RED..34) == 3 {
+        // Only open melds count: naming a payer must not give away a face-down kong. A fourth meld covers every hand.
+        if self.melds(seat).iter().filter(|m| m.is_open()).count() == 4 {
+            self.liable[seat] = (from as u8, Liability::FourthMeld);
+        } else if (RED..34).contains(&tile) && pungs(RED..34) == 3 {
             self.liable[seat] = (from as u8, Liability::Dragons);
         } else if (EAST..RED).contains(&tile) && pungs(EAST..RED) == 4 {
             self.liable[seat] = (from as u8, Liability::Winds);
-        } else if self.melds(seat).iter().filter(|m| m.is_open()).count() == 4 {
-            self.liable[seat] = (from as u8, Liability::FourthMeld);
         }
     }
 
@@ -668,6 +669,8 @@ impl Hand {
         sink.event(self, Event::Meld { seat: seat as u8, meld });
         self.collect(seat, each, sink);
         self.kongs_in_row += 1;
+        // The feeder pays for a win on the replacement of their own tile, not for what follows another kong.
+        self.kong_feeder = NONE;
         self.draw(seat, true, sink);
     }
 
@@ -675,7 +678,7 @@ impl Hand {
     fn draw(&mut self, seat: usize, replacement: bool, sink: &mut impl Sink) {
         if self.head == self.tail {
             // Seven flowers with nothing left to draw: take the win rather than lose it.
-            if replacement && self.flowers[seat].count_ones() == 7 && self.kongs_in_row == 0 {
+            if replacement && self.flowers[seat].count_ones() == 7 {
                 let score = flower_win(self.flowers[seat], &self.rules);
                 return self.win_by_draw(seat, NONE, score, sink);
             }

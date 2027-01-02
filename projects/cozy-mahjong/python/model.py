@@ -56,9 +56,13 @@ class Net(nn.Module):
         self.per_honor = nn.Conv1d(width, 3, 1)
         self.hidden = nn.Linear(2 * width, HIDDEN)
         self.extras = nn.Linear(HIDDEN, 9 + 6)
+        # The policy corrects the planner, so it starts out agreeing with it.
+        for layer in (self.per_suit_tile, self.per_honor, self.extras):
+            nn.init.zeros_(layer.weight)
+            nn.init.zeros_(layer.bias)
 
     def forward(self, planes, table):
-        """Bytes in. Out come 111 policy scores, then win, deal-in, chips and three ready scores."""
+        """Bytes in. Out come 111 corrections to the planner, then win, deal-in, chips and three ready scores."""
         x = self.stem(planes.float() / 255) + self.table(table.float() / 255)[:, :, None]
         for block in self.blocks:
             x = block(x)

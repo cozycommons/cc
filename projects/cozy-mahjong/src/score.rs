@@ -350,7 +350,7 @@ fn read(hand: &Counts, melds: &[Meld], r: &Reading, win: u8, ctx: &WinContext, r
     }
     if pungs == 4 {
         s.add(Item::AllPungs, 3);
-        if all_orphans(&all) {
+        if mixed_orphans(&all) {
             s.add(Item::MixedTerminals, 1);
         }
     }
@@ -386,7 +386,7 @@ fn read(hand: &Counts, melds: &[Meld], r: &Reading, win: u8, ctx: &WinContext, r
 fn seven_pairs(hand: &Counts, ctx: &WinContext, rules: &Rules) -> Score {
     let mut s = Score::only(Item::SevenPairs, 4);
     common(&mut s, hand, ctx, rules);
-    if all_orphans(hand) {
+    if mixed_orphans(hand) {
         s.add(Item::MixedTerminals, 1);
     }
     let best = limits(s, ctx);
@@ -444,8 +444,10 @@ fn limits(s: Score, ctx: &WinContext) -> Score {
     s
 }
 
-fn all_orphans(all: &Counts) -> bool {
-    (0..KINDS as u8).all(|t| all[t as usize] == 0 || is_orphan(t))
+/// Only 1s, 9s and honors, with both kinds present.
+fn mixed_orphans(all: &Counts) -> bool {
+    let some = |tiles: &[u8]| tiles.iter().any(|&n| n > 0);
+    (0..KINDS as u8).all(|t| all[t as usize] == 0 || is_orphan(t)) && some(&all[..27]) && some(&all[27..])
 }
 
 fn nine_gates(hand: &Counts) -> bool {

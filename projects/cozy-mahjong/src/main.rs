@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 const USAGE: &str = "mj-arena <command> [--key value]...
 
-  Players: a tier 0 to 3, quick, search:WORLDS[:CANDIDATES], net:FILE, or netsearch:WORLDS:CANDIDATES:FILE.
+  Players: a tier 0 to 3, quick, search:WORLDS[:CANDIDATES], or net:FILE.
 
   h2h    --a PLAYER --b PLAYER [--rules classic|casual] [--flowers 1] [--min 3] [--deals 2000] [--seed N]
          [--lineup 1|3] [--z 2.576] [--threads 8]
@@ -20,7 +20,7 @@ const USAGE: &str = "mj-arena <command> [--key value]...
   tune   [--base quick|3] [--rules ...] [--deals 1500] [--minutes 8] [--seed N] [--threads 8]
          Fits the planner's knobs by self-play and prints them.
 
-  export --out FILE [--deals 2000] [--seed N] [--worlds 6] [--share 0.5] [--threads 8]
+  export --out FILE [--deals 2000] [--seed N] [--worlds 16] [--share 0.5] [--threads 8]
          Plays hands under random rules and writes labeled decisions. See python/data.py.
 
   stats  --a PLAYER [--rules ...] [--hands 20000] [--seed N] [--threads 8]
@@ -29,8 +29,8 @@ const USAGE: &str = "mj-arena <command> [--key value]...
   parity --model FILE --cases FILE
          Compares this network code with PyTorch on recorded positions.
 
-  puzzles [--worlds 400]
-         Checks every puzzle answer with deep playouts.";
+  puzzles [--worlds 3000] [--rivals 3]
+         Checks every puzzle answer against its strongest rivals with deep playouts.";
 
 struct Args(HashMap<String, String>);
 
@@ -72,13 +72,6 @@ fn player(name: &str) -> Box<Player<'static>> {
     if let Some(path) = name.strip_prefix("net:") {
         let net = load(path);
         return Box::new(move |h, _| net.choose(h));
-    }
-    if let Some(spec) = name.strip_prefix("netsearch:") {
-        let parts: Vec<&str> = spec.splitn(3, ':').collect();
-        let [worlds, most, path] = parts[..] else { fail("netsearch:WORLDS:CANDIDATES:FILE") };
-        let number = |n: &str| n.parse().unwrap_or_else(|_| fail(&format!("bad player {name}")));
-        let (net, worlds, most) = (load(path), number(worlds), number(most));
-        return Box::new(move |h, rng| net.choose_by_search(h, worlds, most, rng));
     }
     let style = match name {
         "quick" => bots::QUICK,
@@ -127,7 +120,7 @@ fn main() {
             let job = export::Job {
                 first_seed: args.get("seed", 1),
                 deals: args.get("deals", 2000),
-                worlds: args.get("worlds", 6),
+                worlds: args.get("worlds", 16),
                 share: args.get("share", 0.5),
                 threads,
             };
@@ -144,19 +137,21 @@ fn main() {
             }
         }
         "tune" => tune(&args, threads),
-        "puzzles" => check_puzzles(args.get("worlds", 400)),
+        "puzzles" => check_puzzles(args.get("worlds", 3000), args.get("rivals", 3)),
         other => fail(&format!("unknown command {other}")),
     }
 }
 
-fn check_puzzles(worlds: usize) {
+fn check_puzzles(worlds: usize, rivals: usize) {
     for p in puzzles::ALL {
         let h = p.position();
-        let found = rollout::search(&h, &h.legal(), worlds, &mut Rng::from_seed(1));
-        let (best, answer) = (&found[0], found.iter().find(|e| e.action == p.answers[0]).expect("a legal answer"));
-        let other = found.iter().find(|e| !p.answers.contains(&e.action)).expect("a wrong answer");
-        println!("{} {}", if p.answers.contains(&best.action) { "ok   " } else { "WRONG" }, p.id);
-        for e in [answer, other] {
+        // A quick look finds the strongest rivals. Then every finalist plays the same number of worlds.
+        let first = rollout::search(&h, &h.legal(), 60, &mut Rng::from_seed(1));
+        let rivals = first.iter().map(|e| e.action).filter(|a| !p.answers.contains(a)).take(rivals);
+        let finalists: Vec<_> = p.answers.iter().copied().chain(rivals).collect();
+        let found = rollout::compare(&h, &finalists, worlds, &mut Rng::from_seed(2));
+        println!("{} {}", if p.answers.contains(&found[0].action) { "ok   " } else { "WRONG" }, p.id);
+        for e in &found {
             let label = coach::action_text(&h, e.action).0;
             println!("        {label:28} {:+.2} +-{:.2} win {:.1}% deal-in {:.1}%", e.mean(), e.standard_error(), 100.0 * e.win_rate(), 100.0 * e.deal_in_rate());
         }

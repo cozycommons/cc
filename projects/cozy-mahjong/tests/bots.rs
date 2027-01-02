@@ -1,6 +1,7 @@
 //! Bots must be legal, repeatable, and blind to hidden tiles.
 
 use cozy_mahjong::bots::{self, choose};
+use cozy_mahjong::features::observe;
 use cozy_mahjong::puzzles;
 use cozy_mahjong::rng::Rng;
 use cozy_mahjong::rollout::imagine;
@@ -73,6 +74,8 @@ fn no_bot_reacts_to_hidden_tiles() {
                     let pick = |h: &Hand| choose(h, &style, &mut Rng::from_seed(step));
                     assert_eq!(pick(&h), pick(&world), "{}", view(&h, seat));
                 }
+                let (seen, other) = (observe(&h), observe(&world));
+                assert!(seen.planes == other.planes && seen.globals == other.globals, "features\n{}", view(&h, seat));
                 if step % 16 == 0 {
                     let pick = |h: &Hand| bots::choose_by_search(h, 2, 3, &mut Rng::from_seed(step));
                     assert_eq!(pick(&h), pick(&world), "search\n{}", view(&h, seat));
