@@ -124,5 +124,6 @@ Courtside, the self-hosted fantasy basketball lab, lives in a standalone reposit
 - `infra/apps/perf-ingest/`: [public Worker](../infra/apps/perf-ingest/README.md) that takes perf events and answers `cozy perf`, apart from the edge and the VPS.
 - `infra/api-egress/`: [outbound access](api-egress.md) for the shared API.
 - `infra/supabase/`: isolated local Supabase configuration and seed data.
+- `scripts/cozy-hibernate.py`: [scale-to-zero](scale-to-zero.md) for Docker stacks on the VPS. `scripts/stack-judge.py` measures their RAM and cold wake.
 - `scripts/`: shared development plus project-specific migration and verification tooling.
 - `docs/`: product contracts and operational guidance.

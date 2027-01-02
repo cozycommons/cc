@@ -99,8 +99,9 @@ ARCADE_FULL = [
 STANDALONE_PROJECTS = ("projects/loop/", "projects/monopoly-deal/", "projects/tetris-engine/", "projects/vpn/")
 OPS_SCRIPTS = {
     "arcade-watch.py", "bo1-boot-budget.mjs", "check-dependency-age.py",
-    "cozy-env.py", "cozy-firewall-guard.sh", "cozy-qos-apply.sh", "cozy-rollback.py", "cozy-tester.py",
+    "cozy-env.py", "cozy-firewall-guard.sh", "cozy-hibernate.py", "cozy-qos-apply.sh", "cozy-rollback.py", "cozy-tester.py",
     "deploy-metrics.py", "offsite-backup.py", "prune-ghcr-versions.py", "scan-dependencies.sh",
+    "stack-judge.py",
     "test-perf-platform.sh", "test_bo1_boot_budget.mjs", "test_verify_live.mjs", "verify-backups.py",
     "verify-live.mjs", "vps_disk.py",
 }

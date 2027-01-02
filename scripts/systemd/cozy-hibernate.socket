@@ -1,0 +1,16 @@
+[Unit]
+Description=Wake sleeping Docker stacks on the next visit
+Documentation=https://github.com/cozycommons/cc/blob/main/docs/scale-to-zero.md
+
+# The address is private to each host, so it is set in a drop-in:
+#   /etc/systemd/system/cozy-hibernate.socket.d/address.conf
+#   [Socket]
+#   ListenStream=<proxy network gateway>:<port>
+[Socket]
+FreeBind=true
+Backlog=256
+# Visitors must not be able to switch the socket off by starting the service often.
+TriggerLimitBurst=0
+
+[Install]
+WantedBy=sockets.target

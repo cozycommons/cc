@@ -1,0 +1,10 @@
+[Unit]
+Description=Look for idle Docker stacks every 2 minutes
+Documentation=https://github.com/cozycommons/cc/blob/main/docs/scale-to-zero.md
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target
