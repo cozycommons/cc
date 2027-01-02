@@ -101,7 +101,7 @@ export default function OAuthConsent({ onRedirect = redirectBrowser }) {
 
   const ready = !isTestAccount && details?.user?.id === userId && details?.authorization_id === authorizationId;
   return <main className="cc-oauth-page"><section className="cc-oauth-card" aria-label="Application connection">
-    {isTestAccount && <p role="alert" className="cc-oauth-error">Test accounts cannot authorize external MCP connections. Sign in with your regular Google account instead.</p>}
+    {isTestAccount && <div role="alert" className="cc-oauth-error"><p>Test accounts cannot authorize connections. Sign in with your regular Google account instead.</p><button className="cc-oauth-button" disabled={busy} onClick={login}>Use another account</button></div>}
     <a className="cc-oauth-brand" href="/">COZY COMMONS</a>
     <h1>{validRequest && !loading && !user ? 'Sign in to Cozy Commons' : appsPortal && !error ? 'Opening Cozy Apps' : 'Connect an application'}</h1>
     {!validRequest ? <p role="alert">Missing or invalid connection request. Start the connection from your agent.</p>
@@ -114,7 +114,7 @@ export default function OAuthConsent({ onRedirect = redirectBrowser }) {
             {details.scope && <><h2>Requested scopes</h2><ul>{details.scope.split(/\s+/).filter(Boolean).map((scope) => <li key={scope}>{SCOPE_LABELS[scope] && <>{SCOPE_LABELS[scope]}: </>}<code>{scope}</code></li>)}</ul></>}
             <p className="cc-oauth-note">Your agent can use only the Cozy Commons projects you enable, with the read (<code>commons:read</code>) and edit (<code>commons:edit</code>) permissions you approved for the connector. New projects never need a new approval.</p>
             <div className="cc-oauth-actions"><button className="cc-oauth-button" disabled={busy} onClick={() => decide(true)}>{busy ? 'Continuing…' : 'Allow connection'}</button><button className="cc-oauth-button cc-oauth-secondary" disabled={busy} onClick={() => decide(false)}>Deny</button></div>
-          </> : !error && <p role="status">Loading connection request…</p>}
+          </> : !error && !isTestAccount && <p role="status">Loading connection request…</p>}
     {error && <div role="alert"><p>{error}</p>{!ready && user && <button className="cc-oauth-button" disabled={busy} onClick={() => setAttempt((value) => value + 1)}>Retry</button>}</div>}
   </section></main>;
 }

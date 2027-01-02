@@ -378,7 +378,9 @@ class HostedAuth:
             tokens = signed_in_tokens(data)
         except ValueError:
             raise HTTPException(503, 'Sign-in could not be finished; start again') from None
-        if not self.user(tokens['token']):
+        who = self.user(tokens['token'])
+        # The consent page refuses test accounts too, but an agent could approve without that page.
+        if not who or (client_id and who.test_account):
             raise HTTPException(401, 'Sign-in failed; start again')
         return tokens
 

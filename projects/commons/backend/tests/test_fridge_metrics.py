@@ -230,7 +230,7 @@ def test_warm_upload_and_content_routes_record_endpoint_metrics(tmp_path):
     application = routed_app((routes.router, '/fridge'))
     application.state.fridge_cache = settings
     application.dependency_overrides[routes.store] = lambda: fake_store
-    application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=alice)
+    application.dependency_overrides[routes.current_user] = application.dependency_overrides[routes.library_reader] = lambda: SimpleNamespace(id=alice)
     application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=alice)
     application.dependency_overrides[routes.current_node] = lambda: {'id': node_id, 'owner_user_id': alice}
 
@@ -291,7 +291,7 @@ def metrics_client(fake_store, owner):
     application = routed_app((routes.router, '/fridge'))
     application.state.fridge_cache = settings
     application.dependency_overrides[routes.store] = lambda: fake_store
-    application.dependency_overrides[routes.current_user] = lambda: SimpleNamespace(id=owner)
+    application.dependency_overrides[routes.current_user] = application.dependency_overrides[routes.library_reader] = lambda: SimpleNamespace(id=owner)
     application.dependency_overrides[routes.current_user_live] = lambda: SimpleNamespace(id=owner)
     application.dependency_overrides[routes.current_node] = lambda: {'id': str(uuid4()), 'owner_user_id': owner}
     return TestClient(application)

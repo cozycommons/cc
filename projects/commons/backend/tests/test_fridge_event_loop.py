@@ -57,7 +57,7 @@ def test_fridge_routes_never_reach_the_database_from_the_event_loop(path, method
     node = {'id': str(uuid4()), 'owner_user_id': person.id, 'has_drive': True}
     app.dependency_overrides[routes.store] = lambda: watcher
     app.dependency_overrides[routes.current_node] = lambda: node
-    app.dependency_overrides[routes.current_user] = lambda: person
+    app.dependency_overrides[routes.current_user] = app.dependency_overrides[routes.library_reader] = lambda: person
     app.dependency_overrides[routes.current_user_live] = lambda: person
 
     url = '/fridge' + re.sub(r'\{\w+\}', lambda _: str(uuid4()), path)

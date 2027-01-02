@@ -2032,6 +2032,16 @@ def test_a_refused_or_cancelled_commons_sign_in_opens_nothing(commons_sign_in):
     assert answer.status_code == 401 and SESSION not in answer.cookies
 
 
+def test_a_test_account_cannot_come_in_through_commons(commons_sign_in, monkeypatch):
+    c, api, _, _ = commons_sign_in
+    who = api.VerifiedUser(OWNER)
+    who.test_account = True
+    monkeypatch.setattr(api.hosted_auth, 'user', lambda token: who)
+    c.get('/_commons/login')
+    answer = c.get('/_commons/callback?code=code')
+    assert answer.status_code == 401 and SESSION not in answer.cookies
+
+
 @pytest.mark.parametrize(('changes', 'refresh_token'), [({}, 'refresh-1'), ({'refresh_token': ...}, 'refresh-0')])
 def test_a_commons_sign_in_renews_through_the_oauth_server(commons_sign_in, changes, refresh_token):
     c, api, auth, sent = commons_sign_in

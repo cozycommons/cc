@@ -102,6 +102,8 @@ describe('OAuth consent', () => {
       openConsent();
       expect(await screen.findByRole('alert')).toHaveTextContent('Test accounts cannot');
       expect(auth.supabase.auth.oauth.approveAuthorization).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Use another account' }));
+      await waitFor(() => expect(auth.signIn).toHaveBeenCalledOnce());
     });
 
     it('offers the button when signing in fails', async () => {
