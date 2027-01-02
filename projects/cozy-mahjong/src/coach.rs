@@ -228,7 +228,11 @@ impl Aim {
         let outlook = Outlook::with(h, seat, &melds, h.unseen(seat), brain(&h.rules));
         let shape = Shape::new(&hand);
         let fastest = Some(legal_distance(&outlook, &hand, &shape)).filter(|&d| d < FAR);
-        let routes = outlook.routes(&hand);
+        let mut routes = outlook.routes(&hand);
+        // The planner gives dreams like Thirteen Orphans a little credit. They are no goal to teach.
+        if let Some(near) = fastest {
+            routes.retain(|r| outlook.distance(r, &shape, &hand) <= near + 2);
+        }
         let Reading { mut route, distance, .. } = read_closely(&outlook, &routes, &hand, &shape);
         let legal = |r: &Route| r.faan + 1 >= h.rules.min_faan;
         let follows = fastest.is_some_and(|d| d > 1) && distance < FAR && legal(&route);

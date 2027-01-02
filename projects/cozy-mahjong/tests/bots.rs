@@ -146,6 +146,7 @@ fn helpful_tiles_fit_the_goal_the_coach_names() {
             let advice = coach::advise(&h, 1, 1);
             let best = &advice.moves[0];
             let suit = (0..3).find(|&s| advice.plan.en.contains(&format!("One Suit in {}", SUIT_EN[s])));
+            assert!(!advice.plan.en.contains("Orphans") || best.after.is_none_or(|d| d <= 7), "a dream at {:?}", best.after);
             if let (Some(suit), Some(2..)) = (suit, best.after) {
                 seen += 1;
                 assert!(best.improves.iter().all(|&(t, _)| t >= EAST || t as usize / 9 == suit), "{} {:?}", advice.plan.en, best.improves);
