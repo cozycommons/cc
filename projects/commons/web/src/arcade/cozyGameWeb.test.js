@@ -799,14 +799,15 @@ it('never puts a page address, which holds the launch ticket, in a script name',
   expect(scriptName({ sourceURL: '', invoker: 'BUTTON#start.onclick' })).toBe('BUTTON');
 });
 
-function monitored(perf) {
+function monitored(perf, { cozyLoad } = {}) {
   const frames = [];
   const sent = [];
   let id = 0;
   const page = Object.assign(new EventTarget(), {
     document: Object.assign(new EventTarget(), { hidden: false }), innerWidth: 800, innerHeight: 600, devicePixelRatio: 2,
+    ...(cozyLoad !== undefined ? { cozyLoad } : {}),
     requestAnimationFrame: (tick) => frames.push(tick), cancelAnimationFrame: () => { frames.length = 0; },
-    setInterval: () => 1, clearInterval: vi.fn(), 
+    setInterval: () => 1, clearInterval: vi.fn(),
     requestIdleCallback: (call) => { page.idle = call; return 7; }, cancelIdleCallback: vi.fn(),
   });
   const readCard = vi.fn(() => 'RTX 4090');
@@ -814,7 +815,10 @@ function monitored(perf) {
   const reports = { send: async (report, ended) => { sent.push({ id, ended, ...report }); }, next: () => { id += 1; } };
   const started = startMonitor({ game: 'kids', token: 'wp.x', page, reports, readCard });
   let at = 1000;
-  const play = (seconds) => { for (let i = 0; i < seconds * 50; i += 1) { at += 20; frames.shift()?.(at); } };
+  const play = (seconds, frameMs = 20) => {
+    const count = Math.round((seconds * 1000) / frameMs);
+    for (let i = 0; i < count; i += 1) { at += frameMs; frames.shift()?.(at); }
+  };
   return { page, sent, play, frames, readCard, ...started };
 }
 
@@ -904,5 +908,41 @@ it('ignores benign ResizeObserver loop errors in monitored performance reports w
   page.dispatchEvent(new Event('pagehide'));
   expect(sent).toHaveLength(1);
   expect(sent[0].errors).toEqual(['TypeError: real failure']);
+  stop();
+});
+
+it('waits for cozyLoad.done before counting FPS so boot freezes are not averaged into gameplay', () => {
+  const cozyLoad = { done: false };
+  const { page, sent, play, check, stop } = monitored(undefined, { cozyLoad });
+
+  // Boot / WASM / download freezes while cozyLoad is still active must not count or report.
+  check();
+  play(40, 350);
+  page.document.hidden = true;
+  page.document.dispatchEvent(new Event('visibilitychange'));
+  page.document.hidden = false;
+  page.document.dispatchEvent(new Event('visibilitychange'));
+  play(20, 400);
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent).toEqual([]);
+
+  // Once cozyLoad finishes, counting starts cleanly without leaking the pre-ready gap.
+  cozyLoad.done = true;
+  check();
+  play(20, 20);
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent).toHaveLength(1);
+  expect(sent[0].summary).toMatchObject({ avgFps: 50, worstMs: 20, over100: 0 });
+  stop();
+});
+
+it('starts counting immediately when window.cozyLoad is absent', () => {
+  const { page, sent, play, check, stop } = monitored();
+  expect(page.cozyLoad).toBeUndefined();
+  check();
+  play(20, 20);
+  page.dispatchEvent(new Event('pagehide'));
+  expect(sent).toHaveLength(1);
+  expect(sent[0].summary).toMatchObject({ avgFps: 50, worstMs: 20 });
   stop();
 });

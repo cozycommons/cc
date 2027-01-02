@@ -160,12 +160,15 @@ export function startMonitor({ game, token, url, page = window, readCard = graph
     map = nextMap;
   }
 
+  const loadDone = () => !page.cozyLoad || Boolean(page.cozyLoad.done);
+
   // Once a second, not each frame: reading a game's counters can cost more than counting a frame.
   function check() {
     const perf = own();
     if (typeof perf?.frameDrops === 'function') return stop();
-    if (!counting && !document.hidden && (!perf || perf.ready !== false)) {
+    if (!counting && !document.hidden && loadDone() && (!perf || perf.ready !== false)) {
       counting = true;
+      lastTick = 0;
       begin(quietly(() => mapOf(perf)));
     }
     const playing = quietly(() => mapOf(perf));
@@ -231,7 +234,7 @@ export function startMonitor({ game, token, url, page = window, readCard = graph
   };
   const onLeave = () => send('closed');
   function resume() {
-    if (!stopped && own()?.ready !== false) counting = true;
+    if (!stopped && loadDone() && own()?.ready !== false) counting = true;
   }
   const listeners = [
     [page, 'error', onError], [page, 'unhandledrejection', onRejection], [page, 'pagehide', onLeave],
