@@ -551,7 +551,7 @@ function fitSettings(meta, saved) {
   const bots = Math.max(0, Math.min(meta.max_bots, rawBots));
   const bot_difficulty = meta.bot_difficulties.some((d) => d.id === merged.bot_difficulty)
     ? merged.bot_difficulty
-    : DEFAULT_SETTINGS.bot_difficulty;
+    : (meta.bot_difficulties[0]?.id || DEFAULT_SETTINGS.bot_difficulty);
   return { map, gametype, bots, bot_difficulty };
 }
 

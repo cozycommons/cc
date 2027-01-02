@@ -321,7 +321,7 @@ describe('Modern Warfare 2 match trace', () => {
     expect(trace.boot).toEqual({ wasmFetchMs: 200, wasmCompileMs: 300, firstFrameMs: 900, playableMs: 1500, thaws: 1 });
     expect(trace.cache).toEqual({ wasmCached: true, prefetchCachedMb: 120, prefetchFetchedMb: 8 });
     expect(trace.hitches).toHaveLength(1);
-    expect(trace.hitches[0]).toMatchObject({ tSec: 3, cause: 'Pipeline compile', ms: 64, pipelineMs: 59, draws: 800, swapWaitMs: 0, ioRetries: 0, gpuLagFrames: 0 });
+    expect(trace.hitches[0]).toMatchObject({ tSec: 3, clIngame: true, cause: 'Pipeline compile', ms: 64, pipelineMs: 59, draws: 800, swapWaitMs: 0, ioRetries: 0, gpuLagFrames: 0 });
 
     for (let i = 0; i < 150; i += 1) page.hitch(7, 30);
     for (let i = 0; i < 700; i += 1) page.tick();
@@ -351,6 +351,14 @@ describe('Modern Warfare 2 match trace', () => {
     page.window.__cozyGoldenTrace().samples.length = 0;
     expect(page.window.__cozyGoldenTrace().samples).toHaveLength(1);
     expect(() => { page.window.__cozyGoldenTrace = null; }).toThrow(TypeError);
+  });
+
+  it('never re-runs applyLobbyDvars or setPlayerData after START GAME is pressed', () => {
+    const retryLoop = shellSlice("splashPhase = 'loading-map';", 'async function driveGuestToJoinBrowser()')
+      .replace(/\/\/[^\n]*/g, '');
+    expect(retryLoop).not.toContain('applyLobbyDvars');
+    expect(retryLoop).not.toContain('applyAllCustomClasses');
+    expect(retryLoop).not.toContain('setPlayerData');
   });
 
   it('accepts all 17 persona names and maps every difficulty to a bots_skill', () => {

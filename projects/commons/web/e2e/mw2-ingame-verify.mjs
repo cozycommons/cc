@@ -541,7 +541,7 @@ async function run() {
       return wantedBots;
     })(${opts.bots})`, { awaitPromise: false });
     await sleep(300);
-    await evalJs(tab, `((wantedBots) => {
+    const pickedBots = await evalJs(tab, `((wantedBots) => {
       const group = document.querySelector('[aria-label="AI Bots"]');
       if (!group) return false;
       const label = wantedBots === 0 ? 'None' : String(wantedBots);
@@ -549,6 +549,7 @@ async function run() {
       if (radio) radio.click();
       return Boolean(radio);
     })(${opts.bots})`, { awaitPromise: false });
+    if (!pickedBots) throw new Error(`AI Bots preset ${opts.bots} not found in Match Rules.`);
     await sleep(250);
 
     await evalJs(tab, `(() => {

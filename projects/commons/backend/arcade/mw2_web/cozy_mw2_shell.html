@@ -1109,8 +1109,9 @@
     var total = Module._rex_webgpu_hitch_count();
     if (total < traceHitchCursor) resetTraceHitches();
     var added = total - traceHitchCursor;
+    var ingame = readDvar('cl_ingame') === '1';
     for (var i = Math.max(traceHitchCursor, total - HITCH_RING_SIZE); i < total; i += 1) {
-      var hitch = { tSec: tSec, cause: HITCH_CAUSES[Module._rex_webgpu_hitch_read(i, 14)] || HITCH_CAUSES[0] };
+      var hitch = { tSec: tSec, clIngame: ingame, cause: HITCH_CAUSES[Module._rex_webgpu_hitch_read(i, 14)] || HITCH_CAUSES[0] };
       Object.keys(HITCH_FIELDS).forEach(function(name) {
         hitch[name] = roundTo(Module._rex_webgpu_hitch_read(i, HITCH_FIELDS[name]), 2);
       });
@@ -1524,7 +1525,7 @@
       enteringAt = performance.now();
       await tapMenuKey('Space', 120, 1200);
 
-      for (var attempt = 1; attempt <= 12; attempt += 1) {
+      for (var attempt = 1; attempt <= 16; attempt += 1) {
         if (crashed) return;
         var sv = readDvar('sv_running');
         var ingame = readDvar('cl_ingame');
@@ -1538,18 +1539,14 @@
           appendLog('[cozy] clearing error during map load: ' + err);
           queueConsoleCommand('set com_errorMessage ""');
         }
-        if (attempt === 3 || attempt === 6) {
+        // Never re-run applyLobbyDvars / setPlayerData after START GAME: over WAN the map is often already
+        // streaming while sv_running is still 0, and queued setPlayerData commands crash server init.
+        if (attempt === 8) {
           if (readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') {
             matchConfirmed = true;
             return;
           }
-          appendLog('[cozy] sv_running=' + sv + ', cl_ingame=' + ingame + '; retrying START GAME (' + attempt + '/12)');
-          applyLobbyDvars(false);
-          await new Promise(function(r) { setTimeout(r, 250); });
-          if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') {
-            matchConfirmed = true;
-            return;
-          }
+          appendLog('[cozy] sv_running=' + sv + ', cl_ingame=' + ingame + '; retrying START GAME (' + attempt + '/16)');
           await tapMenuKey('Space', 120, 1000);
         } else {
           await new Promise(function(r) { setTimeout(r, 1500); });
