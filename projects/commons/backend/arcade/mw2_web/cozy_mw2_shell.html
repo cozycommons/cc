@@ -224,7 +224,10 @@
         <span id="fps" class="pill">– fps</span>
         <span id="frametime" class="pill">– ms</span>
       </div>
+      <label class="inline"><input type="checkbox" id="lowlat-fps" checked> Low-latency FPS (disable VSync, max 144 fps)</label>
       <label class="inline"><input type="checkbox" id="kbm" checked> Mouse + keyboard pointer lock</label>
+      <label>Mouse sensitivity (CS scale) <span id="sens-value">1.00</span><input type="range" id="sensitivity" min="0.05" max="10" step="0.05" value="1"></label>
+      <label>ADS sensitivity <span id="aim-value">100%</span><input type="range" id="aim" min="40" max="150" step="10" value="100"></label>
     </section>
 
     <section aria-labelledby="h-net">
@@ -864,15 +867,53 @@
 
   // The engine's 1.0 turns 0.11 degrees a mouse count, five times Counter-Strike's 1.0 (matches cozy_bo1_shell.html).
   var CS_PER_ENGINE = 5;
+  var sensitivityInput = $('sensitivity');
+  var aimInput = $('aim');
+  var lowlatInput = $('lowlat-fps');
+  if (lowlatInput && typeof saved.lowlatFps === 'boolean') lowlatInput.checked = saved.lowlatFps;
+  if (aimInput && Number.isFinite(Number(saved.aim))) {
+    aimInput.value = String(Math.max(40, Math.min(150, Math.round(Number(saved.aim)))));
+  }
+  function saveShellPrefs() {
+    var next = Object.assign({}, saved, {
+      lowlatFps: lowlatInput ? lowlatInput.checked : true,
+      aim: aimInput ? Number(aimInput.value) : 100,
+    });
+    saved = next;
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch (e) {}
+  }
   var initialCsSens = (function() {
     var raw = Number(paramOf('cs_sens'));
     return Number.isFinite(raw) && raw >= 0.05 && raw <= 10 ? raw : 1;
   })();
   var mouse = { get: function() { return initialCsSens; }, set: function() {} };
   function applyMouseSensitivity() {
+    var cs = mouse.get();
+    if (sensitivityInput) sensitivityInput.value = String(cs);
+    if ($('sens-value')) $('sens-value').textContent = cs.toFixed(2);
+    var aimPct = aimInput ? Number(aimInput.value) : 100;
+    if ($('aim-value')) $('aim-value').textContent = String(aimPct) + '%';
     if (window.Module && Module._rex_input_set_mouse_sensitivity) {
-      Module._rex_input_set_mouse_sensitivity(mouse.get() / CS_PER_ENGINE);
+      Module._rex_input_set_mouse_sensitivity(cs / CS_PER_ENGINE);
     }
+    if (window.Module && Module._rex_input_set_ads_sensitivity_scale) {
+      Module._rex_input_set_ads_sensitivity_scale(aimPct / 100);
+    }
+  }
+  if (sensitivityInput) {
+    sensitivityInput.addEventListener('input', function() {
+      mouse.set(sensitivityInput.value);
+      applyMouseSensitivity();
+    });
+  }
+  if (aimInput) {
+    aimInput.addEventListener('input', function() {
+      saveShellPrefs();
+      applyMouseSensitivity();
+    });
+  }
+  if (lowlatInput) {
+    lowlatInput.addEventListener('change', saveShellPrefs);
   }
   import('/arcade/cozy-cs-sens.mjs').then(function(shared) {
     mouse = shared.createCsSens({ game: 'mw2', sent: paramOf('cs_sens'), before: { value: saved.sensitivity, usual: 1, scale: CS_PER_ENGINE } });
@@ -971,6 +1012,13 @@
     }
     args.push('--web_opfs_root=mw2mp');
     args.push('--webgpu_shader_cache_dir=mw2mp-shader-cache/v1');
+    // Disable competing 60 Hz guest VBlank/r_vsync and bound GPU frame queueing for low-latency mouse aim.
+    args.push('--mw2x360_guest_vsync=false', '--vsync=false');
+    args.push('--webgpu_low_latency=true', '--webgpu_max_frames_in_flight=1');
+    var wantLowLatFps = !lowlatInput || lowlatInput.checked;
+    if (wantLowLatFps && paramOf('webgpu_vsync') !== 'true') {
+      args.push('--webgpu_vsync=false');
+    }
     args.push('--gpu_plugin=webgpu', '--input_backend=web');
     return args;
   }
