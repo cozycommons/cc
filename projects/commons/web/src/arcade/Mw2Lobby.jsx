@@ -23,6 +23,7 @@ import {
   CALLSIGN_TITLES,
   DEFAULT_BARRACKS,
   DEFAULT_CLASSES,
+  MW2_BOT_PERSONA_NAMES,
   defaultMw2Loadout,
   formatTaggedName,
   getCallsignTitle,
@@ -37,6 +38,7 @@ import {
   recordLaunchedMatch,
   sanitizeClanTag,
   saveMw2Loadout,
+  serializeMw2EngineLoadout,
   sortedKillstreaks,
   summarizeClass,
   toggleKillstreak,
@@ -320,107 +322,96 @@ const CLASSIC_PRESETS = [
   },
 ];
 
-const TF141_BOTS = [
-  {
+const BOT_PERSONA_PROFILES = {
+  Ghost_141: {
     id: 'ghost-141',
-    name: 'Ghost_141',
+    faction: 'tf141',
     prestige: 10,
     rank: 70,
     callsign: { clanTag: '141', titleId: 'ghost-141', emblemId: 'prestige-skull' },
     favoriteClass: 'ACR (Red Tiger) · Cold-Blooded Pro · Ninja Pro',
   },
-  {
+  Soap_MacTavish: {
     id: 'soap-mactavish',
-    name: 'Soap_MacTavish',
+    faction: 'tf141',
     prestige: 7,
     rank: 70,
     callsign: { clanTag: '141', titleId: 'task-force', emblemId: 'crossed-knives' },
     favoriteClass: 'M4A1 (Woodland) · Sleight of Hand Pro · Commando Pro',
   },
-  {
+  Capt_Price: {
     id: 'capt-price',
-    name: 'Capt_Price',
+    faction: 'tf141',
     prestige: 9,
     rank: 70,
     callsign: { clanTag: 'SAS', titleId: 'veteran', emblemId: 'star' },
     favoriteClass: 'SCAR-H (Fall) · Stopping Power Pro · SitRep Pro',
   },
-  {
-    id: 'roach-tf141',
-    name: 'Roach_TF141',
-    prestige: 4,
-    rank: 58,
-    callsign: { clanTag: '141', titleId: 'snow-patrol', emblemId: 'shield' },
-    favoriteClass: 'FAMAS (Arctic) · Marathon Pro · Steady Aim Pro',
-  },
-  {
-    id: 'sandman-141',
-    name: 'Sandman_141',
-    prestige: 5,
-    rank: 64,
-    callsign: { clanTag: 'DLTA', titleId: 'airborne', emblemId: 'wings' },
-    favoriteClass: 'TAR-21 (Desert) · Scavenger Pro · Stopping Power Pro',
-  },
-  {
-    id: 'frost-delta',
-    name: 'Frost_Delta',
-    prestige: 3,
-    rank: 51,
-    callsign: { clanTag: 'DLTA', titleId: 'terminal-velocity', emblemId: 'crosshair' },
-    favoriteClass: 'UMP45 (Urban) · Marathon Pro · Ninja Pro',
-  },
-];
-
-const SPETSNAZ_BOTS = [
-  {
+  Makarov_RU: {
     id: 'makarov-ru',
-    name: 'Makarov_RU',
+    faction: 'spetsnaz',
     prestige: 10,
     rank: 70,
     callsign: { clanTag: 'USSR', titleId: 'ac130-above', emblemId: 'ac130-gunship' },
     favoriteClass: 'FAMAS (Fall) · Stopping Power Pro · Hardline Pro',
   },
-  {
+  Yuri_Spetsnaz: {
     id: 'yuri-spetsnaz',
-    name: 'Yuri_Spetsnaz',
+    faction: 'spetsnaz',
     prestige: 6,
     rank: 66,
     callsign: { clanTag: 'SPZ', titleId: 'headshots', emblemId: 'skull' },
     favoriteClass: 'UMP45 (Red Tiger) · Lightweight Pro · Ninja Pro',
   },
-  {
+  Viktor_Z: {
     id: 'viktor-z',
-    name: 'Viktor_Z',
+    faction: 'spetsnaz',
     prestige: 8,
     rank: 70,
     callsign: { clanTag: 'RU', titleId: 'intervention', emblemId: 'radiation' },
     favoriteClass: 'Intervention (Blue Tiger) · Sleight of Hand Pro · Steady Aim Pro',
   },
-  {
-    id: 'volk-ru',
-    name: 'Volk_RU',
+  Roach_141: {
+    id: 'roach-141',
+    faction: 'tf141',
     prestige: 4,
-    rank: 54,
-    callsign: { clanTag: 'SPZ', titleId: 'favela-runner', emblemId: 'harrier-jet' },
-    favoriteClass: 'SCAR-H (Digital) · Cold-Blooded Pro · SitRep Pro',
+    rank: 58,
+    callsign: { clanTag: '141', titleId: 'snow-patrol', emblemId: 'shield' },
+    favoriteClass: 'FAMAS (Arctic) · Marathon Pro · Steady Aim Pro',
   },
-  {
-    id: 'kamarov-77',
-    name: 'Kamarov_77',
-    prestige: 2,
-    rank: 47,
-    callsign: { clanTag: 'RU77', titleId: 'clutch', emblemId: 'helicopter' },
-    favoriteClass: 'MP5K (Urban) · Marathon Pro · Commando Pro',
-  },
-  {
-    id: 'nikolai-air',
-    name: 'Nikolai_Air',
+  Nikolai_RU: {
+    id: 'nikolai-ru',
+    faction: 'spetsnaz',
     prestige: 5,
     rank: 62,
     callsign: { clanTag: 'AIR', titleId: 'prestige-master', emblemId: 'wings' },
     favoriteClass: 'M4A1 (Digital) · Bling Pro · Hardline Pro',
   },
-];
+  Foley_US: {
+    id: 'foley-us',
+    faction: 'tf141',
+    prestige: 5,
+    rank: 64,
+    callsign: { clanTag: 'RGR', titleId: 'airborne', emblemId: 'wings' },
+    favoriteClass: 'TAR-21 (Desert) · Scavenger Pro · Stopping Power Pro',
+  },
+  Ramirez_US: {
+    id: 'ramirez-us',
+    faction: 'tf141',
+    prestige: 3,
+    rank: 51,
+    callsign: { clanTag: 'RGR', titleId: 'terminal-velocity', emblemId: 'crosshair' },
+    favoriteClass: 'UMP45 (Urban) · Marathon Pro · Ninja Pro',
+  },
+};
+
+const ALL_BOT_PERSONAS = MW2_BOT_PERSONA_NAMES.map((name) => ({
+  name,
+  ...BOT_PERSONA_PROFILES[name],
+}));
+
+const TF141_BOTS = ALL_BOT_PERSONAS.filter((p) => p.faction === 'tf141');
+const SPETSNAZ_BOTS = ALL_BOT_PERSONAS.filter((p) => p.faction === 'spetsnaz');
 
 const MENU_ITEMS = [
   { id: 'lobby', label: 'Lobby' },
@@ -504,6 +495,8 @@ export function buildMw2LaunchUrl(baseUrl, {
   players = 1,
   localPlayers = 1,
   name = '',
+  loadout = '',
+  botNames = '',
   fridge = null,
   apiOrigin = '',
 }) {
@@ -542,6 +535,14 @@ export function buildMw2LaunchUrl(baseUrl, {
     hash.set('web_game_url', fridge.game_url);
     if (fridge.update_url) hash.set('web_update_url', fridge.update_url);
     if (name) hash.set('name', name);
+    const serializedLoadout = typeof loadout === 'string'
+      ? loadout.trim()
+      : (loadout && typeof loadout === 'object' ? serializeMw2EngineLoadout(loadout) : '');
+    if (serializedLoadout) hash.set('loadout', serializedLoadout);
+    const resolvedBotNames = Array.isArray(botNames)
+      ? botNames.filter(Boolean).join(',')
+      : String(botNames || '').trim();
+    if (resolvedBotNames) hash.set('bot_names', resolvedBotNames);
     target.hash = hash.toString();
   }
   return target.toString();
@@ -1127,6 +1128,9 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
       const totalPlayers = Math.max(current.total_human_players || current.members?.length || 1, localPlayers);
       const baseName = current.members?.find((m) => m.user_id === account)?.name || '';
       const launchName = baseName ? formatTaggedName(baseName, loadout.callsign.clanTag) : '';
+      const engineLoadout = serializeMw2EngineLoadout(loadout);
+      const botCount = Math.max(0, Math.min(MW2_BOT_PERSONA_NAMES.length, Math.trunc(Number(current.settings?.bots)) || 0));
+      const botNames = botCount > 0 ? MW2_BOT_PERSONA_NAMES.slice(0, botCount).join(',') : '';
       const target = buildMw2LaunchUrl(rules.client_url || DEFAULT_CLIENT_URL, {
         roomCode: current.code,
         wsUrl: current.relay?.url,
@@ -1135,6 +1139,8 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
         players: totalPlayers,
         localPlayers,
         name: launchName,
+        loadout: engineLoadout,
+        botNames,
         fridge: current.fridge || null,
         apiOrigin: api,
       });

@@ -912,6 +912,27 @@
     return Math.max(0, Math.min(10, Math.trunc(Number(paramOf('bots'))) || 0));
   }
 
+  function parsedEngineLoadout() {
+    var raw = String(paramOf('loadout') || '').replace(/[^A-Za-z0-9 _,-]/g, '').trim();
+    if (!raw || raw.length > 384) return '';
+    return raw;
+  }
+
+  function parsedBotNames() {
+    var raw = String(paramOf('bot_names') || '').replace(/[^A-Za-z0-9 _,-]/g, '').trim();
+    if (!raw || raw.length > 256) return '';
+    var parts = raw.split(',').map(function(entry) {
+      return entry.replace(/[^A-Za-z0-9 _-]/g, '').trim().slice(0, 15);
+    }).filter(Boolean).slice(0, 10);
+    return parts.join(',');
+  }
+
+  function feedCharStream(fn, text) {
+    if (typeof fn !== 'function' || !text) return;
+    for (var i = 0; i < text.length; i += 1) fn(text.charCodeAt(i));
+    fn(0);
+  }
+
   function buildArguments(botWarfarePresent) {
     var args = [];
     var gameUrl = form.elements.web_game_url.value.trim();
@@ -935,10 +956,18 @@
     args.push('--offline_user_count=' + String(localPlayers));
     var role = paramOf('match') || 'host';
     var bots = parsedBotCount();
+    var botNames = parsedBotNames();
+    var engineLoadout = parsedEngineLoadout();
     if (botWarfarePresent) {
       args.push('--mw2mp_mod=bot_warfare');
     } else if (bots > 0 && role === 'host') {
       args.push('--mw2x360_bots=' + String(bots));
+    }
+    if (bots > 0 && role === 'host' && botNames) {
+      args.push('--mw2x360_bot_names=' + botNames);
+    }
+    if (engineLoadout) {
+      args.push('--mw2x360_loadout=' + engineLoadout);
     }
     args.push('--web_opfs_root=mw2mp');
     args.push('--webgpu_shader_cache_dir=mw2mp-shader-cache/v1');
@@ -989,6 +1018,9 @@
 
     function applyLobbyDvars(includeSplitscreen) {
       queueConsoleCommand('systemlink 1');
+      queueConsoleCommand('set party_minplayers 1');
+      queueConsoleCommand('set scr_game_playerwaittime 0');
+      queueConsoleCommand('set scr_game_matchstarttime 2');
       if (includeSplitscreen && localPlayers > 1) {
         queueConsoleCommand('setclientbeingusedandprimary');
         queueConsoleCommand('xsignin');
@@ -1025,11 +1057,13 @@
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // System Link menu: JOIN GAME -> CREATE GAME -> Enter System Link Setup
       await tapMenuKey('ArrowDown', 120, 350);
-      await tapMenuKey('Space', 120, 1300);
+      await tapMenuKey('Space', 120, 1800);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
-      // Lock requested map & gametype in System Link Setup, then press START GAME (A)
+      // Lock requested map & gametype in System Link Setup, then press START GAME (A).
+      // Total System Link dwell (1200 + 350 + 1800 + 500 = 3850 ms) lets mw2mp_unlocks's 3.0s kClassDelay fire cleanly.
       applyLobbyDvars(false);
-      await new Promise(function(r) { setTimeout(r, 450); });
+      await new Promise(function(r) { setTimeout(r, 500); });
+      if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       await tapMenuKey('Space', 120, 1200);
 
       for (var attempt = 1; attempt <= 12; attempt += 1) {
@@ -1047,9 +1081,17 @@
           queueConsoleCommand('set com_errorMessage ""');
         }
         if (attempt === 3 || attempt === 6) {
+          if (readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') {
+            matchConfirmed = true;
+            return;
+          }
           appendLog('[cozy] sv_running=' + sv + ', cl_ingame=' + ingame + '; retrying START GAME (' + attempt + '/12)');
           applyLobbyDvars(false);
           await new Promise(function(r) { setTimeout(r, 250); });
+          if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') {
+            matchConfirmed = true;
+            return;
+          }
           await tapMenuKey('Space', 120, 1000);
         } else {
           await new Promise(function(r) { setTimeout(r, 1500); });
@@ -1220,11 +1262,20 @@
           if (splashPhase === 'engine') splashPhase = 'streaming';
           setStatus('running', 'running');
           applyMouseSensitivity();
+          var role = paramOf('match') || 'host';
           var bots = parsedBotCount();
-          if (!hasBotWarfare && bots > 0 && (paramOf('match') || 'host') === 'host' && Module._rex_mw2_set_bots) {
+          if (!hasBotWarfare && bots > 0 && role === 'host' && Module._rex_mw2_set_bots) {
             Module._rex_mw2_set_bots(bots);
           }
-          if ((paramOf('match') || 'host') === 'join') startGuestMatchWatch();
+          var botNames = parsedBotNames();
+          if (bots > 0 && role === 'host' && botNames && Module._rex_mw2_bot_names_char) {
+            feedCharStream(Module._rex_mw2_bot_names_char, botNames);
+          }
+          var engineLoadout = parsedEngineLoadout();
+          if (engineLoadout && Module._rex_mw2_loadout_char) {
+            feedCharStream(Module._rex_mw2_loadout_char, engineLoadout);
+          }
+          if (role === 'join') startGuestMatchWatch();
           startMatchAutomation();
         },
         onExit: function(code) {

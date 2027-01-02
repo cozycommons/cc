@@ -744,6 +744,170 @@ export function getCallsignEmblem(emblemId) {
   return CALLSIGN_EMBLEMS.find((e) => e.id === emblemId) || CALLSIGN_EMBLEMS.find((e) => e.id === DEFAULT_CALLSIGN.emblemId) || CALLSIGN_EMBLEMS[0];
 }
 
+export const MW2_BOT_PERSONA_NAMES = [
+  'Ghost_141',
+  'Soap_MacTavish',
+  'Capt_Price',
+  'Makarov_RU',
+  'Yuri_Spetsnaz',
+  'Viktor_Z',
+  'Roach_141',
+  'Nikolai_RU',
+  'Foley_US',
+  'Ramirez_US',
+];
+
+const ENGINE_PRIMARY_SLUGS = {
+  ACR: 'masada',
+  Intervention: 'cheytac',
+  UMP45: 'ump45',
+  'SCAR-H': 'scar',
+  FAMAS: 'famas',
+  M4A1: 'm4',
+  'TAR-21': 'tavor',
+  MP5K: 'mp5k',
+};
+
+const ENGINE_ATTACHMENT_SLUGS = {
+  'Red Dot Sight': 'reflex',
+  FMJ: 'fmj',
+  Silencer: 'silencer',
+  'Extended Mags': 'xmags',
+  Thermal: 'thermal',
+  Holographic: 'eotech',
+};
+
+const ENGINE_CAMO_SLUGS = {
+  default: 'none',
+  woodland: 'woodland',
+  desert: 'desert',
+  arctic: 'arctic',
+  digital: 'digital',
+  urban: 'urban',
+  'blue-tiger': 'blue_tiger',
+  'red-tiger': 'red_tiger',
+  fall: 'orange_fall',
+};
+
+const ENGINE_SECONDARY_SLUGS = {
+  'SPAS-12': 'spas12',
+  'Desert Eagle': 'deserteagle',
+  G18: 'glock',
+  'M93 Raffica': 'beretta393',
+  'AA-12': 'aa12',
+};
+
+const ENGINE_LETHAL_SLUGS = {
+  Semtex: 'semtex_mp',
+  Frag: 'frag_grenade_mp',
+  'Throwing Knife': 'throwingknife_mp',
+  Claymore: 'claymore_mp',
+};
+
+const ENGINE_TACTICAL_SLUGS = {
+  'Flashbang x2': 'flash_grenade',
+  'Stun Grenade x2': 'concussion_grenade',
+  'Smoke Grenade x1': 'smoke_grenade',
+};
+
+const ENGINE_PERK1_SLUGS = {
+  'Sleight of Hand': 'specialty_fastreload',
+  Marathon: 'specialty_marathon',
+  Scavenger: 'specialty_scavenger',
+  Bling: 'specialty_bling',
+};
+
+const ENGINE_PERK2_SLUGS = {
+  'Stopping Power': 'specialty_bulletdamage',
+  'Cold-Blooded': 'specialty_coldblooded',
+  Lightweight: 'specialty_lightweight',
+  Hardline: 'specialty_hardline',
+};
+
+const ENGINE_PERK3_SLUGS = {
+  Commando: 'specialty_extendedmelee',
+  Ninja: 'specialty_heartbreaker',
+  'Steady Aim': 'specialty_bulletaccuracy',
+  SitRep: 'specialty_detectexplosive',
+};
+
+const ENGINE_DEATHSTREAK_SLUGS = {
+  Copycat: 'specialty_copycat',
+  Painkiller: 'specialty_combathigh',
+  Martyrdom: 'specialty_grenadepulldeath',
+  'Final Stand': 'specialty_finalstand',
+};
+
+const ENGINE_KILLSTREAK_SLUGS = {
+  uav: 'uav',
+  care_package: 'airdrop',
+  predator: 'predator_missile',
+  airstrike: 'precision_airstrike',
+  harrier: 'harrier_airstrike',
+  airdrop: 'airdrop_mega',
+  pavelow: 'helicopter_flares',
+  chopper: 'helicopter_minigun',
+  ac130: 'ac130',
+  nuke: 'nuke',
+};
+
+function sanitizeEngineClassName(raw, fallbackIndex) {
+  const cleaned = String(raw || '')
+    .replace(/[^A-Za-z0-9 _-]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 15)
+    .trim();
+  return cleaned || `Class ${fallbackIndex + 1}`;
+}
+
+export function serializeMw2EngineLoadout(loadout) {
+  const normalized = normalizeMw2Loadout(loadout);
+  const cls = normalized.classes[normalized.activeClassIndex] || DEFAULT_CLASSES[0];
+  const streaks = sortedKillstreaks(normalized.killstreaks)
+    .map((s) => ENGINE_KILLSTREAK_SLUGS[s.id] || 'none');
+  while (streaks.length < 3) streaks.push('none');
+
+  const name = sanitizeEngineClassName(cls.name, normalized.activeClassIndex);
+  const primary = ENGINE_PRIMARY_SLUGS[cls.primary] || 'masada';
+  const attach1 = ENGINE_ATTACHMENT_SLUGS[cls.attachment] || 'none';
+  const attach2 = 'none';
+  const camo = ENGINE_CAMO_SLUGS[cls.camo] || 'none';
+  const secondary = ENGINE_SECONDARY_SLUGS[cls.secondary] || 'spas12';
+  const sattach1 = 'none';
+  const sattach2 = 'none';
+  const scamo = 'none';
+  const lethal = ENGINE_LETHAL_SLUGS[cls.equipment] || 'semtex_mp';
+  const tactical = ENGINE_TACTICAL_SLUGS[cls.specialGrenade] || 'flash_grenade';
+  const perk1 = ENGINE_PERK1_SLUGS[cls.perk1] || 'specialty_fastreload';
+  const perk2 = ENGINE_PERK2_SLUGS[cls.perk2] || 'specialty_bulletdamage';
+  const perk3 = ENGINE_PERK3_SLUGS[cls.perk3] || 'specialty_extendedmelee';
+  const deathstreak = ENGINE_DEATHSTREAK_SLUGS[cls.deathstreak] || 'specialty_combathigh';
+  const prestige = Math.max(0, Math.min(10, Math.trunc(Number(normalized.barracks?.prestige) || 0)));
+
+  return [
+    name,
+    primary,
+    attach1,
+    attach2,
+    camo,
+    secondary,
+    sattach1,
+    sattach2,
+    scamo,
+    lethal,
+    tactical,
+    perk1,
+    perk2,
+    perk3,
+    deathstreak,
+    streaks[0],
+    streaks[1],
+    streaks[2],
+    String(prestige),
+  ].join(',');
+}
+
 export function summarizeClass(cls, index) {
   if (!cls) return '';
   const trimmed = String(cls.name || '').trim();

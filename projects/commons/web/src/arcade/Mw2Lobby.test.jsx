@@ -19,7 +19,18 @@ import {
   PRIMARY_WEAPON_IMAGES,
   SECONDARY_WEAPON_IMAGES,
 } from './Mw2Customization.jsx';
-import { formatTaggedName, normalizeMw2Loadout } from './mw2Loadout.js';
+import {
+  MW2_BOT_PERSONA_NAMES,
+  formatTaggedName,
+  normalizeMw2Loadout,
+  serializeMw2EngineLoadout,
+} from './mw2Loadout.js';
+import {
+  analyzeFramePixels,
+  analyzeSmearSequence,
+  decodePngRgba,
+  encodePngRgba,
+} from '../../e2e/mw2-frame-health.mjs';
 import {
   playCountdownTick,
   playEquip,
@@ -327,7 +338,7 @@ describe('Mw2Lobby', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Create a Class' }));
     const classPanel = await screen.findByRole('region', { name: 'Create a Class' });
     expect(classPanel.querySelectorAll('select')).toHaveLength(0);
-    expect(within(classPanel).getByText('Saved in this browser only. Does not change your in-game class or killstreaks.')).toBeInTheDocument();
+    expect(within(classPanel).getByText('Synced to Custom Class 1 & Killstreaks when you launch.')).toBeInTheDocument();
 
     // Switch to Class 2 (Sniper) and tweak primary + perk via visual selector chips/cards
     fireEvent.click(within(classPanel).getByRole('button', { name: /Class 2/i }));
@@ -339,7 +350,7 @@ describe('Mw2Lobby', () => {
     // 2. Killstreaks (Pick 3)
     fireEvent.click(screen.getByRole('tab', { name: 'Killstreaks' }));
     const streaksPanel = await screen.findByRole('region', { name: 'Killstreaks' });
-    expect(within(streaksPanel).getByText('Saved in this browser only. Does not change your in-game class or killstreaks.')).toBeInTheDocument();
+    expect(within(streaksPanel).getByText('Synced to Custom Class 1 & Killstreaks when you launch.')).toBeInTheDocument();
     expect(within(streaksPanel).getByText('3 / 3 Equipped')).toBeInTheDocument();
     // Clicking Predator Missile (5) replaces oldest (UAV) -> Harrier (7), Predator (5), Nuke (25) sorted as 5, 7, 25
     fireEvent.click(within(streaksPanel).getByRole('button', { name: /Predator Missile/i }));
@@ -1088,5 +1099,176 @@ describe('Mw2Lobby', () => {
     for (const btn of buttons) {
       expect(btn).toBeDisabled();
     }
+  });
+
+  it('serializes all verified IW4 TU6 loadout slugs into the 19-field engine CSV and passes loadout + bot_names in fragment only', async () => {
+    expect(MW2_BOT_PERSONA_NAMES).toEqual([
+      'Ghost_141',
+      'Soap_MacTavish',
+      'Capt_Price',
+      'Makarov_RU',
+      'Yuri_Spetsnaz',
+      'Viktor_Z',
+      'Roach_141',
+      'Nikolai_RU',
+      'Foley_US',
+      'Ramirez_US',
+    ]);
+
+    // Default Class 1 (Assault: ACR + Red Dot Sight, SPAS-12, Semtex, Flashbang x2, Sleight of Hand, Stopping Power, Commando, Painkiller, UAV/Harrier/Nuke, Prestige 0)
+    const defaultCsv = serializeMw2EngineLoadout(null);
+    const defaultFields = defaultCsv.split(',');
+    expect(defaultFields).toHaveLength(19);
+    expect(defaultCsv).toBe(
+      'Assault,masada,reflex,none,none,spas12,none,none,none,semtex_mp,flash_grenade,specialty_fastreload,specialty_bulletdamage,specialty_extendedmelee,specialty_combathigh,uav,harrier_airstrike,nuke,0',
+    );
+
+    // Custom class with comma/quote/semicolon sanitization, 15-char cap, custom camo/perks/killstreaks/prestige
+    const customCsv = serializeMw2EngineLoadout({
+      activeClassIndex: 1,
+      classes: [
+        {},
+        {
+          name: 'Quick, "Scope";1v1',
+          primary: 'Intervention',
+          attachment: 'Holographic',
+          camo: 'fall',
+          secondary: 'M93 Raffica',
+          equipment: 'Throwing Knife',
+          specialGrenade: 'Stun Grenade x2',
+          deathstreak: 'Martyrdom',
+          perk1: 'Marathon',
+          perk2: 'Cold-Blooded',
+          perk3: 'Ninja',
+        },
+      ],
+      killstreaks: ['care_package', 'pavelow', 'chopper'],
+      barracks: { prestige: 10 },
+    });
+    expect(customCsv.split(',')).toHaveLength(19);
+    expect(customCsv).toBe(
+      'Quick Scope1v1,cheytac,eotech,none,orange_fall,beretta393,none,none,none,throwingknife_mp,concussion_grenade,specialty_marathon,specialty_coldblooded,specialty_heartbreaker,specialty_grenadepulldeath,airdrop,helicopter_flares,helicopter_minigun,10',
+    );
+    expect(serializeMw2EngineLoadout({ activeClassIndex: 0, classes: [{ name: 'QuickScopeSniper99' }] }).split(',')[0]).toBe('QuickScopeSnipe');
+
+    // Verify every single remaining primary, attachment, camo, secondary, lethal, tactical, perk, deathstreak, and killstreak slug.
+    const comboChecks = [
+      [{ primary: 'UMP45', attachment: 'FMJ', camo: 'blue-tiger', secondary: 'Desert Eagle', equipment: 'Frag', specialGrenade: 'Smoke Grenade x1', perk1: 'Scavenger', perk2: 'Lightweight', perk3: 'Steady Aim', deathstreak: 'Copycat' }, ['predator', 'airstrike'], 'ump45', 'fmj', 'blue_tiger', 'deserteagle', 'frag_grenade_mp', 'smoke_grenade', 'specialty_scavenger', 'specialty_lightweight', 'specialty_bulletaccuracy', 'specialty_copycat', 'predator_missile', 'precision_airstrike', 'none'],
+      [{ primary: 'SCAR-H', attachment: 'Silencer', camo: 'red-tiger', secondary: 'G18', equipment: 'Claymore', specialGrenade: 'Flashbang x2', perk1: 'Bling', perk2: 'Hardline', perk3: 'SitRep', deathstreak: 'Final Stand' }, ['airdrop', 'ac130'], 'scar', 'silencer', 'red_tiger', 'glock', 'claymore_mp', 'flash_grenade', 'specialty_bling', 'specialty_hardline', 'specialty_detectexplosive', 'specialty_finalstand', 'airdrop_mega', 'ac130', 'none'],
+      [{ primary: 'FAMAS', attachment: 'Extended Mags', camo: 'woodland', secondary: 'AA-12', equipment: 'Semtex', specialGrenade: 'Flashbang x2', perk1: 'Sleight of Hand', perk2: 'Stopping Power', perk3: 'Commando', deathstreak: 'Painkiller' }, [], 'famas', 'xmags', 'woodland', 'aa12', 'semtex_mp', 'flash_grenade', 'specialty_fastreload', 'specialty_bulletdamage', 'specialty_extendedmelee', 'specialty_combathigh', 'none', 'none', 'none'],
+      [{ primary: 'M4A1', attachment: 'Thermal', camo: 'arctic', secondary: 'SPAS-12', equipment: 'Semtex', specialGrenade: 'Flashbang x2', perk1: 'Sleight of Hand', perk2: 'Stopping Power', perk3: 'Commando', deathstreak: 'Painkiller' }, ['uav'], 'm4', 'thermal', 'arctic', 'spas12', 'semtex_mp', 'flash_grenade', 'specialty_fastreload', 'specialty_bulletdamage', 'specialty_extendedmelee', 'specialty_combathigh', 'uav', 'none', 'none'],
+      [{ primary: 'TAR-21', attachment: 'Red Dot Sight', camo: 'digital', secondary: 'SPAS-12', equipment: 'Semtex', specialGrenade: 'Flashbang x2', perk1: 'Sleight of Hand', perk2: 'Stopping Power', perk3: 'Commando', deathstreak: 'Painkiller' }, ['uav'], 'tavor', 'reflex', 'digital', 'spas12', 'semtex_mp', 'flash_grenade', 'specialty_fastreload', 'specialty_bulletdamage', 'specialty_extendedmelee', 'specialty_combathigh', 'uav', 'none', 'none'],
+      [{ primary: 'MP5K', attachment: 'Red Dot Sight', camo: 'urban', secondary: 'SPAS-12', equipment: 'Semtex', specialGrenade: 'Flashbang x2', perk1: 'Sleight of Hand', perk2: 'Stopping Power', perk3: 'Commando', deathstreak: 'Painkiller' }, ['uav'], 'mp5k', 'reflex', 'urban', 'spas12', 'semtex_mp', 'flash_grenade', 'specialty_fastreload', 'specialty_bulletdamage', 'specialty_extendedmelee', 'specialty_combathigh', 'uav', 'none', 'none'],
+    ];
+    for (const [cls, streaks, primary, attach1, camo, secondary, lethal, tactical, p1, p2, p3, ds, s1, s2, s3] of comboChecks) {
+      const parts = serializeMw2EngineLoadout({ activeClassIndex: 0, classes: [cls], killstreaks: streaks }).split(',');
+      expect(parts).toHaveLength(19);
+      expect([parts[1], parts[2], parts[4], parts[5], parts[9], parts[10], parts[11], parts[12], parts[13], parts[14], parts[15], parts[16], parts[17]]).toEqual([
+        primary, attach1, camo, secondary, lethal, tactical, p1, p2, p3, ds, s1, s2, s3,
+      ]);
+    }
+
+    // Launch via Start Match puts loadout and first 6 bot persona names strictly in the hash fragment, never in query string.
+    serve(makeRoom(true));
+    const navigateTo = open('/arcade/mw2');
+    const nav = await screen.findByRole('complementary', { name: 'Modern Warfare 2 navigation' });
+    const startBtn = within(nav).getByRole('button', { name: 'Start Match' });
+    await waitFor(() => expect(startBtn).toBeEnabled());
+    fireEvent.click(startBtn);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
+
+    const launched = new URL(navigateTo.mock.calls[0][0]);
+    expect(launched.search).not.toContain('loadout');
+    expect(launched.search).not.toContain('bot_names');
+    expect(launched.search).not.toContain('Ghost_141');
+    const hash = new URLSearchParams(launched.hash.slice(1));
+    expect(hash.get('loadout')).toBe(defaultCsv);
+    expect(hash.get('bot_names')).toBe(MW2_BOT_PERSONA_NAMES.slice(0, 6).join(','));
+  });
+
+  it('decodes PNG frames and detects healthy gameplay, pitch-black sky, monochrome frames, and HUD smear trails', () => {
+    const makeSolid = (w, h, r, g, b) => {
+      const rgba = new Uint8Array(w * h * 4);
+      for (let i = 0; i < w * h; i += 1) {
+        rgba[i * 4] = r;
+        rgba[i * 4 + 1] = g;
+        rgba[i * 4 + 2] = b;
+        rgba[i * 4 + 3] = 255;
+      }
+      return encodePngRgba(w, h, rgba);
+    };
+
+    // Healthy desert Rust frame (warm sky + colored ground)
+    const w = 32;
+    const h = 32;
+    const healthyRgba = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const idx = (y * w + x) * 4;
+        const sky = y < 8;
+        healthyRgba[idx] = sky ? 130 : 185;
+        healthyRgba[idx + 1] = sky ? 165 : 150;
+        healthyRgba[idx + 2] = sky ? 215 : 105;
+        healthyRgba[idx + 3] = 255;
+      }
+    }
+    const healthyPng = encodePngRgba(w, h, healthyRgba);
+    const decoded = decodePngRgba(healthyPng);
+    expect(decoded.width).toBe(w);
+    expect(decoded.height).toBe(h);
+    const healthyStats = analyzeFramePixels(healthyPng);
+    expect(healthyStats.isGameplayHealthy).toBe(true);
+    expect(healthyStats.isPreMatchSkyHealthy).toBe(true);
+    expect(healthyStats.meanLuma).toBeGreaterThan(35);
+    expect(healthyStats.skyLuma).toBeGreaterThan(35);
+    expect(healthyStats.channelSpread).toBeGreaterThan(8);
+
+    // Monochrome grey frame fails channelSpread > 8
+    const monoStats = analyzeFramePixels(makeSolid(w, h, 120, 120, 120));
+    expect(monoStats.channelSpread).toBe(0);
+    expect(monoStats.isGameplayHealthy).toBe(false);
+
+    // Pitch-black frame fails both gameplay health and pre-match sky check
+    const blackPng = makeSolid(w, h, 2, 2, 2);
+    const blackStats = analyzeFramePixels(blackPng);
+    expect(blackStats.isGameplayHealthy).toBe(false);
+    expect(blackStats.isPreMatchSkyHealthy).toBe(false);
+
+    // Smear sequence: frame 1 paints bright HUD stripe on black background; frame 2 keeps old stripe + paints a second stripe (additive no-clear smear!)
+    const f1 = new Uint8Array(w * h * 4);
+    const f2 = new Uint8Array(w * h * 4);
+    for (let i = 0; i < w * h; i += 1) {
+      f1[i * 4 + 3] = 255;
+      f2[i * 4 + 3] = 255;
+    }
+    // Paint sky dimly > 12 so we specifically test the additive trail detector (not just black sky)
+    for (let y = 0; y < 8; y += 1) {
+      for (let x = 0; x < w; x += 1) {
+        const idx = (y * w + x) * 4;
+        f1[idx] = f1[idx + 1] = f1[idx + 2] = 15;
+        f2[idx] = f2[idx + 1] = f2[idx + 2] = 15;
+      }
+    }
+    for (let y = 12; y < 16; y += 1) {
+      for (let x = 4; x < 28; x += 1) {
+        const idx = (y * w + x) * 4;
+        f1[idx] = 240; f1[idx + 1] = 200; f1[idx + 2] = 90;
+        f2[idx] = 240; f2[idx + 1] = 200; f2[idx + 2] = 90;
+      }
+    }
+    for (let y = 16; y < 20; y += 1) {
+      for (let x = 4; x < 28; x += 1) {
+        const idx = (y * w + x) * 4;
+        f2[idx] = 240; f2[idx + 1] = 200; f2[idx + 2] = 90;
+      }
+    }
+    const smearResult = analyzeSmearSequence([encodePngRgba(w, h, f1), encodePngRgba(w, h, f2)]);
+    expect(smearResult.smeared).toBe(true);
+    expect(smearResult.reason).toContain('hud_smear_trail');
+
+    // Clean sequence of healthy frames passes smear check
+    const cleanResult = analyzeSmearSequence([healthyPng, healthyPng]);
+    expect(cleanResult.smeared).toBe(false);
+    expect(cleanResult.reason).toBe('clean');
   });
 });
