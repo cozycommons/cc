@@ -1507,8 +1507,8 @@
     return new Promise(function(resolve) {
       if (crashed) { resolve(); return; }
       if (document.activeElement && document.activeElement !== canvas) canvas.focus();
-      var key = code === 'Space' ? ' ' : code;
-      var vk = code === 'Space' ? 32 : (code === 'ArrowDown' ? 40 : (code === 'ArrowUp' ? 38 : 0));
+      var key = code === 'Space' ? ' ' : (code === 'KeyC' ? 'c' : code);
+      var vk = code === 'Space' ? 32 : (code === 'ArrowDown' ? 40 : (code === 'ArrowUp' ? 38 : (code === 'KeyC' ? 67 : 0)));
       window.dispatchEvent(new KeyboardEvent('keydown', { code: code, key: key, keyCode: vk, which: vk, bubbles: true, cancelable: true }));
       setTimeout(function() {
         window.dispatchEvent(new KeyboardEvent('keyup', { code: code, key: key, keyCode: vk, which: vk, bubbles: true, cancelable: true }));
@@ -1529,8 +1529,8 @@
     settle: 750, afterDvars: 300, startGame: [120, 1200],
   };
   var LOCAL_PACING = {
-    start: 160, down: [100, 180], openSystemLink: [100, 500], createGame: [100, 550],
-    settle: 350, afterDvars: 160, startGame: [100, 600],
+    start: 200, down: [110, 220], openSystemLink: [120, 850], createGame: [120, 950],
+    settle: 500, afterDvars: 220, startGame: [120, 800],
   };
   var WAN_READY = { frames: 120, settled: 3, uiMs: 2200 };
   var LOCAL_READY = { frames: 60, settled: 2, uiMs: 750 };
@@ -1568,7 +1568,7 @@
           queueConsoleCommand('set bots_main 1');
           queueConsoleCommand('set bots_main_firstIsHost 1');
           queueConsoleCommand('set bots_main_waitForHostTime 1');
-          queueConsoleCommand('set bots_main_awareness_quality 1');
+          queueConsoleCommand('set bots_main_awareness_quality ' + (bots >= 12 ? 2 : 1));
           queueConsoleCommand('set bots_manage_fill ' + bots);
           // Mode 1 counts only bots, so humans never take a requested bot's place.
           queueConsoleCommand('set bots_manage_fill_mode 1');
@@ -1643,6 +1643,19 @@
             return;
           }
           appendLog('[cozy] sv_running=' + sv + ', cl_ingame=' + ingame + '; retrying START GAME (' + attempt + '/16)');
+          await tapMenuKey('Space', 120, 1000);
+        } else if (attempt === 12) {
+          if (readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') {
+            matchConfirmed = true;
+            return;
+          }
+          // Self-recover if a slow System Link transition swallowed ArrowDown and opened JOIN GAME instead of CREATE GAME.
+          appendLog('[cozy] still on menu at attempt 12/16; backing out of JOIN GAME -> CREATE GAME -> START GAME');
+          await tapMenuKey('KeyC', 120, 450);
+          if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
+          await tapMenuKey('ArrowDown', 120, 350);
+          await tapMenuKey('Space', 120, 1300);
+          if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
           await tapMenuKey('Space', 120, 1000);
         } else {
           await new Promise(function(r) { setTimeout(r, 1500); });

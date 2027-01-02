@@ -509,11 +509,11 @@ describe('Modern Warfare 2 menu pacing', () => {
     const local = await hostLaunch({ active: false, totalMb: 120, cachedMb: 100, fetchedMb: 19.6 });
     expect(local.local).toBe(true);
     expect(local.events).toEqual([
-      'dvars:true', 160, 'ArrowDown', 'ArrowDown', 'Space', 'ArrowDown', 'Space', 350, 'dvars:false', 160, 'Space',
+      'dvars:true', 200, 'ArrowDown', 'ArrowDown', 'Space', 'ArrowDown', 'Space', 500, 'dvars:false', 220, 'Space',
     ]);
     expect(local.taps).toEqual([
-      ['ArrowDown', 100, 180], ['ArrowDown', 100, 180], ['Space', 100, 500],
-      ['ArrowDown', 100, 180], ['Space', 100, 550], ['Space', 100, 600],
+      ['ArrowDown', 110, 220], ['ArrowDown', 110, 220], ['Space', 120, 850],
+      ['ArrowDown', 110, 220], ['Space', 120, 950], ['Space', 120, 800],
     ]);
     expect(local.pacing.LOCAL_READY).toEqual({ frames: 60, settled: 2, uiMs: 750 });
 
