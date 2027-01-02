@@ -338,7 +338,9 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "content-security-policy" in shell.headers
     assert "mw2mp.wasm" in shell.text
     assert "/arcade/mw2/fridge/" in shell.text
+    assert "frame-ancestors 'none'" in shell.headers["content-security-policy"]
     assert "web_opfs_root=mw2mp" in shell.text
+    assert "--webgpu_pipeline_map=' + resolvedMap()" in shell.text
     assert "--mw2mp_mod=bot_warfare" in shell.text
     assert "--mw2x360_bots=" in shell.text
     assert "--mw2x360_bot_names=" in shell.text
@@ -405,7 +407,8 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert "sv === '1' || ingame === '1'" in shell.text
     assert "queueConsoleCommand('map '" not in shell.text
     assert "args.push('--mw2mp_mod=');" not in shell.text
-    assert "translateMenuEnter" in shell.text
+    assert "translateMenuKeys" in shell.text
+    assert 'id="menu-keys-hint"' in shell.text
 
     # Live Cozy Fridge streaming progress parsing & phased splash + manual dismiss link.
     assert r"\[io\]\s+ranges:.*?\bof\s+(\d+(?:\.\d+)?)\s*MB\b" in shell.text
@@ -456,6 +459,39 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
     assert set(plan["maps"].keys()) == set(MAPS.keys())
     assert len(plan["maps"]) == 16
     assert plan == MW2_FILE_PLAN
+
+
+PRELOAD_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+    "object-src 'none'; frame-ancestors 'self' https://cozycommons.dev http://localhost:5173 http://127.0.0.1:5173 "
+    "http://localhost:8080 http://127.0.0.1:8080"
+)
+
+
+def test_mw2_web_preload_page_headers_and_contents(monkeypatch):
+    monkeypatch.delenv("CORS_EXTRA_ORIGINS", raising=False)
+    page = _make_env().client.get("/arcade/mw2/web/preload?map=mp_rust")
+    assert page.status_code == 200
+    assert page.headers["content-type"] == "text/html; charset=utf-8"
+    assert page.headers["content-security-policy"] == PRELOAD_CSP
+    assert page.headers["cross-origin-resource-policy"] == "same-site"
+    assert page.headers["referrer-policy"] == "no-referrer"
+    assert page.headers["cache-control"] == "private, no-store"
+    assert page.headers["x-content-type-options"] == "nosniff"
+    for banned in ("innerHTML", "WebAssembly", "navigator.gpu", "}, '*')"):
+        assert banned not in page.text
+
+
+def test_mw2_web_preload_frame_ancestors_take_only_plain_origins(monkeypatch):
+    good = ["https://preview.example.test", "http://localhost:4173", "http://127.0.0.1:9000"]
+    bad = [
+        "*", "https://*", "https://*.example.test", "http://evil.test", "http://localhost.evil.test", "https:",
+        "https://x.test; script-src *", "https://x.test 'unsafe-eval'", "https://x.test/path", "javascript:alert(1)",
+        "https://x.test\nSet-Cookie: a=b", "null",
+    ]
+    monkeypatch.setenv("CORS_EXTRA_ORIGINS", ",".join([*bad, " HTTPS://Preview.example.test/ ", *good]))
+    page = _make_env().client.get("/arcade/mw2/web/preload")
+    assert page.headers["content-security-policy"] == f"{PRELOAD_CSP} {' '.join(good)}"
 
 
 def test_mw2_rooms_lifecycle_zero_bots_state_patch_and_permissions():

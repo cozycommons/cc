@@ -71,6 +71,7 @@ STORE_ERRORS = (httpx.HTTPError, APIError)
 
 MW2_WEB_DIR = Path(__file__).with_name("mw2_web")
 MW2_WEB_SHELL = MW2_WEB_DIR / "cozy_mw2_shell.html"
+MW2_WEB_PRELOAD = MW2_WEB_DIR / "cozy_mw2_preload.html"
 MW2_FILE_PLAN_PATH = MW2_WEB_DIR / "file_plan.json"
 MW2_FILE_PLAN: dict[str, Any] = json.loads(MW2_FILE_PLAN_PATH.read_text(encoding="utf-8"))
 MW2_WEB_ASSETS: dict[str, Path] = {
@@ -97,9 +98,37 @@ MW2_WEB_HEADERS: dict[str, str] = {
     "X-Content-Type-Options": "nosniff",
 }
 
+# The Commons lobby embeds this page from another origin of the same site. It cannot run the game, so unlike the
+# shell it may be framed, but only by these pages.
+MW2_PRELOAD_PARENTS = (
+    "https://cozycommons.dev",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+)
+MW2_PRELOAD_PARENT_RE = re.compile(
+    r"https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?|http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?"
+)
+MW2_PRELOAD_HEADERS: dict[str, str] = {
+    "Cross-Origin-Resource-Policy": "same-site",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "private, no-store",
+    "X-Content-Type-Options": "nosniff",
+}
+
 _FALLBACK_FRIDGE_TOKEN_KEY = secrets.token_bytes(32)
 _INDEX_CACHE_LOCK = threading.Lock()
 _INDEX_CACHE: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+
+def _preload_csp() -> str:
+    extra = (raw.strip().rstrip("/").lower() for raw in os.environ.get("CORS_EXTRA_ORIGINS", "").split(","))
+    parents = dict.fromkeys([*MW2_PRELOAD_PARENTS, *(o for o in extra if MW2_PRELOAD_PARENT_RE.fullmatch(o))])
+    return (
+        "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
+        f"object-src 'none'; frame-ancestors 'self' {' '.join(parents)}"
+    )
 
 
 def _fridge_token_key() -> bytes:
@@ -502,6 +531,16 @@ def mw2_web_shell() -> Response:
         MW2_WEB_SHELL,
         media_type="text/html; charset=utf-8",
         headers={**MW2_WEB_HEADERS, "Content-Security-Policy": MW2_WEB_CSP},
+    )
+
+
+@web_router.get("/preload")
+def mw2_web_preload() -> Response:
+    """The page the lobby embeds hidden, to put the game's files in the game page's own browser cache."""
+    return FileResponse(
+        MW2_WEB_PRELOAD,
+        media_type="text/html; charset=utf-8",
+        headers={**MW2_PRELOAD_HEADERS, "Content-Security-Policy": _preload_csp()},
     )
 
 

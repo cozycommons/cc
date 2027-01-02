@@ -18,6 +18,7 @@ import {
 } from './codLobby.jsx';
 import { useCouchGamepads } from './useCouchGamepads.js';
 import { withMouse } from './mouse.js';
+import { canGetFiles } from './bo1Files.js';
 import {
   CALLSIGN_EMBLEMS,
   CALLSIGN_TITLES,
@@ -87,6 +88,10 @@ import './mw2-lobby.css';
 
 const MATCH_KEY = 'arcade.mw2.x360.match';
 const DEFAULT_CLIENT_URL = '/arcade/mw2/web/';
+const PRELOAD_SETTLE_MS = 1200;
+// Seconds a Fridge token must still be good for. A match reads files until it ends, so it needs much longer.
+const PRELOAD_TOKEN_SECONDS = 15 * 60;
+const PLAY_TOKEN_SECONDS = 3 * 3600;
 const EXPECTED_FRIDGE_LABELS = ['mw2-web', 'mw2-game', 'mw2-tu6', 'mw2-360'];
 
 export const MW2_MAPS = [
@@ -540,7 +545,15 @@ const KEYS = [
   ['Lethal / Tactical', 'G / Q'],
   ['Switch weapon', '1 / 2 / Wheel'],
   ['Scoreboard', 'Tab'],
-  ['Toggle menu overlay', 'F9'],
+  ['Pause / Free mouse', 'Esc'],
+];
+
+const MENU_KEYS = [
+  ['Navigate', 'Arrow Keys / WASD'],
+  ['Select', 'Enter / Space'],
+  ['Back', 'Esc / Backspace'],
+  ['Switch tabs', 'Q / E or [ / ]'],
+  ['Perf & Trace Overlay', 'F9'],
 ];
 
 function fitSettings(meta, saved) {
@@ -620,6 +633,94 @@ export function buildMw2LaunchUrl(baseUrl, {
   return target.toString();
 }
 
+const lastsFor = (minted, seconds) => Boolean(minted?.token) && minted.expires_at * 1000 - Date.now() > seconds * 1000;
+
+/** Fills the game page's own browser cache with the selected map through a hidden page on the API's origin. */
+function useMw2Preload({ api, request, map }) {
+  const [frame, setFrame] = useState(null);
+  const [progress, setProgress] = useState(null);
+  const frameRef = useRef(null);
+  const mintedRef = useRef(null);
+  const mintingRef = useRef(null);
+
+  const freshToken = useCallback((seconds) => (
+    lastsFor(mintedRef.current, seconds) ? mintedRef.current.token : ''
+  ), []);
+
+  useEffect(() => {
+    if (!map) return undefined;
+    let left = false;
+    const id = setTimeout(async () => {
+      try {
+        if (!freshToken(PRELOAD_TOKEN_SECONDS)) {
+          mintingRef.current ??= request('mw2/fridge/token', 'POST').finally(() => { mintingRef.current = null; });
+          mintedRef.current = await mintingRef.current;
+        }
+      } catch {
+        return;
+      }
+      const token = freshToken(PRELOAD_TOKEN_SECONDS);
+      if (left || !token) return;
+      setFrame({
+        map,
+        src: `${api}/arcade/mw2/web/preload?map=${encodeURIComponent(map)}#${new URLSearchParams({ fridge_token: token })}`,
+      });
+    }, PRELOAD_SETTLE_MS);
+    return () => {
+      left = true;
+      clearTimeout(id);
+      setFrame(null);
+      setProgress(null);
+    };
+  }, [api, request, map, freshToken]);
+
+  useEffect(() => {
+    const { origin } = new URL(api, window.location.origin);
+    const hear = ({ source, origin: from, data }) => {
+      if (from !== origin || !frameRef.current || source !== frameRef.current.contentWindow) return;
+      if (data?.type !== 'cozy-mw2-preload' || ![data.cachedMb, data.totalMb].every(Number.isFinite)) return;
+      setProgress({
+        map: data.map,
+        cachedMb: data.cachedMb,
+        totalMb: data.totalMb,
+        done: data.done === true,
+        ready: data.done === true && data.wasmReady === true && data.totalMb > 0 && data.cachedMb >= data.totalMb - 0.5,
+      });
+    };
+    window.addEventListener('message', hear);
+    return () => window.removeEventListener('message', hear);
+  }, [api]);
+
+  return {
+    freshToken,
+    progress: map && progress?.map === map ? progress : null,
+    // Not shown for a launch or for another map, even in the render before the effect above has cleaned up.
+    frame: map && frame?.map === map && (
+      <iframe
+        ref={frameRef}
+        key={frame.src}
+        src={frame.src}
+        title="Modern Warfare 2 background cache"
+        className="mw2-preload-frame"
+        width="0"
+        height="0"
+        aria-hidden="true"
+        tabIndex={-1}
+        referrerPolicy="strict-origin"
+      />
+    ),
+  };
+}
+
+function cacheLabel(progress, mapLabel) {
+  if (!progress) return '';
+  if (progress.ready) return `${mapLabel} cached · Fast launch`;
+  // Part of it could not be stored. The game downloads the rest itself.
+  if (progress.done) return '';
+  if (!progress.totalMb) return `Caching ${mapLabel}…`;
+  return `Caching ${mapLabel} · ${Math.round(progress.cachedMb)} / ${Math.round(progress.totalMb)} MB`;
+}
+
 function buildDesktopCommand(room, localPlayers) {
   const parts = [
     '.\\mw2mp.exe',
@@ -691,7 +792,7 @@ function SfxIcon({ enabled }) {
   );
 }
 
-function RailReadiness({ status, warming, onWarm, disabled }) {
+function RailReadiness({ status, warming, onWarm, disabled, cacheText }) {
   if (status === null) {
     return (
       <div className="mw2-rail-status">
@@ -729,6 +830,7 @@ function RailReadiness({ status, warming, onWarm, disabled }) {
         <span className="halo-dot ok" aria-hidden="true" />
         Ready to play
       </span>
+      {cacheText && <span className="mw2-cache-state">{cacheText}</span>}
       <button type="button" className="halo-btn mw2-preload-btn" onClick={onWarm} disabled={disabled || warming}>
         {warming ? 'Preloading…' : 'Preload map'}
       </button>
@@ -826,6 +928,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
   const [listError, setListError] = useState('');
   const [toast, setToast] = useState('');
   const [desktopCopied, setDesktopCopied] = useState(false);
+  const [launching, setLaunching] = useState(false);
   const hydratedAccountRef = useRef(account || null);
   const warmedRef = useRef('');
   const sentPlayersRef = useRef(null);
@@ -1060,6 +1163,19 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     return () => clearTimeout(id);
   }, [fridgeReady, wantedMap, request]);
 
+  const preload = useMw2Preload({
+    api,
+    request,
+    map: fridgeReady && !launching && canGetFiles() ? wantedMap : '',
+  });
+
+  // Back from the game can restore this page just as it was when it launched.
+  useEffect(() => {
+    const onShow = (event) => { if (event.persisted) setLaunching(false); };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+
   const me = room?.members.find((m) => m.user_id === account);
   const joinedCode = me && room.code === code ? code : null;
   const readReservedPlayers = useEffectEvent(() => me?.local_players ?? 1);
@@ -1187,6 +1303,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     playCountdownTick(false);
     playConfirm();
     return run(async (send, signal) => {
+    setLaunching(true);
     const load = beginLoad('mw2');
     try {
       const id = room ? room.code : (await hostRoom(send, 'mw2', roomSettingsPayload())).code;
@@ -1217,7 +1334,9 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
         loadout: engineLoadout,
         classes: serializeMw2EngineAllClasses(loadout),
         botNames,
-        fridge: current.fridge || null,
+        fridge: current.fridge
+          ? { ...current.fridge, token: preload.freshToken(PLAY_TOKEN_SECONDS) || current.fridge.token }
+          : null,
         apiOrigin: api,
       });
       if (!target) throw new Error('Modern Warfare 2 has no browser address right now.');
@@ -1232,6 +1351,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
       rememberGame('mw2-maps');
       navigateTo(withMouse(target, 'mw2'));
     } catch (err) {
+      setLaunching(false);
       load.fail(err);
       throw err;
     }
@@ -1548,6 +1668,25 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
 
   const inLobbyShell = Boolean(session && !roomProblem && (!code || room));
 
+  const onShortcut = useEffectEvent((event) => {
+    if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (event.key === 'Escape') {
+      if (activeTab !== 'lobby') switchTabFromShortcut('lobby');
+      return;
+    }
+    const step = { '[': -1, ']': 1 }[event.key];
+    if (!step) return;
+    const at = MENU_ITEMS.findIndex((item) => item.id === activeTab);
+    switchTabFromShortcut(MENU_ITEMS[(at + step + MENU_ITEMS.length) % MENU_ITEMS.length].id);
+  });
+  useEffect(() => {
+    if (!inLobbyShell) return undefined;
+    const onKeyDown = (event) => onShortcut(event);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [inLobbyShell]);
+
   return (
     <main
       className="halo-lobby-page cod-lobby-page mw2-lobby-page"
@@ -1657,6 +1796,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
                 warming={warming}
                 onWarm={warmNow}
                 disabled={busy}
+                cacheText={cacheLabel(preload.progress, selectedMap.label)}
               />
             </aside>
 
@@ -2101,8 +2241,12 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
               </TabsPanel>
 
               <TabsPanel value="controls" className="mw2-panel mw2-single-panel">
-                <ControlsPanel mouse={mouse} keys={KEYS}>
-                  <p>Press <kbd>F9</kbd> inside the game to open the quick overlay for audio, FPS, and room status.</p>
+                <ControlsPanel title="In-Game Controls" mouse={mouse} keys={KEYS} />
+                <ControlsPanel title="Home Screen & Menu Navigation" keys={MENU_KEYS}>
+                  <p>
+                    These work in the game&rsquo;s own menus. On this page, <kbd>[</kbd> and <kbd>]</kbd> switch
+                    sections and <kbd>Esc</kbd> returns to the Lobby.
+                  </p>
                 </ControlsPanel>
               </TabsPanel>
 
@@ -2136,6 +2280,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
           </p>
         )}
       </div>
+      {preload.frame}
     </main>
   );
 }

@@ -12,6 +12,8 @@ const shellSlice = (from, to) => {
   return shell.slice(start, end);
 };
 
+const preloadPage = readFileSync(resolve(process.cwd(), '../backend/arcade/mw2_web/cozy_mw2_preload.html'), 'utf8');
+
 const ORIGIN = 'https://api.example.test';
 const TOKEN = 'mw2f.secret.sig';
 const MIB = 1024 * 1024;
@@ -151,6 +153,8 @@ describe('Modern Warfare 2 shell', () => {
       { path: 'mp_rust.ff', size: 3 * MIB, sha256: 'rust' },
       { path: 'mp_terminal.ff', size: MIB, sha256: 'terminal' },
       { path: 'mods/bot_warfare/common_mp.ff', size: MIB, sha256: 'mod' },
+      { path: 'mods/bot_warfare/maps/mp/bots/_bot.gsc', size: 9, sha256: 'bots/gsc' },
+      { path: 'mods/other/common_mp.ff', size: MIB, sha256: 'other' },
       { path: 'ui_mp.ff', size: MIB, sha256: '' },
     ],
     update: [{ path: 'patch_mp.ff', size: 7, sha256: 'patch' }],
@@ -177,12 +181,106 @@ describe('Modern Warfare 2 shell', () => {
     // The short patch_mp.ff answer is not stored: the engine would read it as a whole block.
     expect([...blocks.entries.keys()].sort()).toEqual([
       key('rust', 0, MIB), key('rust', MIB, MIB), key('rust', 2 * MIB, MIB), key('xex', 0, MIB), key('xex', MIB, 5),
+      key('mod', 0, MIB), key('bots%2Fgsc', 0, 9),
     ].sort());
+    expect(ranges.filter((range) => range.file.startsWith('mods/')).map((range) => range.file)).toEqual([
+      'mods/bot_warfare/common_mp.ff', 'mods/bot_warfare/maps/mp/bots/_bot.gsc',
+    ]);
     expect(blocks.entries.get(key('xex', MIB, 5)).headers.get('X-Total-Size')).toBe(String(MIB + 5));
-    expect(ranges).toHaveLength(5);
+    expect(ranges).toHaveLength(7);
     expect(ranges.every((range) => range.token === TOKEN)).toBe(true);
     expect(page.filePrefetch).toMatchObject({ active: false, cachedMb: 1 });
-    expect(page.filePrefetch.fetchedMb).toBeCloseTo(3, 4);
+    expect(page.filePrefetch.fetchedMb).toBeCloseTo(4, 4);
+  });
+
+  /** Runs the page that the lobby embeds, against a fake Fridge. */
+  async function preload({ hash = `#fridge_token=${TOKEN}`, search = '?map=mp_rust', referrer = 'https://cozycommons.dev/', framed = true, caches, fetch }) {
+    const posts = [];
+    const handlers = {};
+    const window = {
+      location: { origin: ORIGIN, pathname: '/arcade/mw2/web/preload', search, hash },
+      addEventListener: (type, run) => { handlers[type] = run; },
+    };
+    window.parent = framed ? { postMessage: (data, target) => posts.push({ data, target }) } : window;
+    const history = { replaceState: vi.fn() };
+    const script = /<script>([\s\S]*)<\/script>/.exec(preloadPage)[1];
+    new Function('window', 'document', 'history', 'caches', 'fetch', script)(window, { referrer }, history, caches, fetch);
+    return { posts, handlers, history };
+  }
+  const program = (requests = []) => async (url, { headers }) => {
+    requests.push({ url, headers });
+    if (headers['If-None-Match']) return new Response(null, { status: 304 });
+    return new Response('program', { headers: { ETag: '"v1"' } });
+  };
+  const stores = () => {
+    const byName = { 'cozy-mw2-program-v1': memoryCache(), 'cozy-bo1-fridge-v1': memoryCache() };
+    return { byName, open: async (name) => byName[name] };
+  };
+
+  it('preloads from the lobby exactly the blocks that the game page looks for, and reports only sizes', async () => {
+    const ranges = [];
+    const requests = [];
+    const serveFiles = rangeServer(ranges);
+    const serveProgram = program(requests);
+    const fetch = (url, init) => (url.includes('/bin/web/') ? serveProgram : serveFiles)(url, init);
+    const caches = stores();
+    const { posts, history } = await preload({ caches, fetch });
+    await vi.waitFor(() => expect(posts.at(-1).data.done).toBe(true));
+
+    expect(history.replaceState).toHaveBeenCalledWith(null, '', '/arcade/mw2/web/preload?map=mp_rust');
+    expect(posts.every((post) => post.target === 'https://cozycommons.dev')).toBe(true);
+    expect(posts.at(-1).data).toEqual({ type: 'cozy-mw2-preload', map: 'mp_rust', wasmReady: true, cachedMb: 5, totalMb: 5, done: true });
+    expect(JSON.stringify(posts)).not.toMatch(/mw2f|https:\/\/api|sha|error/i);
+    expect([...caches.byName['cozy-mw2-program-v1'].entries.keys()].sort()).toEqual([
+      `${ORIGIN}/arcade/mw2/fridge/bin/web/mw2mp.js`, `${ORIGIN}/arcade/mw2/fridge/bin/web/mw2mp.wasm`,
+    ]);
+
+    // The game page then finds every block, and a second preload asks only whether the engine changed.
+    const stored = ranges.length;
+    const page = fridgeShell({ fetch: serveFiles, caches });
+    await page.startMw2FilePrefetch();
+    expect(page.filePrefetch.fetchedMb).toBe(0);
+    expect(page.filePrefetch.cachedMb).toBeCloseTo(page.filePrefetch.totalMb, 6);
+    const again = await preload({ caches, fetch });
+    await vi.waitFor(() => expect(again.posts.at(-1).data.done).toBe(true));
+    expect(ranges).toHaveLength(stored);
+    expect(requests.slice(2).map((request) => request.headers['If-None-Match'])).toEqual(['"v1"', '"v1"']);
+  });
+
+  it('preloads nothing without a token or a lobby, and never posts to an unknown page', async () => {
+    const fetch = vi.fn(async () => new Response(null, { status: 404 }));
+    for (const options of [{ hash: '' }, { framed: false }, { hash: '', search: `?map=mp_rust&fridge_token=${TOKEN}` }]) {
+      const { posts } = await preload({ caches: stores(), fetch, ...options });
+      expect(posts).toEqual([]);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+
+    for (const referrer of ['', 'https://cozycommons.dev.evil.test/', 'https://evilcozycommons.dev/', 'http://cozycommons.dev/']) {
+      const { posts } = await preload({ caches: stores(), fetch, referrer });
+      expect(posts).toEqual([]);
+    }
+    const { posts } = await preload({ caches: stores(), fetch, referrer: 'http://localhost:5173/', search: '?map=../../x' });
+    await vi.waitFor(() => expect(posts.at(-1).data.done).toBe(true));
+    expect(posts[0]).toEqual({
+      target: 'http://localhost:5173',
+      data: { type: 'cozy-mw2-preload', map: 'mp_rust', wasmReady: false, cachedMb: 0, totalMb: 0, done: false },
+    });
+    expect(posts.at(-1).data.wasmReady).toBe(false);
+  });
+
+  it('stops the preload when the lobby removes it', async () => {
+    const signals = [];
+    const fetch = (url, { signal }) => {
+      signals.push(signal);
+      return new Promise((_, reject) => { signal.addEventListener('abort', () => reject(signal.reason)); });
+    };
+    const { posts, handlers } = await preload({ caches: stores(), fetch });
+    await vi.waitFor(() => expect(signals).toHaveLength(4));
+    handlers.pagehide();
+    await new Promise((settle) => { setTimeout(settle, 20); });
+    expect(signals).toHaveLength(4);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    expect(posts).toHaveLength(1);
   });
 
   it('stops prefetching in a match and never rejects when the cache is unusable', async () => {
@@ -369,5 +467,155 @@ describe('Modern Warfare 2 match trace', () => {
     expect(page.parsedBotDifficulty()).toBe('veteran');
     expect(page.BOT_SKILLS).toEqual({ mixed: 0, recruit: 1, regular: 3, hardened: 5, veteran: 7 });
     for (const query of ['', 'bot_difficulty=constructor']) expect(traceShell({ query }).parsedBotDifficulty()).toBe('mixed');
+  });
+});
+
+describe('Modern Warfare 2 menu pacing', () => {
+  /** The shell's host launch against a fake engine with a virtual clock. */
+  async function hostLaunch(filePrefetch) {
+    const clock = { now: 0 };
+    const taps = [];
+    const events = [];
+    const dvars = { ui_mapname: 'mp_rust', cl_ingame: '0', sv_running: '0' };
+    const queue = [];
+    const setTimeout = (run, ms) => queue.push({ run, at: clock.now + ms });
+    const Module = { _rex_webgpu_presented_frames: () => Math.floor(clock.now * 0.06) };
+    const shellCode = shellSlice('function filesReadyLocally()', 'async function driveHostIntoMatch()');
+    const host = shellSlice('async function driveHostIntoMatch()', "for (var attempt = 1;").replace(/$/, '\n}');
+    const { filesReadyLocally, pacing } = new Function('filePrefetch', `
+      ${shellCode.slice(0, shellCode.indexOf('function startMatchAutomation()'))}
+      return { filesReadyLocally, pacing: { WAN_PACING, LOCAL_PACING, WAN_READY, LOCAL_READY } };
+    `)(filePrefetch);
+    const drive = new Function('filesReadyLocally', 'pacing', 'tapMenuKey', 'applyLobbyDvars', 'readDvar', 'setTimeout', 'Module', 'performance', `
+      var { WAN_PACING, LOCAL_PACING } = pacing;
+      var mapIssuedAt, splashPhase, splashThawText, setupProgress, enteringAt, crashed = false, hasBotWarfare = true;
+      var map = 'mp_rust', gametype = 'war', bots = 11, difficulty = 'mixed', localPlayers = 1;
+      var appendLog = function() {};
+      ${host}
+      return driveHostIntoMatch;
+    `)(
+      filesReadyLocally, pacing,
+      async (code, hold, wait) => { taps.push([code, hold, wait]); events.push(code); },
+      (first) => events.push(`dvars:${first}`),
+      (name) => dvars[name],
+      (run, ms) => { events.push(ms); run(); },
+      Module, { now: () => clock.now },
+    );
+    await drive();
+    return { local: filesReadyLocally(), taps, events, pacing };
+  }
+
+  it('uses the fast menu steps only when every file is on this device', async () => {
+    const local = await hostLaunch({ active: false, totalMb: 120, cachedMb: 100, fetchedMb: 19.6 });
+    expect(local.local).toBe(true);
+    expect(local.events).toEqual([
+      'dvars:true', 160, 'ArrowDown', 'ArrowDown', 'Space', 'ArrowDown', 'Space', 350, 'dvars:false', 160, 'Space',
+    ]);
+    expect(local.taps).toEqual([
+      ['ArrowDown', 100, 180], ['ArrowDown', 100, 180], ['Space', 100, 500],
+      ['ArrowDown', 100, 180], ['Space', 100, 550], ['Space', 100, 600],
+    ]);
+    expect(local.pacing.LOCAL_READY).toEqual({ frames: 60, settled: 2, uiMs: 750 });
+
+    for (const state of [
+      { active: false, totalMb: 0, cachedMb: 0, fetchedMb: 0 },
+      { active: true, totalMb: 120, cachedMb: 120, fetchedMb: 0 },
+      { active: false, totalMb: 120, cachedMb: 100, fetchedMb: 19.4 },
+    ]) {
+      const wan = await hostLaunch(state);
+      expect(wan.local).toBe(false);
+      expect(wan.events).toEqual([
+        'dvars:true', 400, 'ArrowDown', 'ArrowDown', 'Space', 'ArrowDown', 'Space', 750, 'dvars:false', 300, 'Space',
+      ]);
+      expect(wan.taps).toEqual([
+        ['ArrowDown', 120, 350], ['ArrowDown', 120, 350], ['Space', 120, 1300],
+        ['ArrowDown', 120, 350], ['Space', 120, 1400], ['Space', 120, 1200],
+      ]);
+      expect(wan.pacing.WAN_READY).toEqual({ frames: 120, settled: 3, uiMs: 2200 });
+    }
+  });
+});
+
+describe('Modern Warfare 2 menu keys', () => {
+  function keys() {
+    const state = { ingame: '0', locked: null, focus: 'CANVAS', started: true, crashed: false };
+    const sent = [];
+    const handlers = {};
+    const window = {
+      addEventListener: (type, run) => { handlers[type] = run; },
+      dispatchEvent: (event) => sent.push([event.type, event.code]),
+    };
+    const document = {
+      get pointerLockElement() { return state.locked; },
+      get activeElement() { return { tagName: state.focus }; },
+    };
+    new Function('window', 'document', 'readDvar', 'state', `with (state) { ${shellSlice('var ENGINE_KEYS = {', "$('fullscreen').addEventListener")} }`)(
+      window, document, () => state.ingame, state,
+    );
+    /** What the engine gets for one real key event: the translated key, or the same key if the page leaves it alone. */
+    const press = (type, code, { repeat = false, isTrusted = true } = {}) => {
+      const event = { type, code, repeat, isTrusted, preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() };
+      sent.length = 0;
+      handlers[type](event);
+      if (!event.preventDefault.mock.calls.length) return sent.length ? sent.map((s) => s[1]).join() : code;
+      expect(event.stopImmediatePropagation).toHaveBeenCalled();
+      expect(sent.at(-1)?.[0]).toBe(type);
+      return sent.at(-1)[1];
+    };
+    const tap = (code) => {
+      const down = press('keydown', code);
+      expect(press('keyup', code)).toBe(down);
+      return down;
+    };
+    return { state, sent, handlers, press, tap };
+  }
+  const KEYS = ['Enter', 'Backspace', 'Escape', 'KeyE', 'BracketLeft', 'PageUp', 'BracketRight', 'PageDown', 'KeyW'];
+
+  it('maps PC keys to the pad buttons in the menus and leaves the match controls alone', () => {
+    const page = keys();
+    expect(KEYS.map(page.tap)).toEqual(['Space', 'KeyC', 'KeyC', 'KeyG', 'KeyQ', 'KeyQ', 'KeyG', 'KeyG', 'KeyW']);
+    page.state.ingame = '1';
+    expect(KEYS.map(page.tap)).toEqual(['Space', 'KeyC', 'Escape', 'KeyE', 'KeyQ', 'KeyQ', 'KeyG', 'KeyG', 'KeyW']);
+    page.state.locked = {};
+    expect(KEYS.map(page.tap)).toEqual(['Space', 'Backspace', 'Escape', 'KeyE', 'BracketLeft', 'PageUp', 'BracketRight', 'PageDown', 'KeyW']);
+    page.state.ingame = '0';
+    expect(KEYS.map(page.tap)).toEqual(['Space', 'KeyC', 'KeyC', 'KeyE', 'BracketLeft', 'PageUp', 'BracketRight', 'PageDown', 'KeyW']);
+  });
+
+  it('ignores scripted keys, page controls, and keys before the start or after a crash', () => {
+    const page = keys();
+    expect(page.press('keydown', 'Enter', { isTrusted: false })).toBe('Enter');
+    for (const focus of ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']) {
+      page.state.focus = focus;
+      expect(page.tap('Enter')).toBe('Enter');
+    }
+    page.state.focus = 'CANVAS';
+    page.state.started = false;
+    expect(page.tap('Enter')).toBe('Enter');
+    Object.assign(page.state, { started: true, crashed: true });
+    expect(page.tap('Enter')).toBe('Enter');
+  });
+
+  it('releases the key that it pressed, whatever changed while it was held', () => {
+    const page = keys();
+    expect(page.press('keydown', 'KeyE')).toBe('KeyG');
+    Object.assign(page.state, { ingame: '1', locked: {}, focus: 'INPUT' });
+    expect(page.press('keyup', 'KeyE')).toBe('KeyG');
+
+    // Held as melee, so it stays melee when the match ends.
+    page.state.focus = 'CANVAS';
+    expect(page.press('keydown', 'KeyE')).toBe('KeyE');
+    Object.assign(page.state, { ingame: '0', locked: null });
+    expect(page.press('keydown', 'KeyE', { repeat: true })).toBe('KeyE');
+    expect(page.press('keyup', 'KeyE')).toBe('KeyE');
+
+    page.press('keydown', 'Enter');
+    page.press('keydown', 'Escape');
+    page.sent.length = 0;
+    page.handlers.blur();
+    expect(page.sent).toEqual([['keyup', 'Space'], ['keyup', 'KeyC']]);
+    page.sent.length = 0;
+    page.handlers.blur();
+    expect(page.sent).toEqual([]);
   });
 });

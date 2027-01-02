@@ -1,7 +1,7 @@
 import React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const DEFAULT_SESSION = { user: { id: 'u-host', email: 'mango@example.test', user_metadata: { full_name: 'Crispy Mango' } }, access_token: 'jwt' };
 let currentSession = DEFAULT_SESSION;
@@ -113,11 +113,13 @@ function makeRoom(isHost = true, overrides = {}) {
 
 let calls;
 let fridgeStatus;
+let minted;
 let rooms;
 
 function serve(room = null, { pkg = null, player = null } = {}) {
   calls = [];
   rooms = [];
+  minted = { token: 'mw2f.early.sig', expires_at: Date.now() / 1000 + 6 * 3600, purpose: 'mw2-fridge' };
   fridgeStatus = { ready: true, library_id: 'lib-1', library_label: 'mw2-360', libraries: [{ id: 'lib-1', label: 'mw2-360' }] };
   vi.stubGlobal('fetch', vi.fn(async (url, { method = 'GET', body } = {}) => {
     const path = url.replace('https://api.example.test/arcade/', '');
@@ -126,6 +128,7 @@ function serve(room = null, { pkg = null, player = null } = {}) {
     if (path === 'player') return Response.json(player || {});
     if (path === 'mw2/meta') return Response.json(META);
     if (path === 'mw2/fridge/status') return Response.json(fridgeStatus);
+    if (path === 'mw2/fridge/token') return Response.json(minted);
     if (path === 'mw2/fridge/warm') return Response.json({ library_label: 'mw2-360', queued_members: 5, states: {} });
     if (path === 'mw2/rooms' && method === 'GET') return Response.json({ rooms });
     if (path === 'mw2/rooms' && method === 'POST') return Response.json(room || makeRoom(true));
@@ -1432,5 +1435,164 @@ describe('Mw2Lobby', () => {
     const cleanResult = analyzeSmearSequence([healthyPng, healthyPng]);
     expect(cleanResult.smeared).toBe(false);
     expect(cleanResult.reason).toBe('clean');
+  });
+});
+
+describe('Mw2Lobby keyboard shortcuts', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    currentSession = DEFAULT_SESSION;
+  });
+  const selected = () => screen.getAllByRole('tab', { selected: true }).map((tab) => tab.textContent);
+
+  it('switches sections with [ and ], and goes back to the Lobby with Escape', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+    await screen.findByRole('tab', { name: 'Lobby' });
+    const press = (key, init = {}, target = document.body) => fireEvent.keyDown(target, { key, ...init });
+
+    press('Escape');
+    expect(selected()).toEqual(['Lobby']);
+    press(']');
+    expect(selected()).toEqual(['Map & Mode']);
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Map & Mode' })).toHaveFocus());
+    press(']', { ctrlKey: true });
+    press(']', { metaKey: true });
+    press(']', { altKey: true });
+    press(']', { repeat: true });
+    expect(selected()).toEqual(['Map & Mode']);
+    press('Escape');
+    expect(selected()).toEqual(['Lobby']);
+    press('[');
+    expect(selected()).toEqual(['PC App']);
+    press(']');
+    expect(selected()).toEqual(['Lobby']);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Callsign' }));
+    const input = (await screen.findAllByRole('textbox'))[0];
+    press('Escape', {}, input);
+    press(']', {}, input);
+    expect(selected()).toEqual(['Callsign']);
+  });
+
+  it('lists the match keys and the menu keys on separate Controls cards', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+    fireEvent.click(await screen.findByRole('tab', { name: 'Controls' }));
+    expect(await screen.findByRole('heading', { name: 'In-Game Controls' })).toBeInTheDocument();
+    const menus = screen.getByRole('region', { name: 'Home Screen & Menu Navigation' });
+    for (const text of ['Arrow Keys / WASD', 'Enter / Space', 'Esc / Backspace', 'Q / E or [ / ]', 'F9']) {
+      expect(within(menus).getByText(text)).toBeInTheDocument();
+    }
+  });
+});
+
+describe('Mw2Lobby background cache', () => {
+  const TITLE = 'Modern Warfare 2 background cache';
+  const chromium = (value) => Object.defineProperty(navigator, 'userAgentData', { configurable: true, value });
+  const mints = () => calls.filter(([, path]) => path === 'mw2/fridge/token');
+  const tell = (iframe, data, { origin = 'https://api.example.test', source = iframe.contentWindow } = {}) => (
+    fireEvent(window, new MessageEvent('message', { origin, source, data: { type: 'cozy-mw2-preload', map: 'mp_rust', wasmReady: false, cachedMb: 0, totalMb: 0, done: false, ...data } }))
+  );
+
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    currentSession = DEFAULT_SESSION;
+    chromium({ brands: [] });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true });
+  });
+  afterEach(() => { cleanup(); vi.useRealTimers(); delete navigator.userAgentData; delete navigator.connection; });
+
+  it('caches the selected map in a hidden frame and shows how far it is', async () => {
+    serve(makeRoom(true));
+    open('/arcade/mw2');
+    await screen.findByText('Ready to play');
+    expect(screen.queryByTitle(TITLE)).toBeNull();
+    const iframe = await screen.findByTitle(TITLE, {}, { timeout: 4000 });
+    expect(iframe.getAttribute('src')).toBe('https://api.example.test/arcade/mw2/web/preload?map=mp_rust#fridge_token=mw2f.early.sig');
+    expect(iframe).toHaveAttribute('aria-hidden', 'true');
+    expect(iframe).toHaveAttribute('tabindex', '-1');
+
+    tell(iframe, { cachedMb: 84, totalMb: 123 }, { origin: 'https://evil.example.test' });
+    tell(iframe, { cachedMb: 84, totalMb: 123 }, { source: window });
+    tell(iframe, { cachedMb: '84', totalMb: 123 });
+    tell(iframe, { cachedMb: 84, totalMb: 123, map: 'mp_terminal' });
+    tell(iframe, { cachedMb: 84, totalMb: 123, type: 'other' });
+    expect(screen.queryByText(/Caching|cached/)).toBeNull();
+    tell(iframe, { cachedMb: 84.2, totalMb: 122.9 });
+    expect(screen.getByText('Caching Rust · 84 / 123 MB')).toBeInTheDocument();
+    tell(iframe, { cachedMb: 90, totalMb: 122.9, wasmReady: true, done: true });
+    expect(screen.queryByText(/Caching|cached/)).toBeNull();
+    tell(iframe, { cachedMb: 122.9, totalMb: 122.9, wasmReady: true, done: true });
+    expect(screen.getByText('Rust cached · Fast launch')).toBeInTheDocument();
+  });
+
+  it('keeps one token for every map, and for the launch, which removes the frame', async () => {
+    const room = makeRoom(true);
+    serve(room);
+    const navigateTo = open('/arcade/mw2');
+    const first = await screen.findByTitle(TITLE, {}, { timeout: 4000 });
+    tell(first, { cachedMb: 1, totalMb: 2 });
+    fireEvent.click(screen.getByRole('button', { name: /next map/i }));
+    expect(screen.queryByTitle(TITLE)).toBeNull();
+    expect(screen.queryByText(/Caching/)).toBeNull();
+    const second = await screen.findByTitle(TITLE, {}, { timeout: 4000 });
+    expect(second.getAttribute('src')).not.toContain('mp_rust');
+    expect(mints()).toHaveLength(1);
+
+    fireEvent.click(screen.getAllByRole('button', { name: /start match/i })[0]);
+    await waitFor(() => expect(screen.queryByTitle(TITLE)).toBeNull());
+    await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+    const hash = new URLSearchParams(new URL(navigateTo.mock.calls[0][0]).hash.slice(1));
+    expect(hash.get('fridge_token')).toBe('mw2f.early.sig');
+    expect(hash.get('web_game_url')).toBe(room.fridge.game_url);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(screen.queryByTitle(TITLE)).toBeNull();
+    expect(mints()).toHaveLength(1);
+  });
+
+  it('launches with the room token when the early one would run out in the match', async () => {
+    serve(makeRoom(true));
+    minted.expires_at = Date.now() / 1000 + 3600;
+    const navigateTo = open('/arcade/mw2');
+    await screen.findByTitle(TITLE, {}, { timeout: 4000 });
+    fireEvent.click(screen.getAllByRole('button', { name: /start match/i })[0]);
+    await waitFor(() => expect(navigateTo).toHaveBeenCalled());
+    expect(navigateTo.mock.calls[0][0]).toContain('fridge_token=mw2f.token.sig');
+  });
+
+  it('comes back when the launch fails', async () => {
+    serve(makeRoom(true));
+    const ok = fetch;
+    vi.stubGlobal('fetch', vi.fn((url, init) => (
+      url.endsWith('/mw2/rooms') && init?.method === 'POST' ? Promise.resolve(Response.json({ detail: 'Full.' }, { status: 409 })) : ok(url, init)
+    )));
+    open('/arcade/mw2');
+    await screen.findByTitle(TITLE, {}, { timeout: 4000 });
+    fireEvent.click(screen.getAllByRole('button', { name: /start match/i })[0]);
+    await waitFor(() => expect(screen.queryByTitle(TITLE)).toBeNull());
+    expect(await screen.findByTitle(TITLE, {}, { timeout: 4000 })).toBeInTheDocument();
+  });
+
+  it('downloads nothing ahead on a phone, with data saver, or without the game files', async () => {
+    const stays = async () => {
+      open('/arcade/mw2');
+      await screen.findAllByRole('tab');
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(screen.queryByTitle(TITLE)).toBeNull();
+      expect(mints()).toEqual([]);
+      cleanup();
+    };
+    serve(makeRoom(true));
+    chromium({ brands: [], mobile: true });
+    await stays();
+    chromium({ brands: [] });
+    Object.defineProperty(navigator, 'connection', { configurable: true, value: { saveData: true } });
+    await stays();
+    delete navigator.connection;
+    fridgeStatus = { ready: false, libraries: [] };
+    await stays();
   });
 });

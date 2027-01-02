@@ -1568,6 +1568,12 @@ excludes those Xbox 360 labels so `/arcade/mw3` stays isolated on PC maps (`mw2-
 The Modern Warfare 2 home card (`mw2-maps`) links directly to `/arcade/mw2` and polls `/arcade/mw2/rooms`. Modern
 Warfare 3 (`/arcade/mw3/:code?`) stays on `Mw3Lobby.jsx` and the legacy `mw2` web bundle and saves.
 
+The Modern Warfare 2 lobby caches the selected map before Play. It embeds `/arcade/mw2/web/preload`
+(`cozy_mw2_preload.html`) hidden, which downloads the engine and the map's files into the browser caches that the game
+page reads. Only Commons pages may frame it, it never runs the game, and it reports nothing but sizes to the lobby. The
+lobby skips it on phones, with data saver on, and outside Chromium, and removes it when a match starts. The game page
+itself keeps `frame-ancestors 'none'`. When every file is already local, it also steps through the menus faster.
+
 The page calls `POST /arcade/mw3/warm` a second after a map is picked, so the player's Fridge files start thawing
 before Play. The game page keeps what it downloads in the browser, so later loads read from disk.
 

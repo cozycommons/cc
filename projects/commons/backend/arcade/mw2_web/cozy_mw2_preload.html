@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Modern Warfare 2 background cache</title>
+</head>
+<body>
+<script>
+// The MW2 lobby embeds this page hidden. It fills the two caches that cozy_mw2_shell.html and mw2mp.wasm read, so keep
+// the names, keys and headers the same in all three. It never runs the game and never shows anything.
+(function() {
+  'use strict';
+  var token = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('fridge_token') || '';
+  if (window.location.hash) history.replaceState(null, '', window.location.pathname + window.location.search);
+  // Opened by itself there is no lobby to fill a cache for, and a link must not be able to fill it.
+  if (!token || window.parent === window || typeof caches === 'undefined') return;
+
+  var PROGRAM_CACHE = 'cozy-mw2-program-v1';
+  var RANGE_CACHE = 'cozy-bo1-fridge-v1';
+  var BLOCK_BYTES = 1048576;
+  var CONCURRENCY = 4;
+  var ATTEMPTS = 20;
+  var BUSY = [429, 502, 503, 504];
+
+  var wanted = new URLSearchParams(window.location.search).get('map') || '';
+  var map = /^mp_[a-z0-9_]{1,29}$/.test(wanted) ? wanted : 'mp_rust';
+  var lobby = lobbyOrigin(document.referrer);
+  var progress = { wasmReady: false, cachedMb: 0, totalMb: 0, done: false };
+  var aborter = new AbortController();
+  var signal = aborter.signal;
+  window.addEventListener('pagehide', function() { aborter.abort(); });
+  window.addEventListener('beforeunload', function() { aborter.abort(); });
+
+  function lobbyOrigin(referrer) {
+    try {
+      var from = new URL(referrer);
+      if (from.protocol === 'https:' && /(^|\.)cozycommons\.dev$/.test(from.hostname)) return from.origin;
+      if (/^https?:$/.test(from.protocol) && /^(localhost|127\.0\.0\.1)$/.test(from.hostname)) return from.origin;
+    } catch (e) {}
+    return null;
+  }
+
+  function report() {
+    if (!lobby || signal.aborted) return;
+    window.parent.postMessage({
+      type: 'cozy-mw2-preload',
+      map: map,
+      wasmReady: progress.wasmReady,
+      cachedMb: Number(progress.cachedMb.toFixed(1)),
+      totalMb: Number(progress.totalMb.toFixed(1)),
+      done: progress.done,
+    }, lobby);
+  }
+
+  function fridgeUrl(path) {
+    var url = new URL('/arcade/mw2/fridge/' + path, window.location.origin);
+    if (url.origin !== window.location.origin || url.pathname.indexOf('/arcade/mw2/fridge/') !== 0) {
+      throw new Error('not a Fridge address');
+    }
+    return url.toString();
+  }
+
+  function sleep(ms) {
+    return new Promise(function(resolve) {
+      var timer = setTimeout(resolve, ms);
+      signal.addEventListener('abort', function() { clearTimeout(timer); resolve(); }, { once: true });
+    });
+  }
+
+  // Waits while the Fridge thaws. Any other answer goes to the caller.
+  async function fridgeFetch(url, headers) {
+    for (var attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+      signal.throwIfAborted();
+      var waitMs = Math.min(8, attempt) * 1000;
+      var resp = null;
+      try {
+        resp = await fetch(url, {
+          headers: Object.assign({ 'X-Cozy-Fridge-Token': token }, headers),
+          credentials: 'omit',
+          signal: signal,
+        });
+      } catch (e) {}
+      if (resp && BUSY.indexOf(resp.status) === -1) return resp;
+      if (resp) waitMs = Math.max(1, Math.min(8, Number(resp.headers.get('Retry-After')) || 2)) * 1000;
+      await sleep(waitMs);
+    }
+    throw new Error('the Fridge did not answer');
+  }
+
+  async function manifestOf(area) {
+    var resp = await fridgeFetch(fridgeUrl(area + '/manifest.json'), {});
+    if (!resp.ok) throw new Error('no manifest');
+    var data = await resp.json();
+    return Array.isArray(data && data.files) ? data.files : [];
+  }
+
+  async function warmProgram(cache, name) {
+    var url = fridgeUrl('bin/web/' + name);
+    var cached = await cache.match(url);
+    var etag = cached ? cached.headers.get('ETag') : null;
+    var resp = await fridgeFetch(url, etag ? { 'If-None-Match': etag } : {});
+    if (resp.status === 304 && cached) return;
+    if (!resp.ok || !resp.headers.get('ETag')) throw new Error('not stored');
+    await cache.put(url, resp);
+  }
+
+  function blocksOf(area, file) {
+    var size = file ? Number(file.size) : 0;
+    if (!file || !file.sha256 || !Number.isSafeInteger(size) || size <= 0) return [];
+    var url;
+    try {
+      url = fridgeUrl(area + '/' + String(file.path).split('/').map(encodeURIComponent).join('/'));
+    } catch (e) {
+      return [];
+    }
+    var sha256 = String(file.sha256);
+    var blocks = [];
+    for (var start = 0; start < size; start += BLOCK_BYTES) {
+      var length = Math.min(BLOCK_BYTES, size - start);
+      blocks.push({
+        url: url, sha256: sha256, start: start, length: length, size: size,
+        key: 'https://bo1-range-cache.local/' + encodeURIComponent(sha256) + '/' + start + '-' + length,
+      });
+    }
+    return blocks;
+  }
+
+  function namedBlocks(area, files, names) {
+    return names.flatMap(function(name) {
+      return blocksOf(area, files.find(function(entry) {
+        var path = '/' + String((entry && entry.path) || '').toLowerCase();
+        return path.slice(-name.length - 1) === '/' + name && path.indexOf('/mods/') !== 0;
+      }));
+    });
+  }
+
+  function modBlocks(files) {
+    return files.filter(function(entry) {
+      return String((entry && entry.path) || '').toLowerCase().indexOf('mods/bot_warfare/') === 0;
+    }).flatMap(function(file) { return blocksOf('game', file); });
+  }
+
+  // True when the block is in the cache afterwards. A failed cache write throws, which ends the preload.
+  async function warmBlock(cache, block) {
+    if (await cache.match(block.key)) return true;
+    var buf;
+    try {
+      var resp = await fridgeFetch(block.url, { Range: 'bytes=' + block.start + '-' + (block.start + block.length - 1) });
+      if (resp.status !== 206) return false;
+      var etag = (resp.headers.get('ETag') || '').replace(/^W\//, '').replace(/"/g, '');
+      if (etag && etag !== block.sha256) return false;
+      buf = await resp.arrayBuffer();
+    } catch (e) {
+      return false;
+    }
+    if (signal.aborted || buf.byteLength !== block.length) return false;
+    await cache.put(block.key, new Response(buf, {
+      status: 200,
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Total-Size': String(block.size) },
+    }));
+    return true;
+  }
+
+  async function warmEngine() {
+    var cache = await caches.open(PROGRAM_CACHE);
+    await Promise.all([warmProgram(cache, 'mw2mp.js'), warmProgram(cache, 'mw2mp.wasm')]);
+    progress.wasmReady = true;
+    report();
+  }
+
+  async function warmFiles() {
+    var cache = await caches.open(RANGE_CACHE);
+    var manifests = await Promise.all([manifestOf('game'), manifestOf('update').catch(function() { return []; })]);
+    var blocks = namedBlocks('game', manifests[0], ['default_mp.xex', 'code_post_gfx_mp.ff', 'common_mp.ff', 'ui_mp.ff'])
+      .concat(namedBlocks('update', manifests[1], ['patch_mp.ff', 'dlc1_ui_mp.ff', 'dlc2_ui_mp.ff']))
+      .concat(modBlocks(manifests[0]))
+      .concat(namedBlocks('game', manifests[0], [map + '_load.ff', map + '.ff']));
+    var hits = await Promise.all(blocks.map(function(block) { return cache.match(block.key).then(Boolean); }));
+    var missing = blocks.filter(function(block, i) { return !hits[i]; });
+    var toMb = function(block) { return block.length / 1048576; };
+    progress.totalMb = blocks.reduce(function(sum, block) { return sum + toMb(block); }, 0);
+    progress.cachedMb = blocks.reduce(function(sum, block, i) { return sum + (hits[i] ? toMb(block) : 0); }, 0);
+    report();
+    var next = 0;
+    var full = false;
+    var worker = async function() {
+      while (next < missing.length && !signal.aborted && !full) {
+        var block = missing[next];
+        next += 1;
+        try {
+          if (await warmBlock(cache, block)) {
+            progress.cachedMb += toMb(block);
+            report();
+          }
+        } catch (e) {
+          full = true;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  }
+
+  // The game downloads whatever is missing here by itself, so a failure only ends the preload.
+  report();
+  Promise.allSettled([warmEngine(), warmFiles()]).then(function() {
+    progress.done = true;
+    report();
+  });
+})();
+</script>
+</body>
+</html>
