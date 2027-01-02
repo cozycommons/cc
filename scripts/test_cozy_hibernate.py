@@ -364,7 +364,8 @@ class HibernateTests(unittest.TestCase):
             self.assertEqual(self.make().stop_if_idle(), "stopped")
             self.server.controllers[HOST]._ready = (None, 0.0)  # the real drain outlasts this 1 s memory
             self.assertEqual(self.ask("POST", "/gateway", b"x", COOKIE)[:2], (200, b"app:x"))
-            self.eventually(lambda: self.priority() == hib.PRIORITY_AWAKE)
+            self.eventually(lambda: self.server.unused(0))  # the lock is released after the route is lowered
+            self.assertEqual(self.priority(), hib.PRIORITY_AWAKE)
         self.assertEqual(len(self.app.seen), 5)
 
     # Process and settings
