@@ -33,14 +33,19 @@ def read(path):
     return np.fromfile(path, dtype=ROW)
 
 
+KEEP = ("planes", "globals", "legal", "gain", "error", "planned", "wall", "casual", "chips", "win", "deal_in")
+
+
 def load(paths, device):
-    """All files as one dict of tensors on the device."""
+    """All files as one dict of tensors on the device. Goes file by file, so little of it sits in RAM at once."""
     import torch
 
-    rows = np.concatenate([read(p) for p in paths])
-    out = {k: torch.from_numpy(rows[k].copy()).to(device) for k in ("planes", "globals", "legal", "gain", "error", "planned", "wall", "casual", "chips", "win", "deal_in")}
-    bits = np.unpackbits(rows["ready"][:, None], axis=1, bitorder="little")[:, :3]
-    out["ready"] = torch.from_numpy(bits.copy()).to(device)
-    out["seed"] = torch.from_numpy(rows["seed"].astype(np.int64)).to(device)
-    return out
-
+    parts = []
+    for path in paths:
+        rows = read(path)
+        part = {k: torch.from_numpy(rows[k].copy()).to(device) for k in KEEP}
+        bits = np.unpackbits(rows["ready"][:, None], axis=1, bitorder="little")[:, :3]
+        part["ready"] = torch.from_numpy(bits.copy()).to(device)
+        part["seed"] = torch.from_numpy(rows["seed"].astype(np.int64)).to(device)
+        parts.append(part)
+    return {k: torch.cat([p.pop(k) for p in parts]) for k in (*KEEP, "ready", "seed")}

@@ -18,7 +18,7 @@ uses it lives in a private repository.
 | `rollout` | Sampled hidden hands and playouts, for search and coaching |
 | `features`, `net` | Observation planes and int8 inference |
 | `coach`, `puzzles`, `wasm_api` | Advice, drills, the browser bridge |
-| `arena`, `export`, `main` | Native only: head-to-head matches, training data, command line |
+| `arena`, `export`, `belief`, `stats`, `main` | Native only: head-to-head matches, training data, checks of the imagined hands, strategy tables, command line |
 
 ## Actions
 
@@ -68,10 +68,12 @@ Ratings are fitted from arena results. The page must not show a rating the arena
 `rollout` deals the unseen tiles at random, as seen from one seat, and plays the hand out with a fast bot. Every action
 is compared with the planner's favorite **in the same worlds**, so luck in the deal mostly cancels. The planner's own
 opinion counts as evidence too, with a weight fitted by `python/calibrate.py`. A handful of worlds can therefore not
-overrule it by chance. Coach grades, puzzle checks and training labels all come from here.
+overrule it by chance. Coach grades and puzzle checks come from here. Training labels use the same playouts, but from the
+real hidden hands.
 
 Playouts deal opponents random hands that fit the public information. They do not model what a discard says about a
-hand, so the coach's danger reads come from `plan` instead.
+hand, so the coach's danger reads come from `plan` instead. `mj-arena belief` measures how close the imagined hands are
+to real ones: opponents are as often ready, and cost about 70% as much to deal into.
 
 ## Learning pipeline
 
@@ -81,10 +83,12 @@ the planner's value plus a learned correction, and it starts out as an exact cop
 1. `mj-arena export` plays independent single hands with random dealer, prevailing wind and rules. It writes each
    decision: what the seat sees, the candidate actions, the planner's value, the playout gain over the planner's
    favorite with its error, and how the hand ended.
+   Playouts start from the hands the opponents really held, with the wall reshuffled. The network never sees those
+   hands, so what it learns is the average over them, without the bias of imagined hands.
 2. `python/train.py` fits one network for every mode, with the rules as inputs. Each suit goes through the same
    convolutions over its nine ranks, never across suits, so renaming the suits cannot change an answer. Gains are fitted
-   by squared error, weighted by how certain each label is. Small extra heads predict wins, deal-ins, chips and which
-   opponents are ready.
+   by plain squared error, because weighting by the noise of a label would favor quiet outcomes. Small extra heads
+   predict wins, deal-ins, chips and which opponents are ready.
 3. Validation deals are never trained on. The log reports the chips per decision that the network's choices add to the
    planner's, which is fair because those playouts did not pick the choices.
 4. `python/export_weights.py` writes int8 weights. `mj-arena parity` compares Rust with PyTorch on recorded positions.
