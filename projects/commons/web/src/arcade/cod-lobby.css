@@ -43,21 +43,6 @@
     linear-gradient(160deg, #0b1829, #050b15 62%, #0a1624);
 }
 
-.openbf-lobby-page {
-  --cod-line: rgba(255, 206, 110, 0.28);
-  --cod-accent: #ffcf5a;
-  --cod-soft: #b9b6ac;
-  --cod-panel: rgba(12, 14, 22, 0.94);
-  --cod-field: #080a11;
-  --cod-title: "Bahnschrift Condensed", "Arial Narrow", "Roboto Condensed", Arial, sans-serif;
-  color: #f4f0e4;
-  background:
-    radial-gradient(circle 420px at 88% -40px, rgba(232, 170, 96, 0.42), rgba(168, 92, 44, 0.2) 58%, transparent 60%),
-    radial-gradient(circle 150px at 66% 30px, rgba(255, 224, 170, 0.32), transparent 62%),
-    radial-gradient(ellipse 50% 36% at 4% 8%, rgba(72, 112, 176, 0.22), transparent 62%),
-    linear-gradient(165deg, #10131f, #07080e 62%, #14100c);
-}
-
 .h1-lobby-page {
   --cod-line: rgba(163, 190, 128, 0.32);
   --cod-accent: #b5d66b;
@@ -374,29 +359,6 @@
 .cod-lobby-page .cod-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .cod-lobby-page .cod-list .cod-row { padding-bottom: 8px; border-bottom: 1px solid var(--cod-line); }
 .cod-lobby-page .cod-play { min-height: 60px; font: 400 27px/1 var(--cod-title); letter-spacing: 0.08em; text-transform: uppercase; }
-.openbf-daily-wait ~ * { visibility: hidden; }
-.openbf-daily-asked ~ * { animation: openbf-daily-asked 3s step-end; }
-@keyframes openbf-daily-asked { from { visibility: hidden; } }
-.openbf-daily-scores { margin: 0; padding: 0 0 0 24px; list-style: decimal; color: var(--cod-soft); font-size: 14px; }
-.openbf-daily-scores li { padding: 5px 0; border-bottom: 1px solid var(--cod-line); }
-.openbf-daily-scores li::marker { color: var(--cod-accent); }
-.openbf-daily-scores div { display: grid; grid-template-columns: minmax(0, 1fr) auto 56px; align-items: baseline; gap: 8px; }
-.openbf-daily-scores span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.openbf-daily-scores strong { color: #f4f0e4; font-variant-numeric: tabular-nums; }
-.openbf-daily-scores small { text-align: right; font-size: 12px; }
-.openbf-daily-scores [aria-current] span { color: var(--cod-accent); font-weight: 700; }
-
-.openbf-lobby-page .cod-modes [data-slot="segmented-control-item"] { flex: auto; width: min-content; padding-inline: 6px; font-size: clamp(14px, 4.4vw, 19px); }
-.openbf-lobby-page .cod-tiles { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
-.openbf-lobby-page .cod-tile { scroll-margin-block: 72px 90px; }
-.openbf-lobby-page .cod-tile small { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
-.openbf-lobby-page .cod-tile .halo-tag { padding: 2px 5px; font-size: 10px; }
-.openbf-lobby-page .cod-tiles ~ .cod-play {
-  position: sticky;
-  bottom: max(12px, env(safe-area-inset-bottom));
-  box-shadow: 0 0 0 12px #0c0e16;
-}
-.openbf-lobby-page .cod-tiles ~ .cod-play:disabled { opacity: 1; border-color: #8c7231; background: #8c7231; }
 .cod-lobby-page .cod-details > :not(summary) + * { margin-top: 12px; }
 .cod-lobby-page .cod-tabs [data-slot="tabs-panel"].cod-loadouts { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); }
 .cod-lobby-page .cod-slots { display: grid; gap: 4px; }

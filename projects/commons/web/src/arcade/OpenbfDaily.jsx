@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useOnReturn } from './codLobby.jsx';
+import { MAP_INFO } from './openbfMaps.js';
 
 export default function OpenbfDaily({ request, session, busy, onPlay }) {
   const [daily, setDaily] = useState();
@@ -33,6 +34,7 @@ export default function OpenbfDaily({ request, session, busy, onPlay }) {
   const mine = scores.find((row) => row.me);
   return (
     <section className="halo-card" aria-label="Today’s battle">
+      {Object.hasOwn(MAP_INFO, play.map) && <img className="openbf-daily-art" src={MAP_INFO[play.map].art} alt="" aria-hidden="true" loading="lazy" decoding="async" width="640" height="360" />}
       <h2>Today’s battle</h2>
       <p><strong>{title}</strong>, {map_label}{mode_label !== 'XL' && ` (${mode_label})`}. {text}</p>
       {scores.length > 0 ? (

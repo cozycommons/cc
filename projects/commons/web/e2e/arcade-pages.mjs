@@ -44,7 +44,7 @@ function inShard(key) {
 // whichever shard finds it, so nothing is skipped.
 const PAGES = {
   '/arcade/profile': [42, 2, 42], '/arcade/bo1': [33, 1, 33], '/arcade?game=boxhead-rooms': [32, 21, 32],
-  '/arcade/openbf': [30, 1, 30], '/arcade/profile/bo': [30, 0, 30], '/arcade/bo1/zm-bo1234': [29, 0, 29],
+  '/arcade/openbf': [79, 1, 79], '/arcade/profile/bo': [30, 0, 30], '/arcade/bo1/zm-bo1234': [29, 0, 29],
   '/arcade?game=practice': [27, 28, 26], '/arcade?game=boxhead-2play': [25, 21, 1], '/arcade?game=boxhead-halloween': [23, 21, 1],
   '/arcade?game=boxhead-more-rooms': [23, 21, 1], '/arcade?game=boxhead-zombie-wars': [23, 21, 1], '/arcade/halo': [21, 1, 21],
   '/arcade/saves': [21, 1, 21], '/arcade/minecraft': [20, 6, 20], '/arcade?game=rstris': [19, 17, 18],
@@ -55,7 +55,7 @@ const PAGES = {
   '/arcade?show=friends': [7, 7, 1], '/arcade?show=kids': [7, 7, 1], '/arcade?show=pc': [7, 7, 1], '/arcade?show=play': [7, 7, 1],
   '/arcade/h1/h1-ann123': [6, 0, 6], '/arcade/halo/blood-bo1234': [6, 0, 6], '/arcade/mw2': [210, 1, 210],
   '/arcade/mw2/mw2-bo1234': [155, 1, 155],
-  '/arcade/openbf/tat2-bo1234': [5, 0, 5], '/arcade?game=boxhead': [5, 11, 5], '/arcade?game=battle-practice': [4, 3, 1],
+  '/arcade/openbf/tat2-bo1234': [14, 0, 14], '/arcade?game=boxhead': [5, 11, 5], '/arcade?game=battle-practice': [4, 3, 1],
   '/arcade/h1': [3, 1, 3], '/arcade?game=handheld': [2, 0, 2], '/arcade?game=pokemon-gen1': [2, 0, 2],
 };
 // A tab spends most of each step waiting for its page to go quiet, so there can be more tabs than cores: nine tabs keep

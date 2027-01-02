@@ -1,0 +1,202 @@
+@font-face { font-family: "BO Narrow"; src: url("../../../backend/arcade/bo1_web/archivo-narrow.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+
+.openbf-lobby-page {
+  --cod-line: rgba(94, 200, 255, 0.28);
+  --cod-accent: #5ec8ff;
+  --cod-soft: #b3c3d6;
+  --cod-panel: rgba(13, 20, 34, 0.94);
+  --cod-field: #0a1120;
+  --cod-title: "Bahnschrift Condensed", "BO Narrow", "Arial Narrow", "Roboto Condensed", Arial, sans-serif;
+  --bf-gold: #ffcf5a;
+  --bf-ink: #070a12;
+  color: #eef5fc;
+  background:
+    linear-gradient(rgba(94, 200, 255, 0.045) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(90deg, rgba(94, 200, 255, 0.045) 1px, transparent 1px) 0 0 / 48px 48px,
+    radial-gradient(ellipse 60% 420px at 70% 0, rgba(38, 104, 158, 0.34), transparent 70%),
+    var(--bf-ink);
+}
+.openbf-lobby-page .halo-lobby-wrap { width: min(1180px, 94%); }
+.openbf-lobby-page .cod-columns { grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 20px; }
+.openbf-lobby-page .cod-hero-small { display: block; padding: 16px 0 12px; }
+.openbf-lobby-page .cod-hero-small h1 { margin: 0; font-size: 34px; line-height: 1; }
+.openbf-lobby-page :is(.openbf-battle, .cod-lobby-stack) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; }
+.openbf-lobby-page .halo-card { min-width: 0; }
+.openbf-lobby-page .halo-card h3 { color: var(--cod-accent); }
+.openbf-lobby-page .halo-lobby-actions:empty { display: none; }
+.openbf-lobby-page .halo-toast { user-select: all; }
+
+.openbf-lobby-page .halo-btn-primary { border-color: var(--bf-gold); background: var(--bf-gold); color: #1a1204; }
+.openbf-lobby-page .halo-btn-gold { border-color: var(--bf-gold); color: var(--bf-gold); }
+
+.openbf-lobby-page .cod-modes [data-slot="segmented-control-item"] {
+  flex: auto;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  width: min-content;
+  padding: 6px;
+  font-size: clamp(15px, 4.4vw, 19px);
+}
+.openbf-lobby-page .cod-modes small { font: 400 13px/1 Arial, sans-serif; letter-spacing: 0; text-transform: none; }
+
+/* The picture of the battle, with its words and buttons on it */
+.openbf-spot {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--cod-accent);
+  border-bottom: 0;
+  background: var(--bf-ink);
+}
+.openbf-spot > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.openbf-spot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background:
+    repeating-linear-gradient(0deg, rgba(94, 200, 255, 0.05) 0 1px, transparent 1px 4px),
+    linear-gradient(0deg, rgba(7, 10, 18, 0.95) 0, rgba(7, 10, 18, 0.88) 44%, rgba(7, 10, 18, 0.3) 72%, transparent);
+}
+.openbf-spot-copy { position: relative; z-index: 2; display: grid; gap: 10px; width: 100%; padding: 22px 24px 16px; }
+.openbf-spot-copy > * { margin: 0; min-width: 0; }
+.openbf-spot h2 {
+  font: 700 clamp(34px, 5vw, 60px)/0.96 var(--cod-title);
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+.openbf-badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.openbf-badges span {
+  padding: 4px 9px;
+  border: 1px solid var(--cod-accent);
+  background: rgba(7, 10, 18, 0.9);
+  color: #d9f1ff;
+  font: 400 15px/1.1 var(--cod-title);
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.openbf-badges .openbf-game { border-color: var(--bf-gold); background: var(--bf-gold); color: #1a1204; }
+.openbf-tagline { max-width: 62ch; color: #f1f6fb; font-size: 16px; line-height: 1.45; text-wrap: pretty; }
+.openbf-tags { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; color: #c6e9ff; font-size: 14px; line-height: 1.15; }
+.openbf-tags ul { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding: 0; list-style: none; }
+.openbf-tags li { padding-left: 9px; border-left: 3px solid var(--cod-accent); }
+.openbf-facts { color: #fff; font-size: 15px; font-weight: 600; }
+
+.openbf-strip {
+  position: sticky;
+  top: 62px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: -16px;
+  padding: 12px;
+  border: 1px solid var(--cod-accent);
+  border-top: 0;
+  background: #0a1120;
+}
+.openbf-lobby-page .openbf-strip .halo-btn { flex: 1 1 150px; min-height: 56px; height: auto; white-space: normal; font-size: 15px; }
+.openbf-lobby-page .openbf-strip .cod-play { flex: 3 1 240px; font-weight: 700; font-size: 27px; }
+.openbf-lobby-page .openbf-strip .halo-btn:disabled { opacity: 1; border-color: #64748b; background: #1b2638; color: #d3deea; }
+.openbf-notes { display: grid; justify-items: start; gap: 10px; color: var(--cod-soft); font-size: 14px; }
+.openbf-notes p { margin: 0; }
+
+/* What is under the sticky buttons would be out of sight */
+.openbf-lobby-page .openbf-battle .halo-card :is(button, select, summary, input) { scroll-margin-block: 156px 24px; }
+
+.openbf-filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.openbf-lobby-page .openbf-filters .halo-btn { height: auto; min-height: 36px; padding: 6px 12px; }
+.openbf-lobby-page .openbf-filters .halo-btn[aria-pressed="true"] { border-color: var(--cod-accent); background: var(--cod-accent); color: #06141f; }
+
+.openbf-lobby-page .cod-tiles { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.openbf-lobby-page .cod-tile { align-items: flex-start; font-size: 19px; }
+.openbf-lobby-page .cod-tile > span:last-child { min-width: 0; }
+.openbf-lobby-page .cod-tile small { font-size: 13px; line-height: 1.3; }
+.openbf-lobby-page .cod-tile small:has(.halo-tag) { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.openbf-lobby-page .cod-tile .halo-tag { padding: 2px 5px; background: #0a1120; }
+.openbf-lobby-page .cod-tile[aria-disabled="true"] { cursor: default; }
+.openbf-lobby-page .cod-tile[data-checked] {
+  background: linear-gradient(150deg, rgba(94, 200, 255, 0.2), transparent 70%), var(--cod-field);
+  box-shadow: inset 0 0 0 1px var(--cod-accent), 0 0 16px rgba(94, 200, 255, 0.35);
+}
+
+.openbf-lobby-page .openbf-art-tile {
+  position: relative;
+  align-items: flex-end;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  overflow: hidden;
+  background: var(--cod-field);
+}
+.openbf-art-tile > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.openbf-lobby-page .openbf-art-tile > span:last-child {
+  position: relative;
+  width: 100%;
+  padding: 26px 9px 7px;
+  background: linear-gradient(0deg, rgba(7, 10, 18, 0.96), rgba(7, 10, 18, 0.86) 66%, transparent);
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+}
+.openbf-lobby-page .openbf-art-tile small { margin-top: 2px; color: #d6e6f5; }
+.openbf-maps .cod-tile { text-transform: uppercase; }
+.openbf-maps em { display: block; color: #9fdcff; font: 400 14px/1.1 var(--cod-title); letter-spacing: 0.05em; }
+.openbf-maps strong { display: block; font-weight: 700; }
+.openbf-lobby-page .openbf-maps .cod-tile small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: none; }
+.openbf-lobby-page .openbf-art-tile[data-checked]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--cod-accent);
+  background: repeating-linear-gradient(0deg, rgba(94, 200, 255, 0.1) 0 1px, transparent 1px 4px);
+  pointer-events: none;
+}
+.openbf-map-wait { aspect-ratio: 16 / 9; border: 1px solid var(--cod-line); background: var(--cod-field); }
+
+.openbf-lobby-page .openbf-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.openbf-lobby-page .openbf-pills .cod-tile { align-items: center; justify-content: center; min-width: 52px; min-height: 42px; padding: 6px 12px; }
+
+.openbf-seats { display: flex; gap: 4px; height: 22px; margin-bottom: 6px; color: var(--cod-accent); }
+.openbf-seats svg { width: 22px; height: 22px; }
+
+.openbf-daily-art { display: block; width: calc(100% + 40px); max-width: none; height: 96px; margin: -20px -20px 0; object-fit: cover; }
+.openbf-daily-wait ~ * { visibility: hidden; }
+.openbf-daily-asked ~ * { animation: openbf-daily-asked 3s step-end; }
+@keyframes openbf-daily-asked { from { visibility: hidden; } }
+.openbf-daily-scores { margin: 0; padding: 0 0 0 24px; list-style: decimal; color: var(--cod-soft); font-size: 14px; }
+.openbf-daily-scores li { padding: 5px 0; border-bottom: 1px solid var(--cod-line); }
+.openbf-daily-scores li::marker { color: var(--cod-accent); }
+.openbf-daily-scores div { display: grid; grid-template-columns: minmax(0, 1fr) auto 56px; align-items: baseline; gap: 8px; }
+.openbf-daily-scores span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.openbf-daily-scores strong { color: #f4f0e4; font-variant-numeric: tabular-nums; }
+.openbf-daily-scores small { text-align: right; font-size: 12px; }
+.openbf-daily-scores [aria-current] span { color: var(--cod-accent); font-weight: 700; }
+
+@media (max-width: 900px) {
+  .openbf-lobby-page .cod-columns { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 560px) {
+  .openbf-spot { display: block; aspect-ratio: auto; }
+  .openbf-spot > img { position: static; height: auto; aspect-ratio: 16 / 9; }
+  .openbf-spot::before { inset: 0 0 auto; aspect-ratio: 16 / 9; background: linear-gradient(0deg, var(--bf-ink), transparent 40%); }
+  .openbf-spot-copy { gap: 8px; margin-top: -34px; padding: 0 14px 14px; }
+  .openbf-lobby-page .openbf-strip { padding: 8px; }
+  .openbf-lobby-page .openbf-strip .halo-btn { flex: 1 1 30%; min-height: 50px; padding-inline: 8px; }
+  .openbf-lobby-page .openbf-strip .cod-play { flex: 2 1 50%; font-size: 22px; }
+  .openbf-lobby-page .halo-card { padding: 14px; }
+  .openbf-daily-art { width: calc(100% + 28px); margin: -14px -14px 0; }
+  .openbf-lobby-page .openbf-filters .halo-btn { min-height: 42px; }
+  .openbf-lobby-page .cod-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  /* Taller than the picture, so that the words leave most of it in view */
+  .openbf-lobby-page .openbf-art-tile { aspect-ratio: 4 / 3; }
+  .openbf-art-tile > img { bottom: auto; height: auto; }
+  .openbf-lobby-page .openbf-art-tile > span:last-child { padding: 22px 7px 6px; }
+}
+@media (pointer: coarse) {
+  .openbf-lobby-page :is(.halo-btn, .openbf-pills .cod-tile, .openbf-filters .halo-btn) { min-height: 44px; }
+  .openbf-lobby-page .halo-select { font-size: 16px; }
+}

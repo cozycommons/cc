@@ -913,6 +913,8 @@ Halo and Battlefront use the same page parts (`codLobby.jsx`, `cod-lobby.css`) w
   per server. A match with nobody connected for a minute gives its server back. In a room, the host's Play starts
   everyone at once and guests go in on their own. Campaign opens the picked mission with
   `?play=1&mode=campaign&mission=<id>`. The page also works with a controller (`haloGamepads.js`).
+- **Battlefront's maps** have their picture, place and description in `web/src/arcade/openbfMaps.js`. A new map in
+  `openbf_rooms.py` needs an entry there (a test compares the two); until then the page shows its name with a stand-in picture.
 - **Battlefront** plays alone without a room: Play passes the battle in the query (`kind=instant` or `kind=galactic`).
   A room starts only through Invite friends, and its host runs the match.
 - **Battlefront's story** opens with `?play=1&kind=campaign&mission=<0-17>&difficulty=<id>`. The number is the mission's
