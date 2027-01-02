@@ -904,6 +904,7 @@ def test_require_live_user_fails_closed_on_session_user_in_shared_helpers():
         lambda: asyncio.run(fridge_routes.create_library_grant(uuid4(), fake_req, user=local_user, fridge=SimpleNamespace())),
         lambda: fridge_routes.delete_library_grant(uuid4(), uuid4(), fake_req, user=local_user, fridge=SimpleNamespace()),
         lambda: arcade_routes.create_web_profile_token("halo-ce", user=local_user, state=SimpleNamespace()),
+        lambda: arcade_routes.openbf_preload_link(Response(), fake_req, user=local_user, bundle=SimpleNamespace()),
         lambda: asyncio.run(bo1_fridge.bo1_fridge_mint_token(Response(), user=local_user)),
         lambda: asyncio.run(mw2_fridge.mw2_fridge_mint_token(Response(), user=local_user)),
     ):
@@ -964,6 +965,7 @@ def test_revoked_session_rejected_across_sensitive_routes():
         ("PUT", "/fridge/grants", {"grantee_user_id": gid, "shared": True, "library_ids": [rid]}),
         ("POST", "/arcade/bo1/fridge/token", None),
         ("POST", "/arcade/mw2/fridge/token", None),
+        ("POST", "/arcade/openbf/preload", None),
         ("POST", "/arcade/web-profiles/halo-ce/token", None),
         ("POST", "/arcade/package/prune", None),
     ]
@@ -1067,10 +1069,11 @@ def test_sensitive_routes_are_wired_to_current_user_live():
         ("POST", "/arcade/web-shares/{code}/profile-token"),
     }
     assert live_routes == expected_live_routes
-    # Narrow allowlist: only these three Arcade token-minting routes accept live-verified test accounts.
+    # Narrow allowlist: only these four Arcade token-minting routes accept live-verified test accounts.
     assert arcade_live_routes == {
         ("POST", "/arcade/bo1/fridge/token"),
         ("POST", "/arcade/mw2/fridge/token"),
+        ("POST", "/arcade/openbf/preload"),
         ("POST", "/arcade/web-profiles/{game_id}/token"),
     }
 

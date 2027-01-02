@@ -13,8 +13,9 @@ from starlette.requests import HTTPConnection
 
 # Everything the frame document loads, plus the trusted compatibility API, the
 # rooms byte stream, secret short links (`/arcade/s/{code}/...`), and signed-in
-# member web_bundle launch routes (`/arcade/w/{ticket}/...`), all served without
-# Commons cookies or bearer tokens.
+# member web_bundle launch routes (`/arcade/w/{ticket}/...`), plus Battlefront's own
+# scripts and the page that preloads its maps, all served without Commons cookies or
+# bearer tokens.
 PLAYER_PATH = re.compile(
     r"^/arcade/(frame|frame\.js|frame\.css|rooms/stream"
     r"|relay/[a-z0-9][a-z0-9-]{3,31}"
@@ -23,6 +24,7 @@ PLAYER_PATH = re.compile(
     r"|s/[A-Za-z0-9_-]{8,32}(/.*)?"
     r"|w/wl\.[A-Za-z0-9_-]{24,360}\.[A-Za-z0-9_-]{22}(/.*)?"
     r"|w/kids-warm"
+    r"|openbf/web/(preload|[0-9a-f]{64}/[A-Za-z0-9_./-]+)"
     r"|(v/[0-9a-f]{64}/)?(compat/(api|state)|player/[^/]+|assets/.+|b/[0-9a-f]{64}\.[a-z0-9]+|cozy-kids-(boost\.js|voices\.json|active)))$"
 )
 

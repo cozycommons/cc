@@ -1107,6 +1107,20 @@ The host's browser runs the battle. `backend/arcade/openbf_rooms.py` keeps the l
   `web/openbf/pkg/game_bg.wasm` from the active package, and `compatible` compares it with the package active now, as far
   as the API process has loaded it. Opening the game loads it, so the guest's own `/launch` is the last check. Quick Play
   skips a room that differs, and its page says why until the host presses Play again.
+- **Downloads between releases:** `pkg/game_bg.wasm` and `pkg/game.js` redirect from the launch ticket to
+  `/arcade/b/{sha256}`. `cozy-openbf.js` imports its neighbours by relative paths, so it goes to
+  `/arcade/openbf/web/{name}/`, where `name` is a hash of all of Battlefront's own scripts. Browsers keep both for a
+  year, so a release that leaves these files alone costs players no download.
+- **Downloads before Play:** `openbfPreload.jsx` embeds `/arcade/openbf/web/preload` (`cozy_openbf_preload.html`) hidden,
+  a second after a map is picked. It puts the map's files in the same browser store (`openbf/`) as `cozy-openbf.js` in
+  the `arcade-games` repository, so change the two together. It checks every file's SHA-256, leaves 512 MB free, and
+  leaves files over 64 MB to the game.
+  - It stops when any tab holds a game lock (`openbf:{user}`), and takes that lock itself only to move a finished file
+    in. The lobby removes the frame before it opens the game.
+  - `POST /arcade/openbf/preload` mints its address. The ticket in it has the scope `preload`, lasts 30 minutes, and only
+    lists, warms and reads the member's own map files. Every other use of a launch ticket refuses it.
+  - Only desktop Chromium does this, and not with data saver on or over mobile data. Other browsers give a page inside
+    another one its own store.
 - **Restarts:** rooms live in the API process's memory. A backend restart or deploy closes every Battlefront, Modern
   Warfare 3 and Black Ops room and ends its match, so avoid one while people play.
 
@@ -1639,7 +1653,7 @@ A package manifest (version 3) can also carry asset-free standalone WebGL/WASM b
   - Halo, Battlefront and Modern Warfare draw their own until their page has that `<meta>`. Black Ops has its own page.
 - **Kids games stay on the device, across releases too:** `kids_files.py` moves the scripts, styles and voice clips a Kids page starts with to `/arcade/b/{sha256}.{ext}`, so a new release downloads only the files it changed.
   - An import map sends each moved module's own imports on. The page's entry module (`game.js`) stays at `/arcade/v/{digest}/assets/`, so browsers without import maps still work. So does any script that uses `import.meta`, `import()` or `currentScript`.
-  - `/arcade/b/` serves only files of Kids games in a loaded or active package. Everything else needs its package version.
+  - `/arcade/b/` serves only files of Kids games and the two Battlefront engine files in a loaded or active package. Everything else needs its package version.
   - `cozy-kids-boost.js` keeps voice clips in `CacheStorage`. The chosen language comes first, and the others wait until it is complete. Once per release, a page of the active version drops the clips missing from `/arcade/v/{digest}/cozy-kids-voices.json`. Before each one it asks `/arcade/v/{digest}/cozy-kids-active` whether its version is still active, and stops if a newer one has gone live.
   - The shelf preloads the scripts most games share through a hidden frame, `/arcade/w/kids-warm`, because Safari has no `rel=prefetch`.
 - **Leaving a Kids game:** the shelf always shows Home, also while it waits for a game to answer, and Try again once that is slow. An open game has its own history entry, so Back returns to the shelf. With the hold-to-exit lock on, Back keeps a running game open and says to hold Home.

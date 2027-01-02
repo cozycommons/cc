@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Battlefront background cache</title>
+</head>
+<body>
+<script>
+// The Battlefront lobby embeds this page hidden. It puts a map's files where cozy-openbf.js (in the arcade-games
+// repository) looks for them, so keep the folder, the three JSON files and the lock names the same as there.
+// It never runs the game and never shows anything.
+(function() {
+  'use strict';
+  var given = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+  if (window.location.hash) history.replaceState(null, '', window.location.pathname + window.location.search);
+  var ticket = given.get('ticket') || '';
+  var user = given.get('user') || '';
+  var map = (new URLSearchParams(window.location.search).get('map') || '').toLowerCase();
+  // Opened by itself there is no lobby to fill a store for, and a link must not be able to fill it.
+  if (window.parent === window || !/^wl\.[\w-]{24,360}\.[\w-]{22}$/.test(ticket) || !/^[\w-]{1,64}$/.test(user)) return;
+  if (!/^[a-z0-9_]{1,32}$/.test(map) || !navigator.locks || !navigator.storage || !navigator.storage.getDirectory) return;
+
+  var PAGE_LOCK = 'openbf-preload';
+  var GAME_LOCK = 'openbf:';
+  var FILES = '/arcade/w/' + ticket + '/data/maps';
+  var ENGINE = /^\/arcade\/(b\/[0-9a-f]{64}\.(js|wasm)|openbf\/web\/[0-9a-f]{64}\/cozy-openbf\.js)$/;
+  var WARM_BATCH = 32;
+  var DOWNLOADS = 4;
+  var ATTEMPTS = 3;
+  var THAW_MS = 180000;
+  var KEEP_FREE = 512 * 1048576;
+  // The game checks bigger files while it stores them. Here they would have to fit in memory.
+  var MAX_FILE = 64 * 1048576;
+  var REPORT_MS = 250;
+
+  var lobby = lobbyOrigin(document.referrer);
+  var progress = { engineReady: false, cached: 0, total: 0, done: false };
+  var reportedAt = 0;
+  var clientId = null;
+  var commits = Promise.resolve();
+  var aborter = new AbortController();
+  var signal = aborter.signal;
+  var leaving = false;
+  window.addEventListener('pagehide', leave);
+  window.addEventListener('beforeunload', leave);
+
+  function leave() {
+    leaving = true;
+    aborter.abort();
+  }
+
+  function lobbyOrigin(referrer) {
+    try {
+      var from = new URL(referrer);
+      if (from.protocol === 'https:' && /(^|\.)cozycommons\.dev$/.test(from.hostname)) return from.origin;
+      if (/^https?:$/.test(from.protocol) && /^(localhost|127\.0\.0\.1)$/.test(from.hostname)) return from.origin;
+    } catch (e) {}
+    return null;
+  }
+
+  function megabytes(bytes) { return Number((bytes / 1048576).toFixed(1)); }
+
+  function report(now) {
+    if (!lobby || leaving || (!now && Date.now() - reportedAt < REPORT_MS)) return;
+    reportedAt = Date.now();
+    window.parent.postMessage({
+      type: 'cozy-openbf-preload',
+      map: map,
+      engineReady: progress.engineReady,
+      cachedMb: megabytes(progress.cached),
+      totalMb: megabytes(progress.total),
+      done: progress.done,
+    }, lobby);
+  }
+
+  // ---------- the game's file store
+
+  async function folder(name) {
+    var dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('openbf', { create: true });
+    return name ? dir.getDirectoryHandle(name, { create: true }) : dir;
+  }
+
+  async function readJson(dir, name) {
+    try {
+      return JSON.parse(await (await (await dir.getFileHandle(name)).getFile()).text());
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function writeFile(dir, name, data) {
+    var handle = await dir.getFileHandle(name, { create: true });
+    var writable = await handle.createWritable();
+    try {
+      await writable.write(data);
+      await writable.close();
+    } catch (e) {
+      await writable.abort().catch(function() {});
+      throw e;
+    }
+    return handle;
+  }
+
+  async function remove(dir, name) {
+    try {
+      await dir.removeEntry(name, { recursive: true });
+    } catch (e) {
+      if (e.name !== 'NotFoundError') throw e;
+    }
+  }
+
+  async function namesIn(dir) {
+    var names = [];
+    for await (var name of dir.keys()) names.push(name);
+    return names;
+  }
+
+  async function readIndex(dir) {
+    var index = await readJson(dir, 'index.json');
+    if (!index || index.v !== 1 || !index.chunks || Object.getPrototypeOf(index.chunks) !== Object.prototype) index = { chunks: {} };
+    return {
+      v: 1, build: index.build ?? null, source: index.source ?? null, paksSha256: index.paksSha256 ?? null, chunks: index.chunks,
+    };
+  }
+
+  // ---------- never at the same time as the game
+
+  // True while the game is open in any tab, for any account: all share one store.
+  async function gameIsOpen() {
+    var held = (await navigator.locks.query()).held;
+    return held.some(function(lock) { return lock.name.indexOf(GAME_LOCK) === 0 && lock.clientId !== clientId; });
+  }
+
+  async function stopForGame() {
+    signal.throwIfAborted();
+    if (await gameIsOpen()) aborter.abort();
+    signal.throwIfAborted();
+  }
+
+  // Runs one short change under the game's own lock. A game that opens meanwhile asks again for longer than this takes.
+  function commit(change) {
+    var turn = commits.then(async function() {
+      await stopForGame();
+      return navigator.locks.request(GAME_LOCK + user, { ifAvailable: true }, async function(lock) {
+        if (!lock) aborter.abort();
+        signal.throwIfAborted();
+        return change();
+      });
+    });
+    commits = turn.catch(function() {});
+    return turn;
+  }
+
+  // ---------- the Fridge
+
+  function sleep(ms) {
+    return new Promise(function(resolve) {
+      var timer = setTimeout(resolve, ms);
+      signal.addEventListener('abort', function() { clearTimeout(timer); resolve(); }, { once: true });
+    });
+  }
+
+  // Waits while the Fridge thaws. Any other refusal throws.
+  async function fridgeFetch(path, options) {
+    var deadline = Date.now() + THAW_MS;
+    for (;;) {
+      signal.throwIfAborted();
+      var resp = await fetch(FILES + path, Object.assign({ cache: 'no-store', credentials: 'omit', priority: 'low', signal: signal }, options));
+      if (resp.ok) return resp;
+      var body = await resp.json().catch(function() { return null; });
+      var code = body && body.error && body.error.code;
+      var waitMs = Math.max(1500, Math.min(10000, (Number(resp.headers.get('Retry-After')) || 3) * 1000));
+      if (resp.status !== 503 || code === 'node_offline' || Date.now() + waitMs >= deadline) {
+        throw Object.assign(new Error('the Fridge refused'), { refused: true });
+      }
+      await sleep(waitMs);
+    }
+  }
+
+  async function warm(names) {
+    for (var i = 0; i < names.length; i += WARM_BATCH) {
+      await fridgeFetch('/warm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: names.slice(i, i + WARM_BATCH) }),
+      });
+    }
+  }
+
+  // The bytes of a file, or an error when they are not exactly what was promised.
+  async function download(name, size, sha256, onBytes) {
+    var resp = await fridgeFetch('/' + encodeURIComponent(name));
+    var bytes = new Uint8Array(size);
+    var reader = resp.body.getReader();
+    var got = 0;
+    for (;;) {
+      var part = await reader.read();
+      if (part.done) break;
+      if (got + part.value.length > size) {
+        await reader.cancel().catch(function() {});
+        throw new Error('too long');
+      }
+      bytes.set(part.value, got);
+      got += part.value.length;
+      onBytes(part.value.length);
+    }
+    var digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    var hex = Array.from(digest, function(byte) { return byte.toString(16).padStart(2, '0'); }).join('');
+    if (got !== size || hex !== sha256) throw new Error('damaged');
+    return bytes;
+  }
+
+  async function downloadJson(item) {
+    if (!/^[0-9a-f]{64}$/.test(item.sha256) || !(item.size > 0 && item.size <= MAX_FILE)) throw new Error('no checksum');
+    return JSON.parse(new TextDecoder().decode(await download(item.name, item.size, item.sha256, function() {})));
+  }
+
+  // ---------- what the game would install
+
+  function validPaks(paks) {
+    if (!paks || paks.v !== 1 || !Array.isArray(paks.chunks) || !paks.maps || typeof paks.maps !== 'object') return null;
+    var ids = new Set();
+    for (var chunk of paks.chunks) {
+      if (!chunk || typeof chunk.id !== 'string' || !chunk.id || ids.has(chunk.id)) return null;
+      if (!/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/.test(chunk.file) || !/^[0-9a-f]{64}$/.test(chunk.sha256)) return null;
+      if (!Number.isSafeInteger(chunk.size) || chunk.size < 0) return null;
+      ids.add(chunk.id);
+    }
+    var listed = Object.values(paks.maps).every(function(list) {
+      return Array.isArray(list) && list.every(function(id) { return ids.has(id); });
+    });
+    return listed ? paks : null;
+  }
+
+  function validCatalog(catalog) {
+    if (!catalog || catalog.v !== 1 || !catalog.maps || typeof catalog.maps !== 'object') return null;
+    if (!Array.isArray(catalog.maps)) return catalog;
+    var maps = {};
+    catalog.maps.forEach(function(entry) {
+      if (entry && typeof entry.key === 'string' && entry.key) {
+        maps[entry.key] = Object.assign({}, entry, { name: entry.name || entry.label || entry.key });
+      }
+    });
+    return Object.assign({}, catalog, { maps: maps });
+  }
+
+  function same(have, chunk) {
+    return Boolean(have) && have.file === chunk.file && have.sha256 === chunk.sha256 && have.size === chunk.size;
+  }
+
+  function entryOf(chunk) { return { file: chunk.file, sha256: chunk.sha256, size: chunk.size }; }
+
+  async function installed(paks, index) {
+    var names = new Set(await namesIn(await folder('paks')));
+    return new Set(paks.chunks.filter(function(chunk) {
+      return same(index.chunks[chunk.id], chunk) && names.has(chunk.file);
+    }).map(function(chunk) { return chunk.id; }));
+  }
+
+  // The list of files the game goes by, brought up to date the way the game does it.
+  async function currentPaks(items) {
+    var root = await folder();
+    var item = items.get('paks.json');
+    var catalogItem = items.get('catalog.json');
+    var local = validPaks(await readJson(root, 'paks.json'));
+    var index = await readIndex(root);
+    var keep = Boolean(local) && (index.source === 'local' || (Boolean(item.sha256) && index.paksSha256 === item.sha256));
+    var wantsCatalog = Boolean(catalogItem) && !(keep && validCatalog(await readJson(root, 'catalog.json')));
+    if (keep && !wantsCatalog) return local;
+
+    await warm([keep ? null : 'paks.json', wantsCatalog ? 'catalog.json' : null].filter(Boolean));
+    var paks = keep ? local : validPaks(await downloadJson(item));
+    if (!paks) throw new Error('not a list of files');
+    var catalog = wantsCatalog ? validCatalog(await downloadJson(catalogItem).catch(function() { return null; })) : null;
+    await commit(async function() {
+      var now = await readIndex(root);
+      if (now.source !== index.source || now.paksSha256 !== index.paksSha256) throw new Error('the game changed its files');
+      if (!keep) {
+        var have = await installed(paks, now);
+        await writeFile(root, 'paks.json', JSON.stringify(paks));
+        var chunks = {};
+        paks.chunks.forEach(function(chunk) { if (have.has(chunk.id)) chunks[chunk.id] = entryOf(chunk); });
+        await writeFile(root, 'index.json', JSON.stringify({
+          v: 1, build: paks.build ?? null, source: 'fridge', paksSha256: item.sha256, chunks: chunks,
+        }));
+        var wanted = new Set(Object.values(chunks).map(function(chunk) { return chunk.file; }));
+        var paksDir = await folder('paks');
+        for (var name of await namesIn(paksDir)) if (!wanted.has(name)) await remove(paksDir, name);
+      }
+      if (catalog) await writeFile(root, 'catalog.json', JSON.stringify(catalog));
+    });
+    return paks;
+  }
+
+  // Written outside the game's folder of files first, so the game's lock is held only to move it in.
+  async function install(chunk, bytes, manifest) {
+    var waiting = await folder('preload');
+    var handle = await writeFile(waiting, chunk.file, bytes);
+    try {
+      await commit(async function() {
+        var root = await folder();
+        var index = await readIndex(root);
+        if (index.source !== manifest.source || index.paksSha256 !== manifest.paksSha256) throw new Error('the game changed its files');
+        var paksDir = await folder('paks');
+        await remove(paksDir, chunk.file);
+        await handle.move(paksDir, chunk.file);
+        index.chunks[chunk.id] = entryOf(chunk);
+        await writeFile(root, 'index.json', JSON.stringify(index));
+      });
+    } catch (e) {
+      await remove(waiting, chunk.file).catch(function() {});
+      throw e;
+    }
+  }
+
+  async function fetchChunk(chunk, manifest) {
+    for (var attempt = 1; ; attempt += 1) {
+      var got = 0;
+      try {
+        await stopForGame();
+        var bytes = await download(chunk.file, chunk.size, chunk.sha256, function(length) {
+          got += length;
+          progress.cached += length;
+          report();
+        });
+        await install(chunk, bytes, manifest);
+        return;
+      } catch (e) {
+        progress.cached -= got;
+        if (signal.aborted || e.refused || e.name === 'QuotaExceededError' || attempt === ATTEMPTS) throw e;
+      }
+      await sleep(1000 * attempt);
+    }
+  }
+
+  async function cacheFiles() {
+    var listing = await (await fridgeFetch('.json')).json();
+    var items = new Map((Array.isArray(listing.files) ? listing.files : []).map(function(item) { return [item.name, item]; }));
+    if (!listing.fridge_available || !items.has('paks.json')) return;
+    var paks = await currentPaks(items);
+    var key = [map, 'bf2_' + map, 'bf1_' + map].find(function(name) { return Object.hasOwn(paks.maps, name); });
+    if (!key) return;
+
+    var manifest = await readIndex(await folder());
+    var have = await installed(paks, manifest);
+    var ids = new Set(paks.maps[key]);
+    var needed = paks.chunks.filter(function(chunk) { return chunk.kind === 'core' || ids.has(chunk.id); });
+    needed.forEach(function(chunk) {
+      progress.total += chunk.size;
+      if (have.has(chunk.id)) progress.cached += chunk.size;
+    });
+    report(true);
+
+    var estimate = await navigator.storage.estimate();
+    var room = estimate.quota - estimate.usage - KEEP_FREE;
+    var queue = needed.filter(function(chunk) {
+      return !have.has(chunk.id) && chunk.size <= MAX_FILE && items.has(chunk.file);
+    }).sort(function(a, b) { return b.size - a.size; }).filter(function(chunk) {
+      if (chunk.size > room) return false;
+      room -= chunk.size;
+      return true;
+    });
+    if (!queue.length) return;
+    await stopForGame();
+    await warm(queue.map(function(chunk) { return chunk.file; }));
+    var failed = null;
+    await Promise.all(Array.from({ length: DOWNLOADS }, async function() {
+      while (queue.length && !failed) {
+        try {
+          await fetchChunk(queue.shift(), manifest);
+        } catch (e) {
+          failed = e;
+        }
+      }
+    }));
+  }
+
+  // These addresses are named after their contents, so the browser's own cache answers the game's request for them.
+  async function cacheEngine() {
+    var paths = (given.get('engine') || '').split(',').filter(function(path) { return ENGINE.test(path); }).slice(0, 4);
+    if (!paths.length) return;
+    await Promise.all(paths.map(async function(path) {
+      var resp = await fetch(path, { priority: 'low', signal: signal });
+      if (!resp.ok) throw new Error('not served');
+      var reader = resp.body.getReader();
+      while (!(await reader.read()).done);
+    }));
+    progress.engineReady = true;
+    report(true);
+  }
+
+  // One preload at a time. The game downloads whatever is missing here by itself, so a failure only ends the preload.
+  report(true);
+  navigator.locks.request(PAGE_LOCK, { signal: signal }, async function() {
+    var held = (await navigator.locks.query()).held;
+    clientId = held.find(function(lock) { return lock.name === PAGE_LOCK; }).clientId;
+    await stopForGame();
+    await remove(await folder(), 'preload');
+    await Promise.allSettled([cacheEngine(), cacheFiles()]);
+    await remove(await folder(), 'preload');
+  }).catch(function() {}).then(function() {
+    progress.done = true;
+    report(true);
+  });
+})();
+</script>
+</body>
+</html>

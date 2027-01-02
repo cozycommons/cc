@@ -27,7 +27,7 @@ from fridge import routes as fridge_routes
 from fridge.cache import etag_matches
 from .game_loading import first_files, page_ingest, theme as loading_theme, with_screen
 from fridge.routes import Reply, replies_after_thaw
-from .package import Package, SHELL_MODES, is_kids, is_kids_embeddable
+from .package import OPENBF_ENGINE, Package, SHELL_MODES, is_kids, is_kids_embeddable
 from .store import DEFAULTS, DEFAULT_XML, KIDS_DEFAULTS, NameTaken, Store
 from .package_store import PackageStore, MAX_UPLOAD, DIGEST, summary
 from .origin import frame_parents, player_origin, public_origin, public_websocket_origin
@@ -53,6 +53,8 @@ from .fridge_maps import (
 from .web_profiles import (
     LAUNCH_TICKET_RE,
     MAX_RAW_JSON_BYTES,
+    PRELOAD_SCOPE,
+    PRELOAD_TICKET_TTL_SECONDS,
     ProfileConflict,
     TooManySaves,
     WebProfileStore,
@@ -720,6 +722,7 @@ CACHEABLE_WEB_ENGINE_FILES = {
     "g1r.love": "g1r.love",
     "vendor/three.js": "vendor/three.js",
 }
+OPENBF_LAUNCHER = "cozy-openbf.js"
 WEB_SCRIPT_MEDIA_TYPES = {
     ".wasm": "application/wasm",
     ".js": "text/javascript",
@@ -865,21 +868,88 @@ def kids_version_active(digest: str, request: Request):
     return JSONResponse({"active": active}, headers={"Cache-Control": "no-store"})
 
 
+async def _from_any_release(request: Request, find):
+    """What `find` gets from the newest loaded package that has it, or else from the active one."""
+    local, packages = local_package(), getattr(request.app.state, "arcade_packages", None)
+    ready = [local] if local else list(packages.loaded.values()) if packages is not None else []
+    found = next((hit for bundle in reversed(ready) if (hit := find(bundle))), None)
+    if not found and not local and packages is not None and (active := await run_in_threadpool(packages.current)):
+        found = find(active)
+    return found
+
+
 @router.get("/b/{blob_sha}.{ext}", include_in_schema=False)
-async def kids_blob(blob_sha: str, ext: str, request: Request):
-    """A Kids game file named after its content alone, so it stays in the browser when a new release still has it."""
+async def shared_blob(blob_sha: str, ext: str, request: Request):
+    """A Kids or Battlefront engine file named after its content alone, so it stays in the browser when a new release still has it."""
     if blob_sha == kids_files.BOOST_SHA and ext == "js":
         return _boost_response(request)
     found = None
     if DIGEST.fullmatch(blob_sha) and ext in _BLOB_EXT_MEDIA:
-        local, packages = local_package(), getattr(request.app.state, "arcade_packages", None)
-        ready = [local] if local else list(packages.loaded.values()) if packages is not None else []
-        found = next((bundle.kids_blobs[blob_sha] for bundle in reversed(ready) if blob_sha in bundle.kids_blobs), None)
-        if not found and not local and packages is not None and (active := await run_in_threadpool(packages.current)):
-            found = active.kids_blobs.get(blob_sha)
+        found = await _from_any_release(request, lambda bundle: bundle.shared_blobs.get(blob_sha))
     if not found:
         raise HTTPException(404, headers={"Cache-Control": "no-store"})
     return send_file(found[0], _BLOB_EXT_MEDIA[ext], request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
+
+
+def _openbf_address(bundle: Package, path: str) -> str | None:
+    """Where a big Battlefront file stays put between releases, so a release that leaves it alone costs no download."""
+    if sha := bundle.openbf_engine.get(path):
+        return f"/arcade/b/{sha}{PurePosixPath(path).suffix}"
+    name, scripts = bundle.openbf_scripts
+    # It imports its neighbours by relative paths, so it shares an address with them instead of having its own.
+    return f"/arcade/openbf/web/{name}/{OPENBF_LAUNCHER}" if path == OPENBF_LAUNCHER and path in scripts else None
+
+
+OPENBF_PRELOAD_PAGE = Path(__file__).with_name("openbf_web") / "cozy_openbf_preload.html"
+
+
+@lru_cache(maxsize=1)
+def _openbf_preload_page() -> tuple[str, str]:
+    # As text, so that the hash matches whatever line endings the checkout has.
+    page = OPENBF_PRELOAD_PAGE.read_text(encoding="utf-8")
+    return page, _script_hash(page.split("<script>", 1)[1].split("</script>", 1)[0])
+
+
+@router.post("/openbf/preload")
+def openbf_preload_link(response: Response, request: Request, user=Depends(current_user_live_arcade),
+                        bundle=Depends(package)):
+    """A short-lived address for the hidden page that downloads a map from the lobby. Its ticket only reads map files."""
+    require_live_user(user, allow_test_accounts=True)
+    launch_game(bundle, "openbf")
+    ticket = issue_launch_ticket(str(user.id), "openbf", bundle.digest, ttl_seconds=PRELOAD_TICKET_TTL_SECONDS, scope=PRELOAD_SCOPE)
+    files = [address for path in (*OPENBF_ENGINE, OPENBF_LAUNCHER) if (address := _openbf_address(bundle, path))]
+    fragment = urlencode({"ticket": ticket["ticket"], "user": str(user.id), "engine": ",".join(files)})
+    response.headers["Cache-Control"] = "private, no-store"
+    return {"preload_url": f"{public_origin(request)}/arcade/openbf/web/preload#{fragment}", "expires_at": ticket["expires_at"]}
+
+
+@router.get("/openbf/web/preload", include_in_schema=False)
+def openbf_preload_page(request: Request):
+    """The page the lobby embeds hidden, to put a map's files in the game page's own file store."""
+    page, script = _openbf_preload_page()
+    policy = (f"default-src 'none'; script-src {script}; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; "
+              f"sandbox allow-scripts allow-same-origin; frame-ancestors {' '.join(frame_parents(request))}")
+    return HTMLResponse(page, headers={
+        "Cache-Control": "private, no-store", "Content-Security-Policy": policy, "Cross-Origin-Resource-Policy": "same-site",
+        "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.get("/openbf/web/{name}/{path:path}", include_in_schema=False)
+async def openbf_script(name: str, path: str, request: Request):
+    """One of Battlefront's own scripts. All share a name made from their contents, so their relative imports work."""
+    def find(bundle: Package):
+        current, scripts = bundle.openbf_scripts
+        return (bundle, scripts[path]) if current == name and path in scripts else None
+    found = await _from_any_release(request, find) if DIGEST.fullmatch(name) else None
+    if not found:
+        raise HTTPException(404, headers={"Cache-Control": "no-store"})
+    bundle, sha = found
+    if path in bundle.openbf_engine:
+        return RedirectResponse(_openbf_address(bundle, path), status_code=307, headers=IMMUTABLE_WEB_ENGINE)
+    if sha not in bundle.web_blobs:
+        raise HTTPException(404, headers={"Cache-Control": "no-store"})
+    return send_file(bundle.web_blobs[sha][0], "text/javascript", request.headers.get("accept-encoding", ""), IMMUTABLE_WEB_ENGINE)
 
 
 @router.get("/v/{digest}/assets/{key:path}")
@@ -1761,6 +1831,8 @@ def _serve_web_bundle_asset(
     found = bundle.file(web_root + rel)
     if not found:
         raise HTTPException(404)
+    if game_id == "openbf" and (address := _openbf_address(bundle, rel)):
+        return RedirectResponse(address, status_code=307, headers=dict(WEB_BUNDLE_HEADERS))
     safe_rel = CACHEABLE_WEB_ENGINE_FILES.get(rel)
     if safe_rel is not None:
         return RedirectResponse(
@@ -1882,7 +1954,7 @@ def member_web_launch_maps_manifest(
     request: Request,
     cache: EphemeralAssetCache = Depends(ephemeral_cache),
 ):
-    claims = verify_launch_ticket(ticket)
+    claims = verify_launch_ticket(ticket, allow_scope=PRELOAD_SCOPE)
     if claims is None:
         raise HTTPException(404)
     return _serve_web_bundle_maps_manifest(claims["game"], cache, request=request, owner_user_id=claims["user_id"])
@@ -1895,7 +1967,7 @@ def member_web_launch_warm_maps(
     request: Request,
     cache: EphemeralAssetCache = Depends(ephemeral_cache),
 ):
-    claims = verify_launch_ticket(ticket)
+    claims = verify_launch_ticket(ticket, allow_scope=PRELOAD_SCOPE)
     if claims is None:
         raise HTTPException(404)
     game_id = claims["game"]
@@ -1950,7 +2022,7 @@ def member_web_launch_map_file(
     request: Request,
     cache: EphemeralAssetCache = Depends(ephemeral_cache),
 ):
-    claims = verify_launch_ticket(ticket)
+    claims = verify_launch_ticket(ticket, allow_scope=PRELOAD_SCOPE)
     if claims is None:
         raise HTTPException(404)
     return _serve_web_bundle_map_file(claims["game"], filename, cache, request=request, owner_user_id=claims["user_id"])
