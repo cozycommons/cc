@@ -147,10 +147,10 @@ pub const ALL: &[Puzzle] = &[
         explanation: "Let North go: one was discarded a moment ago and nobody wanted it. Hold the White Dragon. If you feed the third dragon pong you alone pay for Big Three Dragons, even on a self-draw 包.",
         answers: &[30],
         rules: THREE,
-        hand: "148m259p3679sEWNB",
+        hand: "2358m2589p2369sNB",
         drawn: "B",
         melds: &[(2, "RRR"), (2, "GGG")],
-        rivers: ["1mN1pW9sE", "N9m1m9p1sE", "9mW9m3s1s1p", "ES9p1mW2mN"],
+        rivers: ["1m9m1p9p1sESW4m7p7m1s", "9m1m1p9p9sSEW4p7m7s4s", "1m9p1p9s4mES7p4p7s9mW", "9s1m1s4m1pSEW4s7m7sN"],
         ..BASE
     },
     Puzzle {

@@ -160,12 +160,15 @@ The two flower wins also exist in Casual. They are paid like a self-draw and ign
 
 - On a discard the discarder pays everything (全銃). The other two pay nothing.
 - The dealer neither pays nor receives double. No source for this table adds that.
-- **Liability 包.** The feeder pays all three shares of a self-draw when:
-  - their discard gave the winner a fourth exposed meld (十二張落地), a third dragon pong or kong (大三元) or a fourth
-    wind pong or kong (大四喜). For dragons and winds the winning hand must be that hand. The latest feeder is liable.
-  - their discard gave the winner an exposed kong, and the win comes on its replacement (大明槓包自摸).
+- **Liability 包.** One player pays all three shares of a self-draw when:
+  - their discard gave the winner a fourth **exposed** meld (十二張落地). This covers every later self-draw of that hand.
+  - their discard gave the winner the third dragon pong or kong (大三元) or the fourth wind pong or kong (大四喜), counting
+    exposed melds only, and the winning hand is that hand.
+  - their discard gave the winner an exposed kong, and the win comes on its replacement tile (大明槓包自摸). A further kong
+    of the winner's own ends this.
 
-  Liability never applies to wins on a discard or to flower wins.
+  The fourth meld comes first if two of these apply. Concealed kongs never count: they lie face down, so nobody could
+  have known. Liability never applies to wins on a discard or to flower wins.
 
 ## 7. Casual payment (play to win)
 

@@ -29,7 +29,7 @@ const USAGE: &str = "mj-arena <command> [--key value]...
   parity --model FILE --cases FILE
          Compares this network code with PyTorch on recorded positions.
 
-  puzzles [--worlds 3000] [--rivals 3]
+  puzzles [--worlds 3000] [--rivals 3] [--only ID]
          Checks every puzzle answer against its strongest rivals with deep playouts.";
 
 struct Args(HashMap<String, String>);
@@ -137,20 +137,25 @@ fn main() {
             }
         }
         "tune" => tune(&args, threads),
-        "puzzles" => check_puzzles(args.get("worlds", 3000), args.get("rivals", 3)),
+        "puzzles" => check_puzzles(args.get("worlds", 3000), args.get("rivals", 3), args.text("only", "")),
         other => fail(&format!("unknown command {other}")),
     }
 }
 
-fn check_puzzles(worlds: usize, rivals: usize) {
-    for p in puzzles::ALL {
+fn check_puzzles(worlds: usize, rivals: usize, only: &str) {
+    for p in puzzles::ALL.iter().filter(|p| only.is_empty() || p.id == only) {
         let h = p.position();
         // A quick look finds the strongest rivals. Then every finalist plays the same number of worlds.
         let first = rollout::search(&h, &h.legal(), 60, &mut Rng::from_seed(1));
         let rivals = first.iter().map(|e| e.action).filter(|a| !p.answers.contains(a)).take(rivals);
         let finalists: Vec<_> = p.answers.iter().copied().chain(rivals).collect();
         let found = rollout::compare(&h, &finalists, worlds, &mut Rng::from_seed(2));
-        println!("{} {}", if p.answers.contains(&found[0].action) { "ok   " } else { "WRONG" }, p.id);
+        // Defense answers often tie in chips. An answer is wrong only if a rival is clearly better.
+        let answer = found.iter().find(|e| p.answers.contains(&e.action)).unwrap();
+        let lag = found[0].mean_gain() - answer.mean_gain();
+        let clear = 2.0 * found[0].gain_error(&h).hypot(answer.gain_error(&h));
+        let verdict = if p.answers.contains(&found[0].action) { "ok   " } else if lag < clear { "tie  " } else { "WRONG" };
+        println!("{verdict} {}", p.id);
         for e in &found {
             let label = coach::action_text(&h, e.action).0;
             println!("        {label:28} {:+.2} +-{:.2} win {:.1}% deal-in {:.1}%", e.mean(), e.standard_error(), 100.0 * e.win_rate(), 100.0 * e.deal_in_rate());

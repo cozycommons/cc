@@ -59,32 +59,46 @@ impossible. Ukeire counts unseen tiles that shorten the distance.
 | 1 | Casual | Plain shape and ukeire, claims eagerly |
 | 2 | Intermediate | Faan-aware routes, no defense |
 | 3 | Tactical | Routes weighed by value, plus danger and folding |
-| 4 | Neural | int8 network, falling back to tier 3 without weights |
+| 4 | Neural | Tier 3 corrected by an int8 network, or plain tier 3 without weights |
 
 Ratings are fitted from arena results. The page must not show a rating the arena has not measured.
 
+## Playouts
+
+`rollout` deals the unseen tiles at random, as seen from one seat, and plays the hand out with a fast bot. Every action
+is compared with the planner's favorite **in the same worlds**, so luck in the deal mostly cancels. The planner's own
+opinion counts as evidence too, with a weight fitted by `python/calibrate.py`. A handful of worlds can therefore not
+overrule it by chance. Coach grades, puzzle checks and training labels all come from here.
+
+Playouts deal opponents random hands that fit the public information. They do not model what a discard says about a
+hand, so the coach's danger reads come from `plan` instead.
+
 ## Learning pipeline
 
-1. `mj-arena export` plays independent single hands with random dealer, prevailing wind and rules, and writes each
-   decision: observation, legal mask, action, final chips, win, deal-in and the opponents' ready state.
-2. `python/train.py` trains one network for every mode, with the rules as inputs. Each suit goes through the same 1D
-   convolutions over its nine ranks, never across suits. Honors use 1x1 layers, and every block shares a pooled summary.
-   Heads: policy (111), win and deal-in probability, chips and each opponent's ready state. Chips are divided by the
-   mode's standard payment and fitted with a Huber loss. Suit permutations move tiles, legal moves and actions together,
-   in training only.
-3. Playouts relabel a sample of decisions with estimated chips per move. Hidden hands are sampled from what the acting
-   seat can see, never copied from the real deal. The next network learns from those and plays the next round of games.
-4. `python/export_weights.py` writes int8 weights. A parity test compares Rust with PyTorch on recorded positions.
-5. `mj-arena h2h` judges the exported int8 file, not the PyTorch model, in two lineups: one challenger against three of
-   the old bot, and three against one. Each deal is played once per seat rotation and the four results are averaged
-   before the interval is computed.
+The network does not learn to play from nothing. It learns **where the planner is wrong**: its score for an action is
+the planner's value plus a learned correction, and it starts out as an exact copy of tier 3.
 
-A network ships for a mode when both lineups beat tier 3 in chips per hand, with 99% intervals above zero after a
+1. `mj-arena export` plays independent single hands with random dealer, prevailing wind and rules. It writes each
+   decision: what the seat sees, the candidate actions, the planner's value, the playout gain over the planner's
+   favorite with its error, and how the hand ended.
+2. `python/train.py` fits one network for every mode, with the rules as inputs. Each suit goes through the same
+   convolutions over its nine ranks, never across suits, so renaming the suits cannot change an answer. Gains are fitted
+   by squared error, weighted by how certain each label is. Small extra heads predict wins, deal-ins, chips and which
+   opponents are ready.
+3. Validation deals are never trained on. The log reports the chips per decision that the network's choices add to the
+   planner's, which is fair because those playouts did not pick the choices.
+4. `python/export_weights.py` writes int8 weights. `mj-arena parity` compares Rust with PyTorch on recorded positions.
+5. `mj-arena h2h` judges the int8 file, not the PyTorch model, in two lineups: one challenger against three of the old
+   bot, and three against one. Each deal is played once per seat rotation and the four results are averaged before the
+   interval is computed.
+
+At play time the network only reranks the planner's top six discards, kongs and claims. A legal win is always taken.
+
+A network ships when, in each mode, both lineups beat tier 3 in chips per hand with 99% intervals above zero after a
 Bonferroni correction for every comparison made in that round, and its win and deal-in odds have a lower Brier score
 than the base rate for the same stage of the hand.
 
-Seeds are split for good: each training generation, model selection and final evaluation have their own range, and no
-network trains on the last two.
+Seeds are split for good: training, validation, tuning, model selection and final evaluation each have their own range.
 
 ## Browser bridge
 
@@ -95,7 +109,7 @@ UTF-8 JSON. Errors are `{"ok":false,"error":"..."}` and change nothing.
 
 | Command | Fields | Reply |
 |---|---|---|
-| `info` | | `version`, `tiers`, `tiles` (42 rows: `code`, `en`, `zh`, `jyut`), `faan` (the score table), `model_loaded` |
+| `info` | | `version`, `tiers` (five of `name` and `ratings`, a number for `classic` and `casual`), `tiles` (42 rows: `code`, `en`, `zh`, `jyut`), `faan` (the score table), `model_loaded` |
 | `new_game` | see below | snapshot |
 | `step` | `action` (code) | snapshot with `beats` |
 | `next_hand` | | snapshot with `beats` |
