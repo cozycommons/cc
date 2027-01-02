@@ -101,9 +101,12 @@ function renderAt(path, navigateTo = vi.fn()) {
   return navigateTo;
 }
 
-function optionValues(select) {
-  return within(select).getAllByRole('option').map((o) => o.value);
-}
+const group = (name) => screen.getByRole('radiogroup', { name });
+const choices = (name) => within(group(name)).getAllByRole('radio').map((radio) => radio.getAttribute('aria-label') || radio.textContent);
+const choose = (name, option) => fireEvent.click(within(group(name)).getByRole('radio', { name: option }));
+const chosen = (name) => within(group(name)).getByRole('radio', { checked: true });
+const mapsLoaded = () => screen.findByRole('radiogroup', { name: 'Map' });
+const spotlight = () => document.querySelector('.openbf-spot');
 
 function signIn(userId) {
   mockGetSession.mockResolvedValue({ data: { session: { access_token: 'supa-jwt', user: { id: userId, is_anonymous: false } } } });
@@ -130,25 +133,22 @@ describe('OpenbfLobby', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderAt('/arcade/openbf');
 
-    const mapSelect = await screen.findByRole('combobox', { name: 'Map' });
-    await waitFor(() => expect(optionValues(mapSelect)).toEqual(['bf2_kas2', 'bf2_spa1', 'tat2']));
+    await mapsLoaded();
+    expect(choices('Map')).toEqual(['Kashyyyk: Docks, Jungle, Large', 'Space Yavin, Space, Orbital', 'Tatooine: Mos Eisley, Urban, Medium']);
 
-    const mode = () => screen.getByRole('combobox', { name: 'Mode' });
-    const era = () => screen.getByRole('combobox', { name: 'Era' });
+    choose('Mode', /^Hero Assault/);
+    expect(choices('Era')).toEqual(['Galactic Civil War Rebels vs Empire']);
 
-    fireEvent.change(mode(), { target: { value: 'eli' } });
-    expect(optionValues(era())).toEqual(['gcw']);
+    choose('Map', /Space Yavin/);
+    expect(choices('Mode')).toEqual(['Assault Break the enemy flagship apart', 'One Flag CTF One flag, and both sides want it']);
+    expect(chosen('Mode').textContent).toMatch(/^Assault/);
+    expect(chosen('Era').textContent).toMatch(/^Galactic Civil War/);
 
-    fireEvent.change(mapSelect, { target: { value: 'bf2_spa1' } });
-    expect(optionValues(mode())).toEqual(['ass', '1flag']);
-    expect(mode().value).toBe('ass');
-    expect(era().value).toBe('gcw');
-
-    fireEvent.change(screen.getByRole('combobox', { name: 'Game' }), { target: { value: 'bf1' } });
-    expect(optionValues(mapSelect)).toEqual(['bf1_bes2', 'bf1_geo1']);
-    fireEvent.change(mapSelect, { target: { value: 'bf1_geo1' } });
-    expect(mode().value).toBe('con');
-    expect(era().value).toBe('cw');
+    choose('Game', /Battlefront I\b.*2 maps/);
+    expect(choices('Map')).toEqual(['Bespin: Cloud City, Urban, Close Quarters', 'Geonosis: Spire, Desert, Large']);
+    choose('Map', /Geonosis: Spire/);
+    expect(chosen('Mode').textContent).toMatch(/^Conquest/);
+    expect(chosen('Era').textContent).toMatch(/^Clone Wars/);
 
     fireEvent.click(screen.getByRole('button', { name: 'Invite friends' }));
     await waitFor(() => {
@@ -167,9 +167,8 @@ describe('OpenbfLobby', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderAt('/arcade/openbf/bf2-kas2-abc123');
 
-    const mapSelect = await screen.findByRole('combobox', { name: 'Map' });
-    await waitFor(() => expect(optionValues(mapSelect)).toContain('bf2_spa1'));
-    fireEvent.change(mapSelect, { target: { value: 'bf2_spa1' } });
+    await mapsLoaded();
+    choose('Map', /Space Yavin/);
     await waitFor(() => {
       const patch = fetchMock.mock.calls.find(([, opts]) => opts?.method === 'PATCH');
       expect(JSON.parse(patch[1].body)).toEqual({ map: 'bf2_spa1', mode: 'ass', era: 'gcw' });
@@ -233,8 +232,8 @@ describe('OpenbfLobby', () => {
       return ['room', 'map', 'mode', 'survival'].map((key) => query.get(key));
     };
     const alone = renderAt('/arcade/openbf');
-    await waitFor(() => expect(optionValues(screen.getByRole('combobox', { name: 'Mode' }))).toContain('survival'));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Mode' }), { target: { value: 'survival' } });
+    await mapsLoaded();
+    choose('Mode', /^Survival/);
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     expect(await started(alone)).toEqual([null, 'tat2', 'con', '1']);
     cleanup();
@@ -285,9 +284,8 @@ describe('OpenbfLobby', () => {
       return { ok: true, json: async () => ({}) };
     }));
     const navigateTo = renderAt('/arcade/openbf');
-    const mapSelect = await screen.findByRole('combobox', { name: 'Map' });
-    await waitFor(() => expect(optionValues(mapSelect)).toHaveLength(3));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Game' }), { target: { value: 'bf1' } });
+    await mapsLoaded();
+    choose('Game', /Battlefront I\b/);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Awards' }));
     fireEvent.change(screen.getByLabelText('Counter-Strike sensitivity'), { target: { value: '0.4' } });
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
@@ -323,12 +321,12 @@ describe('OpenbfLobby', () => {
       const query = new URL(navigateTo.mock.calls[n - 1][0]).searchParams;
       return ['couch', 'teams', 'reinforcements', 'time_limit', 'team_difficulty', 'any_class'].map((key) => query.get(key));
     };
-    await waitFor(() => expect(optionValues(screen.getByRole('combobox', { name: 'Map' }))).toHaveLength(3));
+    await mapsLoaded();
     expect(await sent(1)).toEqual([null, null, null, null, null, null]);
     fireEvent.click(screen.getByText('Custom rules'));
     pick('Play as', '1');
     expect(screen.getByText('Custom rules (1 on)')).toBeInTheDocument();
-    pick('On this screen', '2,pads');
+    choose('On this screen', '2 players: A controller each');
     expect(screen.queryByRole('combobox', { name: 'Play as' })).toBeNull();
     pick('Armies', 'rep,imp');
     pick('Reinforcements', '200');
@@ -336,8 +334,8 @@ describe('OpenbfLobby', () => {
     pick('Empire bots', 'elite');
     expect(screen.getByText('Custom rules (5 on)')).toBeInTheDocument();
     expect(await sent(2)).toEqual(['2,pads', 'rep,imp', '200', '10', 'normal,elite', null]);
-    pick('On this screen', '');
-    pick('Map', 'bf2_spa1');
+    choose('On this screen', 'Just you');
+    choose('Map', /Space Yavin/);
     expect(screen.queryByRole('combobox', { name: 'Armies' })).toBeNull();
     expect(await sent(3)).toEqual([null, null, '200', '10', 'normal,elite', '1']);
     fireEvent.click(screen.getByRole('button', { name: 'Back to the usual rules' }));
@@ -358,11 +356,10 @@ describe('OpenbfLobby', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const navigateTo = renderAt('/arcade/openbf');
-    const pick = (name, value) => fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
-    await waitFor(() => expect(optionValues(screen.getByRole('combobox', { name: 'Map' }))).toHaveLength(3));
-    expect(optionValues(screen.getByRole('combobox', { name: 'Mode' }))).not.toContain('xl');
-    pick('Map', 'bf2_kas2');
-    pick('Mode', 'xl');
+    await mapsLoaded();
+    expect(choices('Mode').join()).not.toContain('XL');
+    choose('Map', /Kashyyyk: Docks/);
+    choose('Mode', /^XL/);
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalledTimes(1));
     expect(new URL(navigateTo.mock.calls[0][0]).searchParams.get('mode')).toBe('xl');
@@ -389,6 +386,7 @@ describe('OpenbfLobby', () => {
     });
     const navigateTo = renderAt('/arcade/openbf');
     const card = await screen.findByRole('region', { name: 'Today’s battle' });
+    expect(card.querySelector('img').getAttribute('src')).toContain('bf-map-kashyyyk-docks');
     expect(within(card).getAllByRole('listitem').map((li) => [li.value, li.textContent])).toEqual([[1, 'Cody2121 kill'], [7, 'You6418 kills']]);
     expect(card.textContent).toContain('9 people have played today');
     await waitFor(() => expect(within(card).getByRole('button').disabled).toBe(false));
@@ -564,14 +562,14 @@ describe('OpenbfLobby', () => {
     }));
     const navigateTo = renderAt('/arcade/openbf');
     fireEvent.click(await screen.findByRole('radio', { name: 'Galactic Conquest' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Side' }), { target: { value: 'cis' } });
+    choose('Side', /^Separatists/);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Play' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(navigateTo).toHaveBeenCalled());
     expect(Object.fromEntries(new URL(navigateTo.mock.calls[0][0]).searchParams)).toEqual({ play: '1', kind: 'galactic', scenario: 'cis', difficulty: 'normal' });
     cleanup();
     renderAt('/arcade/openbf');
-    expect((await screen.findByRole('combobox', { name: 'Side' })).value).toBe('cis');
+    expect(await screen.findByRole('radio', { name: /^Separatists/, checked: true })).toBeTruthy();
   });
 
   it('says so when the room has closed', async () => {
@@ -634,7 +632,7 @@ describe('OpenbfLobby story', () => {
   it('starts a new player on the training', async () => {
     const navigateTo = await openStory();
     await status('Start with the training, or go straight to any mission.');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Difficulty' }), { target: { value: 'hard' } });
+    choose('Difficulty', 'Hard');
     expect(await launchedBy(navigateTo, 'Play training')).toEqual({ play: '1', kind: 'campaign', next: '0', difficulty: 'hard' });
     fireEvent.click(mission(/Knightfall/));
     fireEvent.click(mission(/Attack of the Clones/));
@@ -668,7 +666,7 @@ describe('OpenbfLobby story', () => {
   it('plays the first game’s stories too, and opens on the one looked at last', async () => {
     matches = () => Response.json({ recent: [match('tat1'), match('bf2_geo1'), match('bf1_tat2', 'won', 'con')] });
     let navigateTo = await openStory();
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Story' }), { target: { value: 'empire' } });
+    fireEvent.click(await screen.findByRole('radio', { name: /^Galactic Civil War/ }));
     await status('1 of 9 done. Next: Mos Eisley (Tatooine).');
     expect(screen.getByRole('radiogroup', { name: 'Battle' })).toBeTruthy();
     expect(mission(/Dune Sea.*1 · Tatooine.*Done/)).toBeTruthy();
@@ -711,7 +709,7 @@ describe('OpenbfLobby story', () => {
     const { fetch: answered } = globalThis;
     vi.stubGlobal('fetch', vi.fn((url, opts) => (url.endsWith('/arcade/openbf/meta') ? new Promise(() => {}) : answered(url, opts))));
     await openStory();
-    fireEvent.change(screen.getByRole('combobox', { name: 'Difficulty' }), { target: { value: 'hard' } });
+    choose('Difficulty', 'Hard');
     expect(JSON.parse(localStorage.getItem('cozy.openbf.lobbyDraft'))).toEqual({ ...saved, difficulty: 'hard' });
   });
 
@@ -799,13 +797,13 @@ describe('OpenbfLobby rooms', () => {
     server.room = makeRoom({ settings: playing({ kind: 'battle' }) });
     renderAt('/arcade/openbf/bf2-kas2-abc123');
     fireEvent.click(await screen.findByRole('radio', { name: 'Galactic Conquest' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Side' }), { target: { value: 'rep' } });
+    fireEvent.click(await screen.findByRole('radio', { name: /^Republic/ }));
     await waitFor(() => expect(sent).toEqual([{ kind: 'galactic' }, { scenario: 'rep' }]));
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Story' }).disabled).toBe(false));
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Story' }).getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(screen.getByRole('radio', { name: 'Story' }));
     fireEvent.click(await screen.findByRole('radio', { name: /Knightfall/ }));
     await waitFor(() => expect(sent.at(-1)).toEqual({ mission: 7 }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Story' }), { target: { value: 'clones' } });
+    fireEvent.click(await screen.findByRole('radio', { name: /^Clone Wars/ }));
     await waitFor(() => expect(sent.at(-1)).toEqual({ mission: 18 }));
     fireEvent.click(await screen.findByRole('radio', { name: /Tipoca City/ }));
     await waitFor(() => expect(sent.at(-1)).toEqual({ mission: 22 }));
@@ -834,7 +832,7 @@ describe('OpenbfLobby rooms', () => {
     }));
     renderAt('/arcade/openbf');
     fireEvent.click(await screen.findByRole('radio', { name: 'Galactic Conquest' }));
-    fireEvent.change(screen.getByRole('combobox', { name: 'Side' }), { target: { value: 'cis' } });
+    choose('Side', /^Separatists/);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Invite friends' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Invite friends' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
@@ -857,7 +855,8 @@ describe('OpenbfLobby rooms', () => {
       return answered(url, opts);
     }));
     renderAt('/arcade/openbf');
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Map' }), { target: { value: 'tat2' } });
+    await mapsLoaded();
+    choose('Map', /Tatooine: Mos Eisley/);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Invite friends' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Invite friends' }));
     expect(await screen.findByText(/Invite link copied|openbf\/bf2-kas2-abc123\?play=1/)).toBeTruthy();
@@ -878,7 +877,7 @@ describe('OpenbfLobby rooms', () => {
     }));
     renderAt('/arcade/openbf');
     fireEvent.click(await screen.findByRole('radio', { name: 'Story' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Story' }), { target: { value: 'empire' } });
+    fireEvent.click(await screen.findByRole('radio', { name: /^Galactic Civil War/ }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Invite friends' }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: 'Invite friends' }));
     await waitFor(() => expect(bodies).toHaveLength(1));
@@ -1160,10 +1159,9 @@ describe('OpenbfLobby rooms', () => {
     signIn('u-host');
     server.room = makeRoom({ status: 'in_progress', match_seq: 1 });
     const hostNav = renderAt('/arcade/openbf/bf2-kas2-abc123');
-    const hostCouch = await screen.findByRole('combobox', { name: 'On this screen' });
-    const playBtn = screen.getByRole('button', { name: 'Play' });
+    const playBtn = await screen.findByRole('button', { name: 'Play' });
     expect(playBtn.getAttribute('data-slot')).toBe('button');
-    fireEvent.change(hostCouch, { target: { value: '2,pads' } });
+    choose('On this screen', '2 players: A controller each');
     fireEvent.click(playBtn);
     await waitFor(() => expect(hostNav).toHaveBeenCalledTimes(1));
     expect(new URL(hostNav.mock.calls[0][0]).searchParams.get('couch')).toBe('2,pads');
@@ -1172,11 +1170,111 @@ describe('OpenbfLobby rooms', () => {
     signIn('u-guest');
     server.room = guestRoom({ hostIn: false });
     const guestNav = renderAt('/arcade/openbf/bf2-kas2-abc123');
-    const guestCouch = await screen.findByRole('combobox', { name: 'On this screen' });
-    expect(guestCouch.value).toBe('2,pads');
-    fireEvent.change(guestCouch, { target: { value: '4,pads' } });
+    expect(await screen.findByRole('radio', { name: '2 players: A controller each', checked: true })).toBeTruthy();
+    choose('On this screen', '4 players: A controller each');
     fireEvent.click(screen.getByRole('button', { name: 'Play' }));
     await waitFor(() => expect(guestNav).toHaveBeenCalledTimes(1));
     expect(new URL(guestNav.mock.calls[0][0]).searchParams.get('couch')).toBe('4,pads');
+  });
+});
+
+describe('OpenbfLobby battle picker', () => {
+  let sent;
+  let reply;
+
+  beforeEach(() => {
+    mockOnAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
+    localStorage.clear();
+    signIn('u-host');
+    sent = [];
+    reply = () => Response.json({});
+    vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+      if (url.endsWith('/arcade/openbf/meta')) return Response.json(META);
+      if (url.endsWith('/arcade/openbf/rooms')) return Response.json({ rooms: [] });
+      if (opts.method === 'PATCH') { sent.push(JSON.parse(opts.body)); return reply(); }
+      if (url.includes('/openbf/rooms/')) return Response.json(makeRoom());
+      return Response.json({});
+    }));
+  });
+
+  it('shows the picked map large, with what the battle will be', async () => {
+    renderAt('/arcade/openbf');
+    await mapsLoaded();
+    const picture = () => spotlight().querySelector('img').getAttribute('src');
+    expect(within(spotlight()).getByRole('heading', { name: 'Tatooine: Mos Eisley' })).toBeTruthy();
+    expect(picture()).toContain('bf-map-mos-eisley');
+    choose('Game', /Battlefront I\b/);
+    expect(within(spotlight()).getByRole('heading', { name: 'Bespin: Cloud City' })).toBeTruthy();
+    expect(picture()).toContain('bf-map-cloud-city');
+    expect(spotlight().textContent).toContain('suspended above Bespin’s clouds.');
+    choose('Map', /Geonosis: Spire/);
+    expect(picture()).toContain('bf-map-geonosis-spire');
+    choose('Bots', '32 bots');
+    choose('Difficulty', 'Elite');
+    expect(within(spotlight()).getByText('Conquest · Clone Wars (Republic vs Separatists) · 32 bots · Elite')).toBeTruthy();
+    choose('Bots', 'No bots');
+    expect(within(spotlight()).getByText(/· No bots · Elite$/)).toBeTruthy();
+  });
+
+  it('has no dropdown outside the custom rules', async () => {
+    renderAt('/arcade/openbf');
+    await mapsLoaded();
+    expect([...document.querySelectorAll('select')].filter((select) => !select.closest('details'))).toEqual([]);
+    for (const kind of ['Galactic Conquest', 'Story']) {
+      fireEvent.click(screen.getByRole('radio', { name: kind }));
+      expect(document.querySelectorAll('select')).toHaveLength(0);
+    }
+  });
+
+  it('narrows the maps to a kind of place, and offers only kinds the game has', async () => {
+    renderAt('/arcade/openbf');
+    await mapsLoaded();
+    const shown = () => within(screen.getByRole('group', { name: 'Show maps' })).getAllByRole('button').map((button) => button.textContent);
+    const show = (name) => fireEvent.click(screen.getByRole('button', { name }));
+    expect(shown()).toEqual(['All', 'Fan Favorites', 'Urban', 'Wilderness', 'Space']);
+    show('Space');
+    expect(screen.getByRole('button', { name: 'Space' }).getAttribute('aria-pressed')).toBe('true');
+    expect(choices('Map')).toEqual(['Space Yavin, Space, Orbital']);
+    expect(within(spotlight()).getByRole('heading', { name: 'Tatooine: Mos Eisley' })).toBeTruthy();
+    choose('Game', /Battlefront I\b/);
+    expect(shown()).toEqual(['All', 'Fan Favorites', 'Urban', 'Wilderness']);
+    expect(screen.getByRole('button', { name: 'All' }).getAttribute('aria-pressed')).toBe('true');
+    expect(choices('Map')).toHaveLength(2);
+    show('Wilderness');
+    expect(choices('Map')).toEqual(['Geonosis: Spire, Desert, Large']);
+  });
+
+  it('keeps the focus on a map while the room saves it, and takes no second pick until then', async () => {
+    let answer;
+    reply = () => new Promise((resolve) => { answer = () => resolve(Response.json(makeRoom())); });
+    renderAt('/arcade/openbf/bf2-kas2-abc123');
+    await mapsLoaded();
+    const space = screen.getByRole('radio', { name: /Space Yavin/ });
+    space.focus();
+    fireEvent.click(space);
+    await waitFor(() => expect(space.getAttribute('aria-disabled')).toBe('true'));
+    expect(document.activeElement).toBe(space);
+    choose('Map', /Tatooine/);
+    choose('Mode', /^Hunt/);
+    choose('Game', /Battlefront I\b/);
+    expect(sent).toEqual([{ map: 'bf2_spa1', mode: 'ass', era: 'gcw' }]);
+    await act(async () => answer());
+    await waitFor(() => expect(space.getAttribute('aria-disabled')).toBeNull());
+  });
+
+  it('shows where a campaign begins, and the place of the picked mission', async () => {
+    renderAt('/arcade/openbf');
+    await mapsLoaded();
+    const picture = () => spotlight().querySelector('img').getAttribute('src');
+    fireEvent.click(screen.getByRole('radio', { name: 'Galactic Conquest' }));
+    expect(picture()).toContain('bf-map-hoth-echo-base');
+    choose('Side', /^Republic/);
+    expect(picture()).toContain('bf-map-kamino-tipoca');
+    expect(within(spotlight()).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Kamino', 'Coruscant', 'Naboo']);
+    fireEvent.click(screen.getByRole('radio', { name: 'Story' }));
+    fireEvent.click(await screen.findByRole('radio', { name: /Tying up Loose Ends/ }));
+    expect(picture()).toContain('bf-map-mustafar-refinery');
+    expect(within(spotlight()).getByRole('heading', { name: 'Tying up Loose Ends' })).toBeTruthy();
+    expect(within(spotlight()).getByText('Story · Mustafar · Normal')).toBeTruthy();
   });
 });
