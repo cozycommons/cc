@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { JSDOM, VirtualConsole } from 'jsdom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MW2_BOT_PERSONA_NAMES, serializeMw2EngineAllClasses } from './mw2Loadout.js';
 
@@ -569,9 +570,11 @@ describe('Modern Warfare 2 menu keys', () => {
     const document = {
       get pointerLockElement() { return state.locked; },
       get activeElement() { return { tagName: state.focus }; },
+      addEventListener: () => {},
     };
-    new Function('window', 'document', 'readDvar', 'state', `with (state) { ${shellSlice('var ENGINE_KEYS = {', "$('fullscreen').addEventListener")} }`)(
-      window, document, () => state.ingame, state,
+    new Function('window', 'document', 'readDvar', 'state', '$', 'heldPhysicalKeys', 'heldMouseButtons',
+      `with (state) { ${shellSlice('var ENGINE_KEYS = {', 'var fullscreenButtons =')} }`)(
+      window, document, () => state.ingame, state, () => ({ addEventListener: () => {} }), new Set(), new Set(),
     );
     /** What the engine gets for one real key event: the translated key, or the same key if the page leaves it alone. */
     const press = (type, code, { repeat = false, isTrusted = true } = {}) => {
@@ -638,5 +641,376 @@ describe('Modern Warfare 2 menu keys', () => {
     page.sent.length = 0;
     page.handlers.blur();
     expect(page.sent).toEqual([]);
+  });
+});
+
+describe('Modern Warfare 2 pause menu, fullscreen and held inputs', () => {
+  const pages = [];
+  afterEach(() => { for (const page of pages.splice(0)) page.window.close(); });
+
+  /**
+   * The whole shell page, started, with a fake engine that listens as emscripten_input_driver.cpp does. Real input cannot
+   * be made in jsdom, so events marked `trusted` stand in for it.
+   */
+  async function play({ ingame = '1', lock = async () => {}, locked = true, query = 'map=mp_underpass&gametype=dom&bots=17&room=mw2-abc123' } = {}) {
+    const html = shell.replaceAll('event.isTrusted', '(event.isTrusted || event.trusted)');
+    const state = { ingame, locked: null, fullscreen: null, width: 1280 };
+    const dom = new JSDOM(html, {
+      url: `${ORIGIN}/arcade/mw2/web/?${query}#fridge_token=${TOKEN}&autostart=1`,
+      runScripts: 'dangerously',
+      pretendToBeVisual: true,
+      virtualConsole: new VirtualConsole(),
+      beforeParse(window) {
+        Object.assign(window, {
+          crossOriginIsolated: true,
+          WebAssembly: { Memory: class {}, compile: async () => ({}), instantiate: async () => ({}) },
+          fetch: async (url) => (String(url).endsWith('.json') ? Response.json({ files: [] }) : new Response('')),
+          Response,
+        });
+        window.URL.createObjectURL = () => 'blob:mw2mp';
+        window.URL.revokeObjectURL = () => {};
+        Object.defineProperty(window.navigator, 'gpu', { value: { requestAdapter: async () => ({ info: { vendor: 'test' } }) } });
+        Object.defineProperty(window, 'innerWidth', { get: () => state.width });
+        Object.defineProperty(window.document, 'pointerLockElement', { get: () => state.locked });
+        Object.defineProperty(window.document, 'fullscreenElement', { get: () => state.fullscreen });
+      },
+    });
+    pages.push(dom);
+    const { window } = dom;
+    const { document } = window;
+    const $ = (id) => document.getElementById(id);
+    const canvas = $('canvas');
+    const fire = (target, event, props = {}) => { target.dispatchEvent(Object.assign(event, { trusted: true }, props)); return event; };
+    const setLock = (element) => {
+      if (state.locked === element) return;
+      state.locked = element;
+      document.dispatchEvent(new window.Event('pointerlockchange'));
+    };
+    canvas.requestPointerLock = vi.fn(async (options) => { await lock(options); setLock(canvas); });
+    document.exitPointerLock = vi.fn(() => setLock(null));
+    const setFullscreen = (element) => { state.fullscreen = element; document.dispatchEvent(new window.Event('fullscreenchange')); };
+    document.documentElement.requestFullscreen = vi.fn(async () => setFullscreen(document.documentElement));
+    $('stage').requestFullscreen = vi.fn();
+    document.exitFullscreen = vi.fn(async () => setFullscreen(null));
+
+    await vi.waitFor(() => expect(window.Module).toBeTruthy());
+    const engine = { keys: new Set(), buttons: new Set(), downs: [], clears: 0 };
+    for (const [type, held, id] of [['key', engine.keys, 'code'], ['mouse', engine.buttons, 'button']]) {
+      window.addEventListener(`${type}down`, (event) => { held.add(event[id]); engine.downs.push(event[id]); }, true);
+      window.addEventListener(`${type}up`, (event) => held.delete(event[id]), true);
+    }
+    window.addEventListener('blur', () => { engine.clears += 1; engine.keys.clear(); engine.buttons.clear(); });
+    let asked = '';
+    let answer = '';
+    Object.assign(window.Module, {
+      _rex_bo1_cmd_char: (code) => { asked += String.fromCharCode(code); },
+      _rex_bo1_dvar_query: () => {
+        answer = { cl_ingame: state.ingame, sv_running: state.ingame, ui_mapname: 'mp_underpass' }[asked] ?? '?';
+        asked = '';
+        return answer.length;
+      },
+      _rex_bo1_dvar_char: (i) => answer.charCodeAt(i),
+      _rex_webgpu_presented_frames: () => 1,
+      _rex_input_set_mouse_sensitivity: vi.fn(),
+      _rex_input_set_ads_sensitivity_scale: vi.fn(),
+      rexPointerLock: { fsChange: vi.fn(), lockRejected: false },
+    });
+    if (ingame === '1') await vi.waitFor(() => expect($('boot-splash').hidden).toBe(true));
+    else $('splash-dismiss').click();
+    if (locked) setLock(canvas);
+    engine.downs.length = 0;
+    engine.clears = 0;
+
+    const key = (type, code, props = {}) => fire(document.activeElement || document.body, new window.KeyboardEvent(type, { code, key: code, bubbles: true, cancelable: true, ...props }));
+    const mouse = (type, target, button = 0) => fire(target, new window.MouseEvent(type, { button, detail: 1, bubbles: true, cancelable: true }));
+    const click = (target) => { mouse('mousedown', target); target.focus?.(); mouse('mouseup', target); mouse('click', target); };
+    const slide = (id, value) => { $(id).value = value; $(id).dispatchEvent(new window.Event('input', { bubbles: true })); };
+    const resizeTo = (width) => { state.width = width; window.dispatchEvent(new window.Event('resize')); };
+    const settle = (ms) => new Promise((done) => { setTimeout(done, ms); });
+    /** Esc in a match: the browser frees the mouse and keeps the key. Waits until the menu takes a second Esc. */
+    const pause = async () => { setLock(null); await settle(220); };
+    return {
+      window, document, $, canvas, state, engine, key, mouse, click, slide, resizeTo, settle, pause, setLock, setFullscreen,
+      paused: () => !$('paused').hidden,
+      drawer: () => !$('hud').classList.contains('collapsed'),
+    };
+  }
+
+  it('pauses when the mouse is freed in a match, with the match named, and closes when it is locked again', async () => {
+    const page = await play();
+    expect(page.paused()).toBe(false);
+    page.setLock(null);
+    expect(page.paused()).toBe(true);
+    expect(page.$('paused-match').textContent).toBe('DOMINATION // UNDERPASS · 17 BOTS');
+    expect(page.$('stage').contains(page.$('paused'))).toBe(true);
+    expect(page.document.activeElement.id).toBe('paused-resume');
+    page.setLock(page.canvas);
+    expect(page.paused()).toBe(false);
+    expect(page.document.activeElement).toBe(page.canvas);
+  });
+
+  it('never pauses in the menus, behind the splash or drawer, after a stop, or before the mouse was ever locked', async () => {
+    const menus = await play({ ingame: '0' });
+    menus.setLock(null);
+    expect(menus.paused()).toBe(false);
+
+    const unlocked = await play({ locked: false });
+    unlocked.document.dispatchEvent(new unlocked.window.Event('pointerlockchange'));
+    expect(unlocked.paused()).toBe(false);
+
+    const page = await play();
+    page.$('boot-splash').hidden = false;
+    page.setLock(null);
+    expect(page.paused()).toBe(false);
+    page.$('boot-splash').hidden = true;
+    page.setLock(page.canvas);
+    page.key('keydown', 'F9');
+    expect(page.state.locked).toBe(null);
+    expect([page.drawer(), page.paused()]).toEqual([true, false]);
+    page.key('keydown', 'Escape');
+    page.setLock(page.canvas);
+    page.setLock(null);
+    expect(page.paused()).toBe(true);
+    page.window.Module.onAbort('test');
+    expect([page.paused(), page.$('stopped').hidden]).toEqual([false, false]);
+    page.key('keydown', 'Space');
+    expect(page.engine.downs).toEqual([]);
+  });
+
+  it('closes the pause menu when the match ends', async () => {
+    const page = await play();
+    page.setLock(null);
+    page.state.ingame = '0';
+    await vi.waitFor(() => expect(page.paused()).toBe(false), { timeout: 2500 });
+  });
+
+  it('closes the drawer on Esc and resumes the match on Esc, and the game sees neither', async () => {
+    const page = await play();
+    page.key('keydown', 'F9');
+    expect(page.drawer()).toBe(true);
+    const close = page.key('keydown', 'Escape');
+    page.key('keydown', 'Escape', { repeat: true });
+    page.key('keyup', 'Escape');
+    expect([close.defaultPrevented, page.drawer(), page.paused()]).toEqual([true, false, false]);
+    expect(page.$('aim-hint').hidden).toBe(false);
+
+    page.setLock(page.canvas);
+    page.setLock(null);
+    // The Esc that freed the mouse can still arrive as a key.
+    page.key('keydown', 'Escape');
+    page.key('keyup', 'Escape');
+    expect(page.paused()).toBe(true);
+    await page.settle(220);
+    page.key('keydown', 'Escape', { repeat: true });
+    expect(page.paused()).toBe(true);
+    const resume = page.key('keydown', 'Escape');
+    page.key('keydown', 'Escape', { repeat: true });
+    page.key('keyup', 'Escape');
+    expect([resume.defaultPrevented, page.paused()]).toEqual([true, false]);
+    expect(page.engine.downs).toEqual([]);
+    expect(page.canvas.requestPointerLock).toHaveBeenCalledWith({ unadjustedMovement: true });
+
+    // Esc while unlocked in a match opens the pause menu instead of falling through to the engine.
+    const unlocked = await play({ locked: false });
+    const open = unlocked.key('keydown', 'Escape');
+    unlocked.key('keyup', 'Escape');
+    expect([open.defaultPrevented, unlocked.paused()]).toEqual([true, true]);
+    expect(unlocked.engine.downs).toEqual([]);
+  });
+
+  it('keeps panel keys and clicks from the game, but not scripted launch keys or keys held since the match', async () => {
+    const page = await play();
+    page.key('keydown', 'KeyW');
+    await page.pause();
+    expect([...page.engine.keys]).toEqual([]);
+    page.engine.downs.length = 0;
+    const arrow = page.key('keydown', 'ArrowDown');
+    for (const code of ['Space', 'KeyW', 'Tab']) { page.key('keydown', code); page.key('keyup', code); }
+    page.mouse('mousedown', page.$('paused-mute'));
+    page.mouse('mouseup', page.$('paused-mute'));
+    expect(arrow.defaultPrevented).toBe(false);
+    expect(page.engine.downs).toEqual([]);
+
+    // Enter on Resume closes the menu on the way down, so its repeats are still the menu's.
+    page.key('keydown', 'Enter');
+    page.$('paused-resume').click();
+    page.key('keydown', 'Enter', { repeat: true });
+    page.key('keyup', 'Enter');
+    expect(page.engine.downs).toEqual([]);
+    page.key('keydown', 'KeyW');
+    expect(page.engine.downs).toEqual(['KeyW']);
+
+    page.key('keydown', 'F9');
+    page.window.dispatchEvent(new page.window.KeyboardEvent('keydown', { code: 'Space' }));
+    page.key('keydown', 'KeyR');
+    expect(page.engine.downs).toEqual(['KeyW', 'Space']);
+    page.mouse('mousedown', page.canvas);
+    expect(page.drawer()).toBe(false);
+  });
+
+  it('opens the class menu with one KeyP press from the button or from P', async () => {
+    for (const open of [(page) => page.click(page.$('paused-game-menu')), (page) => { page.key('keydown', 'KeyP'); page.key('keyup', 'KeyP'); }]) {
+      const page = await play();
+      await page.pause();
+      open(page);
+      expect([page.paused(), page.document.activeElement]).toEqual([false, page.canvas]);
+      expect(page.engine.downs).toEqual(['KeyP']);
+      expect([...page.engine.keys]).toEqual(['KeyP']);
+      await page.settle(100);
+      expect([...page.engine.keys]).toEqual([]);
+    }
+  });
+
+  it('resumes from the button and the backdrop, falls back to a plain lock, and says what to do when refused', async () => {
+    const plain = await play({ lock: async (options) => { if (options) throw new DOMException('no', 'NotSupportedError'); } });
+    plain.setLock(null);
+    plain.click(plain.$('paused-resume'));
+    await vi.waitFor(() => expect(plain.state.locked).toBe(plain.canvas));
+    expect(plain.canvas.requestPointerLock.mock.calls).toEqual([[{ unadjustedMovement: true }], []]);
+
+    const page = await play({ lock: async () => { throw new DOMException('just left', 'SecurityError'); } });
+    page.setLock(null);
+    page.click(page.document.querySelector('.paused-card'));
+    expect(page.paused()).toBe(true);
+    // Dragging text out of the card onto the backdrop sends click to #paused, which must not resume.
+    page.mouse('mousedown', page.$('paused-hint'));
+    page.mouse('mouseup', page.$('paused'));
+    page.mouse('click', page.$('paused'));
+    expect(page.paused()).toBe(true);
+    page.click(page.$('paused'));
+    await page.settle(0);
+    expect(page.canvas.requestPointerLock).toHaveBeenCalledTimes(1);
+    expect([page.paused(), page.$('aim-hint').hidden, page.document.activeElement]).toEqual([false, false, page.canvas]);
+    expect(page.engine.downs).toEqual([]);
+    // The browser's pointerlockerror sets lockRejected on the engine; the next canvas click resets it so that click suppresses firing.
+    page.window.Module.rexPointerLock.lockRejected = true;
+    page.mouse('mousedown', page.canvas);
+    expect(page.window.Module.rexPointerLock.lockRejected).toBe(false);
+  });
+
+  it('opens the drawer from the pause menu and leads back to the lobby', async () => {
+    const page = await play();
+    page.setLock(null);
+    expect(page.$('paused-lobby').hidden).toBe(false);
+    page.click(page.$('paused-perf'));
+    expect([page.paused(), page.drawer()]).toEqual([false, true]);
+  });
+
+  it('keeps both mute buttons and both pairs of sliders in step', async () => {
+    const page = await play();
+    page.setLock(null);
+    const mute = () => ['mute', 'paused-mute'].map((id) => [page.$(id).textContent, page.$(id).getAttribute('aria-pressed')]);
+    page.click(page.$('paused-mute'));
+    expect(mute()).toEqual([['Unmute', 'true'], ['Unmute', 'true']]);
+    expect(page.window.Module.rexAudioMuted).toBe(true);
+    page.click(page.$('mute'));
+    expect(mute()).toEqual([['Mute', 'false'], ['Mute', 'false']]);
+
+    for (const [from, to, value, scale] of [['paused-aim', 'aim', '70', 0.7], ['aim', 'paused-aim', '120', 1.2]]) {
+      page.slide(from, value);
+      expect([page.$(to).value, page.$('aim-value').textContent, page.$('paused-aim-value').textContent]).toEqual([value, `${value}%`, `${value}%`]);
+      expect(page.window.Module._rex_input_set_ads_sensitivity_scale).toHaveBeenLastCalledWith(scale);
+      expect(JSON.parse(page.window.localStorage.getItem('cozy-mw2-shell')).aim).toBe(Number(value));
+    }
+  });
+
+  it('sends both sensitivity sliders through the shared setting', () => {
+    const inputs = {};
+    const $ = (id) => (inputs[id] ??= { value: '100', addEventListener: (_, run) => { inputs[id].input = run; } });
+    let cs = 1;
+    const shared = { createCsSens: () => ({ get: () => cs, set: (value) => { cs = Number(value); } }) };
+    const body = shellSlice('var CS_PER_ENGINE = 5;', '  setInterval(function() {')
+      .replace(/import\('\/arcade\/cozy-cs-sens\.mjs'\)[\s\S]*$/, "mouse = shared.createCsSens(); applyMouseSensitivity();");
+    new Function('$', 'saved', 'storageKey', 'paramOf', 'window', 'shared', body)($, {}, 'k', () => '', {}, shared);
+    for (const [from, to, value] of [['paused-sensitivity', 'sensitivity', '2.5'], ['sensitivity', 'paused-sensitivity', '0.8']]) {
+      inputs[from].value = value;
+      inputs[from].input();
+      expect([cs, inputs[to].value]).toEqual([Number(value), value]);
+      expect([inputs['sens-value'].textContent, inputs['paused-sens-value'].textContent]).toEqual(Array(2).fill(Number(value).toFixed(2)));
+    }
+  });
+
+  it('puts the whole document in fullscreen, keeps both buttons in step, and never leaves the focus on one', async () => {
+    const page = await play();
+    const labels = () => ['fullscreen', 'paused-fullscreen'].map((id) => page.$(id).textContent);
+    page.key('keydown', 'F9');
+    page.click(page.$('fullscreen'));
+    expect(page.document.documentElement.requestFullscreen).toHaveBeenCalledTimes(1);
+    expect(page.$('stage').requestFullscreen).not.toHaveBeenCalled();
+    expect(labels()).toEqual(['Leave Fullscreen', 'Leave Fullscreen']);
+    expect(page.document.activeElement).not.toBe(page.$('fullscreen'));
+    page.key('keydown', 'Escape');
+    page.setLock(page.canvas);
+    page.setLock(null);
+    page.click(page.$('paused-fullscreen'));
+    expect(page.document.exitFullscreen).toHaveBeenCalledTimes(1);
+    expect(labels()).toEqual(['Fullscreen', 'Fullscreen']);
+    expect(page.document.activeElement).not.toBe(page.$('paused-fullscreen'));
+    page.click(page.$('corner'));
+    page.click(page.$('corner'));
+    expect(page.document.activeElement).toBe(page.canvas);
+  });
+
+  it('releases everything held on each change that can swallow a key-up, once and without a loop', async () => {
+    const page = await play();
+    const changes = {
+      'enter fullscreen': () => page.setFullscreen(page.document.documentElement),
+      'leave fullscreen': () => page.setFullscreen(null),
+      F11: () => expect(page.key('keydown', 'F11').defaultPrevented).toBe(false),
+      resize: () => page.resizeTo(page.state.width + 100),
+      drawer: () => page.key('keydown', 'F9'),
+      pause: () => page.setLock(null),
+      'context menu': () => { page.state.locked = null; page.mouse('contextmenu', page.$('stage'), 2); },
+      'window blur': () => page.window.dispatchEvent(new page.window.FocusEvent('blur')),
+    };
+    for (const [name, change] of Object.entries(changes)) {
+      page.setLock(page.canvas);
+      page.key('keydown', 'KeyW');
+      page.key('keydown', 'ShiftLeft');
+      page.mouse('mousedown', page.canvas);
+      expect([page.engine.keys.size, page.engine.buttons.size], name).toEqual([2, 1]);
+      page.engine.clears = 0;
+      const ups = [];
+      const note = (event) => ups.push(event.code ?? event.button);
+      page.window.addEventListener('keyup', note, true);
+      page.window.addEventListener('mouseup', note, true);
+      change();
+      page.window.removeEventListener('keyup', note, true);
+      page.window.removeEventListener('mouseup', note, true);
+      expect([page.engine.keys.size, page.engine.buttons.size], name).toEqual([name === 'F11' ? 1 : 0, 0]);
+      expect(ups.slice(0, 2), name).toEqual(['KeyW', 'ShiftLeft']);
+      expect(ups, name).toContain(0);
+      expect(page.engine.clears, name).toBeGreaterThan(0);
+      expect(page.engine.clears, name).toBeLessThanOrEqual(2);
+      if (name === 'F11') page.key('keyup', 'F11');
+      if (page.drawer()) page.key('keydown', 'Escape');
+      page.key('keyup', 'Escape');
+    }
+    page.engine.clears = 0;
+    page.window.dispatchEvent(new page.window.Event('resize'));
+    expect(page.engine.clears).toBe(0);
+    // Right-clicking on #canvas while unlocked (e.g. macOS ADS without pointer lock) keeps held keys intact.
+    page.state.locked = null;
+    page.key('keydown', 'ShiftLeft');
+    page.mouse('mousedown', page.canvas, 2);
+    page.mouse('contextmenu', page.canvas, 2);
+    expect(page.engine.clears).toBe(0);
+    expect([...page.engine.keys]).toContain('ShiftLeft');
+    expect([...page.engine.buttons]).toContain(2);
+  });
+
+  it('releases a translated menu key under the name that the engine got, and keeps Ctrl to crouch in fullscreen', async () => {
+    const page = await play({ ingame: '0', locked: false });
+    page.canvas.focus();
+    page.key('keydown', 'Enter');
+    expect([...page.engine.keys]).toEqual(['Space']);
+    page.resizeTo(1900);
+    expect([...page.engine.keys]).toEqual([]);
+    const { fsChange } = page.window.Module.rexPointerLock;
+    expect(fsChange).not.toHaveBeenCalled();
+    page.setFullscreen(page.document.documentElement);
+    fsChange.mockClear();
+    page.resizeTo(1920);
+    expect(fsChange).toHaveBeenCalledTimes(1);
   });
 });
