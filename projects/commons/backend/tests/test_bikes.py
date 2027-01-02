@@ -572,6 +572,18 @@ def place_index(tmp_path, monkeypatch):
     places.index.cache_clear()
 
 
+def test_place_index_matches_whole_words_then_a_prefix(place_index):
+    entries = place_index.index()
+    names = lambda *query: sorted({entries.entry(i)[2] for i in entries.matching(list(query))})
+    assert names('empire', 'state', 'b') == ['Empire State Bank', 'Empire State Building']
+    assert names('empir', 'state') == []
+    assert names('zzzz') == []
+    assert names('msg') == ['Madison Square Garden']
+    street = next(entries.entry(i) for i in entries.matching(['w', '14', 'st']))
+    assert street[:4] == ('A', ['w', '14', 'st'], 'West 14th Street', 'Manhattan')
+    assert [number for number, _, _ in place_index.houses(*street[4:])] == ['120', '125', '133']
+
+
 def test_places_find_addresses_streets_and_landmarks(place_index):
     search = lambda q: [(r['label'], r['area']) for r in place_index.search(q)]
     assert search('125 west 14th street')[0] == ('125 West 14th Street', 'Manhattan')

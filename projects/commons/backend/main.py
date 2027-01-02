@@ -1,7 +1,6 @@
 import slim_imports  # noqa: F401 (first, before anything imports httpx or jsonref)
 
 import asyncio
-import gc
 import logging
 import os
 import threading
@@ -50,6 +49,7 @@ from arcade.rooms_worker import worker as arcade_rooms_worker
 from cozy_perf.limiter import BackpressureMiddleware, LoadGauge, env_int
 from cozy_perf.pager import router as pager_router
 from cozy_perf.ring import PerfRing, ingest_url, record_thaw, run_perf_flusher
+from memory_upkeep import freeze_startup_objects, run_memory_upkeep
 from runtime_policy import initialize_runtime_policy
 from private_responses import PrivateResponses
 from request_telemetry import DiceLiveCommandLog
@@ -102,6 +102,9 @@ def _cors_origins() -> list[str]:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     logger.info("Dice API starting")
+    # Without this, each full collection walks every module, route and schema, which stops every request for about
+    # 0.1 s on a laptop. The threads below start after it, so none of their garbage is kept.
+    freeze_startup_objects()
     # The first Arcade launch after a deploy would otherwise wait for the package download.
     threading.Thread(target=_app.state.arcade_packages.warm, name="arcade-warm", daemon=True).start()
     threading.Thread(target=_app.state.supabase_jwt.warm, name="supabase-jwt-warm", daemon=True).start()
@@ -116,10 +119,7 @@ async def lifespan(_app: FastAPI):
     if MAX_LAG_MS:
         background_tasks.append(asyncio.create_task(load_gauge.watch()))
     background_tasks.append(asyncio.create_task(run_cache_expiry(cache_store)))
-    # Modules, routes and schemas live as long as the process. Without this, each full collection walks
-    # all of them, which stops every request for about 0.1 s on a laptop.
-    gc.collect()
-    gc.freeze()
+    background_tasks.append(asyncio.create_task(run_memory_upkeep()))
     try:
         if os.getenv("CHAT_MCP_WEBHOOK_URLS", "").strip():
             await cc_mcp_app.ensure_started()
