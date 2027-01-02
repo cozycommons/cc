@@ -1,7 +1,7 @@
 import TapeMark from '../coach/TapeMark.jsx';
 import {
   ArcadeIcon, BikesIcon, CanvasIcon, ChefsIcon, ColorfulIcon, CrowdsetIcon, DiceIcon, FantasyIcon,
-  FloorPlannerIcon, FridgeIcon, PingIcon, SmartHomeIcon, SprintIcon, SproutIcon, TripsIcon, VitalIcon, WorkoutIcon,
+  FloorPlannerIcon, FridgeIcon, MoveIcon, PingIcon, SmartHomeIcon, SprintIcon, SproutIcon, TripsIcon, VitalIcon, WorkoutIcon,
 } from './ProjectIcons.jsx';
 
 export const PROJECT_SHELVES = [
@@ -27,6 +27,7 @@ export const PROJECT_SHELVES = [
     name: 'Home & tools',
     projects: [
       { name: 'Workout', href: 'https://workout.cozycommons.dev', summary: 'Lifting, runs, and exercise history.', Icon: WorkoutIcon },
+      { name: 'Move', href: 'https://move.cozycommons.dev', summary: 'Minimalist strength, tendon check-ins, and sprints.', Icon: MoveIcon },
       { name: 'Sprint Start', href: '/sprint', summary: 'Starting gun with a random wait.', Icon: SprintIcon },
       { name: 'Colorful', href: 'https://colorful.cozycommons.dev', summary: 'Film recipes, LUT studio, and camera presets.', Icon: ColorfulIcon },
       { name: 'Chefs', href: 'https://chefs.cozycommons.dev', summary: 'Sous vide, roasts, frozen steaks, and whole fish.', Icon: ChefsIcon },

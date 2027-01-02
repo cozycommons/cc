@@ -1,15 +1,25 @@
-# Move
+# Cozy Move
 
-Hands-free sprint sessions with the Cozy Chefs characters: pick a distance and a goal, and the app calls each start, times it until the runner taps anywhere, counts down the rest and starts the next one. Times are hand timed.
+Minimalist strength, tendon-aware training readiness, hands-free sprints, and opt-in peer observation at `https://move.cozycommons.dev`.
 
-Before sprints it asks how the runner's body feels and builds a warm-up from that ([rules](src/warmup.ts)). Pain and bone soreness rule out sprinting. Limits that are only coaching practice can be overruled by the runner. Keep each "why" note to what its linked source shows.
+## What it does
 
-It is a private Cozy App with `singleton` storage, so every query must be scoped by `user.id`. Times wait in `localStorage` until the server has them, because tracks often have poor signal. The start sequence, sounds and characters come from Sprint Start and Cozy Chefs in `projects/commons/web/src`.
+- **Today:** 15-second morning tissue check-in (with 1-tap all-clear), a deterministic 5-mode readiness state machine (`stop > rehab > deload > hold > build`) anchored to a frozen healthy `build` morning baseline, separate exposure ledgers (longest run 30-day +10% cap, weekly barefoot minutes, sprints, climbing sessions with a down-climbed toggle), and a single guided "Do Next" recommendation card.
+- **Workout:** step-by-step coach mode with 1-tap set completion, built-in rest/hang timers, live insertional-Achilles and climb-tired exercise swaps, minimalist starter templates, and private custom templates (optional `https://` demo links).
+- **Sprints:** hands-free sprint timer with warm-up picker ([rules](src/warmup.ts)), tap-anywhere finish timing, rest countdowns, and offline `localStorage` queue for poor track signal.
+- **Observe:** private by default; opt-in `commons` read-only sharing lets invited Commons members view your current mode, exposure ledgers, recent activities, and templates (and copy templates) without exposing pain scores or personal notes unless explicitly opted in.
+
+`form-lab/` holds an optional local Python side-view running video analyzer (runs locally; never deployed to Cloudflare).
+
+## Architecture and checks
+
+It is a private Cozy App with `singleton` SQLite Durable Object storage, so every query is scoped by `user.id` except explicitly opted-in `commons` observe reads.
 
 Edit [the actions](src/app.ts) and [the React client](frontend/main.tsx) together. After shipping, append SQL to `migrations` and preserve existing schema text. Only actions marked with `mcp` are available through Commons Remote MCP.
 
-Run `npm run deploy:check` here to check types, run the disposable SQLite test, and build the frontend. The Worker expects its authenticated identity from the Apps edge.
-
-From the repository root, register a local-only project once with `npm run cozy:create -- move --register --owner <UUID>`. For a registered project, refresh Remote MCP metadata after changes with `npm run cozy:sync -- move`. Before or after registration, exercise browser flows with `node scripts/verify-cozy-app.mjs move`.
+- Check types, SQLite tests, and frontend bundle: `npm run deploy:check`
+- Build and dry-run Worker bundle: `npm run build`
+- Refresh Remote MCP metadata after action changes (from repo root): `npm run cozy:sync -- move`
+- Exercise browser flows (from repo root): `node scripts/verify-cozy-app.mjs move`
 
 See the [Cozy Apps guide](../../docs/apps/SDK.md) for deployment and access policy.

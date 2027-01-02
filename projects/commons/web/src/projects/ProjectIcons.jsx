@@ -204,3 +204,15 @@ export function SprintIcon() {
     </ProjectIcon>
   );
 }
+
+export function MoveIcon() {
+  return (
+    <ProjectIcon>
+      <circle cx="32" cy="32" r="24" fill="#e7dfd3" />
+      <circle cx="37" cy="18" r="5" fill="#d68b61" />
+      <path d="M22 29l11-4 7 6 8-2" stroke="#302434" strokeWidth="3.5" />
+      <path d="M33 25l-4 13 11 5-3 10M29 38l-10 6-5-3" stroke="#302434" strokeWidth="3.5" />
+      <path d="M15 51q17-7 34 0" stroke="#69905a" strokeWidth="3.5" />
+    </ProjectIcon>
+  );
+}

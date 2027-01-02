@@ -43,7 +43,6 @@ def load(root, subject, speed, mass):
     cop = fo["COPx"].to_numpy(float)[::2][:n] / 1000
     kp = np.stack([side["R"][:n], side["L"][:n]], 1)            # time, side, joint, xy (metres)
     on = F[:, 1] > 50
-    foot = kp[:, :, 3:, 0].mean(2)                              # the foot under the centre of pressure
     low = kp[:, :, 3:, 1].min(2)
     who = np.where(low[:, 0] < low[:, 1], 0, 1)
     edge = np.flatnonzero(np.diff(np.r_[0, on.astype(int), 0]))

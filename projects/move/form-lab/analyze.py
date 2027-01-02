@@ -82,7 +82,6 @@ def main(video, out, feel="", alone=False):
     for z in (a, b):
         for c in z.reshape(m, -1).T:
             bad = np.isnan(c); c[bad] = np.interp(np.flatnonzero(bad), np.flatnonzero(~bad), c[~bad])
-    raw = cadence(smooth(a, fps), fps) if fps > 20 else 0
     spd = {f: cadence(smooth(a, fps * f), fps * f) for f in (1, 2, 4, 8)}                 # slow motion gives itself away by an impossible cadence
     slow = min(spd, key=lambda f: (not 135 <= spd[f] <= 215, f)); rate = fps * slow
     xy, yy = smooth(a, rate), smooth(b, rate)
