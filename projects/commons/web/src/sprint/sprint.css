@@ -1,0 +1,12 @@
+/* Sprint Start borrows the poke game's look (chefs/poke.css) and adds only its own layout. */
+.sp-panel{display:grid;align-content:center;gap:10px;min-height:181px}
+.sp-panel .sv-field{gap:2px}
+.pk .sp-label{font:400 21px/1.1 var(--pk-font);color:var(--ink-soft,#6f6256)}
+.pk .sp-tiles{display:flex;flex-wrap:nowrap;width:100%}
+.pk.sv-main .sp-tiles .cc-segmented__item{flex:1 1 0;min-height:50px;font-size:25px}
+.sp-tiles span{display:grid;justify-items:center}
+.sp-tiles small{font-size:18px;line-height:1}
+.pk .pk-count{font-variant-numeric:tabular-nums}
+.sp-problem{font-size:23px;line-height:1.1;color:#b8400f}
+.sp-problem:empty{display:none}
+@media (max-height:700px){.pk.sp-main{gap:8px;padding-bottom:12px}.sp-main .pk-stage{justify-self:center;width:min(290px,calc(100% - 6px))}}

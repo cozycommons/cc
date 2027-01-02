@@ -20,6 +20,7 @@ Where each feature's code, routes and documentation live. [AGENTS.md](../AGENTS.
 | Instagram logger | `ig_logger/` at `/ig-logger` | | [Beli](beli.md) |
 | Smart Home | `smart_home/` at `/smart-home` | `/smart-home`, `/smart-home/simulator` | [Standalone app](../projects/smart-home/README.md) |
 | Sous vide compute | `sousvide/` at `/sousvide` | [`chefs.cozycommons.dev/chefs/sousvide`](https://chefs.cozycommons.dev/chefs/sousvide) | [Sous vide](cozy-sous-vide.md) |
+| Sprint Start | | `/sprint`, in `web/src/sprint` | |
 | Tape | `coach/` | [`/tape`](https://cozycommons.dev/tape), in `web/src/coach` | [Tape](tape-architecture.md) |
 
 ### Arcade
