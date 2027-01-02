@@ -54,7 +54,9 @@ class Folder {
 
   async removeEntry(name) { if (!this.entries.delete(name)) throw gone(); }
 
-  async* keys() { yield* [...this.entries.keys()]; }
+  async* keys() {
+    for (const key of Array.from(this.entries.keys())) yield key;
+  }
 }
 
 /** The browser's locks. `others` are held by another tab. */
