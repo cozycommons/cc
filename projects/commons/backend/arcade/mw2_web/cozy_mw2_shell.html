@@ -41,11 +41,11 @@
     letter-spacing: 0.12em; text-transform: uppercase;
   }
   .splash-stepper {
-    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px;
     margin: 2px 0; padding: 0; list-style: none;
   }
   .splash-step {
-    display: flex; align-items: center; gap: 7px; padding: 6px 10px;
+    display: flex; align-items: baseline; gap: 7px; padding: 6px 10px; min-width: 0;
     border: 1px solid rgba(157, 176, 168, 0.24); border-left: 3px solid rgba(157, 176, 168, 0.35);
     background: rgba(10, 15, 15, 0.78); color: var(--dim);
     font: 700 12px/1.15 "Bahnschrift Condensed", "Arial Narrow", system-ui, sans-serif;
@@ -55,6 +55,12 @@
     width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
     background: rgba(157, 176, 168, 0.45);
   }
+  .splash-step-body { display: grid; gap: 3px; min-width: 0; }
+  .splash-step-detail {
+    color: var(--dim); font: 500 12px/1.25 system-ui, sans-serif; letter-spacing: 0; text-transform: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .splash-step[data-state="active"] .splash-step-detail { color: #dbe6e0; }
   .splash-step[data-state="active"] {
     border-color: rgba(134, 217, 162, 0.65); border-left-color: var(--accent);
     background: linear-gradient(95deg, rgba(134, 217, 162, 0.22) 0%, rgba(10, 17, 14, 0.92) 85%);
@@ -69,8 +75,12 @@
   }
   .splash-step[data-state="done"] .splash-step-dot { background: var(--ok); }
   .splash-track { height: 6px; background: rgba(255, 255, 255, 0.16); overflow: hidden; }
-  .splash-fill { height: 100%; width: 32%; background: var(--accent); transform: translateX(0%); }
+  .splash-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.2s linear; }
   .splash-sub { font: 600 15px/1.3 system-ui, sans-serif; color: var(--text); }
+  .splash-live-log {
+    min-height: 15px; overflow: hidden; color: var(--dim); font: 11px/1.35 ui-monospace, monospace;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
   .splash-intel {
     display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px;
     padding: 7px 11px; border: 1px solid rgba(134, 217, 162, 0.22); border-left: 3px solid var(--accent);
@@ -81,16 +91,15 @@
   }
   .splash-keys { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 2px 0 0; color: var(--dim); font-size: 13px; }
   .splash-keys b { color: #fff; font-weight: 600; text-transform: uppercase; }
-  @media (max-width: 640px) {
-    .splash-stepper { grid-template-columns: 1fr; }
+  @media (max-width: 760px) {
+    .splash-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
-  .splash-actions { display: flex; align-items: center; min-height: 20px; margin-top: 2px; }
+  .splash-actions { display: flex; align-items: center; gap: 18px; min-height: 20px; margin-top: 2px; }
   .splash-dismiss {
     pointer-events: auto; padding: 0; border: 0; background: none; color: var(--dim);
     font: 500 12px/1.3 system-ui, sans-serif; text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
   }
   .splash-dismiss:hover:not(:disabled) { color: #fff; background: none; }
-  .splash-dismiss[hidden] { display: none; }
   #match-note {
     position: fixed; z-index: 3; top: 16px; left: 50%; transform: translateX(-50%);
     max-width: min(520px, 88vw); padding: 6px 14px; background: rgba(0, 0, 0, 0.74);
@@ -153,13 +162,15 @@
       <div class="splash-kicker">Xbox 360 TU6 · WebGPU</div>
       <div class="splash-title" id="splash-title">Modern Warfare 2</div>
       <div class="splash-match-meta" id="splash-match-meta">TEAM DEATHMATCH // RUST · 6 BOTS</div>
-      <ol class="splash-stepper" id="splash-stepper" aria-label="Loading stages">
-        <li class="splash-step" data-stage="engine" data-state="active"><span class="splash-step-dot" aria-hidden="true"></span><span>1. Engine</span></li>
-        <li class="splash-step" data-stage="streaming" data-state="pending"><span class="splash-step-dot" aria-hidden="true"></span><span>2. Game Files</span></li>
-        <li class="splash-step" data-stage="loading-map" data-state="pending"><span class="splash-step-dot" aria-hidden="true"></span><span>3. Launching Match</span></li>
+      <ol class="splash-stepper" id="splash-stepper" aria-label="Loading stages" aria-live="off">
+        <li class="splash-step" data-stage="engine" data-state="active"><span class="splash-step-dot" aria-hidden="true"></span><span class="splash-step-body"><span>1. Engine</span><span class="splash-step-detail" id="splash-engine-detail">Connecting…</span></span></li>
+        <li class="splash-step" data-stage="streaming" data-state="pending"><span class="splash-step-dot" aria-hidden="true"></span><span class="splash-step-body"><span>2. Game Files</span><span class="splash-step-detail" id="splash-files-detail">Waiting</span></span></li>
+        <li class="splash-step" data-stage="match-setup" data-state="pending"><span class="splash-step-dot" aria-hidden="true"></span><span class="splash-step-body"><span>3. Match Setup</span><span class="splash-step-detail" id="splash-setup-detail">Waiting</span></span></li>
+        <li class="splash-step" data-stage="loading-map" data-state="pending"><span class="splash-step-dot" aria-hidden="true"></span><span class="splash-step-body"><span>4. Entering Match</span><span class="splash-step-detail" id="splash-enter-detail">Waiting</span></span></li>
       </ol>
-      <div class="splash-track"><div class="splash-fill" id="splash-fill"></div></div>
-      <div class="splash-sub" id="splash-status">Downloading engine (mw2mp.wasm)…</div>
+      <div class="splash-track" id="splash-track" role="progressbar" aria-label="Loading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="splash-fill" id="splash-fill"></div></div>
+      <div class="splash-sub" id="splash-status" aria-live="off">Downloading engine (mw2mp.wasm)…</div>
+      <div class="splash-live-log" id="splash-live-log" aria-live="off"></div>
       <div class="splash-intel" id="splash-intel">
         <span class="splash-intel-tag">INTEL</span>
         <span id="splash-intel-text">Press Space or Enter to confirm menus, and click the screen once loaded to lock mouse aim.</span>
@@ -178,7 +189,8 @@
         <span><b>F9</b> drawer</span>
       </p>
       <div class="splash-actions">
-        <button type="button" id="splash-dismiss" class="splash-dismiss" hidden>Show game screen</button>
+        <button type="button" id="splash-dismiss" class="splash-dismiss">Show game screen</button>
+        <button type="button" id="splash-open-log" class="splash-dismiss">Open log (F9)</button>
       </div>
     </div>
   </div>
@@ -451,6 +463,11 @@
   var splashLastDvarCheck = 0;
   var splashPhase = 'engine';
   var splashThawText = '';
+  var splashPercent = 0;
+  var setupProgress = 0;
+  var enteringAt = 0;
+  var engineLoad = { state: 'connecting', loaded: 0, total: 0, cached: false, seconds: 0 };
+  var filePrefetch = { active: false, totalMb: 0, cachedMb: 0, fetchedMb: 0 };
   var streamedMb = 0;
   var mapIssuedAt = 0;
   var matchConfirmed = false;
@@ -476,17 +493,101 @@
     return modeName + ' // ' + mapName + ' \u00b7 ' + botTag + splitTag;
   }
 
-  function updateSplashStepper() {
+  var SPLASH_STAGES = { engine: 0, streaming: 1, 'match-setup': 2, 'loading-map': 3 };
+
+  function resetSplashProgress() {
+    splashPhase = 'engine';
+    splashThawText = '';
+    splashPercent = 0;
+    setupProgress = 0;
+    enteringAt = 0;
+    streamedMb = 0;
+    engineLoad = { state: 'connecting', loaded: 0, total: 0, cached: false, seconds: 0 };
+    filePrefetch = { active: false, totalMb: 0, cachedMb: 0, fetchedMb: 0 };
+  }
+
+  function formatMb(bytes) { return (bytes / 1048576).toFixed(1); }
+
+  function trackEngineDownload(startedAt) {
+    return function(loaded, total, cached) {
+      // compileStreaming is still busy for a while after the last byte.
+      engineLoad.state = total > 0 && loaded >= total ? 'compiling' : 'downloading';
+      engineLoad.loaded = loaded;
+      engineLoad.total = total;
+      engineLoad.cached = Boolean(cached);
+      engineLoad.seconds = (performance.now() - startedAt) / 1000;
+    };
+  }
+
+  function engineDetail() {
+    if (engineLoad.state === 'connecting') return 'Connecting\u2026';
+    var size = engineLoad.cached
+      ? 'Cached ' + engineLoad.seconds.toFixed(1) + 's'
+      : formatMb(engineLoad.loaded) + ' MB';
+    if (engineLoad.state === 'compiling') return size + ' \u00b7 compiling\u2026';
+    if (engineLoad.state === 'ready') return engineLoad.cached ? size : size + ' in ' + engineLoad.seconds.toFixed(1) + 's';
+    if (engineLoad.cached || !engineLoad.total) return size;
+    return formatMb(engineLoad.loaded) + ' / ' + formatMb(engineLoad.total) + ' MB ('
+      + Math.floor((engineLoad.loaded / engineLoad.total) * 100) + '%)';
+  }
+
+  function filesDetail() {
+    if (filePrefetch.totalMb > 0) {
+      var cachedText = filePrefetch.cachedMb >= 0.5 ? ' (' + Math.round(filePrefetch.cachedMb) + ' MB cached)' : '';
+      return Math.round(filePrefetch.cachedMb + filePrefetch.fetchedMb) + ' / ' + Math.round(filePrefetch.totalMb) + ' MB' + cachedText;
+    }
+    if (streamedMb > 0) return streamedMb.toFixed(1) + ' MB streamed';
+    return SPLASH_STAGES[splashPhase] > 1 ? 'Ready' : 'Waiting';
+  }
+
+  function setupDetail() {
+    var idx = SPLASH_STAGES[splashPhase];
+    if (idx > 2) return 'Ready';
+    var bots = parsedBotCount();
+    var who = bots > 0 ? ' (' + bots + (hasBotWarfare ? ' Bot Warfare AI)' : ' AI bots)') : '';
+    return (idx === 2 ? 'Starting ' : '') + mapDisplayName(resolvedMap()) + who;
+  }
+
+  function enterDetail(now) {
+    if (matchConfirmed) return 'In match';
+    return enteringAt > 0 ? 'Loading map\u2026 ' + Math.floor((now - enteringAt) / 1000) + 's' : 'Waiting';
+  }
+
+  // Each stage adds its own measured share, because the engine and the game files load at the same time.
+  function splashProgress() {
+    var idx = SPLASH_STAGES[splashPhase];
+    var engine = idx > 0 || engineLoad.state === 'ready' ? 1
+      : (engineLoad.state === 'compiling' ? 0.85
+        : (engineLoad.total > 0 ? 0.85 * Math.min(1, engineLoad.loaded / engineLoad.total) : 0));
+    var files;
+    if (idx > 1 && !filePrefetch.active) files = 1;
+    else if (filePrefetch.totalMb > 0) files = Math.min(1, (filePrefetch.cachedMb + filePrefetch.fetchedMb) / filePrefetch.totalMb);
+    else files = Math.min(1, streamedMb / 85);
+    var setup = idx > 2 ? 1 : setupProgress;
+    splashPercent = Math.max(splashPercent, 30 * engine + 45 * files + 20 * setup + (matchConfirmed ? 5 : 0));
+    return splashPercent;
+  }
+
+  function setText(id, text) {
+    var el = $(id);
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
+  function updateSplashStepper(now) {
     var stepper = $('splash-stepper');
     if (!stepper) return;
-    var order = { engine: 0, streaming: 1, 'loading-map': 2 };
-    var currentIdx = order[splashPhase] !== undefined ? order[splashPhase] : 0;
+    var currentIdx = SPLASH_STAGES[splashPhase];
     var items = stepper.querySelectorAll('.splash-step');
     for (var i = 0; i < items.length; i += 1) {
-      var stage = items[i].getAttribute('data-stage');
-      var idx = order[stage] !== undefined ? order[stage] : i;
-      items[i].setAttribute('data-state', idx < currentIdx ? 'done' : (idx === currentIdx ? 'active' : 'pending'));
+      var idx = SPLASH_STAGES[items[i].getAttribute('data-stage')];
+      var state = idx < currentIdx ? 'done' : (idx === currentIdx ? 'active' : 'pending');
+      if (idx === 1 && filePrefetch.active) state = 'active';
+      items[i].setAttribute('data-state', state);
     }
+    setText('splash-engine-detail', engineDetail());
+    setText('splash-files-detail', filesDetail());
+    setText('splash-setup-detail', setupDetail());
+    setText('splash-enter-detail', enterDetail(now));
   }
 
   function setStatus(text, state) {
@@ -586,7 +687,16 @@
 
   var cozyPattern = /\[cozy\] (\S+) assigned (10\.36\.0\.\d+)/;
   var ioRangesPattern = /\[io\]\s+ranges:.*?\bof\s+(\d+(?:\.\d+)?)\s*MB\b/i;
+  var liveLogPattern = /\[(?:fridge|io|gsc|cozy(?:-boot)?)\]/i;
+  function showLiveLog(text) {
+    var tag = liveLogPattern.exec(text);
+    if (!tag) return;
+    // Relay and Fridge tickets must not be readable on a screen that players stream or screenshot.
+    setText('splash-live-log', text.slice(tag.index).replace(/mw2[a-z]\.[A-Za-z0-9_.-]+/g, '(ticket)').slice(0, 200));
+  }
   function appendLog(text) {
+    text = String(text);
+    showLiveLog(text);
     logLines.push(text);
     if (logLines.length > 400) logLines.splice(0, logLines.length - 400);
     showLog();
@@ -625,7 +735,9 @@
 
   function formatSplashStatus(elapsedSec) {
     var base;
-    if (splashPhase === 'loading-map') {
+    if (splashPhase === 'match-setup') {
+      base = 'Setting up ' + mapDisplayName(resolvedMap()) + ' over System Link\u2026';
+    } else if (splashPhase === 'loading-map') {
       base = 'Loading ' + mapDisplayName(resolvedMap()) + ' (' + gametypeDisplayName(resolvedGametype()) + ')\u2026';
     } else if (splashThawText) {
       base = splashThawText;
@@ -633,6 +745,8 @@
       base = streamedMb > 0
         ? 'Streaming Modern Warfare 2 files (' + streamedMb.toFixed(1) + ' MB)\u2026'
         : 'Streaming Modern Warfare 2 files\u2026';
+    } else if (engineLoad.state === 'compiling' || engineLoad.state === 'ready') {
+      base = 'Starting engine\u2026';
     } else {
       base = 'Downloading engine (mw2mp.wasm)\u2026';
     }
@@ -640,7 +754,6 @@
   }
 
   function shouldHideBootSplash(now) {
-    if (splashDismissedByUser) return true;
     var role = paramOf('match') || 'host';
     var autostartHost = isAutostart && role === 'host';
     if (autostartHost) {
@@ -668,17 +781,23 @@
     if (splashRaf) { cancelAnimationFrame(splashRaf); splashRaf = 0; }
     if (splashIntelTimer) { clearInterval(splashIntelTimer); splashIntelTimer = 0; }
     $('boot-splash').hidden = true;
-    var dismissBtn = $('splash-dismiss');
-    if (dismissBtn) dismissBtn.hidden = true;
     if (revealHint && !crashed) {
       startGuestMatchWatch();
     }
   }
 
   $('splash-dismiss').addEventListener('click', function() {
+    // Only hide it: the frame loop goes on so that the boot times are still recorded.
     splashDismissedByUser = true;
-    stopBootSplash(true);
+    $('boot-splash').hidden = true;
+    startGuestMatchWatch();
     if (started && hud.classList.contains('collapsed')) canvas.focus();
+  });
+  $('splash-open-log').addEventListener('click', function() {
+    setDrawer(true);
+    logDetails.open = true;
+    showLog();
+    logDetails.scrollIntoView({ block: 'nearest' });
   });
 
   function startBootSplash() {
@@ -689,13 +808,14 @@
     splashDismissedByUser = false;
     splashIntelIndex = 0;
     var fill = $('splash-fill');
+    var track = $('splash-track');
     var label = $('splash-status');
-    var dismissBtn = $('splash-dismiss');
     var matchMeta = $('splash-match-meta');
     var intelText = $('splash-intel-text');
     if (matchMeta) matchMeta.textContent = formatSplashMatchMeta();
     if (intelText) intelText.textContent = SPLASH_INTEL_TIPS[0];
-    updateSplashStepper();
+    setText('splash-live-log', '');
+    updateSplashStepper(splashStartedAt);
     splashIntelTimer = setInterval(function() {
       if ($('boot-splash').hidden) {
         clearInterval(splashIntelTimer);
@@ -705,7 +825,6 @@
       splashIntelIndex = (splashIntelIndex + 1) % SPLASH_INTEL_TIPS.length;
       if (intelText) intelText.textContent = SPLASH_INTEL_TIPS[splashIntelIndex];
     }, 5000);
-    if (dismissBtn) dismissBtn.hidden = true;
     if (label) label.textContent = formatSplashStatus(0);
     $('boot-splash').hidden = false;
     function frame(now) {
@@ -718,27 +837,17 @@
         if (shouldHideBootSplash(now)) {
           applyMouseSensitivity();
           stopBootSplash(true);
-          if (started && hud.classList.contains('collapsed')) canvas.focus();
+          if (!splashDismissedByUser && started && hud.classList.contains('collapsed')) canvas.focus();
           return;
         }
       }
-      if (now - splashLastDraw >= 42) {
+      if (!splashDismissedByUser && now - splashLastDraw >= 100) {
         splashLastDraw = now;
-        var elapsed = (now - splashStartedAt) / 1000;
-        updateSplashStepper();
-        if (dismissBtn && dismissBtn.hidden && elapsed >= 10) {
-          dismissBtn.hidden = false;
-        }
-        if (splashPhase === 'streaming' && streamedMb > 0) {
-          var pct = Math.max(12, Math.min(86, Math.round(12 + (streamedMb / 85) * 74)));
-          fill.style.width = pct + '%';
-          fill.style.transform = 'translateX(0%)';
-        } else {
-          var phase = ((elapsed * 0.85) % 1.6) - 0.3;
-          fill.style.width = '32%';
-          fill.style.transform = 'translateX(' + (phase * 310).toFixed(1) + '%)';
-        }
-        if (label) label.textContent = formatSplashStatus(elapsed);
+        updateSplashStepper(now);
+        var pct = splashProgress().toFixed(1);
+        fill.style.width = pct + '%';
+        if (track) track.setAttribute('aria-valuenow', String(Math.round(Number(pct))));
+        if (label) label.textContent = formatSplashStatus((now - splashStartedAt) / 1000);
       }
       splashRaf = requestAnimationFrame(frame);
     }
@@ -746,6 +855,7 @@
   }
 
   function showStopped(why, canRetry) {
+    stopMw2FilePrefetch();
     stopBootSplash();
     setDrawer(false);
     hideMatchNote();
@@ -932,14 +1042,21 @@
 
   var hasBotWarfare = false;
 
+  var manifestPromises = {};
+  function loadFridgeManifest(areaUrl) {
+    var manifestUrl = new URL('manifest.json', areaUrl.replace(/\/+$/, '') + '/').toString();
+    if (!manifestPromises[manifestUrl]) {
+      manifestPromises[manifestUrl] = fetchFridgeAsset(manifestUrl, 'manifest.json')
+        .then(function(resp) { return resp.json(); })
+        .then(function(data) { return Array.isArray(data && data.files) ? data.files : []; });
+    }
+    return manifestPromises[manifestUrl];
+  }
+
   async function detectBotWarfare(gameUrl) {
     if (!gameUrl) return false;
     try {
-      var manifestUrl = new URL('manifest.json', gameUrl.replace(/\/+$/, '') + '/').toString();
-      if (fridgeToken && !isSameOriginFridgeUrl(manifestUrl)) return false;
-      var resp = await fetchFridgeAsset(manifestUrl, 'manifest.json');
-      var data = await resp.json();
-      var files = Array.isArray(data && data.files) ? data.files : [];
+      var files = await loadFridgeManifest(gameUrl);
       return files.some(function(entry) {
         var p = String((entry && entry.path) || '').replace(/\\/g, '/').toLowerCase();
         return p === 'mods/bot_warfare' || p.indexOf('mods/bot_warfare/') === 0 || p.indexOf('/mods/bot_warfare/') !== -1;
@@ -957,6 +1074,78 @@
     var raw = String(paramOf('loadout') || '').replace(/[^A-Za-z0-9 _,-]/g, '').trim();
     if (!raw || raw.length > 384) return '';
     return raw;
+  }
+
+  // The IW4 TU6 allowlists of mw2mp_lobby.h (bo1-360-nx), in the field order of the loadout CSV after the class name.
+  var CLASS_ATTACHMENTS = 'none gl reflex silencer acog fmj shotgun eotech heartbeat thermal xmags rof akimbo grip tactical';
+  var CLASS_CAMOS = 'none woodland desert arctic digital urban red_tiger blue_tiger orange_fall';
+  var CLASS_KILLSTREAKS = 'none uav airdrop counter_uav sentry predator_missile precision_airstrike harrier_airstrike helicopter airdrop_mega stealth_airstrike helicopter_minigun ac130 emp nuke helicopter_flares';
+  var CLASS_FIELDS = [
+    'm4 famas scar tavor fal m16 masada fn2000 ak47 mp5k ump45 kriss p90 uzi sa80 rpd mg4 aug m240 cheytac barrett wa2000 m21 riotshield',
+    CLASS_ATTACHMENTS,
+    CLASS_ATTACHMENTS,
+    CLASS_CAMOS,
+    'pp2000 glock beretta393 tmp spas12 aa12 striker ranger m1014 model1887 usp coltanaconda beretta deserteagle at4 m79 stinger javelin rpg onemanarmy',
+    CLASS_ATTACHMENTS,
+    CLASS_ATTACHMENTS,
+    CLASS_CAMOS,
+    'frag_grenade_mp semtex_mp throwingknife_mp specialty_tacticalinsertion specialty_blastshield claymore_mp c4_mp',
+    'flash_grenade concussion_grenade smoke_grenade',
+    'specialty_marathon specialty_fastreload specialty_scavenger specialty_bling specialty_onemanarmy specialty_null',
+    'specialty_bulletdamage specialty_lightweight specialty_hardline specialty_coldblooded specialty_explosivedamage specialty_null',
+    'specialty_extendedmelee specialty_bulletaccuracy specialty_localjammer specialty_heartbreaker specialty_detectexplosive specialty_pistoldeath specialty_null',
+    'specialty_copycat specialty_combathigh specialty_grenadepulldeath specialty_finalstand specialty_null',
+    CLASS_KILLSTREAKS,
+    CLASS_KILLSTREAKS,
+    CLASS_KILLSTREAKS,
+    '0 1 2 3 4 5 6 7 8 9 10',
+  ].map(function(slugs) { return slugs.split(' '); });
+
+  // Classes for customClasses 0..4, or null in a slot whose entry is not valid. These become console commands, so an
+  // entry passes only when every field is on its allowlist; nothing is repaired. Read from the fragment only.
+  function parsedEngineAllClasses() {
+    var raw = hashParams.get('classes') || '';
+    if (!raw || raw.length > 2048) return [];
+    return raw.split(';').slice(0, 5).map(function(entry) {
+      var fields = entry.split(',');
+      var valid = fields.length === CLASS_FIELDS.length + 1
+        && /^[A-Za-z0-9 _-]{1,15}$/.test(fields[0])
+        && CLASS_FIELDS.every(function(slugs, i) { return slugs.indexOf(fields[i + 1]) !== -1; });
+      return valid ? fields : null;
+    });
+  }
+
+  function applyAllCustomClasses() {
+    var classes = parsedEngineAllClasses();
+    classes.forEach(function(f, slot) {
+      if (!f) return;
+      var set = 'setPlayerData customClasses ' + slot + ' ';
+      [
+        'inUse 1',
+        'name "' + f[0] + '"',
+        'weaponSetups 0 weapon ' + f[1],
+        'weaponSetups 0 attachment 0 ' + f[2],
+        'weaponSetups 0 attachment 1 ' + f[3],
+        'weaponSetups 0 camo ' + f[4],
+        'weaponSetups 1 weapon ' + f[5],
+        'weaponSetups 1 attachment 0 ' + f[6],
+        'weaponSetups 1 attachment 1 ' + f[7],
+        'weaponSetups 1 camo ' + f[8],
+        'perks 0 ' + f[9],
+        'perks 1 ' + f[11],
+        'perks 2 ' + f[12],
+        'perks 3 ' + f[13],
+        'perks 4 ' + f[14],
+        'specialGrenade ' + f[10],
+      ].forEach(function(field) { queueConsoleCommand(set + field); });
+    });
+    // mw2mp_unlocks.cpp writes its loadout to slot 0 again 3 s and 10 s after System Link opens. That loadout starts as
+    // the active class, so give it the first class or it would replace the one just set.
+    if (classes[0] && window.Module && Module._rex_mw2_loadout_char) {
+      feedCharStream(Module._rex_mw2_loadout_char, classes[0].join(','));
+    }
+    var count = classes.filter(Boolean).length;
+    if (count) appendLog('[cozy] set ' + count + ' custom classes');
   }
 
   function parsedBotNames() {
@@ -1067,8 +1256,11 @@
     function applyLobbyDvars(includeSplitscreen) {
       queueConsoleCommand('systemlink 1');
       queueConsoleCommand('set party_minplayers 1');
+      queueConsoleCommand('set party_minlobbytime 1');
+      queueConsoleCommand('set party_pregamecountdown 1');
       queueConsoleCommand('set scr_game_playerwaittime 0');
-      queueConsoleCommand('set scr_game_matchstarttime 2');
+      if (gametype !== 'sd') queueConsoleCommand('set scr_game_graceperiod 0');
+      queueConsoleCommand('set scr_game_matchstarttime 1');
       if (includeSplitscreen && localPlayers > 1) {
         queueConsoleCommand('setclientbeingusedandprimary');
         queueConsoleCommand('xsignin');
@@ -1080,38 +1272,58 @@
       queueConsoleCommand('set ui_gametype ' + gametype);
       queueConsoleCommand('set g_gametype ' + gametype);
       if (hasBotWarfare) {
-        queueConsoleCommand('set bots_manage_fill ' + bots);
-        queueConsoleCommand('set bots_skill ' + skillNum);
+        if (role === 'host') {
+          queueConsoleCommand('set bots_main 1');
+          queueConsoleCommand('set bots_main_firstIsHost 1');
+          queueConsoleCommand('set bots_main_waitForHostTime 1');
+          queueConsoleCommand('set bots_main_awareness_quality 1');
+          queueConsoleCommand('set bots_manage_fill ' + bots);
+          // Mode 1 counts only bots, so humans never take a requested bot's place.
+          queueConsoleCommand('set bots_manage_fill_mode 1');
+          queueConsoleCommand('set bots_manage_fill_kick 1');
+          queueConsoleCommand('set bots_loadout_reasonable 1');
+          queueConsoleCommand('set bots_skill ' + skillNum);
+          if (includeSplitscreen) queueConsoleCommand('set bots_manage_add ' + bots);
+        }
       } else if (bots > 0 && Module._rex_mw2_set_bots) {
         Module._rex_mw2_set_bots(bots);
       }
+      // Only now: signing in to System Link loads the offline profile over anything set before it.
+      if (!includeSplitscreen) applyAllCustomClasses();
     }
 
     // Drive MW2's own System Link menu so START GAME runs map load inside Com_Frame's setjmp frame
     // (direct Cmd_ExecuteSingleCommand("map ...") runs outside Com_Frame_Try_Block_Function and triggers an uncaught longjmp).
     async function driveHostIntoMatch() {
       mapIssuedAt = performance.now();
-      splashPhase = 'loading-map';
+      splashPhase = 'match-setup';
       splashThawText = '';
       applyLobbyDvars(true);
       appendLog('[cozy] hosting ' + map + ' (' + gametype + ', bots=' + bots + ', difficulty=' + difficulty + ', mod=' + (hasBotWarfare ? 'bot_warfare' : 'builtin') + ', local_players=' + localPlayers + ')');
 
-      await new Promise(function(r) { setTimeout(r, 400); });
+      await new Promise(function(r) { setTimeout(r, 200); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // Title menu: XBOX LIVE -> SPLIT SCREEN -> SYSTEM LINK -> Enter System Link
-      await tapMenuKey('ArrowDown', 120, 350);
-      await tapMenuKey('ArrowDown', 120, 350);
-      await tapMenuKey('Space', 120, 1200);
+      await tapMenuKey('ArrowDown', 120, 200);
+      await tapMenuKey('ArrowDown', 120, 200);
+      setupProgress = 0.3;
+      await tapMenuKey('Space', 120, 750);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       // System Link menu: JOIN GAME -> CREATE GAME -> Enter System Link Setup
-      await tapMenuKey('ArrowDown', 120, 350);
-      await tapMenuKey('Space', 120, 1800);
+      setupProgress = 0.5;
+      await tapMenuKey('ArrowDown', 120, 200);
+      await tapMenuKey('Space', 120, 650);
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
-      // Lock requested map & gametype in System Link Setup, then press START GAME (A).
-      // Total System Link dwell (1200 + 350 + 1800 + 500 = 3850 ms) lets mw2mp_unlocks's 3.0s kClassDelay fire cleanly.
+      // Lock requested map, gametype & classes in System Link Setup, then press START GAME (A).
+      // Give System Link sign-in + unlock pass breathing room before writing all five custom classes.
+      setupProgress = 0.8;
+      await new Promise(function(r) { setTimeout(r, 750); });
+      if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
       applyLobbyDvars(false);
-      await new Promise(function(r) { setTimeout(r, 500); });
+      await new Promise(function(r) { setTimeout(r, 250); });
       if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
+      splashPhase = 'loading-map';
+      enteringAt = performance.now();
       await tapMenuKey('Space', 120, 1200);
 
       for (var attempt = 1; attempt <= 12; attempt += 1) {
@@ -1156,6 +1368,7 @@
       await tapMenuKey('ArrowDown', 120, 350);
       await tapMenuKey('Space', 120, 1200);
       if (crashed || readDvar('cl_ingame') === '1') return;
+      applyAllCustomClasses();
       await tapMenuKey('Space', 120, 800);
       startGuestMatchWatch();
       appendLog('[cozy] System Link guest browser ready for room ' + (room || '(none)'));
@@ -1188,14 +1401,14 @@
         return;
       }
       var frames = Module._rex_webgpu_presented_frames ? Module._rex_webgpu_presented_frames() : 0;
-      var uiReady = uiMap !== null && clIngame === '0' && frames >= 120 && frames > prevFrames;
+      var uiReady = uiMap !== null && clIngame === '0' && frames >= 45 && frames > prevFrames;
       prevFrames = frames;
       if (uiMap !== null) {
         frontendDvarsSeen = true;
         if (!firstUiSeenAt) firstUiSeenAt = performance.now();
       }
       settled = uiReady ? settled + 1 : 0;
-      if (settled < 3 || !firstUiSeenAt || (performance.now() - firstUiSeenAt) < 2500) {
+      if (settled < 2 || !firstUiSeenAt || (performance.now() - firstUiSeenAt) < 1000) {
         setTimeout(pollReady, 250);
         return;
       }
@@ -1208,11 +1421,49 @@
     pollReady();
   }
 
-  async function fetchFridgeAsset(url, label) {
+  var programCachePromise = null;
+  function openProgramCache() {
+    if (typeof caches === 'undefined') return Promise.resolve(null);
+    if (!programCachePromise) programCachePromise = caches.open('cozy-mw2-program-v1').catch(function() { return null; });
+    return programCachePromise;
+  }
+
+  // Passes the body through unchanged and reports the bytes, so compileStreaming can still compile while it downloads.
+  function trackDownload(resp, onProgress) {
+    if (!resp.body || !resp.body.getReader || typeof ReadableStream !== 'function') return resp;
+    // The length of an encoded body is not the length of the bytes read here.
+    var total = resp.headers.get('Content-Encoding') ? 0 : Number(resp.headers.get('Content-Length')) || 0;
+    var loaded = 0;
+    var reader = resp.body.getReader();
+    onProgress(0, total, false);
+    var stream = new ReadableStream({
+      pull: function(controller) {
+        return reader.read().then(function(part) {
+          if (part.done) {
+            onProgress(loaded, loaded, false);
+            controller.close();
+            return;
+          }
+          loaded += part.value.byteLength;
+          onProgress(loaded, total, false);
+          controller.enqueue(part.value);
+        });
+      },
+      cancel: function(reason) { return reader.cancel(reason); },
+    });
+    return new Response(stream, { headers: resp.headers });
+  }
+
+  async function fetchFridgeAsset(url, label, onProgress) {
     if (fridgeToken && !isSameOriginFridgeUrl(url)) {
       throw new Error('Refused to send Fridge token to cross-origin URL: ' + url);
     }
     var headers = fridgeToken ? { 'X-Cozy-Fridge-Token': fridgeToken } : {};
+    var cacheKey = isSameOriginFridgeUrl(url) && /\/mw2mp\.(wasm|js)(?:[?#]|$)/.test(url) ? url.split(/[?#]/)[0] : null;
+    var progCache = cacheKey ? await openProgramCache() : null;
+    var cached = progCache ? await progCache.match(cacheKey).catch(function() { return null; }) : null;
+    var cachedEtag = cached ? cached.headers.get('ETag') : null;
+    if (cachedEtag) headers['If-None-Match'] = cachedEtag;
     var deadline = performance.now() + 90000;
     for (var attempt = 1; ; attempt += 1) {
       var resp;
@@ -1225,6 +1476,15 @@
         await new Promise(function(r) { setTimeout(r, Math.min(6000, attempt * 1000)); });
         continue;
       }
+      if (resp.status === 304 && cached) {
+        splashThawText = '';
+        appendLog('[fridge] ' + label + ' cached (304)');
+        if (onProgress) {
+          var cachedBytes = Number(cached.headers.get('Content-Length')) || 0;
+          onProgress(cachedBytes, cachedBytes, true);
+        }
+        return cached;
+      }
       if (resp.status === 502 || resp.status === 503 || resp.status === 504 || resp.status === 429) {
         if (performance.now() >= deadline) throw new Error('Timed out waiting for ' + label + ' (HTTP ' + resp.status + ')');
         var retrySec = Math.max(1, Math.min(8, Number(resp.headers.get('Retry-After')) || 2));
@@ -1235,7 +1495,137 @@
       }
       if (!resp.ok) throw new Error(label + ' returned HTTP ' + resp.status);
       splashThawText = '';
-      return resp;
+      if (progCache && resp.headers.get('ETag')) {
+        try { progCache.put(cacheKey, resp.clone()).catch(function() {}); } catch (e) {}
+      }
+      return onProgress ? trackDownload(resp, onProgress) : resp;
+    }
+  }
+
+  // mw2mp.wasm reads each game file in 1 MiB blocks and looks for them in this cache first (web_io.cpp, bo1-360-nx).
+  // Filling it with the same keys while the engine compiles makes those reads local.
+  var PREFETCH_BLOCK_BYTES = 1048576;
+  var PREFETCH_CONCURRENCY = 4;
+  var prefetchAbort = null;
+
+  function stopMw2FilePrefetch() {
+    if (prefetchAbort) prefetchAbort.abort();
+  }
+
+  function prefetchBlocks(areaUrl, manifestFiles, names) {
+    var base = areaUrl.replace(/\/+$/, '') + '/';
+    var blocks = [];
+    names.forEach(function(name) {
+      var file = manifestFiles.find(function(entry) {
+        var path = '/' + String((entry && entry.path) || '').toLowerCase();
+        return path.slice(-name.length - 1) === '/' + name && path.indexOf('/mods/') !== 0;
+      });
+      var size = file ? Number(file.size) : 0;
+      if (!file || !file.sha256 || !Number.isSafeInteger(size) || size <= 0) return;
+      var url = base + String(file.path).split('/').map(encodeURIComponent).join('/');
+      if (!isSameOriginFridgeUrl(url)) return;
+      for (var start = 0; start < size; start += PREFETCH_BLOCK_BYTES) {
+        var length = Math.min(PREFETCH_BLOCK_BYTES, size - start);
+        blocks.push({
+          url: url,
+          sha256: String(file.sha256),
+          start: start,
+          length: length,
+          size: size,
+          key: 'https://bo1-range-cache.local/' + encodeURIComponent(String(file.sha256)) + '/' + start + '-' + length,
+        });
+      }
+    });
+    return blocks;
+  }
+
+  // True when the block is in the cache afterwards. A failed cache write throws, which ends the prefetch.
+  async function prefetchBlock(cache, block, signal) {
+    for (var attempt = 1; attempt <= 6 && !signal.aborted; attempt += 1) {
+      // The engine may have read and stored it in the meantime.
+      if (await cache.match(block.key)) return true;
+      var waitMs = attempt * 1000;
+      var buf = null;
+      try {
+        var resp = await nativeFetch(block.url, {
+          headers: { 'X-Cozy-Fridge-Token': fridgeToken, Range: 'bytes=' + block.start + '-' + (block.start + block.length - 1) },
+          credentials: 'omit',
+          signal: signal,
+        });
+        if (resp.status === 206) {
+          var etag = (resp.headers.get('ETag') || '').replace(/^W\//, '').replace(/"/g, '');
+          if (etag && etag !== block.sha256) return false;
+          buf = await resp.arrayBuffer();
+        } else if (resp.status === 429 || resp.status === 502 || resp.status === 503 || resp.status === 504) {
+          waitMs = Math.max(1, Math.min(8, Number(resp.headers.get('Retry-After')) || 2)) * 1000;
+        } else {
+          return false;
+        }
+      } catch (e) {}
+      if (signal.aborted) return false;
+      if (buf) {
+        if (buf.byteLength !== block.length) return false;
+        await cache.put(block.key, new Response(buf, {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream', 'X-Total-Size': String(block.size) },
+        }));
+        return true;
+      }
+      await new Promise(function(r) { setTimeout(r, waitMs); });
+    }
+    return false;
+  }
+
+  // Never blocks or fails the boot: without it the engine streams the same blocks itself.
+  async function startMw2FilePrefetch() {
+    var gameUrl = form.elements.web_game_url.value.trim();
+    var updateUrl = form.elements.web_update_url.value.trim();
+    if (typeof caches === 'undefined' || prefetchAbort || !isSameOriginFridgeUrl(gameUrl)) return;
+    var stats = filePrefetch;
+    var aborter = new AbortController();
+    var signal = aborter.signal;
+    prefetchAbort = aborter;
+    var watch = setInterval(function() {
+      if (crashed || readDvar('cl_ingame') === '1') aborter.abort();
+    }, 500);
+    try {
+      var cache = await caches.open('cozy-bo1-fridge-v1');
+      var manifests = await Promise.all([
+        loadFridgeManifest(gameUrl),
+        isSameOriginFridgeUrl(updateUrl) ? loadFridgeManifest(updateUrl).catch(function() { return []; }) : [],
+      ]);
+      var map = resolvedMap();
+      var blocks = prefetchBlocks(gameUrl, manifests[0], ['default_mp.xex', 'code_post_gfx_mp.ff', 'common_mp.ff', 'ui_mp.ff'])
+        .concat(prefetchBlocks(updateUrl, manifests[1], ['patch_mp.ff', 'dlc1_ui_mp.ff', 'dlc2_ui_mp.ff']))
+        .concat(prefetchBlocks(gameUrl, manifests[0], [map + '_load.ff', map + '.ff']));
+      var toMb = function(block) { return block.length / 1048576; };
+      var hits = await Promise.all(blocks.map(function(block) { return cache.match(block.key).then(Boolean); }));
+      var missing = blocks.filter(function(block, i) { return !hits[i]; });
+      stats.totalMb = blocks.reduce(function(sum, block) { return sum + toMb(block); }, 0);
+      stats.cachedMb = blocks.reduce(function(sum, block, i) { return sum + (hits[i] ? toMb(block) : 0); }, 0);
+      stats.active = missing.length > 0 && !signal.aborted;
+      appendLog('[fridge] ' + map + ' files: ' + stats.cachedMb.toFixed(1) + ' of ' + stats.totalMb.toFixed(1) + ' MB cached');
+      var next = 0;
+      var worker = async function() {
+        while (next < missing.length && !signal.aborted) {
+          var block = missing[next];
+          next += 1;
+          if (await prefetchBlock(cache, block, signal)) stats.fetchedMb += toMb(block);
+        }
+      };
+      var workers = [];
+      for (var i = 0; i < PREFETCH_CONCURRENCY; i += 1) workers.push(worker());
+      await Promise.all(workers);
+      if (missing.length) {
+        appendLog('[fridge] prefetch ' + (signal.aborted ? 'stopped' : 'finished') + ': ' + stats.fetchedMb.toFixed(1) + ' MB fetched');
+      }
+    } catch (e) {
+      aborter.abort();
+      appendLog('[fridge] prefetch unavailable; the engine streams its own files');
+    } finally {
+      clearInterval(watch);
+      stats.active = false;
+      prefetchAbort = null;
     }
   }
 
@@ -1248,9 +1638,7 @@
       return;
     }
     started = true;
-    splashPhase = 'engine';
-    splashThawText = '';
-    streamedMb = 0;
+    resetSplashProgress();
     mapIssuedAt = 0;
     matchConfirmed = false;
     frontendDvarsSeen = false;
@@ -1261,18 +1649,27 @@
     var jsUrl = binBase + 'mw2mp.js';
     var wasmUrl = binBase + 'mw2mp.wasm';
     setStatus('Loading mw2mp.js + compiling mw2mp.wasm', 'loading');
+    startMw2FilePrefetch();
 
     try {
       var wasmFetchStart = performance.now();
-      var wasmPromise = fetchFridgeAsset(wasmUrl, 'mw2mp.wasm').then(function(resp) {
+      var onEngineBytes = trackEngineDownload(wasmFetchStart);
+      var fetchWasm = function() { return fetchFridgeAsset(wasmUrl, 'mw2mp.wasm', onEngineBytes); };
+      var wasmPromise = fetchWasm().then(function(resp) {
         boot.wasmFetchMs = Math.round(performance.now() - wasmFetchStart);
         var compileStart = performance.now();
         var compiled = typeof WebAssembly.compileStreaming === 'function'
           ? WebAssembly.compileStreaming(resp).catch(function() {
-              return fetchFridgeAsset(wasmUrl, 'mw2mp.wasm').then(function(r2) { return r2.arrayBuffer(); }).then(WebAssembly.compile);
+              // Drop the stored copy first: if it is damaged, a 304 would return it again.
+              return openProgramCache()
+                .then(function(cache) { return cache ? cache.delete(wasmUrl).catch(function() {}) : null; })
+                .then(fetchWasm)
+                .then(function(r2) { return r2.arrayBuffer(); })
+                .then(WebAssembly.compile);
             })
           : resp.arrayBuffer().then(WebAssembly.compile);
         return compiled.then(function(mod) {
+          engineLoad.state = 'ready';
           boot.wasmCompileMs = Math.round(performance.now() - compileStart);
           return mod;
         });
@@ -1347,7 +1744,6 @@
         showStopped('Failed to execute mw2mp.js from Cozy Fridge.', true);
       };
       document.body.appendChild(script);
-      setDrawer(false);
     } catch (err) {
       recordError(err && err.message ? err.message : String(err));
       started = false;

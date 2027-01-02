@@ -38,6 +38,7 @@ import {
   recordLaunchedMatch,
   sanitizeClanTag,
   saveMw2Loadout,
+  serializeMw2EngineAllClasses,
   serializeMw2EngineLoadout,
   sortedKillstreaks,
   summarizeClass,
@@ -496,6 +497,7 @@ export function buildMw2LaunchUrl(baseUrl, {
   localPlayers = 1,
   name = '',
   loadout = '',
+  classes = '',
   botNames = '',
   fridge = null,
   apiOrigin = '',
@@ -539,6 +541,9 @@ export function buildMw2LaunchUrl(baseUrl, {
       ? loadout.trim()
       : (loadout && typeof loadout === 'object' ? serializeMw2EngineLoadout(loadout) : '');
     if (serializedLoadout) hash.set('loadout', serializedLoadout);
+    const serializedClasses = classes
+      || (loadout && typeof loadout === 'object' ? serializeMw2EngineAllClasses(loadout) : '');
+    if (serializedClasses) hash.set('classes', serializedClasses);
     const resolvedBotNames = Array.isArray(botNames)
       ? botNames.filter(Boolean).join(',')
       : String(botNames || '').trim();
@@ -1140,6 +1145,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
         localPlayers,
         name: launchName,
         loadout: engineLoadout,
+        classes: serializeMw2EngineAllClasses(loadout),
         botNames,
         fridge: current.fridge || null,
         apiOrigin: api,
