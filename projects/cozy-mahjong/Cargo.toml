@@ -1,0 +1,22 @@
+[package]
+name = "cozy-mahjong"
+version = "0.1.0"
+edition = "2021"
+description = "Hong Kong Mahjong rules engine, bots, coach and training data export"
+
+[lib]
+name = "cozy_mahjong"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "mj-arena"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+
+# The random-play tests cover thousands of hands.
+[profile.test]
+opt-level = 2
