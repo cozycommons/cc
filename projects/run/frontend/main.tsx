@@ -1,0 +1,206 @@
+import { mountWithCanvas } from "@cozy/canvas/mount";
+import { createAgent, registerTools } from "@ui-sdk/react/agent";
+import { useCallback, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { PixelCanvas } from "../../commons/web/src/chefs/PixelStage.jsx";
+import { drawRace } from "../../commons/web/src/sprint/trackScene.js";
+import type { Rep } from "../src/app.ts";
+import { DISTANCES, type Distance, type Goal, MAX_REPS, MAX_REST, REST_STEP, clock, planFor, seconds } from "../src/sprints.ts";
+import { api, flush, open, waiting, withWaiting } from "./store.ts";
+import { type Phase, type Plan, useSession } from "./useSession.ts";
+import "./style.css";
+
+const GOALS: Record<Goal, { title: string; note: string }> = {
+  faster: { title: "Get faster", note: "few, long rests" },
+  fitter: { title: "Get fitter", note: "more, short rests" },
+};
+const CALLS: Record<Phase, string> = {
+  off: "Who’s fast?", ready: "Get to the line!", marks: "On your marks", set: "Set", go: "Go!", rest: "Breathe!", paused: "Ready again?", done: "Good work!",
+};
+const SCENES: Record<Phase, string> = { off: "idle", ready: "ready", marks: "marks", set: "set", go: "go", rest: "idle", paused: "idle", done: "done" };
+
+function useNow(run: boolean) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!run) return undefined;
+    const timer = setInterval(() => tick((n) => n + 1), 50);
+    return () => clearInterval(timer);
+  }, [run]);
+}
+
+function Tiles<T extends string | number>({ label, items, value, onChange }: { label: string; items: { key: T; title: string; note?: string }[]; value: T; onChange: (key: T) => void }) {
+  return (
+    <fieldset className="tiles">
+      <legend>{label}</legend>
+      {items.map(({ key, title, note }) => (
+        <label key={key}>
+          <input type="radio" name={label} checked={key === value} onChange={() => onChange(key)} />
+          <span>{title}{note && <small>{note}</small>}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+function Stepper({ label, text, less, more }: { label: string; text: string; less?: () => void; more?: () => void }) {
+  return (
+    <div className="stepper" role="group" aria-label={label}>
+      <button type="button" className="key" aria-label={`Less ${label.toLowerCase()}`} disabled={!less} onClick={less}>−</button>
+      <output>{text}<small>{label}</small></output>
+      <button type="button" className="key" aria-label={`More ${label.toLowerCase()}`} disabled={!more} onClick={more}>+</button>
+    </div>
+  );
+}
+
+function Reps({ reps, drop }: { reps: Rep[]; drop: (n: number) => void }) {
+  const best = Math.min(...reps.map((rep) => rep.ms));
+  return (
+    <ol className="list">
+      {reps.map((rep, i) => (
+        <li key={rep.n} className={rep.ms === best ? "is-best" : ""}>
+          <span>Sprint {i + 1}</span><span>{seconds(rep.ms)}</span>
+          <button type="button" aria-label={`Delete sprint ${i + 1}`} onClick={() => drop(rep.n)}>×</button>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function slowdown(reps: Rep[]) {
+  if (reps.length < 2) return "";
+  const percent = Math.round((reps.at(-1)!.ms / Math.min(...reps.map((rep) => rep.ms)) - 1) * 100);
+  return percent < 1 ? "Your last sprint was your best." : `Your last sprint was ${percent}% slower than your best.`;
+}
+
+function History({ reps }: { reps: Rep[] }) {
+  const sessions = [...Map.groupBy(reps, (rep) => rep.session_id).values()].sort((a, b) => b[0].started_at.localeCompare(a[0].started_at)).slice(0, 8);
+  if (!sessions.length) return null;
+  return (
+    <section>
+      <h2>Your sprints</h2>
+      <ol className="list">
+        {sessions.map((session) => (
+          <li key={session[0].session_id}>
+            <span>{new Date(session[0].started_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+            <span>{session.length} x {session[0].distance}m</span>
+            <span>{seconds(Math.min(...session.map((rep) => rep.ms)))}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function App() {
+  const [plan, setPlan] = useState<Plan>({ distance: 100, goal: "faster", ...planFor("faster", 100) });
+  const [history, setHistory] = useState<Rep[]>([]);
+  const [bests, setBests] = useState<Map<number, number>>(new Map());
+  const [notice, setNotice] = useState("");
+
+  const load = useCallback(async () => {
+    const sent = await flush();
+    try {
+      const saved = await api.history({});
+      setHistory(withWaiting(saved.reps));
+      setBests(new Map(saved.bests.map(({ distance, ms }) => [distance, ms])));
+      setNotice(sent ? "" : "Some times are only on this phone for now.");
+    } catch {
+      setHistory((old) => withWaiting(old));
+      setNotice(waiting() ? "No connection. New times are safe on this phone." : "Couldn’t load your past sprints.");
+    }
+  }, []);
+  useEffect(() => {
+    void open().then(load);
+    window.addEventListener("online", load);
+    return () => window.removeEventListener("online", load);
+  }, [load]);
+
+  const session = useSession((distance) => bests.get(distance));
+  const { phase, reps } = session;
+  useEffect(() => { if (phase === "off" || phase === "done") void load(); }, [phase, load]);
+  useNow(phase === "go" || phase === "rest");
+
+  const choose = (next: { distance?: Distance; goal?: Goal }) => {
+    const distance = next.distance ?? plan.distance;
+    const goal = next.goal ?? plan.goal;
+    setPlan({ distance, goal, ...planFor(goal, distance) });
+  };
+  const left = Math.max(0, Math.ceil((session.restUntil - Date.now()) / 1000));
+  const best = bests.get(plan.distance);
+  const call = phase === "rest" && session.beaten ? "New best!" : CALLS[phase];
+
+  return (
+    <main data-phase={phase} onPointerDown={phase === "go" ? session.stop : undefined}>
+      <h1>Cozy Run</h1>
+      <p className="say" role="status">{call}</p>
+      <div className="stage">
+        <PixelCanvas draw={drawRace} frame={{ phase: SCENES[phase], winner: session.beaten ? "fish" : "steak" }} bump={phase} label="A pixel fish and steak in sneakers on a running track" />
+      </div>
+
+      {phase === "off" && <>
+        <Tiles label="Distance" value={plan.distance} onChange={(distance) => choose({ distance })} items={DISTANCES.map((key) => ({ key, title: `${key}m` }))} />
+        <Tiles label="Goal" value={plan.goal} onChange={(goal) => choose({ goal })} items={(Object.keys(GOALS) as Goal[]).map((key) => ({ key, ...GOALS[key] }))} />
+        <div className="two">
+          <Stepper label="Sprints" text={String(plan.reps)}
+            less={plan.reps > 1 ? () => setPlan({ ...plan, reps: plan.reps - 1 }) : undefined}
+            more={plan.reps < MAX_REPS ? () => setPlan({ ...plan, reps: plan.reps + 1 }) : undefined} />
+          <Stepper label="Rest" text={clock(plan.rest)}
+            less={plan.rest > REST_STEP ? () => setPlan({ ...plan, rest: plan.rest - REST_STEP }) : undefined}
+            more={plan.rest < MAX_REST ? () => setPlan({ ...plan, rest: plan.rest + REST_STEP }) : undefined} />
+        </div>
+        <p className="problem" role="alert">{session.problem}</p>
+        <button type="button" className="key go" onClick={() => void session.begin(plan)}>Start</button>
+        {best !== undefined && <p className="sub">Your {plan.distance}m best: {seconds(best)}</p>}
+        <History reps={history} />
+      </>}
+
+      {["ready", "marks", "set"].includes(phase) && <>
+        <p className="sub">Sprint {reps.length + 1} of {session.plan?.reps}. Keep the phone in your hand.</p>
+        <p className="sub">At the finish, tap anywhere.</p>
+        <button type="button" className="key" onClick={session.finish}>Cancel</button>
+      </>}
+
+      {phase === "go" && <>
+        <p className="count" role="timer">{seconds(Math.max(0, performance.now() - session.gunAt))}</p>
+        <button type="button" className="key gold tap" onClick={session.stop}>Tap anywhere to stop</button>
+      </>}
+
+      {phase === "rest" && <div className="after">
+        <p className="count" role="timer">{clock(left)}</p>
+        <p className="sub">Walk back. Sprint {reps.length + 1} of {session.plan?.reps} starts by itself.</p>
+        <Reps reps={reps} drop={session.drop} />
+        <div className="two">
+          <button type="button" className="key" onClick={session.more}>1 more minute</button>
+          <button type="button" className="key gold" onClick={session.goNow}>I’m ready</button>
+        </div>
+        <button type="button" className="link" onClick={session.finish}>End session</button>
+      </div>}
+
+      {phase === "paused" && <>
+        <p className="sub">The start stopped because this page was hidden.</p>
+        <button type="button" className="key go" onClick={() => void session.resume()}>Go to the line</button>
+        <button type="button" className="link" onClick={session.finish}>End session</button>
+      </>}
+
+      {phase === "done" && <div className="after">
+        {reps.length > 0 && <p className="count">{seconds(Math.min(...reps.map((rep) => rep.ms)))}</p>}
+        <p className="sub">Best of today’s {session.plan?.distance}m, timed by hand. {slowdown(reps)}</p>
+        <Reps reps={reps} drop={session.drop} />
+        <button type="button" className="key go" onClick={session.close}>Done</button>
+      </div>}
+      <p className="sub" role="status">{notice}</p>
+    </main>
+  );
+}
+
+const root = document.getElementById("root");
+void mountWithCanvas({
+  root,
+  loadCanvas: () => import("./canvas.ts"),
+  renderApp: () => {
+    if (root) createRoot(root).render(<App />);
+    if ("modelContext" in document) {
+      registerTools(createAgent(), { allow: (step) => !step.confirm || window.confirm(step.confirm) });
+    }
+  },
+});

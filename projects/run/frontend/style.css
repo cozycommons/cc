@@ -1,0 +1,54 @@
+/* The Cozy Chefs pixel look: square boxes with a 3px ink outline, notched at the corners. */
+@font-face { font-family: "Jersey 10"; font-display: swap; src: url("../../commons/web/src/chefs/fonts/jersey-10.woff2") format("woff2"); }
+:root {
+  color-scheme: light;
+  --ink: #2b1d1a; --soft: #6f6256; --paper: #f7f0e4; --rule: #dccfb4; --hot: #b8400f;
+  --grass: #58b72a; --grass-edge: #3a7d1a; --gold: #ffc531; --gold-edge: #c98a11;
+  --box: 0 -3px 0 var(--ink), 0 3px 0 var(--ink), -3px 0 0 var(--ink), 3px 0 0 var(--ink);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 22px/1.15 "Jersey 10", system-ui, sans-serif; font-synthesis: none; }
+main { display: grid; gap: 12px; width: min(392px, 100%); min-height: 100dvh; margin: 0 auto; align-content: start; text-align: center;
+  padding: calc(14px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); }
+h1, h2, p, ol { margin: 0; padding: 0; font-weight: 400; }
+h1 { font-size: 22px; color: var(--soft); }
+h2 { font-size: 24px; margin-top: 8px; }
+.say { min-height: 46px; font-size: 50px; line-height: 46px; }
+.stage { margin: 3px; box-shadow: var(--box); }
+.pk-canvas { display: block; width: 100%; aspect-ratio: 120 / 92; image-rendering: pixelated; }
+.count { font-size: 96px; line-height: 1; font-variant-numeric: tabular-nums; }
+.sub { color: var(--soft); text-wrap: balance; }
+.sub:empty, .problem:empty { display: none; }
+.problem, .is-best { color: var(--hot); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+
+button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+.key { --edge: #d5c6a8; margin: 3px; min-height: 52px; padding: 8px 8px 12px; border: 0; background: #fff; font-size: 27px; line-height: 1; box-shadow: var(--box), inset 0 -5px 0 var(--edge); }
+.key:active { transform: translateY(3px); box-shadow: var(--box); }
+.key:disabled { opacity: .4; cursor: default; }
+.go { --edge: var(--grass-edge); background: var(--grass); color: #fff; text-shadow: 0 2px 0 var(--grass-edge); min-height: 66px; font-size: 36px; }
+.gold { --edge: var(--gold-edge); background: var(--gold); }
+.tap { min-height: 150px; font-size: 36px; }
+.link { min-height: 44px; border: 0; background: none; color: var(--soft); text-decoration: underline; }
+:is(button, label:has(input)):focus-visible, label:has(input:focus-visible) { outline: 3px solid #23679a; outline-offset: 5px; }
+
+.tiles { display: flex; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.tiles legend, .stepper small { color: var(--soft); font-size: 20px; }
+.tiles legend { width: 100%; padding: 0 0 4px; }
+.tiles label { flex: 1 1 0; display: grid; place-content: center; min-height: 52px; margin: 3px; padding: 5px 2px 9px; background: #fff; font-size: 26px; line-height: 1; box-shadow: var(--box), inset 0 -5px 0 #d5c6a8; cursor: pointer; }
+.tiles label:has(input:checked) { background: var(--gold); box-shadow: var(--box), inset 0 -5px 0 var(--gold-edge); }
+.tiles input { position: absolute; opacity: 0; pointer-events: none; }
+.tiles small { display: block; font-size: 18px; }
+.stepper { display: flex; align-items: center; justify-content: space-between; }
+.stepper .key { min-width: 46px; min-height: 46px; font-size: 32px; }
+.stepper output { display: grid; font-size: 34px; line-height: .9; font-variant-numeric: tabular-nums; }
+
+.list { list-style: none; }
+.list li { display: flex; align-items: center; gap: 12px; min-height: 44px; border-bottom: 2px solid var(--rule); font-size: 24px; font-variant-numeric: tabular-nums; }
+.list li > :nth-child(2) { margin-left: auto; }
+.list li > span:nth-child(3) { min-width: 62px; text-align: right; }
+.list button { width: 44px; height: 44px; border: 0; background: none; color: var(--soft); font-size: 30px; line-height: 1; }
+main[data-phase="go"] { user-select: none; -webkit-user-select: none; touch-action: none; }
+/* A second tap at the finish must not press whatever appears under the finger. */
+.after { display: grid; gap: 12px; animation: settle 1.2s steps(1, end); }
+@keyframes settle { from { pointer-events: none; } }
