@@ -477,8 +477,6 @@ describe('Modern Warfare 2 menu pacing', () => {
     const taps = [];
     const events = [];
     const dvars = { ui_mapname: 'mp_rust', cl_ingame: '0', sv_running: '0' };
-    const queue = [];
-    const setTimeout = (run, ms) => queue.push({ run, at: clock.now + ms });
     const Module = { _rex_webgpu_presented_frames: () => Math.floor(clock.now * 0.06) };
     const shellCode = shellSlice('function filesReadyLocally()', 'async function driveHostIntoMatch()');
     const host = shellSlice('async function driveHostIntoMatch()', "for (var attempt = 1;").replace(/$/, '\n}');
@@ -533,6 +531,29 @@ describe('Modern Warfare 2 menu pacing', () => {
       ]);
       expect(wan.pacing.WAN_READY).toEqual({ frames: 120, settled: 3, uiMs: 2200 });
     }
+  });
+
+  it('hides the menu keys hint during an active match even without pointer lock', () => {
+    const hint = { hidden: false };
+    const splash = { hidden: true };
+    const hud = { classList: { contains: () => true } };
+    let ingame = '0';
+    const updateMenuKeysHint = new Function('$', 'hud', 'document', 'started', 'crashed', 'readDvar', `
+      ${shellSlice('function updateMenuKeysHint()', 'document.addEventListener(\'pointerlockchange\'')}
+      return updateMenuKeysHint;
+    `)(
+      (id) => (id === 'menu-keys-hint' ? hint : splash),
+      hud,
+      { pointerLockElement: null },
+      true,
+      false,
+      () => ingame,
+    );
+    updateMenuKeysHint();
+    expect(hint.hidden).toBe(false);
+    ingame = '1';
+    updateMenuKeysHint();
+    expect(hint.hidden).toBe(true);
   });
 });
 

@@ -1672,6 +1672,7 @@ function Mw2Lobby({ session, navigateTo = (url) => window.location.assign(url) }
     if (event.defaultPrevented || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target?.closest?.('input, textarea, select, [contenteditable]')) return;
     if (event.key === 'Escape') {
+      if (document.querySelector('[role="menu"], [role="dialog"]')) return;
       if (activeTab !== 'lobby') switchTabFromShortcut('lobby');
       return;
     }

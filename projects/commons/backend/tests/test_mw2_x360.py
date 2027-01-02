@@ -349,7 +349,7 @@ def test_mw2_web_shell_headers_csp_and_file_plan():
         "bots_main 1'",
         "bots_main_firstIsHost 1'",
         "bots_main_waitForHostTime 1'",
-        "bots_main_awareness_quality 1'",
+        "bots_main_awareness_quality ' + (bots >= 12 ? 2 : 1)",
         "bots_manage_fill ' + bots",
         "bots_manage_fill_mode 1'",
         "bots_manage_fill_kick 1'",

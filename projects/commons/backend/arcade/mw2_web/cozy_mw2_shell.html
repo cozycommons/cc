@@ -644,9 +644,12 @@
     updateMenuKeysHint();
   }
 
+  var lastIoActivityAt = 0;
+
   function updateMenuKeysHint() {
     $('menu-keys-hint').hidden = !(started && !crashed && $('boot-splash').hidden
-      && hud.classList.contains('collapsed') && !document.pointerLockElement);
+      && hud.classList.contains('collapsed') && !document.pointerLockElement
+      && readDvar('cl_ingame') !== '1');
   }
   document.addEventListener('pointerlockchange', updateMenuKeysHint);
 
@@ -734,6 +737,7 @@
     logLines.push(text);
     if (logLines.length > 400) logLines.splice(0, logLines.length - 400);
     showLog();
+    if (/\[(io|fridge|gsc)\]/i.test(text)) lastIoActivityAt = performance.now();
     var ioMatch = ioRangesPattern.exec(text);
     if (ioMatch) {
       var mb = parseFloat(ioMatch[1]);
@@ -1133,6 +1137,7 @@
     }
     sampleTrace();
     showTrace();
+    updateMenuKeysHint();
   }, 1000);
 
   // In the order of HitchCause in the engine's hitch_ring.h.
@@ -1644,13 +1649,18 @@
           }
           appendLog('[cozy] sv_running=' + sv + ', cl_ingame=' + ingame + '; retrying START GAME (' + attempt + '/16)');
           await tapMenuKey('Space', 120, 1000);
-        } else if (attempt === 12) {
+        } else if (attempt === 14) {
           if (readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') {
             matchConfirmed = true;
             return;
           }
-          // Self-recover if a slow System Link transition swallowed ArrowDown and opened JOIN GAME instead of CREATE GAME.
-          appendLog('[cozy] still on menu at attempt 12/16; backing out of JOIN GAME -> CREATE GAME -> START GAME');
+          // Only back out if I/O has been idle for >=8s (proving no map/GSC load is in progress),
+          // which recovers if a slow System Link transition swallowed ArrowDown into JOIN GAME.
+          if (lastIoActivityAt > 0 && (performance.now() - lastIoActivityAt) < 8000) {
+            await new Promise(function(r) { setTimeout(r, 1500); });
+            continue;
+          }
+          appendLog('[cozy] still on menu with idle I/O at attempt 14/16; backing out of JOIN GAME -> CREATE GAME -> START GAME');
           await tapMenuKey('KeyC', 120, 450);
           if (crashed || readDvar('sv_running') === '1' || readDvar('cl_ingame') === '1') return;
           await tapMenuKey('ArrowDown', 120, 350);
