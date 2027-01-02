@@ -590,10 +590,12 @@ async function run() {
     await capturePng(tab, teamShot);
     report.screenshots.teamSelect = teamShot;
 
-    // Select Team (Auto-Assign) -> Choose Custom Class 1 (top slot in CHOOSE CLASS).
-    console.log('[verify] Selecting Team & Custom Class 1...');
+    // Select Team (Auto-Assign) -> Choose Custom Class 1 ("Assault").
+    // In MW2 TU6 CHOOSE CLASS, items 0..4 are stock Default Classes; Custom Class 1 is at the bottom (1x ArrowUp wraps to it).
+    console.log('[verify] Selecting Team & Custom Class 1 (Assault)...');
     await sleep(600);
     await tapKey(tab, 'Space', ' ', 32, 140, 1200);
+    await tapKey(tab, 'ArrowUp', 'ArrowUp', 38, 120, 450);
     const classShot = join(opts.out, '03-class-select.png');
     await capturePng(tab, classShot);
     report.screenshots.classSelect = classShot;
@@ -642,6 +644,17 @@ async function run() {
     };
 
     // Gate 2: Gameplay frame health & zero pre-match/gameplay smear.
+    // On a fresh profile (cold OPFS shader cache), async WebGPU shader compile can take ~8-12s after spawn
+    // before the 3D scene paints over the cleared frame. Poll up to 20s for the first healthy 3D frame so
+    // cold profiles don't false-fail while permanently black/broken 3D still hard-fails.
+    const shaderWarmDeadline = Date.now() + 20_000;
+    while (Date.now() < shaderWarmDeadline) {
+      const probePng = await tab.send('Page.captureScreenshot', { format: 'png' });
+      const probeStats = analyzeFramePixels(Buffer.from(probePng.data, 'base64'));
+      if (probeStats.isGameplayHealthy) break;
+      await sleep(1200);
+    }
+
     const gameplayBuffers = [];
     for (let i = 0; i < 3; i += 1) {
       if (i > 0) {
@@ -661,8 +674,10 @@ async function run() {
 
     const gameplayFrameStats = gameplayBuffers.map(analyzeFramePixels);
     const gameplaySmear = analyzeSmearSequence(gameplayBuffers, { minSkyLuma: 35 });
+    // Pre-match on a cold profile may still be compiling 3D shaders (clean black backdrop), so check for HUD trail
+    // accumulation (`trailSmear`) here while `gameplaySmear` + `isGameplayHealthy` strictly enforce full-color 3D sky.
     const preMatchSmear = preMatchBuffers.length > 0
-      ? analyzeSmearSequence(preMatchBuffers, { minSkyLuma: 12 })
+      ? analyzeSmearSequence(preMatchBuffers, { minSkyLuma: 0 })
       : { smeared: false, reason: 'skipped_instant_spawn', skyMinLuma: null, frames: [], transitions: [] };
 
     const allGameplayHealthy = gameplayFrameStats.length > 0 && gameplayFrameStats.every((s) => s.isGameplayHealthy);
