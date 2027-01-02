@@ -17,6 +17,7 @@ LEGACY_GAME = "sprint"
 SHELL_MODES = frozenset({"sprint", "marathon", "battle"})
 # Non-Kids-group games that /arcade/kids also embeds in its iframe stage.
 KIDS_EMBEDDED_GAMES = frozenset({"pokemon-gen1"})
+OPENBF_ENGINE = ("pkg/game_bg.wasm", "pkg/game.js")
 
 
 def is_kids(game: dict) -> bool:
@@ -97,10 +98,27 @@ class Package:
 
     @cached_property
     def kids_blobs(self) -> dict[str, tuple[Path, str]]:
-        """The Kids games' own files by content: all that an address without a package version may serve."""
+        """The Kids games' own files by content."""
         roots = tuple(game["web_root"] for game in self.games.values() if is_kids(game) and game.get("web_root"))
         shas = {entry["file"] for key, entry in self.manifest.get("assets", {}).items() if key.startswith(roots)} if roots else set()
         return {sha: found for sha, found in self.web_blobs.items() if sha in shas}
+
+    @cached_property
+    def openbf_engine(self) -> dict[str, str]:
+        """Battlefront's engine files (path -> sha256). They import nothing by a relative path, so any address will do."""
+        assets, root = self.manifest.get("assets", {}), self._openbf_root
+        return {path: assets[root + path]["file"] for path in OPENBF_ENGINE if root and root + path in assets}
+
+    @property
+    def _openbf_root(self) -> str:
+        game = self.games.get("openbf") or {}
+        return (game.get("web_root") or "") if game.get("kind") == "web_bundle" else ""
+
+    @cached_property
+    def shared_blobs(self) -> dict[str, tuple[Path, str]]:
+        """All that an address without a package version may serve: the Kids games' files and the Battlefront engine."""
+        engine = set(self.openbf_engine.values())
+        return {**self.kids_blobs, **{sha: found for sha, found in self.web_blobs.items() if sha in engine}}
 
     @cached_property
     def kids_shared_blobs(self) -> list[str]:

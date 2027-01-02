@@ -76,7 +76,7 @@ async function api(req, res) {
   if (req.method === 'GET' && url.pathname === '/health') return json({status: 'ok', git_sha: 'unknown', uptime_seconds: 60});
   if (url.pathname === '/fridge/library') return json({items: []});
   if (url.pathname.startsWith('/art/')) return send(200, 'image/svg+xml', '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#36648b"/></svg>');
-  if (/^\/arcade\/(frame|w\/|(bo1|mw2)\/web)/.test(url.pathname)) return send(200, 'text/html', '<!doctype html><title>Made-up game</title><p>Game</p>');
+  if (/^\/arcade\/(frame|w\/|(bo1|mw2|openbf)\/web)/.test(url.pathname)) return send(200, 'text/html', '<!doctype html><title>Made-up game</title><p>Game</p>');
   if (url.pathname.startsWith('/auth/v1/authorize')) return send(200, 'text/html', '<!doctype html><title>Made-up sign-in</title>');
   if (url.pathname.startsWith('/auth/v1/')) return json(url.pathname.endsWith('/user') ? USER : {});
   if (url.pathname === '/account') return json({user_id: USER.id, display_name: 'Ann Example', avatar_url: null, email: USER.email});
