@@ -87,6 +87,14 @@
       "project_dir": "projects/colorful",
       "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
       "visibility": "private"
+    },
+    {
+      "slug": "move",
+      "host": "move.cozycommons.dev",
+      "binding": "MOVE",
+      "project_dir": "projects/move",
+      "owner": "51b9ec82-a8a8-4ca8-8a4a-764fc437112b",
+      "visibility": "private"
     }
   ]
 }
