@@ -66,6 +66,8 @@ pub struct Move {
     /// Tiles to the legal win the move aims for, or `None` when none is in reach.
     pub before: Option<u8>,
     pub after: Option<u8>,
+    /// The goal those steps lead to, unless it is simply the closest win.
+    pub goal: Option<Plan>,
     pub improves: Vec<(u8, u8)>,
     pub waits: Vec<Wait>,
     pub danger: Option<Danger>,
@@ -356,12 +358,14 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
     let after: Vec<Option<Aim>> = legal.iter().map(|&a| outcome(h, seat, a).map(|(hand, melds)| Aim::new(h, seat, hand, melds))).collect();
     let now = Aim::new(h, seat, h.hands[seat], h.melds(seat).to_vec());
     let wins = legal.iter().any(|&a| bots::is_win(a));
-    // Steps from a win before the move. On your own turn they count toward what the move aims for.
-    let before = |aim: Option<&Aim>| match aim {
+    // Steps from a win before the move, counted toward what the move aims for.
+    let before = |action: Action, aim: Option<&Aim>| match aim {
         _ if wins => Some(0),
-        Some(aim) if h.phase == Phase::Turn && aim.follows && now.fastest != Some(1) => now.toward(&aim.route),
-        _ if h.phase == Phase::Turn => now.fastest,
-        _ => now.away(),
+        Some(aim) if aim.follows && now.fastest != Some(1) => {
+            let claimed = matches!(action, PONG | KONG) && h.offer >= EAST;
+            now.toward(&Route { forced: aim.route.forced | if claimed { 1 << (h.offer - EAST) } else { 0 }, ..aim.route })
+        }
+        _ => now.fastest,
     };
 
     let mut rng = Rng::from_seed(seed);
@@ -379,7 +383,8 @@ pub fn advise(h: &Hand, effort: usize, seed: u64) -> Advice {
             ev: e.value,
             win_pct: 100.0 * e.win_rate(),
             deal_in_pct: 100.0 * e.deal_in_rate(),
-            before: before(aim),
+            before: before(action, aim),
+            goal: aim.filter(|a| a.follows).map(|a| name_plan(&a.route, h.rules.min_faan)),
             after: aim.map_or(Some(0), Aim::away),
             improves: aim.map(Aim::improves).unwrap_or_default(),
             waits: aim.filter(|a| a.fastest == Some(1)).map(|a| waits(h, seat, &a.hand, &a.melds, &unseen)).unwrap_or_default(),
@@ -459,14 +464,19 @@ fn explain(h: &Hand, m: &Move, best: &Move, plan: &Plan) -> (Vec<(&'static str, 
                     }
                     let tone = if tiles as f64 >= 0.9 * total(&best.improves) as f64 { "good" } else { "info" };
                     chips.push((tone, format!("{tiles} tiles improve you")));
-                    why.push(format!("{} {tiles} unseen tiles move you forward.", steps(m.after)));
+                    let toward = m.goal.as_ref().map_or(String::new(), |g| format!(" toward {}", lower_first(&g.en)));
+                    why.push(format!("{}. {tiles} unseen tiles help.", steps(m.after).trim_end_matches('.').to_string() + &toward));
                 }
                 _ => {}
             }
             if is_best && m.after.is_some_and(|d| d > 1) {
-                let worth = if plan.legal { format!("worth at least {} faan", plan.faan) } else { format!("{} faan unless you draw the last tile", plan.faan) };
+                let worth = if plan.legal { format!("worth at least {} faan", plan.faan) } else { format!("worth {} faan, one more if you draw the last tile", plan.faan) };
                 chips.push(("info", plan.en.clone()));
-                why.push(format!("It aims for {} ({}), {worth}.", lower_first(&plan.en), plan.zh));
+                why.push(if m.goal.is_some() {
+                    format!("That hand ({}) is {worth}.", plan.zh)
+                } else {
+                    format!("It aims for {} ({}), {worth}.", lower_first(&plan.en), plan.zh)
+                });
             }
         }
     }

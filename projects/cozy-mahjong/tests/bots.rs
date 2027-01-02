@@ -150,6 +150,7 @@ fn helpful_tiles_fit_the_goal_the_coach_names() {
                 seen += 1;
                 assert!(best.improves.iter().all(|&(t, _)| t >= EAST || t as usize / 9 == suit), "{} {:?}", advice.plan.en, best.improves);
                 assert_eq!(advice.distance, best.before);
+                assert!(best.after <= best.before, "the best move walks away from {}", advice.plan.en);
             }
             let action = best.action;
             h.apply(action, &mut ());
